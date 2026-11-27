@@ -732,8 +732,9 @@ pub(crate) enum Done {
         message: String,
         /// The repositories whose branch the steps push.
         pushed: Vec<String>,
-        /// Each step that ran, however it ended.
-        ran: Vec<feature::ShipDone>,
+        /// Each step that ran, however it ended, and the decision records
+        /// renamed before a push (`ship::Ran`).
+        ran: ship::Ran,
         result: Result<Vec<Pr>, (String, Vec<Pr>)>,
     },
     /// Taking a base into a feature's branch ended.

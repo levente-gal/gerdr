@@ -1215,6 +1215,16 @@ impl Feature {
         })
     }
 
+    /// gerdr changed the code from `from`'s to `to`'s itself as it shipped
+    /// (renamed decision records): the marks on `from`'s code move onto it.
+    pub fn move_marks(&mut self, from: &str, to: &str) {
+        for mark in self.marks.values_mut() {
+            if mark.patch.as_deref() == Some(from) {
+                mark.patch = Some(to.to_owned());
+            }
+        }
+    }
+
     /// The code is now `patch`'s by the fixes Manual test asked for (`carry`),
     /// with Manual test current: the marks before it are moved onto it, and
     /// it is logged ("Code changed by fix round 2: marks kept"). Verify is

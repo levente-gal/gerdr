@@ -424,11 +424,8 @@ pub(crate) fn validate(
     }
     if stage == Stage::Build && lacks.is_empty() {
         let log = std::fs::read_to_string(data.join(artifacts::DECISIONS)).unwrap_or_default();
-        // shortcut: a repository's per-context `docs/adr/` (under `src/<ctx>/`)
-        // isn't looked in; add it if a project keeps them there.
-        let mut dirs: Vec<PathBuf> = feature
-            .touched()
-            .map(|r| r.worktree.join("docs/adr"))
+        let mut dirs: Vec<PathBuf> = (feature.touched())
+            .flat_map(|r| feature::memory::adr_dirs(&r.worktree))
             .collect();
         dirs.push(data.join(feature::memory::DIR).join("adr"));
         lacks.extend(feature::memory::adr_lacks(&log, &feature.slug, &dirs));
