@@ -6,33 +6,62 @@
 //! left out), but some things only they hold: edits and web searches made
 //! from inside a script (`exec`), an interrupted turn, an error.
 //!
+//! A subagent (`spawn_agent`) writes a rollout of its own, read under the
+//! call that started it (`subagents.rs`); the parent's `SubAgentActivity`
+//! events name its thread and say when it is done.
+//!
 //! shortcut: rollouts from before Codex wrapped its lines in
 //! `{timestamp, type, payload}` read as nothing; read bare response items too
 //! if such old chats turn up.
 
+use std::sync::Arc;
+
 use serde_json::Value;
 
 use crate::{
-    ai_work::usage::iso_ms,
-    chat::{Item, ToolOut, parse::patch},
+    ai_work::{AgentKind, usage::iso_ms},
+    chat::{
+        Item, ToolOut,
+        parse::{Reader, patch},
+    },
     integrations::{
         Parser,
         common::build::{
-            Builder, COMPACTED, INTERRUPTED, cant_show, cap, capped, change, plan_item,
+            Builder, COMPACTED, INTERRUPTED, Sub, cant_show, cap, capped, change, plan_item,
         },
     },
     stats_panel::tool_gist,
 };
 
-/// A reader of Codex's: it keeps nothing of its own.
-pub(crate) struct Codex;
+/// A reader of Codex's: what it keeps of its subagents.
+#[derive(Default)]
+pub(crate) struct Codex {
+    /// A forked subagent's own thread, while its rollout is still the copy
+    /// of its parent's chat it begins with.
+    forked: Option<String>,
+    /// The threads spawn calls started, in order.
+    children: Vec<String>,
+}
 
 impl Parser for Codex {
     /// Read rollout line `line`.
     fn line(&mut self, b: &mut Builder, line: &Value) {
         let at = line["timestamp"].as_str().and_then(iso_ms);
         let p = &line["payload"];
+        if let Some(own) = &self.forked {
+            // Its own work begins with the first event of its own thread.
+            if p["thread_id"].as_str() != Some(own) {
+                return;
+            }
+            self.forked = None;
+        }
         match line["type"].as_str().unwrap_or_default() {
+            "session_meta"
+                if p["parent_thread_id"].is_string() && p["forked_from_id"].is_string() =>
+            {
+                self.forked = p["id"].as_str().map(str::to_owned);
+            }
+            "event_msg" if p["item"]["type"] == "SubAgentActivity" => self.activity(b, p),
             "response_item" => codex_item(b, p, at),
             "event_msg" => codex_event(b, p),
             "compacted" => {
@@ -42,6 +71,78 @@ impl Parser for Codex {
             }
             // session_meta, turn_context, world_state, token_usage_record:
             // Codex's bookkeeping.
+            _ => {}
+        }
+    }
+
+    /// Whole lines of subagent `child`'s own rollout.
+    fn subagent(&mut self, b: &mut Builder, child: &str, _call: &str, lines: &[u8]) {
+        let Some(&sub) = b.sub_of.get(child) else {
+            return;
+        };
+        let sub = &mut b.subs[sub];
+        sub.reader.feed(lines);
+        sub.changed = true;
+    }
+
+    fn subagents(&self) -> Vec<String> {
+        self.children.clone()
+    }
+}
+
+impl Codex {
+    /// A subagent's start or end, from `SubAgentActivity` event `p`: the
+    /// spawn call's card becomes its card, done when its turn completes.
+    ///
+    /// shortcut: only `started` and `completed` are read; a subagent sent
+    /// a further task shows done from its first turn on, until Codex is
+    /// seen telling that apart.
+    fn activity(&mut self, b: &mut Builder, p: &Value) {
+        let item = &p["item"];
+        let Some(child) = item["agent_thread_id"].as_str() else {
+            return;
+        };
+        let now = p["completed_at_ms"].as_u64();
+        match item["kind"].as_str() {
+            Some("started") => {
+                let call = item["id"].as_str().unwrap_or_default();
+                let Some(&(at, _)) = b.calls.get(call) else {
+                    return;
+                };
+                if b.sub_of.contains_key(child) {
+                    return;
+                }
+                let path = item["agent_path"].as_str().unwrap_or_default();
+                let title = path.rsplit('/').next().unwrap_or_default().to_owned();
+                let mut sub = Sub::new(at, Reader::new(AgentKind::Codex));
+                sub.span = now.map(|now| (now, now));
+                b.subs.push(sub);
+                b.sub_of.insert(child.to_owned(), b.subs.len() - 1);
+                self.children.push(child.to_owned());
+                b.items[at] = Item::Subagent {
+                    id: format!("agent:{call}"),
+                    title,
+                    items: Arc::default(),
+                    output: None,
+                };
+            }
+            Some("completed") => {
+                let Some(&sub) = b.sub_of.get(child) else {
+                    return;
+                };
+                let sub = &b.subs[sub];
+                let ms = now
+                    .zip(sub.span)
+                    .map(|(now, (from, _))| now.saturating_sub(from));
+                if let Item::Subagent { output, .. } = &mut b.items[sub.at] {
+                    let text = String::new();
+                    *output = Some(ToolOut {
+                        text,
+                        failed: false,
+                        ms,
+                    });
+                }
+            }
             _ => {}
         }
     }
@@ -124,15 +225,23 @@ fn codex_item(b: &mut Builder, p: &Value, at: Option<u64>) {
             b.push_call(call, at, item);
         }
         "function_call_output" | "custom_tool_call_output" => {
-            let Some(&(_, called)) = b.calls.get(&call) else {
+            let Some(&(i, called)) = b.calls.get(&call) else {
                 return;
             };
+            // A spawn's result comes at once: its card is done when its
+            // subagent is (`activity`).
+            if matches!(b.items[i], Item::Subagent { .. }) {
+                return;
+            }
             let (text, failed, ms) = outcome(&p["output"]);
             let ms = ms.or_else(|| at?.checked_sub(called?));
             let text = cap(text.trim_end());
             b.fill(&call, ToolOut { text, failed, ms });
         }
         "web_search_call" => codex_search(b, id, p),
+        // Agents' messages to each other: a subagent's task (sealed) and
+        // its answer, which its card shows.
+        "agent_message" => {}
         // A snapshot of the work tree, a compaction's encrypted summary.
         "ghost_snapshot" | "compaction" => {}
         kind => {
@@ -959,5 +1068,77 @@ mod tests {
             Some("x")
         );
         assert_eq!(js_str(r#"f({xcmd:"no"})"#, "cmd"), None);
+    }
+
+    /// A spawn and its subagent, as Codex 0.171 wrote them (trimmed): the
+    /// child's rollout begins with a copy of its parent's chat.
+    #[test]
+    fn a_spawned_agent_folds_under_its_call() {
+        let (parent, child) = ("01a21e70-27ee", "01a21e70-4063");
+        let spawn = item(
+            json!({ "type": "function_call", "id": "fc1", "name": "spawn_agent",
+            "namespace": "collaboration", "call_id": "call_s",
+            "arguments": "{\"task_name\":\"fruit\",\"message\":\"gAAAA\"}" }),
+        );
+        let activity = |kind: &str, id: &str, ms: u64| {
+            event(json!({ "type": "item_completed", "thread_id": parent,
+                "item": { "type": "SubAgentActivity", "id": id, "kind": kind,
+                    "agent_thread_id": child, "agent_path": "/root/fruit" },
+                "completed_at_ms": ms }))
+        };
+        let mut reader = Reader::new(AgentKind::Codex);
+        reader.feed(&rollout(&[
+            user("u1", &["Ask a subagent."]),
+            spawn.clone(),
+            activity("started", "call_s", 1_000),
+            item(json!({ "type": "function_call_output", "call_id": "call_s",
+                "output": "{\"task_name\":\"/root/fruit\"}" })),
+        ]));
+        assert_eq!(reader.subagents(), [child]);
+        let card = |reader: &Reader| match &reader.items()[1] {
+            Item::Subagent {
+                id,
+                title,
+                items,
+                output,
+            } => (id.clone(), title.clone(), items.len(), output.clone()),
+            other => panic!("not a subagent: {other:?}"),
+        };
+        assert_eq!(
+            card(&reader),
+            ("agent:call_s".into(), "fruit".into(), 0, None)
+        );
+
+        let own = rollout(&[
+            (
+                "session_meta",
+                json!({ "id": child, "forked_from_id": parent,
+                "parent_thread_id": parent }),
+            ),
+            ("session_meta", json!({ "id": parent })),
+            user("u1", &["Ask a subagent."]),
+            spawn,
+            event(json!({ "type": "turn_aborted", "reason": "interrupted" })),
+            event(json!({ "type": "thread_settings_applied", "thread_id": child })),
+            item(
+                json!({ "type": "agent_message", "author": "/root", "recipient": "/root/fruit",
+                "content": [{ "type": "input_text", "text": "Message Type: NEW_TASK" }] }),
+            ),
+            said("m1", "BANANA"),
+        ]);
+        reader.feed_subagent(child, "", &own);
+        let (.., items, output) = card(&reader);
+        assert_eq!((items, output), (1, None));
+
+        reader.feed(&rollout(&[
+            activity("completed", "subagent-completed-t2", 8_000),
+            item(
+                json!({ "type": "agent_message", "author": "/root/fruit", "recipient": "/root",
+                "content": [{ "type": "input_text", "text": "Payload:\nBANANA" }] }),
+            ),
+        ]));
+        let (.., output) = card(&reader);
+        assert_eq!(output.map(|o| (o.failed, o.ms)), Some((false, Some(7_000))));
+        assert_eq!(reader.items().len(), 2, "{:?}", reader.items());
     }
 }

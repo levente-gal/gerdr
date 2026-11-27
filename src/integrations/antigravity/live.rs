@@ -4,7 +4,9 @@
 //!
 //! No asks: Antigravity has no hook for the permissions it asks for, only
 //! `PreToolUse` on every call, and holding every call for the chat would
-//! ask where Antigravity doesn't.
+//! ask where Antigravity doesn't. Its input (`PreToolHookArgs`, agy 1.5.18)
+//! is the call and its step only, nothing of whether agy would ask; and
+//! Auto mode's own review decides some asks, which no rule read here could.
 
 use std::{
     io::{Read, Seek, SeekFrom},

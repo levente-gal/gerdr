@@ -4,6 +4,8 @@
 //! calls), `tool` (their results). Items are named by the message's place:
 //! assistant message ids repeat within a chat, and user messages have none.
 
+use std::sync::Arc;
+
 use serde_json::Value;
 
 use crate::{
@@ -22,17 +24,18 @@ pub(crate) struct Cursor;
 impl Parser for Cursor {
     /// Read the chat's messages, each named by its place.
     fn rows(&mut self, b: &mut Builder, rows: &mut dyn Iterator<Item = &Value>) {
-        rows.enumerate().for_each(|(n, row)| cursor_row(b, n, row));
+        rows.enumerate()
+            .for_each(|(n, row)| cursor_row(b, &format!("cursor{n}"), row));
     }
 }
 
-/// Read message `row`, the `n`th of the chat (see `chat::parse::snapshot`).
-fn cursor_row(b: &mut Builder, n: usize, row: &Value) {
+/// Read message `row`, named `key` by its place (see `chat::parse::snapshot`).
+fn cursor_row(b: &mut Builder, key: &str, row: &Value) {
     match row["role"].as_str().unwrap_or_default() {
         "user" => {
             let text = texts(&row["content"]);
             let text = text.trim();
-            let id = format!("cursor{n}");
+            let id = key.to_owned();
             if let Some(typed) = tag(text, "user_query") {
                 let text = typed.trim().to_owned();
                 if !text.is_empty() {
@@ -48,13 +51,10 @@ fn cursor_row(b: &mut Builder, n: usize, row: &Value) {
             }
         }
         "assistant" => {
-            let message = format!("cursor{n}");
             for (k, part) in row["content"].as_array().into_iter().flatten().enumerate() {
-                let id = format!("cursor{n}.{k}");
+                let id = format!("{key}.{k}");
                 match part["type"].as_str() {
-                    Some("text") => {
-                        b.answer(&message, id, None, part["text"].as_str().unwrap_or(""))
-                    }
+                    Some("text") => b.answer(key, id, None, part["text"].as_str().unwrap_or("")),
                     Some("reasoning") => b.thinking(id, part["text"].as_str().unwrap_or("")),
                     Some("tool-call") => cursor_call(b, part, id),
                     _ => {}
@@ -100,6 +100,29 @@ fn cursor_row(b: &mut Builder, n: usize, row: &Value) {
 fn cursor_call(b: &mut Builder, part: &Value, id: String) {
     let call = part["toolCallId"].as_str().map_or(id, str::to_owned);
     let args = &part["args"];
+    // A subagent whose own chat was read (`db`): its work under one card.
+    if let Some(rows) = part["subagent"].as_array() {
+        let input = match &args["arguments"] {
+            Value::Object(_) => &args["arguments"],
+            _ => args,
+        };
+        let title = (input["description"].as_str())
+            .or(input["subagent_type"].as_str())
+            .unwrap_or("Subagent");
+        let mut sub = Builder::default();
+        // Its items named apart from the chat's: folds go by them.
+        for (n, row) in rows.iter().enumerate() {
+            cursor_row(&mut sub, &format!("{call}/{n}"), row);
+        }
+        let item = Item::Subagent {
+            id: format!("agent:{call}"),
+            title: title.to_owned(),
+            items: Arc::new(sub.items),
+            output: None,
+        };
+        b.push_call(call, None, item);
+        return;
+    }
     // Plan mode hands its plan over; its file is named in the result.
     if part["toolName"] == "CreatePlan"
         && let Some(item) =

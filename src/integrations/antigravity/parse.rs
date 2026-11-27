@@ -4,7 +4,9 @@
 //! status, created_at, ...}`. The user's input (`USER_INPUT`), the model's
 //! turns (`PLANNER_RESPONSE`: thinking, its words, tool calls by name and
 //! arguments only), each call's result as a step of its own after it
-//! (`GENERIC`), in the order of the calls, and errors.
+//! (`GENERIC`), in the order of the calls, and errors. A plan (`/plan`) is
+//! a file written to the conversation's folder for the user to approve
+//! (`ArtifactMetadata.RequestFeedback`).
 //!
 //! A subagent (`invoke_subagent`, one call asks for one or more) is a
 //! conversation of its own, with its own transcript; the call's result
@@ -217,8 +219,22 @@ impl Antigravity {
         let name = call["name"].as_str().unwrap_or("tool");
         let args = &call["args"];
         let said = |v: &Value, key: &str| v[key].as_str().unwrap_or_default().to_owned();
+        let path = args["TargetFile"].as_str().or(args["Path"].as_str());
+        // agy 1.5.18 names it `write_file` (`Path`, `Content`).
+        let written = (args["CodeContent"].as_str()).or(args["Content"].as_str());
+        // A plan is an artifact written for the user to approve (`/plan`).
+        let plan = written.filter(|_| {
+            matches!(name, "write_to_file" | "write_file")
+                && args["ArtifactMetadata"]["RequestFeedback"] == true
+        });
+        if let Some(item) = plan.and_then(|plan| b.plan(id.clone(), path.map(str::to_owned), plan))
+        {
+            self.waiting.push_back(id.clone());
+            b.push_call(id, at, item);
+            return;
+        }
         let diff = match name {
-            "write_to_file" => Some(change("", &said(args, "CodeContent"))),
+            "write_to_file" | "write_file" => Some(change("", written.unwrap_or_default())),
             "replace_file_content" | "multi_replace_file_content" => Some(flat_edits(
                 (args["ReplacementChunks"].as_array())
                     .map_or(std::slice::from_ref(args), Vec::as_slice),
@@ -251,7 +267,7 @@ impl Antigravity {
                 taken: Vec::new(),
             });
         }
-        let item = edit_or_tool(id.clone(), args["TargetFile"].as_str(), diff, || {
+        let item = edit_or_tool(id.clone(), path, diff, || {
             let gist = (GIST_KEYS.iter().chain([&SUMMARY_KEY]))
                 .find_map(|k| args.get(*k).and_then(tool_gist))
                 .unwrap_or_default();
@@ -668,6 +684,38 @@ mod tests {
         );
         assert!(
             matches!(&items[1], Item::Edit { path, diff, .. } if path == "/w/o.rs" && diff.len() == 2)
+        );
+    }
+
+    /// agy 1.5.18 in `/plan`, trimmed from a real transcript: the plan
+    /// written as an artifact for review, its result, the model's words.
+    const PLAN: &str = r##"{"step_index":6,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-11-27T19:22:38Z","model":"gemini-4-hydrogen-high","tool_calls":[{"name":"write_file","args":{"ArtifactMetadata":{"RequestFeedback":true,"Summary":"Implementation plan to fix add.","UserFacing":true},"Content":"# Implementation Plan: Fix `add`\n\n## Proposed Changes\nReturn `a + b`.\n","Overwrite":true,"Path":"/h/.gemini/antigravity-cli/brain/546434b7-e8b8-4447-89ea-0446a615ef21/implementation_plan.md"}}]}
+{"step_index":7,"source":"MODEL","type":"GENERIC","status":"DONE","created_at":"2026-11-27T19:22:45Z","content":"Created At: 2026-11-27T21:22:45+02:00\nCompleted At: 2026-11-27T21:22:46+02:00\nCreated file."}
+{"step_index":8,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-11-27T19:22:46Z","content":"Please review the plan.","tool_calls":[{"name":"write_file","args":{"Content":"x\ny","Path":"/w/a.py"}}]}
+"##;
+
+    #[test]
+    fn a_plan_written_for_review_is_a_plan_card() {
+        let mut reader = Reader::new(AgentKind::Antigravity);
+        reader.feed(PLAN.as_bytes());
+        let items = reader.items();
+        let Item::Plan {
+            path, text, output, ..
+        } = &items[0]
+        else {
+            panic!("{:?}", items[0]);
+        };
+        assert!(
+            path.as_deref()
+                .unwrap()
+                .ends_with("/implementation_plan.md")
+        );
+        assert!(text.starts_with("# Implementation Plan"));
+        assert!(output.is_some(), "its result is its own");
+        assert!(matches!(&items[1], Item::Assistant { .. }));
+        assert!(
+            matches!(&items[2], Item::Edit { path, diff, .. } if path == "/w/a.py" && diff.len() == 2),
+            "a file written not for review is an edit"
         );
     }
 }

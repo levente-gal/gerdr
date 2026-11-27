@@ -3,6 +3,8 @@
 
 use std::path::{Path, PathBuf};
 
+use serde_json::{Value, json};
+
 /// A user's file gerdr changed, with what it held before (`None`: it
 /// wasn't there), for Undo (checklist D1).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -126,6 +128,60 @@ fn value_end(b: &[u8], mut i: usize) -> usize {
         }
     }
     i
+}
+
+/// `existing`, the text of a Claude-style settings file (its `"hooks"`
+/// keyed by event), with `command` run for each of `events` (with its
+/// timeout, in seconds), in place of any older gerdr's running
+/// `subcommand`, all else kept. Only `"hooks"` is written anew; text that
+/// isn't a settings object is an error.
+pub fn with_hooks(
+    existing: Option<&str>,
+    command: &str,
+    subcommand: &str,
+    events: &[(&str, u64)],
+) -> Result<String, String> {
+    let text = existing.filter(|t| !t.trim().is_empty());
+    let root: Value = match text {
+        Some(text) => serde_json::from_str(text).map_err(|err| err.to_string())?,
+        None => json!({}),
+    };
+    let old = (root.as_object().ok_or("not a JSON object")?)
+        .get("hooks")
+        .cloned();
+    let mut hooks = old.clone().unwrap_or_else(|| json!({}));
+    let by_event = hooks.as_object_mut().ok_or("\"hooks\" isn't an object")?;
+    for &(event, timeout) in events {
+        let groups = (by_event.entry(event))
+            .or_insert_with(|| json!([]))
+            .as_array_mut()
+            .ok_or_else(|| format!("\"{event}\" isn't a list"))?;
+        // A group left empty by taking gerdr's hook out goes too.
+        groups.retain_mut(|group| {
+            let Some(list) = group.get_mut("hooks").and_then(Value::as_array_mut) else {
+                return true;
+            };
+            let had = list.len();
+            list.retain(|hook| {
+                !(hook.get("command").and_then(Value::as_str))
+                    .is_some_and(|c| is_gerdr_command(c, subcommand))
+            });
+            list.len() == had || !list.is_empty()
+        });
+        let hook = json!({ "type": "command", "command": command, "timeout": timeout });
+        let mut group = json!({ "hooks": [hook] });
+        if !matches!(event, "SessionStart" | "Stop") {
+            group["matcher"] = "*".into();
+        }
+        groups.push(group);
+    }
+    match text {
+        Some(text) if old.as_ref() == Some(&hooks) => Ok(text.to_owned()),
+        Some(text) => with_key(text, "hooks", &hooks),
+        None => serde_json::to_string_pretty(&json!({ "hooks": hooks }))
+            .map(|text| text + "\n")
+            .map_err(|err| err.to_string()),
+    }
 }
 
 /// Put back what `changed` held before gerdr changed it.

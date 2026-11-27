@@ -1,19 +1,25 @@
 //! Codex. Its chats are rollouts, JSON lines under
-//! `~/.codex/sessions/<y>/<m>/<d>/`, read as they grow. It has no live
-//! hook: its word reaches gerdr only through its rollout and its screen.
+//! `~/.codex/sessions/<y>/<m>/<d>/`, read as they grow. Its hooks tell
+//! gerdr live what it does and ask the chat to allow a tool (`live`). Its
+//! subagents write rollouts of their own (`subagents.rs`).
 
 mod commands;
 pub(crate) mod find;
+mod live;
 mod parse;
 mod screen;
 mod stats;
+mod subagents;
 
 use std::{
     collections::HashSet,
     path::{Path, PathBuf},
 };
 
-use super::{Integration, ModelSwitch, Parser, Store};
+use super::{
+    Integration, ModelSwitch, Parser, Store,
+    common::{files::SubFiles, install::Changed},
+};
 use crate::{
     ai_work::{
         AgentKind, Chat,
@@ -21,7 +27,7 @@ use crate::{
         locate::{Found, Homes, Span},
         usage::Message,
     },
-    chat::{commands::Command, menu::Menu},
+    chat::{Source, commands::Command, menu::Menu, parse::Reader},
     scrollback::Styled,
 };
 
@@ -44,12 +50,34 @@ impl Integration for Codex {
         true
     }
 
+    fn hook_command(&self) -> Option<&'static str> {
+        Some(live::HOOK_COMMAND)
+    }
+
+    fn run_hook(&self) {
+        live::run_hook();
+    }
+
+    fn install_live(&self, home: &Path) -> Vec<Result<Option<Changed>, String>> {
+        live::install(home)
+    }
+
     fn store(&self) -> Option<Store> {
         Some(Store::Lines)
     }
 
     fn parser(&self) -> Box<dyn Parser> {
-        Box::new(parse::Codex)
+        Box::<parse::Codex>::default()
+    }
+
+    fn subagents(
+        &self,
+        chat: &Source,
+        reader: &mut Reader,
+        files: &mut SubFiles,
+        chunk: u64,
+    ) -> std::io::Result<()> {
+        subagents::read(chat, reader, files, chunk)
     }
 
     fn guesses(&self) -> bool {

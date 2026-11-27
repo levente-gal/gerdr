@@ -22,7 +22,7 @@ use crate::{
 };
 
 /// The rollouts in Codex date folder `day`.
-fn rollouts(day: &Path) -> Vec<PathBuf> {
+pub(super) fn rollouts(day: &Path) -> Vec<PathBuf> {
     let Ok(entries) = std::fs::read_dir(day) else {
         return Vec::new();
     };
@@ -75,6 +75,10 @@ pub(crate) fn codex_meta(first: &str) -> Option<Begun> {
         return None;
     }
     let payload = &line["payload"];
+    // A subagent's (`spawn_agent`), read under its parent's chat.
+    if payload["parent_thread_id"].is_string() {
+        return None;
+    }
     let id = payload["id"].as_str().or(payload["session_id"].as_str())?;
     let at = payload["timestamp"]
         .as_str()
