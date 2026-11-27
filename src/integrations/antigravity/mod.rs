@@ -8,6 +8,7 @@ pub(crate) mod find;
 pub(crate) mod live;
 mod parse;
 mod screen;
+mod stats;
 mod subagents;
 
 use std::{
@@ -25,6 +26,8 @@ use super::{
 use crate::{
     ai_work::{
         AgentKind, Chat,
+        context::Context,
+        usage::Message,
         locate::{Found, Homes, Span},
     },
     chat::{Source, commands::Command, menu::Menu, parse::Reader},
@@ -97,6 +100,18 @@ impl Integration for Antigravity {
     /// A transcript is in `brain/<id>/.system_generated/logs/`.
     fn id_in_path<'a>(&self, stem: &'a str, path: &'a Path) -> &'a str {
         find::id_of(path).unwrap_or(stem)
+    }
+
+    fn has_context(&self) -> bool {
+        true
+    }
+
+    fn context_in(&self, tail: &[u8]) -> Option<Context> {
+        stats::context(tail)
+    }
+
+    fn usage(&self, raw: &[u8]) -> Vec<Message> {
+        stats::usage(raw)
     }
 
     fn modes(&self) -> &'static [&'static str] {
