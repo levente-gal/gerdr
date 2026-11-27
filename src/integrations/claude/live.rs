@@ -10,7 +10,7 @@ use crate::{
     chat::live::{self, Answer, AskReply, QUESTION_WAIT, Question, QuestionOption, What},
     integrations::common::{
         hook,
-        install::{self, Changed, hook_command, is_gerdr_command, with_key},
+        install::{self, Changed, hook_command},
     },
     stats_panel::tool_gist,
 };
@@ -161,51 +161,9 @@ fn decision(answer: Answer, input: &Value) -> Option<String> {
 }
 
 /// `existing`, the text of `~/.claude/settings.json`, with `command` run
-/// for gerdr's events, in place of any older gerdr's, all else kept. Only
-/// `"hooks"` is written anew; text that isn't a settings object is an
-/// error.
+/// for gerdr's events (see `install::with_hooks`).
 pub fn merged(existing: Option<&str>, command: &str) -> Result<String, String> {
-    let text = existing.filter(|t| !t.trim().is_empty());
-    let root: Value = match text {
-        Some(text) => serde_json::from_str(text).map_err(|err| err.to_string())?,
-        None => json!({}),
-    };
-    let old = (root.as_object().ok_or("not a JSON object")?)
-        .get("hooks")
-        .cloned();
-    let mut hooks = old.clone().unwrap_or_else(|| json!({}));
-    let events = hooks.as_object_mut().ok_or("\"hooks\" isn't an object")?;
-    for (event, timeout) in EVENTS {
-        let groups = (events.entry(event))
-            .or_insert_with(|| json!([]))
-            .as_array_mut()
-            .ok_or_else(|| format!("\"{event}\" isn't a list"))?;
-        // A group left empty by taking gerdr's hook out goes too.
-        groups.retain_mut(|group| {
-            let Some(list) = group.get_mut("hooks").and_then(Value::as_array_mut) else {
-                return true;
-            };
-            let had = list.len();
-            list.retain(|hook| {
-                !(hook.get("command").and_then(Value::as_str))
-                    .is_some_and(|c| is_gerdr_command(c, HOOK_COMMAND))
-            });
-            list.len() == had || !list.is_empty()
-        });
-        let hook = json!({ "type": "command", "command": command, "timeout": timeout });
-        let mut group = json!({ "hooks": [hook] });
-        if !matches!(event, "SessionStart" | "Stop") {
-            group["matcher"] = "*".into();
-        }
-        groups.push(group);
-    }
-    match text {
-        Some(text) if old.as_ref() == Some(&hooks) => Ok(text.to_owned()),
-        Some(text) => with_key(text, "hooks", &hooks),
-        None => serde_json::to_string_pretty(&json!({ "hooks": hooks }))
-            .map(|text| text + "\n")
-            .map_err(|err| err.to_string()),
-    }
+    install::with_hooks(existing, command, HOOK_COMMAND, &EVENTS)
 }
 
 #[cfg(test)]
