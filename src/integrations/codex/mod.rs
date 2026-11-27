@@ -1,6 +1,7 @@
 //! Codex. Its chats are rollouts, JSON lines under
 //! `~/.codex/sessions/<y>/<m>/<d>/`, read as they grow. Its hooks tell
-//! gerdr live what it does and ask the chat to allow a tool (`live`).
+//! gerdr live what it does and ask the chat to allow a tool (`live`). Its
+//! subagents write rollouts of their own (`subagents.rs`).
 
 mod commands;
 pub(crate) mod find;
@@ -8,13 +9,17 @@ mod live;
 mod parse;
 mod screen;
 mod stats;
+mod subagents;
 
 use std::{
     collections::HashSet,
     path::{Path, PathBuf},
 };
 
-use super::{Integration, ModelSwitch, Parser, Store, common::install::Changed};
+use super::{
+    Integration, ModelSwitch, Parser, Store,
+    common::{files::SubFiles, install::Changed},
+};
 use crate::{
     ai_work::{
         AgentKind, Chat,
@@ -22,7 +27,7 @@ use crate::{
         locate::{Found, Homes, Span},
         usage::Message,
     },
-    chat::{commands::Command, menu::Menu},
+    chat::{Source, commands::Command, menu::Menu, parse::Reader},
     scrollback::Styled,
 };
 
@@ -62,7 +67,17 @@ impl Integration for Codex {
     }
 
     fn parser(&self) -> Box<dyn Parser> {
-        Box::new(parse::Codex)
+        Box::<parse::Codex>::default()
+    }
+
+    fn subagents(
+        &self,
+        chat: &Source,
+        reader: &mut Reader,
+        files: &mut SubFiles,
+        chunk: u64,
+    ) -> std::io::Result<()> {
+        subagents::read(chat, reader, files, chunk)
     }
 
     fn guesses(&self) -> bool {
