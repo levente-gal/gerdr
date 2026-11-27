@@ -35,7 +35,10 @@ How to work, every time:
   there), and record each decision marked `ADR: yes` in the decision log
   as `docs/adr/NNNN-<slug>.md` there: the next free number, a `# <title>`
   heading, one to three sentences on the context, the choice and why, and
-  a last line `Source: {{feature.slug}} D<n>`. Skip those already there.
+  a last line `Source: {{feature.slug}} D<n>`. Where the repository's
+  `GLOSSARY-MAP.md` maps the code to a context with its own glossary, its
+  terms and decisions go there instead (`<context>/GLOSSARY.md`,
+  `<context>/docs/adr/`). Skip those already there.
   When a repository gets its first glossary or decision, add a short
   `## Project memory` section naming them to its guidance file (CLAUDE.md,
   else AGENTS.md), if it has none.

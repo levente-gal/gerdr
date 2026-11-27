@@ -960,6 +960,11 @@ pub fn open_prs(
 pub struct Ran {
     pub done: Vec<ShipDone>,
     pub prs: Vec<Pr>,
+    /// Decision records renamed before a push, as the base on origin had
+    /// their numbers since (`renumber`): key, from, to.
+    pub renumbered: Vec<(String, String, String)>,
+    /// The code's patch-id after those renames, when it could be read.
+    pub patch: Option<String>,
 }
 
 /// Run `actions` of `feature` that go through origin, at unix seconds
@@ -1008,6 +1013,16 @@ pub fn run_steps(
                 let Some(r) = repo_of(repo) else {
                     return (ran, Some(missing()));
                 };
+                match renumber(r) {
+                    Ok(moves) => {
+                        let moved = moves.into_iter().map(|(f, t)| (repo.clone(), f, t));
+                        ran.renumbered.extend(moved);
+                        if !ran.renumbered.is_empty() {
+                            ran.patch = patch::read(feature).ok().map(|r| r.patch);
+                        }
+                    }
+                    Err(why) => return (ran, Some(why)),
+                }
                 match push(r, &branch, feature.rebased_since_push(repo)) {
                     Ok(sha) => ran.done.push(done(repo, ShipStep::Push, Some(sha), None)),
                     Err(why) => {
@@ -1637,6 +1652,57 @@ pub fn summary_text(feature: &Feature) -> Option<String> {
 /// HEAD alone; guarded again after. With `lease`, it replaces what origin
 /// has, as long as that is what was last fetched: after a rebase. The commit
 /// pushed.
+/// Rename the decision records `repo`'s branch adds whose number its base
+/// on origin took since (`memory::adr_moves`, origin fetched first), in one
+/// commit on the branch: its pull request then has them free. The renames
+/// made, none when nothing clashed; a failure undoes them.
+fn renumber(repo: &Repo) -> Result<Vec<(String, String)>, String> {
+    let dir = &repo.worktree;
+    if let Err(failed) = git_ops::fetch_branch(dir, "origin", &repo.base) {
+        // origin's base as last fetched still serves.
+        tracing::warn!(
+            "fetching {} into {}: {}",
+            repo.base,
+            dir.display(),
+            failed.why
+        );
+    }
+    let base = format!("origin/{}", repo.base);
+    let moves = super::memory::adr_moves(dir, &base, "HEAD");
+    if moves.is_empty() {
+        return Ok(moves);
+    }
+    let mut paths: Vec<&str> = Vec::new();
+    let mut went = Ok(String::new());
+    for (from, to) in &moves {
+        went = git(dir, &["mv", from, to]);
+        if went.is_err() {
+            break;
+        }
+        paths.extend([from.as_str(), to.as_str()]);
+    }
+    if went.is_ok() {
+        let mut commit = vec!["commit", "-q", "-m", RENUMBERED, "--"];
+        commit.extend(&paths);
+        went = git(dir, &commit);
+    }
+    let Err(why) = went else {
+        return Ok(moves);
+    };
+    for pair in paths.chunks(2).rev() {
+        if let Err(undo) = git(dir, &["mv", pair[1], pair[0]]) {
+            tracing::warn!("undoing a rename in {}: {undo}", dir.display());
+        }
+    }
+    let key = repo.key();
+    Err(format!(
+        "Couldn't renumber the decision records of {key}: {why}"
+    ))
+}
+
+/// The commit message of `renumber`'s renames.
+const RENUMBERED: &str = "Renumber decision records whose number the base took since";
+
 fn push(repo: &Repo, branch: &str, lease: bool) -> Result<String, String> {
     let head = git(&repo.worktree, &["rev-parse", "HEAD"])?;
     let head = head.trim().to_owned();
@@ -1863,9 +1929,7 @@ pub fn squash(feature: &Feature, trees: &[(String, PathBuf)], msg: &str) -> Squa
                 &["rev-parse", "--path-format=absolute", "--git-common-dir"],
             )?;
             let _turn = git_ops::Turn::take(Path::new(common.trim()), "the squash");
-            // shortcut: only a squash renumbers; a pull request's
-            // decision records go as numbered, a clash there fixed by hand.
-            let moves = super::memory::adr_moves(dir, &branch);
+            let moves = super::memory::adr_moves(dir, "HEAD", &branch);
             git_ops::squash_commit(dir, &branch, msg, &moves).map_err(|failed| {
                 match failed.failure {
                     git_ops::Failure::Conflict(files) if !files.is_empty() => {
@@ -2054,6 +2118,31 @@ esac
         std::fs::remove_file(t.0.join("gh.log")).unwrap();
         assert_eq!(open_prs(&f, &check.actions, &gh).unwrap(), prs);
         assert_eq!(gh_log(&t), "");
+    }
+
+    #[test]
+    fn a_push_renumbers_a_decision_record_whose_number_origin_took() {
+        let t = Temp::new();
+        let f = feature_over(&t, &["api"], &[]);
+        origins(&t, &f);
+        let (main, tree) = (f.repos[0].main.clone(), wt(&f, "api"));
+        std::fs::create_dir_all(tree.join("docs/adr")).unwrap();
+        commit(&tree, "docs/adr/0001-csv.md", "csv");
+        assert!(renumber(&f.repos[0]).unwrap().is_empty());
+        // Another feature shipped its 0001 since.
+        std::fs::create_dir_all(main.join("docs/adr")).unwrap();
+        commit(&main, "docs/adr/0001-tax.md", "tax");
+        run(&main, &["push", "-q", "origin", "main"]);
+        assert_eq!(
+            renumber(&f.repos[0]).unwrap(),
+            [("docs/adr/0001-csv.md".into(), "docs/adr/0002-csv.md".into())]
+        );
+        let files = run(&tree, &["show", "--name-status", "--format=%s", "HEAD"]);
+        assert_eq!(
+            files.trim(),
+            format!("{RENUMBERED}\n\nR100\tdocs/adr/0001-csv.md\tdocs/adr/0002-csv.md")
+        );
+        assert!(renumber(&f.repos[0]).unwrap().is_empty());
     }
 
     #[test]

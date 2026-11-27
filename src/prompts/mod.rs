@@ -14,7 +14,7 @@ pub fn builtin(name: &str) -> Option<(&'static str, u32)> {
         "plan-review" => (include_str!("../../assets/prompts/plan-review.md"), 3),
         "plan-review-back" => (include_str!("../../assets/prompts/plan-review-back.md"), 1),
         "plan-final" => (include_str!("../../assets/prompts/plan-final.md"), 1),
-        "build" => (include_str!("../../assets/prompts/build.md"), 12),
+        "build" => (include_str!("../../assets/prompts/build.md"), 13),
         "ai-review" => (include_str!("../../assets/prompts/ai-review.md"), 7),
         "pr-review" => (include_str!("../../assets/prompts/pr-review.md"), 2),
         "fix-plan" => (include_str!("../../assets/prompts/fix-plan.md"), 3),

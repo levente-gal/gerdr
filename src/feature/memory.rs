@@ -90,11 +90,13 @@ pub fn next_adr(dir: &Path) -> u32 {
         .map_or(1, |n| n + 1)
 }
 
-/// The renames that keep the decision records `branch` adds to
-/// `docs/adr/` from taking a number that `dir`'s HEAD has since (another
-/// feature shipped one): each (from, to), to the next free numbers. None
-/// when nothing clashes, or git couldn't say.
-pub fn adr_moves(dir: &Path, branch: &str) -> Vec<(String, String)> {
+/// The renames that keep the decision records `branch` adds since `base`
+/// (refs, in repository `dir`) from taking a number `base` has, as
+/// another feature shipped one: each (from, to), to the next free numbers
+/// in its folder. Each `docs/adr/` counts, a context's own
+/// (`src/ordering/docs/adr/`) too. None when nothing clashes, or git
+/// couldn't say.
+pub fn adr_moves(dir: &Path, base: &str, branch: &str) -> Vec<(String, String)> {
     let names = |args: &[&str]| -> Vec<String> {
         match git(dir, args) {
             Ok(out) => out.lines().map(str::to_owned).collect(),
@@ -104,45 +106,89 @@ pub fn adr_moves(dir: &Path, branch: &str) -> Vec<(String, String)> {
             }
         }
     };
-    let have = names(&["ls-tree", "--name-only", "HEAD", "docs/adr/"]);
-    let since = format!("HEAD...{branch}");
-    let added = names(&[
-        "diff",
-        "--name-only",
-        "--diff-filter=A",
-        &since,
-        "--",
-        "docs/adr/",
-    ]);
+    let since = format!("{base}...{branch}");
+    let added: Vec<String> = names(&["diff", "--name-only", "--diff-filter=A", &since])
+        .into_iter()
+        .filter(|p| adr_folder(p).is_some())
+        .collect();
+    let mut folders: Vec<&str> = added.iter().filter_map(|p| adr_folder(p)).collect();
+    folders.sort_unstable();
+    folders.dedup();
+    let mut have = Vec::new();
+    for folder in folders {
+        have.extend(names(&[
+            "ls-tree",
+            "--name-only",
+            base,
+            &format!("{folder}/"),
+        ]));
+    }
     renumber(&have, &added)
+}
+
+/// The `docs/adr` folder that decision record `path` (`…/docs/adr/0001-x.md`)
+/// is directly in, or none when it isn't one.
+fn adr_folder(path: &str) -> Option<&str> {
+    let (folder, name) = path.rsplit_once('/')?;
+    let is_adr = folder == "docs/adr" || folder.ends_with("/docs/adr");
+    (is_adr && adr_number(name).is_some()).then_some(folder)
 }
 
 /// `adr_moves` on the paths there (`have`) and those the branch adds.
 fn renumber(have: &[String], added: &[String]) -> Vec<(String, String)> {
-    let number = |path: &str| {
-        let name = path.strip_prefix("docs/adr/")?;
-        adr_number(name).filter(|_| !name.contains('/'))
-    };
-    let mut used: Vec<u32> = have.iter().filter_map(|p| number(p)).collect();
-    let mut ours: Vec<(u32, &String)> = (added.iter())
+    let number = |path: &str| adr_number(path.rsplit_once('/')?.1);
+    let mut ours: Vec<(&str, u32, &String)> = (added.iter())
         .filter(|p| !have.contains(p))
-        .filter_map(|p| Some((number(p)?, p)))
+        .filter_map(|p| Some((adr_folder(p)?, number(p)?, p)))
         .collect();
     ours.sort();
-    let mut next = (used.iter().chain(ours.iter().map(|(n, _)| n)).max()).map_or(1, |n| n + 1);
     let mut moves = Vec::new();
-    for (n, path) in ours {
-        if !used.contains(&n) {
-            used.push(n);
-            continue;
+    for folder in ours
+        .iter()
+        .map(|(f, ..)| *f)
+        .collect::<std::collections::BTreeSet<_>>()
+    {
+        let mine = || ours.iter().filter(|(f, ..)| *f == folder);
+        let mut used: Vec<u32> = (have.iter())
+            .filter(|p| adr_folder(p) == Some(folder))
+            .filter_map(|p| number(p))
+            .collect();
+        let top = used.iter().chain(mine().map(|(_, n, _)| n)).max();
+        let mut next = top.map_or(1, |n| n + 1);
+        for (_, n, path) in mine() {
+            if !used.contains(n) {
+                used.push(*n);
+                continue;
+            }
+            let name = &path[folder.len() + 1..];
+            let (_, rest) = name.split_once('-').unwrap_or_default();
+            moves.push(((*path).clone(), format!("{folder}/{next:04}-{rest}")));
+            next += 1;
         }
-        let (_, rest) = path["docs/adr/".len()..]
-            .split_once('-')
-            .unwrap_or_default();
-        moves.push((path.clone(), format!("docs/adr/{next:04}-{rest}")));
-        next += 1;
     }
     moves
+}
+
+/// The `docs/adr/` folders of repository `root`: its own, and each
+/// context's that its `GLOSSARY-MAP.md` links a glossary of
+/// (`(./src/ordering/GLOSSARY.md)` names `src/ordering/docs/adr/`).
+pub fn adr_dirs(root: &Path) -> Vec<PathBuf> {
+    let mut dirs = vec![root.join("docs/adr")];
+    let map = std::fs::read_to_string(root.join("GLOSSARY-MAP.md")).unwrap_or_default();
+    for link in map.split("](").skip(1) {
+        let Some((target, _)) = link.split_once(')') else {
+            continue;
+        };
+        let target = target.trim().trim_start_matches("./");
+        if let Some(context) = target.strip_suffix("GLOSSARY.md")
+            && !target.contains("..")
+            && !target.starts_with('/')
+        {
+            dirs.push(root.join(context).join("docs/adr"));
+        }
+    }
+    dirs.dedup();
+    dirs
 }
 
 fn adr_number(name: &str) -> Option<u32> {
@@ -350,6 +396,7 @@ mod tests {
             "docs/adr/0006-a.md",
             "docs/adr/0007-b.md",
             "docs/adr/README.md",
+            "src/billing/docs/adr/0001-eur.md",
         ]);
         // 0007 is taken, 0008 isn't, and a second 0008 of its own clashes too.
         let added = paths(&[
@@ -358,12 +405,18 @@ mod tests {
             "docs/adr/0008-vat.md",
             "docs/adr/old/0001-x.md",
             "docs/adr/0007-b.md",
+            "src/billing/docs/adr/0001-usd.md",
+            "src/ordering/docs/adr/0001-carts.md",
         ]);
         assert_eq!(
             renumber(&have, &added),
             [
                 ("docs/adr/0007-csv.md".into(), "docs/adr/0009-csv.md".into()),
                 ("docs/adr/0008-vat.md".into(), "docs/adr/0010-vat.md".into()),
+                (
+                    "src/billing/docs/adr/0001-usd.md".into(),
+                    "src/billing/docs/adr/0002-usd.md".into()
+                ),
             ]
         );
         assert!(renumber(&have, &paths(&["docs/adr/0008-tax.md"])).is_empty());
@@ -386,11 +439,25 @@ mod tests {
         run(&["switch", "-q", "-c", "feat"]);
         add("0002-csv.md");
         run(&["switch", "-q", "main"]);
-        assert!(adr_moves(&root, "feat").is_empty());
+        assert!(adr_moves(&root, "HEAD", "feat").is_empty());
         add("0002-tax.md");
         assert_eq!(
-            adr_moves(&root, "feat"),
+            adr_moves(&root, "HEAD", "feat"),
             [("docs/adr/0002-csv.md".into(), "docs/adr/0003-csv.md".into())]
+        );
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn a_glossary_map_names_its_contexts_decision_folders() {
+        let root = std::env::temp_dir().join(format!("gerdr-memory-dirs-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        assert_eq!(adr_dirs(&root), [root.join("docs/adr")]);
+        let map = "# Glossary Map\n\n- [Ordering](./src/ordering/GLOSSARY.md): orders\n- [Up](../x/GLOSSARY.md)\n- [Site](https://x.dev)\n";
+        std::fs::write(root.join("GLOSSARY-MAP.md"), map).unwrap();
+        assert_eq!(
+            adr_dirs(&root),
+            [root.join("docs/adr"), root.join("src/ordering/docs/adr")]
         );
         std::fs::remove_dir_all(&root).unwrap();
     }

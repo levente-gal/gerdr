@@ -351,18 +351,18 @@ impl Gerdr {
         // The code is read again first: a commit since the Ship check
         // would ship what no gate saw.
         self.feature_work(Some(busy), move |_| {
-            let (ran, failed) = match still_checked(&feature, patch.as_deref()) {
+            let (mut ran, failed) = match still_checked(&feature, patch.as_deref()) {
                 Err(why) => (ship::Ran::default(), Some(why)),
                 Ok(()) if prs.is_empty() => (ship::Ran::default(), None),
                 Ok(()) => ship::run_steps(&feature, &prs, "gh", feature::now()),
             };
             let result = match failed {
-                None => Ok(ran.prs),
-                Some(why) => Err((why, ran.prs)),
+                None => Ok(std::mem::take(&mut ran.prs)),
+                Some(why) => Err((why, std::mem::take(&mut ran.prs))),
             };
             Done::Shipped {
                 result,
-                ran: ran.done,
+                ran,
                 project,
                 slug,
                 patch,
@@ -631,9 +631,28 @@ impl Gerdr {
         patch: Option<&str>,
         squash: (&[Action], &str),
         pushed: Vec<String>,
-        ran: Vec<feature::ShipDone>,
+        ran: ship::Ran,
         result: Result<Vec<Pr>, (String, Vec<Pr>)>,
     ) {
+        // gerdr's own renames: the marks on the code before hold after.
+        let mut patch = patch.map(str::to_owned);
+        if let Some(feature) = self.feature_mut(project, slug)
+            && !ran.renumbered.is_empty()
+        {
+            let now = feature::now();
+            for (key, from, to) in &ran.renumbered {
+                let text =
+                    format!("Renumbered {from} to {to} in {key}: the base has its number since");
+                feature.log(now, text);
+            }
+            if let (Some(from), Some(to)) = (&patch, &ran.patch) {
+                feature.move_marks(from, to);
+                patch = Some(to.clone());
+            }
+            self.save_feature(project, slug);
+        }
+        let patch = patch.as_deref();
+        let ran = ran.done;
         // What ran is kept, however it ended.
         if let Some(feature) = self.feature_mut(project, slug)
             && !ran.is_empty()

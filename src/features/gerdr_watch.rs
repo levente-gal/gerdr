@@ -510,6 +510,11 @@ impl Gerdr {
     /// longer hold go, and the toast says so. The fixes Manual test asked
     /// for leave them, and Verify runs on them (see `Feature::keep_marks`).
     pub(crate) fn feature_code_is(&mut self, project: &str, slug: &str, patch: &str) {
+        // Shipping: its own renames are its to mark (`feature_shipped`),
+        // and it reads the code again once through.
+        if self.busy_with(project, slug, Job::Ship).is_some() {
+            return;
+        }
         let Some(feature) = self.feature_mut(project, slug) else {
             return;
         };
