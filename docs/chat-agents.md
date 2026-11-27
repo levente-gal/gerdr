@@ -4,7 +4,9 @@ What gerdr's chat view does for each agent CLI. This doc is partly
 generated. The `Caps` table is rendered from each agent's
 `integrations::of(kind).caps()`, and the launch table from the methods that
 start it; a test fails when either differs from the code. The rest was read
-from the code on 2026-11-27. Nothing here was tried in a live gerdr. How the
+from the code on 2026-11-27. Tried in a live gerdr on 2026-11-27 (Codex
+0.171): Codex's live events, Allow and Deny, its hooks trusted with no review
+screen, its subagent card, and its context. The rest wasn't tried live. How the
 agents are built is in `docs/agent-integrations.md`.
 
 Six agents have a chat: Claude Code, Codex, OpenCode, Cursor, pi and the
@@ -146,7 +148,9 @@ shared engine reads what they give. `<agent>/` below is any agent's folder.
 
 - **Codex:** its `request_user_input` questions get no card: no hook can
   answer them. A subagent's card shows its task name, not its prompt (Codex
-  keeps the prompt encrypted).
+  keeps the prompt encrypted). A running command shows twice while it runs:
+  the hook's call id (`exec-…`) isn't the rollout's, so its live row and its
+  transcript row don't join.
 - **Context:** agy shows what its last request sent, not the window: its
   steps name none. OpenCode knows the window only for models in its
   `models.json`.

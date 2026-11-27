@@ -242,8 +242,9 @@ fn codex_item(b: &mut Builder, p: &Value, at: Option<u64>) {
         // Agents' messages to each other: a subagent's task (sealed) and
         // its answer, which its card shows.
         "agent_message" => {}
-        // A snapshot of the work tree, a compaction's encrypted summary.
-        "ghost_snapshot" | "compaction" => {}
+        // A snapshot of the work tree, a compaction's encrypted summary, the
+        // tools the model is given.
+        "ghost_snapshot" | "compaction" | "additional_tools" => {}
         kind => {
             let text = cant_show(kind);
             b.push(Item::Note { id, text });

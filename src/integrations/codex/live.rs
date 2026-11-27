@@ -74,7 +74,14 @@ pub fn install(home: &Path) -> Vec<Result<Option<Changed>, String>> {
     });
     let trust = std::fs::read_to_string(&hooks_path)
         .map_err(|err| format!("{}: {err}", hooks_path.display()))
-        .and_then(|text| trusts(&hooks_path, &text, &command));
+        // Codex keys its trust by the file's real path, links followed.
+        .and_then(|text| {
+            trusts(
+                &hooks_path.canonicalize().unwrap_or(hooks_path),
+                &text,
+                &command,
+            )
+        });
     let config = trust.and_then(|trusts| {
         install::install(&dir.join("config.toml"), |text| trusted(text, &trusts))
     });
