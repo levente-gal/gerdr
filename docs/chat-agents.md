@@ -40,14 +40,14 @@ table by hand: run `the_chat_doc_says_what_caps_say` in
 | Finds the chat by folder and start time when herdr names none | — (needs herdr's name) | ✓ | ✓ | ✓ | ✓ | ✓ |
 | Earlier messages on ask | ✓ | ✓ | not needed (whole DB) | not needed (whole DB) | ✓ | ✓ |
 | Thinking, tool and edit-diff rows | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
-| Subagents folded into a card | ✓ (subagent files) | — | ✓ | — | — | ✓ |
-| Plan cards | ✓ `ExitPlanMode` and plans file | ✓ `<proposed_plan>` | — | ✓ `CreatePlan` | — | — |
-| Plan review tab with comments | ✓ | ✓ | — | ✓ | — | — |
-| How a review is sent back | deny with the comments | line naming a file | — | line naming a file | — | — |
-| A line typed on the plan menu leaves it first | not needed | ✓ Esc | — | ✓ `p` | — | — |
+| Subagents folded into a card | ✓ (subagent files) | — | ✓ | ✓ (each subagent's own `store.db`) | — (pi has none) | ✓ |
+| Plan cards | ✓ `ExitPlanMode` and plans file | ✓ `<proposed_plan>` | ✓ the Plan agent's answer | ✓ `CreatePlan` | — (pi has no plan mode) | ✓ `implementation_plan.md` written for review |
+| Plan review tab with comments | ✓ | ✓ | ✓ | ✓ | — | ✓ |
+| How a review is sent back | deny with the comments | line naming a file | line naming a file | line naming a file | — | line naming a file |
+| A line typed on the plan menu leaves it first | not needed | ✓ Esc | not needed (no plan menu) | ✓ `p` | — | not checked |
 | Live events (tool running, turn end) | hooks | — | TUI plugin | hooks | extension | hooks |
-| Allow/Deny from the chat | ✓ | — | ✓ | — | no asks (pi asks no permissions) | — (no permission hook) |
-| Native question cards (AskUserQuestion) | ✓ | — | — | — | — | — |
+| Allow/Deny from the chat | ✓ | — | ✓ | — (hooks can't allow) | no asks (pi asks no permissions) | — (hook can't tell an ask) |
+| Native question cards (AskUserQuestion, `question`) | ✓ | — | ✓ (through the plugin) | — | — | — |
 | Waiting panel (menu read off the screen) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | `/` menu, built-in commands | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | `/` menu, commands found on disk | commands, skills, plugins | prompts, skills (as `$name` mentions) | command dirs, `opencode.json` | `.cursor` and `.claude` commands, skills | prompts, skills (no extension commands) | skills, including plugins' |
@@ -56,7 +56,7 @@ table by hand: run `the_chat_doc_says_what_caps_say` in
 | Model picker | gerdr's list, types `/model id` | agent's own menu, mirrored | agent's own menu, mirrored | gerdr's list, types `/model id` | agent's own menu, mirrored | agent's own menu, mirrored |
 | Effort picker (Alt+Shift+E) | gerdr's list, types `/effort level` (low … max) | `/model`, then Enter on the current model: its effort step, mirrored | `/variants`, mirrored | — (the effort is part of the model's name) | `/thinking`, mirrored | `/effort` slider, mirrored as a list (← →) |
 | Mode switcher (Shift+Tab) | Auto / Manual / Edits / Plan | Build / Plan | Build / Plan, plus the user's own agents | Agent / Plan / Debug / Ask | — | Auto / Plan / Default / Edits |
-| Context "84k / 1M" | ✓ | ✓ | ✓ (no window: "context 76k") | ✓ | ✓ | ✓ (no window) |
+| Context "84k / 1M" | ✓ | ✓ | ✓ (window from `models.json`, else "context 76k") | ✓ | ✓ | ✓ (no window) |
 | Compact button (Alt+Shift+C) | `/compact` | `/compact` | `/compact` | `/summarize` | `/compact` | `/compact` |
 
 These work the same for all six: image paste, file attach, pinned prompt, the
@@ -122,8 +122,8 @@ shared engine reads what they give. `<agent>/` below is any agent's folder.
 | Finding by folder and start time | `guesses`, `find`, `find_pane` | `<agent>/find.rs` | `src/chat/source.rs`, `src/integrations/common/pick.rs` |
 | Earlier messages on ask | `store` (`Lines`) | | `src/chat/tail.rs` |
 | Thinking, tool and edit-diff rows | `Parser::line`, `Parser::rows` | `<agent>/parse.rs` | `src/integrations/common/build.rs` |
-| Subagents | `subagents`, `Parser::subagent`, `Parser::take_subagent` | `claude/subagents.rs`, `antigravity/subagents.rs`, `opencode/db.rs` | `src/integrations/common/files.rs` (`SubFiles`) |
-| Plan cards | `parser` (`Builder::plan`, `plan_item`) | `claude/parse.rs` (`ExitPlanMode`), `codex/parse.rs` (`proposed_plan`), `cursor/parse.rs` (`CreatePlan`) | `src/integrations/common/build.rs` |
+| Subagents | `subagents`, `Parser::subagent`, `Parser::take_subagent` | `claude/subagents.rs`, `antigravity/subagents.rs`, `opencode/db.rs`, `cursor/db.rs` | `src/integrations/common/files.rs` (`SubFiles`) |
+| Plan cards | `parser` (`Builder::plan`, `plan_item`) | `claude/parse.rs` (`ExitPlanMode`), `codex/parse.rs` (`proposed_plan`), `cursor/parse.rs` (`CreatePlan`), `opencode/parse.rs` (Plan agent), `antigravity/parse.rs` (`RequestFeedback`) | `src/integrations/common/build.rs` |
 | Plan review, and how it goes back | a live `Ask` with `plan` | `claude/live.rs` | `src/chat/plan_review.rs` (`send_plan_back`), `src/chat/view.rs` (`review_target`) |
 | A line on the plan menu leaves it first | `plan_menu` | `codex/screen.rs`, `cursor/screen.rs` | `src/herdr.rs` (`plan_menu_key`) |
 | Live events | `hook_command`, `run_hook`, `install_live` | `<agent>/live.rs`, `assets/opencode/gerdr-live/tui.js`, `assets/pi/gerdr-live.ts` | `src/chat/live.rs`, `src/integrations/common/hook.rs`, `src/integrations/common/install.rs` |
@@ -148,14 +148,16 @@ shared engine reads what they give. `<agent>/` below is any agent's folder.
   - It has no live events, so no tool-running row from hooks and no
     Allow/Deny. The chat has only its transcript and herdr's status.
   - It has no subagents.
-- **Context:** agy and OpenCode show what their last request sent, not the
-  window: agy's steps name none, and OpenCode's database doesn't keep it.
-- **Plan cards:** OpenCode, pi and agy have none. agy's `PLANNER_RESPONSE`
-  steps become plain rows, not plans.
-- **Cursor subagents:** each one is its own chat, and the hook's `agentId`
-  names it. It could be folded the way Claude's subagents are, but isn't yet.
+- **Context:** agy shows what its last request sent, not the window: its
+  steps name none. OpenCode knows the window only for models in its
+  `models.json`.
+- **Plan cards:** pi has none (no plan mode). OpenCode's plan is any answer of
+  its Plan agent that runs no tools, so a plain reply in Plan mode is a card
+  too.
 - **Allow/Deny:** Cursor, agy and Codex fall back to the screen-read waiting
-  panel.
-- **Claude-only:** question cards and prompt suggestions.
+  panel. Cursor's hooks can block a tool or force its own prompt, never allow
+  one. agy's `PreToolUse` input doesn't say whether agy would ask.
+- **Question cards:** Claude and OpenCode only. **Prompt suggestions:** Claude
+  only.
 - **Waiting panel:** it reads numbered menus marked `❯`, `›` or `>`. Its tests
   only use Claude menus, so other agents' approval menus may not read cleanly.
