@@ -726,7 +726,7 @@ impl Chat {
             return Ok(());
         };
         let now = files::with_wal(&self.source.path).map_err(|err| err.to_string())?;
-        if *stamped == Some(now) {
+        if *stamped == Some(now) && !kept.others_changed() {
             return Ok(());
         }
         let conn = crate::cursor_agents::open_read_only(&self.source.path)

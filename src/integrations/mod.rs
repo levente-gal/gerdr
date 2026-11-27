@@ -539,6 +539,12 @@ pub trait DbChat: Send {
     fn read(&mut self, id: &str, conn: &rusqlite::Connection) -> Result<(), String>;
     /// The rows, as the agent's `Parser::rows` takes them.
     fn rows(&self) -> Vec<Cow<'_, Value>>;
+    /// Whether what it reads beside its database changed since the last
+    /// read (Cursor's subagents, each in a database of its own): then it
+    /// is read again though its database is as it was.
+    fn others_changed(&self) -> bool {
+        false
+    }
 }
 
 /// Every agent, in the order the launcher offers them (`cli_agents`).
