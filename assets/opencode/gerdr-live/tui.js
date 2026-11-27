@@ -62,6 +62,31 @@ function shown(value) {
   return text.length > MAX_INPUT ? `${text.slice(0, MAX_INPUT)}…` : text;
 }
 
+// A question form's field as gerdr's question: the question tool puts the
+// question in `description`, its header in `title`.
+function question(field) {
+  return {
+    question: field.description ?? field.title ?? "",
+    header: field.title ?? "",
+    options: (field.options ?? []).map((o) => ({ label: o.label ?? o.value, description: o.description ?? "" })),
+    multi: field.type === "multiselect",
+  };
+}
+
+// gerdr's `answers` (by question, several picks joined by ", ") as the
+// form's answer (by field key).
+// shortcut: a pick whose label holds ", " splits in two; send the picks
+// apart if OpenCode labels turn out to have commas.
+function formAnswer(fields, answers) {
+  const answer = {};
+  for (const field of fields) {
+    const text = answers[question(field).question];
+    if (typeof text !== "string") continue;
+    answer[field.key] = field.type === "multiselect" ? text.split(", ") : text;
+  }
+  return answer;
+}
+
 function setup(api) {
   const pane = process.env.HERDR_PANE_ID;
   const path = socketPath();
@@ -73,6 +98,8 @@ function setup(api) {
   const names = new Map();
   // The asks told to gerdr, by request id: their session.
   const asks = new Map();
+  // The question forms told to gerdr, by form id: their session and fields.
+  const forms = new Map();
 
   // One connection, opened when there is something to say; a gone gerdr
   // just loses what is said till it listens again.
@@ -111,7 +138,8 @@ function setup(api) {
   }
 
   // gerdr's answer to an ask: once or reject; "pass" leaves it to the TUI.
-  function answer({ ask, reply }) {
+  function answer({ ask, reply, answers, message }) {
+    if (forms.has(ask)) return answerForm(ask, reply, answers, message);
     const sessionID = asks.get(ask);
     const decision = { allow: "once", deny: "reject" }[reply];
     if (!sessionID || !decision) return;
@@ -119,6 +147,25 @@ function setup(api) {
     const input = { sessionID, requestID: ask, decision };
     const permission = api.data?.session?.permission;
     const sent = permission?.reply ? permission.reply(input) : api.client?.permission?.reply(input);
+    Promise.resolve(sent).catch(() => {});
+  }
+
+  // gerdr's answer to a question form: its answers, keyed by each field's
+  // key as the question tool reads them; a deny cancels it.
+  function answerForm(formID, reply, answers, message) {
+    const form = forms.get(formID);
+    if (reply === "pass") return;
+    forms.delete(formID);
+    const input = { sessionID: form.sessionID, formID };
+    const calls = api.data?.session?.form ?? api.client?.session?.form;
+    let sent;
+    if (reply === "allow" && answers) {
+      input.answer = formAnswer(form.fields, answers);
+      sent = calls?.reply?.(input);
+    } else {
+      if (message) input.message = message;
+      sent = calls?.cancel?.(input);
+    }
     Promise.resolve(sent).catch(() => {});
   }
 
@@ -171,7 +218,24 @@ function setup(api) {
       if (!asks.delete(data.requestID)) return;
       send({ type: "ask_gone", ask: data.requestID });
     },
+    "form.created": (data) => {
+      const form = data.form;
+      if (form?.metadata?.kind !== "question" || !mine(form.sessionID)) return;
+      const fields = form.fields ?? [];
+      forms.set(form.id, { sessionID: form.sessionID, fields });
+      const questions = fields.map(question);
+      send({
+        type: "ask", ask: form.id, tool: "question", gist: firstLine(questions[0]?.question ?? ""),
+        input: shown(fields), questions,
+      });
+    },
+    "form.replied": formGone,
+    "form.cancelled": formGone,
   };
+
+  function formGone(data) {
+    if (forms.delete(data.id)) send({ type: "ask_gone", ask: data.id });
+  }
 
   function end(data, failed) {
     names.delete(data.id);

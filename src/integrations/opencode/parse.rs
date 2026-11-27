@@ -75,16 +75,28 @@ fn opencode_row(b: &mut Builder, row: &Value) {
                     .map(|(k, p)| (format!("{id}.{k}"), p))
                     .collect(),
             };
+            // The Plan agent's last step, words and no tools: its plan. It
+            // keeps no plan file and calls no tool to hand it over.
+            let plan = (data["agent"] == "plan" || data["mode"] == "plan")
+                && data["summary"] != true
+                && !parts.iter().any(|(_, p)| p["type"] == "tool");
+            let mut planned = Vec::new();
             for (pid, part) in parts {
                 match part["type"].as_str() {
                     // The summary a compaction made, noted where it was asked.
                     Some("text") if data["summary"] == true => {}
+                    Some("text") if plan => planned.push(part["text"].as_str().unwrap_or("")),
                     Some("text") => b.answer(id, pid, at, part["text"].as_str().unwrap_or("")),
                     Some("reasoning") => b.thinking(pid, part["text"].as_str().unwrap_or("")),
                     Some("tool") => opencode_tool(b, pid, part),
                     Some("compaction") => b.push(compacted(pid)),
                     _ => {}
                 }
+            }
+            let planned = planned.join("\n\n");
+            if !planned.trim().is_empty() {
+                let item = b.plan(format!("{id}:plan"), None, &planned);
+                b.push_some(item);
             }
             let error = &data["error"];
             if !error.is_null() {
@@ -647,5 +659,67 @@ mod tests {
         assert_eq!(first, read(&rows));
         let ids: Vec<&str> = first.iter().map(Item::id).collect();
         assert_eq!(ids, ["p1", "s1.0", "t1"]);
+    }
+
+    #[test]
+    fn the_plan_agents_last_words_are_its_plan() {
+        let tool = json!({ "type": "tool", "id": "t1", "name": "read",
+            "state": { "status": "completed", "input": { "filePath": "a.rs" }, "content": [] } });
+        let mut v1_plan = v1(
+            "m2",
+            "assistant",
+            &[(
+                "p2",
+                json!({ "type": "text", "text": "**Plan**\n\n1. Do it." }),
+            )],
+        );
+        v1_plan["data"]["mode"] = "plan".into();
+        let items = read(&[
+            v2(
+                "s1",
+                "assistant",
+                json!({ "agent": "plan", "content": [{ "type": "text", "text": "Looking." }, tool] }),
+            ),
+            v2(
+                "s2",
+                "assistant",
+                json!({ "agent": "plan", "content": [
+                    { "type": "reasoning", "text": "Done." },
+                    { "type": "text", "text": "**Implementation Plan**" },
+                    { "type": "text", "text": "- Stack: Rust." },
+                ]}),
+            ),
+            v2(
+                "s3",
+                "assistant",
+                json!({ "agent": "build", "content": [{ "type": "text", "text": "Built." }] }),
+            ),
+            v1_plan,
+        ]);
+        let shown: Vec<(&str, &str)> = (items.iter())
+            .map(|item| match item {
+                Item::Plan {
+                    id,
+                    text,
+                    path: None,
+                    ..
+                } => (id.as_str(), text.as_str()),
+                Item::Assistant { id, .. } | Item::Thinking { id, .. } | Item::Tool { id, .. } => {
+                    (id.as_str(), "")
+                }
+                other => panic!("{other:?}"),
+            })
+            .collect();
+        assert_eq!(
+            shown,
+            [
+                ("s1.0", ""),
+                ("t1", ""),
+                ("s2.0", ""),
+                ("s2:plan", "**Implementation Plan**\n\n- Stack: Rust."),
+                ("s3.0", ""),
+                ("m2:plan", "**Plan**\n\n1. Do it."),
+            ]
+        );
     }
 }
