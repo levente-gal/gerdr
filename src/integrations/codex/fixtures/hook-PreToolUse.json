@@ -1,0 +1,14 @@
+{
+  "session_id": "01a21e72-3835-7820-88e3-0bab9efd3aa8",
+  "turn_id": "01a21e72-3bd7-7f70-a1ee-41d5a763e4d7",
+  "transcript_path": "/home/u/.codex/sessions/2026/11/27/rollout-2026-11-27T21-18-51-01a21e72-3835-7820-88e3-0bab9efd3aa8.jsonl",
+  "cwd": "/home/u/proj",
+  "hook_event_name": "PreToolUse",
+  "model": "gpt-6.1-terra",
+  "permission_mode": "bypassPermissions",
+  "tool_name": "Bash",
+  "tool_input": {
+    "command": "echo hi > out.txt"
+  },
+  "tool_use_id": "exec-34390587-8b0f-42ec-88b5-5987b80b72e0"
+}

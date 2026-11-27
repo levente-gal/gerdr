@@ -1,9 +1,10 @@
 //! Codex. Its chats are rollouts, JSON lines under
-//! `~/.codex/sessions/<y>/<m>/<d>/`, read as they grow. It has no live
-//! hook: its word reaches gerdr only through its rollout and its screen.
+//! `~/.codex/sessions/<y>/<m>/<d>/`, read as they grow. Its hooks tell
+//! gerdr live what it does and ask the chat to allow a tool (`live`).
 
 mod commands;
 pub(crate) mod find;
+mod live;
 mod parse;
 mod screen;
 mod stats;
@@ -13,7 +14,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use super::{Integration, ModelSwitch, Parser, Store};
+use super::{Integration, ModelSwitch, Parser, Store, common::install::Changed};
 use crate::{
     ai_work::{
         AgentKind, Chat,
@@ -42,6 +43,18 @@ impl Integration for Codex {
 
     fn adds_dirs(&self) -> bool {
         true
+    }
+
+    fn hook_command(&self) -> Option<&'static str> {
+        Some(live::HOOK_COMMAND)
+    }
+
+    fn run_hook(&self) {
+        live::run_hook();
+    }
+
+    fn install_live(&self, home: &Path) -> Vec<Result<Option<Changed>, String>> {
+        live::install(home)
     }
 
     fn store(&self) -> Option<Store> {
