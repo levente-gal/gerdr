@@ -368,12 +368,19 @@ fn exec_fed(dir: &Path, args: &[&str], reach: Reach, input: Option<&[u8]>) -> Ou
     // block on a full pipe. A git that stops reading early says why itself.
     if let (Some(input), Some(mut stdin)) = (input, child.stdin.take()) {
         let input = input.to_vec();
-        let _ = std::thread::Builder::new()
+        let fed = std::thread::Builder::new()
             .name("git input".into())
             .spawn(move || {
                 use std::io::Write;
                 let _ = stdin.write_all(&input);
             });
+        // Unfed, it would answer for no input at all.
+        if let Err(err) = fed {
+            process::kill_group(process::group_of(&child), libc::SIGKILL);
+            let _ = child.wait();
+            let err = format!("git: couldn't feed it its input: {err}\n").into_bytes();
+            return finish(Vec::new(), err, None, None, false);
+        }
     }
     let stdout = Drain::new(child.stdout.take());
     let stderr = Drain::new(child.stderr.take());
