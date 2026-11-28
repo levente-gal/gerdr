@@ -769,14 +769,19 @@ impl Gerdr {
         let t3: Vec<String> = (stages.into_iter())
             .filter_map(|stage| self.t3_left_running(project, slug, stage))
             .collect();
-        if plan.remove_worktrees {
-            self.check_removing_after_ship(project, slug);
-        } else if plan.keep_workspace {
-            self.close_feature_tabs(project, slug);
-        } else {
-            self.close_shipped_now(project, slug);
+        // The retro's tab opens before the others close, its workspace kept:
+        // herdr ends a workspace with its last tab, and the retro's with it.
+        let open =
+            (self.feature_workspace(project, slug)).map_or(0, |w| self.workspaces[w].tabs.len());
+        let (retro, closes) = after_ship_closes(&plan, self.retro_due(project, slug));
+        if retro {
+            self.start_retro(project, slug, None);
         }
-        self.retro_after_ship(project, slug, plan.remove_worktrees);
+        match closes {
+            Closes::Worktrees => self.check_removing_after_ship(project, slug),
+            Closes::Tabs => self.close_feature_tabs(project, slug, open),
+            Closes::Workspace => self.close_shipped_now(project, slug),
+        }
         (!t3.is_empty()).then(|| t3.join("; "))
     }
 
@@ -1186,5 +1191,54 @@ fn hooked_text(key: &str, hooked: &ship::Hooked) -> String {
             "A commit hook changed {n} of the squash into {key} beyond layout: what went in isn't what was checked; look at {}",
             hooked.files.first().map_or("", String::as_str)
         ),
+    }
+}
+
+/// What goes once a feature ships: its worktrees, the tabs of its workspace
+/// or the workspace.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Closes {
+    Worktrees,
+    Tabs,
+    Workspace,
+}
+
+/// What goes once a feature ships by `plan`, and whether its retro starts
+/// first (`retro_due`: its project runs one as it ships). The retro runs in
+/// its worktrees and workspace: removed, it doesn't start; it keeps the
+/// workspace open.
+fn after_ship_closes(plan: &feature::ShipPlan, retro_due: bool) -> (bool, Closes) {
+    if plan.remove_worktrees {
+        (false, Closes::Worktrees)
+    } else if plan.keep_workspace || retro_due {
+        (retro_due, Closes::Tabs)
+    } else {
+        (false, Closes::Workspace)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_retro_due_as_it_ships_keeps_its_workspace_unless_the_worktrees_go() {
+        let plan = |keep_workspace, remove_worktrees| feature::ShipPlan {
+            keep_workspace,
+            remove_worktrees,
+            ..Default::default()
+        };
+        let closes = |p: &feature::ShipPlan, retro| after_ship_closes(p, retro);
+        assert_eq!(
+            closes(&plan(false, false), false),
+            (false, Closes::Workspace)
+        );
+        assert_eq!(closes(&plan(true, false), false), (false, Closes::Tabs));
+        // The retro needs the workspace: its tabs close, not it.
+        assert_eq!(closes(&plan(false, false), true), (true, Closes::Tabs));
+        assert_eq!(closes(&plan(true, false), true), (true, Closes::Tabs));
+        // The worktrees gone, no retro runs.
+        assert_eq!(closes(&plan(false, true), true), (false, Closes::Worktrees));
+        assert_eq!(closes(&plan(true, true), true), (false, Closes::Worktrees));
     }
 }

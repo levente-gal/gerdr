@@ -507,6 +507,19 @@ pub(super) fn phone_root(
     Ok((root, touched))
 }
 
+/// Like `phone_root`, for a linked project: the repositories it gets are
+/// named, its one too, as a linked project takes only those named.
+pub(super) fn link_root(
+    from: &Path,
+    search: &(Vec<PathBuf>, Vec<String>, Vec<(String, String)>),
+    others: &[PathBuf],
+    named: &[String],
+) -> Result<(layout::Root, Vec<String>), String> {
+    let (root, touched) = phone_root(from, search, others, named)?;
+    let touched = if root.multi { touched } else { named.to_vec() };
+    Ok((root, touched))
+}
+
 /// The file of `feature` waiting for the user's review: a stage's (see
 /// `doc_waiting`), or the fix plan its Build agent wrote.
 fn review_waiting(feature: &Feature) -> Option<DocFile> {
@@ -1150,6 +1163,47 @@ impl Gerdr {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_linked_project_of_one_repository_names_it() {
+        static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let base = std::env::temp_dir().join(format!("gerdr-link-root-{}-{n}", std::process::id()));
+        let dir = base.join("tools");
+        std::fs::create_dir_all(&dir).unwrap();
+        let git = |args: &[&str]| {
+            let ok = std::process::Command::new("git")
+                .args(["-c", "user.name=t", "-c", "user.email=t@t"])
+                .args(args)
+                .current_dir(&dir)
+                .output()
+                .unwrap()
+                .status
+                .success();
+            assert!(ok, "git {args:?}");
+        };
+        git(&["init", "-q", "-b", "main"]);
+        std::fs::write(dir.join("a"), "a").unwrap();
+        git(&["add", "a"]);
+        git(&["commit", "-q", "-m", "a"]);
+        let dir = dir.canonicalize().unwrap();
+        let search = (vec![dir.clone()], Vec::new(), Vec::new());
+        let named = vec!["tools".to_owned()];
+        // The home project takes its one repository unnamed ...
+        let (root, home) = phone_root(&dir, &search, &[], &named).unwrap();
+        assert!(!root.multi && home.is_empty());
+        // ... a linked one gets it named, as only what is named comes along.
+        let (root, linked) = link_root(&dir, &search, &[], &named).unwrap();
+        assert_eq!(linked, named);
+        assert_eq!(
+            root.repos
+                .iter()
+                .map(|r| r.name.as_str())
+                .collect::<Vec<_>>(),
+            ["tools"]
+        );
+        let _ = std::fs::remove_dir_all(&base);
+    }
 
     #[test]
     fn the_phone_presses_only_what_needs_no_desk() {
