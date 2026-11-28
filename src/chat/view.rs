@@ -1258,14 +1258,6 @@ fn blocks_text(blocks: &[DocBlock]) -> String {
     blocks.iter().map(block).collect::<Vec<_>>().join("\n\n")
 }
 
-/// The reply as one line: a line break typed into the pane would send it
-/// there and then.
-/// shortcut: a reply of lines goes as one; type it with bracketed paste per
-/// agent when someone needs the line breaks.
-fn one_line(draft: &str) -> String {
-    draft.split_whitespace().collect::<Vec<_>>().join(" ")
-}
-
 /// Whether a line typed into a pane, where herdr says `info` runs, goes to
 /// its agent: with its shell in front, it would run as a command.
 fn agent_in_front(info: &Result<ProcessInfo, String>) -> Result<(), String> {
@@ -2085,7 +2077,9 @@ impl Gerdr {
         let Some(chat) = chat_mut(&mut self.workspaces, pane_id) else {
             return;
         };
-        let line = files::reply(&one_line(&chat.draft), &chat.attached);
+        // Its line breaks stay: herdr pastes the text, and every agent
+        // turns paste mode on (probed 2026-11-28), so they don't send it.
+        let line = files::reply(&chat.draft, &chat.attached);
         if line.is_empty() {
             return;
         }
@@ -2258,7 +2252,66 @@ impl Gerdr {
         }
         let herdr = (self.session.herdr.as_mut()).ok_or("herdr isn't connected")?;
         agent_in_front(&herdr.process_info(pane_id))?;
-        herdr.send_agent_line(pane_id, line)
+        let socket = herdr.socket().to_path_buf();
+        let lines = self
+            .lines_sender()
+            .ok_or("gerdr couldn't start typing to agents")?;
+        (lines.send((socket, pane_id.to_owned(), line.to_owned())))
+            .map_err(|_| "gerdr stopped typing to agents".to_owned())
+    }
+
+    /// Where lines for agents are typed, set up the first time: off this
+    /// thread, as leaving a plan menu and waiting to press Enter would hold
+    /// up the compositor (`Herdr::send_agent_line`). One thread for every
+    /// pane keeps the lines to each in order.
+    fn lines_sender(&mut self) -> Option<std::sync::mpsc::Sender<(PathBuf, String, String)>> {
+        if self.chats.lines_tx.is_none() {
+            let (done_tx, done_rx) = channel::channel();
+            let inserted = self.loop_handle.insert_source(done_rx, |event, _, state| {
+                if let channel::Event::Msg((pane_id, line, sent)) = event {
+                    state.line_typed(pane_id, line, sent);
+                }
+            });
+            if let Err(err) = inserted {
+                tracing::warn!("typing to agents: {err}");
+                return None;
+            }
+            let (tx, rx) = std::sync::mpsc::channel::<(PathBuf, String, String)>();
+            let spawned =
+                (std::thread::Builder::new().name("agent lines".into())).spawn(move || {
+                    for (socket, pane, line) in rx {
+                        let sent = Herdr::on_socket(socket).send_agent_line(&pane, &line);
+                        // No loop to hear it: gerdr is stopping.
+                        if done_tx.send((pane, line, sent)).is_err() {
+                            return;
+                        }
+                    }
+                });
+            if let Err(err) = spawned {
+                tracing::warn!("typing to agents: {err}");
+                return None;
+            }
+            self.chats.lines_tx = Some(tx);
+        }
+        self.chats.lines_tx.clone()
+    }
+
+    /// Line `line`, typed to pane `pane_id`'s agent off this thread, as it
+    /// went: one typed is looked at for whether the agent took it.
+    fn line_typed(&mut self, pane_id: String, line: String, sent: Result<(), String>) {
+        let Err(why) = sent else {
+            if let Some(herdr) = self.session.herdr.as_mut() {
+                herdr.watch_line(&pane_id, &line);
+            }
+            return;
+        };
+        tracing::warn!("a line to the agent in pane {pane_id}: {why}");
+        // Its words aren't lost: back in its chat's draft, if that is empty.
+        if let Some(chat) = chat_mut(&mut self.workspaces, &pane_id).filter(|c| c.draft.is_empty())
+        {
+            chat.draft = line.into();
+        }
+        self.show_error(format!("Couldn't type to the agent: {why}"));
     }
 
     /// The model or effort menu pane `pane_id`'s agent of `kind` shows on
@@ -3406,7 +3459,6 @@ mod tests {
         assert_eq!(press(&mut chat, "Enter", '\r'), Some(ChatDo::Send));
         press(&mut chat, "Ctrl+Shift+Del", '\u{7f}');
         assert_eq!(chat.draft, "");
-        assert_eq!(one_line("fix it\n  and test\n"), "fix it and test");
     }
 
     /// Type `text` into `chat`, the `/` menu kept up after each key as

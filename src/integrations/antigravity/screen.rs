@@ -10,6 +10,10 @@ use crate::{
     scrollback::Styled,
 };
 
+/// The version of its CLI that gerdr's reading of its screen was checked
+/// on; `integrations::check_screens` says when the one installed differs.
+pub(crate) const SCREEN_ON: &str = "1.5.17";
+
 // shortcut: its words and marks are as the Antigravity CLI drew them (its
 // modes 1.5.15, its model menu 1.5.17); recheck them when it updates.
 /// The Antigravity CLI's: "auto · model · effort" at the right of its last

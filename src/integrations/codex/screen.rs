@@ -7,6 +7,10 @@ use crate::{
     scrollback::Styled,
 };
 
+/// The version of its CLI that gerdr's reading of its screen was checked
+/// on; `integrations::check_screens` says when the one installed differs.
+pub(crate) const SCREEN_ON: &str = "0.171.0";
+
 // shortcut: its words and marks are as Codex 0.171.0 drew them; recheck
 // them when it updates.
 /// Codex's: its default says nothing.

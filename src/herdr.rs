@@ -1139,7 +1139,9 @@ impl Herdr {
     /// (`leave_plan_menu`). Cursor (2026.11.05, probed) keeps text and Enter
     /// that come together in its input box and runs nothing, and it reads
     /// them together however far apart they are sent while it is busy: see
-    /// `check_agent_lines`.
+    /// `check_agent_lines`. Line breaks in `text` don't send it: herdr pastes
+    /// it to an agent that turned paste mode on, as all do. Waits: the
+    /// compositor's thread hands it on (`Gerdr::lines_sender`).
     pub fn send_agent_line(&mut self, pane_id: &str, text: &str) -> Result<(), String> {
         self.leave_plan_menu(pane_id)?;
         self.call(
@@ -1148,15 +1150,20 @@ impl Herdr {
         )?;
         std::thread::sleep(ENTER_AFTER);
         self.send_keys(pane_id, &["Enter"])?;
-        self.sent_lines.insert(
-            pane_id.to_owned(),
-            SentLine {
-                text: text.to_owned(),
-                next: Instant::now() + LINE_CHECK,
-                tries: 0,
-            },
-        );
+        self.watch_line(pane_id, text);
         Ok(())
+    }
+
+    /// Look in a while whether the agent in pane `pane_id` took `text`,
+    /// just typed to it (`check_agent_lines`).
+    pub fn watch_line(&mut self, pane_id: &str, text: &str) {
+        let next = Instant::now() + LINE_CHECK;
+        let line = SentLine {
+            text: text.to_owned(),
+            next,
+            tries: 0,
+        };
+        self.sent_lines.insert(pane_id.to_owned(), line);
     }
 
     /// Leave the plan menu pane `pane_id` shows, if any, by its choice to

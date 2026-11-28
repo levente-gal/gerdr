@@ -6,6 +6,10 @@ use crate::{
     scrollback::Styled,
 };
 
+/// The version of its CLI that gerdr's reading of its screen was checked
+/// on; `integrations::check_screens` says when the one installed differs.
+pub(crate) const SCREEN_ON: &str = "1.6.0";
+
 // shortcut: its words and marks are as pi 1.6.0 drew them; recheck them
 // when it updates.
 /// pi's: "(anthropic) claude-opus-5-5 • medium" at the right of its last

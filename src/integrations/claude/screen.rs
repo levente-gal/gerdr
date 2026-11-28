@@ -3,6 +3,10 @@
 
 use crate::{integrations::SidePanel, scrollback::Styled};
 
+/// The version of its CLI that gerdr's reading of its screen was checked
+/// on; `integrations::check_screens` says when the one installed differs.
+pub(crate) const SCREEN_ON: &str = "2.1.332";
+
 // shortcut: its words and marks are as Claude Code 2.1.332 drew them;
 // recheck them when it updates.
 /// The mode Claude Code's `rows` (as `chat::mode::shown` gives them) show.

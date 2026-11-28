@@ -190,6 +190,10 @@ impl Integration for Claude {
         live::install(home)
     }
 
+    fn screen_on(&self) -> Option<&'static str> {
+        Some(screen::SCREEN_ON)
+    }
+
     fn command(&self) -> Option<&'static str> {
         Some("claude")
     }

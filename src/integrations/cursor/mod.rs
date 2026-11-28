@@ -183,6 +183,10 @@ impl Integration for Cursor {
         vec![live::install_hooks(home)]
     }
 
+    fn screen_on(&self) -> Option<&'static str> {
+        Some(screen::SCREEN_ON)
+    }
+
     fn command(&self) -> Option<&'static str> {
         Some("cursor-agent")
     }

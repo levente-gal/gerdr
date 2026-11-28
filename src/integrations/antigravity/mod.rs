@@ -45,6 +45,10 @@ impl Integration for Antigravity {
         "Antigravity"
     }
 
+    fn screen_on(&self) -> Option<&'static str> {
+        Some(screen::SCREEN_ON)
+    }
+
     fn command(&self) -> Option<&'static str> {
         Some("agy")
     }

@@ -665,9 +665,8 @@ fn agent_input(project: &str, slug: &str, pane: &str, line: &str, key: &str) -> 
     }
     let mut herdr = Herdr::on_socket(herdr::socket_path(&project.session));
     let sent = if !line.trim().is_empty() {
-        // A line break would go as Enter: one line it is.
-        let line = line.split_whitespace().collect::<Vec<_>>().join(" ");
-        herdr.send_agent_line(pane, &line)
+        // Line breaks stay: pasted, they don't send it (see `chat_send`).
+        herdr.send_agent_line(pane, line.trim())
     } else if key == "close" && !slug.is_empty() {
         herdr.pane_close(pane)
     } else if AGENT_KEYS.contains(&key)

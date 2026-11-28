@@ -38,6 +38,10 @@ impl Integration for Pi {
         "pi"
     }
 
+    fn screen_on(&self) -> Option<&'static str> {
+        Some(screen::SCREEN_ON)
+    }
+
     fn command(&self) -> Option<&'static str> {
         Some("pi")
     }

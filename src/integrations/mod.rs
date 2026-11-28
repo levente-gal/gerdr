@@ -375,6 +375,11 @@ pub trait Integration: Sync {
 
     // Starting it (`feature::agents`, `cli_agents`).
 
+    /// The version of its CLI that gerdr's reading of its screen was
+    /// checked on (`check_screens`); none for one gerdr doesn't read.
+    fn screen_on(&self) -> Option<&'static str> {
+        None
+    }
     /// The program that starts it, which is also its `[agents]` key
     /// (`claude`); none for one gerdr doesn't start.
     fn command(&self) -> Option<&'static str> {
@@ -559,6 +564,59 @@ pub const ALL: [&dyn Integration; 8] = [
     &plain::Plain,
 ];
 
+/// Look, off this thread, whether each agent CLI installed here is the
+/// version gerdr's reading of its screen was checked on (`screen_on`): one
+/// that updated may draw it otherwise, and its chat then misses its menus,
+/// modes and side answers without a word. Each that differs is a problem
+/// (checklist E3); one not installed is none.
+pub fn check_screens() {
+    let spawned = std::thread::Builder::new()
+        .name("agent versions".into())
+        .spawn(|| {
+            for agent in ALL {
+                let (Some(command), Some(on)) = (agent.command(), agent.screen_on()) else {
+                    continue;
+                };
+                let asked = std::process::Command::new(command)
+                    .arg("--version")
+                    .stdin(std::process::Stdio::null())
+                    .output();
+                let out = match asked {
+                    Ok(out) => out,
+                    Err(err) if err.kind() == std::io::ErrorKind::NotFound => continue,
+                    Err(err) => {
+                        tracing::warn!("asking {command} its version: {err}");
+                        continue;
+                    }
+                };
+                let said = String::from_utf8_lossy(&out.stdout);
+                match version_in(&said) {
+                    None => tracing::warn!("{command} --version said no version: {said:?}"),
+                    Some(now) if now != on => crate::problems::report(
+                        "agent versions",
+                        format!(
+                            "{} is {now}, but gerdr reads its screen as {on} drew it: its chat may \
+                         miss menus, modes or side answers until gerdr is updated for it",
+                            agent.label()
+                        ),
+                    ),
+                    Some(_) => {}
+                }
+            }
+        });
+    if let Err(err) = spawned {
+        tracing::warn!("checking the agents' versions: {err}");
+    }
+}
+
+/// The version an agent's `--version` says: its first word that starts
+/// with a digit, past a `v`, up to what isn't a digit or a dot.
+fn version_in(said: &str) -> Option<&str> {
+    let word = (said.split_whitespace().map(|w| w.trim_start_matches('v')))
+        .find(|w| w.starts_with(|c: char| c.is_ascii_digit()))?;
+    word.split(|c: char| !c.is_ascii_digit() && c != '.').next()
+}
+
 /// The agents a chat of no known agent is looked for as by its id, in
 /// order: the names of its files don't say whose it is.
 pub const BY_ID: [AgentKind; 3] = [AgentKind::Claude, AgentKind::Cursor, AgentKind::Codex];
@@ -594,6 +652,21 @@ pub fn by_command(command: &str) -> &'static dyn Integration {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_version_is_read_off_what_each_agent_says() {
+        let said = [
+            ("2.1.332 (Claude Code)\n", "2.1.332"),
+            ("codex-cli 0.171.0\n", "0.171.0"),
+            ("opencode v2.3.0\n", "2.3.0"),
+            ("2026.11.22-e9042b2\n", "2026.11.22"),
+            ("1.5.19\n", "1.5.19"),
+        ];
+        for (said, version) in said {
+            assert_eq!(super::version_in(said), Some(version), "{said}");
+        }
+        assert_eq!(super::version_in("no version here"), None);
+    }
+
     use super::*;
 
     #[test]

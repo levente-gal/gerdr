@@ -3,6 +3,10 @@
 
 use crate::integrations::{SidePanel, common::screen::CYCLE};
 
+/// The version of its CLI that gerdr's reading of its screen was checked
+/// on; `integrations::check_screens` says when the one installed differs.
+pub(crate) const SCREEN_ON: &str = "2026.11.22";
+
 // shortcut: its words are as Cursor 2026.11.22 drew them; recheck them when
 // it updates.
 /// Cursor's: its default says nothing.

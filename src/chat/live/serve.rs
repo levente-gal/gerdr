@@ -385,9 +385,14 @@ impl Gerdr {
     }
 
     /// Add gerdr's hooks to the agents installed here, once a run, unless
-    /// the user undid them: a toast says what changed, with Undo (D1).
+    /// the user undid them: a toast says what changed, with Undo (D1). Also
+    /// once a run: whether they are the versions gerdr reads.
     pub(crate) fn install_live_hooks(&mut self) {
-        if std::mem::replace(&mut self.chats.live.installed, true) || !self.settings.agent_hooks {
+        if std::mem::replace(&mut self.chats.live.installed, true) {
+            return;
+        }
+        crate::integrations::check_screens();
+        if !self.settings.agent_hooks {
             return;
         }
         let Some(home) = crate::home_dir() else {

@@ -10,6 +10,10 @@ use crate::{
     scrollback::Styled,
 };
 
+/// The version of its CLI that gerdr's reading of its screen was checked
+/// on; `integrations::check_screens` says when the one installed differs.
+pub(crate) const SCREEN_ON: &str = "2.3.0";
+
 // shortcut: its words and marks are as OpenCode 2.3.0 drew them; recheck
 // them when it updates.
 /// OpenCode's: the agent's name heads the line under the prompt, "Build ·

@@ -42,6 +42,10 @@ impl Integration for OpenCode {
         "OpenCode"
     }
 
+    fn screen_on(&self) -> Option<&'static str> {
+        Some(screen::SCREEN_ON)
+    }
+
     fn command(&self) -> Option<&'static str> {
         Some("opencode")
     }
