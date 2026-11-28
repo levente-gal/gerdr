@@ -185,12 +185,23 @@ impl Host {
         let (program, server_args) = agent.acp_server().ok_or("it has no ACP server")?;
         let homes = Homes::here().ok_or("no home folder")?;
         let cwd = std::env::current_dir().map_err(|err| format!("its folder: {err}"))?;
-        let mut child = Command::new(program)
+        let mut command = Command::new(program);
+        command
             .args(server_args)
             .current_dir(&cwd)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
+            .stderr(Stdio::piped());
+        // SAFETY: prctl only sets a flag of the child; it may run between
+        // fork and exec. The server ends with the host, however it ends
+        // (herdr closing the pane, a kill).
+        unsafe {
+            std::os::unix::process::CommandExt::pre_exec(&mut command, || {
+                libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM);
+                Ok(())
+            });
+        }
+        let mut child = command
             .spawn()
             .map_err(|err| format!("couldn't run `{program}`: {err}"))?;
         let (tx, rx) = mpsc::channel();
