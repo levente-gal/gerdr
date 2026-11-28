@@ -617,19 +617,29 @@ struct Lines {
     prev: Vec<u8>,
 }
 
-/// What the user said in `source`'s chat, oldest first, as the end of it
-/// (`CHAT_TAIL`) holds: read once, for the phone's agent page.
-pub fn said(source: Source) -> Result<Vec<String>, String> {
+/// `source`'s chat, as the end of it (`CHAT_TAIL`) holds, its subagents'
+/// work under their cards: read once, for the phone's agent page. Holding
+/// fewer than `want` items (big pasted images, long outputs), it is read
+/// further back once, `EARLIER` more.
+pub fn items(source: Source, want: usize) -> Result<Vec<Item>, String> {
+    /// How much further back a short chat is read.
+    const EARLIER: u64 = 3 * CHAT_TAIL;
     let mut chat = Chat::new(source);
     match chat.store {
         Store::Db { .. } => chat.read_rows()?,
-        Store::Lines(_) => chat.read().map_err(|err| err.to_string())?,
+        Store::Lines(_) => {
+            let read = |chat: &mut Chat| -> std::io::Result<()> {
+                chat.read()?;
+                if chat.items().len() < want {
+                    chat.chunk = EARLIER;
+                    chat.earlier()?;
+                }
+                chat.read_subagents()
+            };
+            read(&mut chat).map_err(|err| err.to_string())?;
+        }
     }
-    let said = chat.items().iter().filter_map(|item| match item {
-        Item::User { text, .. } => Some(text.clone()),
-        _ => None,
-    });
-    Ok(said.collect())
+    Ok(chat.items().to_vec())
 }
 
 impl Chat {
