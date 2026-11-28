@@ -18,6 +18,7 @@
 mod agent_chat;
 mod badge;
 mod canvas;
+mod cards;
 mod checkout;
 mod confirm;
 mod consts;

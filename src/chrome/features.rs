@@ -14,17 +14,17 @@ use std::{
 };
 
 use super::{
-    AGENT_ICON, BUTTON_PADDING, ButtonStyle, CHECKBOX_GAP, CHECKBOX_SIZE, Canvas, Check,
-    DIALOG_WIDTH, DOT, Dot, FieldSpot, ListBar, POPUP_RADIUS, Painter, Palette, QUIT_BUTTON_GAP,
-    QUIT_LINE_GAP, QUIT_PADDING, Rect, Rgb, SHADOW, Thumb, agent_icon, band, button_width, check,
-    checkbox_row, chevron_down, chevron_side, coverage, cross, detail_font_size, dialog_buttons,
-    field_text, focus_ring, font_size, footer_hint_spots, gutter_track, hint_strs, icon_sdf,
-    label_font_size, line, measure, measure_bold, measured_footer_height, mix, phys, physical,
-    quit_body, quit_button, quit_title, rect_px, segment, segment_tint, small_font_size,
-    status_dot, title_font_size, wrap_field_height,
+    AGENT_ICON, BUTTON_PADDING, ButtonStyle, CARD_RADIUS, CHECKBOX_GAP, CHECKBOX_SIZE, Canvas,
+    Check, DIALOG_WIDTH, DOT, Dot, FieldSpot, ListBar, POPUP_RADIUS, Painter, Palette,
+    QUIT_BUTTON_GAP, QUIT_LINE_GAP, QUIT_PADDING, Rect, Rgb, SHADOW, Thumb, agent_icon, band,
+    button_width, check, checkbox_row, chevron_down, chevron_side, coverage, cross,
+    detail_font_size, dialog_buttons, field_text, focus_ring, font_size, footer_hint_spots,
+    gutter_track, hint_strs, icon_sdf, label_font_size, line, measure, measure_bold,
+    measured_footer_height, mix, phys, physical, quit_body, quit_button, quit_title, rect_px,
+    segment, segment_tint, small_font_size, status_dot, title_font_size, wrap_field_height,
 };
 use super::{
-    Standing, code_mark,
+    Standing, cards, code_mark,
     doc_layout::{self, DOC_CODE_PAD, DocPiece},
     ellipsis, eye, flask, glyphs, magnifier, plan_review_mark,
     repos::draw_counted,
@@ -2156,7 +2156,8 @@ const REVIEW_BAR_W: i32 = 120;
 const REVIEW_BAR_H: i32 = 8;
 const REVIEW_LEFT_MIN: i32 = 60;
 const CARD_PAD: i32 = 12;
-const CARD_RADIUS: f32 = 8.0;
+/// The corner of the tab's column cards.
+const COLUMN_RADIUS: f32 = 8.0;
 /// How far in from a card's top and bottom its scrollbar runs.
 const BAR_INSET: i32 = 6;
 /// The card of work running under the header: a row's height, the room
@@ -2271,15 +2272,6 @@ const AGENT_PAD: i32 = 10;
 const FINDING_GAP: i32 = 6;
 /// The room inside the card of the user's comment on a finding.
 const COMMENT_PAD: i32 = 8;
-/// How much of the accent tints that card, as a comment's card in a diff.
-const COMMENT_TINT: f32 = 0.1;
-/// How thick a card's border is, logical pixels: a hairline.
-const CARD_BORDER: f32 = 1.0;
-/// How thick the border of an agent card waiting on the user is.
-const WAITS_BORDER: f32 = 2.0;
-/// How much of the warning colour tints the card of an agent that waits on
-/// the user, as a status pill's ground.
-const WAITS_TINT: f32 = 0.12;
 /// How far a check card's text stands right of its dot's left edge.
 const CHECK_DOT_ROOM: i32 = DOT + 8;
 /// How far a round card's lines under one thing it was asked go in.
@@ -2408,7 +2400,6 @@ pub const SHIP_ROUTES: [&str; 3] = ["Pull request", "Merge only", "Nothing"];
 const SHIP_STEP_INSET: i32 = 4;
 /// The room between the recap's figure tiles.
 const RECAP_TILE_GAP: i32 = 28;
-const AGENT_RADIUS: f32 = 6.0;
 /// A milestone's row, and the progress bar's height.
 fn milestone_row() -> i32 {
     body_line()
@@ -5626,63 +5617,11 @@ fn node_circle(slot: Rect) -> Rect {
     )
 }
 
-/// A card's frame on `c` at `rect`: a hairline border round the ground,
-/// as the agent and file cards have it. Gives the card's head row, inside
-/// its padding.
-/// The ground of the user's comment on a finding.
-fn comment_ground(p: &Palette) -> Rgb {
-    mix(p.background, p.accent, COMMENT_TINT)
-}
-
-/// The stripe down the left of that comment.
-fn comment_stripe(p: &Palette) -> Rgb {
-    p.accent
-}
-
-fn card_frame(c: &mut Canvas, rect: Rect, scale: f64, p: &Palette) -> Rect {
-    framed(
-        c,
-        rect,
-        scale,
-        (CARD_BORDER, p.border_variant, p.background),
-    )
-}
-
-/// The ground of the card of an agent that waits on the user.
-fn waits_ground(p: &Palette) -> Rgb {
-    mix(p.background, p.warning, WAITS_TINT)
-}
-
-/// The frame of the card of an agent that waits on the user: a border
-/// twice as thick in the warning colour round a ground tinted with it, so
-/// it shows from across the page.
-fn waits_frame(c: &mut Canvas, rect: Rect, scale: f64, p: &Palette) -> Rect {
-    framed(c, rect, scale, (WAITS_BORDER, p.warning, waits_ground(p)))
-}
-
-/// A card's frame on `c` at `rect`, its border `width` logical pixels in
-/// `border` round its `ground`. Gives the card's head row.
-fn framed(
-    c: &mut Canvas,
-    rect: Rect,
-    scale: f64,
-    (width, border, ground): (f32, Rgb, Rgb),
-) -> Rect {
-    let s = scale as f32;
-    let (x, y, w, h) = rect_px(rect, scale);
-    let b = (width * s).round().max(1.0);
-    c.rounded(x, y, w, h, AGENT_RADIUS * s, border);
-    c.rounded(
-        x + b,
-        y + b,
-        w - 2.0 * b,
-        h - 2.0 * b,
-        AGENT_RADIUS * s - b,
-        ground,
-    );
+/// An agent card's head row at `card`, inside its padding.
+fn agent_card_head(card: Rect) -> Rect {
     Rectangle::new(
-        (rect.loc.x + AGENT_PAD, rect.loc.y + AGENT_PAD).into(),
-        (rect.size.w - 2 * AGENT_PAD, agent_head()).into(),
+        (card.loc.x + AGENT_PAD, card.loc.y + AGENT_PAD).into(),
+        (card.size.w - 2 * AGENT_PAD, agent_head()).into(),
     )
 }
 
@@ -6544,7 +6483,7 @@ impl FeatureTabLayers {
                 }
                 // Along the card's top inside its edge, between its corners;
                 // still at the left unless the chrome moves fully.
-                let r = CARD_RADIUS.round() as i32;
+                let r = COLUMN_RADIUS.round() as i32;
                 let track = Rectangle::new(
                     at(card) + Point::from((r, 1)),
                     ((card.size.w - 2 * r).max(1), SWEEP_H).into(),
@@ -7092,13 +7031,13 @@ impl Painter {
         for place in columns.iter().flatten() {
             let (x, y, w, h) = rect_px(*place, scale);
             let b = s.round().max(1.0);
-            c.rounded(x, y, w, h, CARD_RADIUS * s, p.border_variant);
+            c.rounded(x, y, w, h, COLUMN_RADIUS * s, p.border_variant);
             c.rounded(
                 x + b,
                 y + b,
                 w - 2.0 * b,
                 h - 2.0 * b,
-                CARD_RADIUS * s - b,
+                COLUMN_RADIUS * s - b,
                 p.panel,
             );
         }
@@ -7160,9 +7099,9 @@ impl Painter {
         };
         let s = scale as f32;
         let (x, y, w, h) = rect_px(card, scale);
-        c.rounded(x, y, w, h, CARD_RADIUS * s, running_edge(p));
+        c.rounded(x, y, w, h, COLUMN_RADIUS * s, running_edge(p));
         let b = s.round().max(1.0);
-        let r = (CARD_RADIUS * s - b).max(0.0);
+        let r = (COLUMN_RADIUS * s - b).max(0.0);
         c.rounded(x + b, y + b, w - 2.0 * b, h - 2.0 * b, r, running_ground(p));
         let small = |c: &mut Canvas, text: &str, rect: Rect, color: Rgb| {
             let (tx, tend) = phys(rect, scale);
@@ -8025,23 +7964,12 @@ impl Painter {
                 self.code_line(c, rect, (text, &[]), ground, scale, p);
             }
             Piece::YourComment => {
-                let (x, y, w, h) = rect_px(rect, scale);
-                let r = AGENT_RADIUS * s;
-                c.rounded(x, y, w, h, r, comment_ground(p));
-                c.clipped(
-                    x as i32,
-                    y as i32,
-                    (2.0 * s).round().max(1.0) as i32,
-                    h as i32,
-                    |c| {
-                        c.rounded(x, y, w, h, r, comment_stripe(p));
-                    },
-                );
+                cards::your_words(c, rect, cards::comment_ground(p), scale, p);
             }
             Piece::FixGround => {
                 let (x, y, w, h) = rect_px(rect, scale);
                 let ground = mix(p.background, p.text, OUTPUT_GROUND);
-                c.rounded(x, y, w, h, AGENT_RADIUS * s, ground);
+                c.rounded(x, y, w, h, CARD_RADIUS * s, ground);
             }
             Piece::Milestone {
                 done,
@@ -8203,10 +8131,11 @@ impl Painter {
                 else {
                     return;
                 };
-                let head = match *waits {
-                    true => waits_frame(c, rect, scale, p),
-                    false => card_frame(c, rect, scale, p),
-                };
+                match *waits {
+                    true => cards::waits_frame(c, rect, scale, p),
+                    false => cards::card_frame(c, rect, scale, p),
+                }
+                let head = agent_card_head(rect);
                 let spots = (l.agent_picks.iter())
                     .find(|(s, ..)| s == stage)
                     .filter(|_| !picks.is_empty());
@@ -8400,7 +8329,8 @@ impl Painter {
                 else {
                     return;
                 };
-                let head = card_frame(c, rect, scale, p);
+                cards::card_frame(c, rect, scale, p);
+                let head = agent_card_head(rect);
                 let first = buttons
                     .iter()
                     .find_map(|i| l.page_buttons.get(*i).copied().flatten());
@@ -8449,12 +8379,12 @@ impl Painter {
                     }
                     return;
                 }
-                card_frame(c, rect, scale, p);
+                cards::card_frame(c, rect, scale, p);
                 // Inside the frame: the column cuts off what goes past it.
                 if card.selected {
                     let (x, y, w, h) = rect_px(rect, scale);
                     let (s, b) = (scale as f32, (2.0 * scale as f32).round());
-                    let r = AGENT_RADIUS * s;
+                    let r = CARD_RADIUS * s;
                     c.rounded(x, y, w, h, r, p.accent);
                     c.rounded(x + b, y + b, w - 2.0 * b, h - 2.0 * b, r - b, p.background);
                 }
@@ -8466,7 +8396,7 @@ impl Painter {
                         CardStripe::ToDecide => Standing::Yours.color(p),
                         CardStripe::Sent | CardStripe::Dismissed => p.muted,
                     };
-                    let inset = AGENT_RADIUS * s;
+                    let inset = CARD_RADIUS * s;
                     let (bar, edge) = ((3.0 * s).round(), (2.0 * s).round());
                     let high = (h - 2.0 * inset).max(0.0);
                     c.rounded(x + edge, y + inset, bar, high, bar / 2.0, colour);
@@ -8481,7 +8411,7 @@ impl Painter {
                 let Some(PageSection::Recap(card)) = view.page.sections.get(*k) else {
                     return;
                 };
-                card_frame(c, rect, scale, p);
+                cards::card_frame(c, rect, scale, p);
                 for &i in &card.buttons {
                     if let Some(r) = l.page_buttons.get(i).copied().flatten() {
                         self.page_button(c, view, i, at(r), scale, p);
@@ -8492,7 +8422,7 @@ impl Painter {
                 let Some(PageSection::ShipGroup(group)) = view.page.sections.get(*k) else {
                     return;
                 };
-                card_frame(c, rect, scale, p);
+                cards::card_frame(c, rect, scale, p);
                 for i in group.buttons() {
                     if let Some(r) = l.page_buttons.get(i).copied().flatten() {
                         self.page_button(c, view, i, at(r), scale, p);
@@ -8503,7 +8433,7 @@ impl Painter {
                 let Some(PageSection::Round(card)) = view.page.sections.get(*k) else {
                     return;
                 };
-                card_frame(c, rect, scale, p);
+                cards::card_frame(c, rect, scale, p);
                 for &i in &card.buttons {
                     if let Some(r) = l.page_buttons.get(i).copied().flatten() {
                         self.page_button(c, view, i, at(r), scale, p);
@@ -9536,7 +9466,7 @@ mod tests {
     #[test]
     fn a_waiting_agent_cards_words_read_on_its_tint_in_both_themes() {
         for p in [&ONE_DARK, &ONE_LIGHT_PAGE] {
-            let ground = waits_ground(p);
+            let ground = cards::waits_ground(p);
             for (what, colour) in [("status", p.warning), ("name and tail", p.text)] {
                 let ratio = contrast(colour, ground);
                 assert!(ratio >= 4.5, "{what} at {ratio:.2}:1");
@@ -11292,10 +11222,10 @@ mod tests {
     #[test]
     fn the_users_comment_on_a_finding_reads_in_both_themes() {
         for p in [&ONE_DARK, &ONE_LIGHT, &ONE_LIGHT_PAGE] {
-            let ground = comment_ground(p);
+            let ground = cards::comment_ground(p);
             let ratio = contrast(p.text, ground);
             assert!(ratio >= 4.5, "its words are {ratio:.2}:1");
-            let ratio = contrast(comment_stripe(p), ground);
+            let ratio = contrast(cards::comment_stripe(p), ground);
             assert!(ratio >= 3.0, "its stripe is {ratio:.2}:1");
         }
     }

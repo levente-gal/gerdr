@@ -287,6 +287,9 @@ pub(super) const BUTTON_RADIUS: f32 = 6.0;
 /// dialog's width.
 pub(super) const POPUP_RADIUS: f32 = 8.0;
 pub(super) const ROW_HIGHLIGHT_RADIUS: f32 = 4.0;
+/// Every card's corner (`chrome/cards.rs`): an agent's, a finding's, the
+/// user's words, a chat's waiting panel.
+pub(super) const CARD_RADIUS: f32 = 6.0;
 pub(super) const DIALOG_WIDTH: i32 = 560;
 
 /// The sidebar header's project name: the gap between it and its chevron,
