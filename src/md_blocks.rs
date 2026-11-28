@@ -140,6 +140,45 @@ impl Styled {
         }
     }
 
+    /// It as markdown again, its runs marked and its plain words escaped:
+    /// what the phone renders as HTML (`phone::chat_json`).
+    pub fn markdown(&self) -> String {
+        let escape = |text: &str| {
+            let mut out = String::with_capacity(text.len());
+            for c in text.chars() {
+                if r"\`*_[]<>&#|~!".contains(c) {
+                    out.push('\\');
+                }
+                out.push(c);
+            }
+            out
+        };
+        let mut out = String::new();
+        for (range, on) in spans(&self.text, &self.runs) {
+            let text = &self.text[range];
+            let marked = match on {
+                None => escape(text),
+                Some(Inline::Italic) => format!("*{}*", escape(text)),
+                Some(Inline::Bold) => format!("**{}**", escape(text)),
+                Some(Inline::Strike) => format!("~~{}~~", escape(text)),
+                Some(Inline::Link(url)) => format!("[{}](<{url}>)", escape(text)),
+                Some(Inline::Code) => {
+                    // A fence longer than any run of backticks in it.
+                    let longest = (text.split(|c| c != '`')).map(str::len).max().unwrap_or(0);
+                    let fence = "`".repeat(longest + 1);
+                    let pad = if text.starts_with('`') || text.ends_with('`') {
+                        " "
+                    } else {
+                        ""
+                    };
+                    format!("{fence}{pad}{text}{pad}{fence}")
+                }
+            };
+            out.push_str(&marked);
+        }
+        out
+    }
+
     /// `other` onto the end, its runs with it.
     pub fn append(&mut self, other: &Styled) {
         for (range, on) in spans(&other.text, &other.runs) {
@@ -715,6 +754,23 @@ fn rebase(blocks: &mut [DocBlock], dir: &Path) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn styled_words_go_back_to_markdown_escaped() {
+        let mut said = Styled::default();
+        said.push("a <b> *c* ", None);
+        said.push("<pre> `x`", Some(&Inline::Code));
+        said.push(" ", None);
+        said.push("bold", Some(&Inline::Bold));
+        said.push("site", Some(&Inline::Link("https://e.com/a b".into())));
+        assert_eq!(
+            said.markdown(),
+            r"a \<b\> \*c\* `` <pre> `x` `` **bold**[site](<https://e.com/a b>)"
+        );
+        let html = crate::md_preview::render(&said.markdown());
+        assert!(html.contains(">&lt;pre&gt; `x`</code>"), "{html}");
+        assert!(html.contains("a &lt;b&gt; *c*"), "{html}");
+    }
 
     fn para(text: &str) -> DocBlock {
         DocBlock::Para(text.into())

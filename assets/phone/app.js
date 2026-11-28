@@ -635,7 +635,9 @@ let depth = { pane: "", at: 0, more: false, loading: false };
 async function pane(p, s, id) {
   if (depth.pane !== id) depth = { pane: id, at: 0, more: false, loading: false };
   const d = await get(`/api/pane?${q({ p, s, pane: id, lines: DEPTHS[depth.at] })}`);
-  depth.more = d.more && depth.at < DEPTHS.length - 1;
+  // Its chat, as gerdr's chat view draws it, unless its screen was asked for.
+  const asChat = Array.isArray(d.chat) && paneView() === "chat";
+  depth.more = !asChat && d.more && depth.at < DEPTHS.length - 1;
   // TUIs pad lines to their width: on a phone those runs wrap into blank rows.
   const raw = d.text.replace(/\r\n/g, "\n").replace(/ {6,}/g, "   ")
     .replace(/([─━═▀▄])\1{29,}/g, (_, c) => c.repeat(30));
@@ -674,7 +676,8 @@ async function pane(p, s, id) {
   // Compact: the agent's own /compact (Cursor's /summarize), as gerdr's chat has.
   const compact = d.compact ? `<button type="button" class="compact" data-compact>Compact</button>` : "";
   const modes = group || model || context || compact ? `<div class="modes-row">${group}${context}${compact}${model}</div>` : "";
-  return { title: d.title ? `${d.label} · ${d.title}` : d.label, back: s ? href("f", p, s) : "#/", html: `${above}<div class="term-box"><pre class="term">${text}</pre>${working}</div>`, pane: true, since,
+  return { title: d.title ? `${d.label} · ${d.title}` : d.label, back: s ? href("f", p, s) : "#/", html: `${viewPick(d.chat)}${above}${asChat ? `<div class="chat">${chatHtml(d.chat)}${working}</div>`
+      : `<div class="term-box"><pre class="term">${text}</pre>${working}</div>`}`, pane: true, since,
     said: d.said || [], ask, askId: a?.ask || "", asking: !!a?.questions?.length, suggestion: d.suggestion || "",
     modes, modesKey: JSON.stringify([d.modes, d.mode, d.models, d.model, d.model_id, d.menu, d.context, d.efforts, d.effort, d.effort_menu, d.compact]),
     picker: d.picker || listMenu(), pickerKey: JSON.stringify(d.picker || listMenu()),
@@ -685,6 +688,43 @@ async function pane(p, s, id) {
       <div class="keys">${KEYS.map(([k, l, name]) => `<button data-key="${k}" aria-label="${name}">${l}</button>`).join("")}
         ${s ? `<button data-key="close" class="close" title="Close its tab, as on the desktop">Close</button>` : ""}</div>` };
 }
+
+// Chat or Screen: the viewer's pick, for every agent page.
+const paneView = () => { try { return localStorage.getItem("paneView") || "chat"; } catch { return "chat"; } };
+// The switch between them, for an agent whose chat gerdr reads.
+const viewPick = (chat) => !Array.isArray(chat) ? "" : `<div class="view-pick" role="group" aria-label="Show">${
+  [["chat", "Chat"], ["screen", "Screen"]].map(([v, l]) =>
+    `<button type="button" data-view="${v}" aria-pressed="${paneView() === v}">${l}</button>`).join("")}</div>`;
+// A step's output, its end only when long.
+const outHtml = (out) => !out ? "" : `<pre class="out${out.failed ? " failed" : ""}">${
+  out.cut ? `<span class="quiet">… ${out.cut} characters before this\n</span>` : ""}${esc(out.text)}</pre>`;
+// A step: one line, its output folded under it.
+const step = (it, head, body) => `<details class="step${it.out?.failed || it.failed ? " failed" : ""}" data-id="${esc(it.id)}">
+  <summary>${head}</summary>${body || `<p class="quiet small">No output yet.</p>`}</details>`;
+// A chat's items, as the server gives them (`chat_json` in phone.rs).
+function chatHtml(items) {
+  if (!items.length) return `<p class="quiet small">No messages yet.</p>`;
+  return items.map((it) => {
+    switch (it.kind) {
+      case "user": return `<div class="msg you">${esc(it.text)}</div>`;
+      case "assistant": return `<div class="msg agent doc">${it.html}</div>`;
+      case "thinking": return step(it, `<span class="quiet">Thinking</span>`, `<pre class="out">${esc(it.text)}</pre>`);
+      case "tool": return step(it, `<b>${esc(it.name)}</b> <code>${esc(it.gist)}</code>${it.out ? "" : ` <span class="sdot blink"></span>`}`, outHtml(it.out));
+      case "edit": return step(it, `<b>Edit</b> <code>${esc(it.path)}</code> <span class="add">+${it.added}</span> <span class="del">−${it.removed}</span>`,
+        `<pre class="out diff">${it.lines.map(([m, t]) => `<span class="${m === "+" ? "add" : m === "-" ? "del" : ""}">${esc(m + t)}</span>`).join("\n")}${
+          it.cut ? `\n<span class="quiet">… ${it.cut} more lines</span>` : ""}</pre>`);
+      case "plan": return `<div class="msg plan"><div class="what"><b>Plan</b>${it.path ? ` <code>${esc(it.path)}</code>` : ""}</div><div class="doc">${it.html}</div></div>`;
+      case "subagent": return step(it, `<b>Subagent</b> ${esc(it.title)} <span class="quiet">· ${it.steps} steps</span>`, outHtml(it.out));
+      default: return `<p class="note quiet small">${esc(it.text || "")}</p>`;
+    }
+  }).join("");
+}
+document.addEventListener("click", (e) => {
+  const b = e.target.closest("button[data-view]");
+  if (!b) return;
+  try { localStorage.setItem("paneView", b.dataset.view); } catch {}
+  render(false, true).then(() => window.scrollTo(0, document.body.scrollHeight));
+});
 
 // gerdr's list of an agent's models or efforts while it shows (Claude, Cursor):
 // `listFor` what the pane last offered, `listOpen` the list shown and its search.
@@ -897,6 +937,7 @@ function route() {
 
 // A fold is known by its title, so one added above it opens no other.
 function foldKey(d, seen) {
+  if (d.dataset.id) return d.dataset.id;
   const s = d.querySelector(":scope > summary");
   const k = (s?.querySelector(".name, h2, h3")?.firstChild?.textContent || s?.textContent || "").trim();
   const n = seen.get(k) || 0;
@@ -1419,7 +1460,7 @@ const headEl = document.querySelector("header");
 // first words, newest first, each before the one found after it.
 function findSaid(said) {
   saids = [];
-  const term = main.querySelector(".term");
+  const term = main.querySelector(".term, .chat");
   if (!term || !said.length) return;
   const nodes = [];
   let all = "";

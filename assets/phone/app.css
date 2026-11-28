@@ -232,6 +232,30 @@ a.row:active { background: var(--raised); }
   padding: 10px 12px; font: 12px/1.35 ui-monospace, "SF Mono", Menlo, monospace;
   white-space: pre-wrap; overflow-wrap: anywhere;
 }
+/* An agent's chat, as gerdr's chat view draws it: the user's words in a
+   bubble, the agent's as a doc, each step one line with its output folded. */
+.view-pick { display: flex; gap: 4px; margin: 0 0 10px; }
+.view-pick button { min-height: 34px; padding: 4px 14px; font-size: 14px; background: transparent; border-color: transparent; }
+.view-pick button[aria-pressed="true"] { background: var(--raised); border-color: var(--accent); font-weight: 650; }
+.chat { display: flex; flex-direction: column; gap: 8px; min-height: 60vh; padding-bottom: 10px; }
+.chat .msg { overflow-wrap: anywhere; }
+.chat .you { align-self: flex-end; max-width: 88%; background: var(--raised); border-radius: 14px 14px 4px 14px;
+  padding: 8px 12px; white-space: pre-wrap; }
+.chat .agent > :first-child { margin-top: 0; }
+.chat .agent > :last-child { margin-bottom: 0; }
+.chat .plan { background: var(--card); border: 1px solid var(--line-soft); border-radius: 10px; padding: 10px 12px; }
+.chat .note { text-align: center; margin: 0; }
+.chat .step { font-size: 13px; border-left: 2px solid var(--line); padding-left: 8px; }
+.chat .step.failed { border-left-color: var(--bad); }
+.chat .step summary { color: var(--quiet); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-height: 28px; line-height: 28px; }
+.chat .step summary b { color: var(--text); font-weight: 600; }
+.chat .step code { font: 12px ui-monospace, "SF Mono", Menlo, monospace; }
+.chat .out { margin: 4px 0 6px; padding: 8px 10px; max-height: 50vh; overflow: auto; background: var(--term-bg); color: var(--term-text);
+  border-radius: 8px; font: 12px/1.35 ui-monospace, "SF Mono", Menlo, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
+.chat .out.failed { color: var(--bad); }
+.chat .add { color: var(--ok); }
+.chat .del { color: var(--bad); }
+.chat .work-row { padding: 0; }
 /* Under a working agent's output: a blinking dot and its turn's clock. */
 .work-row { display: flex; align-items: center; gap: 6px; color: var(--accent); padding: 0 12px 10px; }
 .work-row .clock { font-variant-numeric: tabular-nums; }

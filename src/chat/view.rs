@@ -43,7 +43,7 @@ use crate::{
     herdr::{AgentInfo, AgentSession, AgentStatus, Herdr, ProcessInfo},
     integrations::{ModelSwitch, PickedFor, caps},
     key_table::{self, Binding},
-    md_blocks::{DocBlock, ItemMark},
+    md_blocks::{DocBlock, ItemMark, Styled},
     prepare::{self, Step},
     scroll::{Bounds, Motion, NOTCH_PX, Scroll},
     text_field::{self, TextField},
@@ -1208,11 +1208,22 @@ fn item_text(item: &Item) -> String {
 /// The agent's words as markdown again, near enough: what the transcript
 /// gave is parsed into blocks once, off the UI thread.
 fn blocks_text(blocks: &[DocBlock]) -> String {
+    blocks_as(blocks, &|text| text.text.clone())
+}
+
+/// The agent's words as markdown, their bold, code and links kept and the
+/// rest escaped: what the phone renders as HTML.
+pub(crate) fn blocks_markdown(blocks: &[DocBlock]) -> String {
+    blocks_as(blocks, &Styled::markdown)
+}
+
+/// `blocks` as markdown, each run of words written by `words`.
+fn blocks_as(blocks: &[DocBlock], words: &dyn Fn(&Styled) -> String) -> String {
     let block = |b: &DocBlock| match b {
         DocBlock::Heading { level, text } => {
-            format!("{} {}", "#".repeat(usize::from(*level)), text.text)
+            format!("{} {}", "#".repeat(usize::from(*level)), words(text))
         }
-        DocBlock::Para(text) => text.text.clone(),
+        DocBlock::Para(text) => words(text),
         DocBlock::Item { depth, mark, text } => {
             let mark = match mark {
                 ItemMark::Bullet => "- ".to_owned(),
@@ -1220,7 +1231,7 @@ fn blocks_text(blocks: &[DocBlock]) -> String {
                 ItemMark::Task(done) => format!("- [{}] ", if *done { 'x' } else { ' ' }),
                 ItemMark::Under => "  ".to_owned(),
             };
-            format!("{}{mark}{}", "  ".repeat(usize::from(*depth)), text.text)
+            format!("{}{mark}{}", "  ".repeat(usize::from(*depth)), words(text))
         }
         DocBlock::Code { lines, .. } => format!("```\n{}\n```", lines.join("\n")),
         DocBlock::Quote { alert, blocks } => {
@@ -1230,7 +1241,7 @@ fn blocks_text(blocks: &[DocBlock]) -> String {
                     true => format!("[!{}]\n", kind.title().to_uppercase()),
                     false => format!("[!{}] {title}\n", kind.title().to_uppercase()),
                 });
-            let text = head.unwrap_or_default() + &blocks_text(blocks);
+            let text = head.unwrap_or_default() + &blocks_as(blocks, words);
             (text.lines())
                 .map(|l| format!("> {l}").trim_end().to_owned())
                 .collect::<Vec<_>>()
@@ -1238,18 +1249,18 @@ fn blocks_text(blocks: &[DocBlock]) -> String {
         }
         DocBlock::Nested { depth, blocks } => {
             let indent = "  ".repeat(usize::from(*depth) + 1);
-            (blocks_text(blocks).lines())
+            (blocks_as(blocks, words).lines())
                 .map(|l| format!("{indent}{l}").trim_end().to_owned())
                 .collect::<Vec<_>>()
                 .join("\n")
         }
         DocBlock::Table { rows, .. } => {
-            let row = |cells: Vec<&str>| format!("| {} |", cells.join(" | "));
+            let row = |cells: Vec<String>| format!("| {} |", cells.join(" | "));
             let mut lines: Vec<String> = (rows.iter())
-                .map(|r| row(r.iter().map(|c| c.text.as_str()).collect()))
+                .map(|r| row(r.iter().map(words).collect()))
                 .collect();
             if let Some(head) = rows.first() {
-                lines.insert(1, row(vec!["---"; head.len()]));
+                lines.insert(1, row(vec!["---".to_owned(); head.len()]));
             }
             lines.join("\n")
         }
