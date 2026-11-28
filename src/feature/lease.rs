@@ -1202,12 +1202,7 @@ mod tests {
     }
 
     fn git(dir: &Path, args: &[&str]) -> String {
-        let out = crate::git::command(dir, args)
-            .env_remove("GIT_OPTIONAL_LOCKS")
-            .output()
-            .unwrap();
-        assert!(out.status.success(), "{args:?}: {out:?}");
-        String::from_utf8_lossy(&out.stdout).trim().to_owned()
+        crate::git_ops::tests::run(dir, args).trim().to_owned()
     }
 
     /// A repository with two commits, a detached worktree at the second and that

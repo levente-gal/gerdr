@@ -8,6 +8,7 @@
 
 use std::path::Path;
 
+use crate::git_ops::{self, Reach};
 use crate::{
     Gerdr,
     confirm::Then,
@@ -620,9 +621,10 @@ fn post(
     own: &str,
 ) -> Result<Submitted, String> {
     let range = format!("{}...{}", repo.base, pull.head_sha);
-    let diff = run_git(
+    let diff = git_ops::run(
         &repo.worktree,
         &["diff", "-U3", "--no-color", "--no-ext-diff", &range],
+        Reach::Read,
     )?;
     let hunks = pr_submit::Hunks::of(&diff);
     let from: Vec<From> = items.iter().map(|i| i.from.clone()).collect();
@@ -698,12 +700,14 @@ fn push(repo: &feature::Repo, pull: &feature::pr::PullRef) -> Result<String, Str
     let dir = &repo.worktree;
     // Not while the panel or Ship writes there: the push and the ref it
     // moves after it are one.
-    let _turn = crate::git_ops::Turn::take(&crate::git_ops::common_dir(dir), "the push");
-    let origin = run_git(dir, &["remote", "get-url", "origin"])?;
+    let _turn = git_ops::Turn::take(&git_ops::common_dir(dir), "the push");
+    let origin = git_ops::run(dir, &["remote", "get-url", "origin"], Reach::Read)?;
     let Some(remote) = pull.push_remote(&origin) else {
         return Err(format!("couldn't tell the address of {}", pull.head_repo));
     };
-    let head = run_git(dir, &["rev-parse", "HEAD"])?.trim().to_owned();
+    let head = git_ops::run(dir, &["rev-parse", "HEAD"], Reach::Read)?
+        .trim()
+        .to_owned();
     let to = format!("HEAD:refs/heads/{}", pull.head_ref);
     let lease = format!(
         "--force-with-lease=refs/heads/{}:{}",
@@ -714,31 +718,17 @@ fn push(repo: &feature::Repo, pull: &feature::pr::PullRef) -> Result<String, Str
     if guarded {
         feature::hook::allow(&repo.main, &branch, &head)?;
     }
-    let pushed = run_git(dir, &["push", "-q", &lease, &remote, &to]);
+    let pushed = git_ops::run(dir, &["push", "-q", &lease, &remote, &to], Reach::Network);
     if guarded && let Err(err) = feature::hook::guard(&repo.main, &branch) {
         tracing::warn!("guarding {branch} again: {err}");
     }
     pushed?;
-    if guarded && let Err(err) = run_git(dir, &["update-ref", &pull.fetch_ref(), &head]) {
+    if guarded
+        && let Err(err) = git_ops::run(dir, &["update-ref", &pull.fetch_ref(), &head], Reach::Local)
+    {
         tracing::warn!("moving {}: {err}", pull.fetch_ref());
     }
     Ok(head)
-}
-
-/// How long a git of `run_git`, a push among them, may take.
-const GIT_TIME: std::time::Duration = std::time::Duration::from_secs(120);
-
-/// What `git args` in `dir` prints, or why it failed.
-fn run_git(dir: &Path, args: &[&str]) -> Result<String, String> {
-    // A push stuck on the network is stopped, its group with it.
-    let out = crate::t3_update::output_within(crate::git::command(dir, args), GIT_TIME)
-        .map_err(|err| format!("git {}: {err}", args[0]))?;
-    if !out.status.success() {
-        let err = String::from_utf8_lossy(&out.stderr);
-        let why = err.lines().map(str::trim).find(|l| !l.is_empty());
-        return Err(why.map_or_else(|| format!("git {} failed", args[0]), str::to_owned));
-    }
-    Ok(String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
 #[cfg(test)]

@@ -23,10 +23,8 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 
-use super::{
-    Repo,
-    layout::{base_ref, git_bytes},
-};
+use super::{Repo, layout::base_ref};
+use crate::git_ops::{self, Reach};
 use crate::{diff::FileDiff, git_ops::Since};
 
 /// The viewed files, in the feature record (`Feature::viewed`).
@@ -188,9 +186,9 @@ fn read_since(repo: &Repo, kept: &BTreeMap<String, String>, since: Since) -> Res
         &since.base,
         "HEAD",
     ];
-    let blobs = parse_raw(&git_bytes(dir, &args, None)?);
+    let blobs = parse_raw(&git_ops::run_bytes(dir, &args, Reach::Read, None)?);
     let status = ["status", "--porcelain", "-z", "--untracked-files=all"];
-    let dirty = parse_status(&git_bytes(dir, &status, None)?);
+    let dirty = parse_status(&git_ops::run_bytes(dir, &status, Reach::Read, None)?);
     let since_viewed = (since_viewed_files(kept, &blobs, &dirty).into_iter())
         .filter_map(|(path, from, to)| {
             let file = crate::git_ops::blob_diff(dir, &from, &to, &path)?;

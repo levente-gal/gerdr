@@ -32,4 +32,4 @@ A test fails on `Command::new("git")` or `git::command(` outside `git.rs` and `g
 
 - Feature commands that had no time limit get one: 60 s for a read, 10 minutes for a local write, 2 minutes for the network.
 - A feature's write may wait for a panel batch in the same repository, and the reverse.
-- The places on the allow-list (`pr_post`, `machine_repos`, `launch`, `feature/sandbox_run`, `feature/remote`, `feature/lease`, `feature/hook` and others that build their own command) are reviewed one by one later; a new one needs a reason in the list.
+- The allow-list holds one place: `feature/remote.rs`, which runs git on another machine over ssh, cancelled by its own flag. A new place needs its reason written in the list.

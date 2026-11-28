@@ -1955,10 +1955,7 @@ pub use crate::clock::now_secs as now;
 
 #[cfg(test)]
 pub(crate) mod tests {
-    use std::{
-        path::Path,
-        sync::atomic::{AtomicUsize, Ordering},
-    };
+    use std::path::Path;
 
     use super::*;
 
@@ -2252,53 +2249,7 @@ pub(crate) mod tests {
         assert_eq!(f.standing(Stage::ManualTest, |_| false), Standing::Approved);
     }
 
-    /// A folder of its own under the system's temporary folder, removed
-    /// when dropped.
-    pub(crate) struct Temp(pub(crate) PathBuf);
-
-    impl Temp {
-        pub(crate) fn new() -> Self {
-            static NEXT: AtomicUsize = AtomicUsize::new(0);
-            let dir = std::env::temp_dir().join(format!(
-                "gerdr-feature-{}-{}",
-                std::process::id(),
-                NEXT.fetch_add(1, Ordering::Relaxed)
-            ));
-            std::fs::create_dir_all(&dir).unwrap();
-            Self(dir.canonicalize().unwrap())
-        }
-
-        /// A repository `name` in it on branch `branch`, with a commit.
-        pub(crate) fn repo(&self, name: &str, branch: &str) -> PathBuf {
-            let dir = self.0.join(name);
-            std::fs::create_dir_all(&dir).unwrap();
-            run(&dir, &["init", "-q", "-b", branch]);
-            commit(&dir, "a", "first");
-            dir
-        }
-    }
-
-    impl Drop for Temp {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
-        }
-    }
-
-    /// `git -C dir args`, as features run it.
-    pub(crate) fn try_run(dir: &Path, args: &[&str]) -> Result<String, String> {
-        layout::git(dir, args)
-    }
-
-    pub(crate) fn run(dir: &Path, args: &[&str]) -> String {
-        try_run(dir, args).unwrap_or_else(|err| panic!("git {args:?}: {err}"))
-    }
-
-    /// Write `text` to `file` in `dir` and commit it.
-    pub(crate) fn commit(dir: &Path, file: &str, text: &str) {
-        std::fs::write(dir.join(file), text).unwrap();
-        run(dir, &["add", file]);
-        run(dir, &["commit", "-q", "-m", text]);
-    }
+    pub(crate) use crate::git_ops::tests::{Temp, commit, run, try_run};
 
     /// A feature over repositories `names` under `t`, all of them touched
     /// but those in `untouched`, each worktree on `feature/f` from main.

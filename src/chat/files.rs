@@ -9,7 +9,6 @@
 use std::{
     io::Write,
     path::{Path, PathBuf},
-    process::Command as Process,
     sync::mpsc,
 };
 
@@ -47,19 +46,15 @@ pub fn without_query(line: &Line, at: usize) -> (String, usize) {
 /// and its untracked ones not ignored in a repository, else those found
 /// walking it, hidden folders left out.
 pub fn list(root: &Path) -> Vec<Command> {
-    let git = Process::new("git")
-        .arg("-C")
-        .arg(root)
-        .args([
-            "ls-files",
-            "-z",
-            "--cached",
-            "--others",
-            "--exclude-standard",
-        ])
-        .output();
-    let mut paths: Vec<String> = match git {
-        Ok(out) if out.status.success() => String::from_utf8_lossy(&out.stdout)
+    let args = [
+        "ls-files",
+        "-z",
+        "--cached",
+        "--others",
+        "--exclude-standard",
+    ];
+    let mut paths: Vec<String> = match crate::git_ops::read(root, &args) {
+        Some(out) => out
             .split('\0')
             .filter(|p| !p.is_empty())
             .take(MOST)

@@ -553,8 +553,7 @@ mod tests {
     }
 
     fn git(dir: &Path, args: &[&str]) {
-        let out = crate::git::command(dir, args).output().unwrap();
-        assert!(out.status.success(), "{out:?}");
+        crate::git_ops::tests::run(dir, args);
     }
 
     #[test]

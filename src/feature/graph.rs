@@ -30,9 +30,11 @@ use serde_json::{Map, Value};
 
 use super::{
     Feature,
-    layout::{FEATURES_DIR, child_repos, exclude_line, git, shown},
+    layout::{FEATURES_DIR, child_repos, exclude_line, shown},
     setup::{Exit, shell_until},
 };
+
+use crate::git_ops::{self, Reach};
 
 /// The folder graphify writes in.
 pub const OUT_DIR: &str = "graphify-out";
@@ -244,7 +246,8 @@ fn build_with(command: &str, folders: &[Folder], slug: &str, log: &Path, run: &R
 /// Whether the repository at `dir` commits its graph.
 fn tracked(dir: &Path) -> bool {
     let path = format!("{OUT_DIR}/");
-    git(dir, &["ls-files", "--", &path]).is_ok_and(|files| !files.trim().is_empty())
+    git_ops::run(dir, &["ls-files", "--", &path], Reach::Read)
+        .is_ok_and(|files| !files.trim().is_empty())
 }
 
 /// Keep `graphify-out` out of git in each of `folder`'s repositories, in
@@ -254,7 +257,13 @@ fn keep_out_of_git(folder: &Folder, excludes: &mut Vec<PathBuf>) -> Result<(), S
     let ignored = format!("{OUT_DIR}/");
     let line = format!("/{OUT_DIR}/");
     for repo in folder.repos.iter().filter(|r| r.worktree.is_dir()) {
-        if git(&repo.worktree, &["check-ignore", "-q", &ignored]).is_ok() {
+        if git_ops::run(
+            &repo.worktree,
+            &["check-ignore", "-q", &ignored],
+            Reach::Read,
+        )
+        .is_ok()
+        {
             continue;
         }
         if let Some(exclude) = exclude_line(&repo.worktree, &line)? {
@@ -296,16 +305,16 @@ fn link_ignore_files(folder: &Folder, linked: &mut Vec<PathBuf>) -> Result<(), S
                 || to.symlink_metadata().is_ok()
                 // Only in a folder of the main worktree's own.
                 || !to.parent().is_some_and(Path::is_dir)
-                || !git(
+                || !git_ops::run(
                     &repo.worktree,
-                    &["ls-files", "--", &format!(":(literal){path}")],
+                    &["ls-files", "--", &format!(":(literal){path}")], Reach::Read,
                 )?
                 .trim()
                 .is_empty()
             {
                 continue;
             }
-            if git(&repo.worktree, &["check-ignore", "-q", &path]).is_err() {
+            if git_ops::run(&repo.worktree, &["check-ignore", "-q", &path], Reach::Read).is_err() {
                 exclude_line(&repo.worktree, &format!("/{path}"))?;
             }
             link(&from, &to)?;
@@ -329,7 +338,7 @@ fn ignore_files(main: &Path) -> Result<Vec<String>, String> {
         "--",
         glob.as_str(),
     ];
-    let listed = git(main, &args)?;
+    let listed = git_ops::run(main, &args, Reach::Read)?;
     Ok(listed
         .split('\0')
         .filter(|path| !path.is_empty())
@@ -436,35 +445,18 @@ mod tests {
 
     use super::*;
     use crate::feature::{Link, Repo};
+    use crate::git_ops::tests::{Temp, run};
 
-    /// A folder of its own for a test, outside any repository.
-    struct Temp(PathBuf);
-
-    impl Temp {
-        fn new(name: &str) -> Self {
-            let dir =
-                std::env::temp_dir().join(format!("gerdr-graph-{name}-{}", std::process::id()));
-            let _ = std::fs::remove_dir_all(&dir);
-            std::fs::create_dir_all(&dir).unwrap();
-            Self(dir)
-        }
-
-        fn repo(&self, name: &str) -> PathBuf {
-            let dir = self.0.join(name);
-            std::fs::create_dir_all(&dir).unwrap();
-            git(&dir, &["init", "-q", "-b", "main"]).unwrap();
-            dir
-        }
-
-        fn log(&self) -> PathBuf {
-            self.0.join("data").join("graph.log")
-        }
+    /// A repository `name` in `t`, on main with no commit yet.
+    fn repo(t: &Temp, name: &str) -> PathBuf {
+        let dir = t.0.join(name);
+        std::fs::create_dir_all(&dir).unwrap();
+        run(&dir, &["init", "-q", "-b", "main"]);
+        dir
     }
 
-    impl Drop for Temp {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
-        }
+    fn log(t: &Temp) -> PathBuf {
+        t.0.join("data").join("graph.log")
     }
 
     fn single(dir: &Path) -> Vec<Folder> {
@@ -485,8 +477,8 @@ mod tests {
 
     /// A commit in the repository at `dir`, of all in it.
     fn commit(dir: &Path) {
-        git(dir, &["add", "-A"]).unwrap();
-        git(
+        git_ops::run(dir, &["add", "-A"], Reach::Local).unwrap();
+        git_ops::run(
             dir,
             &[
                 "-c",
@@ -498,6 +490,7 @@ mod tests {
                 "c",
                 "--allow-empty",
             ],
+            Reach::Local,
         )
         .unwrap();
     }
@@ -505,23 +498,33 @@ mod tests {
     /// A worktree of `repo` at `at`, on a new branch.
     fn worktree(repo: &Path, at: &Path) {
         let at = at.to_str().unwrap();
-        git(repo, &["worktree", "add", "-q", "-b", "f", at]).unwrap();
+        git_ops::run(
+            repo,
+            &["worktree", "add", "-q", "-b", "f", at],
+            Reach::Local,
+        )
+        .unwrap();
     }
 
     fn built(t: &Temp, command: &str, folders: &[Folder]) -> Built {
-        build_with(command, folders, "s", &t.log(), &Run::default())
+        build_with(command, folders, "s", &log(t), &Run::default())
     }
 
     fn status(dir: &Path) -> String {
-        git(dir, &["status", "--porcelain", "--untracked-files=all"]).unwrap()
+        git_ops::run(
+            dir,
+            &["status", "--porcelain", "--untracked-files=all"],
+            Reach::Read,
+        )
+        .unwrap()
     }
 
     const MAKES: &str = "mkdir -p graphify-out && echo '{}' > graphify-out/graph.json";
 
     #[test]
     fn a_graph_is_built_and_git_never_sees_it() {
-        let t = Temp::new("built");
-        let repo = t.repo("app");
+        let t = Temp::new();
+        let repo = repo(&t, "app");
         let result = built(&t, MAKES, &single(&repo));
         assert_eq!(result.failed, None);
         assert!(file(&repo).exists());
@@ -534,8 +537,8 @@ mod tests {
 
     #[test]
     fn a_repository_that_ignores_the_folder_has_its_exclude_file_left_alone() {
-        let t = Temp::new("ignores");
-        let repo = t.repo("app");
+        let t = Temp::new();
+        let repo = repo(&t, "app");
         std::fs::write(repo.join(".gitignore"), "/graphify-out/\n").unwrap();
         let result = built(&t, MAKES, &single(&repo));
         assert_eq!(result, Built::default());
@@ -544,11 +547,11 @@ mod tests {
 
     #[test]
     fn a_repository_that_commits_its_graph_keeps_it_as_it_is() {
-        let t = Temp::new("tracked");
-        let repo = t.repo("app");
+        let t = Temp::new();
+        let repo = repo(&t, "app");
         std::fs::create_dir_all(repo.join(OUT_DIR)).unwrap();
         std::fs::write(file(&repo), "old").unwrap();
-        git(&repo, &["add", "."]).unwrap();
+        git_ops::run(&repo, &["add", "."], Reach::Local).unwrap();
         let result = built(&t, MAKES, &single(&repo));
         assert_eq!(result, Built::default());
         assert_eq!(std::fs::read_to_string(file(&repo)).unwrap(), "old");
@@ -556,10 +559,10 @@ mod tests {
 
     #[test]
     fn a_multi_repository_folder_has_one_graph_on_top_and_none_in_git() {
-        let t = Temp::new("multi");
+        let t = Temp::new();
         let dir = t.0.join("feature");
         std::fs::create_dir_all(&dir).unwrap();
-        let (api, web) = (t.repo("feature/api"), t.repo("feature/web"));
+        let (api, web) = (repo(&t, "feature/api"), repo(&t, "feature/web"));
         let folders = [Folder {
             dir: dir.clone(),
             multi: true,
@@ -578,8 +581,8 @@ mod tests {
 
     #[test]
     fn an_uncommitted_ignore_file_reaches_the_worktree_and_git_never_sees_it() {
-        let t = Temp::new("ignore-untracked");
-        let main = t.repo("main");
+        let t = Temp::new();
+        let main = repo(&t, "main");
         std::fs::create_dir_all(main.join("sub")).unwrap();
         std::fs::write(main.join("sub/keep"), "").unwrap();
         commit(&main);
@@ -612,8 +615,8 @@ mod tests {
 
     #[test]
     fn a_branch_keeps_the_ignore_file_it_has_or_deleted() {
-        let t = Temp::new("ignore-tracked");
-        let main = t.repo("main");
+        let t = Temp::new();
+        let main = repo(&t, "main");
         std::fs::write(main.join(IGNORE_FILE), "main\n").unwrap();
         commit(&main);
         let tree_dir = t.0.join("tree");
@@ -637,11 +640,11 @@ mod tests {
 
     #[test]
     fn a_root_ignore_file_newer_than_the_folder_is_linked() {
-        let t = Temp::new("ignore-root");
+        let t = Temp::new();
         let root = t.0.join("root");
         let dir = root.join(".features/a");
         std::fs::create_dir_all(&dir).unwrap();
-        let main = t.repo("root/api");
+        let main = repo(&t, "root/api");
         commit(&main);
         let tree_dir = dir.join("api");
         worktree(&main, &tree_dir);
@@ -660,11 +663,11 @@ mod tests {
 
     #[test]
     fn a_folder_graph_takes_the_excludes_of_the_project_and_its_repositories() {
-        let t = Temp::new("options");
+        let t = Temp::new();
         let root = t.0.join("root");
         let dir = root.join(".features/a");
         std::fs::create_dir_all(&dir).unwrap();
-        let (api, web) = (t.repo("root/api"), t.repo("root/web"));
+        let (api, web) = (repo(&t, "root/api"), repo(&t, "root/web"));
         let (api_tree, web_tree) = (dir.join("api"), dir.join("web"));
         commit(&api);
         commit(&web);
@@ -719,8 +722,8 @@ mod tests {
 
     #[test]
     fn a_missing_graphify_is_told_apart_from_a_failure() {
-        let t = Temp::new("missing");
-        let repo = t.repo("app");
+        let t = Temp::new();
+        let repo = repo(&t, "app");
         let result = built(&t, "exit 127", &single(&repo));
         assert!(result.missing);
         assert_eq!(result.failed, None);
@@ -728,8 +731,8 @@ mod tests {
 
     #[test]
     fn a_failure_names_the_folder_and_how_it_ended() {
-        let t = Temp::new("failed");
-        let repo = t.repo("app");
+        let t = Temp::new();
+        let repo = repo(&t, "app");
         let result = built(&t, "exit 3", &single(&repo));
         let why = result.failed.unwrap();
         assert!(
@@ -740,18 +743,18 @@ mod tests {
 
     #[test]
     fn a_folder_without_code_is_no_failure() {
-        let t = Temp::new("nocode");
-        let repo = t.repo("app");
+        let t = Temp::new();
+        let repo = repo(&t, "app");
         let command = "echo 'No code files found - nothing to rebuild.'; exit 1";
         assert_eq!(built(&t, command, &single(&repo)).failed, None);
     }
 
     #[test]
     fn stopping_ends_the_command_at_once_and_says_nothing() {
-        let t = Temp::new("stop");
-        let repo = t.repo("app");
+        let t = Temp::new();
+        let repo = repo(&t, "app");
         let run = Arc::new(Run::default());
-        let (folders, log, thread_run) = (single(&repo), t.log(), run.clone());
+        let (folders, log, thread_run) = (single(&repo), log(&t), run.clone());
         let thread = std::thread::spawn(move || {
             let built = build_with("exec sleep 30", &folders, "s", &log, &thread_run);
             thread_run.ended.store(true, Ordering::Relaxed);
@@ -788,7 +791,7 @@ mod tests {
 
     #[test]
     fn only_a_project_that_keeps_a_graph_gets_one() {
-        let t = Temp::new("wanted");
+        let t = Temp::new();
         let (root, dir, main, tree) = (
             t.0.join("root"),
             t.0.join("root/.features/a"),
@@ -844,15 +847,15 @@ mod tests {
 
     #[test]
     fn a_graph_in_a_repository_left_out_still_counts_for_the_project() {
-        let t = Temp::new("left-out");
+        let t = Temp::new();
         let root = t.0.join("root");
         std::fs::create_dir_all(&root).unwrap();
         let web = root.join("web");
         std::fs::create_dir_all(&web).unwrap();
-        git(&web, &["init", "-q", "-b", "main"]).unwrap();
+        git_ops::run(&web, &["init", "-q", "-b", "main"], Reach::Local).unwrap();
         let api = root.join("api");
         std::fs::create_dir_all(&api).unwrap();
-        git(&api, &["init", "-q", "-b", "main"]).unwrap();
+        git_ops::run(&api, &["init", "-q", "-b", "main"], Reach::Local).unwrap();
         let dir = root.join(".features/a");
         let tree = dir.join("web");
         let mut feature = feature_of(&root, &dir, &[("web", &web, &tree)]);
@@ -867,7 +870,7 @@ mod tests {
 
     #[test]
     fn a_folder_without_a_repository_has_no_graph_to_name() {
-        let t = Temp::new("no-repos");
+        let t = Temp::new();
         let root = t.0.join("root");
         std::fs::create_dir_all(root.join(OUT_DIR)).unwrap();
         std::fs::write(file(&root), "{}").unwrap();

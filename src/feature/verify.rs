@@ -60,8 +60,9 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 
-use super::{Feature, PerProject, layout::git, now, patch, setup::minutes};
+use super::{Feature, PerProject, now, patch, setup::minutes};
 use crate::desktop::shell_quote;
+use crate::git_ops::{self, Reach};
 use crate::process::kill_group;
 
 /// The checks' key for the feature folder as a whole.
@@ -388,7 +389,7 @@ pub fn begin(feature: &Feature) -> Result<Begun, Box<Evidence>> {
     touched.sort_by_key(|r| r.key());
     let mut heads = Vec::new();
     for repo in touched {
-        match git(&repo.worktree, &["rev-parse", "HEAD"]) {
+        match git_ops::run(&repo.worktree, &["rev-parse", "HEAD"], Reach::Read) {
             Ok(head) => heads.push((repo.key(), head.trim().to_owned())),
             Err(err) => {
                 evidence

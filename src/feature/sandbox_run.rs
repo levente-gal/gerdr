@@ -668,10 +668,8 @@ impl Host {
                 let name = path.file_name().map(|n| n.to_string_lossy().into_owned());
                 (path.parent().unwrap_or(path), name.unwrap_or_default())
             };
-            let tracked = crate::git::command(dir, &["ls-files", "--", &name])
-                .stderr(Stdio::null())
-                .output();
-            return matches!(tracked, Ok(out) if out.status.success() && !out.stdout.is_empty());
+            let tracked = crate::git_ops::read(dir, &["ls-files", "--", &name]);
+            return tracked.is_some_and(|out| !out.is_empty());
         };
         let path = shell_quote(&path.to_string_lossy());
         let script = format!(

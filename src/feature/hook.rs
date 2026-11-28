@@ -19,7 +19,9 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use super::layout::{git, shown};
+use super::layout::shown;
+
+use crate::git_ops::{self, Reach};
 
 /// The line that marks a hook as gerdr's, without its version.
 const MARK: &str = "# gerdr feature guard v";
@@ -185,7 +187,7 @@ fn version(text: &str) -> Option<u32> {
 
 /// The hooks folder git runs `worktree`'s hooks from, absolute.
 fn hooks_dir(worktree: &Path) -> Result<PathBuf, String> {
-    let out = git(worktree, &["rev-parse", "--git-path", "hooks"])?;
+    let out = git_ops::run(worktree, &["rev-parse", "--git-path", "hooks"], Reach::Read)?;
     // Relative to the folder git ran in: a relative core.hooksPath is
     // the worktree's own.
     Ok(worktree.join(out.trim()))
@@ -201,14 +203,16 @@ fn tracked(worktree: &Path, path: &Path) -> bool {
         return false;
     };
     let rel = rel.to_string_lossy();
-    git(worktree, &["ls-files", "--", &rel]).is_ok_and(|out| !out.trim().is_empty())
+    git_ops::run(worktree, &["ls-files", "--", &rel], Reach::Read)
+        .is_ok_and(|out| !out.trim().is_empty())
 }
 
 /// The git folder every worktree of the repository `dir` is in shares.
 fn common_dir(dir: &Path) -> Result<PathBuf, String> {
-    let out = git(
+    let out = git_ops::run(
         dir,
         &["rev-parse", "--path-format=absolute", "--git-common-dir"],
+        Reach::Read,
     )?;
     Ok(PathBuf::from(out.trim()))
 }

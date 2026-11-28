@@ -1355,7 +1355,6 @@ mod tests {
         }
         assert!(kill_group_script(42, "TERM").contains("-- -42"));
     }
-    use std::sync::atomic::{AtomicUsize, Ordering};
 
     fn sh_c(script: &str) -> std::process::Output {
         Command::new("sh").arg("-c").arg(script).output().unwrap()
@@ -1490,6 +1489,7 @@ mod tests {
 
     use super::*;
     use crate::feature::{ContextRepo, Repo};
+    use crate::git_ops::tests::Temp;
 
     fn sides() -> (Side, Side) {
         (
@@ -1611,7 +1611,7 @@ mod tests {
 
     #[test]
     fn a_sandbox_stays_out_of_what_goes_between_machines() {
-        let tmp = Scratch::new();
+        let tmp = Temp::new();
         let (from, to) = (tmp.path("from"), tmp.path("to"));
         sh(&format!(
             "mkdir -p {from}/sandbox/data {from}/verify/sandbox && echo x > {from}/sandbox/data/f && echo y > {from}/plan.md && echo z > {from}/verify/sandbox/note"
@@ -1630,7 +1630,7 @@ mod tests {
 
     #[test]
     fn ai_work_brought_keeps_each_machines_own_files() {
-        let tmp = Scratch::new();
+        let tmp = Temp::new();
         let (from, to) = (tmp.path("from"), tmp.path("to"));
         sh(&format!(
             "mkdir -p {from}/.staging/h {from}/blobs/aa {to} && cd {from} && echo old > events-here.jsonl && echo new > events-m1.jsonl && echo there > cursor.json && echo there > record.json && echo x > .staging/h/x && echo b > blobs/aa/b.zst && cd {to} && echo mine > events-here.jsonl && echo mine > cursor.json"
@@ -1668,32 +1668,6 @@ mod tests {
         assert_eq!(reach("box").host(), "box");
     }
 
-    /// A folder of its own, removed when dropped.
-    struct Scratch(PathBuf);
-
-    impl Scratch {
-        fn new() -> Self {
-            static NEXT: AtomicUsize = AtomicUsize::new(0);
-            let dir = std::env::temp_dir().join(format!(
-                "gerdr-remote-{}-{}",
-                std::process::id(),
-                NEXT.fetch_add(1, Ordering::Relaxed)
-            ));
-            std::fs::create_dir_all(&dir).unwrap();
-            Self(dir)
-        }
-
-        fn path(&self, rel: &str) -> String {
-            self.0.join(rel).to_string_lossy().into_owned()
-        }
-    }
-
-    impl Drop for Scratch {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
-        }
-    }
-
     fn sh(script: &str) -> std::process::Output {
         Command::new("sh").args(["-c", script]).output().unwrap()
     }
@@ -1708,7 +1682,7 @@ mod tests {
 
     /// A repository with a commit, on `feature/x`, and the place it has at
     /// `there`.
-    fn repo(tmp: &Scratch, there: &str) -> (Place, String) {
+    fn repo(tmp: &Temp, there: &str) -> (Place, String) {
         let main = tmp.path("here");
         assert!(sh(&format!("git init -q -b main {main}")).status.success());
         std::fs::write(tmp.0.join("here/a"), "a").unwrap();
@@ -1732,7 +1706,7 @@ mod tests {
 
     #[test]
     fn a_folder_holding_only_feature_folders_is_free_for_a_repository() {
-        let tmp = Scratch::new();
+        let tmp = Temp::new();
         let (mut place, root) = repo(&tmp, "there");
         std::fs::create_dir_all(tmp.0.join("there/.features/x")).unwrap();
         place.main = tmp.path("there");
@@ -1752,7 +1726,7 @@ mod tests {
 
     #[test]
     fn a_look_here_follows_commits_and_leaves_changes_alone() {
-        let tmp = Scratch::new();
+        let tmp = Temp::new();
         let (place, _) = repo(&tmp, "there");
         let main = place.local_main.to_string_lossy().into_owned();
         let worktree = tmp.0.join("here/.features/x");
@@ -1788,7 +1762,7 @@ mod tests {
 
     #[test]
     fn heads_say_the_worktree_and_where_it_started() {
-        let tmp = Scratch::new();
+        let tmp = Temp::new();
         let (mut place, root) = repo(&tmp, "there");
         place.main = place.local_main.to_string_lossy().into_owned();
         place.worktree = Some(place.main.clone());
@@ -1804,7 +1778,7 @@ mod tests {
 
     #[test]
     fn a_feature_written_elsewhere_reads_from_where_it_left_there() {
-        let tmp = Scratch::new();
+        let tmp = Temp::new();
         let (place, root) = repo(&tmp, "there");
         let main = place.local_main.to_string_lossy().into_owned();
         let repo = crate::feature::Repo {
@@ -1842,7 +1816,7 @@ mod tests {
 
     #[test]
     fn a_repository_goes_there_and_gets_a_worktree_on_its_branch() {
-        let tmp = Scratch::new();
+        let tmp = Temp::new();
         let (place, root) = repo(&tmp, "there");
         let data = tmp.path("data");
         let places = [place.clone()];
@@ -1894,7 +1868,7 @@ mod tests {
 
     #[test]
     fn a_removed_feature_leaves_only_the_repository_there() {
-        let tmp = Scratch::new();
+        let tmp = Temp::new();
         let (place, root) = repo(&tmp, "there");
         assert!(
             sh(&ensure_script(&[(place.clone(), root)]))
@@ -1920,7 +1894,7 @@ mod tests {
 
     #[test]
     fn a_folder_holding_something_else_is_left_alone_and_said() {
-        let tmp = Scratch::new();
+        let tmp = Temp::new();
         let (place, root) = repo(&tmp, "there");
         std::fs::create_dir_all(tmp.0.join("there")).unwrap();
         std::fs::write(tmp.0.join("there/mine"), "mine").unwrap();
@@ -1941,7 +1915,7 @@ mod tests {
 
     #[test]
     fn a_worktree_gone_another_way_is_not_moved() {
-        let tmp = Scratch::new();
+        let tmp = Temp::new();
         let (place, root) = repo(&tmp, "there");
         assert!(
             sh(&ensure_script(&[(place.clone(), root)]))

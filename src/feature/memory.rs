@@ -16,7 +16,7 @@
 
 use std::path::{Path, PathBuf};
 
-use super::layout::git;
+use crate::git_ops::{self, Reach};
 
 /// The folder under the feature data dir its Build agent keeps it in.
 pub const DIR: &str = "memory";
@@ -98,7 +98,7 @@ pub fn next_adr(dir: &Path) -> u32 {
 /// couldn't say.
 pub fn adr_moves(dir: &Path, base: &str, branch: &str) -> Vec<(String, String)> {
     let names = |args: &[&str]| -> Vec<String> {
-        match git(dir, args) {
+        match git_ops::run(dir, args, Reach::Read) {
             Ok(out) => out.lines().map(str::to_owned).collect(),
             Err(why) => {
                 tracing::warn!("reading decision records in {}: {why}", dir.display());
@@ -282,7 +282,7 @@ pub fn apply(
     } else {
         said.join(" and ")
     };
-    let top = git(root, &["rev-parse", "--show-toplevel"]).ok();
+    let top = git_ops::run(root, &["rev-parse", "--show-toplevel"], Reach::Read).ok();
     let same = |a: &Path, b: &Path| match (a.canonicalize(), b.canonicalize()) {
         (Ok(a), Ok(b)) => a == b,
         _ => a == b,
@@ -299,11 +299,12 @@ pub fn apply(
         .collect();
     let mut add = vec!["add", "--"];
     add.extend(paths.iter().map(String::as_str));
-    git(root, &add).map_err(|e| format!("couldn't add {what}: {e}"))?;
+    git_ops::run(root, &add, Reach::Local).map_err(|e| format!("couldn't add {what}: {e}"))?;
     // Only these paths: whatever else is staged there stays as it was.
     let mut commit = vec!["commit", "-q", "-m", message, "--"];
     commit.extend(paths.iter().map(String::as_str));
-    git(root, &commit).map_err(|e| format!("couldn't commit {what}: {e}"))?;
+    git_ops::run(root, &commit, Reach::Local)
+        .map_err(|e| format!("couldn't commit {what}: {e}"))?;
     Ok(Some(format!("added {what} to the project's memory")))
 }
 
@@ -426,7 +427,7 @@ mod tests {
     fn a_branch_whose_record_number_was_taken_since_moves_it() {
         let root = std::env::temp_dir().join(format!("gerdr-memory-moves-{}", std::process::id()));
         std::fs::create_dir_all(root.join("docs/adr")).unwrap();
-        let run = |args: &[&str]| git(&root, args).unwrap();
+        let run = |args: &[&str]| git_ops::run(&root, args, Reach::Local).unwrap();
         let add = |name: &str| {
             std::fs::write(root.join("docs/adr").join(name), name).unwrap();
             run(&["add", "."]);
@@ -493,7 +494,7 @@ mod tests {
             "# One API\n\nSource: shop D2\n",
         )
         .unwrap();
-        let run = |args: &[&str]| git(&home, args).unwrap();
+        let run = |args: &[&str]| git_ops::run(&home, args, Reach::Local).unwrap();
         run(&["init", "-q"]);
         run(&["config", "user.email", "t@t"]);
         run(&["config", "user.name", "t"]);

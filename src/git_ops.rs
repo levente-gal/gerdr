@@ -1,4 +1,6 @@
-//! What the repositories panel does to repositories: branch, commit, push,
+//! The git runner (ADR 0003): every git command of gerdr's runs through
+//! `read`, `run` or `run_bytes` here, its caller naming its `Reach`. And
+//! what the repositories panel does to repositories: branch, commit, push,
 //! fetch, pull, merge or rebase onto the default branch, and see a
 //! conflicted operation through or abort it; and what it
 //! checks before (whether a merge would conflict, what blocks a switch).
@@ -121,6 +123,19 @@ pub struct Failed {
     pub log: Vec<Ran>,
 }
 
+impl std::fmt::Display for Failed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.why)
+    }
+}
+
+/// A failure as callers that only show why have it.
+impl From<Failed> for String {
+    fn from(failed: Failed) -> Self {
+        failed.why
+    }
+}
+
 /// What an operation did: the commands it ran, or why it stopped.
 pub type OpResult = Result<Vec<Ran>, Failed>;
 
@@ -162,11 +177,14 @@ pub enum Verdict {
     Unmerged(usize),
 }
 
-/// Whether a command talks to a remote: it gets longer, and ssh in batch
-/// mode. A `Read` only asks: it takes no lock it can do without
-/// (`GIT_OPTIONAL_LOCKS=0`), so it never gets in an operation's way.
+/// What a command does, as its caller names it (never guessed from its
+/// words): it sets the time limit (`limit`) and whether it takes its
+/// repository's turn. A `Read` only asks: it takes no lock it can do
+/// without (`GIT_OPTIONAL_LOCKS=0`) and no turn, so it never gets in an
+/// operation's way. `Local` writes here; `Network` talks to a remote, with
+/// ssh in batch mode.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Reach {
+pub enum Reach {
     Read,
     Local,
     Network,
@@ -178,6 +196,8 @@ struct Output {
     /// Its exit code; `None` when it was killed or didn't start.
     code: Option<i32>,
     stdout: String,
+    /// Its stdout as it printed it, for `run_bytes`.
+    bytes: Vec<u8>,
     stderr: String,
     /// It was killed after this long.
     timed_out: Option<Duration>,
@@ -279,13 +299,21 @@ fn batch_ssh(dir: &Path) -> Option<String> {
 /// Run `git -C dir args`: never prompting, its output read as it comes,
 /// killed (and what it started) when it takes too long.
 fn exec(dir: &Path, args: &[&str], reach: Reach) -> Output {
+    exec_fed(dir, args, reach, None)
+}
+
+/// `exec`, fed `input` on its stdin.
+fn exec_fed(dir: &Path, args: &[&str], reach: Reach, input: Option<&[u8]>) -> Output {
     let mut cmd = git::command(dir, args);
-    cmd.stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .env("GIT_MERGE_AUTOEDIT", "no")
-        // Its own group, so that a kill takes its hooks and ssh too.
-        .process_group(0);
+    cmd.stdin(match input {
+        Some(_) => Stdio::piped(),
+        None => Stdio::null(),
+    })
+    .stdout(Stdio::piped())
+    .stderr(Stdio::piped())
+    .env("GIT_MERGE_AUTOEDIT", "no")
+    // Its own group, so that a kill takes its hooks and ssh too.
+    .process_group(0);
     if reach == Reach::Network
         && let Some(ssh) = batch_ssh(dir)
     {
@@ -297,11 +325,13 @@ fn exec(dir: &Path, args: &[&str], reach: Reach) -> Output {
     }
     #[cfg(test)]
     cmd.env_remove("GIT_SSH");
-    let finish = |stdout: String,
-                  stderr: String,
+    let finish = |bytes: Vec<u8>,
+                  stderr: Vec<u8>,
                   code: Option<i32>,
                   timed_out: Option<Duration>,
                   stopped: bool| {
+        let stdout = String::from_utf8_lossy(&bytes).into_owned();
+        let stderr = String::from_utf8_lossy(&stderr).into_owned();
         let mut output = stdout.clone();
         if !output.is_empty() && !output.ends_with('\n') && !stderr.is_empty() {
             output.push('\n');
@@ -321,6 +351,7 @@ fn exec(dir: &Path, args: &[&str], reach: Reach) -> Output {
             },
             code,
             stdout,
+            bytes,
             stderr,
             timed_out,
             stopped,
@@ -328,8 +359,22 @@ fn exec(dir: &Path, args: &[&str], reach: Reach) -> Output {
     };
     let mut child = match cmd.spawn() {
         Ok(child) => child,
-        Err(err) => return finish(String::new(), format!("git: {err}\n"), None, None, false),
+        Err(err) => {
+            let err = format!("git: {err}\n").into_bytes();
+            return finish(Vec::new(), err, None, None, false);
+        }
     };
+    // Fed from a thread of its own, so a git printing while it reads can't
+    // block on a full pipe. A git that stops reading early says why itself.
+    if let (Some(input), Some(mut stdin)) = (input, child.stdin.take()) {
+        let input = input.to_vec();
+        let _ = std::thread::Builder::new()
+            .name("git input".into())
+            .spawn(move || {
+                use std::io::Write;
+                let _ = stdin.write_all(&input);
+            });
+    }
     let stdout = Drain::new(child.stdout.take());
     let stderr = Drain::new(child.stderr.take());
     let timeout = limit(reach);
@@ -401,9 +446,9 @@ impl Drain {
     }
 
     /// What was read, once the pipe is closed or after `GRACE`.
-    fn finish(self) -> String {
+    fn finish(self) -> Vec<u8> {
         let _ = self.done.recv_timeout(GRACE);
-        String::from_utf8_lossy(&self.read.lock().expect("read lock poisoned")).into_owned()
+        std::mem::take(&mut *self.read.lock().expect("read lock poisoned"))
     }
 }
 
@@ -412,6 +457,32 @@ impl Drain {
 fn query(dir: &Path, args: &[&str]) -> Option<String> {
     let out = exec(dir, args, Reach::Read);
     out.ran.ok.then_some(out.stdout)
+}
+
+/// The git runner's read: what `git args` prints in `dir`, `None` when it
+/// fails. Silent, no turn, never takes a lock it can do without.
+pub fn read(dir: &Path, args: &[&str]) -> Option<String> {
+    query(dir, args)
+}
+
+/// The git runner: run `git args` in `dir` as `reach` says it does. A
+/// write takes the repository's turn first, waiting for it unless this
+/// thread's commands are stopped (`Watch`); one that found a lock held
+/// runs again when that is safe. Its stdout, or why it failed.
+pub fn run(dir: &Path, args: &[&str], reach: Reach) -> Result<String, Failed> {
+    Op::new(dir).exec(args, reach)
+}
+
+/// `run`, fed `input` on its stdin, with its stdout as it printed it.
+pub fn run_bytes(
+    dir: &Path,
+    args: &[&str],
+    reach: Reach,
+    input: Option<&[u8]>,
+) -> Result<Vec<u8>, Failed> {
+    Op::new(dir)
+        .exec_fed(args, reach, input)
+        .map(|out| out.bytes)
 }
 
 /// The repositories gerdr runs a git command that writes in, by shared
@@ -451,27 +522,45 @@ pub fn common_dir(dir: &Path) -> PathBuf {
     common
 }
 
+thread_local! {
+    /// The turns this thread holds, by key: taken again here, each goes
+    /// on at once.
+    static HELD: std::cell::RefCell<Vec<PathBuf>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
 /// A repository's turn to be written in, by one thread, until dropped.
-/// Taken around every operation the panel runs, in the background too.
+/// Taken around every operation the panel runs, in the background too,
+/// and by the git runner around each write. A thread that holds it takes
+/// it again at once.
 #[must_use]
-pub struct Turn(PathBuf);
+pub struct Turn {
+    key: PathBuf,
+    /// Whether this one took it, not one before it on this thread.
+    first: bool,
+    /// Dropped on the thread that took it.
+    _here: std::marker::PhantomData<*const ()>,
+}
 
 impl Turn {
-    /// The turn of the repository whose shared git folder is `key` (its
-    /// folder when it has none), for `what` (`"a fetch"`); else what has
-    /// it now.
+    /// The turn of the repository whose shared git folder is `key`
+    /// (`common_dir`), for `what` (`"a fetch"`); else what has it now.
     pub fn try_take(key: &Path, what: &str) -> Result<Self, String> {
+        if let Some(turn) = Self::again(key) {
+            return Ok(turn);
+        }
         let mut turns = TURNS.lock().unwrap_or_else(|e| e.into_inner());
         if let Some((_, holder)) = turns.iter().find(|(k, _)| k == key) {
             return Err(holder.clone());
         }
-        turns.push((key.to_owned(), what.to_owned()));
-        Ok(Self(key.to_owned()))
+        Ok(Self::taken(&mut turns, key, what))
     }
 
     /// The turn of `key` for `what`, waiting for it while this thread's
     /// commands aren't stopped (`Watch`); `None` once they are.
     pub fn take_unless_stopped(key: &Path, what: &str) -> Option<Self> {
+        if let Some(turn) = Self::again(key) {
+            return Some(turn);
+        }
         let mut turns = TURNS.lock().unwrap_or_else(|e| e.into_inner());
         while turns.iter().any(|(k, _)| k == key) {
             if stopping() {
@@ -480,26 +569,55 @@ impl Turn {
             let wait = TURN_OVER.wait_timeout(turns, POLL * 5);
             turns = wait.unwrap_or_else(|e| e.into_inner()).0;
         }
-        turns.push((key.to_owned(), what.to_owned()));
-        Some(Self(key.to_owned()))
+        Some(Self::taken(&mut turns, key, what))
     }
 
     /// The turn of `key` for `what`, waiting for it.
     pub fn take(key: &Path, what: &str) -> Self {
+        if let Some(turn) = Self::again(key) {
+            return turn;
+        }
         let mut turns = TURNS.lock().unwrap_or_else(|e| e.into_inner());
         while turns.iter().any(|(k, _)| k == key) {
             turns = TURN_OVER.wait(turns).unwrap_or_else(|e| e.into_inner());
         }
+        Self::taken(&mut turns, key, what)
+    }
+
+    /// `key`'s turn again, when this thread holds it.
+    fn again(key: &Path) -> Option<Self> {
+        let held = HELD.with(|h| h.borrow().iter().any(|k| k == key));
+        held.then(|| Self::held(key, false))
+    }
+
+    fn taken(turns: &mut Vec<(PathBuf, String)>, key: &Path, what: &str) -> Self {
         turns.push((key.to_owned(), what.to_owned()));
-        Self(key.to_owned())
+        Self::held(key, true)
+    }
+
+    fn held(key: &Path, first: bool) -> Self {
+        HELD.with(|h| h.borrow_mut().push(key.to_owned()));
+        Self {
+            key: key.to_owned(),
+            first,
+            _here: std::marker::PhantomData,
+        }
     }
 }
 
 impl Drop for Turn {
     fn drop(&mut self) {
-        let mut turns = TURNS.lock().unwrap_or_else(|e| e.into_inner());
-        turns.retain(|(k, _)| *k != self.0);
-        TURN_OVER.notify_all();
+        HELD.with(|h| {
+            let mut held = h.borrow_mut();
+            if let Some(at) = held.iter().rposition(|k| *k == self.key) {
+                held.remove(at);
+            }
+        });
+        if self.first {
+            let mut turns = TURNS.lock().unwrap_or_else(|e| e.into_inner());
+            turns.retain(|(k, _)| *k != self.key);
+            TURN_OVER.notify_all();
+        }
     }
 }
 
@@ -757,7 +875,17 @@ fn conflicted(dir: &Path) -> Vec<String> {
 /// stash pop), where trying again would find it in progress.
 fn retryable(args: &[&str]) -> bool {
     let mut words = args.iter().copied();
-    let verb = loop {
+    match verb(&mut words) {
+        Some("fetch" | "push" | "add" | "commit" | "switch" | "branch") => true,
+        Some("stash") => matches!(words.next(), Some("push" | "drop")),
+        _ => false,
+    }
+}
+
+/// The git subcommand of `words`, past the options before it (`-c x=y`);
+/// what follows it is left in `words`.
+fn verb<'a>(words: &mut impl Iterator<Item = &'a str>) -> Option<&'a str> {
+    loop {
         match words.next() {
             Some("-c" | "-C") => {
                 words.next();
@@ -765,11 +893,6 @@ fn retryable(args: &[&str]) -> bool {
             Some(flag) if flag.starts_with('-') => {}
             word => break word,
         }
-    };
-    match verb {
-        Some("fetch" | "push" | "add" | "commit" | "switch" | "branch") => true,
-        Some("stash") => matches!(words.next(), Some("push" | "drop")),
-        _ => false,
     }
 }
 
@@ -809,16 +932,37 @@ impl<'a> Op<'a> {
     /// Run `args`, again a few times while it finds a lock held, when
     /// running it again is safe; every try is logged.
     fn exec(&mut self, args: &[&str], reach: Reach) -> Result<String, Failed> {
+        self.exec_fed(args, reach, None).map(|out| out.stdout)
+    }
+
+    /// `exec`, fed `input`, in the repository's turn when it writes.
+    fn exec_fed(
+        &mut self,
+        args: &[&str],
+        reach: Reach,
+        input: Option<&[u8]>,
+    ) -> Result<Output, Failed> {
+        let _turn = match reach {
+            Reach::Read => None,
+            _ => {
+                let what = verb(&mut args.iter().copied()).unwrap_or("");
+                let key = common_dir(self.dir);
+                match Turn::take_unless_stopped(&key, &format!("a git {what}")) {
+                    Some(turn) => Some(turn),
+                    None => return Err(self.blocked(STOPPED)),
+                }
+            }
+        };
         let mut waits = LOCK_RETRIES.iter().enumerate();
         loop {
             // Stopped: what is left of it isn't run.
             if stopping() {
                 return Err(self.blocked(STOPPED));
             }
-            let out = exec(self.dir, args, reach);
+            let out = exec_fed(self.dir, args, reach, input);
             self.log.push(out.ran.clone());
             if out.ran.ok {
-                return Ok(out.stdout);
+                return Ok(out);
             }
             let locked = out.timed_out.is_none()
                 && !out.stopped
@@ -830,20 +974,26 @@ impl<'a> Op<'a> {
                     say(&format!("locked: trying again ({} of {tries})…", n + 2));
                     std::thread::sleep(wait);
                 }
-                _ => return Err(self.failed(&out)),
+                _ => return Err(self.failed(&out, reach)),
             }
         }
     }
 
-    /// The failure `out` tells of, with the log so far.
-    fn failed(&mut self, out: &Output) -> Failed {
+    /// The failure `out` tells of, with the log so far. A read's isn't
+    /// kept in `git.log`: one fails as an answer (`check-ignore`).
+    fn failed(&mut self, out: &Output, reach: Reach) -> Failed {
         if out.stopped {
             return self.blocked(STOPPED);
         }
         let log = std::mem::take(&mut self.log);
+        let keep = |log: &[Ran]| {
+            if reach != Reach::Read {
+                log_failed(self.dir, log);
+            }
+        };
         if let Some(after) = out.timed_out {
             let why = format!("timed out after {} s", after.as_secs_f32());
-            log_failed(self.dir, &log);
+            keep(&log);
             return Failed {
                 failure: Failure::Timeout,
                 why,
@@ -851,6 +1001,8 @@ impl<'a> Op<'a> {
             };
         }
         let failure = match classify(&out.stderr, &out.stdout) {
+            // A read leaves no conflict.
+            failure if reach == Reach::Read => failure,
             // Conflicted files say so even where the message doesn't.
             Failure::Conflict(_) | Failure::Other => match conflicted(self.dir) {
                 files if !files.is_empty() => Failure::Conflict(files),
@@ -867,7 +1019,7 @@ impl<'a> Op<'a> {
         {
             why = format!("{hook} refused it: {why}");
         }
-        log_failed(self.dir, &log);
+        keep(&log);
         Failed { failure, why, log }
     }
 
@@ -2232,7 +2384,7 @@ mod hook_tests {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::diff::LineKind;
     use std::{
@@ -2240,17 +2392,59 @@ mod tests {
         sync::atomic::{AtomicUsize, Ordering},
     };
 
-    /// Run git in `dir` as the operations do, which it must survive: what
-    /// it printed.
-    fn git(dir: &Path, args: &[&str]) -> String {
-        let out = exec(dir, args, Reach::Local);
-        assert!(out.ran.ok, "{}: {}", out.ran.command, out.ran.output);
-        out.stdout
+    /// A folder of its own under the system's temporary folder, outside
+    /// any repository, removed when dropped: the one fixture of every test
+    /// that needs a repository.
+    pub(crate) struct Temp(pub(crate) PathBuf);
+
+    impl Temp {
+        pub(crate) fn new() -> Self {
+            static NEXT: AtomicUsize = AtomicUsize::new(0);
+            let dir = std::env::temp_dir().join(format!(
+                "gerdr-git-{}-{}",
+                std::process::id(),
+                NEXT.fetch_add(1, Ordering::Relaxed)
+            ));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            Self(dir.canonicalize().unwrap())
+        }
+
+        /// A repository `name` in it on branch `branch`, with a commit.
+        pub(crate) fn repo(&self, name: &str, branch: &str) -> PathBuf {
+            let dir = self.0.join(name);
+            std::fs::create_dir_all(&dir).unwrap();
+            run(&dir, &["init", "-q", "-b", branch]);
+            commit(&dir, "a", "first");
+            dir
+        }
+
+        /// The path of `rel` in it, as text.
+        pub(crate) fn path(&self, rel: &str) -> String {
+            self.0.join(rel).to_string_lossy().into_owned()
+        }
+    }
+
+    impl Drop for Temp {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    /// `git -C dir args` through the git runner, as a write: what it
+    /// printed, or why it failed.
+    pub(crate) fn try_run(dir: &Path, args: &[&str]) -> Result<String, String> {
+        super::run(dir, args, Reach::Local).map_err(String::from)
+    }
+
+    /// `try_run`, which must go through.
+    pub(crate) fn run(dir: &Path, args: &[&str]) -> String {
+        try_run(dir, args).unwrap_or_else(|err| panic!("git {args:?}: {err}"))
     }
 
     /// The commit `rev` names in `dir`.
     fn rev(dir: &Path, rev: &str) -> String {
-        git(dir, &["rev-parse", rev]).trim().to_owned()
+        run(dir, &["rev-parse", rev]).trim().to_owned()
     }
 
     /// Write `text` to `path` under `dir`, its folders too.
@@ -2266,10 +2460,10 @@ mod tests {
 
     /// Write `file` in `dir` as `text` and commit it, with `text` for the
     /// message.
-    fn commit(dir: &Path, file: &str, text: &str) {
+    pub(crate) fn commit(dir: &Path, file: &str, text: &str) {
         write(dir, file, text);
-        git(dir, &["add", "--", file]);
-        git(dir, &["commit", "-q", "-m", text]);
+        run(dir, &["add", "--", file]);
+        run(dir, &["commit", "-q", "-m", text]);
     }
 
     fn failure(result: OpResult) -> Failure {
@@ -2281,6 +2475,7 @@ mod tests {
     /// commit, and (but for `local`) a bare `origin.git` it pushed main
     /// to, upstream set.
     struct Fx {
+        _temp: Temp,
         root: PathBuf,
         repo: PathBuf,
         origin: PathBuf,
@@ -2288,40 +2483,35 @@ mod tests {
 
     impl Fx {
         fn local() -> Self {
-            static NEXT: AtomicUsize = AtomicUsize::new(0);
-            let root = std::env::temp_dir().join(format!(
-                "gerdr-git-ops-{}-{}",
-                std::process::id(),
-                NEXT.fetch_add(1, Ordering::Relaxed)
-            ));
-            let _ = std::fs::remove_dir_all(&root);
+            let temp = Temp::new();
+            let root = temp.0.clone();
             std::fs::create_dir_all(root.join("repo")).unwrap();
-            let root = root.canonicalize().unwrap();
             let fx = Self {
+                _temp: temp,
                 repo: root.join("repo"),
                 origin: root.join("origin.git"),
                 root,
             };
-            git(&fx.repo, &["init", "-q", "-b", "main"]);
+            run(&fx.repo, &["init", "-q", "-b", "main"]);
             commit(&fx.repo, "a", "first");
             fx
         }
 
         fn new() -> Self {
             let fx = Self::local();
-            git(
+            run(
                 &fx.root,
                 &["init", "-q", "--bare", "-b", "main", "origin.git"],
             );
             let origin = fx.origin.to_str().unwrap();
-            git(&fx.repo, &["remote", "add", "origin", origin]);
-            git(&fx.repo, &["push", "-q", "-u", "origin", "main"]);
+            run(&fx.repo, &["remote", "add", "origin", origin]);
+            run(&fx.repo, &["push", "-q", "-u", "origin", "main"]);
             fx
         }
 
         /// Another clone of origin, at `name`: someone else's.
         fn clone(&self, name: &str) -> PathBuf {
-            git(
+            run(
                 &self.root,
                 &["clone", "-q", self.origin.to_str().unwrap(), name],
             );
@@ -2334,12 +2524,6 @@ mod tests {
             write(&self.root, name, &format!("#!/bin/sh\n{body}\n"));
             std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
             path
-        }
-    }
-
-    impl Drop for Fx {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.root);
         }
     }
 
@@ -2553,15 +2737,15 @@ mod tests {
     #[test]
     fn a_squash_is_one_commit_with_its_message() {
         let fx = Fx::local();
-        git(&fx.repo, &["switch", "-q", "-c", "feat"]);
+        run(&fx.repo, &["switch", "-q", "-c", "feat"]);
         commit(&fx.repo, "b", "one");
         commit(&fx.repo, "c", "two");
-        git(&fx.repo, &["switch", "-q", "main"]);
+        run(&fx.repo, &["switch", "-q", "main"]);
         let main = rev(&fx.repo, "main");
         write(&fx.repo, "a", "mine, not staged");
         squash_commit(&fx.repo, "feat", "Title\n\nBody", &[], &[]).unwrap();
         assert_eq!(rev(&fx.repo, "main~1"), main);
-        let msg = git(&fx.repo, &["log", "-1", "--format=%B"]);
+        let msg = run(&fx.repo, &["log", "-1", "--format=%B"]);
         assert_eq!(msg.trim(), "Title\n\nBody");
         assert_eq!(read(&fx.repo, "c"), "two");
         assert_eq!(read(&fx.repo, "a"), "mine, not staged");
@@ -2570,44 +2754,44 @@ mod tests {
     #[test]
     fn a_squash_moves_files_before_it_commits() {
         let fx = Fx::local();
-        git(&fx.repo, &["switch", "-q", "-c", "feat"]);
+        run(&fx.repo, &["switch", "-q", "-c", "feat"]);
         commit(&fx.repo, "b", "one");
-        git(&fx.repo, &["switch", "-q", "main"]);
+        run(&fx.repo, &["switch", "-q", "main"]);
         squash_commit(&fx.repo, "feat", "m", &[("b".into(), "c".into())], &[]).unwrap();
-        let files = git(&fx.repo, &["show", "--name-only", "--format=", "HEAD"]);
+        let files = run(&fx.repo, &["show", "--name-only", "--format=", "HEAD"]);
         assert_eq!(files.trim(), "c");
     }
 
     #[test]
     fn a_squash_commits_files_of_its_own_and_takes_them_back_when_it_stops() {
         let fx = Fx::local();
-        git(&fx.repo, &["switch", "-q", "-c", "feat"]);
+        run(&fx.repo, &["switch", "-q", "-c", "feat"]);
         commit(&fx.repo, "b", "one");
-        git(&fx.repo, &["switch", "-q", "main"]);
+        run(&fx.repo, &["switch", "-q", "main"]);
         let record = vec![(".gerdr/features/f/record.json".to_owned(), b"{}\n".to_vec())];
         squash_commit(&fx.repo, "feat", "m", &[], &record).unwrap();
-        let files = git(&fx.repo, &["show", "--name-only", "--format=", "HEAD"]);
+        let files = run(&fx.repo, &["show", "--name-only", "--format=", "HEAD"]);
         assert_eq!(files.trim(), ".gerdr/features/f/record.json\nb");
         // A hook refusing the commit leaves no record behind.
-        git(&fx.repo, &["switch", "-q", "feat"]);
+        run(&fx.repo, &["switch", "-q", "feat"]);
         commit(&fx.repo, "c", "two");
-        git(&fx.repo, &["switch", "-q", "main"]);
+        run(&fx.repo, &["switch", "-q", "main"]);
         let hook = fx.script("hooks/pre-commit", "exit 1");
         let hooks = hook.parent().unwrap().to_str().unwrap();
-        git(&fx.repo, &["config", "core.hooksPath", hooks]);
+        run(&fx.repo, &["config", "core.hooksPath", hooks]);
         let again = vec![(".gerdr/features/g/record.json".to_owned(), b"{}\n".to_vec())];
         squash_commit(&fx.repo, "feat", "m", &[], &again).unwrap_err();
         assert!(!fx.repo.join(".gerdr/features/g/record.json").exists());
-        assert_eq!(git(&fx.repo, &["status", "--porcelain"]), "");
+        assert_eq!(run(&fx.repo, &["status", "--porcelain"]), "");
     }
 
     #[test]
     fn a_squash_that_stops_leaves_all_as_it_was() {
         let fx = Fx::local();
-        git(&fx.repo, &["switch", "-q", "-c", "feat"]);
+        run(&fx.repo, &["switch", "-q", "-c", "feat"]);
         commit(&fx.repo, "a", "theirs");
         commit(&fx.repo, "b", "new");
-        git(&fx.repo, &["switch", "-q", "main"]);
+        run(&fx.repo, &["switch", "-q", "main"]);
         commit(&fx.repo, "a", "ours");
         write(&fx.repo, "z", "untouched");
         let main = rev(&fx.repo, "main");
@@ -2617,11 +2801,11 @@ mod tests {
         assert_eq!(read(&fx.repo, "a"), "ours");
         assert!(!fx.repo.join("b").exists());
         assert_eq!(read(&fx.repo, "z"), "untouched");
-        let status = git(&fx.repo, &["status", "--porcelain"]);
+        let status = run(&fx.repo, &["status", "--porcelain"]);
         assert_eq!(status, "?? z\n");
         // Staged changes would go into the squash: they stop it.
         write(&fx.repo, "a", "staged");
-        git(&fx.repo, &["add", "a"]);
+        run(&fx.repo, &["add", "a"]);
         let failed = squash_commit(&fx.repo, "feat", "m", &[], &[]).unwrap_err();
         assert_eq!(failed.why, "it has staged changes");
     }
@@ -2629,16 +2813,16 @@ mod tests {
     #[test]
     fn a_squash_it_cant_undo_says_so() {
         let fx = Fx::local();
-        git(&fx.repo, &["switch", "-q", "-c", "feat"]);
+        run(&fx.repo, &["switch", "-q", "-c", "feat"]);
         commit(&fx.repo, "b", "new");
-        git(&fx.repo, &["switch", "-q", "main"]);
+        run(&fx.repo, &["switch", "-q", "main"]);
         // Killed while a git step of the hook's (lint-staged's) holds index.lock, which stays.
         let hook = fx.script(
             "hooks/pre-commit",
             ": > \"$(git rev-parse --git-dir)/index.lock\"; sleep 30",
         );
         let hooks = hook.parent().unwrap().to_str().unwrap();
-        git(&fx.repo, &["config", "core.hooksPath", hooks]);
+        run(&fx.repo, &["config", "core.hooksPath", hooks]);
         TIMEOUT.with(|t| t.set(Some(Duration::from_millis(300))));
         let failed = squash_commit(&fx.repo, "feat", "m", &[], &[]).unwrap_err();
         TIMEOUT.with(|t| t.set(None));
@@ -2673,10 +2857,16 @@ mod tests {
     fn one_turn_per_repository() {
         let (a, b) = (Path::new("/turn/a"), Path::new("/turn/b"));
         let turn = Turn::try_take(a, "a fetch").unwrap();
-        assert_eq!(
-            Turn::try_take(a, "the push").err().as_deref(),
-            Some("a fetch")
-        );
+        let elsewhere = std::thread::spawn(move || Turn::try_take(a, "the push").err());
+        assert_eq!(elsewhere.join().unwrap().as_deref(), Some("a fetch"));
+        // The thread that has it takes it again at once, and keeps it
+        // till the first is dropped.
+        drop(Turn::try_take(a, "the push").unwrap());
+        let held = turns()
+            .into_iter()
+            .filter(|(k, _)| k == a)
+            .collect::<Vec<_>>();
+        assert_eq!(held, [(a.to_owned(), "a fetch".to_owned())]);
         let other = Turn::try_take(b, "the push").unwrap();
         let waiter = std::thread::spawn(move || {
             let _turn = Turn::take(a, "the push");
@@ -2689,6 +2879,111 @@ mod tests {
         drop(other);
         assert!(Turn::try_take(a, "x").is_ok());
         assert!(Turn::try_take(b, "x").is_ok());
+    }
+
+    #[test]
+    fn a_write_waits_for_the_repositorys_turn_and_a_read_doesnt() {
+        let fx = Fx::local();
+        let key = common_dir(&fx.repo);
+        assert_eq!(key, fx.repo.join(".git"));
+        let turn = Turn::take(&key, "the push");
+        // Its holder writes on in it.
+        super::run(&fx.repo, &["tag", "mine"], Reach::Local).unwrap();
+        let repo = fx.repo.clone();
+        let read = std::thread::spawn(move || {
+            super::read(&repo, &["rev-parse", "HEAD"]).unwrap();
+            Instant::now()
+        });
+        let repo = fx.repo.clone();
+        let write = std::thread::spawn(move || {
+            super::run(&repo, &["tag", "theirs"], Reach::Local).unwrap();
+            Instant::now()
+        });
+        std::thread::sleep(Duration::from_millis(100));
+        let freed = Instant::now();
+        assert!(read.join().unwrap() < freed);
+        drop(turn);
+        assert!(write.join().unwrap() >= freed);
+    }
+
+    #[test]
+    fn a_stopped_write_waits_no_more() {
+        let fx = Fx::local();
+        let _turn = Turn::take(&common_dir(&fx.repo), "the push");
+        let repo = fx.repo.clone();
+        let stopped = std::thread::spawn(move || {
+            let stop = Arc::new(AtomicBool::new(true));
+            let say = Box::new(|_: &str| {});
+            watch(Some(Watch { stop, say }));
+            super::run(&repo, &["tag", "x"], Reach::Local).unwrap_err()
+        });
+        let failed = stopped.join().unwrap();
+        assert_eq!(failed.failure, Failure::Blocked(STOPPED.into()));
+    }
+
+    #[test]
+    fn a_run_says_why_it_failed() {
+        let fx = Fx::local();
+        let failed = super::run(&fx.repo, &["switch", "-q", "nowhere"], Reach::Local).unwrap_err();
+        assert_eq!(failed.failure, Failure::Other);
+        assert_eq!(failed.to_string(), "invalid reference: nowhere");
+        assert_eq!(failed.log.len(), 1);
+        assert_eq!(super::read(&fx.repo, &["rev-parse", "nowhere"]), None);
+    }
+
+    #[test]
+    fn run_bytes_feeds_its_input() {
+        let fx = Fx::local();
+        let args = ["hash-object", "--stdin"];
+        let out = run_bytes(&fx.repo, &args, Reach::Read, Some(b"a\n")).unwrap();
+        assert_eq!(out, b"78981922613b2afb6025042ff6bd878ac1994e85\n");
+    }
+
+    /// Every git of gerdr's goes through the git runner (ADR 0003): none
+    /// built by hand outside it, test code aside.
+    #[test]
+    fn every_git_goes_through_the_runner() {
+        // Each with why it builds its own.
+        const ALLOWED: [&str; 1] = [
+            // Over ssh to another machine, cancelled by its own flag.
+            "src/feature/remote.rs",
+        ];
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let mut found = Vec::new();
+        let mut dirs = vec![root.join("src")];
+        while let Some(dir) = dirs.pop() {
+            for entry in std::fs::read_dir(&dir).unwrap().flatten() {
+                let path = entry.path();
+                if path.is_dir() {
+                    dirs.push(path);
+                    continue;
+                }
+                let rel = path
+                    .strip_prefix(root)
+                    .unwrap()
+                    .to_string_lossy()
+                    .into_owned();
+                let runner = ["src/git.rs", "src/git_ops.rs"];
+                if path.extension().is_none_or(|e| e != "rs")
+                    || runner.contains(&rel.as_str())
+                    || ALLOWED.contains(&rel.as_str())
+                {
+                    continue;
+                }
+                let text = std::fs::read_to_string(&path).unwrap();
+                let code = text.split("#[cfg(test)]\nmod tests").next().unwrap();
+                for (n, line) in code.lines().enumerate() {
+                    if line.contains("::new(\"git\")") || line.contains("git::command(") {
+                        found.push(format!("{rel}:{}: {}", n + 1, line.trim()));
+                    }
+                }
+            }
+        }
+        assert!(
+            found.is_empty(),
+            "git built outside the runner:\n{}",
+            found.join("\n")
+        );
     }
 
     #[test]
@@ -2716,14 +3011,14 @@ mod tests {
             oid: Some(first.clone()),
         };
         assert_eq!(head(&fx.repo), Some(on_main));
-        git(&fx.repo, &["switch", "-q", "--detach"]);
+        run(&fx.repo, &["switch", "-q", "--detach"]);
         let detached = Head {
             branch: None,
             oid: Some(first),
         };
         assert_eq!(head(&fx.repo), Some(detached));
         let unborn = fx.root.join("unborn");
-        git(&fx.root, &["init", "-q", "-b", "trunk", "unborn"]);
+        run(&fx.root, &["init", "-q", "-b", "trunk", "unborn"]);
         let new = Head {
             branch: Some("trunk".into()),
             oid: None,
@@ -2740,21 +3035,21 @@ mod tests {
     #[test]
     fn switch_to_local_remote_and_new_branches() {
         let fx = Fx::new();
-        git(&fx.repo, &["branch", "loc"]);
+        run(&fx.repo, &["branch", "loc"]);
         let log = switch_or_create(&fx.repo, "loc").unwrap();
         assert_eq!(log[0].command, "git switch loc");
         assert_eq!(branch(&fx.repo).as_deref(), Some("loc"));
 
         // Only the remote has it: a branch tracking the remote's.
         let other = fx.clone("other");
-        git(&other, &["switch", "-q", "-c", "rem/x"]);
+        run(&other, &["switch", "-q", "-c", "rem/x"]);
         commit(&other, "r", "remote work");
-        git(&other, &["push", "-q", "origin", "rem/x"]);
-        git(&fx.repo, &["fetch", "-q"]);
+        run(&other, &["push", "-q", "origin", "rem/x"]);
+        run(&fx.repo, &["fetch", "-q"]);
         let log = switch_or_create(&fx.repo, "rem/x").unwrap();
         assert_eq!(log[0].command, "git switch -c rem/x --track origin/rem/x");
         assert_eq!(rev(&fx.repo, "HEAD"), rev(&other, "HEAD"));
-        let up = git(&fx.repo, &["rev-parse", "--abbrev-ref", "@{upstream}"]);
+        let up = run(&fx.repo, &["rev-parse", "--abbrev-ref", "@{upstream}"]);
         assert_eq!(up.trim(), "origin/rem/x");
 
         // Neither: a new one from HEAD, no upstream.
@@ -2777,10 +3072,10 @@ mod tests {
         assert_eq!(found(&["master", "main"]).as_deref(), Some("main"));
         assert_eq!(found(&["trunk"]), None);
         // A local one first, though later in the group.
-        git(&fx.repo, &["push", "-q", "origin", "main:master"]);
-        git(&fx.repo, &["fetch", "-q"]);
+        run(&fx.repo, &["push", "-q", "origin", "main:master"]);
+        run(&fx.repo, &["fetch", "-q"]);
         assert_eq!(found(&["master", "main"]).as_deref(), Some("main"));
-        git(&fx.repo, &["branch", "-q", "-m", "main", "trunk"]);
+        run(&fx.repo, &["branch", "-q", "-m", "main", "trunk"]);
         assert_eq!(found(&["master", "main"]).as_deref(), Some("master"));
         assert_eq!(branch_named(&fx.repo, &names(&["master"]), None), None);
     }
@@ -2795,18 +3090,18 @@ mod tests {
         assert_eq!(source(&["master", "main"]).as_deref(), Some("main"));
         assert_eq!(source(&["dev"]), None);
         // Only on the remote.
-        git(dir, &["push", "-q", "origin", "main:dev"]);
-        git(dir, &["fetch", "-q"]);
+        run(dir, &["push", "-q", "origin", "main:dev"]);
+        run(dir, &["fetch", "-q"]);
         assert_eq!(source(&["dev"]).as_deref(), Some("origin/dev"));
         assert_eq!(source_of(dir, &names(&["dev"]), None), None);
         // Fetched, not pulled: the remote's.
         let other = fx.clone("other");
         commit(&other, "o", "theirs");
-        git(&other, &["push", "-q"]);
-        git(dir, &["fetch", "-q"]);
+        run(&other, &["push", "-q"]);
+        run(dir, &["fetch", "-q"]);
         assert_eq!(source(&["main"]).as_deref(), Some("origin/main"));
         // Not pushed yet: the local one.
-        git(dir, &["merge", "-q", "--ff-only", "origin/main"]);
+        run(dir, &["merge", "-q", "--ff-only", "origin/main"]);
         commit(dir, "m", "mine");
         assert_eq!(source(&["main"]).as_deref(), Some("main"));
     }
@@ -2815,7 +3110,7 @@ mod tests {
     fn a_branch_checked_out_elsewhere() {
         let fx = Fx::new();
         let wt = fx.root.join("wt");
-        git(
+        run(
             &fx.repo,
             &["worktree", "add", "-q", "-b", "wtb", wt.to_str().unwrap()],
         );
@@ -2830,11 +3125,11 @@ mod tests {
         let fx = Fx::new();
         let r = &fx.repo;
         let commit_on = |branch: &str| {
-            git(r, &["switch", "-q", "-c", branch]);
-            git(r, &["commit", "-q", "--allow-empty", "-m", branch]);
-            git(r, &["switch", "-q", "main"]);
+            run(r, &["switch", "-q", "-c", branch]);
+            run(r, &["commit", "-q", "--allow-empty", "-m", branch]);
+            run(r, &["switch", "-q", "main"]);
         };
-        git(r, &["branch", "-q", "merged"]);
+        run(r, &["branch", "-q", "merged"]);
         commit_on("feat");
         assert_eq!(unmerged_commits(r, "merged"), Some(0));
         assert_eq!(unmerged_commits(r, "feat"), Some(1));
@@ -2844,10 +3139,10 @@ mod tests {
         );
         assert!(has_ref(r, "refs/heads/feat"));
         // Its own remote copy isn't a home: a pruning fetch can drop it.
-        git(r, &["push", "-q", "origin", "feat"]);
+        run(r, &["push", "-q", "origin", "feat"]);
         assert_eq!(unmerged_commits(r, "feat"), Some(1));
         // Another remote branch is.
-        git(r, &["push", "-q", "origin", "feat:kept"]);
+        run(r, &["push", "-q", "origin", "feat:kept"]);
         assert_eq!(unmerged_commits(r, "feat"), Some(0));
         for name in ["merged", "feat"] {
             assert!(delete_branch(r, name, false).is_ok());
@@ -2859,7 +3154,7 @@ mod tests {
         assert!(!has_ref(r, "refs/heads/lost"));
         // Not while another worktree has it out.
         let wt = fx.root.join("wt");
-        git(
+        run(
             r,
             &["worktree", "add", "-q", "-b", "wtb", wt.to_str().unwrap()],
         );
@@ -2875,15 +3170,15 @@ mod tests {
         let r = &fx.repo;
         // Branch `name` off main, committing each of `texts` to a file of its name.
         let branch = |name: &str, texts: &[&str]| {
-            git(r, &["switch", "-q", "-c", name, "main"]);
+            run(r, &["switch", "-q", "-c", name, "main"]);
             for text in texts {
                 commit(r, name, text);
             }
         };
         let squash = |name: &str, into: &str| {
-            git(r, &["switch", "-q", into]);
-            git(r, &["merge", "-q", "--squash", name]);
-            git(r, &["commit", "-q", "-m", name]);
+            run(r, &["switch", "-q", into]);
+            run(r, &["merge", "-q", "--squash", name]);
+            run(r, &["commit", "-q", "-m", name]);
         };
         branch("squashed", &["one", "two"]);
         squash("squashed", "main");
@@ -2892,13 +3187,13 @@ mod tests {
         // Not when only some of it is in.
         branch("partly", &["one"]);
         squash("partly", "main");
-        git(r, &["switch", "-q", "partly"]);
+        run(r, &["switch", "-q", "partly"]);
         commit(r, "partly-more", "two");
         assert_eq!(unmerged_commits(r, "partly"), Some(2));
         // Not when it's been undone since.
         branch("reverted", &["one"]);
         squash("reverted", "main");
-        git(r, &["revert", "--no-edit", "HEAD"]);
+        run(r, &["revert", "--no-edit", "HEAD"]);
         assert_eq!(unmerged_commits(r, "reverted"), Some(1));
         // Still when changed again since, though that merge conflicts.
         branch("changed", &["one"]);
@@ -2907,21 +3202,21 @@ mod tests {
         assert_eq!(unmerged_commits(r, "changed"), Some(0));
         // A branch that changes nothing loses its commits.
         branch("undone", &["one"]);
-        git(r, &["rm", "-q", "undone"]);
-        git(r, &["commit", "-q", "-m", "undo"]);
+        run(r, &["rm", "-q", "undone"]);
+        run(r, &["commit", "-q", "-m", "undo"]);
         assert_eq!(unmerged_commits(r, "undone"), Some(2));
         // Squashed into the remote's default branch, not main.
-        git(r, &["switch", "-q", "-c", "dev", "main"]);
+        run(r, &["switch", "-q", "-c", "dev", "main"]);
         branch("on-dev", &["one"]);
         squash("on-dev", "dev");
-        git(r, &["push", "-q", "origin", "dev"]);
-        git(r, &["remote", "set-head", "origin", "dev"]);
-        git(r, &["switch", "-q", "main"]);
-        git(r, &["branch", "-q", "-D", "dev"]);
+        run(r, &["push", "-q", "origin", "dev"]);
+        run(r, &["remote", "set-head", "origin", "dev"]);
+        run(r, &["switch", "-q", "main"]);
+        run(r, &["branch", "-q", "-D", "dev"]);
         assert_eq!(unmerged_commits(r, "on-dev"), Some(0));
         // Not merely unmerged.
         branch("feat", &["one"]);
-        git(r, &["switch", "-q", "main"]);
+        run(r, &["switch", "-q", "main"]);
         assert_eq!(unmerged_commits(r, "feat"), Some(1));
     }
 
@@ -2930,24 +3225,24 @@ mod tests {
         let t = std::env::temp_dir().join(format!("gerdr-remote-default-{}", std::process::id()));
         let (bare, r) = (t.join("o.git"), t.join("r"));
         std::fs::create_dir_all(&r).unwrap();
-        git(&t, &["init", "-q", "--bare", "-b", "main", "o.git"]);
-        git(&r, &["init", "-q", "-b", "main"]);
+        run(&t, &["init", "-q", "--bare", "-b", "main", "o.git"]);
+        run(&r, &["init", "-q", "-b", "main"]);
         assert_eq!(remote_default(&r), Ok(None));
-        git(&r, &["remote", "add", "origin", &bare.to_string_lossy()]);
-        git(&r, &["commit", "-q", "--allow-empty", "-m", "one"]);
-        git(&r, &["push", "-q", "origin", "main", "main:dev"]);
-        git(&r, &["remote", "set-head", "origin", "main"]);
+        run(&r, &["remote", "add", "origin", &bare.to_string_lossy()]);
+        run(&r, &["commit", "-q", "--allow-empty", "-m", "one"]);
+        run(&r, &["push", "-q", "origin", "main", "main:dev"]);
+        run(&r, &["remote", "set-head", "origin", "main"]);
         assert_eq!(remote_default(&r), Ok(Some("main".to_owned())));
         // The remote's default moves; the clone's pointer doesn't.
-        git(&bare, &["symbolic-ref", "HEAD", "refs/heads/dev"]);
-        git(&r, &["fetch", "-q", "origin"]);
+        run(&bare, &["symbolic-ref", "HEAD", "refs/heads/dev"]);
+        run(&r, &["fetch", "-q", "origin"]);
         assert_eq!(remote_default(&r), Ok(Some("dev".to_owned())));
         std::fs::remove_dir_all(&t).unwrap();
     }
 
     /// The files HEAD's commit changed, as `<letter> <path>`.
     fn committed(dir: &Path) -> Vec<String> {
-        let out = git(
+        let out = run(
             dir,
             &[
                 "diff-tree",
@@ -2987,12 +3282,12 @@ mod tests {
         write(dir, "d/x", "x");
         write(dir, "d/y/z", "z");
         std::fs::remove_file(dir.join("gone.txt")).unwrap();
-        git(dir, &["mv", "old.txt", "renamed.txt"]);
+        run(dir, &["mv", "old.txt", "renamed.txt"]);
         write(dir, "sp ace ü.txt", "changed");
         // Not picked: a staged file, a changed one a glob would catch, and
         // an untracked one.
         write(dir, "staged.txt", "staged");
-        git(dir, &["add", "staged.txt"]);
+        run(dir, &["add", "staged.txt"]);
         write(dir, "a", "changed");
         write(dir, "a*", "star");
         write(dir, "keep.txt", "keep");
@@ -3029,14 +3324,14 @@ mod tests {
                 "M sp ace ü.txt",
             ]
         );
-        assert_eq!(git(dir, &["log", "-1", "--format=%s"]).trim(), "picked");
+        assert_eq!(run(dir, &["log", "-1", "--format=%s"]).trim(), "picked");
         // What wasn't picked is as it was: staged, changed, untracked.
-        let status = git(dir, &["status", "--porcelain", "-z"]);
+        let status = run(dir, &["status", "--porcelain", "-z"]);
         let mut status: Vec<&str> = status.split('\0').filter(|s| !s.is_empty()).collect();
         status.sort();
         assert_eq!(status, [" M a", "?? keep.txt", "M  staged.txt"]);
         // The staged one is still the staged text.
-        assert_eq!(git(dir, &["show", ":staged.txt"]), "staged");
+        assert_eq!(run(dir, &["show", ":staged.txt"]), "staged");
 
         assert_eq!(
             commit_paths(dir, &[], "x").unwrap_err().failure,
@@ -3057,7 +3352,7 @@ mod tests {
         write(dir, "a", "two");
         write(dir, "b", "new");
         write(dir, "staged.txt", "staged");
-        git(dir, &["add", "staged.txt"]);
+        run(dir, &["add", "staged.txt"]);
         // The file checked comes in, the message stays without one.
         let log = amend_paths(dir, &["b".into()], None).unwrap();
         assert!(
@@ -3067,14 +3362,14 @@ mod tests {
                 .contains("commit --amend --no-edit --only -- b")
         );
         assert_eq!(rev(dir, "HEAD~1"), parent);
-        assert_eq!(git(dir, &["log", "-1", "--format=%s"]).trim(), "one");
+        assert_eq!(run(dir, &["log", "-1", "--format=%s"]).trim(), "one");
         assert_eq!(committed(dir), ["A b", "M a"]);
         // What wasn't checked is as it was.
-        assert_eq!(git(dir, &["show", ":staged.txt"]), "staged");
+        assert_eq!(run(dir, &["show", ":staged.txt"]), "staged");
         assert_eq!(read(dir, "a"), "two");
         // Without paths it only rewords, what is staged left out.
         amend_paths(dir, &[], Some("reworded")).unwrap();
-        assert_eq!(git(dir, &["log", "-1", "--format=%s"]).trim(), "reworded");
+        assert_eq!(run(dir, &["log", "-1", "--format=%s"]).trim(), "reworded");
         assert_eq!(committed(dir), ["A b", "M a"]);
         assert_eq!(rev(dir, "HEAD~1"), parent);
     }
@@ -3082,7 +3377,7 @@ mod tests {
     #[test]
     fn amend_before_the_first_commit_is_blocked() {
         let fx = Fx::local();
-        git(&fx.root, &["init", "-q", "-b", "main", "unborn"]);
+        run(&fx.root, &["init", "-q", "-b", "main", "unborn"]);
         let dir = fx.root.join("unborn");
         write(&dir, "one", "1");
         assert_eq!(
@@ -3094,13 +3389,13 @@ mod tests {
     #[test]
     fn commit_before_the_first_commit() {
         let fx = Fx::local();
-        git(&fx.root, &["init", "-q", "-b", "main", "unborn"]);
+        run(&fx.root, &["init", "-q", "-b", "main", "unborn"]);
         let dir = fx.root.join("unborn");
         write(&dir, "one", "1");
         write(&dir, "two", "2");
         commit_paths(&dir, &["one".into()], "first").unwrap();
         assert_eq!(committed(&dir), ["A one"]);
-        let status = git(&dir, &["status", "--porcelain"]);
+        let status = run(&dir, &["status", "--porcelain"]);
         assert_eq!(status, "?? two\n");
     }
 
@@ -3112,7 +3407,7 @@ mod tests {
         commit(dir, "f", "one");
         let log = push(dir, None, false).unwrap();
         assert_eq!(log[0].command, "git push -u origin HEAD");
-        let up = git(dir, &["rev-parse", "--abbrev-ref", "@{upstream}"]);
+        let up = run(dir, &["rev-parse", "--abbrev-ref", "@{upstream}"]);
         assert_eq!(up.trim(), "origin/feat");
         commit(dir, "f", "two");
         // Named in full: no push.default of the user's in the way.
@@ -3122,7 +3417,7 @@ mod tests {
         );
 
         // Rewritten: refused, then pushed with a lease.
-        git(dir, &["commit", "-q", "--amend", "-m", "two again"]);
+        run(dir, &["commit", "-q", "--amend", "-m", "two again"]);
         assert_eq!(failure(push(dir, None, false)), Failure::Rejected);
         let log = push(dir, None, true).unwrap();
         assert_eq!(
@@ -3133,14 +3428,14 @@ mod tests {
 
         // Someone else pushed: refused, with a lease too.
         let other = fx.clone("other");
-        git(&other, &["switch", "-q", "feat"]);
+        run(&other, &["switch", "-q", "feat"]);
         commit(&other, "o", "theirs");
-        git(&other, &["push", "-q"]);
+        run(&other, &["push", "-q"]);
         commit(dir, "f", "three");
         let failed = push(dir, None, false).unwrap_err();
         assert_eq!(failed.failure, Failure::Rejected);
         assert!(failed.why.starts_with("! [rejected]"), "{}", failed.why);
-        git(dir, &["fetch", "-q"]);
+        run(dir, &["fetch", "-q"]);
         commit(dir, "f", "four");
         assert_eq!(failure(push(dir, None, false)), Failure::Rejected);
         // Fetched, their commit is what the lease expects: only that it
@@ -3149,16 +3444,16 @@ mod tests {
         assert_eq!(rev(&fx.origin, "feat"), rev(&other, "HEAD"));
 
         // An upstream of another name: a branch of its own.
-        git(
+        run(
             dir,
             &["switch", "-q", "-c", "side", "--track", "origin/main"],
         );
         let log = push(dir, None, false).unwrap();
         assert_eq!(log[0].command, "git push -u origin HEAD");
-        let up = git(dir, &["rev-parse", "--abbrev-ref", "@{upstream}"]);
+        let up = run(dir, &["rev-parse", "--abbrev-ref", "@{upstream}"]);
         assert_eq!(up.trim(), "origin/side");
 
-        git(dir, &["switch", "-q", "--detach"]);
+        run(dir, &["switch", "-q", "--detach"]);
         assert_eq!(
             failure(push(dir, None, false)),
             Failure::Blocked("detached HEAD".into())
@@ -3176,15 +3471,15 @@ mod tests {
         let dir = &fx.repo;
         let other = fx.clone("other");
         commit(&other, "o", "theirs 1");
-        git(&other, &["push", "-q"]);
-        git(dir, &["fetch", "-q"]);
+        run(&other, &["push", "-q"]);
+        run(dir, &["fetch", "-q"]);
         let log = pull(dir, Pull::FastForward).unwrap();
         assert_eq!(log[0].command, "git pull --no-rebase --ff-only");
         assert_eq!(rev(dir, "HEAD"), rev(&other, "HEAD"));
 
         // Both moved on.
         commit(&other, "o", "theirs 2");
-        git(&other, &["push", "-q"]);
+        run(&other, &["push", "-q"]);
         commit(dir, "m", "mine 1");
         let mine = rev(dir, "HEAD");
         assert_eq!(failure(pull(dir, Pull::FastForward)), Failure::Diverged);
@@ -3195,7 +3490,7 @@ mod tests {
 
         // A merge, beside an uncommitted change it doesn't touch.
         commit(&other, "o", "theirs 3");
-        git(&other, &["push", "-q"]);
+        run(&other, &["push", "-q"]);
         commit(dir, "m", "mine 2");
         write(dir, "a", "uncommitted");
         pull(dir, Pull::Merge).unwrap();
@@ -3211,12 +3506,12 @@ mod tests {
 
     /// Branch feat off main, both changing `a`.
     fn diverged_on_a(dir: &Path) {
-        git(dir, &["switch", "-q", "-c", "feat"]);
+        run(dir, &["switch", "-q", "-c", "feat"]);
         commit(dir, "a", "feat's a");
-        git(dir, &["switch", "-q", "main"]);
+        run(dir, &["switch", "-q", "main"]);
         commit(dir, "a", "main's a");
         commit(dir, "b c", "main's b c");
-        git(dir, &["switch", "-q", "feat"]);
+        run(dir, &["switch", "-q", "feat"]);
     }
 
     #[test]
@@ -3243,7 +3538,7 @@ mod tests {
         abort_op(dir, InProgress::Merge).unwrap();
         assert_eq!(rev(dir, "HEAD"), tip);
         assert_eq!(read(dir, "a"), "feat's a");
-        assert!(git(dir, &["status", "--porcelain"]).is_empty());
+        assert!(run(dir, &["status", "--porcelain"]).is_empty());
 
         integrate(dir, "main", Integrate::Merge).unwrap_err();
         write(dir, "a", "both");
@@ -3252,22 +3547,22 @@ mod tests {
         assert_eq!(rev(dir, "HEAD^1"), tip);
         assert_eq!(rev(dir, "HEAD^2"), rev(dir, "main"));
         assert_eq!(
-            git(dir, &["log", "-1", "--format=%s"]).trim(),
+            run(dir, &["log", "-1", "--format=%s"]).trim(),
             "Merge branch 'main' into feat"
         );
-        assert!(git(dir, &["status", "--porcelain"]).is_empty());
+        assert!(run(dir, &["status", "--porcelain"]).is_empty());
     }
 
     #[test]
     fn a_rebase_stops_on_each_conflicting_commit() {
         let fx = Fx::local();
         let dir = &fx.repo;
-        git(dir, &["switch", "-q", "-c", "feat"]);
+        run(dir, &["switch", "-q", "-c", "feat"]);
         commit(dir, "a", "f1");
         commit(dir, "a", "f2");
-        git(dir, &["switch", "-q", "main"]);
+        run(dir, &["switch", "-q", "main"]);
         commit(dir, "a", "m1");
-        git(dir, &["switch", "-q", "feat"]);
+        run(dir, &["switch", "-q", "feat"]);
         let tip = rev(dir, "HEAD");
         let rebase = InProgress::Rebase { step: 1, total: 2 };
 
@@ -3292,7 +3587,7 @@ mod tests {
         assert_eq!(branch(dir).as_deref(), Some("feat"));
         assert_eq!(rev(dir, "HEAD~2"), rev(dir, "main"));
         assert_eq!(read(dir, "a"), "r2");
-        let subjects = git(dir, &["log", "-2", "--format=%s"]);
+        let subjects = run(dir, &["log", "-2", "--format=%s"]);
         assert_eq!(subjects, "f2\nf1\n");
     }
 
@@ -3306,11 +3601,11 @@ mod tests {
         switch_or_create(dir, "feat").unwrap();
         commit(dir, "f", "feat");
         let after = head(dir).unwrap();
-        git(dir, &["branch", "-f", "main", "feat"]);
+        run(dir, &["branch", "-f", "main", "feat"]);
         undo(dir, &before, &after, false).unwrap();
         assert_eq!(branch(dir).as_deref(), Some("main"));
         assert_eq!(head_oid(dir), after.oid);
-        git(
+        run(
             dir,
             &["reset", "-q", "--keep", before.oid.as_deref().unwrap()],
         );
@@ -3324,15 +3619,15 @@ mod tests {
         let failed = undo(dir, &before, &after, true).unwrap_err();
         assert_eq!(failed.failure, Failure::Blocked("HEAD moved since".into()));
         assert!(failed.log.is_empty());
-        git(dir, &["reset", "-q", "--keep", "HEAD~1"]);
+        run(dir, &["reset", "-q", "--keep", "HEAD~1"]);
         undo(dir, &before, &after, true).unwrap();
         assert_eq!(head(dir), Some(before.clone()));
         assert_eq!(read(dir, "b"), "batch");
         assert_eq!(read(dir, "a"), "uncommitted");
-        assert_eq!(git(dir, &["status", "--porcelain"]), " M a\nA  b\n");
+        assert_eq!(run(dir, &["status", "--porcelain"]), " M a\nA  b\n");
 
         // A merge or a pull undone goes, what wasn't committed stays.
-        git(dir, &["reset", "-q", "HEAD", "--", "b"]);
+        run(dir, &["reset", "-q", "HEAD", "--", "b"]);
         std::fs::remove_file(dir.join("b")).unwrap();
         commit(dir, "d", "merged");
         let after = head(dir).unwrap();
@@ -3356,10 +3651,10 @@ mod tests {
     fn merge_predictions() {
         let fx = Fx::local();
         let dir = &fx.repo;
-        git(dir, &["switch", "-q", "-c", "feat"]);
+        run(dir, &["switch", "-q", "-c", "feat"]);
         commit(dir, "f", "feat");
         commit(dir, "sp ace", "feat's");
-        git(dir, &["switch", "-q", "main"]);
+        run(dir, &["switch", "-q", "main"]);
         commit(dir, "m", "main");
         assert_eq!(predict_merge(dir, "feat", "main"), Verdict::Clean);
         commit(dir, "sp ace", "main's");
@@ -3374,7 +3669,7 @@ mod tests {
         ));
         // Nothing was touched.
         assert_eq!(branch(dir).as_deref(), Some("main"));
-        assert!(git(dir, &["status", "--porcelain"]).is_empty());
+        assert!(run(dir, &["status", "--porcelain"]).is_empty());
     }
 
     #[test]
@@ -3382,16 +3677,16 @@ mod tests {
         let fx = Fx::new();
         let dir = &fx.repo;
         commit(dir, "b", "b");
-        git(dir, &["push", "-q"]);
-        git(dir, &["switch", "-q", "-c", "other"]);
+        run(dir, &["push", "-q"]);
+        run(dir, &["switch", "-q", "-c", "other"]);
         commit(dir, "a", "other's a");
         commit(dir, "d/x", "other's d/x");
-        git(dir, &["switch", "-q", "main"]);
+        run(dir, &["switch", "-q", "main"]);
         let remote = fx.clone("remote");
-        git(&remote, &["switch", "-q", "-c", "far"]);
+        run(&remote, &["switch", "-q", "-c", "far"]);
         commit(&remote, "b", "far's b");
-        git(&remote, &["push", "-q", "origin", "far"]);
-        git(dir, &["fetch", "-q"]);
+        run(&remote, &["push", "-q", "origin", "far"]);
+        run(dir, &["fetch", "-q"]);
 
         write(dir, "a", "dirty");
         write(dir, "b", "dirty");
@@ -3432,7 +3727,7 @@ mod tests {
         write(dir, "u/two/three", "3");
         write(dir, "bin", "\0\0");
         commit(dir, "old", "moved\n");
-        git(dir, &["mv", "old", "moved"]);
+        run(dir, &["mv", "old", "moved"]);
         let changes = [
             change("a", None, 'M'),
             change("new file", None, '?'),
@@ -3466,10 +3761,10 @@ mod tests {
         let d = repo_diff(dir, &[change("new.rs", None, '?')]);
         assert!(!d[0].hunks[0].lines[0].syntax.is_empty(), "{:?}", d[0]);
 
-        git(&fx.root, &["init", "-q", "-b", "main", "unborn"]);
+        run(&fx.root, &["init", "-q", "-b", "main", "unborn"]);
         let unborn = fx.root.join("unborn");
         write(&unborn, "x", "x\n");
-        git(&unborn, &["add", "x"]);
+        run(&unborn, &["add", "x"]);
         let d = repo_diff(&unborn, &[change("x", None, 'A')]);
         assert_eq!(lines(&d[0]), ["+x"]);
     }
@@ -3489,8 +3784,8 @@ mod tests {
         ];
         for (path, before, after) in cases {
             write(dir, path, before);
-            git(dir, &["add", "--", path]);
-            git(dir, &["commit", "-q", "-m", path]);
+            run(dir, &["add", "--", path]);
+            run(dir, &["commit", "-q", "-m", path]);
             write(dir, path, after);
             let change = Change {
                 path: path.into(),
@@ -3517,15 +3812,15 @@ mod tests {
         let main = &fx.repo;
         let wt = fx.root.join("wt");
         let wt_path = wt.to_str().unwrap();
-        git(main, &["worktree", "add", "-q", "-b", "feat", wt_path]);
+        run(main, &["worktree", "add", "-q", "-b", "feat", wt_path]);
         // Main moves on: none of it is the worktree's.
         commit(main, "main-only", "on main\n");
         commit(&wt, "a", "changed\n");
         commit(&wt, "old", "moved\n");
-        git(&wt, &["mv", "old", "moved"]);
-        git(&wt, &["commit", "-q", "-m", "move"]);
+        run(&wt, &["mv", "old", "moved"]);
+        run(&wt, &["commit", "-q", "-m", "move"]);
         write(&wt, "b", "not committed\n");
-        git(&wt, &["add", "b"]);
+        run(&wt, &["add", "b"]);
         write(&wt, "new", "untracked\n");
         write(&wt, "dir/x", "x\n");
         let since = changes_since(&wt, Some("main")).unwrap();
@@ -3580,8 +3875,8 @@ mod tests {
         let other = fx.clone("other");
         commit(&other, "x", "theirs one");
         commit(&other, "y", "theirs two");
-        git(&other, &["push", "-q"]);
-        git(dir, &["fetch", "-q"]);
+        run(&other, &["push", "-q"]);
+        run(dir, &["fetch", "-q"]);
         commit(dir, "b", "mine");
         let log = log_upstream(dir);
         let text = log_text(&log);
@@ -3601,7 +3896,7 @@ mod tests {
         assert_eq!(oids[3], None);
         assert_eq!(oids[5], Some(rev(dir, "HEAD")));
         // Only to push: the other list says there is none.
-        git(dir, &["pull", "-q", "--rebase"]);
+        run(dir, &["pull", "-q", "--rebase"]);
         let text = log_text(&log_upstream(dir));
         assert_eq!(text[0], "To pull from origin/main: none");
         assert_eq!(text[2], "To push to origin/main (1):");
@@ -3627,11 +3922,11 @@ mod tests {
         // A change, a rename and an add, then a later commit that isn't in it.
         write(dir, "big", &"line\n".repeat(20));
         commit(dir, "a", "changed");
-        git(dir, &["add", "big"]);
-        git(dir, &["commit", "-q", "-m", "big"]);
-        git(dir, &["mv", "big", "moved"]);
+        run(dir, &["add", "big"]);
+        run(dir, &["commit", "-q", "-m", "big"]);
+        run(dir, &["mv", "big", "moved"]);
         write(dir, "c", "new\n");
-        git(dir, &["add", "c"]);
+        run(dir, &["add", "c"]);
         commit(dir, "a", "again");
         commit(dir, "c", "later");
         let (changes, files) = commit_diff(dir, &rev(dir, "HEAD~1")).unwrap();
@@ -3669,9 +3964,9 @@ mod tests {
         let dir = &fx.repo;
         assert_eq!(stash_list(dir), ("No stashes".into(), Vec::new()));
         write(dir, "a", "changed\n");
-        git(dir, &["stash", "push", "-q", "-m", "first"]);
+        run(dir, &["stash", "push", "-q", "-m", "first"]);
         write(dir, "a", "changed again\n");
-        git(dir, &["stash", "push", "-q", "-m", "second"]);
+        run(dir, &["stash", "push", "-q", "-m", "second"]);
         let (list, oids) = stash_list(dir);
         let lines: Vec<&str> = list.lines().collect();
         assert_eq!(lines.len(), 2, "{list}");
@@ -3681,7 +3976,7 @@ mod tests {
         // A stash made since shifts `first` to stash@{2}: dropping
         // stash@{1} by its old commit is refused, by its new one it goes.
         write(dir, "a", "third\n");
-        git(dir, &["stash", "push", "-q", "-m", "third"]);
+        run(dir, &["stash", "push", "-q", "-m", "third"]);
         let first = StashSeen::Oid(oids[1].clone().unwrap());
         let changed = Failure::Blocked("the stash list changed; refresh and try again".into());
         assert_eq!(failure(stash_drop(dir, 1, &first)), changed);
@@ -3763,19 +4058,19 @@ mod tests {
         let dir = &fx.repo;
         commit(dir, "kept", "kept");
         write(dir, "a", "changed");
-        git(dir, &["add", "a"]);
+        run(dir, &["add", "a"]);
         write(dir, "a", "changed again");
         write(dir, "kept", "changed too");
         write(dir, "new/one", "1");
         write(dir, "added", "x");
-        git(dir, &["add", "added"]);
+        run(dir, &["add", "added"]);
         let paths = ["a", "new/", "added"].map(String::from);
         discard(dir, &paths).unwrap();
         assert_eq!(read(dir, "a"), "first");
         assert!(!dir.join("new").exists() && !dir.join("added").exists());
         // Only those asked for.
         assert_eq!(read(dir, "kept"), "changed too");
-        let status = git(dir, &["status", "--porcelain"]);
+        let status = run(dir, &["status", "--porcelain"]);
         assert_eq!(status.trim(), "M kept");
     }
 
@@ -3784,7 +4079,7 @@ mod tests {
         let fx = Fx::local();
         let hook = fx.script("hooks/pre-commit", "sleep 30");
         let hooks = hook.parent().unwrap().to_str().unwrap();
-        git(&fx.repo, &["config", "core.hooksPath", hooks]);
+        run(&fx.repo, &["config", "core.hooksPath", hooks]);
         write(&fx.repo, "a", "changed");
         TIMEOUT.with(|t| t.set(Some(Duration::from_millis(300))));
         let started = Instant::now();
@@ -3795,7 +4090,7 @@ mod tests {
         assert!(started.elapsed() < Duration::from_secs(10));
         assert!(!failed.log.last().unwrap().ok);
         // The commit never happened.
-        assert_eq!(git(&fx.repo, &["log", "-1", "--format=%s"]).trim(), "first");
+        assert_eq!(run(&fx.repo, &["log", "-1", "--format=%s"]).trim(), "first");
     }
 
     #[test]
@@ -3803,7 +4098,7 @@ mod tests {
         let fx = Fx::local();
         let hook = fx.script("hooks/pre-commit", "sleep 30");
         let hooks = hook.parent().unwrap().to_str().unwrap();
-        git(&fx.repo, &["config", "core.hooksPath", hooks]);
+        run(&fx.repo, &["config", "core.hooksPath", hooks]);
         write(&fx.repo, "a", "changed");
         let stop = Arc::new(AtomicBool::new(false));
         let said = Arc::new(Mutex::new(Vec::<String>::new()));
@@ -3829,7 +4124,7 @@ mod tests {
         assert_eq!(failed.failure, Failure::Blocked(STOPPED.into()));
         assert!(failed.log.is_empty());
         watch(None);
-        assert_eq!(git(&fx.repo, &["log", "-1", "--format=%s"]).trim(), "first");
+        assert_eq!(run(&fx.repo, &["log", "-1", "--format=%s"]).trim(), "first");
         assert!(said.lock().unwrap().is_empty());
     }
 
@@ -3838,7 +4133,7 @@ mod tests {
         let fx = Fx::local();
         let dir = &fx.repo;
         // Nothing listens on port 1: it fails at once, not hangs.
-        git(dir, &["remote", "add", "far", "ssh://git@127.0.0.1:1/x"]);
+        run(dir, &["remote", "add", "far", "ssh://git@127.0.0.1:1/x"]);
         let started = Instant::now();
         let failed = push(dir, Some("far"), false).unwrap_err();
         assert!(started.elapsed() < Duration::from_secs(30));
@@ -3851,8 +4146,8 @@ mod tests {
             "no-key",
             "echo 'git@example.invalid: Permission denied (publickey).' >&2; exit 255",
         );
-        git(dir, &["config", "core.sshCommand", fake.to_str().unwrap()]);
-        git(
+        run(dir, &["config", "core.sshCommand", fake.to_str().unwrap()]);
+        run(
             dir,
             &["remote", "set-url", "far", "ssh://git@example.invalid/x"],
         );
@@ -3863,7 +4158,7 @@ mod tests {
         // A core.sshCommand of the user's that is ssh gets batch mode too.
         let ssh = fx.script("bin/ssh", "echo \"args: $*\" >&2; exit 255");
         let own = format!("{} -o Foo=bar", ssh.display());
-        git(dir, &["config", "core.sshCommand", &own]);
+        run(dir, &["config", "core.sshCommand", &own]);
         let failed = push(dir, Some("far"), false).unwrap_err();
         let said = &failed.log[0].output;
         assert!(said.contains("-o Foo=bar -o BatchMode=yes"), "{said}");

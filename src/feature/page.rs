@@ -14,11 +14,10 @@ use std::{
 };
 
 use super::{
-    Feature, Repo, Stage, artifacts, fix_round,
-    layout::{base_ref, git},
-    review_import::FindingState,
+    Feature, Repo, Stage, artifacts, fix_round, layout::base_ref, review_import::FindingState,
     verify,
 };
+use crate::git_ops::{self, Reach};
 use crate::{
     herdr::Herdr,
     md_blocks::{self, DocBlock},
@@ -332,7 +331,8 @@ pub fn stat(repo: &Repo) -> Result<Stat, String> {
     let flags = ["diff", "--numstat", "--no-ext-diff", "--no-textconv"];
     let read = |what: &str| {
         let args: Vec<&str> = flags.iter().copied().chain([what]).collect();
-        git(dir, &args).map_err(|err| format!("{name}: couldn't count its lines: {err}"))
+        git_ops::run(dir, &args, Reach::Read)
+            .map_err(|err| format!("{name}: couldn't count its lines: {err}"))
     };
     let committed = numstat(&read(&range)?);
     let uncommitted = numstat(&read("HEAD")?);
@@ -448,12 +448,12 @@ fn span_stat(worktree: &Path, from: &str, to: &str) -> Result<(usize, Stat), Str
         from,
         to,
     ];
-    let out = git(worktree, &args)?;
+    let out = git_ops::run(worktree, &args, Reach::Read)?;
     let (added, removed) = numstat(&out);
     let files = out.lines().filter(|l| !l.trim().is_empty()).count();
     // Not `git_ops::count_commits`: its 0 on failure would be kept for good.
     let range = format!("{from}..{to}");
-    let count = git(worktree, &["rev-list", "--count", &range])?;
+    let count = git_ops::run(worktree, &["rev-list", "--count", &range], Reach::Read)?;
     let commits =
         (count.trim().parse()).map_err(|err| format!("counting commits in {range}: {err}"))?;
     Ok((
@@ -662,7 +662,7 @@ mod tests {
     fn the_stat_counts_committed_uncommitted_and_untracked_files() {
         let dir = std::env::temp_dir().join(format!("gerdr-page-stat-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let run = |args: &[&str]| git(&dir, args).unwrap();
+        let run = |args: &[&str]| git_ops::run(&dir, args, Reach::Local).unwrap();
         run(&["init", "-q", "-b", "main"]);
         run(&["config", "user.email", "t@t"]);
         run(&["config", "user.name", "t"]);
