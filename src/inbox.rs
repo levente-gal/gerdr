@@ -276,6 +276,8 @@ pub enum ItemAction {
     Unignore,
     /// An ignored error's record, forgotten: Delete, twice.
     Forget,
+    /// An issue or a todo, a new feature started from it: Ctrl+Alt+F.
+    StartFeature,
 }
 
 impl ItemAction {
@@ -296,6 +298,7 @@ impl ItemAction {
             ItemAction::Ignore => "Ignore",
             ItemAction::Unignore => "Stop ignoring",
             ItemAction::Forget => "Forget",
+            ItemAction::StartFeature => "Start feature",
         }
     }
 
@@ -314,6 +317,7 @@ impl ItemAction {
             ItemAction::CopyLink => "Ctrl+C",
             ItemAction::Review => "Ctrl+Shift+O",
             ItemAction::Ignore | ItemAction::Unignore => "Ctrl+I",
+            ItemAction::StartFeature => "Ctrl+Alt+F",
         }
     }
 
@@ -924,6 +928,7 @@ fn action_hint(action: ItemAction) -> (&'static str, &'static str) {
         A::Ignore => ("Ctrl+I", "ignore"),
         A::Unignore => ("Ctrl+I", "stop ignoring"),
         A::Forget => ("Del", "forget"),
+        A::StartFeature => ("Ctrl+Alt+F", "start feature"),
     }
 }
 
@@ -1030,6 +1035,12 @@ const LIST_KEYS: &[Binding<ListCtx, ListKey>] = {
             does: |c| c.has(A::Review),
             footer: false,
             f1: "Review the pull request in gerdr",
+        },
+        Binding {
+            chord: "Ctrl+Alt+F",
+            does: |c| c.has(A::StartFeature),
+            footer: true,
+            f1: "Start a feature from the issue or todo",
         },
         Binding {
             chord: "Ctrl+C",

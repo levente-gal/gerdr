@@ -261,6 +261,12 @@ pub fn page_actions(
             out.push((PageButton { label, style }, PanelOutcome::TakeOver));
         }
     }
+    // Where it came from, a page away on every stage.
+    if let Some(issue) = &feature.issue {
+        let label = format!("Issue {}", issue.key);
+        let style = ButtonStyle::Quiet;
+        out.push((PageButton { label, style }, PanelOutcome::OpenPr(issue.url.clone())));
+    }
     if hands_back(feature) {
         let label = "Hand back".to_owned();
         let style = ButtonStyle::Plain;

@@ -27,6 +27,8 @@ pub const GITHUB_PROBLEMS: &str = "inbox:github";
 pub const TICKET_PROBLEMS: &str = "inbox:tickets";
 pub const BOARD_PROBLEMS: &str = "inbox:board";
 pub const LINEAR_PROBLEMS: &str = "inbox:linear";
+/// And the team's tracker's ready issues (`team::Team`), or its file.
+pub const TEAM_PROBLEMS: &str = "inbox:team";
 
 /// What a board that couldn't be read for `slug`'s tickets says, as a
 /// problem: how to give the token the scope it needs, when that is why.
@@ -176,6 +178,9 @@ pub struct IssuesRead {
     pub tickets: Vec<(String, Result<Vec<Issue>, String>)>,
     /// Linear's, or why they couldn't be read; `None` without a key.
     pub linear: Option<Result<Vec<Issue>, String>>,
+    /// The team tracker's issues ready for anyone to start (see `team`),
+    /// or why they couldn't be read; `None` for a project of no team.
+    pub ready: Option<Result<Vec<Issue>, String>>,
 }
 
 /// The issues as last read, kept in `inbox::Inbox`.
@@ -190,7 +195,8 @@ pub struct IssuesState {
 }
 
 impl IssuesState {
-    /// Every issue read, GitHub's, the tickets, then Linear's.
+    /// Every issue read, GitHub's, the tickets, Linear's, then the team's
+    /// ready ones.
     pub fn issues(&self) -> Vec<&Issue> {
         let github = self.last.github.iter().filter_map(|(_, r)| r.as_ref().ok());
         let tickets = self
@@ -199,7 +205,10 @@ impl IssuesState {
             .iter()
             .filter_map(|(_, r)| r.as_ref().ok());
         let linear = self.last.linear.iter().filter_map(|r| r.as_ref().ok());
-        github.chain(tickets).chain(linear).flatten().collect()
+        let ready = self.last.ready.iter().filter_map(|r| r.as_ref().ok());
+        (github.chain(tickets).chain(linear).chain(ready))
+            .flatten()
+            .collect()
     }
 }
 
@@ -215,9 +224,11 @@ pub fn read_all(
     github: Vec<GhRepo>,
     tickets: Vec<TicketRepo>,
     linear: Option<config::Linear>,
+    home: Option<PathBuf>,
 ) -> IssuesRead {
     std::thread::scope(|scope| {
-        let linear = linear.map(|linear| scope.spawn(move || read_linear(&linear)));
+        let ready = scope.spawn(|| read_ready(home.as_deref(), linear.as_ref()));
+        let linear = (linear.as_ref()).map(|linear| scope.spawn(move || read_linear(linear)));
         let reads: Vec<_> = github
             .iter()
             .map(|repo| scope.spawn(move || read_github(repo)))
@@ -266,12 +277,40 @@ pub fn read_all(
         problems::set(BOARD_PROBLEMS, board_problems);
         problems::set(GITHUB_PROBLEMS, github_problems);
         problems::set(LINEAR_PROBLEMS, linear_problems);
+        let ready = ready
+            .join()
+            .unwrap_or_else(|_| Some(Err("reading panicked".to_owned())));
+        let team_problems = match &ready {
+            Some(Err(err)) => vec![format!("Couldn't read the team's ready issues: {err}")],
+            _ => Vec::new(),
+        };
+        problems::set(TEAM_PROBLEMS, team_problems);
         IssuesRead {
             github,
             tickets,
             linear,
+            ready,
         }
     })
+}
+
+/// The issues ready for anyone to start on the tracker of the team of
+/// project home `home` (see `team`): `None` with no home or no team.
+fn read_ready(
+    home: Option<&std::path::Path>,
+    linear: Option<&config::Linear>,
+) -> Option<Result<Vec<Issue>, String>> {
+    let home = home?;
+    let team = match crate::team::read(home) {
+        Ok(team) => team?,
+        Err(err) => return Some(Err(err)),
+    };
+    let conn = crate::tracker::Conn {
+        tracker: &team.tracker,
+        root: home,
+        linear,
+    };
+    Some(conn.ready(&team.ready_label))
 }
 
 /// What a reading thread came to; a panic is an error.
@@ -281,7 +320,7 @@ fn joined<T>(read: std::thread::ScopedJoinHandle<'_, Result<T, String>>) -> Resu
 }
 
 /// The fields `gh issue list` is asked for.
-const GH_FIELDS: &str = "number,title,url,updatedAt,labels,state";
+pub(crate) const GH_FIELDS: &str = "number,title,url,updatedAt,labels,state";
 
 /// The open issues of `repo` assigned to the user.
 fn read_github(repo: &GhRepo) -> Result<Vec<Issue>, String> {
@@ -311,7 +350,7 @@ fn read_github(repo: &GhRepo) -> Result<Vec<Issue>, String> {
 /// An issue as `gh issue list --json` gives it.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct GhIssue {
+pub(crate) struct GhIssue {
     number: u64,
     title: String,
     url: String,
@@ -338,7 +377,7 @@ fn parse_gh_issues(host: &str, slug: &str, json: &str) -> Result<Vec<Issue>, Str
     Ok(gh_issues(host, slug, found))
 }
 
-fn gh_issues(host: &str, slug: &str, found: Vec<GhIssue>) -> Vec<Issue> {
+pub(crate) fn gh_issues(host: &str, slug: &str, found: Vec<GhIssue>) -> Vec<Issue> {
     let repo = ci::key(host, slug);
     found
         .into_iter()
@@ -616,7 +655,14 @@ pub fn linear_body(teams: &[String]) -> String {
 /// The open Linear issues assigned to the user, through `curl`: its
 /// config, the key included, goes on its stdin.
 fn read_linear(linear: &config::Linear) -> Result<Vec<Issue>, String> {
-    let config = curl_config(&linear.key, &linear_body(&linear.teams))?;
+    parse_linear(&linear_post(&linear.key, &linear_body(&linear.teams))?)
+}
+
+/// Post GraphQL `body` to Linear with `key`, through `curl`: its config,
+/// the key included, goes on its stdin. Linear's reply, or what it or
+/// `curl` objected to.
+pub fn linear_post(key: &str, body: &str) -> Result<String, String> {
+    let config = curl_config(key, body)?;
     let mut child = Command::new("curl")
         .args([
             "-sS",
@@ -659,7 +705,7 @@ fn read_linear(linear: &config::Linear) -> Result<Vec<Issue>, String> {
         let why = err.lines().map(str::trim).find(|l| !l.is_empty());
         return Err(why.map_or_else(|| "curl failed".to_owned(), str::to_owned));
     }
-    parse_linear(&body)
+    Ok(body.into_owned())
 }
 
 /// A config for `curl --config -` that posts `body` to Linear with `key`.
@@ -711,8 +757,8 @@ struct LinearViewer {
 }
 
 #[derive(Deserialize)]
-struct Nodes<T> {
-    nodes: Vec<T>,
+pub(crate) struct Nodes<T> {
+    pub nodes: Vec<T>,
 }
 
 #[derive(Deserialize)]
@@ -750,7 +796,14 @@ pub fn parse_linear(json: &str) -> Result<Vec<Issue>, String> {
         .assigned_issues
         .nodes
         .into_iter()
-        .map(|issue| Issue {
+        .map(LinearIssue::issue)
+        .collect())
+}
+
+impl LinearIssue {
+    fn issue(self) -> Issue {
+        let issue = self;
+        Issue {
             source: IssueSource::Linear,
             id: issue.id,
             key: issue.identifier,
@@ -763,8 +816,42 @@ pub fn parse_linear(json: &str) -> Result<Vec<Issue>, String> {
                 .unwrap_or_default(),
             updated: issue.updated_at,
             place: issue.team.map(|team| team.name).unwrap_or_default(),
-        })
+        }
+    }
+}
+
+/// The issues in the `issues` of Linear's reply `json`, or the errors it
+/// gave: for a query of `issues(…)` rather than the viewer's.
+pub fn parse_linear_issues(json: &str) -> Result<Vec<Issue>, String> {
+    #[derive(Deserialize)]
+    struct Data {
+        issues: Nodes<LinearIssue>,
+    }
+    let data: Data = linear_data(json)?;
+    Ok(data
+        .issues
+        .nodes
+        .into_iter()
+        .map(LinearIssue::issue)
         .collect())
+}
+
+/// The `data` of Linear's reply `json` as `T`, or the errors it gave.
+pub fn linear_data<T: serde::de::DeserializeOwned>(json: &str) -> Result<T, String> {
+    #[derive(Deserialize)]
+    struct Reply<T> {
+        data: Option<T>,
+        #[serde(default)]
+        errors: Vec<LinearError>,
+    }
+    let reply: Reply<T> =
+        serde_json::from_str(json).map_err(|err| format!("Linear's reply: {err}"))?;
+    if !reply.errors.is_empty() {
+        return Err(linear_errors(&reply.errors));
+    }
+    reply
+        .data
+        .ok_or_else(|| "Linear's reply has no data".to_owned())
 }
 
 #[cfg(test)]
@@ -905,7 +992,7 @@ mod tests {
 
     #[test]
     fn without_a_key_linear_isnt_read() {
-        let read = read_all(Vec::new(), Vec::new(), None);
+        let read = read_all(Vec::new(), Vec::new(), None, None);
         assert_eq!(read, IssuesRead::default());
         assert_eq!(read.linear, None);
     }
@@ -932,11 +1019,12 @@ mod tests {
                 ],
                 tickets: vec![("t".to_owned(), Ok(vec![issue("T")]))],
                 linear: Some(Ok(vec![issue("L")])),
+                ready: Some(Ok(vec![issue("R")])),
             },
             ..IssuesState::default()
         };
         let keys: Vec<&str> = state.issues().iter().map(|i| i.key.as_str()).collect();
-        assert_eq!(keys, ["1", "2", "3", "T", "L"]);
+        assert_eq!(keys, ["1", "2", "3", "T", "L", "R"]);
     }
 
     #[test]

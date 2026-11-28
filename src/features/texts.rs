@@ -576,7 +576,13 @@ pub(super) fn new_feature_view(dialog: &NewFeatureDialog, project: String) -> Ne
         }
         _ if chosen.is_some() => format!("Base branch of \u{201c}{chosen_name}\u{201d}"),
         Some(_) => format!("Review pull requests in \u{201c}{project}\u{201d}"),
-        None => format!("New feature in \u{201c}{project}\u{201d}"),
+        None => match &dialog.seed {
+            Some(seed) => format!(
+                "New feature in \u{201c}{project}\u{201d} from {}",
+                seed.from
+            ),
+            None => format!("New feature in \u{201c}{project}\u{201d}"),
+        },
     };
     let create = match review.and_then(|r| r.into.as_ref()) {
         Some(_) => chrome::SAVE_PULLS,

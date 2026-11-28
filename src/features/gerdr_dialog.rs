@@ -93,6 +93,17 @@ impl Gerdr {
         self.refresh_pointer_focus();
     }
 
+    /// Open the new feature dialog from folder `from` seeded with `seed`:
+    /// its title written, what it came from said, its idea kept for
+    /// Discover once created.
+    pub(crate) fn open_seeded(&mut self, from: Option<PathBuf>, title: &str, seed: Seed) {
+        self.open_dialog(from, None);
+        if let Some(dialog) = self.features.dialog.as_mut() {
+            dialog.title.set(title);
+            dialog.seed = Some(seed);
+        }
+    }
+
     /// Find project `id`'s root from folder `from` off the thread, for the
     /// dialog of `serial`.
     fn find_home_root(&mut self, id: &str, from: PathBuf, serial: u64) {
@@ -445,6 +456,9 @@ impl Gerdr {
         };
         let project = dialog.project;
         let slug = self.new_feature_slug(&project, &title);
+        if let Some(seed) = dialog.seed {
+            (self.features.seeded).insert((project.clone(), slug.clone()), seed);
+        }
         let busy = Busy {
             project: project.clone(),
             slug: slug.clone(),
@@ -540,6 +554,7 @@ impl Gerdr {
             stage_efforts: Default::default(),
             effort_defaults: true,
             retro_into: None,
+            issue: None,
             // A fresh agent per milestone keeps each one's context small;
             // Ctrl+Shift+B on its page turns it off.
             fresh_milestones: true,

@@ -69,6 +69,7 @@ use smithay::{
 mod access;
 mod cards;
 mod dialog;
+mod from_issue;
 mod gerdr_dialog;
 mod gerdr_panel;
 mod gerdr_ship;
@@ -170,6 +171,9 @@ pub struct Features {
     /// The features being made from an approved retro, by project and new
     /// slug: the slug of the feature whose retro it is.
     pub(crate) retro_new: BTreeMap<(String, String), String>,
+    /// The features being made from a seeded dialog (an issue, a todo), by
+    /// project and new slug: what it was seeded with.
+    pub(crate) seeded: BTreeMap<(String, String), Seed>,
     /// What was last said of this gerdr's own panes, and when.
     pub(crate) live_last: Option<(feature::view::Live, u64)>,
     /// How the code of those shown here stands, by project and slug.
@@ -408,6 +412,14 @@ pub(crate) struct Busy {
 
 /// What the work off the thread came to.
 pub(crate) enum Done {
+    /// An issue's text was read and, on the team's tracker, the issue
+    /// taken, to start a feature from (see `from_issue`); or not.
+    IssueTaken {
+        project: String,
+        from: Option<PathBuf>,
+        issue: Box<crate::issues::Issue>,
+        result: Result<crate::tracker::Text, String>,
+    },
     /// How the pull requests under review stand on GitHub (see `pr_watch`).
     PrRead {
         reads: Vec<(String, String, String, Result<feature::pr::Remote, String>)>,
@@ -973,6 +985,19 @@ pub struct NewFeatureDialog {
     /// Projects to link as soon as the store's others are listed: those
     /// the review it changes spans.
     link_first: Vec<String>,
+    /// What it was opened to start a feature from, if anything.
+    pub seed: Option<Seed>,
+}
+
+/// What the new feature dialog was opened with: an issue of the team's
+/// tracker or a todo to start a feature from.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Seed {
+    /// Where it came from, said in the heading: `#12`, a todo.
+    pub from: String,
+    /// What it is for, given to Discover as its idea.
+    pub idea: String,
+    pub issue: Option<feature::IssueRef>,
 }
 
 /// The new feature dialog picking pull requests to review together: one per
