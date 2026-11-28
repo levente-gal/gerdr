@@ -3187,3 +3187,28 @@ fn a_done_feature_offers_its_retro_then_its_review() {
     f.status = Status::Open;
     assert!(labels(&f, ctx).is_empty());
 }
+
+/// A feature started from an issue links it on every page, as a quiet
+/// button that opens it.
+#[test]
+fn a_feature_from_an_issue_opens_it_from_every_page() {
+    let mut f = feature("s", vec![repo("api", true)], 3);
+    let url = "https://github.com/o/shop/issues/12";
+    let issue_button = |f: &Feature, stage| {
+        page_actions(f, stage, RowCtx::default())
+            .into_iter()
+            .find(|(b, _)| b.label.starts_with("Issue"))
+    };
+    assert!(issue_button(&f, Stage::Plan).is_none());
+    f.issue = Some(feature::IssueRef {
+        key: "#12".into(),
+        url: url.into(),
+        closes: Some("o/shop#12".into()),
+    });
+    for stage in [Stage::Discover, Stage::Build, Stage::Ship] {
+        let (button, outcome) = issue_button(&f, stage).unwrap();
+        assert_eq!(button.label, "Issue #12");
+        assert_eq!(button.style, ButtonStyle::Quiet);
+        assert_eq!(outcome, PanelOutcome::OpenPr(url.into()));
+    }
+}

@@ -1629,9 +1629,19 @@ pub(crate) fn action_repo(action: &Action) -> &str {
 /// then what feature it is part of.
 fn pr_body(feature: &Feature) -> String {
     let part = format!("Part of “{}”.", feature.title);
-    match summary_text(feature) {
+    let body = match summary_text(feature) {
         Some(summary) => format!("{summary}\n\n{part}"),
         None => part,
+    };
+    closes(feature, body)
+}
+
+/// `text`, then the line by which merging `feature` closes the GitHub
+/// issue it was started from, if it was.
+fn closes(feature: &Feature, text: String) -> String {
+    match feature.issue.as_ref().and_then(|i| i.closes.as_ref()) {
+        Some(issue) => format!("{text}\n\nCloses {issue}"),
+        None => text,
     }
 }
 
@@ -1850,10 +1860,11 @@ pub fn squash_trees(
 /// The message `feature`'s squash starts with, for the user to edit: its
 /// title, then its summary, if written.
 pub fn squash_message(feature: &Feature) -> String {
-    match summary_text(feature) {
+    let message = match summary_text(feature) {
         Some(summary) => format!("{}\n\n{summary}", feature.title),
         None => feature.title.clone(),
-    }
+    };
+    closes(feature, message)
 }
 
 /// What a squash of a feature did: each repository squashed, with its
@@ -2320,6 +2331,28 @@ esac
             check(&f).blockers,
             ["api: squashing into main conflicts in a"]
         );
+    }
+
+    #[test]
+    fn a_feature_from_a_github_issue_closes_it_as_it_merges() {
+        let t = Temp::new();
+        let mut f = feature_over(&t, &["api"], &[]);
+        f.title = "Dark mode".into();
+        assert!(!pr_body(&f).contains("Closes"));
+        f.issue = Some(super::super::IssueRef {
+            key: "#12".into(),
+            url: "https://github.com/o/shop/issues/12".into(),
+            closes: Some("o/shop#12".into()),
+        });
+        assert_eq!(squash_message(&f), "Dark mode\n\nCloses o/shop#12");
+        assert!(
+            pr_body(&f).ends_with("\n\nCloses o/shop#12"),
+            "{}",
+            pr_body(&f)
+        );
+        // A Linear issue is linked only: nothing on GitHub closes it.
+        f.issue.as_mut().unwrap().closes = None;
+        assert_eq!(squash_message(&f), "Dark mode");
     }
 
     #[test]

@@ -661,6 +661,7 @@ impl Gerdr {
                 self.close_inbox();
                 self.start_pr_review(Some(workspace), &url);
             }
+            ItemAction::StartFeature => self.start_feature_from(&item),
             ItemAction::CopyLink => {
                 let Some(url) = link else { return };
                 self.copy_text(url);
@@ -948,6 +949,13 @@ impl Gerdr {
     }
 
     /// The shown project's ticket repositories.
+    /// The shown project's home folder, where its team settings are
+    /// (`team::FILE`).
+    pub(crate) fn project_home(&self) -> Option<std::path::PathBuf> {
+        let id = self.project.as_deref()?;
+        self.projects.project(id).map(crate::hooks::project_dir)
+    }
+
     fn ticket_repos(&self) -> &[TicketRepo] {
         self.project
             .as_deref()
@@ -987,7 +995,11 @@ impl Gerdr {
         let repos = self.gh_repos();
         let tickets = self.ticket_repos().to_vec();
         let linear = self.inbox.linear.clone();
-        if repos.is_empty() && tickets.is_empty() && linear.is_none() {
+        let home = self.project_home();
+        let team = home
+            .as_ref()
+            .is_some_and(|h| h.join(crate::team::FILE).is_file());
+        if repos.is_empty() && tickets.is_empty() && linear.is_none() && !team {
             self.inbox.issues.last = IssuesRead::default();
             self.inbox.issues.at = Some(Instant::now());
             // Nothing to read: nothing failed to be.
@@ -996,6 +1008,7 @@ impl Gerdr {
                 issues::TICKET_PROBLEMS,
                 issues::BOARD_PROBLEMS,
                 issues::LINEAR_PROBLEMS,
+                issues::TEAM_PROBLEMS,
             ] {
                 crate::problems::clear(source);
             }
@@ -1003,7 +1016,7 @@ impl Gerdr {
         }
         self.inbox.issues.pending = true;
         let spawned = thread::Builder::new().name("issues".into()).spawn(move || {
-            let _ = tx.send(issues::read_all(repos, tickets, linear));
+            let _ = tx.send(issues::read_all(repos, tickets, linear, home));
         });
         if let Err(err) = spawned {
             self.inbox.issues.pending = false;

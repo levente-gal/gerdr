@@ -692,6 +692,21 @@ fn gh_api<T: DeserializeOwned>(root: &Path, args: &[&str]) -> Result<T, String> 
 /// went wrong.
 pub(crate) fn gh_json<T: DeserializeOwned>(root: &Path, args: &[&str]) -> Result<T, String> {
     let what = args.get(..2).unwrap_or(args).join(" ");
+    let out = gh_out(root, args)?;
+    serde_json::from_slice(&out).map_err(|err| format!("gh {what}: {err}"))
+}
+
+/// What `gh` printed with `args` in `root`, trimmed: for a command that
+/// prints no JSON (`issue create` its URL). Errors as `gh_json`'s.
+pub(crate) fn gh_text(root: &Path, args: &[&str]) -> Result<String, String> {
+    Ok(String::from_utf8_lossy(&gh_out(root, args)?)
+        .trim()
+        .to_owned())
+}
+
+/// `gh` with `args` run in `root`: its stdout, or what it said went wrong.
+fn gh_out(root: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
+    let what = args.get(..2).unwrap_or(args).join(" ");
     let mut command = Command::new("gh");
     signed_in(&mut command)?;
     command
@@ -712,7 +727,7 @@ pub(crate) fn gh_json<T: DeserializeOwned>(root: &Path, args: &[&str]) -> Result
         let why = err.lines().map(str::trim).find(|l| !l.is_empty());
         return Err(why.map_or_else(|| format!("gh {what} failed"), str::to_owned));
     }
-    serde_json::from_slice(&out.stdout).map_err(|err| format!("gh {what}: {err}"))
+    Ok(out.stdout)
 }
 
 /// How long a `gh` of `gh_json` may take.

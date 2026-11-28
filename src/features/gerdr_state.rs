@@ -359,6 +359,12 @@ impl Gerdr {
     /// to is kept and said.
     fn feature_done(&mut self, done: Done) {
         match done {
+            Done::IssueTaken {
+                project,
+                from,
+                issue,
+                result,
+            } => self.issue_taken(project, from, *issue, result),
             Done::Sandbox {
                 project,
                 slug,
@@ -643,7 +649,14 @@ impl Gerdr {
                             Some(from) => {
                                 self.retro_created(from, project, title, slug, root, result)
                             }
-                            None => self.feature_created(project, title, slug, root, result),
+                            None => match (self.features.seeded)
+                                .remove(&(project.clone(), slug.clone()))
+                            {
+                                Some(seed) => {
+                                    self.seeded_created(seed, project, title, slug, root, result)
+                                }
+                                None => self.feature_created(project, title, slug, root, result),
+                            },
                         }
                     }
                 }

@@ -9,7 +9,7 @@ pub mod render;
 /// version: bumped when its text changes meaning.
 pub fn builtin(name: &str) -> Option<(&'static str, u32)> {
     Some(match name {
-        "discover" => (include_str!("../../assets/prompts/discover.md"), 9),
+        "discover" => (include_str!("../../assets/prompts/discover.md"), 10),
         "plan" => (include_str!("../../assets/prompts/plan.md"), 6),
         "plan-review" => (include_str!("../../assets/prompts/plan-review.md"), 3),
         "plan-review-back" => (include_str!("../../assets/prompts/plan-review-back.md"), 1),

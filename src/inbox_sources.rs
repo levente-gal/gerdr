@@ -114,12 +114,13 @@ const LINKED: [ItemAction; 6] = [
 ];
 
 /// What a todo can have done to it.
-const TODO: [ItemAction; 5] = [
+const TODO: [ItemAction; 6] = [
     ItemAction::GoTo,
     ItemAction::Edit,
     ItemAction::Done,
     ItemAction::Delete,
     ItemAction::Snooze,
+    ItemAction::StartFeature,
 ];
 
 impl<'a> Sources<'a> {
@@ -624,7 +625,7 @@ fn issue_item(issue: &Issue, w: Option<usize>, name: &str, target: Target) -> In
         tone: Tone::Info,
         age: None,
         target,
-        actions: LINKED.to_vec(),
+        actions: [&LINKED[..], &[ItemAction::StartFeature]].concat(),
         detail: Detail::Issue {
             source: issue.source,
             key: issue.key.clone(),
@@ -937,8 +938,28 @@ pub fn collect(src: &Sources) -> Vec<InboxItem> {
     items.extend(unread_items(src));
     items.extend(ticket_items(src));
     items.extend(issue_items(src));
+    let listed: HashSet<String> = items.iter().map(|i| i.id.0.clone()).collect();
+    items.extend(ready_items(src, &listed));
     items.extend(todo_items(src));
     items
+}
+
+/// The team tracker's issues ready for anyone to start, but those
+/// `listed` already (assigned to the user, a ticket): said "ready".
+pub fn ready_items(src: &Sources, listed: &HashSet<String>) -> Vec<InboxItem> {
+    let Some(Ok(ready)) = &src.issues.last.ready else {
+        return Vec::new();
+    };
+    (ready.iter())
+        .map(|issue| {
+            let issue = Issue {
+                state: "ready".into(),
+                ..issue.clone()
+            };
+            issue_item(&issue, None, "", Target::Link(issue.url.clone()))
+        })
+        .filter(|item| !listed.contains(&item.id.0))
+        .collect()
 }
 
 /// A round of reading the issues, `read`, taken over `last`: a source
@@ -946,17 +967,22 @@ pub fn collect(src: &Sources) -> Vec<InboxItem> {
 pub fn merge_issues(last: &IssuesRead, read: IssuesRead) -> IssuesRead {
     let github = merge_repos(&last.github, read.github);
     let tickets = merge_repos(&last.tickets, read.tickets);
-    let linear = read.linear.map(|result| {
-        result.or_else(|err| {
-            tracing::debug!("Linear's issues: {err}");
-            let old = last.linear.as_ref().and_then(|r| r.clone().ok());
-            old.ok_or(err)
+    let kept = |what: &str,
+                read: Option<Result<Vec<Issue>, String>>,
+                last: &Option<Result<Vec<Issue>, String>>| {
+        read.map(|result| {
+            result.or_else(|err| {
+                tracing::debug!("{what}: {err}");
+                let old = last.as_ref().and_then(|r| r.clone().ok());
+                old.ok_or(err)
+            })
         })
-    });
+    };
     IssuesRead {
         github,
         tickets,
-        linear,
+        linear: kept("Linear's issues", read.linear, &last.linear),
+        ready: kept("the team's ready issues", read.ready, &last.ready),
     }
 }
 
@@ -1663,6 +1689,42 @@ mod tests {
     }
 
     #[test]
+    fn the_teams_ready_issues_are_listed_once_and_can_start_a_feature() {
+        let mut f = Fixture::default();
+        f.workspace("a", "/r", Some(git("/r")));
+        f.ci.insert("/r".into(), repo(Vec::new()));
+        f.issues.last = IssuesRead {
+            github: vec![(
+                "github.com/o/r".into(),
+                Ok(vec![issue(IssueSource::GitHub, "github.com/o/r#1")]),
+            )],
+            ready: Some(Ok(vec![
+                issue(IssueSource::GitHub, "github.com/o/r#1"),
+                issue(IssueSource::GitHub, "github.com/o/r#2"),
+            ])),
+            ..IssuesRead::default()
+        };
+        let items = collect(&f.sources());
+        let tickets: Vec<_> = (items.iter())
+            .filter(|i| i.section == Section::Tickets)
+            .collect();
+        // #1 is the user's already: listed once, as theirs.
+        let listed: Vec<&str> = tickets.iter().map(|i| i.id.0.as_str()).collect();
+        assert_eq!(listed, ["gh:github.com/o/r#1", "gh:github.com/o/r#2"]);
+        assert!(
+            tickets[1].subtitle.ends_with("ready"),
+            "{}",
+            tickets[1].subtitle
+        );
+        assert!(
+            tickets
+                .iter()
+                .all(|i| i.actions.contains(&ItemAction::StartFeature))
+        );
+        assert!(TODO.contains(&ItemAction::StartFeature));
+    }
+
+    #[test]
     fn what_couldnt_be_read_says_why_instead_of_staying_empty() {
         let mut f = Fixture::default();
         f.workspace("a", "/r", Some(git("/r")));
@@ -1679,6 +1741,7 @@ mod tests {
             ],
             tickets: vec![("github.com/o/t".into(), Err("HTTP 404".into()))],
             linear: Some(Err("Linear: Bad key".into())),
+            ready: None,
         };
         let items = unread_items(&f.sources());
         assert_eq!(
@@ -1763,6 +1826,7 @@ mod tests {
             github: vec![("github.com/o/r".into(), Ok(old.clone()))],
             tickets: vec![("github.com/o/t".into(), Ok(old.clone()))],
             linear: Some(Ok(Vec::new())),
+            ready: Some(Ok(old.clone())),
         };
         let read = IssuesRead {
             github: vec![
@@ -1771,8 +1835,10 @@ mod tests {
             ],
             tickets: vec![("github.com/o/t".into(), Err("offline".into()))],
             linear: Some(Err("offline".into())),
+            ready: Some(Err("offline".into())),
         };
         let merged = merge_issues(&last, read);
+        assert_eq!(merged.ready, Some(Ok(old.clone())));
         assert_eq!(merged.github[0].1, Ok(old.clone()));
         assert_eq!(merged.github[1].1, Err("offline".into()));
         assert_eq!(merged.tickets[0].1, Ok(old));

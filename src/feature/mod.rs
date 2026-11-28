@@ -789,6 +789,18 @@ impl Repo {
     }
 }
 
+/// A tracker issue a feature was started from.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct IssueRef {
+    /// As shown: `#12`, `ENG-123`.
+    pub key: String,
+    pub url: String,
+    /// `owner/repo#12` of a GitHub issue, which merging the feature
+    /// closes; `None` on Linear.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub closes: Option<String>,
+}
+
 /// Another project a feature spans: its own feature folder, made like the
 /// home one, under its own root.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -930,6 +942,9 @@ pub struct Feature {
     /// `feature_retro`): it has none to approve again.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub retro_into: Option<String>,
+    /// The team's tracker issue it was started from (see `tracker`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub issue: Option<IssueRef>,
     /// The machine picked on a stage's page, by its id (`machines::Site::id`)
     /// or `machine_work::HERE`; over the project's `workflow.machines`, and
     /// only where it differs from what that gives.
@@ -2343,6 +2358,7 @@ pub(crate) mod tests {
             stage_efforts: Default::default(),
             effort_defaults: false,
             retro_into: None,
+            issue: None,
             fresh_milestones: false,
             milestone_tokens: Vec::new(),
             setup: None,
@@ -2452,6 +2468,7 @@ pub(crate) mod tests {
             stage_efforts: Default::default(),
             effort_defaults: false,
             retro_into: None,
+            issue: None,
             fresh_milestones: false,
             milestone_tokens: Vec::new(),
             setup: None,

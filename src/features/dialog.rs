@@ -22,6 +22,7 @@ impl NewFeatureDialog {
             query: TextField::default(),
             review: None,
             link_first: Vec::new(),
+            seed: None,
         }
     }
 

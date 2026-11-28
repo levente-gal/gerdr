@@ -2699,6 +2699,7 @@ mod tests {
             stage_efforts: Default::default(),
             effort_defaults: false,
             retro_into: None,
+            issue: None,
             fresh_milestones: false,
             milestone_tokens: Vec::new(),
             fresh_fixes: false,
