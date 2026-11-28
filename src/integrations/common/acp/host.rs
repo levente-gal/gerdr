@@ -13,7 +13,12 @@
 //!
 //! In the pane: Enter sends, a paste keeps its lines, Shift+Tab steps the
 //! mode, Esc stops the turn, `/model <id or name>` switches the model, a
-//! digit answers an ask, Ctrl+C twice or Ctrl+D quits.
+//! digit answers an ask (an option; a question's option, 0 skips them; 1
+//! builds a plan, 2 keeps planning), Ctrl+C twice or Ctrl+D quits.
+//!
+//! Cursor's own asks (`cursor/ask_question`, `cursor/create_plan`) go to
+//! gerdr as question and plan cards. A plan approved is built once the turn
+//! ends, in the agent's first mode, as Cursor's TUI does.
 
 use std::{
     collections::{HashMap, VecDeque},
@@ -30,8 +35,9 @@ use serde_json::{Value, json};
 use super::{STATUS, log_dir, log_path, models_path};
 use crate::{
     ai_work::locate::Homes,
-    chat::live::{self, Answer, AskReply, LiveEvent, What},
+    chat::live::{self, Answer, Answers, AskReply, LiveEvent, Question, QuestionOption, What},
     integrations::Integration,
+    integrations::common::build,
 };
 
 /// The source gerdr's host reports to herdr as.
@@ -145,10 +151,30 @@ enum Job {
 struct Asking {
     /// The request's id, to answer it by.
     rpc: Value,
-    options: Vec<Value>,
+    kind: AskKind,
     /// Its id to gerdr.
     ask: String,
 }
+
+/// What an ask asks.
+enum AskKind {
+    /// To run a tool (`session/request_permission`): its options.
+    Permission(Vec<Value>),
+    /// Questions (Cursor's `cursor/ask_question`): as asked, and the
+    /// answers picked in the pane so far, one a question in order.
+    Questions(Vec<Value>, Vec<Value>),
+    /// To go ahead with its plan (Cursor's `cursor/create_plan`).
+    Plan,
+}
+
+/// How every ask is answered when nobody answers it.
+fn cancelled() -> Value {
+    json!({"outcome": {"outcome": "cancelled"}})
+}
+
+/// What the user is told to build an approved plan with, in the agent's
+/// first mode (Cursor's Agent).
+const BUILD: &str = "Build the plan.";
 
 /// Text that streams in: an answer or thinking.
 struct Streaming {
@@ -189,6 +215,10 @@ struct Host {
     models: Vec<(String, String)>,
     model: String,
     asks: VecDeque<(u64, Asking)>,
+    /// A plan was approved: it is built once the turn ends.
+    build: bool,
+    /// What is sent once the mode switch asked for is done.
+    after_mode: Option<String>,
     screen: Screen,
     told: Instant,
     quit_armed: bool,
@@ -252,6 +282,8 @@ impl Host {
             models: Vec::new(),
             model: String::new(),
             asks: VecDeque::new(),
+            build: false,
+            after_mode: None,
             screen: Screen::open(),
             told: Instant::now(),
             quit_armed: false,
@@ -400,7 +432,12 @@ impl Host {
             Some(Wait::Prompt) => {
                 self.turn_ended(result["stopReason"].as_str().unwrap_or("end_turn"))
             }
-            Some(Wait::Mode(id)) => self.mode_now(&id),
+            Some(Wait::Mode(id)) => {
+                self.mode_now(&id);
+                if let Some(line) = self.after_mode.take() {
+                    self.submit(line);
+                }
+            }
             Some(Wait::Model(id)) => self.model_now(&id),
             None => {}
         }
@@ -417,7 +454,10 @@ impl Host {
                 self.note(&format!("The agent failed: {why}"));
                 self.turn_ended("error");
             }
-            Some(Wait::Mode(_) | Wait::Model(_)) => self.say(&format!("Couldn't switch: {why}")),
+            Some(Wait::Mode(_) | Wait::Model(_)) => {
+                self.after_mode = None;
+                self.say(&format!("Couldn't switch: {why}"));
+            }
             None => {}
         }
     }
@@ -504,6 +544,13 @@ impl Host {
                 };
                 self.log(json!({"id": id, "plan": update["entries"]}));
             }
+            "session_info_update" => {
+                // The pane's title: herdr and gerdr name the chat by it.
+                if let Some(title) = update["title"].as_str() {
+                    let title: String = title.chars().filter(|c| !c.is_control()).collect();
+                    self.screen.write(&format!("\x1b]2;{title}\x07"));
+                }
+            }
             "current_mode_update" => {
                 let id = update["currentModeId"]
                     .as_str()
@@ -571,6 +618,7 @@ impl Host {
             self.tools.insert(call.clone(), (id, json!({})));
         }
         let (id, tool) = self.tools.get_mut(&call).expect("just put");
+        let before = tool.clone();
         let was = tool["status"].as_str().unwrap_or_default().to_owned();
         for (from, to) in [("title", "title"), ("kind", "kind"), ("status", "status")] {
             if let Some(v) = update.get(from).filter(|v| !v.is_null()) {
@@ -594,6 +642,11 @@ impl Host {
             tool["diff"] = Value::Array(diffs);
         }
         let (id, tool) = (id.clone(), tool.clone());
+        // Only what changed: the parser keeps the rest (`acp`'s table).
+        let changed: serde_json::Map<String, Value> = (tool.as_object().into_iter().flatten())
+            .filter(|(k, v)| before.get(k.as_str()) != Some(*v))
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect();
         let status = tool["status"].as_str().unwrap_or_default();
         let title = tool["title"].as_str().unwrap_or("a tool").to_owned();
         if fresh && !self.replaying {
@@ -601,7 +654,7 @@ impl Host {
             let input = &tool["input"];
             self.job(Job::Tell(What::ToolStart {
                 call: id.clone(),
-                name: tool["kind"].as_str().unwrap_or("tool").to_owned(),
+                name: tool_name(&tool),
                 gist: crate::integrations::common::build::arg_gist(input),
             }));
         }
@@ -615,17 +668,27 @@ impl Host {
                 failed: status == "failed",
             }));
         }
-        self.log(json!({"id": id, "tool": tool}));
+        if !changed.is_empty() {
+            self.log(json!({"id": id, "tool": changed}));
+        }
     }
 
     /// The agent asks something of the host.
     fn agent_asks(&mut self, method: &str, rpc: Value, params: &Value) {
-        if method != "session/request_permission" {
-            let err =
-                json!({"code": -32601, "message": format!("gerdr's ACP host doesn't do {method}")});
-            self.send(&json!({"jsonrpc": "2.0", "id": rpc, "error": err}));
-            return;
+        match method {
+            "session/request_permission" => self.ask_permission(rpc, params),
+            "cursor/ask_question" => self.ask_questions(rpc, params),
+            "cursor/create_plan" => self.ask_plan(rpc, params),
+            _ => {
+                // Said on the pane: what the agent wanted and didn't get.
+                self.say(&format!("({method}: not done by gerdr's host)"));
+                let err = json!({"code": -32601, "message": format!("gerdr's ACP host doesn't do {method}")});
+                self.send(&json!({"jsonrpc": "2.0", "id": rpc, "error": err}));
+            }
         }
+    }
+
+    fn ask_permission(&mut self, rpc: Value, params: &Value) {
         self.close_text();
         let call = &params["toolCall"];
         let known = (call["toolCallId"].as_str())
@@ -637,9 +700,6 @@ impl Host {
             .unwrap_or("a tool")
             .to_owned();
         let options: Vec<Value> = params["options"].as_array().cloned().unwrap_or_default();
-        self.n += 1;
-        let n = self.n;
-        let ask = format!("acp-{}-{n}", std::process::id());
         let choices: Vec<String> = (options.iter().enumerate())
             .map(|(i, o)| format!("{} {}", i + 1, o["name"].as_str().unwrap_or("?")))
             .collect();
@@ -650,15 +710,64 @@ impl Host {
         let input = (call.get("rawInput").or(tool.get("input")))
             .cloned()
             .unwrap_or(Value::Null);
-        let what = What::Ask {
-            ask: ask.clone(),
-            tool: tool["kind"].as_str().unwrap_or("tool").to_owned(),
+        let (tool, input) = (tool_name(&tool), build::input_text(&input));
+        self.ask(rpc, AskKind::Permission(options), |ask| What::Ask {
+            ask,
+            tool,
             gist: title,
-            input: crate::integrations::common::build::input_text(&input),
+            input,
             questions: Vec::new(),
             plan: false,
+        });
+    }
+
+    fn ask_questions(&mut self, rpc: Value, params: &Value) {
+        self.close_text();
+        let asked: Vec<Value> = params["questions"].as_array().cloned().unwrap_or_default();
+        let questions = asked.iter().map(question).collect();
+        let title = params["title"].as_str().unwrap_or("Questions").to_owned();
+        self.screen.print(&format!("\x1b[1m{title}\x1b[0m\n"));
+        self.print_question(&asked, 0);
+        self.ask(rpc, AskKind::Questions(asked, Vec::new()), |ask| {
+            What::Ask {
+                ask,
+                tool: "AskQuestion".into(),
+                gist: title,
+                input: String::new(),
+                questions,
+                plan: false,
+            }
+        });
+    }
+
+    fn ask_plan(&mut self, rpc: Value, params: &Value) {
+        self.close_text();
+        let name = params["name"].as_str().unwrap_or("Plan").to_owned();
+        let plan = match params["plan"].as_str().filter(|p| !p.trim().is_empty()) {
+            Some(plan) => plan.to_owned(),
+            None => params["overview"].as_str().unwrap_or_default().to_owned(),
         };
-        self.asks.push_back((n, Asking { rpc, options, ask }));
+        self.screen.print(&format!(
+            "\x1b[1mBuild the plan \"{name}\"?\x1b[0m  1 Build  2 Keep planning\n"
+        ));
+        self.ask(rpc, AskKind::Plan, |ask| What::Ask {
+            ask,
+            tool: "CreatePlan".into(),
+            gist: name,
+            input: plan,
+            questions: Vec::new(),
+            plan: true,
+        });
+    }
+
+    /// Hold ask `kind` (request `rpc`) and tell gerdr `what` of it, made
+    /// with its id; its answer comes back as `Msg::Asked`.
+    fn ask(&mut self, rpc: Value, kind: AskKind, what: impl FnOnce(String) -> What) {
+        self.n += 1;
+        let n = self.n;
+        let ask = format!("acp-{}-{n}", std::process::id());
+        let what = what(ask.clone());
+        self.asks.push_back((n, Asking { rpc, kind, ask }));
         self.report("blocked");
         self.status("asks");
         if let Some((socket, pane)) = live::from_env() {
@@ -675,36 +784,115 @@ impl Host {
         }
     }
 
+    /// Question `i` of `asked` on the pane, its options numbered.
+    fn print_question(&mut self, asked: &[Value], i: usize) {
+        let Some(q) = asked.get(i) else { return };
+        let options: Vec<String> = (q["options"].as_array().into_iter().flatten().enumerate())
+            .map(|(i, o)| format!("{} {}", i + 1, o["label"].as_str().unwrap_or("?")))
+            .collect();
+        self.screen.print(&format!(
+            "  {}  {}  0 Skip\n",
+            q["prompt"].as_str().unwrap_or("?"),
+            options.join("  ")
+        ));
+    }
+
     /// gerdr answered ask `n`, or nobody did: then a key answers it.
     fn asked(&mut self, n: u64, answer: Option<Answer>) {
-        let pick = match answer.map(|a| a.reply) {
-            Some(AskReply::Allow) => &["allow_once", "allow_always"][..],
-            Some(AskReply::Deny) => &["reject_once", "reject_always"][..],
-            Some(AskReply::Pass) | None => return,
+        let Some(answer) = answer.filter(|a| a.reply != AskReply::Pass) else {
+            return;
         };
         let Some(at) = self.asks.iter().position(|(m, _)| *m == n) else {
             return;
         };
-        let options = &self.asks[at].1.options;
-        let option = (pick.iter()).find_map(|kind| options.iter().position(|o| o["kind"] == *kind));
-        self.settle(at, option, false);
+        let allowed = answer.reply == AskReply::Allow;
+        let (result, said) = match &self.asks[at].1.kind {
+            AskKind::Permission(options) => {
+                let pick = match allowed {
+                    true => &["allow_once", "allow_always"][..],
+                    false => &["reject_once", "reject_always"][..],
+                };
+                let option =
+                    (pick.iter()).find_map(|kind| options.iter().find(|o| o["kind"] == *kind));
+                permission_outcome(option)
+            }
+            AskKind::Questions(asked, _) => match (allowed, &answer.answers) {
+                (true, Some(answers)) => answered(asked, answers),
+                _ => skipped("The user skipped the questions."),
+            },
+            AskKind::Plan if allowed => (accepted(), "Build".to_owned()),
+            AskKind::Plan => {
+                let why = (answer.message.clone())
+                    .unwrap_or_else(|| "The user sent the plan back.".into());
+                (
+                    json!({"outcome": {"outcome": "rejected", "reason": why}}),
+                    "Sent back".into(),
+                )
+            }
+        };
+        if matches!(self.asks[at].1.kind, AskKind::Plan) && allowed {
+            self.build = true;
+        }
+        self.settle(at, result, &said, false);
     }
 
-    /// Settle the ask at `at` with its option `option` (none: cancelled);
-    /// `here` when it was answered in the pane, not in gerdr.
-    fn settle(&mut self, at: usize, option: Option<usize>, here: bool) {
+    /// A key typed in the pane while the first ask waits: a digit answers it.
+    /// Whether it took the key.
+    fn key_asked(&mut self, digit: usize) -> bool {
+        let Some((_, asking)) = self.asks.front_mut() else {
+            return false;
+        };
+        let (result, said) = match &mut asking.kind {
+            AskKind::Permission(options) => {
+                permission_outcome(digit.checked_sub(1).and_then(|i| options.get(i)))
+            }
+            AskKind::Plan => match digit {
+                1 => {
+                    self.build = true;
+                    (accepted(), "Build".to_owned())
+                }
+                2 => (
+                    json!({"outcome": {"outcome": "rejected", "reason": "The user wants to keep planning."}}),
+                    "Keep planning".into(),
+                ),
+                _ => return false,
+            },
+            AskKind::Questions(asked, picked) => {
+                let i = picked.len();
+                let q = asked.get(i).cloned().unwrap_or_default();
+                let option = (digit.checked_sub(1))
+                    .and_then(|d| q["options"].as_array()?.get(d))
+                    .and_then(|o| o["id"].as_str());
+                match option {
+                    _ if digit == 0 => skipped("The user skipped the questions."),
+                    None => return false,
+                    Some(id) => {
+                        picked.push(json!({"questionId": q["id"], "selectedOptionIds": [id]}));
+                        if picked.len() < asked.len() {
+                            let asked = asked.clone();
+                            self.print_question(&asked, i + 1);
+                            return true;
+                        }
+                        let answers = std::mem::take(picked);
+                        (
+                            json!({"outcome": {"outcome": "answered", "answers": answers}}),
+                            "Answered".into(),
+                        )
+                    }
+                }
+            }
+        };
+        self.settle(0, result, &said, true);
+        true
+    }
+
+    /// Settle the ask at `at` with `result`, the user told `said`; `here`
+    /// when it was answered in the pane, not in gerdr.
+    fn settle(&mut self, at: usize, result: Value, said: &str, here: bool) {
         let Some((_, asking)) = self.asks.remove(at) else {
             return;
         };
-        let picked = option.and_then(|i| asking.options.get(i));
-        let outcome = match picked.and_then(|o| o["optionId"].as_str()) {
-            Some(id) => json!({"outcome": "selected", "optionId": id}),
-            None => json!({"outcome": "cancelled"}),
-        };
-        self.reply(&asking.rpc, json!({"outcome": outcome}));
-        let said = picked
-            .and_then(|o| o["name"].as_str())
-            .unwrap_or("Cancelled");
+        self.reply(&asking.rpc, result);
         self.screen.print(&format!("\x1b[2m  → {said}\x1b[0m\n"));
         if here {
             self.job(Job::Tell(What::AskGone { ask: asking.ask }));
@@ -728,14 +916,8 @@ impl Host {
                     if let Some(digit) = text.chars().next().and_then(|c| c.to_digit(10))
                         && text.len() == 1
                         && self.screen.input.is_empty()
-                        && !self.asks.is_empty()
+                        && self.key_asked(digit as usize)
                     {
-                        let option = (digit as usize).checked_sub(1);
-                        self.settle(
-                            0,
-                            option.filter(|&i| i < self.asks[0].1.options.len()),
-                            true,
-                        );
                         continue;
                     }
                     self.screen.input.push_str(&text);
@@ -804,7 +986,7 @@ impl Host {
         self.log(json!({"id": id, "stop": why}));
         self.busy = false;
         while !self.asks.is_empty() {
-            self.settle(0, None, true);
+            self.settle(0, cancelled(), "Cancelled", true);
         }
         self.job(Job::Tell(What::TurnEnd));
         self.report("idle");
@@ -812,8 +994,24 @@ impl Host {
         if why == "cancelled" {
             self.screen.print("\x1b[2mStopped.\x1b[0m\n");
         }
-        if let Some(next) = self.queue.pop_front() {
+        if std::mem::take(&mut self.build) && why == "end_turn" {
+            self.build_plan();
+        } else if let Some(next) = self.queue.pop_front() {
             self.submit(next);
+        }
+    }
+
+    /// Build the plan approved: in the agent's first mode (Cursor's
+    /// Agent; Plan can't edit), as Cursor's own "Yes, build" does.
+    fn build_plan(&mut self) {
+        let first = self.modes.first().map(|(id, _)| id.clone());
+        match (first, &self.session) {
+            (Some(mode), Some(session)) if mode != self.mode => {
+                let params = json!({"sessionId": session, "modeId": mode});
+                self.after_mode = Some(BUILD.into());
+                self.request("session/set_mode", params, Wait::Mode(mode));
+            }
+            _ => self.submit(BUILD.into()),
         }
     }
 
@@ -965,6 +1163,91 @@ impl Host {
             let _ = jobs.send(job);
         }
     }
+}
+
+/// What a tool call is called in the chat, as its log line reads
+/// (`parse::tool_name`).
+fn tool_name(tool: &Value) -> String {
+    let title = tool["title"].as_str().unwrap_or_default();
+    super::parse::tool_name(tool["kind"].as_str().unwrap_or_default(), title)
+}
+
+/// A permission's answer: `option` picked, none cancelled; and what it says.
+fn permission_outcome(option: Option<&Value>) -> (Value, String) {
+    match option.and_then(|o| Some((o["optionId"].as_str()?, o["name"].as_str()))) {
+        Some((id, name)) => (
+            json!({"outcome": {"outcome": "selected", "optionId": id}}),
+            name.unwrap_or(id).to_owned(),
+        ),
+        None => (cancelled(), "Cancelled".into()),
+    }
+}
+
+fn accepted() -> Value {
+    json!({"outcome": {"outcome": "accepted"}})
+}
+
+fn skipped(why: &str) -> (Value, String) {
+    (
+        json!({"outcome": {"outcome": "skipped", "reason": why}}),
+        "Skipped".into(),
+    )
+}
+
+/// Cursor's question `q` as gerdr's cards ask it.
+fn question(q: &Value) -> Question {
+    let options = (q["options"].as_array().into_iter().flatten())
+        .map(|o| QuestionOption {
+            label: o["label"].as_str().unwrap_or_default().to_owned(),
+            description: String::new(),
+        })
+        .collect();
+    Question {
+        question: q["prompt"].as_str().unwrap_or_default().to_owned(),
+        header: String::new(),
+        options,
+        multi: q["allowMultiple"].as_bool().unwrap_or(false),
+    }
+}
+
+/// The answer to questions `asked` that a card gave as `answers` (labels by
+/// question, several joined by ", "). Cursor takes only its options' ids:
+/// when the user wrote words of their own, the questions are skipped with
+/// all the answers in words, so the agent still reads them.
+fn answered(asked: &[Value], answers: &Answers) -> (Value, String) {
+    let mut picked = Vec::new();
+    let mut own_words = false;
+    for q in asked {
+        let said = answers.get(q["prompt"].as_str().unwrap_or_default());
+        let options = q["options"].as_array().map_or(&[][..], Vec::as_slice);
+        let id_of = |label: &str| {
+            (options.iter())
+                .find(|o| o["label"].as_str() == Some(label))
+                .and_then(|o| o["id"].as_str())
+        };
+        let Some(said) = said else { continue };
+        // The whole answer one option (a label with ", " in it), else each part.
+        let ids: Option<Vec<&str>> = match id_of(said) {
+            Some(id) => Some(vec![id]),
+            None => said.split(", ").map(id_of).collect(),
+        };
+        match ids {
+            Some(ids) => picked.push(json!({"questionId": q["id"], "selectedOptionIds": ids})),
+            None => own_words = true,
+        }
+    }
+    if own_words {
+        let words: Vec<String> = (answers.iter()).map(|(q, a)| format!("{q} {a}")).collect();
+        let why = format!("The user answered in their own words: {}", words.join("; "));
+        return (
+            json!({"outcome": {"outcome": "skipped", "reason": why}}),
+            "Answered".into(),
+        );
+    }
+    (
+        json!({"outcome": {"outcome": "answered", "answers": picked}}),
+        "Answered".into(),
+    )
 }
 
 /// The model of `models` (id, name) that `want` names: by id, by an id that
@@ -1373,6 +1656,38 @@ fn size() -> (u16, u16) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_cards_answers_go_back_as_cursors_option_ids() {
+        let asked = [
+            json!({"id": "c", "prompt": "Colour?", "options": [{"id": "r", "label": "red"}, {"id": "b", "label": "blue"}]}),
+            json!({"id": "f", "prompt": "Fruits?", "allowMultiple": true,
+                "options": [{"id": "a", "label": "apple"}, {"id": "p", "label": "pear"}]}),
+        ];
+        assert!(question(&asked[1]).multi);
+        let answers = Answers::from([
+            ("Colour?".to_owned(), "blue".to_owned()),
+            ("Fruits?".to_owned(), "apple, pear".to_owned()),
+        ]);
+        let (result, _) = answered(&asked, &answers);
+        assert_eq!(
+            result,
+            json!({"outcome": {"outcome": "answered", "answers": [
+                {"questionId": "c", "selectedOptionIds": ["b"]},
+                {"questionId": "f", "selectedOptionIds": ["a", "p"]},
+            ]}})
+        );
+        // Words of the user's own: Cursor can't take them as ids.
+        let answers = Answers::from([("Colour?".to_owned(), "teal".to_owned())]);
+        let (result, _) = answered(&asked, &answers);
+        assert_eq!(result["outcome"]["outcome"], "skipped");
+        assert!(
+            result["outcome"]["reason"]
+                .as_str()
+                .unwrap()
+                .contains("Colour? teal")
+        );
+    }
 
     #[test]
     fn its_command_line_is_the_tuis() {

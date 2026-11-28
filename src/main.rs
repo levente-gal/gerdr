@@ -389,6 +389,10 @@ pub struct Chats {
     /// The screen rows each chat shows while its agent waits on the user,
     /// as handed to the painter (see `chat::PaneChat::waiting`).
     pub waiting: HashMap<String, Arc<ChatRows>>,
+    /// The panes whose agent waits on a menu on its screen that herdr
+    /// takes for idle (Cursor's questions, its plan's and its trust's
+    /// menus): they count as waiting (`mark_agent_statuses`).
+    pub screen_waits: HashSet<String>,
     /// Where the reads of those rows come back; set up the first time.
     pub rows_tx: Option<channel::Sender<(String, Result<ChatRows, String>)>>,
     /// The panes whose rows are being read, and when each was last asked.

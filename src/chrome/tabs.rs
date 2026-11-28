@@ -364,15 +364,21 @@ pub(super) fn pane_activity(p: &PaneState, title: &str, agents: &[AgentInfo]) ->
 /// A command line with the program's folder left out: "/usr/bin/zsh -l" is
 /// "zsh -l".
 pub fn command_line(cmdline: &str) -> Option<String> {
-    let mut words = cmdline.split_whitespace();
-    let program = words.next()?;
+    let mut words: Vec<&str> = cmdline.split_whitespace().collect();
+    let program = *words.first()?;
     let program = program.rsplit('/').next().unwrap_or(program);
-    Some(
-        std::iter::once(program)
-            .chain(words)
-            .collect::<Vec<_>>()
-            .join(" "),
-    )
+    words[0] = program;
+    // A CLI that is an interpreter under its own name runs its bundled
+    // script (Cursor's: `cursor-agent --use-system-ca /…/index.js`): the
+    // interpreter's flags and the script say nothing of what the user ran.
+    let script = |w: &&str| w.starts_with('/') && w.ends_with(".js");
+    if !matches!(program, "node" | "nodejs" | "bun" | "deno")
+        && let Some(at) = words.iter().position(script)
+        && words[1..at].iter().all(|w| w.starts_with('-'))
+    {
+        words.drain(1..=at);
+    }
+    Some(words.join(" "))
 }
 
 /// The distinct values of `items`, in order of first appearance.

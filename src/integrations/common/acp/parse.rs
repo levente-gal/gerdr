@@ -4,7 +4,7 @@
 
 use std::{collections::HashMap, sync::Arc};
 
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::{
     chat::{Item, ToolOut},
@@ -24,6 +24,9 @@ pub(crate) struct AcpLog {
     at: HashMap<String, usize>,
     /// The text of answers and thinking so far, by id.
     texts: HashMap<String, String>,
+    /// Each tool call as its lines say so far, by id: a line holds what
+    /// changed.
+    tools: HashMap<String, Value>,
     model: Option<String>,
 }
 
@@ -43,8 +46,13 @@ impl Parser for AcpLog {
             if !text.is_empty() {
                 self.set(b, Item::Thinking { id, text });
             }
-        } else if line["tool"].is_object() {
-            self.set(b, tool(id, &line["tool"]));
+        } else if let Some(changed) = line["tool"].as_object() {
+            let tool = self.tools.entry(id.clone()).or_insert_with(|| json!({}));
+            for (k, v) in changed {
+                tool[k] = v.clone();
+            }
+            let item = tool_item(id, tool);
+            self.set(b, item);
         } else if let Some(entries) = line["plan"].as_array() {
             self.set(b, plan_item(id, None, &plan_md(entries)));
         } else if line["stop"].as_str() == Some("cancelled") {
@@ -84,8 +92,15 @@ impl AcpLog {
     }
 }
 
-/// A tool call's item: an edit when it holds a change, else a tool.
-fn tool(id: String, tool: &Value) -> Item {
+/// A tool call's item: a plan Cursor made, an edit when it holds a
+/// change, else a tool.
+fn tool_item(id: String, tool: &Value) -> Item {
+    let input = &tool["input"];
+    if input["_toolName"] == "createPlan"
+        && let Some(plan) = input["plan"].as_str().filter(|p| !p.trim().is_empty())
+    {
+        return plan_item(id, None, plan);
+    }
     let output = match tool["status"].as_str() {
         Some(status @ ("completed" | "failed")) => Some(ToolOut {
             text: cap(tool["out"].as_str().unwrap_or_default()),
@@ -99,10 +114,11 @@ fn tool(id: String, tool: &Value) -> Item {
         let (old, new) = (diff.map(|d| &d["old"]), diff.map(|d| &d["new"]));
         let old = file_text(old.and_then(Value::as_str).unwrap_or_default());
         let new = file_text(new.and_then(Value::as_str).unwrap_or_default());
+        let (old, new) = changed_lines(old, new);
         return Item::Edit {
             id,
             path: path.to_owned(),
-            diff: capped(change(old, new)),
+            diff: capped(change(&old, &new)),
             output,
         };
     }
@@ -127,7 +143,7 @@ fn tool(id: String, tool: &Value) -> Item {
 
 /// What a tool call of ACP kind `kind` is called; its `title` for one of
 /// no kind it names.
-fn tool_name(kind: &str, title: &str) -> String {
+pub(super) fn tool_name(kind: &str, title: &str) -> String {
     let name = match kind {
         "read" => "Read",
         "edit" => "Edit",
@@ -154,6 +170,20 @@ fn file_text(text: &str) -> &str {
     }
 }
 
+/// The lines of `old` and `new` that differ: Cursor gives a file's whole
+/// text before and after, and the lines both start and end with are no
+/// change.
+fn changed_lines(old: &str, new: &str) -> (String, String) {
+    let (old, new): (Vec<&str>, Vec<&str>) = (old.lines().collect(), new.lines().collect());
+    let head = (old.iter().zip(&new)).take_while(|(a, b)| a == b).count();
+    let tail = (old[head..].iter().rev())
+        .zip(new[head..].iter().rev())
+        .take_while(|(a, b)| a == b)
+        .count();
+    let part = |lines: &[&str]| lines[head..lines.len() - tail].join("\n");
+    (part(&old), part(&new))
+}
+
 /// A plan's entries as a markdown list of tasks.
 fn plan_md(entries: &[Value]) -> String {
     (entries.iter())
@@ -171,8 +201,6 @@ fn plan_md(entries: &[Value]) -> String {
 
 #[cfg(test)]
 mod tests {
-    use serde_json::json;
-
     use super::*;
 
     fn read(lines: &[Value]) -> Vec<Item> {
@@ -228,6 +256,34 @@ mod tests {
         };
         assert_eq!(path, "/w/b.txt");
         assert_eq!(*diff, change("", "bye"));
+    }
+
+    #[test]
+    fn a_tool_line_holds_what_changed_and_cursors_plan_is_a_plan() {
+        let items = read(&[
+            json!({"at": 1, "id": "t1", "tool": {"title": "`ls`", "kind": "execute",
+                "input": {"command": "ls"}, "status": "pending"}}),
+            json!({"at": 2, "id": "t1", "tool": {"status": "completed", "out": "a.txt"}}),
+            json!({"at": 3, "id": "t2", "tool": {"title": "Create Plan: X", "kind": "other",
+                "input": {"_toolName": "createPlan", "name": "X", "plan": "# X\n\nDo it."}}}),
+        ]);
+        let Item::Tool { gist, output, .. } = &items[0] else {
+            panic!("{:?}", items[0])
+        };
+        assert_eq!(gist, "ls");
+        assert_eq!(output.as_ref().map(|o| o.text.as_str()), Some("a.txt"));
+        assert!(matches!(&items[1], Item::Plan { text, .. } if text == "# X\n\nDo it."));
+    }
+
+    #[test]
+    fn an_edit_of_a_whole_file_shows_the_lines_that_changed() {
+        let items = read(&[json!({"at": 1, "id": "t1", "tool": {"kind": "edit",
+            "status": "completed", "diff": [{"path": "/w/a.py",
+            "old": "a\nb\nc\nd", "new": "a\nB\nc\nd"}]}})]);
+        let Item::Edit { diff, .. } = &items[0] else {
+            panic!("{:?}", items[0])
+        };
+        assert_eq!(*diff, change("b", "B"));
     }
 
     #[test]

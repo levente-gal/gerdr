@@ -16,6 +16,18 @@ pub(crate) fn cursor_shown(rows: &[&str]) -> Option<String> {
     Some(said.unwrap_or_else(|| "Agent".into()))
 }
 
+/// The model its status row under its reply box says it is on
+/// ("Composer 2.5 Fast · 11.2% · 2 files edited"), the row above its
+/// folder's; `rows` its last ones not empty, trimmed, last first.
+pub(crate) fn model_now<'a>(rows: &[&'a str]) -> Option<&'a str> {
+    let folder = rows
+        .iter()
+        .position(|r| r.starts_with('/') || r.starts_with('~'))?;
+    let row = rows.get(folder + 1)?;
+    let model = row.split(" · ").next()?.trim();
+    (!model.is_empty() && model.chars().next().is_some_and(char::is_alphanumeric)).then_some(model)
+}
+
 /// The menu Cursor waits on under a plan it suggests, where Enter starts
 /// building it: its question, its choice to keep planning, and the key that
 /// takes that choice (herdr's name). Probed: Cursor 2026.11.22's `p` opens a
@@ -35,3 +47,18 @@ pub(crate) const SIDE_PANEL: SidePanel = SidePanel {
     stars: "",
     expand: None,
 };
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn its_model_is_on_the_row_over_its_folder() {
+        let rows = [
+            "/home/u/shop · main · #12",
+            "Composer 2.5 Fast · 11.5% · 2 files edited",
+            "▀▀▀▀",
+            "→ Add a follow-up",
+        ];
+        assert_eq!(super::model_now(&rows), Some("Composer 2.5 Fast"));
+        assert_eq!(super::model_now(&["→ Add a follow-up"]), None);
+    }
+}

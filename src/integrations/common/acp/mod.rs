@@ -9,7 +9,7 @@
 //! | `session`, `cwd`, `agent` | the first line: the session and where it runs |
 //! | `user` | what the user said |
 //! | `say` / `think` | more of an answer, or of its thinking: the text goes on that of the same `id` |
-//! | `tool` | a tool call as it is now: `title`, `kind`, `input`, `status`, `out`, `diff` (`path`, `old`, `new`) |
+//! | `tool` | what changed of a tool call: `title`, `kind`, `input`, `status`, `out`, `diff` (`path`, `old`, `new`); the fields not there stay as they were. Cursor's plan is one, `input._toolName` `createPlan` |
 //! | `plan` | the plan as it is now: entries of `content` and `status` |
 //! | `stop` | the turn ended, and why (`end_turn`, `cancelled`, …) |
 //! | `note` | what the host says in the chat (an error) |

@@ -1212,7 +1212,7 @@ fn lay_menu(m: &Menu, w: i32, more: bool) -> Laid {
         }
         bits.push((rect(label_x, y, tw - ROW_INSET, card_row()), label));
         if let Some(on) = choice.checked {
-            let at = rect(ROW_INSET + CHOICE_NUM, y, CHECKBOX_SIZE, card_row());
+            let at = rect(ROW_INSET + num_w, y, CHECKBOX_SIZE, card_row());
             bits.push((at, Bit::Checkbox(on)));
         }
         y += card_row();
@@ -2058,6 +2058,17 @@ fn peek(pieces: &mut Vec<(Rect, DocPiece)>, h: &mut i32, n: usize) -> usize {
     let Some(&cut) = tops.get(n) else {
         return 0;
     };
+    // A code block's head with none of its lines over the cut goes too: it
+    // would show as an empty block.
+    let head = (pieces.iter())
+        .filter(|(r, p)| matches!(p, DocPiece::CodeHead { .. }) && r.loc.y < cut)
+        .map(|(r, _)| r.loc.y)
+        .max();
+    let cut = match head {
+        Some(head) if !tops.iter().any(|&t| t > head && t < cut) => head,
+        _ => cut,
+    };
+    let n = tops.iter().take_while(|&&t| t < cut).count();
     pieces.retain(|(r, _)| r.loc.y < cut);
     for (r, _) in pieces.iter_mut() {
         r.size.h = r.size.h.min(cut - r.loc.y);
@@ -4020,6 +4031,24 @@ pub(super) mod tests {
         assert!(path);
         let open = laid(&edit, (500, 0), 0, &HashSet::from(["big".to_owned()]), cwd);
         assert_eq!(lines(&open), 20);
+    }
+
+    #[test]
+    fn a_plans_peek_leaves_out_a_code_block_cut_before_its_lines() {
+        let mut text: String = (0..PLAN_PEEK).map(|i| format!("- step {i}\n")).collect();
+        text.push_str("\n```mermaid\nflowchart LR\n  a --> b\n```\n");
+        let plan = Item::Plan {
+            id: "plan".into(),
+            path: None,
+            blocks: Arc::new(crate::md_blocks::blocks(&text)),
+            text,
+            output: None,
+        };
+        let folded = laid(&plan, (500, 0), 0, &HashSet::new(), None);
+        let heads = (folded.bits.iter())
+            .filter(|(_, b)| matches!(b, Bit::Doc(DocPiece::CodeHead { .. })))
+            .count();
+        assert_eq!(heads, 0);
     }
 
     #[test]
