@@ -128,6 +128,14 @@ pub enum Then {
     /// Ship this project's feature as its Ship check said (see
     /// `Gerdr::ship_feature`).
     ShipFeature { project: String, slug: String },
+    /// File a shipped feature's retro's proposals as issues for the team.
+    FileRetro { project: String, slug: String },
+    /// Make a shipped feature's retro one new feature.
+    RetroFeature { project: String, slug: String },
+    /// File a project run's proposals as issues for the team.
+    FileRun(u64),
+    /// Make a project run's proposals one new feature.
+    RunFeature(u64),
     /// Submit this project's pull request review to GitHub as `event` (see
     /// `pr_post`).
     SubmitReview {
@@ -258,6 +266,10 @@ impl Then {
                 | Then::RestartT3
                 | Then::ImportProfile(..)
                 | Then::ShipFeature { .. }
+                | Then::FileRetro { .. }
+                | Then::RetroFeature { .. }
+                | Then::FileRun(_)
+                | Then::RunFeature(_)
                 | Then::SubmitReview { .. }
                 | Then::PushPr { .. }
                 | Then::FixHere { .. }
@@ -983,6 +995,10 @@ impl Gerdr {
                 self.remove_repos(&project, &slug, &keys, how)
             }
             Then::ShipFeature { project, slug } => self.ship_feature(&project, &slug, None),
+            Then::FileRetro { project, slug } => self.file_retro(&project, &slug),
+            Then::RetroFeature { project, slug } => self.retro_feature(&project, &slug),
+            Then::FileRun(id) => self.file_run(id),
+            Then::RunFeature(id) => self.run_feature(id),
             Then::SubmitReview {
                 project,
                 slug,

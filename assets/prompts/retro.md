@@ -2,7 +2,7 @@ The user started you for a retro of the feature “{{feature.title}}” in
 project {{project.name}}, which has shipped. Find what in how it was built
 went wrong or cost more than it should have, and propose changes to the
 project that stop it happening to the next feature. You change no code: you
-write proposals, and once the user approves them they become a new feature.
+write proposals for the user to approve.
 
 Everything gerdr kept of the feature is in {{feature.data}}. Read what is
 there:
@@ -46,18 +46,7 @@ Prefer, in this order, a proposal that a machine enforces:
 3. A line in the guidance files (`CLAUDE.md`, `AGENTS.md`), only for what
    no check can catch. `CODING_STANDARDS.md` only for a judgement call.
 
-Write the retro to {{retro.path}}, shaped as a feature's brief, as these
-sections:
-
-- `## Outcome`: in a few sentences, what the next feature gains.
-- `## In scope`: one item per proposal, saying what changes and where.
-- `## Out of scope`: what you considered and left out, and why.
-- `## Acceptance criteria`: per proposal, `Given … when … then …` lines a
-  reviewer can check, such as "Given code like finding r2-3, when the lint
-  runs, then it fails".
-- `## Evidence`: per proposal, the ids that show the problem: findings
-  (`r2-3`), comments (`C1`), fix rounds ("fix round 2"), criteria that
-  failed (`AC-4`).
+{{> proposal}}
 
 If nothing is worth proposing, say so in the chat and write no file.
 

@@ -45,7 +45,6 @@ pub struct Text {
     pub assignees: Vec<String>,
 }
 
-#[allow(dead_code)] // shortcut: used once proposals file issues (item 8 Inc 4–5); drop then.
 /// An issue filed, or the last umbrella found.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Filed {
@@ -106,7 +105,6 @@ impl Conn<'_> {
         }
     }
 
-    #[allow(dead_code)] // shortcut: used once proposals file issues (item 8 Inc 4–5); drop then.
     /// File an issue `title` with `body` and `labels`: GitHub's labels made
     /// first where missing; Linear's must be there.
     pub fn file(&self, title: &str, body: &str, labels: &[&str]) -> Result<Filed, String> {
@@ -276,19 +274,16 @@ mod gh {
         ])
     }
 
-    #[allow(dead_code)] // shortcut: used once proposals file issues (item 8 Inc 4–5); drop then.
     pub fn labels(repo: &str) -> Vec<String> {
         args(&[
             "label", "list", "--repo", repo, "-L", "500", "--json", "name",
         ])
     }
 
-    #[allow(dead_code)] // shortcut: used once proposals file issues (item 8 Inc 4–5); drop then.
     pub fn label(repo: &str, name: &str) -> Vec<String> {
         args(&["label", "create", name, "--repo", repo])
     }
 
-    #[allow(dead_code)] // shortcut: used once proposals file issues (item 8 Inc 4–5); drop then.
     pub fn file(repo: &str, title: &str, body: &str, labels: &[&str]) -> Vec<String> {
         let mut all = args(&[
             "issue", "create", "--repo", repo, "--title", title, "--body", body,
@@ -325,7 +320,6 @@ mod gh {
         all
     }
 
-    #[allow(dead_code)] // shortcut: used once proposals file issues (item 8 Inc 4–5); drop then.
     #[derive(Deserialize)]
     pub struct Name {
         pub name: String,
@@ -513,7 +507,6 @@ mod linear {
         }
     }
 
-    #[allow(dead_code)] // shortcut: used once proposals file issues (item 8 Inc 4–5); drop then.
     pub fn file_ask(team: &str, labels: &[&str]) -> String {
         body(
             "query($team:String!,$labels:[String!]){teams(filter:{key:{eq:$team}}){nodes{id}} \
@@ -522,7 +515,6 @@ mod linear {
         )
     }
 
-    #[allow(dead_code)] // shortcut: used once proposals file issues (item 8 Inc 4–5); drop then.
     /// Out of `file_ask`'s answer: the team's id and the labels' ids, each
     /// label there.
     pub fn file_answer(
@@ -558,7 +550,6 @@ mod linear {
         Ok((team_id, ids))
     }
 
-    #[allow(dead_code)] // shortcut: used once proposals file issues (item 8 Inc 4–5); drop then.
     pub fn file(team_id: &str, title: &str, body_text: &str, labels: &[String]) -> String {
         body(
             "mutation($team:String!,$title:String!,$body:String!,$labels:[String!]){issueCreate(\
@@ -567,7 +558,6 @@ mod linear {
         )
     }
 
-    #[allow(dead_code)] // shortcut: used once proposals file issues (item 8 Inc 4–5); drop then.
     pub fn filed(json: &str) -> Result<Filed, String> {
         #[derive(Deserialize)]
         struct Made {

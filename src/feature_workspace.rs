@@ -291,6 +291,10 @@ impl Gerdr {
     /// Show feature `slug` of `project`'s panel tab, opening its workspace
     /// if none is. Whether it shows.
     pub(crate) fn show_feature_tab(&mut self, project: &str, slug: &str) -> bool {
+        // A file of no feature (a project run's proposals) has none to show.
+        if slug.is_empty() {
+            return false;
+        }
         let Some((w, _)) = self.ensure_feature_workspace(project, slug) else {
             return false;
         };

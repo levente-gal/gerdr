@@ -949,11 +949,15 @@ impl Gerdr {
     }
 
     /// The shown project's ticket repositories.
-    /// The shown project's home folder, where its team settings are
-    /// (`team::FILE`).
+    /// The shown project's home folder: the nearest holding its team
+    /// settings (`team::FILE`) from its first workspace's folder up, else
+    /// that folder. Not the folder all its workspaces share: one elsewhere
+    /// (a scratch folder) would take it past the project.
     pub(crate) fn project_home(&self) -> Option<std::path::PathBuf> {
         let id = self.project.as_deref()?;
-        self.projects.project(id).map(crate::hooks::project_dir)
+        let first = self.projects.project(id)?.workspaces.first()?.dir.clone();
+        let team = (first.ancestors()).find(|dir| dir.join(crate::team::FILE).is_file());
+        Some(team.map_or(first.clone(), std::path::Path::to_path_buf))
     }
 
     fn ticket_repos(&self) -> &[TicketRepo] {

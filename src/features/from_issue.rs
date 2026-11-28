@@ -26,6 +26,8 @@ impl Gerdr {
                 from: "a todo".into(),
                 idea: text.trim().to_owned(),
                 issue: None,
+                brief: None,
+                run: None,
             };
             self.close_inbox();
             return self.open_seeded(from, &title, seed);
@@ -90,6 +92,8 @@ impl Gerdr {
                 url: text.url.clone(),
                 closes: closes(&issue),
             }),
+            brief: None,
+            run: None,
         };
         self.open_seeded(from, &text.title, seed);
     }
@@ -115,9 +119,25 @@ impl Gerdr {
             f.issue = seed.issue;
             self.save_feature(&project, &slug);
         }
+        if let Some(id) = seed.run {
+            self.run_made(id, &slug);
+        }
+        let data = store::dir(None, &project, &slug);
+        // Its brief written already: Discover is done with it.
+        if let Some(brief) = seed.brief {
+            let Some(path) = feature::artifacts::path(&data, Stage::Discover) else {
+                return;
+            };
+            if let Err(err) = crate::projects::write_atomic(&path, brief.as_bytes()) {
+                tracing::warn!("writing {}: {err}", path.display());
+                return self.show_error(format!("Couldn't give it its brief: {err}"));
+            }
+            self.approve_stage(&project, &slug, Stage::Discover);
+            return;
+        }
         let idea = seed.idea.trim();
         if !idea.is_empty() {
-            let path = store::dir(None, &project, &slug).join(feature::artifacts::IDEA);
+            let path = data.join(feature::artifacts::IDEA);
             if let Err(err) = std::fs::write(&path, format!("{idea}\n")) {
                 tracing::warn!("writing {}: {err}", path.display());
                 return self.show_error(format!("Couldn't keep what it is for: {err}"));

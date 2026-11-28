@@ -93,7 +93,8 @@ impl DocMode {
             | DocFile::Findings
             | DocFile::FixPlan
             | DocFile::ConflictPlan(_)
-            | DocFile::Retro => &DocMode::ALL,
+            | DocFile::Retro
+            | DocFile::Proposal(_) => &DocMode::ALL,
             DocFile::PlanChanges | DocFile::DraftChanges(..) | DocFile::Suggestions => {
                 &[DocMode::Review]
             }
@@ -118,6 +119,7 @@ impl DocMode {
             | DocFile::FixPlan
             | DocFile::ConflictPlan(_)
             | DocFile::Retro
+            | DocFile::Proposal(_)
             | DocFile::ChatPlan(_) => DocMode::Review,
             DocFile::Evidence | DocFile::Decisions | DocFile::Research(_) | DocFile::Findings => {
                 DocMode::Preview
@@ -137,6 +139,7 @@ impl DocMode {
             | DocFile::FixPlan
             | DocFile::ConflictPlan(_)
             | DocFile::Retro
+            | DocFile::Proposal(_)
             | DocFile::ChatPlan(_)
                 if wide =>
             {
@@ -303,7 +306,7 @@ impl Gerdr {
     }
 
     /// Whether the output has room for the review beside its page.
-    fn doc_wide(&self) -> bool {
+    pub(crate) fn doc_wide(&self) -> bool {
         self.output_size().w >= DOCK_MIN_WIDTH
     }
 
@@ -519,7 +522,7 @@ impl Gerdr {
     }
 
     /// The tab of workspace `w` showing `file`, if any.
-    fn doc_tab_in(&self, w: usize, file: DocFile) -> Option<usize> {
+    pub(crate) fn doc_tab_in(&self, w: usize, file: DocFile) -> Option<usize> {
         let tabs = &self.workspaces.get(w)?.tabs;
         tabs.iter().position(|tab| {
             let doc = tab.review().and_then(|r| r.wd.doc.as_ref());
@@ -530,12 +533,19 @@ impl Gerdr {
     /// Make `doc`, read as `text`, a tab of workspace `w` in `mode`, after
     /// the others, so none is numbered again; what is shown kept shown.
     /// Where it went.
-    fn insert_doc_tab(&mut self, w: usize, doc: DocOf, text: String, mode: DocMode) -> usize {
+    pub(crate) fn insert_doc_tab(
+        &mut self,
+        w: usize,
+        doc: DocOf,
+        text: String,
+        mode: DocMode,
+    ) -> usize {
         let review = match doc.file {
             DocFile::Stage(_)
             | DocFile::FixPlan
             | DocFile::ConflictPlan(_)
             | DocFile::Retro
+            | DocFile::Proposal(_)
             | DocFile::ChatPlan(_) => review::load_file(&doc.comments),
             DocFile::Evidence
             | DocFile::Decisions
@@ -564,7 +574,7 @@ impl Gerdr {
     pub(crate) fn restore_doc_tab(&mut self, w: usize, saved: DocRecord, t: usize) -> bool {
         // A chat's plan isn't brought back: its card opens it again, its
         // comments kept.
-        if let DocFile::ChatPlan(_) = saved.file {
+        if let DocFile::ChatPlan(_) | DocFile::Proposal(_) = saved.file {
             return false;
         }
         let (Some(project), Some(slug)) = (

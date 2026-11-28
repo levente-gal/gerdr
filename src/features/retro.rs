@@ -4,7 +4,10 @@
 //! it becomes a new feature with that brief, at Plan.
 
 use super::*;
-use crate::projects::Retro;
+use crate::{
+    feature::proposals::{self, Proposal},
+    projects::Retro,
+};
 
 /// The retro, in the feature's data folder.
 pub(crate) const FILE: &str = "retro.md";
@@ -12,20 +15,31 @@ pub(crate) const FILE: &str = "retro.md";
 const SENT: &str = "retro-comments.md";
 /// What its review says while its agent hasn't written it.
 pub(crate) const NONE_YET: &str = "No retro yet: press Retro on the feature's Ship page";
-/// Why a retro made into a feature can't change.
-const MADE: &str = "This retro is a feature already";
+/// Why a retro made into a feature, or filed as issues, can't change.
+const MADE: &str = "This retro is a feature or issues already";
+
+/// Whether `feature`'s retro was approved: made into a feature or filed.
+fn approved(feature: &Feature) -> bool {
+    feature.retro_into.is_some() || !feature.retro_filed.is_empty()
+}
 
 /// Where the retro of `feature` stands, as its review's header says it.
 pub(crate) fn state(feature: Option<&Feature>) -> String {
-    match feature.and_then(|f| f.retro_into.as_deref()) {
-        Some(slug) => format!("made into feature {slug}"),
-        None => "Approve makes it a new feature".into(),
+    match feature {
+        Some(f) if !f.retro_filed.is_empty() => {
+            format!("filed as issues {}", f.retro_filed.join(", "))
+        }
+        Some(Feature {
+            retro_into: Some(slug),
+            ..
+        }) => format!("made into feature {slug}"),
+        _ => "Approve makes its proposals issues or a new feature".into(),
     }
 }
 
 /// Why the retro of `feature` can't be edited now. None: it can.
 pub(crate) fn locked(feature: Option<&Feature>) -> Option<&'static str> {
-    feature.and_then(|f| f.retro_into.as_ref()).map(|_| MADE)
+    feature.filter(|f| approved(f)).map(|_| MADE)
 }
 
 /// The title of the feature the retro of feature `title` becomes.
@@ -39,7 +53,7 @@ pub(super) fn offers_retro(feature: &Feature, ctx: RowCtx) -> bool {
     ctx.retro_offered
         && feature.status == Status::Done
         && feature.writer.is_none()
-        && feature.retro_into.is_none()
+        && !approved(feature)
 }
 
 impl Gerdr {
@@ -59,7 +73,7 @@ impl Gerdr {
             let title = &feature.title;
             return self.show_warning(format!("\u{201c}{title}\u{201d} isn't done yet"));
         }
-        if feature.retro_into.is_some() {
+        if approved(&feature) {
             return self.show_warning(MADE.into());
         }
         let (_, command) = match self.picked_cli(&feature, Stage::AiReview) {
@@ -70,6 +84,7 @@ impl Gerdr {
         let sent = sent.map(|p| p.display().to_string()).unwrap_or_default();
         let vars = [
             ("retro.path", data.join(FILE).display().to_string()),
+            ("proposal.path", data.join(FILE).display().to_string()),
             ("retro.comments", sent),
         ];
         let task = crate::feature_agents::OwnTask {
@@ -102,14 +117,146 @@ impl Gerdr {
         let Some(feature) = self.feature(project, slug).cloned() else {
             return self.show_warning("That feature is gone".into());
         };
-        if feature.retro_into.is_some() {
+        if approved(&feature) {
             return self.show_warning(MADE.into());
         }
+        let Some(proposals) = self.retro_proposals(project, slug) else {
+            return;
+        };
+        let team = match crate::team::read(&feature.root) {
+            Ok(team) => team,
+            Err(why) => return self.show_warning(why),
+        };
+        let Some(team) = team else {
+            return self.retro_feature(project, slug);
+        };
+        let n = proposals.len();
+        let issues = proposals::issues(n);
+        let (project, slug) = (project.to_owned(), slug.to_owned());
+        self.ask_or(
+            format!("File {issues} for the team?"),
+            format!(
+                "Each proposal becomes an issue labelled {}, for any teammate to start. \
+                 Make feature makes them one feature here instead.",
+                team.ready_label
+            ),
+            Some((
+                "Make feature",
+                crate::confirm::Then::RetroFeature {
+                    project: project.clone(),
+                    slug: slug.clone(),
+                },
+            )),
+            "File issues",
+            crate::confirm::Then::FileRetro { project, slug },
+        );
+    }
+
+    /// The proposals of feature `slug`'s retro, or `None`, said why.
+    fn retro_proposals(&mut self, project: &str, slug: &str) -> Option<Vec<Proposal>> {
         let data = store::dir(None, project, slug);
         let Ok(text) = std::fs::read_to_string(data.join(FILE)) else {
-            return self.show_warning(NONE_YET.into());
+            self.show_warning(NONE_YET.into());
+            return None;
         };
-        if let Err(lacks) = feature::artifacts::check(Stage::Discover, &text) {
+        match proposals::parse(&text) {
+            Ok(found) => Some(found),
+            Err(lacks) => {
+                let lacks = lacks.join(", ");
+                self.show_warning(format!("The retro's proposals aren't whole yet: {lacks}"));
+                None
+            }
+        }
+    }
+
+    /// File feature `slug`'s retro's proposals on the team's tracker, one
+    /// issue each, off the thread.
+    pub(crate) fn file_retro(&mut self, project: &str, slug: &str) {
+        let Some(feature) = self.feature(project, slug).cloned() else {
+            return self.show_warning("That feature is gone".into());
+        };
+        let Some(proposals) = self.retro_proposals(project, slug) else {
+            return;
+        };
+        let linear = self.inbox.linear.clone();
+        let footer = format!(
+            "From the retro of feature \u{201c}{}\u{201d} (gerdr).",
+            feature.title
+        );
+        let (p, s) = (project.to_owned(), slug.to_owned());
+        self.toast(
+            format!(
+                "Filing {} for the team\u{2026}",
+                proposals::issues(proposals.len())
+            ),
+            crate::toast::Level::Info,
+        );
+        self.feature_work(None, move |_| {
+            let (filed, failed) =
+                file_proposals(&feature.root, linear.as_ref(), &proposals, &footer);
+            Done::RetroFiled {
+                project: p,
+                slug: s,
+                filed,
+                failed,
+            }
+        });
+    }
+
+    /// Feature `slug`'s retro's proposals were filed, all or up to the one
+    /// that failed: kept, said, and its review closed once all went.
+    pub(super) fn retro_filed(
+        &mut self,
+        project: &str,
+        slug: &str,
+        filed: Vec<crate::tracker::Filed>,
+        failed: Option<String>,
+    ) {
+        let keys: Vec<String> = filed.iter().map(|f| f.key.clone()).collect();
+        if let Some(f) = self.feature_mut(project, slug) {
+            let now = feature::now();
+            for one in &filed {
+                f.log(
+                    now,
+                    format!("Retro proposal filed as {} ({})", one.key, one.url),
+                );
+            }
+            if failed.is_none() {
+                f.retro_filed = keys.clone();
+            }
+            self.save_feature(project, slug);
+        }
+        match failed {
+            None => {
+                self.doc_done(project, slug, DocFile::Retro);
+                self.toast(
+                    format!("Filed {} for the team", keys.join(", ")),
+                    crate::toast::Level::Success,
+                );
+            }
+            Some(why) if keys.is_empty() => {
+                self.show_warning(format!("Couldn't file the retro's proposals: {why}"))
+            }
+            Some(why) => self.show_warning(format!(
+                "Filed {}, then couldn't file the rest: {why}",
+                keys.join(", ")
+            )),
+        }
+    }
+
+    /// Make feature `slug`'s approved retro a new feature: its proposals
+    /// merged into the brief.
+    pub(crate) fn retro_feature(&mut self, project: &str, slug: &str) {
+        let Some(feature) = self.feature(project, slug).cloned() else {
+            return self.show_warning("That feature is gone".into());
+        };
+        if approved(&feature) {
+            return self.show_warning(MADE.into());
+        }
+        let Some(found) = self.retro_proposals(project, slug) else {
+            return;
+        };
+        if let Err(lacks) = feature::artifacts::check(Stage::Discover, &proposals::brief(&found)) {
             return self.show_warning(format!(
                 "The retro can't be a brief yet: {}",
                 lacks.join(", ")
@@ -230,8 +377,9 @@ impl Gerdr {
         let Some(brief) = feature::artifacts::path(&new, Stage::Discover) else {
             return;
         };
-        let copied = std::fs::read(old.join(FILE))
-            .and_then(|text| crate::projects::write_atomic(&brief, &text));
+        let merged = std::fs::read_to_string(old.join(FILE))
+            .map(|text| proposals::parse(&text).map_or(text, |found| proposals::brief(&found)));
+        let copied = merged.and_then(|text| crate::projects::write_atomic(&brief, text.as_bytes()));
         if let Err(err) = copied {
             tracing::warn!("writing {}: {err}", brief.display());
             return self.show_error(format!(
@@ -258,7 +406,7 @@ impl Gerdr {
         let Some(feature) = self.feature(project, slug).cloned() else {
             return self.show_warning("That feature is gone".into());
         };
-        if feature.retro_into.is_some() {
+        if approved(&feature) {
             return self.show_warning(MADE.into());
         }
         let data = store::dir(None, project, slug);
@@ -313,4 +461,37 @@ impl Gerdr {
         }
         self.type_to_agent(pane, line, then)
     }
+}
+
+/// File each of `proposals` as an issue on the tracker of the team of
+/// project home `home`, its body ending with `footer`: those filed, and
+/// why it stopped if it did. Blocks.
+// shortcut: stops at the first that fails and files all again when asked
+// again, so a retry after a half failure files the first ones twice; keep
+// the filed ones per proposal if that bites.
+pub(crate) fn file_proposals(
+    home: &Path,
+    linear: Option<&crate::config::Linear>,
+    proposals: &[Proposal],
+    footer: &str,
+) -> (Vec<crate::tracker::Filed>, Option<String>) {
+    let team = match crate::team::read(home) {
+        Ok(Some(team)) => team,
+        Ok(None) => return (Vec::new(), Some("the project has no team settings".into())),
+        Err(why) => return (Vec::new(), Some(why)),
+    };
+    let conn = crate::tracker::Conn {
+        tracker: &team.tracker,
+        root: home,
+        linear,
+    };
+    let mut filed = Vec::new();
+    for p in proposals {
+        let body = p.issue_body(footer);
+        match conn.file(&p.title, &body, &[team.ready_label.as_str()]) {
+            Ok(one) => filed.push(one),
+            Err(why) => return (filed, Some(why)),
+        }
+    }
+    (filed, None)
 }

@@ -37,7 +37,9 @@ pub fn builtin(name: &str) -> Option<(&'static str, u32)> {
         "conflicts-plan" => (include_str!("../../assets/prompts/conflicts-plan.md"), 1),
         "sandbox-fix" => (include_str!("../../assets/prompts/sandbox-fix.md"), 1),
         "ship-fix" => (include_str!("../../assets/prompts/ship-fix.md"), 1),
-        "retro" => (include_str!("../../assets/prompts/retro.md"), 2),
+        "retro" => (include_str!("../../assets/prompts/retro.md"), 3),
+        "proposal" => (include_str!("../../assets/prompts/proposal.md"), 1),
+        "retro-across" => (include_str!("../../assets/prompts/retro-across.md"), 1),
         _ => return None,
     })
 }
@@ -69,6 +71,11 @@ mod tests {
             ("feature.title", "Bulk edit"),
             ("retro.path", "/data/bulk-edit/retro.md"),
             ("retro.comments", "/data/bulk-edit/retro-comments.md"),
+            ("proposal.path", "/data/bulk-edit/retro.md"),
+            ("run.data", "/data/runs/7"),
+            ("run.features", "- bulk-edit"),
+            ("run.comments", ""),
+            ("project.home", "/w/shop"),
             ("pr.number", ""),
             ("pr.author", ""),
             ("pr.url", ""),
@@ -206,6 +213,8 @@ mod tests {
             "sandbox-fix",
             "ship-fix",
             "retro",
+            "proposal",
+            "retro-across",
             "decisions",
             "research",
         ] {

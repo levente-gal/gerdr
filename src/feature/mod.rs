@@ -41,6 +41,7 @@ pub mod patch;
 pub mod plan_review;
 pub mod pr;
 pub mod pr_submit;
+pub mod proposals;
 pub mod record;
 pub mod remote;
 pub mod review_import;
@@ -943,6 +944,10 @@ pub struct Feature {
     /// `feature_retro`): it has none to approve again.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub retro_into: Option<String>,
+    /// The issues its approved retro's proposals were filed as, by key:
+    /// it has none to approve again.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub retro_filed: Vec<String>,
     /// The team's tracker issue it was started from (see `tracker`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub issue: Option<IssueRef>,
@@ -2359,6 +2364,7 @@ pub(crate) mod tests {
             stage_efforts: Default::default(),
             effort_defaults: false,
             retro_into: None,
+            retro_filed: Vec::new(),
             issue: None,
             fresh_milestones: false,
             milestone_tokens: Vec::new(),
@@ -2469,6 +2475,7 @@ pub(crate) mod tests {
             stage_efforts: Default::default(),
             effort_defaults: false,
             retro_into: None,
+            retro_filed: Vec::new(),
             issue: None,
             fresh_milestones: false,
             milestone_tokens: Vec::new(),

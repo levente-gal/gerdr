@@ -3184,6 +3184,15 @@ fn a_done_feature_offers_its_retro_then_its_review() {
         "made into feature retro-s"
     );
     f.retro_into = None;
+    // Filed for the team, it is done with too.
+    f.retro_filed = vec!["#20".into(), "#21".into()];
+    assert!(labels(&f, written).is_empty());
+    assert!(crate::features::retro::locked(Some(&f)).is_some());
+    assert_eq!(
+        crate::features::retro::state(Some(&f)),
+        "filed as issues #20, #21"
+    );
+    f.retro_filed.clear();
     f.status = Status::Open;
     assert!(labels(&f, ctx).is_empty());
 }
