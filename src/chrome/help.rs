@@ -429,9 +429,10 @@ impl Painter {
             // panel, its words in the colour of what can't be used.
             let greyed = help.greyed(i);
             if greyed {
+                let mut pixels = c.pixels();
                 for py in band.0..band.0 + band.1 {
                     for pxl in px(x)..end.ceil() as i32 {
-                        c.blend(pxl, py, p.elevated, HELP_GREY_FADE);
+                        pixels.blend(pxl, py, p.elevated, HELP_GREY_FADE);
                     }
                 }
             }

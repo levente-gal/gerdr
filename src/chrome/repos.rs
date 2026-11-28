@@ -4215,10 +4215,11 @@ impl Painter {
         let border = px(1).max(1);
         c.fill(x0, y, x1 - x0, border, p.border);
         let depth = px(PIN_SHADOW - 1).max(1);
+        let mut pixels = c.pixels();
         for dy in 0..depth {
             let fade = 1.0 - dy as f32 / depth as f32;
             for x in x0..x1 {
-                c.blend(x, y + border + dy, [0, 0, 0], p.shadow * 0.35 * fade * fade);
+                pixels.blend(x, y + border + dy, [0, 0, 0], p.shadow * 0.35 * fade * fade);
             }
         }
     }

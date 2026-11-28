@@ -433,10 +433,11 @@ pub(super) fn draw(
                 }
             }
             let physical = glyph.physical((x, baseline), 1.0);
+            let mut px = c.pixels();
             s.swash
                 .with_pixels(&mut s.fs, physical.cache_key, base, |gx, gy, color| {
                     let (r, g, b, a) = color.as_rgba_tuple();
-                    c.blend(
+                    px.blend(
                         physical.x + gx,
                         physical.y + gy,
                         [r, g, b],

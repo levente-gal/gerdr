@@ -3,7 +3,7 @@
 use super::{APP_ICON_SIZE, Palette, Rect, Rgb, SHADOW, coverage, rounded_rect};
 use crate::app_icons::AppIcon;
 use smithay::backend::allocator::Fourcc;
-use smithay::backend::renderer::element::memory::MemoryRenderBuffer;
+use smithay::backend::renderer::element::memory::{MemoryBuffer, MemoryRenderBuffer};
 use smithay::utils::{Logical, Rectangle, Size, Transform};
 
 /// ARGB8888 pixels with premultiplied alpha, stored little-endian as B, G, R, A.
@@ -11,7 +11,8 @@ use smithay::utils::{Logical, Rectangle, Size, Transform};
 pub(super) struct Canvas {
     pub(super) w: i32,
     pub(super) h: i32,
-    pub(super) px: Vec<u8>,
+    /// Kept as the buffer it becomes (`into_buffer`), not copied into one.
+    pub(super) px: MemoryBuffer,
     /// Where drawing lands, as left, top, right and bottom edges (physical
     /// pixels): all of the canvas when `None`. See `clipped`.
     clip: Option<[i32; 4]>,
@@ -22,7 +23,7 @@ impl Canvas {
         Self {
             w: size.w,
             h: size.h,
-            px: vec![0; (size.w * size.h * 4) as usize],
+            px: MemoryBuffer::new(Fourcc::Argb8888, (size.w, size.h)),
             clip: None,
         }
     }
@@ -80,23 +81,13 @@ impl Canvas {
         self.fill(x + w - b, y, b, h, color);
     }
 
-    /// Lay `color` over the pixel at `coverage` opacity.
-    pub(super) fn blend(&mut self, x: i32, y: i32, [r, g, b]: Rgb, coverage: f32) {
-        let [left, top, right, bottom] = self.bounds();
-        if x < left || y < top || x >= right || y >= bottom {
-            return;
-        }
-        let a = coverage.clamp(0.0, 1.0);
-        if a <= 0.0 {
-            return;
-        }
-        let i = ((y * self.w + x) * 4) as usize;
-        if a >= 1.0 {
-            self.px[i..i + 4].copy_from_slice(&[b, g, r, 0xff]);
-            return;
-        }
-        for (dst, src) in self.px[i..i + 4].iter_mut().zip([b, g, r, 0xff]) {
-            *dst = (*dst as f32 * (1.0 - a) + src as f32 * a).round() as u8;
+    /// Its pixels to draw many of: each access to `px` checks the buffer
+    /// isn't shared, too slow pixel by pixel.
+    pub(super) fn pixels(&mut self) -> Pixels<'_> {
+        Pixels {
+            bounds: self.bounds(),
+            w: self.w,
+            px: &mut self.px,
         }
     }
 
@@ -111,11 +102,16 @@ impl Canvas {
         color: Rgb,
         shape: impl Fn(f32, f32) -> f32,
     ) {
-        for y in y0.max(0)..(y0 + h).min(self.h) {
-            for x in x0.max(0)..(x0 + w).min(self.w) {
+        let (rows, columns) = (
+            y0.max(0)..(y0 + h).min(self.h),
+            x0.max(0)..(x0 + w).min(self.w),
+        );
+        let mut px = self.pixels();
+        for y in rows {
+            for x in columns.clone() {
                 let a = shape(x as f32 + 0.5, y as f32 + 0.5);
                 if a > 0.0 {
-                    self.blend(x, y, color, a);
+                    px.blend(x, y, color, a);
                 }
             }
         }
@@ -143,19 +139,20 @@ impl Canvas {
         let x0 = (centre(rect.loc.x, rect.size.w) - w as f64 / 2.0).round() as i32;
         let y0 = (centre(rect.loc.y, rect.size.h) - h as f64 / 2.0).round() as i32;
         let [left, top, right, bottom] = self.bounds();
+        let mut px = self.pixels();
         for (i, &[r, g, b, a]) in rgba.as_chunks::<4>().0.iter().enumerate() {
             let (x, y) = (x0 + (i % w) as i32, y0 + (i / w) as i32);
             if a == 0 || x < left || y < top || x >= right || y >= bottom {
                 continue;
             }
             if icon.symbolic() {
-                self.blend(x, y, tint, a as f32 / 255.0);
+                px.blend(x, y, tint, a as f32 / 255.0);
                 continue;
             }
             // Premultiplied: the icon's colour, then what shows through.
-            let j = ((y * self.w + x) * 4) as usize;
+            let j = ((y * px.w + x) * 4) as usize;
             let keep = 1.0 - a as f32 / 255.0;
-            for (dst, src) in self.px[j..j + 4].iter_mut().zip([b, g, r, a]) {
+            for (dst, src) in px.px[j..j + 4].iter_mut().zip([b, g, r, a]) {
                 *dst = (src as f32 + *dst as f32 * keep).round().min(255.0) as u8;
             }
         }
@@ -182,6 +179,7 @@ impl Canvas {
         for py in (y.floor() as i32).max(0)..((y + h).ceil() as i32).min(self.h) {
             // The shape is convex: blend the edges in from both ends of the
             // row up to the first fully covered pixel, and fill between.
+            let mut px = self.pixels();
             let mut left = x0;
             while left < x1 {
                 let a = at(left, py);
@@ -189,7 +187,7 @@ impl Canvas {
                     break;
                 }
                 if a > 0.0 {
-                    self.blend(left, py, color, a);
+                    px.blend(left, py, color, a);
                 }
                 left += 1;
             }
@@ -200,7 +198,7 @@ impl Canvas {
                     break;
                 }
                 if a > 0.0 {
-                    self.blend(right - 1, py, color, a);
+                    px.blend(right - 1, py, color, a);
                 }
                 right -= 1;
             }
@@ -257,13 +255,35 @@ impl Canvas {
     /// `opaque`: every pixel is fully opaque, so the compositor need not draw behind it.
     pub(super) fn into_buffer(self, opaque: bool) -> MemoryRenderBuffer {
         let opaque = opaque.then(|| vec![Rectangle::from_size((self.w, self.h).into())]);
-        MemoryRenderBuffer::from_slice(
-            &self.px,
-            Fourcc::Argb8888,
-            (self.w, self.h),
-            1,
-            Transform::Normal,
-            opaque,
-        )
+        MemoryRenderBuffer::from_memory(self.px, 1, Transform::Normal, opaque)
+    }
+}
+
+/// A canvas's pixels, borrowed to draw many (`Canvas::pixels`).
+pub(super) struct Pixels<'a> {
+    pub(super) px: &'a mut [u8],
+    pub(super) w: i32,
+    bounds: [i32; 4],
+}
+
+impl Pixels<'_> {
+    /// Lay `color` over the pixel at `coverage` opacity.
+    pub(super) fn blend(&mut self, x: i32, y: i32, [r, g, b]: Rgb, coverage: f32) {
+        let [left, top, right, bottom] = self.bounds;
+        if x < left || y < top || x >= right || y >= bottom {
+            return;
+        }
+        let a = coverage.clamp(0.0, 1.0);
+        if a <= 0.0 {
+            return;
+        }
+        let i = ((y * self.w + x) * 4) as usize;
+        if a >= 1.0 {
+            self.px[i..i + 4].copy_from_slice(&[b, g, r, 0xff]);
+            return;
+        }
+        for (dst, src) in self.px[i..i + 4].iter_mut().zip([b, g, r, 0xff]) {
+            *dst = (*dst as f32 * (1.0 - a) + src as f32 * a).round() as u8;
+        }
     }
 }

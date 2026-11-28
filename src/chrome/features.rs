@@ -6721,6 +6721,7 @@ pub(super) fn compose(
             None => [i32::MIN, i32::MIN, i32::MAX, i32::MAX],
         };
         let mut buffer = part.buffer.clone();
+        let pixels = c.pixels();
         let _ = buffer.render().draw(|mem| {
             for y in 0..size.h {
                 let oy = loc.y + y;
@@ -6738,7 +6739,7 @@ pub(super) fn compose(
                         continue;
                     };
                     let a = u32::from(px[3]);
-                    for (d, s) in c.px[dst..dst + 4].iter_mut().zip(px) {
+                    for (d, s) in pixels.px[dst..dst + 4].iter_mut().zip(px) {
                         *d = (u32::from(*s) + u32::from(*d) * (255 - a) / 255) as u8;
                     }
                 }
@@ -9826,7 +9827,7 @@ mod tests {
             let mut row = tab_view().repos[0].clone();
             row.kind = kind;
             painter.repo_dot(&mut c, spot, &row, 2.0, p);
-            c.px.clone()
+            c.px.to_vec()
         };
         assert_ne!(pixels(RepoKind::Context), pixels(RepoKind::Other));
         assert_ne!(pixels(RepoKind::Active), pixels(RepoKind::Other));
