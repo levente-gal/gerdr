@@ -24,7 +24,7 @@ use super::glyphs::Face;
 use super::repos::{DIFF_BAR, DIFF_INSET, DIFF_TINT};
 use super::scrollback::{StyledRow, styled_row};
 use super::{
-    BUTTON_RADIUS, BUTTON_WIDTH, ButtonStyle, CHECKBOX_GAP, CHECKBOX_SIZE, CHEVRON_WIDTH, Canvas,
+    BUTTON_RADIUS, BUTTON_WIDTH, cards, ButtonStyle, CHECKBOX_GAP, CHECKBOX_SIZE, CHEVRON_WIDTH, Canvas,
     Check, DOT_SLOT, Dot, FIELD_GAP, FieldSpot, ListBar, Painter, Palette, ROW_INSET, ROW_RADIUS,
     Rect, Rgb, Thumb, arrow, band, button_width, centred_dot, check, chevron_down, chevron_side,
     field_text, font_size, gutter_track, hint_at, hint_spots, hints_height, icon_sdf, mix,
@@ -854,6 +854,12 @@ fn key_width(label: &str) -> i32 {
 
 /// The screen rows the waiting panel shows of `rows`: up to the last
 /// one with something on it, the last `WAIT_ROWS` of those.
+/// Whether a screen row is only a rule the terminal draws across: `────`.
+fn is_rule_row(text: &str) -> bool {
+    let text = text.trim();
+    !text.is_empty() && text.chars().all(|ch| matches!(ch, '─' | '━' | '═'))
+}
+
 fn screen_rows<T>(rows: &[(String, T)]) -> &[(String, T)] {
     let end = (rows.iter())
         .rposition(|(text, _)| !text.trim().is_empty())
@@ -1914,16 +1920,6 @@ fn bubble(p: &Palette) -> Rgb {
     mix(p.elevated, p.text, BUBBLE_TINT)
 }
 
-/// A frame on the chat's ground at `(x, y, w, h)` px: the waiting panel's,
-/// a side question's.
-fn framed(c: &mut Canvas, (x, y, w, h): (f32, f32, f32, f32), scale: f64, p: &Palette) {
-    let radius = ROW_RADIUS * scale as f32;
-    let line = (scale as f32).round().max(1.0);
-    c.rounded(x, y, w, h, radius, p.border_variant);
-    let (x, y, w, h) = (x + line, y + line, w - 2.0 * line, h - 2.0 * line);
-    c.rounded(x, y, w, h, radius, p.elevated);
-}
-
 /// How much of the words' colour tints the user's bubble.
 const BUBBLE_TINT: f32 = 0.08;
 
@@ -2825,17 +2821,20 @@ impl Painter {
 
         // The waiting panel: the agent's screen rows and the keys to answer.
         if let Some(panel) = parts.waiting {
-            framed(&mut c, rect_px(here(panel), scale), scale, p);
+            // The agent waits on the user, as its card on a feature page
+            // says; a picker the user opened is a plain card.
+            match view.picker.is_some() {
+                true => cards::card_frame(&mut c, here(panel), scale, p),
+                false => cards::waits_frame(&mut c, here(panel), scale, p),
+            }
             if let Some((at, laid)) = &parts.card {
                 let at = *at - r.loc;
                 for (spot, what) in &laid.spots {
                     let row = Rectangle::new(spot.loc + at, spot.size);
                     match what {
                         Spot::Card(CardHit::Other) => {}
-                        // The menu rows' hover: the bubble's tint.
                         Spot::Card(hit) if view.hover == Some(ChatHit::Card(*hit)) => {
-                            let (x, y, w, h) = rect_px(row, scale);
-                            c.rounded(x, y, w, h, ROW_RADIUS * scale as f32, bubble(p));
+                            self.row_highlight(&mut c, row, (false, 1.0), scale, p);
                         }
                         Spot::Fold if view.hover == Some(ChatHit::AskFold) => {
                             self.row_highlight(&mut c, row, (false, 1.0), scale, p);
@@ -2865,12 +2864,9 @@ impl Painter {
             } else if let Some((at, laid)) = &parts.menu {
                 let at = here(*at).loc;
                 for (rect, spot) in &laid.spots {
-                    // The bubble's tint: the hover ground is the panel's own
-                    // in the light theme.
                     if matches!(spot, Spot::Key(key) if view.hover == Some(ChatHit::Key(*key))) {
                         let rect = Rectangle::new(rect.loc + at, rect.size);
-                        let (x, y, w, h) = rect_px(rect, scale);
-                        c.rounded(x, y, w, h, ROW_RADIUS * scale as f32, bubble(p));
+                        self.row_highlight(&mut c, rect, (false, 1.0), scale, p);
                     }
                 }
                 for (rect, bit) in &laid.bits {
@@ -2883,10 +2879,23 @@ impl Painter {
                     .as_deref()
                     .map_or(&[][..], |rows| screen_rows(rows));
                 let n = (parts.rows.size.h / styled_row()) as usize;
+                let area = here(parts.rows);
+                let line = scale.round().max(1.0) as i32;
                 let rows: Vec<StyledRow> = (screen[screen.len().saturating_sub(n)..].iter())
-                    .map(|(text, styles)| (text.as_str(), styles.as_slice()))
+                    .enumerate()
+                    .map(|(i, (text, styles))| {
+                        if !is_rule_row(text) {
+                            return (text.as_str(), styles.as_slice());
+                        }
+                        // The terminal's rule: a hairline, not a row of dashes.
+                        let y = area.loc.y + i as i32 * styled_row() + styled_row() / 2;
+                        let spot = Rectangle::new((area.loc.x, y).into(), (area.size.w, 1).into());
+                        let (x, y, w, _) = rect_px(spot, scale);
+                        c.fill(x as i32, y as i32, w as i32, line, p.border_variant);
+                        ("", &[][..])
+                    })
                     .collect();
-                self.paint_styled_rows(&mut c, &rows, here(parts.rows), scale, p);
+                self.paint_styled_rows(&mut c, &rows, area, scale, p);
             }
             for (key, rect) in &parts.keys {
                 let lit = view.hover == Some(ChatHit::Key(*key));
@@ -3129,7 +3138,7 @@ impl Painter {
                 let (x, y, w, h) = rect_px(rect, scale);
                 c.rounded(x, y, w, h, ROW_RADIUS * s, bubble(p));
             }
-            Bit::Card => framed(c, rect_px(rect, scale), scale, p),
+            Bit::Card => cards::card_frame(c, rect, scale, p),
             Bit::Doc(piece) => self.doc_piece(c, rect, piece, scale, p),
             Bit::Fold(open) => icon_sdf(c, rect, scale, p.muted, |x, y| match open {
                 true => chevron_down(x, y, s),
