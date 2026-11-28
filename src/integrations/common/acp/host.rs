@@ -6,8 +6,9 @@
 //! the pane as prompts, drawing a plain view of the chat above a status
 //! row and an input row.
 //!
-//! What it takes: `[--resume <id>] [--model <model>] [--trust]
-//! [--add-dir <dir>]… [--] [prompt…]`. `--trust` and `--add-dir` are taken
+//! What it takes: `[--resume <id>] [--model <model>] [--id-file <file>]
+//! [--trust] [--add-dir <dir>]… [--] [prompt…]`. `--id-file` gets a new
+//! session's id, for gerdr to go back to it (`Integration::new_chat`). `--trust` and `--add-dir` are taken
 //! for the TUI's command lines and do nothing: ACP has no such thing.
 //!
 //! In the pane: Enter sends, a paste keeps its lines, Shift+Tab steps the
@@ -68,6 +69,7 @@ pub fn run(agent: &'static dyn Integration) -> ! {
 struct Args {
     resume: Option<String>,
     model: Option<String>,
+    id_file: Option<PathBuf>,
     prompt: Option<String>,
 }
 
@@ -84,6 +86,7 @@ impl Args {
                 "--version" => return Err(env!("CARGO_PKG_VERSION").to_owned()),
                 "--resume" => parsed.resume = args.next(),
                 "--model" => parsed.model = args.next(),
+                "--id-file" => parsed.id_file = args.next().map(PathBuf::from),
                 "--add-dir" => drop(args.next()),
                 "--trust" | "-f" | "--force" => {}
                 _ => words.push(arg),
@@ -91,11 +94,24 @@ impl Args {
         }
         let prompt = words.join(" ");
         parsed.prompt = (!prompt.trim().is_empty()).then_some(prompt);
+        // The same command run again (a restarted pane) goes back to the
+        // chat it made, without its first message again.
+        let kept = (parsed.id_file.as_ref()).and_then(|f| std::fs::read_to_string(f).ok());
+        if parsed.resume.is_none()
+            && let Some(id) = kept
+                .map(|id| id.trim().to_owned())
+                .filter(|id| !id.is_empty())
+        {
+            parsed.resume = Some(id);
+            parsed.prompt = None;
+            parsed.id_file = None;
+        }
         Ok(parsed)
     }
 }
 
-const USAGE: &str = "gerdr's ACP host: [--resume <id>] [--model <model>] [--] [prompt…]";
+const USAGE: &str =
+    "gerdr's ACP host: [--resume <id>] [--model <model>] [--id-file <file>] [--] [prompt…]";
 
 /// What the host waits on.
 enum Msg {
@@ -356,6 +372,14 @@ impl Host {
                     return;
                 };
                 self.open_log(&id);
+                if let Some(file) = self.args.id_file.take()
+                    && let Err(err) = std::fs::write(&file, &id)
+                {
+                    self.say(&format!(
+                        "Couldn't keep the chat's id in {}: {err}",
+                        file.display()
+                    ));
+                }
                 self.began(id, result);
                 if let Some(prompt) = self.args.prompt.take() {
                     self.submit(prompt);
@@ -1367,6 +1391,7 @@ mod tests {
             Ok(Args {
                 resume: None,
                 model: Some("composer-2.5".into()),
+                id_file: None,
                 prompt: Some("do it".into())
             })
         );
@@ -1374,6 +1399,13 @@ mod tests {
             args(&["--resume", "abc"]).unwrap().resume.as_deref(),
             Some("abc")
         );
+        let id_file = args(&["--id-file", "/p/s.session"]).unwrap().id_file;
+        assert_eq!(id_file, Some(PathBuf::from("/p/s.session")));
+        let kept = std::env::temp_dir().join(format!("gerdr-acp-id-{}", std::process::id()));
+        std::fs::write(&kept, "abc\n").unwrap();
+        let again = args(&["--id-file", &kept.to_string_lossy(), "--", "go"]).unwrap();
+        std::fs::remove_file(&kept).unwrap();
+        assert_eq!((again.resume.as_deref(), again.prompt), (Some("abc"), None));
         assert!(args(&["--help"]).is_err());
     }
 

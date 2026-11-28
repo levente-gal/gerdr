@@ -334,6 +334,10 @@ integration of its own beside its TUI one (docs/adr/0002). `CursorAcp`
 - **The log** is gerdr's own, `~/.local/share/gerdr/acp/<command>/<id>.jsonl`
   (`Homes::acp`), described in `src/integrations/common/acp/mod.rs`. Its
   `Parser` is `common/acp/parse.rs`, the same for every ACP agent.
+- **Feature stages** run on it like on Cursor's TUI: the host takes the
+  stage command line (`--add-dir`, done nothing with, and the first message
+  after `--`), writes a new session's id to `--id-file` for gerdr to resume
+  it, and goes back to that id when the same line runs again.
 - **Modes and models** go through the host: Shift+Tab steps the mode,
   `/model <id>` switches the model. `acp::shown` reads both off the status
   row, and `acp::models` the models the server last offered.

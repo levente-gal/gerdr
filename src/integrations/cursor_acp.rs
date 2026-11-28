@@ -126,10 +126,10 @@ impl Integration for CursorAcp {
     }
 
     fn model_hint(&self, of: PickedFor) -> Option<&'static str> {
-        match of {
-            PickedFor::Stage => None,
-            PickedFor::Start | PickedFor::Chat => Some("Model for this chat…"),
-        }
+        Some(match of {
+            PickedFor::Stage => "Model for this stage's next start…",
+            PickedFor::Start | PickedFor::Chat => "Model for this chat…",
+        })
     }
 
     fn disk_commands(&self, cwd: &Path, homes: &Homes, config: &Path, found: &mut Vec<Command>) {
@@ -155,6 +155,35 @@ impl Integration for CursorAcp {
     fn takes_model(&self) -> bool {
         true
     }
+
+    /// The host takes `--add-dir` and does nothing with it: ACP has no
+    /// such thing, and Cursor reads and writes outside its folder anyway
+    /// (tried on 2026.11.22). It is for its first message after `--`.
+    fn adds_dirs(&self) -> bool {
+        true
+    }
+
+    /// The host is told its model again as it resumes.
+    fn retells_model(&self) -> bool {
+        true
+    }
+
+    fn resumes(&self) -> bool {
+        true
+    }
+
+    /// The host writes a new session's id to the file.
+    fn new_chat(&self, _base: &str, id_file: &str) -> Option<String> {
+        Some(format!(" --id-file {id_file}"))
+    }
+
+    /// The model its log last names.
+    fn run_model(&self, homes: &Homes, id: &str) -> Option<String> {
+        let log = std::fs::read_to_string(acp::log_path(&Self::logs(homes), id)).ok()?;
+        (log.lines().rev())
+            .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+            .find_map(|line| line["model"].as_str().map(str::to_owned))
+    }
 }
 
 #[cfg(test)]
@@ -168,7 +197,7 @@ mod tests {
         let logs = CursorAcp::logs(&homes);
         std::fs::create_dir_all(&logs).unwrap();
         let log = acp::log_path(&logs, "s1");
-        std::fs::write(&log, "{}\n").unwrap();
+        std::fs::write(&log, "{}\n{\"at\":1,\"model\":\"grok-4.6\"}\n").unwrap();
         let chat = Chat {
             agent: AgentKind::CursorAcp,
             id: Some("s1".into()),
@@ -185,6 +214,11 @@ mod tests {
             Some(log)
         );
         assert_eq!(CursorAcp.transcript_at("/elsewhere/s1.jsonl", &homes), None);
+        assert_eq!(
+            CursorAcp.run_model(&homes, "s1").as_deref(),
+            Some("grok-4.6")
+        );
+        assert!(CursorAcp.runs_stages());
         assert_eq!(AgentKind::of("cursor-acp"), AgentKind::CursorAcp);
         assert_eq!(AgentKind::of("cursor"), AgentKind::Cursor);
         std::fs::remove_dir_all(&home).unwrap();
