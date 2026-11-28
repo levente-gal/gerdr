@@ -181,7 +181,7 @@ impl InboxItem {
             Detail::Issue { .. } => I::Ticket,
             Detail::Todo { .. } => I::Todo,
             Detail::Unread { .. } => I::Failed,
-            Detail::Gate { .. } => I::Gate,
+            Detail::Gate { .. } | Detail::Due { .. } => I::Gate,
         }
     }
 
@@ -236,6 +236,9 @@ pub enum Target {
     /// Read the issues and the CI again, the panel left open: an item
     /// saying they couldn't be.
     Refresh,
+    /// A project run that is due, reviewed or started
+    /// (`Gerdr::due_run`).
+    Run(crate::features::project_run::RunKind),
     /// A service's error, in its pane's output
     /// (`Gerdr::show_service_error`).
     ServiceError {
@@ -335,6 +338,9 @@ impl ItemAction {
         let mut button = self.button();
         if self == ItemAction::GoTo && matches!(item.detail, Detail::Gate { .. }) {
             button.label = "Open".to_owned();
+        }
+        if self == ItemAction::GoTo && matches!(item.detail, Detail::Due { .. }) {
+            button.label = "Start".to_owned();
         }
         button
     }
@@ -456,6 +462,14 @@ pub enum Detail {
         file: Option<&'static str>,
         /// When it got ready, in seconds since the epoch.
         since: u64,
+    },
+    /// A team's project run that is due for me (see `project_run::due`).
+    Due {
+        what: &'static str,
+        /// Since when, in seconds since the epoch; 0, never run yet.
+        since: u64,
+        /// Its days between.
+        every: u32,
     },
 }
 
@@ -810,6 +824,21 @@ fn detail_view(item: &InboxItem, actions: &[ItemAction], now: u64) -> InboxDetai
             field("Written", crate::clock::ago(now, *created));
             block_title = Some("Todo".to_owned());
             block = text.lines().map(str::to_owned).collect();
+        }
+        Detail::Due { what, since, every } => {
+            field("Run", (*what).to_owned());
+            field(
+                "Due",
+                match since {
+                    0 => "now: it never ran".to_owned(),
+                    at => crate::clock::ago(now, *at),
+                },
+            );
+            field("Every", format!("{every} days"));
+            field(
+                "Start",
+                "Enter starts it, or reviews its proposals".to_owned(),
+            );
         }
         Detail::Unread { why } => {
             field("Why", why.clone());

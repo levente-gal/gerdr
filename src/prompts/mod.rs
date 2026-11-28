@@ -40,6 +40,7 @@ pub fn builtin(name: &str) -> Option<(&'static str, u32)> {
         "retro" => (include_str!("../../assets/prompts/retro.md"), 3),
         "proposal" => (include_str!("../../assets/prompts/proposal.md"), 1),
         "retro-across" => (include_str!("../../assets/prompts/retro-across.md"), 1),
+        "architecture" => (include_str!("../../assets/prompts/architecture.md"), 1),
         _ => return None,
     })
 }
@@ -215,6 +216,7 @@ mod tests {
             "retro",
             "proposal",
             "retro-across",
+            "architecture",
             "decisions",
             "research",
         ] {

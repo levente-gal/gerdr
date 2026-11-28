@@ -11,3 +11,9 @@ _Avoid_: cost, usage (those are the billed totals in the stats panel).
 
 **ACP host**: gerdr itself, run by an ACP agent's command name (`cursor-acp`) in a herdr pane. It drives the agent's ACP server, writes the chat's log and tells gerdr and herdr what happens. See ADR 0002.
 _Avoid_: ACP client (gerdr's chat isn't one), bridge.
+
+**Project run**: an agent's work for a team's project, of no one feature: the retro across features (the team's feature records since the last one) or the architecture review (the whole codebase, every so many days, nudging only its owner). It writes proposals; approved, they become issues on the team's tracker or one feature.
+_Avoid_: team retro, scheduled run (nothing starts on its own).
+
+**Umbrella issue**: the issue a project run files last, labelled `gerdr-retro` or `gerdr-architecture`, assigned to whoever ran it, listing what it read and the issues it filed. The newest one says when the next run of its kind starts from or falls due.
+_Avoid_: tracking issue, epic.
