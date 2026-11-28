@@ -793,7 +793,7 @@ pub struct WorkspaceView {
     pub status: Option<AgentStatus>,
     pub branch: Option<String>,
     /// Where its folder's repository stands, shown after `branch`.
-    pub git: Option<GitStatus>,
+    pub git: Option<std::sync::Arc<GitStatus>>,
     /// Where its tabs are; the header leaves it to its tooltip.
     pub place: String,
     /// How many tabs it has and what runs in them; empty without herdr.
@@ -4726,19 +4726,19 @@ mod tests {
             merged: true,
             ..Worktree::default()
         };
-        ws.git = Some(GitStatus {
+        ws.git = Some(std::sync::Arc::new(GitStatus {
             worktrees: vec![done.clone(); 5],
             ..GitStatus::default()
-        });
+        }));
         // Merged and clean: only counted.
         assert_eq!(ws.height(Density::Comfortable), branched());
         // Those needing a look get a line each, up to a count of the rest.
-        let worktrees = &mut ws.git.as_mut().unwrap().worktrees;
+        let worktrees = &mut std::sync::Arc::make_mut(ws.git.as_mut().unwrap()).worktrees;
         worktrees[0].dirty = true;
         worktrees[1].merged = false;
         let lines = |n: i32| branched() + n * tab_line() + ATTENTION_BOTTOM;
         assert_eq!(ws.height(Density::Comfortable), lines(2));
-        for w in &mut ws.git.as_mut().unwrap().worktrees {
+        for w in &mut std::sync::Arc::make_mut(ws.git.as_mut().unwrap()).worktrees {
             w.merged = false;
         }
         assert_eq!(ws.height(Density::Comfortable), lines(4));
@@ -4928,15 +4928,15 @@ mod tests {
     fn git_marks_after_the_branch_are_their_own_hit() {
         let mut ws = workspace("gerdr", None, Some("main"));
         // Clean and even with its upstream: no marks.
-        ws.git = Some(GitStatus::default());
+        ws.git = Some(Default::default());
         let layout = sidebar_layout(std::slice::from_ref(&ws), &[], 240);
         assert_eq!(layout.rows[0].marks, None);
         // Ahead and behind: the marks follow the branch's name on its line.
-        ws.git = Some(GitStatus {
+        ws.git = Some(std::sync::Arc::new(GitStatus {
             ahead: 2,
             behind: 1,
             ..GitStatus::default()
-        });
+        }));
         let layout = sidebar_layout(std::slice::from_ref(&ws), &[], 240);
         let row = layout.rows[0];
         let (branch, marks) = (row.branch.unwrap(), row.marks.expect("marks"));
@@ -4977,10 +4977,10 @@ mod tests {
     fn the_open_strip_of_agents_floats_under_the_ai_button() {
         let mut ws = workspace("gerdr", None, Some("main"));
         ws.errors = 2;
-        ws.git = Some(GitStatus {
+        ws.git = Some(std::sync::Arc::new(GitStatus {
             worktrees: vec![Worktree::default(); 2],
             ..GitStatus::default()
-        });
+        }));
         let layout = sidebar_layout(std::slice::from_ref(&ws), &[], 240);
         assert_eq!(layout.rows[0].picks, None);
         assert_eq!(layout.rows[0].pick_slots(), 0);

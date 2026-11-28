@@ -27,8 +27,8 @@ use crate::{
     ai_work::{
         AgentKind, Chat,
         context::Context,
-        usage::Message,
         locate::{Found, Homes, Span},
+        usage::Message,
     },
     chat::{Source, commands::Command, menu::Menu, parse::Reader},
     scrollback::Styled,

@@ -1963,14 +1963,16 @@ pub(super) fn blit(
 ) {
     let (x0, x1) = (x.max(left).max(0), (x + src.w).min(right).min(c.w));
     let (y0, y1) = (y.max(top).max(0), (y + src.h).min(bottom).min(c.h));
+    let (w, from_px) = (c.w, &*src.px);
+    let to_px = &mut *c.px;
     for py in y0..y1 {
         for px in x0..x1 {
             let from = (((py - y) * src.w + px - x) * 4) as usize;
-            let to = ((py * c.w + px) * 4) as usize;
-            let keep = 255 - src.px[from + 3] as u32;
+            let to = ((py * w + px) * 4) as usize;
+            let keep = 255 - from_px[from + 3] as u32;
             for k in 0..4 {
-                let under = c.px[to + k] as u32 * keep / 255;
-                c.px[to + k] = (src.px[from + k] as u32 + under).min(255) as u8;
+                let under = to_px[to + k] as u32 * keep / 255;
+                to_px[to + k] = (from_px[from + k] as u32 + under).min(255) as u8;
             }
         }
     }

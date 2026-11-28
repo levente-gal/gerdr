@@ -1156,11 +1156,19 @@ impl Gerdr {
     /// is an agent: it has nothing to reload, and restarting would interrupt
     /// its work. A reboot still brings it back, and its pane bar restarts it.
     pub fn workspace_restarts(&self, w: usize) -> Vec<(String, Captured)> {
-        let Some(ws) = self.workspaces.get(w) else {
-            return Vec::new();
-        };
-        ws.tabs
-            .iter()
+        self.restarts_of(w).collect()
+    }
+
+    /// Whether workspace `w` has a command to restart (`workspace_restarts`):
+    /// asked every frame, so none is copied out for it.
+    pub fn has_restarts(&self, w: usize) -> bool {
+        self.restarts_of(w).next().is_some()
+    }
+
+    /// `workspace_restarts`, one at a time.
+    fn restarts_of(&self, w: usize) -> impl Iterator<Item = (String, Captured)> + '_ {
+        let tabs = self.workspaces.get(w).map_or(&[][..], |ws| &ws.tabs[..]);
+        tabs.iter()
             .flat_map(Tab::herdr_panes)
             .filter_map(|pane| {
                 let content = self.pane_bar_content(&pane.pane_id);
@@ -1196,7 +1204,6 @@ impl Gerdr {
                     .is_some_and(|p| p.agent.is_some());
                 !holds_agent(seen, &captured.command, &self.settings.agent_config)
             })
-            .collect()
     }
 
     /// Stop each of `restarts` (commands, by herdr pane) and run it again,

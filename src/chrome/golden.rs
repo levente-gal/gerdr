@@ -42,7 +42,7 @@ fn workspaces() -> Vec<WorkspaceView> {
             kind: WorkspaceKind::Project,
             status: Some(AgentStatus::Blocked),
             branch: Some("main".into()),
-            git: Some(GitStatus {
+            git: Some(std::sync::Arc::new(GitStatus {
                 branch: Some("main".into()),
                 dirty: true,
                 ahead: 2,
@@ -51,7 +51,7 @@ fn workspaces() -> Vec<WorkspaceView> {
                 here: None,
                 root: None,
                 ..GitStatus::default()
-            }),
+            })),
             place: "gerdr, gerdr/src".into(),
             activity: "2 tabs · claude working, zsh".into(),
             icon: None,
@@ -1482,7 +1482,7 @@ fn dump_overlays() {
         ];
         // An errors pill and a worktree count it must leave in sight.
         picking[0].errors = 1;
-        if let Some(git) = picking[0].git.as_mut() {
+        if let Some(git) = picking[0].git.as_mut().map(std::sync::Arc::make_mut) {
             git.worktrees = vec![crate::git::Worktree::default(); 2];
         }
         dump(

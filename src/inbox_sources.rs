@@ -1011,7 +1011,7 @@ mod tests {
         /// Workspace `name` in folder `dir`, of the repository at `git`.
         fn workspace(&mut self, name: &str, dir: &str, git: Option<GitStatus>) {
             let mut view = WorkspaceView::new(name.into(), WorkspaceKind::Project, &[]);
-            view.git = git;
+            view.git = git.map(std::sync::Arc::new);
             self.workspaces.push(view);
             self.dirs.push(dir.into());
             self.records.push(format!("r-{name}"));

@@ -219,7 +219,7 @@ pub struct CiWatch {
 #[derive(Default)]
 pub struct GitWatch {
     /// The Git status of the workspace folders in a repository, by folder.
-    pub status: HashMap<PathBuf, git::GitStatus>,
+    pub status: HashMap<PathBuf, std::sync::Arc<git::GitStatus>>,
     /// A round of reading the Git status is still running.
     pub pending: bool,
     /// Another round is wanted once it is done.

@@ -605,9 +605,9 @@ mod tests {
             root: Some(root.into()),
             ..GitStatus::default()
         };
-        git.status.insert("/r2/src".into(), status("/r2"));
-        git.status.insert("/r2".into(), status("/r2"));
-        git.status.insert("/r1".into(), status("/r1"));
+        git.status.insert("/r2/src".into(), status("/r2").into());
+        git.status.insert("/r2".into(), status("/r2").into());
+        git.status.insert("/r1".into(), status("/r1").into());
         let ws = |dir: &str| Workspace::new(dir.into(), WorkspaceKind::Terminal);
         let workspaces = [ws("/r2/src"), ws("/r1"), ws("/r2"), ws("/none")];
         let roots = git.roots(&workspaces);
@@ -619,10 +619,10 @@ mod tests {
         let mut git = GitWatch::default();
         git.status.insert(
             "/r/src".into(),
-            GitStatus {
+            std::sync::Arc::new(GitStatus {
                 root: Some("/r".into()),
                 ..GitStatus::default()
-            },
+            }),
         );
         let page = Some("https://github.com/o/r".to_owned());
         git.repo_pages.insert("/r".into(), page.clone());

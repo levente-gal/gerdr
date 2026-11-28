@@ -2914,7 +2914,7 @@ impl Gerdr {
                 let dirs = state.git_dirs();
                 let status = &mut state.git.status;
                 status.retain(|dir, _| dirs.contains(dir) && !asked.contains(dir));
-                status.extend(git);
+                status.extend(git.into_iter().map(|(dir, git)| (dir, Arc::new(git))));
                 state.git.read_at.retain(|dir, _| dirs.contains(dir));
                 state.git.pending = false;
                 state.worktrees_read();
@@ -5973,7 +5973,7 @@ impl Gerdr {
                     WorkspaceKind::Project | WorkspaceKind::Terminal => {}
                 }
                 view.ci = self.ci_view(ws);
-                view.restart = !self.workspace_restarts(w).is_empty();
+                view.restart = self.has_restarts(w);
                 view.errors = self
                     .workspace_service_errors(w)
                     .iter()

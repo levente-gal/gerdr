@@ -1755,9 +1755,9 @@ mod tests {
         };
         let a_trees = || vec![merged(), wt("/a/.wt/dirty", false, true)];
         git.status
-            .insert("/a".into(), status(wt("/a", true, false), a_trees()));
+            .insert("/a".into(), status(wt("/a", true, false), a_trees()).into());
         let b = status(wt("/b", true, false), Vec::new());
-        git.status.insert("/b".into(), b);
+        git.status.insert("/b".into(), b.into());
         let ws = |dir: &str| crate::Workspace::new(dir.into(), crate::WorkspaceKind::Terminal);
         let workspaces = [ws("/a"), ws("/b"), ws("/a")];
         let (names, items) = git.worktree_items(&workspaces, 2, Some(Path::new("/b")));
