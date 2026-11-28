@@ -176,6 +176,7 @@ impl DocOf {
             DocFile::Suggestions => REVIEW_IN_PLAN,
             DocFile::ConflictPlan(_) => "Conflicts plan",
             DocFile::Retro => "Retro",
+            DocFile::Proposal(_) => "Proposals",
             DocFile::Stage(Stage::Plan) | DocFile::ChatPlan(_) => "Plan",
             DocFile::Stage(Stage::PlanReview) => "Final plan",
             DocFile::Stage(_) => "Brief",
@@ -1534,6 +1535,10 @@ impl WorktreeDiff {
             // asked: its state after the heading names both.
             if doc.file == DocFile::FixPlan {
                 return format!("Build agent's fix plan · {}", doc.name());
+            }
+            // A project run's: of no stage, its title says whose.
+            if let DocFile::Proposal(_) = doc.file {
+                return doc.name();
             }
             return format!("{} · {}", doc.file.stage().label(), doc.name());
         }

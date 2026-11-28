@@ -194,6 +194,11 @@ pub enum MenuAction {
     /// The shown project's history: its shipped and abandoned features that
     /// can come back, in the launcher (see `Gerdr::open_feature_history`).
     FeatureHistory,
+    /// Start a retro across the team's features shipped since the last
+    /// (see `project_run`).
+    CrossRetro,
+    /// Review the last retro across features' proposals.
+    ReviewCrossRetro,
     /// The new feature dialog, from the folder of workspace `.0` (else the
     /// active one's; see `Gerdr::open_new_feature`).
     NewFeature(Option<usize>),
@@ -698,6 +703,8 @@ impl Gerdr {
             MenuAction::Inbox => self.open_inbox(None),
             MenuAction::Features => self.open_features(),
             MenuAction::FeatureHistory => self.open_feature_history(),
+            MenuAction::CrossRetro => self.start_cross_retro(),
+            MenuAction::ReviewCrossRetro => self.review_cross_retro(),
             MenuAction::NewFeature(at) => self.open_new_feature(at),
             MenuAction::ReviewPulls(at) => self.open_review_pulls(at),
             MenuAction::OpenFeature(project, slug) => self.open_linked_feature(&project, &slug),

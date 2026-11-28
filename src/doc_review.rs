@@ -89,6 +89,10 @@ pub enum DocFile {
     /// A shipped feature's retro (`feature_retro::FILE`): Approve makes it a
     /// new feature, Send back has its agent write it again.
     Retro,
+    /// A project run's proposals, by its id (`project_run`): of no
+    /// feature, its files in the run's folder. Approve files them for the
+    /// team or makes them a feature; Send back has a new agent write them.
+    Proposal(u64),
 }
 
 impl DocFile {
@@ -103,7 +107,7 @@ impl DocFile {
             DocFile::ConflictPlan(_) => Stage::Ship,
             DocFile::DraftChanges(stage, _) => stage,
             DocFile::Findings => Stage::AiReview,
-            DocFile::Retro => Stage::Ship,
+            DocFile::Retro | DocFile::Proposal(_) => Stage::Ship,
             // Never read for it: its paths return before any stage lookup.
             DocFile::ChatPlan(_) => Stage::Plan,
         }
@@ -120,6 +124,7 @@ impl DocFile {
             DocFile::Decisions => dir.join("decisions-comments.json"),
             DocFile::Findings => dir.join("findings-comments.json"),
             DocFile::Retro => dir.join("retro-comments.json"),
+            DocFile::Proposal(id) => crate::features::project_run::comments_path(id),
             // Not under a feature's dir: by its key, as its snapshot is.
             DocFile::ChatPlan(key) => crate::chat::plan_review::comments_path(key),
             DocFile::Research(id) => dir.join(format!("research-R{id}-comments.json")),
@@ -139,6 +144,7 @@ impl DocFile {
             DocFile::Suggestions => artifacts::name(Stage::Plan),
             DocFile::Findings => Some(review_import::FINDINGS),
             DocFile::Retro => Some(crate::features::retro::FILE),
+            DocFile::Proposal(_) => Some(crate::features::project_run::FILE),
             // Its snapshot is named by its key: its comments say "your plan".
             DocFile::ChatPlan(_) => Some(CHAT_PLAN_NAME),
             // Named by its turn or its number: its path says it.
@@ -170,6 +176,7 @@ impl DocFile {
             // Said from the pane's live ask, not a feature (`chat_plan_state`).
             DocFile::ChatPlan(_) => String::new(),
             DocFile::Retro => crate::features::retro::state(feature),
+            DocFile::Proposal(id) => crate::features::project_run::state(id),
         }
     }
 
@@ -193,6 +200,7 @@ impl DocFile {
             }
             DocFile::ChatPlan(_) => Some(CHAT_PLAN_READ_ONLY),
             DocFile::Retro => crate::features::retro::locked(feature),
+            DocFile::Proposal(id) => crate::features::project_run::locked(id),
         }
     }
 
@@ -231,6 +239,7 @@ impl DocFile {
             DocFile::Research(id) => Some(artifacts::research_path(dir, id)),
             DocFile::Findings => Some(findings_path(dir)),
             DocFile::ChatPlan(_) => None,
+            DocFile::Proposal(id) => Some(crate::features::project_run::path(id)),
             _ => Some(dir.join(self.name()?)),
         }
     }
@@ -300,6 +309,28 @@ pub fn chat_plan_doc(project: &str, key: u64, chat: ChatPlanOf, text: &str, dir:
         base: None,
         suggestions: None,
         chat: Some(chat),
+    }
+}
+
+/// The review of project run `run`'s proposals, written as `text`: of no
+/// feature, its comments in the run's folder.
+pub fn proposal_doc(run: &crate::features::project_run::Run) -> DocOf {
+    let file = DocFile::Proposal(run.id);
+    DocOf {
+        project: run.project.clone(),
+        slug: String::new(),
+        file,
+        path: crate::features::project_run::path(run.id),
+        comments: crate::features::project_run::comments_path(run.id),
+        title: run.what().to_owned(),
+        state: crate::features::project_run::state(run.id),
+        text: None,
+        locked: crate::features::project_run::locked(run.id),
+        standing: Standing::Open,
+        current: None,
+        base: None,
+        suggestions: None,
+        chat: None,
     }
 }
 
@@ -819,6 +850,11 @@ impl Gerdr {
         if let DocFile::ChatPlan(_) = file {
             return Err(Failed::Warning("A chat's plan opens from its chat".into()));
         }
+        if let DocFile::Proposal(_) = file {
+            return Err(Failed::Warning(
+                "Proposals open from the Features menu".into(),
+            ));
+        }
         let dir = store::dir(None, project, slug);
         let Some(path) = file.path(&dir) else {
             let stage = file.stage().label();
@@ -864,6 +900,9 @@ impl Gerdr {
                         Failed::Warning("The plan isn't written yet".into())
                     }
                     DocFile::Retro => Failed::Warning(crate::features::retro::NONE_YET.into()),
+                    DocFile::Proposal(_) => {
+                        Failed::Warning("Its agent hasn't written the proposals yet".into())
+                    }
                     DocFile::ChatPlan(_) => {
                         Failed::Warning("A chat's plan opens from its chat".into())
                     }
@@ -1013,6 +1052,10 @@ impl Gerdr {
                 return self.ask_allow_plan_unsent(chat.pane_id, chat.item_id, count);
             }
             return self.allow_chat_plan_now(&chat.pane_id, &chat.item_id);
+        }
+        // A project run's proposals: filed for the team, or a feature.
+        if let DocFile::Proposal(id) = doc.file {
+            return self.approve_run(id);
         }
         if doc.file == DocFile::FixPlan {
             let count = wd.diff.review.comments.len();
@@ -1171,6 +1214,9 @@ impl Gerdr {
         // Of no feature: its review sends it (`doc_send_back`).
         if let DocFile::ChatPlan(_) = file {
             return;
+        }
+        if let DocFile::Proposal(id) = file {
+            return self.send_back_run(id, comments);
         }
         if file == DocFile::FixPlan {
             return self.fix_plan_send_back(project, slug, comments);

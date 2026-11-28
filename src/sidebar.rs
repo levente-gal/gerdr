@@ -1278,18 +1278,17 @@ impl Gerdr {
                 Some(MenuSpec { anchor: at, items })
             }
             SidebarHit::FeaturesTitle | SidebarHit::NewFeature | SidebarHit::FeaturesWaiting => {
-                Some(MenuSpec {
-                    anchor: at,
-                    items: vec![
-                        MenuItem::new("Open features", MenuAction::Features),
-                        MenuItem::new("History\u{2026}", MenuAction::FeatureHistory),
-                        MenuItem::new("New feature\u{2026}", MenuAction::NewFeature(None)),
-                        MenuItem::new(
-                            "Review pull requests\u{2026}",
-                            MenuAction::ReviewPulls(None),
-                        ),
-                    ],
-                })
+                let mut items = vec![
+                    MenuItem::new("Open features", MenuAction::Features),
+                    MenuItem::new("History\u{2026}", MenuAction::FeatureHistory),
+                    MenuItem::new("New feature\u{2026}", MenuAction::NewFeature(None)),
+                    MenuItem::new(
+                        "Review pull requests\u{2026}",
+                        MenuAction::ReviewPulls(None),
+                    ),
+                ];
+                items.extend(self.cross_retro_items());
+                Some(MenuSpec { anchor: at, items })
             }
             SidebarHit::Feature(n) | SidebarHit::FeatureDot(n, _) => {
                 let f = self.sidebar_feature(n)?;

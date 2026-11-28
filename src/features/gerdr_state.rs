@@ -359,6 +359,19 @@ impl Gerdr {
     /// to is kept and said.
     fn feature_done(&mut self, done: Done) {
         match done {
+            Done::RunReady { result } => self.run_ready(result),
+            Done::RunFiled {
+                id,
+                filed,
+                umbrella,
+                failed,
+            } => self.run_filed(id, filed, umbrella, failed),
+            Done::RetroFiled {
+                project,
+                slug,
+                filed,
+                failed,
+            } => self.retro_filed(&project, &slug, filed, failed),
             Done::IssueTaken {
                 project,
                 from,

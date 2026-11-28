@@ -83,6 +83,7 @@ mod panel;
 mod phone_page;
 #[cfg(test)]
 mod pr_page_tests;
+pub(crate) mod project_run;
 pub(crate) mod retro;
 mod review_page;
 mod rows;
@@ -412,6 +413,27 @@ pub(crate) struct Busy {
 
 /// What the work off the thread came to.
 pub(crate) enum Done {
+    /// A project run's records were read and kept, ready for its agent;
+    /// or not (see `project_run`).
+    RunReady {
+        result: Result<project_run::Run, String>,
+    },
+    /// A project run's proposals were filed, then its umbrella issue, up to
+    /// what failed, if anything did.
+    RunFiled {
+        id: u64,
+        filed: Vec<crate::tracker::Filed>,
+        umbrella: Option<String>,
+        failed: Option<String>,
+    },
+    /// A retro's proposals were filed as issues, up to the one that
+    /// failed, if one did (see `retro::file_proposals`).
+    RetroFiled {
+        project: String,
+        slug: String,
+        filed: Vec<crate::tracker::Filed>,
+        failed: Option<String>,
+    },
     /// An issue's text was read and, on the team's tracker, the issue
     /// taken, to start a feature from (see `from_issue`); or not.
     IssueTaken {
@@ -998,6 +1020,10 @@ pub struct Seed {
     /// What it is for, given to Discover as its idea.
     pub idea: String,
     pub issue: Option<feature::IssueRef>,
+    /// Its brief, written already: Discover approved with it at once.
+    pub brief: Option<String>,
+    /// The project run (`project_run`) whose proposals it is made from.
+    pub run: Option<u64>,
 }
 
 /// The new feature dialog picking pull requests to review together: one per
