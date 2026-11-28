@@ -267,6 +267,22 @@ impl Painter {
         p: &Palette,
     ) {
         self.field_box(c, rect, scale, p);
+        self.wrap_lines(c, whole, placeholder, rect, focused, scale, p);
+    }
+
+    /// The lines of a wrapped field in `rect` holding `whole`, with no box
+    /// of their own: for a frame that holds more than them.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn wrap_lines(
+        &self,
+        c: &mut Canvas,
+        whole: &Line,
+        placeholder: &str,
+        rect: Rect,
+        focused: bool,
+        scale: f64,
+        p: &Palette,
+    ) {
         let (subs, first, total) = view_of(whole, rect.size.w);
         self.sub_lines_in(c, &subs, placeholder, rect, focused, scale, p);
         if let Some(thumb) = wrap_thumb(rect, first, subs.len(), total) {

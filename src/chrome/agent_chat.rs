@@ -24,12 +24,12 @@ use super::glyphs::Face;
 use super::repos::{DIFF_BAR, DIFF_INSET, DIFF_TINT};
 use super::scrollback::{StyledRow, styled_row};
 use super::{
-    BUTTON_WIDTH, ButtonStyle, CHECKBOX_GAP, CHECKBOX_SIZE, CHEVRON_WIDTH, Canvas, Check, DOT_SLOT,
-    FIELD_GAP, FieldSpot, ListBar, POPUP_RADIUS, Painter, Palette, ROW_INSET, Rect, Rgb, SHADOW,
-    Standing, Thumb, band, button_width, cards, centred_dot, check, chevron_down, chevron_side,
-    field_text, font_size, gutter_track, hint_at, hint_spots, hints_height, icon_sdf, mix, phys,
-    physical, quit_button, rect_px, row_button, small_font_size, soft_rows, suggestion_row,
-    wrap_field_height,
+    BUTTON_RADIUS, BUTTON_WIDTH, ButtonStyle, CHECKBOX_GAP, CHECKBOX_SIZE, CHEVRON_WIDTH, Canvas,
+    Check, DOT_SLOT, FIELD_GAP, FieldSpot, ListBar, POPUP_RADIUS, Painter, Palette, ROW_INSET,
+    Rect, Rgb, SHADOW, Standing, Thumb, band, button_width, cards, centred_dot, check,
+    chevron_down, chevron_side, field_text, focus_ring, font_size, gutter_track, hint_at,
+    hint_spots, hints_height, icon_sdf, mix, phys, physical, rect_px, row_button, small_font_size,
+    soft_rows, suggestion_row, wrap_field_height,
 };
 use crate::{
     ChatRows,
@@ -344,6 +344,10 @@ impl ChatLayout {
         }
         if parts.compact.is_some_and(on) {
             return Some(ChatHit::Compact);
+        }
+        // Elsewhere on the reply's card: its words.
+        if on(parts.reply) {
+            return Some(ChatHit::Composer);
         }
         if let Some((key, _)) = parts.keys.iter().find(|(_, rect)| on(*rect)) {
             return Some(ChatHit::Key(*key));
@@ -797,33 +801,38 @@ struct Parts {
     /// from, and its body; and its buttons.
     card: Option<(Point<i32, Logical>, Laid)>,
     answers: Vec<(ChatHit, Rect)>,
+    /// The reply box's card: the files attached, the words, and its row of
+    /// buttons, in one frame.
+    reply: Rect,
+    /// Where the words go in it.
     composer: Rect,
+    /// Send, at the right end of the card's row.
     send: Rect,
-    /// The Attach button, between the reply box and Send.
+    /// The Attach button, after the model's and the effort's.
     attach: Rect,
-    /// The chips of the files attached, in rows over the reply box.
+    /// The chips of the files attached, in rows over the words.
     chips: Vec<Rect>,
     hints: Rect,
     /// The `/` menu's rows, hanging over the reply box, and how many of
     /// its first rows don't fit above them (the picked one always shows).
     slash: Vec<Rect>,
     slash_skip: usize,
-    /// The agent's modes under the reply box: their track, and each one
-    /// that fits, by its place in `ChatView::modes`.
+    /// The agent's modes at the left of the card's row: their track, and
+    /// each one that fits, by its place in `ChatView::modes`.
     mode_track: Option<Rect>,
     modes: Vec<(usize, Rect)>,
-    /// The model's button, at the right end of the modes' row but for the
-    /// effort's, right of it.
+    /// The model's button right of the modes, the effort's right of it.
     model: Option<Rect>,
     effort: Option<Rect>,
-    /// Compact, left of the model's button, and how full the context is,
-    /// left of it while the modes leave room.
+    /// Compact, left of Send, and how full the context is, left of it.
     compact: Option<Rect>,
     context: Option<Rect>,
 }
 
 /// Compact's label.
 const COMPACT: &str = "Compact";
+/// Attach's label.
+const ATTACH: &str = "Attach";
 
 /// What ends a file's chip: a press on it takes the file off the reply.
 const CHIP_X: &str = "\u{00d7}";
@@ -838,8 +847,6 @@ fn key_width(label: &str) -> i32 {
     (width_in(label, Face::Ui, font_size()).ceil() as i32 + 2 * KEY_PAD).max(BUTTON_WIDTH)
 }
 
-/// The screen rows the waiting panel shows of `rows`: up to the last
-/// one with something on it, the last `WAIT_ROWS` of those.
 /// The first of `widths` that fit across `room`, `PART_GAP / 2` apart: the
 /// rest drop from the end.
 fn fitting<T>(widths: impl IntoIterator<Item = (T, i32)>, room: i32) -> Vec<(T, i32)> {
@@ -858,6 +865,8 @@ fn is_rule_row(text: &str) -> bool {
     !text.is_empty() && text.chars().all(|ch| matches!(ch, '─' | '━' | '═'))
 }
 
+/// The screen rows the waiting panel shows of `rows`: up to the last
+/// one with something on it, the last `WAIT_ROWS` of those.
 fn screen_rows<T>(rows: &[(String, T)]) -> &[(String, T)] {
     let end = (rows.iter())
         .rposition(|(text, _)| !text.trim().is_empty())
@@ -878,86 +887,104 @@ fn parts(view: &ChatView) -> Parts {
         (r.loc.x, bottom - hints_height()).into(),
         (r.size.w, hints_height()).into(),
     );
+    // The reply box's card, from the bottom up: its row of buttons, the
+    // words over it, the files' chips over them.
+    let inset = PART_GAP / 2;
+    let reply_bottom = hints.loc.y - PART_GAP;
+    let y = reply_bottom - inset - row_button();
+    let (left, right) = (x + inset, x + w - inset);
     let send_w = button_width("Send");
-    let attach_w = button_width("Attach");
-    let field_w = (w - send_w - attach_w - 2 * FIELD_GAP).max(0);
-    let field_h = wrap_field_height(&view.draft, field_w);
-    // As many of the modes as fit across, on a track as high as a button,
-    // left of the model's button.
-    let (mut mode_track, mut modes, mut modes_h) = (None, Vec::new(), 0);
-    let y = hints.loc.y - PART_GAP / 2 - row_button();
-    // The effort's button at the right end, the model's left of it.
-    let effort = (view.effort.as_ref()).map(|label| {
-        let ew = key_width(label).min(w / 4);
-        rect(x + w - ew, y, ew, row_button())
-    });
-    let right = effort.map_or(x + w, |e| e.loc.x - FIELD_GAP);
-    let model = (view.model.as_ref()).map(|label| {
-        // A long name is cut short: the modes keep their room.
-        let mw = key_width(label).min(w / 2);
-        rect(right - mw, y, mw, row_button())
-    });
-    let right = model.or(effort).map_or(x + w, |m| m.loc.x - FIELD_GAP);
-    let compact = view.compact.then(|| {
-        let cw = key_width(COMPACT);
-        rect(right - cw, y, cw, row_button())
-    });
-    let end = compact.map_or(right, |c| c.loc.x - FIELD_GAP);
+    let send = rect(right - send_w, y, send_w, row_button());
+    let attach_w = key_width(ATTACH);
+    // What fits besides Send and Attach, in the order it goes when the card
+    // is narrow: the context first, then the modes from the last, Compact,
+    // the effort and the model.
+    let mut room = send.loc.x - FIELD_GAP - left - attach_w;
+    let take = |room: &mut i32, want: i32| {
+        let fits = want + FIELD_GAP <= *room;
+        if fits {
+            *room -= want + FIELD_GAP;
+        }
+        fits
+    };
+    let model_w = (view.model.as_ref()).map(|label| key_width(label).min(w / 2));
+    let model_w = model_w.filter(|mw| take(&mut room, *mw));
+    let effort_w = (view.effort.as_ref()).map(|label| key_width(label).min(w / 4));
+    let effort_w = effort_w.filter(|ew| take(&mut room, *ew));
+    let compact_w = (view.compact.then(|| key_width(COMPACT))).filter(|cw| take(&mut room, *cw));
+    let mut shown_modes = Vec::new();
     if !view.modes.is_empty() {
-        let mut sx = x + MODE_INSET;
+        let mut track = 2 * MODE_INSET;
         for (i, mode) in view.modes.iter().enumerate() {
             let sw = width_in(mode, Face::Ui, small_font_size()).ceil() as i32 + 2 * KEY_PAD;
-            if sx + sw + MODE_INSET > end {
+            if track + sw + FIELD_GAP > room {
                 break;
             }
-            let h = row_button() - 2 * MODE_INSET;
-            modes.push((i, rect(sx, y + MODE_INSET, sw, h)));
+            track += sw;
+            shown_modes.push((i, sw));
+        }
+        if !shown_modes.is_empty() {
+            room -= track + FIELD_GAP;
+        }
+    }
+    let context_w = (view.context.as_ref())
+        .map(|said| width_in(said, Face::Ui, small_font_size()).ceil() as i32)
+        .filter(|cw| take(&mut room, *cw));
+    // Left to right: the modes, the model, the effort, Attach.
+    let (mut mode_track, mut modes, mut lx) = (None, Vec::new(), left);
+    if !shown_modes.is_empty() {
+        let mut sx = lx + MODE_INSET;
+        for (i, sw) in shown_modes {
+            modes.push((
+                i,
+                rect(sx, y + MODE_INSET, sw, row_button() - 2 * MODE_INSET),
+            ));
             sx += sw;
         }
-        mode_track = Some(rect(x, y, sx + MODE_INSET - x, row_button()));
+        mode_track = Some(rect(lx, y, sx + MODE_INSET - lx, row_button()));
+        lx = sx + MODE_INSET + FIELD_GAP;
     }
-    // How full the context is, right after the modes, when it fits whole.
-    let context = (view.context.as_ref()).and_then(|said| {
-        let cw = width_in(said, Face::Ui, small_font_size()).ceil() as i32;
-        let start = mode_track.map_or(x, |t| t.loc.x + t.size.w + FIELD_GAP);
-        (start + cw <= end).then(|| rect(end - cw, y, cw, row_button()))
+    let mut place = |bw: i32| {
+        let at = rect(lx, y, bw, row_button());
+        lx += bw + FIELD_GAP;
+        at
+    };
+    let model = model_w.map(&mut place);
+    let effort = effort_w.map(&mut place);
+    let attach = place(attach_w);
+    // Right to left from Send: Compact, then how full the context is.
+    let mut rx = send.loc.x - FIELD_GAP;
+    let compact = compact_w.map(|cw| {
+        rx -= cw;
+        let at = rect(rx, y, cw, row_button());
+        rx -= FIELD_GAP;
+        at
     });
-    if !view.modes.is_empty() || model.is_some() || effort.is_some() || compact.is_some() {
-        modes_h = row_button() + PART_GAP / 2;
-    }
-    let composer = Rectangle::new(
-        (x, hints.loc.y - PART_GAP - modes_h - field_h).into(),
-        (field_w, field_h).into(),
-    );
-    let attach = rect(
-        x + field_w + FIELD_GAP,
-        composer.loc.y + field_h - quit_button(),
-        attach_w,
-        quit_button(),
-    );
-    let send = rect(
-        attach.loc.x + attach_w + FIELD_GAP,
-        attach.loc.y,
-        send_w,
-        quit_button(),
-    );
-    // The chips, left to right in rows over the reply box, a long name cut
-    // short; what is above stands on the first row.
+    let context = context_w.map(|cw| rect(rx - cw, y, cw, row_button()));
+    let field_h = wrap_field_height(&view.draft, w);
+    let composer = rect(x, y - field_h, w, field_h);
+    // The chips, left to right in rows over the words, a long name cut
+    // short.
     let mut chips = Vec::new();
-    let (mut cx, mut row) = (x, 0);
+    let (mut cx, mut row) = (left, 0);
     for label in &view.attached {
-        let cw = chip_width(label).min(w);
-        if cx > x && cx + cw > x + w {
-            (cx, row) = (x, row + 1);
+        let cw = chip_width(label).min(right - left);
+        if cx > left && cx + cw > right {
+            (cx, row) = (left, row + 1);
         }
         chips.push((cx, row, cw));
-        cx += cw + PART_GAP / 2;
+        cx += cw + inset;
     }
-    let rows_h = |n: i32| n * (row_button() + PART_GAP / 2);
-    let box_top = composer.loc.y - chips.last().map_or(0, |(_, row, _)| rows_h(row + 1));
+    let rows_h = |n: i32| n * (row_button() + inset);
+    let chips_top = composer.loc.y - chips.last().map_or(0, |(_, row, _)| rows_h(row + 1));
     let chips = (chips.into_iter())
-        .map(|(cx, row, cw)| rect(cx, box_top + rows_h(row), cw, row_button()))
+        .map(|(cx, row, cw)| rect(cx, chips_top + rows_h(row), cw, row_button()))
         .collect();
+    let box_top = match chips_top < composer.loc.y {
+        true => chips_top - inset,
+        false => composer.loc.y,
+    };
+    let reply = rect(x, box_top, w, reply_bottom - box_top);
     let list_top = r.loc.y;
     let mut end = box_top - PART_GAP;
     let (mut waiting, mut menu, mut rows, mut keys) = (None, None, Rect::default(), Vec::new());
@@ -1072,6 +1099,7 @@ fn parts(view: &ChatView) -> Parts {
         })
         .collect();
     Parts {
+        reply,
         list,
         column: (x, w),
         bar_x: r.loc.x + PAD + full + 2,
@@ -2824,39 +2852,20 @@ impl Painter {
         let focused = view.focused && view.focus == ChatFocus::Composer;
         let hint = (view.suggestion.clone())
             .unwrap_or_else(|| format!("Reply to {}…", agent_name(&view.label)));
+        // One card for the reply: a field's frame round the files, the
+        // words and the row of buttons, ringed in the accent while it has
+        // the keys.
+        let reply = here(parts.reply);
+        if focused {
+            focus_ring(&mut c, reply, BUTTON_RADIUS, p.elevated, scale, p.accent);
+        }
+        self.field_box(&mut c, reply, scale, p);
         let composer = here(parts.composer);
-        self.wrap_field(&mut c, &view.draft, &hint, composer, focused, scale, p);
-        let empty = view.draft.text.trim().is_empty() && view.attached.is_empty();
-        let style = match view.paused || empty {
-            true => ButtonStyle::Off,
-            false => ButtonStyle::Primary,
-        };
-        let lit = view.hover == Some(ChatHit::Attach);
-        let attach = here(parts.attach);
-        self.button(
-            &mut c,
-            "Attach",
-            attach,
-            (lit, false),
-            ButtonStyle::Plain,
-            scale,
-            p,
-        );
+        self.wrap_lines(&mut c, &view.draft, &hint, composer, focused, scale, p);
         for (i, (label, rect)) in view.attached.iter().zip(&parts.chips).enumerate() {
             let lit = view.hover == Some(ChatHit::Attached(i));
             self.chat_chip(&mut c, label, here(*rect), lit, scale, p);
         }
-        let lit = view.hover == Some(ChatHit::Send);
-        self.button(
-            &mut c,
-            "Send",
-            here(parts.send),
-            (lit, false),
-            style,
-            scale,
-            p,
-        );
-
         if let Some(track) = parts.mode_track {
             let segments: Vec<(&str, Rect)> = (parts.modes.iter())
                 .map(|(i, rect)| (view.modes[*i].as_str(), here(*rect)))
@@ -2870,22 +2879,37 @@ impl Painter {
             };
             self.segmented(&mut c, here(track), &segments, on, hover, scale, p);
         }
+        // The card's own buttons say their words on it, framed under the
+        // pointer; Send, the one filled, dimmed while there is nothing to
+        // send or the agent is paused.
         let buttons = [
             (parts.model, view.model.as_deref(), ChatHit::Model),
             (parts.effort, view.effort.as_deref(), ChatHit::Effort),
+            (Some(parts.attach), Some(ATTACH), ChatHit::Attach),
+            (parts.compact, Some(COMPACT), ChatHit::Compact),
         ];
         for (rect, label, hit) in buttons {
             if let (Some(rect), Some(label)) = (rect, label) {
                 let lit = view.hover == Some(hit);
-                let style = ButtonStyle::Plain;
+                let style = ButtonStyle::Quiet;
                 self.button(&mut c, label, here(rect), (lit, false), style, scale, p);
             }
         }
-        if let Some(rect) = parts.compact {
-            let lit = view.hover == Some(ChatHit::Compact);
-            let style = ButtonStyle::Plain;
-            self.button(&mut c, COMPACT, here(rect), (lit, false), style, scale, p);
-        }
+        let empty = view.draft.text.trim().is_empty() && view.attached.is_empty();
+        let style = match view.paused || empty {
+            true => ButtonStyle::Off,
+            false => ButtonStyle::Primary,
+        };
+        let lit = view.hover == Some(ChatHit::Send);
+        self.button(
+            &mut c,
+            "Send",
+            here(parts.send),
+            (lit, false),
+            style,
+            scale,
+            p,
+        );
         if let (Some(rect), Some(said)) = (parts.context, &view.context) {
             let (cx, cend) = phys(here(rect), scale);
             let b = band(here(rect), scale);
@@ -3356,7 +3380,19 @@ pub(super) mod tests {
         assert_eq!(p.list.loc.y, v.rect.loc.y);
         assert!(p.list.loc.y + p.list.size.h < p.composer.loc.y);
         assert!(p.composer.loc.y + p.composer.size.h < p.hints.loc.y);
-        assert!(p.composer.loc.x + p.composer.size.w < p.send.loc.x);
+        // One card holds the words and, under them, Send at its right end.
+        for part in [p.composer, p.send, p.attach] {
+            assert!(inside(p.reply, part), "{part:?}");
+        }
+        assert!(p.send.loc.y >= p.composer.loc.y + p.composer.size.h);
+        let right = |r: Rect| r.loc.x + r.size.w;
+        assert!(right(p.send) < right(p.reply) && right(p.attach) < p.send.loc.x);
+        // A press between its buttons goes to the words.
+        let gap = Point::from((
+            (p.attach.loc.x + p.attach.size.w + 2) as f64,
+            middle(p.send).y,
+        ));
+        assert_eq!(chat_layout(&v).hit(&v, gap), Some(ChatHit::Composer));
         assert!(p.waiting.is_none() && p.keys.is_empty());
         // Lines written make it taller, the list shorter.
         let mut long = v.clone();
@@ -3367,11 +3403,9 @@ pub(super) mod tests {
         let q = parts(&long);
         assert!(q.composer.size.h > p.composer.size.h);
         assert!(q.list.size.h < p.list.size.h);
-        // Send stays at the box's bottom.
-        assert_eq!(
-            q.send.loc.y + q.send.size.h,
-            q.composer.loc.y + q.composer.size.h
-        );
+        // Send stays at the card's bottom, right under the words.
+        assert_eq!(q.send.loc.y, q.composer.loc.y + q.composer.size.h);
+        assert_eq!(q.send.loc.y, p.send.loc.y);
     }
 
     #[test]
@@ -3581,8 +3615,8 @@ pub(super) mod tests {
         assert!(a.loc.y < long.loc.y && long.loc.y < b.loc.y);
         assert!(b.loc.y + b.size.h <= p.composer.loc.y);
         assert!(p.list.loc.y + p.list.size.h < a.loc.y);
-        // Attach sits between the reply box and Send.
-        assert!(p.composer.loc.x + p.composer.size.w < p.attach.loc.x);
+        // The chips and Attach are in the reply's card, Attach left of Send.
+        assert!([a, long, b, p.attach].iter().all(|r| inside(p.reply, *r)));
         assert!(p.attach.loc.x + p.attach.size.w < p.send.loc.x);
         let layout = chat_layout(&v);
         assert_eq!(layout.hit(&v, middle(p.attach)), Some(ChatHit::Attach));
@@ -3657,13 +3691,13 @@ pub(super) mod tests {
             assert_eq!(layout.hit(&v, middle(*rect)), Some(ChatHit::Mode(*i)));
             assert_eq!(chat_mode_at(&v, middle(*rect)).map(|(m, _)| m), Some(*i));
         }
-        // No modes, no track; the reply box sits lower.
+        // No modes, no track; the card's row holds the rest.
         let plain = parts(&view());
         assert!(plain.mode_track.is_none());
-        assert!(plain.composer.loc.y > layout.composer.loc.y);
-        // A narrow pane shows those that fit.
+        assert_eq!(plain.composer.loc.y, layout.composer.loc.y);
+        // A narrow pane shows those that fit beside Attach and Send.
         let narrow = ChatView {
-            rect: Rectangle::new((0, 0).into(), (200, 500).into()),
+            rect: Rectangle::new((0, 0).into(), (300, 500).into()),
             modes,
             ..view()
         };
@@ -3686,13 +3720,13 @@ pub(super) mod tests {
         assert!(track.loc.x + track.size.w <= model.loc.x);
         assert_eq!(model.loc.y, track.loc.y);
         assert!(model.loc.y >= layout.composer.loc.y + layout.composer.size.h);
-        // Alone, without modes, it still gets its row.
+        // Alone, without modes, it starts the card's row.
         let alone = ChatView {
             model: Some("Model".into()),
             ..view()
         };
-        assert!(parts(&alone).model.is_some());
-        assert!(parts(&alone).composer.loc.y < parts(&view()).composer.loc.y);
+        let model = parts(&alone).model.expect("its button");
+        assert_eq!(model.loc.x, parts(&alone).reply.loc.x + PART_GAP / 2);
     }
 
     #[test]
