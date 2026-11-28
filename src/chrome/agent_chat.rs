@@ -25,11 +25,11 @@ use super::repos::{DIFF_BAR, DIFF_INSET, DIFF_TINT};
 use super::scrollback::{StyledRow, styled_row};
 use super::{
     BUTTON_RADIUS, BUTTON_WIDTH, ButtonStyle, CHECKBOX_GAP, CHECKBOX_SIZE, CHEVRON_WIDTH, Canvas,
-    Check, DOT_SLOT, FIELD_GAP, FieldSpot, ListBar, POPUP_RADIUS, Painter, Palette, ROW_INSET,
-    Rect, Rgb, SHADOW, Standing, Thumb, band, button_width, cards, centred_dot, check,
+    Check, DOT, DOT_SLOT, Dot, FIELD_GAP, FieldSpot, ListBar, POPUP_RADIUS, Painter, Palette,
+    ROW_INSET, Rect, Rgb, SHADOW, Standing, Thumb, band, button_width, cards, centred_dot, check,
     chevron_down, chevron_side, field_text, focus_ring, font_size, gutter_track, hint_at,
     hint_spots, hints_height, icon_sdf, mix, phys, physical, rect_px, row_button, small_font_size,
-    soft_rows, suggestion_row, wrap_field_height,
+    soft_rows, status_dot, suggestion_row, wrap_field_height,
 };
 use crate::{
     ChatRows,
@@ -559,7 +559,9 @@ pub fn chat_blinkers(view: &ChatView) -> Vec<Rect> {
         return Vec::new();
     }
     let parts = parts(view);
+    let nodes = in_sight(view, &parts, &Bit::Node(NodeMark::Running));
     (in_sight(view, &parts, &Bit::Running).into_iter())
+        .chain(nodes)
         .map(centred_dot)
         .filter(|dot| parts.list.contains_rect(*dot))
         .collect()
@@ -1596,6 +1598,50 @@ fn stacked(view: &ChatView, w: i32) -> (Vec<(i32, Rc<Laid>)>, i32) {
     (laid_rows, content)
 }
 
+/// Where a row's node is: its left, and its middle down the row's head.
+/// The working row's spinner stands as one.
+fn node_of(laid: &Laid) -> Option<(i32, i32)> {
+    (laid.bits.iter())
+        .find(|(_, bit)| matches!(bit, Bit::Node(_) | Bit::Spinner))
+        .map(|(r, _)| (r.loc.x, r.loc.y + r.size.h / 2))
+}
+
+/// The lines of the turns' rails down `items` (each row's top in the list
+/// and its layout), in the column's coordinates: from each step's node
+/// past the rows nested deeper than it (its body, its steps, a subagent's
+/// rows) to the next step's node at its depth; or, with no step there,
+/// to the end of what it passed. Words at its depth end it.
+fn rails(items: &[(i32, Rc<Laid>)]) -> Vec<Rect> {
+    let left = |laid: &Laid| (laid.bits.iter()).map(|(r, _)| r.loc.x).min();
+    let gap = DOT / 2 + RAIL;
+    let mut lines = Vec::new();
+    for (i, (y, laid)) in items.iter().enumerate() {
+        let Some((x, mid)) = node_of(laid) else {
+            continue;
+        };
+        let from = y + mid + gap;
+        let mut end = y + laid.h;
+        let mut to = None;
+        for (ny, next) in &items[i + 1..] {
+            if left(next).is_some_and(|l| l > x) {
+                end = ny + next.h;
+                continue;
+            }
+            to = node_of(next)
+                .filter(|(nx, _)| *nx == x)
+                .map(|(_, nmid)| ny + nmid - gap);
+            break;
+        }
+        // Folded and with nothing under it, a step is its node alone.
+        let to = to.unwrap_or(if end > y + card_row() { end } else { from });
+        if to > from {
+            let x = x + (CHEVRON_WIDTH - RAIL) / 2;
+            lines.push(rect(x, from, RAIL, to - from));
+        }
+    }
+    lines
+}
+
 /// How high the "Earlier messages" row above the items is, with its gap:
 /// none when the transcript was read from its start.
 fn earlier_h(view: &ChatView) -> i32 {
@@ -1700,6 +1746,7 @@ fn lay_ask(view: &ChatView, ask: &PendingAsk, w: i32, lines: usize) -> Laid {
         running: false,
         path: false,
         mono: true,
+        node: false,
     });
     if open && ask.plan {
         // The plan as markdown, as much as `lines` small lines' room
@@ -1943,6 +1990,18 @@ impl Mark {
     }
 }
 
+/// How a step stands, as its node on the rail says: done steps quiet,
+/// failed ones red, running ones blinking (composed, as `Bit::Running`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum NodeMark {
+    Ok,
+    Failed,
+    Running,
+}
+
+/// How thick the rail joining a turn's steps is, as the stage rail's lines.
+const RAIL: i32 = 2;
+
 /// A thing an item paints, in its place.
 #[derive(Clone, Debug, PartialEq)]
 enum Bit {
@@ -1954,6 +2013,8 @@ enum Bit {
     Doc(DocPiece),
     /// A card's fold mark: open or not.
     Fold(bool),
+    /// A step's node on the turn's rail, in the fold mark's place.
+    Node(NodeMark),
     /// One line, cut short with "…" where its place ends (L5).
     Label {
         text: String,
@@ -2010,6 +2071,9 @@ struct Head<'a> {
     path: bool,
     /// The gist is a command or a path: in the small monospace face.
     mono: bool,
+    /// A step of the agent's turn: a node on its rail in the fold mark's
+    /// place (a card, a plan's or an ask's, keeps its fold mark).
+    node: bool,
 }
 
 fn rect(x: i32, y: i32, w: i32, h: i32) -> Rect {
@@ -2151,12 +2215,22 @@ impl Laid {
     /// press on it folding or unfolding the card.
     fn head(&mut self, head: Head) {
         let Head { x, w, open, .. } = head;
-        self.put(rect(x, 0, CHEVRON_WIDTH, card_row()), Bit::Fold(open));
+        let slot = rect(x, 0, CHEVRON_WIDTH, card_row());
+        let failed = head.tail.iter().any(|(_, mark)| *mark == Mark::Failed);
+        let bit = match (head.node, head.running, failed) {
+            (false, ..) => Bit::Fold(open),
+            (true, true, _) => Bit::Node(NodeMark::Running),
+            (true, false, true) => Bit::Node(NodeMark::Failed),
+            (true, false, false) => Bit::Node(NodeMark::Ok),
+        };
+        self.put(slot, bit);
+        // A step's node says it runs; a card says it at its right.
+        let running = head.running && !head.node;
         let face = if head.bold { Face::Bold } else { Face::Ui };
         let mark = if head.bold { Mark::Text } else { Mark::Muted };
         let wide = |text: &str, face| width_in(text, face, font_size()).ceil() as i32;
         let widths: Vec<i32> = head.tail.iter().map(|(t, _)| wide(t, Face::Ui)).collect();
-        let dot = if head.running { DOT_SLOT } else { 0 };
+        let dot = if running { DOT_SLOT } else { 0 };
         let tail_w = widths.iter().map(|w| w + CARD_GAP).sum::<i32>() + dot;
         let end = x + w;
         let tail_x = (end - tail_w).max(x + CHEVRON_WIDTH);
@@ -2190,7 +2264,7 @@ impl Laid {
             }
         }
         let mut tx = tail_x;
-        if head.running {
+        if running {
             self.put(rect(tx, 0, DOT_SLOT, card_row()), Bit::Running);
             tx += DOT_SLOT;
         }
@@ -2355,6 +2429,7 @@ fn lay(
                 running: output.is_none(),
                 path: path.is_some(),
                 mono: true,
+                node: false,
             });
             // The plan on its card, as the agent's words read: its first
             // lines, whole once unfolded.
@@ -2398,6 +2473,7 @@ fn lay(
                 running: false,
                 path: false,
                 mono: false,
+                node: true,
             });
             if open {
                 let blocks: Vec<DocBlock> =
@@ -2425,6 +2501,7 @@ fn lay(
                 running: output.is_none(),
                 path: false,
                 mono: true,
+                node: true,
             });
             if open {
                 // An input its row already says whole isn't said again.
@@ -2460,6 +2537,7 @@ fn lay(
                 running: output.is_none() && diff.is_empty(),
                 path: true,
                 mono: true,
+                node: true,
             });
             // Its first lines show folded, as the change is what it says.
             let shown = if open { cut } else { EDIT_PEEK };
@@ -2503,6 +2581,7 @@ fn lay(
                 running: output.is_none(),
                 path: false,
                 mono: false,
+                node: true,
             });
             // Open, its own rows follow it in the list (`rows::rows`).
         }
@@ -2645,6 +2724,7 @@ fn lay_steps(s: &Summary, open: bool, w: i32, nest: i32) -> Rc<Laid> {
         running: s.running.is_some(),
         path: false,
         mono: true,
+        node: true,
     });
     Rc::new(l)
 }
@@ -2718,6 +2798,13 @@ impl Painter {
                     let (y, laid) = &items[i];
                     let at = Point::from((parts.column.0 - r.loc.x, list.loc.y + y - top));
                     self.chat_item(c, view, (i, laid), at, parts.column.1, scale, p);
+                }
+                // The turn's rail, between its steps' nodes.
+                let at = Point::from((parts.column.0 - r.loc.x, list.loc.y - top));
+                for line in rails(&items) {
+                    let line = Rectangle::new(line.loc + at, line.size);
+                    let (x, y, w, h) = rect_px(line, scale);
+                    c.fill(x as i32, y as i32, w as i32, h as i32, p.border);
                 }
             });
             if let Some((_, bar, laid)) = pinned(view, &parts, &items, content) {
@@ -3058,6 +3145,16 @@ impl Painter {
                     code += 1;
                     self.code_head(c, rect, lang, lit, scale, p);
                 }
+                // A step that runs blinks while its agent works; while it
+                // waits, its node holds still in the colour of whose turn
+                // it is.
+                Bit::Node(NodeMark::Running) if !works(view) => {
+                    let dot = match standing(view) {
+                        Some(Standing::Yours) => Dot::Blocked,
+                        _ => Dot::Idle,
+                    };
+                    status_dot(c, centred_dot(rect), dot, scale, p);
+                }
                 bit => self.chat_bit(c, rect, bit, scale, p),
             }
         }
@@ -3111,7 +3208,9 @@ impl Painter {
                 let size = Font::Small.size();
                 self.mono_text(c, text, size, tx, x + w, b, scale, p.text);
             }
-            Bit::Running | Bit::Spinner | Bit::Clock => {}
+            Bit::Node(NodeMark::Ok) => status_dot(c, centred_dot(rect), Dot::Unknown, scale, p),
+            Bit::Node(NodeMark::Failed) => status_dot(c, centred_dot(rect), Dot::Failed, scale, p),
+            Bit::Running | Bit::Node(NodeMark::Running) | Bit::Spinner | Bit::Clock => {}
             Bit::Picked => self.row_highlight(c, rect, (true, 0.0), scale, p),
             Bit::Check => icon_sdf(c, rect, scale, p.success, |x, y| check(x, y, s)),
             Bit::Radio(on) => _ = self.radio(c, rect, *on, scale, p),
@@ -4177,10 +4276,37 @@ pub(super) mod tests {
         assert_eq!(layout.hit(&v, at(NEST + 4)), Some(ChatHit::Fold(2)));
         let (shown, _) = stacked(&v, parts(&v).column.1);
         assert_eq!(shown.len(), 3);
-        let fold = (shown[2].1.bits.iter())
-            .find_map(|(r, b)| matches!(b, Bit::Fold(_)).then_some(r.loc.x))
+        let node = (shown[2].1.bits.iter())
+            .find_map(|(r, b)| matches!(b, Bit::Node(_)).then_some(r.loc.x))
             .unwrap();
-        assert_eq!(fold, NEST);
+        assert_eq!(node, NEST);
+    }
+
+    /// A turn's steps hang on one rail from node to node; words at their
+    /// depth end it, and an open step's body runs beside it.
+    #[test]
+    fn a_turns_steps_hang_on_one_rail_and_words_break_it() {
+        let v = view();
+        let (items, _) = stacked(&v, parts(&v).column.1);
+        let nodes: Vec<usize> = (0..items.len())
+            .filter(|i| node_of(&items[*i].1).is_some())
+            .collect();
+        // Read, the edit, the commands, and the working row's spinner.
+        assert_eq!(nodes, [2, 3, 4, 7], "{:?}", items.len());
+        let lines = rails(&items);
+        let x = (CHEVRON_WIDTH - RAIL) / 2;
+        assert!(lines.iter().all(|l| l.loc.x == x && l.size.w == RAIL));
+        let mid = |i: usize| items[i].0 + node_of(&items[i].1).unwrap().1;
+        let joins = |a: usize, b: usize| {
+            (lines.iter()).any(|l| l.loc.y > mid(a) && l.loc.y + l.size.h < mid(b))
+        };
+        // Read to the edit, past its change, to the commands.
+        assert!(joins(2, 3) && joins(3, 4));
+        // The note and the words between the commands and the working row
+        // end the rail.
+        assert!(!joins(4, 7));
+        let ends = |l: &Rect| l.loc.y + l.size.h;
+        assert!(lines.iter().all(|l| ends(l) <= mid(4) || l.loc.y >= mid(7)));
     }
 
     #[test]
@@ -4443,7 +4569,8 @@ pub(super) mod tests {
         // Above the working row, the list's last.
         let ran = before - 1;
         let last = item_rect(&v, ran);
-        assert!(rows[ran].1.bits.iter().any(|(_, b)| *b == Bit::Running));
+        let running = Bit::Node(NodeMark::Running);
+        assert!(rows[ran].1.bits.iter().any(|(_, b)| *b == running));
         // Its dot blinks while the agent works; a press there picks nothing.
         assert!(chat_blinkers(&v).iter().any(|dot| inside(last, *dot)));
         assert_eq!(chat_layout(&v).hit(&v, middle(last)), None);
