@@ -1122,6 +1122,8 @@ fn all_features() -> Value {
                 json!({
                     "pane": a.pane_id,
                     "label": workspace_agent_label(a, ws),
+                    "workspace": ws,
+                    "name": a.label(),
                     "title": a.shown_title(),
                     "status": status_word(a.agent_status),
                 })
@@ -1266,7 +1268,8 @@ fn status_word(status: AgentStatus) -> &'static str {
     match status {
         AgentStatus::Working => "working",
         AgentStatus::Blocked => "waiting for you",
-        AgentStatus::Idle | AgentStatus::Done => "idle",
+        AgentStatus::Done => "done",
+        AgentStatus::Idle => "idle",
         AgentStatus::Unknown => "unknown",
     }
 }

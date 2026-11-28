@@ -230,14 +230,24 @@ async function list() {
   return { title: "gerdr", html };
 }
 
-// A project's agents in workspaces of no feature: those waiting first,
-// then those at work.
-const RANK = { "waiting for you": 0, "working": 1 };
+// A project's agents in workspaces of no feature, one group per workspace:
+// workspaces with an agent waiting first, and in each, those waiting first,
+// then those done and unseen, then those at work.
+const RANK = { "waiting for you": 0, "done": 1, "working": 2 };
 function workspaceAgents(w) {
-  const agents = [...w.agents].sort((a, b) => (RANK[a.status] ?? 2) - (RANK[b.status] ?? 2));
-  return `<h2>Agents in ${esc(w.projectName)} <span class="count">${agents.length}</span></h2><div class="group">` +
-    agents.map((a) => `<a class="row" href="${href("agent", w.project, a.pane)}">
-      <span class="two"><span>${esc(a.label)}</span>${a.title ? `<span class="quiet small">${esc(a.title)}</span>` : ""}</span>${chip(a, a.status)}</a>`).join("") + `</div>`;
+  const rank = (a) => RANK[a.status] ?? 3;
+  const byWs = new Map();
+  for (const a of w.agents) {
+    const k = a.workspace ?? "";
+    byWs.set(k, [...(byWs.get(k) || []), a]);
+  }
+  const groups = [...byWs].map(([ws, agents]) => [ws, agents.sort((a, b) => rank(a) - rank(b))])
+    .sort(([, a], [, b]) => rank(a[0]) - rank(b[0]));
+  return `<h2>Agents in ${esc(w.projectName)} <span class="count">${w.agents.length}</span></h2>` +
+    groups.map(([ws, agents]) => `<h3>${esc(ws || "No workspace")} <span class="count">${agents.length}</span></h3><div class="group">` +
+      agents.map((a) => `<a class="row" href="${href("agent", w.project, a.pane)}">
+        <span class="two"><span>${esc(a.name)}</span>${a.title ? `<span class="quiet small">${esc(a.title)}</span>` : ""}</span>${chip(a, a.status)}</a>`).join("") +
+      `</div>`).join("");
 }
 
 // The feature tab's rail: numbered nodes joined as the desktop joins them,
