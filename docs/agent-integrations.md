@@ -65,7 +65,7 @@ names an `AgentKind::` variant or an agent's name outside its tests.
 | Method | What gerdr does with it | Default |
 |---|---|---|
 | `store` | `Lines` (a transcript that grows) or `Database` (rows read whole). Sets `Caps::chat` and `Caps::earlier`. | `None`: gerdr doesn't read its chats, and the pane says so |
-| `guesses` | A pane's chat can be found by folder and start time when herdr names none. The chat head then says it may be another chat. | no guessing |
+| `guesses` | A pane's chat can be found by folder and start time when herdr names none. The chat's pane bar then says it may be another chat. | no guessing |
 | `backfill_by_time` | When a feature's AI work from before it was kept is backfilled, a run's chat whose id wasn't kept is still found by time. | not found |
 | `find` | A stage run's chat, by id, else by folder and time in a span, skipping claimed ones. | `Ok(None)` |
 | `find_pane` | The same, for a chat in a pane. Cursor finds by time only here. | `locate::find_in`, which calls `find` |
@@ -199,7 +199,7 @@ waiting to go ahead: the plan card's review sends a deny. The agent decides
 | Method | What gerdr does with it | Default |
 |---|---|---|
 | `has_context` | Its chats say how full the context is. Sets `Caps::context`. | no |
-| `context_in` | The context from the end of a transcript: "context 84k / 1M" on the chat head, the phone and the agent card. | none |
+| `context_in` | The context from the end of a transcript: "context 84k / 1M" in the chat's reply box, on the phone and on the agent card. | none |
 | `context` | The same from the chat's path. Override it for a chat that isn't a transcript (Cursor's `store.db`). | `context_in` on the file's tail |
 | `usage` | The messages of a transcript with their tokens, for the stats panel. | none |
 
