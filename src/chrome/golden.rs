@@ -9935,7 +9935,7 @@ fn dump_ship_squash() {
 /// top of a list scrolled up past them, and an agent's own model menu in
 /// the waiting panel's place, a row hovered, and the agent's tables in a
 /// wide pane: one as wide as its words, one reaching out of the column.
-const CHATS: [&str; 26] = [
+const CHATS: [&str; 30] = [
     "chat_finding",
     "chat_missing",
     "chat",
@@ -9962,6 +9962,10 @@ const CHATS: [&str; 26] = [
     "chat_table",
     "chat_effort",
     "chat_list",
+    "chat_turn",
+    "chat_composer_full",
+    "chat_composer_narrow",
+    "chat_waiting_rule",
 ];
 
 fn chat_view(i: usize) -> super::ChatView {
@@ -10354,6 +10358,110 @@ fn chat_view(i: usize) -> super::ChatView {
                 ..v
             }
         }
+        // A turn's steps: two folded with their summary open, an edit
+        // open, a failed command, an open subagent with its own steps, and
+        // a command running.
+        26 => {
+            use crate::chat::{Item, ToolOut};
+            let tool = |id: &str, name: &str, gist: &str, out: Option<(bool, u64)>| Item::Tool {
+                id: id.into(),
+                name: name.into(),
+                gist: gist.into(),
+                input: gist.into(),
+                output: out.map(|(failed, ms)| ToolOut {
+                    text: if failed {
+                        "error[E0425]: cannot find `retry`".into()
+                    } else {
+                        "ok".into()
+                    },
+                    failed,
+                    ms: Some(ms),
+                }),
+            };
+            let said = |id: &str, text: &str| Item::Assistant {
+                id: id.into(),
+                at: None,
+                blocks: std::sync::Arc::new(crate::md_blocks::blocks(text)),
+            };
+            let edit = v.items.iter().find(|i| i.id() == "e1").cloned();
+            let mut items = vec![
+                Item::User {
+                    id: "u1".into(),
+                    at: None,
+                    text: "Make the upload retry, then run the tests".into(),
+                },
+                said("a1", "I'll read the client and its callers first."),
+                tool("r1", "Read", "src/upload.rs", Some((false, 30))),
+                tool("r2", "Grep", "send(", Some((false, 120))),
+            ];
+            items.extend(edit);
+            items.extend([
+                tool("b1", "Bash", "cargo test upload", Some((true, 4100))),
+                Item::Subagent {
+                    id: "sa".into(),
+                    title: "Find every caller of send".into(),
+                    items: std::sync::Arc::new(vec![
+                        tool("s1", "Grep", "upload::send", Some((false, 80))),
+                        tool("s2", "Read", "src/sync.rs", Some((false, 20))),
+                    ]),
+                    output: Some(ToolOut {
+                        text: "Two callers: sync.rs and cli.rs".into(),
+                        failed: false,
+                        ms: Some(9000),
+                    }),
+                },
+                said("a2", "One test fails: `retry` isn't imported. Fixing it."),
+                tool("b2", "Bash", "cargo test upload -- --nocapture", None),
+            ]);
+            let mut unfolded = v.unfolded.clone();
+            unfolded.insert(crate::chat::rows::steps_key("r1"));
+            unfolded.insert("sa".into());
+            super::ChatView {
+                status: AgentStatus::Working,
+                items: std::sync::Arc::new(items),
+                unfolded,
+                ..v
+            }
+        }
+        // The reply box with all it can hold: words, two files, the modes,
+        // model, effort, context and Compact; and the same, narrow.
+        27 | 28 => {
+            let text = "Also log each retry with its wait";
+            let w = if i == 28 { 380 } else { v.rect.size.w };
+            super::ChatView {
+                rect: super::Rect::new(v.rect.loc, (w, v.rect.size.h).into()),
+                status: AgentStatus::Idle,
+                focus: ChatFocus::Composer,
+                hints: crate::chat::footer(ChatFocus::Composer, true, false, true, true),
+                draft: Line {
+                    text: text.into(),
+                    caret: text.len(),
+                    anchor: text.len(),
+                    scroll: 0,
+                },
+                attached: vec!["src/upload.rs".into(), "notes/retry plan.md".into()],
+                modes: ["Auto", "Manual", "Edits", "Plan"].map(String::from).into(),
+                mode: Some("Auto".into()),
+                model: Some("Opus 5.5".into()),
+                effort: Some("high".into()),
+                context: Some("context 84k / 1M".into()),
+                compact: true,
+                ..v
+            }
+        }
+        // A menu read off Claude's screen with its rule rows, as the
+        // terminal draws them.
+        29 => {
+            let rule = "─".repeat(60);
+            let ansi = format!(
+                "{rule}\n Switch model?\n Your next response will be slower\n\n\x1b[36m❯ 1. Yes, switch to Haiku 5.5\x1b[0m\n   2. No, go back\n{rule}\n"
+            );
+            super::ChatView {
+                status: AgentStatus::Blocked,
+                waiting: Some(std::sync::Arc::new(crate::scrollback::parse_ansi(&ansi))),
+                ..v
+            }
+        }
         // A shorter pane, for the list to scroll.
         _ => super::ChatView {
             rect: super::Rect::new(v.rect.loc, (v.rect.size.w, 460).into()),
@@ -10371,7 +10479,7 @@ fn paint_chats(painter: &Painter, theme: Theme, scale: f64) -> Vec<u64> {
 }
 
 /// The recorded hashes of `CHATS`, per case in `CASES`.
-const GOLDEN_CHATS: [[u64; 26]; 4] = [
+const GOLDEN_CHATS: [[u64; 30]; 4] = [
     // Dark at 1
     [
         0x0a7677a974e281be, // chat_finding
@@ -10400,6 +10508,10 @@ const GOLDEN_CHATS: [[u64; 26]; 4] = [
         0xe4886dc64a7203b3, // chat_table
         0x63feafd170e927d5, // chat_effort
         0x25005ed5b3cfddfd, // chat_list
+        0x40d322d933434aa1, // chat_turn
+        0x74e662661dba788a, // chat_composer_full
+        0xc81521dc49d111d1, // chat_composer_narrow
+        0x70121347db69f0a9, // chat_waiting_rule
     ],
     // Dark at 2
     [
@@ -10429,6 +10541,10 @@ const GOLDEN_CHATS: [[u64; 26]; 4] = [
         0xf31cc7ab03ca5e67, // chat_table
         0x915d84a2a6b6bd76, // chat_effort
         0xd6a81dbe07381ed4, // chat_list
+        0x805df4f35f8d6566, // chat_turn
+        0x0f3cdbca0c54a802, // chat_composer_full
+        0x2fbe793fc40a8a3e, // chat_composer_narrow
+        0x50c2257f5507eaef, // chat_waiting_rule
     ],
     // Light at 1
     [
@@ -10458,6 +10574,10 @@ const GOLDEN_CHATS: [[u64; 26]; 4] = [
         0xebd9bfddd16bcdc3, // chat_table
         0x767bc3e79e5fd6b9, // chat_effort
         0x67281575a4dfa600, // chat_list
+        0x8e2f9b05cf1d8366, // chat_turn
+        0x73cc0f1b65d8dfa2, // chat_composer_full
+        0x77421abfd794698f, // chat_composer_narrow
+        0xd805359dd7ea8a45, // chat_waiting_rule
     ],
     // Light at 2
     [
@@ -10487,6 +10607,10 @@ const GOLDEN_CHATS: [[u64; 26]; 4] = [
         0xe8309b7e36a93063, // chat_table
         0x72a65f4c870148f2, // chat_effort
         0xa4e6e1c59b18a84d, // chat_list
+        0x206f40c9a9c41c14, // chat_turn
+        0xdbb7ef85c780ee46, // chat_composer_full
+        0x37cc979c1450bf1a, // chat_composer_narrow
+        0x8d46817703b7f38f, // chat_waiting_rule
     ],
 ];
 
