@@ -2252,11 +2252,25 @@ impl Gerdr {
         }
         let herdr = (self.session.herdr.as_mut()).ok_or("herdr isn't connected")?;
         agent_in_front(&herdr.process_info(pane_id))?;
+        self.type_to_agent(pane_id, line, LineFor::Chat)
+    }
+
+    /// Type `line` into the agent CLI in herdr pane `pane_id`, then Enter,
+    /// off this thread (`lines_sender`): Ok once it is on its way. A failure
+    /// comes later, as an error said for `then`. Look first that an agent is
+    /// in front: in a shell the line would run as a command.
+    pub(crate) fn type_to_agent(
+        &mut self,
+        pane_id: &str,
+        line: &str,
+        then: LineFor,
+    ) -> Result<(), String> {
+        let herdr = (self.session.herdr.as_ref()).ok_or("herdr isn't connected")?;
         let socket = herdr.socket().to_path_buf();
         let lines = self
             .lines_sender()
             .ok_or("gerdr couldn't start typing to agents")?;
-        (lines.send((socket, pane_id.to_owned(), line.to_owned())))
+        (lines.send((socket, pane_id.to_owned(), line.to_owned(), then)))
             .map_err(|_| "gerdr stopped typing to agents".to_owned())
     }
 
@@ -2264,25 +2278,25 @@ impl Gerdr {
     /// thread, as leaving a plan menu and waiting to press Enter would hold
     /// up the compositor (`Herdr::send_agent_line`). One thread for every
     /// pane keeps the lines to each in order.
-    fn lines_sender(&mut self) -> Option<std::sync::mpsc::Sender<(PathBuf, String, String)>> {
+    fn lines_sender(&mut self) -> Option<std::sync::mpsc::Sender<LineJob>> {
         if self.chats.lines_tx.is_none() {
             let (done_tx, done_rx) = channel::channel();
             let inserted = self.loop_handle.insert_source(done_rx, |event, _, state| {
-                if let channel::Event::Msg((pane_id, line, sent)) = event {
-                    state.line_typed(pane_id, line, sent);
+                if let channel::Event::Msg((pane_id, line, then, sent)) = event {
+                    state.line_typed(pane_id, line, then, sent);
                 }
             });
             if let Err(err) = inserted {
                 tracing::warn!("typing to agents: {err}");
                 return None;
             }
-            let (tx, rx) = std::sync::mpsc::channel::<(PathBuf, String, String)>();
+            let (tx, rx) = std::sync::mpsc::channel::<LineJob>();
             let spawned =
                 (std::thread::Builder::new().name("agent lines".into())).spawn(move || {
-                    for (socket, pane, line) in rx {
+                    for (socket, pane, line, then) in rx {
                         let sent = Herdr::on_socket(socket).send_agent_line(&pane, &line);
                         // No loop to hear it: gerdr is stopping.
-                        if done_tx.send((pane, line, sent)).is_err() {
+                        if done_tx.send((pane, line, then, sent)).is_err() {
                             return;
                         }
                     }
@@ -2298,7 +2312,13 @@ impl Gerdr {
 
     /// Line `line`, typed to pane `pane_id`'s agent off this thread, as it
     /// went: one typed is looked at for whether the agent took it.
-    fn line_typed(&mut self, pane_id: String, line: String, sent: Result<(), String>) {
+    fn line_typed(
+        &mut self,
+        pane_id: String,
+        line: String,
+        then: LineFor,
+        sent: Result<(), String>,
+    ) {
         let Err(why) = sent else {
             if let Some(herdr) = self.session.herdr.as_mut() {
                 herdr.watch_line(&pane_id, &line);
@@ -2306,10 +2326,16 @@ impl Gerdr {
             return;
         };
         tracing::warn!("a line to the agent in pane {pane_id}: {why}");
-        // Its words aren't lost: back in its chat's draft, if that is empty.
-        if let Some(chat) = chat_mut(&mut self.workspaces, &pane_id).filter(|c| c.draft.is_empty())
-        {
-            chat.draft = line.into();
+        match then {
+            // Its words aren't lost: back in its chat's draft, if that is empty.
+            LineFor::Chat => {
+                let chat = chat_mut(&mut self.workspaces, &pane_id);
+                if let Some(chat) = chat.filter(|c| c.draft.is_empty()) {
+                    chat.draft = line.into();
+                }
+            }
+            LineFor::Told(told) => self.told_failed(&told, crate::ai_work::Via::Pane, &why),
+            LineFor::Other => {}
         }
         self.show_error(format!("Couldn't type to the agent: {why}"));
     }
@@ -3273,6 +3299,19 @@ impl Gerdr {
         }
     }
 }
+
+/// What a line typed to an agent off the compositor's thread was for, as
+/// its failure is said (`Gerdr::line_typed`).
+pub(crate) enum LineFor {
+    /// A reply from its chat: it goes back in the chat's draft.
+    Chat,
+    /// A line to a feature's stage agent: kept as not told with its AI work.
+    Told(Box<crate::agent_tell::Told>),
+    Other,
+}
+
+/// A line to type: the herdr socket, the pane, the line, and what it is for.
+pub(crate) type LineJob = (PathBuf, String, String, LineFor);
 
 #[cfg(test)]
 mod tests {

@@ -28,7 +28,7 @@ mod view;
 
 #[cfg(test)]
 pub(crate) use view::{footer, picker_footer, slash_footer};
-pub(crate) use view::{screen_rows, suggestion, suggests};
+pub(crate) use view::{LineFor, LineJob, screen_rows, suggestion, suggests};
 
 /// One thing said or done in a chat, in order.
 #[derive(Clone, Debug, PartialEq)]

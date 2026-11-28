@@ -306,6 +306,6 @@ impl Gerdr {
         if crate::prepare::step(&herdr.process_info(pane)) != crate::prepare::Step::Busy {
             return Err(crate::feature_build::AGENT_QUIT.into());
         }
-        herdr.send_agent_line(pane, line)
+        self.type_to_agent(pane, line, crate::chat::LineFor::Other)
     }
 }

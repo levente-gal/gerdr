@@ -11,6 +11,7 @@ use crate::{
     Gerdr,
     agents::AgentKey,
     ai_work::{self, BlobRef, Event, Line, SendKind, Via},
+    chat::LineFor,
     feature::{Feature, Stage, agents::StageRun, store},
     feature_build::{AGENT_QUIT, TAB_GONE},
     machine_work::split_pane,
@@ -105,10 +106,9 @@ impl Gerdr {
                 Some(AgentKey::Herdr(pane)) if split_pane(&pane).is_some() => {
                     self.tell_machine_pane(&pane, told)
                 }
-                Some(AgentKey::Herdr(pane)) => match self.session.herdr.as_mut() {
-                    Some(herdr) => herdr.send_agent_line(&pane, &told.text),
-                    None => Err("herdr isn't connected".into()),
-                },
+                Some(AgentKey::Herdr(pane)) => {
+                    self.type_to_agent(&pane, &told.text, LineFor::Told(Box::new(told.clone())))
+                }
                 _ => Err(TAB_GONE.into()),
             };
         }
@@ -147,7 +147,7 @@ impl Gerdr {
         if crate::prepare::step(&herdr.process_info(pane)) != crate::prepare::Step::Busy {
             return Err(AGENT_QUIT.into());
         }
-        herdr.send_agent_line(pane, &told.text)
+        self.type_to_agent(pane, &told.text, LineFor::Told(Box::new(told.clone())))
     }
 }
 

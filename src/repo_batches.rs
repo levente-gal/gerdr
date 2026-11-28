@@ -956,10 +956,10 @@ impl Gerdr {
             return self
                 .show_warning("No agent runs in this workspace: copy the review instead".into());
         };
-        let Some(herdr) = self.session.herdr.as_mut() else {
+        if self.session.herdr.is_none() {
             return self.show_error("herdr isn't running: copy the review instead".into());
-        };
-        match herdr.send_agent_line(&pane, text.trim_end()) {
+        }
+        match self.type_to_agent(&pane, text.trim_end(), crate::chat::LineFor::Other) {
             Ok(()) => self.show_success(format!("Sent {what} to {label}")),
             Err(err) => self.show_error(format!("Couldn't send the review to {label}: {err}")),
         }

@@ -408,8 +408,8 @@ pub struct Chats {
     /// Where those followed come back; set up the first time.
     pub sides_tx: Option<channel::Sender<(String, usize, chat::btw::Side)>>,
     /// Where lines for agents go to be typed, off the compositor's thread
-    /// (`chat::view`): the herdr socket, the pane and the line.
-    pub lines_tx: Option<std::sync::mpsc::Sender<(std::path::PathBuf, String, String)>>,
+    /// (`chat::view`).
+    pub(crate) lines_tx: Option<std::sync::mpsc::Sender<chat::LineJob>>,
     /// The mode each agent's screen last said it is in (`chat::mode`), by
     /// pane, and the panes whose agent is being switched to another.
     pub modes: HashMap<String, String>,

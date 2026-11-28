@@ -1141,7 +1141,7 @@ impl Herdr {
     /// them together however far apart they are sent while it is busy: see
     /// `check_agent_lines`. Line breaks in `text` don't send it: herdr pastes
     /// it to an agent that turned paste mode on, as all do. Waits: the
-    /// compositor's thread hands it on (`Gerdr::lines_sender`).
+    /// compositor's thread hands it on (`Gerdr::type_to_agent`).
     pub fn send_agent_line(&mut self, pane_id: &str, text: &str) -> Result<(), String> {
         self.leave_plan_menu(pane_id)?;
         self.call(

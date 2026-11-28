@@ -3408,10 +3408,7 @@ impl Gerdr {
                     r.questions(&data).display()
                 )
             };
-            let sent = match self.session.herdr.as_mut() {
-                Some(herdr) => herdr.send_agent_line(&pane, &text),
-                None => Err("herdr isn't connected".into()),
-            };
+            let sent = self.type_to_agent(&pane, &text, crate::chat::LineFor::Other);
             let Some(f) = self.feature_mut(project, &slug) else {
                 continue;
             };

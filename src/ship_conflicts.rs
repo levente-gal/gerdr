@@ -571,14 +571,17 @@ impl Gerdr {
             r.plan(&data).display()
         );
         // A pane back at its shell would run the line as a command.
-        let told = match (r.pane.as_deref(), self.session.herdr.as_mut()) {
-            (Some(pane), Some(herdr)) => match crate::prepare::step(&herdr.process_info(pane)) {
-                crate::prepare::Step::Busy => herdr.send_agent_line(pane, &line),
-                _ => Err(crate::feature_build::AGENT_QUIT.to_owned()),
-            },
+        let step = match (r.pane.as_deref(), self.session.herdr.as_mut()) {
+            (Some(pane), Some(herdr)) => Ok(crate::prepare::step(&herdr.process_info(pane))),
             (None, _) => Err("its agent's tab is gone".to_owned()),
             (_, None) => Err("herdr isn't connected".to_owned()),
         };
+        let told = step.and_then(|step| match (step, r.pane.as_deref()) {
+            (crate::prepare::Step::Busy, Some(pane)) => {
+                self.type_to_agent(pane, &line, crate::chat::LineFor::Other)
+            }
+            _ => Err(crate::feature_build::AGENT_QUIT.to_owned()),
+        });
         if let Err(why) = told {
             tracing::warn!("sending the conflicts plan of {project}/{slug} back: {why}");
             return self.show_error(format!("Couldn't send the plan back: {why}"));
