@@ -681,7 +681,7 @@ impl crate::state::GitWatch {
                 feature_branch: d.feature_branch.clone(),
                 group: d.group.clone(),
                 shipped: d.shipped,
-                status: status.clone(),
+                status: (**status).clone(),
             });
         }
         items
@@ -690,7 +690,11 @@ impl crate::state::GitWatch {
     /// What the sidebar's repositories button shows of the repositories
     /// `workspaces` are in: its badge and its ↑/↓ marks.
     fn repos_changed(&self, workspaces: &[crate::Workspace]) -> RepoCounts {
-        changed_repos(workspaces.iter().filter_map(|ws| self.status.get(&ws.dir)))
+        changed_repos(
+            workspaces
+                .iter()
+                .filter_map(|ws| self.status.get(&ws.dir).map(|s| &**s)),
+        )
     }
 }
 
@@ -3159,9 +3163,10 @@ mod tests {
     #[test]
     fn the_repositories_are_one_per_root_named_after_their_first_workspace() {
         let mut git = crate::state::GitWatch::default();
-        git.status.insert("/r/src".into(), status("/r", true));
-        git.status.insert("/r".into(), status("/r", true));
-        git.status.insert("/s".into(), status("/s", false));
+        git.status
+            .insert("/r/src".into(), status("/r", true).into());
+        git.status.insert("/r".into(), status("/r", true).into());
+        git.status.insert("/s".into(), status("/s", false).into());
         let ws = |dir: &str| crate::Workspace::new(dir.into(), crate::WorkspaceKind::Terminal);
         let workspaces = [ws("/none"), ws("/r/src"), ws("/s"), ws("/r")];
         let items = git.repo_items(&repo_dirs(&workspaces, |_| None));
@@ -3185,10 +3190,11 @@ mod tests {
         );
         let mut git = crate::state::GitWatch::default();
         git.status
-            .insert("/work/api".into(), status("/work/api", false));
+            .insert("/work/api".into(), status("/work/api", false).into());
         for name in ["api", "web", "docs"] {
             let wt = format!("/work/.features/bulk/{name}");
-            git.status.insert(wt.clone().into(), status(&wt, false));
+            git.status
+                .insert(wt.clone().into(), status(&wt, false).into());
         }
         let ws = |dir: &str, name: &str| {
             let mut ws = crate::Workspace::new(dir.into(), crate::WorkspaceKind::Terminal);
