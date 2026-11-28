@@ -22,6 +22,12 @@ pub fn issues(n: usize) -> String {
     }
 }
 
+/// Of `n` proposals, `filed` of them filed as issues (those first): `None`
+/// when all are; else whether some are, the rest still to file.
+pub fn unfiled(filed: usize, n: usize) -> Option<bool> {
+    (filed < n).then_some(filed > 0)
+}
+
 /// One proposal: its title and what is under its heading.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Proposal {
@@ -162,6 +168,13 @@ mod tests {
             !lacks.iter().any(|l| l.contains("### Outcome")),
             "{lacks:?}"
         );
+    }
+
+    #[test]
+    fn only_the_proposals_not_filed_yet_are_left() {
+        assert_eq!(unfiled(0, 3), Some(false));
+        assert_eq!(unfiled(2, 3), Some(true));
+        assert_eq!(unfiled(3, 3), None);
     }
 
     #[test]
