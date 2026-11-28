@@ -95,7 +95,7 @@ pub fn menu(rows: &[(String, Styled)]) -> Option<Menu> {
         }
     }
     if run.len() < 2 || !run.iter().any(|(_, row)| row.picked) {
-        return None;
+        return arrow_menu(rows, width);
     }
     let ends: Vec<usize> = (run.iter().skip(1).map(|(at, _)| *at))
         .chain([rows.len()])
@@ -134,9 +134,19 @@ pub fn menu(rows: &[(String, Styled)]) -> Option<Menu> {
         })
         .collect();
 
-    // What it asks: the rows above its first choice, up to a rule or the
-    // questions' tabs.
-    let first = run[0].0;
+    let (ask, tabs) = asked(rows, run[0].0, width);
+    Some(Menu {
+        tabs,
+        ask,
+        choices,
+        multi,
+        ..Menu::default()
+    })
+}
+
+/// What a menu whose first choice is row `first` asks: the rows above it,
+/// up to a rule or the questions' tabs; and those tabs.
+fn asked(rows: &[(String, Styled)], first: usize, width: usize) -> (Vec<(String, bool)>, Vec<Tab>) {
     let mut top = first;
     while top > 0 && first - top < ASK_ROWS {
         let text = &rows[top - 1].0;
@@ -156,13 +166,160 @@ pub fn menu(rows: &[(String, Styled)]) -> Option<Menu> {
         .filter(|(text, _)| is_tabs(text))
         .map(|(text, styles)| tabs_of(text, styles))
         .unwrap_or_default();
-    Some(Menu {
-        tabs,
-        ask,
-        choices,
-        multi,
-        ..Menu::default()
+    (ask, tabs)
+}
+
+// shortcut: the looks of unnumbered menus are as Cursor CLI 2026.11.22
+// drew them (its questions, approvals, workspace trust); recheck them when
+// an agent draws a menu that isn't read.
+/// A menu whose choices have no numbers, as Cursor draws its questions
+/// ("› [ ] red"), its approvals ("→ Run (once) (y)") and its workspace
+/// trust ("▶ [a] Trust this workspace"): the menu's arrow on one row, the
+/// rows next to it that start where its label does, each a choice by its
+/// look: a check box, or the key that takes it. Picked with the arrows
+/// (`Menu::arrows`, `keys_to`).
+fn arrow_menu(rows: &[(String, Styled)], width: usize) -> Option<Menu> {
+    let arrows = (0..rows.len())
+        .rev()
+        .filter(|&i| arrowed(&rows[i].0).is_some());
+    arrows.into_iter().find_map(|at| {
+        let (col, _) = arrowed(&rows[at].0)?;
+        let beside =
+            |i: usize| unarrowed(&rows[i].0).filter(|(c, label)| *c == col && looks_chosen(label));
+        let mut first = at;
+        while first > 0 && beside(first - 1).is_some() {
+            first -= 1;
+        }
+        let mut end = at + 1;
+        while end < rows.len() && beside(end).is_some() {
+            end += 1;
+        }
+        if end - first < 2 || !looks_chosen(&arrowed(&rows[at].0)?.1) {
+            return None;
+        }
+        let choices: Vec<Choice> = (first..end)
+            .map(|i| {
+                let label = match i == at {
+                    true => arrowed(&rows[i].0).map(|(_, l)| l),
+                    false => unarrowed(&rows[i].0).map(|(_, l)| l),
+                };
+                let label = label.unwrap_or_default();
+                let free = label.contains(FREE);
+                let (checked, label) = check_box(&label);
+                Choice {
+                    n: u8::try_from(i - first + 1).unwrap_or(u8::MAX),
+                    label: without_key(label).replace(FREE, "").trim().to_owned(),
+                    detail: String::new(),
+                    picked: i == at,
+                    checked,
+                    kind: if free {
+                        ChoiceKind::Free
+                    } else {
+                        ChoiceKind::Pick
+                    },
+                }
+            })
+            .collect();
+        let (ask, tabs) = asked(rows, first, width);
+        let boxes = choices.iter().any(|c| c.checked.is_some());
+        let said = |w: &str| ask.iter().any(|(a, _)| a.contains(w));
+        Some(Menu {
+            tabs,
+            multi: boxes
+                && (said("multi-select") || choices.iter().any(|c| c.checked == Some(true))),
+            ask,
+            choices,
+            arrows: true,
+            ..Menu::default()
+        })
     })
+}
+
+/// What a choice's row says where the user's own answer goes.
+const FREE: &str = "(type to answer)";
+
+/// Row `text` under a menu's arrow: where its label starts, in characters,
+/// and the label.
+fn arrowed(text: &str) -> Option<(usize, String)> {
+    let rest = text.trim_start_matches(is_edge);
+    let after = rest.strip_prefix(ARROWS)?.trim_start();
+    Some((
+        text.chars().count() - after.chars().count(),
+        trimmed(after).to_owned(),
+    ))
+}
+
+/// Row `text` with no arrow: where its words start, and them.
+fn unarrowed(text: &str) -> Option<(usize, String)> {
+    let rest = text.trim_start_matches(is_edge);
+    (!rest.is_empty() && !rest.starts_with(ARROWS)).then(|| {
+        (
+            text.chars().count() - rest.chars().count(),
+            trimmed(rest).to_owned(),
+        )
+    })
+}
+
+/// Whether `label` looks like a menu's choice: it has a check box, or the
+/// key that takes it, or is where the user's own answer goes.
+fn looks_chosen(label: &str) -> bool {
+    check_box(label).0.is_some() || without_key(label) != label || label.contains(FREE)
+}
+
+/// `label`'s check box, ticked or not, and the label after it. A letter in
+/// brackets is no box but the key that takes it ("[a] Trust").
+fn check_box(label: &str) -> (Option<bool>, &str) {
+    match label.strip_prefix('[').and_then(|l| l.split_once(']')) {
+        Some((mark, after)) if mark.chars().count() <= 1 => {
+            let key = mark
+                .chars()
+                .next()
+                .is_some_and(|c| c.is_ascii_alphanumeric() && !matches!(c, 'x' | 'X'));
+            match key {
+                true => (None, label),
+                false => (Some(!mark.trim().is_empty()), after.trim()),
+            }
+        }
+        _ => (None, label),
+    }
+}
+
+/// `label` without the key that takes it: "[a] Trust this workspace",
+/// "Run (once) (y)", "No, propose changes (p or Esc)".
+fn without_key(label: &str) -> &str {
+    let label = match label.strip_prefix('[').and_then(|l| l.split_once("] ")) {
+        Some((key, after)) if key.chars().count() == 1 => after,
+        _ => label,
+    };
+    let Some(open) = label.strip_suffix(')').and_then(|l| l.rfind(" (")) else {
+        return label;
+    };
+    let keys = &label[open + 2..label.len() - 1];
+    let one_key = |k: &str| !k.is_empty() && k.chars().count() <= 9 && !k.contains(' ');
+    match keys.split(" or ").all(one_key) {
+        true => label[..open].trim_end(),
+        false => label,
+    }
+}
+
+/// The keys that pick choice `n` of menu `m` (`Menu::arrows`), as herdr
+/// names them: its arrow moved onto it, then Enter, or Space to tick its
+/// box in a menu of several picks. None for the user's own answer, or
+/// when it shows no such choice.
+pub fn keys_to(m: &Menu, n: u8) -> Option<Vec<&'static str>> {
+    let at = m.choices.iter().position(|c| c.picked)?;
+    let to = m.choices.iter().position(|c| c.n == n)?;
+    let choice = &m.choices[to];
+    if choice.kind == ChoiceKind::Free {
+        return None;
+    }
+    let way = if to > at { "Down" } else { "Up" };
+    let mut keys = vec![way; to.abs_diff(at)];
+    keys.push(match m.multi && choice.checked.is_some() {
+        true => "Space",
+        false => "Enter",
+    });
+    Some(keys)
 }
 
 /// A choice's row: "❯ 2. Label" or "  2. Label".
@@ -177,9 +334,12 @@ struct Numbered {
     col: usize,
 }
 
+/// The marks of a menu's arrow, on the row it is on.
+const ARROWS: [char; 5] = ['❯', '›', '>', '→', '▶'];
+
 fn numbered(text: &str) -> Option<Numbered> {
-    let rest = text.trim_start();
-    let (picked, rest) = match rest.strip_prefix(['❯', '›', '>']) {
+    let rest = text.trim_start_matches(is_edge);
+    let (picked, rest) = match rest.strip_prefix(ARROWS) {
         Some(after) => (true, after.trim_start()),
         None => (false, rest),
     };
@@ -187,12 +347,8 @@ fn numbered(text: &str) -> Option<Numbered> {
     let n: u8 = rest.get(..digits)?.parse().ok()?;
     let label = trimmed(rest[digits..].strip_prefix(". ")?);
     let col = text.chars().count() - rest[digits + 2..].trim_start().chars().count();
-    let (checked, label) = match label.strip_prefix('[').and_then(|l| l.split_once(']')) {
-        Some((mark, after)) if mark.chars().count() <= 1 => {
-            (Some(!mark.trim().is_empty()), after.trim())
-        }
-        _ => (None, label),
-    };
+    let (checked, label) = check_box(label);
+    let label = without_key(label);
     if n == 0 || label.is_empty() {
         return None;
     }
@@ -223,7 +379,13 @@ fn indent(text: &str) -> usize {
 /// A row that is a line across: the menu's edge.
 fn is_rule(text: &str) -> bool {
     let t = trimmed(text);
-    !t.is_empty() && t.chars().all(|c| matches!(c, '─' | '━' | '═' | '╌'))
+    !t.is_empty()
+        && t.chars().all(|c| {
+            matches!(
+                c,
+                '─' | '━' | '═' | '╌' | '┌' | '┐' | '╭' | '╮' | '└' | '┘' | '╰' | '╯'
+            )
+        })
 }
 
 /// The marks of the questions' tabs: not yet answered, answered, a step.
@@ -477,5 +639,102 @@ mod tests {
         // Choices not counted from 1 aren't one either.
         assert_eq!(menu(&parse_ansi("❯ 2. Two\n  3. Three\n")), None);
         assert_eq!(menu(&[]), None);
+    }
+
+    /// What Cursor CLI 2026.11.22's screen showed (probed 2026-11-28),
+    /// a box around it.
+    fn cursor(rows: &[&str]) -> Vec<(String, Styled)> {
+        let text: String = rows.iter().map(|r| format!(" │ {r:<60} │\n")).collect();
+        parse_ansi(&format!(
+            " ┌{}┐\n{text} └{}┘\n",
+            "─".repeat(62),
+            "─".repeat(62)
+        ))
+    }
+
+    #[test]
+    fn cursors_questions_are_picked_with_its_arrow() {
+        let one = cursor(&[
+            "Quick picks",
+            "",
+            "Question 1 of 2",
+            "",
+            "1. What is your favourite colour?",
+            "",
+            "  › [ ] red",
+            "    [ ] blue",
+            "    [ ] Other: (type to answer)",
+            "",
+            "↑/↓ option · ←/→ question · Space select · Enter next/submit · Esc to skip",
+        ]);
+        let m = menu(&one).expect("a menu");
+        assert!(m.arrows && !m.multi);
+        let labels: Vec<&str> = m.choices.iter().map(|c| c.label.as_str()).collect();
+        assert_eq!(labels, ["red", "blue", "Other:"]);
+        assert_eq!(m.choices[2].kind, ChoiceKind::Free);
+        assert!(
+            m.ask
+                .iter()
+                .any(|(a, _)| a == "1. What is your favourite colour?")
+        );
+        assert_eq!(keys_to(&m, 2), Some(vec!["Down", "Enter"]));
+        assert_eq!(keys_to(&m, 3), None);
+        let several = cursor(&[
+            "2. Which fruits? (multi-select)",
+            "",
+            "    [x] apple",
+            "  › [ ] pear",
+        ]);
+        let m = menu(&several).expect("a menu");
+        assert!(m.multi && m.choices[0].checked == Some(true));
+        assert_eq!(keys_to(&m, 1), Some(vec!["Up", "Space"]));
+    }
+
+    #[test]
+    fn cursors_approval_trust_and_plan_menus_read_without_their_keys() {
+        let rule = "─".repeat(80);
+        let approval = parse_ansi(&format!(
+            "{rule}\n $  echo hi in .\n\n Run this command?\n Not in allowlist: echo\n  \
+             → Run (once) (y)\n    Add Shell(echo) to allowlist? (tab)\n    Run Everything (shift+tab)\n    \
+             Skip & tell the agent what to do instead (esc or n)\n\n"
+        ));
+        let m = menu(&approval).expect("a menu");
+        let labels: Vec<&str> = m.choices.iter().map(|c| c.label.as_str()).collect();
+        assert_eq!(
+            labels,
+            [
+                "Run (once)",
+                "Add Shell(echo) to allowlist?",
+                "Run Everything",
+                "Skip & tell the agent what to do instead"
+            ]
+        );
+        assert!(m.ask.iter().any(|(a, _)| a == "Run this command?"));
+        let trust = cursor(&[
+            "Do you trust the contents of this directory?",
+            "",
+            "▶ [a] Trust this workspace",
+            "  [q] Quit",
+        ]);
+        let m = menu(&trust).expect("a menu");
+        assert_eq!(m.choices[0].label, "Trust this workspace");
+        assert_eq!(m.choices[1].checked, None);
+        let plan = cursor(&[
+            "3. Test",
+            "Ready to build?",
+            "",
+            " → 1. Yes, build locally (b)",
+            "   2. Yes, build in cloud (c)",
+            "   3. No, propose changes (p or Esc)",
+        ]);
+        let m = menu(&plan).expect("a menu");
+        assert!(!m.arrows);
+        assert_eq!(m.choices[2].label, "No, propose changes");
+        assert!(m.choices[0].picked);
+        // Its reply box, under the arrow too, is no menu.
+        assert_eq!(
+            menu(&parse_ansi("  → Add a follow-up\n  Composer 2.5 · 11%\n")),
+            None
+        );
     }
 }

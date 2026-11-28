@@ -187,6 +187,10 @@ impl Integration for Cursor {
         Some(screen::SCREEN_ON)
     }
 
+    fn model_on_screen<'a>(&self, rows: &[&'a str]) -> Option<&'a str> {
+        screen::model_now(rows)
+    }
+
     fn command(&self) -> Option<&'static str> {
         Some("cursor-agent")
     }

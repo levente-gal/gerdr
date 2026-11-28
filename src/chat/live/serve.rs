@@ -175,7 +175,12 @@ impl Gerdr {
                 if let Some(chat) = chat_mut(&mut self.workspaces, &pane) {
                     call =
                         super::asked_call(&chat.live.running, &asked.tool, &asked.gist, &claimed);
-                    chat.live.ask = Some(asked.clone());
+                    // One asked while another shows waits its turn (`live_clear_card`).
+                    let shown = (chat.live.ask.as_ref())
+                        .is_some_and(|a| self.chats.live.asks.contains_key(&a.ask));
+                    if !shown {
+                        chat.live.ask = Some(asked.clone());
+                    }
                 }
                 let held = HeldAsk {
                     pane: pane.clone(),
@@ -258,7 +263,8 @@ impl Gerdr {
         message: Option<String>,
     ) {
         let Some(mut held) = self.chats.live.asks.remove(ask) else {
-            return;
+            // It waits no more (its hook gone, its time up): just its card goes.
+            return self.live_drop_ask(ask);
         };
         let ask = ask.to_owned();
         super::answer(
@@ -292,11 +298,18 @@ impl Gerdr {
         }
     }
 
+    /// Take ask `ask`'s card off pane `pane`'s chat; the next ask of the
+    /// pane still waiting shows in its place (an agent may ask several at
+    /// once: Cursor over ACP runs tools side by side).
     fn live_clear_card(&mut self, pane: &str, ask: &str) {
+        let next = (self.chats.live.asks.values())
+            .filter(|held| held.pane == pane)
+            .min_by_key(|held| held.asked.since)
+            .map(|held| held.asked.clone());
         if let Some(chat) = chat_mut(&mut self.workspaces, pane)
             && chat.live.ask.as_ref().is_some_and(|a| a.ask == ask)
         {
-            chat.live.ask = None;
+            chat.live.ask = next;
         }
     }
 

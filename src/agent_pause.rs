@@ -143,10 +143,17 @@ impl Gerdr {
             .map(|p| p.pane.clone())
             .collect();
         let asks = &self.chats.live.asks;
+        let menus = &self.chats.screen_waits;
         for agent in &mut self.session.agents {
+            let idle = matches!(
+                agent.agent_status,
+                herdr::AgentStatus::Idle | herdr::AgentStatus::Done
+            );
             if paused.contains(&agent.pane_id) {
                 agent.agent_status = herdr::AgentStatus::Unknown;
-            } else if asks.values().any(|held| held.pane == agent.pane_id) {
+            } else if asks.values().any(|held| held.pane == agent.pane_id)
+                || (idle && menus.contains(&agent.pane_id))
+            {
                 agent.agent_status = herdr::AgentStatus::Blocked;
             }
         }

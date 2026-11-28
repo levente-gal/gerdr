@@ -17,7 +17,10 @@ use std::{
 use smithay::{
     desktop::Window,
     input::keyboard::{Keysym, ModifiersState},
-    reexports::calloop::channel,
+    reexports::calloop::{
+        channel,
+        timer::{TimeoutAction, Timer},
+    },
     utils::{Logical, Point},
 };
 
@@ -61,6 +64,8 @@ const SIDE_EVERY: Duration = Duration::from_millis(300);
 const SIDE_MISSES: u32 = 10;
 /// How often a chat's screen is read for its agent's mode otherwise: the
 /// agent changes it by itself too (Claude leaving plan mode).
+/// How far apart the keys that pick a menu's choice go (`chat_pick_waiting`).
+const PICK_AFTER: Duration = Duration::from_millis(150);
 const MODE_EVERY: Duration = Duration::from_secs(3);
 /// How long an agent's model menu may take to show once `/model` went: its
 /// screen is read often till then.
@@ -1871,7 +1876,28 @@ impl Gerdr {
         let Some(agent) = self.chat_agent(&pane_id) else {
             return;
         };
-        let (status, kind) = (Some(agent.agent_status), super::source::kind(agent));
+        let (mut status, kind) = (Some(agent.agent_status), super::source::kind(agent));
+        // A menu herdr doesn't see (Cursor's questions, its plan's) waits
+        // on the user all the same; gone, the agent is idle again.
+        if let Ok(rows) = &rows {
+            let shows = menu::menu(rows).is_some();
+            let ours = self.chats.screen_waits.contains(&pane_id);
+            if shows && matches!(status, Some(AgentStatus::Idle | AgentStatus::Done)) {
+                self.chats.screen_waits.insert(pane_id.clone());
+                self.mark_agent_statuses();
+                self.notify_agents();
+                status = Some(AgentStatus::Blocked);
+            } else if !shows && ours {
+                self.chats.screen_waits.remove(&pane_id);
+                let agents = self.session.agents.iter_mut();
+                if let Some(agent) = agents.into_iter().find(|a| a.pane_id == pane_id)
+                    && agent.agent_status == AgentStatus::Blocked
+                {
+                    agent.agent_status = AgentStatus::Idle;
+                }
+                status = Some(AgentStatus::Idle);
+            }
+        }
         let menu = kind.filter(|k| caps(*k).model == ModelSwitch::OwnMenu);
         if let (Some(kind), Ok(rows)) = (menu, &rows) {
             self.chat_take_picker(&pane_id, kind, rows);
@@ -2441,6 +2467,13 @@ impl Gerdr {
         if let Some(now) = mode::shown(kind, &texts) {
             self.chats.modes.insert(pane_id.to_owned(), now);
         }
+        // Its model, till its chat names one: before its first message
+        // (Cursor's), there is no chat yet.
+        if let Some(chat) = chat_mut(&mut self.workspaces, pane_id)
+            && chat.model.is_none()
+        {
+            chat.model = model_menu::now(kind, &texts);
+        }
     }
 
     /// Switch pane `pane_id`'s agent to mode `want`, picked in its chat:
@@ -2778,6 +2811,10 @@ impl Gerdr {
             let step = list.pick(usize::from(n).wrapping_sub(1));
             return self.chat_list_step(pane_id, step);
         }
+        let picking = chat_mut(&mut self.workspaces, pane_id).is_some_and(|c| c.picker.is_some());
+        if !picking && self.chats.waiting.contains_key(pane_id) {
+            return self.chat_pick_waiting(pane_id, n);
+        }
         let kind = self.chat_agent(pane_id).and_then(super::source::kind);
         let shown = chat_mut(&mut self.workspaces, pane_id).and_then(|chat| chat.picker.clone());
         let (Some(kind), Some(shown)) = (kind, shown) else {
@@ -2806,6 +2843,58 @@ impl Gerdr {
         self.read_rows(pane_id.to_owned(), mode::READ_EVERY);
     }
 
+    /// Pick choice `n` of the menu pane `pane_id`'s agent waits on, one
+    /// picked with its arrow (`Menu::arrows`): as its screen is now, the
+    /// arrow moved onto it. The user's own answer is written in the reply
+    /// box.
+    fn chat_pick_waiting(&mut self, pane_id: &str, n: u8) {
+        if self.pane_paused(pane_id) {
+            return self.show_error("Couldn't pick it: the agent is paused".into());
+        }
+        let Some(herdr) = self.session.herdr.as_mut() else {
+            return self.show_error("Couldn't pick it: herdr isn't connected".into());
+        };
+        let now = screen_rows(herdr, pane_id, WAITING_ROWS)
+            .and_then(|rows| menu::menu(&rows).ok_or_else(|| "the agent's menu closed".to_owned()));
+        let keys = match now {
+            Ok(m) => match menu::keys_to(&m, n) {
+                Some(keys) => keys,
+                None => {
+                    if let Some(chat) = chat_mut(&mut self.workspaces, pane_id) {
+                        chat.focus = ChatFocus::Composer;
+                    }
+                    return;
+                }
+            },
+            Err(why) => return self.pick_failed(pane_id, n, &why),
+        };
+        // A key at a time: Cursor takes only the first of keys sent at once
+        // (probed, 2026.11.22).
+        for (i, key) in keys.into_iter().enumerate() {
+            let pane = pane_id.to_owned();
+            let later = Timer::from_duration(PICK_AFTER * i as u32);
+            let inserted = self.loop_handle.insert_source(later, move |_, _, state| {
+                let sent = match state.session.herdr.as_mut() {
+                    Some(herdr) => herdr.send_keys(&pane, &[key]),
+                    None => Err("herdr isn't connected".into()),
+                };
+                if let Err(why) = sent {
+                    state.pick_failed(&pane, n, &why);
+                }
+                state.read_rows(pane.clone(), mode::READ_EVERY);
+                TimeoutAction::Drop
+            });
+            if let Err(err) = inserted {
+                return self.pick_failed(pane_id, n, &err.to_string());
+            }
+        }
+    }
+
+    fn pick_failed(&mut self, pane_id: &str, n: u8, why: &str) {
+        tracing::warn!("picking choice {n} in pane {pane_id}'s menu: {why}");
+        self.show_error(format!("Couldn't pick it: {why}"));
+    }
+
     /// Switching pane `pane_id`'s agent to mode `want` failed for `why`.
     fn chat_mode_failed(&mut self, pane_id: &str, want: &str, why: &str) {
         tracing::warn!("switching the agent in pane {pane_id} to {want}: {why}");
@@ -2825,9 +2914,6 @@ impl Gerdr {
         match answers {
             Some(answers) => self.live_answers(&ask, answers),
             None => self.live_answer(&ask, reply),
-        }
-        if let Some(chat) = chat_mut(&mut self.workspaces, pane_id) {
-            chat.live.ask = None;
         }
     }
 

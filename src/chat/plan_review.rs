@@ -149,9 +149,6 @@ impl Gerdr {
             .and_then(|chat| chat.live.ask.clone());
         if let Some(ask) = ask.filter(|ask| ask.plan) {
             self.live_answer(&ask.ask, crate::chat::live::AskReply::Allow);
-            if let Some(chat) = super::view::chat_mut(&mut self.workspaces, pane_id) {
-                chat.live.ask = None;
-            }
         }
     }
 
@@ -173,16 +170,17 @@ impl Gerdr {
                 |ask: &crate::chat::live::PendingAsk| self.chats.live.asks.contains_key(&ask.ask);
             if let Some(ask) = ask.filter(held) {
                 self.live_deny(&ask.ask, comments.to_owned());
-                if let Some(chat) = super::view::chat_mut(&mut self.workspaces, pane_id) {
-                    chat.live.ask = None;
-                }
                 return Ok(());
             }
         }
         // Its own menu would take the line's Enter as a choice: Claude's
         // "Ready to code?" given back to its screen would go ahead. Cursor's
-        // and Codex's plan menus, shown idle, the line leaves itself.
-        if (self.chat_agent(pane_id)).is_some_and(|a| a.agent_status == AgentStatus::Blocked) {
+        // and Codex's plan menus, shown idle (gerdr counts them as waiting:
+        // `screen_waits`), the line leaves itself.
+        let blocked = self
+            .chat_agent(pane_id)
+            .is_some_and(|a| a.agent_status == AgentStatus::Blocked);
+        if blocked && !self.chats.screen_waits.contains(pane_id) {
             return Err("its agent waits on its own menu: answer it there first".into());
         }
         let file = write_back(key(item_id), comments)
