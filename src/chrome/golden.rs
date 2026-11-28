@@ -9978,7 +9978,7 @@ fn dump_ship_squash() {
 /// top of a list scrolled up past them, and an agent's own model menu in
 /// the waiting panel's place, a row hovered, and the agent's tables in a
 /// wide pane: one as wide as its words, one reaching out of the column.
-const CHATS: [&str; 30] = [
+const CHATS: [&str; 32] = [
     "chat_finding",
     "chat_missing",
     "chat",
@@ -10009,6 +10009,8 @@ const CHATS: [&str; 30] = [
     "chat_composer_full",
     "chat_composer_narrow",
     "chat_waiting_rule",
+    "chat_waiting_cursor_question",
+    "chat_waiting_cursor_approval",
 ];
 
 fn chat_view(i: usize) -> super::ChatView {
@@ -10505,6 +10507,41 @@ fn chat_view(i: usize) -> super::ChatView {
                 ..v
             }
         }
+        // Cursor's question box, read off its screen: an arrow, check
+        // boxes, one ticked, a free answer, inside its box edges.
+        30 => {
+            let rows = [
+                "2. Which fruits? (multi-select)",
+                "",
+                "    [x] apple",
+                "  › [ ] pear",
+                "    [ ] Other: (type to answer)",
+                "",
+                "↑/↓ option · Space select · Enter next/submit · Esc to skip",
+            ];
+            let text: String = rows.iter().map(|r| format!(" │ {r:<60} │\n")).collect();
+            let edge = "─".repeat(62);
+            let ansi = format!(" ┌{edge}┐\n{text} └{edge}┘\n");
+            super::ChatView {
+                status: AgentStatus::Blocked,
+                waiting: Some(std::sync::Arc::new(crate::scrollback::parse_ansi(&ansi))),
+                ..v
+            }
+        }
+        // Cursor's approval: an arrow menu whose choices end in their keys.
+        31 => {
+            let rule = "─".repeat(80);
+            let ansi = format!(
+                "{rule}\n $  echo hi in .\n\n Run this command?\n Not in allowlist: echo\n  \
+                 \x1b[36m→ Run (once) (y)\x1b[0m\n    Add Shell(echo) to allowlist? (tab)\n    \
+                 Run Everything (shift+tab)\n    Skip & tell the agent what to do instead (esc or n)\n\n"
+            );
+            super::ChatView {
+                status: AgentStatus::Blocked,
+                waiting: Some(std::sync::Arc::new(crate::scrollback::parse_ansi(&ansi))),
+                ..v
+            }
+        }
         // A shorter pane, for the list to scroll.
         _ => super::ChatView {
             rect: super::Rect::new(v.rect.loc, (v.rect.size.w, 460).into()),
@@ -10522,7 +10559,7 @@ fn paint_chats(painter: &Painter, theme: Theme, scale: f64) -> Vec<u64> {
 }
 
 /// The recorded hashes of `CHATS`, per case in `CASES`.
-const GOLDEN_CHATS: [[u64; 30]; 4] = [
+const GOLDEN_CHATS: [[u64; 32]; 4] = [
     // Dark at 1
     [
         0xde7c89cfad7fb8a7, // chat_finding
@@ -10555,6 +10592,8 @@ const GOLDEN_CHATS: [[u64; 30]; 4] = [
         0x36418358fbedfd1f, // chat_composer_full
         0xb1cc5553f4199265, // chat_composer_narrow
         0xa978f1825896b482, // chat_waiting_rule
+        0x5bfc9c3e5ad7d9bc, // chat_waiting_cursor_question
+        0x11547d4c370b6e3b, // chat_waiting_cursor_approval
     ],
     // Dark at 2
     [
@@ -10588,6 +10627,8 @@ const GOLDEN_CHATS: [[u64; 30]; 4] = [
         0x3a3df234de2b2cad, // chat_composer_full
         0x400c02213dd28344, // chat_composer_narrow
         0x5c72076db796fa2d, // chat_waiting_rule
+        0xf969850262cc8b35, // chat_waiting_cursor_question
+        0xfcc86da02e8bf295, // chat_waiting_cursor_approval
     ],
     // Light at 1
     [
@@ -10621,6 +10662,8 @@ const GOLDEN_CHATS: [[u64; 30]; 4] = [
         0x9997a33f5bd8fa2c, // chat_composer_full
         0x9c1e1ed3099a04a3, // chat_composer_narrow
         0x7afbcbf4971319d4, // chat_waiting_rule
+        0xde66cb824b17687d, // chat_waiting_cursor_question
+        0x6ed8a0103a86d2f5, // chat_waiting_cursor_approval
     ],
     // Light at 2
     [
@@ -10654,6 +10697,8 @@ const GOLDEN_CHATS: [[u64; 30]; 4] = [
         0x6cd36eae053f99fa, // chat_composer_full
         0xaa54c412ef5251e1, // chat_composer_narrow
         0xebeb884711c98fd5, // chat_waiting_rule
+        0x75f392955dc405c2, // chat_waiting_cursor_question
+        0x0dd15c1212eea251, // chat_waiting_cursor_approval
     ],
 ];
 
