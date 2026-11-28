@@ -551,6 +551,7 @@ pub struct Turn {
 impl Turn {
     /// The turn of the repository whose shared git folder is `key`
     /// (`common_dir`), for `what` (`"a fetch"`); else what has it now.
+    #[cfg(test)]
     pub fn try_take(key: &Path, what: &str) -> Result<Self, String> {
         if let Some(turn) = Self::again(key) {
             return Ok(turn);
@@ -565,30 +566,56 @@ impl Turn {
     /// The turn of `key` for `what`, waiting for it while this thread's
     /// commands aren't stopped (`Watch`); `None` once they are.
     pub fn take_unless_stopped(key: &Path, what: &str) -> Option<Self> {
-        if let Some(turn) = Self::again(key) {
-            return Some(turn);
-        }
-        let mut turns = TURNS.lock().unwrap_or_else(|e| e.into_inner());
-        while turns.iter().any(|(k, _)| k == key) {
-            if stopping() {
-                return None;
-            }
-            let wait = TURN_OVER.wait_timeout(turns, POLL * 5);
-            turns = wait.unwrap_or_else(|e| e.into_inner()).0;
-        }
-        Some(Self::taken(&mut turns, key, what))
+        Self::again(key).or_else(|| Self::wait_for(key, what, true))
     }
 
     /// The turn of `key` for `what`, waiting for it.
     pub fn take(key: &Path, what: &str) -> Self {
-        if let Some(turn) = Self::again(key) {
-            return turn;
+        (Self::again(key).or_else(|| Self::wait_for(key, what, false)))
+            .expect("an unstoppable wait ends with the turn")
+    }
+
+    /// `key`'s turn once no one has it. While it waits, this thread's
+    /// watch is told what for ("waiting for a fetch"), and told "" once
+    /// it has it; `None` when it was stopped, if `stoppable`.
+    fn wait_for(key: &Path, what: &str, stoppable: bool) -> Option<Self> {
+        let lock = || TURNS.lock().unwrap_or_else(|e| e.into_inner());
+        let holder = |turns: &[(PathBuf, String)]| {
+            (turns.iter()).find_map(|(k, h)| (k == key).then(|| h.clone()))
+        };
+        let mut turns = lock();
+        let mut said = false;
+        while let Some(holder) = holder(&turns) {
+            if stoppable && stopping() {
+                drop(turns);
+                if said {
+                    say("");
+                }
+                return None;
+            }
+            if !said {
+                // Not told under the lock: the watch may take its time.
+                drop(turns);
+                say(&format!("waiting for {holder}"));
+                said = true;
+                turns = lock();
+                continue;
+            }
+            turns = match stoppable {
+                true => {
+                    (TURN_OVER.wait_timeout(turns, POLL * 5))
+                        .unwrap_or_else(|e| e.into_inner())
+                        .0
+                }
+                false => TURN_OVER.wait(turns).unwrap_or_else(|e| e.into_inner()),
+            };
         }
-        let mut turns = TURNS.lock().unwrap_or_else(|e| e.into_inner());
-        while turns.iter().any(|(k, _)| k == key) {
-            turns = TURN_OVER.wait(turns).unwrap_or_else(|e| e.into_inner());
+        let turn = Self::taken(&mut turns, key, what);
+        drop(turns);
+        if said {
+            say("");
         }
-        Self::taken(&mut turns, key, what)
+        Some(turn)
     }
 
     /// `key`'s turn again, when this thread holds it.
@@ -2911,6 +2938,26 @@ pub(crate) mod tests {
         assert!(read.join().unwrap() < freed);
         drop(turn);
         assert!(write.join().unwrap() >= freed);
+    }
+
+    #[test]
+    fn a_wait_for_the_turn_says_what_for() {
+        let fx = Fx::local();
+        let turn = Turn::take(&common_dir(&fx.repo), "a fetch");
+        let repo = fx.repo.clone();
+        let said = Arc::new(Mutex::new(Vec::<String>::new()));
+        let heard = said.clone();
+        let write = std::thread::spawn(move || {
+            let stop = Arc::new(AtomicBool::new(false));
+            let say = Box::new(move |what: &str| heard.lock().unwrap().push(what.to_owned()));
+            watch(Some(Watch { stop, say }));
+            super::run(&repo, &["tag", "x"], Reach::Local).unwrap();
+        });
+        std::thread::sleep(Duration::from_millis(100));
+        assert_eq!(*said.lock().unwrap(), ["waiting for a fetch"]);
+        drop(turn);
+        write.join().unwrap();
+        assert_eq!(*said.lock().unwrap(), ["waiting for a fetch", ""]);
     }
 
     #[test]

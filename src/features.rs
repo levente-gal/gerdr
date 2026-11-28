@@ -234,6 +234,9 @@ pub struct Features {
     /// When each of `busy`'s kinds of work on a feature started, for the
     /// feature tab's strip of what runs.
     since: HashMap<(String, String, Job), Instant>,
+    /// What each of `busy`'s kinds of work waits for, while it waits: a
+    /// repository's turn ("waiting for a fetch").
+    waiting: HashMap<(String, String, Job), String>,
     /// The latest probe of each feature, by project and slug.
     probes: BTreeMap<(String, String), Probed>,
     /// The features whose summary was started on its own this run: once,
@@ -849,6 +852,14 @@ pub(crate) enum Done {
         n: u32,
         stamp: crate::feature_agents::Stamp,
         result: Result<Reading, String>,
+    },
+    /// Work under way waits for `what` ("waiting for a fetch"); "" once it
+    /// goes on.
+    Waiting {
+        project: String,
+        slug: String,
+        job: Job,
+        what: String,
     },
     /// Work under way says what it does now, for the tasks panel.
     #[allow(dead_code)] // sent from `feature_build` (inc 4 contract)

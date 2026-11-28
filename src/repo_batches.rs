@@ -2475,6 +2475,10 @@ impl Gerdr {
                     let say = {
                         let (tx, batch, root) = (tx.clone(), task.batch, root.clone());
                         move |what: &str| {
+                            // "": a wait is over; the next step says what runs.
+                            if what.is_empty() {
+                                return;
+                            }
                             let _ = tx.send(RepoEvent::Step {
                                 batch,
                                 root: root.clone(),
@@ -2487,16 +2491,10 @@ impl Gerdr {
                         say: Box::new(say),
                     }));
                     // A fetch of the panel's own, or a check's, may run
-                    // there still.
+                    // there still: the wait says so through `say`.
                     let key = task.common.clone().unwrap_or_else(|| root.clone());
                     let what = format!("the {}", task.kind.label().to_lowercase());
-                    let turn = match Turn::try_take(&key, &what) {
-                        Ok(turn) => Some(turn),
-                        Err(holder) => {
-                            step(&format!("waiting for {holder}"));
-                            Turn::take_unless_stopped(&key, &what)
-                        }
-                    };
+                    let turn = Turn::take_unless_stopped(&key, &what);
                     let stopped = turn.is_none() || stop.load(AtomicOrdering::Relaxed);
                     let before = (!stopped).then(|| git_ops::head(&root)).flatten();
                     let result = match stopped {

@@ -346,8 +346,27 @@ impl Gerdr {
             let key = (b.project.clone(), b.slug.clone(), b.job);
             self.features.since.entry(key).or_insert_with(Instant::now);
         }
+        let waits = (busy.as_ref()).map(|b| (b.project.clone(), b.slug.clone(), b.job));
         self.features.busy.extend(busy);
         std::thread::spawn(move || {
+            // A repository's turn it waits for shows on its row.
+            if let Some((project, slug, job)) = waits {
+                let tx = tx.clone();
+                let say = move |what: &str| {
+                    let (project, slug) = (project.clone(), slug.clone());
+                    let what = what.to_owned();
+                    let _ = tx.send(Done::Waiting {
+                        project,
+                        slug,
+                        job,
+                        what,
+                    });
+                };
+                crate::git_ops::watch(Some(crate::git_ops::Watch {
+                    stop: Default::default(),
+                    say: Box::new(say),
+                }));
+            }
             // It fails only once the loop is gone: gerdr is quitting, and
             // nothing is left to show the result in.
             let done = work(tx.clone());
@@ -894,6 +913,12 @@ impl Gerdr {
                 stamp,
                 result,
             } => self.build_code_checked(&project, &slug, n, stamp, result),
+            Done::Waiting {
+                project,
+                slug,
+                job,
+                what,
+            } => self.features.waits(project, slug, job, what),
             Done::Progress {
                 project,
                 slug,

@@ -6,9 +6,33 @@ impl Features {
     /// Let go of the start times of work no longer running.
     pub(super) fn forget_ended(&mut self) {
         let busy = &self.busy;
-        self.since.retain(|(project, slug, job), _| {
+        let runs = |(project, slug, job): &(String, String, Job)| {
             (busy.iter()).any(|b| &b.project == project && &b.slug == slug && b.job == *job)
-        });
+        };
+        self.since.retain(|key, _| runs(key));
+        self.waiting.retain(|key, _| runs(key));
+    }
+
+    /// Work `job` on feature `slug` of `project` waits for `what`; "" once
+    /// it goes on.
+    pub(crate) fn waits(&mut self, project: String, slug: String, job: Job, what: String) {
+        let key = (project, slug, job);
+        match what.is_empty() {
+            true => self.waiting.remove(&key),
+            false => self.waiting.insert(key, what),
+        };
+        self.forget_ended();
+    }
+
+    /// `b` as the tasks panel and the feature tab show it: with what it
+    /// waits for, while it waits.
+    fn shown(&self, b: &Busy) -> Busy {
+        let key = (b.project.clone(), b.slug.clone(), b.job);
+        let mut b = b.clone();
+        if let Some(what) = self.waiting.get(&key) {
+            b.what = format!("{} \u{b7} {what}", b.what);
+        }
+        b
     }
 
     /// Feature `slug` of project `project`, whichever machine writes it.
@@ -157,7 +181,7 @@ impl Features {
                     .project(&b.project)
                     .map_or(b.project.as_str(), |p| p.name.as_str());
                 let title = self.feature(&b.project, &b.slug).map(|f| f.title.as_str());
-                task_of(b, title, project)
+                task_of(&self.shown(b), title, project)
             })
             .collect()
     }
@@ -421,10 +445,11 @@ impl Features {
             let key = (b.project.clone(), b.slug.clone(), b.job);
             self.since.get(&key).copied()
         };
-        let busy: Vec<_> = (self.busy.iter())
+        let shown: Vec<_> = (self.busy.iter())
             .filter(|b| b.project == project && b.slug == slug)
-            .filter_map(|b| Some((b, since(b)?)))
+            .filter_map(|b| Some((self.shown(b), since(b)?)))
             .collect();
+        let busy: Vec<_> = shown.iter().map(|(b, at)| (b, *at)).collect();
         running_rows(&busy, title, Instant::now())
     }
 }
@@ -444,6 +469,22 @@ mod access_tests {
             repo: None,
             what: format!("Working on {slug}"),
         }
+    }
+
+    #[test]
+    fn work_waiting_for_a_turn_says_so_till_it_goes_on() {
+        let mut features = Features::default();
+        features.busy.push(busy("f", Job::Create));
+        let shown = |features: &Features| features.shown(&features.busy[0]).what;
+        let (acme, f) = (|| "acme".to_owned(), || "f".to_owned());
+        features.waits(acme(), f(), Job::Create, "waiting for a fetch".into());
+        assert_eq!(shown(&features), "Working on f \u{b7} waiting for a fetch");
+        features.waits(acme(), f(), Job::Create, String::new());
+        assert_eq!(shown(&features), "Working on f");
+        // Said after the work ended, it is dropped.
+        features.unbusy("acme", "f", Job::Create);
+        features.waits(acme(), f(), Job::Create, "waiting for a fetch".into());
+        assert!(features.waiting.is_empty());
     }
 
     fn with(own: Vec<Feature>, viewed: Vec<Feature>) -> Features {
