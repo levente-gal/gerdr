@@ -19,14 +19,14 @@ use smithay::{
 };
 
 use super::doc_layout::{self, DocPiece, width_in};
-use super::features::{Font, body_line, small_line};
+use super::features::{Font, small_line};
 use super::glyphs::Face;
 use super::repos::{DIFF_BAR, DIFF_INSET, DIFF_TINT};
 use super::scrollback::{StyledRow, styled_row};
 use super::{
-    BUTTON_RADIUS, BUTTON_WIDTH, cards, ButtonStyle, CHECKBOX_GAP, CHECKBOX_SIZE, CHEVRON_WIDTH, Canvas,
-    Check, DOT_SLOT, Dot, FIELD_GAP, FieldSpot, ListBar, Painter, Palette, ROW_INSET,
-    Rect, Rgb, Thumb, arrow, band, button_width, centred_dot, check, chevron_down, chevron_side,
+    BUTTON_WIDTH, ButtonStyle, CHECKBOX_GAP, CHECKBOX_SIZE, CHEVRON_WIDTH, Canvas, Check, DOT_SLOT,
+    Dot, FIELD_GAP, FieldSpot, ListBar, POPUP_RADIUS, Painter, Palette, ROW_INSET, Rect, Rgb,
+    SHADOW, Thumb, band, button_width, cards, centred_dot, check, chevron_down, chevron_side,
     field_text, font_size, gutter_track, hint_at, hint_spots, hints_height, icon_sdf, mix,
     pane_bar_height, phys, physical, quit_button, rect_px, row_button, small_font_size, soft_rows,
     status_dot, suggestion_row, wrap_field_height,
@@ -278,6 +278,9 @@ pub enum ChatHit {
     /// links), or of the ask's card's plan with no item: opens its page or
     /// its file.
     Link(Option<usize>, usize),
+    /// Footer hint `n`: lights under the pointer, and a press does what its
+    /// key does (`chat_hint_at`).
+    Hint(usize),
 }
 
 /// What is under the pointer on the card of an ask's questions.
@@ -310,6 +313,10 @@ impl ChatLayout {
     pub fn hit(&self, view: &ChatView, pos: Point<f64, Logical>) -> Option<ChatHit> {
         let on = |rect: Rect| rect.to_f64().contains(pos);
         let parts = parts(view);
+        let hints = chat_hints(view);
+        if let Some(i) = hint_at(&hints, &hint_spots(&hints, parts.hints), pos) {
+            return Some(ChatHit::Hint(i));
+        }
         // The menu lies over the list and the waiting panel.
         if let (Some(slash), Some(i)) = (&view.slash, parts.slash.iter().position(|r| on(*r))) {
             return Some(ChatHit::Command(slash.first + parts.slash_skip + i));
@@ -645,8 +652,9 @@ fn head_clock(view: &ChatView, head: Rect) -> Option<Rect> {
 /// Room in from the chat's sides, and between its parts.
 const PAD: i32 = 12;
 const PART_GAP: i32 = 8;
-/// Between the `/` menu's edge and its rows.
-const SLASH_BORDER: i32 = 2;
+/// Between the `/` menu's edge and its rows: as far as a lit row's corner
+/// is round, so it keeps inside the popup's corner.
+const SLASH_BORDER: i32 = 4;
 /// The head line.
 fn head_px() -> i32 {
     pane_bar_height()
@@ -996,7 +1004,9 @@ fn parts(view: &ChatView) -> Parts {
         let panel = Rectangle::new((x, end - h).into(), (w, h).into());
         let at = Point::from((x + PART_GAP, panel.loc.y + PART_GAP));
         let by = at.y + laid.h + PART_GAP;
-        let widths = ask_buttons(view).into_iter().map(|(hit, label)| (hit, button_width(label)));
+        let widths = ask_buttons(view)
+            .into_iter()
+            .map(|(hit, label)| (hit, button_width(label)));
         // The answer to give at the right end, as every bar's primary; the
         // others left of it.
         let mut bx = at.x + inner;
@@ -1043,9 +1053,17 @@ fn parts(view: &ChatView) -> Parts {
             None => rows = at,
         }
         // The keys at the right end, Enter last.
-        let fit = fitting(shown_keys.into_iter().map(|k| (k, key_width(&key_label(k)))), inner);
+        let fit = fitting(
+            shown_keys
+                .into_iter()
+                .map(|k| (k, key_width(&key_label(k)))),
+            inner,
+        );
         let used: i32 = fit.iter().map(|(_, kw)| kw + PART_GAP / 2).sum::<i32>() - PART_GAP / 2;
-        let (mut kx, ky) = (x + PART_GAP + inner - used.max(0), at.loc.y + body + PART_GAP);
+        let (mut kx, ky) = (
+            x + PART_GAP + inner - used.max(0),
+            at.loc.y + body + PART_GAP,
+        );
         for (key, kw) in fit {
             keys.push((
                 key,
@@ -1516,10 +1534,10 @@ fn message_layout(view: &ChatView, list: Rect) -> Option<Message> {
     let (text, screen) = match say {
         Say::Start => {
             let top = list.loc.y + 2 * PART_GAP;
-            lines.push((START.to_owned(), row(top, body_line())));
-            let y = wrapped(START_NOTE, top + body_line(), &mut lines);
+            lines.push((START.to_owned(), row(top, small_line())));
+            let y = wrapped(START_NOTE, top + small_line(), &mut lines);
             let w = button_width(SHOW_SCREEN);
-            let link = centred(y + PART_GAP / 2, w, card_row());
+            let link = centred(y + PART_GAP, w, row_button());
             return Some(Message {
                 lines,
                 screen: Some(link),
@@ -1531,14 +1549,13 @@ fn message_layout(view: &ChatView, list: Rect) -> Option<Message> {
     };
     let n = soft_rows(text, room as f32).len().min(MESSAGE_LINES);
     let button = if screen {
-        PART_GAP * 2 + quit_button()
+        PART_GAP * 2 + row_button()
     } else {
         0
     };
     let y = list.loc.y + (list.size.h - n as i32 * small_line() - button) / 2;
     let y = wrapped(text, y, &mut lines);
-    let screen =
-        screen.then(|| centred(y + PART_GAP * 2, button_width(SHOW_SCREEN), quit_button()));
+    let screen = screen.then(|| centred(y + PART_GAP * 2, button_width(SHOW_SCREEN), row_button()));
     Some(Message {
         lines,
         screen,
@@ -1771,7 +1788,7 @@ fn in_view(items: &[(i32, Rc<Laid>)], top: i32, h: i32) -> Range<usize> {
 fn bottom_button(view: &ChatView, parts: &Parts, content: i32) -> Option<Rect> {
     let list = parts.list;
     let below = content - list.size.h - top_of(view, content, list.size.h);
-    let size = BUTTON_WIDTH;
+    let size = row_button();
     (below > card_row() && list.size.h > size + 2 * PART_GAP).then(|| {
         let x = parts.column.0 + (parts.column.1 - size) / 2;
         rect(x, list.loc.y + list.size.h - size - PART_GAP, size, size)
@@ -1922,7 +1939,6 @@ impl Mark {
         }
     }
 }
-
 
 /// A thing an item paints, in its place.
 #[derive(Clone, Debug, PartialEq)]
@@ -2708,32 +2724,17 @@ impl Painter {
                 self.centered(&mut c, text, size, here(*rect), scale, color);
             }
             let lit = view.hover == Some(ChatHit::ShowScreen);
-            match message.screen {
-                // A link, lit like the "Earlier messages" row.
-                Some(link) if message.start => {
-                    let hover = if lit { 1.0 } else { 0.0 };
-                    self.row_highlight(&mut c, here(link), (false, hover), scale, p);
-                    self.centered(
-                        &mut c,
-                        SHOW_SCREEN,
-                        font_size(),
-                        here(link),
-                        scale,
-                        p.accent,
-                    );
-                }
-                Some(button) => {
-                    self.button(
-                        &mut c,
-                        SHOW_SCREEN,
-                        here(button),
-                        (lit, false),
-                        ButtonStyle::Plain,
-                        scale,
-                        p,
-                    );
-                }
-                None => {}
+            if let Some(button) = message.screen {
+                let style = ButtonStyle::Plain;
+                self.button(
+                    &mut c,
+                    SHOW_SCREEN,
+                    here(button),
+                    (lit, false),
+                    style,
+                    scale,
+                    p,
+                );
             }
         } else {
             let (items, content) = stacked(view, parts.column.1);
@@ -2767,13 +2768,7 @@ impl Painter {
                 let at = parts.list.loc;
                 let strip = rect(at.x, at.y, parts.list.size.w, bar.size.h + PART_GAP);
                 let (x, y, w, h) = rect_px(here(strip), scale);
-                c.fill(
-                    x as i32,
-                    y as i32,
-                    w as i32,
-                    h as i32,
-                    p.elevated,
-                );
+                c.fill(x as i32, y as i32, w as i32, h as i32, p.elevated);
                 rule(&mut c, strip.loc.y + strip.size.h - 1);
                 let lit = matches!(view.hover, Some(ChatHit::Pinned(_)));
                 for (rect, bit) in &laid.bits {
@@ -2795,16 +2790,10 @@ impl Painter {
                 self.thumb_in(&mut c, &thumb, scale, p);
             }
             if let Some(button) = bottom_button(view, &parts, content) {
+                // As the waiting panel's ↓ key.
                 let lit = view.hover == Some(ChatHit::Bottom);
-                let (x, y, w, h) = rect_px(here(button), scale);
-                let b = (scale as f32).round().max(1.0);
-                c.rounded(x, y, w, h, w / 2.0, p.border);
-                let fill = if lit { p.selected } else { p.element };
-                c.rounded(x + b, y + b, w - 2.0 * b, h - 2.0 * b, w / 2.0 - b, fill);
-                let s = 1.3 * scale as f32;
-                icon_sdf(&mut c, here(button), scale, p.text, |x, y| {
-                    arrow(false, x, y, s)
-                });
+                let style = ButtonStyle::Plain;
+                self.button(&mut c, "↓", here(button), (lit, false), style, scale, p);
             }
         }
         rule(&mut c, parts.list.loc.y + parts.list.size.h);
@@ -2982,7 +2971,11 @@ impl Painter {
 
         let hints = chat_hints(view);
         let spots = hint_spots(&hints, here(parts.hints));
-        self.hints(&mut c, &hints, &spots, None, scale, p);
+        let lit = match view.hover {
+            Some(ChatHit::Hint(i)) => Some(i),
+            _ => None,
+        };
+        self.hints(&mut c, &hints, &spots, lit, scale, p);
         c.into_buffer(true)
     }
 
@@ -3026,7 +3019,6 @@ impl Painter {
         let (Some(first), Some(last)) = (rows.first(), rows.last()) else {
             return;
         };
-        let s = scale as f32;
         let edge = SLASH_BORDER;
         let frame = here(rect(
             first.loc.x - edge,
@@ -3034,19 +3026,17 @@ impl Painter {
             first.size.w + 2 * edge,
             last.loc.y + last.size.h - first.loc.y + 2 * edge,
         ));
-        let (x, y, w, h) = rect_px(frame, scale);
-        let (b, r) = ((scale.round() as f32).max(1.0), BUTTON_RADIUS * s);
-        c.rounded(x, y, w, h, r, p.border);
-        c.rounded(x + b, y + b, w - 2.0 * b, h - 2.0 * b, r - b, p.element);
+        // A popup as every menu's, its shadow round it.
+        let panel = self.popup(frame.size, POPUP_RADIUS, scale, p);
+        let px = |v: i32| (f64::from(v) * scale).round() as i32;
+        let (x, y) = (px(frame.loc.x - SHADOW), px(frame.loc.y - SHADOW));
+        let all = [0, 0, c.w, c.h];
+        super::inbox::blit(c, &panel, x, y, all);
         let shown = slash.rows.iter().enumerate().skip(skip);
         for (row, (i, (name, about))) in rows.iter().zip(shown) {
             let row = here(*row);
-            let (x, y, w, h) = rect_px(row, scale);
-            if i == slash.picked {
-                c.rounded(x, y, w, h, r - b, p.selected);
-            } else if view.hover == Some(ChatHit::Command(slash.first + i)) {
-                c.rounded(x, y, w, h, r - b, mix(p.element, p.selected, 0.5));
-            }
+            let lit = view.hover == Some(ChatHit::Command(slash.first + i));
+            self.row_highlight(c, row, (i == slash.picked, f32::from(lit)), scale, p);
             let (start, end) = phys(row, scale);
             let pad = (f64::from(PART_GAP) * scale) as f32;
             let band = band(row, scale);
@@ -4447,6 +4437,8 @@ pub(super) mod tests {
         let spots = hint_spots(&chat_hints(&v), parts(&v).hints);
         let (i, spot) = spots[0];
         assert_eq!(chat_hint_at(&v, middle(spot)), Some(i));
+        // The pointer lights it, as every footer's hints.
+        assert_eq!(chat_layout(&v).hit(&v, middle(spot)), Some(ChatHit::Hint(i)));
         let field = chat_field_spot(&v, 1.0).unwrap();
         assert_eq!(field.area, chat_layout(&v).composer);
         assert_eq!(field.line.text, "half a reply");

@@ -3323,6 +3323,8 @@ impl Gerdr {
                 }
             }
             ChatHit::ShowScreen => self.toggle_pane_chat(id),
+            // Pressed above, as its key.
+            ChatHit::Hint(_) => {}
             ChatHit::Scrollbar => {
                 self.chats.bar_drag = Some(pane_id);
                 self.chat_drag(pos);

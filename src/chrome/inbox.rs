@@ -1953,7 +1953,6 @@ fn frame_view(view: &InboxView) -> InboxView {
 
 /// Draw `src` over `c` with its top left at (`x`, `y`), only within
 /// `clip` (left, top, right and bottom edges); physical pixels.
-#[cfg(test)]
 pub(super) fn blit(
     c: &mut Canvas,
     src: &Canvas,
