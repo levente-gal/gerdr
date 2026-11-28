@@ -43,13 +43,18 @@ pub const STATUS: &str = "── ACP · ";
 /// empty, trimmed, last first): 0 its mode, 1 its model.
 pub fn shown<'a>(rows: &[&'a str], n: usize) -> Option<&'a str> {
     let row = rows.iter().find_map(|row| row.strip_prefix(STATUS))?;
-    row.split(" · ").nth(n).map(str::trim).filter(|s| !s.is_empty())
+    row.split(" · ")
+        .nth(n)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
 }
 
-/// The models the host last kept in `dir`, as offers.
+/// The models the host last kept in `dir`, as offers: none before its
+/// first session, which starts on the agent's own choice.
 pub fn models(dir: &Path) -> Result<Vec<crate::stage_models::Offer>, String> {
-    let text = std::fs::read_to_string(models_path(dir))
-        .map_err(|_| "start a chat of it once, then its models show".to_owned())?;
+    let Ok(text) = std::fs::read_to_string(models_path(dir)) else {
+        return Ok(Vec::new());
+    };
     let listed: Vec<(String, String)> =
         serde_json::from_str(&text).map_err(|err| format!("its models file: {err}"))?;
     Ok(listed

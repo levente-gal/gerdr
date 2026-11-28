@@ -245,7 +245,7 @@ impl Host {
     fn serve(&mut self) -> i32 {
         loop {
             match self.rx.recv_timeout(Duration::from_millis(100)) {
-                Ok(Msg::Agent(msg)) => self.from_agent(msg),
+                Ok(Msg::Agent(msg)) => self.on_agent(msg),
                 Ok(Msg::AgentGone) | Err(RecvTimeoutError::Disconnected) => {
                     self.close_text();
                     self.say("\nThe agent's ACP server ended.");
@@ -303,7 +303,7 @@ impl Host {
         self.send(&json!({"jsonrpc": "2.0", "id": id, "result": result}));
     }
 
-    fn from_agent(&mut self, msg: Value) {
+    fn on_agent(&mut self, msg: Value) {
         let method = msg["method"].as_str().map(str::to_owned);
         match (method, msg.get("id")) {
             (Some(method), Some(id)) => self.agent_asks(&method, id.clone(), &msg["params"]),
@@ -311,7 +311,10 @@ impl Host {
                 self.update(&msg["params"]["update"]);
             }
             (Some(method), None) if method == "gerdr/stderr" => {
-                let line = msg["params"]["line"].as_str().unwrap_or_default().to_owned();
+                let line = msg["params"]["line"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_owned();
                 self.say(&line);
             }
             (Some(_), None) => {}
@@ -359,7 +362,9 @@ impl Host {
                     self.submit(prompt);
                 }
             }
-            Some(Wait::Prompt) => self.turn_ended(result["stopReason"].as_str().unwrap_or("end_turn")),
+            Some(Wait::Prompt) => {
+                self.turn_ended(result["stopReason"].as_str().unwrap_or("end_turn"))
+            }
             Some(Wait::Mode(id)) => self.mode_now(&id),
             Some(Wait::Model(id)) => self.model_now(&id),
             None => {}
@@ -399,9 +404,15 @@ impl Host {
                 .collect()
         };
         self.modes = pairs(&result["modes"]["availableModes"], "id");
-        self.mode = result["modes"]["currentModeId"].as_str().unwrap_or_default().to_owned();
+        self.mode = result["modes"]["currentModeId"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned();
         self.models = pairs(&result["models"]["availableModels"], "modelId");
-        self.model = result["models"]["currentModelId"].as_str().unwrap_or_default().to_owned();
+        self.model = result["models"]["currentModelId"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned();
         self.keep_models();
         let model = self.model_name(&self.model).to_owned();
         self.log(json!({"model": model}));
@@ -429,12 +440,19 @@ impl Host {
         match kind {
             "agent_message_chunk" | "agent_thought_chunk" => {
                 let text = update["content"]["text"].as_str().unwrap_or_default();
-                let kind = if kind == "agent_message_chunk" { "say" } else { "think" };
+                let kind = if kind == "agent_message_chunk" {
+                    "say"
+                } else {
+                    "think"
+                };
                 self.stream(kind, text);
             }
             "user_message_chunk" if !self.replaying => {
                 self.close_text();
-                let text = update["content"]["text"].as_str().unwrap_or_default().to_owned();
+                let text = update["content"]["text"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_owned();
                 let id = self.next_id("u");
                 self.log(json!({"id": id, "user": text}));
             }
@@ -452,7 +470,10 @@ impl Host {
                 self.log(json!({"id": id, "plan": update["entries"]}));
             }
             "current_mode_update" => {
-                let id = update["currentModeId"].as_str().unwrap_or_default().to_owned();
+                let id = update["currentModeId"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_owned();
                 self.mode_now(&id);
             }
             _ => {}
@@ -466,8 +487,16 @@ impl Host {
         }
         if self.streaming.is_none() {
             let id = self.next_id(if kind == "say" { "a" } else { "r" });
-            self.streaming = Some(Streaming { id, kind, pending: String::new() });
-            self.status(if kind == "say" { "answering" } else { "thinking" });
+            self.streaming = Some(Streaming {
+                id,
+                kind,
+                pending: String::new(),
+            });
+            self.status(if kind == "say" {
+                "answering"
+            } else {
+                "thinking"
+            });
         }
         if let Some(s) = &mut self.streaming {
             s.pending.push_str(text);
@@ -498,7 +527,9 @@ impl Host {
 
     fn tool(&mut self, update: &Value) {
         self.close_text();
-        let Some(call) = update["toolCallId"].as_str().map(str::to_owned) else { return };
+        let Some(call) = update["toolCallId"].as_str().map(str::to_owned) else {
+            return;
+        };
         let fresh = !self.tools.contains_key(&call);
         if fresh {
             let id = self.next_id("t");
@@ -511,7 +542,10 @@ impl Host {
                 tool[to] = v.clone();
             }
         }
-        if let Some(input) = update.get("rawInput").filter(|v| v.as_object().is_some_and(|o| !o.is_empty())) {
+        if let Some(input) = update
+            .get("rawInput")
+            .filter(|v| v.as_object().is_some_and(|o| !o.is_empty()))
+        {
             tool["input"] = input.clone();
         }
         if let Some(out) = out_text(update) {
@@ -541,7 +575,10 @@ impl Host {
             if status == "failed" {
                 self.screen.print("\x1b[2m  failed\x1b[0m\n");
             }
-            self.job(Job::Tell(What::ToolEnd { call: id.clone(), failed: status == "failed" }));
+            self.job(Job::Tell(What::ToolEnd {
+                call: id.clone(),
+                failed: status == "failed",
+            }));
         }
         self.log(json!({"id": id, "tool": tool}));
     }
@@ -549,15 +586,21 @@ impl Host {
     /// The agent asks something of the host.
     fn agent_asks(&mut self, method: &str, rpc: Value, params: &Value) {
         if method != "session/request_permission" {
-            let err = json!({"code": -32601, "message": format!("gerdr's ACP host doesn't do {method}")});
+            let err =
+                json!({"code": -32601, "message": format!("gerdr's ACP host doesn't do {method}")});
             self.send(&json!({"jsonrpc": "2.0", "id": rpc, "error": err}));
             return;
         }
         self.close_text();
         let call = &params["toolCall"];
-        let known = (call["toolCallId"].as_str()).and_then(|c| self.tools.get(c)).map(|(_, t)| t.clone());
+        let known = (call["toolCallId"].as_str())
+            .and_then(|c| self.tools.get(c))
+            .map(|(_, t)| t.clone());
         let tool = known.unwrap_or_else(|| call.clone());
-        let title = (call["title"].as_str()).or(tool["title"].as_str()).unwrap_or("a tool").to_owned();
+        let title = (call["title"].as_str())
+            .or(tool["title"].as_str())
+            .unwrap_or("a tool")
+            .to_owned();
         let options: Vec<Value> = params["options"].as_array().cloned().unwrap_or_default();
         self.n += 1;
         let n = self.n;
@@ -565,8 +608,13 @@ impl Host {
         let choices: Vec<String> = (options.iter().enumerate())
             .map(|(i, o)| format!("{} {}", i + 1, o["name"].as_str().unwrap_or("?")))
             .collect();
-        self.screen.print(&format!("\x1b[1mAllow {title}?\x1b[0m  {}\n", choices.join("  ")));
-        let input = (call.get("rawInput").or(tool.get("input"))).cloned().unwrap_or(Value::Null);
+        self.screen.print(&format!(
+            "\x1b[1mAllow {title}?\x1b[0m  {}\n",
+            choices.join("  ")
+        ));
+        let input = (call.get("rawInput").or(tool.get("input")))
+            .cloned()
+            .unwrap_or(Value::Null);
         let what = What::Ask {
             ask: ask.clone(),
             tool: tool["kind"].as_str().unwrap_or("tool").to_owned(),
@@ -581,7 +629,12 @@ impl Host {
         if let Some((socket, pane)) = live::from_env() {
             let (tx, agent) = (self.tx.clone(), self.name.to_owned());
             std::thread::spawn(move || {
-                let event = LiveEvent { pane, agent, at_ms: now_ms(), what };
+                let event = LiveEvent {
+                    pane,
+                    agent,
+                    at_ms: now_ms(),
+                    what,
+                };
                 let _ = tx.send(Msg::Asked(n, live::send(&socket, &event)));
             });
         }
@@ -594,7 +647,9 @@ impl Host {
             Some(AskReply::Deny) => &["reject_once", "reject_always"][..],
             Some(AskReply::Pass) | None => return,
         };
-        let Some(at) = self.asks.iter().position(|(m, _)| *m == n) else { return };
+        let Some(at) = self.asks.iter().position(|(m, _)| *m == n) else {
+            return;
+        };
         let options = &self.asks[at].1.options;
         let option = (pick.iter()).find_map(|kind| options.iter().position(|o| o["kind"] == *kind));
         self.settle(at, option, false);
@@ -603,14 +658,18 @@ impl Host {
     /// Settle the ask at `at` with its option `option` (none: cancelled);
     /// `here` when it was answered in the pane, not in gerdr.
     fn settle(&mut self, at: usize, option: Option<usize>, here: bool) {
-        let Some((_, asking)) = self.asks.remove(at) else { return };
+        let Some((_, asking)) = self.asks.remove(at) else {
+            return;
+        };
         let picked = option.and_then(|i| asking.options.get(i));
         let outcome = match picked.and_then(|o| o["optionId"].as_str()) {
             Some(id) => json!({"outcome": "selected", "optionId": id}),
             None => json!({"outcome": "cancelled"}),
         };
         self.reply(&asking.rpc, json!({"outcome": outcome}));
-        let said = picked.and_then(|o| o["name"].as_str()).unwrap_or("Cancelled");
+        let said = picked
+            .and_then(|o| o["name"].as_str())
+            .unwrap_or("Cancelled");
         self.screen.print(&format!("\x1b[2m  → {said}\x1b[0m\n"));
         if here {
             self.job(Job::Tell(What::AskGone { ask: asking.ask }));
@@ -637,7 +696,11 @@ impl Host {
                         && !self.asks.is_empty()
                     {
                         let option = (digit as usize).checked_sub(1);
-                        self.settle(0, option.filter(|&i| i < self.asks[0].1.options.len()), true);
+                        self.settle(
+                            0,
+                            option.filter(|&i| i < self.asks[0].1.options.len()),
+                            true,
+                        );
                         continue;
                     }
                     self.screen.input.push_str(&text);
@@ -680,14 +743,18 @@ impl Host {
             return;
         };
         if self.busy {
-            self.screen.print(&format!("\x1b[2m(queued) {line}\x1b[0m\n"));
+            self.screen
+                .print(&format!("\x1b[2m(queued) {line}\x1b[0m\n"));
             self.queue.push_back(line);
             return;
         }
         self.close_text();
         let id = self.next_id("u");
         self.log(json!({"id": id, "user": line}));
-        self.screen.print(&format!("\n\x1b[1m› {}\x1b[0m\n\n", line.replace('\n', "\n  ")));
+        self.screen.print(&format!(
+            "\n\x1b[1m› {}\x1b[0m\n\n",
+            line.replace('\n', "\n  ")
+        ));
         self.busy = true;
         self.plan_id = None;
         self.report("working");
@@ -723,7 +790,9 @@ impl Host {
     }
 
     fn next_mode(&mut self) {
-        let Some(session) = self.session.clone() else { return };
+        let Some(session) = self.session.clone() else {
+            return;
+        };
         let at = self.modes.iter().position(|(id, _)| *id == self.mode);
         let Some((next, _)) = self.modes.get(at.map_or(0, |i| (i + 1) % self.modes.len())) else {
             return;
@@ -743,14 +812,18 @@ impl Host {
     }
 
     fn switch_model(&mut self, want: &str) {
-        let Some(session) = self.session.clone() else { return };
+        let Some(session) = self.session.clone() else {
+            return;
+        };
         match pick_model(&self.models, want) {
             Some(id) => {
                 let id = id.to_owned();
                 let params = json!({"sessionId": session, "modelId": id});
                 self.request("session/set_model", params, Wait::Model(id));
             }
-            None => self.screen.print(&format!("\x1b[2mNo model {want}\x1b[0m\n")),
+            None => self
+                .screen
+                .print(&format!("\x1b[2mNo model {want}\x1b[0m\n")),
         }
     }
 
@@ -763,11 +836,15 @@ impl Host {
     }
 
     fn mode_name(&self) -> &str {
-        (self.modes.iter()).find(|(id, _)| *id == self.mode).map_or(&self.mode, |(_, name)| name)
+        (self.modes.iter())
+            .find(|(id, _)| *id == self.mode)
+            .map_or(&self.mode, |(_, name)| name)
     }
 
     fn model_name<'a>(&'a self, id: &'a str) -> &'a str {
-        (self.models.iter()).find(|(m, _)| m == id).map_or(id, |(_, name)| name)
+        (self.models.iter())
+            .find(|(m, _)| m == id)
+            .map_or(id, |(_, name)| name)
     }
 
     // What goes out.
@@ -781,7 +858,11 @@ impl Host {
         let _ = std::fs::create_dir_all(&self.dir);
         let path = log_path(&self.dir, id);
         let fresh = !path.is_file();
-        self.log = std::fs::OpenOptions::new().create(true).append(true).open(&path).ok();
+        self.log = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&path)
+            .ok();
         if self.log.is_none() {
             self.say(&format!("Couldn't write the chat's log {}", path.display()));
         }
@@ -825,7 +906,10 @@ impl Host {
         self.told = Instant::now();
         let Some(id) = &self.session else { return };
         let path = log_path(&self.dir, id).to_string_lossy().into_owned();
-        self.job(Job::Tell(What::Session { kind: "path".into(), value: path }));
+        self.job(Job::Tell(What::Session {
+            kind: "path".into(),
+            value: path,
+        }));
     }
 
     /// Tell herdr the agent is in `state`, with the session first so the
@@ -833,7 +917,10 @@ impl Host {
     fn report(&mut self, state: &'static str) {
         if let Some(id) = &self.session {
             let value = log_path(&self.dir, id).to_string_lossy().into_owned();
-            self.job(Job::Tell(What::Session { kind: "path".into(), value }));
+            self.job(Job::Tell(What::Session {
+                kind: "path".into(),
+                value,
+            }));
         }
         self.job(Job::Report(state));
     }
@@ -848,9 +935,16 @@ impl Host {
 /// The model of `models` (id, name) that `want` names: by id, by an id that
 /// goes on in brackets (`composer-2.5[fast=true]`), or by name.
 fn pick_model<'a>(models: &'a [(String, String)], want: &str) -> Option<&'a str> {
-    let by = |f: &dyn Fn(&(String, String)) -> bool| models.iter().find(|m| f(m)).map(|(id, _)| id.as_str());
+    let by = |f: &dyn Fn(&(String, String)) -> bool| {
+        models.iter().find(|m| f(m)).map(|(id, _)| id.as_str())
+    };
     by(&|(id, _)| id == want)
-        .or_else(|| by(&|(id, _)| id.strip_prefix(want).is_some_and(|rest| rest.starts_with('['))))
+        .or_else(|| {
+            by(&|(id, _)| {
+                id.strip_prefix(want)
+                    .is_some_and(|rest| rest.starts_with('['))
+            })
+        })
         .or_else(|| by(&|(_, name)| name.eq_ignore_ascii_case(want)))
 }
 
@@ -883,7 +977,8 @@ fn lines_in(path: &Path) -> u64 {
 }
 
 fn now_ms() -> i64 {
-    (std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)).map_or(0, |d| d.as_millis() as i64)
+    (std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH))
+        .map_or(0, |d| d.as_millis() as i64)
 }
 
 fn spawn_lines(out: impl Read + Send + 'static, tx: Sender<Msg>) {
@@ -929,7 +1024,9 @@ fn spawn_keys(tx: Sender<Msg>) {
 /// The thread that tells gerdr and herdr, in order; none outside a herdr
 /// pane.
 fn spawn_jobs(name: &'static str) -> Option<Sender<Job>> {
-    let pane = std::env::var("HERDR_PANE_ID").ok().filter(|p| !p.is_empty())?;
+    let pane = std::env::var("HERDR_PANE_ID")
+        .ok()
+        .filter(|p| !p.is_empty())?;
     let live = live::from_env();
     let (tx, rx) = mpsc::channel::<Job>();
     std::thread::spawn(move || {
@@ -961,8 +1058,19 @@ fn spawn_jobs(name: &'static str) -> Option<Sender<Job>> {
 /// `log`, resumed by `<name> --resume <id>`.
 fn report(name: &str, pane: &str, state: &str, log: Option<&str>) {
     let mut cmd = Command::new("herdr");
-    cmd.args(["pane", "report-agent", "--source", SOURCE, "--agent", name, "--state", state]);
-    let id = log.and_then(|l| Path::new(l).file_stem()).map(|s| s.to_string_lossy().into_owned());
+    cmd.args([
+        "pane",
+        "report-agent",
+        "--source",
+        SOURCE,
+        "--agent",
+        name,
+        "--state",
+        state,
+    ]);
+    let id = log
+        .and_then(|l| Path::new(l).file_stem())
+        .map(|s| s.to_string_lossy().into_owned());
     if let (Some(log), Some(id)) = (log, &id) {
         cmd.args(["--agent-session-id", id, "--agent-session-path", log]);
     }
@@ -970,7 +1078,11 @@ fn report(name: &str, pane: &str, state: &str, log: Option<&str>) {
     if let Some(id) = &id {
         cmd.args(["--", name, "--resume", id]);
     }
-    let _ = cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status();
+    let _ = cmd
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
 }
 
 // The pane.
@@ -1001,12 +1113,17 @@ const PASTE_END: &[u8] = b"\x1b[201~";
 
 impl Keys {
     fn feed(&mut self, bytes: &[u8]) -> Vec<Key> {
-        let mut bytes = std::mem::take(&mut self.rest).into_iter().chain(bytes.iter().copied()).collect::<Vec<_>>();
+        let mut bytes = std::mem::take(&mut self.rest)
+            .into_iter()
+            .chain(bytes.iter().copied())
+            .collect::<Vec<_>>();
         let mut keys = Vec::new();
         let mut text = Vec::new();
         let flush = |text: &mut Vec<u8>, keys: &mut Vec<Key>| {
             if !text.is_empty() {
-                keys.push(Key::Text(String::from_utf8_lossy(&std::mem::take(text)).into_owned()));
+                keys.push(Key::Text(
+                    String::from_utf8_lossy(&std::mem::take(text)).into_owned(),
+                ));
             }
         };
         let mut i = 0;
@@ -1014,15 +1131,26 @@ impl Keys {
             if self.pasting {
                 match find(&bytes[i..], PASTE_END) {
                     Some(at) => {
-                        text.extend(bytes[i..i + at].iter().map(|&b| if b == b'\r' { b'\n' } else { b }));
+                        text.extend(
+                            bytes[i..i + at]
+                                .iter()
+                                .map(|&b| if b == b'\r' { b'\n' } else { b }),
+                        );
                         i += at + PASTE_END.len();
                         self.pasting = false;
                     }
                     None => {
                         // The end mark may come cut: keep what could be its start.
-                        let keep = (1..PASTE_END.len()).rev().find(|&n| bytes.ends_with(&PASTE_END[..n])).unwrap_or(0);
+                        let keep = (1..PASTE_END.len())
+                            .rev()
+                            .find(|&n| bytes.ends_with(&PASTE_END[..n]))
+                            .unwrap_or(0);
                         let end = bytes.len() - keep;
-                        text.extend(bytes[i..end].iter().map(|&b| if b == b'\r' { b'\n' } else { b }));
+                        text.extend(
+                            bytes[i..end]
+                                .iter()
+                                .map(|&b| if b == b'\r' { b'\n' } else { b }),
+                        );
                         self.rest = bytes.split_off(end);
                         flush(&mut text, &mut keys);
                         return keys;
@@ -1051,9 +1179,8 @@ impl Keys {
                 }
                 // Another sequence: skipped to its last byte.
                 let len = match seq.get(1) {
-                    Some(b'[' | b'O') => {
-                        (seq[2..].iter().position(|c| (0x40..=0x7e).contains(c))).map_or(seq.len(), |p| p + 3)
-                    }
+                    Some(b'[' | b'O') => (seq[2..].iter().position(|c| (0x40..=0x7e).contains(c)))
+                        .map_or(seq.len(), |p| p + 3),
                     Some(_) => 2,
                     None => 1,
                 };
@@ -1101,7 +1228,14 @@ impl Screen {
     fn open() -> Self {
         let saved = raw_mode();
         let (rows, cols) = size();
-        let mut screen = Self { saved, rows, cols, status: String::new(), input: String::new(), at_start: true };
+        let mut screen = Self {
+            saved,
+            rows,
+            cols,
+            status: String::new(),
+            input: String::new(),
+            at_start: true,
+        };
         // Bracketed paste, the screen cleared, the chat's rows set apart.
         screen.write("\x1b[?2004h\x1b[2J");
         screen.region();
@@ -1117,6 +1251,10 @@ impl Screen {
     fn resized(&mut self) {
         let now = size();
         if now != (self.rows, self.cols) {
+            // The status and input rows where they were go: the chat's
+            // rows can't be drawn again, so its text stays as it is.
+            let (status, input) = (self.rows.saturating_sub(1).max(1), self.rows.max(1));
+            self.write(&format!("\x1b[{status};1H\x1b[2K\x1b[{input};1H\x1b[2K"));
             (self.rows, self.cols) = now;
             self.region();
         }
@@ -1205,10 +1343,26 @@ mod tests {
     fn its_command_line_is_the_tuis() {
         let args = |a: &[&str]| Args::parse(a.iter().map(|s| (*s).to_owned()));
         assert_eq!(
-            args(&["--trust", "--model", "composer-2.5", "--add-dir", "/x", "--", "do", "it"]),
-            Ok(Args { resume: None, model: Some("composer-2.5".into()), prompt: Some("do it".into()) })
+            args(&[
+                "--trust",
+                "--model",
+                "composer-2.5",
+                "--add-dir",
+                "/x",
+                "--",
+                "do",
+                "it"
+            ]),
+            Ok(Args {
+                resume: None,
+                model: Some("composer-2.5".into()),
+                prompt: Some("do it".into())
+            })
         );
-        assert_eq!(args(&["--resume", "abc"]).unwrap().resume.as_deref(), Some("abc"));
+        assert_eq!(
+            args(&["--resume", "abc"]).unwrap().resume.as_deref(),
+            Some("abc")
+        );
         assert!(args(&["--help"]).is_err());
     }
 
@@ -1219,22 +1373,34 @@ mod tests {
         assert_eq!(got, vec![Key::Text("one\ntwo".into())]);
         let got = keys.feed(b"1~\r\x1b[Z\x1b");
         assert_eq!(got, vec![Key::Enter, Key::ShiftTab, Key::Esc]);
-        assert_eq!(keys.feed(b"h\x1b[Ai\x7f\x03"), vec![
-            Key::Text("h".into()),
-            Key::Text("i".into()),
-            Key::Back,
-            Key::CtrlC
-        ]);
+        assert_eq!(
+            keys.feed(b"h\x1b[Ai\x7f\x03"),
+            vec![
+                Key::Text("h".into()),
+                Key::Text("i".into()),
+                Key::Back,
+                Key::CtrlC
+            ]
+        );
     }
 
     #[test]
     fn a_model_is_picked_by_id_its_base_or_its_name() {
         let models = vec![
-            ("composer-2.5[fast=true]".to_owned(), "composer-2.5".to_owned()),
+            (
+                "composer-2.5[fast=true]".to_owned(),
+                "composer-2.5".to_owned(),
+            ),
             ("default[]".to_owned(), "Auto".to_owned()),
         ];
-        assert_eq!(pick_model(&models, "composer-2.5[fast=true]"), Some("composer-2.5[fast=true]"));
-        assert_eq!(pick_model(&models, "composer-2.5"), Some("composer-2.5[fast=true]"));
+        assert_eq!(
+            pick_model(&models, "composer-2.5[fast=true]"),
+            Some("composer-2.5[fast=true]")
+        );
+        assert_eq!(
+            pick_model(&models, "composer-2.5"),
+            Some("composer-2.5[fast=true]")
+        );
         assert_eq!(pick_model(&models, "auto"), Some("default[]"));
         assert_eq!(pick_model(&models, "gpt"), None);
     }
@@ -1243,7 +1409,8 @@ mod tests {
     fn a_tools_output_is_its_text_else_its_raw_output() {
         let update = json!({"rawOutput": {"exitCode": 0, "stdout": "a.txt\n", "stderr": ""}});
         assert_eq!(out_text(&update).as_deref(), Some("a.txt\n"));
-        let update = json!({"content": [{"type": "content", "content": {"type": "text", "text": "hi"}}]});
+        let update =
+            json!({"content": [{"type": "content", "content": {"type": "text", "text": "hi"}}]});
         assert_eq!(out_text(&update).as_deref(), Some("hi"));
     }
 }

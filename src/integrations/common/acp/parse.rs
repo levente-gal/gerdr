@@ -10,7 +10,9 @@ use crate::{
     chat::{Item, ToolOut},
     integrations::{
         Parser,
-        common::build::{Builder, INTERRUPTED, arg_gist, cap, capped, change, input_text, plan_item},
+        common::build::{
+            Builder, INTERRUPTED, arg_gist, cap, capped, change, input_text, plan_item,
+        },
     },
     md_blocks,
 };
@@ -114,9 +116,11 @@ fn tool(id: String, tool: &Value) -> Item {
         id,
         name: tool_name(tool["kind"].as_str().unwrap_or_default(), title),
         gist,
-        input: (input.as_object().is_some_and(|o| !o.is_empty()))
-            .then(|| input_text(input))
-            .unwrap_or_default(),
+        input: if input.as_object().is_some_and(|o| !o.is_empty()) {
+            input_text(input)
+        } else {
+            String::new()
+        },
         output,
     }
 }
@@ -154,7 +158,11 @@ fn file_text(text: &str) -> &str {
 fn plan_md(entries: &[Value]) -> String {
     (entries.iter())
         .map(|e| {
-            let done = if e["status"].as_str() == Some("completed") { "x" } else { " " };
+            let done = if e["status"].as_str() == Some("completed") {
+                "x"
+            } else {
+                " "
+            };
             format!("- [{done}] {}", e["content"].as_str().unwrap_or_default())
         })
         .collect::<Vec<_>>()
@@ -191,19 +199,33 @@ mod tests {
         ]);
         assert_eq!(items.len(), 3);
         assert!(matches!(&items[0], Item::User { text, .. } if text == "make b.txt"));
-        let Item::Assistant { blocks, .. } = &items[1] else { panic!("{:?}", items[1]) };
+        let Item::Assistant { blocks, .. } = &items[1] else {
+            panic!("{:?}", items[1])
+        };
         assert_eq!(*blocks, Arc::new(md_blocks::blocks("I'll make it.")));
-        let Item::Tool { name, gist, output, .. } = &items[2] else { panic!("{:?}", items[2]) };
+        let Item::Tool {
+            name, gist, output, ..
+        } = &items[2]
+        else {
+            panic!("{:?}", items[2])
+        };
         assert_eq!((name.as_str(), gist.as_str()), ("Shell", "ls -la"));
-        assert_eq!(output.as_ref().map(|o| (o.text.as_str(), o.failed)), Some(("a.txt", false)));
+        assert_eq!(
+            output.as_ref().map(|o| (o.text.as_str(), o.failed)),
+            Some(("a.txt", false))
+        );
     }
 
     #[test]
     fn a_new_file_cursor_wrote_is_an_edit_of_its_lines() {
-        let items = read(&[json!({"at": 1, "id": "t1", "tool": {"title": "Edit", "kind": "edit",
+        let items = read(&[
+            json!({"at": 1, "id": "t1", "tool": {"title": "Edit", "kind": "edit",
             "status": "completed", "diff": [{"path": "/w/b.txt", "old": "-- /dev/null",
-            "new": "++ b//w/b.txt\nbye"}]}})]);
-        let Item::Edit { path, diff, .. } = &items[0] else { panic!("{:?}", items[0]) };
+            "new": "++ b//w/b.txt\nbye"}]}}),
+        ]);
+        let Item::Edit { path, diff, .. } = &items[0] else {
+            panic!("{:?}", items[0])
+        };
         assert_eq!(path, "/w/b.txt");
         assert_eq!(*diff, change("", "bye"));
     }
@@ -216,7 +238,9 @@ mod tests {
             json!({"at": 2, "id": "x1", "stop": "cancelled"}),
             json!({"at": 3, "model": "composer-2.5"}),
         ]);
-        let Item::Plan { text, .. } = &items[0] else { panic!("{:?}", items[0]) };
+        let Item::Plan { text, .. } = &items[0] else {
+            panic!("{:?}", items[0])
+        };
         assert_eq!(text, "- [x] Read\n- [ ] Write");
         assert!(matches!(&items[1], Item::Note { text, .. } if text == INTERRUPTED));
     }

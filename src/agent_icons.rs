@@ -63,7 +63,7 @@ impl AgentIcon {
         match id.as_str() {
             "claude" | "claudecode" => Self::Claude,
             "codex" | "openaicodex" | "codexcli" => Self::Codex,
-            "cursor" | "cursoragent" | "cursorcli" => Self::Cursor,
+            "cursor" | "cursoragent" | "cursorcli" | "cursoracp" => Self::Cursor,
             "opencode" => Self::OpenCode,
             "copilot" | "githubcopilot" | "copilotcli" => Self::Copilot,
             "amp" | "ampcode" => Self::Amp,

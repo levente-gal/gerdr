@@ -69,7 +69,9 @@ impl Integration for CursorAcp {
     ) -> Result<Option<Found>, String> {
         let Some(id) = id else { return Ok(None) };
         let path = acp::log_path(&Self::logs(homes), id);
-        Ok(path.is_file().then(|| found(self.kind(), id, path, Form::Lines)))
+        Ok(path
+            .is_file()
+            .then(|| found(self.kind(), id, path, Form::Lines)))
     }
 
     fn transcript_at(&self, path: &str, homes: &Homes) -> Option<PathBuf> {
@@ -178,7 +180,10 @@ mod tests {
         };
         let got = CursorAcp.find(&homes, &chat, Some("s1"), &HashSet::new(), Span::of(0));
         assert_eq!(got.unwrap().map(|f| f.main), Some(log.clone()));
-        assert_eq!(CursorAcp.transcript_at(&log.to_string_lossy(), &homes), Some(log));
+        assert_eq!(
+            CursorAcp.transcript_at(&log.to_string_lossy(), &homes),
+            Some(log)
+        );
         assert_eq!(CursorAcp.transcript_at("/elsewhere/s1.jsonl", &homes), None);
         assert_eq!(AgentKind::of("cursor-acp"), AgentKind::CursorAcp);
         assert_eq!(AgentKind::of("cursor"), AgentKind::Cursor);
