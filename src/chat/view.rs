@@ -2128,16 +2128,17 @@ impl Gerdr {
         if (sides.iter()).any(|side| side.state == SideState::Answering) {
             return Err("its agent is still answering a side question".into());
         }
+        self.send_to_agent(pane_id, line)
+    }
+
+    /// The side question `line` asks pane `pane_id`'s agent, if it is one
+    /// and the agent's side panel can be read, with the agent's kind.
+    fn side_asked<'a>(&self, pane_id: &str, line: &'a str) -> Option<(AgentKind, &'a str)> {
         let kind = (self.session.agents.iter())
             .find(|a| a.pane_id == pane_id)
             .and_then(super::source::kind)
-            .filter(|kind| caps(*kind).side);
-        let question = btw::question(line).filter(|_| kind.is_some());
-        self.send_to_agent(pane_id, line)?;
-        if let (Some(question), Some(kind)) = (question, kind) {
-            self.ask_side(pane_id, kind, question);
-        }
-        Ok(())
+            .filter(|kind| caps(*kind).side)?;
+        Some((kind, btw::question(line)?))
     }
 
     /// Follow side question `question`, just sent to pane `pane_id`'s agent
@@ -2319,13 +2320,36 @@ impl Gerdr {
         then: LineFor,
         sent: Result<(), String>,
     ) {
+        let side = matches!(then, LineFor::Chat)
+            .then(|| self.side_asked(&pane_id, &line))
+            .flatten();
         let Err(why) = sent else {
             if let Some(herdr) = self.session.herdr.as_mut() {
                 herdr.watch_line(&pane_id, &line);
             }
+            if let LineFor::Logged {
+                project,
+                slug,
+                done,
+                ..
+            } = then
+            {
+                self.log_line_went(&project, &slug, done);
+            }
+            // Followed once typed: its panel can't show before.
+            if let Some((kind, question)) = side {
+                self.ask_side(&pane_id, kind, question);
+            }
             return;
         };
         tracing::warn!("a line to the agent in pane {pane_id}: {why}");
+        // Said on its row too, which the phone shows when it asked.
+        if let Some((_, question)) = side {
+            let mut failed = Side::new(question, crate::ai_work::now_ms());
+            failed.state = SideState::Failed(format!("Couldn't type it to the agent: {why}"));
+            (self.chats.sides.entry(pane_id.clone()).or_default()).push(failed);
+            self.chat_put_sides(&pane_id);
+        }
         match then {
             // Its words aren't lost: back in its chat's draft, if that is empty.
             LineFor::Chat => {
@@ -2335,9 +2359,23 @@ impl Gerdr {
                 }
             }
             LineFor::Told(told) => self.told_failed(&told, crate::ai_work::Via::Pane, &why),
+            LineFor::Logged {
+                project,
+                slug,
+                failed,
+                ..
+            } => self.log_line_went(&project, &slug, format!("{failed}: {why}")),
             LineFor::Other => {}
         }
         self.show_error(format!("Couldn't type to the agent: {why}"));
+    }
+
+    /// Log `what` with feature `slug` of `project`, if it is still there.
+    fn log_line_went(&mut self, project: &str, slug: &str, what: String) {
+        if let Some(f) = self.feature_mut(project, slug) {
+            f.log(crate::feature::now(), what);
+            self.save_feature(project, slug);
+        }
     }
 
     /// The model or effort menu pane `pane_id`'s agent of `kind` shows on
@@ -3307,6 +3345,14 @@ pub(crate) enum LineFor {
     Chat,
     /// A line to a feature's stage agent: kept as not told with its AI work.
     Told(Box<crate::agent_tell::Told>),
+    /// A line whose going is logged with feature `slug` of `project`:
+    /// `done` once typed, else `failed` and why.
+    Logged {
+        project: String,
+        slug: String,
+        done: String,
+        failed: String,
+    },
     Other,
 }
 

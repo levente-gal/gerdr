@@ -3408,7 +3408,18 @@ impl Gerdr {
                     r.questions(&data).display()
                 )
             };
-            let sent = self.type_to_agent(&pane, &text, crate::chat::LineFor::Other);
+            let done = match r.planning {
+                true => "Conflicts agent nudged: no plan",
+                false => "Conflicts agent nudged: the merge isn't committed",
+            };
+            // Logged once typed, or once it couldn't be.
+            let then = crate::chat::LineFor::Logged {
+                project: project.to_owned(),
+                slug: slug.clone(),
+                done: done.to_owned(),
+                failed: "Conflicts agent couldn't be nudged".to_owned(),
+            };
+            let sent = self.type_to_agent(&pane, &text, then);
             let Some(f) = self.feature_mut(project, &slug) else {
                 continue;
             };
@@ -3417,15 +3428,13 @@ impl Gerdr {
             };
             // Once, sent or not: a failure isn't tried again every round.
             going.nudged = true;
-            let what = match sent {
-                Ok(()) if r.planning => "Conflicts agent nudged: no plan".to_owned(),
-                Ok(()) => "Conflicts agent nudged: the merge isn't committed".to_owned(),
-                Err(err) => {
-                    tracing::warn!("nudging the conflicts agent of {project}/{slug}: {err}");
-                    format!("Conflicts agent couldn't be nudged: {err}")
-                }
-            };
-            f.log(feature::now(), what);
+            if let Err(err) = sent {
+                tracing::warn!("nudging the conflicts agent of {project}/{slug}: {err}");
+                f.log(
+                    feature::now(),
+                    format!("Conflicts agent couldn't be nudged: {err}"),
+                );
+            }
             self.save_feature(project, &slug);
         }
     }
