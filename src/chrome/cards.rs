@@ -44,6 +44,23 @@ pub(super) fn card_frame(c: &mut Canvas, rect: Rect, scale: f64, p: &Palette) {
     );
 }
 
+/// A frame round a group of rows on `c` at `rect`: a card's hairline with no
+/// ground of its own, so its rows light under the pointer as on the page.
+pub(super) fn group_frame(c: &mut Canvas, rect: Rect, scale: f64, p: &Palette) {
+    let s = scale as f32;
+    let (x, y, w, h) = rect_px(rect, scale);
+    let b = (CARD_BORDER * s).round().max(1.0);
+    c.rounded(x, y, w, h, CARD_RADIUS * s, p.border_variant);
+    c.rounded(
+        x + b,
+        y + b,
+        w - 2.0 * b,
+        h - 2.0 * b,
+        CARD_RADIUS * s - b,
+        p.elevated,
+    );
+}
+
 /// The ground of the card of something that waits on the user.
 pub(super) fn waits_ground(p: &Palette) -> Rgb {
     mix(p.background, p.warning, WAITS_TINT)

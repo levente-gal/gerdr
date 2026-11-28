@@ -1642,6 +1642,30 @@ fn rails(items: &[(i32, Rc<Laid>)]) -> Vec<Rect> {
     lines
 }
 
+/// The frames of the open subagents in `items` (each row's top in the list
+/// and its layout), in the column's coordinates: round each one's head and
+/// the rows nested deeper than it, as far as a row picked or hovered
+/// lights, and its hairline just outside that.
+fn groups(items: &[(i32, Rc<Laid>)]) -> Vec<Rect> {
+    let left = |laid: &Laid| (laid.bits.iter()).map(|(r, _)| r.loc.x).min();
+    let mut frames = Vec::new();
+    for (i, (y, laid)) in items.iter().enumerate() {
+        let Some((x, w)) = (laid.bits.iter())
+            .find(|(_, bit)| *bit == Bit::Group)
+            .map(|(r, _)| (r.loc.x, r.size.w))
+        else {
+            continue;
+        };
+        let deeper = (items[i + 1..].iter())
+            .take_while(|(_, next)| left(next).is_some_and(|l| l > x))
+            .last();
+        let end = deeper.map_or(y + laid.h, |(ny, next)| ny + next.h);
+        let (out, line) = (ROW_INSET + 1, STEP_GAP / 2 + 1);
+        frames.push(rect(x - out, y - line, w + 2 * out, end - y + 2 * line));
+    }
+    frames
+}
+
 /// How high the "Earlier messages" row above the items is, with its gap:
 /// none when the transcript was read from its start.
 fn earlier_h(view: &ChatView) -> i32 {
@@ -2015,6 +2039,9 @@ enum Bit {
     Fold(bool),
     /// A step's node on the turn's rail, in the fold mark's place.
     Node(NodeMark),
+    /// Where an open subagent's frame starts, round its head and the rows
+    /// nested under it: across the row, no height.
+    Group,
     /// One line, cut short with "…" where its place ends (L5).
     Label {
         text: String,
@@ -2583,7 +2610,11 @@ fn lay(
                 mono: false,
                 node: true,
             });
-            // Open, its own rows follow it in the list (`rows::rows`).
+            // Open, its own rows follow it in the list (`rows::rows`),
+            // framed with it.
+            if open {
+                l.put(rect(x, 0, cw, 0), Bit::Group);
+            }
         }
         Item::Note { text, .. } => {
             let line = text.lines().next().unwrap_or_default();
@@ -2793,6 +2824,12 @@ impl Painter {
                     self.row_highlight(c, row, (false, hover), scale, p);
                     let (words, mark) = earlier_words(reading);
                     self.centered(c, words, font_size(), row, scale, mark.color(p));
+                }
+                // An open subagent's frame, under its rows' grounds.
+                let at = Point::from((parts.column.0 - r.loc.x, list.loc.y - top));
+                for frame in groups(&items) {
+                    let frame = Rectangle::new(frame.loc + at, frame.size);
+                    cards::group_frame(c, frame, scale, p);
                 }
                 for i in in_view(&items, top, list.size.h) {
                     let (y, laid) = &items[i];
@@ -3210,7 +3247,11 @@ impl Painter {
             }
             Bit::Node(NodeMark::Ok) => status_dot(c, centred_dot(rect), Dot::Unknown, scale, p),
             Bit::Node(NodeMark::Failed) => status_dot(c, centred_dot(rect), Dot::Failed, scale, p),
-            Bit::Running | Bit::Node(NodeMark::Running) | Bit::Spinner | Bit::Clock => {}
+            Bit::Running
+            | Bit::Node(NodeMark::Running)
+            | Bit::Group
+            | Bit::Spinner
+            | Bit::Clock => {}
             Bit::Picked => self.row_highlight(c, rect, (true, 0.0), scale, p),
             Bit::Check => icon_sdf(c, rect, scale, p.success, |x, y| check(x, y, s)),
             Bit::Radio(on) => _ = self.radio(c, rect, *on, scale, p),
@@ -4280,6 +4321,15 @@ pub(super) mod tests {
             .find_map(|(r, b)| matches!(b, Bit::Node(_)).then_some(r.loc.x))
             .unwrap();
         assert_eq!(node, NEST);
+        // One frame round the card and the rows under it.
+        let frames = groups(&shown);
+        assert_eq!(frames.len(), 1, "{frames:?}");
+        let (top, bottom) = (frames[0].loc.y, frames[0].loc.y + frames[0].size.h);
+        assert!(top < shown[0].0 && bottom > shown[2].0 + shown[2].1.h);
+        // Folded, none.
+        let mut folded = v.clone();
+        folded.unfolded.clear();
+        assert!(groups(&stacked(&folded, parts(&folded).column.1).0).is_empty());
     }
 
     /// A turn's steps hang on one rail from node to node; words at their
