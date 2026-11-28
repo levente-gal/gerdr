@@ -499,6 +499,27 @@ impl Host {
         self.status("idle");
     }
 
+    /// The slash commands offered here, for gerdr's `/` menu
+    /// (`acp::commands`).
+    fn keep_commands(&self, offered: &Value) {
+        let listed: Vec<(String, String)> = (offered.as_array().into_iter().flatten())
+            .filter_map(|c| {
+                let about = c["description"].as_str().unwrap_or_default();
+                Some((c["name"].as_str()?.to_owned(), about.to_owned()))
+            })
+            .collect();
+        let mut kept = super::kept_commands(&self.dir);
+        let cwd = self.cwd.to_string_lossy().into_owned();
+        if kept.get(&cwd) == Some(&listed) {
+            return;
+        }
+        kept.insert(cwd, listed);
+        let _ = std::fs::create_dir_all(&self.dir);
+        if let Ok(text) = serde_json::to_string(&kept) {
+            let _ = std::fs::write(super::commands_path(&self.dir), text);
+        }
+    }
+
     /// The models offered, for gerdr's pickers (`acp::models`).
     fn keep_models(&self) {
         if self.models.is_empty() {
@@ -544,6 +565,7 @@ impl Host {
                 };
                 self.log(json!({"id": id, "plan": update["entries"]}));
             }
+            "available_commands_update" => self.keep_commands(&update["availableCommands"]),
             "session_info_update" => {
                 // The pane's title: herdr and gerdr name the chat by it.
                 if let Some(title) = update["title"].as_str() {

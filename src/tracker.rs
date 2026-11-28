@@ -105,9 +105,16 @@ impl Conn<'_> {
         }
     }
 
-    /// File an issue `title` with `body` and `labels`: GitHub's labels made
-    /// first where missing; Linear's must be there.
-    pub fn file(&self, title: &str, body: &str, labels: &[&str]) -> Result<Filed, String> {
+    /// File an issue `title` with `body` and `labels`, assigned to me when
+    /// `mine`: GitHub's labels made first where missing; Linear's must be
+    /// there.
+    pub fn file(
+        &self,
+        title: &str,
+        body: &str,
+        labels: &[&str],
+        mine: bool,
+    ) -> Result<Filed, String> {
         match self.tracker {
             Tracker::GitHub { host, slug } => {
                 let repo = gh::repo(host, slug);
@@ -118,7 +125,10 @@ impl Conn<'_> {
                 {
                     ci::gh_text(self.root, &strs(&gh::label(&repo, label)))?;
                 }
-                let url = ci::gh_text(self.root, &strs(&gh::file(&repo, title, body, labels)))?;
+                let url = ci::gh_text(
+                    self.root,
+                    &strs(&gh::file(&repo, title, body, labels, mine)),
+                )?;
                 let key = url
                     .rsplit('/')
                     .next()
@@ -132,13 +142,13 @@ impl Conn<'_> {
             }
             Tracker::Linear { team } => {
                 let asked = self.post(&linear::file_ask(team, labels))?;
-                let (team_id, label_ids) = linear::file_answer(&asked, team, labels)?;
-                linear::filed(&self.post(&linear::file(&team_id, title, body, &label_ids))?)
+                let (team_id, label_ids, me) = linear::file_answer(&asked, team, labels)?;
+                let me = mine.then_some(me.as_str());
+                linear::filed(&self.post(&linear::file(&team_id, title, body, &label_ids, me))?)
             }
         }
     }
 
-    #[allow(dead_code)] // shortcut: used once proposals file issues (item 8 Inc 4–5); drop then.
     /// The newest issue labelled `label`, open or closed: the last
     /// umbrella of a run; `None` before any.
     pub fn last(&self, label: &str) -> Result<Option<Filed>, String> {
@@ -284,17 +294,19 @@ mod gh {
         args(&["label", "create", name, "--repo", repo])
     }
 
-    pub fn file(repo: &str, title: &str, body: &str, labels: &[&str]) -> Vec<String> {
+    pub fn file(repo: &str, title: &str, body: &str, labels: &[&str], mine: bool) -> Vec<String> {
         let mut all = args(&[
             "issue", "create", "--repo", repo, "--title", title, "--body", body,
         ]);
+        if mine {
+            all.extend(args(&["--assignee", "@me"]));
+        }
         for label in labels {
             all.extend(args(&["--label", label]));
         }
         all
     }
 
-    #[allow(dead_code)] // shortcut: used once proposals file issues (item 8 Inc 4–5); drop then.
     pub fn labelled(repo: &str, label: &str) -> Vec<String> {
         args(&[
             "issue",
@@ -330,7 +342,6 @@ mod gh {
         pub login: String,
     }
 
-    #[allow(dead_code)] // shortcut: used once proposals file issues (item 8 Inc 4–5); drop then.
     #[derive(Deserialize)]
     #[serde(rename_all = "camelCase")]
     pub struct Listed {
@@ -509,19 +520,19 @@ mod linear {
 
     pub fn file_ask(team: &str, labels: &[&str]) -> String {
         body(
-            "query($team:String!,$labels:[String!]){teams(filter:{key:{eq:$team}}){nodes{id}} \
+            "query($team:String!,$labels:[String!]){viewer{id} teams(filter:{key:{eq:$team}}){nodes{id}} \
              issueLabels(filter:{name:{in:$labels}}){nodes{id name}}}",
             json!({ "team": team, "labels": labels }),
         )
     }
 
-    /// Out of `file_ask`'s answer: the team's id and the labels' ids, each
-    /// label there.
+    /// Out of `file_ask`'s answer: the team's id, the labels' ids, each
+    /// label there, and my id.
     pub fn file_answer(
         json: &str,
         team: &str,
         labels: &[&str],
-    ) -> Result<(String, Vec<String>), String> {
+    ) -> Result<(String, Vec<String>, String), String> {
         #[derive(Deserialize)]
         struct Label {
             id: String,
@@ -530,6 +541,7 @@ mod linear {
         #[derive(Deserialize)]
         #[serde(rename_all = "camelCase")]
         struct Data {
+            viewer: Id,
             teams: issues::Nodes<Id>,
             issue_labels: issues::Nodes<Label>,
         }
@@ -547,14 +559,22 @@ mod linear {
                     .clone(),
             );
         }
-        Ok((team_id, ids))
+        Ok((team_id, ids, data.viewer.id))
     }
 
-    pub fn file(team_id: &str, title: &str, body_text: &str, labels: &[String]) -> String {
+    pub fn file(
+        team_id: &str,
+        title: &str,
+        body_text: &str,
+        labels: &[String],
+        assignee: Option<&str>,
+    ) -> String {
         body(
-            "mutation($team:String!,$title:String!,$body:String!,$labels:[String!]){issueCreate(\
-             input:{teamId:$team,title:$title,description:$body,labelIds:$labels}){issue{identifier url}}}",
-            json!({ "team": team_id, "title": title, "body": body_text, "labels": labels }),
+            "mutation($team:String!,$title:String!,$body:String!,$labels:[String!],$me:String){\
+             issueCreate(input:{teamId:$team,title:$title,description:$body,labelIds:$labels,\
+             assigneeId:$me}){issue{identifier url}}}",
+            json!({ "team": team_id, "title": title, "body": body_text, "labels": labels,
+                    "me": assignee }),
         )
     }
 
@@ -582,7 +602,6 @@ mod linear {
         })
     }
 
-    #[allow(dead_code)] // shortcut: used once proposals file issues (item 8 Inc 4–5); drop then.
     pub fn labelled(team: &str, label: &str) -> String {
         body(
             "query($team:String!,$label:String!){issues(first:20,filter:{team:{key:{eq:$team}},\
@@ -591,7 +610,6 @@ mod linear {
         )
     }
 
-    #[allow(dead_code)] // shortcut: used once proposals file issues (item 8 Inc 4–5); drop then.
     pub fn labelled_answer(json: &str) -> Result<Vec<Filed>, String> {
         #[derive(Deserialize)]
         #[serde(rename_all = "camelCase")]
@@ -657,9 +675,13 @@ mod tests {
             "issue edit 12 --repo o/r --add-assignee @me --add-label in-progress"
         );
         // The body is one argument, however many lines it has.
-        let file = gh::file("o/r", "Make X deep", "line 1\nline 2", &["a", "b"]);
+        let file = gh::file("o/r", "Make X deep", "line 1\nline 2", &["a", "b"], false);
         assert!(file.contains(&"line 1\nline 2".to_owned()));
         assert!(file.ends_with(&["--label".into(), "a".into(), "--label".into(), "b".into()]));
+        assert!(!file.contains(&"--assignee".to_owned()));
+        // An umbrella is filed assigned to whoever ran it.
+        let mine = gh::file("o/r", "Retro", "b", &[], true).join(" ");
+        assert!(mine.ends_with("--assignee @me"), "{mine}");
         assert_eq!(gh::me("github.com"), ["api", "user"]);
         assert_eq!(gh::me("ghe.x"), ["api", "user", "--hostname", "ghe.x"]);
         assert!(
@@ -717,8 +739,13 @@ mod tests {
         );
         // A title with quotes stays a value, never part of the query.
         let file: Value =
-            serde_json::from_str(&linear::file("t1", "Say \"hi\"", "b", &["l1".into()])).unwrap();
+            serde_json::from_str(&linear::file("t1", "Say \"hi\"", "b", &["l1".into()], None))
+                .unwrap();
         assert_eq!(file["variables"]["title"], "Say \"hi\"");
+        assert_eq!(file["variables"]["me"], Value::Null);
+        let mine: Value =
+            serde_json::from_str(&linear::file("t1", "T", "b", &[], Some("u1"))).unwrap();
+        assert_eq!(mine["variables"]["me"], "u1");
         assert!(!file["query"].as_str().unwrap().contains("hi"));
     }
 
@@ -741,10 +768,10 @@ mod tests {
                 .unwrap_err()
                 .contains("ENG")
         );
-        let ask = r#"{"data":{"teams":{"nodes":[{"id":"t1"}]},"issueLabels":{"nodes":[{"id":"l1","name":"a"}]}}}"#;
+        let ask = r#"{"data":{"viewer":{"id":"u1"},"teams":{"nodes":[{"id":"t1"}]},"issueLabels":{"nodes":[{"id":"l1","name":"a"}]}}}"#;
         assert_eq!(
             linear::file_answer(ask, "ENG", &["a"]),
-            Ok(("t1".into(), vec!["l1".into()]))
+            Ok(("t1".into(), vec!["l1".into()], "u1".into()))
         );
         assert!(
             linear::file_answer(ask, "ENG", &["a", "b"])

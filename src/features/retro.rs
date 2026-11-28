@@ -18,7 +18,8 @@ pub(crate) const NONE_YET: &str = "No retro yet: press Retro on the feature's Sh
 /// Why a retro made into a feature, or filed as issues, can't change.
 const MADE: &str = "This retro is a feature or issues already";
 
-/// Whether `feature`'s retro was approved: made into a feature or filed.
+/// Whether `feature`'s retro was approved: made into a feature or filed,
+/// all or some of it.
 fn approved(feature: &Feature) -> bool {
     feature.retro_into.is_some() || !feature.retro_filed.is_empty()
 }
@@ -117,12 +118,18 @@ impl Gerdr {
         let Some(feature) = self.feature(project, slug).cloned() else {
             return self.show_warning("That feature is gone".into());
         };
-        if approved(&feature) {
+        if feature.retro_into.is_some() {
             return self.show_warning(MADE.into());
         }
         let Some(proposals) = self.retro_proposals(project, slug) else {
             return;
         };
+        // Some filed before one failed: the rest are filed, the rest only.
+        match proposals::unfiled(feature.retro_filed.len(), proposals.len()) {
+            None => return self.show_warning(MADE.into()),
+            Some(true) => return self.file_retro(project, slug),
+            Some(false) => {}
+        }
         let team = match crate::team::read(&feature.root) {
             Ok(team) => team,
             Err(why) => return self.show_warning(why),
@@ -175,9 +182,11 @@ impl Gerdr {
         let Some(feature) = self.feature(project, slug).cloned() else {
             return self.show_warning("That feature is gone".into());
         };
-        let Some(proposals) = self.retro_proposals(project, slug) else {
+        let Some(mut proposals) = self.retro_proposals(project, slug) else {
             return;
         };
+        // Those filed already, before one failed, aren't filed again.
+        proposals.drain(..feature.retro_filed.len().min(proposals.len()));
         let linear = self.inbox.linear.clone();
         let footer = format!(
             "From the retro of feature \u{201c}{}\u{201d} (gerdr).",
@@ -204,7 +213,8 @@ impl Gerdr {
     }
 
     /// Feature `slug`'s retro's proposals were filed, all or up to the one
-    /// that failed: kept, said, and its review closed once all went.
+    /// that failed: kept, after those filed before, said, and its review
+    /// closed once all went.
     pub(super) fn retro_filed(
         &mut self,
         project: &str,
@@ -221,9 +231,7 @@ impl Gerdr {
                     format!("Retro proposal filed as {} ({})", one.key, one.url),
                 );
             }
-            if failed.is_none() {
-                f.retro_filed = keys.clone();
-            }
+            f.retro_filed.extend(keys.iter().cloned());
             self.save_feature(project, slug);
         }
         match failed {
@@ -238,7 +246,7 @@ impl Gerdr {
                 self.show_warning(format!("Couldn't file the retro's proposals: {why}"))
             }
             Some(why) => self.show_warning(format!(
-                "Filed {}, then couldn't file the rest: {why}",
+                "Filed {}, then couldn't file the rest: {why}. Approve files the rest",
                 keys.join(", ")
             )),
         }
@@ -465,10 +473,8 @@ impl Gerdr {
 
 /// File each of `proposals` as an issue on the tracker of the team of
 /// project home `home`, its body ending with `footer`: those filed, and
-/// why it stopped if it did. Blocks.
-// shortcut: stops at the first that fails and files all again when asked
-// again, so a retry after a half failure files the first ones twice; keep
-// the filed ones per proposal if that bites.
+/// why it stopped if it did: its caller keeps those filed and passes only
+/// the rest when asked again. Blocks.
 pub(crate) fn file_proposals(
     home: &Path,
     linear: Option<&crate::config::Linear>,
@@ -488,7 +494,7 @@ pub(crate) fn file_proposals(
     let mut filed = Vec::new();
     for p in proposals {
         let body = p.issue_body(footer);
-        match conn.file(&p.title, &body, &[team.ready_label.as_str()]) {
+        match conn.file(&p.title, &body, &[team.ready_label.as_str()], false) {
             Ok(one) => filed.push(one),
             Err(why) => return (filed, Some(why)),
         }

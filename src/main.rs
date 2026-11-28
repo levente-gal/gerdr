@@ -7241,17 +7241,20 @@ pub fn home_dir() -> Option<PathBuf> {
     std::env::var_os("HOME").map(PathBuf::from)
 }
 
-/// Puts the user's bin folders (`~/.local/bin`, `~/.cargo/bin`) on `PATH`
-/// when they are missing: started from an app launcher, gerdr gets the
-/// session's bare `PATH`, where herdr and Zed are not found, and so would
-/// every app it starts.
+/// Puts the user's bin folders (`~/.local/bin`, `~/.cargo/bin`, mise's
+/// shims) on `PATH` when they are missing: started from an app launcher,
+/// gerdr gets the session's bare `PATH`, where herdr, Zed and agent CLIs
+/// installed by mise are not found, and so would every app it starts.
 fn extend_path() {
     let Some(home) = home_dir() else { return };
     let path = std::env::var_os("PATH").unwrap_or_default();
     let mut dirs: Vec<PathBuf> = std::env::split_paths(&path).collect();
-    let missing: Vec<PathBuf> = [".local/bin", ".cargo/bin"]
-        .map(|d| home.join(d))
+    let mise = (std::env::var_os("MISE_DATA_DIR").map(PathBuf::from))
+        .or_else(|| std::env::var_os("XDG_DATA_HOME").map(|d| PathBuf::from(d).join("mise")))
+        .unwrap_or_else(|| home.join(".local/share/mise"));
+    let missing: Vec<PathBuf> = [home.join(".local/bin"), home.join(".cargo/bin")]
         .into_iter()
+        .chain(Some(mise.join("shims")).filter(|d| d.is_dir()))
         .filter(|d| !dirs.contains(d))
         .collect();
     if missing.is_empty() {

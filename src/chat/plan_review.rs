@@ -104,14 +104,25 @@ fn plan_text<'a>(chat: &'a PaneChat, item_id: &str) -> Option<&'a str> {
     })
 }
 
-/// Whether `chat`'s agent waits on the plan of item `item_id`: a plan ask
-/// shows, and that plan is the chat's last.
+/// The plan item `chat`'s plan ask is on, while one shows: the last plan
+/// of the ask's text, else the chat's last plan. A to-do list the agent
+/// writes after its plan (Cursor's over ACP) is a plan item too.
+pub(crate) fn asked_plan(chat: &PaneChat) -> Option<&str> {
+    let ask = chat.live.ask.as_ref().filter(|ask| ask.plan)?;
+    let plans = || {
+        chat.items.iter().rev().filter_map(|item| match item {
+            Item::Plan { id, text, .. } => Some((id.as_str(), text.trim())),
+            _ => None,
+        })
+    };
+    (plans().find(|(_, text)| *text == ask.input.trim()))
+        .or_else(|| plans().next())
+        .map(|(id, _)| id)
+}
+
+/// Whether `chat`'s agent waits on the plan of item `item_id`.
 fn waits_on(chat: &PaneChat, item_id: &str) -> bool {
-    let last = chat.items.iter().rev().find_map(|item| match item {
-        Item::Plan { id, .. } => Some(id.as_str()),
-        _ => None,
-    });
-    (chat.live.ask.as_ref()).is_some_and(|ask| ask.plan) && last == Some(item_id)
+    asked_plan(chat) == Some(item_id)
 }
 
 impl Gerdr {
@@ -250,6 +261,11 @@ mod tests {
         });
         assert!(waits_on(&chat, "b"));
         assert!(!waits_on(&chat, "a"));
+        // A to-do list after the plan: the ask is still on the plan.
+        let todo = crate::chat::parse::plan_item("t".into(), None, "- [ ] Do it");
+        chat.items = std::sync::Arc::new(vec![plan("a"), todo]);
+        assert!(waits_on(&chat, "a"));
+        assert!(!waits_on(&chat, "t"));
         assert_eq!(plan_text(&chat, "a"), Some("# P\n"));
         assert_eq!(plan_text(&chat, "z"), None);
     }

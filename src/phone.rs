@@ -541,10 +541,15 @@ fn pane_ask(project: &str, pane: &str, read: bool) -> (Value, Value, Value, Valu
 
 /// The models the agent of `kind` in a pane can be switched to, as the
 /// desktop chat's picker offers them (`read`: those read from its CLI, as
-/// gerdr last read them), the one it is on (`chat`: its transcript), and
-/// that one's id among them: `[models, model, model_id]`. Empty for an
-/// agent gerdr can't switch.
-fn pane_models(kind: Option<AgentKind>, chat: Option<&Path>, read: &Value) -> [Value; 3] {
+/// gerdr last read them), the one it is on (`chat`: its transcript, else
+/// as `screen`, its styled rows, shows it), and that one's id among them:
+/// `[models, model, model_id]`. Empty for an agent gerdr can't switch.
+fn pane_models(
+    kind: Option<AgentKind>,
+    chat: Option<&Path>,
+    screen: &str,
+    read: &Value,
+) -> [Value; 3] {
     let Some(kind) = kind.filter(|k| integrations::caps(*k).model.typed()) else {
         return [json!([]), Value::Null, Value::Null];
     };
@@ -557,7 +562,13 @@ fn pane_models(kind: Option<AgentKind>, chat: Option<&Path>, read: &Value) -> [V
         })
         .collect();
     let mut offers = model::offers(kind, &read);
-    let now = integrations::of(kind).model_now(chat);
+    let now = integrations::of(kind).model_now(chat).or_else(|| {
+        let rows = crate::scrollback::parse_ansi(screen);
+        let rows: Vec<&str> = rows.iter().map(|(text, _)| text.as_str()).collect();
+        integrations::of(kind)
+            .model_on_screen(&rows)
+            .map(str::to_owned)
+    });
     let picked = now.as_deref().and_then(|now| model::picked(&offers, now));
     // The agent's own choice, as the desktop's Default row.
     offers.splice(0..0, integrations::of(kind).own_model());
@@ -1636,7 +1647,7 @@ fn pane(project: &str, slug: &str, pane: &str, lines: &str) -> Reply {
                 let (ask, working, sides, listed) = pane_ask(&project.id, pane, read);
                 let (modes, mode) = modes(&screen);
                 let [models, model, model_id] =
-                    pane_models(agent_kind, transcript.as_deref(), &listed);
+                    pane_models(agent_kind, transcript.as_deref(), &screen, &listed);
                 let reply = json!({ "label": label, "title": title, "text": text, "more": false, "ask": ask, "working": working, "sides": sides, "suggestion": suggestion, "modes": modes, "mode": mode, "models": models, "model": model, "model_id": model_id, "said": said, "context": context });
                 Reply::json(&with_menu(reply))
             }
@@ -1659,7 +1670,8 @@ fn pane(project: &str, slug: &str, pane: &str, lines: &str) -> Reply {
                 || (!all && rows.is_some_and(|rows| rows > text.lines().count() as u64));
             let (ask, working, sides, listed) = pane_ask(&project.id, pane, read);
             let (modes, mode) = modes(&text);
-            let [models, model, model_id] = pane_models(agent_kind, transcript.as_deref(), &listed);
+            let [models, model, model_id] =
+                pane_models(agent_kind, transcript.as_deref(), &text, &listed);
             let reply = json!({ "label": label, "title": title, "text": text, "more": more, "ask": ask, "working": working, "sides": sides, "suggestion": suggestion, "modes": modes, "mode": mode, "models": models, "model": model, "model_id": model_id, "said": said, "context": context });
             Reply::json(&with_menu(reply))
         }
@@ -1791,15 +1803,19 @@ mod tests {
     fn a_model_is_one_word_and_offered_for_claude_and_cursor_only() {
         let body = br#"{"p":"no-such","s":"","pane":"w1:p1","model":"opus; rm"}"#;
         assert_eq!(act("/api/agent", body, "localhost", "").status, 400);
-        let [models, now, id] = pane_models(Some(AgentKind::Pi), None, &Value::Null);
+        let [models, now, id] = pane_models(Some(AgentKind::Pi), None, "", &Value::Null);
         assert_eq!((models, now, id), (json!([]), Value::Null, Value::Null));
-        let [models, now, _] = pane_models(Some(AgentKind::Claude), None, &Value::Null);
+        let [models, now, _] = pane_models(Some(AgentKind::Claude), None, "", &Value::Null);
         assert_eq!(models[0], json!({ "id": "default", "name": "Default" }));
         assert!(models.as_array().unwrap().iter().any(|m| m["id"] == "opus"));
         assert_eq!(now, Value::Null);
         let cursor = json!([{ "id": "gpt-5.2", "name": "GPT-5.2" }]);
-        let [models, _, _] = pane_models(Some(AgentKind::Cursor), None, &cursor);
+        let [models, _, _] = pane_models(Some(AgentKind::Cursor), None, "", &cursor);
         assert_eq!(models, cursor);
+        // Cursor over ACP: no transcript herdr names; its status row says.
+        let screen = "› hi\n── ACP · Agent · gpt-5.2 · idle\n";
+        let [_, now, id] = pane_models(Some(AgentKind::CursorAcp), None, screen, &cursor);
+        assert_eq!((now, id), (json!("gpt-5.2"), json!("gpt-5.2")));
     }
 
     #[test]

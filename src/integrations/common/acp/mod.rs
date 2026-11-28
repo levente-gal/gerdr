@@ -15,7 +15,10 @@
 //! | `note` | what the host says in the chat (an error) |
 //! | `model`, `mode` | the session switched to it |
 
-use std::path::{Path, PathBuf};
+use std::{
+    collections::BTreeMap,
+    path::{Path, PathBuf},
+};
 
 pub mod host;
 pub(crate) mod parse;
@@ -34,6 +37,25 @@ pub fn log_path(dir: &Path, id: &str) -> PathBuf {
 /// `Integration::list_models` reads them from there.
 pub fn models_path(dir: &Path) -> PathBuf {
     dir.join("models.json")
+}
+
+/// Where the host keeps the slash commands its agent offers, by folder,
+/// in `dir`: a JSON object of folder to `[name, about]` pairs.
+pub fn commands_path(dir: &Path) -> PathBuf {
+    dir.join("commands.json")
+}
+
+/// The commands as kept in `dir`, by folder; empty when none were.
+pub fn kept_commands(dir: &Path) -> BTreeMap<String, Vec<(String, String)>> {
+    (std::fs::read_to_string(commands_path(dir)).ok())
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or_default()
+}
+
+/// The commands the host's agent last offered in folder `cwd`, as `dir`
+/// keeps them: none before a session there said them.
+pub fn commands(dir: &Path, cwd: &Path) -> Option<Vec<(String, String)>> {
+    kept_commands(dir).remove(cwd.to_string_lossy().as_ref())
 }
 
 /// How the host's status row begins: `── ACP · <mode> · <model> · <state>`.
@@ -66,6 +88,23 @@ pub fn models(dir: &Path) -> Result<Vec<crate::stage_models::Offer>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn commands_are_kept_by_folder() {
+        let dir = std::env::temp_dir().join(format!("gerdr-acp-commands-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        assert_eq!(commands(&dir, Path::new("/w")), None);
+        let kept = BTreeMap::from([(
+            "/w".to_owned(),
+            vec![("review".to_owned(), "Review it".to_owned())],
+        )]);
+        std::fs::write(commands_path(&dir), serde_json::to_string(&kept).unwrap()).unwrap();
+        assert_eq!(
+            commands(&dir, Path::new("/w")),
+            Some(vec![("review".to_owned(), "Review it".to_owned())])
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn the_status_row_says_the_mode_and_the_model() {
