@@ -25,7 +25,7 @@ use super::repos::{DIFF_BAR, DIFF_INSET, DIFF_TINT};
 use super::scrollback::{StyledRow, styled_row};
 use super::{
     BUTTON_RADIUS, BUTTON_WIDTH, cards, ButtonStyle, CHECKBOX_GAP, CHECKBOX_SIZE, CHEVRON_WIDTH, Canvas,
-    Check, DOT_SLOT, Dot, FIELD_GAP, FieldSpot, ListBar, Painter, Palette, ROW_INSET, ROW_RADIUS,
+    Check, DOT_SLOT, Dot, FIELD_GAP, FieldSpot, ListBar, Painter, Palette, ROW_INSET,
     Rect, Rgb, Thumb, arrow, band, button_width, centred_dot, check, chevron_down, chevron_side,
     field_text, font_size, gutter_track, hint_at, hint_spots, hints_height, icon_sdf, mix,
     pane_bar_height, phys, physical, quit_button, rect_px, row_button, small_font_size, soft_rows,
@@ -656,8 +656,6 @@ const CHAT_MAX_W: i32 = 800;
 /// Between two rows of one speaker, and where the speaker changes.
 const STEP_GAP: i32 = 6;
 const TURN_GAP: i32 = 18;
-/// How much of the column the user's bubble takes at most, in percent.
-const BUBBLE_SHARE: i32 = 75;
 /// How many lines of an edit's change show while it is folded.
 const EDIT_PEEK: usize = 8;
 /// How many lines of the prompt a subagent was given show while folded.
@@ -1925,14 +1923,6 @@ impl Mark {
     }
 }
 
-/// The ground under the user's words: a tint of the chat's, as the
-/// element colour is the chat's own in the light theme.
-fn bubble(p: &Palette) -> Rgb {
-    mix(p.elevated, p.text, BUBBLE_TINT)
-}
-
-/// How much of the words' colour tints the user's bubble.
-const BUBBLE_TINT: f32 = 0.08;
 
 /// A thing an item paints, in its place.
 #[derive(Clone, Debug, PartialEq)]
@@ -2289,10 +2279,10 @@ fn lay(
     // A card's insides: in from its fold mark.
     let (ix, iw) = (x + CHEVRON_WIDTH, (cw - CHEVRON_WIDTH).max(1));
     match item {
-        // The user's words in a bubble at the right, the agent's from the
-        // left: who speaks shows without naming them.
+        // The user's words on the accent's tint with its stripe, as gerdr
+        // shows them everywhere; the agent's on the page.
         Item::User { text, .. } => {
-            let inner = (cw * BUBBLE_SHARE / 100 - 2 * BUBBLE_PAD).max(1);
+            let inner = (cw - 2 * BUBBLE_PAD).max(1);
             let blocks: Vec<DocBlock> =
                 paragraphs(text).map(|p| DocBlock::Para(p.into())).collect();
             let (mut pieces, mut h) = doc_layout::stack_of(&blocks, inner);
@@ -2302,17 +2292,7 @@ fn lay(
                 true => peek(&mut pieces, &mut h, PROMPT_PEEK),
                 false => 0,
             };
-            let wide = (pieces.iter())
-                .filter_map(|(_, piece)| match piece {
-                    DocPiece::Text { text, .. } => {
-                        Some(width_in(text, Face::Ui, Font::Body.size()))
-                    }
-                    _ => None,
-                })
-                .fold(0.0, f32::max)
-                .ceil() as i32;
-            let bw = (wide + 2 * BUBBLE_PAD).min(cw);
-            let bx = x + cw - bw;
+            let (bx, bw) = (x, cw);
             l.put(rect(bx, 0, bw, h + 2 * BUBBLE_PAD), Bit::Bubble);
             l.doc(pieces, (bx + BUBBLE_PAD, BUBBLE_PAD));
             if more > 0 || (nest > 0 && open) {
@@ -2322,7 +2302,7 @@ fn lay(
             if more > 0 {
                 let text = format!("{more} more lines");
                 let wide = width_in(&text, Face::Ui, font_size()).ceil() as i32;
-                let row = rect(x + cw - wide, l.below(), wide, small_line());
+                let row = rect(x + BUBBLE_PAD, l.below(), wide, small_line());
                 l.put(row, label(&text, Face::Ui, Mark::Link));
                 l.spots.push((row, Spot::Fold));
             }
@@ -2800,8 +2780,7 @@ impl Painter {
                     let rect = here(Rectangle::new(rect.loc + bar.loc, rect.size));
                     match bit {
                         Bit::Bubble if lit => {
-                            let (x, y, w, h) = rect_px(rect, scale);
-                            c.rounded(x, y, w, h, ROW_RADIUS * scale as f32, p.selected);
+                            cards::your_words(&mut c, rect, cards::comment_lit(p), scale, p);
                         }
                         bit => self.chat_bit(&mut c, rect, bit, scale, p),
                     }
@@ -3145,10 +3124,7 @@ impl Painter {
         let s = scale as f32;
         let ((x, end), b) = (phys(rect, scale), band(rect, scale));
         match bit {
-            Bit::Bubble => {
-                let (x, y, w, h) = rect_px(rect, scale);
-                c.rounded(x, y, w, h, ROW_RADIUS * s, bubble(p));
-            }
+            Bit::Bubble => cards::your_words(c, rect, cards::comment_ground(p), scale, p),
             Bit::Card => cards::card_frame(c, rect, scale, p),
             Bit::Doc(piece) => self.doc_piece(c, rect, piece, scale, p),
             Bit::Fold(open) => icon_sdf(c, rect, scale, p.muted, |x, y| match open {
@@ -4005,15 +3981,14 @@ pub(super) mod tests {
     }
 
     #[test]
-    fn the_users_words_sit_right_and_a_folded_edit_shows_its_first_lines() {
+    fn the_users_words_fill_the_column_and_a_folded_edit_shows_its_first_lines() {
         let v = view();
         let p = parts(&v);
         let (shown, _) = stacked(&v, p.column.1);
         let bubble = (shown[0].1.bits.iter())
             .find_map(|(r, b)| (*b == Bit::Bubble).then_some(*r))
             .expect("a bubble");
-        assert_eq!(bubble.loc.x + bubble.size.w, p.column.1);
-        assert!(bubble.loc.x > 0);
+        assert_eq!((bubble.loc.x, bubble.size.w), (0, p.column.1));
         let diff: Vec<DiffLine> = (0..20)
             .map(|i| DiffLine {
                 side: DiffSide::Added,
@@ -4870,8 +4845,10 @@ pub(super) mod tests {
                     assert!(ratio >= 3.0, "{theme:?} {mark:?} {ratio}");
                 }
             }
-            let ratio = super::super::contrast(p.text, bubble(p));
-            assert!(ratio >= 4.5, "{theme:?} the user's words: {ratio}");
+            for ground in [cards::comment_ground(p), cards::comment_lit(p)] {
+                let ratio = super::super::contrast(p.text, ground);
+                assert!(ratio >= 4.5, "{theme:?} the user's words: {ratio}");
+            }
         }
     }
 

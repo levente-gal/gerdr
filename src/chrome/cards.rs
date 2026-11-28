@@ -23,6 +23,11 @@ pub(super) fn comment_ground(p: &Palette) -> Rgb {
     mix(p.background, p.accent, COMMENT_TINT)
 }
 
+/// The ground of the user's words under the pointer: twice the tint.
+pub(super) fn comment_lit(p: &Palette) -> Rgb {
+    mix(p.background, p.accent, 2.0 * COMMENT_TINT)
+}
+
 /// The stripe down the left of the user's words.
 pub(super) fn comment_stripe(p: &Palette) -> Rgb {
     p.accent

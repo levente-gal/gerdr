@@ -10484,133 +10484,133 @@ const GOLDEN_CHATS: [[u64; 30]; 4] = [
     [
         0x58ed9d19369e2e30, // chat_finding
         0xe8568938cb390b4d, // chat_missing
-        0xca76e200f619fb98, // chat
-        0x9ddcc9deb9eeab14, // chat_waiting
-        0x4311e1a0f96ee6d0, // chat_composer
-        0xe0f6aba91d08a64a, // chat_picked
+        0x6f56b252efe525d3, // chat
+        0x3f891e5e9d52b20b, // chat_waiting
+        0xe617c7f81f46deb3, // chat_composer
+        0x602b98626a617ddd, // chat_picked
         0x4183c6daafce4fc9, // chat_scrolled
-        0xfa81f70345e79b58, // chat_question
-        0x9a0e89905b3a8665, // chat_slash
-        0xb821e201b1c4ec0f, // chat_question_card
-        0x48c84f0da8647613, // chat_question_radio
-        0x190cb440f1401a00, // chat_question_ticks
-        0x54083f7c25a56cb0, // chat_suggested
-        0x0fa52f64c3a278db, // chat_modes
+        0xbb9437d77920451b, // chat_question
+        0x395efb50c930264a, // chat_slash
+        0x644b2cf64afba240, // chat_question_card
+        0x090ada7505250634, // chat_question_radio
+        0x2c92607382137aeb, // chat_question_ticks
+        0x29c736b45d47b7db, // chat_suggested
+        0x11d4b44314cd34bc, // chat_modes
         0xb8b596e7521f5514, // chat_side
         0x0e16a00dd64c1edd, // chat_plan
         0xd66c88a2f149b2d2, // chat_plan_open
-        0x9442e8944c9305f0, // chat_plan_ask
-        0xfe2e42dad91fb7f9, // chat_model
-        0xc513c926df8bd459, // chat_pinned
+        0x4efe1ce406049b97, // chat_plan_ask
+        0x96ab4b57cc980406, // chat_model
+        0x2dbb4bd0331750b1, // chat_pinned
         0x6f90ca3a71e548d8, // chat_start
-        0x2be08839e29b8bff, // chat_model_menu
-        0x84cfa95135938c8a, // chat_files
+        0xe0258eac7a356e50, // chat_model_menu
+        0xc90bdf8fff7d1c45, // chat_files
         0x788d0deadd067375, // chat_table
-        0xfde17104126be4f0, // chat_effort
-        0x6784ad129f904ea0, // chat_list
-        0x22c9b814dab54dc5, // chat_turn
-        0x18ad2f6a6be19ea1, // chat_composer_full
-        0x4ecbb2910552c32d, // chat_composer_narrow
-        0x99efa8f7496fcae8, // chat_waiting_rule
+        0x4101adb46c63c417, // chat_effort
+        0x347cc7654800767f, // chat_list
+        0xc95512de2cd08155, // chat_turn
+        0x1289e94d76a37502, // chat_composer_full
+        0xace06bd6d40a588e, // chat_composer_narrow
+        0xd14e3b4739150cff, // chat_waiting_rule
     ],
     // Dark at 2
     [
         0x0a4ab742fa5d09ca, // chat_finding
         0x7c69e7aa034c3a7b, // chat_missing
-        0xf9915bfc6841ee8d, // chat
-        0x1721187f4c07b0bd, // chat_waiting
-        0x8441e2577f30ca31, // chat_composer
-        0x202151d3fe0a03b6, // chat_picked
+        0x018773e810f5046e, // chat
+        0xd631fed5cb6556fa, // chat_waiting
+        0xc0b5946f4dbd62fe, // chat_composer
+        0xddce13d4e8469ab9, // chat_picked
         0x898c58333d1bab8f, // chat_scrolled
-        0x3fd7be1fd774c09e, // chat_question
-        0x76aa6bfb53eee272, // chat_slash
-        0x32727d7bab84e217, // chat_question_card
-        0xf4f5de81193fedbf, // chat_question_radio
-        0xf7612c127c7d2d62, // chat_question_ticks
-        0x6c27a5334d9f5766, // chat_suggested
-        0x9fb3bc4f481f16d2, // chat_modes
+        0xad1a671a38791151, // chat_question
+        0x4933bdd9e66f3ad1, // chat_slash
+        0x942ace0aae83a238, // chat_question_card
+        0xcf5a7c5b4d11f278, // chat_question_radio
+        0x9d7c2bf1bea44ad9, // chat_question_ticks
+        0x792d6bee23b6c8b1, // chat_suggested
+        0x2c6dd9680255659d, // chat_modes
         0x784a108245459b74, // chat_side
         0x414854430cc29fa7, // chat_plan
         0x41988f7a4eef5dff, // chat_plan_open
-        0x11f83c750cc8659e, // chat_plan_ask
-        0xcb8ead67230de02a, // chat_model
-        0x7ff5b6a5ac4aa35f, // chat_pinned
+        0x223468fd630e9999, // chat_plan_ask
+        0x08de0ebb9895048d, // chat_model
+        0x97f1bc368ea15a20, // chat_pinned
         0xe72bca8c2ff1f9cb, // chat_start
-        0x91afff94cad59596, // chat_model_menu
-        0xe92bae1723c71be4, // chat_files
+        0xf08c495e7d7c90a5, // chat_model_menu
+        0x33e3cdf060c863df, // chat_files
         0x59562e48c5c8f1a8, // chat_table
-        0x7d6e094fba6a1f35, // chat_effort
-        0xb77be9c2c5bf135a, // chat_list
-        0x8849672e3a75eb63, // chat_turn
-        0xaf6242665d2125bd, // chat_composer_full
-        0xc90db38b650075de, // chat_composer_narrow
-        0x1f0bec9a62340006, // chat_waiting_rule
+        0x9194da2a8b5e24f2, // chat_effort
+        0x93f2d5cfcc9991e9, // chat_list
+        0x88b5ca5f9bd33766, // chat_turn
+        0x5fdee4eddf0c59ea, // chat_composer_full
+        0xebefa6313e2258b5, // chat_composer_narrow
+        0x22c957fd3366c3f1, // chat_waiting_rule
     ],
     // Light at 1
     [
         0x941a5d35382c46b9, // chat_finding
         0x86dbdf5d1c7bc7ee, // chat_missing
-        0xbaf81aff9df69180, // chat
-        0x19a08efc632155ce, // chat_waiting
-        0x6fcf8539f4ec5eee, // chat_composer
-        0x259591afe476a281, // chat_picked
+        0x6ab100f359eff09f, // chat
+        0xc499b443b827f1c9, // chat_waiting
+        0x144f5f4cbf8507b1, // chat_composer
+        0x339bc2e32fb5b0ee, // chat_picked
         0xb52cd6e2a8118f3a, // chat_scrolled
-        0x5e6e17ce312fcbb6, // chat_question
-        0x9004bbd1299b32bd, // chat_slash
-        0x6e77edff21aaba99, // chat_question_card
-        0xd97deeb2b6f6ced3, // chat_question_radio
-        0xb7da024b140eb470, // chat_question_ticks
-        0x22ecab28fde08246, // chat_suggested
-        0xa80b3aeafc6a0329, // chat_modes
+        0x95e0ec5c0a97d55d, // chat_question
+        0xf54452e85af231f6, // chat_slash
+        0xc2bcb105957f7092, // chat_question_card
+        0x879c2ce09a4ede84, // chat_question_radio
+        0x575b520dec60f89f, // chat_question_ticks
+        0xf50dc035a7c250f1, // chat_suggested
+        0x8b621807329cf736, // chat_modes
         0xf393c405f48d3c14, // chat_side
         0xee584bf8afbf8d9c, // chat_plan
         0x533f07895ce714bc, // chat_plan_open
-        0x7bcc9c61072f282b, // chat_plan_ask
-        0xf67cfdf058713ca7, // chat_model
-        0xbde895dadf846af1, // chat_pinned
+        0x88a3ea99ffafbe48, // chat_plan_ask
+        0xae199b5af59ad214, // chat_model
+        0x8fa74c9ec8b5945d, // chat_pinned
         0x14b68730f8bfd6f1, // chat_start
-        0x5608692bcb8727f2, // chat_model_menu
-        0xc4a5e1918730c242, // chat_files
+        0x569f39938a45a561, // chat_model_menu
+        0x41c9ace2f0d9661d, // chat_files
         0x5b803a07bdae3d6e, // chat_table
-        0xbba070cd9c683048, // chat_effort
-        0xa5761d4c3bd4faf3, // chat_list
-        0xb2932e15b5b99203, // chat_turn
-        0xab44f0e5e89f5a31, // chat_composer_full
-        0xe353525896cbb269, // chat_composer_narrow
-        0xc15177c0235ba89a, // chat_waiting_rule
+        0xd8040449766e58c7, // chat_effort
+        0x049e1db9b274ff80, // chat_list
+        0x7afa698bd1f2ff2d, // chat_turn
+        0xebf10b29df5f96da, // chat_composer_full
+        0xc132afedad54d306, // chat_composer_narrow
+        0x29b54969de41dde9, // chat_waiting_rule
     ],
     // Light at 2
     [
         0xd6f129dfa5d34f71, // chat_finding
         0xda0483fc1f269cc5, // chat_missing
-        0xfee1403bcb88009d, // chat
-        0x9de0f8bbd1d55974, // chat_waiting
-        0xd9f8bfd6d11f1500, // chat_composer
-        0x0bc5e51fdb1e8f00, // chat_picked
+        0x0b7b3dba9aedf393, // chat
+        0xe540b744ce40562e, // chat_waiting
+        0x612dacb84bd37ff2, // chat_composer
+        0x7672ad4bad66127a, // chat_picked
         0x26f38ea00ddfe9ca, // chat_scrolled
-        0x21d859f44b2929a3, // chat_question
-        0x412c72caa1155db1, // chat_slash
-        0x064f0d9a08a341c8, // chat_question_card
-        0x74ac7246f3b94172, // chat_question_radio
-        0x99862f5ba96dc30b, // chat_question_ticks
-        0xe2222b5baa1221e1, // chat_suggested
-        0x6935d68c74e0fde7, // chat_modes
+        0x807230cfcb51c8b1, // chat_question
+        0xff3cfa709234ca0b, // chat_slash
+        0x69e62deae450706e, // chat_question_card
+        0x43a483971f738b3c, // chat_question_radio
+        0x10f509e25cde1bb9, // chat_question_ticks
+        0x2b27295a4da00467, // chat_suggested
+        0xb1e24b2bbc1c57c5, // chat_modes
         0xcc66d30609d51726, // chat_side
         0xe60ca19c6271859f, // chat_plan
         0x028bc8dd9b069ff9, // chat_plan_open
-        0xc9b27fe441dc59f2, // chat_plan_ask
-        0xf7a82966c2e60e0d, // chat_model
-        0x526cce26a08487e6, // chat_pinned
+        0xa7a067d9e9a623a4, // chat_plan_ask
+        0xb55bc648c7020eb7, // chat_model
+        0xd337e08aef02aa83, // chat_pinned
         0x6a5e37eed44de8bf, // chat_start
-        0xeba6fd152a97370a, // chat_model_menu
-        0xf17b910e18a776f0, // chat_files
+        0xfa0fa43ca043aba0, // chat_model_menu
+        0x1a9c16dde59e2232, // chat_files
         0x06c3fd687ad1cbf8, // chat_table
-        0xaf7b09c7a4318677, // chat_effort
-        0x6b744d44ca123c6c, // chat_list
-        0x8f6fa29280746cd9, // chat_turn
-        0x649b6be4dc9a1a48, // chat_composer_full
-        0x6a6a532da5f6399e, // chat_composer_narrow
-        0xa9d4737183d8e862, // chat_waiting_rule
+        0x335d38464022f4ed, // chat_effort
+        0x97f71ebfb5311742, // chat_list
+        0x1082760dec005239, // chat_turn
+        0x4f8daf9902c97332, // chat_composer_full
+        0xec4862410cc56eb0, // chat_composer_narrow
+        0xdb96db5846eca0f8, // chat_waiting_rule
     ],
 ];
 
