@@ -12,10 +12,11 @@ use crate::{
 
 /// The version of its CLI that gerdr's reading of its screen was checked
 /// on; `integrations::check_screens` says when the one installed differs.
-pub(crate) const SCREEN_ON: &str = "1.5.17";
+pub(crate) const SCREEN_ON: &str = "1.5.19";
 
 // shortcut: its words and marks are as the Antigravity CLI drew them (its
-// modes 1.5.15, its model menu 1.5.17); recheck them when it updates.
+// modes 1.5.15, its model menu 1.5.17, both rechecked on 1.5.19); recheck
+// them when it updates.
 /// The Antigravity CLI's: "auto · model · effort" at the right of its last
 /// row; its default leaves the model first.
 pub(super) fn mode_shown(rows: &[&str]) -> Option<String> {
@@ -158,7 +159,8 @@ fn effort_menu(rows: &[(String, Styled)]) -> Option<Menu> {
     })
 }
 
-// shortcut: its side panel's marks are as Antigravity CLI 1.5.17 drew them (2026-11-25);
+// shortcut: its side panel's marks are as Antigravity CLI 1.5.17 drew them (2026-11-25,
+// rechecked on 1.5.19 2026-11-28);
 // recheck them when it updates.
 /// Its `/btw` panel: a bar at its left, a braille spinner under what it
 /// has so far, and a footer of how to see more (Tab), a row above its
