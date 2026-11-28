@@ -38,6 +38,7 @@ they come back when it starts again.
   branch in nine stages, with agents doing the work. A stage's agent is Claude
   Code, Cursor or T3 Code, picked on its page with its model. T3 Code opens
   its prompt as a draft in its app, set to the model picked, and you send it.
+  See [docs/features.md](docs/features.md) for the whole workflow.
 - **AI work stats** (prefix `U`). gerdr keeps what each feature's agents
   did: their chats, the lines typed into them, stage files, check logs. The
   stats panel shows it by feature, by agent and model, and by check. See
