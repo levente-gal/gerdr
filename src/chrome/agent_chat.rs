@@ -1,5 +1,5 @@
 //! An agent's pane painted as a chat (see `crate::chat`), in the pane's
-//! place: a head line, the items (folded tool cards, edits with their
+//! place, under its pane bar (which names it): the items (folded tool cards, edits with their
 //! change, the agent's markdown), the waiting panel while it waits on the
 //! user (its menu as gerdr's own, else its screen rows, and the keys to
 //! answer), and the reply box.
@@ -25,11 +25,11 @@ use super::repos::{DIFF_BAR, DIFF_INSET, DIFF_TINT};
 use super::scrollback::{StyledRow, styled_row};
 use super::{
     BUTTON_WIDTH, ButtonStyle, CHECKBOX_GAP, CHECKBOX_SIZE, CHEVRON_WIDTH, Canvas, Check, DOT_SLOT,
-    Dot, FIELD_GAP, FieldSpot, ListBar, POPUP_RADIUS, Painter, Palette, ROW_INSET, Rect, Rgb,
-    SHADOW, Thumb, band, button_width, cards, centred_dot, check, chevron_down, chevron_side,
-    field_text, font_size, gutter_track, hint_at, hint_spots, hints_height, icon_sdf, mix,
-    pane_bar_height, phys, physical, quit_button, rect_px, row_button, small_font_size, soft_rows,
-    status_dot, suggestion_row, wrap_field_height,
+    FIELD_GAP, FieldSpot, ListBar, POPUP_RADIUS, Painter, Palette, ROW_INSET, Rect, Rgb, SHADOW,
+    Standing, Thumb, band, button_width, cards, centred_dot, check, chevron_down, chevron_side,
+    field_text, font_size, gutter_track, hint_at, hint_spots, hints_height, icon_sdf, mix, phys,
+    physical, quit_button, rect_px, row_button, small_font_size, soft_rows, suggestion_row,
+    wrap_field_height,
 };
 use crate::{
     ChatRows,
@@ -53,7 +53,8 @@ use crate::{
 pub struct ChatView {
     /// The pane's client rect, in output coordinates.
     pub rect: Rect,
-    /// What the head line names: the agent, and the chat found.
+    /// What the chat is called: the agent, and the chat found ("Reply to
+    /// claude…" names its agent).
     pub label: String,
     /// The agent's folder: paths in it show relative to it.
     pub cwd: Option<PathBuf>,
@@ -87,7 +88,7 @@ pub struct ChatView {
     /// the waiting panel's place.
     pub ask: Option<PendingAsk>,
     /// When its agent's turn began (Unix ms), while it works: what the
-    /// clocks of the head and the working row count from.
+    /// working row's clock counts from.
     pub since: Option<u64>,
     /// The `/` menu over the reply box, while it shows.
     pub slash: Option<SlashView>,
@@ -108,8 +109,7 @@ pub struct ChatView {
     /// "Effort".
     pub effort: Option<String>,
     /// How full its agent's context is, in words ("context 84k / 1M"),
-    /// where its chat says: in the head, before the status word, and left
-    /// of Compact under the reply box.
+    /// where its chat says: left of Compact under the reply box.
     pub context: Option<String>,
     /// Whether its agent compacts its context on a command of its own
     /// (`chat::commands::compact_line`): Compact under the reply box, left
@@ -301,7 +301,7 @@ pub enum CardHit {
 pub struct ChatLayout {
     /// How high all items are, laid out for the list's width.
     pub content: i32,
-    /// The list, under the head line.
+    /// The list, from the pane's top.
     pub list: Rect,
     pub waiting: Option<Rect>,
     pub composer: Rect,
@@ -548,17 +548,16 @@ pub fn chat_hint_at(view: &ChatView, pos: Point<f64, Logical>) -> Option<usize> 
 }
 
 /// Where the dots of what works in `view` blink (output coordinates): its
-/// head's while its agent works, and its running tools' in view.
+/// running tools' in view, while its agent works. The pane bar's mark
+/// blinks for the agent.
 pub fn chat_blinkers(view: &ChatView) -> Vec<Rect> {
     if !works(view) {
         return Vec::new();
     }
     let parts = parts(view);
-    let running = in_sight(view, &parts, &Bit::Running)
-        .into_iter()
-        .map(centred_dot);
-    std::iter::once(centred_dot(head_slot(parts.head)))
-        .chain(running.filter(|dot| parts.list.contains_rect(*dot)))
+    (in_sight(view, &parts, &Bit::Running).into_iter())
+        .map(centred_dot)
+        .filter(|dot| parts.list.contains_rect(*dot))
         .collect()
 }
 
@@ -581,7 +580,7 @@ pub fn chat_spinners(view: &ChatView) -> Vec<Rect> {
 
 /// The clocks telling how long its agent has worked this turn at `now`
 /// (Unix ms), with where they go (output coordinates) and their font size:
-/// the head's, and the working row's while it is in view.
+/// the working row's while it is in view (the pane bar has its own).
 pub fn chat_clocks(view: &ChatView, now: u64) -> Vec<(String, Rect, f32)> {
     let Some(since) = view.since.filter(|_| works(view)) else {
         return Vec::new();
@@ -596,11 +595,10 @@ pub fn chat_clocks(view: &ChatView, now: u64) -> Vec<(String, Rect, f32)> {
             size,
         )
     };
-    let head = head_clock(view, parts.head).map(|slot| fit(slot, small_font_size()));
-    let rows = (in_sight(view, &parts, &Bit::Clock).into_iter())
+    (in_sight(view, &parts, &Bit::Clock).into_iter())
         .filter(|slot| parts.list.contains_rect(*slot))
-        .map(|slot| fit(slot, font_size()));
-    head.into_iter().chain(rows).collect()
+        .map(|slot| fit(slot, font_size()))
+        .collect()
 }
 
 /// Where the rows in sight of `view`'s list hold `bit` (output
@@ -624,30 +622,17 @@ fn in_sight(view: &ChatView, parts: &Parts, bit: &Bit) -> Vec<Rect> {
     found
 }
 
-/// Whether its agent works: neither paused nor asking (what the head's dot
-/// blinking says).
+/// Whether its agent works: neither paused nor asking (what the pane bar's
+/// mark blinking says).
 fn works(view: &ChatView) -> bool {
-    standing(view).0.blinks()
+    standing(view) == Some(Standing::Working)
 }
 
 /// The longest a clock reads (`clock::took`), every digit its widest: what
 /// its place is laid out for, so the time it tells never changes the chat.
-const CLOCK_WIDEST: &str = "88m 88s";
+pub(super) const CLOCK_WIDEST: &str = "88m 88s";
 /// Between "working" and its clock: a space.
-const CLOCK_GAP: i32 = 4;
-
-/// Where the head's clock goes while its agent works, at the head's right
-/// end after "working".
-fn head_clock(view: &ChatView, head: Rect) -> Option<Rect> {
-    view.since.filter(|_| works(view))?;
-    let w = width_in(CLOCK_WIDEST, Face::Ui, small_font_size()).ceil() as i32;
-    Some(rect(
-        head.loc.x + head.size.w - PAD - w,
-        head.loc.y,
-        w,
-        head.size.h,
-    ))
-}
+pub(super) const CLOCK_GAP: i32 = 4;
 
 /// Room in from the chat's sides, and between its parts.
 const PAD: i32 = 12;
@@ -655,10 +640,6 @@ const PART_GAP: i32 = 8;
 /// Between the `/` menu's edge and its rows: as far as a lit row's corner
 /// is round, so it keeps inside the popup's corner.
 const SLASH_BORDER: i32 = 4;
-/// The head line.
-fn head_px() -> i32 {
-    pane_bar_height()
-}
 /// The widest the items' column gets: longer lines read badly.
 const CHAT_MAX_W: i32 = 800;
 /// Between two rows of one speaker, and where the speaker changes.
@@ -800,7 +781,6 @@ fn key_label(key: WaitKey) -> String {
 
 /// All of a chat's parts, in output coordinates.
 struct Parts {
-    head: Rect,
     list: Rect,
     /// Where the items go across the list: from x, so wide.
     column: (i32, i32),
@@ -887,14 +867,13 @@ fn screen_rows<T>(rows: &[(String, T)]) -> &[(String, T)] {
 
 /// From the bottom up: the hints, the agent's modes, the reply box with
 /// Send at its right, the waiting panel while the agent waits (as many screen rows as leave
-/// the list three card rows), and the list from under the head line.
+/// the list three card rows), and the list from the top.
 fn parts(view: &ChatView) -> Parts {
     let r = view.rect;
     let full = (r.size.w - 2 * PAD).max(0);
     let w = full.min(CHAT_MAX_W);
     let x = r.loc.x + PAD + (full - w) / 2;
     let bottom = r.loc.y + r.size.h;
-    let head = Rectangle::new(r.loc, (r.size.w, head_px().min(r.size.h)).into());
     let hints = Rectangle::new(
         (r.loc.x, bottom - hints_height()).into(),
         (r.size.w, hints_height()).into(),
@@ -979,7 +958,7 @@ fn parts(view: &ChatView) -> Parts {
     let chips = (chips.into_iter())
         .map(|(cx, row, cw)| rect(cx, box_top + rows_h(row), cw, row_button()))
         .collect();
-    let list_top = head.loc.y + head.size.h;
+    let list_top = r.loc.y;
     let mut end = box_top - PART_GAP;
     let (mut waiting, mut menu, mut rows, mut keys) = (None, None, Rect::default(), Vec::new());
     let (mut card, mut answers) = (None, Vec::new());
@@ -1078,7 +1057,7 @@ fn parts(view: &ChatView) -> Parts {
         (r.loc.x, list_top).into(),
         (r.size.w, (end - list_top).max(0)).into(),
     );
-    // As many rows as fit between the head and the reply box.
+    // As many rows as fit between the top and the reply box.
     let n = view.slash.as_ref().map_or(0, |s| s.rows.len()) as i32;
     let n = n.min((box_top - PART_GAP / 2 - list_top - 2 * SLASH_BORDER) / suggestion_row());
     let n = n.max(0);
@@ -1093,7 +1072,6 @@ fn parts(view: &ChatView) -> Parts {
         })
         .collect();
     Parts {
-        head,
         list,
         column: (x, w),
         bar_x: r.loc.x + PAD + full + 2,
@@ -1431,34 +1409,31 @@ fn lay_question(view: &ChatView, qs: &[Question], card: &CardView, w: i32, more:
     l
 }
 
-/// Where the head's status dot goes, at its left.
-fn head_slot(head: Rect) -> Rect {
-    Rectangle::new(
-        (head.loc.x + PAD, head.loc.y).into(),
-        (DOT_SLOT, head.size.h).into(),
-    )
+/// Where a chat's agent stands, as the pane bar over the chat says it:
+/// nothing while it is paused (the bar's note says so), the user's turn
+/// while it asks the chat (herdr sees no menu on its screen then).
+pub fn chat_standing(paused: bool, asks: bool, status: AgentStatus) -> Option<Standing> {
+    if paused {
+        return None;
+    }
+    if asks {
+        return Some(Standing::Yours);
+    }
+    match status {
+        AgentStatus::Working => Some(Standing::Working),
+        AgentStatus::Blocked => Some(Standing::Yours),
+        AgentStatus::Idle => Some(Standing::Idle),
+        AgentStatus::Done => Some(Standing::Done),
+        AgentStatus::Unknown => None,
+    }
 }
 
-/// The head's dot and word for where the agent stands.
-fn standing(view: &ChatView) -> (Dot, &'static str) {
-    if view.paused {
-        return (Dot::Unknown, "paused");
-    }
-    // herdr sees no menu on its screen while its agent asks the chat.
-    if view.ask.is_some() {
-        return (Dot::of_status(AgentStatus::Blocked), "waits for you");
-    }
-    let word = match view.status {
-        AgentStatus::Working => WORKING,
-        AgentStatus::Blocked => "waits for you",
-        AgentStatus::Idle => "idle",
-        AgentStatus::Done => "done",
-        AgentStatus::Unknown => "",
-    };
-    (Dot::of_status(view.status), word)
+/// Where `view`'s agent stands.
+fn standing(view: &ChatView) -> Option<Standing> {
+    chat_standing(view.paused, view.ask.is_some(), view.status)
 }
 
-/// The agent's name in the head's label ("claude · api" names claude).
+/// The agent's name in the chat's label ("claude · api" names claude).
 fn agent_name(label: &str) -> &str {
     match label.split(" · ").next().map(str::trim) {
         Some(name) if !name.is_empty() => name,
@@ -1672,7 +1647,7 @@ fn working_row() -> Rc<Laid> {
     Rc::new(l)
 }
 
-/// What the head and the working row say while the agent works.
+/// What the working row says while the agent works.
 const WORKING: &str = "working";
 
 /// The ask's card laid out from `(0, 0)` for `w` wide: the tool and its
@@ -2666,52 +2641,6 @@ impl Painter {
         };
         let parts = parts(view);
 
-        // The head: the dot and the label, and the word for its status.
-        let head = here(parts.head);
-        let (dot, word) = standing(view);
-        status_dot(&mut c, centred_dot(head_slot(head)), dot, scale, p);
-        let (hx, hend) = phys(head, scale);
-        // How full its context is, before the word, while it leaves the
-        // label half the head.
-        let said = match &view.context {
-            Some(context) if word.is_empty() => context.clone(),
-            Some(context) => format!("{context} \u{b7} {word}"),
-            None => word.to_owned(),
-        };
-        let fits = self.text_width(&said, small_font_size(), scale) <= (hend - hx) / 2.0;
-        let word = if fits { said.as_str() } else { word };
-        let pad = px(PAD) as f32;
-        // While it works, its clock is composed after the word.
-        let word_end = match head_clock(view, parts.head) {
-            Some(clock) => px(clock.loc.x - r.loc.x - CLOCK_GAP) as f32,
-            None => hend - pad,
-        };
-        let word_x = word_end - self.text_width(word, small_font_size(), scale);
-        let b = band(head, scale);
-        self.text(
-            &mut c,
-            word,
-            small_font_size(),
-            word_x,
-            word_end,
-            b,
-            scale,
-            p.muted,
-        );
-        let label_x = hx + px(PAD + DOT_SLOT + CARD_GAP / 2) as f32;
-        let label_end = word_x - px(CARD_GAP) as f32;
-        self.bold_text(
-            &mut c,
-            &view.label,
-            font_size(),
-            label_x,
-            label_end,
-            b,
-            scale,
-            p.text,
-        );
-        rule(&mut c, parts.head.loc.y + parts.head.size.h - 1);
-
         // The list, or what it says in its place.
         let list = here(parts.list);
         if let Some(message) = message_layout(view, parts.list) {
@@ -3420,10 +3349,11 @@ pub(super) mod tests {
     fn the_parts_stack_in_the_pane_and_the_reply_box_grows() {
         let v = view();
         let p = parts(&v);
-        for part in [p.head, p.list, p.composer, p.send, p.hints] {
+        for part in [p.list, p.composer, p.send, p.hints] {
             assert!(inside(v.rect, part), "{part:?}");
         }
-        assert_eq!(p.list.loc.y, p.head.loc.y + p.head.size.h);
+        // The pane bar heads it: the list starts at the top.
+        assert_eq!(p.list.loc.y, v.rect.loc.y);
         assert!(p.list.loc.y + p.list.size.h < p.composer.loc.y);
         assert!(p.composer.loc.y + p.composer.size.h < p.hints.loc.y);
         assert!(p.composer.loc.x + p.composer.size.w < p.send.loc.x);
@@ -3708,11 +3638,7 @@ pub(super) mod tests {
             chat_layout(&short).hit(&short, middle(last)),
             Some(ChatHit::Command(7))
         );
-        assert!(
-            p.slash
-                .iter()
-                .all(|r| r.loc.y >= p.head.loc.y + p.head.size.h)
-        );
+        assert!(p.slash.iter().all(|r| r.loc.y >= v.rect.loc.y));
     }
 
     #[test]
@@ -3778,7 +3704,6 @@ pub(super) mod tests {
             layout.hit(&v, middle(layout.composer)),
             Some(ChatHit::Composer)
         );
-        assert_eq!(layout.hit(&v, middle(parts(&v).head)), None);
         // The user's words: the item. A steps row: its fold.
         assert_eq!(
             layout.hit(&v, middle(item_rect(&v, 0))),
@@ -4438,26 +4363,29 @@ pub(super) mod tests {
         let (i, spot) = spots[0];
         assert_eq!(chat_hint_at(&v, middle(spot)), Some(i));
         // The pointer lights it, as every footer's hints.
-        assert_eq!(chat_layout(&v).hit(&v, middle(spot)), Some(ChatHit::Hint(i)));
+        assert_eq!(
+            chat_layout(&v).hit(&v, middle(spot)),
+            Some(ChatHit::Hint(i))
+        );
         let field = chat_field_spot(&v, 1.0).unwrap();
         assert_eq!(field.area, chat_layout(&v).composer);
         assert_eq!(field.line.text, "half a reply");
     }
 
     #[test]
-    fn the_head_and_running_tools_blink_only_while_the_agent_works() {
+    fn running_tools_blink_only_while_the_agent_works() {
         let mut v = view();
         let dots = chat_blinkers(&v);
-        // The head's, and that of the steps the clippy card runs in.
-        assert_eq!(dots.len(), 2, "{dots:?}");
-        assert!(inside(parts(&v).head, dots[0]));
-        assert!(inside(item_rect(&v, 4), dots[1]));
+        // That of the steps the clippy card runs in; the pane bar's mark
+        // blinks for the agent.
+        assert_eq!(dots.len(), 1, "{dots:?}");
+        assert!(inside(item_rect(&v, 4), dots[0]));
         v.status = AgentStatus::Blocked;
         assert!(chat_blinkers(&v).is_empty());
         v.status = AgentStatus::Working;
         v.paused = true;
         assert!(chat_blinkers(&v).is_empty());
-        assert_eq!(standing(&v).1, "paused");
+        assert_eq!(standing(&v), None);
     }
 
     fn running(call: &str) -> Running {
@@ -4504,23 +4432,21 @@ pub(super) mod tests {
         let spins = chat_spinners(&v);
         assert_eq!(spins.len(), 1, "{spins:?}");
         assert!(inside(row, spins[0]));
-        // 72 s since the turn began, in the head and on the row.
+        // 72 s since the turn began, on the row (the pane bar has its own).
         let clocks = chat_clocks(&v, 1_000 + 72_000);
-        assert_eq!(clocks.len(), 2, "{clocks:?}");
+        assert_eq!(clocks.len(), 1, "{clocks:?}");
         assert!(clocks.iter().all(|(text, ..)| text == "1m 12s"));
-        assert!(inside(parts(&v).head, clocks[0].1));
-        assert!(inside(row, clocks[1].1));
+        assert!(inside(row, clocks[0].1));
         // A press on the row picks nothing.
         assert_eq!(chat_layout(&v).hit(&v, middle(row)), None);
-        // In a short pane scrolled up, the row is out of view: only the
-        // head's clock.
+        // In a short pane scrolled up, the row is out of view: no clock.
         let up = ChatView {
             rect: Rectangle::new(v.rect.loc, (v.rect.size.w, 360).into()),
             top: 0.0,
             ..v.clone()
         };
         assert!(chat_spinners(&up).is_empty());
-        assert_eq!(chat_clocks(&up, 73_000).len(), 1);
+        assert!(chat_clocks(&up, 73_000).is_empty());
         // None of it while it waits, is paused, asks or is idle.
         let still = |v: &ChatView| {
             let (rows, _) = stacked(v, w);
@@ -4675,8 +4601,8 @@ pub(super) mod tests {
             said.iter()
                 .any(|t| t.starts_with("claude waits for your answer"))
         );
-        // The head says the agent waits, and nothing blinks.
-        assert_eq!(standing(&v).1, "waits for you");
+        // The pane bar says it is the user's turn, and nothing blinks.
+        assert_eq!(standing(&v), Some(Standing::Yours));
         assert!(chat_blinkers(&v).is_empty());
         // Unfolded: its first lines, and how many more.
         v.unfolded.insert(ask_key("q1"));

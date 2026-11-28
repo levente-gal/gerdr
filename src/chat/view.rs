@@ -3027,6 +3027,30 @@ impl Gerdr {
         Some(crate::ai_work::now_ms().saturating_sub(since) / 1000)
     }
 
+    /// What the bar over `pane` says while it shows its chat, in its
+    /// command's place: the chat's label, where its agent stands, and when
+    /// its turn began while it works.
+    pub(crate) fn chat_head(
+        &self,
+        pane: &crate::Pane,
+    ) -> Option<(String, Option<chrome::Standing>, Option<u64>)> {
+        if !self.chat_shown(pane) {
+            return None;
+        }
+        let pane_id = &pane.herdr.as_ref()?.pane_id;
+        let agent = self.chat_agent(pane_id)?;
+        let chat = pane.chat.as_ref()?;
+        let standing = chrome::chat_standing(
+            self.pane_paused(pane_id),
+            chat.live.ask.is_some(),
+            agent.agent_status,
+        );
+        let since = (standing == Some(chrome::Standing::Working))
+            .then(|| self.chats.turns.get(pane_id)?.since(&chat.items))
+            .flatten();
+        Some((chat_label(agent, chat), standing, since))
+    }
+
     fn chat_places(&self) -> Vec<(u32, String, ChatView)> {
         let Some(tab) = self.tab() else {
             return Vec::new();
@@ -3042,22 +3066,7 @@ impl Gerdr {
                 let pane_id = &pane.herdr.as_ref()?.pane_id;
                 let agent = self.chat_agent(pane_id)?;
                 let chat = pane.chat.as_ref()?;
-                // The agent, its title, then its folder (cut first when
-                // narrow); herdr named no chat when it was found by folder
-                // and time: it may be the wrong one.
-                let mut label = agent.label().to_owned();
-                if let Some(title) = agent.shown_title() {
-                    label = format!("{label} · {title}");
-                }
-                if let Some(name) = (agent.cwd.as_deref())
-                    .and_then(|cwd| cwd.file_name())
-                    .and_then(|name| name.to_str())
-                {
-                    label = format!("{label} · {name}");
-                }
-                if chat.source.as_ref().is_some_and(|source| source.guessed) {
-                    label.push_str(" · found by folder and time");
-                }
+                let label = chat_label(agent, chat);
                 // Its model's button: what its chat says it is on.
                 let model = (super::source::kind(agent))
                     .filter(|kind| caps(*kind).model != ModelSwitch::None)
@@ -3457,6 +3466,25 @@ pub(crate) enum LineFor {
 /// A line to type: the herdr socket, the pane, the line, and what it is for.
 pub(crate) type LineJob = (PathBuf, String, String, LineFor);
 
+/// What a chat is called: its agent, its title, then its folder (cut first
+/// when narrow); herdr named no chat when it was found by folder and time:
+/// it may be the wrong one.
+fn chat_label(agent: &AgentInfo, chat: &PaneChat) -> String {
+    let mut label = agent.label().to_owned();
+    if let Some(title) = agent.shown_title() {
+        label = format!("{label} · {title}");
+    }
+    if let Some(name) = (agent.cwd.as_deref())
+        .and_then(|cwd| cwd.file_name())
+        .and_then(|name| name.to_str())
+    {
+        label = format!("{label} · {name}");
+    }
+    if chat.source.as_ref().is_some_and(|source| source.guessed) {
+        label.push_str(" · found by folder and time");
+    }
+    label
+}
 #[cfg(test)]
 mod tests {
     use super::*;

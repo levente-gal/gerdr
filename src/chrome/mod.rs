@@ -931,7 +931,6 @@ impl Chrome {
             });
             parts.push(Part::new(buffer, rect.loc, rect.size, 1.0));
         }
-        self.chat_clocks.truncate(clocks);
 
         // The strip marking the focused pane, along the top of its bar.
         // Parts pushed first are on top: it goes before the bars.
@@ -953,12 +952,23 @@ impl Chrome {
             let Rectangle { loc, size } = bar.rect;
             if size.w > 0 && size.h > 0 {
                 push_dots(&mut parts, dot, bar.blinker(), blink);
+                // A chat's turn: its clock over the bar, which keeps still.
+                if let Some((text, spot, font)) = bar.clock(now_ms) {
+                    if self.chat_clocks.len() <= clocks {
+                        self.chat_clocks.push(Cached::default());
+                    }
+                    let key = ClockKey::new(&text, spot.size, font, theme.palette().muted, scale);
+                    let buffer = self.chat_clocks[clocks].get(key, |key| painter.clock(key));
+                    parts.push(Part::new(buffer, spot.loc, spot.size, 1.0));
+                    clocks += 1;
+                }
                 let buffer = cached.get((bar, theme, scale), |(bar, ..)| {
                     painter.pane_bar(bar, scale, theme.palette())
                 });
                 parts.push(Part::new(buffer, loc, size, 1.0));
             }
         }
+        self.chat_clocks.truncate(clocks);
         // Where a pane held by its bar would land: over the apps and the
         // tab strip, after the bars so it goes under them.
         if let Some(rect) = view.pane_drop.filter(|r| r.size.w > 0 && r.size.h > 0) {

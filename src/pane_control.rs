@@ -840,11 +840,22 @@ impl Gerdr {
             .filter_map(|(id, rect)| {
                 let pane = tab.panes.iter().find(|p| p.id == id)?;
                 let content = self.pane_bar_of(pane);
+                // Over a chat: its name and where its agent stands, not the
+                // command (its tooltip keeps that).
+                let (label, standing, since) = match self.chat_head(pane) {
+                    Some((label, standing, since)) => (label, standing, since),
+                    None => (content.label, None, None),
+                };
+                // Asking the chat, the agent waits: herdr sees it at work.
+                let status = match standing {
+                    Some(chrome::Standing::Yours) => BarStatus::Agent(AgentStatus::Blocked),
+                    _ => content.status,
+                };
                 Some(PaneBarView {
                     rect: chrome::pane_bar_rects(rect).0,
-                    label: content.label,
+                    label,
                     note: content.note,
-                    status: content.status,
+                    status,
                     can_restart: content.can_restart,
                     can_stop: content.can_stop,
                     can_back: content.can_back,
@@ -857,6 +868,8 @@ impl Gerdr {
                         .pane_bar
                         .filter(|(hovered, _)| *hovered == id)
                         .map(|(_, button)| button),
+                    standing,
+                    since,
                 })
             })
             .collect()

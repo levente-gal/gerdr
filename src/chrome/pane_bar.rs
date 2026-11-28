@@ -12,12 +12,14 @@
 //! An agent runs as a command, but it only blinks while it works: at
 //! rest, its mark says where it stands, as its card's dot does.
 
+use super::doc_layout::width_in;
+use super::glyphs::Face;
 use super::{
-    BAR_BUTTON, BAR_BUTTON_GAP, BAR_INSET, BAR_NOTE_GAP, Canvas, Dot, Painter, Palette,
-    ROW_HIGHLIGHT_RADIUS, Rect, Rgb, SHADOW, STATUS_GAP, STATUS_WIDTH, STROKE, band, centred_dot,
-    chevron_side, copy, cross, detail_font_size, icon_sdf, mix, pane_bar_height, physical, rect_px,
-    restart_arrow, rounded_rect, segment, send, status_dot, status_mark, stop, terminal,
-    text_lines, zoom_corners,
+    BAR_BUTTON, BAR_BUTTON_GAP, BAR_INSET, BAR_NOTE_GAP, CLOCK_GAP, CLOCK_WIDEST, Canvas, Dot,
+    Painter, Palette, ROW_HIGHLIGHT_RADIUS, Rect, Rgb, SHADOW, STATUS_GAP, STATUS_WIDTH, STROKE,
+    Standing, band, centred_dot, chevron_side, copy, cross, detail_font_size, icon_sdf, mix,
+    pane_bar_height, physical, rect_px, restart_arrow, rounded_rect, segment, send, status_dot,
+    status_mark, stop, terminal, text_lines, zoom_corners,
 };
 use crate::herdr::AgentStatus;
 use smithay::backend::renderer::element::memory::MemoryRenderBuffer;
@@ -344,6 +346,12 @@ pub struct PaneBarView {
     pub focused: bool,
     /// The button under the pointer.
     pub hover: Option<BarButton>,
+    /// Over a chat: where its agent stands, said at the right in its
+    /// colour (the label is then the chat's, not the command).
+    pub standing: Option<Standing>,
+    /// When the chat's agent began its turn (Unix ms), while it works: its
+    /// clock, after "working".
+    pub since: Option<u64>,
 }
 
 impl PaneBarView {
@@ -362,6 +370,42 @@ impl PaneBarView {
             (bar.loc.x + BAR_INSET, bar.loc.y).into(),
             (STATUS_WIDTH, bar.size.h).into(),
         )
+    }
+
+    /// Where its words end in the bar at `bar`: before its first button.
+    fn words_end(&self, bar: Rect) -> i32 {
+        let buttons = pane_bar_buttons(bar, self.buttons, self.zoom);
+        let end = (buttons.first()).map_or(bar.loc.x + bar.size.w - BAR_INSET, |(_, b)| b.loc.x);
+        end - BAR_NOTE_GAP / 2
+    }
+
+    /// Where the clock of its chat's turn goes in the bar at `bar`, while
+    /// the agent works: at the end of its words, after "working".
+    fn clock_in(&self, bar: Rect) -> Option<Rect> {
+        self.since
+            .filter(|_| self.standing == Some(Standing::Working))?;
+        let w = width_in(CLOCK_WIDEST, Face::Ui, detail_font_size()).ceil() as i32;
+        let x = self.words_end(bar) - w;
+        Some(Rectangle::new(
+            (x, bar.loc.y).into(),
+            (w, bar.size.h).into(),
+        ))
+    }
+
+    /// The clock of its chat's turn at `now` (Unix ms) on the output: its
+    /// words, where they go and their size; composed over the bar, which
+    /// stays the same while it ticks.
+    pub fn clock(&self, now: u64) -> Option<(String, Rect, f32)> {
+        let slot = self.clock_in(self.rect).filter(|_| self.rect.size.h > 0)?;
+        let since = self.since?;
+        let text = crate::clock::took(std::time::Duration::from_millis(now.saturating_sub(since)));
+        let size = detail_font_size();
+        let w = (width_in(&text, Face::Ui, size).ceil() as i32).min(slot.size.w);
+        Some((
+            text,
+            Rectangle::new(slot.loc, (w, slot.size.h).into()),
+            size,
+        ))
     }
 
     /// Where its blinking dot goes on the output, while its command runs:
@@ -506,17 +550,27 @@ impl Painter {
             } else {
                 px(bar.loc.x + BAR_NOTE_GAP)
             } as f32;
-            let end_x = buttons
-                .first()
-                .map_or(bar.loc.x + bar.size.w - BAR_INSET, |(_, first)| first.loc.x);
-            let right = px(end_x - BAR_NOTE_GAP / 2) as f32;
+            let mut right = px(view.words_end(bar)) as f32;
+            let band = band(bar, scale);
+            // Over a chat: where its agent stands, in its colour, at the
+            // right; its clock goes after "working".
+            if let Some(standing) = view.standing {
+                let word = standing.word();
+                let end = match view.clock_in(bar) {
+                    Some(clock) => px(clock.loc.x - CLOCK_GAP) as f32,
+                    None => right,
+                };
+                let x = end - self.text_width(word, detail_font_size(), scale);
+                let color = standing.color(p);
+                self.text(&mut c, word, detail_font_size(), x, end, band, scale, color);
+                right = x - px(BAR_NOTE_GAP) as f32;
+            }
             // The note keeps its room; the label is cut short before it.
             let note_w = view.note.map_or(0.0, |note| {
                 self.text_width(note, detail_font_size(), scale) + px(BAR_NOTE_GAP) as f32
             });
             let label_right = (right - note_w).max(left);
             let label = self.cut_middle(&view.label, detail_font_size(), label_right - left, scale);
-            let band = band(bar, scale);
             let end = self.text(
                 &mut c,
                 &label,
@@ -667,7 +721,36 @@ mod tests {
             zoom: None,
             focused: true,
             hover: None,
+            standing: None,
+            since: None,
         }
+    }
+
+    /// A chat's bar says where its agent stands; while it works, its
+    /// turn's clock ticks at the end of its words, before the buttons.
+    #[test]
+    fn a_chats_bar_tells_its_turns_clock_before_its_buttons() {
+        let mut v = PaneBarView {
+            buttons: BarButtons::Agent {
+                chat: true,
+                waiting: false,
+            },
+            standing: Some(crate::chrome::Standing::Working),
+            since: Some(1_000),
+            ..view(900)
+        };
+        let (text, spot, _) = v.clock(1_000 + 72_000).expect("its clock");
+        assert_eq!(text, "1m 12s");
+        let first = pane_bar_buttons(v.rect, v.buttons, v.zoom)[0].1;
+        assert!(spot.loc.x + spot.size.w <= first.loc.x, "{spot:?} {first:?}");
+        assert!(spot.loc.y == v.rect.loc.y && spot.size.h == v.rect.size.h);
+        // Its turn over, or the user's: no clock.
+        v.standing = Some(crate::chrome::Standing::Yours);
+        assert!(v.clock(73_000).is_none());
+        v.standing = None;
+        assert!(v.clock(73_000).is_none());
+        let painter = Painter::new();
+        drop(painter.pane_bar(&v, 1.0, Theme::Dark.palette()));
     }
 
     /// The pixels `painter` draws for `view`.
