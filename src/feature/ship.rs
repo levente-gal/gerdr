@@ -965,6 +965,9 @@ pub struct Ran {
     pub renumbered: Vec<(String, String, String)>,
     /// The code's patch-id after those renames, when it could be read.
     pub patch: Option<String>,
+    /// The repository the feature's record for the team was committed in
+    /// before its push (`record`), by key.
+    pub recorded: Option<String>,
 }
 
 /// Run `actions` of `feature` that go through origin, at unix seconds
@@ -1022,6 +1025,16 @@ pub fn run_steps(
                         }
                     }
                     Err(why) => return (ran, Some(why)),
+                }
+                if super::record::home_repo(feature).as_deref() == Some(repo.as_str()) {
+                    match record(feature, r) {
+                        Ok(true) => {
+                            ran.recorded = Some(repo.clone());
+                            ran.patch = patch::read(feature).ok().map(|r| r.patch);
+                        }
+                        Ok(false) => {}
+                        Err(why) => return (ran, Some(why)),
+                    }
                 }
                 match push(r, &branch, feature.rebased_since_push(repo)) {
                     Ok(sha) => ran.done.push(done(repo, ShipStep::Push, Some(sha), None)),
@@ -1710,6 +1723,61 @@ fn renumber(repo: &Repo) -> Result<Vec<(String, String)>, String> {
     ))
 }
 
+/// `feature`'s record (`record::files`), shipped now from repository
+/// folder `dir` by its git user.
+fn record_files(feature: &Feature, dir: &Path) -> Vec<(String, Vec<u8>)> {
+    let author = git(dir, &["config", "user.name"]).unwrap_or_default();
+    let data = super::store::dir(None, &feature.project, &feature.slug);
+    // Pushed again, it keeps when it first shipped: no new commit for that.
+    let kept = super::record::shipped(&dir.join(super::record::path(&feature.slug)));
+    super::record::files(
+        feature,
+        &data,
+        author.trim(),
+        kept.unwrap_or_else(super::now),
+    )
+}
+
+/// Commit `feature`'s record (`record_files`) on its branch in `repo`'s
+/// worktree, before it is pushed for its pull request: whether a commit was
+/// made, none when the record committed before still holds. A failure
+/// leaves nothing of it staged.
+fn record(feature: &Feature, repo: &Repo) -> Result<bool, String> {
+    let dir = &repo.worktree;
+    let files = record_files(feature, dir);
+    let paths: Vec<&str> = files.iter().map(|(p, _)| p.as_str()).collect();
+    let wrote = (files.iter()).try_for_each(|(path, bytes)| {
+        let file = dir.join(path);
+        (file.parent().map_or(Ok(()), std::fs::create_dir_all))
+            .and_then(|()| std::fs::write(&file, bytes))
+            .map_err(|err| format!("writing {path}: {err}"))
+    });
+    let mut add = vec!["add", "--"];
+    add.extend(&paths);
+    let staged = wrote.and_then(|()| git(dir, &add).map(drop));
+    let mut quiet = vec!["diff", "--cached", "--quiet", "--"];
+    quiet.extend(&paths);
+    let went = staged.and_then(|()| {
+        if git(dir, &quiet).is_ok() {
+            return Ok(false);
+        }
+        let mut commit = vec!["commit", "-q", "-m", super::record::RECORDED, "--"];
+        commit.extend(&paths);
+        git(dir, &commit).map(|_| true)
+    });
+    went.map_err(|why| {
+        let mut reset = vec!["reset", "-q", "--"];
+        reset.extend(&paths);
+        if let Err(undo) = git(dir, &reset) {
+            tracing::warn!("unstaging the record in {}: {undo}", dir.display());
+        }
+        format!(
+            "Couldn't commit the record of {} for the team: {why}",
+            feature.slug
+        )
+    })
+}
+
 /// The commit message of `renumber`'s renames.
 const RENUMBERED: &str = "Renumber decision records whose number the base took since";
 
@@ -1892,8 +1960,8 @@ pub struct Hooked {
 /// What a commit hook changed in the squash of `branch` just committed in
 /// `dir`, against merging it into the commit before (`git merge-tree`):
 /// none when nothing did, or that couldn't be read. The files of `moves`,
-/// the squash's own renames, don't count.
-fn hooked(dir: &Path, branch: &str, moves: &[(String, String)]) -> Option<Hooked> {
+/// the squash's own renames, and `own`, its own files, don't count.
+fn hooked(dir: &Path, branch: &str, moves: &[(String, String)], own: &[String]) -> Option<Hooked> {
     let merged = git(dir, &["merge-tree", "--write-tree", "HEAD~1", branch]).ok()?;
     let want = merged.lines().next()?.trim().to_owned();
     let have = git(dir, &["rev-parse", "HEAD^{tree}"])
@@ -1907,6 +1975,7 @@ fn hooked(dir: &Path, branch: &str, moves: &[(String, String)]) -> Option<Hooked
     let files: Vec<String> = (names.lines())
         .filter(|l| !l.is_empty())
         .filter(|l| !moves.iter().any(|(from, to)| l == from || l == to))
+        .filter(|l| !own.iter().any(|o| l == o))
         .map(str::to_owned)
         .collect();
     if files.is_empty() {
@@ -1933,7 +2002,14 @@ fn hooked(dir: &Path, branch: &str, moves: &[(String, String)]) -> Option<Hooked
 pub fn squash(feature: &Feature, trees: &[(String, PathBuf)], msg: &str) -> Squashed {
     let branch = feature.branch();
     let mut out = Squashed::default();
+    let home = super::record::home_repo(feature);
     for (key, dir) in trees {
+        // The team's record of it goes in with the home repository's code.
+        let record = match home.as_deref() == Some(key.as_str()) {
+            true => record_files(feature, dir),
+            false => Vec::new(),
+        };
+        let own: Vec<String> = record.iter().map(|(p, _)| p.clone()).collect();
         let one = || -> Result<(String, Vec<(String, String)>), String> {
             let common = git(
                 dir,
@@ -1941,7 +2017,7 @@ pub fn squash(feature: &Feature, trees: &[(String, PathBuf)], msg: &str) -> Squa
             )?;
             let _turn = git_ops::Turn::take(Path::new(common.trim()), "the squash");
             let moves = super::memory::adr_moves(dir, "HEAD", &branch);
-            git_ops::squash_commit(dir, &branch, msg, &moves).map_err(|failed| {
+            git_ops::squash_commit(dir, &branch, msg, &moves, &record).map_err(|failed| {
                 match failed.failure {
                     git_ops::Failure::Conflict(files) if !files.is_empty() => {
                         format!("it conflicts in {}", files.join(", "))
@@ -1953,7 +2029,7 @@ pub fn squash(feature: &Feature, trees: &[(String, PathBuf)], msg: &str) -> Squa
         };
         match one() {
             Ok((sha, moves)) => {
-                if let Some(changed) = hooked(dir, &branch, &moves) {
+                if let Some(changed) = hooked(dir, &branch, &moves, &own) {
                     out.hooked.push((key.clone(), changed));
                 }
                 for (from, to) in moves {
@@ -2154,6 +2230,52 @@ esac
             format!("{RENUMBERED}\n\nR100\tdocs/adr/0001-csv.md\tdocs/adr/0002-csv.md")
         );
         assert!(renumber(&f.repos[0]).unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_teams_feature_squashes_with_its_record() {
+        let t = Temp::new();
+        let mut f = feature_over(&t, &["api"], &[]);
+        let main = f.repos[0].main.clone();
+        f.root = main.clone();
+        commit(&wt(&f, "api"), "x", "feature");
+        mark_all(&mut f);
+        let check = planned(&f, &Modes::default());
+        let trees = squash_trees(&f, &check.actions, None);
+        // No team: the squash is the code alone.
+        let done = squash(&f, &trees, "First");
+        assert!(done.failed.is_none(), "{:?}", done.failed);
+        let files = run(&main, &["show", "--name-only", "--format=", "HEAD"]);
+        assert_eq!(files.trim(), "x");
+        run(&main, &["reset", "-q", "--hard", "HEAD~1"]);
+        std::fs::create_dir_all(main.join(".gerdr")).unwrap();
+        std::fs::write(main.join(crate::team::FILE), "tracker = \"github:o/api\"\n").unwrap();
+        let done = squash(&f, &trees, "Second");
+        assert!(done.failed.is_none(), "{:?}", done.failed);
+        assert!(done.hooked.is_empty(), "{:?}", done.hooked);
+        let files = run(&main, &["show", "--name-only", "--format=", "HEAD"]);
+        let record = super::super::record::path(&f.slug);
+        assert_eq!(files.trim(), format!("{record}\nx"));
+        assert_eq!(
+            super::super::record::shipped(&main.join(&record)).map(|s| s > 0),
+            Some(true)
+        );
+    }
+
+    #[test]
+    fn a_pull_requests_record_is_committed_once_and_again_only_when_it_changed() {
+        let t = Temp::new();
+        let mut f = feature_over(&t, &["api"], &[]);
+        let tree = wt(&f, "api");
+        commit(&tree, "x", "feature");
+        assert_eq!(record(&f, &f.repos[0]), Ok(true));
+        let head = run(&tree, &["log", "-1", "--format=%s"]);
+        assert_eq!(head.trim(), super::super::record::RECORDED);
+        // Pushed again unchanged: no new commit, its shipped time kept.
+        assert_eq!(record(&f, &f.repos[0]), Ok(false));
+        f.fix_rounds = 2;
+        assert_eq!(record(&f, &f.repos[0]), Ok(true));
+        assert_eq!(run(&tree, &["status", "--porcelain"]), "");
     }
 
     #[test]

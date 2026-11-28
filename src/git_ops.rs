@@ -1131,7 +1131,13 @@ pub fn begin_merge(dir: &Path, base: &str) -> Result<Vec<String>, Failed> {
 /// that commit, so they stop it. A squash that stops part-way (on
 /// conflicts, at a commit hook) is undone with `reset --merge`: the
 /// worktree is as it was, other changes in it kept.
-pub fn squash_commit(dir: &Path, branch: &str, msg: &str, moves: &[(String, String)]) -> OpResult {
+pub fn squash_commit(
+    dir: &Path,
+    branch: &str,
+    msg: &str,
+    moves: &[(String, String)],
+    extra: &[(String, Vec<u8>)],
+) -> OpResult {
     let mut op = Op::new(dir);
     if head_oid(dir).is_none() {
         return Err(op.blocked("no commits yet"));
@@ -1143,6 +1149,19 @@ pub fn squash_commit(dir: &Path, branch: &str, msg: &str, moves: &[(String, Stri
     for (from, to) in moves {
         if went.is_ok() {
             went = op.run(&["mv", from, to]);
+        }
+    }
+    // Files of its own (a feature's record), written and staged with it:
+    // undone with it too, as `reset --merge` drops what is staged.
+    for (path, bytes) in extra {
+        if went.is_ok() {
+            let file = dir.join(path);
+            let wrote = (file.parent().map_or(Ok(()), std::fs::create_dir_all))
+                .and_then(|()| std::fs::write(&file, bytes));
+            went = match wrote {
+                Ok(()) => op.run(&["add", "--", path]),
+                Err(err) => Err(op.blocked(&format!("writing {path}: {err}"))),
+            };
         }
     }
     if went.is_ok() {
@@ -2516,7 +2535,7 @@ mod tests {
         git(&fx.repo, &["switch", "-q", "main"]);
         let main = rev(&fx.repo, "main");
         write(&fx.repo, "a", "mine, not staged");
-        squash_commit(&fx.repo, "feat", "Title\n\nBody", &[]).unwrap();
+        squash_commit(&fx.repo, "feat", "Title\n\nBody", &[], &[]).unwrap();
         assert_eq!(rev(&fx.repo, "main~1"), main);
         let msg = git(&fx.repo, &["log", "-1", "--format=%B"]);
         assert_eq!(msg.trim(), "Title\n\nBody");
@@ -2530,9 +2549,32 @@ mod tests {
         git(&fx.repo, &["switch", "-q", "-c", "feat"]);
         commit(&fx.repo, "b", "one");
         git(&fx.repo, &["switch", "-q", "main"]);
-        squash_commit(&fx.repo, "feat", "m", &[("b".into(), "c".into())]).unwrap();
+        squash_commit(&fx.repo, "feat", "m", &[("b".into(), "c".into())], &[]).unwrap();
         let files = git(&fx.repo, &["show", "--name-only", "--format=", "HEAD"]);
         assert_eq!(files.trim(), "c");
+    }
+
+    #[test]
+    fn a_squash_commits_files_of_its_own_and_takes_them_back_when_it_stops() {
+        let fx = Fx::local();
+        git(&fx.repo, &["switch", "-q", "-c", "feat"]);
+        commit(&fx.repo, "b", "one");
+        git(&fx.repo, &["switch", "-q", "main"]);
+        let record = vec![(".gerdr/features/f/record.json".to_owned(), b"{}\n".to_vec())];
+        squash_commit(&fx.repo, "feat", "m", &[], &record).unwrap();
+        let files = git(&fx.repo, &["show", "--name-only", "--format=", "HEAD"]);
+        assert_eq!(files.trim(), ".gerdr/features/f/record.json\nb");
+        // A hook refusing the commit leaves no record behind.
+        git(&fx.repo, &["switch", "-q", "feat"]);
+        commit(&fx.repo, "c", "two");
+        git(&fx.repo, &["switch", "-q", "main"]);
+        let hook = fx.script("hooks/pre-commit", "exit 1");
+        let hooks = hook.parent().unwrap().to_str().unwrap();
+        git(&fx.repo, &["config", "core.hooksPath", hooks]);
+        let again = vec![(".gerdr/features/g/record.json".to_owned(), b"{}\n".to_vec())];
+        squash_commit(&fx.repo, "feat", "m", &[], &again).unwrap_err();
+        assert!(!fx.repo.join(".gerdr/features/g/record.json").exists());
+        assert_eq!(git(&fx.repo, &["status", "--porcelain"]), "");
     }
 
     #[test]
@@ -2545,7 +2587,7 @@ mod tests {
         commit(&fx.repo, "a", "ours");
         write(&fx.repo, "z", "untouched");
         let main = rev(&fx.repo, "main");
-        let failed = squash_commit(&fx.repo, "feat", "m", &[]).unwrap_err();
+        let failed = squash_commit(&fx.repo, "feat", "m", &[], &[]).unwrap_err();
         assert_eq!(failed.failure, Failure::Conflict(vec!["a".into()]));
         assert_eq!(rev(&fx.repo, "HEAD"), main);
         assert_eq!(read(&fx.repo, "a"), "ours");
@@ -2556,7 +2598,7 @@ mod tests {
         // Staged changes would go into the squash: they stop it.
         write(&fx.repo, "a", "staged");
         git(&fx.repo, &["add", "a"]);
-        let failed = squash_commit(&fx.repo, "feat", "m", &[]).unwrap_err();
+        let failed = squash_commit(&fx.repo, "feat", "m", &[], &[]).unwrap_err();
         assert_eq!(failed.why, "it has staged changes");
     }
 
@@ -2574,7 +2616,7 @@ mod tests {
         let hooks = hook.parent().unwrap().to_str().unwrap();
         git(&fx.repo, &["config", "core.hooksPath", hooks]);
         TIMEOUT.with(|t| t.set(Some(Duration::from_millis(300))));
-        let failed = squash_commit(&fx.repo, "feat", "m", &[]).unwrap_err();
+        let failed = squash_commit(&fx.repo, "feat", "m", &[], &[]).unwrap_err();
         TIMEOUT.with(|t| t.set(None));
         assert_eq!(failed.failure, Failure::Timeout);
         assert!(failed.why.starts_with("timed out"), "{}", failed.why);

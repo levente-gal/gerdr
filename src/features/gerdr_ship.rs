@@ -634,16 +634,23 @@ impl Gerdr {
         ran: ship::Ran,
         result: Result<Vec<Pr>, (String, Vec<Pr>)>,
     ) {
-        // gerdr's own renames: the marks on the code before hold after.
+        // gerdr's own commits (renames, the team's record): the marks on the
+        // code before hold after.
         let mut patch = patch.map(str::to_owned);
         if let Some(feature) = self.feature_mut(project, slug)
-            && !ran.renumbered.is_empty()
+            && (ran.patch.is_some() || !ran.renumbered.is_empty())
         {
             let now = feature::now();
             for (key, from, to) in &ran.renumbered {
                 let text =
                     format!("Renumbered {from} to {to} in {key}: the base has its number since");
                 feature.log(now, text);
+            }
+            if let Some(key) = &ran.recorded {
+                feature.log(
+                    now,
+                    format!("Its record for the team went on its branch in {key}"),
+                );
             }
             if let (Some(from), Some(to)) = (&patch, &ran.patch) {
                 feature.move_marks(from, to);
