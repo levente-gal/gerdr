@@ -132,8 +132,17 @@ impl Integration for CursorAcp {
         })
     }
 
+    /// Those its ACP server last offered in `cwd`, as the host kept them;
+    /// before it offered any, Cursor's on disk.
     fn disk_commands(&self, cwd: &Path, homes: &Homes, config: &Path, found: &mut Vec<Command>) {
-        Cursor.disk_commands(cwd, homes, config, found);
+        let Some(offered) = acp::commands(&acp::log_dir(&homes.acp, COMMAND), cwd) else {
+            return Cursor.disk_commands(cwd, homes, config, found);
+        };
+        found.extend(offered.into_iter().map(|(name, about)| Command {
+            name,
+            about,
+            ..Command::default()
+        }));
     }
 
     fn skills_agent(&self) -> Option<&'static str> {
