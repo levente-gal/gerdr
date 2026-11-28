@@ -965,6 +965,7 @@ impl Gerdr {
             done: String::new(),
             failed: String::new(),
             success: Some(format!("Sent {what} to {label}")),
+            doc: None,
         };
         if let Err(err) = self.type_to_agent(&pane, text.trim_end(), then) {
             self.show_error(format!("Couldn't send the review to {label}: {err}"));

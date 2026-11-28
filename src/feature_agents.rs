@@ -3418,6 +3418,7 @@ impl Gerdr {
                 done: done.to_owned(),
                 failed: "Conflicts agent couldn't be nudged".to_owned(),
                 success: None,
+                doc: None,
             };
             let sent = self.type_to_agent(&pane, &text, then);
             let Some(f) = self.feature_mut(project, &slug) else {

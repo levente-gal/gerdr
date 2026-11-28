@@ -267,7 +267,6 @@ impl Gerdr {
             tracing::warn!("writing {}: {err}", sent.display());
             return self.show_error(format!("Couldn't keep the comments: {err}"));
         }
-        self.doc_done(project, slug, DocFile::Retro);
         let last = (feature.own_agents.iter().rev())
             .find(|a| a.task.as_deref() == Some("retro"))
             .and_then(|a| Some((a.n, a.agent.clone(), a.pane.clone()?)));
@@ -284,10 +283,13 @@ impl Gerdr {
                 done: format!("Retro sent back: {agent} (agent {n})"),
                 failed: format!("Retro couldn't be sent back to {agent} (agent {n})"),
                 success: Some(format!("Sent the retro back to {agent}")),
+                doc: Some(DocFile::Retro),
             };
             self.tell_own_agent(&pane, line.trim(), then).ok()
         });
+        // A new retro agent writes it again, from the comments kept.
         if told.is_none() {
+            self.doc_done(project, slug, DocFile::Retro);
             self.start_retro(project, slug, Some(sent));
         }
     }

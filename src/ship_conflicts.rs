@@ -582,6 +582,7 @@ impl Gerdr {
             done: format!("Conflicts plan of {} sent back", r.names()),
             failed: format!("Conflicts plan of {} couldn't be sent back", r.names()),
             success: Some(format!("Sent the plan back to {}", r.agent)),
+            doc: Some(file),
         };
         let told = step.and_then(|step| match (step, r.pane.as_deref()) {
             (crate::prepare::Step::Busy, Some(pane)) => self.type_to_agent(pane, &line, then),
@@ -589,9 +590,8 @@ impl Gerdr {
         });
         if let Err(why) = told {
             tracing::warn!("sending the conflicts plan of {project}/{slug} back: {why}");
-            return self.show_error(format!("Couldn't send the plan back: {why}"));
+            self.show_error(format!("Couldn't send the plan back: {why}"));
         }
-        self.doc_done(project, slug, file);
     }
 }
 

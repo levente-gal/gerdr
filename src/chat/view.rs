@@ -2328,10 +2328,17 @@ impl Gerdr {
                 herdr.watch_line(&pane_id, &line);
             }
             if let LineFor::Said {
-                log, done, success, ..
+                log,
+                done,
+                success,
+                doc,
+                ..
             } = then
             {
                 if let Some((project, slug)) = log {
+                    if let Some(file) = doc {
+                        self.doc_done(&project, &slug, file);
+                    }
                     self.log_line_went(&project, &slug, done);
                 }
                 if let Some(success) = success {
@@ -3347,13 +3354,15 @@ pub(crate) enum LineFor {
     /// A line to a feature's stage agent: kept as not told with its AI work.
     Told(Box<crate::agent_tell::Told>),
     /// A line whose going is said once it is typed: `done` logged with
-    /// feature `slug` of `project` in `log`, if any, and `success` as a
-    /// toast; else `failed` logged with why.
+    /// feature `slug` of `project` in `log`, if any, its `doc` done there
+    /// (`doc_done`), and `success` as a toast; else `failed` logged with
+    /// why, and the doc keeps its comments to send again.
     Said {
         log: Option<(String, String)>,
         done: String,
         failed: String,
         success: Option<String>,
+        doc: Option<crate::doc_review::DocFile>,
     },
 }
 
