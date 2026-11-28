@@ -2327,14 +2327,16 @@ impl Gerdr {
             if let Some(herdr) = self.session.herdr.as_mut() {
                 herdr.watch_line(&pane_id, &line);
             }
-            if let LineFor::Logged {
-                project,
-                slug,
-                done,
-                ..
+            if let LineFor::Said {
+                log, done, success, ..
             } = then
             {
-                self.log_line_went(&project, &slug, done);
+                if let Some((project, slug)) = log {
+                    self.log_line_went(&project, &slug, done);
+                }
+                if let Some(success) = success {
+                    self.show_success(success);
+                }
             }
             // Followed once typed: its panel can't show before.
             if let Some((kind, question)) = side {
@@ -2359,13 +2361,12 @@ impl Gerdr {
                 }
             }
             LineFor::Told(told) => self.told_failed(&told, crate::ai_work::Via::Pane, &why),
-            LineFor::Logged {
-                project,
-                slug,
+            LineFor::Said {
+                log: Some((project, slug)),
                 failed,
                 ..
             } => self.log_line_went(&project, &slug, format!("{failed}: {why}")),
-            LineFor::Other => {}
+            LineFor::Said { log: None, .. } => {}
         }
         self.show_error(format!("Couldn't type to the agent: {why}"));
     }
@@ -3345,15 +3346,15 @@ pub(crate) enum LineFor {
     Chat,
     /// A line to a feature's stage agent: kept as not told with its AI work.
     Told(Box<crate::agent_tell::Told>),
-    /// A line whose going is logged with feature `slug` of `project`:
-    /// `done` once typed, else `failed` and why.
-    Logged {
-        project: String,
-        slug: String,
+    /// A line whose going is said once it is typed: `done` logged with
+    /// feature `slug` of `project` in `log`, if any, and `success` as a
+    /// toast; else `failed` logged with why.
+    Said {
+        log: Option<(String, String)>,
         done: String,
         failed: String,
+        success: Option<String>,
     },
-    Other,
 }
 
 /// A line to type: the herdr socket, the pane, the line, and what it is for.

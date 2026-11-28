@@ -576,10 +576,15 @@ impl Gerdr {
             (None, _) => Err("its agent's tab is gone".to_owned()),
             (_, None) => Err("herdr isn't connected".to_owned()),
         };
+        // Said once typed: typing can still fail.
+        let then = crate::chat::LineFor::Said {
+            log: Some((project.to_owned(), slug.to_owned())),
+            done: format!("Conflicts plan of {} sent back", r.names()),
+            failed: format!("Conflicts plan of {} couldn't be sent back", r.names()),
+            success: Some(format!("Sent the plan back to {}", r.agent)),
+        };
         let told = step.and_then(|step| match (step, r.pane.as_deref()) {
-            (crate::prepare::Step::Busy, Some(pane)) => {
-                self.type_to_agent(pane, &line, crate::chat::LineFor::Other)
-            }
+            (crate::prepare::Step::Busy, Some(pane)) => self.type_to_agent(pane, &line, then),
             _ => Err(crate::feature_build::AGENT_QUIT.to_owned()),
         });
         if let Err(why) = told {
@@ -587,14 +592,6 @@ impl Gerdr {
             return self.show_error(format!("Couldn't send the plan back: {why}"));
         }
         self.doc_done(project, slug, file);
-        if let Some(feature) = self.feature_mut(project, slug) {
-            feature.log(
-                feature::now(),
-                format!("Conflicts plan of {} sent back", r.names()),
-            );
-            self.save_feature(project, slug);
-        }
-        self.show_success(format!("Sent the plan back to {}", r.agent));
     }
 }
 

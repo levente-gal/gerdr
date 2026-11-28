@@ -3413,11 +3413,11 @@ impl Gerdr {
                 false => "Conflicts agent nudged: the merge isn't committed",
             };
             // Logged once typed, or once it couldn't be.
-            let then = crate::chat::LineFor::Logged {
-                project: project.to_owned(),
-                slug: slug.clone(),
+            let then = crate::chat::LineFor::Said {
+                log: Some((project.to_owned(), slug.clone())),
                 done: done.to_owned(),
                 failed: "Conflicts agent couldn't be nudged".to_owned(),
+                success: None,
             };
             let sent = self.type_to_agent(&pane, &text, then);
             let Some(f) = self.feature_mut(project, &slug) else {

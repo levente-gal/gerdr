@@ -278,25 +278,28 @@ impl Gerdr {
             ];
             let values = values.into_iter().map(|(k, v)| (k.to_owned(), v)).collect();
             let line = crate::prompts::render_builtin("send-back", &values).ok()?;
-            self.tell_own_agent(&pane, line.trim()).ok()?;
-            Some((n, agent))
+            // Said once typed: typing can still fail.
+            let then = crate::chat::LineFor::Said {
+                log: Some((project.to_owned(), slug.to_owned())),
+                done: format!("Retro sent back: {agent} (agent {n})"),
+                failed: format!("Retro couldn't be sent back to {agent} (agent {n})"),
+                success: Some(format!("Sent the retro back to {agent}")),
+            };
+            self.tell_own_agent(&pane, line.trim(), then).ok()
         });
-        let Some((n, agent)) = told else {
-            return self.start_retro(project, slug, Some(sent));
-        };
-        if let Some(f) = self.feature_mut(project, slug) {
-            f.log(
-                feature::now(),
-                format!("Retro sent back: {agent} (agent {n})"),
-            );
-            self.save_feature(project, slug);
+        if told.is_none() {
+            self.start_retro(project, slug, Some(sent));
         }
-        self.show_success(format!("Sent the retro back to {agent}"));
     }
 
     /// Type `line` into own agent pane `pane` while an agent still runs
     /// there: one back at its shell's prompt would run it as a command.
-    fn tell_own_agent(&mut self, pane: &str, line: &str) -> Result<(), String> {
+    fn tell_own_agent(
+        &mut self,
+        pane: &str,
+        line: &str,
+        then: crate::chat::LineFor,
+    ) -> Result<(), String> {
         if !self.pane_there(pane) || crate::machine_work::split_pane(pane).is_some() {
             return Err(crate::feature_build::TAB_GONE.into());
         }
@@ -306,6 +309,6 @@ impl Gerdr {
         if crate::prepare::step(&herdr.process_info(pane)) != crate::prepare::Step::Busy {
             return Err(crate::feature_build::AGENT_QUIT.into());
         }
-        self.type_to_agent(pane, line, crate::chat::LineFor::Other)
+        self.type_to_agent(pane, line, then)
     }
 }
