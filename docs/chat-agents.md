@@ -148,9 +148,10 @@ shared engine reads what they give. `<agent>/` below is any agent's folder.
 
 - **Codex:** its `request_user_input` questions get no card: no hook can
   answer them. A subagent's card shows its task name, not its prompt (Codex
-  keeps the prompt encrypted). A running command shows twice while it runs:
-  the hook's call id (`exec-…`) isn't the rollout's, so its live row and its
-  transcript row don't join.
+  keeps the prompt encrypted). The hook's call id (`exec-…`) isn't the
+  rollout's, so a running command joins its script's row by its command; one
+  whose first line is cut short, in a script that runs more than one, still
+  shows twice while it runs.
 - **Context:** agy shows what its last request sent, not the window: its
   steps name none. OpenCode knows the window only for models in its
   `models.json`.

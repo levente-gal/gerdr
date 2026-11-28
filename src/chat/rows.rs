@@ -206,26 +206,40 @@ pub fn summary(items: &[Item]) -> Summary {
 }
 
 /// The tools of `running` (as the agent's hooks said) that `items` don't
-/// hold yet, by call id, a subagent's own items too: once the transcript
-/// has one, its row there shows it.
+/// hold yet, a subagent's own items too: once the transcript has one, its
+/// row there shows it. A tool is held by its call id, or by an open tool
+/// running its command: Codex's hooks name a command its script runs, the
+/// transcript only the script (`exec`).
 pub fn unread(items: &[Item], running: &[Running]) -> Vec<Running> {
     if running.is_empty() {
         return Vec::new();
     }
-    fn ids<'a>(items: &'a [Item], out: &mut HashSet<&'a str>) {
+    fn read<'a>(items: &'a [Item], ids: &mut HashSet<&'a str>, open: &mut Vec<(&'a str, &'a str)>) {
         for item in items {
-            out.insert(item.id());
-            if let Item::Subagent { items, .. } = item {
-                ids(items, out);
+            ids.insert(item.id());
+            match item {
+                Item::Tool {
+                    gist,
+                    input,
+                    output: None,
+                    ..
+                } => open.push((gist, input)),
+                Item::Subagent { items, .. } => read(items, ids, open),
+                _ => {}
             }
         }
     }
-    let mut read = HashSet::new();
-    ids(items, &mut read);
-    (running.iter())
-        .filter(|r| !read.contains(r.call.as_str()))
-        .cloned()
-        .collect()
+    let (mut ids, mut open) = (HashSet::new(), Vec::new());
+    read(items, &mut ids, &mut open);
+    let held = |r: &Running| {
+        let quoted = serde_json::to_string(&r.gist).unwrap_or_default();
+        ids.contains(r.call.as_str())
+            || (!r.gist.is_empty()
+                && open
+                    .iter()
+                    .any(|(gist, input)| *gist == r.gist || input.contains(&quoted)))
+    };
+    running.iter().filter(|r| !held(r)).cloned().collect()
 }
 
 /// `gist` shorter for its line: a leading `cd <dir> && ` dropped, paths
@@ -445,5 +459,36 @@ mod tests {
             .collect();
         assert_eq!(calls, ["c3"]);
         assert!(unread(&items, &[]).is_empty());
+    }
+
+    #[test]
+    fn a_command_its_open_script_runs_is_held() {
+        let run = |gist: &str| Running {
+            call: format!("exec-{gist}"),
+            name: "Bash".into(),
+            gist: gist.into(),
+            since_ms: 1,
+        };
+        let script = r#"await Promise.all([tools.exec_command({cmd:"ls"}), tools.exec_command({cmd:"cat \"a b\""})])"#;
+        let exec = |output| Item::Tool {
+            id: "ctc1".into(),
+            name: "exec".into(),
+            gist: "ls".into(),
+            input: script.into(),
+            output,
+        };
+        let running = [run("ls"), run("cat \"a b\""), run("pwd")];
+        let calls = |items: &[Item]| -> Vec<String> {
+            (unread(items, &running).into_iter())
+                .map(|r| r.gist)
+                .collect()
+        };
+        assert_eq!(calls(&[exec(None)]), ["pwd"]);
+        let done = ToolOut {
+            text: String::new(),
+            failed: false,
+            ms: None,
+        };
+        assert_eq!(calls(&[exec(Some(done))]).len(), 3);
     }
 }
