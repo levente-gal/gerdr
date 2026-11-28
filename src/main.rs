@@ -400,6 +400,10 @@ pub struct Chats {
     pub read_at: HashMap<String, Instant>,
     /// The pane whose list's scrollbar is held.
     pub bar_drag: Option<String>,
+    /// The pane whose words a held press selects, and since when it is
+    /// held past the list's top or bottom (`scrolling::edge_steps`).
+    pub text_drag: Option<String>,
+    pub text_edge: Option<(Instant, f64)>,
     /// The panes showing their chat as last arranged: an agent coming or
     /// going changes that.
     pub shown: HashSet<String>,
