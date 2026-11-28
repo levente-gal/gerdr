@@ -742,7 +742,10 @@ mod tests {
         let (text, spot, _) = v.clock(1_000 + 72_000).expect("its clock");
         assert_eq!(text, "1m 12s");
         let first = pane_bar_buttons(v.rect, v.buttons, v.zoom)[0].1;
-        assert!(spot.loc.x + spot.size.w <= first.loc.x, "{spot:?} {first:?}");
+        assert!(
+            spot.loc.x + spot.size.w <= first.loc.x,
+            "{spot:?} {first:?}"
+        );
         assert!(spot.loc.y == v.rect.loc.y && spot.size.h == v.rect.size.h);
         // Its turn over, or the user's: no clock.
         v.standing = Some(crate::chrome::Standing::Yours);
@@ -926,6 +929,18 @@ mod tests {
             ] {
                 let ratio = contrast(colour, p.tab_bar);
                 assert!(ratio >= floor, "{theme:?}: {what} {ratio:.2}:1");
+            }
+            // Over a chat: where its agent stands, in its colour.
+            use crate::chrome::Standing;
+            for standing in [
+                Standing::Yours,
+                Standing::Working,
+                Standing::Failed,
+                Standing::Done,
+                Standing::Idle,
+            ] {
+                let ratio = contrast(standing.color(p), p.tab_bar);
+                assert!(ratio >= 4.5, "{theme:?}: {standing:?} {ratio:.2}:1");
             }
         }
     }

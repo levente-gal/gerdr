@@ -4924,6 +4924,19 @@ pub(super) mod tests {
                     assert!(ratio >= 3.0, "{theme:?} {mark:?} {ratio}");
                 }
             }
+            // The rail's nodes, marks on the chat's ground and a picked row's.
+            for ground in [p.elevated, p.selected] {
+                for dot in [
+                    Dot::Unknown,
+                    Dot::Failed,
+                    Dot::Working,
+                    Dot::Blocked,
+                    Dot::Idle,
+                ] {
+                    let ratio = super::super::contrast(dot.color(p), ground);
+                    assert!(ratio >= 3.0, "{theme:?} {dot:?} node {ratio}");
+                }
+            }
             for ground in [cards::comment_ground(p), cards::comment_lit(p)] {
                 let ratio = super::super::contrast(p.text, ground);
                 assert!(ratio >= 4.5, "{theme:?} the user's words: {ratio}");
