@@ -33,6 +33,8 @@ pub struct DocPage {
     /// What the blocks were made from: its text's hash.
     of: Option<u64>,
     pub blocks: Arc<Vec<DocBlock>>,
+    /// The blocks as read before, shown till these are laid out.
+    pub was: Option<Arc<Vec<DocBlock>>>,
     pub lines: Arc<Lines>,
     /// How far down, in logical pixels.
     pub scroll: Scroll,
@@ -68,7 +70,7 @@ impl DocPage {
             true => lines,
             false => Vec::new(),
         };
-        self.blocks = Arc::new(blocks);
+        self.was = Some(std::mem::replace(&mut self.blocks, Arc::new(blocks)));
         self.lines = Arc::new(lines);
         // Laid out anew, it stands where its review does.
         self.stood = None;

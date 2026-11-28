@@ -10,7 +10,7 @@ use std::{
     ops::Range,
     path::{Path, PathBuf},
     rc::Rc,
-    sync::Arc,
+    sync::{Arc, LazyLock, Mutex, mpsc::Sender},
 };
 
 use smithay::utils::{Logical, Point, Rectangle};
@@ -726,29 +726,211 @@ pub(super) struct Laid {
 pub(super) fn laid_spans(blocks: &Arc<Vec<DocBlock>>, w: i32) -> Laid {
     DOC_MEMO.with_borrow_mut(|memo| {
         let memo = super::sized(memo);
-        let found = (memo.iter()).position(|m| m.w == w && Arc::ptr_eq(&m.blocks, blocks));
-        let entry = match found {
-            Some(i) => memo.remove(i),
-            None => {
-                let s = stack(blocks, w, (0, w));
-                DocMemo {
-                    blocks: blocks.clone(),
-                    w,
-                    h: s.y,
-                    pieces: Rc::new(s.pieces),
-                    spans: Rc::new(s.spans.unwrap_or_default()),
-                }
-            }
+        let entry = match found(memo, blocks, w) {
+            Some(entry) => entry,
+            None => memo_of(blocks.clone(), w, stack(blocks, w, (0, w))),
         };
-        let laid = Laid {
-            pieces: entry.pieces.clone(),
-            h: entry.h,
-            spans: entry.spans.clone(),
-        };
-        memo.insert(0, entry);
-        memo.truncate(DOC_MEMOS);
-        laid
+        kept(memo, entry)
     })
+}
+
+/// `laid_spans` for a page shown every frame: laid out by the worker, as a
+/// long file takes longer than a frame to. Till it is, `Err` with `was`
+/// (the same file as read before) if it is laid out at `w`, or nothing; a
+/// buffer drawn meanwhile is drawn again when it comes
+/// (`shot_images::drawing`).
+pub(super) fn laid_later(
+    blocks: &Arc<Vec<DocBlock>>,
+    was: Option<&Arc<Vec<DocBlock>>>,
+    w: i32,
+) -> Result<Laid, Laid> {
+    // Tests lay out at once, as their pixels are compared.
+    if cfg!(test) {
+        return Ok(laid_spans(blocks, w));
+    }
+    DOC_MEMO.with_borrow_mut(|memo| {
+        let memo = super::sized(memo);
+        if let Some(entry) = found(memo, blocks, w).or_else(|| done(blocks, w)) {
+            return Ok(kept(memo, entry));
+        }
+        crate::shot_images::awaited();
+        ask(blocks, w);
+        let was = was.and_then(|was| {
+            memo.iter()
+                .find(|m| m.w == w && Arc::ptr_eq(&m.blocks, was))
+        });
+        Err(was.map_or_else(Laid::nothing, DocMemo::laid))
+    })
+}
+
+/// The entry `memo` keeps for `blocks` at `w`, taken out of it.
+fn found(memo: &mut Vec<DocMemo>, blocks: &Arc<Vec<DocBlock>>, w: i32) -> Option<DocMemo> {
+    let at = (memo.iter()).position(|m| m.w == w && Arc::ptr_eq(&m.blocks, blocks))?;
+    Some(memo.remove(at))
+}
+
+/// `entry` kept first in `memo`, and what it laid out.
+fn kept(memo: &mut Vec<DocMemo>, entry: DocMemo) -> Laid {
+    let laid = entry.laid();
+    memo.insert(0, entry);
+    memo.truncate(DOC_MEMOS);
+    laid
+}
+
+fn memo_of(blocks: Arc<Vec<DocBlock>>, w: i32, s: Column) -> DocMemo {
+    DocMemo {
+        blocks,
+        w,
+        h: s.y,
+        pieces: Rc::new(s.pieces),
+        spans: Rc::new(s.spans.unwrap_or_default()),
+    }
+}
+
+impl DocMemo {
+    fn laid(&self) -> Laid {
+        Laid {
+            pieces: self.pieces.clone(),
+            h: self.h,
+            spans: self.spans.clone(),
+        }
+    }
+}
+
+impl Laid {
+    fn nothing() -> Laid {
+        Laid {
+            pieces: Rc::default(),
+            h: 0,
+            spans: Rc::default(),
+        }
+    }
+}
+
+/// A file for the worker to lay out at a width, at the text size then.
+type Asked = (Arc<Vec<DocBlock>>, i32, u32);
+
+/// What the worker laid out, not taken yet.
+struct Done {
+    asked: Asked,
+    pieces: Vec<(Rect, DocPiece)>,
+    h: i32,
+    spans: Vec<(i32, i32)>,
+}
+
+/// How many laid out files the worker keeps for the paint thread to take:
+/// one asked for and left (its tab closed) goes, in time.
+const DONE_KEPT: usize = 4;
+
+/// Files sent to the worker and not laid out yet.
+static ASKED: Mutex<Vec<Asked>> = Mutex::new(Vec::new());
+/// What the worker laid out, newest first.
+static DONE: Mutex<Vec<Done>> = Mutex::new(Vec::new());
+/// Where files go to be laid out; `None` when its thread couldn't start.
+static WORKER: LazyLock<Option<Sender<Asked>>> = LazyLock::new(|| {
+    let (tx, rx) = std::sync::mpsc::channel::<Asked>();
+    let worker = std::thread::Builder::new().name("doc layout".into());
+    let started = worker.spawn(move || {
+        for asked in rx {
+            // A file laid out at a text size gone since is laid out for
+            // nothing: the paint thread asks again.
+            if asked.2 == super::text_size().to_bits() {
+                let started = std::time::Instant::now();
+                let lay = || stack(&asked.0, asked.1, (0, asked.1));
+                // A panic costs this file's page, not the worker: it is
+                // left empty, not asked for again.
+                let s = std::panic::catch_unwind(std::panic::AssertUnwindSafe(lay));
+                let s = s.unwrap_or_else(|_| stack(&[], asked.1, (0, asked.1)));
+                put(asked.clone(), s);
+                let took = started.elapsed();
+                tracing::debug!("a file page laid out in {took:?}");
+            }
+            if let Ok(mut all) = ASKED.lock() {
+                all.retain(|a| !same(a, &asked));
+            }
+            crate::shot_images::arrived();
+        }
+    });
+    match started {
+        Ok(_) => Some(tx),
+        Err(err) => {
+            tracing::warn!("file pages are laid out on the paint thread: {err}");
+            None
+        }
+    }
+});
+
+fn same(a: &Asked, b: &Asked) -> bool {
+    Arc::ptr_eq(&a.0, &b.0) && a.1 == b.1 && a.2 == b.2
+}
+
+fn asked(blocks: &Arc<Vec<DocBlock>>, w: i32) -> Asked {
+    (blocks.clone(), w, super::text_size().to_bits())
+}
+
+/// What the worker laid out for `blocks` at `w`, taken.
+fn done(blocks: &Arc<Vec<DocBlock>>, w: i32) -> Option<DocMemo> {
+    let key = asked(blocks, w);
+    let mut done = DONE.lock().ok()?;
+    let at = done.iter().position(|d| same(&d.asked, &key))?;
+    let d = done.remove(at);
+    Some(DocMemo {
+        blocks: d.asked.0,
+        w,
+        h: d.h,
+        pieces: Rc::new(d.pieces),
+        spans: Rc::new(d.spans),
+    })
+}
+
+/// `blocks` at `w` sent to the worker, unless they are there already; laid
+/// out here when there is none.
+fn ask(blocks: &Arc<Vec<DocBlock>>, w: i32) {
+    let key = asked(blocks, w);
+    let Some(worker) = WORKER.as_ref() else {
+        return here(key);
+    };
+    let Ok(mut all) = ASKED.lock() else {
+        return;
+    };
+    // Laid out and not taken yet, it isn't asked again: the worker puts it
+    // there before it leaves `ASKED`.
+    let laid = || {
+        DONE.lock()
+            .is_ok_and(|done| done.iter().any(|d| same(&d.asked, &key)))
+    };
+    if all.iter().any(|a| same(a, &key)) || laid() {
+        return;
+    }
+    all.push(key.clone());
+    if let Err(err) = worker.send(key) {
+        let key = err.0;
+        all.retain(|a| !same(a, &key));
+        drop(all);
+        tracing::warn!("the doc layout worker stopped; pages are laid out here");
+        here(key);
+    }
+}
+
+/// `key` laid out on this thread, for `done` to find.
+fn here(key: Asked) {
+    let s = stack(&key.0, key.1, (0, key.1));
+    put(key, s);
+    crate::shot_images::arrived();
+}
+
+/// `s`, laid out for `asked`, kept for `done` to find.
+fn put(asked: Asked, s: Column) {
+    if let Ok(mut done) = DONE.lock() {
+        let d = Done {
+            asked,
+            h: s.y,
+            spans: s.spans.unwrap_or_default(),
+            pieces: s.pieces,
+        };
+        done.insert(0, d);
+        done.truncate(DONE_KEPT);
+    }
 }
 
 /// `blocks` laid out for a column `w` wide as `laid_out` does, not kept:
@@ -1200,6 +1382,31 @@ mod tests {
         for r in first.iter().chain(&second) {
             assert!(r.loc.x + r.size.w <= 300);
         }
+    }
+
+    /// A page's file goes to the worker, and comes back laid out as the
+    /// paint thread would have.
+    #[test]
+    fn the_worker_lays_a_file_out_as_here() {
+        let blocks = Arc::new(crate::md_blocks::blocks("# Head\n\nsome words, *more*\n"));
+        let started = std::time::Instant::now();
+        let laid = loop {
+            // Asked again if another test changed the text size meanwhile.
+            ask(&blocks, 300);
+            if let Some(laid) = done(&blocks, 300) {
+                break laid;
+            }
+            assert!(
+                started.elapsed().as_secs() < 20,
+                "the worker never laid it out"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        };
+        let here = stack(&blocks, 300, (0, 300));
+        assert_eq!(laid.h, here.y);
+        assert_eq!(*laid.spans, here.spans.unwrap());
+        assert_eq!(laid.pieces.len(), here.pieces.len());
+        assert!(done(&blocks, 300).is_none(), "taken once");
     }
 
     /// Laid out every frame, a file is measured once a width; its next

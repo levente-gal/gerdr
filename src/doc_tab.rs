@@ -705,6 +705,7 @@ impl Gerdr {
         Some(DocPageView {
             rect: tab.page?,
             blocks: tab.doc.blocks.clone(),
+            was: tab.doc.was.clone(),
             top: tab.doc.top(),
             caret,
             said: said.into_iter().map(|(b, _)| b).collect(),
@@ -725,7 +726,10 @@ impl Gerdr {
             tab.caret = None;
             return;
         };
-        let (h, spans) = chrome::doc_page_spans(&tab.doc.blocks, rect);
+        // Not laid out yet, they stand together once it is.
+        let Some((h, spans)) = chrome::doc_page_spans(&tab.doc.blocks, rect) else {
+            return;
+        };
         let b = doc_page::bounds(h, f64::from(rect.size.h));
         let lines = tab.doc.lines.clone();
         let page_line = |doc: &DocPage| doc_page::y_line(&lines, &spans, doc.top());
@@ -779,7 +783,10 @@ impl Gerdr {
         let Some(rect) = tab.page else {
             return false;
         };
-        let (h, _) = chrome::doc_page_spans(&tab.doc.blocks, rect);
+        // Not laid out yet, it moves on once it is.
+        let Some((h, _)) = chrome::doc_page_spans(&tab.doc.blocks, rect) else {
+            return true;
+        };
         tab.doc
             .scroll
             .tick(now, doc_page::bounds(h, f64::from(rect.size.h)))
@@ -794,7 +801,9 @@ impl Gerdr {
         let Some(rect) = tab.page.filter(|r| r.to_f64().contains(pos)) else {
             return false;
         };
-        let (h, _) = chrome::doc_page_spans(&tab.doc.blocks, rect);
+        let Some((h, _)) = chrome::doc_page_spans(&tab.doc.blocks, rect) else {
+            return true;
+        };
         doc_page::scroll(
             &mut tab.doc,
             motion,
@@ -817,7 +826,9 @@ impl Gerdr {
         let Some(rect) = tab.page else {
             return false;
         };
-        let (h, _) = chrome::doc_page_spans(&tab.doc.blocks, rect);
+        let Some((h, _)) = chrome::doc_page_spans(&tab.doc.blocks, rect) else {
+            return true;
+        };
         let b = doc_page::bounds(h, f64::from(rect.size.h));
         let page = (f64::from(rect.size.h) - LINE_STEP).max(LINE_STEP);
         let top = tab.doc.scroll.pos();
@@ -871,7 +882,9 @@ impl Gerdr {
         let Some(tab) = self.review_tab_mut() else {
             return true;
         };
-        let (_, spans) = chrome::doc_page_spans(&tab.doc.blocks, rect);
+        let Some((_, spans)) = chrome::doc_page_spans(&tab.doc.blocks, rect) else {
+            return true;
+        };
         let lines = tab.doc.lines.clone();
         let line = match y {
             Some(y) => doc_page::clicked_line(&lines, &spans, b, y),

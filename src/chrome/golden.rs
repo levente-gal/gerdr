@@ -9110,6 +9110,7 @@ fn doc_pages() -> [(&'static str, super::DocPageView); 2] {
     let page = |w: i32, top: f64| super::DocPageView {
         rect: smithay::utils::Rectangle::from_size((w, 560).into()),
         blocks: blocks.clone(),
+        was: None,
         top,
         caret: Some(1),
         said: vec![1, 3],

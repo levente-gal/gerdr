@@ -416,6 +416,17 @@ pub fn done() -> u64 {
     DONE.load(Ordering::Acquire)
 }
 
+/// Something else drawn now waited on a worker of its own (a file page's
+/// layout): what is drawn is drawn again once that one calls `arrived`.
+pub fn awaited() {
+    WAITED.set(true);
+}
+
+/// Another worker's result came for what `awaited` it.
+pub fn arrived() {
+    DONE.fetch_add(1, Ordering::Release);
+}
+
 /// Send `key` to the worker, unless it is there already.
 fn ask(key: Key) {
     let Some(worker) = WORKER.as_ref() else {
