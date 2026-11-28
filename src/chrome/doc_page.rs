@@ -34,6 +34,9 @@ pub struct DocPageView {
     /// Where it goes, in output coordinates.
     pub rect: Rect,
     pub blocks: Arc<Vec<DocBlock>>,
+    /// The blocks of the file as read before: shown while `blocks` are
+    /// laid out.
+    pub was: Option<Arc<Vec<DocBlock>>>,
     /// How far down it is scrolled, in logical pixels.
     pub top: f64,
     /// The block its review's caret is in, and those with comments, by
@@ -66,10 +69,11 @@ pub enum DocPageHit {
 }
 
 /// A file's page `view` laid out: its column's left and width in output
-/// coordinates, and the blocks laid out for it.
+/// coordinates, and the blocks laid out for it: `Err` with what is shown
+/// till they are (`doc_layout::laid_later`).
 struct PageLaid {
     x: i32,
-    laid: doc_layout::Laid,
+    laid: Result<doc_layout::Laid, doc_layout::Laid>,
 }
 
 fn laid(view: &DocPageView) -> PageLaid {
@@ -77,22 +81,27 @@ fn laid(view: &DocPageView) -> PageLaid {
     let w = (r.size.w - 2 * PAGE_PAD).clamp(1, PAGE_MAX_W);
     PageLaid {
         x: r.loc.x + (r.size.w - w) / 2,
-        laid: doc_layout::laid_spans(&view.blocks, w),
+        laid: doc_layout::laid_later(&view.blocks, view.was.as_ref(), w),
     }
 }
 
 /// How high `blocks` are, all of them, on a page `rect`, and where each of
-/// them is down it: what its scrolling and its review's go by.
-pub fn doc_page_spans(blocks: &Arc<Vec<DocBlock>>, rect: Rect) -> (f64, Rc<Vec<(i32, i32)>>) {
+/// them is down it: what its scrolling and its review's go by. `None` till
+/// they are laid out.
+pub fn doc_page_spans(
+    blocks: &Arc<Vec<DocBlock>>,
+    rect: Rect,
+) -> Option<(f64, Rc<Vec<(i32, i32)>>)> {
     let view = DocPageView {
         rect,
         blocks: blocks.clone(),
+        was: None,
         top: 0.0,
         caret: None,
         said: Vec::new(),
     };
-    let laid = laid(&view).laid;
-    (f64::from(laid.h + 2 * PAGE_PAD), laid.spans)
+    let laid = laid(&view).laid.ok()?;
+    Some((f64::from(laid.h + 2 * PAGE_PAD), laid.spans))
 }
 
 /// How far down the page, from its content's top, output place `y` is.
@@ -106,6 +115,8 @@ pub fn doc_page_hit(view: &DocPageView, pos: Point<f64, Logical>) -> Option<DocP
         return None;
     }
     let PageLaid { x, laid } = laid(view);
+    // What shows till the file is laid out is another's: nothing to press.
+    let laid = laid.ok()?;
     let y = page_y(view, pos.y);
     let at = Point::from(((pos.x - f64::from(x)) as i32, y.floor() as i32));
     for (rect, piece) in laid.pieces.iter() {
@@ -152,6 +163,12 @@ impl Painter {
         let mut c = Canvas::new(physical(r.size, scale));
         c.fill(0, 0, c.w, c.h, p.elevated);
         let PageLaid { x, laid } = laid(view);
+        // What shows till the file is laid out is another's: its blocks
+        // aren't the ones the marks are on.
+        let (laid, marks) = match laid {
+            Ok(laid) => (laid, true),
+            Err(shown) => (shown, false),
+        };
         let px = |v: f64| (v * scale).round() as i32;
         // The column's top, in the buffer's logical pixels.
         let (cx, cy) = (x - r.loc.x, PAGE_PAD - view.top.round() as i32);
@@ -168,7 +185,7 @@ impl Painter {
                 .get(b)
                 .map(|&(top, bottom)| (top + cy, bottom - top))
         };
-        if let Some((top, h)) = view.caret.and_then(span) {
+        if let Some((top, h)) = view.caret.filter(|_| marks).and_then(span) {
             let bar = f64::from(cx - CARET_GAP - CARET_BAR);
             let (w, h) = (f64::from(CARET_BAR), f64::from(h));
             let (x, y) = (px(bar), px(f64::from(top)));
@@ -181,7 +198,8 @@ impl Painter {
                 p.accent,
             );
         }
-        for (top, _) in view.said.iter().filter_map(|&b| span(b)) {
+        let said = view.said.iter().filter(|_| marks);
+        for (top, _) in said.filter_map(|&b| span(b)) {
             let d = f64::from(SAID_DOT);
             let x = f64::from(cx - SAID_GAP);
             let y = f64::from(top) + (f64::from(body_line()) - d) / 2.0;
@@ -200,6 +218,7 @@ mod tests {
         DocPageView {
             rect: Rectangle::new((100, 50).into(), (600, 400).into()),
             blocks: Arc::new(crate::md_blocks::blocks(md)),
+            was: None,
             top: 0.0,
             caret: None,
             said: vec![1],
@@ -209,7 +228,7 @@ mod tests {
     #[test]
     fn a_place_on_the_page_is_a_block_its_dot_or_a_link() {
         let v = view("# Head\n\nSee [the site](https://x.y) now.\n");
-        let (_, spans) = doc_page_spans(&v.blocks, v.rect);
+        let (_, spans) = doc_page_spans(&v.blocks, v.rect).unwrap();
         let x = 100.0 + 32.0;
         let y = |b: usize, off: i32| f64::from(50 + PAGE_PAD + spans[b].0 + off);
         assert!(matches!(
@@ -230,7 +249,7 @@ mod tests {
     #[test]
     fn a_page_scrolled_down_finds_what_is_under_it_then() {
         let mut v = view("one\n\ntwo\n");
-        let (_, spans) = doc_page_spans(&v.blocks, v.rect);
+        let (_, spans) = doc_page_spans(&v.blocks, v.rect).unwrap();
         v.top = f64::from(spans[1].0);
         let hit = doc_page_hit(&v, Point::from((300.0, f64::from(50 + PAGE_PAD + 2))));
         assert!(matches!(hit, Some(DocPageHit::Block(1, _))));
