@@ -211,7 +211,7 @@ const PLAN_KEYS: &[Binding<(), ()>] = &[Binding {
 }];
 
 /// The plan item whose review Ctrl+Shift+O opens in `chat`: the picked
-/// row's, in the list, else the last plan while its agent waits on it.
+/// row's, in the list, else the plan its agent waits on.
 fn review_target(chat: &PaneChat) -> Option<String> {
     let plan = |item: &Item| match item {
         Item::Plan { id, .. } => Some(id.clone()),
@@ -221,21 +221,18 @@ fn review_target(chat: &PaneChat) -> Option<String> {
     let picked = (chat.picked.filter(|_| chat.focus == ChatFocus::List))
         .and_then(|i| shown.get(i)?.item(&chat.items))
         .and_then(plan);
-    let waits = (chat.live.ask.as_ref()).is_some_and(|ask| ask.plan);
-    picked.or_else(|| {
-        waits
-            .then(|| chat.items.iter().rev().find_map(plan))
-            .flatten()
-    })
+    picked.or_else(|| crate::chat::plan_review::asked_plan(chat).map(str::to_owned))
 }
 
-/// Open `chat`'s last plan card in the list and pick it, folding its plan
-/// ask's peek: the list has the room the waiting panel lacks. The card's
-/// row, to scroll to; `None` and nothing changed without one.
+/// Open the plan card `chat`'s plan ask is on in the list and pick it,
+/// folding the ask's peek: the list has the room the waiting panel lacks.
+/// The card's row, to scroll to; `None` and nothing changed without one.
 fn show_plan(chat: &mut PaneChat) -> Option<usize> {
+    let asked = crate::chat::plan_review::asked_plan(chat)?.to_owned();
     let shown = rows(&chat.items, &chat.unfolded);
-    let i =
-        (shown.iter()).rposition(|row| matches!(row.item(&chat.items), Some(Item::Plan { .. })))?;
+    let i = (shown.iter()).rposition(
+        |row| matches!(row.item(&chat.items), Some(Item::Plan { id, .. }) if *id == asked),
+    )?;
     if let Some(id) = shown[i].fold_key(&chat.items) {
         chat.unfolded.insert(id);
     }
@@ -3304,11 +3301,7 @@ impl Gerdr {
                 }
             }
             ChatHit::AskReview => {
-                let last = chat.items.iter().rev().find_map(|item| match item {
-                    Item::Plan { id, .. } => Some(id.clone()),
-                    _ => None,
-                });
-                match last {
+                match crate::chat::plan_review::asked_plan(chat).map(str::to_owned) {
                     Some(item_id) => self.open_chat_plan(&pane_id, &item_id),
                     None => self.show_warning("The plan isn't in the chat yet".into()),
                 }
