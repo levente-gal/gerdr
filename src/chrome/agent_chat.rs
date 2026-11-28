@@ -854,6 +854,18 @@ fn key_width(label: &str) -> i32 {
 
 /// The screen rows the waiting panel shows of `rows`: up to the last
 /// one with something on it, the last `WAIT_ROWS` of those.
+/// The first of `widths` that fit across `room`, `PART_GAP / 2` apart: the
+/// rest drop from the end.
+fn fitting<T>(widths: impl IntoIterator<Item = (T, i32)>, room: i32) -> Vec<(T, i32)> {
+    let mut used = -(PART_GAP / 2);
+    (widths.into_iter())
+        .take_while(|(_, w)| {
+            used += w + PART_GAP / 2;
+            used <= room
+        })
+        .collect()
+}
+
 /// Whether a screen row is only a rule the terminal draws across: `────`.
 fn is_rule_row(text: &str) -> bool {
     let text = text.trim();
@@ -985,15 +997,15 @@ fn parts(view: &ChatView) -> Parts {
         let h = frame + laid.h;
         let panel = Rectangle::new((x, end - h).into(), (w, h).into());
         let at = Point::from((x + PART_GAP, panel.loc.y + PART_GAP));
-        let (mut bx, by) = (at.x, at.y + laid.h + PART_GAP);
-        for (hit, label) in ask_buttons(view) {
-            let bw = button_width(label);
-
-            if bx + bw > at.x + inner {
-                break;
-            }
+        let by = at.y + laid.h + PART_GAP;
+        let widths = ask_buttons(view).into_iter().map(|(hit, label)| (hit, button_width(label)));
+        // The answer to give at the right end, as every bar's primary; the
+        // others left of it.
+        let mut bx = at.x + inner;
+        for (hit, bw) in fitting(widths, inner) {
+            bx -= bw;
             answers.push((hit, rect(bx, by, bw, row_button())));
-            bx += bw + PART_GAP / 2;
+            bx -= PART_GAP / 2;
         }
         card = Some((at, laid));
         waiting = Some(panel);
@@ -1032,12 +1044,11 @@ fn parts(view: &ChatView) -> Parts {
             Some((laid, _)) => menu = Some((at, laid)),
             None => rows = at,
         }
-        let (mut kx, ky) = (x + PART_GAP, at.loc.y + body + PART_GAP);
-        for key in shown_keys {
-            let kw = key_width(&key_label(key));
-            if kx + kw > x + PART_GAP + inner {
-                break;
-            }
+        // The keys at the right end, Enter last.
+        let fit = fitting(shown_keys.into_iter().map(|k| (k, key_width(&key_label(k)))), inner);
+        let used: i32 = fit.iter().map(|(_, kw)| kw + PART_GAP / 2).sum::<i32>() - PART_GAP / 2;
+        let (mut kx, ky) = (x + PART_GAP + inner - used.max(0), at.loc.y + body + PART_GAP);
+        for (key, kw) in fit {
             keys.push((
                 key,
                 Rectangle::new((kx, ky).into(), (kw, row_button()).into()),
@@ -4681,6 +4692,11 @@ pub(super) mod tests {
             ]
         );
         assert!(p.answers.iter().all(|(_, b)| inside(panel, *b)));
+        // Allow, the answer to give, at the right end.
+        let right = |b: &Rect| b.loc.x + b.size.w;
+        let ends: Vec<i32> = p.answers.iter().map(|(_, b)| right(b)).collect();
+        assert!(ends.windows(2).all(|e| e[0] > e[1]), "{ends:?}");
+        assert_eq!(ends[0], right(&panel) - PART_GAP);
         let (at, laid) = p.card.as_ref().unwrap();
         let head = Point::from(((at.x + 4) as f64, (at.y + card_row() / 2) as f64));
         assert_eq!(layout.hit(&v, head), Some(ChatHit::AskFold));
