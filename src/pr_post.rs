@@ -696,6 +696,9 @@ fn write(file: &Path, payload: &serde_json::Value) -> Result<(), String> {
 /// was fetched of it moves along, as it is GitHub's now.
 fn push(repo: &feature::Repo, pull: &feature::pr::PullRef) -> Result<String, String> {
     let dir = &repo.worktree;
+    // Not while the panel or Ship writes there: the push and the ref it
+    // moves after it are one.
+    let _turn = crate::git_ops::Turn::take(&crate::git_ops::common_dir(dir), "the push");
     let origin = run_git(dir, &["remote", "get-url", "origin"])?;
     let Some(remote) = pull.push_remote(&origin) else {
         return Err(format!("couldn't tell the address of {}", pull.head_repo));

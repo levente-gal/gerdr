@@ -17,3 +17,9 @@ _Avoid_: team retro, scheduled run (nothing starts on its own).
 
 **Umbrella issue**: the issue a project run files last, labelled `gerdr-retro` or `gerdr-architecture`, assigned to whoever ran it, listing what it read and the issues it filed. The newest one says when the next run of its kind starts from or falls due.
 _Avoid_: tracking issue, epic.
+
+**Git runner**: the one module that runs gerdr's git commands (`git_ops`: `read`, `run`, `run_bytes`). It never prompts, kills a command that runs past its time limit, takes the repository's turn for a write, and says in one line why a command failed. See ADR 0003.
+_Avoid_: git helper, git wrapper.
+
+**Reach**: what a git command does, as its caller names it to the git runner: a read (asks only, takes no lock), local (writes here) or network (talks to a remote). It sets the time limit and whether the command takes the repository's turn.
+_Avoid_: kind, mode.

@@ -427,6 +427,30 @@ pub fn turns() -> Vec<(PathBuf, String)> {
     TURNS.lock().unwrap_or_else(|e| e.into_inner()).clone()
 }
 
+/// The shared git folder of the repository `dir` is in, which its turn
+/// (`Turn`) is taken by: `dir` itself when git can't tell. Asked of git
+/// once per folder; a folder's repository doesn't change while gerdr runs.
+pub fn common_dir(dir: &Path) -> PathBuf {
+    static SEEN: Mutex<Vec<(PathBuf, PathBuf)>> = Mutex::new(Vec::new());
+    let seen = SEEN.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((_, common)) = seen.iter().find(|(d, _)| d == dir) {
+        return common.clone();
+    }
+    drop(seen);
+    let asked = query(
+        dir,
+        &["rev-parse", "--path-format=absolute", "--git-common-dir"],
+    );
+    let Some(common) = asked.map(|c| PathBuf::from(c.trim_end_matches('\n'))) else {
+        return dir.to_owned();
+    };
+    // As `git::status` has it, so both name a repository alike.
+    let common = common.canonicalize().unwrap_or(common);
+    let mut seen = SEEN.lock().unwrap_or_else(|e| e.into_inner());
+    seen.push((dir.to_owned(), common.clone()));
+    common
+}
+
 /// A repository's turn to be written in, by one thread, until dropped.
 /// Taken around every operation the panel runs, in the background too.
 #[must_use]

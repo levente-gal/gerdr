@@ -266,10 +266,8 @@ pub(crate) fn pick(mut shipped: Vec<(u64, String)>, cutoff: Option<u64>) -> Vec<
 }
 
 fn git(dir: &Path, args: &[&str]) -> Result<String, String> {
-    let out = std::process::Command::new("git")
-        .args(args)
-        .current_dir(dir)
-        .env("GIT_TERMINAL_PROMPT", "0")
+    let out = crate::git::command(dir, args)
+        .stdin(std::process::Stdio::null())
         .output()
         .map_err(|err| format!("git: {err}"))?;
     match out.status.success() {
