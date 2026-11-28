@@ -1911,7 +1911,7 @@ impl Mark {
 /// The ground under the user's words: a tint of the chat's, as the
 /// element colour is the chat's own in the light theme.
 fn bubble(p: &Palette) -> Rgb {
-    mix(p.terminal_background, p.text, BUBBLE_TINT)
+    mix(p.elevated, p.text, BUBBLE_TINT)
 }
 
 /// A frame on the chat's ground at `(x, y, w, h)` px: the waiting panel's,
@@ -1921,7 +1921,7 @@ fn framed(c: &mut Canvas, (x, y, w, h): (f32, f32, f32, f32), scale: f64, p: &Pa
     let line = (scale as f32).round().max(1.0);
     c.rounded(x, y, w, h, radius, p.border_variant);
     let (x, y, w, h) = (x + line, y + line, w - 2.0 * line, h - 2.0 * line);
-    c.rounded(x, y, w, h, radius, p.terminal_background);
+    c.rounded(x, y, w, h, radius, p.elevated);
 }
 
 /// How much of the words' colour tints the user's bubble.
@@ -2655,7 +2655,7 @@ impl Painter {
         let r = view.rect;
         let mut c = Canvas::new(physical(r.size, scale));
         // The ground a terminal pane has, as the chat stands in for one.
-        c.fill(0, 0, c.w, c.h, p.terminal_background);
+        c.fill(0, 0, c.w, c.h, p.elevated);
         let here = |rect: Rect| Rectangle::new(rect.loc - r.loc, rect.size);
         let px = |v: i32| (v as f64 * scale).round() as i32;
         let rule = |c: &mut Canvas, y: i32| {
@@ -2785,7 +2785,7 @@ impl Painter {
                     y as i32,
                     w as i32,
                     h as i32,
-                    p.terminal_background,
+                    p.elevated,
                 );
                 rule(&mut c, strip.loc.y + strip.size.h - 1);
                 let lit = matches!(view.hover, Some(ChatHit::Pinned(_)));
@@ -3165,7 +3165,7 @@ impl Painter {
                 };
                 if let Some(tone) = tone {
                     let (x, y, w, h) = (x as i32, y as i32, w as i32, h as i32);
-                    c.fill(x, y, w, h, mix(p.terminal_background, tone, DIFF_TINT));
+                    c.fill(x, y, w, h, mix(p.elevated, tone, DIFF_TINT));
                     c.fill(x, y, (DIFF_BAR as f32 * s).round() as i32, h, tone);
                 }
                 let tx = x + (DIFF_INSET as f32 * s).round();
@@ -4832,8 +4832,8 @@ pub(super) mod tests {
     #[test]
     fn the_cards_words_read_in_both_themes() {
         for theme in [Theme::Dark, Theme::Light] {
-            let p = theme.palette();
-            for ground in [p.terminal_background, p.selected] {
+            let p = theme.page_palette();
+            for ground in [p.elevated, p.selected] {
                 for mark in [
                     Mark::Text,
                     Mark::Muted,

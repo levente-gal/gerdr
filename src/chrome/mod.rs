@@ -927,7 +927,7 @@ impl Chrome {
                 clocks += 1;
             }
             let buffer = cached.get((chat, theme, scale), |(chat, ..)| {
-                painter.agent_chat(chat, scale, theme.palette())
+                painter.agent_chat(chat, scale, theme.page_palette())
             });
             parts.push(Part::new(buffer, rect.loc, rect.size, 1.0));
         }
