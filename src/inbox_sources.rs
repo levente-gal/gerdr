@@ -941,7 +941,37 @@ pub fn collect(src: &Sources) -> Vec<InboxItem> {
     let listed: HashSet<String> = items.iter().map(|i| i.id.0.clone()).collect();
     items.extend(ready_items(src, &listed));
     items.extend(todo_items(src));
+    items.extend(due_item(src));
     items
+}
+
+/// The team's architecture review, when it is due for me: Enter starts it.
+/// Dismissed, it comes back a period later (the panel snoozes it for
+/// `every` days); a new review starts it over.
+pub fn due_item(src: &Sources) -> Option<InboxItem> {
+    let (since, every) = src.issues.last.due?;
+    let kind = crate::features::project_run::RunKind::Architecture;
+    let subtitle = match since {
+        0 => "never run yet".to_owned(),
+        _ => format!("due {}", crate::clock::ago(src.now_secs, since)),
+    };
+    Some(InboxItem {
+        id: ItemId("due:architecture".into()),
+        section: Section::Gates,
+        fingerprint: since.to_string(),
+        workspace: None,
+        title: "Architecture review due".into(),
+        subtitle: format!("{subtitle} \u{b7} every {every} days"),
+        tone: Tone::Info,
+        age: (since > 0).then(|| Duration::from_secs(src.now_secs.saturating_sub(since))),
+        target: Target::Run(kind),
+        actions: TRIAGE.to_vec(),
+        detail: Detail::Due {
+            what: kind.what(),
+            since,
+            every,
+        },
+    })
 }
 
 /// The team tracker's issues ready for anyone to start, but those
@@ -983,6 +1013,7 @@ pub fn merge_issues(last: &IssuesRead, read: IssuesRead) -> IssuesRead {
         tickets,
         linear: kept("Linear's issues", read.linear, &last.linear),
         ready: kept("the team's ready issues", read.ready, &last.ready),
+        due: read.due,
     }
 }
 
@@ -1725,6 +1756,33 @@ mod tests {
     }
 
     #[test]
+    fn a_due_architecture_review_starts_from_the_inbox_and_dismisses_for_a_period() {
+        let mut f = Fixture::default();
+        assert!(due_item(&f.sources()).is_none());
+        let (now, day) = (1_000_000, 86_400);
+        f.issues.last.due = Some((now - day, 7));
+        let item = due_item(&f.sources()).expect("due");
+        assert_eq!(item.title, "Architecture review due");
+        assert_eq!(item.section, Section::Gates);
+        assert_eq!(
+            item.target,
+            Target::Run(crate::features::project_run::RunKind::Architecture)
+        );
+        assert_eq!(ItemAction::GoTo.button_on(&item).label, "Start");
+        // Dismissed, it stays hidden while it is the same due review;
+        // a later review due again is new.
+        assert_eq!(
+            due_item(&f.sources()).unwrap().fingerprint,
+            item.fingerprint
+        );
+        f.issues.last.due = Some((now - 3 * day / 2, 7));
+        assert_ne!(
+            due_item(&f.sources()).unwrap().fingerprint,
+            item.fingerprint
+        );
+    }
+
+    #[test]
     fn what_couldnt_be_read_says_why_instead_of_staying_empty() {
         let mut f = Fixture::default();
         f.workspace("a", "/r", Some(git("/r")));
@@ -1742,6 +1800,7 @@ mod tests {
             tickets: vec![("github.com/o/t".into(), Err("HTTP 404".into()))],
             linear: Some(Err("Linear: Bad key".into())),
             ready: None,
+            due: None,
         };
         let items = unread_items(&f.sources());
         assert_eq!(
@@ -1827,6 +1886,7 @@ mod tests {
             tickets: vec![("github.com/o/t".into(), Ok(old.clone()))],
             linear: Some(Ok(Vec::new())),
             ready: Some(Ok(old.clone())),
+            due: None,
         };
         let read = IssuesRead {
             github: vec![
@@ -1836,6 +1896,7 @@ mod tests {
             tickets: vec![("github.com/o/t".into(), Err("offline".into()))],
             linear: Some(Err("offline".into())),
             ready: Some(Err("offline".into())),
+            due: None,
         };
         let merged = merge_issues(&last, read);
         assert_eq!(merged.ready, Some(Ok(old.clone())));

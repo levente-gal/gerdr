@@ -589,7 +589,14 @@ impl Gerdr {
                         Some(inbox_store::tomorrow_morning(now)),
                         "Snoozed until tomorrow morning",
                     ),
-                    _ => (None, "Dismissed until it changes"),
+                    // A due run comes back a period later, not when it changes.
+                    _ => match item.detail {
+                        Detail::Due { every, .. } => (
+                            Some(now + u64::from(every.max(1)) * 86_400),
+                            "Dismissed until the next review falls due",
+                        ),
+                        _ => (None, "Dismissed until it changes"),
+                    },
                 };
                 let unsee = self.see_inbox_service(&item);
                 let Some(file) = self.inbox.file_mut(self.project.as_deref()) else {
@@ -800,6 +807,7 @@ impl Gerdr {
                 }
             }
             Target::Refresh => {}
+            Target::Run(kind) => self.due_run(kind),
             Target::Gate {
                 project,
                 slug,

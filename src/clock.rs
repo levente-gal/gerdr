@@ -29,7 +29,7 @@ pub fn age(age: Duration) -> String {
 }
 
 /// How long ago Unix second `then` was at `now`, for people: "just now",
-/// "5m ago", "3h ago", "yesterday", "4d ago", …
+/// "5m ago", "3h ago", "yesterday", "13d ago", "3w ago", …
 pub fn ago(now: u64, then: u64) -> String {
     const MINUTE: u64 = 60;
     const HOUR: u64 = 60 * MINUTE;
@@ -40,7 +40,8 @@ pub fn ago(now: u64, then: u64) -> String {
         s if s < HOUR => format!("{}m ago", s / MINUTE),
         s if s < DAY => format!("{}h ago", s / HOUR),
         s if s < 2 * DAY => "yesterday".to_owned(),
-        s if s < 7 * DAY => format!("{}d ago", s / DAY),
+        // Days until two weeks: "1w ago" would hide most of 13 days.
+        s if s < 14 * DAY => format!("{}d ago", s / DAY),
         s if s < 35 * DAY => format!("{}w ago", s / (7 * DAY)),
         s => format!("{}mo ago", s / (30 * DAY)),
     }
@@ -72,5 +73,8 @@ mod tests {
         assert_eq!(ago(100, 200), "just now");
         assert_eq!(ago(10_000, 10_000 - 300), "5m ago");
         assert_eq!(ago(200_000, 200_000 - 90_000), "yesterday");
+        let day = 86_400;
+        assert_eq!(ago(100 * day, 87 * day), "13d ago");
+        assert_eq!(ago(100 * day, 86 * day), "2w ago");
     }
 }

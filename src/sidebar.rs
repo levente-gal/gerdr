@@ -1287,7 +1287,7 @@ impl Gerdr {
                         MenuAction::ReviewPulls(None),
                     ),
                 ];
-                items.extend(self.cross_retro_items());
+                items.extend(self.project_run_items());
                 Some(MenuSpec { anchor: at, items })
             }
             SidebarHit::Feature(n) | SidebarHit::FeatureDot(n, _) => {

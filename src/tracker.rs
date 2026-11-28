@@ -20,10 +20,8 @@ use crate::{
     team::Tracker,
 };
 
-#[allow(dead_code)] // shortcut: used once proposals file issues (item 8 Inc 4–5); drop then.
 /// The label of the umbrella issue of a retro across features.
 pub const RETRO_LABEL: &str = "gerdr-retro";
-#[allow(dead_code)] // shortcut: used once proposals file issues (item 8 Inc 4–5); drop then.
 /// The label of the umbrella issue of an architecture review.
 pub const ARCHITECTURE_LABEL: &str = "gerdr-architecture";
 
@@ -204,7 +202,6 @@ fn held_by_others(issue: &Issue, holders: &[String], me: &[String]) -> Result<()
     }
 }
 
-#[allow(dead_code)] // shortcut: used once proposals file issues (item 8 Inc 4–5); drop then.
 /// The newest of `found` by when it was filed.
 fn newest(found: Vec<Filed>) -> Option<Filed> {
     found.into_iter().max_by(|a, b| a.created.cmp(&b.created))

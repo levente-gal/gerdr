@@ -7,6 +7,12 @@
 //! what the run read, which is also where the next run starts from; or they
 //! become one feature.
 //!
+//! The architecture review looks over the whole codebase instead, for the
+//! modules a deeper one would make simpler, and ends the same way. It falls
+//! due every so many days (`team::Architecture`), counted from its last
+//! umbrella issue: then the inbox of its owner, and no one else's, says so
+//! (`due`). It changes no code; the review says so when its agent did.
+//!
 //! Each run keeps its files under `<data>/runs/<id>/`, its id the second it
 //! started.
 
@@ -17,7 +23,7 @@ use serde::{Deserialize, Serialize};
 use super::*;
 use crate::{
     feature::proposals::{self, Proposal},
-    tracker::{Conn, Filed, RETRO_LABEL},
+    tracker::{ARCHITECTURE_LABEL, Conn, Filed, RETRO_LABEL},
 };
 
 /// The proposals, in a run's folder.
@@ -36,8 +42,35 @@ pub(crate) const MADE: &str = "These proposals are issues or a feature already";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
-pub(crate) enum RunKind {
+pub enum RunKind {
     Retro,
+    Architecture,
+}
+
+impl RunKind {
+    /// What it is, as titles say it.
+    pub fn what(self) -> &'static str {
+        match self {
+            RunKind::Retro => "Retro across features",
+            RunKind::Architecture => "Architecture review",
+        }
+    }
+
+    /// The label of its umbrella issues.
+    fn label(self) -> &'static str {
+        match self {
+            RunKind::Retro => RETRO_LABEL,
+            RunKind::Architecture => ARCHITECTURE_LABEL,
+        }
+    }
+
+    /// The Features menu's row that reviews its last proposals.
+    fn review_label(self) -> &'static str {
+        match self {
+            RunKind::Retro => "Review retro across features",
+            RunKind::Architecture => "Review architecture proposals",
+        }
+    }
 }
 
 /// A project run.
@@ -63,6 +96,13 @@ pub(crate) struct Run {
     /// The feature its proposals were made into.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub made: Option<String>,
+    /// The home's changed files as it started (`git status --porcelain`),
+    /// not counted as its agent's.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub before: Vec<String>,
+    /// The files changed since, as its review last found them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub changed: Vec<String>,
 }
 
 impl Run {
@@ -79,9 +119,7 @@ impl Run {
 
     /// What it is, as titles say it.
     pub fn what(&self) -> &'static str {
-        match self.kind {
-            RunKind::Retro => "Retro across features",
-        }
+        self.kind.what()
     }
 }
 
@@ -128,7 +166,20 @@ pub(crate) fn latest(project: &str, kind: RunKind) -> Option<Run> {
 
 /// Where run `id` stands, as its review's header says it.
 pub(crate) fn state(id: u64) -> String {
-    match load(id) {
+    let run = load(id);
+    let changed = (run.as_ref()).map_or(&[][..], |r| r.changed.as_slice());
+    let stands = stands(run.clone());
+    match changed {
+        [] => stands,
+        files => format!(
+            "its agent changed {}: look before you approve \u{b7} {stands}",
+            files.join(", ")
+        ),
+    }
+}
+
+fn stands(run: Option<Run>) -> String {
+    match run {
         Some(Run {
             umbrella: Some(u),
             filed,
@@ -148,6 +199,57 @@ pub(crate) fn state(id: u64) -> String {
 /// Why run `id`'s proposals can't be edited now. None: they can.
 pub(crate) fn locked(id: u64) -> Option<&'static str> {
     load(id).filter(Run::locked).map(|_| MADE)
+}
+
+/// The home's changed files, as `git status --porcelain` lists them.
+fn status(home: &Path) -> Result<Vec<String>, String> {
+    let out = git(home, &["status", "--porcelain", "--untracked-files=all"])?;
+    Ok(out
+        .lines()
+        .map(|l| l.get(3..).unwrap_or(l).to_owned())
+        .collect())
+}
+
+/// When the architecture review of a team falls due for me, `me` my names
+/// on its tracker: `None` when it isn't mine, or isn't due by `now`; else
+/// since when, its last umbrella filed at `last` (none: always due, since
+/// 0).
+pub(crate) fn due(
+    arch: &crate::team::Architecture,
+    me: &[String],
+    last: Option<u64>,
+    now: u64,
+) -> Option<u64> {
+    let mine = me.iter().any(|m| m.eq_ignore_ascii_case(&arch.owner));
+    let since = last.map_or(0, |at| at + u64::from(arch.every) * 86_400);
+    (mine && now >= since).then_some(since)
+}
+
+/// Whether the architecture review of the team of project home `home` is
+/// due for me, and since when, with its days between: `None` with no
+/// team, no review, or when it isn't. Blocks.
+pub(crate) fn due_here(
+    home: &Path,
+    linear: Option<&crate::config::Linear>,
+) -> Result<Option<(u64, u32)>, String> {
+    let Some(team) = crate::team::read(home)? else {
+        return Ok(None);
+    };
+    let Some(arch) = team.architecture.as_ref() else {
+        return Ok(None);
+    };
+    let conn = Conn {
+        tracker: &team.tracker,
+        root: home,
+        linear,
+    };
+    let me = conn.me()?;
+    if !me.iter().any(|m| m.eq_ignore_ascii_case(&arch.owner)) {
+        return Ok(None);
+    }
+    let last = conn.last(ARCHITECTURE_LABEL)?;
+    let last = last.and_then(|l| crate::ai_work::locate::iso_secs(&l.created));
+    Ok(due(arch, &me, last, crate::feature::now()).map(|since| (since, arch.every)))
 }
 
 /// The slugs of the records to read, out of those `shipped` (when, slug):
@@ -226,13 +328,48 @@ fn team_records(home: &Path) -> Result<Vec<Read>, String> {
     Ok(out)
 }
 
-/// A new retro across project `project`'s features, in its home `home`:
-/// the records since the last one read and kept in its folder. Blocks.
+/// A new run of `kind` for project `project`, in its home `home`: for a
+/// retro across features, the records since the last one read and kept in
+/// its folder. Blocks.
 fn prepare(
+    kind: RunKind,
     project: String,
     home: PathBuf,
     linear: Option<crate::config::Linear>,
 ) -> Result<Run, String> {
+    crate::team::read(&home)?.ok_or_else(|| {
+        format!(
+            "{} needs the team's settings (.gerdr/team.toml)",
+            kind.what()
+        )
+    })?;
+    let id = crate::feature::now();
+    let before = status(&home)?;
+    let run = Run {
+        id,
+        project,
+        kind,
+        home,
+        features: Vec::new(),
+        agents: 0,
+        filed: Vec::new(),
+        umbrella: None,
+        made: None,
+        before,
+        changed: Vec::new(),
+    };
+    let run = match kind {
+        RunKind::Retro => read_records(run, linear)?,
+        RunKind::Architecture => run,
+    };
+    save(&run)?;
+    Ok(run)
+}
+
+/// `run`, a retro across features, with the team's records since the last
+/// one read and kept in its folder.
+fn read_records(mut run: Run, linear: Option<crate::config::Linear>) -> Result<Run, String> {
+    let home = run.home.clone();
     let team = crate::team::read(&home)?
         .ok_or("A retro across features needs the team's settings (.gerdr/team.toml)")?;
     let conn = Conn {
@@ -261,8 +398,7 @@ fn prepare(
             None => "No feature has shipped a record yet: they come with the team's ships".into(),
         });
     }
-    let id = crate::feature::now();
-    let folder = dir(id);
+    let folder = dir(run.id);
     for read in records.iter().filter(|r| picked.contains(&r.slug)) {
         let at = folder.join("features").join(&read.slug);
         std::fs::create_dir_all(&at).map_err(|e| format!("Couldn't make {}: {e}", at.display()))?;
@@ -273,19 +409,14 @@ fn prepare(
             });
         wrote.map_err(|e| format!("Couldn't keep the record of {}: {e}", read.slug))?;
     }
-    let run = Run {
-        id,
-        project,
-        kind: RunKind::Retro,
-        home,
-        features: picked,
-        agents: 0,
-        filed: Vec::new(),
-        umbrella: None,
-        made: None,
-    };
-    save(&run)?;
+    run.features = picked;
     Ok(run)
+}
+
+/// `project`'s last run of `kind`, when it waits with proposals not filed
+/// nor made a feature.
+fn waiting(project: &str, kind: RunKind) -> Option<Run> {
+    latest(project, kind).filter(|run| !run.done() && path(run.id).is_file())
 }
 
 /// The umbrella issue of `run`, `filed` its proposals' issues (key,
@@ -294,9 +425,15 @@ fn umbrella(run: &Run, filed: &[(String, String)]) -> (String, String) {
     let days = (run.id / 86_400) as i64;
     let (y, m, d) = crate::ai_work::locate::civil(days);
     let title = format!("{} {y}-{m:02}-{d:02}", run.what());
-    let mut body = String::from(
-        "What gerdr's retro across features read, and the issues it filed.\n\nFeatures:\n",
-    );
+    let mut body = match run.kind {
+        RunKind::Retro => String::from(
+            "What gerdr's retro across features read, and the issues it filed.\n\nFeatures:\n",
+        ),
+        RunKind::Architecture => String::from(
+            "The issues gerdr's architecture review filed. The next review falls due counted \
+             from this one.\n",
+        ),
+    };
     for slug in &run.features {
         body.push_str(&format!("- {slug}\n"));
     }
@@ -308,10 +445,10 @@ fn umbrella(run: &Run, filed: &[(String, String)]) -> (String, String) {
 }
 
 impl Gerdr {
-    /// The Features menu's rows of the retro across features: there only
-    /// for a project of a team; Review once its last one has proposals
+    /// The Features menu's rows of the project runs: there only for a
+    /// project of a team; a kind's Review once its last one has proposals
     /// not filed nor made a feature.
-    pub(crate) fn cross_retro_items(&self) -> Vec<crate::menu::MenuItem> {
+    pub(crate) fn project_run_items(&self) -> Vec<crate::menu::MenuItem> {
         use crate::menu::{MenuAction, MenuItem};
         let (Some(project), Some(home)) = (self.project.as_deref(), self.project_home()) else {
             return Vec::new();
@@ -319,38 +456,50 @@ impl Gerdr {
         if !home.join(crate::team::FILE).is_file() {
             return Vec::new();
         }
-        let mut items = vec![MenuItem::new(
-            "Retro across features",
-            MenuAction::CrossRetro,
-        )];
-        let waiting =
-            latest(project, RunKind::Retro).filter(|run| !run.done() && path(run.id).is_file());
-        if waiting.is_some() {
-            items.push(MenuItem::new(
-                "Review retro across features",
-                MenuAction::ReviewCrossRetro,
-            ));
+        let mut items = Vec::new();
+        for kind in [RunKind::Retro, RunKind::Architecture] {
+            items.push(MenuItem::new(kind.what(), MenuAction::StartRun(kind)));
+            if waiting(project, kind).is_some() {
+                items.push(MenuItem::new(
+                    kind.review_label(),
+                    MenuAction::ReviewRun(kind),
+                ));
+            }
         }
         items
     }
 
-    /// Start a retro across the shown project's features: the team's
-    /// records since the last one read off the thread, then its agent.
-    pub(crate) fn start_cross_retro(&mut self) {
+    /// Start a run of `kind` for the shown project: off the thread, its
+    /// folder made (for a retro across features, the team's records since
+    /// the last one read), then its agent.
+    pub(crate) fn start_run(&mut self, kind: RunKind) {
         let Some(project) = self.project.clone() else {
             return;
         };
         let Some(home) = self.project_home() else {
-            return self.show_warning("Add a workspace with a folder to run a retro in".into());
+            return self.show_warning(format!(
+                "Add a workspace with a folder to run the {} in",
+                kind.what().to_lowercase()
+            ));
         };
         let linear = self.inbox.linear.clone();
-        self.toast(
-            "Reading the team's records\u{2026}".into(),
-            crate::toast::Level::Info,
-        );
+        let doing = match kind {
+            RunKind::Retro => "Reading the team's records\u{2026}".to_owned(),
+            RunKind::Architecture => "Starting the architecture review\u{2026}".to_owned(),
+        };
+        self.toast(doing, crate::toast::Level::Info);
         self.feature_work(None, move |_| Done::RunReady {
-            result: prepare(project, home, linear),
+            result: prepare(kind, project, home, linear),
         });
+    }
+
+    /// The inbox's due run of `kind`: its proposals reviewed when its
+    /// last one waits with them, else a new one started.
+    pub(crate) fn due_run(&mut self, kind: RunKind) {
+        match self.project.as_deref().and_then(|p| waiting(p, kind)) {
+            Some(_) => self.review_run(kind),
+            None => self.start_run(kind),
+        }
     }
 
     /// A run was made ready, or not: its agent starts.
@@ -398,7 +547,18 @@ impl Gerdr {
         .into_iter()
         .map(|(k, v)| (k.to_owned(), v))
         .collect();
-        let text = match crate::prompts::render_builtin("retro-across", &vars) {
+        let mut vars = vars;
+        let template = match run.kind {
+            RunKind::Retro => "retro-across",
+            RunKind::Architecture => {
+                let wanted = ["codebase-design".to_owned()];
+                let agent = crate::integrations::by_command(&command);
+                let skills = feature::skills::installed_for(agent, &run.home, &wanted);
+                vars.insert("skills".into(), feature::skills::listed(&skills));
+                "architecture"
+            }
+        };
+        let text = match crate::prompts::render_builtin(template, &vars) {
             Ok(text) => text,
             Err(err) => {
                 return self.show_error(format!("Couldn't write the agent's prompt: {err}"));
@@ -447,15 +607,32 @@ impl Gerdr {
             .map(str::to_owned)
     }
 
-    /// Show `project`'s last retro across features' proposals in a file's
-    /// tab to review, one already open as it stands.
-    pub(crate) fn review_cross_retro(&mut self) {
+    /// Show the shown project's last run of `kind`'s proposals in a file's
+    /// tab to review, one already open as it stands. What its agent changed
+    /// in the home is looked at again first.
+    pub(crate) fn review_run(&mut self, kind: RunKind) {
         let Some(project) = self.project.clone() else {
             return;
         };
-        let Some(run) = latest(&project, RunKind::Retro) else {
-            return self.show_warning("No retro across features yet".into());
+        let Some(mut run) = latest(&project, kind) else {
+            return self.show_warning(format!("No {} yet", kind.what().to_lowercase()));
         };
+        // shortcut: the home only, read on the UI thread; other repos of the
+        // project aren't looked at. Upgrade if a team's agents write there.
+        match status(&run.home) {
+            Ok(now) => {
+                let changed: Vec<String> = (now.into_iter())
+                    .filter(|f| !run.before.contains(f))
+                    .collect();
+                if changed != run.changed {
+                    run.changed = changed;
+                    if let Err(why) = save(&run) {
+                        self.show_error(why);
+                    }
+                }
+            }
+            Err(why) => tracing::warn!("git status of {}: {why}", run.home.display()),
+        }
         let file = DocFile::Proposal(run.id);
         let text = match std::fs::read_to_string(path(run.id)) {
             Ok(text) => text,
@@ -575,7 +752,7 @@ impl Gerdr {
                             root: &run.home,
                             linear: linear.as_ref(),
                         };
-                        match conn.file(&title, &body, &[RETRO_LABEL], true) {
+                        match conn.file(&title, &body, &[run.kind.label()], true) {
                             Ok(u) => umbrella_key = Some(u.key),
                             Err(why) => failed = Some(format!("the umbrella issue: {why}")),
                         }
@@ -610,6 +787,10 @@ impl Gerdr {
         run.umbrella = umbrella.clone();
         if let Err(why) = save(&run) {
             self.show_error(why);
+        }
+        // The review just filed isn't due any more.
+        if run.umbrella.is_some() && run.kind == RunKind::Architecture {
+            self.inbox.issues.last.due = None;
         }
         match failed {
             None => {
@@ -716,6 +897,8 @@ mod tests {
             filed: Vec::new(),
             umbrella: None,
             made: None,
+            before: Vec::new(),
+            changed: Vec::new(),
         };
         let (title, body) = umbrella(&run, &[("#20".into(), "A lint".into())]);
         assert!(title.starts_with("Retro across features 2026-"), "{title}");
@@ -735,6 +918,35 @@ mod tests {
         assert!(all.done());
         let json = serde_json::to_string(&run).unwrap();
         assert_eq!(serde_json::from_str::<Run>(&json).unwrap(), run);
+        let arch = Run {
+            kind: RunKind::Architecture,
+            features: Vec::new(),
+            ..run
+        };
+        let (title, body) = umbrella(&arch, &[("#30".into(), "Merge the readers".into())]);
+        assert!(title.starts_with("Architecture review 2026-"), "{title}");
+        assert!(body.contains("- #30 Merge the readers\n"), "{body}");
+        assert_eq!(arch.kind.label(), ARCHITECTURE_LABEL);
+    }
+
+    #[test]
+    fn the_architecture_review_falls_due_for_its_owner_only() {
+        let arch = crate::team::Architecture {
+            every: 14,
+            owner: "Alice".into(),
+        };
+        let day = 86_400;
+        let alice = ["alice".to_owned()];
+        // Not the owner: never due, whatever the dates.
+        assert_eq!(due(&arch, &["bob".into()], None, 100 * day), None);
+        // Never run: due at once.
+        assert_eq!(due(&arch, &alice, None, 100 * day), Some(0));
+        // Ran 10 days ago: not yet; 14 days on, due since then.
+        assert_eq!(due(&arch, &alice, Some(90 * day), 100 * day), None);
+        assert_eq!(
+            due(&arch, &alice, Some(80 * day), 100 * day),
+            Some(94 * day)
+        );
     }
 
     #[test]

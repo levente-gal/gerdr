@@ -181,6 +181,10 @@ pub struct IssuesRead {
     /// The team tracker's issues ready for anyone to start (see `team`),
     /// or why they couldn't be read; `None` for a project of no team.
     pub ready: Option<Result<Vec<Issue>, String>>,
+    /// The team's architecture review, when it is due for me: since when
+    /// (seconds since the epoch, 0 never run) and its days between (see
+    /// `project_run::due`).
+    pub due: Option<(u64, u32)>,
 }
 
 /// The issues as last read, kept in `inbox::Inbox`.
@@ -228,6 +232,11 @@ pub fn read_all(
 ) -> IssuesRead {
     std::thread::scope(|scope| {
         let ready = scope.spawn(|| read_ready(home.as_deref(), linear.as_ref()));
+        let due = scope.spawn(|| {
+            (home.as_deref())
+                .map(|h| crate::features::project_run::due_here(h, linear.as_ref()))
+                .unwrap_or(Ok(None))
+        });
         let linear = (linear.as_ref()).map(|linear| scope.spawn(move || read_linear(linear)));
         let reads: Vec<_> = github
             .iter()
@@ -280,16 +289,23 @@ pub fn read_all(
         let ready = ready
             .join()
             .unwrap_or_else(|_| Some(Err("reading panicked".to_owned())));
-        let team_problems = match &ready {
+        let mut team_problems = match &ready {
             Some(Err(err)) => vec![format!("Couldn't read the team's ready issues: {err}")],
             _ => Vec::new(),
         };
+        let due = joined(due).unwrap_or_else(|err| {
+            team_problems.push(format!(
+                "Couldn't tell whether the architecture review is due: {err}"
+            ));
+            None
+        });
         problems::set(TEAM_PROBLEMS, team_problems);
         IssuesRead {
             github,
             tickets,
             linear,
             ready,
+            due,
         }
     })
 }
@@ -1020,6 +1036,7 @@ mod tests {
                 tickets: vec![("t".to_owned(), Ok(vec![issue("T")]))],
                 linear: Some(Ok(vec![issue("L")])),
                 ready: Some(Ok(vec![issue("R")])),
+                due: None,
             },
             ..IssuesState::default()
         };
