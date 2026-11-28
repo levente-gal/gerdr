@@ -265,7 +265,10 @@ pub fn page_actions(
     if let Some(issue) = &feature.issue {
         let label = format!("Issue {}", issue.key);
         let style = ButtonStyle::Quiet;
-        out.push((PageButton { label, style }, PanelOutcome::OpenPr(issue.url.clone())));
+        out.push((
+            PageButton { label, style },
+            PanelOutcome::OpenPr(issue.url.clone()),
+        ));
     }
     if hands_back(feature) {
         let label = "Hand back".to_owned();

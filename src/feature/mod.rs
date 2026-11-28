@@ -41,6 +41,7 @@ pub mod patch;
 pub mod plan_review;
 pub mod pr;
 pub mod pr_submit;
+pub mod record;
 pub mod remote;
 pub mod review_import;
 pub mod review_items;
