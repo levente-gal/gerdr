@@ -84,18 +84,15 @@ impl Gerdr {
         self.start_own_agent(w, project, slug, &command, Some(task));
     }
 
-    /// Start shipped feature `slug`'s retro as it ships, when its project
-    /// asks for that (`Retro::Auto`) and its worktrees stay to run it in.
-    pub(super) fn retro_after_ship(&mut self, project: &str, slug: &str, removing: bool) {
+    /// Whether shipped feature `slug`'s retro starts as it ships: its
+    /// project asks for that (`Retro::Auto`) and it did ship.
+    pub(super) fn retro_due(&self, project: &str, slug: &str) -> bool {
         let Some(feature) = self.feature(project, slug) else {
-            return;
+            return false;
         };
         let unshipped = (feature.marks.get(&Stage::Ship))
             .is_some_and(|m| m.note == super::ship_page::FINISHED_UNSHIPPED);
-        if removing || unshipped || self.retro_setting(feature) != Retro::Auto {
-            return;
-        }
-        self.start_retro(project, slug, None);
+        !unshipped && self.retro_setting(feature) == Retro::Auto
     }
 
     /// Feature `slug`'s retro is approved: a new feature of the same
@@ -174,7 +171,7 @@ impl Gerdr {
             let links = linked
                 .into_iter()
                 .map(|(project, name, root, search, others, named)| {
-                    let (root, touched) = phone_page::phone_root(&root, &search, &others, &named)
+                    let (root, touched) = phone_page::link_root(&root, &search, &others, &named)
                         .map_err(|why| format!("{name}: {why}"))?;
                     Ok(layout::LinkSpec {
                         project,

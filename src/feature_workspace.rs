@@ -566,16 +566,17 @@ impl Gerdr {
         }
     }
 
-    /// Close every tab of feature `slug`'s workspace but the feature tab,
-    /// what runs in them ending: it is over, its workspace kept open. Kept
-    /// to reopen, as a closed workspace is.
-    pub(crate) fn close_feature_tabs(&mut self, project: &str, slug: &str) {
+    /// Close the first `open` tabs of feature `slug`'s workspace, those it
+    /// had as it shipped, what runs in them ending: it is over, its
+    /// workspace kept open. A retro's tab opened since stays. Kept to
+    /// reopen, as a closed workspace is.
+    pub(crate) fn close_feature_tabs(&mut self, project: &str, slug: &str, open: usize) {
         let Some(w) = self.feature_workspace(project, slug) else {
             return;
         };
         let tabs = self.kept_app_tabs(w);
         // From the last: a tab closing at once doesn't move those before it.
-        for t in (0..self.workspaces[w].tabs.len()).rev() {
+        for t in (0..open.min(self.workspaces[w].tabs.len())).rev() {
             self.close_tab_in(w, t);
         }
         if tabs.is_empty() {
