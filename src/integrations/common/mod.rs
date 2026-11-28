@@ -1,5 +1,6 @@
 //! What the agents' integrations share.
 
+pub mod acp;
 pub mod build;
 pub mod commands;
 pub mod files;

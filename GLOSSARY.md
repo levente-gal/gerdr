@@ -8,3 +8,6 @@ _Avoid_: context window (that is only the model's limit), context repo (a reposi
 
 **Milestone tokens**: how much a Build agent's context grew while it built one milestone, read when its tick was first seen. A fresh agent's first milestone counts its whole context.
 _Avoid_: cost, usage (those are the billed totals in the stats panel).
+
+**ACP host**: gerdr itself, run by an ACP agent's command name (`cursor-acp`) in a herdr pane. It drives the agent's ACP server, writes the chat's log and tells gerdr and herdr what happens. See ADR 0002.
+_Avoid_: ACP client (gerdr's chat isn't one), bridge.

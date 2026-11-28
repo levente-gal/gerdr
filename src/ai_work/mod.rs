@@ -372,6 +372,8 @@ pub enum Via {
 pub enum AgentKind {
     Claude,
     Cursor,
+    /// Cursor's CLI driven over ACP by gerdr's host (`cursor-acp`).
+    CursorAcp,
     Codex,
     OpenCode,
     T3,
@@ -387,6 +389,7 @@ impl AgentKind {
         let name = name.to_ascii_lowercase();
         match name.as_str() {
             n if n.starts_with("claude") => Self::Claude,
+            "cursor-acp" => Self::CursorAcp,
             n if n.starts_with("cursor") => Self::Cursor,
             n if n.starts_with("codex") => Self::Codex,
             n if n.starts_with("opencode") => Self::OpenCode,
@@ -402,6 +405,7 @@ impl AgentKind {
         match self {
             Self::Claude => "claude",
             Self::Cursor => "cursor",
+            Self::CursorAcp => "cursor-acp",
             Self::Codex => "codex",
             Self::OpenCode => "opencode",
             Self::T3 => "t3",

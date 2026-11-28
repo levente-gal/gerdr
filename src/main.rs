@@ -7384,6 +7384,15 @@ fn command_line() -> Option<Args> {
     // Run by an agent's hooks (Cursor's many times a chat): in and out at
     // once, but a Claude Code ask, which waits for the chat's answer (see
     // `chat::live`).
+    // Run by an ACP agent's command name (`cursor-acp`, a link to gerdr):
+    // gerdr's host of it in its pane, until it ends.
+    let called = (std::env::args_os().next())
+        .and_then(|a| Path::new(&a).file_name().map(|n| n.to_string_lossy().into_owned()));
+    if let Some(agent) = (integrations::ALL.iter()).find(|agent| {
+        agent.acp_server().is_some() && agent.command().is_some_and(|c| called.as_deref() == Some(c))
+    }) {
+        integrations::common::acp::host::run(*agent);
+    }
     let first = std::env::args().nth(1);
     let hooked = (integrations::ALL.iter()).find(|agent| {
         agent

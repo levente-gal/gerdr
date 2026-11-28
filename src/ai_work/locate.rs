@@ -88,6 +88,9 @@ pub struct Homes {
     pub pi: PathBuf,
     /// The Antigravity CLI's home: `~/.gemini/antigravity-cli`.
     pub antigravity: PathBuf,
+    /// The logs of gerdr's ACP host, a folder per agent:
+    /// `~/.local/share/gerdr/acp`.
+    pub acp: PathBuf,
 }
 
 /// The settings that move an agent CLI's folders away from its default,
@@ -143,6 +146,7 @@ impl Homes {
             t3: None,
             pi: home.join(".pi/agent/sessions"),
             antigravity: home.join(".gemini/antigravity-cli"),
+            acp: home.join(".local/share/gerdr/acp"),
         }
     }
 }

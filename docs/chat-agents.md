@@ -22,16 +22,16 @@ table by hand: run `the_chat_doc_says_what_caps_say` in
 `src/integrations/mod.rs` and paste the table it prints.
 
 <!-- caps:begin -->
-| `Caps` | Claude | Codex | OpenCode | Cursor | pi | agy |
-|---|---|---|---|---|---|---|
-| `chat`: gerdr reads its chats | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
-| `earlier`: earlier messages on ask | ✓ | ✓ | — | — | ✓ | ✓ |
-| `modes`: mode switcher | ✓ | ✓ | ✓ | ✓ | — | ✓ |
-| `model`: model picker | typed | own menu | own menu | typed | own menu | own menu |
-| `effort`: effort picker | typed | own menu | own menu | — | own menu | own menu |
-| `side`: `/btw` side panel | ✓ | — | ✓ | ✓ | — | ✓ |
-| `suggests`: prompt suggestion | ✓ | — | — | — | — | — |
-| `context`: context size | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `Caps` | Claude | Codex | OpenCode | Cursor | Cursor (ACP) | pi | agy |
+|---|---|---|---|---|---|---|---|
+| `chat`: gerdr reads its chats | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `earlier`: earlier messages on ask | ✓ | ✓ | — | — | ✓ | ✓ | ✓ |
+| `modes`: mode switcher | ✓ | ✓ | ✓ | ✓ | ✓ | — | ✓ |
+| `model`: model picker | typed | own menu | own menu | typed | typed | own menu | own menu |
+| `effort`: effort picker | typed | own menu | own menu | — | — | own menu | own menu |
+| `side`: `/btw` side panel | ✓ | — | ✓ | ✓ | — | — | ✓ |
+| `suggests`: prompt suggestion | ✓ | — | — | — | — | — | — |
+| `context`: context size | ✓ | ✓ | ✓ | ✓ | — | ✓ | ✓ |
 <!-- caps:end -->
 
 ## Every feature

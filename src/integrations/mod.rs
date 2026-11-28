@@ -30,6 +30,7 @@ pub(crate) mod claude;
 pub(crate) mod codex;
 pub mod common;
 pub(crate) mod cursor;
+mod cursor_acp;
 pub(crate) mod opencode;
 mod pi;
 mod plain;
@@ -385,6 +386,12 @@ pub trait Integration: Sync {
     fn command(&self) -> Option<&'static str> {
         None
     }
+    /// Its ACP server's program and arguments, for an agent gerdr drives
+    /// over ACP: gerdr run by `command`'s name is its host in the pane
+    /// (`common::acp::host`), and runs this.
+    fn acp_server(&self) -> Option<(&'static str, &'static [&'static str])> {
+        None
+    }
     /// Whether it starts in its own app rather than in a terminal: its
     /// threads are drafts there (T3 Code).
     fn in_app(&self) -> bool {
@@ -553,11 +560,12 @@ pub trait DbChat: Send {
 }
 
 /// Every agent, in the order the launcher offers them (`cli_agents`).
-pub const ALL: [&dyn Integration; 8] = [
+pub const ALL: [&dyn Integration; 9] = [
     &claude::Claude,
     &t3::T3,
     &codex::Codex,
     &cursor::Cursor,
+    &cursor_acp::CursorAcp,
     &opencode::OpenCode,
     &pi::Pi,
     &antigravity::Antigravity,
@@ -631,6 +639,7 @@ pub fn of(kind: AgentKind) -> &'static dyn Integration {
     match kind {
         AgentKind::Claude => &claude::Claude,
         AgentKind::Cursor => &cursor::Cursor,
+        AgentKind::CursorAcp => &cursor_acp::CursorAcp,
         AgentKind::Codex => &codex::Codex,
         AgentKind::OpenCode => &opencode::OpenCode,
         AgentKind::T3 => &t3::T3,
@@ -700,11 +709,12 @@ mod tests {
 
     /// The agents with a chat, as `docs/chat-agents.md` names them, in its
     /// order.
-    const CHATS: [(AgentKind, &str); 6] = [
+    const CHATS: [(AgentKind, &str); 7] = [
         (AgentKind::Claude, "Claude"),
         (AgentKind::Codex, "Codex"),
         (AgentKind::OpenCode, "OpenCode"),
         (AgentKind::Cursor, "Cursor"),
+        (AgentKind::CursorAcp, "Cursor (ACP)"),
         (AgentKind::Pi, "pi"),
         (AgentKind::Antigravity, "agy"),
     ];

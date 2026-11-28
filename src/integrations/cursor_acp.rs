@@ -1,0 +1,187 @@
+//! Cursor's CLI driven over ACP (`cursor-agent acp`) by gerdr's host in its
+//! pane, started as `cursor-acp` (docs/adr/0002). Beside `Cursor`, its TUI:
+//! the user picks one. Its chats are the host's logs under
+//! `~/.local/share/gerdr/acp/cursor-acp/`; its live word comes from the
+//! host. Its commands and skills on disk are the CLI's own.
+
+use std::{
+    collections::HashSet,
+    path::{Path, PathBuf},
+};
+
+use super::{
+    Integration, ModelSwitch, Parser, PickedFor, Store,
+    common::{
+        acp::{self, parse::AcpLog},
+        find::found,
+    },
+    cursor::Cursor,
+};
+use crate::{
+    ai_work::{
+        AgentKind, Chat,
+        locate::{Form, Found, Homes, Span},
+    },
+    chat::{commands::Command, parse::Reader},
+    stage_models::Offer,
+};
+
+/// Its command, the name gerdr's host is run by.
+const COMMAND: &str = "cursor-acp";
+
+pub struct CursorAcp;
+
+impl CursorAcp {
+    fn logs(homes: &Homes) -> PathBuf {
+        acp::log_dir(&homes.acp, COMMAND)
+    }
+}
+
+impl Integration for CursorAcp {
+    fn kind(&self) -> AgentKind {
+        AgentKind::CursorAcp
+    }
+
+    fn label(&self) -> &'static str {
+        "Cursor (ACP)"
+    }
+
+    /// herdr knows it only by what the host reports.
+    fn herdr_target(&self) -> Option<&'static str> {
+        None
+    }
+
+    fn store(&self) -> Option<Store> {
+        Some(Store::Lines)
+    }
+
+    fn parser(&self) -> Box<dyn Parser> {
+        Box::<AcpLog>::default()
+    }
+
+    fn find(
+        &self,
+        homes: &Homes,
+        _chat: &Chat,
+        id: Option<&str>,
+        _claimed: &HashSet<String>,
+        _span: Span,
+    ) -> Result<Option<Found>, String> {
+        let Some(id) = id else { return Ok(None) };
+        let path = acp::log_path(&Self::logs(homes), id);
+        Ok(path.is_file().then(|| found(self.kind(), id, path, Form::Lines)))
+    }
+
+    fn transcript_at(&self, path: &str, homes: &Homes) -> Option<PathBuf> {
+        let path = PathBuf::from(path);
+        (path.starts_with(Self::logs(homes)) && path.is_file()).then_some(path)
+    }
+
+    fn transcripts_under(&self, homes: &Homes) -> Vec<PathBuf> {
+        vec![Self::logs(homes)]
+    }
+
+    fn model_in_chat(&self, reader: &Reader) -> Option<String> {
+        reader.model()
+    }
+
+    fn modes(&self) -> &'static [&'static str] {
+        &["Agent", "Plan", "Ask"]
+    }
+
+    fn mode_shown(&self, rows: &[&str]) -> Option<String> {
+        acp::shown(rows, 0).map(str::to_owned)
+    }
+
+    fn model_on_screen<'a>(&self, rows: &[&'a str]) -> Option<&'a str> {
+        acp::shown(rows, 1)
+    }
+
+    /// The host takes `/model <id>`.
+    fn model_switch(&self) -> ModelSwitch {
+        ModelSwitch::Typed
+    }
+
+    fn offers(&self, listed: &[Offer]) -> Vec<Offer> {
+        listed.to_vec()
+    }
+
+    fn models_read(&self) -> bool {
+        true
+    }
+
+    /// The models its server offered the last session the host held.
+    fn list_models(&self, _base: &str) -> Result<Vec<Offer>, String> {
+        let homes = Homes::here().ok_or("no home folder")?;
+        acp::models(&Self::logs(&homes))
+    }
+
+    fn reading_hint(&self, failed: bool) -> &'static str {
+        match failed {
+            false => "Reading Cursor's models…",
+            true => "Couldn't read Cursor's models: type a model's id…",
+        }
+    }
+
+    fn model_hint(&self, of: PickedFor) -> Option<&'static str> {
+        match of {
+            PickedFor::Stage => None,
+            PickedFor::Start | PickedFor::Chat => Some("Model for this chat…"),
+        }
+    }
+
+    fn disk_commands(&self, cwd: &Path, homes: &Homes, config: &Path, found: &mut Vec<Command>) {
+        Cursor.disk_commands(cwd, homes, config, found);
+    }
+
+    fn skills_agent(&self) -> Option<&'static str> {
+        Cursor.skills_agent()
+    }
+
+    fn skill_dirs(&self, cwd: &Path, homes: &Homes, config: &Path) -> Vec<PathBuf> {
+        Cursor.skill_dirs(cwd, homes, config)
+    }
+
+    fn command(&self) -> Option<&'static str> {
+        Some(COMMAND)
+    }
+
+    fn acp_server(&self) -> Option<(&'static str, &'static [&'static str])> {
+        Some(("cursor-agent", &["acp"]))
+    }
+
+    fn takes_model(&self) -> bool {
+        true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn its_chat_is_the_hosts_log_by_id() {
+        let home = std::env::temp_dir().join(format!("gerdr-cursor-acp-{}", std::process::id()));
+        let homes = Homes::under(&home);
+        let logs = CursorAcp::logs(&homes);
+        std::fs::create_dir_all(&logs).unwrap();
+        let log = acp::log_path(&logs, "s1");
+        std::fs::write(&log, "{}\n").unwrap();
+        let chat = Chat {
+            agent: AgentKind::CursorAcp,
+            id: Some("s1".into()),
+            stage: crate::feature::Stage::Build,
+            n: 1,
+            started: 0,
+            folders: Vec::new(),
+            machine: None,
+        };
+        let got = CursorAcp.find(&homes, &chat, Some("s1"), &HashSet::new(), Span::of(0));
+        assert_eq!(got.unwrap().map(|f| f.main), Some(log.clone()));
+        assert_eq!(CursorAcp.transcript_at(&log.to_string_lossy(), &homes), Some(log));
+        assert_eq!(CursorAcp.transcript_at("/elsewhere/s1.jsonl", &homes), None);
+        assert_eq!(AgentKind::of("cursor-acp"), AgentKind::CursorAcp);
+        assert_eq!(AgentKind::of("cursor"), AgentKind::Cursor);
+        std::fs::remove_dir_all(&home).unwrap();
+    }
+}

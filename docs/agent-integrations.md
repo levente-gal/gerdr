@@ -44,6 +44,7 @@ names an `AgentKind::` variant or an agent's name outside its tests.
 | `src/integrations/codex/` | Codex |
 | `src/integrations/opencode/` | OpenCode |
 | `src/integrations/cursor/` | Cursor CLI |
+| `src/integrations/cursor_acp.rs` | Cursor CLI over ACP, through gerdr's host (`cursor-acp`) |
 | `src/integrations/pi/` | pi |
 | `src/integrations/antigravity/` | Antigravity CLI (agy) |
 | `src/integrations/t3/` | T3 Code: finding only, no chat |
@@ -315,6 +316,31 @@ what the new agent lacks.
 8. **The icon.** If it has a logo, add it to `assets/agents/`, and a variant
    to `AgentIcon` with its `LOGOS` entry and its names in `from_agent`
    (`src/agent_icons.rs`).
+
+## Agents over ACP
+
+An agent can also be driven over the Agent Client Protocol, as an
+integration of its own beside its TUI one (docs/adr/0002). `CursorAcp`
+(`src/integrations/cursor_acp.rs`) is the one there is.
+
+- **`acp_server`** names its ACP server's program and arguments
+  (`cursor-agent acp`). gerdr run by the integration's `command` name
+  (`cursor-acp`, a link to `gerdr` that `install.sh` makes) is the host
+  of it in its pane: `src/integrations/common/acp/host.rs`.
+- **The host** holds the session, writes the chat's log, tells gerdr live
+  (tools, turn ends, asks with Allow/Deny) and herdr (state, how to
+  resume), takes typed lines as prompts, and draws a plain view with a
+  status row: `── ACP · <mode> · <model> · <state>`.
+- **The log** is gerdr's own, `~/.local/share/gerdr/acp/<command>/<id>.jsonl`
+  (`Homes::acp`), described in `src/integrations/common/acp/mod.rs`. Its
+  `Parser` is `common/acp/parse.rs`, the same for every ACP agent.
+- **Modes and models** go through the host: Shift+Tab steps the mode,
+  `/model <id>` switches the model. `acp::shown` reads both off the status
+  row, and `acp::models` the models the server last offered.
+
+A new ACP agent is an integration with `command`, `acp_server`,
+`store: Lines`, the `AcpLog` parser and the log's folder, as
+`cursor_acp.rs` has them, and a line in `install.sh` for its link.
 
 ## Rules
 
