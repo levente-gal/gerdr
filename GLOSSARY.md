@@ -1,5 +1,35 @@
 # Glossary
 
+**Feature**: one change taken from an idea to a merged branch through the nine stages, in its own folder (`<root>/.features/<slug>`), branch (`feature/<slug>`) and workspace. See `docs/features.md`.
+_Avoid_: task, ticket, story (an issue on the tracker is what a feature can start from).
+
+**Stage**: one of a feature's nine steps, in order: Discover, Plan, Plan review, Build, Verify, AI review, Code review, Manual test, Ship.
+_Avoid_: step, phase, gate (a gate is an inbox item for a stage that waits on you).
+
+**Mark**: a stage marked done, with when and by whom. From Build on it is bound to the code: it holds only while the feature's patch is the one it was given on.
+_Avoid_: tick (a tick is a milestone's or a fix's box in `build.md`), approval (one way a stage is marked).
+
+**Brief**: what Discover agrees with the user, `brief.md`: Outcome, In scope, Out of scope, Acceptance criteria, Open questions, Terms. Every later stage reads it.
+_Avoid_: spec, PRD, requirements.
+
+**Decision log**: `decisions.md`, Discover's record of what was decided (`D1`…), why, and what the user said. The brief cites it as `(D1)`.
+_Avoid_: ADR (that is the project's own, in `docs/adr/`).
+
+**Fix round**: one pass of fixes: an agent plans them (the fix plan, which the user approves; Make fixes skips it), the agent makes them and ticks each one, and the feature goes back through Verify. Verify's failures, AI review's findings, code review comments, Manual test's failures and Ship's all go through it.
+_Avoid_: rework, iteration.
+
+**Sandbox**: the project run from a feature's worktrees for Manual test, on a private copy of its containers and data, in a network namespace of its own, while main keeps running.
+_Avoid_: preview, staging, test environment.
+
+**Proposal**: one `## Proposal N: <title>` section of a retro or a project run, with Outcome, In scope, Out of scope, Acceptance criteria and Evidence. Approved, it becomes an issue or a feature.
+_Avoid_: suggestion (that is Plan review's), finding (that is AI review's).
+
+**Feature record**: what a team's feature leaves in its home repository at ship, under `.gerdr/features/<slug>/`: its brief and `record.json`. The retro across features reads them. No prompts, logs or chats.
+_Avoid_: feature log, history (that is `history.jsonl`, kept by each gerdr).
+
+**Team settings**: `.gerdr/team.toml` in a project's home repository: its tracker, the ready and taken labels, feature records, the architecture review's period and owner. Its presence makes a project a team's.
+_Avoid_: team config, workflow settings (those stay each user's own).
+
 **Retro**: an optional look back at a shipped feature. Its own agent reads what gerdr kept of the feature and writes proposals shaped as a brief (`retro.md`). Approved, the retro becomes a new feature that starts at Plan. See ADR 0001.
 _Avoid_: retrospective stage, post-mortem.
 
