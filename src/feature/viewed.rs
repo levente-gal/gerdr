@@ -24,8 +24,8 @@ use std::{
 use serde::{Deserialize, Serialize};
 
 use super::{Repo, layout::base_ref};
-use crate::git_ops::{self, Reach};
-use crate::{diff::FileDiff, git_ops::Since};
+use crate::git::runner::{self, Reach};
+use crate::{git::diff::FileDiff, git::runner::Since};
 
 /// The viewed files, in the feature record (`Feature::viewed`).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -142,7 +142,7 @@ pub struct Read {
 /// What a `Read` came from: the worktree's changes and its files' sizes and
 /// times, the commit checked out, and the blobs its files were viewed on.
 pub type Seen = (
-    crate::worktree_diff::Stamp,
+    crate::git::worktrees::diff::Stamp,
     Option<String>,
     BTreeMap<String, String>,
 );
@@ -157,13 +157,13 @@ pub fn read(
     seen: Option<&Seen>,
 ) -> Option<Result<Read, String>> {
     let dir = &repo.worktree;
-    let since = match crate::git_ops::changes_since(dir, Some(&base_ref(repo))) {
+    let since = match crate::git::runner::changes_since(dir, Some(&base_ref(repo))) {
         Ok(since) => since,
         Err(why) => return Some(Err(why)),
     };
     // Taken before the diff is read: a change during it reads again next.
-    let stamp = crate::worktree_diff::stamp(dir, &since);
-    let now = (stamp, crate::git_ops::head_oid(dir), kept.clone());
+    let stamp = crate::git::worktrees::diff::stamp(dir, &since);
+    let now = (stamp, crate::git::runner::head_oid(dir), kept.clone());
     if now.0.is_some() && seen == Some(&now) {
         return None;
     }
@@ -176,7 +176,7 @@ pub fn read(
 /// `read`, of the changes `since` its base.
 fn read_since(repo: &Repo, kept: &BTreeMap<String, String>, since: Since) -> Result<Read, String> {
     let dir = &repo.worktree;
-    let files = crate::git_ops::repo_diff_from(dir, &since.changes, Some(&since.base));
+    let files = crate::git::runner::repo_diff_from(dir, &since.changes, Some(&since.base));
     let args = [
         "diff",
         "--raw",
@@ -186,12 +186,12 @@ fn read_since(repo: &Repo, kept: &BTreeMap<String, String>, since: Since) -> Res
         &since.base,
         "HEAD",
     ];
-    let blobs = parse_raw(&git_ops::run_bytes(dir, &args, Reach::Read, None)?);
+    let blobs = parse_raw(&runner::run_bytes(dir, &args, Reach::Read, None)?);
     let status = ["status", "--porcelain", "-z", "--untracked-files=all"];
-    let dirty = parse_status(&git_ops::run_bytes(dir, &status, Reach::Read, None)?);
+    let dirty = parse_status(&runner::run_bytes(dir, &status, Reach::Read, None)?);
     let since_viewed = (since_viewed_files(kept, &blobs, &dirty).into_iter())
         .filter_map(|(path, from, to)| {
-            let file = crate::git_ops::blob_diff(dir, &from, &to, &path)?;
+            let file = crate::git::runner::blob_diff(dir, &from, &to, &path)?;
             Some((path, file))
         })
         .collect();
@@ -230,8 +230,8 @@ pub fn since_viewed_files(
 /// uncommitted. Slow, run it off the UI thread.
 pub fn read_span(dir: &Path, from: &str, to: Option<&str>) -> Result<Read, String> {
     let to = to.unwrap_or("HEAD");
-    let (changes, files) = crate::git_ops::range_diff(dir, from, to)?;
-    let commits = crate::git_ops::count_commits(dir, &format!("{from}..{to}"));
+    let (changes, files) = crate::git::runner::range_diff(dir, from, to)?;
+    let commits = crate::git::runner::count_commits(dir, &format!("{from}..{to}"));
     Ok(Read {
         since: Since {
             base: from.to_owned(),

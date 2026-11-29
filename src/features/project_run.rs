@@ -21,7 +21,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use super::*;
-use crate::git_ops::{self, Reach};
+use crate::git::runner::{self, Reach};
 use crate::{
     feature::proposals::{self, Proposal},
     inbox::tracker::{ARCHITECTURE_LABEL, Conn, Filed, RETRO_LABEL},
@@ -263,7 +263,7 @@ pub(crate) fn locked(id: u64) -> Option<&'static str> {
 
 /// The home's changed files, as `git status --porcelain` lists them.
 fn status(home: &Path) -> Result<Vec<String>, String> {
-    let out = git_ops::run(
+    let out = runner::run(
         home,
         &["status", "--porcelain", "--untracked-files=all"],
         Reach::Read,
@@ -341,17 +341,17 @@ struct Read {
 /// The team's records in home repository `home`, as origin has them
 /// (fetched first; as last fetched, or the checkout's, when that fails).
 fn team_records(home: &Path) -> Result<Vec<Read>, String> {
-    if let Err(why) = git_ops::run(home, &["fetch", "-q", "origin"], Reach::Network) {
+    if let Err(why) = runner::run(home, &["fetch", "-q", "origin"], Reach::Network) {
         tracing::warn!("fetching origin into {}: {why}", home.display());
     }
-    let rev = git_ops::run(
+    let rev = runner::run(
         home,
         &["rev-parse", "--abbrev-ref", "@{upstream}"],
         Reach::Read,
     )
     .map(|r| r.trim().to_owned())
     .unwrap_or_else(|_| "HEAD".into());
-    let listed = git_ops::run(
+    let listed = runner::run(
         home,
         &[
             "ls-tree",
@@ -369,11 +369,11 @@ fn team_records(home: &Path) -> Result<Vec<Read>, String> {
             continue;
         };
         let slug = folder.rsplit('/').next().unwrap_or_default().to_owned();
-        let record = git_ops::run(home, &["show", &format!("{rev}:{file}")], Reach::Read)?;
+        let record = runner::run(home, &["show", &format!("{rev}:{file}")], Reach::Read)?;
         let shipped = (serde_json::from_str::<serde_json::Value>(&record).ok())
             .and_then(|v| v["shipped"].as_u64())
             .unwrap_or(0);
-        let brief = git_ops::run(
+        let brief = runner::run(
             home,
             &["show", &format!("{rev}:{folder}/brief.md")],
             Reach::Read,

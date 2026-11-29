@@ -27,7 +27,7 @@ use std::{
 
 use crate::{
     panes::desktop::shell_quote,
-    diff::{self, FileDiff},
+    git::diff::{self, FileDiff},
     git::{self, Change, InProgress},
     sys::process,
 };
@@ -2420,7 +2420,7 @@ mod hook_tests {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use crate::diff::LineKind;
+    use crate::git::diff::LineKind;
     use std::{
         os::unix::fs::PermissionsExt,
         sync::atomic::{AtomicUsize, Ordering},
@@ -3017,7 +3017,7 @@ pub(crate) mod tests {
                     .unwrap()
                     .to_string_lossy()
                     .into_owned();
-                let runner = ["src/git.rs", "src/git_ops.rs"];
+                let runner = ["src/git/mod.rs", "src/git/runner.rs"];
                 if path.extension().is_none_or(|e| e != "rs")
                     || runner.contains(&rel.as_str())
                     || ALLOWED.contains(&rel.as_str())
@@ -3847,15 +3847,15 @@ pub(crate) mod tests {
                 code: 'M',
             };
             let file = repo_diff(dir, &[change]).pop().unwrap();
-            let (cut, _) = crate::diff_edit::restore_cut(&file, |_, _| true).unwrap();
-            let edit = crate::diff_edit::FileEdit {
+            let (cut, _) = crate::git::repos::diff_edit::restore_cut(&file, |_, _| true).unwrap();
+            let edit = crate::git::repos::diff_edit::FileEdit {
                 root: dir.clone(),
                 path: path.into(),
                 cut,
-                shown: crate::diff_edit::shown(&file),
+                shown: crate::git::repos::diff_edit::shown(&file),
                 caret: Default::default(),
             };
-            crate::diff_edit::apply(&edit).unwrap();
+            crate::git::repos::diff_edit::apply(&edit).unwrap();
             assert_eq!(read(dir, path), before, "{path}");
         }
     }
@@ -4099,7 +4099,7 @@ pub(crate) mod tests {
             "a/x.lock/b",
         ] {
             assert_eq!(
-                crate::repos::branch_name_problem(name).is_none(),
+                crate::git::repos::branch_name_problem(name).is_none(),
                 valid_branch(dir, name),
                 "{name:?}"
             );

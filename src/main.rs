@@ -26,15 +26,11 @@ mod agents;
 mod ai_work;
 mod bench;
 mod chat;
-mod checkout;
 mod chrome;
 mod cli_agents;
 mod config;
 mod criteria_strip;
 mod cursor_agents;
-mod diff;
-mod diff_edit;
-mod diff_view;
 mod doc_review;
 mod doc_tab;
 mod feature;
@@ -50,11 +46,8 @@ mod feature_review;
 mod feature_sandbox;
 mod feature_workspace;
 mod features;
-mod file_tree;
 mod finding_dialog;
 mod git;
-mod git_identity;
-mod git_ops;
 mod github;
 mod handlers;
 mod inbox;
@@ -75,9 +68,6 @@ mod pr_watch;
 mod problems;
 mod projects;
 mod prompts;
-mod repo_batches;
-mod repos;
-mod review;
 mod review_cards;
 mod ship_after;
 mod ship_ci;
@@ -96,8 +86,6 @@ mod sys;
 mod test_runs;
 mod text;
 mod ui;
-mod worktree_diff;
-mod worktrees;
 
 use std::{
     collections::{HashMap, HashSet, VecDeque},
@@ -1582,9 +1570,9 @@ pub struct Gerdr {
     /// The test runs seen in herdr's panes, a run each (see `test_runs`).
     pub test_runs: Vec<test_runs::TestRun>,
     /// The worktrees popup and what is being done to worktrees.
-    pub worktrees: worktrees::Worktrees,
+    pub worktrees: git::worktrees::Worktrees,
     /// The repositories panel and its batches.
-    pub repos: repos::Repos,
+    pub repos: git::repos::Repos,
     /// The inbox panel and what it reads for itself (see `inbox`).
     pub inbox: inbox::Inbox,
     /// The criteria strip over a sandbox's app, and what it holds.
@@ -4383,7 +4371,7 @@ impl Gerdr {
             .review()
             .is_some_and(|review| review.wd.diff.editing.is_some())
         {
-            return self.show_warning(worktree_diff::DRAFT_OPEN.into());
+            return self.show_warning(git::worktrees::diff::DRAFT_OPEN.into());
         }
         let running: Vec<String> = tab
             .panes
@@ -4565,11 +4553,11 @@ impl Gerdr {
             }
             // Their key closes them again, as the inbox's does.
             Action::Worktrees if self.is_open(Overlay::Worktrees) => {
-                self.apply_worktrees(worktrees::Outcome::Close)
+                self.apply_worktrees(git::worktrees::Outcome::Close)
             }
             Action::Worktrees => self.open_worktrees(None),
             Action::Repos if self.is_open(Overlay::Repos) => {
-                self.apply_repos(repos::Outcome::Close)
+                self.apply_repos(git::repos::Outcome::Close)
             }
             Action::Repos => self.open_repos(),
             Action::Inbox if self.is_open(Overlay::Inbox) => self.close_inbox(),
@@ -7558,8 +7546,8 @@ fn new_gerdr(
         instance_dir,
         zed_data,
         test_runs: Vec::new(),
-        worktrees: worktrees::Worktrees::default(),
-        repos: repos::Repos {
+        worktrees: git::worktrees::Worktrees::default(),
+        repos: git::repos::Repos {
             same_branches: git_config.same_branches,
             top_branches: git_config.top_branches,
             ..Default::default()

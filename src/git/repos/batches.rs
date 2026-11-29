@@ -1,4 +1,4 @@
-//! The repositories panel in gerdr (see `crate::repos`): what it lists, the
+//! The repositories panel in gerdr (see `crate::git::repos`): what it lists, the
 //! threads running its batches and the checks before them, the diffs and
 //! logs it shows, and what its answers do: open conflicts in the
 //! repository's Zed, run a command that wants a login in a terminal, show
@@ -29,16 +29,16 @@ use crate::{
         Tone, TreeLine, TreeTool,
     },
     panes::desktop,
-    diff_edit::{self, Cut, Done, FileEdit, Put, Register},
-    diff_view::Position,
+    git::repos::diff_edit::{self, Cut, Done, FileEdit, Put, Register},
+    git::diff_view::Position,
     feature::hook,
     git::{self, Change, GitStatus, InProgress},
-    git_ops::{self, Failed, Failure, Head, Integrate, OpResult, Pull, Ran, Turn, Verdict},
-    repos::{
+    git::runner::{self, Failed, Failure, Head, Integrate, OpResult, Pull, Ran, Turn, Verdict},
+    git::repos::{
         Batch, BatchKind, Ctx, Found, Job, MarkAt, MarkCommits, Outcome, Panel, RepoDir, RepoEvent,
         RepoItem, RepoRun, Repos, RunState,
     },
-    review,
+    git::repos::review,
     ui::toast::Level,
     ui::tooltip::Tooltip,
 };
@@ -171,13 +171,13 @@ fn perform(task: &Task, step: &dyn Fn(&str)) -> OpResult {
     match &task.kind {
         BatchKind::Branch(name) => {
             step("switching…");
-            git_ops::switch_or_create(dir, name)
+            runner::switch_or_create(dir, name)
         }
         BatchKind::Switch(names) => {
-            let name = git_ops::branch_named(dir, names, task.remote.as_deref())
+            let name = runner::branch_named(dir, names, task.remote.as_deref())
                 .ok_or_else(|| blocked("no such branch here"))?;
             step("switching…");
-            git_ops::switch_or_create(dir, &name)
+            runner::switch_or_create(dir, &name)
         }
         BatchKind::DeleteBranch { names, force } => {
             let local = local_names(dir, names);
@@ -187,34 +187,34 @@ fn perform(task: &Task, step: &dyn Fn(&str)) -> OpResult {
             step("deleting…");
             let mut log = Vec::new();
             for name in local {
-                log = chain(log, git_ops::delete_branch(dir, name, *force))?;
+                log = chain(log, runner::delete_branch(dir, name, *force))?;
             }
             Ok(log)
         }
         // A checked repository with nothing to commit is only pushed.
         BatchKind::Commit { push: true, .. } if task.job.files.is_empty() => {
             step("pushing…");
-            git_ops::push(dir, task.remote.as_deref(), false)
+            runner::push(dir, task.remote.as_deref(), false)
         }
         BatchKind::Commit { msg, push } => {
             step("committing…");
-            let log = git_ops::commit_paths(dir, &task.job.files, msg)?;
+            let log = runner::commit_paths(dir, &task.job.files, msg)?;
             if !push {
                 return Ok(log);
             }
             step("pushing…");
-            chain(log, git_ops::push(dir, task.remote.as_deref(), false))
+            chain(log, runner::push(dir, task.remote.as_deref(), false))
         }
         BatchKind::Amend { msg, .. } => {
             step("amending…");
-            git_ops::amend_paths(dir, &task.job.files, msg.as_deref())
+            runner::amend_paths(dir, &task.job.files, msg.as_deref())
         }
         BatchKind::Push { force } => {
             step("pushing…");
-            git_ops::push(dir, task.remote.as_deref(), *force)
+            runner::push(dir, task.remote.as_deref(), *force)
         }
         BatchKind::PushPastGuard => {
-            let head = git_ops::head(dir).ok_or_else(|| blocked("can't read HEAD"))?;
+            let head = runner::head(dir).ok_or_else(|| blocked("can't read HEAD"))?;
             let branch = head.branch.ok_or_else(|| blocked("detached HEAD"))?;
             let oid = head.oid.ok_or_else(|| blocked("no commit"))?;
             // Allowing a branch that isn't guarded would guard it after.
@@ -223,12 +223,12 @@ fn perform(task: &Task, step: &dyn Fn(&str)) -> OpResult {
             }
             step("pushing…");
             hook::past_guard(dir, &branch, &oid, || {
-                git_ops::push(dir, task.remote.as_deref(), false)
+                runner::push(dir, task.remote.as_deref(), false)
             })
             .map_err(|why| failed(&why))?
         }
         BatchKind::TakeHere(names) => {
-            let name = git_ops::branch_named(dir, names, task.remote.as_deref())
+            let name = runner::branch_named(dir, names, task.remote.as_deref())
                 .ok_or_else(|| blocked("no such branch here"))?;
             let holder = git::checked_out_in(dir, &name)
                 .ok_or_else(|| blocked("not checked out elsewhere"))?;
@@ -257,11 +257,11 @@ fn perform(task: &Task, step: &dyn Fn(&str)) -> OpResult {
         }
         BatchKind::Fetch => {
             step("fetching…");
-            git_ops::fetch_all(dir)
+            runner::fetch_all(dir)
         }
         BatchKind::Pull(how) => {
             step("pulling…");
-            git_ops::pull(dir, *how)
+            runner::pull(dir, *how)
         }
         BatchKind::Integrate { how, from } => {
             if from.is_none() {
@@ -270,14 +270,14 @@ fn perform(task: &Task, step: &dyn Fn(&str)) -> OpResult {
             let log = match task.remote {
                 Some(_) => {
                     step("fetching…");
-                    git_ops::fetch_all(dir)?
+                    runner::fetch_all(dir)?
                 }
                 None => Vec::new(),
             };
             // A branch picked is found after the fetch, which may bring it.
             let base = match from {
                 None => task.base.clone(),
-                Some(names) => git_ops::source_of(dir, names, task.remote.as_deref()),
+                Some(names) => runner::source_of(dir, names, task.remote.as_deref()),
             };
             let Some(base) = base else {
                 return chain(log, Err(blocked("no such branch here")));
@@ -286,12 +286,12 @@ fn perform(task: &Task, step: &dyn Fn(&str)) -> OpResult {
                 Integrate::Merge => "merging…",
                 Integrate::Rebase => "rebasing…",
             });
-            chain(log, git_ops::integrate(dir, &base, *how))
+            chain(log, runner::integrate(dir, &base, *how))
         }
         BatchKind::MarkResolved => {
             let mut log = Vec::new();
             for file in &task.job.files {
-                log = chain(log, git_ops::mark_resolved(dir, file))?;
+                log = chain(log, runner::mark_resolved(dir, file))?;
             }
             Ok(log)
         }
@@ -300,14 +300,14 @@ fn perform(task: &Task, step: &dyn Fn(&str)) -> OpResult {
         BatchKind::Continue => {
             step("continuing…");
             match task.op {
-                Some(op) => git_ops::continue_op(dir, op),
+                Some(op) => runner::continue_op(dir, op),
                 None => Err(blocked("nothing stopped half-way here")),
             }
         }
         BatchKind::Abort => {
             step("aborting…");
             match task.op {
-                Some(op) => git_ops::abort_op(dir, op),
+                Some(op) => runner::abort_op(dir, op),
                 None => Err(blocked("nothing stopped half-way here")),
             }
         }
@@ -316,23 +316,23 @@ fn perform(task: &Task, step: &dyn Fn(&str)) -> OpResult {
                 return Err(blocked("nothing to undo"));
             };
             step("undoing…");
-            git_ops::undo(dir, before, after, *soft)
+            runner::undo(dir, before, after, *soft)
         }
         BatchKind::Stash => {
             step("stashing…");
-            git_ops::stash_push(dir)
+            runner::stash_push(dir)
         }
         BatchKind::StashPop(n, seen) => {
             step("popping the stash…");
-            git_ops::stash_pop(dir, *n, seen)
+            runner::stash_pop(dir, *n, seen)
         }
         BatchKind::StashDrop(n, seen) => {
             step("dropping the stash…");
-            git_ops::stash_drop(dir, *n, seen)
+            runner::stash_drop(dir, *n, seen)
         }
         BatchKind::Discard => {
             step("discarding…");
-            git_ops::discard(dir, &task.job.files)
+            runner::discard(dir, &task.job.files)
         }
     }
 }
@@ -344,7 +344,7 @@ fn verdict(kind: &BatchKind, root: &Path, status: &GitStatus) -> Verdict {
     }
     match kind {
         BatchKind::Switch(names) => {
-            match git_ops::branch_named(root, names, status.remote.as_deref()) {
+            match runner::branch_named(root, names, status.remote.as_deref()) {
                 Some(name) => verdict(&BatchKind::Branch(name), root, status),
                 None => Verdict::Blocked("no such branch here".into()),
             }
@@ -352,7 +352,7 @@ fn verdict(kind: &BatchKind, root: &Path, status: &GitStatus) -> Verdict {
         BatchKind::Integrate { how, from } => {
             let base = match from {
                 None => base_of(status).ok_or("no default branch"),
-                Some(names) => git_ops::source_of(root, names, status.remote.as_deref())
+                Some(names) => runner::source_of(root, names, status.remote.as_deref())
                     .ok_or("no such branch here"),
             };
             let base = match base {
@@ -365,7 +365,7 @@ fn verdict(kind: &BatchKind, root: &Path, status: &GitStatus) -> Verdict {
             if *how == Integrate::Rebase && tracked_changes(status) {
                 return Verdict::Blocked(UNCOMMITTED.into());
             }
-            git_ops::predict_merge(root, "HEAD", &base)
+            runner::predict_merge(root, "HEAD", &base)
         }
         BatchKind::Pull(how) => {
             let Some(upstream) = &status.upstream else {
@@ -374,25 +374,25 @@ fn verdict(kind: &BatchKind, root: &Path, status: &GitStatus) -> Verdict {
             if *how == Pull::Rebase && tracked_changes(status) {
                 return Verdict::Blocked(UNCOMMITTED.into());
             }
-            git_ops::predict_merge(root, "HEAD", upstream)
+            runner::predict_merge(root, "HEAD", upstream)
         }
         BatchKind::Branch(name) => {
             let local = format!("refs/heads/{name}");
-            let target = if git_ops::has_ref(root, &local) {
+            let target = if runner::has_ref(root, &local) {
                 Some(name.clone())
             } else {
                 status
                     .remote
                     .as_ref()
                     .map(|remote| format!("{remote}/{name}"))
-                    .filter(|t| git_ops::has_ref(root, &format!("refs/remotes/{t}")))
+                    .filter(|t| runner::has_ref(root, &format!("refs/remotes/{t}")))
             };
             // A new branch from HEAD takes the changes as they are.
             let Some(target) = target else {
                 return Verdict::Clean;
             };
             let dirty: Vec<String> = status.changes.iter().map(|c| c.path.clone()).collect();
-            let blockers = git_ops::switch_blockers(root, &target, &dirty);
+            let blockers = runner::switch_blockers(root, &target, &dirty);
             if blockers.is_empty() {
                 return Verdict::Clean;
             }
@@ -411,7 +411,7 @@ fn verdict(kind: &BatchKind, root: &Path, status: &GitStatus) -> Verdict {
             }
             let lost = local
                 .iter()
-                .map(|name| git_ops::unmerged_commits(root, name))
+                .map(|name| runner::unmerged_commits(root, name))
                 .sum::<Option<usize>>();
             match lost {
                 Some(0) => Verdict::Clean,
@@ -427,12 +427,12 @@ fn verdict(kind: &BatchKind, root: &Path, status: &GitStatus) -> Verdict {
 fn local_names<'a>(dir: &Path, names: &'a [String]) -> Vec<&'a String> {
     names
         .iter()
-        .filter(|name| git_ops::has_ref(dir, &format!("refs/heads/{name}")))
+        .filter(|name| runner::has_ref(dir, &format!("refs/heads/{name}")))
         .collect()
 }
 
 /// Why a rebase isn't tried: git won't over uncommitted changes, and the
-/// panel doesn't stash them around it (see `git_ops::pull`).
+/// panel doesn't stash them around it (see `runner::pull`).
 const UNCOMMITTED: &str = "uncommitted changes: commit or stash them first";
 
 /// Whether a tracked file is changed: untracked ones don't stop a rebase.
@@ -447,7 +447,7 @@ fn fetches_first(kind: &BatchKind) -> bool {
 }
 
 /// Of `roots` with their shared git folders, one per repository, with
-/// what its turn is taken by (`git_ops::Turn`).
+/// what its turn is taken by (`runner::Turn`).
 fn one_per_repository(roots: Vec<(PathBuf, Option<PathBuf>)>) -> Vec<(PathBuf, PathBuf)> {
     let mut seen = Vec::new();
     let mut out = Vec::new();
@@ -466,7 +466,7 @@ fn one_per_repository(roots: Vec<(PathBuf, Option<PathBuf>)>) -> Vec<(PathBuf, P
 /// what runs there first.
 fn fetch_in_turn(root: &Path, key: &Path) -> OpResult {
     let _turn = Turn::take(key, "a fetch");
-    git_ops::fetch_all(root)
+    runner::fetch_all(root)
 }
 
 /// A few file names, then how many more.
@@ -698,7 +698,7 @@ impl crate::state::GitWatch {
     }
 }
 
-impl crate::repos::Repos {
+impl crate::git::repos::Repos {
     /// The edits made from the diff can't be undone once it closes: they
     /// are let go, and the tree's marks with them.
     fn forget_edits(&mut self) {
@@ -1011,7 +1011,7 @@ impl Gerdr {
     /// from its diff can no longer be undone.
     /// The diff a vim edit landed in: the open panel's or popup's, else
     /// the file's tab's.
-    fn edited_diff(&mut self) -> Option<&mut crate::diff_view::DiffView> {
+    fn edited_diff(&mut self) -> Option<&mut crate::git::diff_view::DiffView> {
         match self.repos.is_open() {
             true => self.repos.diff_mut(),
             false => self.wd_mut().map(|wd| &mut wd.diff),
@@ -1198,7 +1198,7 @@ impl Gerdr {
             self.repos.reading_diffs.insert(root.clone(), generation);
             let tx = tx.clone();
             std::thread::spawn(move || {
-                let files = git_ops::repo_diff(&root, &changes);
+                let files = runner::repo_diff(&root, &changes);
                 let _ = tx.send(RepoEvent::Diffs {
                     root,
                     generation,
@@ -1214,12 +1214,12 @@ impl Gerdr {
             let (text, oids) = match key.tab {
                 DetailTab::Diff => (String::new(), Vec::new()),
                 DetailTab::Log => {
-                    let lines = git_ops::log_upstream(&key.root).lines();
+                    let lines = runner::log_upstream(&key.root).lines();
                     let text = lines.iter().map(|(l, _)| l.as_str());
                     let text = text.collect::<Vec<_>>().join("\n");
                     (text, lines.into_iter().map(|(_, oid)| oid).collect())
                 }
-                DetailTab::Stashes => git_ops::stash_list(&key.root),
+                DetailTab::Stashes => runner::stash_list(&key.root),
             };
             let _ = tx.send(RepoEvent::Detail { key, text, oids });
         });
@@ -1339,7 +1339,7 @@ impl Gerdr {
         let shift = mods.is_some_and(|m| m.shift);
         let ctrl = mods.is_some_and(|m| m.ctrl && !m.shift);
         if self.wd().is_some() {
-            let click = crate::worktree_diff::DiffClick {
+            let click = crate::git::worktrees::diff::DiffClick {
                 double,
                 shift,
                 ctrl,
@@ -1682,7 +1682,7 @@ impl Gerdr {
             } else {
                 "HEAD..@{upstream}"
             };
-            let commits = git_ops::commits_between(&root, range, MARK_COMMITS);
+            let commits = runner::commits_between(&root, range, MARK_COMMITS);
             let _ = tx.send(RepoEvent::MarkCommits {
                 root,
                 ahead,
@@ -2352,12 +2352,12 @@ impl Gerdr {
                 .filter_map(|(root, remote, on)| {
                     let found = if on.as_deref() == Some(name.as_str()) {
                         Found::On
-                    } else if git_ops::has_ref(root, &format!("refs/heads/{name}")) {
+                    } else if runner::has_ref(root, &format!("refs/heads/{name}")) {
                         Found::Local
                     } else {
                         let remote = remote.as_ref()?;
                         let at = format!("refs/remotes/{remote}/{name}");
-                        git_ops::has_ref(root, &at).then(|| Found::Remote(remote.clone()))?
+                        runner::has_ref(root, &at).then(|| Found::Remote(remote.clone()))?
                     };
                     Some((root.clone(), found))
                 })
@@ -2486,7 +2486,7 @@ impl Gerdr {
                             });
                         }
                     };
-                    git_ops::watch(Some(git_ops::Watch {
+                    runner::watch(Some(runner::Watch {
                         stop: stop.clone(),
                         say: Box::new(say),
                     }));
@@ -2496,13 +2496,13 @@ impl Gerdr {
                     let what = format!("the {}", task.kind.label().to_lowercase());
                     let turn = Turn::take_unless_stopped(&key, &what);
                     let stopped = turn.is_none() || stop.load(AtomicOrdering::Relaxed);
-                    let before = (!stopped).then(|| git_ops::head(&root)).flatten();
+                    let before = (!stopped).then(|| runner::head(&root)).flatten();
                     let result = match stopped {
-                        true => Err(blocked(git_ops::STOPPED)),
+                        true => Err(blocked(runner::STOPPED)),
                         false => perform(&task, &step),
                     };
-                    let after = (!stopped).then(|| git_ops::head(&root)).flatten();
-                    git_ops::watch(None);
+                    let after = (!stopped).then(|| runner::head(&root)).flatten();
+                    runner::watch(None);
                     drop(turn);
                     Queue::done(&queue, &task);
                     let _ = tx.send(RepoEvent::Finished {
@@ -3233,7 +3233,7 @@ mod tests {
 
     #[test]
     fn edits_from_the_diff_say_what_they_did_and_where() {
-        use crate::diff_edit::Spot;
+        use crate::git::repos::diff_edit::Spot;
         let spot = |line, col| Spot { line, col };
         let edit = |cut| FileEdit {
             root: PathBuf::from("/r"),

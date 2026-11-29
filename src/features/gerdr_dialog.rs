@@ -372,7 +372,7 @@ impl Gerdr {
                 Done::RemoteBase {
                     serial,
                     repo,
-                    result: crate::git_ops::remote_default(&found.main),
+                    result: crate::git::runner::remote_default(&found.main),
                 }
             });
         }

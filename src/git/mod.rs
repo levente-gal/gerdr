@@ -4,6 +4,13 @@
 //! agents tend to leave behind. `git status` can take a while in a big
 //! repository, so it runs off the event loop.
 
+pub(crate) mod diff;
+pub(crate) mod diff_view;
+pub(crate) mod identity;
+pub(crate) mod repos;
+pub(crate) mod runner;
+pub(crate) mod worktrees;
+
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
@@ -12,7 +19,7 @@ use std::{
     time::SystemTime,
 };
 
-use crate::git_ops::{self, Reach};
+use crate::git::runner::{Reach};
 
 /// Where a folder's repository stands.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -205,12 +212,12 @@ pub fn status(dir: &Path) -> Option<GitStatus> {
 fn own_status(dir: &Path) -> Option<GitStatus> {
     // -z: paths come unquoted, whatever is in them. --show-stash counts
     // the stashes from git itself, whichever ref store it uses.
-    let out = git_ops::read(
+    let out = runner::read(
         dir,
         &["status", "--porcelain=v2", "--branch", "--show-stash", "-z"],
     )?;
     let mut status = parse(&out);
-    let folders = git_ops::read(
+    let folders = runner::read(
         dir,
         &[
             "rev-parse",
@@ -227,7 +234,7 @@ fn own_status(dir: &Path) -> Option<GitStatus> {
     }
     status.op = status.git_dir.as_deref().and_then(in_progress);
     status.fetched = status.common_dir.as_deref().and_then(fetched);
-    let remotes = git_ops::read(dir, &["remote"]).unwrap_or_default();
+    let remotes = runner::read(dir, &["remote"]).unwrap_or_default();
     let remotes: Vec<&str> = remotes.lines().filter(|r| !r.is_empty()).collect();
     status.remote = pick_remote(&remotes, status.upstream.as_deref());
     (
@@ -331,7 +338,7 @@ fn branches(dir: &Path, remote: Option<&str>) -> (Vec<String>, Vec<String>, Hash
     if let Some(theirs) = &theirs {
         args.push(theirs.trim_end_matches('/'));
     }
-    let out = git_ops::read(dir, &args).unwrap_or_default();
+    let out = runner::read(dir, &args).unwrap_or_default();
     let mut local = Vec::new();
     let mut remote = Vec::new();
     let mut times = HashMap::new();
@@ -376,7 +383,7 @@ fn default_branch(
             Some(common) => std::fs::read_to_string(common.join(&head))
                 .ok()
                 .and_then(|r| Some(r.trim().strip_prefix("ref: refs/remotes/")?.to_owned())),
-            None => git_ops::read(dir, &["symbolic-ref", "-q", "--short", &head]),
+            None => runner::read(dir, &["symbolic-ref", "-q", "--short", &head]),
         };
         let branch = target
             .as_deref()
@@ -423,7 +430,7 @@ pub fn command(dir: &Path, args: &[&str]) -> Command {
 /// The worktrees of the repository `dir` is in, the main one first; none
 /// when it has no others.
 fn worktrees(dir: &Path) -> Vec<Worktree> {
-    let Some(list) = git_ops::read(dir, &["worktree", "list", "--porcelain"]) else {
+    let Some(list) = runner::read(dir, &["worktree", "list", "--porcelain"]) else {
         return Vec::new();
     };
     let mut all = parse_worktrees(&list);
@@ -444,7 +451,7 @@ fn worktrees(dir: &Path) -> Vec<Worktree> {
                 .is_some_and(|head| merged(dir, head, &also));
         w.fresh = branch && w.head.as_ref().is_some_and(|head| targets.contains(head));
         let changes = (!w.gone)
-            .then(|| git_ops::read(&w.path, &["status", "--porcelain"]))
+            .then(|| runner::read(&w.path, &["status", "--porcelain"]))
             .flatten()
             .unwrap_or_default();
         w.dirty = !changes.is_empty();
@@ -470,7 +477,7 @@ fn submodules(dir: &Path) -> (Vec<String>, Vec<String>) {
     let args = ["submodule", "foreach", "--quiet", "--recursive", STRANDED];
     let mut all = Vec::new();
     let mut stranded = Vec::new();
-    for line in git_ops::read(dir, &args).unwrap_or_default().lines() {
+    for line in runner::read(dir, &args).unwrap_or_default().lines() {
         let Some((commit, path)) = line.split_once(' ') else {
             continue;
         };
@@ -485,7 +492,7 @@ fn submodules(dir: &Path) -> (Vec<String>, Vec<String>) {
 /// The worktree of the repository `dir` is in that has `branch` checked
 /// out, if one does and its folder is there.
 pub fn checked_out_in(dir: &Path, branch: &str) -> Option<PathBuf> {
-    let list = git_ops::read(dir, &["worktree", "list", "--porcelain"])?;
+    let list = runner::read(dir, &["worktree", "list", "--porcelain"])?;
     parse_worktrees(&list)
         .into_iter()
         .find(|w| !w.gone && w.branch.as_deref() == Some(branch))
@@ -511,7 +518,7 @@ pub fn merged(dir: &Path, rev: &str, also: &[&str]) -> bool {
     static SEEN: OnceLock<Mutex<HashMap<(String, String), bool>>> = OnceLock::new();
     let seen = SEEN.get_or_init(Default::default);
     let rev = format!("{rev}^{{commit}}");
-    let Some(rev) = git_ops::read(dir, &["rev-parse", "-q", "--verify", &rev]) else {
+    let Some(rev) = runner::read(dir, &["rev-parse", "-q", "--verify", &rev]) else {
         return false;
     };
     let rev = rev.trim();
@@ -530,11 +537,11 @@ pub fn merged(dir: &Path, rev: &str, also: &[&str]) -> bool {
 
 /// Whether commit `rev`'s changes are all in commit `target` (see `merged`).
 fn merged_into(dir: &Path, target: &str, rev: &str) -> bool {
-    if git_ops::read(dir, &["merge-base", "--is-ancestor", rev, target]).is_some() {
+    if runner::read(dir, &["merge-base", "--is-ancestor", rev, target]).is_some() {
         return true;
     }
-    let tree = |rev: &str| git_ops::read(dir, &["rev-parse", &format!("{}^{{tree}}", rev.trim())]);
-    let Some(base) = git_ops::read(dir, &["merge-base", target, rev]) else {
+    let tree = |rev: &str| runner::read(dir, &["rev-parse", &format!("{}^{{tree}}", rev.trim())]);
+    let Some(base) = runner::read(dir, &["merge-base", target, rev]) else {
         return false;
     };
     let base = base.trim();
@@ -542,7 +549,7 @@ fn merged_into(dir: &Path, target: &str, rev: &str) -> bool {
         return false;
     }
     // Exit 1 on a conflict: no answer then.
-    let merge = git_ops::read(dir, &["merge-tree", "--write-tree", target, rev]);
+    let merge = runner::read(dir, &["merge-tree", "--write-tree", target, rev]);
     if merge.is_some_and(|m| m.lines().next() == tree(target).as_deref().map(str::trim)) {
         return true;
     }
@@ -569,7 +576,7 @@ fn picked(dir: &Path, target: &str, base: &str, rev: &str) -> bool {
             "-m",
             "gerdr",
         ];
-        git_ops::read(dir, &args).map(|c| c.trim().to_owned())
+        runner::read(dir, &args).map(|c| c.trim().to_owned())
     };
     let Some(does) = commit(rev, base) else {
         return false;
@@ -586,7 +593,7 @@ fn picked(dir: &Path, target: &str, base: &str, rev: &str) -> bool {
         "--no-merges",
         &range,
     ];
-    let Some(marks) = git_ops::read(dir, &args) else {
+    let Some(marks) = runner::read(dir, &args) else {
         return false;
     };
     let marked = |commit: &str| marks.lines().any(|l| l.strip_prefix('=') == Some(commit));
@@ -604,7 +611,7 @@ fn merge_targets(dir: &Path) -> Vec<String> {
         "refs/heads/master",
     ];
     let mut targets: Vec<String> = Vec::new();
-    for line in git_ops::read(dir, &args).unwrap_or_default().lines() {
+    for line in runner::read(dir, &args).unwrap_or_default().lines() {
         let mut fields = line.split(' ');
         let (Some(commit), Some(name)) = (fields.next(), fields.next()) else {
             continue;
@@ -632,7 +639,7 @@ pub fn remove_worktree(main: &Path, w: &Worktree, force: bool) -> Result<(), Str
         && !force
         && (w.merged || w.fresh)
     {
-        let tip = git_ops::run(
+        let tip = runner::run(
             main,
             &["rev-parse", "--verify", &format!("refs/heads/{branch}")],
             Reach::Read,
@@ -642,7 +649,7 @@ pub fn remove_worktree(main: &Path, w: &Worktree, force: bool) -> Result<(), Str
         }
     }
     if w.gone {
-        git_ops::run(main, &["worktree", "prune"], Reach::Local)?;
+        runner::run(main, &["worktree", "prune"], Reach::Local)?;
     } else {
         let path = w.path.to_string_lossy();
         let mut args = vec!["worktree", "remove"];
@@ -653,13 +660,13 @@ pub fn remove_worktree(main: &Path, w: &Worktree, force: bool) -> Result<(), Str
             args.push("--force");
         }
         args.push(&path);
-        git_ops::run(main, &args, Reach::Local)?;
+        runner::run(main, &args, Reach::Local)?;
     }
     if let Some(branch) = &w.branch
         && (w.merged || w.fresh || force)
     {
         // -D: -d takes a squashed branch for unmerged.
-        git_ops::run(main, &["branch", "-D", branch], Reach::Local)?;
+        runner::run(main, &["branch", "-D", branch], Reach::Local)?;
     }
     Ok(())
 }
@@ -697,10 +704,10 @@ pub fn checkout_in_main(main: &Path, w: &Worktree) -> Result<(), String> {
     let Some(branch) = &w.branch else {
         return Err(format!("{} has no branch", w.name()));
     };
-    git_ops::run(&w.path, &["switch", "--detach"], Reach::Local)?;
-    if let Err(why) = git_ops::run(main, &["switch", branch], Reach::Local) {
+    runner::run(&w.path, &["switch", "--detach"], Reach::Local)?;
+    if let Err(why) = runner::run(main, &["switch", branch], Reach::Local) {
         return Err(
-            match git_ops::run(&w.path, &["switch", branch], Reach::Local) {
+            match runner::run(&w.path, &["switch", branch], Reach::Local) {
                 Ok(_) => why.into(),
                 Err(back) => format!("{why}; {} is left detached: {back}", w.name()),
             },
@@ -721,36 +728,36 @@ pub fn give_back(
     fallback: Option<&str>,
 ) -> Result<(), String> {
     for dir in [main, w] {
-        let edited = git_ops::read(dir, &["status", "--porcelain", "--untracked-files=no"])
+        let edited = runner::read(dir, &["status", "--porcelain", "--untracked-files=no"])
             .ok_or_else(|| format!("couldn't read {}", dir.display()))?;
         if !edited.trim().is_empty() {
             return Err(format!("{} has uncommitted changes", dir.display()));
         }
     }
-    let on = git_ops::read(main, &["symbolic-ref", "-q", "--short", "HEAD"]);
+    let on = runner::read(main, &["symbolic-ref", "-q", "--short", "HEAD"]);
     if on.as_deref().map(str::trim) != Some(branch) {
-        return git_ops::run(w, &["switch", branch], Reach::Local)
+        return runner::run(w, &["switch", branch], Reach::Local)
             .map(drop)
             .map_err(String::from);
     }
     let local = |b: &String| {
-        git_ops::read(
+        runner::read(
             main,
             &["show-ref", "--verify", "-q", &format!("refs/heads/{b}")],
         )
         .is_some()
     };
-    let before = git_ops::read(main, &["rev-parse", "--abbrev-ref", "@{-1}"])
+    let before = runner::read(main, &["rev-parse", "--abbrev-ref", "@{-1}"])
         .map(|b| b.trim().to_owned())
         .filter(|b| b != branch && local(b));
     let to = before
         .or_else(|| fallback.map(str::to_owned))
         .filter(|b| b != branch)
         .ok_or_else(|| format!("{} has no other branch to go back to", main.display()))?;
-    git_ops::run(main, &["switch", &to], Reach::Local)?;
-    if let Err(why) = git_ops::run(w, &["switch", branch], Reach::Local) {
+    runner::run(main, &["switch", &to], Reach::Local)?;
+    if let Err(why) = runner::run(w, &["switch", branch], Reach::Local) {
         return Err(
-            match git_ops::run(main, &["switch", branch], Reach::Local) {
+            match runner::run(main, &["switch", branch], Reach::Local) {
                 Ok(_) => why.into(),
                 Err(back) => format!("{why}; {} is left on {to}: {back}", main.display()),
             },
@@ -775,7 +782,7 @@ pub struct Untracked {
 /// The untracked files and folders in worktree `dir`, ignored ones left
 /// out, in git's order.
 pub fn untracked(dir: &Path) -> Vec<Untracked> {
-    let Some(out) = git_ops::read(dir, &["status", "--porcelain=v2", "-z"]) else {
+    let Some(out) = runner::read(dir, &["status", "--porcelain=v2", "-z"]) else {
         return Vec::new();
     };
     parse(&out)
@@ -785,7 +792,7 @@ pub fn untracked(dir: &Path) -> Vec<Untracked> {
         .map(|c| {
             let files = if c.path.ends_with('/') {
                 let args = ["ls-files", "--others", "--exclude-standard", "-z", "--"];
-                let listed = git_ops::read(dir, &[&args[..], &[c.path.as_str()]].concat());
+                let listed = runner::read(dir, &[&args[..], &[c.path.as_str()]].concat());
                 listed.map_or(0, |l| l.split('\0').filter(|f| !f.is_empty()).count())
             } else {
                 1
@@ -860,7 +867,7 @@ pub fn squash_check(main: &Path, w: &Worktree) -> Result<(), String> {
     if w.edited {
         return Err(format!("{name} has uncommitted changes"));
     }
-    let status = git_ops::run(
+    let status = runner::run(
         main,
         &["status", "--porcelain=v2", "--branch", "-z"],
         Reach::Read,
@@ -1078,7 +1085,7 @@ mod tests {
         clashes, give_back, parse, parse_worktrees, pick_remote, remote_to_web, remove_worktree,
         squash_check, status, untracked,
     };
-    use crate::git_ops::tests::{Temp, try_run};
+    use crate::git::runner::tests::{Temp, try_run};
     use std::path::{Path, PathBuf};
 
     /// A repository of its own under the system's temporary folder, on
@@ -1198,7 +1205,7 @@ mod tests {
         // It goes, branch and all, without force.
         assert_eq!(remove_worktree(&repo.0, &new, false), Ok(()));
         assert!(!path.exists());
-        let branches = crate::git_ops::read(&repo.0, &["branch", "--list", "new"]).unwrap();
+        let branches = crate::git::runner::read(&repo.0, &["branch", "--list", "new"]).unwrap();
         assert!(branches.trim().is_empty(), "{branches}");
         // A commit of its own makes it not.
         repo.worktree("topic");
@@ -1216,7 +1223,7 @@ mod tests {
         repo.commit(&path, "new", "fresh work");
         assert!(remove_worktree(&repo.0, &stale, false).is_err());
         assert!(path.exists());
-        let branches = crate::git_ops::read(&repo.0, &["branch", "--list", "new"]).unwrap();
+        let branches = crate::git::runner::read(&repo.0, &["branch", "--list", "new"]).unwrap();
         assert!(!branches.trim().is_empty());
     }
 

@@ -553,7 +553,7 @@ mod tests {
     }
 
     fn git(dir: &Path, args: &[&str]) {
-        crate::git_ops::tests::run(dir, args);
+        crate::git::runner::tests::run(dir, args);
     }
 
     #[test]

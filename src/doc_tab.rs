@@ -38,10 +38,10 @@ use crate::{
     },
     text::doc_page::{self, DocPage},
     doc_review::{self, DocFile, Failed},
-    review::{self, Review},
+    git::repos::review::{self, Review},
     ui::scroll::Motion,
     ui::tooltip::Tooltip,
-    worktree_diff::{ChatPlanOf, DRAFT_OPEN, DocOf, Env, WorktreeDiff},
+    git::worktrees::diff::{ChatPlanOf, DRAFT_OPEN, DocOf, Env, WorktreeDiff},
 };
 
 /// The key going round a file's tab's modes.

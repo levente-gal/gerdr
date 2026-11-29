@@ -12,9 +12,9 @@ use crate::{
     ui::confirm::Then,
     feature::{self, Feature, Stage, Status, artifacts, store},
     features::lock_why,
-    review::Review,
+    git::repos::review::Review,
     ui::toast::Level,
-    worktree_diff::DocOf,
+    git::worktrees::diff::DocOf,
 };
 
 /// What refusing to change locked `stage` of `feature` says: why, and what

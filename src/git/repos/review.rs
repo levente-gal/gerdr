@@ -17,7 +17,7 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 
-use crate::diff::{FileDiff, LineKind};
+use crate::git::diff::{FileDiff, LineKind};
 
 /// The file's format version.
 pub const VERSION: u32 = 1;
@@ -37,7 +37,7 @@ pub struct Quoted {
 }
 
 impl Quoted {
-    pub fn of(line: &crate::diff::Line) -> Quoted {
+    pub fn of(line: &crate::git::diff::Line) -> Quoted {
         Quoted {
             kind: line.kind,
             number: line.number,
@@ -162,7 +162,7 @@ pub fn locate(file: &FileDiff, comment: &Comment) -> Option<(usize, usize)> {
 /// Where in `file` line `quoted` is now, as `locate` finds it.
 pub fn find(file: &FileDiff, quoted: &Quoted) -> Option<(usize, usize)> {
     let last = quoted;
-    let same = |l: &crate::diff::Line| l.kind == last.kind && l.text == last.text;
+    let same = |l: &crate::git::diff::Line| l.kind == last.kind && l.text == last.text;
     let all = file.hunks.iter().enumerate().flat_map(|(h, hunk)| {
         hunk.lines
             .iter()
@@ -589,7 +589,7 @@ mod numbered_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::diff::{Hunk, Line};
+    use crate::git::diff::{Hunk, Line};
 
     fn line(kind: LineKind, number: usize, text: &str) -> Line {
         Line {

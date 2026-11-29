@@ -278,11 +278,11 @@ fn sent(id: &str, path: &str, text: &str) -> Comment {
     Comment {
         path: path.into(),
         text: text.into(),
-        lines: vec![crate::review::Quoted {
+        lines: vec![crate::git::repos::review::Quoted {
             number: 3,
             ..Default::default()
         }],
-        flag: Some(crate::review::Flag {
+        flag: Some(crate::git::repos::review::Flag {
             id: id.into(),
             state: FindingState::Sent,
             yours: true,
@@ -431,9 +431,9 @@ fn note(path: &str, text: &str) -> Comment {
     Comment {
         root: "/work/api".into(),
         path: path.into(),
-        lines: vec![crate::review::Quoted {
+        lines: vec![crate::git::repos::review::Quoted {
             number: 12,
-            ..crate::review::Quoted::default()
+            ..crate::git::repos::review::Quoted::default()
         }],
         text: text.into(),
         flag: None,

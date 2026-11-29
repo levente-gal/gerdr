@@ -34,7 +34,7 @@ use super::{
     setup::{Exit, shell_until},
 };
 
-use crate::git_ops::{self, Reach};
+use crate::git::runner::{self, Reach};
 
 /// The folder graphify writes in.
 pub const OUT_DIR: &str = "graphify-out";
@@ -246,7 +246,7 @@ fn build_with(command: &str, folders: &[Folder], slug: &str, log: &Path, run: &R
 /// Whether the repository at `dir` commits its graph.
 fn tracked(dir: &Path) -> bool {
     let path = format!("{OUT_DIR}/");
-    git_ops::run(dir, &["ls-files", "--", &path], Reach::Read)
+    runner::run(dir, &["ls-files", "--", &path], Reach::Read)
         .is_ok_and(|files| !files.trim().is_empty())
 }
 
@@ -257,7 +257,7 @@ fn keep_out_of_git(folder: &Folder, excludes: &mut Vec<PathBuf>) -> Result<(), S
     let ignored = format!("{OUT_DIR}/");
     let line = format!("/{OUT_DIR}/");
     for repo in folder.repos.iter().filter(|r| r.worktree.is_dir()) {
-        if git_ops::run(
+        if runner::run(
             &repo.worktree,
             &["check-ignore", "-q", &ignored],
             Reach::Read,
@@ -305,7 +305,7 @@ fn link_ignore_files(folder: &Folder, linked: &mut Vec<PathBuf>) -> Result<(), S
                 || to.symlink_metadata().is_ok()
                 // Only in a folder of the main worktree's own.
                 || !to.parent().is_some_and(Path::is_dir)
-                || !git_ops::run(
+                || !runner::run(
                     &repo.worktree,
                     &["ls-files", "--", &format!(":(literal){path}")], Reach::Read,
                 )?
@@ -314,7 +314,7 @@ fn link_ignore_files(folder: &Folder, linked: &mut Vec<PathBuf>) -> Result<(), S
             {
                 continue;
             }
-            if git_ops::run(&repo.worktree, &["check-ignore", "-q", &path], Reach::Read).is_err() {
+            if runner::run(&repo.worktree, &["check-ignore", "-q", &path], Reach::Read).is_err() {
                 exclude_line(&repo.worktree, &format!("/{path}"))?;
             }
             link(&from, &to)?;
@@ -338,7 +338,7 @@ fn ignore_files(main: &Path) -> Result<Vec<String>, String> {
         "--",
         glob.as_str(),
     ];
-    let listed = git_ops::run(main, &args, Reach::Read)?;
+    let listed = runner::run(main, &args, Reach::Read)?;
     Ok(listed
         .split('\0')
         .filter(|path| !path.is_empty())
@@ -445,7 +445,7 @@ mod tests {
 
     use super::*;
     use crate::feature::{Link, Repo};
-    use crate::git_ops::tests::{Temp, run};
+    use crate::git::runner::tests::{Temp, run};
 
     /// A repository `name` in `t`, on main with no commit yet.
     fn repo(t: &Temp, name: &str) -> PathBuf {
@@ -477,8 +477,8 @@ mod tests {
 
     /// A commit in the repository at `dir`, of all in it.
     fn commit(dir: &Path) {
-        git_ops::run(dir, &["add", "-A"], Reach::Local).unwrap();
-        git_ops::run(
+        runner::run(dir, &["add", "-A"], Reach::Local).unwrap();
+        runner::run(
             dir,
             &[
                 "-c",
@@ -498,7 +498,7 @@ mod tests {
     /// A worktree of `repo` at `at`, on a new branch.
     fn worktree(repo: &Path, at: &Path) {
         let at = at.to_str().unwrap();
-        git_ops::run(
+        runner::run(
             repo,
             &["worktree", "add", "-q", "-b", "f", at],
             Reach::Local,
@@ -511,7 +511,7 @@ mod tests {
     }
 
     fn status(dir: &Path) -> String {
-        git_ops::run(
+        runner::run(
             dir,
             &["status", "--porcelain", "--untracked-files=all"],
             Reach::Read,
@@ -551,7 +551,7 @@ mod tests {
         let repo = repo(&t, "app");
         std::fs::create_dir_all(repo.join(OUT_DIR)).unwrap();
         std::fs::write(file(&repo), "old").unwrap();
-        git_ops::run(&repo, &["add", "."], Reach::Local).unwrap();
+        runner::run(&repo, &["add", "."], Reach::Local).unwrap();
         let result = built(&t, MAKES, &single(&repo));
         assert_eq!(result, Built::default());
         assert_eq!(std::fs::read_to_string(file(&repo)).unwrap(), "old");
@@ -852,10 +852,10 @@ mod tests {
         std::fs::create_dir_all(&root).unwrap();
         let web = root.join("web");
         std::fs::create_dir_all(&web).unwrap();
-        git_ops::run(&web, &["init", "-q", "-b", "main"], Reach::Local).unwrap();
+        runner::run(&web, &["init", "-q", "-b", "main"], Reach::Local).unwrap();
         let api = root.join("api");
         std::fs::create_dir_all(&api).unwrap();
-        git_ops::run(&api, &["init", "-q", "-b", "main"], Reach::Local).unwrap();
+        runner::run(&api, &["init", "-q", "-b", "main"], Reach::Local).unwrap();
         let dir = root.join(".features/a");
         let tree = dir.join("web");
         let mut feature = feature_of(&root, &dir, &[("web", &web, &tree)]);

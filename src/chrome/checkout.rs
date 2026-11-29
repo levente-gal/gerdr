@@ -1,6 +1,6 @@
 //! The checkout dialog over everything: whether a worktree's untracked
 //! files come along when its branch is checked out in the main worktree
-//! (see `crate::checkout`).
+//! (see `crate::git::worktrees::checkout`).
 
 use super::{
     ButtonStyle, DIALOG_WIDTH, POPUP_RADIUS, Painter, Palette, QUIT_BUTTON_GAP, QUIT_LINE_GAP,
@@ -259,7 +259,7 @@ impl Painter {
             (shift(layout.body).loc.x, first.loc.y).into(),
             (0, first.size.h).into(),
         );
-        let keys = crate::checkout::keys(view.can_bring);
+        let keys = crate::git::worktrees::checkout::keys(view.can_bring);
         let keys_end = first.loc.x - QUIT_BUTTON_GAP;
         self.dialog_keys(
             &mut c,

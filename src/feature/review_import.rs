@@ -55,7 +55,7 @@ use super::{
     review_items::{RunItem, merge_run},
 };
 
-use crate::git_ops::{self, Reach};
+use crate::git::runner::{self, Reach};
 
 /// The file the reviewer writes, in the feature data dir.
 pub const REVIEW: &str = "review.json";
@@ -1108,7 +1108,7 @@ pub fn read_code(feature: &Feature, path: &Path) -> Result<CodeRead, String> {
     for repo in feature.touched() {
         let name = &repo.key();
         let range = format!("{}...HEAD", base_ref(repo));
-        let diff = git_ops::run(
+        let diff = runner::run(
             &repo.worktree,
             &[
                 "diff",
@@ -1122,7 +1122,7 @@ pub fn read_code(feature: &Feature, path: &Path) -> Result<CodeRead, String> {
         )
         .map_err(|err| format!("{name}: couldn't read its change: {err}"))?;
         out.diff.insert(name.clone(), hunks(&diff));
-        let head = git_ops::run(&repo.worktree, &["rev-parse", "HEAD"], Reach::Read)
+        let head = runner::run(&repo.worktree, &["rev-parse", "HEAD"], Reach::Read)
             .map_err(|err| format!("{name}: couldn't read its commit: {err}"))?;
         out.heads.insert(name.clone(), head.trim().to_owned());
     }
@@ -1168,7 +1168,7 @@ pub fn since_review(
     let mut out = SinceReview::default();
     for repo in feature.touched() {
         let name = repo.key();
-        let head = git_ops::run(&repo.worktree, &["rev-parse", "HEAD"], Reach::Read)
+        let head = runner::run(&repo.worktree, &["rev-parse", "HEAD"], Reach::Read)
             .map_err(|err| format!("{name}: couldn't read its commit: {err}"))?;
         let head = head.trim().to_owned();
         match reviewed.get(&name) {
@@ -1184,7 +1184,7 @@ pub fn since_review(
                     out.heads.insert(name, head);
                     continue;
                 }
-                let files = git_ops::run(
+                let files = runner::run(
                     &repo.worktree,
                     &["diff", "--name-only", from, &head],
                     Reach::Read,

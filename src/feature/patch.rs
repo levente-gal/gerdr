@@ -19,7 +19,7 @@ use super::{
     layout::{base_ref, base_tip, shown},
 };
 
-use crate::git_ops::{self, Reach};
+use crate::git::runner::{self, Reach};
 
 /// What reading a feature's worktrees found.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -87,7 +87,7 @@ pub fn read(feature: &Feature) -> Result<Reading, String> {
         } else if let Some(found) = odd_base(feature, repo) {
             reading.odd_base.insert(name.clone(), found);
         }
-        let head = git_ops::run(&repo.worktree, &["rev-parse", "HEAD"], Reach::Read)
+        let head = runner::run(&repo.worktree, &["rev-parse", "HEAD"], Reach::Read)
             .map_err(|err| format!("{name}: couldn't read its HEAD: {err}"))?;
         reading.heads.insert(name.clone(), head.trim().to_owned());
         if let Some(memory) = changed(repo)? {
@@ -97,7 +97,7 @@ pub fn read(feature: &Feature) -> Result<Reading, String> {
             }
         }
     }
-    let hash = git_ops::run_bytes(
+    let hash = runner::run_bytes(
         &feature.root,
         &["hash-object", "--stdin"],
         Reach::Read,
@@ -120,11 +120,11 @@ pub(super) fn diff_id(dir: &std::path::Path, from: &str, to: &str) -> Result<Str
         from,
         to,
     ];
-    let diff = git_ops::run_bytes(dir, &args, Reach::Read, None)?;
+    let diff = runner::run_bytes(dir, &args, Reach::Read, None)?;
     if diff.is_empty() {
         return Ok(String::new());
     }
-    let out = git_ops::run_bytes(dir, &["patch-id", "--stable"], Reach::Read, Some(&diff))?;
+    let out = runner::run_bytes(dir, &["patch-id", "--stable"], Reach::Read, Some(&diff))?;
     Ok(String::from_utf8_lossy(&out)
         .split_whitespace()
         .next()
@@ -137,7 +137,7 @@ pub(super) fn diff_id(dir: &std::path::Path, from: &str, to: &str) -> Result<Str
 /// since, by a merge or a rebase, leaves it as it was.
 pub fn own_id(repo: &Repo, at: &str) -> Result<String, String> {
     let name = repo.key();
-    let mb = git_ops::run(
+    let mb = runner::run(
         &repo.worktree,
         &["merge-base", &base_ref(repo), at],
         Reach::Read,
@@ -153,10 +153,10 @@ fn committed(repo: &Repo) -> Result<(String, usize, String), String> {
     let name = &repo.key();
     let dir = &repo.worktree;
     let base = base_ref(repo);
-    let mb = git_ops::run(dir, &["merge-base", &base, "HEAD"], Reach::Read)
+    let mb = runner::run(dir, &["merge-base", &base, "HEAD"], Reach::Read)
         .map_err(|err| format!("{name}: couldn't find where it left {}: {err}", repo.base))?;
     let mb = mb.trim();
-    let diff = git_ops::run_bytes(
+    let diff = runner::run_bytes(
         dir,
         &[
             "diff",
@@ -174,7 +174,7 @@ fn committed(repo: &Repo) -> Result<(String, usize, String), String> {
     let id = if diff.is_empty() {
         String::new()
     } else {
-        let out = git_ops::run_bytes(dir, &["patch-id", "--stable"], Reach::Read, Some(&diff))
+        let out = runner::run_bytes(dir, &["patch-id", "--stable"], Reach::Read, Some(&diff))
             .map_err(|err| format!("{name}: couldn't read its change: {err}"))?;
         String::from_utf8_lossy(&out)
             .split_whitespace()
@@ -183,7 +183,7 @@ fn committed(repo: &Repo) -> Result<(String, usize, String), String> {
             .to_owned()
     };
     let range = format!("{mb}..HEAD");
-    let commits = git_ops::run(dir, &["rev-list", "--count", &range], Reach::Read)
+    let commits = runner::run(dir, &["rev-list", "--count", &range], Reach::Read)
         .map_err(|err| format!("{name}: couldn't count its commits: {err}"))?
         .trim()
         .parse()
@@ -201,7 +201,7 @@ fn committed(repo: &Repo) -> Result<(String, usize, String), String> {
 fn sits_on(repo: &Repo, mb: &str) -> Result<Option<(String, String)>, String> {
     let name = repo.key();
     let base = base_tip(repo);
-    let refs = git_ops::run(
+    let refs = runner::run(
         &repo.worktree,
         &[
             "for-each-ref",
@@ -222,7 +222,7 @@ fn sits_on(repo: &Repo, mb: &str) -> Result<Option<(String, String)>, String> {
         if ours || branch.ends_with("/HEAD") {
             continue;
         }
-        let past = git_ops::run(
+        let past = runner::run(
             &repo.worktree,
             &["rev-list", "--count", &format!("{mb}..{oid}")],
             Reach::Read,
@@ -258,7 +258,7 @@ fn odd_base(feature: &Feature, repo: &Repo) -> Option<(String, String)> {
         .into_iter()
         .find_map(|name| {
             let spec = format!("{name}^{{commit}}");
-            let oid = git_ops::run(
+            let oid = runner::run(
                 dir,
                 &["rev-parse", "--verify", "--quiet", &spec],
                 Reach::Read,
@@ -268,7 +268,7 @@ fn odd_base(feature: &Feature, repo: &Repo) -> Option<(String, String)> {
         });
     let (branch, oid) = found?;
     // `--is-ancestor` exits 1 for no, which `git` reads as an error.
-    let held = git_ops::run(
+    let held = runner::run(
         dir,
         &["merge-base", "--is-ancestor", &oid, "HEAD"],
         Reach::Read,
@@ -291,7 +291,7 @@ impl Reading {
 /// Whether `repo`'s worktree has uncommitted changes, untracked files
 /// included: none for none, else whether they are all to memory files.
 fn changed(repo: &Repo) -> Result<Option<bool>, String> {
-    git_ops::run(
+    runner::run(
         &repo.worktree,
         &["status", "--porcelain", "--untracked-files=all"],
         Reach::Read,

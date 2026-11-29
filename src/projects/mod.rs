@@ -37,7 +37,7 @@ use crate::{
     panes::herdr, home_dir,
     panes::layout::SavedNode,
     nav::history::{NavHistory, Visit},
-    repos::Grouping,
+    git::repos::Grouping,
 };
 
 /// The store's format.

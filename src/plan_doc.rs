@@ -14,7 +14,7 @@ use std::path::Path;
 
 use crate::{
     Gerdr,
-    diff::{FileDiff, LineKind},
+    git::diff::{FileDiff, LineKind},
     doc_review::DocFile,
     feature::{
         Feature, Stage, Status,
@@ -22,9 +22,9 @@ use crate::{
         review_import::Decision,
         review_items::{self, ItemOf},
     },
-    review::{Comment, Flag, Quoted},
+    git::repos::review::{Comment, Flag, Quoted},
     review_cards::ItemAct,
-    worktree_diff::{Env, WorktreeDiff},
+    git::worktrees::diff::{Env, WorktreeDiff},
 };
 
 /// Why the suggestions can't be decided while the final plan is written,
@@ -542,7 +542,7 @@ mod tests {
 
     #[test]
     fn the_cursor_goes_to_the_suggestion_asked_for() {
-        let mut wd = crate::worktree_diff::tests::doc();
+        let mut wd = crate::git::worktrees::diff::tests::doc();
         let doc = wd.doc.as_mut().unwrap();
         doc.file = DocFile::Suggestions;
         let headed = Suggestion {
@@ -555,7 +555,7 @@ mod tests {
             frozen: None,
         });
         doc.text = None;
-        wd.set_doc(Ok(PLAN.into()), crate::worktree_diff::tests::ENV);
+        wd.set_doc(Ok(PLAN.into()), crate::git::worktrees::diff::tests::ENV);
         let of = wd.doc.as_ref().unwrap().suggestions.as_ref().unwrap();
         assert_eq!(of.focus, None);
         assert_eq!(on(&wd).as_deref(), Some("r1-2"));
@@ -572,7 +572,7 @@ mod tests {
     /// The plan with `list` flagged on it, `frozen` if so, the cursor on the
     /// first.
     fn flagged(list: Vec<Suggestion>, frozen: Option<&'static str>) -> WorktreeDiff {
-        let mut wd = crate::worktree_diff::tests::doc();
+        let mut wd = crate::git::worktrees::diff::tests::doc();
         let doc = wd.doc.as_mut().unwrap();
         doc.file = DocFile::Suggestions;
         let focus = list.first().map(|s| s.id.clone());
@@ -582,7 +582,7 @@ mod tests {
             frozen,
         });
         doc.text = None;
-        wd.set_doc(Ok(PLAN.into()), crate::worktree_diff::tests::ENV);
+        wd.set_doc(Ok(PLAN.into()), crate::git::worktrees::diff::tests::ENV);
         wd
     }
 
@@ -591,11 +591,11 @@ mod tests {
             shift,
             ..Default::default()
         };
-        wd.key(&mods, sym, sym, crate::worktree_diff::tests::ENV);
+        wd.key(&mods, sym, sym, crate::git::worktrees::diff::tests::ENV);
     }
 
     fn labels(wd: &WorktreeDiff) -> Vec<String> {
-        let view = wd.view(crate::worktree_diff::tests::ENV);
+        let view = wd.view(crate::git::worktrees::diff::tests::ENV);
         view.row_buttons.into_iter().map(|(_, h)| h.label).collect()
     }
 
@@ -612,7 +612,7 @@ mod tests {
             ..suggestion("r1-2")
         };
         let wd = flagged(vec![answered, commented], None);
-        let view = wd.view(crate::worktree_diff::tests::ENV);
+        let view = wd.view(crate::git::worktrees::diff::tests::ENV);
         let mine: Vec<&str> = (view.rows.iter())
             .filter_map(|row| match row {
                 DetailRow::CommentHead {
@@ -658,7 +658,7 @@ mod tests {
         // Del asks why, in the suggestion's words, and the reason goes with it.
         press(&mut wd, false, Keysym::Delete);
         assert!(wd.diff.editing.is_some());
-        let view = wd.view(crate::worktree_diff::tests::ENV);
+        let view = wd.view(crate::git::worktrees::diff::tests::ENV);
         let said = (view.rows.iter()).any(|row| {
             matches!(row, crate::chrome::DetailRow::Note(t) if t.starts_with("Why reject it?"))
         });
@@ -666,7 +666,7 @@ mod tests {
         press(&mut wd, false, Keysym::Return);
         assert_eq!(
             wd.take_error().error.as_deref(),
-            Some(crate::diff_view::NO_REJECT_REASON)
+            Some(crate::git::diff_view::NO_REJECT_REASON)
         );
         for sym in [Keysym::n, Keysym::o] {
             press(&mut wd, false, sym);
@@ -707,7 +707,7 @@ mod tests {
         assert!(shown.iter().any(|l| l == "Answer") && !shown.iter().any(|l| l == "Accept"));
         press(&mut wd, false, Keysym::f);
         let taken = wd.take_error();
-        assert_eq!(taken.error.as_deref(), Some(crate::diff_view::UNANSWERED));
+        assert_eq!(taken.error.as_deref(), Some(crate::git::diff_view::UNANSWERED));
         assert_eq!(taken.decided, None);
         // c writes the answer, kept as the suggestion's comment.
         press(&mut wd, false, Keysym::c);
@@ -744,14 +744,14 @@ mod tests {
 
     #[test]
     fn the_suggestions_tab_writes_the_final_plan_and_asks_the_reviewer() {
-        use crate::{chrome::ReposButton, worktree_diff::Done};
+        use crate::{chrome::ReposButton, git::worktrees::diff::Done};
         let accepted = Suggestion {
             state: State::Accepted,
             note: "Why so?".into(),
             ..suggestion("r1-1")
         };
         let mut wd = flagged(vec![accepted], None);
-        let env = crate::worktree_diff::tests::ENV;
+        let env = crate::git::worktrees::diff::tests::ENV;
         let view = wd.view(env);
         let title: Vec<&str> = view
             .title_buttons

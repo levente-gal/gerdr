@@ -14,6 +14,9 @@
 //! opens a tab in it (Zed over a terminal), Ctrl+C copies its path,
 //! Ctrl+R reads Git again, Esc clears the filter, then closes.
 
+pub(crate) mod checkout;
+pub(crate) mod diff;
+
 use std::{
     cmp::Reverse,
     collections::{HashMap, HashSet},
@@ -34,7 +37,7 @@ use crate::{
     },
     text::fuzzy,
     git::{self, Untracked, Worktree},
-    git_ops::Turn,
+    git::runner::Turn,
     input::Overlay,
     ui::key_table::{self, Binding, alias},
     ui::menu::MenuAction,
@@ -258,7 +261,7 @@ struct Item {
     repo: usize,
     /// The repository's main worktree, where Git runs for it.
     main: PathBuf,
-    /// The git folder its worktrees share: whose turn (`git_ops::Turn`)
+    /// The git folder its worktrees share: whose turn (`runner::Turn`)
     /// a delete or checkout takes, so the repositories panel's fetches
     /// and batches don't run at once.
     common: PathBuf,
@@ -1649,10 +1652,10 @@ impl Gerdr {
         std::thread::spawn(move || {
             let result = {
                 let _turn = Turn::take(&item.common, "a worktree squash");
-                crate::git_ops::squash_commit(&item.main, &branch, &msg, &[], &[])
+                crate::git::runner::squash_commit(&item.main, &branch, &msg, &[], &[])
             };
             let result = result.map(|_| ()).map_err(|failed| match failed.failure {
-                crate::git_ops::Failure::Conflict(files) if !files.is_empty() => {
+                crate::git::runner::Failure::Conflict(files) if !files.is_empty() => {
                     format!("it conflicts in {}", files.join(", "))
                 }
                 _ => failed.why,

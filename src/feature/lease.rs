@@ -1189,7 +1189,7 @@ mod tests {
     }
 
     fn git(dir: &Path, args: &[&str]) -> String {
-        crate::git_ops::tests::run(dir, args).trim().to_owned()
+        crate::git::runner::tests::run(dir, args).trim().to_owned()
     }
 
     /// A repository with two commits, a detached worktree at the second and that

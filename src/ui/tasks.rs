@@ -17,7 +17,7 @@ use smithay::{
 use crate::{
     Gerdr,
     chrome::{self, Dot, FooterHit, FooterView, TaskView, TasksHit, TasksView},
-    git_ops, panes::keep,
+    git::runner, panes::keep,
     ui::key_table::{self, Binding, alias},
     ui::menu::MenuAction,
     ui::tooltip::Tooltip,
@@ -402,7 +402,7 @@ impl Gerdr {
 
     /// Every task running in the background, in the footer's order.
     pub fn tasks(&self) -> Vec<Task> {
-        let mut tasks = git_tasks(&git_ops::turns());
+        let mut tasks = git_tasks(&runner::turns());
         tasks.extend(import_task(crate::panes::profile_import::importing()));
         tasks.extend(kept_tasks(&self.keep.kept));
         tasks.extend(self.feature_tasks());

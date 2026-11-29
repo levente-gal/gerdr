@@ -1,4 +1,4 @@
-//! The git identity dialog (see `crate::git_identity`): the name and
+//! The git identity dialog (see `crate::git::identity`): the name and
 //! email git wants on commits, and whether every repository gets them or
 //! only those that failed.
 

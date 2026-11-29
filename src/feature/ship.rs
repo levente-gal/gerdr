@@ -40,7 +40,7 @@ use super::{
 };
 use crate::{
     git as gitinfo,
-    git_ops::{self, Reach},
+    git::runner::{self, Reach},
 };
 
 /// One step of shipping, in the order they run.
@@ -191,9 +191,9 @@ fn tree_words(repo: &Repo, dir: &Path) -> String {
 pub fn pull_base(repo: &Repo) -> Result<usize, String> {
     let remote = format!("origin/{}", repo.base);
     let range = format!("{}..{remote}", repo.base);
-    let count = git_ops::run(&repo.main, &["rev-list", "--count", &range], Reach::Read)?;
+    let count = runner::run(&repo.main, &["rev-list", "--count", &range], Reach::Read)?;
     let n = (count.trim().parse()).map_err(|err| format!("couldn't read a commit count: {err}"))?;
-    git_ops::run(
+    runner::run(
         &base_tree(repo),
         &["merge", "-q", "--ff-only", &remote],
         Reach::Local,
@@ -748,7 +748,7 @@ fn squashed_into_base(repo: &Repo, sha: Option<&String>) -> bool {
         return false;
     };
     let args = ["merge-base", "--is-ancestor", sha, &repo.base];
-    git_ops::run(&repo.main, &args, Reach::Read).is_ok()
+    runner::run(&repo.main, &args, Reach::Read).is_ok()
 }
 
 /// What can stop `feature`, at Ship, shipping as `reading` found it.
@@ -810,7 +810,7 @@ fn check(feature: &Feature, reading: &Result<Reading, String>, modes: &Modes) ->
             tree: base_tree(repo),
             commits,
             route: Route::of_mode(mode_of(feature, &repo.key(), modes)),
-            no_origin: git_ops::run(&repo.main, &["remote", "get-url", "origin"], Reach::Read)
+            no_origin: runner::run(&repo.main, &["remote", "get-url", "origin"], Reach::Read)
                 .is_err()
                 .then(|| format!("{} has no origin remote", repo.key())),
             no_merge: (!merged)
@@ -829,14 +829,14 @@ fn check(feature: &Feature, reading: &Result<Reading, String>, modes: &Modes) ->
 /// The commits of `repo`'s base that origin's base lacks, if read.
 fn unpushed(repo: &Repo) -> Option<usize> {
     let range = format!("origin/{0}..{0}", repo.base);
-    let count = git_ops::run(&repo.main, &["rev-list", "--count", &range], Reach::Read).ok()?;
+    let count = runner::run(&repo.main, &["rev-list", "--count", &range], Reach::Read).ok()?;
     count.trim().parse().ok()
 }
 
 /// Whether `repo`'s worktree is on no branch (a detached HEAD): then
 /// whether `branch` can go back on its commit (`reattachable`).
 fn detached(repo: &Repo, branch: &str) -> Option<Result<(), String>> {
-    let on = git_ops::run(&repo.worktree, &["symbolic-ref", "-q", "HEAD"], Reach::Read);
+    let on = runner::run(&repo.worktree, &["symbolic-ref", "-q", "HEAD"], Reach::Read);
     on.is_err().then(|| reattachable(repo, branch))
 }
 
@@ -844,7 +844,7 @@ fn detached(repo: &Repo, branch: &str) -> Option<Result<(), String>> {
 /// in that commit's history, or there is no such branch yet.
 fn reattachable(repo: &Repo, branch: &str) -> Result<(), String> {
     let name = format!("refs/heads/{branch}");
-    if git_ops::run(
+    if runner::run(
         &repo.worktree,
         &["rev-parse", "-q", "--verify", &name],
         Reach::Read,
@@ -853,7 +853,7 @@ fn reattachable(repo: &Repo, branch: &str) -> Result<(), String> {
     {
         return Ok(());
     }
-    let held = git_ops::run(
+    let held = runner::run(
         &repo.worktree,
         &["merge-base", "--is-ancestor", &name, "HEAD"],
         Reach::Read,
@@ -873,7 +873,7 @@ fn reattach(repo: &Repo, branch: &str) -> Result<(), String> {
         return Ok(());
     }
     reattachable(repo, branch)?;
-    git_ops::run(
+    runner::run(
         &repo.worktree,
         &["switch", "-q", "-C", branch],
         Reach::Local,
@@ -885,7 +885,7 @@ fn reattach(repo: &Repo, branch: &str) -> Result<(), String> {
 /// The commit origin's `branch` of `repo` was at when last fetched.
 fn tracking(repo: &Repo, branch: &str) -> Option<String> {
     let name = format!("refs/remotes/origin/{branch}");
-    let sha = git_ops::run(
+    let sha = runner::run(
         &repo.main,
         &["rev-parse", "-q", "--verify", &name],
         Reach::Read,
@@ -911,7 +911,7 @@ fn squash_blocker(repo: &Repo, branch: &str, at: &str) -> Option<String> {
     let tree = tree_words(repo, &dir);
     // Checked out nowhere: the main worktree is to be switched to it.
     if dir == repo.main {
-        let on = git_ops::run(
+        let on = runner::run(
             &repo.main,
             &["symbolic-ref", "-q", "--short", "HEAD"],
             Reach::Read,
@@ -925,7 +925,7 @@ fn squash_blocker(repo: &Repo, branch: &str, at: &str) -> Option<String> {
             return Some(format!("{tree} is on {on}: switch it to {base}"));
         }
     }
-    match git_ops::run(
+    match runner::run(
         &dir,
         &["status", "--porcelain", "--untracked-files=no"],
         Reach::Read,
@@ -941,12 +941,12 @@ fn squash_blocker(repo: &Repo, branch: &str, at: &str) -> Option<String> {
     // Taken in from origin's base, its commits would go into the squash
     // when the local base lacks them: as the feature's own, once pushed.
     let remote = format!("origin/{base}");
-    let taken = git_ops::run(&repo.main, &["merge-base", at, &remote], Reach::Read)
+    let taken = runner::run(&repo.main, &["merge-base", at, &remote], Reach::Read)
         .ok()
         .map(|at| at.trim().to_owned())
         .filter(|at| !at.is_empty())
         .and_then(|at| {
-            git_ops::run(
+            runner::run(
                 &repo.main,
                 &["rev-list", "--count", &at, "--not", base],
                 Reach::Read,
@@ -965,13 +965,13 @@ fn squash_blocker(repo: &Repo, branch: &str, at: &str) -> Option<String> {
             pull_first(base)
         ));
     }
-    match git_ops::predict_merge(&repo.main, base, at) {
-        git_ops::Verdict::Clean => None,
-        git_ops::Verdict::Conflicts(files) => Some(squash_conflicts(name, base, &files)),
-        git_ops::Verdict::Blocked(why) => Some(format!(
+    match runner::predict_merge(&repo.main, base, at) {
+        runner::Verdict::Clean => None,
+        runner::Verdict::Conflicts(files) => Some(squash_conflicts(name, base, &files)),
+        runner::Verdict::Blocked(why) => Some(format!(
             "{name}: couldn't tell whether squashing into {base} conflicts: {why}"
         )),
-        git_ops::Verdict::Unmerged(_) => None,
+        runner::Verdict::Unmerged(_) => None,
     }
 }
 
@@ -1181,24 +1181,24 @@ pub fn read_bases(feature: &Feature, fetch: bool) -> BTreeMap<String, BaseState>
         }
         let dir = &repo.worktree;
         let mut state = BaseState::default();
-        if fetch && let Err(failed) = git_ops::fetch_branch(dir, "origin", &repo.base) {
+        if fetch && let Err(failed) = runner::fetch_branch(dir, "origin", &repo.base) {
             state.why = Some(format!("couldn't fetch {}: {}", repo.base, failed.why));
         }
         let remote = format!("origin/{}", repo.base);
         let has =
-            |r: &str| git_ops::run(dir, &["rev-parse", "--verify", "-q", r], Reach::Read).is_ok();
+            |r: &str| runner::run(dir, &["rev-parse", "--verify", "-q", r], Reach::Read).is_ok();
         state.onto = if has(&remote) {
             remote
         } else {
             repo.base.clone()
         };
         let range = format!("HEAD..{}", state.onto);
-        state.behind = git_ops::run(dir, &["rev-list", "--count", &range], Reach::Read)
+        state.behind = runner::run(dir, &["rev-list", "--count", &range], Reach::Read)
             .ok()
             .and_then(|n| n.trim().parse().ok())
             .unwrap_or(0);
         let mine = format!("{}..HEAD", state.onto);
-        state.merges = git_ops::run(
+        state.merges = runner::run(
             dir,
             &["rev-list", "--merges", "--count", &mine],
             Reach::Read,
@@ -1207,10 +1207,10 @@ pub fn read_bases(feature: &Feature, fetch: bool) -> BTreeMap<String, BaseState>
         .and_then(|n| n.trim().parse::<usize>().ok())
         .is_some_and(|n| n > 0);
         if state.behind > 0 {
-            match git_ops::predict_merge(dir, "HEAD", &state.onto) {
-                git_ops::Verdict::Clean | git_ops::Verdict::Unmerged(_) => {}
-                git_ops::Verdict::Conflicts(files) => state.conflicts = files,
-                git_ops::Verdict::Blocked(why) => {
+            match runner::predict_merge(dir, "HEAD", &state.onto) {
+                runner::Verdict::Clean | runner::Verdict::Unmerged(_) => {}
+                runner::Verdict::Conflicts(files) => state.conflicts = files,
+                runner::Verdict::Blocked(why) => {
                     state
                         .why
                         .get_or_insert(format!("couldn't tell what conflicts: {why}"));
@@ -1235,7 +1235,7 @@ pub fn update_from_base(
     let repo =
         (feature.repo(key)).ok_or_else(|| format!("{} has no repository {key}", feature.title))?;
     let dir = &repo.worktree;
-    let status = git_ops::run(
+    let status = runner::run(
         dir,
         &["status", "--porcelain", "--untracked-files=no"],
         Reach::Read,
@@ -1244,25 +1244,25 @@ pub fn update_from_base(
         return Err(format!("{key} has uncommitted changes: commit them first"));
     }
     let remote = format!("origin/{}", repo.base);
-    let onto = match git_ops::run(dir, &["rev-parse", "--verify", "-q", &remote], Reach::Read) {
+    let onto = match runner::run(dir, &["rev-parse", "--verify", "-q", &remote], Reach::Read) {
         Ok(_) => remote,
         Err(_) => repo.base.clone(),
     };
-    let before = git_ops::run(dir, &["rev-parse", "HEAD"], Reach::Read)?
+    let before = runner::run(dir, &["rev-parse", "HEAD"], Reach::Read)?
         .trim()
         .to_owned();
-    let onto_sha = git_ops::run(dir, &["rev-parse", &onto], Reach::Read)?
+    let onto_sha = runner::run(dir, &["rev-parse", &onto], Reach::Read)?
         .trim()
         .to_owned();
     let how = match way {
-        super::UpdateWay::Merge => git_ops::Integrate::Merge,
-        super::UpdateWay::Rebase => git_ops::Integrate::Rebase,
+        super::UpdateWay::Merge => runner::Integrate::Merge,
+        super::UpdateWay::Rebase => runner::Integrate::Rebase,
     };
-    if let Err(failed) = git_ops::integrate(dir, &onto, how) {
+    if let Err(failed) = runner::integrate(dir, &onto, how) {
         // Not stopped part way, say on one the user had going: theirs stays.
         let own = matches!(
             failed.failure,
-            git_ops::Failure::Conflict(_) | git_ops::Failure::Timeout
+            runner::Failure::Conflict(_) | runner::Failure::Timeout
         );
         if !own {
             return Err(format!("{key}: couldn't take {onto} in: {}", failed.why));
@@ -1272,7 +1272,7 @@ pub fn update_from_base(
             super::UpdateWay::Merge => crate::git::InProgress::Merge,
             super::UpdateWay::Rebase => crate::git::InProgress::Rebase { step: 0, total: 0 },
         };
-        if let Err(left) = git_ops::abort_op(dir, stopped) {
+        if let Err(left) = runner::abort_op(dir, stopped) {
             tracing::warn!("aborting the update of {key}: {}", left.why);
             return Err(format!(
                 "{key}: couldn't take {onto} in: {}; nor stop it: {}",
@@ -1281,7 +1281,7 @@ pub fn update_from_base(
         }
         return Err(format!("{key}: couldn't take {onto} in: {}", failed.why));
     }
-    let after = git_ops::run(dir, &["rev-parse", "HEAD"], Reach::Read)?
+    let after = runner::run(dir, &["rev-parse", "HEAD"], Reach::Read)?
         .trim()
         .to_owned();
     let patch = patch::read(feature).ok().map(|r| r.patch);
@@ -1315,14 +1315,14 @@ fn merge_ends(feature: &Feature, key: &str) -> Result<(PathBuf, String, String, 
         (feature.repo(key)).ok_or_else(|| format!("{} has no repository {key}", feature.title))?;
     let dir = repo.worktree.clone();
     let remote = format!("origin/{}", repo.base);
-    let onto = match git_ops::run(&dir, &["rev-parse", "--verify", "-q", &remote], Reach::Read) {
+    let onto = match runner::run(&dir, &["rev-parse", "--verify", "-q", &remote], Reach::Read) {
         Ok(_) => remote,
         Err(_) => repo.base.clone(),
     };
-    let onto_sha = git_ops::run(&dir, &["rev-parse", &onto], Reach::Read)?
+    let onto_sha = runner::run(&dir, &["rev-parse", &onto], Reach::Read)?
         .trim()
         .to_owned();
-    let before = git_ops::run(&dir, &["rev-parse", "HEAD"], Reach::Read)?
+    let before = runner::run(&dir, &["rev-parse", "HEAD"], Reach::Read)?
         .trim()
         .to_owned();
     Ok((dir, onto, onto_sha, before))
@@ -1333,7 +1333,7 @@ fn merge_ends(feature: &Feature, key: &str) -> Result<(PathBuf, String, String, 
 pub fn begin_conflict_merge(feature: &Feature, key: &str) -> Result<MergeBegun, String> {
     let (dir, onto, onto_sha, before) = merge_ends(feature, key)?;
     clean_for_merge(&dir, key)?;
-    let files = git_ops::begin_merge(&dir, &onto)
+    let files = runner::begin_merge(&dir, &onto)
         .map_err(|failed| format!("{key}: couldn't merge {onto}: {}", failed.why))?;
     Ok(MergeBegun {
         onto,
@@ -1346,7 +1346,7 @@ pub fn begin_conflict_merge(feature: &Feature, key: &str) -> Result<MergeBegun, 
 /// Whether repository `key`'s worktree `dir` can take a merge: nothing
 /// uncommitted in tracked files.
 fn clean_for_merge(dir: &Path, key: &str) -> Result<(), String> {
-    let status = git_ops::run(
+    let status = runner::run(
         dir,
         &["status", "--porcelain", "--untracked-files=no"],
         Reach::Read,
@@ -1424,23 +1424,23 @@ impl Resolution {
 
 /// How repository worktree `dir` stands against `taking`.
 fn read_taking(dir: &Path, taking: &super::Taking) -> RepoResolution {
-    let merging = git_ops::run(
+    let merging = runner::run(
         dir,
         &["rev-parse", "-q", "--verify", "MERGE_HEAD"],
         Reach::Read,
     )
     .is_ok();
-    let left = git_ops::run(
+    let left = runner::run(
         dir,
         &["diff", "--name-only", "--diff-filter=U"],
         Reach::Read,
     )
     .map(|out| out.lines().map(str::to_owned).collect())
     .unwrap_or_default();
-    let head = git_ops::run(dir, &["rev-parse", "HEAD"], Reach::Read)
+    let head = runner::run(dir, &["rev-parse", "HEAD"], Reach::Read)
         .map_or(String::new(), |h| h.trim().to_owned());
     let took_in = !taking.onto_sha.is_empty()
-        && git_ops::run(
+        && runner::run(
             dir,
             &["merge-base", "--is-ancestor", &taking.onto_sha, "HEAD"],
             Reach::Read,
@@ -1495,7 +1495,7 @@ pub fn abort_conflict_merge(feature: &Feature) -> Result<Vec<String>, String> {
             }
             continue;
         }
-        if let Err(why) = git_ops::abort_op(&repo.worktree, crate::git::InProgress::Merge) {
+        if let Err(why) = runner::abort_op(&repo.worktree, crate::git::InProgress::Merge) {
             failed.push(format!(
                 "Couldn't stop the merge in {}: {}",
                 taking.repo, why.why
@@ -1638,7 +1638,7 @@ fn delete_branch(repo: &Repo, branch: &str, sha: Option<&str>) -> Result<(), Str
     } else {
         &repo.main
     };
-    match git_ops::delete_remote_branch(dir, "origin", branch, sha).map_err(|f| f.why) {
+    match runner::delete_remote_branch(dir, "origin", branch, sha).map_err(|f| f.why) {
         Ok(_) => Ok(()),
         Err(why) if why.contains("remote ref does not exist") => Ok(()),
         Err(why) if why.contains("stale info") => Err(format!(
@@ -1661,7 +1661,7 @@ fn reset_squash(repo: &Repo, base: &str, branch: &str, made: Option<&str>) -> Re
     let name = repo.key();
     let main = &base_tree(repo);
     let tree = tree_words(repo, main);
-    let on = git_ops::run(
+    let on = runner::run(
         main,
         &["symbolic-ref", "-q", "--short", "HEAD"],
         Reach::Read,
@@ -1670,7 +1670,7 @@ fn reset_squash(repo: &Repo, base: &str, branch: &str, made: Option<&str>) -> Re
     if on.trim() != base {
         return Err(format!("{tree} isn't on {base}: switch it back to undo"));
     }
-    let status = git_ops::run(
+    let status = runner::run(
         main,
         &["status", "--porcelain", "--untracked-files=no"],
         Reach::Read,
@@ -1680,7 +1680,7 @@ fn reset_squash(repo: &Repo, base: &str, branch: &str, made: Option<&str>) -> Re
     }
     // The last commit is the squash: it changes what the branch does.
     let not_squash = || format!("{base}'s last commit in {name} isn't the feature's squash");
-    if git_ops::run(
+    if runner::run(
         main,
         &["rev-parse", "--verify", "-q", "HEAD~1"],
         Reach::Read,
@@ -1689,9 +1689,9 @@ fn reset_squash(repo: &Repo, base: &str, branch: &str, made: Option<&str>) -> Re
     {
         return Err(not_squash());
     }
-    let head = git_ops::run(main, &["rev-parse", "HEAD"], Reach::Read)?;
+    let head = runner::run(main, &["rev-parse", "HEAD"], Reach::Read)?;
     if made != Some(head.trim()) {
-        let fork = git_ops::run(main, &["merge-base", "HEAD~1", branch], Reach::Read)?;
+        let fork = runner::run(main, &["merge-base", "HEAD~1", branch], Reach::Read)?;
         let squash = patch::diff_id(main, "HEAD~1", "HEAD")?;
         let feature = patch::diff_id(main, fork.trim(), branch)?;
         if squash.is_empty() || squash != feature {
@@ -1699,19 +1699,19 @@ fn reset_squash(repo: &Repo, base: &str, branch: &str, made: Option<&str>) -> Re
         }
     }
     // Origin as it is now: a push from another clone counts too.
-    if let Err(failed) = git_ops::fetch_branch(main, "origin", base) {
+    if let Err(failed) = runner::fetch_branch(main, "origin", base) {
         return Err(format!(
             "couldn't ask origin whether {base} of {name} has the squash: {}",
             failed.why
         ));
     }
-    let remote = git_ops::run(main, &["branch", "-r", "--contains", "HEAD"], Reach::Read)?;
+    let remote = runner::run(main, &["branch", "-r", "--contains", "HEAD"], Reach::Read)?;
     if !remote.trim().is_empty() {
         return Err(format!(
             "{base} of {name} is on origin with the squash: that can't be undone here"
         ));
     }
-    git_ops::run(main, &["reset", "-q", "--keep", "HEAD~1"], Reach::Local)
+    runner::run(main, &["reset", "-q", "--keep", "HEAD~1"], Reach::Local)
         .map(|_| ())
         .map_err(String::from)
 }
@@ -1772,7 +1772,7 @@ pub fn summary_text(feature: &Feature) -> Option<String> {
 /// made, none when nothing clashed; a failure undoes them.
 fn renumber(repo: &Repo) -> Result<Vec<(String, String)>, String> {
     let dir = &repo.worktree;
-    if let Err(failed) = git_ops::fetch_branch(dir, "origin", &repo.base) {
+    if let Err(failed) = runner::fetch_branch(dir, "origin", &repo.base) {
         // origin's base as last fetched still serves.
         tracing::warn!(
             "fetching {} into {}: {}",
@@ -1789,7 +1789,7 @@ fn renumber(repo: &Repo) -> Result<Vec<(String, String)>, String> {
     let mut paths: Vec<&str> = Vec::new();
     let mut went = Ok(String::new());
     for (from, to) in &moves {
-        went = git_ops::run(dir, &["mv", from, to], Reach::Local);
+        went = runner::run(dir, &["mv", from, to], Reach::Local);
         if went.is_err() {
             break;
         }
@@ -1798,13 +1798,13 @@ fn renumber(repo: &Repo) -> Result<Vec<(String, String)>, String> {
     if went.is_ok() {
         let mut commit = vec!["commit", "-q", "-m", RENUMBERED, "--"];
         commit.extend(&paths);
-        went = git_ops::run(dir, &commit, Reach::Local);
+        went = runner::run(dir, &commit, Reach::Local);
     }
     let Err(why) = went else {
         return Ok(moves);
     };
     for pair in paths.chunks(2).rev() {
-        if let Err(undo) = git_ops::run(dir, &["mv", pair[1], pair[0]], Reach::Local) {
+        if let Err(undo) = runner::run(dir, &["mv", pair[1], pair[0]], Reach::Local) {
             tracing::warn!("undoing a rename in {}: {undo}", dir.display());
         }
     }
@@ -1817,7 +1817,7 @@ fn renumber(repo: &Repo) -> Result<Vec<(String, String)>, String> {
 /// `feature`'s record (`record::files`), shipped now from repository
 /// folder `dir` by its git user.
 fn record_files(feature: &Feature, dir: &Path) -> Vec<(String, Vec<u8>)> {
-    let author = git_ops::run(dir, &["config", "user.name"], Reach::Read).unwrap_or_default();
+    let author = runner::run(dir, &["config", "user.name"], Reach::Read).unwrap_or_default();
     let data = super::store::dir(None, &feature.project, &feature.slug);
     // Pushed again, it keeps when it first shipped: no new commit for that.
     let kept = super::record::shipped(&dir.join(super::record::path(&feature.slug)));
@@ -1846,26 +1846,26 @@ fn record(feature: &Feature, repo: &Repo) -> Result<bool, String> {
     let mut add = vec!["add", "--"];
     add.extend(&paths);
     let staged = wrote.and_then(|()| {
-        git_ops::run(dir, &add, Reach::Local)
+        runner::run(dir, &add, Reach::Local)
             .map(drop)
             .map_err(String::from)
     });
     let mut quiet = vec!["diff", "--cached", "--quiet", "--"];
     quiet.extend(&paths);
     let went = staged.and_then(|()| {
-        if git_ops::run(dir, &quiet, Reach::Read).is_ok() {
+        if runner::run(dir, &quiet, Reach::Read).is_ok() {
             return Ok(false);
         }
         let mut commit = vec!["commit", "-q", "-m", super::record::RECORDED, "--"];
         commit.extend(&paths);
-        git_ops::run(dir, &commit, Reach::Local)
+        runner::run(dir, &commit, Reach::Local)
             .map(|_| true)
             .map_err(String::from)
     });
     went.map_err(|why| {
         let mut reset = vec!["reset", "-q", "--"];
         reset.extend(&paths);
-        if let Err(undo) = git_ops::run(dir, &reset, Reach::Local) {
+        if let Err(undo) = runner::run(dir, &reset, Reach::Local) {
             tracing::warn!("unstaging the record in {}: {undo}", dir.display());
         }
         format!(
@@ -1879,10 +1879,10 @@ fn record(feature: &Feature, repo: &Repo) -> Result<bool, String> {
 const RENUMBERED: &str = "Renumber decision records whose number the base took since";
 
 fn push(repo: &Repo, branch: &str, lease: bool) -> Result<String, String> {
-    let head = git_ops::run(&repo.worktree, &["rev-parse", "HEAD"], Reach::Read)?;
+    let head = runner::run(&repo.worktree, &["rev-parse", "HEAD"], Reach::Read)?;
     let head = head.trim().to_owned();
     let pushed = hook::past_guard(&repo.main, branch, &head, || {
-        git_ops::push(&repo.worktree, Some("origin"), lease)
+        runner::push(&repo.worktree, Some("origin"), lease)
     })?;
     pushed.map(|_| head).map_err(|failed| failed.why)
 }
@@ -1969,7 +1969,7 @@ pub(crate) fn run_gh(gh: &str, dir: &Path, args: &[&str]) -> Result<String, Stri
 /// stops it, in a line.
 pub fn push_base(repo: &Repo) -> Result<String, String> {
     let dir = base_tree(repo);
-    let on = git_ops::run(
+    let on = runner::run(
         &dir,
         &["symbolic-ref", "-q", "--short", "HEAD"],
         Reach::Read,
@@ -1984,15 +1984,15 @@ pub fn push_base(repo: &Repo) -> Result<String, String> {
         };
         return Err(format!("{tree} isn't on {} now", repo.base));
     }
-    let _turn = git_ops::Turn::take(&git_ops::common_dir(&dir), "the push");
-    let head = git_ops::run(&dir, &["rev-parse", "HEAD"], Reach::Read)?
+    let _turn = runner::Turn::take(&runner::common_dir(&dir), "the push");
+    let head = runner::run(&dir, &["rev-parse", "HEAD"], Reach::Read)?
         .trim()
         .to_owned();
     let guarded = hook::guarded(&repo.main, &repo.base);
     if guarded {
         hook::allow(&repo.main, &repo.base, &head)?;
     }
-    let pushed = git_ops::push(&dir, Some("origin"), false);
+    let pushed = runner::push(&dir, Some("origin"), false);
     if guarded && let Err(err) = hook::guard(&repo.main, &repo.base) {
         tracing::warn!("guarding {} of {} again: {err}", repo.base, repo.key());
     }
@@ -2061,21 +2061,21 @@ pub struct Hooked {
 /// none when nothing did, or that couldn't be read. The files of `moves`,
 /// the squash's own renames, and `own`, its own files, don't count.
 fn hooked(dir: &Path, branch: &str, moves: &[(String, String)], own: &[String]) -> Option<Hooked> {
-    let merged = git_ops::run(
+    let merged = runner::run(
         dir,
         &["merge-tree", "--write-tree", "HEAD~1", branch],
         Reach::Read,
     )
     .ok()?;
     let want = merged.lines().next()?.trim().to_owned();
-    let have = git_ops::run(dir, &["rev-parse", "HEAD^{tree}"], Reach::Read)
+    let have = runner::run(dir, &["rev-parse", "HEAD^{tree}"], Reach::Read)
         .ok()?
         .trim()
         .to_owned();
     if want == have {
         return None;
     }
-    let names = git_ops::run(dir, &["diff", "--name-only", &want, &have], Reach::Read).ok()?;
+    let names = runner::run(dir, &["diff", "--name-only", &want, &have], Reach::Read).ok()?;
     let files: Vec<String> = (names.lines())
         .filter(|l| !l.is_empty())
         .filter(|l| !moves.iter().any(|(from, to)| l == from || l == to))
@@ -2087,7 +2087,7 @@ fn hooked(dir: &Path, branch: &str, moves: &[(String, String)], own: &[String]) 
     }
     // A file gone or new on one side reads as empty there: content, not layout.
     let squeezed = |tree: &str, file: &str| {
-        (git_ops::run(dir, &["show", &format!("{tree}:{file}")], Reach::Read).ok()).map(|text| {
+        (runner::run(dir, &["show", &format!("{tree}:{file}")], Reach::Read).ok()).map(|text| {
             (text.chars())
                 .filter(|c| !c.is_whitespace() && !matches!(c, ',' | ';'))
                 .collect::<String>()
@@ -2102,7 +2102,7 @@ fn hooked(dir: &Path, branch: &str, moves: &[(String, String)], own: &[String]) 
 
 /// Squash `feature`'s branch into each of `trees` (`squash_trees`) in turn,
 /// committed with `msg`, one git at a time in each repository. It stops at
-/// the first that fails, left as it was (`git_ops::squash_commit`).
+/// the first that fails, left as it was (`runner::squash_commit`).
 pub fn squash(feature: &Feature, trees: &[(String, PathBuf)], msg: &str) -> Squashed {
     let branch = feature.branch();
     let mut out = Squashed::default();
@@ -2115,18 +2115,18 @@ pub fn squash(feature: &Feature, trees: &[(String, PathBuf)], msg: &str) -> Squa
         };
         let own: Vec<String> = record.iter().map(|(p, _)| p.clone()).collect();
         let one = || -> Result<(String, Vec<(String, String)>), String> {
-            let _turn = git_ops::Turn::take(&git_ops::common_dir(dir), "the squash");
+            let _turn = runner::Turn::take(&runner::common_dir(dir), "the squash");
             let moves = super::memory::adr_moves(dir, "HEAD", &branch);
-            git_ops::squash_commit(dir, &branch, msg, &moves, &record).map_err(|failed| {
+            runner::squash_commit(dir, &branch, msg, &moves, &record).map_err(|failed| {
                 match failed.failure {
-                    git_ops::Failure::Conflict(files) if !files.is_empty() => {
+                    runner::Failure::Conflict(files) if !files.is_empty() => {
                         format!("it conflicts in {}", files.join(", "))
                     }
                     _ => failed.why,
                 }
             })?;
             Ok((
-                git_ops::run(dir, &["rev-parse", "HEAD"], Reach::Read)?
+                runner::run(dir, &["rev-parse", "HEAD"], Reach::Read)?
                     .trim()
                     .to_owned(),
                 moves,

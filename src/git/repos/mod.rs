@@ -60,6 +60,11 @@
 //! list the first commits), and on its stash count lists its stashes; a
 //! right click offers the actions.
 
+pub(crate) mod batches;
+pub(crate) mod diff_edit;
+pub(crate) mod file_tree;
+pub(crate) mod review;
+
 use std::{
     cmp::Reverse,
     collections::{BTreeMap, HashMap, HashSet},
@@ -80,19 +85,19 @@ use crate::{
         LineState, RepoLine, RepoMark, ReposButton, ReposHit, ReposView, ResultBar, RowMark,
         SearchBar, SearchPart, SheetView, Tone, TreeLine, TreeTool,
     },
-    diff::FileDiff,
-    diff_edit::{FileEdit, Put, Register},
-    diff_view::{
+    git::diff::FileDiff,
+    git::repos::diff_edit::{FileEdit, Put, Register},
+    git::diff_view::{
         self, DiffView, Keys, Moved, NO_REVIEW, Place, Section, bounds, detail_line, in_dir,
         move_to, showing,
     },
-    file_tree::{self, Folds, Row, change_text, file_name_text, file_rows, path_parts, tree_order},
+    git::repos::file_tree::{Folds, Row, change_text, file_name_text, file_rows, path_parts, tree_order},
     git::{Change, GitStatus, InProgress},
-    git_ops::{Failure, Head, Integrate, OpResult, Pull, Ran, Verdict},
+    git::runner::{Failure, Head, Integrate, OpResult, Pull, Ran, Verdict},
     ui::key_table::{self, Binding},
     ui::scroll::{Bounds, Motion, Scroll},
     ui::text_field::{self, Edit, TextField},
-    worktree_diff::WorktreeDiff,
+    git::worktrees::diff::WorktreeDiff,
 };
 
 /// How long the line saying why an action wasn't done stays; one saying
@@ -149,24 +154,24 @@ pub struct Repos {
     pub(crate) review_tree_share: Option<f64>,
     /// The cuts made from the diff, the last last, to undo; and those
     /// undone, to do again.
-    pub(crate) cuts: Vec<crate::diff_edit::Done>,
-    pub(crate) undone: Vec<crate::diff_edit::Done>,
+    pub(crate) cuts: Vec<crate::git::repos::diff_edit::Done>,
+    pub(crate) undone: Vec<crate::git::repos::diff_edit::Done>,
     /// What was yanked or deleted from the diff last, to paste.
-    pub(crate) register: crate::diff_edit::Register,
+    pub(crate) register: crate::git::repos::diff_edit::Register,
     /// A worktree's diff, shown in the panel in its place, while open.
     pub(crate) worktree: Option<WorktreeDiff>,
     /// The review comments written on worktrees' diffs, by worktree, as
     /// saved: read once they are wanted.
-    pub(crate) worktree_reviews: Option<crate::review::Worktrees>,
+    pub(crate) worktree_reviews: Option<crate::git::repos::review::Worktrees>,
     /// The first commits to push (`true`) or pull of each repository, for
     /// the tooltips on its marks, by root: read when first hovered, read
     /// again once its counts or HEAD moved.
     pub(crate) mark_commits: HashMap<(PathBuf, bool), MarkCommits>,
-    /// The name and email dialog, while open (`crate::git_identity`).
-    pub(crate) identity: Option<crate::git_identity::IdentityDialog>,
+    /// The name and email dialog, while open (`crate::git::identity`).
+    pub(crate) identity: Option<crate::git::identity::IdentityDialog>,
     /// What was typed in it and where to keep it (every repository or
     /// not) when last closed unsaved, for the next opening.
-    pub(crate) identity_draft: Option<(crate::git_ops::Identity, bool)>,
+    pub(crate) identity_draft: Option<(crate::git::runner::Identity, bool)>,
 }
 
 /// A repository's first commits to push or pull (`Repos::mark_commits`),
@@ -722,9 +727,9 @@ pub enum BatchKind {
     /// Stash the uncommitted changes, untracked files too.
     Stash,
     /// Bring stash `n` (0 the newest) back, and drop it.
-    StashPop(usize, crate::git_ops::StashSeen),
+    StashPop(usize, crate::git::runner::StashSeen),
     /// Drop stash `n` (0 the newest).
-    StashDrop(usize, crate::git_ops::StashSeen),
+    StashDrop(usize, crate::git::runner::StashSeen),
     /// Throw away the uncommitted changes to the job's files.
     Discard,
 }
@@ -1126,7 +1131,7 @@ pub enum RepoEvent {
     /// diff (`WorktreeDiff`); or why they couldn't be.
     WorktreeDiff {
         root: PathBuf,
-        read: Result<(crate::git_ops::Since, Vec<FileDiff>), String>,
+        read: Result<(crate::git::runner::Since, Vec<FileDiff>), String>,
     },
     /// A feature's touched repositories read for its code review
     /// (`feature_diff`).
@@ -1135,7 +1140,7 @@ pub enum RepoEvent {
     /// dialog.
     IdentityGuess {
         serial: u64,
-        guess: crate::git_ops::Identity,
+        guess: crate::git::runner::Identity,
     },
     /// The identity dialog's name and email written, or why not.
     IdentitySaved {
@@ -2725,14 +2730,14 @@ impl Panel {
     /// What a pop or drop of `item`'s stash `n` checks before it goes: the
     /// stash's commit as its Stashes list was read, else how many stashes
     /// the last status read counted (no git runs here, on the UI thread).
-    fn stash_seen(&self, item: &RepoItem, n: usize) -> crate::git_ops::StashSeen {
+    fn stash_seen(&self, item: &RepoItem, n: usize) -> crate::git::runner::StashSeen {
         let listed = self
             .detail
             .as_ref()
             .filter(|(key, _)| key.tab == DetailTab::Stashes && key.root == item.root);
         match listed.and_then(|_| self.log_oids.get(n).cloned().flatten()) {
-            Some(oid) => crate::git_ops::StashSeen::Oid(oid),
-            None => crate::git_ops::StashSeen::Count(item.status.stashes),
+            Some(oid) => crate::git::runner::StashSeen::Oid(oid),
+            None => crate::git::runner::StashSeen::Count(item.status.stashes),
         }
     }
 
@@ -6245,7 +6250,7 @@ mod tests {
     };
 
     use super::*;
-    use crate::diff_view::DiffRow;
+    use crate::git::diff_view::DiffRow;
 
     /// The time the tests take as now, in seconds after the epoch.
     const NOW: u64 = 1_000_000;
@@ -6386,7 +6391,7 @@ mod tests {
             for line in lines {
                 text.push_str(&format!("+{line}\n"));
             }
-            file = crate::diff::parse(&text).pop().unwrap();
+            file = crate::git::diff::parse(&text).pop().unwrap();
         }
         file.path = path.into();
         file.code = code;
@@ -6423,9 +6428,9 @@ mod tests {
                 DetailRow::Hunk { context, .. } => format!("@ {context}"),
                 DetailRow::Line(line) => {
                     let sign = match line.kind {
-                        crate::diff::LineKind::Added => '+',
-                        crate::diff::LineKind::Removed => '-',
-                        crate::diff::LineKind::Context => ' ',
+                        crate::git::diff::LineKind::Added => '+',
+                        crate::git::diff::LineKind::Removed => '-',
+                        crate::git::diff::LineKind::Context => ' ',
                     };
                     format!("{sign}{}", line.text)
                 }
@@ -7281,7 +7286,7 @@ mod tests {
         assert_eq!(
             press(&mut panel, mods(false, true, true), Keysym::S, &ctx),
             Some(Outcome::Batch {
-                kind: BatchKind::StashPop(0, crate::git_ops::StashSeen::Count(2)),
+                kind: BatchKind::StashPop(0, crate::git::runner::StashSeen::Count(2)),
                 jobs: jobs(&["gerdr"])
             })
         );
@@ -7296,7 +7301,7 @@ mod tests {
         assert_eq!(
             press(&mut panel, none(), Keysym::Return, &ctx),
             Some(Outcome::Batch {
-                kind: BatchKind::StashDrop(0, crate::git_ops::StashSeen::Count(2)),
+                kind: BatchKind::StashDrop(0, crate::git::runner::StashSeen::Count(2)),
                 jobs: jobs(&["gerdr"])
             })
         );
@@ -7398,7 +7403,7 @@ mod tests {
         assert_eq!(
             press(&mut panel, none(), Keysym::Return, &ctx),
             Some(Outcome::Batch {
-                kind: BatchKind::StashPop(2, crate::git_ops::StashSeen::Count(3)),
+                kind: BatchKind::StashPop(2, crate::git::runner::StashSeen::Count(3)),
                 jobs: jobs(&["gerdr"])
             })
         );
@@ -9284,7 +9289,7 @@ mod tests {
 
     #[test]
     fn a_long_file_shows_its_first_lines_till_asked_for_all() {
-        use crate::diff::FILE_LINES;
+        use crate::git::diff::FILE_LINES;
         let items = items();
         let mut ctx = ctx(&items, None);
         ctx.page = (20, 6);
@@ -9296,7 +9301,7 @@ mod tests {
         panel.set_diffs(root("gerdr"), g, files, &ctx);
         let more = |panel: &Panel| {
             (0..panel.diff.rows.len())
-                .find(|&r| matches!(panel.diff.rows[r], crate::diff_view::DiffRow::More(..)))
+                .find(|&r| matches!(panel.diff.rows[r], crate::git::diff_view::DiffRow::More(..)))
         };
         let at = more(&panel).expect("a row saying there are more");
         // Right after the lines shown, saying how many more.
@@ -10705,7 +10710,7 @@ mod tests {
 
     /// The first line of each file of the diff, by row.
     fn first_lines(panel: &Panel) -> Vec<usize> {
-        use crate::diff_view::DiffRow;
+        use crate::git::diff_view::DiffRow;
         let rows = &panel.diff.rows;
         (0..rows.len())
             .filter(|&r| {
@@ -10767,7 +10772,7 @@ mod tests {
 
     #[test]
     fn the_brackets_find_a_comment_in_a_folded_file() {
-        use crate::diff_view::DiffRow;
+        use crate::git::diff_view::DiffRow;
         let items = items();
         let mut ctx = ctx(&items, None);
         ctx.page = (20, 6);
@@ -10828,7 +10833,7 @@ mod tests {
 
     #[test]
     fn gg_g_the_braces_and_half_pages_move_the_diffs_cursor() {
-        use crate::diff_view::DiffRow;
+        use crate::git::diff_view::DiffRow;
         let items = items();
         let mut ctx = ctx(&items, None);
         ctx.page = (20, 6);
@@ -10923,12 +10928,12 @@ mod tests {
 
     #[test]
     fn r_and_the_restore_buttons_put_changes_back() {
-        use crate::diff_edit::Cut;
+        use crate::git::repos::diff_edit::Cut;
         let items = items();
         let ctx = ctx(&items, None);
         let mut panel = Panel::new(&items);
         let text = "diff --git a/f b/f\n@@ -1,4 +1,7 @@ fn main() {\n f();\n+if x == nil {\n+\treturn\n+}\n g();\n-\told\n+new\n h();\n";
-        let mut file = crate::diff::parse(text).pop().unwrap();
+        let mut file = crate::git::diff::parse(text).pop().unwrap();
         file.path = "src/a.rs".into();
         file.code = 'M';
         let g = panel.diff.reads;
@@ -11063,10 +11068,10 @@ mod tests {
         };
         assert!(!file(&panel).edited && file(&panel).comments == 0);
         panel.edited.insert((root("gerdr"), "src/git.rs".into()));
-        panel.diff.review.comments.push(crate::review::Comment {
+        panel.diff.review.comments.push(crate::git::repos::review::Comment {
             root: root("gerdr"),
             path: "src/git.rs".into(),
-            lines: vec![crate::review::Quoted::default()],
+            lines: vec![crate::git::repos::review::Quoted::default()],
             text: "why".into(),
             flag: None,
         });
@@ -11077,13 +11082,13 @@ mod tests {
 
     #[test]
     fn vims_deletes_cut_the_file_at_the_caret() {
-        use crate::diff_edit::{Cut, Spot};
+        use crate::git::repos::diff_edit::{Cut, Spot};
         let items = items();
         let ctx = ctx(&items, None);
         let mut panel = Panel::new(&items);
         let text =
             "diff --git a/f b/f\n@@ -1,3 +1,3 @@\n ctx(a, b);\n-old\n+let id = 1;\n+\tfoo(bar)\n";
-        let mut file = crate::diff::parse(text).pop().unwrap();
+        let mut file = crate::git::diff::parse(text).pop().unwrap();
         file.path = "src/a.rs".into();
         file.code = 'M';
         let g = panel.diff.reads;
@@ -11250,7 +11255,7 @@ mod tests {
 
     #[test]
     fn after_a_cut_the_caret_goes_back_to_its_line() {
-        use crate::diff_edit::Spot;
+        use crate::git::repos::diff_edit::Spot;
         let items = items();
         let ctx = ctx(&items, None);
         let mut panel = Panel::new(&items);
@@ -11497,7 +11502,7 @@ mod tests {
         let text = "diff --git a/f b/f\n\
             @@ -1,2 +1,2 @@ fn alpha()\n x\n-y\n+z\n\
             @@ -9,1 +9,1 @@ fn beta()\n-alpha\n+gamma\n";
-        let mut file = crate::diff::parse(text).pop().unwrap();
+        let mut file = crate::git::diff::parse(text).pop().unwrap();
         file.path = "src/git.rs".into();
         file.code = 'M';
         let g = panel.diff.reads;

@@ -362,7 +362,7 @@ impl Gerdr {
                         what,
                     });
                 };
-                crate::git_ops::watch(Some(crate::git_ops::Watch {
+                crate::git::runner::watch(Some(crate::git::runner::Watch {
                     stop: Default::default(),
                     say: Box::new(say),
                 }));

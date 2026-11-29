@@ -38,8 +38,8 @@ use smithay::input::keyboard::{Keysym, ModifiersState};
 
 use crate::{
     chrome::{Density, DetailView, Hint, ReposButton, ReposHit, SheetView, TreeTool},
-    diff::FileDiff,
-    diff_view::{self, CheckOf, DiffView, Keys, NoteOf, Outcome, Section},
+    git::diff::FileDiff,
+    git::diff_view::{self, CheckOf, DiffView, Keys, NoteOf, Outcome, Section},
     doc_review::DocFile,
     doc_tab::{DocMode, PREVIEW_KEY},
     feature::fix_round::FixPhase,
@@ -47,12 +47,12 @@ use crate::{
     feature::review_items::ItemOf,
     feature::{Stage, Standing},
     feature_diff::{FeatureOf, Role},
-    file_tree::{self, Asked, FileTree, ListKey},
+    git::repos::file_tree::{self, Asked, FileTree, ListKey},
     git::Change,
-    git_ops::Since,
+    git::runner::Since,
     ui::key_table::{self, Binding},
-    repos::{Grouping, f1_lines, help_title, key, key_name, scroll_lines, sheet_step, unpad},
-    review::Review,
+    git::repos::{Grouping, f1_lines, help_title, key, key_name, scroll_lines, sheet_step, unpad},
+    git::repos::review::Review,
     ui::scroll::Motion,
 };
 
@@ -456,7 +456,7 @@ const KEYS: &[Binding<WorktreeDiff, WtKey>] = &[
         f1: "write its change in your own words",
     },
     Binding {
-        chord: crate::repos::CLEAR_REVIEW_KEY,
+        chord: crate::git::repos::CLEAR_REVIEW_KEY,
         does: |w| (w.diff.review.own() > 0).then_some(WtKey::Clear),
         footer: true,
         f1: "delete your comments, asking first (Clear review)",
@@ -1014,9 +1014,9 @@ impl WorktreeDiff {
     /// `focus_note` (one of the user's own), shown. Whether one was.
     pub fn lay_flags(
         &mut self,
-        comments: Vec<crate::review::Comment>,
+        comments: Vec<crate::git::repos::review::Comment>,
         focus: Option<&str>,
-        focus_note: Option<&crate::review::Comment>,
+        focus_note: Option<&crate::git::repos::review::Comment>,
         env: Env,
     ) -> bool {
         let review = &mut self.diff.review;
@@ -1051,10 +1051,10 @@ impl WorktreeDiff {
     pub fn doc_markdown(&self) -> String {
         let name = self.doc.as_ref().map(DocOf::name).unwrap_or_default();
         let file = self.doc_file();
-        let outdated = |c: &crate::review::Comment| {
-            !c.lines.is_empty() && file.is_none_or(|f| crate::review::locate(f, c).is_none())
+        let outdated = |c: &crate::git::repos::review::Comment| {
+            !c.lines.is_empty() && file.is_none_or(|f| crate::git::repos::review::locate(f, c).is_none())
         };
-        crate::review::doc_markdown(&self.diff.review, &name, outdated)
+        crate::git::repos::review::doc_markdown(&self.diff.review, &name, outdated)
     }
 
     /// Whether it shows a file only to read whatever its stage: Verify's
@@ -1727,7 +1727,7 @@ impl WorktreeDiff {
             .collect()
     }
 
-    /// Its changes read again (`git_ops::changes_since`), with their diff:
+    /// Its changes read again (`runner::changes_since`), with their diff:
     /// shown where it stood.
     pub fn set_read(&mut self, read: Result<(Since, Vec<FileDiff>), String>, env: Env) {
         self.reading = false;
@@ -1928,7 +1928,7 @@ impl WorktreeDiff {
                     B::Approve | B::GoOn => APPROVE_KEY.into(),
                     B::SendBack | B::Reopen => SEND_BACK_KEY.into(),
                     // The file list's, and the diff's.
-                    B::MarkViewed => (crate::repos::chord_of(file_tree::KEYS, ListKey::Tick))
+                    B::MarkViewed => (crate::git::repos::chord_of(file_tree::KEYS, ListKey::Tick))
                         .unwrap_or_default()
                         .into(),
                     B::NextUnviewed => NEXT_UNVIEWED_KEY.into(),
@@ -2312,12 +2312,12 @@ pub(crate) struct DiffClick {
     pub(crate) ctrl: bool,
 }
 
-impl crate::repos::Repos {
+impl crate::git::repos::Repos {
     /// The reviews of worktrees' diffs: read when first wanted, those of
     /// worktrees gone, on another branch or too old dropped.
-    fn worktree_reviews(&mut self, ui: &mut crate::ui::toast::Ui) -> &mut crate::review::Worktrees {
+    fn worktree_reviews(&mut self, ui: &mut crate::ui::toast::Ui) -> &mut crate::git::repos::review::Worktrees {
         if self.worktree_reviews.is_none() {
-            let mut reviews = crate::review::load_worktrees(None);
+            let mut reviews = crate::git::repos::review::load_worktrees(None);
             if reviews.prune(crate::sys::clock::now_secs(), Path::is_dir) {
                 save_worktree_reviews(ui, &reviews);
             }
@@ -2340,8 +2340,8 @@ impl crate::repos::Repos {
 }
 
 /// Write the worktrees' reviews, saying so when that fails.
-fn save_worktree_reviews(ui: &mut crate::ui::toast::Ui, reviews: &crate::review::Worktrees) {
-    if let Err(err) = crate::review::save_worktrees(None, reviews) {
+fn save_worktree_reviews(ui: &mut crate::ui::toast::Ui, reviews: &crate::git::repos::review::Worktrees) {
+    if let Err(err) = crate::git::repos::review::save_worktrees(None, reviews) {
         tracing::warn!("saving the worktrees' reviews: {err}");
         ui.toast(
             format!("Couldn't save the review: {err}"),
@@ -2553,13 +2553,13 @@ impl crate::Gerdr {
             wd.reading = true;
         }
         std::thread::spawn(move || {
-            let read = crate::git_ops::changes_since(&root, target.as_deref()).map(|since| {
+            let read = crate::git::runner::changes_since(&root, target.as_deref()).map(|since| {
                 let stamp = stamp(&root, &since);
                 let mut kept = kept.lock().unwrap_or_else(PoisonError::into_inner);
                 let files = match kept.as_ref() {
                     Some((was, files)) if stamp.is_some() && *was == stamp => files.clone(),
                     _ => {
-                        let files = crate::git_ops::repo_diff_from(
+                        let files = crate::git::runner::repo_diff_from(
                             &root,
                             &since.changes,
                             Some(&since.base),
@@ -2570,7 +2570,7 @@ impl crate::Gerdr {
                 };
                 (since, files)
             });
-            let _ = tx.send(crate::repos::RepoEvent::WorktreeDiff { root, read });
+            let _ = tx.send(crate::git::repos::RepoEvent::WorktreeDiff { root, read });
         });
     }
 
@@ -2584,7 +2584,7 @@ impl crate::Gerdr {
             wd.reading = true;
         }
         std::thread::spawn(move || {
-            let read = crate::git_ops::commit_diff(&root, &oid).map(|(changes, files)| {
+            let read = crate::git::runner::commit_diff(&root, &oid).map(|(changes, files)| {
                 let since = Since {
                     base: format!("{oid}^"),
                     commits: 1,
@@ -2595,7 +2595,7 @@ impl crate::Gerdr {
             if let Err(why) = &read {
                 tracing::warn!("reading commit {oid} in {}: {why}", root.display());
             }
-            let _ = tx.send(crate::repos::RepoEvent::WorktreeDiff { root, read });
+            let _ = tx.send(crate::git::repos::RepoEvent::WorktreeDiff { root, read });
         });
     }
 
@@ -2641,7 +2641,7 @@ impl crate::Gerdr {
 
     /// What a key or click on the worktree's diff asked for, as the
     /// panel asks it; why it did nothing said briefly.
-    fn worktree_done(&mut self, done: Option<Done>) -> Option<crate::repos::Outcome> {
+    fn worktree_done(&mut self, done: Option<Done>) -> Option<crate::git::repos::Outcome> {
         self.worktree_save_review();
         let env = self.worktree_env();
         if let Some(wd) = self.wd_mut() {
@@ -2709,7 +2709,7 @@ impl crate::Gerdr {
                 self.feature_toggle_many(&root, &paths);
                 None
             }
-            Done::Grouping(grouping) => Some(crate::repos::Outcome::Grouping(grouping)),
+            Done::Grouping(grouping) => Some(crate::git::repos::Outcome::Grouping(grouping)),
             Done::Approve if feature => {
                 self.feature_approve();
                 None
@@ -2775,8 +2775,8 @@ impl crate::Gerdr {
                 self.show_warning(NO_COMMENT.into());
                 None
             }
-            Done::Close => Some(crate::repos::Outcome::Close),
-            Done::Diff(outcome) => Some(crate::repos::from_diff(outcome)),
+            Done::Close => Some(crate::git::repos::Outcome::Close),
+            Done::Diff(outcome) => Some(crate::git::repos::from_diff(outcome)),
             Done::Approve => {
                 self.doc_approve();
                 None
@@ -2835,7 +2835,7 @@ impl crate::Gerdr {
         mods: &ModifiersState,
         sym: Keysym,
         typed: Keysym,
-    ) -> Option<crate::repos::Outcome> {
+    ) -> Option<crate::git::repos::Outcome> {
         // On the feature's page, Ctrl+PgUp and PgDn still go to another
         // feature.
         let only_ctrl = mods.ctrl && !(mods.alt || mods.shift || mods.logo);
@@ -2993,8 +2993,8 @@ pub(crate) mod tests {
     use super::*;
     use crate::{
         chrome::{DetailRow, ReposButton},
-        diff_edit::Register,
-        diff_view::{DiffRow, Outcome},
+        git::repos::diff_edit::Register,
+        git::diff_view::{DiffRow, Outcome},
         git::Change,
     };
 
@@ -3066,7 +3066,7 @@ pub(crate) mod tests {
         for line in lines {
             text.push_str(&format!("+{line}\n"));
         }
-        let mut file = crate::diff::parse(&text).pop().unwrap();
+        let mut file = crate::git::diff::parse(&text).pop().unwrap();
         file.path = path.into();
         file.code = code;
         file
@@ -3290,7 +3290,7 @@ pub(crate) mod tests {
     #[test]
     fn a_removed_line_opens_at_its_line_alone() {
         let mut wd = read();
-        let mut file = crate::diff::parse("diff --git a/f b/f\n@@ -1,2 +1 @@\n-gone\n kept\n")
+        let mut file = crate::git::diff::parse("diff --git a/f b/f\n@@ -1,2 +1 @@\n-gone\n kept\n")
             .pop()
             .unwrap();
         file.path = "a.rs".into();
@@ -3315,7 +3315,7 @@ pub(crate) mod tests {
         let mut wd = WorktreeDiff::of_commit("/src/gerdr".into(), "gerdr".into(), commit, 3);
         let text = "diff --git a/a.go b/a.go\n@@ -1,2 +1,2 @@\n keep\n-\told\n+\tnew\n\
                     diff --git a/b.go b/b.go\n@@ -1 +1 @@\n-gone\n+here\n";
-        let mut files = crate::diff::parse(text);
+        let mut files = crate::git::diff::parse(text);
         files[0].path = "a.go".into();
         files[1].path = "b.go".into();
         let since = Since {
@@ -3803,7 +3803,7 @@ pub(crate) mod tests {
             panic!("no cut");
         };
         assert_eq!(edit.path, "brief.md");
-        assert_eq!(edit.cut, crate::diff_edit::Cut::Lines(vec![2]));
+        assert_eq!(edit.cut, crate::git::repos::diff_edit::Cut::Lines(vec![2]));
     }
 
     #[test]
@@ -3821,7 +3821,7 @@ pub(crate) mod tests {
         assert_eq!(comment.lines[0].number, 2);
         assert!(matches!(
             wd.diff.rows[parts.end],
-            crate::diff_view::DiffRow::CommentHead { .. }
+            crate::git::diff_view::DiffRow::CommentHead { .. }
         ));
     }
 

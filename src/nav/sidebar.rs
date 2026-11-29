@@ -34,7 +34,7 @@ use crate::{
     sys::paths,
     projects::VenvSetting,
     ui::rename::RenameTarget,
-    repo_batches::repos_tip,
+    git::repos::batches::repos_tip,
     ui::scroll::{Bounds, Motion},
     ui::tooltip::Tooltip,
 };

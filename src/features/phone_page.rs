@@ -491,7 +491,7 @@ pub(super) fn phone_root(
             continue;
         }
         // Offline, what git has here stands, as in the dialog.
-        let branch = match crate::git_ops::remote_default(&found.main) {
+        let branch = match crate::git::runner::remote_default(&found.main) {
             Ok(Some(branch)) => branch,
             Ok(None) => continue,
             Err(why) => {
@@ -535,7 +535,7 @@ fn review_waiting(feature: &Feature) -> Option<DocFile> {
 }
 
 /// The line comments on a file to review, as the phone lists them.
-fn comments_json(review: &crate::review::Review) -> Vec<Value> {
+fn comments_json(review: &crate::git::repos::review::Review) -> Vec<Value> {
     (review.comments.iter())
         .filter(|c| c.flag.is_none())
         .map(|c| {
@@ -1028,7 +1028,7 @@ impl Gerdr {
                 // shortcut: none counts as outdated (the desk checks each
                 // against the file's diff); their quoted lines go with them.
                 let lines = (!review.comments.is_empty())
-                    .then(|| crate::review::doc_markdown(&review, name, |_| false));
+                    .then(|| crate::git::repos::review::doc_markdown(&review, name, |_| false));
                 let all: Vec<&str> = [Some(text.trim()), lines.as_deref()]
                     .into_iter()
                     .flatten()

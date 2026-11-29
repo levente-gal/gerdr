@@ -117,7 +117,7 @@ impl Gerdr {
                     .and_then(|(view, _)| Some(view.review_switch?.buttons.get(i)?.button));
                 if let Some(button) = button {
                     let hit = chrome::ReposHit::Button(button);
-                    self.worktree_diff_hit(hit, crate::worktree_diff::DiffClick::default());
+                    self.worktree_diff_hit(hit, crate::git::worktrees::diff::DiffClick::default());
                 }
                 return;
             }

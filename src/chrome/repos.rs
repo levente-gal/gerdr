@@ -27,8 +27,8 @@ use super::{
 };
 use std::ops::Range;
 
-use crate::diff::LineKind;
-use crate::repos::Grouping;
+use crate::git::diff::LineKind;
+use crate::git::repos::Grouping;
 use crate::ui::text_field::Line;
 use smithay::backend::renderer::element::memory::MemoryRenderBuffer;
 use smithay::utils::{Logical, Point, Rectangle, Size};
@@ -732,7 +732,7 @@ pub enum DetailRow {
         context: String,
         number: usize,
     },
-    Line(crate::diff::Line),
+    Line(crate::git::diff::Line),
     /// What isn't a hunk: `Binary file`, an untracked folder's files.
     Note(String),
     /// A review comment's heading: who wrote it and where it is among
@@ -6197,7 +6197,7 @@ mod tests {
     const DENSITY: Density = Density::Comfortable;
 
     fn diff_line(kind: LineKind, text: &str, words: &[Range<usize>]) -> DetailRow {
-        DetailRow::Line(crate::diff::Line {
+        DetailRow::Line(crate::git::diff::Line {
             kind,
             text: text.into(),
             raw: None,
@@ -7147,7 +7147,7 @@ mod tests {
             ),
         ];
         let rows: Vec<DetailRow> = (lines.iter())
-            .map(|(text, tone)| DetailRow::Text(crate::diff_view::detail_line(text, *tone)))
+            .map(|(text, tone)| DetailRow::Text(crate::git::diff_view::detail_line(text, *tone)))
             .collect();
         let marks = (0..rows.len())
             .map(|r| RowMark {
@@ -8178,7 +8178,7 @@ mod tests {
                 rect.loc.x as f64 + rect.size.w as f64 / 2.0,
                 rect.loc.y as f64 + rect.size.h as f64 / 2.0,
             );
-            crate::repo_batches::button_tip(&view, &layout, pos.into())
+            crate::git::repos::batches::button_tip(&view, &layout, pos.into())
                 .map(|t| (t.text, t.key.unwrap_or_default()))
         };
         let said = |text: &str, key: &str| Some((text.to_owned(), key.to_owned()));

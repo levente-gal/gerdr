@@ -6,8 +6,8 @@
 
 use super::{DiffRow, DiffView, Outcome, vim::Visual};
 use crate::{
-    diff::LineKind,
-    diff_edit::{self, FileEdit, Spot},
+    git::diff::LineKind,
+    git::repos::diff_edit::{self, FileEdit, Spot},
 };
 
 impl DiffView {

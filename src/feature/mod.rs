@@ -2244,7 +2244,7 @@ pub(crate) mod tests {
         assert_eq!(f.standing(Stage::ManualTest, |_| false), Standing::Approved);
     }
 
-    pub(crate) use crate::git_ops::tests::{Temp, commit, run, try_run};
+    pub(crate) use crate::git::runner::tests::{Temp, commit, run, try_run};
 
     /// A feature over repositories `names` under `t`, all of them touched
     /// but those in `untouched`, each worktree on `feature/f` from main.

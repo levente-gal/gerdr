@@ -25,7 +25,7 @@ use std::{
 };
 
 use super::{Feature, hook, store};
-use crate::{panes::desktop::shell_quote, git_ops, machines};
+use crate::{panes::desktop::shell_quote, git::runner, machines};
 
 /// How long pushing or fetching code may take: a first push sends all of a
 /// repository's history.
@@ -380,7 +380,7 @@ pub fn in_way(said: &str) -> Option<String> {
         .filter_map(|l| l.strip_prefix("WHY "))
         .collect::<Vec<_>>()
         .join("\n");
-    if git_ops::classify(&git, "") == git_ops::Failure::Locked {
+    if runner::classify(&git, "") == runner::Failure::Locked {
         return Some(match git.split('\'').find(|part| part.ends_with(".lock")) {
             Some(lock) => format!(
                 "A git lock file is in the way in {folder}: if no git command runs there, delete {lock} and try again"
@@ -400,7 +400,7 @@ pub fn in_way(said: &str) -> Option<String> {
     }
     Some(format!(
         "{folder} couldn't be put at what came: {}",
-        git_ops::why(&git, "")
+        runner::why(&git, "")
     ))
 }
 
@@ -1489,7 +1489,7 @@ mod tests {
 
     use super::*;
     use crate::feature::{ContextRepo, Repo};
-    use crate::git_ops::tests::Temp;
+    use crate::git::runner::tests::Temp;
 
     fn sides() -> (Side, Side) {
         (

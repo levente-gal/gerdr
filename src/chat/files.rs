@@ -53,7 +53,7 @@ pub fn list(root: &Path) -> Vec<Command> {
         "--others",
         "--exclude-standard",
     ];
-    let mut paths: Vec<String> = match crate::git_ops::read(root, &args) {
+    let mut paths: Vec<String> = match crate::git::runner::read(root, &args) {
         Some(out) => out
             .split('\0')
             .filter(|p| !p.is_empty())

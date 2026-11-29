@@ -13,10 +13,10 @@ use smithay::input::keyboard::{Keysym, ModifiersState};
 
 use crate::{
     chrome::{Check, Density, DirLine, FileLine, LineState, RepoLine, ReposView, TreeLine},
-    diff_view::{CheckOf, DiffView, Moved, Place, Section, bounds, in_dir, move_to, showing},
+    git::diff_view::{CheckOf, DiffView, Moved, Place, Section, bounds, in_dir, move_to, showing},
     git::Change,
     ui::key_table::{self, Binding},
-    repos::{Grouping, Selected, key, standing},
+    git::repos::{Grouping, Selected, key, standing},
     ui::scroll::{Bounds, Scroll},
 };
 
@@ -345,7 +345,7 @@ impl FileTree {
         let n = section.changes.len();
         n > 0
             && (self.unfolded.contains(section.root)
-                || (!self.folded.contains(section.root) && n < crate::repos::FOLD_FILES))
+                || (!self.folded.contains(section.root) && n < crate::git::repos::FOLD_FILES))
     }
 
     /// Show or hide `section`'s files.

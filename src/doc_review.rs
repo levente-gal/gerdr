@@ -4,7 +4,7 @@
 //! Approve and Send back on its header (see `feature_agents`).
 //!
 //! It shows in the file's tab (see `doc_tab`), with the same diff a worktree
-//! has (see `worktree_diff::DocOf`). The diff's vim edits change the file
+//! has (see `diff::DocOf`). The diff's vim edits change the file
 //! while its agent isn't writing it (`locked`); a restore has nothing to put
 //! back.
 //! Sending it back tells the agent when the user edited it since it was
@@ -31,7 +31,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     Gerdr,
-    diff::{self, FileDiff, Hunk, Line, LineKind},
+    git::diff::{self, FileDiff, Hunk, Line, LineKind},
     feature::{
         Feature, Stage, Standing, Status, artifacts,
         fix_round::{self, FixPhase},
@@ -40,9 +40,9 @@ use crate::{
         verify::EVIDENCE,
     },
     features::{Job, lock_why},
-    review::{self, Review},
+    git::repos::review::{self, Review},
     ui::toast::Level,
-    worktree_diff::{ChatPlanOf, DocOf, EVIDENCE_READ_ONLY},
+    git::worktrees::diff::{ChatPlanOf, DocOf, EVIDENCE_READ_ONLY},
 };
 
 /// Which of a feature's files a review shows.
@@ -1132,7 +1132,7 @@ impl Gerdr {
             .map(|r| &r.wd)
             .find(|wd| wd.doc.as_ref().is_some_and(is_it));
         match tab {
-            Some(wd) if wd.diff.editing.is_some() => Err(crate::worktree_diff::DRAFT_OPEN),
+            Some(wd) if wd.diff.editing.is_some() => Err(crate::git::worktrees::diff::DRAFT_OPEN),
             Some(wd) => Ok(wd.diff.review.clone()),
             None => {
                 let dir = store::dir(None, project, slug);

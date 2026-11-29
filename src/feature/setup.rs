@@ -67,7 +67,7 @@ use std::{
 use serde::{Deserialize, Serialize};
 
 use super::{Feature, PerProject, Repo, layout::shown, now};
-use crate::git_ops::{self, Reach};
+use crate::git::runner::{self, Reach};
 use crate::{
     panes::prepare::{Tools, background_command},
     projects::VenvSetting,
@@ -199,7 +199,7 @@ pub fn with_expected(dir: &Path, mut found: Vec<String>) -> Vec<String> {
     let mut args = vec!["ls-files".to_owned(), "-z".to_owned(), "--".to_owned()];
     args.extend(names.iter().map(|n| format!("*{n}")));
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
-    let listing = match git_ops::run(dir, &args, Reach::Read) {
+    let listing = match runner::run(dir, &args, Reach::Read) {
         Ok(out) => out,
         Err(err) => {
             tracing::warn!("{}: couldn't list its files: {err}", shown(dir));
@@ -669,7 +669,7 @@ fn to_copy(repo: &Repo, extras: &[&str], problems: &mut Vec<String>) -> Vec<Item
         "--exclude-standard",
         "--directory",
     ];
-    let mut items = match git_ops::run(&repo.main, &args, Reach::Read) {
+    let mut items = match runner::run(&repo.main, &args, Reach::Read) {
         Ok(out) => picked(
             &repo.main,
             &out.split('\0')
@@ -866,7 +866,7 @@ fn copy(repo: &Repo, item: &Item, slug: &str, log: &File) -> Result<(), String> 
     let checked = checked.and_then(|()| {
         let mut args = shows.to_vec();
         args.push(&item.path);
-        match git_ops::run(&repo.worktree, &args, Reach::Read) {
+        match runner::run(&repo.worktree, &args, Reach::Read) {
             Ok(out) if out.trim().is_empty() => Ok(()),
             Ok(_) => Err("git doesn't ignore it on this branch".to_owned()),
             Err(err) => Err(err.into()),
@@ -1769,7 +1769,7 @@ mod tests {
     /// `path` of the checkout `dir` holding `text`, added to its index.
     fn track(dir: &Path, path: &str, text: &str) {
         put(dir, path, text);
-        git_ops::run(dir, &["add", "--", path], Reach::Local).unwrap();
+        runner::run(dir, &["add", "--", path], Reach::Local).unwrap();
     }
 
     #[test]

@@ -51,7 +51,7 @@ use smithay::{
 };
 
 use crate::{
-    Action, Drag, Gerdr, REORDER_START, REPEAT_DELAY, REPEAT_RATE, Reorder, Reorderable, checkout,
+    Action, Drag, Gerdr, REORDER_START, REPEAT_DELAY, REPEAT_RATE, Reorder, Reorderable, git::worktrees::checkout,
     chrome::{self, BarHit, FieldSpot, HelpHit},
     ui::confirm, inbox,
     panes::launch::Place,
@@ -59,11 +59,11 @@ use crate::{
     ui::menu::MenuAction,
     overlay, projects::menu, projects::quit,
     ui::rename::RenameTarget,
-    repos, projects::restart, panes::scrollback,
+    git::repos, projects::restart, panes::scrollback,
     nav::switcher::Target,
     ui::text_field::{self, TextField},
     ui::toast::ToastHit,
-    projects::welcome, worktrees,
+    projects::welcome, git::worktrees,
 };
 
 /// What a press or the pointer lands on in gerdr's own chrome, as far as
@@ -172,7 +172,7 @@ enum Intercepted {
     NewFeature(crate::features::DialogOutcome),
     FindingDialog(crate::finding_dialog::FindingDialogOutcome),
     /// The name and email dialog asked for this.
-    Identity(crate::git_identity::IdentityOutcome),
+    Identity(crate::git::identity::IdentityOutcome),
     /// The dialog connecting a machine asked for this.
     Machine(crate::machines::MachineOutcome),
     /// The project commands dialog asked for this.

@@ -1182,7 +1182,7 @@ pub(super) fn chain<'a>() -> &'a [Link<'a>] {
                 ),
                 row!("Enter", "fixes: show the comment in the diff", |t| {
                     let c = t.note().filter(|_| t.findings())?;
-                    out(match (crate::review::is_general(c), t.refused) {
+                    out(match (crate::git::repos::review::is_general(c), t.refused) {
                         (true, Some(why)) => PanelOutcome::FindingRefused(why),
                         (true, None) => PanelOutcome::EditDiffNote(c.clone()),
                         (false, _) => PanelOutcome::ShowDiffNote(c.clone()),
@@ -1190,7 +1190,7 @@ pub(super) fn chain<'a>() -> &'a [Link<'a>] {
                 }),
                 alias!("Shift+Enter", |t| {
                     let c = t.note().filter(|_| t.findings())?;
-                    out(match (crate::review::is_general(c), t.refused) {
+                    out(match (crate::git::repos::review::is_general(c), t.refused) {
                         (true, Some(why)) => PanelOutcome::FindingRefused(why),
                         (true, None) => PanelOutcome::EditDiffNote(c.clone()),
                         (false, _) => PanelOutcome::ShowDiffNote(c.clone()),

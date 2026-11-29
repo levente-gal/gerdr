@@ -27,7 +27,7 @@ use crate::{
     feature_agents::{stamp, vars, write_prompt},
     feature_build::FRESH_BUILD_AGENT,
     panes::herdr::AgentStatus,
-    prompts, review,
+    prompts, git::repos::review,
 };
 
 /// What gerdr keeps of an open round while it watches it; not saved: a

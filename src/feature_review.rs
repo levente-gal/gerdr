@@ -34,7 +34,7 @@ use crate::{
     feature_fix::FixStart,
     features::{CardNote, Done, plural},
     ui::menu::MenuAction,
-    review,
+    git::repos::review,
     ui::text_field::TextField,
     ui::toast::Level,
 };

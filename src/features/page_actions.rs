@@ -78,11 +78,11 @@ pub(super) const EFFORT_KEY: &str = "Alt+Shift+E";
 /// (and Alt+Del deletes a branch in the repositories panel).
 pub const REMOVE_KEY: &str = "Alt+Shift+Del";
 /// Why Ctrl+Enter makes no fixes while what the user wrote needs a plan.
-pub(super) const PLAN_FIRST: &str = crate::worktree_diff::PLAN_FIRST;
+pub(super) const PLAN_FIRST: &str = crate::git::worktrees::diff::PLAN_FIRST;
 /// Why `f` does nothing on a comment left in the diff.
 pub(super) const DIFF_NOTE: &str = "This comment goes with the fixes: Del deletes it";
 /// Why a comment that went to Build can't change.
-pub(super) const SENT_NOTE: &str = crate::diff_view::SENT_COMMENT;
+pub(super) const SENT_NOTE: &str = crate::git::diff_view::SENT_COMMENT;
 
 /// What opens a fix round's plan, on every round card.
 pub(super) const OPEN_PLAN: &str = "Open plan";
@@ -718,7 +718,7 @@ fn writers_page_actions(
         let suggestions = PanelOutcome::ReviewInPlan;
         let deciding = crate::feature_plan_review::deciding(feature);
         if deciding.is_some() && !has(&out, &suggestions) {
-            let label = crate::worktree_diff::REVIEW_IN_PLAN;
+            let label = crate::git::worktrees::diff::REVIEW_IN_PLAN;
             out.push((button(label, ButtonStyle::Plain), suggestions));
         }
     }

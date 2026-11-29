@@ -67,7 +67,7 @@ enum Within {
 }
 
 /// A file header's path: after what a rename was called.
-pub fn shown_path(file: &crate::diff::FileDiff) -> String {
+pub fn shown_path(file: &crate::git::diff::FileDiff) -> String {
     match &file.orig {
         Some(orig) => format!("{orig} → {}", file.path),
         None => file.path.clone(),
@@ -77,7 +77,7 @@ pub fn shown_path(file: &crate::diff::FileDiff) -> String {
 /// What the search looks in on a file's header, as it shows it: its
 /// name, then on a line of its own (which nothing typed matches across)
 /// its folder and where it was renamed from.
-fn path_text(file: &crate::diff::FileDiff) -> String {
+fn path_text(file: &crate::git::diff::FileDiff) -> String {
     let shown = shown_path(file);
     let (name, rest) = chrome::name_first(&shown);
     format!("{name}\n{rest}")

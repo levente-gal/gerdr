@@ -36,8 +36,8 @@ use crate::{
     Gerdr,
     chrome::Check,
     chrome::ReposButton,
-    diff::{FileDiff, LineKind},
-    diff_view::Section,
+    git::diff::{FileDiff, LineKind},
+    git::diff_view::Section,
     doc_review::DocFile,
     feature::{
         Feature, Repo, Stage, Status,
@@ -48,11 +48,11 @@ use crate::{
         viewed::{self, Tick, Viewed},
     },
     features::plural,
-    file_tree::FileTree,
-    git_ops::Since,
-    review::{self, Comment, Flag, Quoted, Review},
+    git::repos::file_tree::FileTree,
+    git::runner::Since,
+    git::repos::review::{self, Comment, Flag, Quoted, Review},
     ui::toast::Level,
-    worktree_diff::{DRAFT_OPEN, Env, WorktreeDiff},
+    git::worktrees::diff::{DRAFT_OPEN, Env, WorktreeDiff},
 };
 
 /// The file a feature's code review comments are kept in, in its data
@@ -388,7 +388,7 @@ impl FeatureOf {
             let lost = (comments.iter())
                 .filter(|c| c.flag.is_none() && c.root == repo.root && c.path == file.path)
                 .filter(|c| !c.lines.is_empty())
-                .any(|c| crate::review::locate(part, c).is_none());
+                .any(|c| crate::git::repos::review::locate(part, c).is_none());
             let mut part = part.clone();
             part.notes.push(SINCE_VIEWED.to_owned());
             (!lost).then_some(part)
@@ -477,11 +477,11 @@ impl FeatureOf {
             B::AddComment => "Shift+C",
             B::FixAllFindings => "Shift+F",
             B::AllChanges | B::SinceReview => "Shift+A",
-            B::PlanFixes => crate::worktree_diff::SEND_BACK_KEY,
+            B::PlanFixes => crate::git::worktrees::diff::SEND_BACK_KEY,
             B::MakeFixes | B::ReviewFixPlan | B::Approve | B::GoOn => {
-                crate::worktree_diff::APPROVE_KEY
+                crate::git::worktrees::diff::APPROVE_KEY
             }
-            B::Reopen => crate::worktree_diff::SEND_BACK_KEY,
+            B::Reopen => crate::git::worktrees::diff::SEND_BACK_KEY,
             _ => "",
         }
     }
@@ -1644,7 +1644,7 @@ impl Gerdr {
                 slug,
                 repos,
             };
-            let _ = tx.send(crate::repos::RepoEvent::FeatureDiff(Box::new(read)));
+            let _ = tx.send(crate::git::repos::RepoEvent::FeatureDiff(Box::new(read)));
         });
     }
 
@@ -2023,7 +2023,7 @@ impl Gerdr {
     /// wherever that is, the one on its page included, which `wd` can't reach
     /// with the round open, and from what counts them.
     fn sent_comments_gone(&mut self, project: &str, slug: &str) {
-        let of = |wd: &mut crate::worktree_diff::WorktreeDiff| {
+        let of = |wd: &mut crate::git::worktrees::diff::WorktreeDiff| {
             (wd.feature.as_ref()).is_some_and(|fe| fe.project == project && fe.slug == slug)
         };
         let popup = self.repos.worktree.as_mut();
@@ -2039,7 +2039,7 @@ impl Gerdr {
     /// Whether a diff of feature `slug` is open, over the app or on its page:
     /// only then does `code_reviews` know more than its file does.
     pub(crate) fn diff_open_of(&self, project: &str, slug: &str) -> bool {
-        let of = |wd: &crate::worktree_diff::WorktreeDiff| {
+        let of = |wd: &crate::git::worktrees::diff::WorktreeDiff| {
             (wd.feature.as_ref())
                 .is_some_and(|fe| fe.project == project && fe.slug == slug && fe.span.is_none())
         };
@@ -2131,10 +2131,10 @@ mod tests {
     use super::*;
     use crate::{
         chrome::{Hint, ReposHit},
-        diff::{Hunk, Line},
+        git::diff::{Hunk, Line},
         feature::review_import::Severity,
         git::Change,
-        worktree_diff::Done,
+        git::worktrees::diff::Done,
     };
     use smithay::input::keyboard::Keysym;
 
@@ -2191,7 +2191,7 @@ mod tests {
 
     #[test]
     fn since_the_last_review_a_changed_file_shows_only_what_changed_since() {
-        use crate::{doc_review::added_file, review::Quoted};
+        use crate::{doc_review::added_file, git::repos::review::Quoted};
         let mut api = repo("api", &["a.rs"]);
         api.files = vec![added_file("a.rs", "one\ntwo\nthree\n")];
         api.since_viewed = BTreeMap::from([("a.rs".to_owned(), added_file("a.rs", "three\n"))]);
@@ -2604,7 +2604,7 @@ mod tests {
 
     #[test]
     fn g_space_opens_the_code_in_the_repository_it_is_in() {
-        use crate::diff_view::Outcome;
+        use crate::git::diff_view::Outcome;
         let mut wd = listed(&["top.rs"]);
         press(&mut wd, plain(), Keysym::Down);
         press(&mut wd, plain(), Keysym::Down);
@@ -2623,7 +2623,7 @@ mod tests {
 
     #[test]
     fn a_key_the_list_does_not_take_is_the_diffs_and_the_keyboard_goes_with_it() {
-        use crate::diff_view::Outcome;
+        use crate::git::diff_view::Outcome;
         let mut wd = listed(&["src/a.rs", "top.rs"]);
         let focused = |wd: &WorktreeDiff| wd.tree.as_ref().unwrap().focused;
         wd.tree.as_mut().unwrap().focused = true;
@@ -2788,7 +2788,7 @@ mod tests {
             ..FeatureOf::default()
         };
         let mut wd = WorktreeDiff::of_feature(fe, "/w".into(), 0, Review::default());
-        wd.tree = Some(FileTree::new(crate::repos::Grouping::Folders));
+        wd.tree = Some(FileTree::new(crate::git::repos::Grouping::Folders));
         let files = paths
             .iter()
             .map(|p| crate::doc_review::added_file(p, "x\n"));
@@ -2885,7 +2885,7 @@ mod tests {
         // Its checkbox, on a file's line.
         assert_eq!(
             wd.click(ReposHit::Check(2), POPUP_ENV),
-            Some(Done::Diff(crate::diff_view::Outcome::Toggle {
+            Some(Done::Diff(crate::git::diff_view::Outcome::Toggle {
                 root: root.clone(),
                 path: "src/a.rs".into(),
             }))
@@ -2915,7 +2915,7 @@ mod tests {
         press(&mut wd, plain(), Keysym::End);
         assert_eq!(
             press(&mut wd, plain(), Keysym::space),
-            Some(Done::Diff(crate::diff_view::Outcome::Toggle {
+            Some(Done::Diff(crate::git::diff_view::Outcome::Toggle {
                 root,
                 path: "top.rs".into(),
             }))
@@ -2956,7 +2956,7 @@ mod tests {
         wd.tree.as_mut().unwrap().focused = false;
         assert_eq!(
             press(&mut wd, plain(), Keysym::space),
-            Some(Done::Diff(crate::diff_view::Outcome::Toggle {
+            Some(Done::Diff(crate::git::diff_view::Outcome::Toggle {
                 root: "/w/api".into(),
                 path: "src/b.rs".into(),
             }))
@@ -2972,7 +2972,7 @@ mod tests {
 
     #[test]
     fn the_lists_toolbar_and_its_keys_fold_and_regroup() {
-        use crate::{chrome::TreeTool, repos::Grouping};
+        use crate::{chrome::TreeTool, git::repos::Grouping};
         let mut wd = listed(&["src/a.rs", "top.rs"]);
         assert_eq!(wd.repos_view(POPUP_ENV).grouping, Grouping::Folders);
         assert_eq!(
@@ -3136,7 +3136,7 @@ mod tests {
 
     #[test]
     fn a_done_code_review_reads_as_worked_and_changes_nothing() {
-        use crate::{diff_view::Outcome, worktree_diff::Done};
+        use crate::{git::diff_view::Outcome, git::worktrees::diff::Done};
         use ReposButton as B;
         let enter = Keysym::Return;
         let mut wd = popup(Stage::ManualTest, Vec::new(), Review::default());
@@ -3191,7 +3191,7 @@ mod tests {
 
     #[test]
     fn ai_review_goes_by_its_findings_and_never_asks_for_a_comment() {
-        use crate::worktree_diff::Done;
+        use crate::git::worktrees::diff::Done;
         use ReposButton as B;
         let enter = Keysym::Return;
         let mut wd = popup(
@@ -3264,7 +3264,7 @@ mod tests {
         assert_eq!(filled, [B::PlanFixes]);
         assert_eq!(
             wd.key(&mods(false, true), upper_f, upper_f, POPUP_ENV),
-            Some(Done::Diff(crate::diff_view::Outcome::Notice(
+            Some(Done::Diff(crate::git::diff_view::Outcome::Notice(
                 "No finding left to decide"
             )))
         );
@@ -3272,7 +3272,7 @@ mod tests {
 
     #[test]
     fn what_the_user_wrote_at_ai_review_goes_through_a_plan() {
-        use crate::worktree_diff::Done;
+        use crate::git::worktrees::diff::Done;
         use ReposButton as B;
         let enter = Keysym::Return;
         let noted = Finding {
@@ -3304,8 +3304,8 @@ mod tests {
             );
             assert_eq!(
                 wd.key(&mods(true, false), enter, enter, POPUP_ENV),
-                Some(Done::Diff(crate::diff_view::Outcome::Notice(
-                    crate::worktree_diff::PLAN_FIRST
+                Some(Done::Diff(crate::git::diff_view::Outcome::Notice(
+                    crate::git::worktrees::diff::PLAN_FIRST
                 )))
             );
             let hint = |b| wd.hints().into_iter().find(|h| h.button == b).unwrap();
@@ -3328,14 +3328,14 @@ mod tests {
 
     #[test]
     fn code_review_plans_fixes_only_for_comments_and_approves() {
-        use crate::worktree_diff::Done;
+        use crate::git::worktrees::diff::Done;
         use ReposButton as B;
         let enter = Keysym::Return;
         let mut wd = popup(Stage::CodeReview, Vec::new(), Review::default());
         assert_eq!(offered(&wd).0, [B::AddComment, B::PlanFixes, B::Approve]);
         assert_eq!(
             wd.key(&mods(true, true), enter, enter, POPUP_ENV),
-            Some(Done::Diff(crate::diff_view::Outcome::Notice(
+            Some(Done::Diff(crate::git::diff_view::Outcome::Notice(
                 NO_OWN_COMMENT
             )))
         );
@@ -3457,7 +3457,7 @@ mod tests {
 
     #[test]
     fn a_comment_that_went_to_build_shows_in_the_diff_and_stays_as_it_was() {
-        use crate::diff_view::SENT_COMMENT;
+        use crate::git::diff_view::SENT_COMMENT;
         let mut wd = popup(Stage::CodeReview, Vec::new(), Review::default());
         let note = Comment {
             root: wd.feature.as_ref().unwrap().repos[0].root.clone(),
@@ -3490,7 +3490,7 @@ mod tests {
 
     #[test]
     fn a_comment_whose_fix_is_made_opens_the_commit_it_was_made_in() {
-        use crate::diff_view::{NO_FIX_COMMIT, Outcome, SHOW_FIX};
+        use crate::git::diff_view::{NO_FIX_COMMIT, Outcome, SHOW_FIX};
         let mut wd = popup(Stage::CodeReview, Vec::new(), Review::default());
         let root = wd.feature.as_ref().unwrap().repos[0].root.clone();
         let note = Comment {
@@ -3528,7 +3528,7 @@ mod tests {
 
     #[test]
     fn a_general_comment_is_listed_first_gone_to_edited_and_deleted() {
-        use crate::{chrome::DetailRow, diff_view::DiffRow};
+        use crate::{chrome::DetailRow, git::diff_view::DiffRow};
         let own = Review {
             comments: vec![Comment {
                 root: "/w/api".into(),
@@ -3572,7 +3572,7 @@ mod tests {
         let enter = Keysym::Return;
         let kept = wd.key(&mods(true, false), enter, enter, POPUP_ENV);
         assert!(
-            !matches!(kept, Some(crate::worktree_diff::Done::Approve)),
+            !matches!(kept, Some(crate::git::worktrees::diff::Done::Approve)),
             "{kept:?}"
         );
         assert_eq!(wd.diff.editing.as_ref().map(|e| e.at), None);
@@ -3623,8 +3623,8 @@ mod tests {
         // f says why not; Del goes at once, with nothing to say.
         let f = Keysym::f;
         wd.key(&none, f, f, POPUP_ENV);
-        let crate::worktree_diff::Taken { error, decided, .. } = wd.take_error();
-        assert_eq!(error.as_deref(), Some(crate::diff_view::YOUR_COMMENT));
+        let crate::git::worktrees::diff::Taken { error, decided, .. } = wd.take_error();
+        assert_eq!(error.as_deref(), Some(crate::git::diff_view::YOUR_COMMENT));
         assert_eq!(decided, None);
         let del = Keysym::Delete;
         wd.key(&none, del, del, POPUP_ENV);
@@ -3753,8 +3753,8 @@ mod tests {
     fn its_view_is_read_only_with_viewed_ticks_and_finding_cards() {
         use crate::{
             chrome::{Density, DetailRow, ReposButton, ReposHit},
-            diff_view::Outcome,
-            worktree_diff::Done,
+            git::diff_view::Outcome,
+            git::worktrees::diff::Done,
         };
         use smithay::input::keyboard::{Keysym, ModifiersState};
         const ENV: Env = Env {
@@ -3825,7 +3825,7 @@ mod tests {
             fe.viewed.0.insert("api/a.rs".into(), "b-a.rs".into());
         }
         let all = Some(Done::Diff(Outcome::Notice(
-            crate::worktree_diff::ALL_VIEWED,
+            crate::git::worktrees::diff::ALL_VIEWED,
         )));
         assert_eq!(wd.key(&mods, down, down, ENV), all);
         // Its finding is gone to from anywhere, and the title counts it.
@@ -3854,12 +3854,12 @@ mod tests {
         assert_eq!(wd.click(next, ENV), None);
         let on = wd.diff.cursor.as_ref().map(|c| wd.diff.rows[c.row]);
         assert!(
-            matches!(on, Some(crate::diff_view::DiffRow::CommentHead { .. })),
+            matches!(on, Some(crate::git::diff_view::DiffRow::CommentHead { .. })),
             "{on:?}"
         );
         // Its code isn't edited, but a yank takes what it shows.
         let refused = Some(Done::Diff(Outcome::Notice(
-            crate::worktree_diff::FEATURE_READ_ONLY,
+            crate::git::worktrees::diff::FEATURE_READ_ONLY,
         )));
         let none = ModifiersState::default();
         wd.key(&none, Keysym::y, Keysym::y, ENV);

@@ -292,7 +292,7 @@ pub enum MenuAction {
         project: String,
         slug: String,
         at: usize,
-        comment: Box<crate::review::Comment>,
+        comment: Box<crate::git::repos::review::Comment>,
     },
     /// Undo removing one of the user's own suggestions of a plan review:
     /// put it back at index `at`.

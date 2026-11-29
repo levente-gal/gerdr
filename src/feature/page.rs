@@ -17,7 +17,7 @@ use super::{
     Feature, Repo, Stage, artifacts, fix_round, layout::base_ref, review_import::FindingState,
     verify,
 };
-use crate::git_ops::{self, Reach};
+use crate::git::runner::{self, Reach};
 use crate::{
     panes::herdr::Herdr,
     text::markdown::{self, DocBlock},
@@ -69,9 +69,9 @@ pub struct Docs {
     /// The comments the user left in the feature's diff: they go to Build
     /// with AI review's fixes, or wait for Code review. After them, flagged
     /// sent, those the latest of Code review's fix rounds took (`round_notes`).
-    pub notes: Vec<crate::review::Comment>,
+    pub notes: Vec<crate::git::repos::review::Comment>,
     /// The comments Code review's earlier fix rounds took, by round.
-    pub old_notes: BTreeMap<u32, Vec<crate::review::Comment>>,
+    pub old_notes: BTreeMap<u32, Vec<crate::git::repos::review::Comment>>,
     /// The fix plan of the latest of Code review's fix rounds, as its page
     /// shows it.
     pub comment_plan: Option<Arc<Vec<DocBlock>>>,
@@ -132,7 +132,7 @@ impl Docs {
 
 /// The comments fix round `n` took from Code review, as they went: each flagged
 /// sent, under the id the agent had it by, so they are never saved as the user's.
-fn sent_notes(data: &Path, n: u32) -> Vec<crate::review::Comment> {
+fn sent_notes(data: &Path, n: u32) -> Vec<crate::git::repos::review::Comment> {
     let path = fix_round::comments_copy(data, n);
     let raw = match std::fs::read(&path) {
         Ok(raw) => raw,
@@ -144,7 +144,7 @@ fn sent_notes(data: &Path, n: u32) -> Vec<crate::review::Comment> {
             return Vec::new();
         }
     };
-    let kept = match serde_json::from_slice::<crate::review::Review>(&raw) {
+    let kept = match serde_json::from_slice::<crate::git::repos::review::Review>(&raw) {
         Ok(kept) => kept,
         Err(err) => {
             tracing::warn!("reading {}: {err}", path.display());
@@ -153,12 +153,12 @@ fn sent_notes(data: &Path, n: u32) -> Vec<crate::review::Comment> {
     };
     (kept.without_findings().comments.into_iter().enumerate())
         .map(|(at, mut comment)| {
-            comment.flag = Some(crate::review::Flag {
-                id: crate::review::comment_id(at),
+            comment.flag = Some(crate::git::repos::review::Flag {
+                id: crate::git::repos::review::comment_id(at),
                 state: FindingState::Sent,
                 yours: true,
                 sent: true,
-                ..crate::review::Flag::default()
+                ..crate::git::repos::review::Flag::default()
             });
             comment
         })
@@ -185,10 +185,10 @@ fn preview_of(path: &Path) -> Result<Vec<DocBlock>, std::io::Error> {
 /// The comments of the user's the diff of the feature with data dir `data`
 /// holds. A bad file counts as none: opening the diff says so, and sets it
 /// aside.
-fn own_comments(data: &Path) -> Vec<crate::review::Comment> {
+fn own_comments(data: &Path) -> Vec<crate::git::repos::review::Comment> {
     std::fs::read(data.join(crate::feature_diff::COMMENTS))
         .ok()
-        .and_then(|raw| serde_json::from_slice::<crate::review::Review>(&raw).ok())
+        .and_then(|raw| serde_json::from_slice::<crate::git::repos::review::Review>(&raw).ok())
         .map_or_else(Vec::new, |review| review.without_findings().comments)
 }
 
@@ -331,12 +331,12 @@ pub fn stat(repo: &Repo) -> Result<Stat, String> {
     let flags = ["diff", "--numstat", "--no-ext-diff", "--no-textconv"];
     let read = |what: &str| {
         let args: Vec<&str> = flags.iter().copied().chain([what]).collect();
-        git_ops::run(dir, &args, Reach::Read)
+        runner::run(dir, &args, Reach::Read)
             .map_err(|err| format!("{name}: couldn't count its lines: {err}"))
     };
     let committed = numstat(&read(&range)?);
     let uncommitted = numstat(&read("HEAD")?);
-    let since = crate::git_ops::changes_since(dir, Some(&base))
+    let since = crate::git::runner::changes_since(dir, Some(&base))
         .map_err(|err| format!("{name}: couldn't count its files: {err}"))?;
     Ok(Stat {
         files: since.changes.len(),
@@ -448,12 +448,12 @@ fn span_stat(worktree: &Path, from: &str, to: &str) -> Result<(usize, Stat), Str
         from,
         to,
     ];
-    let out = git_ops::run(worktree, &args, Reach::Read)?;
+    let out = runner::run(worktree, &args, Reach::Read)?;
     let (added, removed) = numstat(&out);
     let files = out.lines().filter(|l| !l.trim().is_empty()).count();
-    // Not `git_ops::count_commits`: its 0 on failure would be kept for good.
+    // Not `runner::count_commits`: its 0 on failure would be kept for good.
     let range = format!("{from}..{to}");
-    let count = git_ops::run(worktree, &["rev-list", "--count", &range], Reach::Read)?;
+    let count = runner::run(worktree, &["rev-list", "--count", &range], Reach::Read)?;
     let commits =
         (count.trim().parse()).map_err(|err| format!("counting commits in {range}: {err}"))?;
     Ok((
@@ -513,7 +513,7 @@ mod comment_fix_tests {
     use super::*;
     use crate::{
         feature::fix_round::{CommentFix, FixPhase, FixRound, GiveBack},
-        review::{Comment, Review},
+        git::repos::review::{Comment, Review},
     };
 
     fn scratch(name: &str) -> PathBuf {
@@ -534,7 +534,7 @@ mod comment_fix_tests {
                 .collect(),
             ..Review::default()
         };
-        crate::review::save_file(&fix_round::comments_copy(data, n), &review).unwrap();
+        crate::git::repos::review::save_file(&fix_round::comments_copy(data, n), &review).unwrap();
     }
 
     fn feature_with(rounds: &[u32], last: u32) -> Feature {
@@ -662,7 +662,7 @@ mod tests {
     fn the_stat_counts_committed_uncommitted_and_untracked_files() {
         let dir = std::env::temp_dir().join(format!("gerdr-page-stat-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let run = |args: &[&str]| git_ops::run(&dir, args, Reach::Local).unwrap();
+        let run = |args: &[&str]| runner::run(&dir, args, Reach::Local).unwrap();
         run(&["init", "-q", "-b", "main"]);
         run(&["config", "user.email", "t@t"]);
         run(&["config", "user.name", "t"]);

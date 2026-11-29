@@ -15,7 +15,7 @@ use crate::{
     },
     features::{PanelOutcome, can_edit_note, shown_notes, stage_mark},
     ui::key_table::{self, Binding},
-    review::Comment,
+    git::repos::review::Comment,
 };
 use smithay::input::keyboard::{Keysym, ModifiersState};
 
@@ -992,7 +992,7 @@ pub(crate) fn note_actions(
                 PanelOutcome::DeleteDiffNote(c.clone()),
             ));
         }
-        if !crate::review::is_general(c) {
+        if !crate::git::repos::review::is_general(c) {
             out.push((
                 button("Show in diff", ButtonStyle::Quiet),
                 PanelOutcome::ShowDiffNote(c.clone()),

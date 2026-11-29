@@ -8098,7 +8098,7 @@ fn finding_dialog_reject() -> super::FindingDialogView {
 /// comment under it, one rejected, and the user's own over the whole file.
 fn doc_suggestions() -> super::ReposView {
     use super::{DetailRow, FindingHead, Hint, ReposButton, RowMark, Tone};
-    use crate::diff::LineKind::Added;
+    use crate::git::diff::LineKind::Added;
     let mut view = doc_tab(1, 1.0, false);
     // Only Review: the plan is approved, and only read here.
     view.modes = None;
@@ -8110,7 +8110,7 @@ fn doc_suggestions() -> super::ReposView {
         style: Default::default(),
     };
     let text = |number: usize, text: &str| {
-        DetailRow::Line(crate::diff::Line {
+        DetailRow::Line(crate::git::diff::Line {
             kind: Added,
             text: text.into(),
             raw: None,
@@ -8432,7 +8432,7 @@ fn dump_plan_review() {
 /// switch on the title row, the finishing actions at the foot.
 fn doc_tab(on: usize, share: f64, wide: bool) -> super::ReposView {
     use super::{DetailRow, DetailView, Hint, ModeSwitch, ReposButton, ReposView};
-    use crate::diff::LineKind::Added;
+    use crate::git::diff::LineKind::Added;
     let hint = |button: ReposButton, key: &str| Hint {
         button,
         label: button.label().into(),
@@ -8450,7 +8450,7 @@ fn doc_tab(on: usize, share: f64, wide: bool) -> super::ReposView {
     // The last line goes on over two rows, the later with no number.
     let rows: Vec<DetailRow> = (text.iter().enumerate())
         .map(|(i, line)| {
-            DetailRow::Line(crate::diff::Line {
+            DetailRow::Line(crate::git::diff::Line {
                 kind: Added,
                 text: (*line).into(),
                 raw: None,
@@ -8588,7 +8588,7 @@ fn code_diff() -> super::ReposView {
         "         Some(head.trim().to_owned())",
         "     }",
     ];
-    let file = crate::diff::parse(&(text.join("\n") + "\n")).remove(0);
+    let file = crate::git::diff::parse(&(text.join("\n") + "\n")).remove(0);
     let hunk = &file.hunks[0];
     let mut rows = vec![DetailRow::Hunk {
         context: hunk.context.clone(),
@@ -8940,7 +8940,7 @@ fn listed_review(flat: bool) -> super::ReposView {
         flat,
         no_header: flat,
         tree_share: super::REVIEW_TREE_SHARE,
-        grouping: crate::repos::Grouping::Folders,
+        grouping: crate::git::repos::Grouping::Folders,
         lines,
         total,
         selected: Some(3),

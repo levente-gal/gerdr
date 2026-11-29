@@ -8,7 +8,7 @@
 
 use std::path::Path;
 
-use crate::git_ops::{self, Reach};
+use crate::git::runner::{self, Reach};
 use crate::{
     Gerdr,
     ui::confirm::Then,
@@ -21,7 +21,7 @@ use crate::{
     feature_diff::COMMENTS,
     features::{Busy, Done, Job},
     ui::menu::MenuAction,
-    review,
+    git::repos::review,
     ui::toast::Level,
 };
 
@@ -621,7 +621,7 @@ fn post(
     own: &str,
 ) -> Result<Submitted, String> {
     let range = format!("{}...{}", repo.base, pull.head_sha);
-    let diff = git_ops::run(
+    let diff = runner::run(
         &repo.worktree,
         &["diff", "-U3", "--no-color", "--no-ext-diff", &range],
         Reach::Read,
@@ -700,12 +700,12 @@ fn push(repo: &feature::Repo, pull: &feature::pr::PullRef) -> Result<String, Str
     let dir = &repo.worktree;
     // Not while the panel or Ship writes there: the push and the ref it
     // moves after it are one.
-    let _turn = git_ops::Turn::take(&git_ops::common_dir(dir), "the push");
-    let origin = git_ops::run(dir, &["remote", "get-url", "origin"], Reach::Read)?;
+    let _turn = runner::Turn::take(&runner::common_dir(dir), "the push");
+    let origin = runner::run(dir, &["remote", "get-url", "origin"], Reach::Read)?;
     let Some(remote) = pull.push_remote(&origin) else {
         return Err(format!("couldn't tell the address of {}", pull.head_repo));
     };
-    let head = git_ops::run(dir, &["rev-parse", "HEAD"], Reach::Read)?
+    let head = runner::run(dir, &["rev-parse", "HEAD"], Reach::Read)?
         .trim()
         .to_owned();
     let to = format!("HEAD:refs/heads/{}", pull.head_ref);
@@ -718,13 +718,13 @@ fn push(repo: &feature::Repo, pull: &feature::pr::PullRef) -> Result<String, Str
     if guarded {
         feature::hook::allow(&repo.main, &branch, &head)?;
     }
-    let pushed = git_ops::run(dir, &["push", "-q", &lease, &remote, &to], Reach::Network);
+    let pushed = runner::run(dir, &["push", "-q", &lease, &remote, &to], Reach::Network);
     if guarded && let Err(err) = feature::hook::guard(&repo.main, &branch) {
         tracing::warn!("guarding {branch} again: {err}");
     }
     pushed?;
     if guarded
-        && let Err(err) = git_ops::run(dir, &["update-ref", &pull.fetch_ref(), &head], Reach::Local)
+        && let Err(err) = runner::run(dir, &["update-ref", &pull.fetch_ref(), &head], Reach::Local)
     {
         tracing::warn!("moving {}: {err}", pull.fetch_ref());
     }

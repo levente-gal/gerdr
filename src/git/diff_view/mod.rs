@@ -26,15 +26,15 @@ use crate::{
         Check, Density, DetailLine, DetailRow, DetailTab, DetailView, DiffFile, DiffRepo, DiffTone,
         FindingHead, Hint, ReposButton, ReposHit, RowMark, Tone,
     },
-    diff::{FILE_LINES, FileDiff, LineKind},
-    diff_edit::{FileEdit, Put, Register},
+    git::diff::{FILE_LINES, FileDiff, LineKind},
+    git::repos::diff_edit::{FileEdit, Put, Register},
     feature::review_import::{Decision, FindingState},
     feature::review_items::{self, ItemOf},
     text::find,
     git::Change,
     ui::key_table::{self, Binding},
-    repos::{key, unpad},
-    review::{self, Comment, Quoted, Review},
+    git::repos::{key, unpad},
+    git::repos::review::{self, Comment, Quoted, Review},
     ui::scroll::{Bounds, Scroll},
     ui::text_field::{Edit, TextField},
 };
@@ -625,7 +625,7 @@ pub fn move_to(scroll: &mut Scroll, pos: f64) {
 /// The key a diff button is pressed with, as its chip says: the panel's
 /// one table of keys has it (`repos::key_name`).
 fn key_name(button: ReposButton) -> &'static str {
-    crate::repos::key_name(button)
+    crate::git::repos::key_name(button)
 }
 
 /// A key of the diff's tables. Their rows don't ask where it stands: the
@@ -840,7 +840,7 @@ pub(crate) fn help_rows() -> Vec<(&'static str, &'static str)> {
 
 /// The key pressing `button` in the diff, if one of its rows does.
 pub(crate) fn key_of(button: ReposButton) -> Option<&'static str> {
-    let of = |table| crate::repos::chord_of(table, DiffKey::Button(button));
+    let of = |table| crate::git::repos::chord_of(table, DiffKey::Button(button));
     of(DIFF_KEYS)
         .or_else(|| of(HOST_KEYS))
         .or_else(|| of(vim::VIM_KEYS))
@@ -849,8 +849,8 @@ pub(crate) fn key_of(button: ReposButton) -> Option<&'static str> {
 
 /// The chord of the diff's row doing `key`.
 fn chord(key: DiffKey) -> &'static str {
-    (crate::repos::chord_of(DIFF_KEYS, key))
-        .or_else(|| crate::repos::chord_of(HOST_KEYS, key))
+    (crate::git::repos::chord_of(DIFF_KEYS, key))
+        .or_else(|| crate::git::repos::chord_of(HOST_KEYS, key))
         .unwrap_or_default()
 }
 
@@ -873,7 +873,7 @@ const CARET_ROOM: usize = 6;
 
 /// `line` shown from char `skip` on: its text, its words' and colours'
 /// ranges moved by as many, those before it gone.
-fn skip_chars(line: &mut crate::diff::Line, skip: usize) {
+fn skip_chars(line: &mut crate::git::diff::Line, skip: usize) {
     let byte = line
         .text
         .char_indices()
@@ -894,7 +894,7 @@ fn skip_chars(line: &mut crate::diff::Line, skip: usize) {
 }
 
 /// `line`'s chars `part` as a row of their own: `first` keeps its numbers.
-fn clip_line(line: &crate::diff::Line, part: &Range<usize>, first: bool) -> crate::diff::Line {
+fn clip_line(line: &crate::git::diff::Line, part: &Range<usize>, first: bool) -> crate::git::diff::Line {
     let mut line = line.clone();
     skip_chars(&mut line, part.start);
     let len = part.len();
@@ -1403,7 +1403,7 @@ impl DiffView {
     }
 
     /// The line at diff row `r`, while it is one.
-    pub(super) fn line_at(&self, r: usize) -> Option<&crate::diff::Line> {
+    pub(super) fn line_at(&self, r: usize) -> Option<&crate::git::diff::Line> {
         let DiffRow::Line(k, f, h, l) = *self.rows.get(r)? else {
             return None;
         };

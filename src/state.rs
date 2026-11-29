@@ -185,7 +185,7 @@ pub struct Overlays {
     /// The restart dialog, while it is open.
     pub restart: Option<projects::restart::RestartDialog>,
     /// The checkout dialog, while it is open.
-    pub checkout: Option<checkout::CheckoutDialog>,
+    pub checkout: Option<git::worktrees::checkout::CheckoutDialog>,
     /// The confirm dialog, while it is open.
     pub confirm: Option<ui::confirm::ConfirmDialog>,
     /// The stats panel on the AI work, while it is open (see `stats_panel`).

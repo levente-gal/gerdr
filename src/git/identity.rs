@@ -17,8 +17,8 @@ use smithay::{
 use crate::{
     Gerdr,
     chrome::{self, IDENTITY_SAVE, IdentityFocus, IdentityHit, IdentityView},
-    git_ops::{self, Failure, Identity},
-    repos::{RepoEvent, RunState},
+    git::runner::{self, Failure, Identity},
+    git::repos::{RepoEvent, RunState},
     ui::text_field::{Edit, TextField},
 };
 
@@ -232,7 +232,7 @@ fn repo_name(root: &Path) -> String {
 }
 
 /// The repositories of the batch that failed for want of a name and email.
-fn identity_roots(batch: &crate::repos::Batch) -> Vec<PathBuf> {
+fn identity_roots(batch: &crate::git::repos::Batch) -> Vec<PathBuf> {
     batch
         .runs
         .iter()
@@ -249,7 +249,7 @@ fn identity_roots(batch: &crate::repos::Batch) -> Vec<PathBuf> {
         .collect()
 }
 
-impl crate::repos::Repos {
+impl crate::git::repos::Repos {
     /// The panel's batch failed somewhere for want of a name and email.
     pub(crate) fn identity_failed(&self) -> bool {
         self.batch
@@ -306,7 +306,7 @@ impl Gerdr {
         self.repos.identity = Some(dialog);
         if let Some(tx) = self.repos_sender() {
             std::thread::spawn(move || {
-                let guess = git_ops::guess_identity(&roots, &others);
+                let guess = runner::guess_identity(&roots, &others);
                 let _ = tx.send(RepoEvent::IdentityGuess { serial, guess });
             });
         }
@@ -345,7 +345,7 @@ impl Gerdr {
                 dialog.error = None;
                 let (serial, roots) = (dialog.serial, dialog.roots.clone());
                 std::thread::spawn(move || {
-                    let result = git_ops::set_identity(&roots, global, &who);
+                    let result = runner::set_identity(&roots, global, &who);
                     let _ = tx.send(RepoEvent::IdentitySaved { serial, result });
                 });
             }
@@ -522,9 +522,9 @@ mod tests {
 
     #[test]
     fn the_repositories_keep_the_dialog_its_guess_and_what_was_typed() {
-        use crate::repos::{Batch, BatchKind, RepoRun, Repos};
+        use crate::git::repos::{Batch, BatchKind, RepoRun, Repos};
         let run = |root: &str, failure| RepoRun {
-            job: crate::repos::Job {
+            job: crate::git::repos::Job {
                 root: root.into(),
                 files: Vec::new(),
             },

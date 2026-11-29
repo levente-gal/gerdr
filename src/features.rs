@@ -146,7 +146,7 @@ use crate::{
     home_dir,
     ui::menu::MenuAction,
     sys::paths, projects,
-    review::Comment,
+    git::repos::review::Comment,
     ui::scroll::{Bounds, Motion, Scroll},
     ui::tasks::Task,
     ui::text_field::{Edit, TextField},
@@ -1187,7 +1187,7 @@ pub struct FeaturePanel {
     /// The feature's code review on its Code review page, once that showed
     /// (see `feature_diff::inline_review`): where it stands stays with the
     /// panel.
-    pub review: Option<Box<crate::worktree_diff::WorktreeDiff>>,
+    pub review: Option<Box<crate::git::worktrees::diff::WorktreeDiff>>,
     /// That page's review is up to date with what shows, read as it came to
     /// show: another diff or panel over it, or another page, and it isn't.
     pub review_shown: bool,

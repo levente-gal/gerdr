@@ -778,9 +778,9 @@ pub(super) fn submit_sections(
     let Some(pull) = feature.pull() else {
         return Vec::new();
     };
-    let notes = crate::review::Review {
+    let notes = crate::git::repos::review::Review {
         comments: notes_of(state.probe).to_vec(),
-        ..crate::review::Review::default()
+        ..crate::git::repos::review::Review::default()
     };
     let items = feature::pr_submit::items(feature, &notes, &[]);
     let mut said: Vec<CheckLine> = (items.iter())

@@ -668,7 +668,7 @@ impl Host {
                 let name = path.file_name().map(|n| n.to_string_lossy().into_owned());
                 (path.parent().unwrap_or(path), name.unwrap_or_default())
             };
-            let tracked = crate::git_ops::read(dir, &["ls-files", "--", &name]);
+            let tracked = crate::git::runner::read(dir, &["ls-files", "--", &name]);
             return tracked.is_some_and(|out| !out.is_empty());
         };
         let path = shell_quote(&path.to_string_lossy());

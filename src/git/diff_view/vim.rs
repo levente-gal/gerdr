@@ -23,10 +23,10 @@ use smithay::input::keyboard::{Keysym, ModifiersState};
 use super::{Ctx, DiffKey, DiffRow, DiffView, NOWHERE, Outcome, RowKey};
 use crate::{
     chrome::ReposButton,
-    diff::LineKind,
-    diff_edit::{self, Cut, FileEdit, Put, Register, Spot},
+    git::diff::LineKind,
+    git::repos::diff_edit::{self, Cut, FileEdit, Put, Register, Spot},
     ui::key_table::{self, Binding},
-    repos::key,
+    git::repos::key,
 };
 
 /// Vim's keys with a row: those with a button and Ctrl's. The rest are

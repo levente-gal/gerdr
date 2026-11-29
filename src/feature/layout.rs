@@ -7,7 +7,7 @@
 use std::path::{Path, PathBuf};
 
 use super::{Feature, KeptHead, Link, Repo, hook, pr::PullRef};
-use crate::git_ops::{self, Reach};
+use crate::git::runner::{self, Reach};
 use crate::sys::paths::folder_name;
 
 /// The folder features' worktrees go in, under a root.
@@ -238,7 +238,7 @@ fn repo_top(dir: &Path) -> Option<PathBuf> {
 
 /// The top folder of the main worktree of the repository `dir` is in.
 pub fn main_top(dir: &Path) -> Option<PathBuf> {
-    let common = git_ops::run(
+    let common = runner::run(
         dir,
         &["rev-parse", "--path-format=absolute", "--git-common-dir"],
         Reach::Read,
@@ -250,7 +250,7 @@ pub fn main_top(dir: &Path) -> Option<PathBuf> {
     } else {
         // A submodule or a git folder kept elsewhere: its own top.
         PathBuf::from(
-            git_ops::run(dir, &["rev-parse", "--show-toplevel"], Reach::Read)
+            runner::run(dir, &["rev-parse", "--show-toplevel"], Reach::Read)
                 .ok()?
                 .trim(),
         )
@@ -263,7 +263,7 @@ fn base_of(name: &str, main: &Path, bases: &[(String, String)]) -> Result<String
     if let Some((_, base)) = bases.iter().find(|(n, _)| n == name) {
         return Ok(base.clone());
     }
-    if let Ok(head) = git_ops::run(
+    if let Ok(head) = runner::run(
         main,
         &["symbolic-ref", "--short", "refs/remotes/origin/HEAD"],
         Reach::Read,
@@ -274,7 +274,7 @@ fn base_of(name: &str, main: &Path, bases: &[(String, String)]) -> Result<String
             return Ok(head.to_owned());
         }
     }
-    if let Ok(branch) = git_ops::run(main, &["symbolic-ref", "--short", "HEAD"], Reach::Read) {
+    if let Ok(branch) = runner::run(main, &["symbolic-ref", "--short", "HEAD"], Reach::Read) {
         let branch = branch.trim();
         if !branch.is_empty() {
             return Ok(branch.to_owned());
@@ -290,7 +290,7 @@ fn base_of(name: &str, main: &Path, bases: &[(String, String)]) -> Result<String
 /// commit first: local ones and origin's, each name once (`commit_of` takes
 /// the local one first).
 pub fn branches_of(main: &Path) -> Result<Vec<String>, String> {
-    let refs = git_ops::run(
+    let refs = runner::run(
         main,
         &[
             "for-each-ref",
@@ -319,7 +319,7 @@ pub fn branches_of(main: &Path) -> Result<Vec<String>, String> {
 /// cloned. Asks over the network, so it can take a while. Unreachable or not
 /// fetched, what git has here stands, and the log says why.
 pub fn follow_origin(found: &mut Found) {
-    match crate::git_ops::remote_default(&found.main) {
+    match crate::git::runner::remote_default(&found.main) {
         Ok(Some(branch)) if branches_of(&found.main).is_ok_and(|all| all.contains(&branch)) => {
             found.base = branch;
         }
@@ -578,12 +578,12 @@ impl Made {
         for (main, path) in self.worktrees.iter().rev() {
             let p = path.to_string_lossy();
             if let Err(err) =
-                git_ops::run(main, &["worktree", "remove", "--force", &p], Reach::Local)
+                runner::run(main, &["worktree", "remove", "--force", &p], Reach::Local)
             {
                 tracing::warn!("taking down {}: {err}", path.display());
             }
             if !self.kept_branch
-                && let Err(err) = git_ops::run(main, &["branch", "-D", &self.branch], Reach::Local)
+                && let Err(err) = runner::run(main, &["branch", "-D", &self.branch], Reach::Local)
             {
                 tracing::warn!("deleting {} in {}: {err}", self.branch, main.display());
             }
@@ -595,7 +595,7 @@ impl Made {
             tracing::warn!("removing {}: {err}", dir.display());
         }
         for (main, _) in &self.worktrees {
-            if let Err(err) = git_ops::run(main, &["worktree", "prune"], Reach::Local) {
+            if let Err(err) = runner::run(main, &["worktree", "prune"], Reach::Local) {
                 tracing::warn!("pruning worktrees of {}: {err}", main.display());
             }
         }
@@ -660,7 +660,7 @@ fn add_worktree(
         commit_of(&found.main, &found.base).map_err(|err| format!("{}: {err}", found.name))?;
     let branch = made.branch.clone();
     let p = path.to_string_lossy();
-    git_ops::run(
+    runner::run(
         &found.main,
         &["worktree", "add", "-q", "-b", &branch, &p, &commit],
         Reach::Local,
@@ -808,7 +808,7 @@ fn pr_worktrees(
             true => vec!["worktree", "add", "-q", &p, branch],
             false => vec!["worktree", "add", "-q", "-b", branch, &p, &from],
         };
-        git_ops::run(&found.main, &args, Reach::Local).map_err(|err| format!("{name}: {err}"))?;
+        runner::run(&found.main, &args, Reach::Local).map_err(|err| format!("{name}: {err}"))?;
         made.worktrees.push((found.main.clone(), path.clone()));
         if !kept {
             new_branches.push((found.main.clone(), branch.clone()));
@@ -817,7 +817,7 @@ fn pr_worktrees(
         // its own way stays as it is, its commits theirs.
         if *kept
             && let Err(err) =
-                git_ops::run(&path, &["merge", "-q", "--ff-only", &from], Reach::Local)
+                runner::run(&path, &["merge", "-q", "--ff-only", &from], Reach::Local)
         {
             tracing::warn!("{branch} of {name} stays where it was: {err}");
         }
@@ -845,7 +845,7 @@ fn delete_branches(branches: &[(PathBuf, String)]) {
         if let Err(err) = hook::unguard(main, branch) {
             tracing::warn!("unguarding {branch} in {}: {err}", main.display());
         }
-        if let Err(err) = git_ops::run(main, &["branch", "-D", branch], Reach::Local) {
+        if let Err(err) = runner::run(main, &["branch", "-D", branch], Reach::Local) {
             tracing::warn!("deleting {branch} in {}: {err}", main.display());
         }
     }
@@ -1015,7 +1015,7 @@ pub fn update_pr(repo: &Repo, pull: &PullRef, to: &super::pr::Remote) -> Result<
     if !dir.is_dir() {
         return Err(format!("{name}: {} isn't there", shown(dir)));
     }
-    let status = git_ops::run(
+    let status = runner::run(
         dir,
         &["status", "--porcelain", "--untracked-files=no"],
         Reach::Read,
@@ -1027,7 +1027,7 @@ pub fn update_pr(repo: &Repo, pull: &PullRef, to: &super::pr::Remote) -> Result<
     }
     if !pull.own() {
         let range = format!("{}..HEAD", pull.head_sha);
-        let mine = git_ops::run(dir, &["rev-list", "--count", &range], Reach::Read)?;
+        let mine = runner::run(dir, &["rev-list", "--count", &range], Reach::Read)?;
         let mine: usize = mine.trim().parse().unwrap_or(0);
         if mine > 0 {
             return Err(format!(
@@ -1043,7 +1043,7 @@ pub fn update_pr(repo: &Repo, pull: &PullRef, to: &super::pr::Remote) -> Result<
     match pull.own() {
         true => {
             let theirs = format!("origin/{}", next.head_ref);
-            git_ops::run(dir, &["merge", "-q", "--ff-only", &theirs], Reach::Local).map_err(|_| {
+            runner::run(dir, &["merge", "-q", "--ff-only", &theirs], Reach::Local).map_err(|_| {
                 format!(
                     "{} went its own way from GitHub's: merge or rebase {theirs} in its worktree",
                     next.head_ref
@@ -1051,7 +1051,7 @@ pub fn update_pr(repo: &Repo, pull: &PullRef, to: &super::pr::Remote) -> Result<
             })?;
         }
         false => {
-            git_ops::run(
+            runner::run(
                 dir,
                 &["reset", "-q", "--keep", &next.head_sha],
                 Reach::Local,
@@ -1059,7 +1059,7 @@ pub fn update_pr(repo: &Repo, pull: &PullRef, to: &super::pr::Remote) -> Result<
             .map_err(|err| format!("{name}: {err}"))?;
         }
     }
-    let head = git_ops::run(dir, &["rev-parse", "HEAD"], Reach::Read)?
+    let head = runner::run(dir, &["rev-parse", "HEAD"], Reach::Read)?
         .trim()
         .to_owned();
     let base = format!("origin/{}", next.base_ref);
@@ -1083,10 +1083,10 @@ fn fetch_pull(main: &Path, pull: &PullRef) -> Result<(), String> {
     if pull.own() {
         args.push(&own);
     }
-    git_ops::run(main, &args, Reach::Network)
+    runner::run(main, &args, Reach::Network)
         .map_err(|err| format!("couldn't fetch #{}: {err}", pull.number))?;
     let spec = format!("{}^{{commit}}", pull.head_sha);
-    git_ops::run(
+    runner::run(
         main,
         &["rev-parse", "--verify", "--quiet", &spec],
         Reach::Read,
@@ -1169,7 +1169,7 @@ pub fn add_repos(
 /// Whether `main`'s repository has a local branch `branch`.
 fn branch_exists(main: &Path, branch: &str) -> bool {
     let full = format!("refs/heads/{branch}");
-    git_ops::run(
+    runner::run(
         main,
         &["rev-parse", "--verify", "--quiet", &full],
         Reach::Read,
@@ -1182,7 +1182,7 @@ fn branch_exists(main: &Path, branch: &str) -> bool {
 fn commit_of(main: &Path, base: &str) -> Result<String, String> {
     for name in [base.to_owned(), format!("origin/{base}")] {
         let spec = format!("{name}^{{commit}}");
-        if let Ok(oid) = git_ops::run(
+        if let Ok(oid) = runner::run(
             main,
             &["rev-parse", "--verify", "--quiet", &spec],
             Reach::Read,
@@ -1211,7 +1211,7 @@ pub(super) fn base_ref(repo: &Repo) -> String {
         // from where it met the others, else from where it started.
         let start = repo.base_commit.as_str();
         let range = format!("{start}..{branch}");
-        let count = || git_ops::run(&repo.main, &["rev-list", "--count", &range], Reach::Read);
+        let count = || runner::run(&repo.main, &["rev-list", "--count", &range], Reach::Read);
         let shipped = !start.is_empty() && count().is_ok_and(|n| n.trim() != "0");
         let met: Vec<&str> = (names.iter().map(String::as_str))
             .filter(|name| !(shipped && has_branch(repo, name, branch)))
@@ -1221,7 +1221,7 @@ pub(super) fn base_ref(repo: &Repo) -> String {
             true => args.push(start),
             false => args.extend(met),
         }
-        if let Ok(fork) = git_ops::run(&repo.main, &args, Reach::Read) {
+        if let Ok(fork) = runner::run(&repo.main, &args, Reach::Read) {
             return fork.trim().to_owned();
         }
     }
@@ -1230,7 +1230,7 @@ pub(super) fn base_ref(repo: &Repo) -> String {
 
 /// Whether commit `base` of `repo` has all of `branch`: it is in its history.
 fn has_branch(repo: &Repo, base: &str, branch: &str) -> bool {
-    git_ops::run(
+    runner::run(
         &repo.main,
         &["merge-base", "--is-ancestor", branch, base],
         Reach::Read,
@@ -1252,7 +1252,7 @@ fn base_names(repo: &Repo) -> (String, Vec<String>) {
     // the same branch here is at.
     if let Some(seen) = repo.branch.as_deref().map(super::remote::view_base_ref) {
         let spec = format!("{seen}^{{commit}}");
-        if git_ops::run(
+        if runner::run(
             &repo.main,
             &["rev-parse", "--verify", "--quiet", &spec],
             Reach::Read,
@@ -1266,7 +1266,7 @@ fn base_names(repo: &Repo) -> (String, Vec<String>) {
         .into_iter()
         .filter(|name| {
             let spec = format!("{name}^{{commit}}");
-            git_ops::run(
+            runner::run(
                 &repo.main,
                 &["rev-parse", "--verify", "--quiet", &spec],
                 Reach::Read,
@@ -1424,7 +1424,7 @@ fn without_features(text: &str) -> Option<String> {
 /// its worktrees: nothing tracked changes, so nothing of it can be
 /// committed. The file, when it changed.
 pub(super) fn exclude_line(repo: &Path, line: &str) -> Result<Option<PathBuf>, String> {
-    let common = git_ops::run(
+    let common = runner::run(
         repo,
         &["rev-parse", "--path-format=absolute", "--git-common-dir"],
         Reach::Read,
@@ -1586,7 +1586,7 @@ pub fn touch(feature: &Feature, repo: &str) -> Result<Repo, String> {
         return Err(format!("{} isn't there", shown(&found.worktree)));
     }
     let branch = feature.branch();
-    git_ops::run(
+    runner::run(
         &found.worktree,
         &["switch", "-q", "-c", &branch],
         Reach::Local,
@@ -1632,7 +1632,7 @@ fn loss(repo: &Repo, pull: Option<&PullRef>) -> Option<String> {
     if !repo.worktree.is_dir() {
         return None;
     }
-    let status = match git_ops::run(
+    let status = match runner::run(
         &repo.worktree,
         &["status", "--porcelain", "--untracked-files=all"],
         Reach::Read,
@@ -1674,7 +1674,7 @@ fn kept_in(repo: &Repo, pull: Option<&PullRef>) -> String {
 fn commits_of(repo: &Repo, pull: Option<&PullRef>) -> Result<usize, String> {
     if let Some(pull) = pull {
         let range = format!("{}..HEAD", pull.pushed_ref());
-        let count = git_ops::run(
+        let count = runner::run(
             &repo.worktree,
             &["rev-list", "--count", &range],
             Reach::Read,
@@ -1683,7 +1683,7 @@ fn commits_of(repo: &Repo, pull: Option<&PullRef>) -> Result<usize, String> {
             .map_err(|err| format!("couldn't read a commit count: {err}"));
     }
     let range = format!("{}..HEAD", base_ref(repo));
-    let count = git_ops::run(
+    let count = runner::run(
         &repo.worktree,
         &["rev-list", "--count", &range],
         Reach::Read,
@@ -1704,7 +1704,7 @@ fn commits_of(repo: &Repo, pull: Option<&PullRef>) -> Result<usize, String> {
 /// fetched: a pull request merged on GitHub, its base here not pulled yet.
 /// Off the network, it isn't: then the commits count as lost.
 fn merged_on_origin(repo: &Repo, branch: &str) -> bool {
-    if let Err(failed) = crate::git_ops::fetch_branch(&repo.main, "origin", &repo.base) {
+    if let Err(failed) = crate::git::runner::fetch_branch(&repo.main, "origin", &repo.base) {
         tracing::info!(
             "fetching {} of {} to count what removing loses: {}",
             repo.base,
@@ -1714,7 +1714,7 @@ fn merged_on_origin(repo: &Repo, branch: &str) -> bool {
         return false;
     }
     let spec = format!("refs/remotes/origin/{}^{{commit}}", repo.base);
-    let Ok(base) = git_ops::run(
+    let Ok(base) = runner::run(
         &repo.main,
         &["rev-parse", "--verify", "--quiet", &spec],
         Reach::Read,
@@ -1735,7 +1735,7 @@ fn in_base(repo: &Repo, base: &str, branch: &str) -> bool {
 pub(super) fn merged_into_base(repo: &Repo, branch: &str) -> bool {
     // As a commit: `git::merged` keeps its answers per pair of names.
     let spec = format!("{}^{{commit}}", repo.base);
-    let Ok(base) = git_ops::run(
+    let Ok(base) = runner::run(
         &repo.main,
         &["rev-parse", "--verify", "--quiet", &spec],
         Reach::Read,
@@ -1794,7 +1794,7 @@ pub fn heads(feature: &Feature) -> Vec<KeptHead> {
     (feature.repos.iter())
         .filter(|r| r.worktree.is_dir())
         .filter_map(|r| {
-            let sha = git_ops::run(&r.worktree, &["rev-parse", "HEAD"], Reach::Read).ok()?;
+            let sha = runner::run(&r.worktree, &["rev-parse", "HEAD"], Reach::Read).ok()?;
             Some(KeptHead {
                 repo: r.key(),
                 sha: sha.trim().to_owned(),
@@ -1847,7 +1847,7 @@ pub fn unkeep(feature: &Feature, heads: &[KeptHead]) {
             continue;
         };
         if repo.worktree.is_dir()
-            && let Err(err) = git_ops::run(
+            && let Err(err) = runner::run(
                 &repo.worktree,
                 &["stash", "apply", "-q", "--index", sha],
                 Reach::Local,
@@ -1863,13 +1863,13 @@ pub fn unkeep(feature: &Feature, heads: &[KeptHead]) {
 /// whose commit it returns. A failure after the stash puts the changes back.
 fn keep_repo(repo: &Repo, branch: &str, sha: &str, title: &str) -> Result<Option<String>, String> {
     let name = repo.key();
-    git_ops::run(
+    runner::run(
         &repo.main,
         &["update-ref", &kept_ref(branch), sha],
         Reach::Local,
     )
     .map_err(|err| format!("{name}: couldn't keep its commit: {err}"))?;
-    let status = git_ops::run(
+    let status = runner::run(
         &repo.worktree,
         &["status", "--porcelain", "--untracked-files=all"],
         Reach::Read,
@@ -1879,16 +1879,16 @@ fn keep_repo(repo: &Repo, branch: &str, sha: &str, title: &str) -> Result<Option
         return Ok(None);
     }
     let message = format!("gerdr: {title} abandoned");
-    git_ops::run(
+    runner::run(
         &repo.worktree,
         &["stash", "push", "-q", "--include-untracked", "-m", &message],
         Reach::Local,
     )
     .map_err(|err| format!("{name}: couldn't keep its changes: {err}"))?;
-    let kept = git_ops::run(&repo.worktree, &["rev-parse", "refs/stash"], Reach::Read)
+    let kept = runner::run(&repo.worktree, &["rev-parse", "refs/stash"], Reach::Read)
         .map(|sha| sha.trim().to_owned())
         .and_then(|sha| {
-            git_ops::run(
+            runner::run(
                 &repo.main,
                 &["update-ref", &kept_changes_ref(branch), &sha],
                 Reach::Local,
@@ -1898,7 +1898,7 @@ fn keep_repo(repo: &Repo, branch: &str, sha: &str, title: &str) -> Result<Option
     let sha = match kept {
         Ok(sha) => sha,
         Err(err) => {
-            if let Err(err) = git_ops::run(
+            if let Err(err) = runner::run(
                 &repo.worktree,
                 &["stash", "pop", "-q", "--index"],
                 Reach::Local,
@@ -1909,7 +1909,7 @@ fn keep_repo(repo: &Repo, branch: &str, sha: &str, title: &str) -> Result<Option
         }
     };
     // Kept by its own ref now: the user's stash list is as it was.
-    if let Err(err) = git_ops::run(&repo.worktree, &["stash", "drop", "-q"], Reach::Local) {
+    if let Err(err) = runner::run(&repo.worktree, &["stash", "drop", "-q"], Reach::Local) {
         tracing::warn!("dropping the stash keeping {name}'s changes: {err}");
     }
     Ok(Some(sha))
@@ -1946,12 +1946,12 @@ impl Restored {
         for (main, path, branched) in self.worktrees.iter().rev() {
             let p = path.to_string_lossy();
             if let Err(err) =
-                git_ops::run(main, &["worktree", "remove", "--force", &p], Reach::Local)
+                runner::run(main, &["worktree", "remove", "--force", &p], Reach::Local)
             {
                 tracing::warn!("taking down {}: {err}", path.display());
             }
             if *branched
-                && let Err(err) = git_ops::run(main, &["branch", "-D", branch], Reach::Local)
+                && let Err(err) = runner::run(main, &["branch", "-D", branch], Reach::Local)
             {
                 tracing::warn!("deleting {branch} in {}: {err}", main.display());
             }
@@ -2024,18 +2024,18 @@ fn restore_worktree(
     let name = repo.key();
     let short: String = head.sha.chars().take(7).collect();
     let spec = format!("{}^{{commit}}", head.sha);
-    if git_ops::run(&repo.main, &["cat-file", "-e", &spec], Reach::Read).is_err() {
+    if runner::run(&repo.main, &["cat-file", "-e", &spec], Reach::Read).is_err() {
         return Err(format!("{name}: its commit {short} is gone"));
     }
     // A worktree that went by hand leaves its record behind.
-    if let Err(err) = git_ops::run(&repo.main, &["worktree", "prune"], Reach::Local) {
+    if let Err(err) = runner::run(&repo.main, &["worktree", "prune"], Reach::Local) {
         tracing::warn!("pruning worktrees of {name}: {err}");
     }
     let p = repo.worktree.to_string_lossy();
     let add = |args: &[&str]| {
         let mut all = vec!["worktree", "add", "-q"];
         all.extend_from_slice(args);
-        git_ops::run(&repo.main, &all, Reach::Local).map_err(|err| format!("{name}: {err}"))
+        runner::run(&repo.main, &all, Reach::Local).map_err(|err| format!("{name}: {err}"))
     };
     let branched = if !repo.touched {
         add(&["--detach", &p, &head.sha])?;
@@ -2044,7 +2044,7 @@ fn restore_worktree(
         // Kept when it went (it had commits of its own): it must be where
         // it was.
         let full = format!("refs/heads/{branch}");
-        let at = git_ops::run(&repo.main, &["rev-parse", &full], Reach::Read)
+        let at = runner::run(&repo.main, &["rev-parse", &full], Reach::Read)
             .map_err(|err| format!("{name}: {err}"))?;
         if at.trim() != head.sha {
             return Err(format!("{name}: {branch} is there again, not at {short}"));
@@ -2058,7 +2058,7 @@ fn restore_worktree(
     made.worktrees
         .push((repo.main.clone(), repo.worktree.clone(), branched));
     if let Some(changes) = &head.changes {
-        git_ops::run(
+        runner::run(
             &repo.worktree,
             &["stash", "apply", "-q", "--index", changes],
             Reach::Local,
@@ -2071,13 +2071,13 @@ fn restore_worktree(
     // What kept it, once abandoned, has done its job.
     let own = repo.branch.as_deref().unwrap_or(branch);
     for name in [kept_ref(own), kept_changes_ref(own)] {
-        if git_ops::run(
+        if runner::run(
             &repo.main,
             &["rev-parse", "-q", "--verify", &name],
             Reach::Read,
         )
         .is_ok()
-            && let Err(err) = git_ops::run(&repo.main, &["update-ref", "-d", &name], Reach::Local)
+            && let Err(err) = runner::run(&repo.main, &["update-ref", "-d", &name], Reach::Local)
         {
             tracing::warn!("dropping {name}: {err}");
         }
@@ -2231,11 +2231,11 @@ fn take_down_repo(
             args.push("--force");
         }
         args.push(&p);
-        if let Err(err) = git_ops::run(&repo.main, &args, Reach::Local) {
+        if let Err(err) = runner::run(&repo.main, &args, Reach::Local) {
             failed.push(format!("{name}: {err}"));
             return false;
         }
-    } else if let Err(err) = git_ops::run(&repo.main, &["worktree", "prune"], Reach::Local) {
+    } else if let Err(err) = runner::run(&repo.main, &["worktree", "prune"], Reach::Local) {
         failed.push(format!("{name}: {err}"));
     }
     if !repo.touched {
@@ -2248,7 +2248,7 @@ fn take_down_repo(
     // checked against it: a branch kept keeps it.
     let drop_fetched = || {
         if let Some(pull) = pull
-            && let Err(err) = git_ops::run(
+            && let Err(err) = runner::run(
                 &repo.main,
                 &["update-ref", "-d", &pull.fetch_ref()],
                 Reach::Local,
@@ -2264,7 +2264,7 @@ fn take_down_repo(
     if !force {
         let from = pull.map_or_else(|| base_ref(repo), PullRef::pushed_ref);
         let range = format!("{from}..{branch}");
-        let ahead = git_ops::run(&repo.main, &["rev-list", "--count", &range], Reach::Read)
+        let ahead = runner::run(&repo.main, &["rev-list", "--count", &range], Reach::Read)
             .ok()
             .and_then(|n| n.trim().parse::<usize>().ok());
         if ahead != Some(0) && (pull.is_some() || !merged_into_base(repo, branch)) {
@@ -2275,7 +2275,7 @@ fn take_down_repo(
             return true;
         }
     }
-    if let Err(err) = git_ops::run(&repo.main, &["branch", "-D", branch], Reach::Local) {
+    if let Err(err) = runner::run(&repo.main, &["branch", "-D", branch], Reach::Local) {
         failed.push(format!("{name}: {err}"));
     }
     drop_fetched();
@@ -2342,7 +2342,7 @@ pub(super) fn shown(path: &Path) -> String {
 mod tests {
     use super::*;
     use crate::feature::{Status, VERSION};
-    use crate::git_ops::tests::{Temp, commit, run};
+    use crate::git::runner::tests::{Temp, commit, run};
 
     /// A clone `app` of a repository `origin` in `t` whose pull request 7
     /// is branch `fix` with one commit: the commit.
@@ -2407,7 +2407,7 @@ mod tests {
         remove(&feature, true).unwrap();
         assert!(!branch_exists(&app, "gerdr/pr-7"));
         assert!(
-            git_ops::run(
+            runner::run(
                 &app,
                 &["rev-parse", "--verify", "-q", "refs/gerdr/pr/7"],
                 Reach::Read
@@ -2548,7 +2548,7 @@ mod tests {
         assert_eq!(gone, vec![("web".to_owned(), Ok(()))]);
         assert!(!branch_exists(&dirs[1], "gerdr/pr-8"));
         assert!(
-            git_ops::run(
+            runner::run(
                 &dirs[1],
                 &["rev-parse", "--verify", "-q", "refs/gerdr/pr/8"],
                 Reach::Read

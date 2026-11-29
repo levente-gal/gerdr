@@ -87,7 +87,7 @@ pub struct FindingDialog {
     /// Saving it marks the finding to fix too.
     pub marks_fix: bool,
     /// The comment in the diff it edits (`Ask::EditDiffNote`).
-    pub note: Option<crate::review::Comment>,
+    pub note: Option<crate::git::repos::review::Comment>,
     /// Its title, when it isn't about an item (`Ask::Squash`).
     pub heading: Option<String>,
     /// What the message is for (`Ask::Squash`).
@@ -544,7 +544,7 @@ impl Gerdr {
     }
 
     /// Ask what comment `c` the user left in the diff should say.
-    pub fn ask_edit_diff_note(&mut self, project: &str, slug: &str, c: &crate::review::Comment) {
+    pub fn ask_edit_diff_note(&mut self, project: &str, slug: &str, c: &crate::git::repos::review::Comment) {
         let about = "It goes to the Build agent with the fixes".to_owned();
         let id = crate::features::note_id(c);
         let from = vec![c.text.clone()];

@@ -1456,7 +1456,7 @@ pub(super) fn checks_heading(cards: &[FindingCard]) -> String {
 /// Where comment `c` of the diff is, in a few words: `api/src/a.rs:12`; the
 /// repository left out for a feature over one (`multi` false).
 pub(super) fn note_place(c: &Comment, multi: bool) -> String {
-    if crate::review::is_general(c) {
+    if crate::git::repos::review::is_general(c) {
         return "the whole change".to_owned();
     }
     let repo = (c.root.file_name().and_then(|n| n.to_str())).filter(|_| multi);
@@ -1853,7 +1853,7 @@ pub(super) fn stage_button(feature: &Feature, stage: Stage, ctx: RowCtx) -> Opti
         PanelOutcome::SendFixes => Some("Plan fixes"),
         PanelOutcome::MakeFindingFixes => Some("Make fixes"),
         PanelOutcome::CodeReview => Some("Review code"),
-        PanelOutcome::ReviewInPlan => Some(crate::worktree_diff::REVIEW_IN_PLAN),
+        PanelOutcome::ReviewInPlan => Some(crate::git::worktrees::diff::REVIEW_IN_PLAN),
         PanelOutcome::WriteFinalPlan => {
             let accepted = (feature.plan_review.as_ref()).is_some_and(|r| r.any_accepted());
             Some(if accepted {

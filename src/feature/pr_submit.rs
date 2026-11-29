@@ -22,7 +22,7 @@ use super::{
     manual::{Check, Criterion},
     review_import::FindingState,
 };
-use crate::{diff::LineKind, review};
+use crate::{git::diff::LineKind, git::repos::review};
 
 /// The user's own words over the review, in the review's data dir.
 pub const BODY_FILE: &str = "review.md";
