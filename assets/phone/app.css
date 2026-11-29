@@ -318,19 +318,31 @@ body.with-bar #note { bottom: calc(var(--kb, 0px) + var(--bar-h, calc(104px + en
 }
 /* Over the keyboard, the home bar's inset is under it. */
 #bar.on-keyboard { padding-bottom: 8px; }
-#bar form { display: flex; gap: 8px; align-items: flex-end; }
-#bar .keys { display: flex; gap: 6px; margin-top: 8px; }
-/* The agent's modes: a segmented choice, the one it is in lit. */
-#bar .modes-row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
-#bar .modes-row .context { align-self: center; margin-right: auto; color: var(--quiet); font-size: 12px; white-space: nowrap; }
-/* The modes keep their width: what doesn't fit beside them goes to a line of its own. */
-#bar .modes { display: flex; flex: 1 0 auto; min-width: 0; padding: 2px; border: 1px solid var(--line); border-radius: 10px; }
-#bar button.effort { flex: 0 0 auto; max-width: 25%; min-height: 46px; padding: 4px 12px; border: 1px solid var(--line); border-radius: 10px;
-  background: var(--raised); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-#bar button.compact { flex: 0 0 auto; margin-left: auto; min-height: 46px; padding: 4px 12px; border: 1px solid var(--line); border-radius: 10px;
-  background: var(--raised); white-space: nowrap; }
-#bar button.model { flex: 0 1 auto; max-width: 45%; min-height: 46px; padding: 4px 12px; border: 1px solid var(--line); border-radius: 10px;
-  background: var(--raised); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* The reply row: attach, the box, and Send, the one loud button. */
+#bar form { display: flex; gap: 6px; align-items: flex-end; }
+#bar #line { border-radius: 21px; padding: 9px 14px; min-height: 42px; }
+#bar form button.icon, #bar #send { flex: none; width: 42px; height: 42px; min-height: 42px; padding: 0; border-radius: 50%;
+  display: inline-flex; align-items: center; justify-content: center; }
+#bar form button svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+#bar form button.icon { background: transparent; border-color: transparent; color: var(--quiet); }
+#bar #send { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+/* The agent's modes: one segmented track, the one it is in raised on it. */
+#bar .modes-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 2px; margin-top: 8px; }
+#bar .modes-row .context { order: 1; margin-left: auto; padding: 0 6px; color: var(--quiet); font-size: 12px; white-space: nowrap; }
+#bar .modes-row .compact { order: 2; }
+/* The modes take a line of their own: what follows sits quietly under them. */
+#bar .modes { display: flex; flex: 1 0 100%; min-width: 0; padding: 3px; border-radius: 12px; background: var(--raised); }
+/* Quiet chips: the bar's rare picks, text that a tap opens. */
+#bar .quiet-chip { display: inline-flex; align-items: center; gap: 3px; min-width: 0; min-height: 44px; padding: 4px 8px;
+  font-size: 13px; font-weight: 550; color: var(--quiet); background: transparent; border: 0; white-space: nowrap; }
+#bar .quiet-chip .cut { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+#bar .quiet-chip.model { max-width: 45%; }
+#bar .quiet-chip.effort { max-width: 30%; }
+#bar .quiet-chip[aria-expanded="true"] { color: var(--accent); }
+/* The keys for a screen's menus: only in Screen view, once asked for. */
+#bar .keys-line, #bar .keys { display: none; }
+#bar.on-screen .keys-line { display: flex; justify-content: flex-end; }
+#bar.on-screen.keys-open .keys { display: flex; gap: 6px; margin-top: 2px; }
 /* An agent's own model menu, read off its screen: its rows to tap. Replies
    would land in it: the reply box waits until it closes. */
 #bar.picking #say, #bar.picking #slash { display: none; }
@@ -347,8 +359,9 @@ body.with-bar #note { bottom: calc(var(--kb, 0px) + var(--bar-h, calc(104px + en
 #bar .picker .opt small { color: var(--quiet); font-size: 13px; }
 #bar .picker .buttons { display: flex; gap: 8px; margin-top: 8px; }
 #bar .picker .buttons button { flex: 1; min-height: 44px; }
-#bar .modes button { flex: 1; min-width: 0; min-height: 40px; padding: 4px 0; border: 1px solid transparent; background: transparent; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-#bar .modes button[aria-pressed="true"] { border-color: var(--accent); background: var(--raised); font-weight: 650; }
+#bar .modes button { flex: 1; min-width: 0; min-height: 38px; padding: 4px 0; border: 0; border-radius: 9px; background: transparent;
+  color: var(--quiet); font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#bar .modes button[aria-pressed="true"] { background: color-mix(in srgb, var(--accent) 22%, var(--card)); color: var(--text); font-weight: 650; box-shadow: var(--shadow); }
 #bar .ask { border: 1px solid var(--accent); border-radius: 10px; padding: 10px 12px; margin-bottom: 8px; }
 #bar .ask .what { overflow-wrap: anywhere; }
 #bar .ask pre.input { max-height: 30vh; overflow: auto; font-size: 13px; margin: 6px 0 0; white-space: pre-wrap; }
@@ -367,10 +380,13 @@ body.with-bar #note { bottom: calc(var(--kb, 0px) + var(--bar-h, calc(104px + en
 #bar .side details .question { margin-top: 8px; }
 #bar .side .buttons { display: flex; justify-content: flex-end; margin-top: 8px; }
 #bar .side .buttons button { min-height: 44px; padding: 0 16px; }
-#bar .keys button { flex: 1; min-width: 0; padding: 6px 0; min-height: 44px; }
+/* Keycaps: a face and a lip, so they read as keys, not buttons. */
+#bar .keys button { flex: 1; min-width: 0; padding: 6px 0; min-height: 44px; background: var(--card); border: 1px solid var(--line);
+  border-bottom-width: 3px; border-radius: 8px; font: 600 14px ui-monospace, "SF Mono", Menlo, monospace; }
+#bar .keys button:active { border-bottom-width: 1px; transform: translateY(2px); filter: none; }
 /* Claude's questions, one at a time: a tab for each, its options as rows.
    Keys and replies would land in its menu: they wait until it is answered. */
-#bar.asking #say, #bar.asking .keys, #bar.asking #slash { display: none; }
+#bar.asking #say, #bar.asking .keys, #bar.asking .keys-line, #bar.asking #slash { display: none !important; }
 #bar .quiz .buttons button[data-answer=pass] { flex: none; }
 #bar .quiz .tabs { margin: 0 0 8px; }
 #bar .quiz .tabs .chip { min-height: 36px; border: 0; padding: 4px 12px; font-size: 13px; font-weight: 550; }
@@ -560,8 +576,8 @@ button.failed { border-color: var(--bad); color: var(--bad); background: color-m
 /* Over a pane's output, while more of it can be read. */
 .above { text-align: center; padding: 8px 0; }
 
-/* Close sits apart from the keys, in its tone. */
-#bar .keys button.close { flex: none; margin-left: 10px; padding: 6px 12px; color: var(--bad); background: transparent; }
+/* A menu item that loses something, in its tone. */
+.menu-list button.danger { color: var(--bad); }
 
 /* The text a button asks for. */
 /* High on the screen: the keyboard takes its lower half. */

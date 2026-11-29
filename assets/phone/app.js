@@ -679,7 +679,7 @@ async function pane(p, s, id) {
   // (Claude, Cursor) gerdr's list of them shows the same way.
   listFor = { pane: id, models: d.models || [], model_id: d.model_id, efforts: (d.efforts || []).map((e) => ({ id: e, name: e })), effort: d.effort };
   if (listOpen && listOpen.pane !== id) listOpen = null;
-  const opener = (cls, label, attr) => `<button type="button" class="${cls}" ${attr} aria-label="${cls === "model" ? "Model" : "Effort"}">${esc(label)}</button>`;
+  const opener = (cls, label, attr) => `<button type="button" class="quiet-chip ${cls}" ${attr} aria-label="${cls === "model" ? "Model" : "Effort"}"><span class="cut">${esc(label)}</span><span aria-hidden="true">▾</span></button>`;
   const model = (d.models?.length ? opener("model", d.model || "Model", `data-list="model"`) : "")
     + (d.menu && !d.models?.length ? opener("model", d.model || "Model", "data-model-menu") : "")
     + (d.efforts?.length ? opener("effort", d.effort || "Effort", `data-list="effort"`) : "")
@@ -687,7 +687,7 @@ async function pane(p, s, id) {
   // How full its context is, as gerdr's chat head says it.
   const context = d.context ? `<span class="context">${esc(d.context)}</span>` : "";
   // Compact: the agent's own /compact (Cursor's /summarize), as gerdr's chat has.
-  const compact = d.compact ? `<button type="button" class="compact" data-compact>Compact</button>` : "";
+  const compact = d.compact ? `<button type="button" class="quiet-chip compact" data-compact>Compact</button>` : "";
   const modes = group || model || context || compact ? `<div class="modes-row">${group}${context}${compact}${model}</div>` : "";
   // Its ⋯ menu: Chat or Screen, in reach however long the chat; then its side
   // questions by what they ask, the latest first, each opening its card again.
@@ -695,23 +695,35 @@ async function pane(p, s, id) {
     ? `<button type="button" data-view="screen">Show screen</button>` : `<button type="button" data-view="chat">Show chat</button>`;
   const sideItems = !d.sides?.length ? "" : `<div class="quiet small">Side questions</div>${d.sides.slice().reverse().map((x) =>
     `<button type="button" class="side-pick" data-show-side="${x.at}" data-last="${d.sides.at(-1).at}">${esc(x.question)}</button>`).join("")}`;
-  const headMenu = viewItem || sideItems ? `<details class="menu"><summary aria-label="More">⋯</summary><div class="menu-list">
-    ${viewItem}${sideItems}</div></details>` : "";
+  // Close, rare and losing its tab, last: out of the thumb's way in the bar.
+  const closeItem = s ? `<button type="button" data-key="close" class="danger">Close tab</button>` : "";
+  const headMenu = viewItem || sideItems || closeItem ? `<details class="menu"><summary aria-label="More">⋯</summary><div class="menu-list">
+    ${viewItem}${sideItems}${closeItem}</div></details>` : "";
   return { title: d.title ? `${d.label} · ${d.title}` : d.label, back: s ? href("f", p, s) : "#/", headMenu, html: `${above}${asChat ? `<div class="chat">${chatHtml(d.chat)}${working}</div>`
       : `<div class="term-box"><pre class="term">${text}</pre>${working}</div>`}`, pane: true, since,
-    said: d.said || [], ask, askId: a?.ask || "", asking: !!a?.questions?.length, suggestion: d.suggestion || "",
+    screen: !asChat, said: d.said || [], ask, askId: a?.ask || "", asking: !!a?.questions?.length, suggestion: d.suggestion || "",
     modes, modesKey: JSON.stringify([d.modes, d.mode, d.models, d.model, d.model_id, d.menu, d.context, d.efforts, d.effort, d.effort_menu, d.compact]),
     picker: d.picker || listMenu(), pickerKey: JSON.stringify(d.picker || listMenu()),
     sides: sideCard(id, d.sides),
-    bar: `<div id="picker"></div><div id="asked"></div><div id="sides"></div><button type="button" id="suggest" hidden></button><div id="files" hidden></div><form id="say"><ul id="slash" hidden></ul><textarea id="line" rows="1" enterkeyhint="enter" autocomplete="off" aria-label="Reply to the agent" placeholder="Reply to the agent"></textarea>
-      <button type="button" id="attach" aria-label="Attach files">Attach</button><input type="file" id="attachFile" multiple hidden>
-      <button>Send</button></form>${modes}
-      <div class="keys">${KEYS.map(([k, l, name]) => `<button data-key="${k}" aria-label="${name}">${l}</button>`).join("")}
-        ${s ? `<button data-key="close" class="close" title="Close its tab, as on the desktop">Close</button>` : ""}</div>` };
+    bar: `<div id="picker"></div><div id="asked"></div><div id="sides"></div><button type="button" id="suggest" hidden></button><div id="files" hidden></div><form id="say"><ul id="slash" hidden></ul>
+      <button type="button" id="attach" class="icon" aria-label="Attach files"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11.5l-7.8 7.8a5 5 0 0 1-7.1-7.1l8.2-8.2a3.3 3.3 0 0 1 4.7 4.7l-8.2 8.2a1.7 1.7 0 0 1-2.4-2.4L15 6.9"/></svg></button><input type="file" id="attachFile" multiple hidden><textarea id="line" rows="1" enterkeyhint="enter" autocomplete="off" aria-label="Reply to the agent" placeholder="Reply to the agent"></textarea>
+      <button id="send" aria-label="Send"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M5.5 11.5L12 5l6.5 6.5"/></svg></button></form>${modes}
+      <div class="keys-line"><button type="button" class="quiet-chip" data-keys-toggle aria-expanded="${keysOpen()}" aria-controls="keys">Keys</button></div>
+      <div class="keys" id="keys">${KEYS.map(([k, l, name]) => `<button data-key="${k}" aria-label="${name}">${l}</button>`).join("")}</div>` };
 }
 
 // Chat or Screen: the viewer's pick, for every agent page.
 const paneView = () => { try { return localStorage.getItem("paneView") || "chat"; } catch { return "chat"; } };
+// The keys for its screen's menus: shown in Screen view once asked for, then kept.
+const keysOpen = () => { try { return localStorage.getItem("paneKeys") === "open"; } catch { return false; } };
+document.addEventListener("click", (e) => {
+  const b = e.target.closest("button[data-keys-toggle]");
+  if (!b) return;
+  const open = !bar.classList.contains("keys-open");
+  bar.classList.toggle("keys-open", open);
+  b.setAttribute("aria-expanded", open);
+  try { localStorage.setItem("paneKeys", open ? "open" : "shut"); } catch {}
+});
 // A step's output, its end only when long.
 const outHtml = (out) => !out ? "" : `<pre class="out${out.failed ? " failed" : ""}">${
   out.cut ? `<span class="quiet">… ${out.cut} characters before this\n</span>` : ""}${esc(out.text)}</pre>`;
@@ -1011,6 +1023,7 @@ async function render(fresh, force, keepBottom) {
     if (v.back) back.href = v.back;
     // The page's ⋯ menu sits in the head, in reach however far it scrolls;
     // redrawn only when it changes, so an open one stays open.
+    bar.classList.toggle("on-screen", !!v.screen);
     if (headMenu.dataset.key !== (v.headMenu || "")) {
       headMenu.innerHTML = v.headMenu || "";
       headMenu.dataset.key = v.headMenu || "";
@@ -1021,6 +1034,7 @@ async function render(fresh, force, keepBottom) {
       document.body.classList.toggle("with-bar", !!v.bar);
       barFor = hash;
       bar.dataset.modes = v.modesKey || "";
+      bar.classList.toggle("keys-open", keysOpen());
       filesShow();
     }
     // The rest of the bar keeps what is typed; the agent's modes follow its screen.
@@ -1360,7 +1374,7 @@ async function addFile(file) {
   filesShow();
 }
 document.addEventListener("click", (e) => {
-  if (e.target.id === "attach") document.getElementById("attachFile")?.click();
+  if (e.target.closest?.("#attach")) document.getElementById("attachFile")?.click();
   const chip = e.target.closest?.("[data-unattach]");
   if (chip) {
     attachedHere().splice(Number(chip.dataset.unattach), 1);
