@@ -142,11 +142,16 @@ pub fn build(feature: &Feature, data: &Path, author: &str, now: u64) -> Record {
                 .collect()
         })
         .unwrap_or_default();
-    let verify_failures = (feature.verify_fixes.iter())
-        .flat_map(|v| &v.failures)
-        .chain(feature.verify.iter().flat_map(|v| &v.failures))
-        .map(|f| cap(f))
-        .collect();
+    // Features from before `verify_failed` have only the rounds' and the last run's.
+    let mut verify_failures: Vec<String> = Vec::new();
+    let failed = (feature.verify_failed.iter())
+        .chain(feature.verify_fixes.iter().flat_map(|v| &v.failures))
+        .chain(feature.verify.iter().flat_map(|v| &v.failures));
+    for f in failed.map(|f| cap(f)) {
+        if !verify_failures.contains(&f) {
+            verify_failures.push(f);
+        }
+    }
     let verify_checks = (feature.verify.iter().flat_map(|v| &v.checks))
         .map(|c| match &c.outcome {
             Some(o) => cap(&format!("{}: {} in {} s", c.command, o.how(), o.secs)),
@@ -294,8 +299,11 @@ mod tests {
                     ..CheckRun::default()
                 },
             ],
+            failures: vec!["test_b failed".into()],
             ..VerifyRun::default()
         });
+        // Run 1 failed and a run again replaced it; the last one's are kept once.
+        f.verify_failed = vec!["test_a failed".into(), "test_b failed".into()];
         let data = t.0.join("data");
         std::fs::create_dir_all(&data).unwrap();
         std::fs::write(data.join("build.md"), "- did a\nBlocked: no test DB\n").unwrap();
@@ -338,6 +346,7 @@ mod tests {
                 "ruff check: did not end"
             ]
         );
+        assert_eq!(r.verify_failures, ["test_a failed", "test_b failed"]);
         let json = serde_json::to_string(&r).unwrap();
         assert!(json.contains("\"state\":\"dismissed\""), "{json}");
     }

@@ -91,6 +91,7 @@ pub(crate) fn feature(slug: &str, repos: Vec<Repo>, done: usize) -> Feature {
         fix_round: None,
         last_fix_round: None,
         verify_fixes: Vec::new(),
+        verify_failed: Vec::new(),
         fix_asked: Default::default(),
         comment_fixes: Vec::new(),
         ran_once: Default::default(),

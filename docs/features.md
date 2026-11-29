@@ -325,7 +325,7 @@ the home repository, under `.gerdr/features/<slug>/`: its brief, its
 decision log (what an ADR's `Source: <slug> D<n>` line points to) and
 `record.json` (who built it, when each stage was marked, the findings and
 how they were decided, review comments, fix rounds, Manual test failures,
-Blocked notes, Verify failures, and the checks Verify's last run ran with
+Blocked notes, what each failed Verify run failed on, and the checks Verify's last run ran with
 how long each took). No prompts, logs or chats: those stay yours. A
 squash carries it in its commit, and Ship ticks pushing the base to origin from the start, so teammates get it. A pull request gets one commit,
 "Record the feature for the team", before it is pushed, so it is reviewed

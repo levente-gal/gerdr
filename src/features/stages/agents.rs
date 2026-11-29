@@ -2155,7 +2155,7 @@ impl Gerdr {
         if !moved && let Some(pane) = (run.pane.clone()).filter(|p| self.pane_there(p)) {
             return self.focus_agent(&agents::AgentKey::Herdr(pane));
         }
-        if let Some(why) = self.checks_refusal(project, slug) {
+        if let Some(why) = self.prompt_refusal(project, slug, stage) {
             return self.show_warning(why);
         }
         let line = command_line(
@@ -2268,7 +2268,7 @@ impl Gerdr {
             let title = &feature.title;
             return self.show_warning(format!("\u{201c}{title}\u{201d} isn't open"));
         }
-        if let Some(why) = self.checks_refusal(project, slug) {
+        if let Some(why) = self.prompt_refusal(project, slug, stage) {
             return self.show_warning(why);
         }
         let pane = (run.pane.clone()).filter(|p| self.pane_there(p));
@@ -2583,7 +2583,7 @@ impl Gerdr {
         };
         // A new tab's agent is told as it starts. One already waiting is told
         // once its run is new; checks running on the code hold off both.
-        let refused = self.checks_refusal(project, slug);
+        let refused = self.prompt_refusal(project, slug, stage);
         let at_once = waiting.is_none() && refused.is_none();
         let started = with_picks(&feature, stage, &agent, &base);
         let mut dirs = feature.agent_dirs_for(&base, &data);
