@@ -144,9 +144,21 @@ pub struct RepoCheck {
     /// Merged: the commits of its base here that origin's base lacks, as
     /// last fetched; none when that couldn't be read.
     pub unpushed: Option<usize>,
+    /// It holds the team's record of the feature (`record::home_repo`): its
+    /// base is pushed after the squash from the start, or the teammates'
+    /// retros never see the record.
+    pub records: bool,
 }
 
 impl RepoCheck {
+    /// What it does until a tick says otherwise.
+    pub fn plan(&self) -> RepoPlan {
+        RepoPlan {
+            push_base: self.records,
+            ..RepoPlan::new(self.route)
+        }
+    }
+
     /// Why `step` can't run, if so.
     pub fn why_not(&self, step: ShipStep) -> Option<&str> {
         match step {
@@ -250,7 +262,7 @@ pub fn step_done(feature: &Feature, repo: &RepoCheck, step: ShipStep) -> Option<
 
 /// What `repo` of `feature` does, by the page's ticks.
 pub fn repo_plan(feature: &Feature, repo: &RepoCheck) -> RepoPlan {
-    feature.ship_plan.repo(&repo.key, repo.route)
+    (feature.ship_plan.repos.get(&repo.key).cloned()).unwrap_or_else(|| repo.plan())
 }
 
 /// What `feature`'s ticks ask, as `check` found it. Runs nothing: the page
@@ -786,6 +798,7 @@ fn check(feature: &Feature, reading: &Result<Reading, String>, modes: &Modes) ->
         ));
     }
     let branch = feature.branch();
+    let home = super::record::home_repo(feature);
     for repo in feature.touched() {
         let commits = reading.commits.get(&repo.key()).copied().unwrap_or(0);
         if commits == 0 {
@@ -821,6 +834,7 @@ fn check(feature: &Feature, reading: &Result<Reading, String>, modes: &Modes) ->
             pushed: tracking(repo, &branch),
             reattach,
             unpushed: merged.then(|| unpushed(repo)).flatten(),
+            records: home.as_deref() == Some(repo.key().as_str()),
         });
     }
     out
@@ -2232,6 +2246,28 @@ esac
     }
 
     #[test]
+    fn a_team_records_home_pushes_its_base_from_the_start() {
+        let repo = |records: bool| RepoCheck {
+            key: "api".into(),
+            base: "main".into(),
+            tree: PathBuf::from("/m"),
+            commits: 1,
+            route: Route::Merge,
+            no_origin: None,
+            no_merge: None,
+            merged: false,
+            head: None,
+            pushed: None,
+            reattach: false,
+            unpushed: None,
+            records,
+        };
+        assert!(repo(true).plan().ticked(ShipStep::PushBase));
+        assert!(!repo(false).plan().ticked(ShipStep::PushBase));
+        assert!(repo(true).plan().ticked(ShipStep::Merge));
+    }
+
+    #[test]
     fn one_repository_ships_as_a_pull_request_and_again_keeps_it() {
         let t = Temp::new();
         let mut f = feature_over(&t, &["api"], &[]);
@@ -3200,6 +3236,7 @@ esac
             pushed: None,
             reattach: false,
             unpushed: None,
+            records: false,
         };
         assert!(check(squash_blocker(&f.repos[0], &f.branch(), &f.branch())).pulls_base());
         assert_eq!(pull_base(&f.repos[0]), Ok(1));
@@ -3436,6 +3473,7 @@ esac
             pushed: pushed.map(str::to_owned),
             reattach: false,
             unpushed: None,
+            records: false,
         };
         assert!(step_done(&f, &repo("a", Some("a")), ShipStep::Push).is_some());
         assert!(step_done(&f, &repo("b", Some("a")), ShipStep::Push).is_none());

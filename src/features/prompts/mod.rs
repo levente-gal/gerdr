@@ -9,7 +9,7 @@ pub mod render;
 /// version: bumped when its text changes meaning.
 pub fn builtin(name: &str) -> Option<(&'static str, u32)> {
     Some(match name {
-        "discover" => (include_str!("../../../assets/prompts/discover.md"), 10),
+        "discover" => (include_str!("../../../assets/prompts/discover.md"), 11),
         "plan" => (include_str!("../../../assets/prompts/plan.md"), 6),
         "plan-review" => (include_str!("../../../assets/prompts/plan-review.md"), 3),
         "plan-review-back" => (
@@ -32,7 +32,7 @@ pub fn builtin(name: &str) -> Option<(&'static str, u32)> {
         "rules" => (include_str!("../../../assets/prompts/rules.md"), 1),
         "repos" => (include_str!("../../../assets/prompts/repos.md"), 7),
         "memory" => (include_str!("../../../assets/prompts/memory.md"), 1),
-        "skills" => (include_str!("../../../assets/prompts/skills.md"), 2),
+        "skills" => (include_str!("../../../assets/prompts/skills.md"), 3),
         "decisions" => (include_str!("../../../assets/prompts/decisions.md"), 2),
         "research" => (include_str!("../../../assets/prompts/research.md"), 1),
         "summary" => (include_str!("../../../assets/prompts/summary.md"), 2),
@@ -41,8 +41,8 @@ pub fn builtin(name: &str) -> Option<(&'static str, u32)> {
         "sandbox-fix" => (include_str!("../../../assets/prompts/sandbox-fix.md"), 1),
         "ship-fix" => (include_str!("../../../assets/prompts/ship-fix.md"), 1),
         "retro" => (include_str!("../../../assets/prompts/retro.md"), 4),
-        "proposal" => (include_str!("../../../assets/prompts/proposal.md"), 1),
-        "retro-across" => (include_str!("../../../assets/prompts/retro-across.md"), 2),
+        "proposal" => (include_str!("../../../assets/prompts/proposal.md"), 2),
+        "retro-across" => (include_str!("../../../assets/prompts/retro-across.md"), 3),
         "architecture" => (include_str!("../../../assets/prompts/architecture.md"), 2),
         "method" => (include_str!("../../../assets/prompts/method.md"), 1),
         _ => return None,
@@ -188,7 +188,7 @@ mod tests {
         );
         let some = render_builtin("discover", &v).unwrap();
         assert!(
-            some.contains(grilling) && some.contains("Read one when you reach"),
+            some.contains(grilling) && some.contains("Read every one of them now"),
             "{some}"
         );
     }

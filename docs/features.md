@@ -320,7 +320,8 @@ the home repository, under `.gerdr/features/<slug>/`: its brief and
 `record.json` (who built it, when each stage was marked, the findings and
 how they were decided, review comments, fix rounds, Manual test failures,
 Blocked notes, Verify failures). No prompts, logs or chats: those stay
-yours. A squash carries it in its commit. A pull request gets one commit,
+yours. A squash carries it in its commit, and Ship ticks pushing the base
+to origin from the start, so teammates get it. A pull request gets one commit,
 "Record the feature for the team", before it is pushed, so it is reviewed
 with the rest.
 
@@ -333,8 +334,8 @@ Acceptance criteria and Evidence.
 
 - **Retro across features** reads the team's feature records shipped since
   the last one, newest first, at most 10 (the first run reads the last 5),
-  and proposes what keeps going wrong in two or more of them. It is greyed
-  while no record is new.
+  and proposes what keeps going wrong in two or more of them. With fewer
+  than two new records it doesn't start, and says why.
 - **Architecture review** reads the whole codebase for where its design
   makes the next features cost more than they should: shallow modules,
   seams in the wrong place, duplication a deeper module would absorb. Any
@@ -342,14 +343,16 @@ Acceptance criteria and Evidence.
   `owner`'s inbox shows "Architecture review due", with Start. Dismissed, it
   stays away for one period. Nothing starts on its own.
 
-Neither may change code. When its agent changed files all the same, the
+Each is given the team's open issues with the ready label, and leaves out
+a proposal one of them already covers. Neither may change code. When its agent changed files all the same, the
 review of its proposals says which. You review the proposals as you review a
 brief, and send them back with comments if you like. Approved:
 
 - **File issues** files one issue per proposal with the ready label, then
   an **umbrella issue** (`gerdr-retro` or `gerdr-architecture`) assigned to
   you, listing what the run read and the issues it filed. The newest
-  umbrella says when the next run starts from, or falls due.
+  umbrella says when the next run starts from, or falls due. The inbox
+  doesn't list umbrellas: they are a record, not work.
 - **Make feature** opens the New feature dialog with one proposal as
   its brief.
 

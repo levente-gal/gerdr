@@ -22,7 +22,8 @@ Your job: find out with the user what this feature is, then write its brief.
 {{else}}
 1. Start by asking the user what they want from this feature, then wait for
    their answer. The title is all you know so far. Your first message is that
-   question: do not read code, search or use any tool before they reply.
+   question: besides any skill files named above, do not read code, search
+   or use any tool before they reply.
 {{/if}}
 2. Interview the user from their answers, about the outcome they want, who
    it is for, what is in and out of scope, and how they will know it works.

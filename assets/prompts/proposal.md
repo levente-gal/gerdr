@@ -25,3 +25,9 @@ rounds ("fix round 2"), criteria that failed (`AC-4`), files and lines.
 Number them in order of what they are worth. Once the user approves them,
 each becomes an issue on the team's tracker for anyone to start, or they
 all become one feature.
+{{#if proposal.open}}
+
+The team's open issues, ready for anyone to start, are listed in
+{{proposal.open}}. Read it before you write: leave out a proposal one of
+them already covers, and name that issue in the chat instead.
+{{/if}}

@@ -315,14 +315,10 @@ impl Features {
             .and_then(|p| p.last.as_ref())
             .and_then(|p| p.ship.as_ref())
             .and_then(|c| c.repos.iter().find(|r| r.key == repo))?
-            .route;
+            .plan();
         let feature = self.feature_mut(project, slug)?;
         let plans = &mut feature.ship_plan.repos;
-        Some(
-            plans
-                .entry(repo.to_owned())
-                .or_insert_with(|| feature::RepoPlan::new(default)),
-        )
+        Some(plans.entry(repo.to_owned()).or_insert(default))
     }
 
     /// Row `row` of the Ship page takes the keyboard, and is what a click

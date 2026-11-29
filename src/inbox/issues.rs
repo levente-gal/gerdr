@@ -72,6 +72,15 @@ pub struct Issue {
     pub place: String,
 }
 
+impl Issue {
+    /// Whether it is the umbrella issue of a project run: the run's record
+    /// for the team, nothing to work on.
+    pub fn umbrella(&self) -> bool {
+        use crate::inbox::tracker::{ARCHITECTURE_LABEL, RETRO_LABEL};
+        (self.labels.iter()).any(|l| l == RETRO_LABEL || l == ARCHITECTURE_LABEL)
+    }
+}
+
 /// A GitHub repository to read the issues of.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct GhRepo {
@@ -408,6 +417,7 @@ pub(crate) fn gh_issues(host: &str, slug: &str, found: Vec<GhIssue>) -> Vec<Issu
             updated: issue.updated_at,
             place: slug.to_owned(),
         })
+        .filter(|issue| !issue.umbrella())
         .collect()
 }
 
@@ -813,6 +823,7 @@ pub fn parse_linear(json: &str) -> Result<Vec<Issue>, String> {
         .nodes
         .into_iter()
         .map(LinearIssue::issue)
+        .filter(|issue| !issue.umbrella())
         .collect())
 }
 
@@ -849,6 +860,7 @@ pub fn parse_linear_issues(json: &str) -> Result<Vec<Issue>, String> {
         .nodes
         .into_iter()
         .map(LinearIssue::issue)
+        .filter(|issue| !issue.umbrella())
         .collect())
 }
 
@@ -873,6 +885,23 @@ pub fn linear_data<T: serde::de::DeserializeOwned>(json: &str) -> Result<T, Stri
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_runs_umbrella_issue_is_no_work_to_list() {
+        let json = r#"[
+            {"number": 7, "title": "Architecture review 2026-11-29", "url": "u7",
+             "updatedAt": "", "state": "OPEN", "labels": [{"name": "gerdr-architecture"}]},
+            {"number": 8, "title": "Retro across features 2026-11-29", "url": "u8",
+             "updatedAt": "", "state": "OPEN", "labels": [{"name": "gerdr-retro"}]},
+            {"number": 5, "title": "Deepen the count module", "url": "u5",
+             "updatedAt": "", "state": "OPEN", "labels": [{"name": "ready-for-agent"}]}
+        ]"#;
+        let issues = parse_gh_issues("github.com", "o/tally", json).unwrap();
+        assert_eq!(
+            issues.iter().map(|i| i.key.as_str()).collect::<Vec<_>>(),
+            ["#5"]
+        );
+    }
 
     #[test]
     fn gh_issues_are_read_from_its_json() {

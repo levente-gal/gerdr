@@ -185,6 +185,19 @@ pub(crate) fn path(id: u64) -> PathBuf {
 }
 
 /// Their review comments.
+/// Where run `id` keeps the team's open issues ready to start, as it
+/// began, for its agent not to propose them again.
+pub(crate) fn open_path(id: u64) -> PathBuf {
+    dir(id).join("open-issues.md")
+}
+
+/// `issues`, a line each: key and title.
+fn open_list(issues: &[crate::inbox::issues::Issue]) -> String {
+    (issues.iter())
+        .map(|i| format!("- {} {}\n", i.key, i.title))
+        .collect()
+}
+
 pub(crate) fn comments_path(id: u64) -> PathBuf {
     dir(id).join(COMMENTS)
 }
@@ -398,12 +411,23 @@ fn prepare(
     home: PathBuf,
     linear: Option<crate::config::Linear>,
 ) -> Result<Run, String> {
-    crate::projects::team::read(&home)?.ok_or_else(|| {
+    let team = crate::projects::team::read(&home)?.ok_or_else(|| {
         format!(
             "{} needs the team's settings (.gerdr/team.toml)",
             kind.what()
         )
     })?;
+    let conn = Conn {
+        tracker: &team.tracker,
+        root: &home,
+        linear: linear.as_ref(),
+    };
+    // Best effort: a tracker that can't be read now leaves the list out,
+    // and filing says what is wrong with it later.
+    let open = conn.ready(&team.ready_label).unwrap_or_else(|err| {
+        tracing::warn!("no open issues for {}: {err}", kind.what());
+        Vec::new()
+    });
     let id = crate::feature::now();
     let before = status(&home)?;
     let run = Run {
@@ -426,6 +450,11 @@ fn prepare(
         RunKind::Architecture => run,
     };
     save(&run)?;
+    if !open.is_empty() {
+        let at = open_path(run.id);
+        std::fs::write(&at, open_list(&open))
+            .map_err(|e| format!("Couldn't write {}: {e}", at.display()))?;
+    }
     Ok(run)
 }
 
@@ -452,6 +481,14 @@ fn read_records(mut run: Run, linear: Option<crate::config::Linear>) -> Result<R
             .collect(),
         cutoff,
     );
+    // A pattern needs two features to repeat in: with one, the agent can
+    // only say so.
+    if let [one] = picked.as_slice() {
+        return Err(format!(
+            "A retro across features looks for what repeats, so it needs two features shipped \
+             since the last one; only {one} has"
+        ));
+    }
     if picked.is_empty() {
         return Err(match last {
             Some(l) => format!(
@@ -624,6 +661,13 @@ impl Gerdr {
                 sent.map(|p| p.display().to_string()).unwrap_or_default(),
             ),
             ("proposal.path", path(run.id).display().to_string()),
+            (
+                "proposal.open",
+                Some(open_path(run.id))
+                    .filter(|p| p.is_file())
+                    .map(|p| p.display().to_string())
+                    .unwrap_or_default(),
+            ),
         ]
         .into_iter()
         .map(|(k, v)| (k.to_owned(), v))

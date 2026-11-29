@@ -690,11 +690,6 @@ impl ShipPlan {
     pub fn is_empty(&self) -> bool {
         *self == Self::default()
     }
-
-    /// What repository `key` does, `default` being its route without a pick.
-    pub fn repo(&self, key: &str, default: Route) -> RepoPlan {
-        (self.repos.get(key).cloned()).unwrap_or_else(|| RepoPlan::new(default))
-    }
 }
 
 /// Whether a record of step `a` is one of step `b`: either route's push of

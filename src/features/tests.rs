@@ -350,6 +350,7 @@ fn check(blockers: &[&str], repos: &[&str], notes: &[&str]) -> Option<ShipCheck>
         pushed: None,
         reattach: false,
         unpushed: None,
+        records: false,
     };
     Some(ShipCheck {
         blockers: blockers.iter().map(|b| (*b).to_owned()).collect(),

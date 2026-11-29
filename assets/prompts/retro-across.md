@@ -44,3 +44,4 @@ If nothing repeats, say so in the chat and write no file.
 
 When you're done, say in a few lines what you propose, and tell the user to
 review it from the Features menu (Review retro across features).
+{{> skills}}
