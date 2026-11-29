@@ -29,10 +29,10 @@ use crate::{
         self, Detail, InboxItem, ItemAction, ItemId, Listing, Outcome, PaneText, Panel, Section,
         Target,
     },
-    inbox_sources::{self, Sources},
-    inbox_store::{self, InboxFile, Todo, TodoId, Triage},
+    inbox::sources::{self, Sources},
+    inbox::store::{self, InboxFile, Todo, TodoId, Triage},
     input::Overlay,
-    issues::{self, GhRepo, IssuesRead, TicketRepo},
+    inbox::issues::{self, GhRepo, IssuesRead, TicketRepo},
     ui::menu::MenuAction,
     services::{self, ServiceErrorKey},
     ui::toast::{Level, ToastHit},
@@ -87,7 +87,7 @@ impl crate::inbox::Inbox {
     fn file_mut(&mut self, project: Option<&str>) -> Option<&mut InboxFile> {
         let id = project?.to_owned();
         if self.store.as_ref().is_none_or(|(p, _)| *p != id) {
-            let file = inbox_store::load(None, &id);
+            let file = store::load(None, &id);
             self.store = Some((id, file));
         }
         self.store.as_mut().map(|(_, file)| file)
@@ -104,8 +104,8 @@ impl crate::inbox::Inbox {
         let Some((id, file)) = self.store.as_mut() else {
             return;
         };
-        inbox_store::prune(file, crate::sys::clock::now_secs());
-        if let Err(err) = inbox_store::save(None, id, file) {
+        store::prune(file, crate::sys::clock::now_secs());
+        if let Err(err) = store::save(None, id, file) {
             tracing::warn!("inbox of {id}: {err}");
         }
     }
@@ -150,9 +150,9 @@ impl crate::inbox::Inbox {
                 }
             }
             _ => {
-                let mut file = inbox_store::load(None, project);
+                let mut file = store::load(None, project);
                 if change(&mut file)
-                    && let Err(err) = inbox_store::save(None, project, &file)
+                    && let Err(err) = store::save(None, project, &file)
                 {
                     tracing::warn!("inbox of {project}: {err}");
                 }
@@ -220,7 +220,7 @@ impl Gerdr {
         let Some(file) = self.inbox.file(self.project.as_deref()) else {
             return false;
         };
-        inbox_sources::agent_fingerprint(
+        sources::agent_fingerprint(
             view,
             &self.session.agents,
             &self.cursor.chats,
@@ -258,7 +258,7 @@ impl Gerdr {
                 changed = true;
             }
         }
-        inbox_store::prune(file, now);
+        store::prune(file, now);
         if changed || file.triage.len() != before {
             self.inbox.save_file();
         }
@@ -285,7 +285,7 @@ impl Gerdr {
                     .project(&group.project)
                     .map_or_else(|| group.project.clone(), |p| p.name.clone()),
             };
-            inbox_sources::ServiceItem {
+            sources::ServiceItem {
                 group: group.clone(),
                 workspace,
                 place,
@@ -312,7 +312,7 @@ impl Gerdr {
         let gates: Vec<_> = self
             .waiting_gates()
             .into_iter()
-            .map(|gate| inbox_sources::GateItem {
+            .map(|gate| sources::GateItem {
                 project: self
                     .projects
                     .project(&gate.project)
@@ -320,7 +320,7 @@ impl Gerdr {
                 gate,
             })
             .collect();
-        inbox_sources::collect(&Sources {
+        sources::collect(&Sources {
             workspaces,
             dirs: &dirs,
             records: &records,
@@ -584,7 +584,7 @@ impl Gerdr {
                 let (until, text) = match action {
                     ItemAction::Snooze => (Some(now + SNOOZE), "Snoozed for an hour"),
                     ItemAction::SnoozeLong => (
-                        Some(inbox_store::tomorrow_morning(now)),
+                        Some(store::tomorrow_morning(now)),
                         "Snoozed until tomorrow morning",
                     ),
                     // A due run comes back a period later, not when it changes.
@@ -899,7 +899,7 @@ impl Gerdr {
         let read = self.loop_handle.insert_source(rx, |event, _, state| {
             if let channel::Event::Msg(read) = event {
                 let issues = &mut state.inbox.issues;
-                issues.last = inbox_sources::merge_issues(&issues.last, read);
+                issues.last = sources::merge_issues(&issues.last, read);
                 issues.at = Some(Instant::now());
                 issues.pending = false;
             }

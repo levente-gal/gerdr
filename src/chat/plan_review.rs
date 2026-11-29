@@ -34,7 +34,7 @@ const KEEP: Duration = Duration::from_secs(30 * 24 * 3600);
 /// The key of plan item `item_id`'s review: stable between builds, as its
 /// files are named by it.
 pub fn key(item_id: &str) -> u64 {
-    crate::inbox_sources::fnv1a(item_id.as_bytes())
+    crate::inbox::sources::fnv1a(item_id.as_bytes())
 }
 
 /// Where chat plans' snapshots and comments are kept.

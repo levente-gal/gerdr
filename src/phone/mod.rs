@@ -34,7 +34,7 @@ use crate::{
     feature_agents::{self, Gate},
     feature_workspace::feature_on,
     herdr::{self, AgentInfo, AgentStatus, Herdr, WorkspaceInfo},
-    inbox_sources,
+    inbox::sources,
     integrations::{self, ModelSwitch},
     text::markdown_html, projects::{self, Project, WorkspaceRecord},
     stats_panel::chat_and_screen,
@@ -1208,7 +1208,7 @@ fn summary(
             since,
             kind,
         };
-        let (title, next, _) = inbox_sources::gate_words(&gate);
+        let (title, next, _) = sources::gate_words(&gate);
         json!({ "title": title, "next": next, "since": since })
     });
     let last = f.history.last();

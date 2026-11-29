@@ -322,7 +322,7 @@ pub struct Project {
     /// Repositories that hold only tickets: their issues assigned to the
     /// user show in the inbox's Tickets, in the order of their board.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub tickets: Vec<crate::issues::TicketRepo>,
+    pub tickets: Vec<crate::inbox::issues::TicketRepo>,
     /// How features are made in it (see `feature`).
     #[serde(default, skip_serializing_if = "Workflow::is_empty")]
     pub workflow: Workflow,

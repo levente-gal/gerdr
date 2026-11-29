@@ -16,7 +16,7 @@ use smithay::{
 use crate::{
     Action, Gerdr, WorkspaceKind,
     chrome::{self, MenuRow, MenuView, Rect, ReposButton, ThemeMode},
-    inbox_store,
+    inbox::store,
     layout::{Dir, Side},
     ui::rename::RenameTarget,
 };
@@ -214,9 +214,9 @@ pub enum MenuAction {
     /// with how it was triaged.
     InboxUndelete {
         project: String,
-        todo: inbox_store::Todo,
+        todo: store::Todo,
         at: usize,
-        triage: Option<inbox_store::Triage>,
+        triage: Option<store::Triage>,
     },
     /// A toast's "Undo" after a service's error was ignored, or ignored
     /// no more: put it back as it was.

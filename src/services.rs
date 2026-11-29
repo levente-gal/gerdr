@@ -39,7 +39,7 @@ use crate::{
     config::Services,
     herdr,
     inbox::Section,
-    inbox_sources, project_lock,
+    inbox::sources, project_lock,
     service_errors::ServiceError,
     service_watch::{self, Report, Service},
     test_runs,
@@ -873,7 +873,7 @@ impl Gerdr {
             .map(|g| (g.project.clone(), g.pane_id.clone(), g.fingerprint.clone()));
         let item = picked.as_ref().map(|(project, pane_id, fingerprint)| {
             self.see_service_error(project, pane_id, fingerprint);
-            inbox_sources::service_item_id(project, pane_id, fingerprint)
+            sources::service_item_id(project, pane_id, fingerprint)
         });
         self.open_inbox_on(Some(Section::Services), item);
     }

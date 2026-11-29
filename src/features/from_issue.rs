@@ -7,9 +7,9 @@
 use super::*;
 use crate::{
     inbox::{Detail, InboxItem, Target},
-    issues::{Issue, IssueSource},
+    inbox::issues::{Issue, IssueSource},
     team::Tracker,
-    tracker::{Conn, Text},
+    inbox::tracker::{Conn, Text},
 };
 
 impl Gerdr {

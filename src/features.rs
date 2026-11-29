@@ -425,7 +425,7 @@ pub(crate) enum Done {
     /// what failed, if anything did.
     RunFiled {
         id: u64,
-        filed: Vec<crate::tracker::Filed>,
+        filed: Vec<crate::inbox::tracker::Filed>,
         umbrella: Option<String>,
         failed: Option<String>,
     },
@@ -434,7 +434,7 @@ pub(crate) enum Done {
     RetroFiled {
         project: String,
         slug: String,
-        filed: Vec<crate::tracker::Filed>,
+        filed: Vec<crate::inbox::tracker::Filed>,
         failed: Option<String>,
     },
     /// An issue's text was read and, on the team's tracker, the issue
@@ -442,8 +442,8 @@ pub(crate) enum Done {
     IssueTaken {
         project: String,
         from: Option<PathBuf>,
-        issue: Box<crate::issues::Issue>,
-        result: Result<crate::tracker::Text, String>,
+        issue: Box<crate::inbox::issues::Issue>,
+        result: Result<crate::inbox::tracker::Text, String>,
     },
     /// How the pull requests under review stand on GitHub (see `pr_watch`).
     PrRead {

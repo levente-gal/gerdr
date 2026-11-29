@@ -19,8 +19,8 @@ use crate::{
     git::{GitStatus, InProgress, Worktree},
     herdr::{AgentInfo, AgentStatus},
     inbox::{Detail, InboxItem, ItemAction, ItemId, PaneText, Section, Target, Tone},
-    inbox_store::InboxFile,
-    issues::{Issue, IssueSource, IssuesRead, IssuesState, TicketRepo},
+    inbox::store::InboxFile,
+    inbox::issues::{Issue, IssueSource, IssuesRead, IssuesState, TicketRepo},
     services::ErrorGroup,
     test_runs::TestRun,
 };
@@ -1028,7 +1028,7 @@ mod tests {
         ci::{Check, CiRow},
         cursor_agents::ChatRow,
         git::Change,
-        inbox_store::{Todo, TodoId},
+        inbox::store::{Todo, TodoId},
     };
 
     /// Everything `Sources` borrows, owned.

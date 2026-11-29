@@ -256,7 +256,7 @@ impl Gerdr {
         &mut self,
         project: &str,
         slug: &str,
-        filed: Vec<crate::tracker::Filed>,
+        filed: Vec<crate::inbox::tracker::Filed>,
         failed: Option<String>,
     ) {
         let keys: Vec<String> = filed.iter().map(|f| f.key.clone()).collect();
@@ -517,13 +517,13 @@ pub(crate) fn file_proposals(
     linear: Option<&crate::config::Linear>,
     proposals: &[Proposal],
     footer: &str,
-) -> (Vec<crate::tracker::Filed>, Option<String>) {
+) -> (Vec<crate::inbox::tracker::Filed>, Option<String>) {
     let team = match crate::team::read(home) {
         Ok(Some(team)) => team,
         Ok(None) => return (Vec::new(), Some("the project has no team settings".into())),
         Err(why) => return (Vec::new(), Some(why)),
     };
-    let conn = crate::tracker::Conn {
+    let conn = crate::inbox::tracker::Conn {
         tracker: &team.tracker,
         root: home,
         linear,

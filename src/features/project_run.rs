@@ -24,7 +24,7 @@ use super::*;
 use crate::git_ops::{self, Reach};
 use crate::{
     feature::proposals::{self, Proposal},
-    tracker::{ARCHITECTURE_LABEL, Conn, Filed, RETRO_LABEL},
+    inbox::tracker::{ARCHITECTURE_LABEL, Conn, Filed, RETRO_LABEL},
 };
 
 /// The proposals, in a run's folder.

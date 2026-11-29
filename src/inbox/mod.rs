@@ -31,6 +31,12 @@
 //! of them shows (`visible`, `order`), and the panel's keys, clicks and
 //! view. `inbox_panel` wires it into gerdr; `chrome::inbox` draws it.
 
+pub(crate) mod issues;
+pub(crate) mod panel;
+pub(crate) mod sources;
+pub(crate) mod store;
+pub(crate) mod tracker;
+
 use std::{
     cell::Cell,
     cmp::Reverse,
@@ -51,8 +57,8 @@ use crate::{
     ci::CiState,
     config, text::fuzzy,
     herdr::AgentStatus,
-    inbox_store::{InboxFile, TodoId, Triage},
-    issues::{IssueSource, IssuesRead, IssuesState, TicketRepo},
+    inbox::store::{InboxFile, TodoId, Triage},
+    inbox::issues::{IssueSource, IssuesRead, IssuesState, TicketRepo},
     ui::key_table::{self, Binding, alias},
     ui::scroll::{Bounds, Motion, Scroll},
     ui::text_field::{Edit, TextField},

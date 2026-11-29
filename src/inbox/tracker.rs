@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 
 use crate::{
     ci, config,
-    issues::{self, Issue},
+    inbox::issues::{self, Issue},
     team::Tracker,
 };
 
