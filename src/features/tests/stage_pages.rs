@@ -1088,9 +1088,14 @@ fn every_gate_decision_reads_in_its_tone() {
         ),
         ("Build stopped after milestone 1 of 3", CheckTone::Note),
         ("Shipping stopped: no gh", CheckTone::Blocker),
+        // Older records say it so.
         (
             "Plan refused: the agent changed the code in api",
             CheckTone::Failed,
+        ),
+        (
+            "Plan not taken: the agent changed the code in api",
+            CheckTone::Blocker,
         ),
         (
             "Build agent couldn't start: no coding agent CLI installed",

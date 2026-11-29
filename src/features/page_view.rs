@@ -836,6 +836,7 @@ pub(super) fn event_tone(what: &str) -> CheckTone {
         "code changed",
         "not done",
         "not read",
+        "not taken",
         "stopped",
         "stalled",
         "to do again",
