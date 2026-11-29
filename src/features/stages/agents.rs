@@ -2744,6 +2744,7 @@ impl Gerdr {
         self.conflicts_agents_tick(&project);
         self.own_agents_tick(&project);
         self.research_tick(&project);
+        self.idle_runs_tick(&project);
         let Some(all) = self.features.all.get(&project) else {
             return;
         };
@@ -2751,14 +2752,9 @@ impl Gerdr {
         // cloned only for the rare nudge.
         let runs: Vec<(String, Stage, StageRun)> = all
             .iter()
-            .filter(|f| f.status == Status::Open)
             .filter_map(|f| {
-                let stage = f.current()?;
-                needs(stage)?;
-                let run = f.runs.get(&stage)?;
-                // A Build run marked done before is back: its code changed.
-                (run.ready().is_none() || stage == Stage::Build)
-                    .then(|| (f.slug.clone(), stage, run.clone()))
+                let (stage, run) = watched_run(f)?;
+                Some((f.slug.clone(), stage, run.clone()))
             })
             .collect();
         let now = Instant::now();
@@ -3086,6 +3082,30 @@ impl Gerdr {
             Some(key) => self.agent_key_state(&key),
             None => (None, false),
         }
+    }
+
+    /// The runs of `project` the agent watch skips forget their tab once it
+    /// is gone for `STABLE`, so the page and the press see it gone alike.
+    /// One on a machine out of reach, or paused, is left as it is.
+    fn idle_runs_tick(&mut self, project: &str) {
+        let Some(all) = self.features.all.get(project) else {
+            return;
+        };
+        let idle = idle_panes(all);
+        let now = Instant::now();
+        let mut seen = BTreeMap::new();
+        for (slug, stage, pane) in idle {
+            if self.pane_out_of_reach(&pane) || self.pane_paused(&pane) || self.pane_there(&pane) {
+                continue;
+            }
+            let since = self.features.idle_gone.get(&pane).copied().unwrap_or(now);
+            if now.duration_since(since) >= STABLE {
+                self.forget_pane(project, &slug, stage);
+            } else {
+                seen.insert(pane, since);
+            }
+        }
+        self.features.idle_gone = seen;
     }
 
     /// The tab of `stage`'s agent of feature `slug` is gone: its run
@@ -3787,6 +3807,30 @@ fn sent_text(agent: &str, stage: Stage, model: Option<&str>) -> String {
     }
 }
 
+/// The run of `f` the agent watch follows: its current stage's, unless it
+/// is at its gate. A Build run marked done before is back: its code changed.
+fn watched_run(f: &Feature) -> Option<(Stage, &StageRun)> {
+    if f.status != Status::Open {
+        return None;
+    }
+    let stage = f.current()?;
+    needs(stage)?;
+    let run = f.runs.get(&stage)?;
+    (run.ready().is_none() || stage == Stage::Build).then_some((stage, run))
+}
+
+/// The tabs of the runs in `all` the agent watch skips, by slug and stage.
+fn idle_panes(all: &[Feature]) -> Vec<(String, Stage, String)> {
+    (all.iter())
+        .flat_map(|f| {
+            let skip = watched_run(f).map(|(stage, _)| stage);
+            (f.runs.iter())
+                .filter(move |(stage, _)| Some(**stage) != skip)
+                .filter_map(|(stage, r)| Some((f.slug.clone(), *stage, r.pane.clone()?)))
+        })
+        .collect()
+}
+
 /// Whether the tab of an agent waiting for its prompt is gone: not there
 /// for `STABLE`, as herdr may only be coming back.
 fn held_tab_gone(watch: &mut Watch, alive: bool, now: Instant) -> bool {
@@ -3880,6 +3924,28 @@ mod tests {
         chat: false,
         nudged: true,
     };
+
+    #[test]
+    fn the_runs_the_watch_skips_are_swept_for_gone_tabs() {
+        use crate::features::tests::{feature, repo};
+        let mut f = feature("a", vec![repo("api", true)], 1);
+        let run = |pane: &str, phase| StageRun {
+            pane: Some(pane.into()),
+            phase,
+            ..StageRun::default()
+        };
+        // Discover done, Plan at its gate.
+        f.runs
+            .insert(Stage::Discover, run("p1", Phase::Gate { at: 1 }));
+        f.runs.insert(Stage::Plan, run("p2", Phase::Gate { at: 2 }));
+        let idle = idle_panes(std::slice::from_ref(&f));
+        let stages: Vec<_> = idle.iter().map(|(_, s, p)| (*s, p.as_str())).collect();
+        assert_eq!(stages, [(Stage::Discover, "p1"), (Stage::Plan, "p2")]);
+        // At work, Plan's is the watch's.
+        f.runs.insert(Stage::Plan, run("p2", Phase::default()));
+        let idle = idle_panes(std::slice::from_ref(&f));
+        assert_eq!(idle.len(), 1);
+    }
 
     #[test]
     fn an_agent_waiting_for_its_prompt_is_a_gate_while_its_tab_is_there() {

@@ -293,6 +293,9 @@ pub struct Features {
     /// The stage agents being watched (see `feature_agents`).
     pub(crate) agents:
         BTreeMap<crate::features::stages::agents::WatchKey, crate::features::stages::agents::Watch>,
+    /// Since when each pane of a run the agent watch skips (a done stage's,
+    /// one at its gate) was seen gone (see `idle_runs_tick`).
+    pub(crate) idle_gone: BTreeMap<String, std::time::Instant>,
     /// What Build and Verify keep while gerdr runs (see `feature_build`).
     #[allow(dead_code)] // read by `feature_build` (inc 4 contract)
     pub(crate) build: crate::features::stages::build::BuildState,
