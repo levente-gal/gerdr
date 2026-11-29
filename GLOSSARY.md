@@ -21,6 +21,9 @@ _Avoid_: job, session (a session is an agent's chat).
 **Phase**: what a stage run waits for: its prompt sent (Prompt), its agent's work (Work), the user at its gate (Gate), the user after a Build milestone (Milestone) or a way past a Build block (Blocked). Changed only by `feature::run`. See ADR 0004.
 _Avoid_: state, status (an agent's status is what herdr says of its pane).
 
+**Next**: what a stage's button offers for its run, and what pressing it does, from the run's phase, whether its agent is there, the stage's lock and whether its chat resumes: send the prompt, continue, open the file, show the agent, resume its chat or start one. The page and the press both ask it. See ADR 0004.
+_Avoid_: action (a row's action is any outcome, of any row).
+
 **Fix round**: one pass of fixes: an agent plans them (the fix plan, which the user approves; Make fixes skips it), the agent makes them and ticks each one, and the feature goes back through Verify. Verify's failures, AI review's findings, code review comments, Manual test's failures and Ship's all go through it.
 _Avoid_: rework, iteration.
 

@@ -2,6 +2,10 @@
 //! and the recap of a shipped feature.
 
 use super::*;
+use crate::feature::{
+    agents::StageRun,
+    run::{Agent, Next},
+};
 
 /// The repositories the feature tab lists, in order: those on the feature's
 /// branch, then those agents only read. Expanded, those it could take
@@ -301,17 +305,32 @@ pub(super) fn agent_button(
         return None;
     }
     let run = feature.runs.get(&stage)?;
-    if run.live() {
-        return Some(("Show agent", PanelOutcome::ShowAgent(stage)));
+    let locked = ctx.locked_by(feature, stage).is_some() && !build_left_changes(stage, ctx);
+    let open = feature.status == Status::Open;
+    match run.to_agent(presence(run), locked)? {
+        Next::Show => Some(("Show agent", PanelOutcome::ShowAgent(stage))),
+        // Its prompt is still to send, also from a done Build: fixes wait so.
+        Next::Start => open.then_some(("Start agent", PanelOutcome::StartAgent(stage, false))),
+        Next::Resume => open.then_some(("Resume agent", PanelOutcome::ResumeAgent(stage))),
+        _ => None,
     }
-    // Its prompt is still to send, also from a done Build: fixes wait so.
-    if run.unsent() {
-        return (feature.status == Status::Open)
-            .then_some(("Start agent", PanelOutcome::StartAgent(stage, false)));
+}
+
+/// Whether `run`'s agent is there, as the page sees it.
+fn presence(run: &StageRun) -> Agent {
+    if run.live() { Agent::Here } else { Agent::Gone }
+}
+
+/// The row's outcome for `next` at `stage`.
+fn outcome(next: Next, stage: Stage) -> PanelOutcome {
+    match next {
+        Next::SendPrompt => PanelOutcome::SendPrompt(stage),
+        Next::Continue => PanelOutcome::Continue(stage),
+        Next::OpenDoc => PanelOutcome::OpenDoc(stage),
+        Next::Show => PanelOutcome::ShowAgent(stage),
+        Next::Resume => PanelOutcome::ResumeAgent(stage),
+        Next::Start => PanelOutcome::StartAgent(stage, false),
     }
-    let unlocked = ctx.locked_by(feature, stage).is_none() || build_left_changes(stage, ctx);
-    (feature.status == Status::Open && run.resumes() && unlocked)
-        .then_some(("Resume agent", PanelOutcome::ResumeAgent(stage)))
 }
 
 /// Whether `stage` is Build and its agent left changes not committed: its
@@ -524,12 +543,8 @@ pub(super) fn agent_key(
 /// stopped after a milestone, it is let go on.
 fn agent_action(feature: &Feature, stage: Stage) -> PanelOutcome {
     match feature.runs.get(&stage) {
-        Some(run) if run.waits_to_send() => PanelOutcome::SendPrompt(stage),
-        Some(run) if run.stop().is_some() => PanelOutcome::Continue(stage),
-        Some(run) if run.ready().is_some() && stage != Stage::Build => PanelOutcome::OpenDoc(stage),
-        Some(run) if run.live() => PanelOutcome::ShowAgent(stage),
-        Some(run) if run.resumes() => PanelOutcome::ResumeAgent(stage),
-        _ => PanelOutcome::StartAgent(stage, false),
+        Some(run) => outcome(run.next(presence(run), false, stage != Stage::Build), stage),
+        None => PanelOutcome::StartAgent(stage, false),
     }
 }
 
@@ -1591,10 +1606,7 @@ pub(super) fn review_action(feature: &Feature) -> PanelOutcome {
         // Nothing holds it up, yet it is still current: marking it done
         // was refused (changes not committed, the feature busy). Try again.
         Some(r) if r.open() == 0 => PanelOutcome::Tick,
-        _ if run.waits_to_send() => PanelOutcome::SendPrompt(stage),
-        _ if run.live() => PanelOutcome::ShowAgent(stage),
-        _ if run.resumes() => PanelOutcome::ResumeAgent(stage),
-        _ => PanelOutcome::StartAgent(stage, false),
+        _ => outcome(run.next(presence(run), false, false), stage),
     }
 }
 

@@ -52,6 +52,33 @@ impl Phase {
     }
 }
 
+/// Whether a run's agent is there to reach, as the live pane lists say.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Agent {
+    /// Its pane is there.
+    Here,
+    /// Its pane is closed, or it never had one.
+    Gone,
+}
+
+/// What a stage's button offers for its run, and what pressing it does:
+/// the page and the press both ask (ADR 0004).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Next {
+    /// Send the prompt its agent waits for.
+    SendPrompt,
+    /// Let a Build agent go on past its milestone.
+    Continue,
+    /// Read the file at its gate.
+    OpenDoc,
+    /// Show its agent's tab.
+    Show,
+    /// Go back to its agent's chat in a new tab.
+    Resume,
+    /// Start an agent: the held prompt's again, else a new one.
+    Start,
+}
+
 /// The flags a run was kept with before `Phase` (record version 3), read
 /// once by `Feature::migrate`.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
@@ -128,6 +155,30 @@ impl StageRun {
     /// Whether it was told to write its file while at work.
     pub fn nudged(&self) -> bool {
         self.phase == (Phase::Work { nudged: true })
+    }
+
+    /// What `next` offers, given its agent's presence, whether the stage's
+    /// lock stops its chat (`locked`), and whether its gate has a file to
+    /// read (`doc`). A held prompt goes first, then what the user is waited
+    /// on for, then the way to its agent.
+    pub fn next(&self, agent: Agent, locked: bool, doc: bool) -> Next {
+        match (&self.phase, agent) {
+            (Phase::Prompt, Agent::Here) => Next::SendPrompt,
+            (Phase::Milestone(_), _) => Next::Continue,
+            (Phase::Gate { .. }, _) if doc => Next::OpenDoc,
+            _ => self.to_agent(agent, locked).unwrap_or(Next::Start),
+        }
+    }
+
+    /// The way to its agent: its tab, its held prompt's tab opened again,
+    /// or its chat resumed. None when only a new agent would do.
+    pub fn to_agent(&self, agent: Agent, locked: bool) -> Option<Next> {
+        match agent {
+            Agent::Here => Some(Next::Show),
+            Agent::Gone if self.unsent() => Some(Next::Start),
+            Agent::Gone if self.resumes() && !locked => Some(Next::Resume),
+            Agent::Gone => None,
+        }
     }
 
     /// Bring a run read from a version 3 record to its phase.
@@ -319,6 +370,52 @@ mod tests {
         let mut r = run(Phase::Gate { at: 1 });
         assert!(!r.sent());
         assert_eq!(r.phase, Phase::Gate { at: 1 });
+    }
+
+    #[test]
+    fn next_from_every_phase_and_presence() {
+        let stop = Stop {
+            done: 1,
+            total: 2,
+            at: 3,
+        };
+        let blocked = Blocked {
+            why: "no".into(),
+            at: 4,
+        };
+        let phases = [
+            Phase::Prompt,
+            Phase::default(),
+            Phase::Gate { at: 5 },
+            Phase::Milestone(stop),
+            Phase::Blocked(blocked),
+        ];
+        use Next::{Continue, OpenDoc, Resume, SendPrompt, Show, Start};
+        // Per phase: Here, Gone, Gone with a chat, Gone with a chat locked.
+        let want = [
+            [SendPrompt, Start, Start, Start],
+            [Show, Start, Resume, Start],
+            [OpenDoc, OpenDoc, OpenDoc, OpenDoc],
+            [Continue, Continue, Continue, Continue],
+            [Show, Start, Resume, Start],
+        ];
+        for (phase, want) in phases.into_iter().zip(want) {
+            let mut r = run(phase.clone());
+            let got = [
+                r.next(Agent::Here, false, true),
+                r.next(Agent::Gone, false, true),
+                {
+                    r.base = "claude".into();
+                    r.next(Agent::Gone, false, true)
+                },
+                r.next(Agent::Gone, true, true),
+            ];
+            assert_eq!(got, want, "{phase:?}");
+        }
+        // Build's gate has no file: the way to its agent instead.
+        let r = run(Phase::Gate { at: 5 });
+        assert_eq!(r.next(Agent::Here, false, false), Show);
+        assert_eq!(r.to_agent(Agent::Gone, false), None);
     }
 
     #[test]

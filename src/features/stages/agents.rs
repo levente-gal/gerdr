@@ -42,7 +42,7 @@ use crate::{
         patch::Reading,
         plan_review,
         review_import::FindingState,
-        run::Phase,
+        run::{Agent, Next, Phase},
         store, verify,
     },
     features::prompts::{self, render::Vars},
@@ -2047,6 +2047,14 @@ impl Gerdr {
         }
     }
 
+    /// Whether `run`'s agent is there, as the live pane lists say.
+    pub(crate) fn stage_agent(&self, run: &StageRun) -> Agent {
+        match run.pane.as_deref().is_some_and(|p| self.pane_there(p)) {
+            true => Agent::Here,
+            false => Agent::Gone,
+        }
+    }
+
     /// Start `stage`'s agent for feature `slug` (`fresh`: a new one even
     /// when its last run's pane is still there).
     pub fn start_stage_agent(&mut self, project: &str, slug: &str, stage: Stage, fresh: bool) {
@@ -2078,9 +2086,12 @@ impl Gerdr {
                 stage.label()
             ));
         }
+        let last = (!fresh).then(|| feature.runs.get(&stage)).flatten();
         // Before `startable`: a fresh Build agent for fixes waits while Build
-        // is done, and what it was to be told is in its prompt.
-        if !fresh && feature.runs.get(&stage).is_some_and(|r| r.unsent()) {
+        // is done, and what it was to be told is in its prompt. Held, Start
+        // opens its prompt's tab again, its tab there or not: on picks made
+        // since, a new tab.
+        if last.is_some_and(StageRun::unsent) {
             return self.reopen_held_agent(project, slug, stage);
         }
         if let Err(why) = startable(feature, stage) {
@@ -2089,10 +2100,13 @@ impl Gerdr {
         let pane = feature.runs.get(&stage).and_then(|r| r.pane.clone());
         // The first agent gets a failed setup run again, like a fresh one.
         let first = !feature.runs.contains_key(&stage);
-        if !fresh && let Some(pane) = pane.clone().filter(|p| self.pane_there(p)) {
+        let way = last.and_then(|r| r.to_agent(self.stage_agent(r), false));
+        if way == Some(Next::Show)
+            && let Some(pane) = pane.clone()
+        {
             return self.focus_agent(&agents::AgentKey::Herdr(pane));
         }
-        if !fresh && feature.runs.get(&stage).is_some_and(StageRun::resumes) {
+        if way == Some(Next::Resume) {
             return self.resume_stage_agent(project, slug, stage);
         }
         if stage == Stage::Build && self.setup_before_build(project, slug, fresh || first) {
