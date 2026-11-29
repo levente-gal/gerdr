@@ -138,7 +138,9 @@ one that can be skipped.
 
 The Build agent builds the plan in the feature's worktrees, on its branch,
 committing as it goes. It ticks each milestone in `build.md` and writes a
-`Blocked:` note where it is stuck. It never pushes, merges or rebases.
+`Blocked:` note where it is stuck. It never pushes, merges or rebases. While
+it is blocked, Build's page says why, and its Read why opens `build.md` at
+that note.
 
 Build's card picks one agent for all milestones, or a fresh one for each
 (the default for a new feature: gerdr starts the next when one is ticked).

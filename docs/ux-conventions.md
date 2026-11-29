@@ -274,7 +274,16 @@ and Ctrl+C or `y` copies what it says.
   ends saying which ("Opened on desk"). The agent's card says "on
   <machine>". A machine out of
   reach reads "<machine> can't be reached", and its runs wait: only a list of
-  that machine's panes can say a pane is gone.
+  that machine's panes can say a pane is gone. Meanwhile a run there offers
+  only what needs no agent: the file at its gate, a block's reason, Continue
+  (which says the machine can't be reached until it is back). An agent sent to
+  start there reads "starting on <machine>" with nothing to press; unanswered
+  in 2 minutes, a toast says so and Start agent sends it again. A late answer
+  is still taken.
+- What a stage's button offers and what pressing it does come from one answer
+  (`Next`, ADR 0004), so the press never does other than its button says. A
+  blocked Build's button is "Read why": its build log, from its `Blocked:`
+  line. Show agent stays beside it.
 - Verify's checks and a setup placed on another machine follow the same rule:
   a check's Show opens its terminal in one tab, on request, and closing that
   tab ends only the view. A check told to stop while its machine is out of reach
