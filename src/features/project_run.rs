@@ -97,9 +97,13 @@ pub(crate) struct Run {
     pub filed: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub umbrella: Option<String>,
-    /// The feature its proposals were made into.
+    /// The features its proposals were made into, once none is left.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub made: Option<String>,
+    /// The features made so far, by proposal (counted from 0): those
+    /// aren't filed, nor offered again.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub features_made: BTreeMap<usize, String>,
     /// The home's changed files as it started (`git status --porcelain`),
     /// not counted as its agent's.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -116,9 +120,24 @@ impl Run {
         self.umbrella.is_some() || self.made.is_some()
     }
 
-    /// Its proposals can't change: done, or some filed already.
+    /// No more of its proposals can be made features: done, or some
+    /// filed already.
     pub fn locked(&self) -> bool {
         self.done() || !self.filed.is_empty()
+    }
+
+    /// Its proposals can't be written again: locked, or some made
+    /// features already.
+    pub fn kept(&self) -> bool {
+        self.locked() || !self.features_made.is_empty()
+    }
+
+    /// Of `found` its proposals, those not made features, with their
+    /// place among them all.
+    pub fn open(&self, found: Vec<Proposal>) -> Vec<(usize, Proposal)> {
+        (found.into_iter().enumerate())
+            .filter(|(n, _)| !self.features_made.contains_key(n))
+            .collect()
     }
 
     /// What it is, as titles say it.
@@ -196,13 +215,24 @@ fn stands(run: Option<Run>) -> String {
         Some(Run {
             made: Some(slug), ..
         }) => format!("made into feature {slug}"),
+        Some(run) if !run.features_made.is_empty() => format!(
+            "made into feature {} so far: Approve files the rest or makes another one a feature",
+            made_list(&run)
+        ),
         _ => "Approve files its proposals as issues for the team, or makes a feature".into(),
     }
 }
 
+/// The features made from `run`'s proposals so far, in proposal order.
+fn made_list(run: &Run) -> String {
+    (run.features_made.values().cloned())
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
 /// Why run `id`'s proposals can't be edited now. None: they can.
 pub(crate) fn locked(id: u64) -> Option<&'static str> {
-    load(id).filter(Run::locked).map(|_| MADE)
+    load(id).filter(Run::kept).map(|_| MADE)
 }
 
 /// The home's changed files, as `git status --porcelain` lists them.
@@ -361,6 +391,7 @@ fn prepare(
         filed: Vec::new(),
         umbrella: None,
         made: None,
+        features_made: BTreeMap::new(),
         before,
         changed: Vec::new(),
     };
@@ -446,6 +477,12 @@ fn umbrella(run: &Run, filed: &[(String, String)]) -> (String, String) {
     body.push_str("\nIssues:\n");
     for (key, title) in filed {
         body.push_str(&format!("- {key} {title}\n"));
+    }
+    if !run.features_made.is_empty() {
+        body.push_str("\nMade features by whoever ran it:\n");
+        for slug in run.features_made.values() {
+            body.push_str(&format!("- {slug}\n"));
+        }
     }
     (title, body)
 }
@@ -676,6 +713,7 @@ impl Gerdr {
         let Some(found) = self.run_proposals(id) else {
             return;
         };
+        let found = run.open(found);
         let team = match crate::team::read(&run.home) {
             Ok(team) => team,
             Err(why) => return self.show_warning(why),
@@ -727,6 +765,7 @@ impl Gerdr {
         let Some(found) = self.run_proposals(id) else {
             return;
         };
+        let found: Vec<Proposal> = run.open(found).into_iter().map(|(_, p)| p).collect();
         let rest = found.len().saturating_sub(run.filed.len());
         let linear = self.inbox.linear.clone();
         let what = match rest {
@@ -830,14 +869,15 @@ impl Gerdr {
         let Some(found) = self.run_proposals(id) else {
             return;
         };
-        if found.len() == 1 {
-            return self.run_proposal_feature(id, 0);
+        let found = run.open(found);
+        if let [(n, _)] = found[..] {
+            return self.run_proposal_feature(id, n);
         }
         use crate::menu::{MenuAction, MenuItem, MenuSpec};
         let mut items = vec![MenuItem::note("Make which proposal a feature?")];
         items.extend(
-            (found.iter().enumerate())
-                .map(|(n, p)| MenuItem::new(&p.title, MenuAction::RunProposalFeature(id, n))),
+            (found.iter())
+                .map(|(n, p)| MenuItem::new(&p.title, MenuAction::RunProposalFeature(id, *n))),
         );
         let area = self.content_rect();
         let anchor = smithay::utils::Rectangle::new(
@@ -862,29 +902,39 @@ impl Gerdr {
         let Some(found) = self.run_proposals(id) else {
             return;
         };
-        let Some(one) = found.get(n) else {
-            return self.show_warning("That proposal is gone".into());
+        let Some(one) = found.get(n).filter(|_| !run.features_made.contains_key(&n)) else {
+            return self.show_warning("That proposal is gone or a feature already".into());
         };
         let seed = Seed {
             from: format!("the {}", run.what().to_lowercase()),
             idea: String::new(),
             issue: None,
             brief: Some(proposals::brief(std::slice::from_ref(one))),
-            run: Some(id),
+            run: Some((id, n)),
         };
         self.open_seeded(Some(run.home.clone()), &one.title, seed);
     }
 
-    /// A feature was made from run `id`'s proposals, as `slug`.
-    pub(super) fn run_made(&mut self, id: u64, slug: &str) {
+    /// A feature was made from proposal `n` of run `id`, as `slug`: the
+    /// run is done once none is left.
+    pub(super) fn run_made(&mut self, id: u64, n: usize, slug: &str) {
         let Some(mut run) = load(id) else {
             return;
         };
-        run.made = Some(slug.to_owned());
+        run.features_made.insert(n, slug.to_owned());
+        // Proposals it can't read now stay open: Approve says why.
+        let none_left = (std::fs::read_to_string(path(id)).ok())
+            .and_then(|text| proposals::parse(&text).ok())
+            .is_some_and(|found| run.open(found).is_empty());
+        if none_left {
+            run.made = Some(made_list(&run));
+        }
         if let Err(why) = save(&run) {
             self.show_error(why);
         }
-        self.doc_done(&run.project, "", DocFile::Proposal(id));
+        if run.done() {
+            self.doc_done(&run.project, "", DocFile::Proposal(id));
+        }
     }
 
     /// Send run `id`'s proposals back with `comments` (Markdown), kept in
@@ -894,7 +944,7 @@ impl Gerdr {
         let Some(run) = load(id) else {
             return self.show_warning("That run is gone".into());
         };
-        if run.locked() {
+        if run.kept() {
             return self.show_warning(MADE.into());
         }
         let sent = dir(id).join(SENT);
@@ -956,6 +1006,7 @@ mod tests {
             filed: Vec::new(),
             umbrella: None,
             made: None,
+            features_made: BTreeMap::new(),
             before: Vec::new(),
             changed: Vec::new(),
         };
@@ -986,6 +1037,30 @@ mod tests {
         assert!(title.starts_with("Architecture review 2026-"), "{title}");
         assert!(body.contains("- #30 Merge the readers\n"), "{body}");
         assert_eq!(arch.kind.label(), ARCHITECTURE_LABEL);
+    }
+
+    #[test]
+    fn a_proposal_made_a_feature_leaves_the_rest_to_file_or_make() {
+        let proposal = |title: &str| Proposal {
+            title: title.into(),
+            body: String::new(),
+        };
+        let mut run: Run = serde_json::from_str(
+            r#"{"id":1,"project":"shop","kind":"architecture","home":"/w/shop"}"#,
+        )
+        .unwrap();
+        run.features_made.insert(1, "merge-readers".into());
+        let open = run.open(vec![proposal("A"), proposal("B"), proposal("C")]);
+        let left: Vec<(usize, &str)> = open.iter().map(|(n, p)| (*n, &*p.title)).collect();
+        assert_eq!(left, [(0, "A"), (2, "C")]);
+        // The rest can still be made features or filed, but not written again.
+        assert!(!run.done() && !run.locked() && run.kept());
+        assert!(stands(Some(run.clone())).starts_with("made into feature merge-readers so far"));
+        let (_, body) = umbrella(&run, &[("#30".into(), "A".into())]);
+        assert!(body.contains("- #30 A\n"), "{body}");
+        assert!(body.ends_with("- merge-readers\n"), "{body}");
+        let json = serde_json::to_string(&run).unwrap();
+        assert_eq!(serde_json::from_str::<Run>(&json).unwrap(), run);
     }
 
     #[test]

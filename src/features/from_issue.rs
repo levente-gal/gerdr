@@ -119,8 +119,8 @@ impl Gerdr {
             f.issue = seed.issue;
             self.save_feature(&project, &slug);
         }
-        if let Some(id) = seed.run {
-            self.run_made(id, &slug);
+        if let Some((id, n)) = seed.run {
+            self.run_made(id, n, &slug);
         }
         let data = store::dir(None, &project, &slug);
         // Its brief written already: Discover is done with it.

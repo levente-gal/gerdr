@@ -1033,8 +1033,9 @@ pub struct Seed {
     pub issue: Option<feature::IssueRef>,
     /// Its brief, written already: Discover approved with it at once.
     pub brief: Option<String>,
-    /// The project run (`project_run`) whose proposals it is made from.
-    pub run: Option<u64>,
+    /// The project run (`project_run`) and which of its proposals it is
+    /// made from.
+    pub run: Option<(u64, usize)>,
 }
 
 /// The new feature dialog picking pull requests to review together: one per
