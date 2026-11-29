@@ -462,13 +462,103 @@ fn side_items(n: usize, side: &Side) -> Vec<Item> {
     }]
 }
 
-/// The answer's lines as markdown: each keeps its own line, as drawn, but
-/// for those the agent wrapped to its panel's width, joined again: a row
-/// so full that the next one's first word wouldn't have fit on it.
+/// The answer's lines as markdown: its tables as tables (`table`), the
+/// rest as `prose`.
+pub fn answer_md(lines: &[String]) -> String {
+    // The runs of rows: a table's, or the prose's between them.
+    let mut runs: Vec<(bool, &[String])> = Vec::new();
+    let mut i = 0;
+    while i < lines.len() {
+        let rows = lines[i..]
+            .iter()
+            .take_while(|l| table_row(l).is_some())
+            .count();
+        let drawn = lines[i..i + rows]
+            .iter()
+            .filter(|l| table_row(l) == Some(None))
+            .count();
+        let table = rows - drawn >= 2 || (rows - drawn >= 1 && drawn >= 1);
+        let n = match table {
+            true => rows,
+            false => {
+                1 + lines[i + 1..]
+                    .iter()
+                    .take_while(|l| table_row(l).is_none())
+                    .count()
+            }
+        };
+        match runs.last_mut() {
+            Some((false, run)) if !table => *run = &lines[i - run.len()..i + n],
+            _ => runs.push((table, &lines[i..i + n])),
+        }
+        i += n;
+    }
+    // The wrap width is the prose's: a table's rows may be wider.
+    let width = (runs.iter())
+        .filter(|(table, _)| !table)
+        .flat_map(|(_, run)| run.iter())
+        .map(|l| l.chars().count())
+        .max()
+        .unwrap_or(0);
+    let runs: Vec<String> = (runs.iter())
+        .map(|(is_table, run)| match is_table {
+            true => table(run),
+            false => prose(run, width),
+        })
+        .collect();
+    runs.join("\n\n")
+}
+
+/// Row `line` of a table: as pipes (`| a | b |`) when it is one of its
+/// rows, drawn with pipes or a box's bars; none when it is a box's rule.
+fn table_row(line: &str) -> Option<Option<String>> {
+    let line = line.trim();
+    let rule = |c: char| "┌┬┐├┼┤└┴┘╞╪╡╔╦╗╠╬╣╚╩╝─━═╌┄ ".contains(c);
+    if line.chars().count() >= 2
+        && line.chars().all(rule)
+        && !line.chars().all(|c| "─━═╌┄ ".contains(c))
+    {
+        return Some(None);
+    }
+    let bar = |c: char| "|│┃║".contains(c);
+    let (first, last) = (line.chars().next()?, line.chars().last()?);
+    (line.chars().count() >= 2 && bar(first) && bar(last))
+        .then(|| Some(line.chars().map(|c| if bar(c) { '|' } else { c }).collect()))
+}
+
+/// A table's screen rows as a markdown table: its rules gone, a
+/// separator under its head when it has none.
+/// shortcut: a cell the agent wrapped onto more rows reads as more rows;
+/// join them if that shows.
+fn table(run: &[String]) -> String {
+    let mut rows: Vec<String> = run.iter().filter_map(|l| table_row(l).flatten()).collect();
+    let cells = |row: &str| {
+        row.trim()
+            .trim_matches('|')
+            .split('|')
+            .map(str::trim)
+            .map(str::to_owned)
+            .collect::<Vec<_>>()
+    };
+    let separator = |row: &str| {
+        (cells(row).iter()).all(|c| {
+            let c = c.trim_matches(':');
+            !c.is_empty() && c.chars().all(|ch| ch == '-')
+        })
+    };
+    if !rows.get(1).is_some_and(|row| separator(row)) {
+        let n = cells(&rows[0]).len();
+        rows.insert(1, format!("|{}", " --- |".repeat(n)));
+    }
+    rows.join("\n")
+}
+
+/// Prose rows as markdown: each keeps its own line, as drawn, but for
+/// those the agent wrapped to `width`, its panel's, joined again: a row so
+/// full that the next one's first word wouldn't have fit on it.
 /// shortcut: the widest row stands for the wrap width; a reply of short
 /// rows only (under `WRAPS`) is taken as unwrapped.
-pub fn answer_md(lines: &[String]) -> String {
-    let width = lines.iter().map(|l| l.chars().count()).max().unwrap_or(0);
+fn prose(lines: &[String], width: usize) -> String {
     let mut out = String::new();
     let mut prev: Option<&str> = None;
     // The row before is a list item, or the rest of one: the agent wraps
@@ -811,6 +901,50 @@ mod tests {
             answer_md(&lines(&["twenty-two", "twenty-three"])),
             "twenty-two  \ntwenty-three"
         );
+    }
+
+    fn has_table(md: &str) -> bool {
+        (markdown::blocks(md).iter()).any(|b| matches!(b, DocBlock::Table { .. }))
+    }
+
+    #[test]
+    fn a_pipe_table_is_one_table() {
+        let rows = lines(&[
+            "Two of them:",
+            "| Name | Size |",
+            "|------|-----:|",
+            "| a    | 1    |",
+            "| b    | 22   |",
+            "That's all.",
+        ]);
+        let md = answer_md(&rows);
+        assert_eq!(
+            md,
+            "Two of them:\n\n| Name | Size |\n|------|-----:|\n| a    | 1    |\n| b    | 22   |\n\nThat's all."
+        );
+        assert!(has_table(&md));
+    }
+
+    #[test]
+    fn a_box_table_is_a_pipe_table() {
+        let rows = lines(&[
+            "┌──────┬──────┐",
+            "│ Name │ Size │",
+            "├──────┼──────┤",
+            "│ a    │ 1    │",
+            "└──────┴──────┘",
+        ]);
+        let md = answer_md(&rows);
+        assert_eq!(md, "| Name | Size |\n| --- | --- |\n| a    | 1    |");
+        assert!(has_table(&md));
+    }
+
+    #[test]
+    fn a_lone_pipe_row_is_prose() {
+        let rows = lines(&["| not a table |", "just words"]);
+        assert_eq!(answer_md(&rows), "| not a table |  \njust words");
+        // A rule of dashes alone is no table's.
+        assert_eq!(answer_md(&lines(&["a", "────", "b"])), "a  \n────  \nb");
     }
 
     fn user(id: &str, at: u64) -> Item {
