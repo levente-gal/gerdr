@@ -41,7 +41,7 @@ use crate::{
     ai_work::AgentKind,
     chrome::{self, CardHit, ChatHit, ChatLayout, ChatView, FieldSpot, WaitKey},
     panes::herdr::{AgentInfo, AgentSession, AgentStatus, Herdr, ProcessInfo},
-    integrations::{ModelSwitch, PickedFor, caps},
+    agents::integrations::{ModelSwitch, PickedFor, caps},
     ui::key_table::{self, Binding},
     text::markdown::{DocBlock, ItemMark, Styled},
     panes::prepare::{self, Step},
@@ -620,7 +620,7 @@ pub(crate) const COMPACT_KEYS: &[Binding<(), ()>] = &[Binding {
 /// Whether `line` is agent `kind`'s bare effort line (`/effort`,
 /// `/thinking`, `/variants`): the chat's effort picker opens instead.
 fn effort_typed(kind: AgentKind, line: &str) -> bool {
-    let agent = crate::integrations::of(kind);
+    let agent = crate::agents::integrations::of(kind);
     match agent.effort_switch() {
         ModelSwitch::None => false,
         ModelSwitch::Typed => line == "/effort",
@@ -1481,7 +1481,7 @@ fn follow_side(
 pub(crate) fn suggests(agent: &AgentInfo) -> bool {
     matches!(agent.agent_status, AgentStatus::Idle | AgentStatus::Done)
         && super::source::kind(agent)
-            .is_some_and(|kind| crate::integrations::of(kind).caps().suggests)
+            .is_some_and(|kind| crate::agents::integrations::of(kind).caps().suggests)
 }
 
 /// What `kind`'s screen `rows` suggest saying next.
@@ -1489,7 +1489,7 @@ pub(crate) fn suggestion(
     kind: AgentKind,
     rows: &[(String, crate::panes::scrollback::Styled)],
 ) -> Option<String> {
-    crate::integrations::of(kind).suggestion(rows)
+    crate::agents::integrations::of(kind).suggestion(rows)
 }
 
 /// How a chat's list scrolls: in pixels, from its top to as far as its
@@ -2656,7 +2656,7 @@ impl Gerdr {
                 let mut list = pick::List::new(pick::What::Model, offers, picked);
                 list.note = self.chat_models_note(kind);
                 // Where its `/model` keeps the pick as its default too.
-                let hint = crate::integrations::of(kind).model_hint(PickedFor::Chat);
+                let hint = crate::agents::integrations::of(kind).model_hint(PickedFor::Chat);
                 list.hint = hint.map(|h| h.trim_end_matches('…').to_owned());
                 self.chat_show_list(pane_id, list);
             }
@@ -2668,7 +2668,7 @@ impl Gerdr {
         let Some(kind) = self.chat_agent(pane_id).and_then(super::source::kind) else {
             return;
         };
-        let agent = crate::integrations::of(kind);
+        let agent = crate::agents::integrations::of(kind);
         match (agent.effort_switch(), agent.effort_line()) {
             (ModelSwitch::OwnMenu, Some((line, in_model))) => {
                 self.chat_open_own_menu(pane_id, line, in_model)
@@ -2684,7 +2684,7 @@ impl Gerdr {
 
     /// The models pane chats offer for agent `kind`: its own choice first.
     fn chat_model_offers(&self, kind: AgentKind) -> Vec<crate::stage_models::Offer> {
-        let agent = crate::integrations::of(kind);
+        let agent = crate::agents::integrations::of(kind);
         let listed = model::offers(kind, &self.features.listed_models.offers);
         agent.own_model().into_iter().chain(listed).collect()
     }

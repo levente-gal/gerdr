@@ -26,7 +26,7 @@ const SCREEN_ROWS: usize = 40;
 /// for one without (pi). Claude's Auto shows only where its account has it,
 /// and OpenCode's own agents of the user's come after Plan.
 pub fn modes(kind: AgentKind) -> &'static [&'static str] {
-    crate::integrations::of(kind).modes()
+    crate::agents::integrations::of(kind).modes()
 }
 
 /// The mode agent `kind`'s screen shows on its last `rows`, by `modes`'s
@@ -38,7 +38,7 @@ pub fn shown(kind: AgentKind, rows: &[&str]) -> Option<String> {
         .filter(|row| !row.is_empty())
         .take(8)
         .collect();
-    crate::integrations::of(kind).mode_shown(&rows)
+    crate::agents::integrations::of(kind).mode_shown(&rows)
 }
 
 /// The mode agent `kind` shows on `ansi`, a pane's text with its escape

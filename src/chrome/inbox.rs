@@ -2352,7 +2352,7 @@ mod tests {
 
     #[test]
     fn agents_at_work_blink_but_not_hidden_ones() {
-        use crate::agent_icons::AgentIcon;
+        use crate::agents::icons::AgentIcon;
         let working = InboxIcon::Badge(Badge {
             icon: AgentIcon::Claude,
             dot: Dot::Working,

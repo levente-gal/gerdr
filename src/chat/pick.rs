@@ -5,7 +5,7 @@
 //! each agent's picker looks alike.
 
 use super::menu::Menu;
-use crate::{integrations::common::screen::asked, stage_models::Offer};
+use crate::{agents::integrations::common::screen::asked, stage_models::Offer};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum What {
@@ -107,7 +107,7 @@ impl List {
         let choices = (shown.iter().enumerate())
             .map(|(i, o)| {
                 let current = Some(&o.id) == self.now.as_ref();
-                let mut c = crate::integrations::common::screen::choice(
+                let mut c = crate::agents::integrations::common::screen::choice(
                     o.name.clone(),
                     String::new(),
                     i == self.at,

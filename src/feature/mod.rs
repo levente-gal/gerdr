@@ -1797,7 +1797,7 @@ impl Feature {
     /// on 2026.11.05).
     pub fn agent_dirs_for(&self, base: &str, data: &Path) -> Vec<PathBuf> {
         let mut dirs = self.agent_dirs(data);
-        if crate::integrations::by_command(base).adds_roots() {
+        if crate::agents::integrations::by_command(base).adds_roots() {
             dirs.extend(
                 layout::others_in_root(self)
                     .into_iter()

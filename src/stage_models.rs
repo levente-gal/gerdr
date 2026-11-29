@@ -7,7 +7,7 @@
 
 use smithay::reexports::calloop::channel;
 
-use crate::{Gerdr, integrations};
+use crate::{Gerdr, agents::integrations};
 
 /// A model to offer.
 #[derive(Clone, Debug, PartialEq, Eq)]

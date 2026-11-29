@@ -13,7 +13,7 @@ use crate::{
     agents::AgentKey,
     chrome::{AgentView, WorkspaceView, status_label, status_meaning},
     github::ci::{self, CiState, Group, RepoCi, Subject},
-    cursor_agents::CursorChat,
+    agents::cursor::CursorChat,
     feature::Stage,
     feature_agents::{Gate, GateKind},
     git::{GitStatus, InProgress, Worktree},
@@ -22,7 +22,7 @@ use crate::{
     inbox::store::InboxFile,
     inbox::issues::{Issue, IssueSource, IssuesRead, IssuesState, TicketRepo},
     projects::services::ErrorGroup,
-    test_runs::TestRun,
+    agents::test_runs::TestRun,
 };
 
 /// What the items are built from.
@@ -1026,7 +1026,7 @@ mod tests {
     use crate::{
         WorkspaceKind,
         github::ci::{Check, CiRow},
-        cursor_agents::ChatRow,
+        agents::cursor::ChatRow,
         git::Change,
         inbox::store::{Todo, TodoId},
     };
@@ -1121,7 +1121,7 @@ mod tests {
             subagents: Vec::new(),
             inbox: false,
             test: None,
-            icon: crate::agent_icons::AgentIcon::Claude,
+            icon: crate::agents::icons::AgentIcon::Claude,
             paused: false,
         }
     }

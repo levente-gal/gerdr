@@ -10,7 +10,7 @@ use super::{
     mix, moon, new_tab, no_restart, physical, rounded_rect, row_dot, segment, small_font_size,
     stages_mark, status_dot, status_label, sun, tab_strip_height, tray, zoom_corners,
 };
-use crate::agent_icons::AgentIcon;
+use crate::agents::icons::AgentIcon;
 use crate::panes::app_icons::github_icon;
 use crate::panes::herdr::{AgentInfo, AgentStatus, PaneState, Process, TabDetail};
 use crate::sys::paths::{repo_root, short_path, tidy_title};
@@ -1446,7 +1446,7 @@ mod tests {
         tab_blinkers, tab_layout, tab_layout_at, tab_rename_field, tab_slot, tab_strip_hit,
         tab_zoom_rect,
     };
-    use crate::agent_icons::AgentIcon;
+    use crate::agents::icons::AgentIcon;
     use crate::chrome::{
         Density, Painter, Rect, Rgb, Theme, ThemeMode, inside, mix, tab_strip_height,
     };

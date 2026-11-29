@@ -23,7 +23,7 @@ use crate::{
     },
     github::ci::{self, Subject},
     github::ci_watch::ci_state_word,
-    cli_agents::CliAgent,
+    agents::cli::CliAgent,
     feature::Stage,
     git::{Change, GitStatus, Worktree},
     home_dir,

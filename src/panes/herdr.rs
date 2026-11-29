@@ -679,7 +679,7 @@ fn line_left_in_box(screen: &str, line: &str) -> bool {
 fn plan_menu_key(screen: &str) -> Option<&'static str> {
     let rows: Vec<&str> = screen.lines().filter(|l| !l.trim().is_empty()).collect();
     let tail = &rows[rows.len().saturating_sub(LINE_BOX)..];
-    let mut menus = (crate::integrations::ALL.iter()).filter_map(|agent| agent.plan_menu());
+    let mut menus = (crate::agents::integrations::ALL.iter()).filter_map(|agent| agent.plan_menu());
     menus.find_map(|(asks, stay, key)| {
         let at = tail.iter().rposition(|l| l.contains(stay))?;
         let mut above = tail[..at].iter().rev().take(4);

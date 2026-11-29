@@ -114,7 +114,7 @@ pub(crate) use crate::review_cards::{
 };
 use crate::{
     Gerdr,
-    agent_icons::AgentIcon,
+    agents::icons::AgentIcon,
     ai_work::{self, observe::Follow},
     chrome::{
         self, ActivityRow, AgentChip, ButtonStyle, CardStripe, CheckLine, CheckTone, CommandsTab,

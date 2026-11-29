@@ -13,10 +13,10 @@ use serde_json::Value;
 
 use super::Item;
 #[cfg(test)]
-pub(crate) use crate::integrations::common::build::plan_item;
+pub(crate) use crate::agents::integrations::common::build::plan_item;
 use crate::{
     ai_work::AgentKind,
-    integrations::{Parser, Store, common::build::Builder},
+    agents::integrations::{Parser, Store, common::build::Builder},
 };
 
 /// Reads one chat's transcript, fed its bytes as they come: what all
@@ -31,7 +31,7 @@ pub struct Reader {
 
 impl Reader {
     pub fn new(agent: AgentKind) -> Self {
-        let integration = crate::integrations::of(agent);
+        let integration = crate::agents::integrations::of(agent);
         Self {
             b: Builder::default(),
             p: integration.parser(),
@@ -134,7 +134,7 @@ pub fn snapshot<'a>(agent: AgentKind, rows: impl IntoIterator<Item = &'a Value>)
 
 #[cfg(test)]
 mod tests {
-    use crate::integrations::common::build::{MAX_BYTES, MAX_LINES, cap};
+    use crate::agents::integrations::common::build::{MAX_BYTES, MAX_LINES, cap};
 
     #[test]
     fn long_output_is_capped() {

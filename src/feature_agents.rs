@@ -25,11 +25,11 @@ use std::{
 
 use crate::{
     Gerdr,
-    agent_icons::AgentIcon,
+    agents::icons::AgentIcon,
     agents,
     ai_work::SendKind,
     chrome::{AgentChip, Standing},
-    cli_agents::CliAgent,
+    agents::cli::CliAgent,
     feature::{
         self, Feature, PerProject, Stage, Status,
         agents::{
@@ -45,7 +45,7 @@ use crate::{
         store, verify,
     },
     panes::herdr::AgentStatus,
-    integrations::by_command,
+    agents::integrations::by_command,
     machines::work::{Placed, StartKind},
     projects::Workflow,
     prompts::{self, render::Vars},
@@ -4019,7 +4019,7 @@ mod tests {
         );
     }
     use crate::{
-        agent_icons::AgentIcon,
+        agents::icons::AgentIcon,
         features::tests::{feature, repo},
     };
 

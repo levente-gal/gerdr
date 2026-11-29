@@ -560,7 +560,7 @@ fn chat_of(record: &Feature, run: &Run) -> Chat {
 /// the names of the files don't say whose it is.
 fn look(homes: &Homes, dir: &Path, chat: &Chat) -> Result<Option<Found>, String> {
     let kinds = match chat.agent {
-        AgentKind::Unknown => crate::integrations::BY_ID.to_vec(),
+        AgentKind::Unknown => crate::agents::integrations::BY_ID.to_vec(),
         kind => vec![kind],
     };
     for agent in kinds {
@@ -599,7 +599,7 @@ fn transcript(
             why: why.to_owned(),
         })
     };
-    let by_time = crate::integrations::of(chat.agent).backfill_by_time();
+    let by_time = crate::agents::integrations::of(chat.agent).backfill_by_time();
     if chat.id.is_none() && !by_time {
         return Ok((None, missing("its chat id wasn't kept")));
     }

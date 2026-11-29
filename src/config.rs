@@ -583,7 +583,7 @@ pub fn effort_from_text(
     problems: &mut Vec<String>,
 ) -> crate::feature::agents::EffortDefaults {
     let table = Config::read(text, &mut Vec::new()).effort;
-    let levels = crate::integrations::by_command("claude").efforts();
+    let levels = crate::agents::integrations::by_command("claude").efforts();
     let mut fine = |key: &str, level: String| {
         let level = level.trim().to_owned();
         let known = level.is_empty() || levels.contains(&level.as_str());
@@ -1547,7 +1547,7 @@ impl Gerdr {
         self.repos.top_branches = settings.git.top_branches;
         self.inbox.linear = settings.linear;
         self.keep.apps = settings.keep;
-        self.launcher.cli_agents = crate::cli_agents::installed(&settings.agents);
+        self.launcher.cli_agents = crate::agents::cli::installed(&settings.agents);
         self.settings.agent_config = settings.agents;
         self.set_saved_machines(settings.machines);
         if let Some(notifier) = &mut self.notices.notifier {

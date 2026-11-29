@@ -52,7 +52,7 @@ const TAIL: u64 = 256 * 1024;
 /// cut where the tail starts isn't JSON: it is passed over.
 #[cfg(test)]
 pub fn context(agent: AgentKind, tail: &[u8]) -> Option<Context> {
-    crate::integrations::of(agent).context_in(tail)
+    crate::agents::integrations::of(agent).context_in(tail)
 }
 
 pub(crate) fn num(v: &Value) -> u64 {
@@ -88,7 +88,7 @@ pub fn read_contexts(feature: &Feature, dir: &Path) -> BTreeMap<Stage, (u32, Con
         })
         .filter_map(|(stage, run)| {
             let chat = observe::chat(feature, *stage, run, run.session());
-            if !crate::integrations::of(chat.agent).caps().context {
+            if !crate::agents::integrations::of(chat.agent).caps().context {
                 return None;
             }
             let claimed = thread::claimed(dir, &chat);
@@ -102,7 +102,7 @@ pub fn read_contexts(feature: &Feature, dir: &Path) -> BTreeMap<Stage, (u32, Con
 /// The context of `agent`'s chat `id` kept at `path`: its transcript, a
 /// Cursor chat's `store.db`, or `opencode.db`. Reads the file.
 pub fn read(agent: AgentKind, path: &Path, id: &str) -> Option<Context> {
-    crate::integrations::of(agent).context(path, id)
+    crate::agents::integrations::of(agent).context(path, id)
 }
 
 #[cfg(test)]

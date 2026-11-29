@@ -47,7 +47,7 @@ pub struct Message {
 /// The messages of transcript `raw` of `agent`. Lines that aren't what
 /// it writes are passed over. Cursor's `raw` is its `store.db`.
 pub fn read(agent: AgentKind, raw: &[u8]) -> Vec<Message> {
-    crate::integrations::of(agent).usage(raw)
+    crate::agents::integrations::of(agent).usage(raw)
 }
 
 /// The bytes `hex` spells.

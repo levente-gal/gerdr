@@ -22,7 +22,7 @@ use std::{
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    Gerdr, cursor_agents,
+    Gerdr, agents::cursor,
     panes::herdr::runtime_dir,
     home_dir, panes::launch,
     sys::process::{self, Process},
@@ -56,7 +56,7 @@ pub struct Keeper {
     /// project was shown.
     pids: Vec<u32>,
     /// Where gerdr hears the hooks of a Cursor on the server (named by its
-    /// display, see `cursor_agents::hook_socket`), while it does.
+    /// display, see `cursor::hook_socket`), while it does.
     hooks: Option<(PathBuf, smithay::reexports::calloop::RegistrationToken)>,
 }
 
@@ -437,7 +437,7 @@ impl Gerdr {
         let Some(display) = self.keep.keeper.as_ref().map(|k| k.display.clone()) else {
             return;
         };
-        let Some(path) = cursor_agents::hook_socket(std::ffi::OsStr::new(&display)) else {
+        let Some(path) = cursor::hook_socket(std::ffi::OsStr::new(&display)) else {
             return;
         };
         if let Some(token) = self.listen_cursor_hooks(&path)

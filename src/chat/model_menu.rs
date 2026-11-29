@@ -16,7 +16,7 @@ pub const LINE: &str = "/model";
 /// The model menu agent `kind`'s screen `rows` show at their bottom, as a
 /// menu picked with the arrows (`Menu::arrows`); none when they show none.
 pub fn read(kind: AgentKind, rows: &[(String, Styled)]) -> Option<Menu> {
-    let mut m = crate::integrations::of(kind).model_menu(rows)?;
+    let mut m = crate::agents::integrations::of(kind).model_menu(rows)?;
     m.arrows = true;
     for (i, choice) in m.choices.iter_mut().enumerate() {
         choice.n = u8::try_from(i + 1).unwrap_or(u8::MAX);
@@ -29,7 +29,7 @@ pub fn read(kind: AgentKind, rows: &[(String, Styled)]) -> Option<Menu> {
 /// now would pick a model.
 pub fn shows(screen: &str) -> bool {
     let rows = crate::panes::scrollback::parse_ansi(screen);
-    (crate::integrations::ALL.iter()).any(|agent| read(agent.kind(), &rows).is_some())
+    (crate::agents::integrations::ALL.iter()).any(|agent| read(agent.kind(), &rows).is_some())
 }
 
 /// The keys that pick the row labelled `label` in menu `m`, as herdr names
@@ -53,14 +53,14 @@ pub fn keys_to(m: &Menu, label: &str) -> Option<Vec<&'static str>> {
 /// (`rows` its last ones); none when it says none (a menu covers it).
 pub fn now(kind: AgentKind, rows: &[&str]) -> Option<String> {
     said(rows, |rows| {
-        crate::integrations::of(kind).model_on_screen(rows)
+        crate::agents::integrations::of(kind).model_on_screen(rows)
     })
 }
 
 /// The effort agent `kind`'s screen says it is on, as `now`.
 pub fn effort_now(kind: AgentKind, rows: &[&str]) -> Option<String> {
     said(rows, |rows| {
-        crate::integrations::of(kind).effort_on_screen(rows)
+        crate::agents::integrations::of(kind).effort_on_screen(rows)
     })
 }
 

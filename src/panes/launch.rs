@@ -37,7 +37,7 @@ use std::{
 use smithay::reexports::calloop::channel;
 
 use crate::{
-    Expected, Gerdr, Tab, Workspace, WorkspaceKind, panes::app_icons::AppIcon, cli_agents, panes::desktop,
+    Expected, Gerdr, Tab, Workspace, WorkspaceKind, panes::app_icons::AppIcon, agents::cli, panes::desktop,
     home_dir, projects::hooks, sys::keyring, panes::layout, state_dir, panes::web_control,
 };
 
@@ -369,7 +369,7 @@ impl Gerdr {
     }
 
     /// Start `agent` in workspace `w`, in a new tab.
-    pub fn start_agent(&mut self, w: usize, agent: &cli_agents::CliAgent) {
+    pub fn start_agent(&mut self, w: usize, agent: &cli::CliAgent) {
         self.new_agent(w, &agent.command);
     }
 
@@ -407,7 +407,7 @@ impl Gerdr {
 
     /// Look for the installed agent CLIs again (see `cli_agents`).
     pub fn refresh_cli_agents(&mut self) {
-        self.launcher.cli_agents = cli_agents::installed(&self.settings.agent_config);
+        self.launcher.cli_agents = cli::installed(&self.settings.agent_config);
     }
 
     /// Show Cursor chat `id`: the project's Cursor, started if it isn't
@@ -731,7 +731,7 @@ impl Gerdr {
         let log = program_name(command).unwrap_or_else(|| "app".into());
         if log == CURSOR
             && let Some(home) = home_dir()
-            && let Err(err) = crate::integrations::cursor::live::install_hooks(&home)
+            && let Err(err) = crate::agents::integrations::cursor::live::install_hooks(&home)
         {
             tracing::warn!("adding gerdr to Cursor's hooks: {err}");
             self.toast(

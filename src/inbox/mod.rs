@@ -51,7 +51,7 @@ use smithay::{
 };
 
 use crate::{
-    agent_icons::AgentIcon,
+    agents::icons::AgentIcon,
     agents::AgentKey,
     chrome::{self, InboxCompose, InboxDetailView, InboxHit, InboxLine, InboxRow, InboxView},
     github::ci::CiState,

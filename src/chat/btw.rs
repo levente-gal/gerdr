@@ -16,7 +16,7 @@ use super::Item;
 use crate::{
     ai_work::AgentKind,
     panes::herdr::AgentSession,
-    integrations::{self, SidePanel},
+    agents::integrations::{self, SidePanel},
     text::markdown::{self, DocBlock, Inline, Styled},
 };
 

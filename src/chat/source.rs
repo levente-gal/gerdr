@@ -13,7 +13,7 @@ use crate::{
     },
     feature::Stage,
     panes::herdr::AgentInfo,
-    integrations,
+    agents::integrations,
 };
 
 /// Said when the pane's chat can't be found.

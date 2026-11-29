@@ -1183,7 +1183,7 @@ mod tests {
             subagents: Vec::new(),
             inbox: false,
             test: None,
-            icon: crate::agent_icons::AgentIcon::Claude,
+            icon: crate::agents::icons::AgentIcon::Claude,
             paused: false,
         };
         let (title, body) = close_question(&card);

@@ -19,7 +19,7 @@ pub struct Launcher {
     pub apps: Vec<panes::launch::App>,
     /// The apps installed on the system, offered in the run prompt.
     pub installed: Vec<panes::launch::App>,
-    pub cli_agents: Vec<cli_agents::CliAgent>,
+    pub cli_agents: Vec<agents::cli::CliAgent>,
     /// Where a read of the installed apps sends them; `None` until set up.
     pub installed_tx: Option<channel::Sender<Vec<panes::launch::App>>>,
 }
@@ -407,12 +407,12 @@ pub struct Web {
 #[derive(Default)]
 pub struct CursorWatch {
     /// What gerdr knows of its Cursor's chats (see `cursor_agents`).
-    pub reads: cursor_agents::Chats,
+    pub reads: agents::cursor::Chats,
     /// Those doing something or with news, shown as cards.
-    pub chats: Vec<cursor_agents::CursorChat>,
+    pub chats: Vec<agents::cursor::CursorChat>,
     /// Those idle that the database has, some shown as history (see
-    /// `cursor_agents::History`).
-    pub idle: Vec<cursor_agents::CursorChat>,
+    /// `agents::cursor::History`).
+    pub idle: Vec<agents::cursor::CursorChat>,
     /// Asks for Cursor's database to be read now, keeping the chats given.
     pub poke: Option<std::sync::mpsc::Sender<Vec<String>>>,
     /// Where Cursor's hooks reach this gerdr.

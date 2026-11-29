@@ -272,14 +272,14 @@ pub fn vacuum_into(db: &Path, to: &Path, ours: bool) -> Result<(), String> {
         conn.execute("VACUUM INTO ?1", [to.to_string_lossy()])?;
         Ok(())
     };
-    let read_only = crate::cursor_agents::open_read_only(db).and_then(copy);
+    let read_only = crate::agents::cursor::open_read_only(db).and_then(copy);
     let made = match read_only {
         Err(_) if ours => rusqlite::Connection::open(db).and_then(copy),
         other => other,
     };
     made.map_err(|err| format!("copying {}: {err}", db.display()))?;
     let check = || -> rusqlite::Result<String> {
-        let conn = crate::cursor_agents::open_read_only(to)?;
+        let conn = crate::agents::cursor::open_read_only(to)?;
         conn.query_row("PRAGMA quick_check", [], |row| row.get(0))
     };
     match check() {

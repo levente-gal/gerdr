@@ -1328,7 +1328,7 @@ pub(super) fn check_card(
             Some("skipped for this feature".to_owned()),
         ),
         Some(o) if o.passed() => {
-            let (said, counted) = crate::test_runs::verdict(&o.tail, &entry.command);
+            let (said, counted) = crate::agents::test_runs::verdict(&o.tail, &entry.command);
             let counted = counted.filter(|_| said == crate::github::ci::CiState::Passed);
             (FindingTag::Passed, counted)
         }

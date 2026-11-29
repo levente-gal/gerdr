@@ -29,7 +29,7 @@ impl Command {
 /// Whether agent `kind` takes side questions: a `/btw` of its own.
 #[cfg(test)]
 pub fn asks_aside(kind: AgentKind) -> bool {
-    crate::integrations::of(kind).caps().side
+    crate::agents::integrations::of(kind).caps().side
 }
 
 /// The commands agent `kind` takes in folder `cwd`, by name: the project's
@@ -37,7 +37,7 @@ pub fn asks_aside(kind: AgentKind) -> bool {
 /// are left out.
 pub fn list(kind: AgentKind, cwd: &Path, homes: &Homes, config: &Path) -> Vec<Command> {
     let mut found = Vec::new();
-    let agent = crate::integrations::of(kind);
+    let agent = crate::agents::integrations::of(kind);
     agent.disk_commands(cwd, homes, config, &mut found);
     let builtin = agent.builtins();
     found.extend(builtin.iter().map(|(name, about)| Command {
@@ -63,7 +63,7 @@ pub fn here(kind: AgentKind, cwd: &Path) -> Vec<Command> {
 /// The line agent `kind` compacts its context with: its own built-in
 /// `/compact`, else `/summarize` (Cursor's); none for an agent without.
 pub fn compact_line(kind: AgentKind) -> Option<String> {
-    let builtins = crate::integrations::of(kind).builtins();
+    let builtins = crate::agents::integrations::of(kind).builtins();
     (["compact", "summarize"].into_iter())
         .find(|name| builtins.iter().any(|(b, _)| b == name))
         .map(|name| format!("/{name}"))

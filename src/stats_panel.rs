@@ -1141,7 +1141,7 @@ pub(crate) fn agent_name(agent: &str) -> String {
     match AgentKind::of(agent) {
         AgentKind::Unknown if agent.is_empty() => NONE.into(),
         AgentKind::Unknown => agent.to_owned(),
-        kind => crate::integrations::of(kind).label().into(),
+        kind => crate::agents::integrations::of(kind).label().into(),
     }
 }
 
@@ -1425,7 +1425,7 @@ pub(crate) fn readable(path: &Path) -> Result<String, String> {
     };
     // A Cursor chat is kept as its database: its messages are read out.
     if plain.ends_with(".db") {
-        let messages = crate::integrations::cursor::stats::cursor_messages(&bytes)?;
+        let messages = crate::agents::integrations::cursor::stats::cursor_messages(&bytes)?;
         let lines: Vec<String> = messages.iter().map(Value::to_string).collect();
         return Ok(chat_text(&lines.join("\n")));
     }

@@ -32,7 +32,7 @@ use super::{
 };
 use crate::ui::text_field::Line;
 use crate::{
-    agent_icons::AgentIcon,
+    agents::icons::AgentIcon,
     feature::{Stage, page::Stat},
     text::markdown::{DocBlock, Inline, spans},
 };
@@ -9248,7 +9248,7 @@ mod tests {
 
     #[test]
     fn the_strip_of_agents_leaves_a_feature_cards_lines_alone() {
-        use crate::agent_icons::AgentIcon;
+        use crate::agents::icons::AgentIcon;
         use crate::chrome::{Density, WorkspaceView, sidebar_layout_at};
         let mut ws = WorkspaceView::new("Bulk".into(), crate::WorkspaceKind::Terminal, &[]);
         ws.picks = vec![AgentIcon::Claude];
@@ -9600,7 +9600,7 @@ mod tests {
         );
         // The agent fixes go to, left of the buttons, as on the fixes' view.
         let chip = |name: &str, lit, off| AgentChip {
-            icon: crate::agent_icons::AgentIcon::from_agent(name),
+            icon: crate::agents::icons::AgentIcon::from_agent(name),
             name: name.into(),
             lit,
             off,

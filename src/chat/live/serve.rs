@@ -18,7 +18,7 @@ use crate::{
     chat::view::chat_mut,
     panes::herdr::AgentInfo,
     panes::herdr::AgentSession,
-    integrations::common::install::{Changed, undo},
+    agents::integrations::common::install::{Changed, undo},
     ui::menu::MenuAction,
 };
 
@@ -404,7 +404,7 @@ impl Gerdr {
         if std::mem::replace(&mut self.chats.live.installed, true) {
             return;
         }
-        crate::integrations::check_screens();
+        crate::agents::integrations::check_screens();
         if !self.settings.agent_hooks {
             return;
         }
@@ -418,7 +418,7 @@ impl Gerdr {
             Ok(None) => {}
             Err(err) => failed.push(err),
         };
-        for agent in crate::integrations::ALL {
+        for agent in crate::agents::integrations::ALL {
             agent.install_live(&home).into_iter().for_each(&mut take);
         }
         for err in &failed {

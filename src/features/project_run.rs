@@ -672,7 +672,7 @@ impl Gerdr {
     fn run_command(&self, project: &str) -> Option<String> {
         let picked = (self.projects.project(project))
             .and_then(|p| p.workflow.agents.get(&Stage::AiReview).cloned());
-        let told = |c: &str| crate::integrations::by_command(c).adds_dirs();
+        let told = |c: &str| crate::agents::integrations::by_command(c).adds_dirs();
         let agents = &self.launcher.cli_agents;
         let named = (agents.iter())
             .find(|a| {

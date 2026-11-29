@@ -32,7 +32,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::{
-    cursor_agents::History,
+    agents::cursor::History,
     panes::desktop::shell_quote,
     panes::herdr, home_dir,
     panes::layout::SavedNode,
@@ -90,7 +90,7 @@ pub struct Store {
     pub criteria_passed: bool,
     /// The agents paused, to let go (see `agent_pause`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub paused_agents: Vec<crate::agent_pause::Paused>,
+    pub paused_agents: Vec<crate::agents::pause::Paused>,
     /// How wide the sidebar was left, in logical pixels.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sidebar_width: Option<i32>,
@@ -157,7 +157,7 @@ struct State {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     criteria_passed: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    paused_agents: Vec<crate::agent_pause::Paused>,
+    paused_agents: Vec<crate::agents::pause::Paused>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     sidebar_width: Option<i32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

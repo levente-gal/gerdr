@@ -19,18 +19,14 @@ macro_rules! ui {
         }
     };
 }
-mod agent_icons;
-mod agent_pause;
 mod agent_tell;
 mod agents;
 mod ai_work;
 mod bench;
 mod chat;
 mod chrome;
-mod cli_agents;
 mod config;
 mod criteria_strip;
-mod cursor_agents;
 mod doc_review;
 mod doc_tab;
 mod feature;
@@ -52,7 +48,6 @@ mod github;
 mod handlers;
 mod inbox;
 mod input;
-mod integrations;
 mod keys;
 mod machines;
 mod manual_test;
@@ -83,7 +78,6 @@ mod stage_models;
 mod state;
 mod stats_panel;
 mod sys;
-mod test_runs;
 mod text;
 mod ui;
 
@@ -1568,7 +1562,7 @@ pub struct Gerdr {
     /// (see `panes::launch::zed_data_dir`).
     pub zed_data: PathBuf,
     /// The test runs seen in herdr's panes, a run each (see `test_runs`).
-    pub test_runs: Vec<test_runs::TestRun>,
+    pub test_runs: Vec<agents::test_runs::TestRun>,
     /// The worktrees popup and what is being done to worktrees.
     pub worktrees: git::worktrees::Worktrees,
     /// The repositories panel and its batches.
@@ -7288,16 +7282,16 @@ fn command_line() -> Option<Args> {
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
     });
-    if let Some(agent) = (integrations::ALL.iter()).find(|agent| {
+    if let Some(agent) = (agents::integrations::ALL.iter()).find(|agent| {
         agent.acp_server().is_some()
             && agent
                 .command()
                 .is_some_and(|c| called.as_deref() == Some(c))
     }) {
-        integrations::common::acp::host::run(*agent);
+        agents::integrations::common::acp::host::run(*agent);
     }
     let first = std::env::args().nth(1);
-    let hooked = (integrations::ALL.iter()).find(|agent| {
+    let hooked = (agents::integrations::ALL.iter()).find(|agent| {
         agent
             .hook_command()
             .is_some_and(|c| first.as_deref() == Some(c))
@@ -7598,7 +7592,7 @@ fn new_gerdr(
             apps,
             installed: Vec::new(),
             installed_tx: None,
-            cli_agents: cli_agents::installed(&agent_config),
+            cli_agents: agents::cli::installed(&agent_config),
         },
         settings: state::Settings {
             theme_mode: start_theme(ui.theme),

@@ -40,7 +40,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use super::{Feature, Stage};
-use crate::integrations::{self, by_command};
+use crate::agents::integrations::{self, by_command};
 
 /// The program `command` runs: past `env`, `exec` and the variables it sets.
 pub(crate) fn program(command: &str) -> &str {
@@ -573,7 +573,7 @@ mod tests {
         let home = Scratch::new("home");
         let homes = crate::ai_work::locate::Homes::under(home.path());
         let meta = Some("{\"lastUsedModel\":\"grok-4.7\"}");
-        crate::integrations::cursor::launch::tests::chat(&homes.cursor.join("chats"), "k1", meta);
+        crate::agents::integrations::cursor::launch::tests::chat(&homes.cursor.join("chats"), "k1", meta);
         let data = Scratch::new("data");
         let prompt = data.path().join("plan-1.md");
         std::fs::write(session_file(&prompt), "k1\n").unwrap();

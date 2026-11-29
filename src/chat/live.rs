@@ -395,7 +395,7 @@ pub fn answer(stream: &mut UnixStream, answer: &Answer) {
 
 /// Now, in ms since the epoch.
 pub fn now_ms() -> i64 {
-    crate::cursor_agents::now_ms()
+    crate::agents::cursor::now_ms()
 }
 
 #[cfg(test)]

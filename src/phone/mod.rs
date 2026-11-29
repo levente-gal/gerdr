@@ -35,7 +35,7 @@ use crate::{
     feature_workspace::feature_on,
     panes::herdr::{self, AgentInfo, AgentStatus, Herdr, WorkspaceInfo},
     inbox::sources,
-    integrations::{self, ModelSwitch},
+    agents::integrations::{self, ModelSwitch},
     text::markdown_html, projects::{self, Project, WorkspaceRecord},
     stats_panel::chat_and_screen,
     };

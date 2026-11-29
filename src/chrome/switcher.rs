@@ -1206,7 +1206,7 @@ mod tests {
 
     #[test]
     fn agents_at_work_blink_while_their_row_shows_whole() {
-        use crate::agent_icons::AgentIcon;
+        use crate::agents::icons::AgentIcon;
         use crate::chrome::{Badge, Dot, inside};
         use crate::panes::herdr::AgentStatus;
         let area = Rectangle::new((200, 36).into(), (1000, 800).into());

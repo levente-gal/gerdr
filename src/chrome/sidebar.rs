@@ -39,11 +39,11 @@ use super::{
     stages_mark, status_dot, status_mark, tab_line, terminal, tiny_font_size, tray,
 };
 use crate::WorkspaceKind;
-use crate::agent_icons::AgentIcon;
+use crate::agents::icons::AgentIcon;
 use crate::agents::AgentKey;
 use crate::panes::app_icons::{AppIcon, github_icon};
 use crate::github::ci::{CiState, Group};
-use crate::cursor_agents::CursorChat;
+use crate::agents::cursor::CursorChat;
 use crate::git::{Change, GitStatus, Worktree};
 use crate::panes::herdr::{AgentInfo, AgentStatus, PaneState};
 use crate::sys::paths::{repo_root, short_path, tidy_title};
@@ -4552,7 +4552,7 @@ mod tests {
             subagents: Vec::new(),
             inbox: false,
             test: None,
-            icon: crate::agent_icons::AgentIcon::Claude,
+            icon: crate::agents::icons::AgentIcon::Claude,
             paused: false,
         }
     }
@@ -4780,7 +4780,7 @@ mod tests {
 
     #[test]
     fn a_cursor_row_shows_its_subagents() {
-        use crate::cursor_agents::{ChatRow, CursorChat, SubagentRun};
+        use crate::agents::cursor::{ChatRow, CursorChat, SubagentRun};
         let mut chat = CursorChat {
             row: ChatRow {
                 id: "c1".into(),

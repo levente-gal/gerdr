@@ -21,7 +21,7 @@ use super::{
 use crate::{
     ai_work::locate::Homes,
     panes::herdr::{AgentInfo, Herdr},
-    integrations::{
+    agents::integrations::{
         DbChat,
         common::files::{self, Stamp, SubFiles},
     },
@@ -274,7 +274,7 @@ impl Chats {
         let kind = source::kind(agent);
         // herdr's name for the integration: the agent's, but Antigravity's.
         let Some((kind, target)) =
-            kind.and_then(|kind| Some((kind, crate::integrations::of(kind).herdr_target()?)))
+            kind.and_then(|kind| Some((kind, crate::agents::integrations::of(kind).herdr_target()?)))
         else {
             return found;
         };
@@ -644,7 +644,7 @@ pub fn items(source: Source, want: usize) -> Result<Vec<Item>, String> {
 
 impl Chat {
     fn new(source: Source) -> Self {
-        let store = match crate::integrations::of(source.agent).db() {
+        let store = match crate::agents::integrations::of(source.agent).db() {
             Some(kept) => Store::Db {
                 kept,
                 snapshot: Vec::new(),
@@ -702,7 +702,7 @@ impl Chat {
         if self.sent.as_deref().map(Vec::as_slice) != Some(now) {
             let items = Arc::new(now.to_vec());
             self.sent = Some(items.clone());
-            let agent = crate::integrations::of(self.source.agent);
+            let agent = crate::agents::integrations::of(self.source.agent);
             let (model, effort) = (
                 agent.model_in_chat(&self.reader),
                 agent.effort_in_chat(&self.reader),
@@ -739,7 +739,7 @@ impl Chat {
         if *stamped == Some(now) && !kept.others_changed() {
             return Ok(());
         }
-        let conn = crate::cursor_agents::open_read_only(&self.source.path)
+        let conn = crate::agents::cursor::open_read_only(&self.source.path)
             .and_then(|conn| conn.busy_timeout(Duration::from_secs(1)).map(|()| conn))
             .map_err(|err| err.to_string())?;
         kept.read(&self.source.id, &conn)?;
@@ -844,7 +844,7 @@ impl Chat {
     /// Feed the reader what the agent's subagents wrote since the last
     /// read, each in a file of its own beside the chat's.
     fn read_subagents(&mut self) -> std::io::Result<()> {
-        let integration = crate::integrations::of(self.source.agent);
+        let integration = crate::agents::integrations::of(self.source.agent);
         integration.subagents(&self.source, &mut self.reader, &mut self.subs, self.chunk)
     }
 
@@ -1462,7 +1462,7 @@ mod tests {
 
     /// A Codex rollout of chat `id` run in `cwd`, begun at `at`.
     fn codex_rollout(dir: &Path, id: &str, cwd: &Path, at: u64) {
-        let day = crate::integrations::codex::find::codex_days(at)[1].clone();
+        let day = crate::agents::integrations::codex::find::codex_days(at)[1].clone();
         let s = at % 86_400;
         let (h, m, s) = (s / 3600, s / 60 % 60, s % 60);
         let iso = format!("{}T{h:02}:{m:02}:{s:02}Z", day.replace('/', "-"));

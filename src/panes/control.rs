@@ -43,7 +43,7 @@ use smithay::{
 use crate::{
     Action, Gerdr, Pane, Tab,
     chrome::{self, BarButton, BarButtons, BarHit, BarStatus, Help, PaneBarView, Rect},
-    cli_agents,
+    agents::cli,
     panes::herdr::{AgentStatus, Herdr, PaneState, Process, ProcessInfo},
     panes::layout::Dir,
     ui::menu::{MenuAction, MenuItem, MenuSpec},
@@ -291,7 +291,7 @@ pub struct BarContent {
 /// Whether a pane holds an agent: herdr `seen` one in it, or its saved
 /// `command` starts one, which also tells of an agent that has exited.
 fn holds_agent(seen: bool, command: &str, config: &BTreeMap<String, String>) -> bool {
-    seen || cli_agents::runs_agent(command, config)
+    seen || cli::runs_agent(command, config)
 }
 
 /// How a bar stands with `agent`, where herdr sees one, in its pane: the

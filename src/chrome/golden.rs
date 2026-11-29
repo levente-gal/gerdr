@@ -101,7 +101,7 @@ fn agents() -> Vec<Vec<AgentView>> {
             subagents: Vec::new(),
             inbox: false,
             test: None,
-            icon: crate::agent_icons::AgentIcon::Claude,
+            icon: crate::agents::icons::AgentIcon::Claude,
             paused: false,
         }],
         vec![],
@@ -110,7 +110,7 @@ fn agents() -> Vec<Vec<AgentView>> {
 
 /// An agent of each kind and state, to look at their badges.
 fn many_agents() -> Vec<Vec<AgentView>> {
-    use crate::agent_icons::AgentIcon::*;
+    use crate::agents::icons::AgentIcon::*;
     use crate::github::ci::CiState;
     let base = agents().remove(0).remove(0);
     let card = |icon, kind: &str, status, test| AgentView {
@@ -172,7 +172,7 @@ fn tabs() -> Vec<TabView> {
             activity: "claude working · cargo build".into(),
             restart: Some(true),
             github: false,
-            agent: Some(crate::agent_icons::AgentIcon::Claude),
+            agent: Some(crate::agents::icons::AgentIcon::Claude),
             zoomed: false,
             pinned: false,
             stage: None,
@@ -343,7 +343,7 @@ fn switcher() -> SwitcherView {
             row(
                 ItemIcon::Agent(
                     super::Badge {
-                        icon: crate::agent_icons::AgentIcon::Claude,
+                        icon: crate::agents::icons::AgentIcon::Claude,
                         dot: super::Dot::Working,
                     },
                     AgentStatus::Working,
@@ -545,7 +545,7 @@ fn inbox() -> InboxView {
         label: label.into(),
         key: key.into(),
     };
-    use crate::agent_icons::AgentIcon;
+    use crate::agents::icons::AgentIcon;
     use InboxIcon as I;
     use InboxTone as T;
     let badge = |icon, dot| I::Badge(super::Badge { icon, dot });
@@ -691,7 +691,7 @@ fn inbox() -> InboxView {
             title: "claude".into(),
             subtitle: "gerdr · blocked · Allow edit?".into(),
             icon: InboxIcon::Badge(super::Badge {
-                icon: crate::agent_icons::AgentIcon::Claude,
+                icon: crate::agents::icons::AgentIcon::Claude,
                 dot: super::Dot::Blocked,
             }),
             tone: InboxTone::Blocked,
@@ -764,9 +764,9 @@ fn paint(painter: &Painter, theme: Theme, scale: f64) -> Vec<u64> {
         hash(painter.toast(&notice, 360, false, scale, p)),
         hash(painter.agent_strip_part(&super::sidebar::StripKey {
             picks: vec![
-                crate::agent_icons::AgentIcon::Claude,
-                crate::agent_icons::AgentIcon::Codex,
-                crate::agent_icons::AgentIcon::Cursor,
+                crate::agents::icons::AgentIcon::Claude,
+                crate::agents::icons::AgentIcon::Codex,
+                crate::agents::icons::AgentIcon::Cursor,
             ],
             pick: Some(1),
             size: (66, 24).into(),
@@ -1518,10 +1518,10 @@ fn dump_overlays() {
         // The same, its AI button's strip of agents open, one lit.
         let mut picking = workspaces();
         picking[0].picks = vec![
-            crate::agent_icons::AgentIcon::Claude,
-            crate::agent_icons::AgentIcon::Codex,
-            crate::agent_icons::AgentIcon::Cursor,
-            crate::agent_icons::AgentIcon::OpenCode,
+            crate::agents::icons::AgentIcon::Claude,
+            crate::agents::icons::AgentIcon::Codex,
+            crate::agents::icons::AgentIcon::Cursor,
+            crate::agents::icons::AgentIcon::OpenCode,
         ];
         // An errors pill and a worktree count it must leave in sight.
         picking[0].errors = 1;
@@ -3297,7 +3297,7 @@ pub(super) fn feature_tab() -> super::FeatureTabView {
         ActivityRow, ButtonStyle, CheckTone, Dot, FeatureRepoRow, FeatureTabView, NodeMark,
         PageButton, PageSection, RailNode, StagePage, TabArea,
     };
-    use crate::{agent_icons::AgentIcon, feature::Stage};
+    use crate::{agents::icons::AgentIcon, feature::Stage};
     let rail = Stage::ALL
         .iter()
         .enumerate()
@@ -3523,7 +3523,7 @@ fn at_stage(view: &mut super::FeatureTabView, current: usize, mark: super::NodeM
 /// Plan written and waiting for review: the planner idle.
 fn feature_tab_plan_ready() -> super::FeatureTabView {
     use super::{ButtonStyle, CheckTone, Dot, NodeMark, PageButton, PageSection, StagePage};
-    use crate::{agent_icons::AgentIcon, feature::Stage};
+    use crate::{agents::icons::AgentIcon, feature::Stage};
     let mut view = feature_tab();
     at_stage(&mut view, 1, NodeMark::Waiting, "ready for review");
     let button = |label: &str, style| PageButton {
@@ -3657,7 +3657,7 @@ fn doc_blocks() -> Vec<crate::text::markdown::DocBlock> {
 /// Discover's brief ready: the page reads it, a button reviews it.
 fn feature_tab_discover_brief() -> super::FeatureTabView {
     use super::{ButtonStyle, CheckTone, Dot, NodeMark, PageButton, PageSection, StagePage};
-    use crate::{agent_icons::AgentIcon, feature::Stage};
+    use crate::{agents::icons::AgentIcon, feature::Stage};
     let mut view = feature_tab();
     at_stage(&mut view, 0, NodeMark::Waiting, "ready for review");
     view.page = StagePage {
@@ -3740,7 +3740,7 @@ fn feature_tab_discover_decisions() -> super::FeatureTabView {
 /// stopped, one waiting its turn, each a card under the agent's.
 fn feature_tab_discover_research() -> super::FeatureTabView {
     use super::{ButtonStyle, Dot, PageButton, PageSection};
-    use crate::{agent_icons::AgentIcon, feature::Stage};
+    use crate::{agents::icons::AgentIcon, feature::Stage};
     let mut view = feature_tab_discover_decisions();
     let first = view.page.buttons.len();
     for label in ["Show agent", "Open", "Run again"] {
@@ -3819,7 +3819,7 @@ fn feature_tab_plan_long() -> super::FeatureTabView {
 /// Plan done, its agent's tab closed: its chat a button away.
 fn feature_tab_resume() -> super::FeatureTabView {
     use super::{ButtonStyle, CheckTone, Dot, NodeMark, PageButton, PageSection, StagePage};
-    use crate::{agent_icons::AgentIcon, feature::Stage};
+    use crate::{agents::icons::AgentIcon, feature::Stage};
     let mut view = feature_tab();
     select_node(&mut view, 1);
     view.rail[1].mark = NodeMark::Done;
@@ -5019,7 +5019,7 @@ fn feature_tab_start_over() -> super::FeatureTabView {
         sections: vec![
             PageSection::Agent {
                 stage: crate::feature::Stage::Plan,
-                icon: crate::agent_icons::AgentIcon::Claude,
+                icon: crate::agents::icons::AgentIcon::Claude,
                 name: "claude".into(),
                 dot: super::Dot::Idle,
                 status: "your turn \u{b7} tab 2".into(),
@@ -5165,7 +5165,7 @@ fn feature_tab_review_code() -> super::FeatureTabView {
         .iter()
         .enumerate()
         .map(|(i, name)| super::AgentChip {
-            icon: crate::agent_icons::AgentIcon::from_agent(name),
+            icon: crate::agents::icons::AgentIcon::from_agent(name),
             name: (*name).into(),
             lit: i == 0,
             off: false,
@@ -5406,7 +5406,7 @@ fn agent_chips(lit: usize, off: bool) -> Vec<super::AgentChip> {
         .iter()
         .enumerate()
         .map(|(i, name)| super::AgentChip {
-            icon: crate::agent_icons::AgentIcon::from_agent(name),
+            icon: crate::agents::icons::AgentIcon::from_agent(name),
             name: (*name).into(),
             lit: i == lit,
             off: off && i == 0,
@@ -5417,7 +5417,7 @@ fn agent_chips(lit: usize, off: bool) -> Vec<super::AgentChip> {
 /// AI review not reached yet: only the chips, the builder's off.
 fn feature_tab_picks_later() -> super::FeatureTabView {
     use super::{CheckTone, Dot, PageSection, StagePage};
-    use crate::{agent_icons::AgentIcon, feature::Stage};
+    use crate::{agents::icons::AgentIcon, feature::Stage};
     let mut view = feature_tab();
     select_node(&mut view, 5);
     view.page = StagePage {
@@ -5513,7 +5513,7 @@ fn feature_tab_milestone_mode() -> super::FeatureTabView {
 /// sent.
 fn feature_tab_held() -> super::FeatureTabView {
     use super::{CheckTone, Dot, PageButton, PageSection, StagePage};
-    use crate::{agent_icons::AgentIcon, chrome::ButtonStyle, feature::Stage};
+    use crate::{agents::icons::AgentIcon, chrome::ButtonStyle, feature::Stage};
     let mut view = feature_tab();
     select_node(&mut view, 1);
     let picks = ["Claude Code", "Codex", "Cursor"]
@@ -5695,7 +5695,7 @@ fn feature_tab_fixed_code() -> super::FeatureTabView {
 /// AI review's findings sent back to the Build agent, running on them.
 fn feature_tab_fixing() -> super::FeatureTabView {
     use super::{ButtonStyle, CheckTone, Dot, NodeMark, PageButton, PageSection, StagePage};
-    use crate::{agent_icons::AgentIcon, feature::Stage};
+    use crate::{agents::icons::AgentIcon, feature::Stage};
     let mut view = feature_tab();
     at_stage(&mut view, 5, NodeMark::Paused, "making fixes");
     view.rail[3].mark = NodeMark::Fixing;
@@ -5742,7 +5742,7 @@ fn feature_tab_fixing() -> super::FeatureTabView {
 /// agent fixes go to, each with its own chips, the fixes' with its model.
 pub(super) fn feature_tab_fix_picks() -> super::FeatureTabView {
     use super::{ButtonStyle, CheckTone, Dot, NodeMark, PageButton, PageSection, StagePage};
-    use crate::{agent_icons::AgentIcon, feature::Stage};
+    use crate::{agents::icons::AgentIcon, feature::Stage};
     let mut view = feature_tab();
     at_stage(&mut view, 5, NodeMark::Current, "reviewing");
     view.page = StagePage {
@@ -5795,7 +5795,7 @@ pub(super) fn feature_tab_fix_picks() -> super::FeatureTabView {
 /// summary and resolves conflicts.
 fn feature_tab_ship_picks() -> super::FeatureTabView {
     use super::{Dot, PageSection};
-    use crate::{agent_icons::AgentIcon, feature::Stage};
+    use crate::{agents::icons::AgentIcon, feature::Stage};
     let mut view = feature_tab_ship_finish();
     view.page.sections.insert(
         0,
@@ -7806,7 +7806,7 @@ fn dump_findings() {
 /// being written from them, so the cards are only to read.
 fn tab_plan_review(writing: bool) -> super::FeatureTabView {
     use super::{ButtonStyle, CheckTone, Dot, NodeMark, PageButton, PageSection, StagePage};
-    use crate::{agent_icons::AgentIcon, feature::Stage};
+    use crate::{agents::icons::AgentIcon, feature::Stage};
     let mut view = feature_tab();
     let line = match writing {
         true => "writing the final plan",

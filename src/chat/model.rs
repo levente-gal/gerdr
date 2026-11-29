@@ -3,7 +3,7 @@
 //! line, so gerdr types that line. The others open a menu of their own on
 //! `/model`, so their chats offer no model.
 
-use crate::{ai_work::AgentKind, integrations::of, stage_models::Offer};
+use crate::{ai_work::AgentKind, agents::integrations::of, stage_models::Offer};
 
 /// The command `kind`'s CLI runs as, as the stage picker names it (for
 /// `integrations::by_command` and the read of the models it lists).
@@ -34,7 +34,7 @@ pub fn read(kind: AgentKind) -> bool {
 
 /// The command of the CLI whose models are read (`read`), to read them by.
 pub fn read_from() -> Option<&'static str> {
-    (crate::integrations::ALL.iter())
+    (crate::agents::integrations::ALL.iter())
         .find(|agent| agent.models_read())
         .map(|agent| base(agent.kind()))
 }

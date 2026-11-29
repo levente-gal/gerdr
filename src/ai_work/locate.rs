@@ -9,7 +9,7 @@ use std::{
 };
 
 use super::{AgentKind, Chat};
-use crate::integrations::common::{
+use crate::agents::integrations::common::{
     find::{files_under, found},
     pick::{Begun, nearest},
 };
@@ -166,7 +166,7 @@ pub fn find_in(
     if chat.id.is_some() && id.is_none() {
         return Err(format!("{:?} isn't a chat id", chat.id));
     }
-    crate::integrations::of(chat.agent).find(homes, chat, id, claimed, span)
+    crate::agents::integrations::of(chat.agent).find(homes, chat, id, claimed, span)
 }
 
 /// Whether `id` can go into a path and a script as it is.
@@ -212,7 +212,7 @@ pub fn script(chat: &Chat) -> Option<String> {
     if id.is_some_and(|id| !plain_id(id)) {
         return None;
     }
-    let body = crate::integrations::of(chat.agent).remote_script(chat, id)?;
+    let body = crate::agents::integrations::of(chat.agent).remote_script(chat, id)?;
     Some(format!("{SAY}{body}exit 0\n"))
 }
 
@@ -236,7 +236,7 @@ pub fn read_listing(chat: &Chat, out: &str, claimed: &HashSet<String>) -> Option
         if let Some(first) = line.strip_prefix("L\t") {
             if let (Some(remote), Some(meta)) = (
                 last.take(),
-                crate::integrations::codex::find::codex_meta(first),
+                crate::agents::integrations::codex::find::codex_meta(first),
             ) {
                 candidates.push((remote, meta));
             }
@@ -264,7 +264,7 @@ pub fn read_listing(chat: &Chat, out: &str, claimed: &HashSet<String>) -> Option
     }
     let (main, id) = match (main, &chat.id) {
         (Some(main), Some(id)) => (main, id.clone()),
-        (None, None) if crate::integrations::of(chat.agent).remote_guesses() => {
+        (None, None) if crate::agents::integrations::of(chat.agent).remote_guesses() => {
             let at = nearest(
                 chat,
                 Span::of(chat.started),
@@ -288,7 +288,7 @@ pub fn read_listing(chat: &Chat, out: &str, claimed: &HashSet<String>) -> Option
 /// Where a pulled chat's files go in its staging folder: the transcript or
 /// `store.db` (its `-wal` beside it), and `extra/<rel>`.
 pub fn staged_main(agent: AgentKind, staging: &Path) -> PathBuf {
-    match crate::integrations::of(agent).staged_store() {
+    match crate::agents::integrations::of(agent).staged_store() {
         true => staging.join("store.db"),
         false => staging.join("transcript.jsonl"),
     }
@@ -300,7 +300,7 @@ pub fn staged(agent: AgentKind, id: &str, staging: &Path) -> Option<Found> {
     if !main.is_file() {
         return None;
     }
-    let form = match crate::integrations::of(agent).staged_store() {
+    let form = match crate::agents::integrations::of(agent).staged_store() {
         true => Form::Store,
         false => Form::Lines,
     };
@@ -370,7 +370,7 @@ pub(crate) fn iso_secs(text: &str) -> Option<u64> {
 pub(crate) mod tests {
     use super::*;
     use crate::{
-        ai_work::write::tests::scratch, feature::Stage, integrations::codex::find::codex_days,
+        ai_work::write::tests::scratch, feature::Stage, agents::integrations::codex::find::codex_days,
     };
 
     pub(crate) fn chat(
@@ -397,7 +397,7 @@ pub(crate) mod tests {
 
     #[test]
     fn pi_and_antigravity_chats_are_found_by_id_and_by_folder_and_time() {
-        use crate::integrations::antigravity::find::transcript as antigravity_transcript;
+        use crate::agents::integrations::antigravity::find::transcript as antigravity_transcript;
         let home = std::env::temp_dir().join(format!("gerdr-locate-piagy-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&home);
         let homes = Homes::under(&home);

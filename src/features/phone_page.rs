@@ -1104,7 +1104,7 @@ impl Gerdr {
                         stage.label()
                     ));
                 };
-                let levels = crate::integrations::by_command(&slot.base).efforts();
+                let levels = crate::agents::integrations::by_command(&slot.base).efforts();
                 let effort = text.to_lowercase();
                 if !effort.is_empty() && !levels.contains(&effort.as_str()) {
                     return self.show_warning(format!(

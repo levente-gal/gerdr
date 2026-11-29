@@ -38,14 +38,14 @@ use smithay::reexports::calloop::{
 };
 
 use crate::{
-    Gerdr, Tab, chrome, cli_agents,
+    Gerdr, Tab, chrome, agents::cli,
     config::Services,
     panes::herdr,
     inbox::Section,
     inbox::sources, projects::lock,
     projects::services::errors::ServiceError,
     projects::services::watch::{Report, Service},
-    test_runs,
+    agents::test_runs,
 };
 
 /// The prefix of a notification's key for a service's error:
@@ -270,7 +270,7 @@ impl Gerdr {
     pub(crate) fn may_be_service(&self, command: &str) -> bool {
         !test_runs::runs_tests(command)
             && !crate::feature::verify::runs_check(command)
-            && !cli_agents::runs_agent(command, &self.settings.agent_config)
+            && !cli::runs_agent(command, &self.settings.agent_config)
     }
 
     /// The services project `project`'s records keep: the commands its
