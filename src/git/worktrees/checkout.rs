@@ -274,7 +274,6 @@ fn checkout_hit(layout: &chrome::CheckoutLayout, pos: Point<f64, Logical>) -> Op
     layout.buttons.iter().position(|b| b.to_f64().contains(pos))
 }
 
-
 /// Its glue to the popup router (see `crate::overlay::Popup`).
 pub(crate) struct CheckoutPopup;
 
@@ -285,6 +284,49 @@ impl crate::overlay::Popup for CheckoutPopup {
 
     fn is_open(&self, g: &crate::Gerdr) -> bool {
         g.overlays.checkout.is_some()
+    }
+
+    fn panel(&self, g: &Gerdr) -> Option<chrome::Rect> {
+        Some(g.checkout_layout()?.panel)
+    }
+
+    fn press(&self, g: &mut Gerdr, pos: Point<f64, Logical>, _button: u32) {
+        g.checkout_click(pos);
+    }
+
+    fn control_at(&self, g: &Gerdr, pos: Point<f64, Logical>) -> bool {
+        g.checkout_controls()
+            .iter()
+            .any(|r| r.to_f64().contains(pos))
+    }
+
+    fn hover(
+        &self,
+        g: &mut Gerdr,
+        pos: Point<f64, Logical>,
+    ) -> Option<crate::ui::tooltip::Tooltip> {
+        g.checkout_hover(pos);
+        None
+    }
+
+    fn key(
+        &self,
+        g: &mut Gerdr,
+        mods: &ModifiersState,
+        sym: Keysym,
+        _typed: Keysym,
+    ) -> Option<crate::overlay::Later> {
+        let outcome = g.checkout_key(mods, sym)?;
+        Some(crate::overlay::later(move |g| g.apply_checkout(outcome)))
+    }
+
+    fn close(&self, g: &mut Gerdr) {
+        g.apply_checkout(Outcome::Cancel);
+    }
+
+    /// A dialog without a field never repeated a held key.
+    fn repeats(&self, _sym: Keysym, _took: bool) -> bool {
+        false
     }
 }
 

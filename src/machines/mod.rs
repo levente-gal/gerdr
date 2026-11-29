@@ -2021,7 +2021,6 @@ fn machine_task(
     }
 }
 
-
 /// Its glue to the popup router (see `crate::overlay::Popup`).
 pub(crate) struct ConnectPopup;
 
@@ -2032,6 +2031,52 @@ impl crate::overlay::Popup for ConnectPopup {
 
     fn is_open(&self, g: &crate::Gerdr) -> bool {
         g.machines.dialog.is_some()
+    }
+
+    fn panel(&self, g: &Gerdr) -> Option<chrome::Rect> {
+        Some(chrome::machine_layout(&g.machine_view()?, g.output_size()).panel)
+    }
+
+    fn press(&self, g: &mut Gerdr, pos: Point<f64, Logical>, _button: u32) {
+        g.machine_click(pos);
+    }
+
+    fn control_at(&self, g: &Gerdr, pos: Point<f64, Logical>) -> bool {
+        g.machine_controls()
+            .iter()
+            .any(|r| r.to_f64().contains(pos))
+    }
+
+    fn hover(
+        &self,
+        g: &mut Gerdr,
+        pos: Point<f64, Logical>,
+    ) -> Option<crate::ui::tooltip::Tooltip> {
+        g.machine_hover(pos);
+        None
+    }
+
+    fn key(
+        &self,
+        g: &mut Gerdr,
+        mods: &ModifiersState,
+        sym: Keysym,
+        typed: Keysym,
+    ) -> Option<crate::overlay::Later> {
+        let outcome = g.machine_key(mods, sym, typed)?;
+        Some(crate::overlay::later(move |g| g.apply_machine(outcome)))
+    }
+
+    fn close(&self, g: &mut Gerdr) {
+        g.apply_machine(MachineOutcome::Cancel);
+    }
+
+    fn field_spot(&self, g: &Gerdr) -> Option<chrome::FieldSpot> {
+        chrome::machine_field(&g.machine_view()?, g.output_size(), g.scale())
+    }
+
+    fn field_mut<'g>(&self, g: &'g mut Gerdr) -> Option<&'g mut TextField> {
+        g.machine_field_mut()
     }
 }
 
