@@ -588,15 +588,14 @@ impl Gerdr {
         overlay.glue().scroll(self, motion);
     }
 
-    /// A left press at `pos`, not on `hit` (the popup on top there, if
-    /// one): the popups it closes and passes (see `Outside::CloseAndPass`)
-    /// close, those not under what was hit.
-    pub fn close_passed(&mut self, pos: Point<f64, Logical>, hit: Option<Overlay>) {
+    /// A press that went to `hit` (the popup that took it, if one): the
+    /// popups it closes and passes (see `Outside::CloseAndPass`) close, but
+    /// `hit` and those under it.
+    pub fn close_passed(&mut self, hit: Option<Overlay>) {
         let passed: Vec<Overlay> = self
             .open_overlays()
             .filter(|o| o.facts().outside == Outside::CloseAndPass)
-            .filter(|o| !self.overlay_covers(*o, pos))
-            .filter(|o| hit.is_none_or(|h| o.is_above(h)))
+            .filter(|o| Some(*o) != hit && hit.is_none_or(|h| o.is_above(h)))
             .collect();
         for o in passed {
             o.glue().close(self);

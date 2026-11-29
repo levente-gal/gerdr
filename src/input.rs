@@ -404,7 +404,7 @@ impl Gerdr {
                 {
                     self.hover.tooltip.hide();
                     self.chrome.drop_tooltip();
-                    self.close_passed(location, None);
+                    self.close_passed(None);
                     return;
                 }
                 // A press while a list is flung stops it where it is, and
@@ -507,11 +507,16 @@ impl Gerdr {
         // tooltip: a click on the AI button opens the agent picker, and
         // the strip must not open beside it.
         self.hover.strip_due = None;
-        let hit = self.overlay_at(location);
+        // A field typed into in place takes only the left button: another
+        // one goes to what is under it.
+        let hit = self.overlay_at(location).filter(|o| {
+            let facts = o.facts();
+            button == BTN_LEFT || facts.all_buttons || facts.class != overlay::Class::Inline
+        });
         // A press off what closes and passes it on (the name being typed
         // keeps it, the pinned help goes), on what is under it, closes it
         // and goes on.
-        self.close_passed(location, hit);
+        self.close_passed(hit);
         if let Some(hit) = hit {
             self.overlay_press(hit, location, button);
             return true;
