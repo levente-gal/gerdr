@@ -31,7 +31,7 @@ pub(super) fn review_read(feature: &Feature, stage: Stage) -> bool {
     match stage {
         Stage::AiReview => {
             feature.review.is_some()
-                && (feature.runs.get(&stage)).is_some_and(|r| r.ready.is_some())
+                && (feature.runs.get(&stage)).is_some_and(|r| r.ready().is_some())
         }
         Stage::PlanReview => (feature.plan_review.as_ref()).is_some_and(|r| r.stamp.is_some()),
         _ => false,

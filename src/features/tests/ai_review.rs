@@ -513,7 +513,7 @@ fn the_last_review_stays_while_the_next_runs() {
     use FindingState as S;
     let f = {
         let mut f = carded(&[S::Fixed, S::Open]);
-        f.runs.get_mut(&Stage::AiReview).unwrap().ready = None;
+        f.runs.get_mut(&Stage::AiReview).unwrap().phase = crate::feature::run::Phase::default();
         f
     };
     let view = view_of(&f, &PanelState::default());
@@ -531,7 +531,7 @@ fn a_review_that_is_only_to_look_at_refuses_the_keys_that_decide() {
     let mut sent = carded(&[S::Open]);
     sent_back(&mut sent);
     let mut running = carded(&[S::Open]);
-    running.runs.get_mut(&Stage::AiReview).unwrap().ready = None;
+    running.runs.get_mut(&Stage::AiReview).unwrap().phase = crate::feature::run::Phase::default();
     for f in [&sent, &running] {
         let mut panel = FeaturePanel {
             focus: TabArea::Findings,
@@ -1030,7 +1030,7 @@ fn a_comment_left_in_the_diff_changes_only_while_findings_can_be_decided() {
         ..PanelState::default()
     };
     // A new review running: only to look at.
-    f.runs.get_mut(&Stage::AiReview).unwrap().ready = None;
+    f.runs.get_mut(&Stage::AiReview).unwrap().phase = crate::feature::run::Phase::default();
     let view = view_of(&f, &state);
     assert_eq!(labels_of(&view, cards_of(&view)[1]), ["Show in diff"]);
     // Past AI review they wait for Code review: not on this page.

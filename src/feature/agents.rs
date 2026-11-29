@@ -413,28 +413,17 @@ pub struct StageRun {
     pub template: String,
     /// Unix seconds.
     pub started: u64,
-    /// Whether it was nudged once to write its file.
+    /// What it waits for (see `feature::run`). Changed only through the
+    /// transitions there.
     #[serde(default)]
-    pub nudged: bool,
-    /// When its file was found valid and the agent done: the gate waits
-    /// for the user (Approve or Send back). Unix seconds.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub ready: Option<u64>,
+    pub phase: super::run::Phase,
+    /// The flags of a record from before `phase` (version 3): read only by
+    /// `Feature::migrate`, never written.
+    #[serde(default, skip_serializing, flatten)]
+    pub old_flags: super::run::Flags,
     /// How many times it was sent back.
     #[serde(default)]
     pub sent_back: u32,
-    /// A Build agent stopped after a milestone, waiting for the user to
-    /// let it go on (see `Stop`).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub stop: Option<Stop>,
-    /// A Build agent stopped because the plan doesn't hold: it wrote a
-    /// `Blocked:` line in its build log (see `artifacts::blocked`).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub blocked: Option<Blocked>,
-    /// Its agent waits for the prompt, which the user sends once they
-    /// picked its model.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub held: bool,
     /// How full its context was when last read: once its agent is gone,
     /// how full it ended.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -453,13 +442,7 @@ impl StageRun {
 
     /// Whether its agent is there, waiting for the user to send its prompt.
     pub fn waits_to_send(&self) -> bool {
-        self.held && self.live()
-    }
-
-    /// Whether its prompt waits for the user to send it, held in its tab.
-    /// Its work starts once it goes.
-    pub fn unsent(&self) -> bool {
-        self.held
+        self.unsent() && self.live()
     }
 
     /// How the rest of gerdr knows its agent, once it has one to know.
@@ -470,7 +453,7 @@ impl StageRun {
     /// Whether its chat can be gone back to once its tab is closed.
     pub fn resumes(&self) -> bool {
         // A chat its prompt never reached has nothing to go back to.
-        !self.held && !self.base.is_empty() && by_command(&self.base).resumes()
+        !self.unsent() && !self.base.is_empty() && by_command(&self.base).resumes()
     }
 
     /// Its chat's id, as its command kept it. None until the command ran.
@@ -894,7 +877,7 @@ mod tests {
         let run = StageRun {
             base: "claude".into(),
             pane: Some("p1".into()),
-            held: true,
+            phase: crate::feature::run::Phase::Prompt,
             ..StageRun::default()
         };
         assert!(!run.resumes());
@@ -904,7 +887,10 @@ mod tests {
             ..run.clone()
         };
         assert!(!closed.waits_to_send());
-        let sent = StageRun { held: false, ..run };
+        let sent = StageRun {
+            phase: crate::feature::run::Phase::default(),
+            ..run
+        };
         assert!(sent.resumes());
         assert!(!sent.waits_to_send());
     }
@@ -913,7 +899,7 @@ mod tests {
     fn a_run_saved_before_holding_was_already_sent() {
         let json = r#"{"n":1,"agent":"Claude Code","command":"claude","prompt":"/p.md","template":"builtin:plan@1","started":5}"#;
         let run: StageRun = serde_json::from_str(json).unwrap();
-        assert!(!run.held);
+        assert!(!run.unsent());
         // And one sent saves as it was.
         assert!(!serde_json::to_string(&run).unwrap().contains("held"));
     }

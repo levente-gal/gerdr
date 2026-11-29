@@ -4,7 +4,7 @@
 _Avoid_: task, ticket, story (an issue on the tracker is what a feature can start from).
 
 **Stage**: one of a feature's nine steps, in order: Discover, Plan, Plan review, Build, Verify, AI review, Code review, Manual test, Ship.
-_Avoid_: step, phase, gate (a gate is an inbox item for a stage that waits on you).
+_Avoid_: step, phase (a phase is a stage run's), gate (a gate is an inbox item for a stage that waits on you).
 
 **Mark**: a stage marked done, with when and by whom. From Build on it is bound to the code: it holds only while the feature's patch is the one it was given on.
 _Avoid_: tick (a tick is a milestone's or a fix's box in `build.md`), approval (one way a stage is marked).
@@ -14,6 +14,12 @@ _Avoid_: spec, PRD, requirements.
 
 **Decision log**: `decisions.md`, Discover's record of what was decided (`D1`…), why, and what the user said. The brief cites it as `(D1)`.
 _Avoid_: ADR (that is the project's own, in `docs/adr/`).
+
+**Stage run**: one run of a stage's agent, kept in the feature record: its agent, model, pane, prompt and phase. A fresh agent makes run 2.
+_Avoid_: job, session (a session is an agent's chat).
+
+**Phase**: what a stage run waits for: its prompt sent (Prompt), its agent's work (Work), the user at its gate (Gate), the user after a Build milestone (Milestone) or a way past a Build block (Blocked). Changed only by `feature::run`. See ADR 0004.
+_Avoid_: state, status (an agent's status is what herdr says of its pane).
 
 **Fix round**: one pass of fixes: an agent plans them (the fix plan, which the user approves; Make fixes skips it), the agent makes them and ticks each one, and the feature goes back through Verify. Verify's failures, AI review's findings, code review comments, Manual test's failures and Ship's all go through it.
 _Avoid_: rework, iteration.

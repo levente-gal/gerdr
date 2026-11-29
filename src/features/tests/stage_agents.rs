@@ -212,7 +212,7 @@ fn the_build_card_at_work_shows_the_fixes_effort() {
     let stage = Stage::AiReview;
     let mut f = feature("b", vec![repo("api", true)], 5);
     let mut live = held_run(Some("p1"));
-    live.held = false;
+    live.phase = crate::feature::run::Phase::default();
     f.runs.insert(Stage::Build, live);
     let ctx = RowCtx {
         fixing: Some(Dot::Working),
@@ -250,7 +250,7 @@ fn work_sent_back_to_build_shows_on_the_page_of_the_stage_at_hand() {
     let mut f = feature("b", vec![repo("api", true)], 5);
     assert_eq!(f.current(), Some(stage));
     let mut live = held_run(Some("p1"));
-    live.held = false;
+    live.phase = crate::feature::run::Phase::default();
     f.runs.insert(Stage::Build, live);
     let card = |f: &Feature, ctx: RowCtx| {
         let state = PanelState {
@@ -328,7 +328,7 @@ fn work_sent_back_to_build_shows_on_the_page_of_the_stage_at_hand() {
     );
     // Build's own page says it too, not "done".
     f.runs.insert(Stage::Build, held_run(Some("p1")));
-    f.runs.get_mut(&Stage::Build).unwrap().held = false;
+    f.runs.get_mut(&Stage::Build).unwrap().phase = crate::feature::run::Phase::default();
     let state = PanelState {
         ctx: running,
         ..PanelState::default()
@@ -467,7 +467,7 @@ fn plan_review_goes_from_its_agent_to_the_decisions_to_the_final_plan() {
         stage,
         crate::feature::agents::StageRun {
             n: 2,
-            ready: Some(50),
+            phase: crate::feature::run::Phase::Gate { at: 50 },
             ..Default::default()
         },
     );
@@ -1125,7 +1125,7 @@ fn build_continues_after_a_milestone_and_offers_no_mark() {
     assert_eq!(fresh_stage(&f, build), Some(Stage::Build));
     // Stopped after a milestone: Enter lets it go on.
     let mut run = agent_run(Some("p1"), None);
-    run.stop = Some(feature::agents::Stop {
+    run.phase = crate::feature::run::Phase::Milestone(feature::agents::Stop {
         done: 2,
         total: 4,
         ..Default::default()
@@ -1372,7 +1372,7 @@ fn the_build_agent_planning_fixes_has_its_buttons_on_the_page_that_asked() {
         FixPhase::Planning,
     );
     let mut run = build_on_machine();
-    run.ready = Some(1);
+    run.phase = crate::feature::run::Phase::Gate { at: 1 };
     f.runs.insert(Stage::Build, run);
     let state = PanelState {
         ctx: RowCtx {

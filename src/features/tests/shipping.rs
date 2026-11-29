@@ -1031,11 +1031,12 @@ fn a_running_build_shows_its_agent_then_its_milestones() {
         (NodeMark::Current, "working 16m")
     );
     // Stopped after a milestone: Continue first, and how far it got.
-    f.runs.get_mut(&Stage::Build).unwrap().stop = Some(feature::agents::Stop {
-        done: 1,
-        total: 3,
-        at: 1_900,
-    });
+    f.runs.get_mut(&Stage::Build).unwrap().phase =
+        crate::feature::run::Phase::Milestone(feature::agents::Stop {
+            done: 1,
+            total: 3,
+            at: 1_900,
+        });
     let actions = page_actions(&f, Stage::Build, none);
     assert_eq!(actions[0].1, PanelOutcome::Continue(Stage::Build));
     assert_eq!(actions[1].1, PanelOutcome::ShowAgent(Stage::Build));
@@ -1269,7 +1270,7 @@ fn a_plan_ready_asks_for_its_review() {
     );
     // Sent back: written again.
     let run = f.runs.get_mut(&Stage::Plan).unwrap();
-    (run.ready, run.sent_back) = (None, 2);
+    (run.phase, run.sent_back) = (crate::feature::run::Phase::default(), 2);
     assert_eq!(
         file_line(&f, Stage::Plan, wrote_all()),
         line("sent back \u{d7}2, being written again", CheckTone::Note)

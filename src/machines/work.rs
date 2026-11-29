@@ -1624,9 +1624,9 @@ impl Gerdr {
             return;
         };
         r.pane = Some(pane.clone());
-        r.nudged = false;
+        r.nudge_owed();
         if kind == StartKind::Sent {
-            r.held = false;
+            r.took_prompt();
             // Its work starts now: what it writes is new from here.
             r.started = now;
         }
@@ -1687,7 +1687,7 @@ impl Gerdr {
         let listed = self.project.iter().filter_map(|p| self.features.all.get(p));
         for feature in listed.flatten().filter(|f| f.status == Status::Open) {
             let mut machines: Vec<&str> = (feature.runs.values())
-                .filter(|run| run.ready.is_none() || self.run_at_work(run))
+                .filter(|run| run.ready().is_none() || self.run_at_work(run))
                 .filter(|run| run.pane.is_some())
                 .filter_map(|run| run.machine.as_deref())
                 .collect();

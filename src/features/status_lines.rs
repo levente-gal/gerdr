@@ -452,7 +452,7 @@ pub(super) fn stage_failed(feature: &Feature, stage: Stage, probe: Option<&Probe
         || match stage {
             Stage::Build => {
                 let setup = (feature.setup.as_ref()).is_some_and(|s| s.failed.is_some());
-                (run.is_none() && setup) || run.is_some_and(|r| r.blocked.is_some())
+                (run.is_none() && setup) || run.is_some_and(|r| r.blocked().is_some())
             }
             Stage::Verify => (feature.verify.as_ref()).is_some_and(|v| v.passed == Some(false)),
             Stage::Ship => ship_planned(feature, probe).is_some_and(|p| !p.blockers.is_empty()),
@@ -515,19 +515,19 @@ pub(super) fn current_line(feature: &Feature, stage: Stage, state: &LineState, n
     };
     let failed_setup = (feature.setup.as_ref()).is_some_and(|s| s.failed.is_some());
     match stage {
-        Stage::Discover | Stage::Plan if run.is_some_and(|r| r.ready.is_some()) => {
+        Stage::Discover | Stage::Plan if run.is_some_and(|r| r.ready().is_some()) => {
             "ready for review".into()
         }
         Stage::PlanReview => match crate::features::stages::plan_review::deciding(feature) {
             Some(review) if review.open() > 0 => format!("{} to decide", review.open()),
             Some(_) => "all decided".into(),
-            None if run.is_some_and(|r| r.ready.is_some()) => "ready for review".into(),
+            None if run.is_some_and(|r| r.ready().is_some()) => "ready for review".into(),
             None => agent(),
         },
         Stage::Build if state.setup.is_some() => "setting up".into(),
         Stage::Build if failed_setup && run.is_none() => "setup failed".into(),
-        Stage::Build if run.is_some_and(|r| r.blocked.is_some()) => "blocked".into(),
-        Stage::Build => match run.and_then(|r| r.stop) {
+        Stage::Build if run.is_some_and(|r| r.blocked().is_some()) => "blocked".into(),
+        Stage::Build => match run.and_then(|r| r.stop()) {
             Some(stop) => format!("milestone {}/{}", stop.done, stop.total),
             None => agent(),
         },
@@ -538,7 +538,8 @@ pub(super) fn current_line(feature: &Feature, stage: Stage, state: &LineState, n
             _ => String::new(),
         },
         Stage::AiReview => {
-            let read = (feature.review.as_ref()).filter(|_| run.is_some_and(|r| r.ready.is_some()));
+            let read =
+                (feature.review.as_ref()).filter(|_| run.is_some_and(|r| r.ready().is_some()));
             match read {
                 Some(r) if r.count(FindingState::Open) > 0 => {
                     format!("{} to decide", r.count(FindingState::Open))

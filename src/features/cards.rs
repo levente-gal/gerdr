@@ -575,9 +575,9 @@ pub(super) fn file_line(feature: &Feature, stage: Stage, ctx: RowCtx) -> CheckLi
     let written = ctx.wrote(stage);
     match feature.runs.get(&stage) {
         // The user's turn: in its colour, as on the rail and the sidebar.
-        Some(run) if run.ready.is_some() => line("ready for review", CheckTone::Blocker),
+        Some(run) if run.ready().is_some() => line("ready for review", CheckTone::Blocker),
         // Its agent hasn't its prompt yet: nothing is being written.
-        Some(run) if run.held => {
+        Some(run) if run.unsent() => {
             let what = if written {
                 "written"
             } else {
@@ -2142,7 +2142,7 @@ pub(super) fn draft_cards(
             ),
             (Some(_), _) => (Dot::Done, line("approved", CheckTone::Ready)),
             // Sent back and not written again yet: its agent is at it.
-            (None, Some(_)) if latest && current && run.is_some_and(|r| r.ready.is_none()) => (
+            (None, Some(_)) if latest && current && run.is_some_and(|r| r.ready().is_none()) => (
                 Dot::Working,
                 line(
                     format!("{sent} \u{b7} being written again"),

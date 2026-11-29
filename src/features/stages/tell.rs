@@ -111,7 +111,7 @@ impl Gerdr {
                 _ => Err(TAB_GONE.into()),
             };
         }
-        if kind != SendKind::Start && run.is_some_and(|r| r.held) {
+        if kind != SendKind::Start && run.is_some_and(|r| r.unsent()) {
             return Err("its prompt wasn't sent yet".into());
         }
         let pane = run

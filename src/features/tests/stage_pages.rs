@@ -1141,7 +1141,7 @@ fn a_written_plan_offers_review() {
     assert!(got.contains(&("Review", PanelOutcome::OpenDoc(Stage::Plan))));
     assert!(!got.iter().any(|(label, _)| *label == "Preview"));
     // Ready for review: the primary reviews, no second Review.
-    f.runs.get_mut(&Stage::Plan).unwrap().ready = Some(1_500);
+    f.runs.get_mut(&Stage::Plan).unwrap().phase = crate::feature::run::Phase::Gate { at: 1_500 };
     let actions = page_actions(&f, Stage::Plan, written);
     let reviews = (actions.iter())
         .filter(|(_, o)| *o == PanelOutcome::OpenDoc(Stage::Plan))
@@ -1232,7 +1232,8 @@ fn a_stage_page_reads_its_file_last() {
 fn a_ready_brief_has_one_review_and_no_preview() {
     let mut f = feature("b", vec![repo("api", true)], 0);
     f.runs.insert(Stage::Discover, agent_run(None, None));
-    f.runs.get_mut(&Stage::Discover).unwrap().ready = Some(1_500);
+    f.runs.get_mut(&Stage::Discover).unwrap().phase =
+        crate::feature::run::Phase::Gate { at: 1_500 };
     let written = RowCtx {
         written: [true; Stage::ALL.len()],
         ..RowCtx::default()
@@ -1251,11 +1252,12 @@ fn a_ready_brief_has_one_review_and_no_preview() {
 fn the_build_page_shows_its_log_by_name_and_its_agent_tail() {
     let mut f = feature("b", vec![repo("api", true)], 3);
     f.runs.insert(Stage::Build, agent_run(Some("p1"), None));
-    f.runs.get_mut(&Stage::Build).unwrap().stop = Some(feature::agents::Stop {
-        done: 1,
-        total: 3,
-        at: 1_900,
-    });
+    f.runs.get_mut(&Stage::Build).unwrap().phase =
+        crate::feature::run::Phase::Milestone(feature::agents::Stop {
+            done: 1,
+            total: 3,
+            at: 1_900,
+        });
     let mut p = probe(None);
     let items = vec![
         (true, "API".to_owned()),
@@ -1491,7 +1493,7 @@ fn only_an_open_build_offers_the_milestone_choice() {
 fn a_blocked_build_says_why_on_its_page_and_rail() {
     let mut f = feature("b", vec![repo("api", true)], 3);
     let mut run = agent_run(Some("p1"), None);
-    run.blocked = Some(feature::agents::Blocked {
+    run.phase = crate::feature::run::Phase::Blocked(feature::agents::Blocked {
         why: "the plan names no such table".into(),
         at: 1_000,
     });
@@ -2596,7 +2598,7 @@ fn discover_and_plan_list_their_drafts_as_cards() {
         stage,
         feature::agents::StageRun {
             n: 1,
-            ready: Some(2_000),
+            phase: crate::feature::run::Phase::Gate { at: 2_000 },
             ..Default::default()
         },
     );
@@ -2637,7 +2639,7 @@ fn discover_and_plan_list_their_drafts_as_cards() {
     // Sent back again and being rewritten: the newest says so.
     let mut back = f.clone();
     back.drafts[1].sent_back = Some(2_100);
-    back.runs.get_mut(&stage).unwrap().ready = None;
+    back.runs.get_mut(&stage).unwrap().phase = crate::feature::run::Phase::default();
     let page = stage_page(&back, stage, &state, &actions, 2_120);
     let newest = page.sections.iter().find_map(|s| match s {
         PageSection::Round(card) => Some(card),

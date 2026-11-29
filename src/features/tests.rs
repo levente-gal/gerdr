@@ -210,7 +210,7 @@ fn agent_run(pane: Option<&str>, ready: Option<u64>) -> feature::agents::StageRu
         n: 1,
         agent: "Claude Code".into(),
         pane: pane.map(str::to_owned),
-        ready,
+        phase: crate::feature::run::Phase::gate_if(ready),
         ..feature::agents::StageRun::default()
     }
 }
@@ -219,7 +219,7 @@ fn agent_run(pane: Option<&str>, ready: Option<u64>) -> feature::agents::StageRu
 fn held_run(pane: Option<&str>) -> feature::agents::StageRun {
     feature::agents::StageRun {
         base: "claude".into(),
-        held: true,
+        phase: crate::feature::run::Phase::Prompt,
         ..agent_run(pane, None)
     }
 }
@@ -567,7 +567,7 @@ fn reviewing(states: &[FindingState], ready: bool) -> Feature {
             agent: "Codex".into(),
             pane: Some("p1".into()),
             started: 2_000,
-            ready: ready.then_some(2_050),
+            phase: crate::feature::run::Phase::gate_if(ready.then_some(2_050)),
             ..StageRun::default()
         },
     );

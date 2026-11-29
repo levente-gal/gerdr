@@ -574,7 +574,7 @@ fn the_rail_stays_turned_back_from_a_rounds_start_to_builds_next_mark() {
     // At AI review, nothing sent back yet.
     let mut f = feature("b", vec![repo("api", true)], 5);
     let mut run = held_run(Some("p1"));
-    run.held = false;
+    run.phase = crate::feature::run::Phase::default();
     f.runs.insert(Stage::Build, run);
     assert_eq!(turned_back(&f, at_rest), None);
     assert_eq!(
@@ -1206,7 +1206,7 @@ fn a_fix_round_shows_on_the_page_that_asked_and_takes_enter() {
         Stage::Build,
         feature::agents::StageRun {
             pane: Some("p1".into()),
-            held: true,
+            phase: crate::feature::run::Phase::Prompt,
             ..Default::default()
         },
     );

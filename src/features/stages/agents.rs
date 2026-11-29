@@ -42,6 +42,7 @@ use crate::{
         patch::Reading,
         plan_review,
         review_import::FindingState,
+        run::Phase,
         store, verify,
     },
     features::prompts::{self, render::Vars},
@@ -535,7 +536,7 @@ pub(crate) fn gate_of(
     let stage = f.current()?;
     match stage {
         Stage::Discover | Stage::Plan => {
-            let since = f.runs.get(&stage)?.ready?;
+            let since = f.runs.get(&stage)?.ready()?;
             Some((stage, since, GateKind::Review))
         }
         Stage::PlanReview => {
@@ -544,14 +545,14 @@ pub(crate) fn gate_of(
                 let since = review.stamp.map_or(f.created, |s| s.0);
                 return Some((stage, since, GateKind::Suggestions { open }));
             }
-            let since = f.runs.get(&stage)?.ready?;
+            let since = f.runs.get(&stage)?.ready()?;
             Some((stage, since, GateKind::Review))
         }
         Stage::Build => {
-            if let Some(blocked) = &f.runs.get(&stage)?.blocked {
+            if let Some(blocked) = &f.runs.get(&stage)?.blocked() {
                 return Some((stage, blocked.at, GateKind::Blocked));
             }
-            let stop = f.runs.get(&stage)?.stop?;
+            let stop = f.runs.get(&stage)?.stop()?;
             let kind = GateKind::Milestone {
                 done: stop.done,
                 total: stop.total,
@@ -564,7 +565,7 @@ pub(crate) fn gate_of(
             Some((stage, since, GateKind::VerifyFailed))
         }
         Stage::AiReview => {
-            let since = f.runs.get(&stage)?.ready?;
+            let since = f.runs.get(&stage)?.ready()?;
             let review = f.review.as_ref()?;
             let count = |state| u32::try_from(review.count(state)).unwrap_or(u32::MAX);
             let open = count(FindingState::Open);
@@ -1341,7 +1342,7 @@ pub(crate) fn agent_line(
     let file = artifacts::name(stage).unwrap_or("its file");
     if stage == Stage::Build {
         // Its `ready` says Build was marked done: never a review.
-        if let Some(stop) = run.stop {
+        if let Some(stop) = run.stop() {
             return format!(
                 "your turn \u{b7} stopped after milestone {} of {}: let it go on",
                 stop.done, stop.total
@@ -1351,7 +1352,7 @@ pub(crate) fn agent_line(
             return "checking the code".into();
         }
     } else if stage == Stage::AiReview {
-        if run.ready.is_some() {
+        if run.ready().is_some() {
             return "done \u{b7} findings read".into();
         }
         if watch.is_some_and(|w| w.checking.is_some()) {
@@ -1359,7 +1360,7 @@ pub(crate) fn agent_line(
         }
     }
     // A file ready is the file's to say: the agent is only asked about itself.
-    let written = run.ready.is_some() && stage != Stage::Build;
+    let written = run.ready().is_some() && stage != Stage::Build;
     if let Some((_, why)) = watch.and_then(|w| w.refused.as_ref()).filter(|_| !written) {
         return format!("not ready: {why}");
     }
@@ -1370,7 +1371,7 @@ pub(crate) fn agent_line(
         }
         return "your turn \u{b7} send the prompt".into();
     }
-    if run.held {
+    if run.unsent() {
         return format!("{} closed \u{b7} its prompt wasn't sent", run.agent);
     }
     let started = format!("started {}", crate::sys::clock::ago(now, run.started));
@@ -1381,7 +1382,7 @@ pub(crate) fn agent_line(
         };
     }
     let missing = watch.map(|w| w.missing.as_slice()).unwrap_or_default();
-    if run.nudged && !written {
+    if run.nudged() && !written {
         return match missing.first() {
             Some(lack) => format!("nudged: {lack}"),
             None => format!("nudged to write {file}"),
@@ -1397,7 +1398,7 @@ pub(crate) fn agent_line(
         Some(AgentStatus::Working) => Standing::Working.word().to_owned(),
         Some(AgentStatus::Blocked) => "your turn \u{b7} it asks you something".into(),
         // Build's `ready` is Build marked done, or a fix round's to say.
-        Some(AgentStatus::Idle | AgentStatus::Done) if run.ready.is_some() => {
+        Some(AgentStatus::Idle | AgentStatus::Done) if run.ready().is_some() => {
             Standing::Done.word().to_owned()
         }
         // It rests with its work not done: say what it lacks.
@@ -1427,10 +1428,11 @@ pub(crate) fn as_read(f: &Feature, stage: Stage, run: &StageRun) -> StageRun {
     // A fix round's agent, its commits sending the flow back to Build, is
     // through when the round says so (`fixes_tick`), not by its build log.
     let round = (f.fix_round.as_ref()).is_some_and(|r| !r.before_fixing() && !r.fixes_stopped());
-    if (stage == Stage::PlanReview && crate::features::stages::plan_review::deciding(f).is_some())
-        || (stage == Stage::Build && round)
-    {
-        run.ready = run.ready.or(Some(run.started));
+    let through = (stage == Stage::PlanReview
+        && crate::features::stages::plan_review::deciding(f).is_some())
+        || (stage == Stage::Build && round);
+    if through && run.ready().is_none() {
+        run.settle(run.started);
     }
     run
 }
@@ -1438,7 +1440,7 @@ pub(crate) fn as_read(f: &Feature, stage: Stage, run: &StageRun) -> StageRun {
 /// Whether gerdr, not the agent, is what `run`'s work waits on (see
 /// `Watch::reads`). Once read in, its file is the user's.
 pub(crate) fn gerdr_reads(watch: Option<&Watch>, run: &StageRun) -> bool {
-    run.ready.is_none() && watch.is_some_and(Watch::reads)
+    run.ready().is_none() && watch.is_some_and(Watch::reads)
 }
 
 /// Whether `run`'s agent left its tab: herdr sees no agent in it, past the
@@ -1466,7 +1468,7 @@ pub(crate) fn agent_standing(
         // Not waiting on the user: its work is done.
         Some(AgentStatus::Idle | AgentStatus::Done) => Standing::Done,
         // Gone with its work done is done; gone without, it failed.
-        None if exited(run, now) && run.ready.is_some() => Standing::Done,
+        None if exited(run, now) && run.ready().is_some() => Standing::Done,
         None if exited(run, now) => Standing::Failed,
         _ => Standing::Working,
     }
@@ -1481,16 +1483,16 @@ pub(crate) fn waits_on_you(run: &StageRun, stage: Stage, status: Option<AgentSta
         return false;
     }
     // Told something in its tab: it is at work, its prompt still to send.
-    if run.held {
+    if run.unsent() {
         return status != Some(AgentStatus::Working);
     }
-    if stage == Stage::Build && run.stop.is_some() {
+    if stage == Stage::Build && run.stop().is_some() {
         return true;
     }
     match status {
         Some(AgentStatus::Blocked) => true,
         // Its file ready, or Build marked done, it waits on nothing.
-        Some(AgentStatus::Idle | AgentStatus::Done) => run.ready.is_none(),
+        Some(AgentStatus::Idle | AgentStatus::Done) => run.ready().is_none(),
         _ => false,
     }
 }
@@ -2078,7 +2080,7 @@ impl Gerdr {
         }
         // Before `startable`: a fresh Build agent for fixes waits while Build
         // is done, and what it was to be told is in its prompt.
-        if !fresh && feature.runs.get(&stage).is_some_and(|r| r.held) {
+        if !fresh && feature.runs.get(&stage).is_some_and(|r| r.unsent()) {
             return self.reopen_held_agent(project, slug, stage);
         }
         if let Err(why) = startable(feature, stage) {
@@ -2193,7 +2195,7 @@ impl Gerdr {
                 r.model.clone_from(&model);
                 r.asked_model.clone_from(&model);
                 r.asked_effort.clone_from(&effort);
-                r.nudged = false;
+                r.nudge_owed();
             }
             self.save_feature(project, slug);
             return self.start_on_machine(&id.clone(), job);
@@ -2218,8 +2220,7 @@ impl Gerdr {
         r.model.clone_from(&model);
         r.asked_model.clone_from(&model);
         r.asked_effort = effort;
-        r.held = false;
-        r.nudged = false;
+        r.took_prompt();
         // Its work starts now: what it writes is new from here.
         r.started = now;
         f.log(
@@ -2261,7 +2262,7 @@ impl Gerdr {
         let Some(feature) = self.feature(project, slug).cloned() else {
             return;
         };
-        let Some(run) = feature.runs.get(&stage).filter(|r| r.held).cloned() else {
+        let Some(run) = feature.runs.get(&stage).filter(|r| r.unsent()).cloned() else {
             return self.show_warning(format!("{}'s prompt was sent already", stage.label()));
         };
         if feature.status != Status::Open {
@@ -2309,8 +2310,7 @@ impl Gerdr {
         let Some(r) = f.runs.get_mut(&stage) else {
             return;
         };
-        r.held = false;
-        r.nudged = false;
+        r.sent();
         // Its work starts now: what it writes is new from here.
         r.started = now;
         f.log(now, format!("{} prompt sent to {agent}", stage.label()));
@@ -2661,14 +2661,13 @@ impl Gerdr {
             prompt,
             template: format!("builtin:{}@{version}{stamped}", need.template),
             started: now,
-            nudged: false,
-            ready: None,
+            phase: if sent {
+                Phase::default()
+            } else {
+                Phase::Prompt
+            },
             sent_back: last.map_or(0, |r| r.sent_back),
-            stop: None,
-            context: None,
-            context_last: false,
-            blocked: None,
-            held: !sent,
+            ..StageRun::default()
         };
         let opened = run.pane.clone();
         if let Some(pane) = &opened {
@@ -2744,7 +2743,7 @@ impl Gerdr {
                 needs(stage)?;
                 let run = f.runs.get(&stage)?;
                 // A Build run marked done before is back: its code changed.
-                (run.ready.is_none() || stage == Stage::Build)
+                (run.ready().is_none() || stage == Stage::Build)
                     .then(|| (f.slug.clone(), stage, run.clone()))
             })
             .collect();
@@ -2760,7 +2759,7 @@ impl Gerdr {
             if (run.pane.as_deref()).is_some_and(|p| self.pane_paused(p)) {
                 continue;
             }
-            if run.held {
+            if run.unsent() {
                 // No work to judge yet, only a tab to lose, unless the user
                 // told it what to do themselves and its file shows it.
                 let alive = self.stage_run_state(&run).1;
@@ -2810,17 +2809,15 @@ impl Gerdr {
             let deciding = crate::features::stages::plan_review::deciding(feature).map(|r| r.stamp);
             let fixing = (feature.fix_round.as_ref()).is_some_and(|r| !r.before_fixing());
             let fresh_milestones = feature.fresh_milestones;
-            let back = build && run.ready.is_some();
+            let back = build && run.ready().is_some();
             let working = matches!(status, Some(AgentStatus::Working | AgentStatus::Blocked));
-            if back || (build && working && (run.stop.is_some() || run.blocked.is_some())) {
+            if back || (build && working && (run.stop().is_some() || run.blocked().is_some())) {
                 // Back at Build, or going on past its stop: nothing waits.
                 if let Some(r) = self
                     .feature_mut(&project, &slug)
                     .and_then(|f| f.runs.get_mut(&stage))
                 {
-                    r.ready = None;
-                    r.stop = None;
-                    r.blocked = None;
+                    r.go_on();
                     self.save_feature(&project, &slug);
                 }
             }
@@ -2863,7 +2860,7 @@ impl Gerdr {
             let log_moved = build && watch.log != log;
             watch.log = log;
             // The `Blocked:` line is gone, by the agent's hand or the user's.
-            let unblocked = run.blocked.is_some() && !matches!(file, File::Blocked(..));
+            let unblocked = run.blocked().is_some() && !matches!(file, File::Blocked(..));
             let verdict = judge(
                 watch,
                 status,
@@ -2872,7 +2869,7 @@ impl Gerdr {
                 Asked {
                     // Asked about its suggestions, it may only answer: a chat.
                     chat: stage == Stage::Discover || deciding.is_some(),
-                    nudged: run.nudged,
+                    nudged: run.nudged(),
                 },
                 now,
             );
@@ -2926,7 +2923,7 @@ impl Gerdr {
                 Verdict::Ready(_) => self.stage_ready(&project, &slug, stage),
                 Verdict::Stop { done, total } => {
                     let long = rested_enough(watch, fresh_milestones, status, now);
-                    match at_rest(alive, run.stop, watch.went_on, done, total) {
+                    match at_rest(alive, run.stop(), watch.went_on, done, total) {
                         AtRest::Waits => {}
                         AtRest::Gate => {
                             self.milestone_stop(&project, &slug, run.n, done, total);
@@ -2972,7 +2969,7 @@ impl Gerdr {
                     .feature_mut(&project, &slug)
                     .and_then(|f| f.runs.get_mut(&stage))
             {
-                r.blocked = None;
+                r.go_on();
                 self.save_feature(&project, &slug);
             }
         }
@@ -2988,7 +2985,7 @@ impl Gerdr {
         let Some(r) = f.runs.get_mut(&stage) else {
             return;
         };
-        r.held = false;
+        r.sent();
         let agent = r.agent.clone();
         let what = format!(
             "{} agent wrote its file with no prompt sent: {agent}",
@@ -3133,10 +3130,10 @@ impl Gerdr {
         let Some(run) = feature.runs.get_mut(&Stage::Build).filter(|r| r.n == n) else {
             return;
         };
-        if !stop_is_new(run.stop, done, total) {
+        if !stop_is_new(run.stop(), done, total) {
             return;
         }
-        run.stop = Some(Stop { done, total, at });
+        run.milestone(Stop { done, total, at });
         let pane = run.pane.clone();
         feature.log(
             at,
@@ -3164,11 +3161,10 @@ impl Gerdr {
         let Some(run) = feature.runs.get_mut(&Stage::Build).filter(|r| r.n == n) else {
             return;
         };
-        if run.blocked.as_ref().is_some_and(|b| b.why == why) {
+        if run.blocked().as_ref().is_some_and(|b| b.why == why) {
             return;
         }
-        run.stop = None;
-        run.blocked = Some(feature::agents::Blocked {
+        run.block(feature::agents::Blocked {
             why: why.clone(),
             at,
         });
@@ -3329,7 +3325,7 @@ impl Gerdr {
             return;
         };
         // Once, sent or not: a failure isn't tried again every round.
-        r.nudged = true;
+        r.nudge();
         match sent {
             Ok(()) => {
                 let why = if absent {
@@ -3382,10 +3378,10 @@ impl Gerdr {
         let Some(run) = feature.runs.get_mut(&stage) else {
             return;
         };
-        if run.ready.is_some() {
+        if run.ready().is_some() {
             return;
         }
-        run.ready = Some(now);
+        run.at_gate(now);
         let pane = run.pane.clone();
         feature.log(now, format!("{} ready for review", doc_word(stage)));
         // As written, to tell the agent at send back whether the user
@@ -3662,8 +3658,7 @@ impl Gerdr {
             return;
         };
         r.sent_back = back;
-        r.ready = None;
-        r.nudged = false;
+        r.go_on();
         if let Some(draft) = feature::drafts::latest(&mut f.drafts, stage) {
             draft.sent_back = Some(now);
         }
@@ -3881,7 +3876,7 @@ mod tests {
         );
         let held = StageRun {
             pane: Some("p1".into()),
-            held: true,
+            phase: crate::feature::run::Phase::Prompt,
             started: 7,
             ..StageRun::default()
         };
@@ -3927,7 +3922,7 @@ mod tests {
         let held = StageRun {
             base: "claude".into(),
             pane: Some("p1".into()),
-            held: true,
+            phase: crate::feature::run::Phase::Prompt,
             ..StageRun::default()
         };
         let fixes = [("fixes", String::from("x"))];
@@ -3963,7 +3958,7 @@ mod tests {
             None
         );
         let sent = StageRun {
-            held: false,
+            phase: crate::feature::run::Phase::default(),
             ..held
         };
         assert_eq!(
@@ -3987,7 +3982,7 @@ mod tests {
         let held = StageRun {
             agent: "Claude Code".into(),
             pane: Some("p1".into()),
-            held: true,
+            phase: crate::feature::run::Phase::Prompt,
             ..StageRun::default()
         };
         let line = |run: &StageRun| agent_line(run, Stage::Plan, Some(AgentStatus::Idle), None, 9);
@@ -4037,7 +4032,7 @@ mod tests {
             prompt: "/d/prompts/discover-1.md".into(),
             template: "builtin:discover@1".into(),
             started: 1_000,
-            ready,
+            phase: crate::feature::run::Phase::gate_if(ready),
             ..StageRun::default()
         }
     }
@@ -4392,7 +4387,7 @@ mod tests {
             agent_line(&r, Stage::AiReview, None, Some(&checking), now),
             "reading the findings"
         );
-        r.ready = Some(1_100);
+        r.phase = crate::feature::run::Phase::Gate { at: 1_100 };
         assert_eq!(
             agent_line(&r, Stage::AiReview, None, None, now),
             "done \u{b7} findings read"
@@ -4654,7 +4649,7 @@ mod tests {
             "Claude Code done \u{b7} started 3m ago"
         );
         let mut nudged = r.clone();
-        nudged.nudged = true;
+        nudged.phase = crate::feature::run::Phase::Work { nudged: true };
         let w = Watch {
             missing: vec!["no Outcome section".into()],
             ..Watch::default()
@@ -4906,7 +4901,7 @@ mod tests {
     fn a_blocked_build_waits_at_its_own_gate_not_the_milestone_one() {
         let mut f = feature("a", vec![repo("api", true)], 3);
         let mut run = self::run(None);
-        run.stop = Some(Stop {
+        run.phase = crate::feature::run::Phase::Milestone(Stop {
             done: 1,
             total: 3,
             at: 5,
@@ -4916,7 +4911,7 @@ mod tests {
             gate_of(&f, |_| None),
             Some((Stage::Build, 5, GateKind::Milestone { .. }))
         ));
-        run.blocked = Some(feature::agents::Blocked {
+        run.phase = crate::feature::run::Phase::Blocked(feature::agents::Blocked {
             why: "no such table".into(),
             at: 9,
         });
@@ -5087,7 +5082,7 @@ mod tests {
         built.runs.insert(Stage::Build, run(Some(100)));
         let mut stopped = feature("c", vec![repo("api", true)], 3);
         let mut r = run(None);
-        r.stop = Some(Stop {
+        r.phase = crate::feature::run::Phase::Milestone(Stop {
             done: 2,
             total: 4,
             at: 300,
@@ -5185,7 +5180,7 @@ mod tests {
             "Claude Code your turn \u{b7} it stopped before Build was done: tell it to go on \u{b7} started 3m ago"
         );
         // Marked done, or a fix round's to end (`as_read`): as it stands.
-        r.ready = Some(1_100);
+        r.phase = crate::feature::run::Phase::Gate { at: 1_100 };
         assert_eq!(
             agent_line(&r, Stage::Build, Some(AgentStatus::Idle), None, now),
             "Claude Code done \u{b7} started 3m ago"
@@ -5194,7 +5189,7 @@ mod tests {
             agent_standing(&r, Stage::Build, Some(AgentStatus::Idle), now),
             Standing::Done
         );
-        r.stop = Some(Stop {
+        r.phase = crate::feature::run::Phase::Milestone(Stop {
             done: 2,
             total: 4,
             at: 1_150,

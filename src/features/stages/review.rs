@@ -475,7 +475,7 @@ impl Gerdr {
         review.patch = Some(patch.clone());
         let waiting = waiting_text(&title, review);
         let pane = f.runs.get_mut(&Stage::AiReview).and_then(|r| {
-            r.ready = Some(now);
+            r.at_gate(now);
             r.pane.clone()
         });
         f.log(
@@ -1227,7 +1227,9 @@ impl Gerdr {
         if let Some(f) = self.feature_mut(project, slug)
             && let Some(r) = f.runs.get_mut(&Stage::Build)
         {
-            r.ready = build_at;
+            if let Some(at) = build_at {
+                r.settle(at);
+            }
             let n = r.n;
             if let Some(round) = f.fix_round.as_mut().or(f.last_fix_round.as_mut()) {
                 round.trail.build_run = Some(n);

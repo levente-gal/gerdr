@@ -46,6 +46,7 @@ pub mod record;
 pub mod remote;
 pub mod review_import;
 pub mod review_items;
+pub mod run;
 pub mod sandbox;
 pub mod sandbox_pages;
 pub mod sandbox_run;
@@ -68,7 +69,7 @@ use serde::{Deserialize, Serialize};
 /// The record's format; bumped when a field changes meaning. 3: its history
 /// and its AI review's earlier rounds are kept in files of their own beside
 /// it (see `store`).
-pub const VERSION: u32 = 3;
+pub const VERSION: u32 = 4;
 
 /// The stages, in order. Every one has to be done; only Plan review can be
 /// done by skipping it.
@@ -1107,6 +1108,7 @@ impl Feature {
     /// older. A feature that went past Plan before Plan review existed has
     /// that stage marked done, at Plan's time, so it stays where it was.
     /// Nothing changes for 3: saving it moves its history out (see `store`).
+    /// From 4 a run keeps its phase, worked out once from its old flags.
     pub fn migrate(&mut self, now: u64) -> bool {
         if self.version >= VERSION {
             return false;
@@ -1126,6 +1128,12 @@ impl Feature {
                 },
             );
             self.log(now, "Plan review marked done: the feature was past it");
+        }
+        if self.version < 4 {
+            let parked = self.plan_review.as_mut().and_then(|r| r.reviewer.as_mut());
+            for run in self.runs.values_mut().chain(parked) {
+                run.migrate();
+            }
         }
         self.version = VERSION;
         true

@@ -247,7 +247,7 @@ pub fn diff_with(
                 .map(|(_, r)| r)
                 .next_back();
             let how = match before {
-                Some(b) if b.stop.is_some() => StartHow::Milestone,
+                Some(b) if b.stop().is_some() => StartHow::Milestone,
                 Some(b) if b.pane.is_some() && b.pane == run.pane => StartHow::Reused,
                 Some(b) if session(run).is_some_and(|id| session(b) == Some(id)) => {
                     StartHow::Reused
@@ -261,10 +261,10 @@ pub fn diff_with(
         let mut change = |at: Option<u64>, change| {
             out.tell(at, Event::RunChanged { stage, n, change });
         };
-        if was.held && !run.held {
+        if was.unsent() && !run.unsent() {
             change(None, RunChange::PromptSent);
         }
-        if !was.nudged && run.nudged {
+        if !was.nudged() && run.nudged() {
             change(None, RunChange::Nudged);
         }
         if run.model.is_some() && was.model != run.model {
@@ -273,18 +273,18 @@ pub fn diff_with(
         if run.sent_back > was.sent_back {
             change(None, RunChange::SentBack);
         }
-        let ready = run.ready.filter(|_| was.ready.is_none());
+        let ready = run.ready().filter(|_| was.ready().is_none());
         if let Some(at) = ready {
             change(Some(at * 1000), RunChange::Ready);
         }
-        let stopped = run.stop.as_ref().filter(|_| was.stop.is_none());
+        let stopped = run.stop().filter(|_| was.stop().is_none());
         if let Some(stop) = stopped {
             change(Some(stop.at * 1000), RunChange::Stop);
         }
-        if let Some(blocked) = run.blocked.as_ref().filter(|_| was.blocked.is_none()) {
+        if let Some(blocked) = run.blocked().filter(|_| was.blocked().is_none()) {
             change(Some(blocked.at * 1000), RunChange::Blocked);
         }
-        if was.blocked.is_some() && run.blocked.is_none() {
+        if was.blocked().is_some() && run.blocked().is_none() {
             change(None, RunChange::Unblocked);
         }
         let lost = was.live() && !run.live();
@@ -292,7 +292,7 @@ pub fn diff_with(
             change(None, RunChange::PaneLost);
         }
         // Going on: past its stop, or its chat taken up again.
-        if was.stop.is_some() && run.stop.is_none() && run.blocked.is_none() {
+        if was.stop().is_some() && run.stop().is_none() && run.blocked().is_none() {
             out.tell(None, started(stage, run, StartHow::Milestone));
         }
         let back = !was.live() && run.live();
@@ -748,11 +748,12 @@ mod tests {
         assert_eq!(hows(&fresh), [(2, StartHow::Fresh)]);
         // After a milestone stop, a fresh agent per milestone.
         let mut stopped = one.clone();
-        stopped.runs.get_mut(&Stage::Build).unwrap().stop = Some(Stop {
-            done: 1,
-            total: 3,
-            at: 50,
-        });
+        stopped.runs.get_mut(&Stage::Build).unwrap().phase =
+            crate::feature::run::Phase::Milestone(Stop {
+                done: 1,
+                total: 3,
+                at: 50,
+            });
         let diffed = step(&stopped, &other);
         assert_eq!(hows(&diffed), [(2, StartHow::Milestone)]);
     }
@@ -763,7 +764,7 @@ mod tests {
         f.runs.insert(
             Stage::Build,
             StageRun {
-                stop: Some(Stop {
+                phase: crate::feature::run::Phase::Milestone(Stop {
                     done: 1,
                     total: 2,
                     at: 50,
@@ -773,14 +774,15 @@ mod tests {
         );
         // Let go on past its stop.
         let mut on = f.clone();
-        on.runs.get_mut(&Stage::Build).unwrap().stop = None;
+        on.runs.get_mut(&Stage::Build).unwrap().phase = crate::feature::run::Phase::default();
         assert_eq!(hows(&step(&f, &on)), [(1, StartHow::Milestone)]);
         // Stopped for being blocked instead: no start.
         let mut blocked = on.clone();
-        blocked.runs.get_mut(&Stage::Build).unwrap().blocked = Some(Blocked {
-            why: "no".into(),
-            at: 60,
-        });
+        blocked.runs.get_mut(&Stage::Build).unwrap().phase =
+            crate::feature::run::Phase::Blocked(Blocked {
+                why: "no".into(),
+                at: 60,
+            });
         assert_eq!(hows(&step(&f, &blocked)), []);
 
         // Its tab closed, then its chat resumed.
@@ -814,24 +816,21 @@ mod tests {
     #[test]
     fn each_change_of_a_run_is_told() {
         let mut f = feature("a", 1);
-        f.runs.insert(
-            Stage::Plan,
-            StageRun {
-                held: true,
-                ..run(1)
-            },
-        );
+        f.runs.insert(Stage::Plan, run(1));
+        let mut held = f.clone();
+        held.runs.get_mut(&Stage::Plan).unwrap().phase = crate::feature::run::Phase::Prompt;
+        assert_eq!(changes(&step(&held, &f)), [RunChange::PromptSent]);
         let edit = |change: &dyn Fn(&mut StageRun)| {
             let mut after = f.clone();
             change(after.runs.get_mut(&Stage::Plan).unwrap());
             step(&f, &after)
         };
         let told = |change: &dyn Fn(&mut StageRun)| changes(&edit(change));
-        assert_eq!(told(&|r| r.held = false), [RunChange::PromptSent]);
-        assert_eq!(told(&|r| r.nudged = true), [RunChange::Nudged]);
+        let nudged = told(&|r| r.phase = crate::feature::run::Phase::Work { nudged: true });
+        assert_eq!(nudged, [RunChange::Nudged]);
         assert_eq!(told(&|r| r.model = Some("opus".into())), [RunChange::Model]);
         assert_eq!(told(&|r| r.sent_back = 1), [RunChange::SentBack]);
-        let ready = edit(&|r| r.ready = Some(9));
+        let ready = edit(&|r| r.phase = crate::feature::run::Phase::Gate { at: 9 });
         assert_eq!(
             ready.events,
             [(
@@ -846,7 +845,7 @@ mod tests {
         assert_eq!(captured(&ready), [(Stage::Plan, 1)]);
         assert_eq!(outputs(&ready), ["plan.md"]);
         let stop = edit(&|r| {
-            r.stop = Some(Stop {
+            r.phase = crate::feature::run::Phase::Milestone(Stop {
                 done: 1,
                 total: 2,
                 at: 8,
@@ -857,7 +856,7 @@ mod tests {
         assert_eq!(captured(&stop), [(Stage::Plan, 1)]);
         assert_eq!(
             told(&|r| {
-                r.blocked = Some(Blocked {
+                r.phase = crate::feature::run::Phase::Blocked(Blocked {
                     why: "x".into(),
                     at: 3,
                 })
@@ -865,10 +864,11 @@ mod tests {
             [RunChange::Blocked]
         );
         let mut blocked = f.clone();
-        blocked.runs.get_mut(&Stage::Plan).unwrap().blocked = Some(Blocked {
-            why: "x".into(),
-            at: 3,
-        });
+        blocked.runs.get_mut(&Stage::Plan).unwrap().phase =
+            crate::feature::run::Phase::Blocked(Blocked {
+                why: "x".into(),
+                at: 3,
+            });
         assert_eq!(changes(&step(&blocked, &f)), [RunChange::Unblocked]);
         assert_eq!(told(&|r| r.pane = None), [RunChange::PaneLost]);
         // What isn't watched says nothing.

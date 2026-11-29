@@ -424,7 +424,7 @@ impl Gerdr {
         let not_found = review.not_found();
         let total = review.suggestions.len();
         let pane = f.runs.get_mut(&STAGE).and_then(|r| {
-            r.nudged = false;
+            r.nudge_owed();
             r.pane.clone()
         });
         f.log(
@@ -984,7 +984,7 @@ impl Gerdr {
             return;
         };
         let alive = (run.pane.as_deref()).is_some_and(|p| self.pane_there(p));
-        if !alive || run.held {
+        if !alive || run.unsent() {
             if self.launch_stage_agent(project, slug, STAGE, &fresh) {
                 self.reviewer_asked(project, slug);
             }

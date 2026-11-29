@@ -160,7 +160,7 @@ pub(super) fn stage_page(
                 sections.extend(doc_of(state.probe, stage));
             }
             Stage::Build => {
-                let blocked = feature.runs.get(&stage).and_then(|r| r.blocked.as_ref());
+                let blocked = feature.runs.get(&stage).and_then(|r| r.blocked());
                 if let Some(blocked) = blocked {
                     let why = line(blocked.why.clone(), CheckTone::Failed);
                     sections.push(lines("Blocked", vec![why]));
@@ -174,7 +174,7 @@ pub(super) fn stage_page(
                 }
                 // The build log by name once read, else the counts of its
                 // last stop.
-                let stop = feature.runs.get(&stage).and_then(|r| r.stop);
+                let stop = feature.runs.get(&stage).and_then(|r| r.stop());
                 let counted = stop.map(|stop| PageSection::Milestones {
                     label: stage.label().to_owned(),
                     state: None,

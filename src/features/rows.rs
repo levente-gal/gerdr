@@ -305,7 +305,7 @@ pub(super) fn agent_button(
         return Some(("Show agent", PanelOutcome::ShowAgent(stage)));
     }
     // Its prompt is still to send, also from a done Build: fixes wait so.
-    if run.held {
+    if run.unsent() {
         return (feature.status == Status::Open)
             .then_some(("Start agent", PanelOutcome::StartAgent(stage, false)));
     }
@@ -375,7 +375,7 @@ pub(super) fn rework(feature: &Feature, ctx: RowCtx) -> Option<Rework> {
         return None;
     }
     let run = feature.runs.get(&Stage::Build)?;
-    if run.held {
+    if run.unsent() {
         return Some(if run.live() {
             Rework::Waits
         } else {
@@ -525,8 +525,8 @@ pub(super) fn agent_key(
 fn agent_action(feature: &Feature, stage: Stage) -> PanelOutcome {
     match feature.runs.get(&stage) {
         Some(run) if run.waits_to_send() => PanelOutcome::SendPrompt(stage),
-        Some(run) if run.stop.is_some() => PanelOutcome::Continue(stage),
-        Some(run) if run.ready.is_some() && stage != Stage::Build => PanelOutcome::OpenDoc(stage),
+        Some(run) if run.stop().is_some() => PanelOutcome::Continue(stage),
+        Some(run) if run.ready().is_some() && stage != Stage::Build => PanelOutcome::OpenDoc(stage),
         Some(run) if run.live() => PanelOutcome::ShowAgent(stage),
         Some(run) if run.resumes() => PanelOutcome::ResumeAgent(stage),
         _ => PanelOutcome::StartAgent(stage, false),
@@ -548,7 +548,7 @@ pub(super) fn doc_unread(feature: &Feature, stage: Stage, ctx: RowCtx) -> bool {
         && matches!(stage, Stage::Discover | Stage::Plan)
         && feature.current() == Some(stage)
         && ctx.wrote(stage)
-        && (feature.runs.get(&stage)).is_some_and(|r| r.ready.is_none() && r.live())
+        && (feature.runs.get(&stage)).is_some_and(|r| r.ready().is_none() && r.live())
 }
 
 /// Why Ctrl+Enter doesn't approve a file `doc_unread` says isn't read yet.
@@ -1584,7 +1584,7 @@ pub(super) fn review_action(feature: &Feature) -> PanelOutcome {
     let Some(run) = feature.runs.get(&stage) else {
         return PanelOutcome::StartAgent(stage, false);
     };
-    let review = feature.review.as_ref().filter(|_| run.ready.is_some());
+    let review = feature.review.as_ref().filter(|_| run.ready().is_some());
     match review {
         Some(r) if r.count(FindingState::Open) > 0 => PanelOutcome::Findings,
         Some(r) if r.count(FindingState::Fix) > 0 => PanelOutcome::SendFixes,
@@ -1650,7 +1650,7 @@ pub(super) fn test_strip(rows: &[Row]) -> Option<chrome::TestStrip> {
 /// are read, what waits for the user.
 pub(super) fn review_line(feature: &Feature, agent: Option<&str>) -> Option<String> {
     let run = feature.runs.get(&Stage::AiReview)?;
-    let review = feature.review.as_ref().filter(|_| run.ready.is_some());
+    let review = feature.review.as_ref().filter(|_| run.ready().is_some());
     let Some(review) = review else {
         return agent.map(str::to_owned);
     };

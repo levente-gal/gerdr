@@ -184,7 +184,7 @@ impl Gerdr {
     /// typed now would land in the middle of it.
     fn build_agent_busy(&self, feature: &Feature) -> bool {
         (feature.runs.get(&Stage::Build))
-            .filter(|run| !run.held)
+            .filter(|run| !run.unsent())
             .and_then(|run| run.agent_key())
             .is_some_and(|key| {
                 matches!(
@@ -1180,8 +1180,8 @@ impl Gerdr {
             round.items = items;
             round.done = 0;
         }
-        if let Some(run) = f.runs.get_mut(&Stage::Build) {
-            run.stop = None;
+        if let Some(run) = f.runs.get_mut(&Stage::Build).filter(|r| r.stop().is_some()) {
+            run.go_on();
         }
         f.log(now, format!("{why}: fixes sent to {to}"));
         let agent = f.runs.get(&Stage::Build).and_then(|r| r.agent_key());

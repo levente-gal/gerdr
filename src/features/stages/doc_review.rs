@@ -588,7 +588,7 @@ pub fn state(feature: Option<&Feature>, stage: Stage, docs: &Docs, now: u64) -> 
     let Some(run) = feature.runs.get(&stage) else {
         return "ready for review".into();
     };
-    let state = match run.ready {
+    let state = match run.ready() {
         Some(_) => "ready for review",
         None => "agent still working",
     };
@@ -618,7 +618,7 @@ pub fn locked(feature: Option<&Feature>, stage: Stage, docs: &Docs) -> Option<&'
         return Some("The feature is closed");
     }
     match feature.runs.get(&stage) {
-        Some(run) if run.ready.is_none() => Some("The agent is still writing the file"),
+        Some(run) if run.ready().is_none() => Some("The agent is still writing the file"),
         _ => None,
     }
 }
@@ -1441,7 +1441,7 @@ mod tests {
         f.runs.insert(Stage::Discover, run);
         assert_eq!(state(Some(&f), &docs), "agent still working");
         let run = f.runs.get_mut(&Stage::Discover).unwrap();
-        run.ready = Some(5);
+        run.phase = crate::feature::run::Phase::Gate { at: 5 };
         run.sent_back = 2;
         assert_eq!(
             state(Some(&f), &docs),
@@ -1502,7 +1502,8 @@ mod tests {
         f.runs.insert(Stage::Discover, run);
         let writing = Some("The agent is still writing the file");
         assert_eq!(locked(Some(&f)), writing);
-        f.runs.get_mut(&Stage::Discover).unwrap().ready = Some(5);
+        f.runs.get_mut(&Stage::Discover).unwrap().phase =
+            crate::feature::run::Phase::Gate { at: 5 };
         assert_eq!(locked(Some(&f)), None);
         f.status = Status::Abandoned;
         assert_eq!(locked(Some(&f)), Some("The feature is closed"));

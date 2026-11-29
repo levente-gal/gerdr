@@ -446,9 +446,9 @@ impl Gerdr {
         if let Some(run) = self
             .feature_mut(project, slug)
             .and_then(|f| f.runs.get_mut(&Stage::Build))
-            .filter(|r| r.stop.is_some())
+            .filter(|r| r.stop().is_some())
         {
-            run.stop = None;
+            run.go_on();
             self.save_feature(project, slug);
         }
         if first == SetupFirst::Run {
@@ -856,9 +856,7 @@ impl Gerdr {
         let said = "done: every milestone ticked and committed";
         feature.tick_said(now, "gerdr", Some(patch), said);
         if let Some(run) = feature.runs.get_mut(&Stage::Build) {
-            run.ready = Some(now);
-            run.stop = None;
-            run.nudged = false;
+            run.at_gate(now);
         }
         let title = feature.title.clone();
         let checks = verify::checks(feature, &config).len();
@@ -948,7 +946,7 @@ impl Gerdr {
             .runs
             .get(&stage)
             .filter(|_| feature.status == Status::Open && feature.current() == Some(stage));
-        let Some(stop) = run.and_then(|r| r.stop) else {
+        let Some(stop) = run.and_then(|r| r.stop()) else {
             let title = &feature.title;
             return self.show_warning(format!(
                 "The {} agent of \u{201c}{title}\u{201d} isn't stopped at a milestone",
@@ -1033,8 +1031,7 @@ impl Gerdr {
             .feature_mut(project, slug)
             .and_then(|f| f.runs.get_mut(&stage))
         {
-            r.stop = None;
-            r.nudged = false;
+            r.go_on();
         }
         if let Some(f) = self.feature_mut(project, slug) {
             f.log(
@@ -1376,7 +1373,7 @@ impl Gerdr {
     /// done: just sent work, or seen at work (what was sent isn't known
     /// after a restart). A line it never acted on stops counting.
     pub(crate) fn build_agent_fixing(&self, feature: &Feature) -> Option<Dot> {
-        let run = feature.runs.get(&Stage::Build).filter(|r| !r.held)?;
+        let run = feature.runs.get(&Stage::Build).filter(|r| !r.unsent())?;
         if !feature.is_done(Stage::Build) || !run.live() {
             return None;
         }
@@ -1428,7 +1425,7 @@ impl Gerdr {
             // closing, as Start agent opens one again.
             let held = (self.feature(project, slug))
                 .and_then(|f| f.runs.get(&Stage::Build))
-                .is_some_and(|r| r.held);
+                .is_some_and(|r| r.unsent());
             if held {
                 // Its work starts once its prompt goes.
                 if let Some(f) = self.features.build.fixing.get_mut(&key) {

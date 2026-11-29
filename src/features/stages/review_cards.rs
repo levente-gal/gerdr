@@ -282,7 +282,7 @@ pub(crate) fn can_decide(feature: &Feature, stage: Stage) -> bool {
     match stage {
         Stage::AiReview => {
             current
-                && (feature.runs.get(&stage)).is_some_and(|r| r.ready.is_some())
+                && (feature.runs.get(&stage)).is_some_and(|r| r.ready().is_some())
                 && feature.review.is_some()
         }
         Stage::PlanReview => {

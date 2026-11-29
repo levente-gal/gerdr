@@ -442,7 +442,10 @@ fn doc_waiting(feature: &Feature) -> Option<Stage> {
     let stage = feature.current()?;
     (feature.status == Status::Open
         && matches!(stage, Stage::Discover | Stage::Plan | Stage::PlanReview)
-        && feature.runs.get(&stage).is_some_and(|r| r.ready.is_some()))
+        && feature
+            .runs
+            .get(&stage)
+            .is_some_and(|r| r.ready().is_some()))
     .then_some(stage)
 }
 
