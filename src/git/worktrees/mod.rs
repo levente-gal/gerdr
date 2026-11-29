@@ -35,13 +35,13 @@ use crate::{
     chrome::{
         self, LineState, WorktreeButton, WorktreeEntry, WorktreeLine, WorktreesHit, WorktreesView,
     },
-    text::fuzzy,
-    git::{self, Untracked, Worktree},
     git::runner::Turn,
+    git::{self, Untracked, Worktree},
     input::Overlay,
+    sys::paths,
+    text::fuzzy,
     ui::key_table::{self, Binding, alias},
     ui::menu::MenuAction,
-    sys::paths,
     ui::scroll::{Bounds, Motion, Scroll},
     ui::text_field::{Edit, TextField},
     ui::toast::{Level, ToastHit},
@@ -1370,7 +1370,9 @@ impl Gerdr {
                 let heading = format!("Squash {branch} into {}?", item.target);
                 let about = format!("Its commits go into {} as one commit", item.target);
                 let id = item.wt.path.to_string_lossy().into_owned();
-                let squash = crate::features::stages::finding_dialog::Squash::Worktree { path: item.wt.path };
+                let squash = crate::features::stages::finding_dialog::Squash::Worktree {
+                    path: item.wt.path,
+                };
                 self.ask_squash_message("", "", &id, heading, about, branch, squash);
             }
             Outcome::Delete { path, force } => {

@@ -816,8 +816,7 @@ fn pr_worktrees(
         // The user's branch here may be behind what they pushed; one gone
         // its own way stays as it is, its commits theirs.
         if *kept
-            && let Err(err) =
-                runner::run(&path, &["merge", "-q", "--ff-only", &from], Reach::Local)
+            && let Err(err) = runner::run(&path, &["merge", "-q", "--ff-only", &from], Reach::Local)
         {
             tracing::warn!("{branch} of {name} stays where it was: {err}");
         }

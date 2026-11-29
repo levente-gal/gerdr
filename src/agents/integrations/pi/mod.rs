@@ -16,6 +16,7 @@ use std::{
 
 use super::{Integration, ModelSwitch, Parser, Store};
 use crate::{
+    agents::integrations::common::install::Changed,
     ai_work::{
         AgentKind, Chat,
         context::Context,
@@ -23,7 +24,6 @@ use crate::{
         usage::Message,
     },
     chat::{commands::Command, menu::Menu, source},
-    agents::integrations::common::install::Changed,
     panes::scrollback::Styled,
 };
 

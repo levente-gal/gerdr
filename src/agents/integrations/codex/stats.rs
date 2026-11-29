@@ -4,11 +4,11 @@
 use serde_json::Value;
 
 use crate::{
+    agents::integrations::common::files::{json_lines, lines_back},
     ai_work::{
         context::{Context, num},
         usage::{Message, Usage, iso_ms},
     },
-    agents::integrations::common::files::{json_lines, lines_back},
 };
 
 /// Codex's, as `context` reads it.

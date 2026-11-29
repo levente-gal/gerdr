@@ -14,11 +14,11 @@ use super::{
 };
 use crate::{
     Gerdr,
+    agents::integrations::common::install::{Changed, undo},
     ai_work::AgentKind,
     chat::view::chat_mut,
     panes::herdr::AgentInfo,
     panes::herdr::AgentSession,
-    agents::integrations::common::install::{Changed, undo},
     ui::menu::MenuAction,
 };
 

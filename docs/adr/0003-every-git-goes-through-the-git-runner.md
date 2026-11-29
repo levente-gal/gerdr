@@ -2,13 +2,13 @@
 
 ## Context
 
-gerdr ran git through five runners of its own: `git_ops::exec` (the repositories panel), `git::git_run` (worktrees), `feature::layout::git` with `git_bytes` and `git_within` (features, Ship), `pr_post::run_git` (posting a review) and `project_run::git` (project runs). Each had its own time limit or none, its own env, and its own line on why a command failed.
+gerdr ran git through five runners of its own: `git::runner::exec` (the repositories panel), `git::git_run` (worktrees), `feature::layout::git` with `git_bytes` and `git_within` (features, Ship), `pr_post::run_git` (posting a review) and `project_run::git` (project runs). Each had its own time limit or none, its own env, and its own line on why a command failed.
 
 Fixes landed in one and not the others. The panel names the hook that refused a push and gives writers ten minutes; the others don't. The 2026-11-12 sweep moved every git onto `git::command`, and a later commit (f448ecd6) added a raw `Command::new("git")` again. `pr_post` force-pushed and moved a ref with no turn, so it could race a panel fetch.
 
 ## Decision
 
-Every git command gerdr runs goes through the git runner in `git_ops`:
+Every git command gerdr runs goes through the git runner in `git::runner`:
 
 - `read(dir, args) -> Option<String>`: asks, silent on failure, no turn;
 - `run(dir, args, Reach) -> Result<String, Failed>`;
@@ -20,7 +20,7 @@ A command that isn't a read takes its repository's turn (`Turn`, keyed by `commo
 
 A failure is one type, `Failed`: its kind, one line on why (a remote's refusal, the hook that refused it, hints cut) and the commands run.
 
-A test fails on `Command::new("git")` or `git::command(` outside `git.rs` and `git_ops.rs`, test code aside, with a list of the places allowed for now.
+A test fails on `Command::new("git")` or `git::command(` outside `git/mod.rs` and `git/runner.rs`, test code aside, with a list of the places allowed for now.
 
 ## Why
 

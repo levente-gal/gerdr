@@ -11,7 +11,6 @@ use std::path::Path;
 use crate::git::runner::{self, Reach};
 use crate::{
     Gerdr,
-    ui::confirm::Then,
     feature::{
         self, Feature, Stage, Status, manual,
         pr_submit::{self, BODY_FILE, Event, From, Posted},
@@ -20,8 +19,9 @@ use crate::{
     },
     features::stages::code_review::COMMENTS,
     features::{Busy, Done, Job},
-    ui::menu::MenuAction,
     git::repos::review,
+    ui::confirm::Then,
+    ui::menu::MenuAction,
     ui::toast::Level,
 };
 

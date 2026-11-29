@@ -10,13 +10,13 @@ use std::sync::Arc;
 use serde_json::Value;
 
 use crate::{
-    chat::{DiffLine, Item, ToolOut, parse::patch},
     agents::integrations::{
         Parser,
         common::build::{
             Builder, COMPACTED, INTERRUPTED, arg_gist, cap, capped, change, input_text, texts,
         },
     },
+    chat::{DiffLine, Item, ToolOut, parse::patch},
 };
 
 /// A reader of OpenCode's: it keeps nothing of its own.

@@ -593,7 +593,8 @@ pub(crate) fn shown_notes<'a>(
 /// Whether Code review's page of `feature` lists comments: while it waits for
 /// them, and for good once some went to Build.
 pub(super) fn lists_comments(feature: &Feature) -> bool {
-    feature.current() == Some(Stage::CodeReview) || crate::features::stages::code_review::has_rounds(feature)
+    feature.current() == Some(Stage::CodeReview)
+        || crate::features::stages::code_review::has_rounds(feature)
 }
 
 /// Whether `stage`'s page of `feature` takes a comment of the user's own.
@@ -1780,9 +1781,15 @@ pub(super) fn action_hint(action: &PanelOutcome) -> &'static str {
         PanelOutcome::EditCommands(_) => "edit commands",
         PanelOutcome::CodeReview => "review code",
         PanelOutcome::ManualTest => "try the criteria",
-        PanelOutcome::Manual(crate::features::stages::manual_test::Outcome::MarkPassed) => "mark passed",
-        PanelOutcome::Manual(crate::features::stages::manual_test::Outcome::SendFailures) => "plan fixes",
-        PanelOutcome::Manual(crate::features::stages::manual_test::Outcome::MakeFixes) => "make fixes",
+        PanelOutcome::Manual(crate::features::stages::manual_test::Outcome::MarkPassed) => {
+            "mark passed"
+        }
+        PanelOutcome::Manual(crate::features::stages::manual_test::Outcome::SendFailures) => {
+            "plan fixes"
+        }
+        PanelOutcome::Manual(crate::features::stages::manual_test::Outcome::MakeFixes) => {
+            "make fixes"
+        }
         PanelOutcome::ReviewInPlan => "review in plan",
         PanelOutcome::AcceptAllSuggestions => "accept all open",
         PanelOutcome::AskReviewer => "ask reviewer",
@@ -2086,7 +2093,9 @@ fn recap_stage_words(feature: &Feature, stage: Stage, state: &PanelState) -> Vec
         }
         // Its general comments are no criteria: as its page counts them.
         Stage::ManualTest if state.ctx.criteria > 0 => {
-            vec![crate::features::stages::manual_test::counts_text(state.ctx.manual)]
+            vec![crate::features::stages::manual_test::counts_text(
+                state.ctx.manual,
+            )]
         }
         _ => Vec::new(),
     }

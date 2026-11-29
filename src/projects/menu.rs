@@ -25,16 +25,18 @@ use smithay::{
 
 use crate::{
     Gerdr, WorkspaceKind,
-    ui::anim::Hover,
     chrome::{
         self, FormField, FormView, MenuEntry, MenuHit, ProjectMenuView, ProjectRow, RowButton,
         SettingsField, SettingsView,
     },
-    text::fuzzy, home_dir, projects::hooks,
+    home_dir,
     input::Overlay,
-    ui::key_table::{self, Binding, alias},
-    sys::paths::{display, tilde},
+    projects::hooks,
     projects::list::{self, PATH_CHARS, RowTops},
+    sys::paths::{display, tilde},
+    text::fuzzy,
+    ui::anim::Hover,
+    ui::key_table::{self, Binding, alias},
     ui::scroll::{Bounds, Motion, Scroll},
     ui::text_field::{Edit, Line, TextField},
     ui::toast::ToastHit,

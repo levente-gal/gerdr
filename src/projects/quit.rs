@@ -26,7 +26,9 @@ use smithay::{
 use crate::{
     Gerdr, WorkspaceKind,
     chrome::{self, QuitHit, QuitRow, QuitView},
-    panes::herdr, panes::keep, panes::launch,
+    panes::herdr,
+    panes::keep,
+    panes::launch,
     projects::{QuitChoice, Stops},
     ui::toast::Level,
 };

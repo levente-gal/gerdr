@@ -5,9 +5,9 @@
 
 use crate::{
     Gerdr,
-    ui::confirm::Then,
     feature::{self, UpdateWay, ship},
     features::{Busy, Done, Job},
+    ui::confirm::Then,
 };
 
 impl Gerdr {

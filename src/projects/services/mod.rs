@@ -38,14 +38,17 @@ use smithay::reexports::calloop::{
 };
 
 use crate::{
-    Gerdr, Tab, chrome, agents::cli,
+    Gerdr, Tab,
+    agents::cli,
+    agents::test_runs,
+    chrome,
     config::Services,
-    panes::herdr,
     inbox::Section,
-    inbox::sources, projects::lock,
+    inbox::sources,
+    panes::herdr,
+    projects::lock,
     projects::services::errors::ServiceError,
     projects::services::watch::{Report, Service},
-    agents::test_runs,
 };
 
 /// The prefix of a notification's key for a service's error:

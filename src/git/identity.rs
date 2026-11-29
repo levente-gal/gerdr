@@ -17,8 +17,8 @@ use smithay::{
 use crate::{
     Gerdr,
     chrome::{self, IDENTITY_SAVE, IdentityFocus, IdentityHit, IdentityView},
-    git::runner::{self, Failure, Identity},
     git::repos::{RepoEvent, RunState},
+    git::runner::{self, Failure, Identity},
     ui::text_field::{Edit, TextField},
 };
 

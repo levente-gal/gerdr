@@ -18,7 +18,8 @@ use super::{
 use super::{CardTone, FeatureCard, NodeMark, Standing};
 use crate::feature::{Stage, page::Stat};
 use crate::{
-    Action, WorkspaceKind, git::GitStatus, panes::herdr::AgentStatus, ui::text_field::Line, ui::toast::Level,
+    Action, WorkspaceKind, git::GitStatus, panes::herdr::AgentStatus, ui::text_field::Line,
+    ui::toast::Level,
 };
 use smithay::backend::renderer::element::memory::MemoryRenderBuffer;
 
@@ -9359,8 +9360,8 @@ const STATS_OUTPUT: (i32, i32) = (870, 720);
 /// The stats panel with nothing kept, read, in a feature's detail, after
 /// a failed read, and on its Agents tab, each from a fake index view.
 fn stats_views() -> [super::StatsView; 6] {
-    use crate::ai_work::stats::View;
     use crate::ai_work::panel::fixtures;
+    use crate::ai_work::stats::View;
     let empty = fixtures::panel(|scope| {
         Some(Ok(View {
             scope,
@@ -10456,7 +10457,9 @@ fn chat_view(i: usize) -> super::ChatView {
             );
             super::ChatView {
                 status: AgentStatus::Blocked,
-                waiting: Some(std::sync::Arc::new(crate::panes::scrollback::parse_ansi(&ansi))),
+                waiting: Some(std::sync::Arc::new(crate::panes::scrollback::parse_ansi(
+                    &ansi,
+                ))),
                 ..v
             }
         }
@@ -10477,7 +10480,9 @@ fn chat_view(i: usize) -> super::ChatView {
             let ansi = format!(" ┌{edge}┐\n{text} └{edge}┘\n");
             super::ChatView {
                 status: AgentStatus::Blocked,
-                waiting: Some(std::sync::Arc::new(crate::panes::scrollback::parse_ansi(&ansi))),
+                waiting: Some(std::sync::Arc::new(crate::panes::scrollback::parse_ansi(
+                    &ansi,
+                ))),
                 ..v
             }
         }
@@ -10491,7 +10496,9 @@ fn chat_view(i: usize) -> super::ChatView {
             );
             super::ChatView {
                 status: AgentStatus::Blocked,
-                waiting: Some(std::sync::Arc::new(crate::panes::scrollback::parse_ansi(&ansi))),
+                waiting: Some(std::sync::Arc::new(crate::panes::scrollback::parse_ansi(
+                    &ansi,
+                ))),
                 ..v
             }
         }

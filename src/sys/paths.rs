@@ -2,8 +2,8 @@
 //! and cut in the middle when too long, a whole folder at a time, so the
 //! start and the end stay readable ("~/Work/…/service/api").
 
-use crate::panes::herdr::PaneState;
 use crate::home_dir;
+use crate::panes::herdr::PaneState;
 use std::path::Path;
 
 /// How long `short_path` lets a path get, in characters.

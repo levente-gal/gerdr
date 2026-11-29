@@ -29,9 +29,9 @@ use crate::{
         usage::Message,
     },
     chat::{Source, commands::Command, parse::Reader},
+    features::stages::models::Offer,
     panes::herdr::Herdr,
     panes::scrollback::Styled,
-    features::stages::models::Offer,
 };
 
 pub struct Claude;

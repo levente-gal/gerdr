@@ -42,16 +42,16 @@ use smithay::{
 
 use crate::{
     Action, Gerdr, Pane, Tab,
-    chrome::{self, BarButton, BarButtons, BarHit, BarStatus, Help, PaneBarView, Rect},
     agents::cli,
+    chrome::{self, BarButton, BarButtons, BarHit, BarStatus, Help, PaneBarView, Rect},
     panes::herdr::{AgentStatus, Herdr, PaneState, Process, ProcessInfo},
     panes::layout::Dir,
-    ui::menu::{MenuAction, MenuItem, MenuSpec},
     panes::prepare::{self, Plan, Prep, Shell, Step, Tools},
+    panes::web_control::WebStep,
     projects::{Captured, Foreground, VenvSetting},
+    ui::menu::{MenuAction, MenuItem, MenuSpec},
     ui::toast::Level,
     ui::tooltip::Tooltip,
-    panes::web_control::WebStep,
 };
 
 /// How often a pane is asked about while it is stopped.

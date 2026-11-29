@@ -36,8 +36,9 @@ use serde::{Deserialize, Serialize};
 use smithay::reexports::calloop::channel;
 
 use crate::{
-    Gerdr, panes::desktop,
+    Gerdr,
     feature::manual::{Area, Picked},
+    panes::desktop,
 };
 
 /// The extension's id, which the key in its manifest fixes.

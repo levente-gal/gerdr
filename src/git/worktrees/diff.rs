@@ -38,21 +38,21 @@ use smithay::input::keyboard::{Keysym, ModifiersState};
 
 use crate::{
     chrome::{Density, DetailView, Hint, ReposButton, ReposHit, SheetView, TreeTool},
-    git::diff::FileDiff,
-    git::diff_view::{self, CheckOf, DiffView, Keys, NoteOf, Outcome, Section},
-    features::stages::doc_review::DocFile,
-    features::doc_tab::{DocMode, PREVIEW_KEY},
     feature::fix_round::FixPhase,
     feature::review_import::Decision,
     feature::review_items::ItemOf,
     feature::{Stage, Standing},
+    features::doc_tab::{DocMode, PREVIEW_KEY},
     features::stages::code_review::{FeatureOf, Role},
-    git::repos::file_tree::{self, Asked, FileTree, ListKey},
+    features::stages::doc_review::DocFile,
     git::Change,
+    git::diff::FileDiff,
+    git::diff_view::{self, CheckOf, DiffView, Keys, NoteOf, Outcome, Section},
+    git::repos::file_tree::{self, Asked, FileTree, ListKey},
+    git::repos::review::Review,
+    git::repos::{Grouping, f1_lines, help_title, key, key_name, scroll_lines, sheet_step, unpad},
     git::runner::Since,
     ui::key_table::{self, Binding},
-    git::repos::{Grouping, f1_lines, help_title, key, key_name, scroll_lines, sheet_step, unpad},
-    git::repos::review::Review,
     ui::scroll::Motion,
 };
 
@@ -1052,7 +1052,8 @@ impl WorktreeDiff {
         let name = self.doc.as_ref().map(DocOf::name).unwrap_or_default();
         let file = self.doc_file();
         let outdated = |c: &crate::git::repos::review::Comment| {
-            !c.lines.is_empty() && file.is_none_or(|f| crate::git::repos::review::locate(f, c).is_none())
+            !c.lines.is_empty()
+                && file.is_none_or(|f| crate::git::repos::review::locate(f, c).is_none())
         };
         crate::git::repos::review::doc_markdown(&self.diff.review, &name, outdated)
     }
@@ -1163,7 +1164,9 @@ impl WorktreeDiff {
         if self.feature.is_some() {
             return Some(match self.with_ctx(env, |ctx| self.diff.send_review(ctx)) {
                 Ok(Outcome::Copy { text, .. }) => Done::SendBack(text),
-                _ => Done::Diff(Outcome::Notice(crate::features::stages::code_review::NO_OWN_COMMENT)),
+                _ => Done::Diff(Outcome::Notice(
+                    crate::features::stages::code_review::NO_OWN_COMMENT,
+                )),
             });
         }
         // The comments on the suggestions are in their record: the host
@@ -1239,9 +1242,9 @@ impl WorktreeDiff {
         match outcome {
             // A chat's plan is a copy, not its agent's file: Zed has nothing
             // of it to open.
-            Some(Outcome::OpenInZed { .. }) if self.chat_plan().is_some() => {
-                Some(Outcome::Notice(crate::features::stages::doc_review::CHAT_PLAN_READ_ONLY))
-            }
+            Some(Outcome::OpenInZed { .. }) if self.chat_plan().is_some() => Some(Outcome::Notice(
+                crate::features::stages::doc_review::CHAT_PLAN_READ_ONLY,
+            )),
             Some(o) if self.only_read() && refused(&o) => {
                 Some(Outcome::Notice(locked.unwrap_or(EVIDENCE_READ_ONLY)))
             }
@@ -1670,14 +1673,20 @@ impl WorktreeDiff {
         let fixing = |d: &DocOf| {
             matches!(
                 d.locked,
-                Some(crate::features::stages::doc_review::FIXING_THEM | crate::features::stages::doc_review::FIXES_MADE)
+                Some(
+                    crate::features::stages::doc_review::FIXING_THEM
+                        | crate::features::stages::doc_review::FIXES_MADE
+                )
             )
         };
         if self.fix_plan() && self.doc.as_ref().is_some_and(fixing) {
             return;
         }
         // Its agent stopped with fixes left: they go on, not back to be planned.
-        let stopped = |d: &DocOf| d.state.contains(crate::features::stages::doc_review::STOPPED);
+        let stopped = |d: &DocOf| {
+            d.state
+                .contains(crate::features::stages::doc_review::STOPPED)
+        };
         let stopped = self.fix_plan() && self.doc.as_ref().is_some_and(stopped);
         let go = match self.fix_plan() {
             true => Hint {
@@ -1718,8 +1727,9 @@ impl WorktreeDiff {
                 },
                 key: fe.key_of(button, self.diff.review.own()).into(),
                 disabled: match button {
-                    ReposButton::Approve => (self.approve_gate(fe.stage))
-                        .and_then(|gate| crate::features::stages::code_review::approve_refusal(&gate)),
+                    ReposButton::Approve => (self.approve_gate(fe.stage)).and_then(|gate| {
+                        crate::features::stages::code_review::approve_refusal(&gate)
+                    }),
                     _ => disabled,
                 },
                 style: Default::default(),
@@ -2315,7 +2325,10 @@ pub(crate) struct DiffClick {
 impl crate::git::repos::Repos {
     /// The reviews of worktrees' diffs: read when first wanted, those of
     /// worktrees gone, on another branch or too old dropped.
-    fn worktree_reviews(&mut self, ui: &mut crate::ui::toast::Ui) -> &mut crate::git::repos::review::Worktrees {
+    fn worktree_reviews(
+        &mut self,
+        ui: &mut crate::ui::toast::Ui,
+    ) -> &mut crate::git::repos::review::Worktrees {
         if self.worktree_reviews.is_none() {
             let mut reviews = crate::git::repos::review::load_worktrees(None);
             if reviews.prune(crate::sys::clock::now_secs(), Path::is_dir) {
@@ -2327,7 +2340,11 @@ impl crate::git::repos::Repos {
     }
 
     /// Drop the reviews of the worktrees at `paths`, deleted.
-    pub(crate) fn forget_worktree_reviews(&mut self, ui: &mut crate::ui::toast::Ui, paths: &[PathBuf]) {
+    pub(crate) fn forget_worktree_reviews(
+        &mut self,
+        ui: &mut crate::ui::toast::Ui,
+        paths: &[PathBuf],
+    ) {
         let reviews = self.worktree_reviews(ui);
         let mut gone = false;
         for path in paths {
@@ -2340,7 +2357,10 @@ impl crate::git::repos::Repos {
 }
 
 /// Write the worktrees' reviews, saying so when that fails.
-fn save_worktree_reviews(ui: &mut crate::ui::toast::Ui, reviews: &crate::git::repos::review::Worktrees) {
+fn save_worktree_reviews(
+    ui: &mut crate::ui::toast::Ui,
+    reviews: &crate::git::repos::review::Worktrees,
+) {
     if let Err(err) = crate::git::repos::review::save_worktrees(None, reviews) {
         tracing::warn!("saving the worktrees' reviews: {err}");
         ui.toast(
@@ -2993,9 +3013,9 @@ pub(crate) mod tests {
     use super::*;
     use crate::{
         chrome::{DetailRow, ReposButton},
-        git::repos::diff_edit::Register,
-        git::diff_view::{DiffRow, Outcome},
         git::Change,
+        git::diff_view::{DiffRow, Outcome},
+        git::repos::diff_edit::Register,
     };
 
     #[test]
@@ -4348,7 +4368,8 @@ pub(crate) mod tests {
             waits,
         };
         let text = "# Cache the tokens\nStep one.\n";
-        let doc = crate::features::stages::doc_review::chat_plan_doc("p", 7, chat, text, Path::new("/w"));
+        let doc =
+            crate::features::stages::doc_review::chat_plan_doc("p", 7, chat, text, Path::new("/w"));
         let mut wd = WorktreeDiff::of_doc(doc, 2, Review::default());
         wd.set_doc(Ok(text.into()), ENV);
         wd

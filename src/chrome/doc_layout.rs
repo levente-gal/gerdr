@@ -1071,7 +1071,8 @@ impl Painter {
             }
             DocPiece::Image(path) => {
                 let (x, y, w, h) = rect_px(rect, scale);
-                match crate::features::stages::shot_images::picture(path, w.max(h).round() as usize) {
+                match crate::features::stages::shot_images::picture(path, w.max(h).round() as usize)
+                {
                     Some(picture) => {
                         let size = rect.size.w.max(rect.size.h);
                         c.picture_sized(&picture, rect, scale, p.text, size);
@@ -1228,7 +1229,8 @@ mod tests {
 
     /// Markdown `md`'s paragraph broken into lines `width` wide by `chars`.
     fn styled_lines(md: &str, width: i32) -> Vec<Styled> {
-        let Some(DocBlock::Para(text)) = crate::text::markdown::blocks(md).into_iter().next() else {
+        let Some(DocBlock::Para(text)) = crate::text::markdown::blocks(md).into_iter().next()
+        else {
             panic!("a paragraph");
         };
         doc_lines(&text, width, chars)
@@ -1394,7 +1396,9 @@ mod tests {
     /// paint thread would have.
     #[test]
     fn the_worker_lays_a_file_out_as_here() {
-        let blocks = Arc::new(crate::text::markdown::blocks("# Head\n\nsome words, *more*\n"));
+        let blocks = Arc::new(crate::text::markdown::blocks(
+            "# Head\n\nsome words, *more*\n",
+        ));
         let started = std::time::Instant::now();
         let laid = loop {
             // Asked again if another test changed the text size meanwhile.
@@ -1548,7 +1552,10 @@ mod tests {
 
     #[test]
     fn an_alert_has_its_title_and_its_colours_bar() {
-        let (pieces, _) = stack_of(&crate::text::markdown::blocks("> [!CAUTION]\n> Hot.\n"), 400);
+        let (pieces, _) = stack_of(
+            &crate::text::markdown::blocks("> [!CAUTION]\n> Hot.\n"),
+            400,
+        );
         assert!((pieces.iter()).any(|(_, p)| *p == DocPiece::QuoteBar(Some(Alert::Caution))));
         let words: Vec<_> = (pieces.iter())
             .filter_map(|(_, p)| match p {

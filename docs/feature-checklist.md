@@ -17,7 +17,7 @@ How to use it:
 
 ## C. Closing, stopping, deleting
 
-- **C1** Every new way to close, stop or delete goes through `confirm.rs`
+- **C1** Every new way to close, stop or delete goes through `ui/confirm.rs`
   (`ask_close_pane`, `ask_close_tab`, `ask_close_workspace`, `stop_project`,
   `forget_project`, or a new `ConfirmDialog` there). No direct kill in a
   click or key handler.
@@ -107,7 +107,7 @@ How to use it:
 - **O7** New read-only selectable text selects by chars, words (double
   click) and lines (triple click), drags on by the same, Shift+clicks to
   extend, and scrolls while held past its edge, as the feature page
-  (`page_text.rs`) and the scrollback viewer do; it gets `y`, Ctrl+C and
+  (`features/page_text.rs`) and the scrollback viewer do; it gets `y`, Ctrl+C and
   `*`/`#` too.
 
 ## L. Look

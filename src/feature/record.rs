@@ -118,7 +118,9 @@ pub fn build(feature: &Feature, data: &Path, author: &str, now: u64) -> Record {
         .collect();
     let comments = (1..=feature.fix_rounds)
         .filter_map(|n| std::fs::read_to_string(fix_round::comments_copy(data, n)).ok())
-        .filter_map(|text| serde_json::from_str::<Vec<crate::git::repos::review::Comment>>(&text).ok())
+        .filter_map(|text| {
+            serde_json::from_str::<Vec<crate::git::repos::review::Comment>>(&text).ok()
+        })
         .flatten()
         .map(|c| Comment {
             path: c.path,

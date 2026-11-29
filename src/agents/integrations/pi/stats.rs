@@ -2,11 +2,11 @@
 //! messages cost.
 
 use crate::{
+    agents::integrations::common::files::{json_lines, lines_back},
     ai_work::{
         context::{Context, num},
         usage::{Message, Usage},
     },
-    agents::integrations::common::files::{json_lines, lines_back},
 };
 
 /// The context of the pi chat whose transcript ends with `tail`: each assistant message says what its

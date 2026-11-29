@@ -968,8 +968,7 @@ impl Gerdr {
         // Past the plan's milestones what's left is fixes an agent wrote in as
         // milestones: they go as the round they came from, not one by one.
         let names = self.projects.names(&feature);
-        let values =
-            agents::vars(&feature, &names, &store::dir(None, project, slug), stage);
+        let values = agents::vars(&feature, &names, &store::dir(None, project, slug), stage);
         if feature.fix_round.is_none()
             && feature.last_fix_round.is_some()
             && planned_milestones(&values).is_some_and(|n| stop.done as usize >= n)

@@ -1,3 +1,6 @@
+//! gerdr's own widgets and their motion: dialogs, menus, toasts, tooltips,
+//! text fields, scrolled lists, key tables, the tasks panel.
+
 pub(crate) mod anim;
 pub(crate) mod confirm;
 pub(crate) mod key_table;

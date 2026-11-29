@@ -57,9 +57,9 @@ use crate::{
         manual::{self, Criterion, Verdict},
         store,
     },
+    features::stages::manual_test::{Outcome, Row},
     features::{PanelOutcome, criterion_buttons, criterion_details, marks_criteria},
     ui::key_table::{self, Binding},
-    features::stages::manual_test::{Outcome, Row},
     ui::text_field::TextField,
     ui::tooltip::Tooltip,
 };
@@ -1339,7 +1339,9 @@ impl Gerdr {
         .kept(&dir);
         // One open on something else keeps what it holds as its draft.
         if self.features.finding_dialog.is_some() {
-            self.apply_finding_dialog(crate::features::stages::finding_dialog::FindingDialogOutcome::Cancel);
+            self.apply_finding_dialog(
+                crate::features::stages::finding_dialog::FindingDialogOutcome::Cancel,
+            );
         }
         self.ask_add_comment(&project, &slug);
         if let Some(dialog) = (self.features.finding_dialog.as_mut())

@@ -11,18 +11,18 @@ use std::{
 
 use crate::{
     agents::AgentKey,
-    chrome::{AgentView, WorkspaceView, status_label, status_meaning},
-    github::ci::{self, CiState, Group, RepoCi, Subject},
     agents::cursor::CursorChat,
+    agents::test_runs::TestRun,
+    chrome::{AgentView, WorkspaceView, status_label, status_meaning},
     feature::Stage,
     features::stages::agents::{Gate, GateKind},
     git::{GitStatus, InProgress, Worktree},
-    panes::herdr::{AgentInfo, AgentStatus},
-    inbox::{Detail, InboxItem, ItemAction, ItemId, PaneText, Section, Target, Tone},
-    inbox::store::InboxFile,
+    github::ci::{self, CiState, Group, RepoCi, Subject},
     inbox::issues::{Issue, IssueSource, IssuesRead, IssuesState, TicketRepo},
+    inbox::store::InboxFile,
+    inbox::{Detail, InboxItem, ItemAction, ItemId, PaneText, Section, Target, Tone},
+    panes::herdr::{AgentInfo, AgentStatus},
     projects::services::ErrorGroup,
-    agents::test_runs::TestRun,
 };
 
 /// What the items are built from.
@@ -1025,9 +1025,9 @@ mod tests {
     use super::*;
     use crate::{
         WorkspaceKind,
-        github::ci::{Check, CiRow},
         agents::cursor::ChatRow,
         git::Change,
+        github::ci::{Check, CiRow},
         inbox::store::{Todo, TodoId},
     };
 

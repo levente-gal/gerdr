@@ -1367,9 +1367,15 @@ fn fix_card(
     }
     // A round kept only by its number has no times.
     match (asked_by, round.asked > 0) {
-        (Some(by), true) => meta.insert(0, format!("{by} {}", crate::sys::clock::ago(now, round.asked))),
+        (Some(by), true) => meta.insert(
+            0,
+            format!("{by} {}", crate::sys::clock::ago(now, round.asked)),
+        ),
         (Some(by), false) => meta.insert(0, by),
-        (None, true) => meta.push(format!("asked {}", crate::sys::clock::ago(now, round.asked))),
+        (None, true) => meta.push(format!(
+            "asked {}",
+            crate::sys::clock::ago(now, round.asked)
+        )),
         (None, false) => {}
     }
     if let Some(at) = round.ready.filter(|_| round.trail.went.is_none()) {
@@ -2153,7 +2159,10 @@ pub(super) fn draft_cards(
                 false => format!("{} ({})", draft.agent, draft.model),
             });
         }
-        meta.push(format!("written {}", crate::sys::clock::ago(now, draft.written)));
+        meta.push(format!(
+            "written {}",
+            crate::sys::clock::ago(now, draft.written)
+        ));
         if let Some(at) = draft.sent_back {
             meta.push(format!("sent back {}", crate::sys::clock::ago(now, at)));
         }

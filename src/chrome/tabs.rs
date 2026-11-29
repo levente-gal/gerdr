@@ -13,8 +13,8 @@ use super::{
 use crate::agents::icons::AgentIcon;
 use crate::panes::app_icons::github_icon;
 use crate::panes::herdr::{AgentInfo, AgentStatus, PaneState, Process, TabDetail};
-use crate::sys::paths::{repo_root, short_path, tidy_title};
 use crate::panes::prepare::is_interactive_shell;
+use crate::sys::paths::{repo_root, short_path, tidy_title};
 use crate::ui::text_field::Line;
 use smithay::backend::renderer::element::memory::MemoryRenderBuffer;
 use smithay::utils::{Logical, Point, Rectangle, Size};

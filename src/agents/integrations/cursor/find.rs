@@ -5,11 +5,11 @@
 use std::{collections::HashSet, path::Path};
 
 use crate::{
+    agents::integrations::common::find::{found, subdirs},
     ai_work::{
         AgentKind, Chat,
         locate::{Form, Found, Homes, Span, plain_id},
     },
-    agents::integrations::common::find::{found, subdirs},
 };
 
 /// What a Cursor chat's folder holds beside its `store.db`.

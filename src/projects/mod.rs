@@ -33,11 +33,12 @@ use serde_json::Value;
 
 use crate::{
     agents::cursor::History,
-    panes::desktop::shell_quote,
-    panes::herdr, home_dir,
-    panes::layout::SavedNode,
-    nav::history::{NavHistory, Visit},
     git::repos::Grouping,
+    home_dir,
+    nav::history::{NavHistory, Visit},
+    panes::desktop::shell_quote,
+    panes::herdr,
+    panes::layout::SavedNode,
 };
 
 /// The store's format.
@@ -1759,7 +1760,9 @@ pub fn foreground_command(
         .or(info.foreground_processes.first())?;
     // Login shells show up as `-zsh`; one running a script isn't idle.
     let name = leader.name.trim_start_matches('-');
-    if SHELLS.contains(&name) && (name == "herdr" || !crate::panes::prepare::runs_script(&leader.argv)) {
+    if SHELLS.contains(&name)
+        && (name == "herdr" || !crate::panes::prepare::runs_script(&leader.argv))
+    {
         return Some(Foreground::Idle);
     }
     let pid = leader.pid;

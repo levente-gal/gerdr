@@ -1,3 +1,6 @@
+//! The system under gerdr: the clock, paths, processes, the keyring, the
+//! clipboard, notifications and sounds, the host compositor's focus.
+
 pub(crate) mod activate;
 pub(crate) mod clipboard;
 pub(crate) mod clock;

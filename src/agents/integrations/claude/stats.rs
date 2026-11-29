@@ -5,11 +5,11 @@ use std::collections::{HashMap, HashSet};
 
 use super::parse::main_model;
 use crate::{
+    agents::integrations::common::files::{json_lines, lines_back},
     ai_work::{
         context::{Context, num},
         usage::{Message, Usage, iso_ms},
     },
-    agents::integrations::common::files::{json_lines, lines_back},
 };
 
 /// The windows of Claude's models before the 4.6 family; all since take 1M.

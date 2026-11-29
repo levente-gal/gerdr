@@ -9,9 +9,9 @@ use std::{
 use serde_json::Value;
 
 use crate::{
+    agents::integrations::common::commands::{skills, sub_dirs, tree},
     ai_work::locate::Homes,
     chat::commands::Command,
-    agents::integrations::common::commands::{skills, sub_dirs, tree},
 };
 
 // shortcut: built-ins are hard-coded as Claude Code 2.1.331 had them here;

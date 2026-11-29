@@ -21,12 +21,12 @@ use std::{
 
 use crate::{
     Gerdr,
-    panes::desktop::shell_quote,
     feature::{
         Status,
         remote::{self, Paths, Reach},
     },
     features::Done,
+    panes::desktop::shell_quote,
 };
 
 /// How deep under a home repositories are looked for: `~/Work/team/app` is

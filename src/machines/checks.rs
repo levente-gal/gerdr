@@ -28,7 +28,6 @@ use smithay::reexports::calloop::channel;
 
 use crate::{
     Gerdr,
-    panes::desktop::shell_quote,
     feature::{
         Feature,
         remote::{self, Look, Paths, Place, Reach, Trouble},
@@ -38,8 +37,9 @@ use crate::{
     },
     features::stages::checks::not_started,
     features::{Done, Job},
-    panes::herdr::Herdr,
     machines::work::{self, open_there, qualified, split_pane},
+    panes::desktop::shell_quote,
+    panes::herdr::Herdr,
     panes::prepare,
 };
 

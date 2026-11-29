@@ -7,12 +7,12 @@ use std::path::Path;
 use serde_json::{Value, json};
 
 use crate::{
-    chat::live::{self, Answer, AskReply, QUESTION_WAIT, Question, QuestionOption, What},
     agents::integrations::common::{
         hook,
         install::{self, Changed, hook_command},
     },
     ai_work::panel::tool_gist,
+    chat::live::{self, Answer, AskReply, QUESTION_WAIT, Question, QuestionOption, What},
 };
 
 /// The tool Claude's plan mode asks to go ahead with its plan by: its input

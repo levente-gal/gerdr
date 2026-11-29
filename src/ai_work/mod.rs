@@ -655,7 +655,10 @@ impl Live {
                         true => Vec::new(),
                         false => vec![(
                             "Stop",
-                            crate::ui::menu::MenuAction::StopAiWorkPull(project.clone(), slug.clone()),
+                            crate::ui::menu::MenuAction::StopAiWorkPull(
+                                project.clone(),
+                                slug.clone(),
+                            ),
                         )],
                     },
                 }

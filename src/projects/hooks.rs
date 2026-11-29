@@ -15,7 +15,7 @@ use std::{
 
 use smithay::reexports::calloop::channel;
 
-use crate::{common_dir, panes::herdr, home_dir, projects::Project};
+use crate::{common_dir, home_dir, panes::herdr, projects::Project};
 
 /// How long the start commands may take: pulling images is slow.
 pub const BEFORE_START_TIMEOUT: Duration = Duration::from_secs(5 * 60);

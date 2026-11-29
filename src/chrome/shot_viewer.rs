@@ -226,7 +226,12 @@ impl Painter {
         let image = shift(layout.image);
         let (ix, iy, iw, ih) = rect_px(image, scale);
         let picture = (view.size.is_some())
-            .then(|| crate::features::stages::shot_images::picture(&view.path, iw.max(ih).round() as usize))
+            .then(|| {
+                crate::features::stages::shot_images::picture(
+                    &view.path,
+                    iw.max(ih).round() as usize,
+                )
+            })
             .flatten();
         match picture {
             Some(picture) => {

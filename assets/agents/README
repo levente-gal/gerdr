@@ -1,4 +1,4 @@
-Coding agents' logos, drawn on their cards (see src/agent_icons.rs).
+Coding agents' logos, drawn on their cards (see src/agents/icons.rs).
 
 From @lobehub/icons-static-svg 1.101.0:
 https://cdn.jsdelivr.net/npm/@lobehub/icons-static-svg@1.101.0/icons/<name>.svg

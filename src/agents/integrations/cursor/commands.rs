@@ -4,9 +4,9 @@
 use std::{fs, path::Path};
 
 use crate::{
+    agents::integrations::common::commands::{md_files, one_line, skills},
     ai_work::locate::Homes,
     chat::commands::Command,
-    agents::integrations::common::commands::{md_files, one_line, skills},
 };
 
 // shortcut: hard-coded as Cursor 2026.11.22 had them; refresh them when it

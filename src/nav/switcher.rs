@@ -41,25 +41,26 @@ use smithay::{
 
 use crate::{
     Gerdr, WorkspaceKind, ZoomStep,
-    agents::icons::AgentIcon,
     agents::AgentKey,
-    panes::app_icons::AppIcon,
-    chrome::{self, ItemIcon, SwitcherRow, SwitcherView, status_label},
     agents::cli::CliAgent,
-    panes::desktop,
+    agents::icons::AgentIcon,
+    agents::integrations::{self, PickedFor},
+    chrome::{self, ItemIcon, SwitcherRow, SwitcherView, status_label},
     feature::Stage,
     features::stages::agents::ModelSlot,
-    text::fuzzy, git, home_dir,
-    input::Overlay,
-    agents::integrations::{self, PickedFor},
-    ui::key_table::{self, Binding, alias},
-    panes::launch::{self, Place},
-    sys::paths::tilde,
-    panes::profile_import,
-    projects::list::RowTops,
-    projects::Project,
-    ui::scroll::{Bounds, Motion, Scroll},
     features::stages::models::{Offer, Reading},
+    git, home_dir,
+    input::Overlay,
+    panes::app_icons::AppIcon,
+    panes::desktop,
+    panes::launch::{self, Place},
+    panes::profile_import,
+    projects::Project,
+    projects::list::RowTops,
+    sys::paths::tilde,
+    text::fuzzy,
+    ui::key_table::{self, Binding, alias},
+    ui::scroll::{Bounds, Motion, Scroll},
     ui::text_field::{Edit, TextField},
     ui::toast::{Level, ToastHit},
     ui::tooltip::Tooltip,
@@ -1614,7 +1615,8 @@ impl Gerdr {
                 let done = feature.after_done(step)?;
                 let open = step == AfterStep::Close
                     && self.feature_workspace(project, &feature.slug).is_some();
-                let refused = crate::features::shipping::after::after_refusal(feature, step).is_some();
+                let refused =
+                    crate::features::shipping::after::after_refusal(feature, step).is_some();
                 (!open && !refused).then_some((step, done))
             });
             let Some((step, done)) = undoable else {

@@ -25,8 +25,8 @@ use crate::{
     chrome::ReposButton,
     git::diff::LineKind,
     git::repos::diff_edit::{self, Cut, FileEdit, Put, Register, Spot},
-    ui::key_table::{self, Binding},
     git::repos::key,
+    ui::key_table::{self, Binding},
 };
 
 /// Vim's keys with a row: those with a button and Ctrl's. The rest are

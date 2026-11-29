@@ -10,12 +10,12 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 use crate::{
-    chat::live::{self, Answer, AskReply, QUESTION_WAIT, What},
     agents::integrations::common::{
         hook,
         install::{self, Changed, hook_command, with_hooks},
     },
     ai_work::panel::tool_gist,
+    chat::live::{self, Answer, AskReply, QUESTION_WAIT, What},
 };
 
 /// The subcommand Codex's hooks run.

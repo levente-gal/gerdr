@@ -17,7 +17,8 @@ use smithay::{
 use crate::{
     Gerdr,
     chrome::{self, Dot, FooterHit, FooterView, TaskView, TasksHit, TasksView},
-    git::runner, panes::keep,
+    git::runner,
+    panes::keep,
     ui::key_table::{self, Binding, alias},
     ui::menu::MenuAction,
     ui::tooltip::Tooltip,

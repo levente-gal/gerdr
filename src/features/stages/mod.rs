@@ -1,3 +1,6 @@
+//! gerdr's side of each feature stage: starting its agent, its page's
+//! cards and dialogs, its checks, sandbox and manual test.
+
 pub(crate) mod agents;
 pub(crate) mod build;
 pub(crate) mod checks;

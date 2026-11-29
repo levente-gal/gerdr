@@ -28,17 +28,18 @@ use resvg::{tiny_skia, usvg};
 use serde_json::{Value, json};
 
 use crate::{
+    agents::integrations::{self, ModelSwitch},
     ai_work::AgentKind,
+    ai_work::panel::chat_and_screen,
     chat::{DiffSide, Item, Source, ToolOut, mode, model, model_menu},
     feature::{Feature, Stage, Status, layout, setup, store},
     features::stages::agents::{self, Gate},
     features::workspace::feature_on,
-    panes::herdr::{self, AgentInfo, AgentStatus, Herdr, WorkspaceInfo},
     inbox::sources,
-    agents::integrations::{self, ModelSwitch},
-    text::markdown_html, projects::{self, Project, WorkspaceRecord},
-    ai_work::panel::chat_and_screen,
-    };
+    panes::herdr::{self, AgentInfo, AgentStatus, Herdr, WorkspaceInfo},
+    projects::{self, Project, WorkspaceRecord},
+    text::markdown_html,
+};
 
 /// The option that runs it in place of gerdr.
 pub const COMMAND: &str = "--phone";
@@ -599,7 +600,8 @@ fn gerdr_within(project: Option<&str>, request: &Value, time: Duration) -> Resul
         .filter_map(|e| Some((e.metadata().ok()?.modified().ok()?, e.path())))
         .collect();
     sockets.sort_by_key(|s| std::cmp::Reverse(s.0));
-    let lock = project.and_then(|id| Some(crate::projects::lock::dir()?.join(format!("{id}.lock"))));
+    let lock =
+        project.and_then(|id| Some(crate::projects::lock::dir()?.join(format!("{id}.lock"))));
     if let Some(lock) = lock {
         // Stable: newest first still, among those that don't show it.
         sockets.sort_by_key(|(_, path)| !socket_holds(path, &lock));

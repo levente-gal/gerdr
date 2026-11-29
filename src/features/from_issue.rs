@@ -6,10 +6,10 @@
 
 use super::*;
 use crate::{
-    inbox::{Detail, InboxItem, Target},
     inbox::issues::{Issue, IssueSource},
-    projects::team::Tracker,
     inbox::tracker::{Conn, Text},
+    inbox::{Detail, InboxItem, Target},
+    projects::team::Tracker,
 };
 
 impl Gerdr {

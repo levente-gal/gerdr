@@ -370,7 +370,8 @@ pub(crate) fn iso_secs(text: &str) -> Option<u64> {
 pub(crate) mod tests {
     use super::*;
     use crate::{
-        ai_work::write::tests::scratch, feature::Stage, agents::integrations::codex::find::codex_days,
+        agents::integrations::codex::find::codex_days, ai_work::write::tests::scratch,
+        feature::Stage,
     };
 
     pub(crate) fn chat(

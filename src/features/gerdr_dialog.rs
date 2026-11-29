@@ -78,8 +78,10 @@ impl Gerdr {
         let mut dialog = NewFeatureDialog::new(id.clone(), serial, from.clone());
         let workflow = self.projects.project(&id).map(|p| &p.workflow);
         dialog.review = wanted.map(|w| {
-            let (reviewers, default_reviewer) =
-                crate::features::stages::agents::new_review_chips(workflow, &self.launcher.cli_agents);
+            let (reviewers, default_reviewer) = crate::features::stages::agents::new_review_chips(
+                workflow,
+                &self.launcher.cli_agents,
+            );
             Reviewing {
                 wanted: (w.2 != 0).then_some(w),
                 reviewers,

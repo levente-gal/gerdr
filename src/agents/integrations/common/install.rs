@@ -199,7 +199,10 @@ pub fn hook_command(subcommand: &str) -> Result<String, String> {
     let exe = std::env::current_exe().map_err(|err| err.to_string())?;
     let exe = exe.to_string_lossy();
     let exe = exe.strip_suffix(" (deleted)").unwrap_or(&exe);
-    Ok(format!("{} {subcommand}", crate::panes::desktop::shell_quote(exe)))
+    Ok(format!(
+        "{} {subcommand}",
+        crate::panes::desktop::shell_quote(exe)
+    ))
 }
 
 /// Whether hook `command` is a gerdr's, running its `subcommand`.

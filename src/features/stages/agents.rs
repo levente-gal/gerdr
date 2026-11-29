@@ -24,12 +24,12 @@ use std::{
 };
 
 use crate::{
-    Gerdr,
+    Gerdr, agents,
+    agents::cli::CliAgent,
     agents::icons::AgentIcon,
-    agents,
+    agents::integrations::by_command,
     ai_work::SendKind,
     chrome::{AgentChip, Standing},
-    agents::cli::CliAgent,
     feature::{
         self, Feature, PerProject, Stage, Status,
         agents::{
@@ -44,11 +44,10 @@ use crate::{
         review_import::FindingState,
         store, verify,
     },
-    panes::herdr::AgentStatus,
-    agents::integrations::by_command,
-    machines::work::{Placed, StartKind},
-    projects::Workflow,
     features::prompts::{self, render::Vars},
+    machines::work::{Placed, StartKind},
+    panes::herdr::AgentStatus,
+    projects::Workflow,
 };
 
 /// A gate waiting for the user: an agent stage's file is ready to review,
@@ -2503,7 +2502,9 @@ impl Gerdr {
         let mut values = vars(&feature, &names, &data, stage);
         if stage == Stage::AiReview {
             let heads = self.feature_reading(project, slug).map(|r| &r.heads);
-            values.extend(crate::features::stages::review::review_vars(&feature, heads));
+            values.extend(crate::features::stages::review::review_vars(
+                &feature, heads,
+            ));
         }
         let config = self.projects.workflows(&feature, |w| w.verify.clone());
         values.insert(
@@ -3423,7 +3424,8 @@ impl Gerdr {
         self.notify_feature(project, slug, pane, &summary);
         // The user's turn: yellow, as the rail and the card say it; its
         // button opens the file to review.
-        let review = crate::ui::menu::MenuAction::ReviewDoc(project.to_owned(), slug.to_owned(), stage);
+        let review =
+            crate::ui::menu::MenuAction::ReviewDoc(project.to_owned(), slug.to_owned(), stage);
         let button = Some(("Review".into(), review));
         self.toast_with(summary, crate::ui::toast::Level::Warning, button);
     }

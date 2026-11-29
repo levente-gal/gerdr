@@ -22,9 +22,9 @@ use crate::{
     Gerdr,
     chrome::Dot,
     panes::herdr::{self, Herdr},
-    ui::menu::MenuAction,
-    sys::process::{self, Process},
     projects::lock,
+    sys::process::{self, Process},
+    ui::menu::MenuAction,
     ui::tasks::Task,
     ui::toast::Level,
 };
@@ -184,8 +184,7 @@ impl Gerdr {
         let sessions: Vec<(String, String)> = (self.projects.projects.iter())
             .filter(|p| {
                 shown == Some(p.id.as_str())
-                    || !(lock_dir.as_ref())
-                        .is_some_and(|dir| lock::is_open_elsewhere(dir, &p.id))
+                    || !(lock_dir.as_ref()).is_some_and(|dir| lock::is_open_elsewhere(dir, &p.id))
             })
             .map(|p| (p.id.clone(), p.session.clone()))
             .collect();

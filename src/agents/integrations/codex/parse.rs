@@ -19,11 +19,6 @@ use std::sync::Arc;
 use serde_json::Value;
 
 use crate::{
-    ai_work::{AgentKind, usage::iso_ms},
-    chat::{
-        Item, ToolOut,
-        parse::{Reader, patch},
-    },
     agents::integrations::{
         Parser,
         common::build::{
@@ -31,6 +26,11 @@ use crate::{
         },
     },
     ai_work::panel::tool_gist,
+    ai_work::{AgentKind, usage::iso_ms},
+    chat::{
+        Item, ToolOut,
+        parse::{Reader, patch},
+    },
 };
 
 /// A reader of Codex's: what it keeps of its subagents.

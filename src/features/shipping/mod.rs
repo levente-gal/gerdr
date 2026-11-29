@@ -1,3 +1,6 @@
+//! gerdr's side of Ship: the pull request's review, and what follows
+//! shipping or undoes it.
+
 pub(crate) mod after;
 pub(crate) mod ci;
 pub(crate) mod conflicts;

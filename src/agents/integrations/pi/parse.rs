@@ -14,7 +14,6 @@ use std::collections::HashMap;
 use serde_json::Value;
 
 use crate::{
-    chat::{Item, ToolOut},
     agents::integrations::{
         Parser,
         common::build::{
@@ -22,6 +21,7 @@ use crate::{
             input_text,
         },
     },
+    chat::{Item, ToolOut},
 };
 
 /// Said where the chat went back to an earlier point and on from there.

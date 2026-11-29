@@ -9,12 +9,12 @@
 
 use crate::{
     Gerdr,
-    ui::confirm::Then,
     feature::{self, Feature, Stage, Status, artifacts, store},
     features::lock_why,
     git::repos::review::Review,
-    ui::toast::Level,
     git::worktrees::diff::DocOf,
+    ui::confirm::Then,
+    ui::toast::Level,
 };
 
 /// What refusing to change locked `stage` of `feature` says: why, and what

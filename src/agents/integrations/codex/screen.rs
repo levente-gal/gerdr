@@ -2,8 +2,8 @@
 //! model under its reply box, and the menu it waits on under a plan.
 
 use crate::{
-    chat::menu::Menu,
     agents::integrations::common::screen::{CYCLE, wide_split},
+    chat::menu::Menu,
     panes::scrollback::Styled,
 };
 

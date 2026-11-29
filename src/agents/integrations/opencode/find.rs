@@ -6,11 +6,11 @@ use std::{collections::HashSet, path::Path};
 use serde_json::Value;
 
 use crate::{
+    agents::integrations::common::find::{columns, found, pretty, rows_json},
     ai_work::{
         AgentKind, Chat,
         locate::{Form, Found, Span, plain_id},
     },
-    agents::integrations::common::find::{columns, found, pretty, rows_json},
 };
 
 /// The OpenCode chat of `chat`: by its id, or by folder and time. Its

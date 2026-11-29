@@ -33,8 +33,8 @@ use crate::{
     features::stages::code_review::{COMMENTS, decide_first},
     features::stages::fix::FixStart,
     features::{CardNote, Done, plural},
-    ui::menu::MenuAction,
     git::repos::review,
+    ui::menu::MenuAction,
     ui::text_field::TextField,
     ui::toast::Level,
 };

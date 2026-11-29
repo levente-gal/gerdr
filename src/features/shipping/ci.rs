@@ -201,7 +201,7 @@ fn repo_arg(link: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{github::ci::CiState, feature::Pr};
+    use crate::{feature::Pr, github::ci::CiState};
 
     fn check(name: &str, state: CiState, link: Option<&str>) -> CiCheck {
         CiCheck {

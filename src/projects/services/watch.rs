@@ -38,8 +38,8 @@ use std::{
 
 use crate::{
     panes::herdr::{Herdr, OutputWatch, ProcessInfo},
-    projects::{self, Foreground},
     projects::services::errors::{self, Anchor, Patterns, ServiceError},
+    projects::{self, Foreground},
 };
 
 /// How many of a pane's last lines herdr watches for errors.

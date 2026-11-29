@@ -4,9 +4,9 @@
 use std::path::Path;
 
 use crate::{
+    agents::integrations::common::commands::{named_skills, sub_dirs},
     ai_work::locate::Homes,
     chat::commands::Command,
-    agents::integrations::common::commands::{named_skills, sub_dirs},
 };
 
 // shortcut: built-ins are hard-coded as Antigravity CLI 1.5.15 had them

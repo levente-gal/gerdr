@@ -13,8 +13,8 @@ use std::time::Instant;
 use crate::{
     Gerdr, chrome,
     chrome::{FeatureTabHit, TabArea, TabColumn, TextPick, TextSpot},
-    ui::key_table::{self, Binding},
     panes::scrollback::Grain,
+    ui::key_table::{self, Binding},
 };
 
 /// What `grain` takes of `text` (the line at `at`) at `at`: the place

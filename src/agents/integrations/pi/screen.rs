@@ -1,8 +1,8 @@
 //! What pi's screen shows: its model selector, and the model it is on.
 
 use crate::{
-    chat::menu::Menu,
     agents::integrations::common::screen::{asked, choice, wide_split},
+    chat::menu::Menu,
     panes::scrollback::Styled,
 };
 
@@ -128,13 +128,17 @@ mod tests {
         assert_eq!(picked(&m), "claude-sonnet-4-5 (Claude Sonnet 4.5 (latest))");
 
         // All fit: no count under them.
-        let rows = screen(include_str!("../../../chat/fixtures/model_menu/pi-few.ansi"));
+        let rows = screen(include_str!(
+            "../../../chat/fixtures/model_menu/pi-few.ansi"
+        ));
         let m = read(AgentKind::Pi, &rows).expect("a menu of a few");
         assert_eq!(m.choices.len(), 8);
         assert_eq!(picked(&m), "claude-opus-5-5");
         assert_eq!(m.ask[1].0, "Search: opus-5-5");
 
-        let idle = screen(include_str!("../../../chat/fixtures/model_menu/pi-idle.ansi"));
+        let idle = screen(include_str!(
+            "../../../chat/fixtures/model_menu/pi-idle.ansi"
+        ));
         assert_eq!(read(AgentKind::Pi, &idle), None);
     }
 }

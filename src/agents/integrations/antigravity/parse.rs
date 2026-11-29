@@ -30,13 +30,13 @@ use std::{
 use serde_json::Value;
 
 use crate::{
-    ai_work::{AgentKind, usage::iso_ms},
-    chat::{Item, ToolOut, parse::Reader},
     agents::integrations::{
         Parser,
         common::build::{Builder, Sub, cap, change, edit_or_tool, flat_edits, input_text},
     },
     ai_work::panel::tool_gist,
+    ai_work::{AgentKind, usage::iso_ms},
+    chat::{Item, ToolOut, parse::Reader},
 };
 
 /// What a reader of the Antigravity CLI's keeps of its own.

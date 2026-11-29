@@ -37,8 +37,9 @@ use std::{
 use smithay::reexports::calloop::channel;
 
 use crate::{
-    Expected, Gerdr, Tab, Workspace, WorkspaceKind, panes::app_icons::AppIcon, agents::cli, panes::desktop,
-    home_dir, projects::hooks, sys::keyring, panes::layout, state_dir, panes::web_control,
+    Expected, Gerdr, Tab, Workspace, WorkspaceKind, agents::cli, home_dir,
+    panes::app_icons::AppIcon, panes::desktop, panes::layout, panes::web_control, projects::hooks,
+    state_dir, sys::keyring,
 };
 
 /// The start of the class of the Ghostty gerdr keeps (see `Gerdr::shared_name`),

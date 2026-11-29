@@ -24,8 +24,8 @@ use crate::{
     config::Addresses,
     feature::view,
     machines::{Failure, Fix, LinkInfo, LinkState, default_name, valid_target},
-    ui::menu::MenuAction,
     projects::Workflow,
+    ui::menu::MenuAction,
     ui::text_field::TextField,
 };
 

@@ -23,8 +23,8 @@ use smithay::reexports::calloop::{
 use crate::{
     Gerdr,
     features::PhoneAct,
-    sys::host_idle,
     phone::web_push::{Note, Pusher},
+    sys::host_idle,
 };
 
 /// The most a request may take.

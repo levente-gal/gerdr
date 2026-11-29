@@ -26,15 +26,15 @@ use crate::{
         Check, Density, DetailLine, DetailRow, DetailTab, DetailView, DiffFile, DiffRepo, DiffTone,
         FindingHead, Hint, ReposButton, ReposHit, RowMark, Tone,
     },
-    git::diff::{FILE_LINES, FileDiff, LineKind},
-    git::repos::diff_edit::{FileEdit, Put, Register},
     feature::review_import::{Decision, FindingState},
     feature::review_items::{self, ItemOf},
-    text::find,
     git::Change,
-    ui::key_table::{self, Binding},
-    git::repos::{key, unpad},
+    git::diff::{FILE_LINES, FileDiff, LineKind},
+    git::repos::diff_edit::{FileEdit, Put, Register},
     git::repos::review::{self, Comment, Quoted, Review},
+    git::repos::{key, unpad},
+    text::find,
+    ui::key_table::{self, Binding},
     ui::scroll::{Bounds, Scroll},
     ui::text_field::{Edit, TextField},
 };
@@ -894,7 +894,11 @@ fn skip_chars(line: &mut crate::git::diff::Line, skip: usize) {
 }
 
 /// `line`'s chars `part` as a row of their own: `first` keeps its numbers.
-fn clip_line(line: &crate::git::diff::Line, part: &Range<usize>, first: bool) -> crate::git::diff::Line {
+fn clip_line(
+    line: &crate::git::diff::Line,
+    part: &Range<usize>,
+    first: bool,
+) -> crate::git::diff::Line {
     let mut line = line.clone();
     skip_chars(&mut line, part.start);
     let len = part.len();
@@ -4316,7 +4320,12 @@ impl DiffView {
     }
 
     /// Moved by `motion` at `now`.
-    pub fn scroll(&mut self, motion: crate::ui::scroll::Motion, now: std::time::Instant, ctx: &Ctx) {
+    pub fn scroll(
+        &mut self,
+        motion: crate::ui::scroll::Motion,
+        now: std::time::Instant,
+        ctx: &Ctx,
+    ) {
         let b = self.scroll_bounds(ctx);
         self.scroll.apply(motion, now, b);
         self.take_slack(ctx.page);

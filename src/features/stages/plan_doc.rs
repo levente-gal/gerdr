@@ -14,22 +14,24 @@ use std::path::Path;
 
 use crate::{
     Gerdr,
-    git::diff::{FileDiff, LineKind},
-    features::stages::doc_review::DocFile,
     feature::{
         Feature, Stage, Status,
         plan_review::{Placed, Source, State, Suggestion, place},
         review_import::Decision,
         review_items::{self, ItemOf},
     },
-    git::repos::review::{Comment, Flag, Quoted},
+    features::stages::doc_review::DocFile,
     features::stages::review_cards::ItemAct,
+    git::diff::{FileDiff, LineKind},
+    git::repos::review::{Comment, Flag, Quoted},
     git::worktrees::diff::{Env, WorktreeDiff},
 };
 
 /// Why the suggestions can't be decided while the final plan is written,
 /// and once Plan review is done: the page's words.
-pub(crate) use crate::features::stages::review_cards::{SUGGESTIONS_DONE as DONE, SUGGESTIONS_WRITING as WRITING};
+pub(crate) use crate::features::stages::review_cards::{
+    SUGGESTIONS_DONE as DONE, SUGGESTIONS_WRITING as WRITING,
+};
 /// Why they can't be on a feature another machine writes.
 const ELSEWHERE: &str = "This feature is written on another machine: decide on its page there";
 /// Why they can't be on a closed feature.
@@ -116,7 +118,10 @@ pub fn frozen(feature: Option<&Feature>) -> Option<&'static str> {
     if crate::features::stages::review_cards::can_decide(feature, Stage::PlanReview) {
         return None;
     }
-    Some(crate::features::stages::review_cards::why_not_decide(feature, Stage::PlanReview).unwrap_or(NOT_NOW))
+    Some(
+        crate::features::stages::review_cards::why_not_decide(feature, Stage::PlanReview)
+            .unwrap_or(NOT_NOW),
+    )
 }
 
 /// `text` with its first letter a capital: "Not placed in the plan".
@@ -384,11 +389,11 @@ impl Gerdr {
 mod tests {
     use super::*;
     use crate::{
-        features::stages::doc_review::added_file,
         feature::{
             plan_review::{Evidence, Kind, PlanReview},
             review_import::{FindingState, Severity},
         },
+        features::stages::doc_review::added_file,
     };
 
     const PLAN: &str =
@@ -707,7 +712,10 @@ mod tests {
         assert!(shown.iter().any(|l| l == "Answer") && !shown.iter().any(|l| l == "Accept"));
         press(&mut wd, false, Keysym::f);
         let taken = wd.take_error();
-        assert_eq!(taken.error.as_deref(), Some(crate::git::diff_view::UNANSWERED));
+        assert_eq!(
+            taken.error.as_deref(),
+            Some(crate::git::diff_view::UNANSWERED)
+        );
         assert_eq!(taken.decided, None);
         // c writes the answer, kept as the suggestion's comment.
         press(&mut wd, false, Keysym::c);

@@ -17,9 +17,9 @@ use serde_json::{Value, json};
 
 use super::parse::GIST_KEYS;
 use crate::{
-    chat::live::{self, What},
     agents::integrations::common::{hook, install::with_key},
     ai_work::panel::tool_gist,
+    chat::live::{self, What},
 };
 
 /// The subcommand Antigravity's hooks run.
@@ -282,8 +282,8 @@ mod tests {
     fn undo_gives_antigravity_its_hooks_back_as_they_were() {
         use crate::agents::integrations::antigravity::live as antigravity;
         use crate::{
-            chat::live::tests::TempDir,
             agents::integrations::common::install::{install, undo},
+            chat::live::tests::TempDir,
         };
         let dir = TempDir::new();
         let path = dir.path().join("hooks.json");

@@ -498,7 +498,7 @@ and Ctrl+C or `y` copies what it says.
   "your turn" yellow (the warning colour), "working" blue (the accent),
   "failed" or "blocked" red (the error colour), "done" green (the success
   colour), idle grey. A stage that failed or is blocked (`stage_failed` in
-  `features.rs`) is red on all of them. A stage agent says whose turn it is
+  `features/status_lines.rs`) is red on all of them. A stage agent says whose turn it is
   and, when it's the user's, why ("your turn · it stopped before brief.md was
   ready"), from `feature_agents::agent_standing`, which the rail line, the
   sidebar card and the agent card all read. A decided card (accepted, to fix)

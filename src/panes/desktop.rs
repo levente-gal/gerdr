@@ -11,7 +11,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use crate::{panes::app_icons::IconIndex, home_dir, panes::launch::App};
+use crate::{home_dir, panes::app_icons::IconIndex, panes::launch::App};
 
 /// How deep the `applications` folders are searched.
 const MAX_DEPTH: usize = 4;

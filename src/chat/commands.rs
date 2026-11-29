@@ -172,7 +172,8 @@ impl Slash {
             return;
         }
         let all = &self.all;
-        let ranked = crate::text::fuzzy::rank(query, 0..all.len(), |i| all[*i].name.clone(), |_| 0.0);
+        let ranked =
+            crate::text::fuzzy::rank(query, 0..all.len(), |i| all[*i].name.clone(), |_| 0.0);
         self.shown = ranked.into_iter().map(|r| r.item).collect();
         self.picked = 0;
         self.hidden = false;

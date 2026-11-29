@@ -38,13 +38,13 @@ use super::{
 };
 use crate::{
     ChatRows, Gerdr, Pane, Workspace,
+    agents::integrations::{ModelSwitch, PickedFor, caps},
     ai_work::AgentKind,
     chrome::{self, CardHit, ChatHit, ChatLayout, ChatView, FieldSpot, WaitKey},
     panes::herdr::{AgentInfo, AgentSession, AgentStatus, Herdr, ProcessInfo},
-    agents::integrations::{ModelSwitch, PickedFor, caps},
-    ui::key_table::{self, Binding},
-    text::markdown::{DocBlock, ItemMark, Styled},
     panes::prepare::{self, Step},
+    text::markdown::{DocBlock, ItemMark, Styled},
+    ui::key_table::{self, Binding},
     ui::scroll::{Bounds, Motion, NOTCH_PX, Scroll},
     ui::text_field::{self, TextField},
 };
@@ -3393,7 +3393,8 @@ impl Gerdr {
             chat.pick_by = None;
             return;
         };
-        let (pick, by) = crate::features::page_text::press_pick(had, chat.pick_by, spot, shift, count);
+        let (pick, by) =
+            crate::features::page_text::press_pick(had, chat.pick_by, spot, shift, count);
         (chat.pick, chat.pick_by) = (Some(pick), Some(by));
         (self.chats.text_drag, self.chats.text_edge) = (Some(pane_id.to_owned()), None);
     }
@@ -4022,13 +4023,17 @@ mod tests {
         let said = Item::Assistant {
             id: "a".into(),
             at: None,
-            blocks: Arc::new(crate::text::markdown::blocks("# Done\n\nIt **works**.\n\n- one")),
+            blocks: Arc::new(crate::text::markdown::blocks(
+                "# Done\n\nIt **works**.\n\n- one",
+            )),
         };
         assert_eq!(item_text(&said), "# Done\n\nIt works.\n\n- one");
         let table = Item::Assistant {
             id: "t".into(),
             at: None,
-            blocks: Arc::new(crate::text::markdown::blocks("| a | b |\n|---|---|\n| 1 | 2 |")),
+            blocks: Arc::new(crate::text::markdown::blocks(
+                "| a | b |\n|---|---|\n| 1 | 2 |",
+            )),
         };
         assert_eq!(item_text(&table), "| a | b |\n| --- | --- |\n| 1 | 2 |");
     }

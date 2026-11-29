@@ -25,7 +25,6 @@ use std::{
 use crate::{
     Gerdr,
     chrome::Dot,
-    ui::confirm::Then,
     feature::{
         self, Feature, Status,
         lease::{self, Answer, Request},
@@ -35,9 +34,10 @@ use crate::{
     },
     features::stages::checks::checks_running,
     features::{Job, PanelOutcome},
-    panes::herdr::AgentStatus,
     machines::views::{flipped, own_id},
     machines::work::{WorkEvent, split_pane},
+    panes::herdr::AgentStatus,
+    ui::confirm::Then,
     ui::menu::MenuAction,
     ui::tasks::Task,
 };

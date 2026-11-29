@@ -32,11 +32,7 @@ use serde_json::json;
 use smithay::reexports::calloop::channel;
 
 use crate::{
-    Gerdr,
-    features::stages::tell::Told,
-    agents,
-    ui::confirm::Then,
-    panes::desktop::shell_quote,
+    Gerdr, agents,
     feature::{
         self, Feature, Stage, Status,
         agents::program,
@@ -46,11 +42,14 @@ use crate::{
         store,
     },
     features::stages::agents::WatchKey,
-    panes::herdr::{AgentStatus, Herdr},
+    features::stages::tell::Told,
     machines::load::{LEAST_BUSY, Load},
     machines::{LinkInfo, LinkState, Machines},
+    panes::desktop::shell_quote,
+    panes::herdr::{AgentStatus, Herdr},
     panes::prepare,
     projects::Store,
+    ui::confirm::Then,
 };
 
 /// How often a machine is asked how busy it is and how its sandboxes stand.
@@ -1242,7 +1241,8 @@ impl Gerdr {
             let sent = (job.zip(self.machines.work_of(&id)))
                 .is_some_and(|(job, w)| w.jobs.send(job).is_ok());
             // What's kept for a sandbox there takes this along once that's back.
-            let waits = crate::machines::remote_sandbox::left_file(&id, &feature.project, &feature.slug);
+            let waits =
+                crate::machines::remote_sandbox::left_file(&id, &feature.project, &feature.slug);
             if !sent && !waits.exists() {
                 let name = self.machines.machine_name(&id);
                 tracing::warn!("{name} is out of reach: {} stays there", feature.slug);
@@ -1772,7 +1772,8 @@ impl Gerdr {
     /// What the button placing `stage`'s next agent says: none with no
     /// machine to place it on.
     pub(crate) fn place_label(&self, feature: &Feature, stage: Stage) -> Option<String> {
-        let running = stage == Stage::Verify && crate::features::stages::checks::checks_running(feature);
+        let running =
+            stage == Stage::Verify && crate::features::stages::checks::checks_running(feature);
         // A sandbox's page offers it as long as there is no sandbox. It can be
         // tried again once its stage is done, and has what it's on to say so.
         let over = match stage {

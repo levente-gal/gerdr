@@ -23,8 +23,8 @@ use smithay::{
 
 use crate::{
     Gerdr,
-    ui::anim::FAST,
     chrome::{self, Chrome, Rect, ToastView},
+    ui::anim::FAST,
     ui::menu::MenuAction,
 };
 

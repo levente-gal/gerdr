@@ -204,7 +204,9 @@ pub(super) fn stage_page(
             Stage::CodeReview => {
                 sections.extend(danger_section(feature));
                 // The switcher above says it, where there is one.
-                if mark == StageMark::Current && !crate::features::stages::code_review::review_views(feature) {
+                if mark == StageMark::Current
+                    && !crate::features::stages::code_review::review_views(feature)
+                {
                     let text = (state.code_review.clone())
                         .unwrap_or_else(|| "review every changed file".into());
                     sections.push(lines("Files", vec![line(text, CheckTone::Note)]));
@@ -444,7 +446,8 @@ pub(super) fn stage_page(
     // Ship's check says how it stands, and more.
     let checked = mark == StageMark::Current && stage == Stage::Ship;
     // Code review's switch says how its files stand.
-    let switched = stage == Stage::CodeReview && crate::features::stages::code_review::review_views(feature);
+    let switched =
+        stage == Stage::CodeReview && crate::features::stages::code_review::review_views(feature);
     let status = status.filter(|l| !carded(l) && !checked && !switched);
     // A restart runs the agent picked: the button says so when it's another.
     let lit = state.picks.iter().find(|c| c.lit).map(|c| c.name.as_str());
@@ -732,7 +735,8 @@ fn review_toolbar(
     let buttons = (wd.feature_hints().into_iter())
         .map(|mut hint| {
             if let (B::Reopen, Some(by)) = (hint.button, locked) {
-                let why = crate::features::stages::lock::locked_warning(feature, Stage::CodeReview, by);
+                let why =
+                    crate::features::stages::lock::locked_warning(feature, Stage::CodeReview, by);
                 hint.disabled = Some(why);
             }
             let style = match (&hint.disabled, hint.button) {
@@ -1321,28 +1325,29 @@ pub(super) fn tab_view(
     let picked = (entries.get(at))
         .filter(|_| panel.expanded && focus == TabArea::Repos)
         .and_then(|e| panel.picked(feature, *e));
-    let review_switch =
-        (stage == Stage::CodeReview && !panel.keys && crate::features::stages::code_review::review_views(feature))
-            .then(|| {
-                let files = review_files(feature, state);
-                let (next, buttons) = review_toolbar(panel, feature, files, state.ctx);
-                // The code's view hides the fixes' card: its chips go on
-                // the bar, by its buttons.
-                let code = crate::features::stages::code_review::review_page(panel, feature);
-                chrome::ReviewSwitch {
-                    view: panel.review_view_of(feature),
-                    files,
-                    fixes: fixes_word(feature, notes_of(state.probe)),
-                    next,
-                    buttons,
-                    picks: match code {
-                        true => state.fix_picks.clone(),
-                        false => Vec::new(),
-                    },
-                    model: state.fix_model.clone().filter(|_| code),
-                    effort: state.fix_effort.clone().filter(|_| code),
-                }
-            });
+    let review_switch = (stage == Stage::CodeReview
+        && !panel.keys
+        && crate::features::stages::code_review::review_views(feature))
+    .then(|| {
+        let files = review_files(feature, state);
+        let (next, buttons) = review_toolbar(panel, feature, files, state.ctx);
+        // The code's view hides the fixes' card: its chips go on
+        // the bar, by its buttons.
+        let code = crate::features::stages::code_review::review_page(panel, feature);
+        chrome::ReviewSwitch {
+            view: panel.review_view_of(feature),
+            files,
+            fixes: fixes_word(feature, notes_of(state.probe)),
+            next,
+            buttons,
+            picks: match code {
+                true => state.fix_picks.clone(),
+                false => Vec::new(),
+            },
+            model: state.fix_model.clone().filter(|_| code),
+            effort: state.fix_effort.clone().filter(|_| code),
+        }
+    });
     let test_strip = (!panel.keys && shows_criteria(feature, stage))
         .then(|| test_strip(&state.criteria))
         .flatten()

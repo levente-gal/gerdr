@@ -25,7 +25,7 @@ use std::{
 };
 
 use super::{Feature, hook, store};
-use crate::{panes::desktop::shell_quote, git::runner, machines};
+use crate::{git::runner, machines, panes::desktop::shell_quote};
 
 /// How long pushing or fetching code may take: a first push sends all of a
 /// repository's history.

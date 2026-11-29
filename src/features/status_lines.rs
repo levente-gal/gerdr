@@ -476,7 +476,8 @@ fn agent_failed(feature: &Feature, stage: Stage, state: &LineState) -> bool {
 /// review, a stop to go on from, findings to decide (see
 /// `agents::gate_of`).
 pub(super) fn waits(feature: &Feature, stage: Stage, state: &LineState) -> bool {
-    crate::features::stages::agents::gate_of(feature, |_| state.manual_gate).is_some_and(|g| g.0 == stage)
+    crate::features::stages::agents::gate_of(feature, |_| state.manual_gate)
+        .is_some_and(|g| g.0 == stage)
 }
 
 /// "working 14m": how long an agent started at `started` has worked.

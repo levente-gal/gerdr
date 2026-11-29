@@ -12,7 +12,10 @@ pub fn builtin(name: &str) -> Option<(&'static str, u32)> {
         "discover" => (include_str!("../../../assets/prompts/discover.md"), 10),
         "plan" => (include_str!("../../../assets/prompts/plan.md"), 6),
         "plan-review" => (include_str!("../../../assets/prompts/plan-review.md"), 3),
-        "plan-review-back" => (include_str!("../../../assets/prompts/plan-review-back.md"), 1),
+        "plan-review-back" => (
+            include_str!("../../../assets/prompts/plan-review-back.md"),
+            1,
+        ),
         "plan-final" => (include_str!("../../../assets/prompts/plan-final.md"), 1),
         "build" => (include_str!("../../../assets/prompts/build.md"), 13),
         "ai-review" => (include_str!("../../../assets/prompts/ai-review.md"), 7),
@@ -248,14 +251,20 @@ mod tests {
     fn a_run_works_by_its_skill_only_where_installed() {
         for name in ["retro", "retro-across", "architecture"] {
             let text = render_builtin(name, &vars(false, "")).expect(name);
-            assert!(text.contains("installed at\n/h/.claude/skills/retro/SKILL.md"), "{name}");
+            assert!(
+                text.contains("installed at\n/h/.claude/skills/retro/SKILL.md"),
+                "{name}"
+            );
             assert!(text.contains("no HTML or temporary files"), "{name}");
             let mut bare = vars(false, "");
             for key in ["method.name", "method.path", "feature.chats"] {
                 bare.remove(key);
             }
             let text = render_builtin(name, &bare).expect(name);
-            assert!(!text.contains("SKILL.md") && !text.contains("zstd"), "{name}");
+            assert!(
+                !text.contains("SKILL.md") && !text.contains("zstd"),
+                "{name}"
+            );
         }
         let retro = render_builtin("retro", &vars(false, "")).expect("retro");
         assert!(retro.contains("in /d/ai-work/shop/bulk-edit/sessions:"));

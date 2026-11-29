@@ -17,9 +17,9 @@ use crate::{
         artifacts::{self, Ask},
         store,
     },
+    features::prompts,
     features::stages::agents::{stamp, vars, write_prompt},
     panes::herdr::AgentStatus,
-    features::prompts,
 };
 
 /// How many research agents of a feature run at once: the rest wait.

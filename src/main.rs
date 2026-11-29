@@ -62,13 +62,10 @@ use chrome::{
     at_text, from_text,
 };
 use nav::frecency::Frecency;
-use projects::hooks::Hook;
-use panes::layout::{Dir, Node, SavedLeaf, SavedNode, Side};
-use ui::menu::{ContextMenu, MenuAction, MenuSpec};
 use overlay::Overlay;
-use sys::paths::tilde;
+use panes::layout::{Dir, Node, SavedLeaf, SavedNode, Side};
+use projects::hooks::Hook;
 use projects::{PaneRecord, RunState, TabRecord, VenvSetting, WorkspaceRecord};
-use ui::rename::{Rename, RenameTarget};
 use smithay::{
     backend::{
         egl::EGLDevice,
@@ -117,6 +114,9 @@ use smithay::{
         viewporter::ViewporterState,
     },
 };
+use sys::paths::tilde;
+use ui::menu::{ContextMenu, MenuAction, MenuSpec};
+use ui::rename::{Rename, RenameTarget};
 use ui::toast::{Level, Toast};
 use ui::tooltip::TooltipState;
 
@@ -2116,13 +2116,16 @@ impl Gerdr {
     fn connect_herdr(&mut self, session: &str) {
         // Read before a server starting may save over it.
         let saved = panes::herdr::saved_workspace_count(session);
-        let (mut herdr, start) =
-            match panes::herdr::Herdr::connect_or_start(session, &self.socket_name, self.x11.display()) {
-                Ok(connected) => connected,
-                Err(err) => {
-                    return self.report_problem("herdr", format!("{err}: terminals won't persist"));
-                }
-            };
+        let (mut herdr, start) = match panes::herdr::Herdr::connect_or_start(
+            session,
+            &self.socket_name,
+            self.x11.display(),
+        ) {
+            Ok(connected) => connected,
+            Err(err) => {
+                return self.report_problem("herdr", format!("{err}: terminals won't persist"));
+            }
+        };
         problems::clear("herdr");
         let mut workspaces = herdr.workspace_list().unwrap_or_default();
         // A restarted server answers before it has brought back all it
@@ -2334,7 +2337,9 @@ impl Gerdr {
         );
         match event {
             panes::herdr::Event::AgentsChanged => {}
-            panes::herdr::Event::Created { workspace_id } => self.sync_herdr_workspace(&workspace_id),
+            panes::herdr::Event::Created { workspace_id } => {
+                self.sync_herdr_workspace(&workspace_id)
+            }
             // Its window closes by itself when the attach ends.
             panes::herdr::Event::PaneGone { pane_id } => {
                 self.forget_service_pane(&pane_id);
@@ -2458,8 +2463,9 @@ impl Gerdr {
         match inserted {
             Ok(token) => {
                 // The thread stops once the source is removed.
-                let poke =
-                    panes::herdr::watch_tabs(socket, AGENT_INTERVAL, move |round| tx.send(round).is_ok());
+                let poke = panes::herdr::watch_tabs(socket, AGENT_INTERVAL, move |round| {
+                    tx.send(round).is_ok()
+                });
                 self.session.poke = Some(poke);
                 Some(token)
             }
@@ -3109,7 +3115,8 @@ impl Gerdr {
             match notifier.dispatch() {
                 Ok(clicked) => {
                     for click in clicked {
-                        if let Some(key) = click.key.strip_prefix(projects::services::NOTIFY_PREFIX) {
+                        if let Some(key) = click.key.strip_prefix(projects::services::NOTIFY_PREFIX)
+                        {
                             state.service_notification_clicked(key);
                         } else {
                             state.focus_agent(&agents::AgentKey::parse(&click.key));
@@ -3241,7 +3248,8 @@ impl Gerdr {
         if machines::work::split_pane(pane_id).is_some() {
             return self.close_machine_pane(pane_id);
         }
-        let is_it = |h: &Option<panes::herdr::PaneInfo>| h.as_ref().is_some_and(|p| p.pane_id == pane_id);
+        let is_it =
+            |h: &Option<panes::herdr::PaneInfo>| h.as_ref().is_some_and(|p| p.pane_id == pane_id);
         let mut panes = Vec::new();
         for tab in self.workspaces.iter().flat_map(|ws| &ws.tabs) {
             let shown = tab.panes.iter().filter(|p| is_it(&p.herdr));
@@ -3299,7 +3307,8 @@ impl Gerdr {
     fn forget_herdr_pane(&mut self, pane_id: &str) -> Vec<(Option<Window>, u32)> {
         let mut found = Vec::new();
         let mut dropped = false;
-        let is_it = |h: &Option<panes::herdr::PaneInfo>| h.as_ref().is_some_and(|p| p.pane_id == pane_id);
+        let is_it =
+            |h: &Option<panes::herdr::PaneInfo>| h.as_ref().is_some_and(|p| p.pane_id == pane_id);
         for tab in self.workspaces.iter_mut().flat_map(|ws| &mut ws.tabs) {
             for pane in tab.panes.iter_mut().filter(|p| is_it(&p.herdr)) {
                 pane.herdr = None;
@@ -3373,7 +3382,11 @@ impl Gerdr {
         // The new panes by tab, in herdr's tab order, with herdr's layout for new tabs.
         let order = herdr.tabs(workspace_id).unwrap_or_default();
         let focused_tab = order.iter().find(|t| t.focused).map(|t| t.tab_id.clone());
-        let mut tabs: Vec<(String, Vec<panes::herdr::PaneInfo>, Vec<panes::herdr::LayoutPane>)> = Vec::new();
+        let mut tabs: Vec<(
+            String,
+            Vec<panes::herdr::PaneInfo>,
+            Vec<panes::herdr::LayoutPane>,
+        )> = Vec::new();
         for tab_id in order.into_iter().map(|t| t.tab_id) {
             let in_tab: Vec<_> = panes
                 .iter()
@@ -3852,7 +3865,9 @@ impl Gerdr {
             // One keeping its logins in the keyring waits for it, and
             // the ones after it (see `keyring`).
             let e = &mut self.workspaces[w].tabs[t].expected[i];
-            if e.app_command.as_deref().is_some_and(panes::launch::uses_keyring)
+            if e.app_command
+                .as_deref()
+                .is_some_and(panes::launch::uses_keyring)
                 && !sys::keyring::state().ready()
             {
                 e.held = true;
@@ -4977,7 +4992,10 @@ impl Gerdr {
                     return true;
                 }
                 if !e.showed_window
-                    && let Some(app) = e.app_command.as_deref().and_then(panes::launch::program_name)
+                    && let Some(app) = e
+                        .app_command
+                        .as_deref()
+                        .and_then(panes::launch::program_name)
                 {
                     if e.pid.is_some_and(|pid| failed.contains(&pid)) {
                         no_window.push(app);
@@ -5811,7 +5829,8 @@ impl Gerdr {
                 view.running = feature.is_some_and(|f| {
                     tab.herdr_panes().any(|h| {
                         features::stages::checks::check_runs_in(f, &h.pane_id)
-                            || (features::stages::gerdr_sandbox::sandbox_pane(f, &h.pane_id) && runs(&h.pane_id))
+                            || (features::stages::gerdr_sandbox::sandbox_pane(f, &h.pane_id)
+                                && runs(&h.pane_id))
                     })
                 });
                 view
@@ -5875,7 +5894,8 @@ impl Gerdr {
                 // A feature's own workspace: called after it, its stage
                 // marks on its header.
                 if let Some(feature) = self.workspace_feature(w) {
-                    view.name = features::workspace::feature_label(&ws.name, &ws.dir, &feature.title);
+                    view.name =
+                        features::workspace::feature_label(&ws.name, &ws.dir, &feature.title);
                     view.feature = Some(self.feature_card(feature));
                 }
                 // Folded by hand, else while quiet and not the active one.
@@ -5914,7 +5934,8 @@ impl Gerdr {
         {
             let name = project.name.clone();
             let cold = || {
-                !Hook::BeforeStart.line(project).is_empty() && !panes::herdr::is_running(&project.session)
+                !Hook::BeforeStart.line(project).is_empty()
+                    && !panes::herdr::is_running(&project.session)
             };
             let still_starting = self.life.starting.contains(id);
             if still_starting || cold() {
@@ -6563,7 +6584,10 @@ impl Gerdr {
     pub fn quit_app(&mut self, stops: projects::Stops) {
         // Best effort: their rsync stops rather than going on alone.
         self.ai_work.stop_pulls();
-        self.take_web_urls(panes::web_pages::read_now(self.web_panes(), &self.instance_dir));
+        self.take_web_urls(panes::web_pages::read_now(
+            self.web_panes(),
+            &self.instance_dir,
+        ));
         self.record_tabs();
         self.web.close_web_control();
         let stopped = stops.session && self.stop_session();

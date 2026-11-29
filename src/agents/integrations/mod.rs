@@ -20,9 +20,9 @@ use crate::{
         usage::Message,
     },
     chat::{Source, commands::Command, menu::Menu, parse::Reader},
+    features::stages::models::Offer,
     panes::herdr::Herdr,
     panes::scrollback::Styled,
-    features::stages::models::Offer,
 };
 
 pub(crate) mod antigravity;
@@ -852,7 +852,10 @@ mod tests {
             include_str!("../../chrome/agent_chat.rs"),
         ),
         ("src/phone.rs", include_str!("../../phone/mod.rs")),
-        ("src/phone_control.rs", include_str!("../../phone/control.rs")),
+        (
+            "src/phone_control.rs",
+            include_str!("../../phone/control.rs"),
+        ),
         (
             "assets/phone/app.js",
             include_str!("../../../assets/phone/app.js"),

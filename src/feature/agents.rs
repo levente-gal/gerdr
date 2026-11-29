@@ -573,7 +573,11 @@ mod tests {
         let home = Scratch::new("home");
         let homes = crate::ai_work::locate::Homes::under(home.path());
         let meta = Some("{\"lastUsedModel\":\"grok-4.7\"}");
-        crate::agents::integrations::cursor::launch::tests::chat(&homes.cursor.join("chats"), "k1", meta);
+        crate::agents::integrations::cursor::launch::tests::chat(
+            &homes.cursor.join("chats"),
+            "k1",
+            meta,
+        );
         let data = Scratch::new("data");
         let prompt = data.path().join("plan-1.md");
         std::fs::write(session_file(&prompt), "k1\n").unwrap();

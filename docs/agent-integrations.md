@@ -15,13 +15,13 @@ guide for adding an agent or changing one.
   (`Plain` for a CLI gerdr has no integration of). **`ALL`** lists every
   integration in the order the launcher offers them. Code that has to ask
   every agent loops over `ALL`: the hook subcommands in `src/main.rs`, hook
-  installs in `src/chat/live/serve.rs`, plan menus in `src/herdr.rs`, the
-  launcher's agents in `src/cli_agents.rs`.
+  installs in `src/chat/live/serve.rs`, plan menus in `src/panes/herdr.rs`, the
+  launcher's agents in `src/agents/cli.rs`.
 - **`Caps`** is what a chat offers, all in one. `caps()` builds each field
   from the other methods, so an agent never writes it by hand.
 
 The chat's UI is `src/chat/view.rs`, `src/chrome/agent_chat.rs`,
-`src/phone.rs`, `src/phone_control.rs` and `assets/phone/app.js`. It reads
+`src/phone/mod.rs`, `src/phone/control.rs` and `assets/phone/app.js`. It reads
 only these:
 
 - `Caps`
@@ -105,7 +105,7 @@ rows as `Parser::rows` takes them. See `src/integrations/cursor/db.rs` and
 | `model_switch` | `Typed`: gerdr's picker types `/model <id>`. `OwnMenu`: `/model` opens the agent's menu, mirrored in the chat and on the phone. Sets `Caps::model`. | `None`: no picker |
 | `offers` | The models a `Typed` picker, or a stage's model picker, lists. It is given the list its CLI or app listed, as last read. | none |
 | `own_model` | The first row, back to the agent's own choice (Claude's Default). | none |
-| `models_read` | The offers are read from the CLI, by `list_models`, off the event loop (`src/stage_models.rs`). gerdr reads them once for the desktop and the phone. | a fixed list |
+| `models_read` | The offers are read from the CLI, by `list_models`, off the event loop (`src/features/stages/models.rs`). gerdr reads them once for the desktop and the phone. | a fixed list |
 | `list_models` | Runs the CLI to list its models, for one that `models_read`. | lists none |
 | `reading_hint` | What the picker says while they are read, or when the read failed. | "Reading its models…" |
 | `model_hint` | What a model picker says over its list, for a stage, an agent started now or a chat (`PickedFor`): what switching does to the agent's default. | the picker's own words |
@@ -126,7 +126,7 @@ rows as `Parser::rows` takes them. See `src/integrations/cursor/db.rs` and
 
 | Method | What gerdr does with it | Default |
 |---|---|---|
-| `plan_menu` | The menu it waits on under a plan: its question, its "keep planning" choice, and that choice's key. A line sent there leaves the menu first (`src/herdr.rs`). | no such menu |
+| `plan_menu` | The menu it waits on under a plan: its question, its "keep planning" choice, and that choice's key. A line sent there leaves the menu first (`src/panes/herdr.rs`). | no such menu |
 
 How a plan review goes back isn't the agent's to say. While a plan `Ask` of
 its waits, the review denies it with the comments. Else a line names the
@@ -165,7 +165,7 @@ A `SidePanel` is static data:
 | `expand` | What its footer says when the answer is cut, and the keys that show the rest |
 
 The pane's agent is known when gerdr follows a side question, so its panel
-is read by its own marks only. `src/herdr.rs` checks for any agent's panel,
+is read by its own marks only. `src/panes/herdr.rs` checks for any agent's panel,
 by all of them (`btw::panel`).
 
 ### Live (hooks or plugin, asks)
@@ -204,9 +204,9 @@ waiting to go ahead: the plan card's review sends a deny. The agent decides
 
 ### Starting it
 
-These are read where gerdr starts an agent: the launcher (`src/cli_agents.rs`),
+These are read where gerdr starts an agent: the launcher (`src/agents/cli.rs`),
 a feature stage's command line (`src/feature/agents.rs`), the stage chips and
-Discover (`src/feature_agents.rs`), and the model picker (`src/switcher.rs`).
+Discover (`src/features/stages/agents.rs`), and the model picker (`src/nav/switcher.rs`).
 An agent whose methods all keep their defaults starts as any CLI does: its
 first message as its last argument, no flag, no going back to its chat.
 
@@ -228,7 +228,7 @@ first message as its last argument, no flag, no going back to its chat.
 | `runs_as` | A command runs it by another name (Cursor's `agent`). | no |
 | `run_model` | The model a stage's chat ran on, by the id `new_chat` kept, for the stage's card. | not said |
 
-Icons aren't here: `AgentIcon` (`src/agent_icons.rs`) also covers CLIs gerdr
+Icons aren't here: `AgentIcon` (`src/agents/icons.rs`) also covers CLIs gerdr
 has no integration of, and goes by the names herdr calls agents by.
 
 ## What a parser must produce
@@ -279,7 +279,7 @@ what the new agent lacks.
    its arms in `of` (the names it is called by) and `name`. If it keeps its
    chats in a home of its own, add that to `Homes` in
    `src/ai_work/locate.rs`.
-2. **The folder.** Make `src/integrations/<agent>/mod.rs` with
+2. **The folder.** Make `src/agents/integrations/<agent>/mod.rs` with
    `pub struct <Agent>;` and `impl Integration` with `kind` and `label`. Its
    module doc says where its chats are and where its live word comes from.
 3. **The registry.** In `src/integrations/mod.rs`, add `mod <agent>;`, its
@@ -300,7 +300,7 @@ what the new agent lacks.
    - `stats.rs`: `has_context`, `context_in`, `usage`.
    - `launch.rs`: `command` and the flags it takes (see "Starting it").
 5. **Tests and fixtures.** Test each file in its own `mod tests`. Real hook
-   payloads and screen captures go in `src/integrations/<agent>/fixtures/`
+   payloads and screen captures go in `src/agents/integrations/<agent>/fixtures/`
    (`.json`, `.ansi`). Run tests with `TMPDIR` outside the repo.
 6. **The guard test.** `the_ui_names_no_agent` picks up the new variant from
    `ALL`. If the agent goes by a short name too (like `agy`), add it to the
@@ -313,7 +313,7 @@ what the new agent lacks.
 
 8. **The icon.** If it has a logo, add it to `assets/agents/`, and a variant
    to `AgentIcon` with its `LOGOS` entry and its names in `from_agent`
-   (`src/agent_icons.rs`).
+   (`src/agents/icons.rs`).
 
 ## Agents over ACP
 

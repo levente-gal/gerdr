@@ -21,13 +21,13 @@ use smithay::{
 
 use crate::{
     Action, Gerdr,
-    ui::anim::Hover,
     chrome::{self, ProjectRow, WelcomeHit, WelcomeView},
-    panes::herdr,
     input::Overlay,
-    ui::key_table::{self, Binding, alias},
-    projects::list::{self, scrolled},
+    panes::herdr,
     projects,
+    projects::list::{self, scrolled},
+    ui::anim::Hover,
+    ui::key_table::{self, Binding, alias},
     ui::text_field::{Edit, TextField},
     ui::tooltip::Tooltip,
 };

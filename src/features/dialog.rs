@@ -457,9 +457,10 @@ impl NewFeatureDialog {
             let Some(pull) = review.pulls.get(&key).and_then(RepoPulls::picked_pull) else {
                 continue;
             };
-            let (Some(found), Some((host, slug, number))) =
-                (self.repo_found(&key), crate::github::ci::pull_request_of(&pull.url))
-            else {
+            let (Some(found), Some((host, slug, number))) = (
+                self.repo_found(&key),
+                crate::github::ci::pull_request_of(&pull.url),
+            ) else {
                 return Err(format!(
                     "Can't tell where #{} of {} is.",
                     pull.number, key.1

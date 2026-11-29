@@ -484,7 +484,9 @@ impl<'a> TabCtx<'a> {
             decides: can_decide(self.feature, self.stage),
             posts: self.feature.posts_review(),
         };
-        (self.item()).map(|i| crate::features::stages::review_cards::CardCtx::of(i, page, self.armed.is_some()))
+        (self.item()).map(|i| {
+            crate::features::stages::review_cards::CardCtx::of(i, page, self.armed.is_some())
+        })
     }
 
     /// Alt+E: fold the earlier reviews and fix round cards, on a page of
@@ -597,9 +599,11 @@ impl<'a> TabCtx<'a> {
             // The keys of an item's card, as `review_cards` reads them.
             Link::Cards => {
                 let card = self.card_ctx().filter(|_| self.findings())?;
-                crate::features::stages::review_cards::card_key_of(&card, &mods, sym).map(|k| match k {
-                    CardKey::CtrlO => TabKey::CardOpen,
-                    k => TabKey::Card(k),
+                crate::features::stages::review_cards::card_key_of(&card, &mods, sym).map(|k| {
+                    match k {
+                        CardKey::CtrlO => TabKey::CardOpen,
+                        k => TabKey::Card(k),
+                    }
                 })
             }
         })
@@ -1182,19 +1186,23 @@ pub(super) fn chain<'a>() -> &'a [Link<'a>] {
                 ),
                 row!("Enter", "fixes: show the comment in the diff", |t| {
                     let c = t.note().filter(|_| t.findings())?;
-                    out(match (crate::git::repos::review::is_general(c), t.refused) {
-                        (true, Some(why)) => PanelOutcome::FindingRefused(why),
-                        (true, None) => PanelOutcome::EditDiffNote(c.clone()),
-                        (false, _) => PanelOutcome::ShowDiffNote(c.clone()),
-                    })
+                    out(
+                        match (crate::git::repos::review::is_general(c), t.refused) {
+                            (true, Some(why)) => PanelOutcome::FindingRefused(why),
+                            (true, None) => PanelOutcome::EditDiffNote(c.clone()),
+                            (false, _) => PanelOutcome::ShowDiffNote(c.clone()),
+                        },
+                    )
                 }),
                 alias!("Shift+Enter", |t| {
                     let c = t.note().filter(|_| t.findings())?;
-                    out(match (crate::git::repos::review::is_general(c), t.refused) {
-                        (true, Some(why)) => PanelOutcome::FindingRefused(why),
-                        (true, None) => PanelOutcome::EditDiffNote(c.clone()),
-                        (false, _) => PanelOutcome::ShowDiffNote(c.clone()),
-                    })
+                    out(
+                        match (crate::git::repos::review::is_general(c), t.refused) {
+                            (true, Some(why)) => PanelOutcome::FindingRefused(why),
+                            (true, None) => PanelOutcome::EditDiffNote(c.clone()),
+                            (false, _) => PanelOutcome::ShowDiffNote(c.clone()),
+                        },
+                    )
                 }),
             ],
         ),
@@ -2069,12 +2077,16 @@ fn page_hints(f: &Footer, choices: AgentChoices) -> Vec<(String, String)> {
                 outs(|o| matches!(o, O::Manual(_))),
             ));
             h.extend(f.key("Del", |k| match k {
-                TabKey::Out(O::Manual(crate::features::stages::manual_test::Outcome::Clear(_))) => "clear".to_owned(),
+                TabKey::Out(O::Manual(crate::features::stages::manual_test::Outcome::Clear(_))) => {
+                    "clear".to_owned()
+                }
                 TabKey::Out(O::Manual(_)) | TabKey::Arm(_) => f.delete("delete"),
                 _ => String::new(),
             }));
             h.extend(f.says("c", "add issue\u{2026}", is(TabKey::Out(O::AddComment))));
-            h.extend(crate::features::stages::manual_test::search_hints(panel.search.as_ref()));
+            h.extend(crate::features::stages::manual_test::search_hints(
+                panel.search.as_ref(),
+            ));
             h.extend(f.manual_gate());
             h.extend(f.reopen(None));
             h.extend(f.tab());
@@ -2086,7 +2098,9 @@ fn page_hints(f: &Footer, choices: AgentChoices) -> Vec<(String, String)> {
                 "fold / open",
                 outs(|o| matches!(o, O::FoldCriterion(..))),
             ));
-            h.extend(crate::features::stages::manual_test::search_hints(panel.search.as_ref()));
+            h.extend(crate::features::stages::manual_test::search_hints(
+                panel.search.as_ref(),
+            ));
             h.extend(f.reopen(Some("reopen")));
             h.extend(f.tab());
         }
@@ -2491,7 +2505,10 @@ pub(super) fn keys_page() -> StagePage {
         CRITERIA,
         key_table::f1_rows(crate::features::stages::manual_test::SEARCH_KEYS),
     );
-    add(CRITERIA, key_table::f1_rows(crate::features::page_text::PICK_KEYS));
+    add(
+        CRITERIA,
+        key_table::f1_rows(crate::features::page_text::PICK_KEYS),
+    );
     add(ANYWHERE, key_table::f1_rows(PRE_KEYS));
     let notes = key_table::f1_rows(crate::features::stages::manual_test::NOTE_KEYS);
     rows[ANYWHERE].extend(

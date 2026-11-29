@@ -6,9 +6,10 @@
 use std::path::PathBuf;
 
 use crate::{
-    Gerdr, github::ci,
+    Gerdr,
     feature::{self, Feature, Status, layout, pr, store},
     features::{Busy, Done, Job},
+    github::ci,
 };
 
 impl crate::features::Features {

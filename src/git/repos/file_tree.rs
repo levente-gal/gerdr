@@ -13,10 +13,10 @@ use smithay::input::keyboard::{Keysym, ModifiersState};
 
 use crate::{
     chrome::{Check, Density, DirLine, FileLine, LineState, RepoLine, ReposView, TreeLine},
-    git::diff_view::{CheckOf, DiffView, Moved, Place, Section, bounds, in_dir, move_to, showing},
     git::Change,
-    ui::key_table::{self, Binding},
+    git::diff_view::{CheckOf, DiffView, Moved, Place, Section, bounds, in_dir, move_to, showing},
     git::repos::{Grouping, Selected, key, standing},
+    ui::key_table::{self, Binding},
     ui::scroll::{Bounds, Scroll},
 };
 

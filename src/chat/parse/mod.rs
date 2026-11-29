@@ -15,8 +15,8 @@ use super::Item;
 #[cfg(test)]
 pub(crate) use crate::agents::integrations::common::build::plan_item;
 use crate::{
-    ai_work::AgentKind,
     agents::integrations::{Parser, Store, common::build::Builder},
+    ai_work::AgentKind,
 };
 
 /// Reads one chat's transcript, fed its bytes as they come: what all

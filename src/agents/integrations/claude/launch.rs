@@ -3,7 +3,8 @@
 use std::path::{Path, PathBuf};
 
 use crate::{
-    ai_work::locate::Homes, panes::desktop::shell_quote, agents::integrations::common, features::stages::models::Offer,
+    agents::integrations::common, ai_work::locate::Homes, features::stages::models::Offer,
+    panes::desktop::shell_quote,
 };
 
 /// What `--model` takes for the latest of each model: it has no command

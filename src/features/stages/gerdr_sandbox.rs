@@ -42,8 +42,8 @@ use crate::{
     },
     features::{Busy, Done, Job},
     machines::work::Placed,
-    ui::menu::MenuAction,
     panes::prepare::{Prep, Tools, background_command, spawn_prepare},
+    ui::menu::MenuAction,
 };
 
 /// What a tab of a sandbox's terminals is called.
@@ -325,7 +325,8 @@ impl Gerdr {
             })?;
         let holder = feature.sandbox.as_ref()?.holder.as_ref()?.pid;
         let home = crate::home_dir()?;
-        let profile = crate::panes::launch::sandbox_profiles(&home, &feature.project, &feature.slug);
+        let profile =
+            crate::panes::launch::sandbox_profiles(&home, &feature.project, &feature.slug);
         Some((holder, profile))
     }
 
@@ -1205,9 +1206,10 @@ impl Gerdr {
                 }
                 (Host::There(_), None) => None,
                 (Host::Here, _) => Some(
-                    (crate::machines::reach::read_dir(&crate::machines::reach::dir_here()).into_iter())
-                        .map(|(reached, _)| reached)
-                        .collect(),
+                    (crate::machines::reach::read_dir(&crate::machines::reach::dir_here())
+                        .into_iter())
+                    .map(|(reached, _)| reached)
+                    .collect(),
                 ),
             };
             // With no id yet, nothing started here said it was this gerdr's.

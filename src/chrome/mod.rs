@@ -72,8 +72,8 @@ use smithay::{
 };
 
 use crate::{
-    ui::anim::{FAST, Fade, Hover, SLOW, phase},
     overlay::Overlay as Kind,
+    ui::anim::{FAST, Fade, Hover, SLOW, phase},
 };
 
 // One surface per module; the rest of gerdr reaches all of it as

@@ -51,14 +51,15 @@ use smithay::{
 };
 
 use crate::{
-    agents::icons::AgentIcon,
     agents::AgentKey,
+    agents::icons::AgentIcon,
     chrome::{self, InboxCompose, InboxDetailView, InboxHit, InboxLine, InboxRow, InboxView},
+    config,
     github::ci::CiState,
-    config, text::fuzzy,
-    panes::herdr::AgentStatus,
-    inbox::store::{InboxFile, TodoId, Triage},
     inbox::issues::{IssueSource, IssuesRead, IssuesState, TicketRepo},
+    inbox::store::{InboxFile, TodoId, Triage},
+    panes::herdr::AgentStatus,
+    text::fuzzy,
     ui::key_table::{self, Binding, alias},
     ui::scroll::{Bounds, Motion, Scroll},
     ui::text_field::{Edit, TextField},
@@ -573,7 +574,8 @@ pub fn counted(item: &InboxItem) -> bool {
         Detail::Service { seen, ignored, .. } => !seen && !ignored,
         Detail::Ci { subject, state, .. } => {
             item.tone == Tone::Review
-                || (*state == CiState::Failed && crate::github::ci::LONG_LIVED.contains(&subject.as_str()))
+                || (*state == CiState::Failed
+                    && crate::github::ci::LONG_LIVED.contains(&subject.as_str()))
         }
         _ => false,
     }

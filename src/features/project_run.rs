@@ -543,7 +543,11 @@ impl Gerdr {
     /// the last one read), then its agent.
     pub(crate) fn start_run(&mut self, kind: RunKind) {
         let what = kind.what().to_lowercase();
-        if !self.ask_skills(&kind.skills(), &what, crate::ui::confirm::Then::StartRun(kind)) {
+        if !self.ask_skills(
+            &kind.skills(),
+            &what,
+            crate::ui::confirm::Then::StartRun(kind),
+        ) {
             self.start_run_without_skills(kind);
         }
     }

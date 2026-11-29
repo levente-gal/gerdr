@@ -39,12 +39,12 @@ use super::{
     stages_mark, status_dot, status_mark, tab_line, terminal, tiny_font_size, tray,
 };
 use crate::WorkspaceKind;
-use crate::agents::icons::AgentIcon;
 use crate::agents::AgentKey;
-use crate::panes::app_icons::{AppIcon, github_icon};
-use crate::github::ci::{CiState, Group};
 use crate::agents::cursor::CursorChat;
+use crate::agents::icons::AgentIcon;
 use crate::git::{Change, GitStatus, Worktree};
+use crate::github::ci::{CiState, Group};
+use crate::panes::app_icons::{AppIcon, github_icon};
 use crate::panes::herdr::{AgentInfo, AgentStatus, PaneState};
 use crate::sys::paths::{repo_root, short_path, tidy_title};
 use crate::ui::text_field::Line;
@@ -4449,8 +4449,8 @@ mod tests {
     };
     use crate::WorkspaceKind;
     use crate::chrome::{BAR_HEIGHT, Rect, TabView};
-    use crate::github::ci::{CiState, Group};
     use crate::git::{GitStatus, Worktree};
+    use crate::github::ci::{CiState, Group};
     use crate::panes::herdr::AgentStatus;
     use smithay::utils::Rectangle;
 

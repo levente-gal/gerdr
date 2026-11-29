@@ -19,14 +19,14 @@ use smithay::{
 
 use crate::{
     Gerdr,
+    ai_work::panel,
     chrome::{self, Rect, ScrollbackHit, ScrollbackRow, ScrollbackView, SearchPart},
     feature::{fix_round, setup, store},
-    panes::herdr,
     input::{MULTI_CLICK, MULTI_CLICK_SLOP, Overlay},
+    panes::herdr,
+    panes::scrollback::{self, Fit, Key, Outcome, Scrollback, Source},
     ui::key_table,
     ui::scroll::Motion,
-    panes::scrollback::{self, Fit, Key, Outcome, Scrollback, Source},
-    ai_work::panel,
     ui::toast::ToastHit,
     ui::tooltip::Tooltip,
 };
@@ -144,7 +144,8 @@ fn read_pane(socket: PathBuf, pane_id: &str) -> PaneRead {
     let mut herdr = herdr::Herdr::on_socket(socket);
     let (text, from_bottom) = herdr.pane_scrollback(pane_id)?;
     if herdr.pane_scrollback_rows(pane_id) == Ok(0)
-        && let Some(chat) = crate::agents::integrations::claude::find::claude_chat(&mut herdr, pane_id)
+        && let Some(chat) =
+            crate::agents::integrations::claude::find::claude_chat(&mut herdr, pane_id)
     {
         return Ok((panel::chat_and_screen(&chat, &text), 0, String::new()));
     }
@@ -342,7 +343,11 @@ impl Gerdr {
             return;
         };
         if n == feature.fix_rounds {
-            return self.open_doc_tab(project, slug, crate::features::stages::doc_review::DocFile::FixPlan);
+            return self.open_doc_tab(
+                project,
+                slug,
+                crate::features::stages::doc_review::DocFile::FixPlan,
+            );
         }
         let title = feature.title.clone();
         let label = fix_round::label(n);

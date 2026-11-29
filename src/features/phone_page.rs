@@ -16,8 +16,8 @@ use serde_json::{Value, json};
 
 use super::*;
 use crate::{
-    ui::confirm::Outcome, features::stages::doc_review::DocFile, features::stages::manual_test::Outcome as Manual, features::stages::review_cards::ItemAct,
-    ui::toast::Level,
+    features::stages::doc_review::DocFile, features::stages::manual_test::Outcome as Manual,
+    features::stages::review_cards::ItemAct, ui::confirm::Outcome, ui::toast::Level,
 };
 
 /// Whether the phone may press a button doing `outcome`.
@@ -571,8 +571,10 @@ impl Gerdr {
         let agents: serde_json::Map<String, Value> = (projects.iter())
             .map(|id| {
                 let workflow = self.projects.project(id).map(|p| &p.workflow);
-                let (names, default) =
-                    crate::features::stages::agents::new_discover_agents(workflow, &self.launcher.cli_agents);
+                let (names, default) = crate::features::stages::agents::new_discover_agents(
+                    workflow,
+                    &self.launcher.cli_agents,
+                );
                 (id.clone(), json!({ "agents": names, "default": default }))
             })
             .collect();
@@ -610,8 +612,10 @@ impl Gerdr {
         let agent = agent.filter(|a| !a.trim().is_empty());
         if let Some(name) = &agent {
             let workflow = Some(&p.workflow);
-            let (names, _) =
-                crate::features::stages::agents::new_discover_agents(workflow, &self.launcher.cli_agents);
+            let (names, _) = crate::features::stages::agents::new_discover_agents(
+                workflow,
+                &self.launcher.cli_agents,
+            );
             if !names.contains(name) {
                 return refuse(format!("{name} can't run Discover here"));
             }

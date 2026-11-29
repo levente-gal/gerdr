@@ -26,9 +26,9 @@ pub mod source;
 pub mod tail;
 mod view;
 
+pub(crate) use view::{LineFor, LineJob, blocks_markdown, screen_rows, suggestion, suggests};
 #[cfg(test)]
 pub(crate) use view::{footer, picker_footer, slash_footer};
-pub(crate) use view::{LineFor, LineJob, blocks_markdown, screen_rows, suggestion, suggests};
 
 /// One thing said or done in a chat, in order.
 #[derive(Clone, Debug, PartialEq)]

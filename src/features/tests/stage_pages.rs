@@ -808,7 +808,10 @@ fn a_cards_line_says_the_stage_and_how_it_stands_else_how_long_it_sat() {
     }];
     assert_eq!(
         card_line(&f, Some(Stage::Build), &state, now),
-        format!("Build \u{b7} {}", crate::sys::clock::ago(now, now - 3 * 86_400)),
+        format!(
+            "Build \u{b7} {}",
+            crate::sys::clock::ago(now, now - 3 * 86_400)
+        ),
     );
     let setting_up = LineState {
         setup: Some("npm ci"),
@@ -2677,8 +2680,8 @@ fn a_review_recaps_its_own_stages_on_ship() {
 #[test]
 fn checks_failing_on_a_pull_request_go_to_build_from_its_card() {
     use crate::{
-        github::ci::CiState,
         feature::{Pr, RepoPlan, ShipDone, pr::CiCheck},
+        github::ci::CiState,
     };
     let root = std::env::temp_dir().join(format!("gerdr-ship-ci-{}", std::process::id()));
     let mut repos = Vec::new();
@@ -2981,8 +2984,8 @@ fn keys_what(f: &Feature, ctx: RowCtx, p: &Probe, chord: &str) -> String {
 #[test]
 fn a_pushed_bases_ci_shows_on_ship_with_its_failed_runs_to_run_again() {
     use crate::{
-        github::ci::CiState,
         feature::{RepoPlan, ShipDone, pr::CiCheck, ship::BaseCi},
+        github::ci::CiState,
     };
     // Shipped by merging and pushing main; its worktrees are gone.
     let mut f = feature(

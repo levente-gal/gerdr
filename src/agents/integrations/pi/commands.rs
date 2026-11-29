@@ -4,9 +4,9 @@
 use std::{fs, path::Path};
 
 use crate::{
+    agents::integrations::common::commands::{md_files, named_skills, one_line, read_md},
     ai_work::locate::Homes,
     chat::commands::Command,
-    agents::integrations::common::commands::{md_files, named_skills, one_line, read_md},
 };
 
 // shortcut: built-ins are hard-coded as pi 1.6.0 had them here; refresh them

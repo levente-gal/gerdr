@@ -68,14 +68,14 @@ italic, strike, alerts, file links and images. Both pickers show in the same pan
 desktop and phone: gerdr's own list or the agent's menu read off its screen.
 A bare `/model` sent from the reply box opens the model picker, as its button
 does, and the agent's bare effort line (`/effort`, `/variants`, `/thinking`)
-the effort picker. The phone shows the same rows through `src/phone.rs`, gated by the same
+the effort picker. The phone shows the same rows through `src/phone/mod.rs`, gated by the same
 checks.
 
 ## Starting the agent
 
 What gerdr does when it starts each agent: from the launcher, from a feature
-stage, or from Discover (`src/cli_agents.rs`, `src/feature/agents.rs`,
-`src/feature_agents.rs`, `src/switcher.rs`). Don't edit this table by hand: run
+stage, or from Discover (`src/agents/cli.rs`, `src/feature/agents.rs`,
+`src/features/stages/agents.rs`, `src/nav/switcher.rs`). Don't edit this table by hand: run
 `the_chat_doc_says_how_agents_start` in `src/integrations/mod.rs` and paste
 the table it prints.
 
@@ -113,7 +113,7 @@ agy do: their first message as the last argument, and no flag.
 ## Where each row is decided
 
 Each row comes from `Integration` methods (`src/integrations/mod.rs`),
-implemented in the agent's folder under `src/integrations/<agent>/`. The
+implemented in the agent's folder under `src/agents/integrations/<agent>/`. The
 shared engine reads what they give. `<agent>/` below is any agent's folder.
 
 | Feature | Trait method | Agent files | Shared code |
@@ -125,7 +125,7 @@ shared engine reads what they give. `<agent>/` below is any agent's folder.
 | Subagents | `subagents`, `Parser::subagent`, `Parser::take_subagent` | `claude/subagents.rs`, `antigravity/subagents.rs`, `codex/subagents.rs`, `opencode/db.rs`, `cursor/db.rs` | `src/integrations/common/files.rs` (`SubFiles`) |
 | Plan cards | `parser` (`Builder::plan`, `plan_item`) | `claude/parse.rs` (`ExitPlanMode`), `codex/parse.rs` (`proposed_plan`), `cursor/parse.rs` (`CreatePlan`), `opencode/parse.rs` (Plan agent), `antigravity/parse.rs` (`RequestFeedback`) | `src/integrations/common/build.rs` |
 | Plan review, and how it goes back | a live `Ask` with `plan` | `claude/live.rs` | `src/chat/plan_review.rs` (`send_plan_back`), `src/chat/view.rs` (`review_target`) |
-| A line on the plan menu leaves it first | `plan_menu` | `codex/screen.rs`, `cursor/screen.rs` | `src/herdr.rs` (`plan_menu_key`) |
+| A line on the plan menu leaves it first | `plan_menu` | `codex/screen.rs`, `cursor/screen.rs` | `src/panes/herdr.rs` (`plan_menu_key`) |
 | Live events | `hook_command`, `run_hook`, `install_live` | `<agent>/live.rs`, `assets/opencode/gerdr-live/tui.js`, `assets/pi/gerdr-live.ts` | `src/chat/live.rs`, `src/integrations/common/hook.rs`, `src/integrations/common/install.rs` |
 | Allow/Deny | a live `Ask` | `claude/live.rs`, `codex/live.rs`, `assets/opencode/gerdr-live/tui.js` | `src/chat/live.rs` |
 | Question cards | a live `Ask` with `questions` | `claude/live.rs` | `src/chat/questions.rs` |
@@ -136,11 +136,11 @@ shared engine reads what they give. `<agent>/` below is any agent's folder.
 | Model picker | `model_switch`, `offers`, `own_model`, `models_read`, `model_menu`, `model_on_screen` | `<agent>/screen.rs` | `src/chat/model.rs`, `src/chat/model_menu.rs`, `src/integrations/common/screen.rs` |
 | Modes | `modes`, `mode_shown` | `<agent>/screen.rs` | `src/chat/mode.rs` |
 | Context | `has_context`, `context_in`, `context` | `<agent>/stats.rs` | `src/ai_work/context.rs` |
-| Launcher | `command`, `label` | `<agent>/mod.rs` | `src/cli_agents.rs` (`known`) |
+| Launcher | `command`, `label` | `<agent>/mod.rs` | `src/agents/cli.rs` (`known`) |
 | Command line of a stage | `adds_dirs`, `add_dirs`, `adds_roots`, `asks_trust`, `takes_model`, `takes_effort`, `new_chat` | `claude/launch.rs`, `cursor/launch.rs` | `src/feature/agents.rs` (`command_line`, `allowed_into`), `src/integrations/common/launch.rs` |
 | Going back to a chat | `resumes`, `retells_model`, `takes_effort`, `launcher_script` | `cursor/launch.rs` | `src/feature/agents.rs` (`resume_base`, `rerun_argv`) |
-| Stage chips and Discover | `runs_stages`, `picks_model`, `adds_dirs` | | `src/feature_agents.rs` |
-| Stage model and effort pickers | `offers`, `models_read`, `list_models`, `model_hint`, `reading_hint`, `run_model`, `takes_effort`, `efforts` | `claude/launch.rs`, `cursor/launch.rs` | `src/switcher.rs`, `src/stage_models.rs` |
+| Stage chips and Discover | `runs_stages`, `picks_model`, `adds_dirs` | | `src/features/stages/agents.rs` |
+| Stage model and effort pickers | `offers`, `models_read`, `list_models`, `model_hint`, `reading_hint`, `run_model`, `takes_effort`, `efforts` | `claude/launch.rs`, `cursor/launch.rs` | `src/nav/switcher.rs`, `src/features/stages/models.rs` |
 
 ## Gaps
 

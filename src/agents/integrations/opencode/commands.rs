@@ -6,8 +6,8 @@ use std::{fs, path::Path};
 use serde_json::Value;
 
 use crate::{
-    chat::commands::Command,
     agents::integrations::common::commands::{one_line, tree},
+    chat::commands::Command,
 };
 
 // shortcut: built-ins are hard-coded as OpenCode 2.3.0 had them here;

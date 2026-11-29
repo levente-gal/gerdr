@@ -18,7 +18,7 @@ use std::{
 
 use smithay::reexports::calloop::channel;
 
-use crate::{Gerdr, panes::desktop, home_dir, panes::launch, sys::paths::tilde, ui::toast::Level};
+use crate::{Gerdr, home_dir, panes::desktop, panes::launch, sys::paths::tilde, ui::toast::Level};
 
 /// The kinds of apps gerdr keeps a profile of.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

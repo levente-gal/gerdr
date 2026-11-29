@@ -36,7 +36,7 @@ use std::{path::Path, time::Duration};
 use serde::{Deserialize, Serialize};
 
 use super::{Feature, remote::Paths, setup::SetupRun, store, view};
-use crate::{panes::desktop::shell_quote, machines::work::HERE};
+use crate::{machines::work::HERE, panes::desktop::shell_quote};
 
 /// In a feature's folder there: the request to let go.
 pub const REQUEST: &str = ".take.json";

@@ -19,12 +19,12 @@ use super::{
     source::{self, Run},
 };
 use crate::{
-    ai_work::locate::Homes,
-    panes::herdr::{AgentInfo, Herdr},
     agents::integrations::{
         DbChat,
         common::files::{self, Stamp, SubFiles},
     },
+    ai_work::locate::Homes,
+    panes::herdr::{AgentInfo, Herdr},
 };
 
 /// The most of a transcript read the first time, its end; and how much
@@ -273,8 +273,8 @@ impl Chats {
         let found = source::find(agent, &self.homes);
         let kind = source::kind(agent);
         // herdr's name for the integration: the agent's, but Antigravity's.
-        let Some((kind, target)) =
-            kind.and_then(|kind| Some((kind, crate::agents::integrations::of(kind).herdr_target()?)))
+        let Some((kind, target)) = kind
+            .and_then(|kind| Some((kind, crate::agents::integrations::of(kind).herdr_target()?)))
         else {
             return found;
         };

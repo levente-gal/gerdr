@@ -44,7 +44,6 @@ use std::{
 
 use crate::{
     Gerdr,
-    panes::desktop::shell_quote,
     feature::{
         Feature, Repo, Status, lease,
         remote::{self, Paths, Reach},
@@ -53,11 +52,12 @@ use crate::{
     },
     features::stages::gerdr_sandbox::{self, SandboxLine, StopFor, is_local_page, local_port},
     features::{Busy, Done, Job},
-    panes::herdr::Herdr,
     machines::checks::Remote,
     machines::work::{open_there, qualified},
-    sys::port_holder::{self, Holder},
+    panes::desktop::shell_quote,
+    panes::herdr::Herdr,
     panes::prepare,
+    sys::port_holder::{self, Holder},
 };
 
 /// How long a look at the listening sockets waits before seeing whether to stop.
@@ -1345,7 +1345,8 @@ impl Gerdr {
         }
         let ports = run.listening();
         let set = self.set_sandbox_url(project);
-        let Some(url) = crate::features::stages::gerdr_sandbox::sandbox_url(&run, page, &ports, set.as_deref())
+        let Some(url) =
+            crate::features::stages::gerdr_sandbox::sandbox_url(&run, page, &ports, set.as_deref())
         else {
             return self.warn_nothing_listens(project, slug, &run, page);
         };

@@ -9,13 +9,13 @@ use std::sync::Arc;
 use serde_json::Value;
 
 use crate::{
-    chat::{Item, ToolOut},
     agents::integrations::{
         Parser,
         common::build::{
             Builder, COMPACTED, arg_gist, cap, change, edit_or_tool, input_text, tag, texts,
         },
     },
+    chat::{Item, ToolOut},
 };
 
 /// A reader of Cursor's: it keeps nothing of its own.

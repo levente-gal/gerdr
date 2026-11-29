@@ -33,8 +33,9 @@ use crate::{
     Gerdr,
     chrome::{self, BarStatus, RestartHit, RestartRow, RestartView},
     features::stages::gerdr_sandbox::SandboxLine,
-    home_dir, sys::paths,
+    home_dir,
     projects::{Captured, RestartChoice},
+    sys::paths,
 };
 
 /// The Restart button, after Cancel.

@@ -19,7 +19,7 @@ use std::{
     time::SystemTime,
 };
 
-use crate::git::runner::{Reach};
+use crate::git::runner::Reach;
 
 /// Where a folder's repository stands.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -756,12 +756,10 @@ pub fn give_back(
         .ok_or_else(|| format!("{} has no other branch to go back to", main.display()))?;
     runner::run(main, &["switch", &to], Reach::Local)?;
     if let Err(why) = runner::run(w, &["switch", branch], Reach::Local) {
-        return Err(
-            match runner::run(main, &["switch", branch], Reach::Local) {
-                Ok(_) => why.into(),
-                Err(back) => format!("{why}; {} is left on {to}: {back}", main.display()),
-            },
-        );
+        return Err(match runner::run(main, &["switch", branch], Reach::Local) {
+            Ok(_) => why.into(),
+            Err(back) => format!("{why}; {} is left on {to}: {back}", main.display()),
+        });
     }
     Ok(())
 }

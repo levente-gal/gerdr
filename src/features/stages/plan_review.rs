@@ -17,7 +17,6 @@ use std::{
 use crate::{
     Gerdr,
     ai_work::SendKind,
-    ui::confirm::Then,
     feature::{
         self, Feature, Stage, Status,
         artifacts::{self},
@@ -26,11 +25,12 @@ use crate::{
         review_items::{ItemOf, words},
         store,
     },
-    features::stages::agents::Stamp,
-    features::{CardNote, Done, plural},
-    ui::menu::MenuAction,
     features::prompts,
+    features::stages::agents::Stamp,
     features::stages::review_cards::{self, ItemAct},
+    features::{CardNote, Done, plural},
+    ui::confirm::Then,
+    ui::menu::MenuAction,
     ui::text_field::TextField,
     ui::toast::Level,
 };

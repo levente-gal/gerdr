@@ -120,7 +120,9 @@ fn fixes_probe(notes: Vec<Comment>, plan: bool) -> Probe {
         docs: feature::page::Docs {
             notes,
             comment_plan: plan.then(|| {
-                std::sync::Arc::new(vec![crate::text::markdown::DocBlock::Note("The plan".into())])
+                std::sync::Arc::new(vec![crate::text::markdown::DocBlock::Note(
+                    "The plan".into(),
+                )])
             }),
             ..Default::default()
         },

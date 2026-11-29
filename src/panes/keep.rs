@@ -22,9 +22,11 @@ use std::{
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    Gerdr, agents::cursor,
+    Gerdr,
+    agents::cursor,
+    home_dir,
     panes::herdr::runtime_dir,
-    home_dir, panes::launch,
+    panes::launch,
     sys::process::{self, Process},
     ui::toast::Level,
 };

@@ -9,8 +9,8 @@ use crate::{
     Gerdr, Tab,
     feature::{self, AfterDone, AfterStep, layout},
     features::{Busy, Done, Job},
-    ui::menu::MenuAction,
     projects::TabRecord,
+    ui::menu::MenuAction,
 };
 
 /// Why `step`, as it last followed shipping `feature`, can't be undone; none

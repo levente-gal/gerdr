@@ -51,19 +51,26 @@ use smithay::{
 };
 
 use crate::{
-    Action, Drag, Gerdr, REORDER_START, REPEAT_DELAY, REPEAT_RATE, Reorder, Reorderable, git::worktrees::checkout,
+    Action, Drag, Gerdr, REORDER_START, REPEAT_DELAY, REPEAT_RATE, Reorder, Reorderable,
     chrome::{self, BarHit, FieldSpot, HelpHit},
-    ui::confirm, inbox,
+    git::repos,
+    git::worktrees,
+    git::worktrees::checkout,
+    inbox,
+    nav::switcher::Target,
+    overlay,
     panes::launch::Place,
     panes::layout::Dir,
+    panes::scrollback,
+    projects::menu,
+    projects::quit,
+    projects::restart,
+    projects::welcome,
+    ui::confirm,
     ui::menu::MenuAction,
-    overlay, projects::menu, projects::quit,
     ui::rename::RenameTarget,
-    git::repos, projects::restart, panes::scrollback,
-    nav::switcher::Target,
     ui::text_field::{self, TextField},
     ui::toast::ToastHit,
-    projects::welcome, git::worktrees,
 };
 
 /// What a press or the pointer lands on in gerdr's own chrome, as far as

@@ -2,11 +2,11 @@
 //! right of its last row, and its model menu.
 
 use crate::{
-    chat::menu::Menu,
     agents::integrations::{
         SidePanel,
         common::screen::{asked, choice},
     },
+    chat::menu::Menu,
     panes::scrollback::Styled,
 };
 
@@ -219,7 +219,9 @@ mod tests {
         assert_eq!(m.ask[1].0, "Search: son");
         assert!(!m.sideways);
 
-        let idle = screen(include_str!("../../../chat/fixtures/model_menu/agy-idle.ansi"));
+        let idle = screen(include_str!(
+            "../../../chat/fixtures/model_menu/agy-idle.ansi"
+        ));
         assert_eq!(read(AgentKind::Antigravity, &idle), None);
     }
 }

@@ -53,10 +53,10 @@ use smithay::{
 use crate::{
     Gerdr,
     chrome::{self, Dot, MachineFocus, MachineHit, MachineView},
-    panes::desktop::shell_quote,
     features::stages::agents::WatchKey,
-    panes::herdr::Herdr,
     machines::work::{Work, WorkEvent},
+    panes::desktop::shell_quote,
+    panes::herdr::Herdr,
     ui::menu::MenuAction,
     ui::tasks::Task,
     ui::text_field::{Edit, TextField},
@@ -724,7 +724,11 @@ fn connect(
     // Leave word there of this gerdr, for that machine's own gerdr.
     let leave = (crate::machines::lease::own_id_made()).map_or_else(String::new, |own| {
         let user = std::env::var("USER").unwrap_or_default();
-        crate::machines::reach::leave_lines(&own, &crate::machines::lease::this_machines_name(), &user)
+        crate::machines::reach::leave_lines(
+            &own,
+            &crate::machines::lease::this_machines_name(),
+            &user,
+        )
     });
     look.arg(in_sh(&look_script(&new_id, &leave)));
     let out = run(look, COMMAND, cancel)?;
@@ -1073,9 +1077,11 @@ pub struct Machines {
     pub(crate) repos_looked: HashMap<(String, String), Vec<std::path::PathBuf>>,
     /// What sandboxes of gone features left, by the machine they are on (none:
     /// here), as last looked for: the tasks panel offers to remove each.
-    pub(crate) left: HashMap<Option<String>, Vec<crate::features::stages::gerdr_sandbox::LeftStack>>,
+    pub(crate) left:
+        HashMap<Option<String>, Vec<crate::features::stages::gerdr_sandbox::LeftStack>>,
     /// What gone features left that was already offered to be removed.
-    pub(crate) left_told: std::collections::HashSet<crate::features::stages::gerdr_sandbox::LeftStack>,
+    pub(crate) left_told:
+        std::collections::HashSet<crate::features::stages::gerdr_sandbox::LeftStack>,
     /// When a line was last typed to a pane on a machine.
     pub(crate) lines: HashMap<String, Instant>,
     /// What keeps each feature's work from coming back.

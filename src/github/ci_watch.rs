@@ -20,8 +20,8 @@ use crate::{
     Gerdr, Tab, Workspace,
     agents::AgentKey,
     chrome::{CiChip, CiView},
-    github::ci::{self, CiState, RepoCi, Subject},
     git,
+    github::ci::{self, CiState, RepoCi, Subject},
 };
 
 /// What a round of reading the CI hands to the event loop: per repository
@@ -488,8 +488,8 @@ mod tests {
     use super::*;
     use crate::{
         WorkspaceKind,
-        github::ci::{CiRow, Group},
         git::GitStatus,
+        github::ci::{CiRow, Group},
         state::{CiWatch, GitWatch},
     };
 

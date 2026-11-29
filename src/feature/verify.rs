@@ -61,8 +61,8 @@ use std::{
 use serde::{Deserialize, Serialize};
 
 use super::{Feature, PerProject, now, patch, setup::minutes};
-use crate::panes::desktop::shell_quote;
 use crate::git::runner::{self, Reach};
+use crate::panes::desktop::shell_quote;
 use crate::sys::process::kill_group;
 
 /// The checks' key for the feature folder as a whole.

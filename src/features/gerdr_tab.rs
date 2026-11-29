@@ -105,7 +105,10 @@ impl Gerdr {
                     chrome::SearchPart::Close => self.close_criteria_search(),
                     chrome::SearchPart::Prev | chrome::SearchPart::Next => {
                         let back = part == chrome::SearchPart::Prev;
-                        self.go_to_match(back, crate::features::stages::manual_test::MatchFrom::Here);
+                        self.go_to_match(
+                            back,
+                            crate::features::stages::manual_test::MatchFrom::Here,
+                        );
                     }
                     _ => self.open_criteria_search(),
                 }

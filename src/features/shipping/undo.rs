@@ -5,9 +5,9 @@
 
 use crate::{
     Gerdr,
-    ui::confirm::Then,
     feature::{self, ShipStep, ship},
     features::{Busy, Done, Job},
+    ui::confirm::Then,
 };
 
 /// The question asking before undoing `step` of `repo`.

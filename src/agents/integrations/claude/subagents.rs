@@ -7,8 +7,8 @@ use std::{
 };
 
 use crate::{
-    chat::{Source, parse::Reader},
     agents::integrations::common::files::SubFiles,
+    chat::{Source, parse::Reader},
 };
 
 /// What Claude Code's subagents wrote since the last read, each in its

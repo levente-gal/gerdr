@@ -7,13 +7,13 @@ use std::{
 
 use super::Source;
 use crate::{
+    agents::integrations,
     ai_work::{
         AgentKind, Chat,
         locate::{self, Homes, Span},
     },
     feature::Stage,
     panes::herdr::AgentInfo,
-    agents::integrations,
 };
 
 /// Said when the pane's chat can't be found.

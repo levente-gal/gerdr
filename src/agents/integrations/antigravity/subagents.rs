@@ -5,8 +5,8 @@ use std::path::{Path, PathBuf};
 
 use super::find::{home_of, logs};
 use crate::{
-    chat::{Source, parse::Reader},
     agents::integrations::common::{self, files::SubFiles},
+    chat::{Source, parse::Reader},
 };
 
 /// What the Antigravity CLI's subagents wrote since the last read: each a

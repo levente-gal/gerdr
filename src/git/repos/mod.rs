@@ -86,18 +86,20 @@ use crate::{
         SearchBar, SearchPart, SheetView, Tone, TreeLine, TreeTool,
     },
     git::diff::FileDiff,
-    git::repos::diff_edit::{FileEdit, Put, Register},
     git::diff_view::{
         self, DiffView, Keys, Moved, NO_REVIEW, Place, Section, bounds, detail_line, in_dir,
         move_to, showing,
     },
-    git::repos::file_tree::{Folds, Row, change_text, file_name_text, file_rows, path_parts, tree_order},
-    git::{Change, GitStatus, InProgress},
+    git::repos::diff_edit::{FileEdit, Put, Register},
+    git::repos::file_tree::{
+        Folds, Row, change_text, file_name_text, file_rows, path_parts, tree_order,
+    },
     git::runner::{Failure, Head, Integrate, OpResult, Pull, Ran, Verdict},
+    git::worktrees::diff::WorktreeDiff,
+    git::{Change, GitStatus, InProgress},
     ui::key_table::{self, Binding},
     ui::scroll::{Bounds, Motion, Scroll},
     ui::text_field::{self, Edit, TextField},
-    git::worktrees::diff::WorktreeDiff,
 };
 
 /// How long the line saying why an action wasn't done stays; one saying
@@ -5929,7 +5931,9 @@ impl Panel {
             if !batch.finished() {
                 text = format!(
                     "{text} · {}",
-                    crate::sys::clock::took(ctx.now.duration_since(batch.started).unwrap_or_default())
+                    crate::sys::clock::took(
+                        ctx.now.duration_since(batch.started).unwrap_or_default()
+                    )
                 );
                 if !batch.stopping {
                     buttons.push(ReposButton::Stop);
@@ -11068,13 +11072,17 @@ mod tests {
         };
         assert!(!file(&panel).edited && file(&panel).comments == 0);
         panel.edited.insert((root("gerdr"), "src/git.rs".into()));
-        panel.diff.review.comments.push(crate::git::repos::review::Comment {
-            root: root("gerdr"),
-            path: "src/git.rs".into(),
-            lines: vec![crate::git::repos::review::Quoted::default()],
-            text: "why".into(),
-            flag: None,
-        });
+        panel
+            .diff
+            .review
+            .comments
+            .push(crate::git::repos::review::Comment {
+                root: root("gerdr"),
+                path: "src/git.rs".into(),
+                lines: vec![crate::git::repos::review::Quoted::default()],
+                text: "why".into(),
+                flag: None,
+            });
         let f = file(&panel);
         assert!(f.edited);
         assert_eq!(f.comments, 1);

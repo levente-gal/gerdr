@@ -152,13 +152,13 @@ use smithay::reexports::calloop::timer::{TimeoutAction, Timer};
 
 use crate::{
     Gerdr, ZoomStep,
-    ui::anim::Motion,
     chrome::{DEFAULT_TEXT, Density, TEXT_MAX, TEXT_MIN, ThemeMode},
     home_dir,
     keys::{Keymap, KeysConfig},
     panes::launch::App,
-    ui::menu::MenuAction,
     projects::services::errors::{DEFAULT_ERRORS, Patterns},
+    ui::anim::Motion,
+    ui::menu::MenuAction,
     ui::toast::Level,
 };
 

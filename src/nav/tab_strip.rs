@@ -11,9 +11,9 @@ use crate::{
     Action, Gerdr, Reorderable, Tab,
     chrome::{self, AgentView, TabHit, TabLayout, TabStripView, TabView, ThemeMode, WorkspaceView},
     input::{BTN_LEFT, BTN_MIDDLE},
+    nav::history::Visit,
     panes::layout::Dir,
     ui::menu::{MenuAction, MenuItem, MenuSpec},
-    nav::history::Visit,
     ui::rename::RenameTarget,
     ui::tooltip::Tooltip,
 };
@@ -517,7 +517,8 @@ impl Gerdr {
             .into_iter()
             .enumerate()
             .filter(|(w, (ws, _))| {
-                *w != self.active_workspace && ws.status == Some(crate::panes::herdr::AgentStatus::Blocked)
+                *w != self.active_workspace
+                    && ws.status == Some(crate::panes::herdr::AgentStatus::Blocked)
             })
             .map(|(w, (ws, _))| (w, ws.name))
             .collect()

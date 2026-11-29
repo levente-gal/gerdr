@@ -544,7 +544,12 @@ impl Gerdr {
     }
 
     /// Ask what comment `c` the user left in the diff should say.
-    pub fn ask_edit_diff_note(&mut self, project: &str, slug: &str, c: &crate::git::repos::review::Comment) {
+    pub fn ask_edit_diff_note(
+        &mut self,
+        project: &str,
+        slug: &str,
+        c: &crate::git::repos::review::Comment,
+    ) {
         let about = "It goes to the Build agent with the fixes".to_owned();
         let id = crate::features::note_id(c);
         let from = vec![c.text.clone()];

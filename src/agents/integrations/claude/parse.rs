@@ -8,9 +8,6 @@ use std::{collections::HashMap, sync::Arc, time::Duration};
 use serde_json::Value;
 
 use crate::{
-    ai_work::{AgentKind, usage::iso_ms},
-    chat::{Item, ToolOut, parse::Reader},
-    feature::verify::strip_escapes,
     agents::integrations::{
         Parser,
         common::build::{
@@ -19,6 +16,9 @@ use crate::{
         },
     },
     ai_work::panel::tool_gist,
+    ai_work::{AgentKind, usage::iso_ms},
+    chat::{Item, ToolOut, parse::Reader},
+    feature::verify::strip_escapes,
 };
 
 /// What a reader of Claude Code's keeps of its own.
@@ -422,8 +422,8 @@ mod tests {
 
     use super::*;
     use crate::{
-        chat::{DiffLine, DiffSide},
         agents::integrations::common::build::MAX_LINES,
+        chat::{DiffLine, DiffSide},
         text::markdown,
     };
 

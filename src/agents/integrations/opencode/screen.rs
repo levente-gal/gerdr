@@ -2,11 +2,11 @@
 //! prompt, and its model dialog.
 
 use crate::{
-    chat::menu::Menu,
     agents::integrations::{
         SidePanel,
         common::screen::{asked, choice, col_of, cut, style_at, wide_split},
     },
+    chat::menu::Menu,
     panes::scrollback::Styled,
 };
 
@@ -162,7 +162,9 @@ mod tests {
         assert_eq!(m.ask[1].0, "Search: son");
         assert!(m.choices.is_empty());
 
-        let idle = screen(include_str!("../../../chat/fixtures/model_menu/oc-idle.ansi"));
+        let idle = screen(include_str!(
+            "../../../chat/fixtures/model_menu/oc-idle.ansi"
+        ));
         assert_eq!(read(AgentKind::OpenCode, &idle), None);
     }
 }

@@ -1,3 +1,6 @@
+//! What runs in the panes: herdr's terminals and their layout, launched
+//! apps, X11 apps, web pages, and the scrollback viewer.
+
 pub(crate) mod app_icons;
 pub(crate) mod control;
 pub(crate) mod desktop;

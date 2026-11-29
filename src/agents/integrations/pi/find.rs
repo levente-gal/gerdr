@@ -8,15 +8,15 @@ use std::{
 use serde_json::Value;
 
 use crate::{
-    ai_work::{
-        AgentKind, Chat,
-        locate::{Form, Found, Span, plain_id},
-        usage::iso_ms,
-    },
     agents::integrations::common::{
         files::first_line,
         find::{FIRST_LINE, found, subdirs},
         pick::{Begun, nearest},
+    },
+    ai_work::{
+        AgentKind, Chat,
+        locate::{Form, Found, Span, plain_id},
+        usage::iso_ms,
     },
 };
 

@@ -36,9 +36,6 @@ use crate::{
     Gerdr,
     chrome::Check,
     chrome::ReposButton,
-    git::diff::{FileDiff, LineKind},
-    git::diff_view::Section,
-    features::stages::doc_review::DocFile,
     feature::{
         Feature, Repo, Stage, Status,
         fix_round::FixPhase,
@@ -48,11 +45,14 @@ use crate::{
         viewed::{self, Tick, Viewed},
     },
     features::plural,
+    features::stages::doc_review::DocFile,
+    git::diff::{FileDiff, LineKind},
+    git::diff_view::Section,
     git::repos::file_tree::FileTree,
-    git::runner::Since,
     git::repos::review::{self, Comment, Flag, Quoted, Review},
-    ui::toast::Level,
+    git::runner::Since,
     git::worktrees::diff::{DRAFT_OPEN, Env, WorktreeDiff},
+    ui::toast::Level,
 };
 
 /// The file a feature's code review comments are kept in, in its data
@@ -1995,7 +1995,9 @@ impl Gerdr {
         // What is kept to give back must be all that was sent. Saved now: once
         // the round is open the review on the page is no longer `wd`.
         self.feature_save_review();
-        let again = Some(crate::features::stages::fix::FixStart::CodeReview(text.clone()));
+        let again = Some(crate::features::stages::fix::FixStart::CodeReview(
+            text.clone(),
+        ));
         let what = "review comments";
         if !self.send_to_build(&project, &slug, Stage::CodeReview, what, text, again) {
             return;
@@ -2131,9 +2133,9 @@ mod tests {
     use super::*;
     use crate::{
         chrome::{Hint, ReposHit},
-        git::diff::{Hunk, Line},
         feature::review_import::Severity,
         git::Change,
+        git::diff::{Hunk, Line},
         git::worktrees::diff::Done,
     };
     use smithay::input::keyboard::Keysym;
@@ -2723,7 +2725,10 @@ mod tests {
         let mut wd = WorktreeDiff::of_feature(fe, "/w".into(), 0, own);
         let read = viewed::Read {
             since: api.since.clone(),
-            files: vec![crate::features::stages::doc_review::added_file("a.rs", "let x = 1;\n")],
+            files: vec![crate::features::stages::doc_review::added_file(
+                "a.rs",
+                "let x = 1;\n",
+            )],
             blobs: api.blobs.clone(),
             dirty: Default::default(),
             since_viewed: Default::default(),
@@ -3789,7 +3794,10 @@ mod tests {
         let mut wd = WorktreeDiff::of_feature(fe, "/w".into(), 0, Review::default());
         let read = viewed::Read {
             since: api.since.clone(),
-            files: vec![crate::features::stages::doc_review::added_file("a.rs", "let x = 1;\n")],
+            files: vec![crate::features::stages::doc_review::added_file(
+                "a.rs",
+                "let x = 1;\n",
+            )],
             blobs: api.blobs.clone(),
             dirty: Default::default(),
             since_viewed: Default::default(),

@@ -18,9 +18,9 @@ use smithay::reexports::calloop::timer::{TimeoutAction, Timer};
 
 use crate::{
     Gerdr,
-    ui::confirm::Then,
     feature::{self, Status, layout, pr},
     features::{Busy, Done, Job},
+    ui::confirm::Then,
     ui::menu::MenuAction,
     ui::toast::Level,
 };

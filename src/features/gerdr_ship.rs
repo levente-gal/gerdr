@@ -759,7 +759,11 @@ impl Gerdr {
         };
         let plan = feature.ship_plan.clone();
         if feature.sandbox.is_some() {
-            self.finish_stop(project, slug, crate::features::stages::gerdr_sandbox::StopFor::Remove);
+            self.finish_stop(
+                project,
+                slug,
+                crate::features::stages::gerdr_sandbox::StopFor::Remove,
+            );
         }
         crate::panes::launch::remove_sandbox_profiles(project, slug);
         self.halt_checks(project, slug, None);

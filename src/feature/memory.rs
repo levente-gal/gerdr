@@ -303,8 +303,7 @@ pub fn apply(
     // Only these paths: whatever else is staged there stays as it was.
     let mut commit = vec!["commit", "-q", "-m", message, "--"];
     commit.extend(paths.iter().map(String::as_str));
-    runner::run(root, &commit, Reach::Local)
-        .map_err(|e| format!("couldn't commit {what}: {e}"))?;
+    runner::run(root, &commit, Reach::Local).map_err(|e| format!("couldn't commit {what}: {e}"))?;
     Ok(Some(format!("added {what} to the project's memory")))
 }
 

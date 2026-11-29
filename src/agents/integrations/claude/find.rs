@@ -4,12 +4,12 @@
 use std::path::PathBuf;
 
 use crate::{
+    agents::integrations::common::find::{files_under, found},
     ai_work::{
         AgentKind,
         locate::{Form, Found, Homes},
     },
     chat::source,
-    agents::integrations::common::find::{files_under, found},
 };
 
 /// Claude Code chat `id`: `projects/<folder>/<id>.jsonl` of a config

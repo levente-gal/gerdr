@@ -15,8 +15,6 @@ use std::{
 use crate::{
     Gerdr,
     ai_work::SendKind,
-    ui::confirm::Then,
-    features::stages::doc_review::DocFile,
     feature::{
         self, Feature, Stage, Status,
         fix_round::{
@@ -24,10 +22,13 @@ use crate::{
         },
         store,
     },
+    features::prompts,
     features::stages::agents::{stamp, vars, write_prompt},
     features::stages::build::FRESH_BUILD_AGENT,
+    features::stages::doc_review::DocFile,
+    git::repos::review,
     panes::herdr::AgentStatus,
-    features::prompts, git::repos::review,
+    ui::confirm::Then,
 };
 
 /// What gerdr keeps of an open round while it watches it; not saved: a
@@ -1349,7 +1350,8 @@ impl Gerdr {
     /// Put Code review's comments kept at `copy` back with the ones there:
     /// in its file, and in its review if it is open.
     fn comments_back(&mut self, project: &str, slug: &str, copy: &Path) {
-        let to = store::dir(None, project, slug).join(crate::features::stages::code_review::COMMENTS);
+        let to =
+            store::dir(None, project, slug).join(crate::features::stages::code_review::COMMENTS);
         let kept = review::load_file(copy);
         let mut now = review::load_file(&to);
         now.comments.extend(kept.comments.iter().cloned());

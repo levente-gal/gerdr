@@ -114,13 +114,13 @@ use review_page::{
 };
 
 use crate::feature::manual::Verdict;
-use crate::machines::work::takes_a_place;
 use crate::features::stages::manual_test::Row;
 pub(crate) use crate::features::stages::review_cards::{
     CardId, CardKey, CardPage, Item, ItemAct, ReviewCard, SUGGESTIONS_WRITING, can_decide,
     card_key, card_tag, item_buttons, item_card, item_hints, items, items_count, next_open_card,
     note_actions, offers_fix_all, outcome_note, review_cards, why_not_decide,
 };
+use crate::machines::work::takes_a_place;
 use crate::{
     Gerdr,
     agents::icons::AgentIcon,
@@ -132,7 +132,6 @@ use crate::{
         PageSection, RailBack, RailNode, RepoKind, RepoNote, StageMark, StagePage, TabArea,
         TabColumn,
     },
-    features::stages::doc_review::DocFile,
     feature::{
         self, Event, Feature, Pr, Repo, Route, ShipStep, Stage, Status,
         agents::needs,
@@ -149,13 +148,15 @@ use crate::{
         store,
         verify::PlannedCheck,
     },
-    features::stages::checks::{check_passed, checks_running},
     features::gerdr_graph::stop_graphs,
-    panes::herdr::AgentStatus,
-    home_dir,
-    ui::menu::MenuAction,
-    sys::paths, projects,
+    features::stages::checks::{check_passed, checks_running},
+    features::stages::doc_review::DocFile,
     git::repos::review::Comment,
+    home_dir,
+    panes::herdr::AgentStatus,
+    projects,
+    sys::paths,
+    ui::menu::MenuAction,
     ui::scroll::{Bounds, Motion, Scroll},
     ui::tasks::Task,
     ui::text_field::{Edit, TextField},
@@ -221,16 +222,20 @@ pub struct Features {
     /// The project commands dialog, while it is open.
     pub commands: Option<crate::projects::commands::CommandsDialog>,
     /// What was typed in it and not saved, for its next opening.
-    pub commands_drafts:
-        BTreeMap<crate::projects::commands::CommandsScope, crate::projects::commands::CommandsDraft>,
+    pub commands_drafts: BTreeMap<
+        crate::projects::commands::CommandsScope,
+        crate::projects::commands::CommandsDraft,
+    >,
     /// The dialog asking for a finding's text (see `finding_dialog`).
     pub finding_dialog: Option<crate::features::stages::finding_dialog::FindingDialog>,
     /// What was typed in it and left, for its next opening on the same.
     pub finding_drafts: crate::features::stages::finding_dialog::Drafts,
     /// The areas of the app's page selected for a comment that a draft
     /// kept, by its draft's key (see `FindingDialog::pick`).
-    pub(crate) pick_drafts:
-        HashMap<crate::features::stages::finding_dialog::DraftKey, Box<crate::features::stages::criteria_strip::Pick>>,
+    pub(crate) pick_drafts: HashMap<
+        crate::features::stages::finding_dialog::DraftKey,
+        Box<crate::features::stages::criteria_strip::Pick>,
+    >,
     pub panel: Option<FeaturePanel>,
     /// The feature last shown in the panel, by project: the features key
     /// opens it again.
@@ -286,7 +291,8 @@ pub struct Features {
     pending: Option<(String, String)>,
     done: Option<channel::Sender<Done>>,
     /// The stage agents being watched (see `feature_agents`).
-    pub(crate) agents: BTreeMap<crate::features::stages::agents::WatchKey, crate::features::stages::agents::Watch>,
+    pub(crate) agents:
+        BTreeMap<crate::features::stages::agents::WatchKey, crate::features::stages::agents::Watch>,
     /// What Build and Verify keep while gerdr runs (see `feature_build`).
     #[allow(dead_code)] // read by `feature_build` (inc 4 contract)
     pub(crate) build: crate::features::stages::build::BuildState,
@@ -462,7 +468,10 @@ pub(crate) enum Done {
     ReviewPosted {
         project: String,
         slug: String,
-        results: Vec<(u64, Result<Box<crate::features::shipping::pr_post::Submitted>, String>)>,
+        results: Vec<(
+            u64,
+            Result<Box<crate::features::shipping::pr_post::Submitted>, String>,
+        )>,
     },
     /// Whether the user can push to each pull request's branch was read:
     /// by number, its repository, or why not.

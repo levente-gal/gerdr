@@ -130,11 +130,12 @@ impl FeaturePanel {
     /// What Code review's page of `feature` shows: what was picked, else its
     /// code until fixes were asked for, and those from then on.
     pub fn review_view_of(&self, feature: &Feature) -> chrome::ReviewView {
-        self.review_view
-            .unwrap_or(match crate::features::stages::code_review::has_rounds(feature) {
+        self.review_view.unwrap_or(
+            match crate::features::stages::code_review::has_rounds(feature) {
                 true => chrome::ReviewView::Fixes,
                 false => chrome::ReviewView::Code,
-            })
+            },
+        )
     }
 
     /// Open fix round `n`'s card, or fold it.

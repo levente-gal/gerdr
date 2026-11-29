@@ -36,7 +36,9 @@ use std::{
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::Value;
 
-use crate::{Gerdr, ui::confirm::Then, feature::Feature, panes::keep, ui::menu::MenuAction, ui::toast::Level};
+use crate::{
+    Gerdr, feature::Feature, panes::keep, ui::confirm::Then, ui::menu::MenuAction, ui::toast::Level,
+};
 
 /// The folders under the data folder holding a folder per project.
 const FOLDERS: [&str; 3] = ["features", "ai-work", "instances"];

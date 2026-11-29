@@ -2448,7 +2448,8 @@ impl Laid {
         let lines: Vec<String> = (text.lines().take(cut))
             .map(|line| line.replace('\t', "    "))
             .collect();
-        let (pieces, _) = doc_layout::stack_of(&[crate::text::markdown::code_block(None, lines)], w);
+        let (pieces, _) =
+            doc_layout::stack_of(&[crate::text::markdown::code_block(None, lines)], w);
         let top = self.below();
         self.doc(pieces, (x, top));
         let n = text.lines().count();
@@ -4753,11 +4754,19 @@ pub(super) mod tests {
         v.focus = ChatFocus::Composer;
         v.hints = crate::chat::footer(ChatFocus::Composer, true, false, false, false);
         assert_eq!(chat_hints(&v)[2], ("Esc", "back"));
-        assert!(!keys(&v).iter().any(|k| k == crate::ui::text_field::DISCARD_KEY));
+        assert!(
+            !keys(&v)
+                .iter()
+                .any(|k| k == crate::ui::text_field::DISCARD_KEY)
+        );
         v.draft.text = "half a reply".into();
         v.hints = crate::chat::footer(ChatFocus::Composer, false, false, false, false);
         assert_eq!(chat_hints(&v)[2], ("Esc", "keep draft"));
-        assert!(keys(&v).iter().any(|k| k == crate::ui::text_field::DISCARD_KEY));
+        assert!(
+            keys(&v)
+                .iter()
+                .any(|k| k == crate::ui::text_field::DISCARD_KEY)
+        );
         let spots = hint_spots(&chat_hints(&v), parts(&v).hints);
         let (i, spot) = spots[0];
         assert_eq!(chat_hint_at(&v, middle(spot)), Some(i));

@@ -26,9 +26,9 @@ use std::{
 };
 
 use crate::{
-    panes::desktop::shell_quote,
     git::diff::{self, FileDiff},
     git::{self, Change, InProgress},
+    panes::desktop::shell_quote,
     sys::process,
 };
 
@@ -667,7 +667,8 @@ fn log_failed(dir: &Path, log: &[Ran]) {
         if failed.is_empty() {
             return;
         }
-        let Some(mut file) = crate::panes::launch::append_log(&crate::state_dir().join("git.log")) else {
+        let Some(mut file) = crate::panes::launch::append_log(&crate::state_dir().join("git.log"))
+        else {
             return;
         };
         let mut text = String::new();

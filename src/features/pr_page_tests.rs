@@ -545,7 +545,9 @@ fn someone_elses_can_be_fixed_here_and_pushed() {
     );
 }
 
-fn feature_agents_gate(f: &Feature) -> Option<(Stage, u64, crate::features::stages::agents::GateKind)> {
+fn feature_agents_gate(
+    f: &Feature,
+) -> Option<(Stage, u64, crate::features::stages::agents::GateKind)> {
     crate::features::stages::agents::gate_of(f, |_| None)
 }
 

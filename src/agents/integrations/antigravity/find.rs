@@ -10,15 +10,15 @@ use std::{
 use serde_json::Value;
 
 use crate::{
+    agents::integrations::common::{
+        find::found,
+        pick::{Begun, nearest},
+    },
     ai_work::{
         AgentKind, Chat,
         locate::{Form, Found, Homes, Span, plain_id},
     },
     chat::source,
-    agents::integrations::common::{
-        find::found,
-        pick::{Begun, nearest},
-    },
 };
 
 /// The whole transcript's name; herdr's hook names the cut one beside it.

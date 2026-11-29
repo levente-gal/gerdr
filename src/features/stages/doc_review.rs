@@ -31,7 +31,6 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     Gerdr,
-    git::diff::{self, FileDiff, Hunk, Line, LineKind},
     feature::{
         Feature, Stage, Standing, Status, artifacts,
         fix_round::{self, FixPhase},
@@ -40,9 +39,10 @@ use crate::{
         verify::EVIDENCE,
     },
     features::{Job, lock_why},
+    git::diff::{self, FileDiff, Hunk, Line, LineKind},
     git::repos::review::{self, Review},
-    ui::toast::Level,
     git::worktrees::diff::{ChatPlanOf, DocOf, EVIDENCE_READ_ONLY},
+    ui::toast::Level,
 };
 
 /// Which of a feature's files a review shows.
@@ -220,7 +220,10 @@ impl DocFile {
             // Its suggestions are decided only while the page can decide
             // them; else it is a record.
             (DocFile::Suggestions, Some(feature))
-                if !crate::features::stages::review_cards::can_decide(feature, Stage::PlanReview) =>
+                if !crate::features::stages::review_cards::can_decide(
+                    feature,
+                    Stage::PlanReview,
+                ) =>
             {
                 match feature.standing(Stage::PlanReview, |s| docs.written.contains(&s)) {
                     Standing::Open => Standing::Locked(Stage::PlanReview),
@@ -570,7 +573,11 @@ pub fn state(feature: Option<&Feature>, stage: Stage, docs: &Docs, now: u64) -> 
         };
         let mut state = match feature.locked_by(stage, |s| docs.written.contains(&s)) {
             Some(by) => format!("{word} \u{b7} locked: {}", lock_why(feature, by)),
-            None => format!("{word} {} by {}", crate::sys::clock::ago(now, mark.at), mark.by),
+            None => format!(
+                "{word} {} by {}",
+                crate::sys::clock::ago(now, mark.at),
+                mark.by
+            ),
         };
         if docs.changed.contains(&stage) {
             let name = artifacts::name(stage).unwrap_or("its file");

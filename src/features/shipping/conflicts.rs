@@ -8,17 +8,17 @@
 
 use crate::{
     Gerdr,
-    ui::confirm::Then,
-    features::stages::doc_review::{CONFLICT_PLAN_PAST, DocFile},
     feature::{
         self, Resolving, Stage, Taking, UpdateWay,
         agents::{command_line, with_prompt},
         ship::{self, MergeBegun, Resolution},
         store,
     },
-    features::stages::agents::{vars, write_prompt},
-    features::{Busy, Done, Job},
     features::prompts,
+    features::stages::agents::{vars, write_prompt},
+    features::stages::doc_review::{CONFLICT_PLAN_PAST, DocFile},
+    features::{Busy, Done, Job},
+    ui::confirm::Then,
 };
 
 /// The next turn at conflicts in data dir `data`: past any whose files are
@@ -302,7 +302,10 @@ impl Gerdr {
         let Some(pane) = self.open_feature_tab_behind(project, slug, &dir, command) else {
             return;
         };
-        self.name_pane_tab(&pane, crate::features::stages::agents::conflicts_tab_label(&agent));
+        self.name_pane_tab(
+            &pane,
+            crate::features::stages::agents::conflicts_tab_label(&agent),
+        );
         resolving.agent = agent.clone();
         resolving.pane = Some(pane);
         // Its agent too, now.
@@ -585,7 +588,9 @@ impl Gerdr {
             doc: Some(file),
         };
         let told = step.and_then(|step| match (step, r.pane.as_deref()) {
-            (crate::panes::prepare::Step::Busy, Some(pane)) => self.type_to_agent(pane, &line, then),
+            (crate::panes::prepare::Step::Busy, Some(pane)) => {
+                self.type_to_agent(pane, &line, then)
+            }
             _ => Err(crate::features::stages::build::AGENT_QUIT.to_owned()),
         });
         if let Err(why) = told {

@@ -8,12 +8,12 @@ use std::{os::unix::net::UnixDatagram, path::Path};
 use serde_json::Value;
 
 use crate::{
-    chat::live,
     agents::cursor::{HookEvent, hook_socket, is_cli_agent, now_ms},
     agents::integrations::common::{
         build, hook,
         install::{self, Changed, hook_command, is_gerdr_command},
     },
+    chat::live,
 };
 
 /// The subcommand Cursor's hooks run.

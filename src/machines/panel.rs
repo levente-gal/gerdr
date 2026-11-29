@@ -25,11 +25,11 @@ use crate::{
         MachinesFocus, MachinesHit, MachinesPanelView, MachinesTab,
     },
     feature::{Feature, Stage},
-    panes::herdr::AgentStatus,
-    ui::key_table::{self, Binding, alias},
     machines::edit::{Draft, EditForm},
     machines::load::Load,
     machines::{Failure, LinkState},
+    panes::herdr::AgentStatus,
+    ui::key_table::{self, Binding, alias},
     ui::tasks::uptime,
     ui::text_field::{Edit, TextField},
 };
@@ -1958,7 +1958,9 @@ impl Gerdr {
 
     /// The edit form's focused field, for the pointer and pastes; none while
     /// the form is shut or its address is tried.
-    pub(crate) fn machines_panel_field_mut(&mut self) -> Option<&mut crate::ui::text_field::TextField> {
+    pub(crate) fn machines_panel_field_mut(
+        &mut self,
+    ) -> Option<&mut crate::ui::text_field::TextField> {
         if self.machines.edit_try().is_some() {
             return None;
         }

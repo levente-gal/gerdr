@@ -9,16 +9,16 @@ use std::{
 use serde_json::Value;
 
 use crate::{
-    ai_work::{
-        AgentKind, Chat,
-        locate::{Form, Found, Span, civil, iso_secs},
-    },
-    chat::source::transcript,
     agents::integrations::common::{
         files::first_line,
         find::{FIRST_LINE, found, subdirs},
         pick::{Begun, nearest},
     },
+    ai_work::{
+        AgentKind, Chat,
+        locate::{Form, Found, Span, civil, iso_secs},
+    },
+    chat::source::transcript,
 };
 
 /// The rollouts in Codex date folder `day`.

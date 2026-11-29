@@ -3,7 +3,7 @@
 //! line, so gerdr types that line. The others open a menu of their own on
 //! `/model`, so their chats offer no model.
 
-use crate::{ai_work::AgentKind, agents::integrations::of, features::stages::models::Offer};
+use crate::{agents::integrations::of, ai_work::AgentKind, features::stages::models::Offer};
 
 /// The command `kind`'s CLI runs as, as the stage picker names it (for
 /// `integrations::by_command` and the read of the models it lists).

@@ -2117,14 +2117,14 @@ pub fn squash(feature: &Feature, trees: &[(String, PathBuf)], msg: &str) -> Squa
         let one = || -> Result<(String, Vec<(String, String)>), String> {
             let _turn = runner::Turn::take(&runner::common_dir(dir), "the squash");
             let moves = super::memory::adr_moves(dir, "HEAD", &branch);
-            runner::squash_commit(dir, &branch, msg, &moves, &record).map_err(|failed| {
-                match failed.failure {
+            runner::squash_commit(dir, &branch, msg, &moves, &record).map_err(
+                |failed| match failed.failure {
                     runner::Failure::Conflict(files) if !files.is_empty() => {
                         format!("it conflicts in {}", files.join(", "))
                     }
                     _ => failed.why,
-                }
-            })?;
+                },
+            )?;
             Ok((
                 runner::run(dir, &["rev-parse", "HEAD"], Reach::Read)?
                     .trim()
@@ -2354,7 +2354,11 @@ esac
         assert_eq!(files.trim(), "x");
         run(&main, &["reset", "-q", "--hard", "HEAD~1"]);
         std::fs::create_dir_all(main.join(".gerdr")).unwrap();
-        std::fs::write(main.join(crate::projects::team::FILE), "tracker = \"github:o/api\"\n").unwrap();
+        std::fs::write(
+            main.join(crate::projects::team::FILE),
+            "tracker = \"github:o/api\"\n",
+        )
+        .unwrap();
         let done = squash(&f, &trees, "Second");
         assert!(done.failed.is_none(), "{:?}", done.failed);
         assert!(done.hooked.is_empty(), "{:?}", done.hooked);

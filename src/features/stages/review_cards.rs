@@ -14,8 +14,8 @@ use crate::{
         review_items::{self, ItemOf, Standing, Words, words, words_in},
     },
     features::{PanelOutcome, can_edit_note, shown_notes, stage_mark},
-    ui::key_table::{self, Binding},
     git::repos::review::Comment,
+    ui::key_table::{self, Binding},
 };
 use smithay::input::keyboard::{Keysym, ModifiersState};
 
@@ -285,7 +285,9 @@ pub(crate) fn can_decide(feature: &Feature, stage: Stage) -> bool {
                 && (feature.runs.get(&stage)).is_some_and(|r| r.ready.is_some())
                 && feature.review.is_some()
         }
-        Stage::PlanReview => current && crate::features::stages::plan_review::deciding(feature).is_some(),
+        Stage::PlanReview => {
+            current && crate::features::stages::plan_review::deciding(feature).is_some()
+        }
         _ => false,
     }
 }
