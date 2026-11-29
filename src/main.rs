@@ -3286,6 +3286,15 @@ impl Gerdr {
                         _ => false,
                     };
                     view.paused = paused;
+                    // A stage agent at a milestone stop or blocked is idle
+                    // to herdr, but its turn is the user's.
+                    if let agents::AgentKey::Herdr(pane) = &view.key
+                        && !paused
+                        && view.status != panes::herdr::AgentStatus::Blocked
+                        && self.stage_turn_at(pane)
+                    {
+                        view.status = panes::herdr::AgentStatus::Blocked;
+                    }
                 }
                 views.extend(self.cursor_cards(w));
                 views.extend(self.test_cards(ws));
@@ -5810,6 +5819,14 @@ impl Gerdr {
                     detail,
                     &self.session.agents,
                 );
+                // As its agent's row in the sidebar (see `agent_views`).
+                if view.status != Some(panes::herdr::AgentStatus::Blocked)
+                    && tab
+                        .herdr_panes()
+                        .any(|h| !self.pane_paused(&h.pane_id) && self.stage_turn_at(&h.pane_id))
+                {
+                    view.status = Some(panes::herdr::AgentStatus::Blocked);
+                }
                 let record = tab.restart_target().and_then(|p| self.pane_record(p));
                 view.restart = record.and_then(|r| {
                     let command = r.command.as_ref()?;

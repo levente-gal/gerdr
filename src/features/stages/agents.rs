@@ -3109,6 +3109,19 @@ impl Gerdr {
         Some(agent_standing(&run, stage, status, feature::now()))
     }
 
+    /// Whether the current stage's agent of a feature runs in herdr pane
+    /// `pane` and waits on the user, as its card says. At a milestone stop
+    /// or blocked herdr sees it idle, so the sidebar's row, "Needs you" and
+    /// its tab ask this too. A done stage's old run is not asked.
+    pub(crate) fn stage_turn_at(&self, pane: &str) -> bool {
+        self.features.all.values().flatten().any(|f| {
+            f.current()
+                .and_then(|stage| f.runs.get(&stage))
+                .is_some_and(|r| r.pane.as_deref() == Some(pane))
+                && self.agent_standing_of(f) == Some(Standing::Yours)
+        })
+    }
+
     /// What `run`'s agent does, if known, and whether it is still there.
     pub(crate) fn stage_run_state(&self, run: &StageRun) -> (Option<AgentStatus>, bool) {
         match run.agent_key() {
