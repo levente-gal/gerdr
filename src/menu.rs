@@ -51,21 +51,8 @@ pub enum MenuAction {
     /// Reopen a done stage of a project's feature (see
     /// `Gerdr::reopen_stage`): a toast's Undo of finishing it.
     ReopenStage(String, String, crate::feature::Stage),
-    /// T3 Code's server, started in the background (see
-    /// `Gerdr::spawn_t3`).
-    StartT3,
-    /// T3 Code's server, stopped (see `Gerdr::stop_t3`).
-    StopT3,
-    /// T3 Code's server, stopped and started again.
-    RestartT3,
     /// Every agent paused, or let go on (see `agent_pause`).
     ToggleAgentsPaused,
-    /// T3 Code's app, in the shown workspace.
-    OpenT3,
-    /// Look for a newer T3 Code now (see `Gerdr::check_t3`).
-    CheckT3,
-    /// A log file, in a new tab.
-    ShowLog(std::path::PathBuf),
     /// The apps project `.0` keeps running, stopped (see `keep::stop`).
     StopKept(String),
     /// The dialog connecting another machine (see `machines`).
@@ -104,9 +91,6 @@ pub enum MenuAction {
         from: String,
         to: String,
     },
-    /// T3 Code, updated to the newest version gerdr reads, or to this one
-    /// (see `Gerdr::update_t3`).
-    UpdateT3(Option<String>),
     /// A GitHub page in a tab of workspace `.0` (see `Gerdr::open_page`).
     OpenPage(usize, String),
     /// The same in a new tab, even when a tab shows it already.
@@ -611,13 +595,7 @@ impl Gerdr {
             MenuAction::ChooseRestarts(w) => self.choose_restarts(w),
             MenuAction::CloseOldAgentTabs(w) => self.close_old_agent_tabs(w),
             MenuAction::NewAgent(w) => self.open_agent_picker(w),
-            MenuAction::StartT3 => self.spawn_t3(None),
-            MenuAction::StopT3 => self.stop_t3_asking(),
-            MenuAction::RestartT3 => self.restart_t3_asking(),
             MenuAction::ToggleAgentsPaused => self.toggle_agents_paused(),
-            MenuAction::OpenT3 => self.open_t3(self.active_workspace, None),
-            MenuAction::CheckT3 => self.check_t3(true),
-            MenuAction::ShowLog(path) => self.show_log(path),
             MenuAction::StopKept(id) => self.ask_stop_kept(&id),
             MenuAction::AddMachine => self.open_machine_dialog(),
             MenuAction::AddMachineFrom { target, name } => self.add_machine_from(target, name),
@@ -634,7 +612,6 @@ impl Gerdr {
                 self.restore_machine(&name, addresses)
             }
             MenuAction::RenameMachine { from, to } => self.rename_machine_back(&from, &to),
-            MenuAction::UpdateT3(version) => self.update_t3(version),
             MenuAction::NewTab(w) => {
                 self.switch_workspace(w);
                 self.new_tab();

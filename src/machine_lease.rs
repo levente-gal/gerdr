@@ -973,12 +973,6 @@ impl Gerdr {
         };
         for (stage, run) in &feature.runs {
             let what = format!("{}'s agent", stage.label());
-            if run.t3.is_some() && run.ready.is_none() {
-                return Some(Blocker {
-                    why: format!("{what} works in T3 Code on {name}: wait for it"),
-                    stale: false,
-                });
-            }
             if let Some(blocker) = run.pane.as_deref().and_then(|p| at_work(p, &what)) {
                 return Some(blocker);
             }

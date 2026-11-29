@@ -905,11 +905,6 @@ pub struct Feature {
     /// The agent stages' latest runs (see `agents`).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub runs: BTreeMap<Stage, agents::StageRun>,
-    /// Every T3 Code thread a stage's run followed, by its id: the stage and
-    /// agent. A run replaced keeps its thread in T3 Code, and its card goes
-    /// by its stage still.
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub t3_threads: BTreeMap<String, (Stage, String)>,
     /// The agents the user started for it with its AI button, oldest first.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub own_agents: Vec<agents::OwnRun>,
@@ -2302,7 +2297,6 @@ pub(crate) mod tests {
             shipping: Default::default(),
             ship_plan: Default::default(),
             runs: Default::default(),
-            t3_threads: BTreeMap::new(),
             own_agents: Vec::new(),
             research: Vec::new(),
             stage_agents: Default::default(),
@@ -2413,7 +2407,6 @@ pub(crate) mod tests {
             context: Vec::new(),
             removed: Vec::new(),
             runs: BTreeMap::new(),
-            t3_threads: BTreeMap::new(),
             own_agents: Vec::new(),
             research: Vec::new(),
             stage_agents: BTreeMap::new(),
@@ -2670,21 +2663,20 @@ pub(crate) mod tests {
         };
         assert_eq!(modes.of(&f.repos[0]), Some(&1));
         assert_eq!(modes.of(linked), Some(&2));
-        // An old record, without links or projects, loads as it was.
+        // An old record, without links or projects, loads as it was; so
+        // does one from when T3 Code ran its stages, what was of it dropped.
         let old = r#"{"slug":"a","title":"A","project":"p","created":1,"root":"/r",
             "dir":"/r/.features/a","multi":false,"repos":[{"name":"r","main":"/r",
-            "base":"main","base_commit":"c","worktree":"/r/.features/a","touched":true}]}"#;
+            "base":"main","base_commit":"c","worktree":"/r/.features/a","touched":true}],
+            "t3_threads":{"t1":["plan-review","T3 Code"]},
+            "runs":{"plan":{"n":1,"agent":"T3 Code","command":"t3","started":1,
+            "prompt":"/p","template":"builtin:plan@1","t3":{"thread":{"id":"t1"}}}}}"#;
         let old: Feature = serde_json::from_str(old).unwrap();
         assert!(old.links.is_empty() && old.repos[0].project.is_none());
         assert!(old.context.is_empty() && old.removed.is_empty());
-        assert!(old.t3_threads.is_empty());
+        assert!(!old.runs[&Stage::Plan].live());
         assert_eq!(old.repos[0].key(), "r");
         let json = serde_json::to_string(&f).unwrap();
-        assert_eq!(serde_json::from_str::<Feature>(&json).unwrap(), f);
-        // The T3 Code threads its runs followed go with it.
-        (f.t3_threads).insert("t1".into(), (Stage::PlanReview, "T3 Code".into()));
-        let json = serde_json::to_string(&f).unwrap();
-        assert!(json.contains(r#""t3_threads":{"t1":["plan-review","T3 Code"]}"#));
         assert_eq!(serde_json::from_str::<Feature>(&json).unwrap(), f);
     }
 

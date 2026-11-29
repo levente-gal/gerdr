@@ -385,16 +385,14 @@ impl Gerdr {
         }
         let now = feature::now();
         feature.tick(now, "you", None);
-        let mut text = format!(
+        let text = format!(
             "\u{201c}{}\u{201d} is shipped: every step ticked ran",
             feature.title
         );
         feature.log(now, "Shipped: every step ticked ran");
         self.save_feature(project, slug);
         self.feature_cursor_to_current_of(project, slug);
-        if let Some(kept) = self.after_ship(project, slug) {
-            text = format!("{text}; {kept}");
-        }
+        self.after_ship(project, slug);
         self.show_shipped(project, slug, text);
         self.probe_feature(project, slug);
     }
@@ -724,7 +722,7 @@ impl Gerdr {
         if n == 0 && pushed.is_empty() {
             return self.probe_feature(project, slug);
         }
-        let mut text = match n {
+        let text = match n {
             0 => format!("Pushed {} for \u{201c}{title}\u{201d}", pushed.join(", ")),
             _ => opened_text(&title, n - updated, updated),
         };
@@ -743,8 +741,8 @@ impl Gerdr {
         }
         self.save_feature(project, slug);
         self.feature_cursor_to_current_of(project, slug);
-        if done && let Some(kept) = self.after_ship(project, slug) {
-            text = format!("{text}; {kept}");
+        if done {
+            self.after_ship(project, slug);
         }
         self.show_shipped(project, slug, text);
         self.probe_feature(project, slug);
@@ -753,11 +751,12 @@ impl Gerdr {
     /// Feature `slug` is shipped or finished, whichever way: what it runs
     /// stops, its sandbox, checks and agents (here and on other machines).
     /// Then its worktrees go, or its workspace closes, as its ticks say; kept
-    /// open, every tab but the feature tab closes. What keeps running, if
-    /// anything: a T3 Code thread, which gerdr can't stop.
-    pub(crate) fn after_ship(&mut self, project: &str, slug: &str) -> Option<String> {
+    /// open, every tab but the feature tab closes.
+    pub(crate) fn after_ship(&mut self, project: &str, slug: &str) {
         self.keep_memory(project, slug);
-        let feature = self.feature(project, slug)?;
+        let Some(feature) = self.feature(project, slug) else {
+            return;
+        };
         let plan = feature.ship_plan.clone();
         if feature.sandbox.is_some() {
             self.finish_stop(project, slug, crate::feature_sandbox::StopFor::Remove);
@@ -769,13 +768,6 @@ impl Gerdr {
             feature.sandbox = None;
             self.close_machine_panes_of(&feature);
         }
-        // Its worktrees removed, its T3 Code threads go too, stopped.
-        let stages: Vec<Stage> = (self.feature(project, slug))
-            .filter(|_| !plan.remove_worktrees)
-            .map_or_else(Vec::new, |f| f.runs.keys().copied().collect());
-        let t3: Vec<String> = (stages.into_iter())
-            .filter_map(|stage| self.t3_left_running(project, slug, stage))
-            .collect();
         // The retro's tab opens before the others close, its workspace kept:
         // herdr ends a workspace with its last tab, and the retro's with it.
         let open =
@@ -789,7 +781,6 @@ impl Gerdr {
             Closes::Tabs => self.close_feature_tabs(project, slug, open),
             Closes::Workspace => self.close_shipped_now(project, slug),
         }
-        (!t3.is_empty()).then(|| t3.join("; "))
     }
 
     /// Shipped multi-repository feature `slug`'s memory that spans its
@@ -890,15 +881,13 @@ impl Gerdr {
             mark.note = FINISHED_UNSHIPPED.to_owned();
         }
         feature.log(now, FINISHED_UNSHIPPED);
-        let mut text = format!(
+        let text = format!(
             "\u{201c}{}\u{201d} finished without shipping",
             feature.title
         );
         self.save_feature(project, slug);
         self.feature_cursor_to_current_of(project, slug);
-        if let Some(kept) = self.after_ship(project, slug) {
-            text = format!("{text}; {kept}");
-        }
+        self.after_ship(project, slug);
         self.show_shipped(project, slug, text);
         self.probe_feature(project, slug);
     }
@@ -1046,19 +1035,6 @@ impl Gerdr {
         let venv = self.feature_venv(project, slug);
         let cleanup_log =
             crate::feature::setup::cleanup_log_path(&feature::store::dir(None, project, slug));
-        let shipped = feature.status == crate::feature::Status::Done;
-        self.t3_forget_project(&feature.dir, shipped);
-        // A shipped feature's threads go with its project, stopped.
-        let stages = if shipped {
-            Vec::new()
-        } else {
-            feature.runs.keys().copied().collect()
-        };
-        for stage in stages {
-            if let Some(left) = self.t3_left_running(project, slug, stage) {
-                self.show_warning(left);
-            }
-        }
         // Its agents on other machines go with its tabs.
         self.close_machine_panes_of(&feature);
         // It can come back as it was, abandoned too: with these.

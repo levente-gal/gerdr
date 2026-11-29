@@ -17,7 +17,7 @@ they come back when it starts again.
 
 - **Agents.** Claude Code, Codex, cursor-agent, opencode and other
   agent CLIs on your `PATH` start from a workspace's AI button. Each runs in
-  its own tab. Running agents, Cursor chats and T3 Code threads show as
+  its own tab. Running agents and Cursor chats show as
   sidebar cards, with a dot that says when one needs you. Any agent's pane
   shows as a chat in its place (prefix `E`, or its Chat button): read,
   fold tool calls, reply and answer its menus, its screen a key away.
@@ -36,8 +36,7 @@ they come back when it starts again.
   errors from your services.
 - **Features** (prefix `Shift+F`). Take a feature from discovery to a merged
   branch in nine stages, with agents doing the work. A stage's agent is Claude
-  Code, Cursor or T3 Code, picked on its page with its model. T3 Code opens
-  its prompt as a draft in its app, set to the model picked, and you send it.
+  Code, Cursor or another agent CLI, picked on its page with its model.
   See [docs/features.md](docs/features.md) for the whole workflow.
 - **AI work stats** (prefix `U`). gerdr keeps what each feature's agents
   did: their chats, the lines typed into them, stage files, check logs. The
@@ -136,7 +135,7 @@ claude = "claude --dangerously-skip-permissions"
 apps = ["cursor"]
 ```
 
-The other sections are `[git]`, `[inbox]`, `[services]`, `[t3]`, `[terminal]`,
+The other sections are `[git]`, `[inbox]`, `[services]`, `[terminal]`,
 `[fixes]`, `[notifications]`, `[skills]` (the skills each feature stage's agent is
 told to work by, and the repository Install skills clones them from into
 gerdr's own folder) and `[effort]`

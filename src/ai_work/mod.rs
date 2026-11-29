@@ -304,6 +304,8 @@ pub enum RunChange {
     PaneLost,
     /// Its agent left its tab, the tab still there (see `exited_line`).
     Exited,
+    /// Its T3 Code thread was sent. T3 Code is gone: only AI work kept
+    /// from before says it.
     T3Thread,
 }
 
@@ -362,7 +364,8 @@ pub enum Via {
     Pane,
     /// A pane on another machine.
     Machine,
-    /// A T3 Code thread.
+    /// A T3 Code thread. T3 Code is gone: only AI work kept from before
+    /// says it.
     T3,
 }
 
@@ -376,6 +379,7 @@ pub enum AgentKind {
     CursorAcp,
     Codex,
     OpenCode,
+    /// T3 Code, gone: only AI work kept from before names it.
     T3,
     Pi,
     /// Google's Antigravity CLI (`agy`).

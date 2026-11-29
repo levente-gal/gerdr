@@ -409,7 +409,6 @@ pub fn keep(
         }
         Form::Made(raw) => changed |= keep_lines(&session, &mut meta, raw)?,
         Form::Store => changed |= keep_store(&session, &mut meta, &found.main, pulled.is_some())?,
-        Form::Nothing => {}
     }
     for (rel, path) in &found.extra {
         if !inside(rel) {

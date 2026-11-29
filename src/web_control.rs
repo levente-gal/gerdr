@@ -100,16 +100,6 @@ enum FromBrowser {
     },
     /// The pane's tab closed.
     Closed { pane: String },
-    /// T3 Code's app in the pane's tab didn't take its project filter
-    /// (see `Gerdr::t3_unscoped`): what went wrong, as a short word, and
-    /// what the page showed.
-    Unscoped {
-        pane: String,
-        reason: String,
-        detail: String,
-    },
-    /// T3 Code's app in the pane's tab took its project filter.
-    Scoped { pane: String },
     /// What the pane's tab shows, as gerdr asked for it (see
     /// `Gerdr::capture_web_pane`): a PNG as a `data:` URL, or why there is
     /// none.
@@ -139,14 +129,6 @@ enum FromBrowser {
     /// Selecting on the pane's page stopped with nothing selected:
     /// `cancelled`, `navigated`, or `error: …` saying why.
     Unselected { pane: String, reason: String },
-    /// T3 Code's app in the pane's tab started no new thread (see
-    /// `Gerdr::t3_no_thread`): what went wrong, as a short word, and what
-    /// the page showed.
-    NoThread {
-        pane: String,
-        reason: String,
-        detail: String,
-    },
 }
 
 impl FromBrowser {
@@ -155,22 +137,11 @@ impl FromBrowser {
         match self {
             Self::Page { pane, .. }
             | Self::Closed { pane }
-            | Self::Unscoped { pane, .. }
-            | Self::Scoped { pane }
             | Self::Shot { pane, .. }
             | Self::Selected { pane, .. }
-            | Self::Unselected { pane, .. }
-            | Self::NoThread { pane, .. } => pane,
+            | Self::Unselected { pane, .. } => pane,
         }
     }
-}
-
-/// A model for T3 Code's draft, as its app's `ModelSelection` has it.
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct DraftModel<'a> {
-    instance_id: &'a str,
-    model: &'a str,
 }
 
 /// What gerdr asks the extension to do with a pane's tab.
@@ -201,27 +172,6 @@ enum ToBrowser<'a> {
         /// Past the browser's cache, as Ctrl+Shift+R does.
         #[serde(rename = "bypassCache", skip_serializing_if = "std::ops::Not::not")]
         bypass_cache: bool,
-    },
-    /// Keep T3 Code's app at `origin` in the pane's tab to the projects
-    /// under `dirs`: the tab at another site is let be.
-    Scope {
-        pane: String,
-        origin: &'a str,
-        dirs: Vec<String>,
-    },
-    /// Start a new thread in T3 Code's app at `origin` in the pane's tab,
-    /// in a project in `dirs`, once the tab shows it.
-    NewThread {
-        pane: String,
-        origin: &'a str,
-        dirs: Vec<String>,
-        /// What its draft says, for the user to send; it is then in the
-        /// project at one of `dirs` exactly, none around them.
-        #[serde(skip_serializing_if = "Option::is_none")]
-        prompt: Option<&'a str>,
-        /// The model its draft is set to.
-        #[serde(skip_serializing_if = "Option::is_none")]
-        model: Option<DraftModel<'a>>,
     },
     /// Send back what the pane's tab shows, as a PNG.
     Capture {
@@ -693,30 +643,6 @@ impl Gerdr {
                     self.page_closed(pane);
                 }
             }
-            Event::Message(
-                _,
-                FromBrowser::Unscoped {
-                    pane,
-                    reason,
-                    detail,
-                },
-            ) => {
-                if let Some(pane) = token_pane(&pane) {
-                    self.t3_unscoped(pane, &reason, &detail);
-                }
-            }
-            Event::Message(
-                _,
-                FromBrowser::NoThread {
-                    pane,
-                    reason,
-                    detail,
-                },
-            ) => {
-                if let Some(pane) = token_pane(&pane) {
-                    self.t3_no_thread(pane, &reason, &detail);
-                }
-            }
             Event::Message(_, FromBrowser::Shot { pane, data, error }) => {
                 if let Some(pane) = token_pane(&pane) {
                     let shot = match (data, error) {
@@ -750,11 +676,6 @@ impl Gerdr {
                     self.page_unselected(pane, &reason);
                 }
             }
-            Event::Message(_, FromBrowser::Scoped { pane }) => {
-                if let Some(pane) = token_pane(&pane) {
-                    self.t3_scoped(pane);
-                }
-            }
             Event::Message(
                 id,
                 FromBrowser::Page {
@@ -775,7 +696,6 @@ impl Gerdr {
                 control.panes.insert(pane, id);
                 control.history.insert(pane, WebHistory { back, forward });
                 if crate::is_web_link(&url) {
-                    self.t3_page(pane, &url);
                     self.set_web_page(pane, url);
                 }
                 self.place_booting();
@@ -834,39 +754,6 @@ impl Gerdr {
             self.set_web_page(pane, url.to_owned());
         }
         sent
-    }
-
-    /// Keep T3 Code's app at `origin` in `pane`'s tab to the projects
-    /// under `dirs`, if the extension follows it; whether it was asked to.
-    pub fn scope_web_pane(&mut self, pane: u32, origin: &str, dirs: &[PathBuf]) -> bool {
-        let message = ToBrowser::Scope {
-            pane: pane_token(pane),
-            origin,
-            dirs: strings(dirs),
-        };
-        self.send_to_browser(pane, &message)
-    }
-
-    /// Start a new thread in T3 Code's app at `origin` in `pane`'s tab, in
-    /// a project under `dirs` (now, or once the tab shows the app), if the
-    /// extension follows it; whether it was asked to.
-    pub fn new_thread_in_web_pane(
-        &mut self,
-        pane: u32,
-        origin: &str,
-        dirs: &[PathBuf],
-        prompt: Option<&str>,
-        model: Option<&str>,
-    ) -> bool {
-        let model = model.and_then(crate::integrations::t3::launch::selection);
-        let message = ToBrowser::NewThread {
-            pane: pane_token(pane),
-            origin,
-            dirs: strings(dirs),
-            prompt,
-            model: model.map(|(instance_id, model)| DraftModel { instance_id, model }),
-        };
-        self.send_to_browser(pane, &message)
     }
 
     /// Take `pane`'s tab a `step`, if the extension follows it; whether it
@@ -977,13 +864,6 @@ fn base64_decoded(text: &str) -> Option<Vec<u8>> {
         }
     }
     Some(out)
-}
-
-/// `dirs` as the extension takes them.
-fn strings(dirs: &[PathBuf]) -> Vec<String> {
-    dirs.iter()
-        .map(|d| d.to_string_lossy().into_owned())
-        .collect()
 }
 
 #[cfg(test)]
@@ -1199,73 +1079,6 @@ mod tests {
                 back: Some(true),
                 forward: None,
             }
-        );
-        let unscoped: FromBrowser = serde_json::from_str(
-            r#"{"type":"unscoped","pane":"1.2","reason":"no-groups","detail":"d"}"#,
-        )
-        .unwrap();
-        assert_eq!(
-            unscoped,
-            FromBrowser::Unscoped {
-                pane: "1.2".into(),
-                reason: "no-groups".into(),
-                detail: "d".into(),
-            }
-        );
-        let scoped: FromBrowser =
-            serde_json::from_str(r#"{"type":"scoped","pane":"1.2"}"#).unwrap();
-        assert_eq!(scoped, FromBrowser::Scoped { pane: "1.2".into() });
-        let no_thread: FromBrowser = serde_json::from_str(
-            r#"{"type":"nothread","pane":"1.2","reason":"no-match","detail":"d"}"#,
-        )
-        .unwrap();
-        assert_eq!(
-            no_thread,
-            FromBrowser::NoThread {
-                pane: "1.2".into(),
-                reason: "no-match".into(),
-                detail: "d".into(),
-            }
-        );
-        let new_thread = serde_json::to_string(&ToBrowser::NewThread {
-            pane: "1.2".into(),
-            origin: "http://app-1.localhost:3773",
-            dirs: vec!["/w/app".into()],
-            prompt: None,
-            model: None,
-        })
-        .unwrap();
-        assert_eq!(
-            new_thread,
-            r#"{"type":"newthread","pane":"1.2","origin":"http://app-1.localhost:3773","dirs":["/w/app"]}"#
-        );
-        // Left out, they arrive undefined, which `executeScript` refuses as
-        // an argument: the worker passes null.
-        assert!(WORKER.contains("asked.prompt ?? null, asked.model ?? null"));
-        let drafted = serde_json::to_string(&ToBrowser::NewThread {
-            pane: "1.2".into(),
-            origin: "o",
-            dirs: vec![],
-            prompt: Some("p"),
-            model: Some(DraftModel {
-                instance_id: "cursor",
-                model: "grok-4.7",
-            }),
-        })
-        .unwrap();
-        assert!(
-            drafted
-                .ends_with(r#""prompt":"p","model":{"instanceId":"cursor","model":"grok-4.7"}}"#)
-        );
-        let scope = serde_json::to_string(&ToBrowser::Scope {
-            pane: "1.2".into(),
-            origin: "http://app-1.localhost:3773",
-            dirs: vec!["/w/app".into()],
-        })
-        .unwrap();
-        assert_eq!(
-            scope,
-            r#"{"type":"scope","pane":"1.2","origin":"http://app-1.localhost:3773","dirs":["/w/app"]}"#
         );
         let message = serde_json::to_string(&ToBrowser::Navigate {
             pane: "1.2".into(),

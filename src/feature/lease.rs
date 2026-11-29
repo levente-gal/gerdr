@@ -371,7 +371,6 @@ pub fn taken(
     };
     for run in out.runs.values_mut() {
         cut(&mut run.pane);
-        run.t3 = None;
         // Nothing to go back to: it stays out of the way.
         if run.machine.is_some() || !run.base.is_empty() {
             moved(&mut run.machine);
@@ -614,7 +613,7 @@ mod tests {
     use super::*;
     use crate::feature::{
         Stage,
-        agents::{StageRun, T3Run},
+        agents::StageRun,
         remote::Side,
         sandbox_run::SandboxRun,
         setup::SetupRun,
@@ -892,18 +891,6 @@ mod tests {
         plain.base.clear();
         f.runs.insert(Stage::Plan, plain);
         assert_eq!(take(&f).runs[&Stage::Plan].machine, None);
-    }
-
-    #[test]
-    fn an_agent_in_t3_code_stays_there() {
-        let mut f = record();
-        let mut there = run(None, None);
-        there.t3 = Some(T3Run::Thread {
-            id: "t".into(),
-            agent: None,
-        });
-        f.runs.insert(Stage::Plan, there);
-        assert!(!take(&f).runs[&Stage::Plan].live());
     }
 
     #[test]

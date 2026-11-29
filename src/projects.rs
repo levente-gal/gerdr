@@ -56,17 +56,6 @@ pub struct Store {
     /// Which of Cursor's idle chats stay shown and which were deleted.
     #[serde(default, skip_serializing_if = "History::is_empty")]
     pub cursor_history: History,
-    /// Which of T3 Code's threads were hidden from gerdr.
-    #[serde(default, skip_serializing_if = "crate::t3_agents::Hidden::is_empty")]
-    pub t3_hidden: crate::t3_agents::Hidden,
-    /// The T3 Code threads that finished out of the user's sight, shown
-    /// done until the user looks at them in gerdr (see `t3_agents`).
-    #[serde(
-        default,
-        skip_serializing_if = "BTreeMap::is_empty",
-        deserialize_with = "crate::t3_agents::de_held"
-    )]
-    pub t3_finished: crate::t3_agents::Held,
     /// The pull requests whose CI is watched, by repository.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub ci_watched: crate::ci::Watched,
@@ -144,14 +133,6 @@ struct State {
     stop_picks: Option<Stops>,
     #[serde(default, skip_serializing_if = "History::is_empty")]
     cursor_history: History,
-    #[serde(default, skip_serializing_if = "crate::t3_agents::Hidden::is_empty")]
-    t3_hidden: crate::t3_agents::Hidden,
-    #[serde(
-        default,
-        skip_serializing_if = "BTreeMap::is_empty",
-        deserialize_with = "crate::t3_agents::de_held"
-    )]
-    t3_finished: crate::t3_agents::Held,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     ci_watched: crate::ci::Watched,
     #[serde(default, skip_serializing_if = "Grouping::is_list")]
@@ -291,18 +272,13 @@ pub struct Stops {
     /// Its apps kept running (see `keep`), Cursor by default.
     #[serde(default)]
     pub apps: bool,
-    /// T3 Code's server, which every project shares (see `t3_server`):
-    /// asked only when quitting.
-    #[serde(default)]
-    pub t3: bool,
 }
 
 impl Stops {
-    /// All of the project's own: not T3 Code's server, which others use.
+    /// All of the project's own.
     pub const ALL: Self = Self {
         session: true,
         apps: true,
-        t3: false,
     };
 
     /// Whether it stops anything.
@@ -682,8 +658,6 @@ impl Store {
         self.quit_choice = state.quit_choice;
         self.stop_picks = state.stop_picks;
         self.cursor_history = state.cursor_history;
-        self.t3_hidden = state.t3_hidden;
-        self.t3_finished = state.t3_finished;
         self.ci_watched = state.ci_watched;
         self.repo_grouping = state.repo_grouping;
         self.open_feature_groups = state.open_feature_groups;
@@ -709,8 +683,6 @@ impl Store {
             quit_choice: self.quit_choice,
             stop_picks: self.stop_picks,
             cursor_history: self.cursor_history.clone(),
-            t3_hidden: self.t3_hidden.clone(),
-            t3_finished: self.t3_finished.clone(),
             ci_watched: self.ci_watched.clone(),
             repo_grouping: self.repo_grouping,
             open_feature_groups: self.open_feature_groups.clone(),
@@ -2150,16 +2122,12 @@ mod tests {
             quit_choice: Some(QuitChoice::Stops(Stops {
                 session: false,
                 apps: true,
-                t3: false,
             })),
             stop_picks: Some(Stops {
                 session: true,
                 apps: false,
-                t3: false,
             }),
             cursor_history: History::default(),
-            t3_hidden: Default::default(),
-            t3_finished: Default::default(),
             ci_watched: Default::default(),
             repo_grouping: Grouping::Folders,
             open_feature_groups: BTreeMap::from([(
@@ -3550,7 +3518,6 @@ MISE_VERSION=x\0MISE_PYTHON_VERSION=3.12=rc\0HOME=/home/me\0garbage\0";
             Stops {
                 session: false,
                 apps: true,
-                t3: false,
             }
         );
     }

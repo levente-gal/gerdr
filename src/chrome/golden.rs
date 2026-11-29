@@ -765,7 +765,7 @@ fn paint(painter: &Painter, theme: Theme, scale: f64) -> Vec<u64> {
         hash(painter.agent_strip_part(&super::sidebar::StripKey {
             picks: vec![
                 crate::agent_icons::AgentIcon::Claude,
-                crate::agent_icons::AgentIcon::T3,
+                crate::agent_icons::AgentIcon::Codex,
                 crate::agent_icons::AgentIcon::Cursor,
             ],
             pick: Some(1),
@@ -919,7 +919,7 @@ const GOLDEN: [[u64; 12]; 4] = [
         0xc14abffc64c90067, // project_menu
         0x96dd24d87bbd5056, // project_form
         0xc62d73c988a96a2c, // toast
-        0x1b80b690e340528a, // agent_strip
+        0x1f738e30fa965268, // agent_strip
     ],
     // Dark at 2
     [
@@ -934,7 +934,7 @@ const GOLDEN: [[u64; 12]; 4] = [
         0xef19fe8f804ec9d5, // project_menu
         0x1b0b6f4e613701ff, // project_form
         0xa13987ebc78a12de, // toast
-        0x95f9334ab0c42dc0, // agent_strip
+        0xafafbf4bd8ed4e13, // agent_strip
     ],
     // Light at 1
     [
@@ -949,7 +949,7 @@ const GOLDEN: [[u64; 12]; 4] = [
         0x89525be40c8a000a, // project_menu
         0x499cf564982d0b29, // project_form
         0x6caa7ae56f93dad4, // toast
-        0xa37db337f4fcec5f, // agent_strip
+        0xcfdfd0aef7b54f5b, // agent_strip
     ],
     // Light at 2
     [
@@ -964,7 +964,7 @@ const GOLDEN: [[u64; 12]; 4] = [
         0xd44507e0a330ce75, // project_menu
         0x85440a4af6381169, // project_form
         0x91103b3094554747, // toast
-        0x8aeabdb50084b1d6, // agent_strip
+        0x137aad75ab6036b7, // agent_strip
     ],
 ];
 
@@ -1519,7 +1519,7 @@ fn dump_overlays() {
         let mut picking = workspaces();
         picking[0].picks = vec![
             crate::agent_icons::AgentIcon::Claude,
-            crate::agent_icons::AgentIcon::T3,
+            crate::agent_icons::AgentIcon::Codex,
             crate::agent_icons::AgentIcon::Cursor,
             crate::agent_icons::AgentIcon::OpenCode,
         ];
@@ -1581,11 +1581,11 @@ fn status_tasks() -> Vec<super::TaskView> {
     };
     vec![
         task(
-            "T3 Code server",
-            "T3 Code",
-            "0.1.6 · http://127.0.0.1:3773 · up 2h 5m",
+            "Cursor kept running for aft",
+            "Cursor · aft",
+            "Its windows come back when the project opens again",
             super::Dot::Done,
-            &["Open", "Restart", "Stop", "Log"],
+            &["Stop"],
         ),
         task(
             "Git: fetch in gerdr",
@@ -1595,11 +1595,11 @@ fn status_tasks() -> Vec<super::TaskView> {
             &["Repositories"],
         ),
         task(
-            "T3 Code 0.1.7 waits to start",
-            "T3 Code 0.1.7 waits",
-            "Restarts once 2 threads are done",
+            "Agents paused",
+            "2 agents paused",
+            "Stopped where they were until resumed",
             super::Dot::Blocked,
-            &["Restart now"],
+            &["Resume"],
         ),
     ]
 }
@@ -1773,26 +1773,26 @@ const STATUS: [&str; 3] = ["footer", "tasks_panel", "phones_panel"];
 const GOLDEN_STATUS: [[u64; 3]; 4] = [
     // Dark at 1
     [
-        0x9986ceaa3e0e0f45, // footer
-        0x54f417b10d58492d, // tasks_panel
+        0x33f5e05932bec658, // footer
+        0x90f06ed0852e8cbe, // tasks_panel
         0x5cee2cc62bc6f3f2, // phones_panel
     ],
     // Dark at 2
     [
-        0xe0c82af6985c4765, // footer
-        0xde664246ac277752, // tasks_panel
+        0x38b1356d5bdcd8f2, // footer
+        0x053a8bd8364d3a4b, // tasks_panel
         0x807341bd1ff3754a, // phones_panel
     ],
     // Light at 1
     [
-        0x452f8072b8702445, // footer
-        0xe146bb86f7f3b882, // tasks_panel
+        0x84424361de632fa6, // footer
+        0x113e38da6baad37a, // tasks_panel
         0x58e8a72699165964, // phones_panel
     ],
     // Light at 2
     [
-        0x0ac1a2638ae1359b, // footer
-        0x563c054180dc8ccd, // tasks_panel
+        0x6e74eb6528fe780b, // footer
+        0x5be36587fdbb0456, // tasks_panel
         0x37c7c998a78ade68, // phones_panel
     ],
 ];
@@ -5509,7 +5509,6 @@ fn feature_tab_milestone_mode() -> super::FeatureTabView {
     view
 }
 
-/// Plan's agent to run in T3 Code, its draft waiting to be sent.
 /// An agent open on Plan, waiting for its model to be picked and its prompt
 /// sent.
 fn feature_tab_held() -> super::FeatureTabView {
@@ -5517,7 +5516,7 @@ fn feature_tab_held() -> super::FeatureTabView {
     use crate::{agent_icons::AgentIcon, chrome::ButtonStyle, feature::Stage};
     let mut view = feature_tab();
     select_node(&mut view, 1);
-    let picks = ["Claude Code", "T3 Code", "Cursor"]
+    let picks = ["Claude Code", "Codex", "Cursor"]
         .iter()
         .enumerate()
         .map(|(i, name)| super::AgentChip {
@@ -5814,45 +5813,6 @@ fn feature_tab_ship_picks() -> super::FeatureTabView {
             waits: false,
         },
     );
-    view
-}
-
-fn feature_tab_t3_draft() -> super::FeatureTabView {
-    use super::{CheckTone, Dot, PageSection, StagePage};
-    use crate::{agent_icons::AgentIcon, feature::Stage};
-    let mut view = feature_tab();
-    select_node(&mut view, 1);
-    let picks = ["Claude Code", "T3 Code", "Cursor"]
-        .iter()
-        .enumerate()
-        .map(|(i, name)| super::AgentChip {
-            icon: AgentIcon::from_agent(name),
-            name: (*name).into(),
-            lit: i == 1,
-            off: false,
-        })
-        .collect();
-    view.page = StagePage {
-        primary: None,
-        menu: Vec::new(),
-        title: "Plan".into(),
-        about: Stage::Plan.about().into(),
-        status: Some(tab_line("not written yet", CheckTone::Note)),
-        buttons: Vec::new(),
-        sections: vec![PageSection::Agent {
-            stage: crate::feature::Stage::Plan,
-            icon: AgentIcon::T3,
-            name: "T3 Code".into(),
-            dot: Dot::Blocked,
-            status: "draft in T3 Code \u{b7} pick a model and send it".into(),
-            tail: Vec::new(),
-            buttons: Vec::new(),
-            picks,
-            model: None,
-            effort: None,
-            waits: true,
-        }],
-    };
     view
 }
 
@@ -6678,7 +6638,7 @@ fn placed(mut view: super::FeatureTabView) -> super::FeatureTabView {
 }
 
 /// The feature tab's fixtures, by name.
-fn feature_tabs() -> [(&'static str, super::FeatureTabView); 61] {
+fn feature_tabs() -> [(&'static str, super::FeatureTabView); 60] {
     let views = [
         ("tab_build", feature_tab()),
         ("tab_verify_fixes", feature_tab_verify_fixes()),
@@ -6725,7 +6685,6 @@ fn feature_tabs() -> [(&'static str, super::FeatureTabView); 61] {
             "tab_effort_later",
             with_effort_button(feature_tab_picks_later(), "Effort: high"),
         ),
-        ("tab_t3_draft", feature_tab_t3_draft()),
         ("tab_milestone_mode", feature_tab_milestone_mode()),
         ("tab_held", feature_tab_held()),
         ("tab_resume", feature_tab_resume()),
@@ -6758,7 +6717,7 @@ fn feature_tabs() -> [(&'static str, super::FeatureTabView); 61] {
 }
 
 /// Each fixture at the width it shows best at, and Build at all three.
-const TAB_SURFACES: [(&str, i32); 78] = [
+const TAB_SURFACES: [(&str, i32); 77] = [
     ("tab_build", 860),
     ("tab_build", 1180),
     ("tab_build", 1920),
@@ -6787,7 +6746,6 @@ const TAB_SURFACES: [(&str, i32); 78] = [
     ("tab_model_later", 1180),
     ("tab_model_long", 860),
     ("tab_effort_later", 1180),
-    ("tab_t3_draft", 860),
     ("tab_milestone_mode", 1180),
     ("tab_milestone_mode", 860),
     ("tab_held", 860),
@@ -6839,7 +6797,7 @@ const TAB_SURFACES: [(&str, i32); 78] = [
     ("tab_discover_research", 860),
 ];
 
-const FEATURE_TAB: [&str; 78] = [
+const FEATURE_TAB: [&str; 77] = [
     "tab_build_860",
     "tab_build_1180",
     "tab_build_1920",
@@ -6868,7 +6826,6 @@ const FEATURE_TAB: [&str; 78] = [
     "tab_model_later_1180",
     "tab_model_long_860",
     "tab_effort_later_1180",
-    "tab_t3_draft_860",
     "tab_milestone_mode_1180",
     "tab_milestone_mode_860",
     "tab_held_860",
@@ -6921,7 +6878,7 @@ const FEATURE_TAB: [&str; 78] = [
 ];
 
 /// The recorded hashes of `FEATURE_TAB`, per case in `CASES`.
-const GOLDEN_FEATURE_TAB: [[u64; 78]; 4] = [
+const GOLDEN_FEATURE_TAB: [[u64; 77]; 4] = [
     // Dark at 1
     [
         0x9fb5c94af9b83242, // tab_build_860
@@ -6952,10 +6909,9 @@ const GOLDEN_FEATURE_TAB: [[u64; 78]; 4] = [
         0x3f6bb9eaf873caba, // tab_model_later_1180
         0x882919f8891ca516, // tab_model_long_860
         0xf50e2d406c345e07, // tab_effort_later_1180
-        0x64897ab87ba9549e, // tab_t3_draft_860
         0x424b96cd743a2838, // tab_milestone_mode_1180
         0xe95d99e40407c1cd, // tab_milestone_mode_860
-        0x7d2acc0bca0b9006, // tab_held_860
+        0x337ee0566916758c, // tab_held_860
         0x210979fd58f5c634, // tab_resume_1180
         0x5eb019af39610302, // tab_resume_860
         0xfe631416ff8a726a, // tab_fixing_1180
@@ -7033,10 +6989,9 @@ const GOLDEN_FEATURE_TAB: [[u64; 78]; 4] = [
         0xfb4bd096dfb10963, // tab_model_later_1180
         0x62a682e3ac59af2c, // tab_model_long_860
         0x3438282a547855db, // tab_effort_later_1180
-        0xd334f28552de95e6, // tab_t3_draft_860
         0xbed06555b4f71132, // tab_milestone_mode_1180
         0x8558e5114abee364, // tab_milestone_mode_860
-        0x1ba1af4eeca251ad, // tab_held_860
+        0xa1e99ad6230c9a1f, // tab_held_860
         0x0b525c96ff49da3c, // tab_resume_1180
         0x742e5a01c600e4bd, // tab_resume_860
         0xc5af43845efbbd0a, // tab_fixing_1180
@@ -7114,10 +7069,9 @@ const GOLDEN_FEATURE_TAB: [[u64; 78]; 4] = [
         0xf535e318b743105b, // tab_model_later_1180
         0x75b2eba50b1f533b, // tab_model_long_860
         0xe703765c8566dba9, // tab_effort_later_1180
-        0xa4a8a96de0e7ca65, // tab_t3_draft_860
         0xe5e60869ede1ca2e, // tab_milestone_mode_1180
         0xaa8876850639b563, // tab_milestone_mode_860
-        0xd474de592c1955d4, // tab_held_860
+        0xac18edb697ce03e9, // tab_held_860
         0x641afd71c7a4d716, // tab_resume_1180
         0x554d0fe73a73a81e, // tab_resume_860
         0xabe0576b6b74ca5d, // tab_fixing_1180
@@ -7195,10 +7149,9 @@ const GOLDEN_FEATURE_TAB: [[u64; 78]; 4] = [
         0x558386a6e1a53356, // tab_model_later_1180
         0xf686a8524f11512d, // tab_model_long_860
         0xec435506b607acd0, // tab_effort_later_1180
-        0xcce4c7c6e2bd6253, // tab_t3_draft_860
         0xb38c98f693b2dbe0, // tab_milestone_mode_1180
         0x8472bf4f8691653f, // tab_milestone_mode_860
-        0x196a4fe48a3ca7c2, // tab_held_860
+        0x9bf1bec6d152abc1, // tab_held_860
         0xe18ba0f05bc026be, // tab_resume_1180
         0xddd99cdc03b33e53, // tab_resume_860
         0xe3d9cba5348d3167, // tab_fixing_1180

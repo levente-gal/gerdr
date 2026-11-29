@@ -368,13 +368,9 @@ impl Gerdr {
         Some((w, ws.active_tab))
     }
 
-    /// Start `agent` in workspace `w`: a CLI in a new tab, T3 Code as a
-    /// new thread in its app's pane.
+    /// Start `agent` in workspace `w`, in a new tab.
     pub fn start_agent(&mut self, w: usize, agent: &cli_agents::CliAgent) {
-        match &agent.start {
-            cli_agents::Start::Command(command) => self.new_agent(w, command),
-            cli_agents::Start::T3 => self.new_t3_thread(w),
-        }
+        self.new_agent(w, &agent.command);
     }
 
     /// Start an agent CLI by `command` in a new tab of workspace `w`, in

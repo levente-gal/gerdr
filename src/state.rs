@@ -55,8 +55,6 @@ pub struct Settings {
     /// How wide the sidebar is, kept in `state.json` for the next start.
     /// Whether the footer shows, from the config file.
     pub show_footer: bool,
-    /// Whether T3 Code's server has a log, as last looked at.
-    pub t3_log: bool,
     /// The agent CLI commands the config file names (see `cli_agents`),
     /// and the agent CLIs installed, as of the last look.
     pub agent_config: std::collections::BTreeMap<String, String>,

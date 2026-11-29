@@ -86,11 +86,10 @@ it never undoes one.
 A brief or plan opens in its own tab for review: comment on its lines, then
 Approve or Send back. An approved file can't be edited until it is reopened.
 
-On each agent stage's page you pick its agent (Claude Code, Cursor or T3
-Code), its model, the machine it runs on and, for Claude Code, its effort.
-An agent starts waiting, so its model can still be picked; Send prompt sends
-gerdr's prompt. T3 Code opens the prompt as a draft in its app, and you send
-it.
+On each agent stage's page you pick its agent (Claude Code, Cursor or
+another agent CLI), its model, the machine it runs on and, for Claude Code,
+its effort. An agent starts waiting, so its model can still be picked; Send
+prompt sends gerdr's prompt.
 Without a pick a stage starts the project's `workflow.agents` choice, else
 the first agent CLI installed.
 

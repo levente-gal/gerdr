@@ -472,11 +472,9 @@ impl Gerdr {
         };
         f.status = Status::Done;
         f.log(feature::now(), format!("Finished: {how}"));
-        let mut text = format!("“{}” finished", f.title);
+        let text = format!("“{}” finished", f.title);
         self.save_feature(project, slug);
-        if let Some(kept) = self.after_ship(project, slug) {
-            text = format!("{text}; {kept}");
-        }
+        self.after_ship(project, slug);
         self.show_shipped(project, slug, text);
         self.probe_feature(project, slug);
     }

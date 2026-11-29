@@ -700,16 +700,6 @@ impl Gerdr {
     /// Show the tab of `stage`'s agent; one gone is forgotten, and Enter
     /// starts a new one.
     pub(crate) fn show_stage_agent(&mut self, project: &str, slug: &str, stage: Stage) {
-        let in_t3 = (self.feature(project, slug))
-            .and_then(|f| f.runs.get(&stage))
-            .is_some_and(|run| run.t3.is_some());
-        if let (true, Some(writer)) = (in_t3, self.feature_writer(project, slug)) {
-            let name = self.machine_name(writer);
-            return self.show_warning(format!("That agent runs in T3 Code on {name}"));
-        }
-        if in_t3 {
-            return self.show_t3_stage(project, slug, stage);
-        }
         let pane = self
             .feature(project, slug)
             .and_then(|f| f.runs.get(&stage)?.pane.clone());

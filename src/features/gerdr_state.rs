@@ -763,7 +763,6 @@ impl Gerdr {
                     tail.read(&pane, lines);
                 }
             }
-            Done::T3Told { thread, result } => self.t3_told(&thread, result),
             Done::Read {
                 project,
                 slug,

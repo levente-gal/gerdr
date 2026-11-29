@@ -90,6 +90,58 @@ pub fn stop_group(child: &mut Child, wait: Duration) {
     let _ = child.wait();
 }
 
+/// What `cmd` printed, run in a process group of its own, which is stopped
+/// after `limit`.
+pub(crate) fn output_within(
+    mut cmd: std::process::Command,
+    limit: Duration,
+) -> Result<std::process::Output, String> {
+    use std::os::unix::process::CommandExt;
+    let mut child = cmd
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .process_group(0)
+        .spawn()
+        .map_err(|err| {
+            let program = cmd.get_program().to_string_lossy();
+            match err.kind() {
+                std::io::ErrorKind::NotFound => format!("{program} is not installed"),
+                _ => format!("{program}: {err}"),
+            }
+        })?;
+    fn drain(
+        pipe: Option<impl std::io::Read + Send + 'static>,
+    ) -> std::thread::JoinHandle<Vec<u8>> {
+        std::thread::spawn(move || {
+            let mut buf = Vec::new();
+            if let Some(mut pipe) = pipe {
+                let _ = pipe.read_to_end(&mut buf);
+            }
+            buf
+        })
+    }
+    let stdout = drain(child.stdout.take());
+    let stderr = drain(child.stderr.take());
+    let start = Instant::now();
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) if start.elapsed() < limit => std::thread::sleep(Duration::from_millis(100)),
+            Ok(None) => {
+                stop_group(&mut child, Duration::from_secs(5));
+                return Err(format!("no answer in {}s", limit.as_secs()));
+            }
+            Err(err) => return Err(err.to_string()),
+        }
+    };
+    Ok(std::process::Output {
+        status,
+        stdout: stdout.join().unwrap_or_default(),
+        stderr: stderr.join().unwrap_or_default(),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

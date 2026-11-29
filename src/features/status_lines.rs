@@ -101,10 +101,9 @@ pub(super) struct PanelState<'a> {
     pub(super) sandbox_lan: Option<crate::sandbox_lan::LanSeen>,
 }
 
-/// What the button picking a stage's model says: T3 Code's without its
-/// provider.
+/// What the button picking a stage's model says.
 pub(super) fn model_label(picked: Option<&str>) -> String {
-    let model = picked.map_or("default", crate::integrations::t3::launch::model_name);
+    let model = picked.unwrap_or("default");
     format!("Model: {model}")
 }
 
@@ -500,7 +499,6 @@ pub(super) fn current_line(feature: &Feature, stage: Stage, state: &LineState, n
     }
     let run = feature.runs.get(&stage);
     let agent = || match run {
-        Some(run) if run.t3 == Some(feature::agents::T3Run::Draft) => "draft in T3 Code".to_owned(),
         Some(run) if run.waits_to_send() => "waiting to send".to_owned(),
         // Whose turn it is, as the agent's card says it.
         Some(run) if run.live() => match state.agent {

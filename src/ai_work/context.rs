@@ -1,8 +1,7 @@
 //! How full an agent's context is, from the end of its transcript: what its
 //! last turn sent the model, and the model's window. Claude Code says it in
 //! each answer's usage, Codex in its `token_count` events, Cursor in its
-//! chat database's root blob, OpenCode in its last answer's tokens; T3 Code
-//! isn't read.
+//! chat database's root blob, OpenCode in its last answer's tokens.
 
 use std::collections::BTreeMap;
 use std::io::{Read, Seek, SeekFrom};

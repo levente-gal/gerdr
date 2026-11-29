@@ -565,11 +565,6 @@ pub(crate) enum Done {
         removed: Vec<crate::feature_sandbox::LeftStack>,
         problems: Vec<String>,
     },
-    /// `t3 thread send` to `thread` ended.
-    T3Told {
-        thread: String,
-        result: Result<(), String>,
-    },
     /// The repositories of `project` for the commands dialog of `serial`,
     /// with what their files suggest, and the pages of its sandbox app its
     /// sandbox commands tell of, as lines.

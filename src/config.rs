@@ -33,8 +33,7 @@
 //! # The agent CLIs the AI button of a workspace starts in a new tab: the
 //! # known ones on PATH (claude, codex, cursor-agent, opencode…),
 //! # each run by its own command unless given another here ("" hides it),
-//! # and the ones added here, by name. T3 Code, once it ran here, starts
-//! # a new thread in its app in a web pane; t3 = "" hides it.
+//! # and the ones added here, by name.
 //! claude = "claude --dangerously-skip-permissions"
 //! my-agent = "my-agent --fast"
 //!
@@ -77,12 +76,6 @@
 //! notify = false
 //! # Tell when a service's command stops by itself; on by default.
 //! stopped = false
-//!
-//! [t3]
-//! # Take each newer T3 Code that gerdr reads as soon as it is out
-//! # (checked every 6 hours); false updates it only when asked. On by
-//! # default. The launcher's row turning it on or off writes this key.
-//! updates = false
 //!
 //! [terminal]
 //! # Whether each Alacritty gerdr starts reloads its config file when it
@@ -184,7 +177,6 @@ struct Config {
     /// Other machines' SSH addresses by name (see `machines`).
     machines: BTreeMap<String, Addresses>,
     services: ServicesConfig,
-    t3: T3Config,
     terminal: TerminalConfig,
     fixes: FixesConfig,
     notifications: NotificationsConfig,
@@ -211,27 +203,6 @@ struct SkillsConfig {
     source: Option<String>,
     #[serde(flatten)]
     stages: BTreeMap<crate::feature::Stage, Vec<String>>,
-}
-
-/// The `[t3]` table, as written.
-#[derive(Default, Deserialize)]
-#[serde(default, deny_unknown_fields)]
-struct T3Config {
-    updates: Option<bool>,
-}
-
-/// How T3 Code is kept up to date, from the `[t3]` table.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct T3Settings {
-    /// Whether each newer version gerdr reads is taken as soon as it is
-    /// out, instead of only when asked (see `t3_update`).
-    pub updates: bool,
-}
-
-impl Default for T3Settings {
-    fn default() -> Self {
-        Self { updates: true }
-    }
 }
 
 /// The `[terminal]` table, as written.
@@ -304,23 +275,6 @@ pub fn fixes_from_text(text: &str) -> FixesSettings {
         fresh_above: table.fresh_above.unwrap_or(default.fresh_above),
         same_below: table.same_below.unwrap_or(default.same_below),
     }
-}
-
-/// The `[t3]` settings `text` describes. What is wrong with them is
-/// `from_text`'s to say.
-pub fn t3_from_text(text: &str) -> T3Settings {
-    let table = Config::read(text, &mut Vec::new()).t3;
-    T3Settings {
-        updates: table.updates.unwrap_or(T3Settings::default().updates),
-    }
-}
-
-/// Whether `text` sets `key` of table `table` itself, whatever to.
-pub fn sets(text: &str, table: &str, key: &str) -> bool {
-    text.parse::<toml::Table>()
-        .ok()
-        .and_then(|file| file.get(table)?.get(key).cloned())
-        .is_some()
 }
 
 /// `text` with `key` of table `table` set to `value`: the table added at
@@ -830,7 +784,9 @@ impl Config {
         let mut take = |name: &str| file.remove(name);
         let (keys, apps, ui, git) = (take("keys"), take("apps"), take("ui"), take("git"));
         let (keep, inbox, agents) = (take("keep"), take("inbox"), take("agents"));
-        let (services, t3, notifications) = (take("services"), take("t3"), take("notifications"));
+        let (services, notifications) = (take("services"), take("notifications"));
+        // T3 Code is gone: its table from before is read as nothing.
+        let _ = take("t3");
         let (terminal, machines, fixes) = (take("terminal"), take("machines"), take("fixes"));
         let (skills, effort) = (take("skills"), take("effort"));
         Self {
@@ -843,7 +799,6 @@ impl Config {
             agents: table("agents", agents, problems),
             machines: table("machines", machines, problems),
             services: table("services", services, problems),
-            t3: table("t3", t3, problems),
             terminal: table("terminal", terminal, problems),
             fixes: table("fixes", fixes, problems),
             notifications: table("notifications", notifications, problems),
@@ -1050,8 +1005,6 @@ pub struct Settings {
     pub machines: BTreeMap<String, Addresses>,
     /// How the services' errors are found and told (see `services`).
     pub services: Services,
-    /// How T3 Code is kept up to date.
-    pub t3: T3Settings,
     /// How the Alacrittys gerdr starts behave.
     pub terminal: TerminalSettings,
     /// Which agent fix rounds are offered by its context.
@@ -1072,7 +1025,7 @@ pub struct Settings {
 /// the inbox reads Linear (`LINEAR_API_KEY` in the environment over the
 /// file's key), the programs whose apps keep running (see `keep`) and the
 /// agent CLI commands by name (see `cli_agents`), how the services'
-/// errors are found (see `services`) and whether T3 Code updates itself.
+/// errors are found (see `services`).
 /// What is wrong with the file is kept in the problems list under
 /// `"config"` (and logged), in place of what was there before.
 pub fn load() -> Settings {
@@ -1091,7 +1044,6 @@ pub fn load() -> Settings {
     problems.extend(found);
     let (services, service_problems) = services_from_text(&text);
     problems.extend(service_problems);
-    let t3 = t3_from_text(&text);
     let terminal = terminal_from_text(&text);
     let fixes = fixes_from_text(&text);
     let notifications = notifications_from_text(&text);
@@ -1115,7 +1067,6 @@ pub fn load() -> Settings {
         agents,
         machines,
         services,
-        t3,
         terminal,
         fixes,
         notifications,
@@ -1339,9 +1290,7 @@ const TEMPLATE: &str = "\
 # # known ones on PATH (claude, codex, cursor-agent, opencode…),
 # # each run by its own command unless given another here (\"\" hides it),
 # # and the ones added here, by name. Each runs in a new terminal tab of
-# # the workspace, in its folder, as typed at its shell. T3 Code, once it
-# # ran here, starts a new thread in its app in a web pane; t3 = \"\"
-# # hides it.
+# # the workspace, in its folder, as typed at its shell.
 # claude = \"claude --dangerously-skip-permissions\"
 # my-agent = \"my-agent --fast\"
 #
@@ -1384,12 +1333,6 @@ const TEMPLATE: &str = "\
 # notify = false
 # # Tell when a service's command stops by itself; on by default.
 # stopped = false
-#
-# [t3]
-# # Take each newer T3 Code that gerdr reads as soon as it is out
-# # (checked every 6 hours); false updates it only when asked. On by
-# # default. The launcher's row turning it on or off writes this key.
-# updates = false
 #
 # [terminal]
 # # Whether each Alacritty gerdr starts reloads its config file when it
@@ -1568,8 +1511,8 @@ impl Gerdr {
 
     /// Read the config file again and use what it says now: the keys,
     /// apps, look, git, inbox, kept apps, agents, notifications, how the
-    /// services' errors are found, whether T3 Code updates itself and
-    /// whether new terminals reload their config.
+    /// services' errors are found and whether new terminals reload their
+    /// config.
     /// What is wrong with it.
     pub fn apply_settings(&mut self) -> Vec<String> {
         self.settings.settings_modified = modified();
@@ -1622,7 +1565,6 @@ impl Gerdr {
             }
         }
         self.set_service_settings(settings.services);
-        self.t3.auto_update = settings.t3.updates;
         // Terminals read it when they start: only new ones change.
         self.settings.live_config_reload = settings.terminal.live_config_reload;
         self.settings.fixes = settings.fixes;
@@ -1763,8 +1705,6 @@ mod tests {
         assert!(services.patterns.is_error("an ERROR"));
         assert!(!services.patterns.is_error("ERROR DeprecationWarning"));
         assert!(!services.patterns.is_error("a 500 FATAL"));
-        assert!(!super::t3_from_text(&examples).updates);
-        assert!(super::t3_from_text(TEMPLATE).updates);
         assert_eq!(
             super::fixes_from_text(TEMPLATE),
             super::FixesSettings::default()
@@ -1846,63 +1786,64 @@ mod tests {
     }
 
     #[test]
-    fn t3_updates_are_on_unless_the_file_turns_them_off() {
-        use super::{T3Settings, t3_from_text};
-        assert_eq!(t3_from_text(""), T3Settings { updates: true });
-        assert!(t3_from_text("[t3]\n").updates);
-        assert!(t3_from_text("[t3]\nupdates = true\n").updates);
-        assert!(!t3_from_text("[t3]\nupdates = false\n").updates);
-        // A wrong value is told, and the default stands.
-        let text = "[t3]\nupdates = \"no\"\n";
-        assert!(t3_from_text(text).updates);
-        assert_eq!(from_text(text).5.len(), 1, "{:?}", from_text(text).5);
-        assert_eq!(from_text("[t3]\nupdate = false\n").5.len(), 1);
+    fn a_t3_table_from_before_is_read_as_nothing() {
         assert!(from_text("[t3]\nupdates = false\n").5.is_empty());
+        assert!(from_text("[agents]\nt3 = \"\"\n").5.is_empty());
     }
 
     #[test]
     fn writing_a_key_keeps_the_rest_of_the_file() {
-        use super::{sets, with_bool};
+        use super::{notifications_from_text, with_bool};
         // An existing table: its other keys and every comment stay.
         let text = "\
 # My settings.
 [ui]
 density = \"compact\"  # tight
 
-[t3]
+[notifications]
 # Off while on the train.
-updates = true
+enabled = true
 other = 1
 ";
-        let out = with_bool(text, "t3", "updates", false).unwrap();
-        assert_eq!(out, text.replace("updates = true", "updates = false"));
+        let out = with_bool(text, "notifications", "enabled", false).unwrap();
+        assert_eq!(out, text.replace("enabled = true", "enabled = false"));
         // A missing table: added at the end, after the comments the file
         // ends with.
-        let text =
-            "# My settings.\n[ui]\ndensity = \"compact\" # tight\n\n# [t3]\n# updates = false\n";
-        let out = with_bool(text, "t3", "updates", false).unwrap();
-        assert_eq!(out, format!("{text}\n[t3]\nupdates = false\n"));
-        assert!(!sets(text, "t3", "updates") && sets(&out, "t3", "updates"));
-        assert!(!super::t3_from_text(&out).updates);
+        let text = "# My settings.\n[ui]\ndensity = \"compact\" # tight\n\n# [notifications]\n# enabled = false\n";
+        let out = with_bool(text, "notifications", "enabled", false).unwrap();
+        assert_eq!(out, format!("{text}\n[notifications]\nenabled = false\n"));
+        assert!(!notifications_from_text(&out).enabled);
         assert_eq!(from_text(&out).2.density, Density::Compact);
         // The template: still all its comments, then the key.
-        let out = with_bool(TEMPLATE, "t3", "updates", true).unwrap();
+        let out = with_bool(TEMPLATE, "notifications", "enabled", true).unwrap();
         assert!(out.starts_with(TEMPLATE), "{out}");
-        assert!(out.ends_with("\n[t3]\nupdates = true\n"), "{out}");
+        assert!(
+            out.ends_with("\n[notifications]\nenabled = true\n"),
+            "{out}"
+        );
         assert!(from_text(&out).5.is_empty());
         // An empty file, one of tables only.
         assert_eq!(
-            with_bool("", "t3", "updates", false).unwrap(),
-            "[t3]\nupdates = false\n"
+            with_bool("", "notifications", "enabled", false).unwrap(),
+            "[notifications]\nenabled = false\n"
         );
-        let out = with_bool("[ui]\nneeds_you = false\n", "t3", "updates", true).unwrap();
-        assert_eq!(out, "[ui]\nneeds_you = false\n\n[t3]\nupdates = true\n");
+        let out = with_bool(
+            "[ui]\nneeds_you = false\n",
+            "notifications",
+            "enabled",
+            true,
+        )
+        .unwrap();
+        assert_eq!(
+            out,
+            "[ui]\nneeds_you = false\n\n[notifications]\nenabled = true\n"
+        );
         // A table without the key, written inline: the key joins it.
-        let out = with_bool("t3 = { }\n", "t3", "updates", false).unwrap();
-        assert!(!super::t3_from_text(&out).updates, "{out}");
+        let out = with_bool("notifications = { }\n", "notifications", "enabled", false).unwrap();
+        assert!(!notifications_from_text(&out).enabled, "{out}");
         // What can't be written says why.
-        assert!(with_bool("t3 = 1\n", "t3", "updates", false).is_err());
-        assert!(with_bool("[t3\n", "t3", "updates", false).is_err());
+        assert!(with_bool("notifications = 1\n", "notifications", "enabled", false).is_err());
+        assert!(with_bool("[notifications\n", "notifications", "enabled", false).is_err());
     }
 
     #[test]

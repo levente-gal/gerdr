@@ -1,6 +1,5 @@
 //! The background tasks gerdr follows, for the footer and its tasks panel
-//! (see `chrome::footer`): T3 Code's server and its update checks, the
-//! git operations running in the repositories, and the apps projects keep
+//! (see `chrome::footer`): the git operations running in the repositories, and the apps projects keep
 //! running (see `keep`). Gathered anew for each frame from what gerdr
 //! knows already; what reads files (the apps kept) is looked at every
 //! `KEPT_EVERY`.
@@ -20,9 +19,7 @@ use crate::{
     chrome::{self, Dot, FooterHit, FooterView, TaskView, TasksHit, TasksView},
     git_ops, keep,
     key_table::{self, Binding, alias},
-    launch,
     menu::MenuAction,
-    t3_server,
     tooltip::Tooltip,
 };
 
@@ -41,8 +38,8 @@ pub struct Task {
 }
 
 impl Task {
-    /// Whether it runs: what is only offered (T3 Code's server stopped,
-    /// to start) isn't counted nor shown in the footer.
+    /// Whether it runs: what is only offered isn't counted nor shown in
+    /// the footer.
     pub fn runs(&self) -> bool {
         self.dot != Dot::Idle
     }
@@ -397,133 +394,15 @@ impl Gerdr {
         }
     }
 
-    /// Look again at what reads files: the apps kept, T3 Code's server
-    /// gerdr started and its log.
+    /// Look again at what reads files: the apps kept.
     pub fn look_at_kept(&mut self) {
-        self.t3_started = t3_server::started();
-        self.settings.t3_log = launch::log_path(t3_server::LOG).exists();
         self.keep.look_at_kept(&self.projects.projects);
         self.keep.phone = crate::phone_devices::look();
     }
 
-    /// T3 Code's server and its update check, as tasks: none if T3 Code
-    /// never ran here.
-    fn t3_tasks(&self) -> Vec<Task> {
-        let started = self.t3_started.clone();
-        if self.t3.home.is_none() && started.is_none() {
-            return Vec::new();
-        }
-        let mut tasks = Vec::new();
-        let log = launch::log_path(t3_server::LOG);
-        let has_log = self.settings.t3_log;
-        let server = self.t3.server.as_ref().filter(|_| self.t3.alive);
-        let task = if self.t3.stopping {
-            Task {
-                title: "T3 Code server".to_owned(),
-                chip: "T3 Code stopping".to_owned(),
-                detail: "Stopping…".to_owned(),
-                dot: Dot::Working,
-                actions: Vec::new(),
-            }
-        } else if let Some(server) = server {
-            let mut detail = Vec::new();
-            if let Some(version) = &server.version {
-                detail.push(version.clone());
-            }
-            detail.push(server.origin.clone());
-            match &started {
-                Some(started) => detail.push(format!(
-                    "up {}",
-                    uptime(crate::clock::now_secs().saturating_sub(started.at))
-                )),
-                None => detail.push("started outside gerdr".to_owned()),
-            }
-            let mut actions = vec![
-                ("Open", MenuAction::OpenT3),
-                ("Restart", MenuAction::RestartT3),
-                ("Stop", MenuAction::StopT3),
-            ];
-            if started.is_some() && has_log {
-                actions.push(("Log", MenuAction::ShowLog(log.clone())));
-            }
-            // This version's app didn't take a workspace's project filter
-            // (see `t3_unscoped`): kept in sight until another runs.
-            let broken = self
-                .t3
-                .unscoped_in
-                .as_ref()
-                .filter(|(version, _)| *version == server.version);
-            if let Some((_, reason)) = broken {
-                let why = crate::t3_agents::unscoped_words(reason);
-                detail.insert(0, format!("Project filter broken: {why}"));
-                actions.push(("gerdr log", MenuAction::OpenLog));
-            }
-            Task {
-                title: "T3 Code server".to_owned(),
-                chip: if broken.is_some() {
-                    "T3 Code: filter broken".to_owned()
-                } else {
-                    "T3 Code".to_owned()
-                },
-                detail: detail.join(" · "),
-                dot: if broken.is_some() {
-                    Dot::Failed
-                } else {
-                    Dot::Done
-                },
-                actions,
-            }
-        } else if started.is_some() || self.t3.started_at.is_some() {
-            Task {
-                title: "T3 Code server".to_owned(),
-                chip: "T3 Code starting".to_owned(),
-                detail: "Starting…".to_owned(),
-                dot: Dot::Working,
-                actions: vec![
-                    ("Stop", MenuAction::StopT3),
-                    ("Log", MenuAction::ShowLog(log.clone())),
-                ],
-            }
-        } else {
-            let mut actions = vec![("Start", MenuAction::StartT3)];
-            if has_log {
-                actions.push(("Log", MenuAction::ShowLog(log.clone())));
-            }
-            Task {
-                title: "T3 Code server".to_owned(),
-                chip: "T3 Code stopped".to_owned(),
-                detail: "Not running".to_owned(),
-                dot: Dot::Idle,
-                actions,
-            }
-        };
-        tasks.push(task);
-        if self.t3.checking {
-            tasks.push(Task {
-                title: "T3 Code update".to_owned(),
-                chip: "Checking T3 Code".to_owned(),
-                detail: "Looking for a newer version gerdr reads".to_owned(),
-                dot: Dot::Working,
-                actions: Vec::new(),
-            });
-        } else if let Some(version) = &self.t3.restart_at {
-            let busy = self.t3.busy();
-            let threads = if busy == 1 { "thread" } else { "threads" };
-            tasks.push(Task {
-                title: format!("T3 Code {version} waits to start"),
-                chip: format!("T3 Code {version} waits"),
-                detail: format!("Restarts once {busy} {threads} are done"),
-                dot: Dot::Blocked,
-                actions: vec![("Restart now", MenuAction::RestartT3)],
-            });
-        }
-        tasks
-    }
-
     /// Every task running in the background, in the footer's order.
     pub fn tasks(&self) -> Vec<Task> {
-        let mut tasks = self.t3_tasks();
-        tasks.extend(git_tasks(&git_ops::turns()));
+        let mut tasks = git_tasks(&git_ops::turns());
         tasks.extend(import_task(crate::profile_import::importing()));
         tasks.extend(kept_tasks(&self.keep.kept));
         tasks.extend(self.feature_tasks());
@@ -737,11 +616,7 @@ impl Gerdr {
                 // What opens elsewhere closes the panel.
                 if matches!(
                     action,
-                    MenuAction::OpenT3
-                        | MenuAction::ShowLog(_)
-                        | MenuAction::SetupLog(..)
-                        | MenuAction::Repos
-                        | MenuAction::OpenMachines(_)
+                    MenuAction::SetupLog(..) | MenuAction::Repos | MenuAction::OpenMachines(_)
                 ) {
                     self.close_tasks();
                 }
