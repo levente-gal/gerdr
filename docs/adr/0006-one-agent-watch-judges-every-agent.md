@@ -1,4 +1,4 @@
-# 0005: One agent watch judges every agent
+# 0006: One agent watch judges every agent
 
 ## Context
 
