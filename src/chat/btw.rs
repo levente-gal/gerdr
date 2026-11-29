@@ -454,7 +454,9 @@ pub fn note_own(sides: &mut [Side], heard: Option<&AgentSession>) {
     let Some(now) = heard else {
         return;
     };
-    let going = (sides.iter_mut()).find(|s| s.going() && s.session.is_some());
+    // Another agent started in the pane meanwhile: its session isn't one.
+    let going = (sides.iter_mut())
+        .find(|s| s.going() && s.session.as_ref().is_some_and(|s| s.agent == now.agent));
     if let Some(side) = going.filter(|s| s.session.as_ref() != Some(now) && !s.own.contains(now)) {
         side.own.push(now.clone());
     }
@@ -810,6 +812,13 @@ mod tests {
         note_own(&mut sides, session("btw").as_ref());
         note_own(&mut sides, session("main").as_ref());
         assert_eq!(sides[0].own, vec![session("btw").unwrap()]);
+        // Another agent started in the pane meanwhile: its session isn't.
+        let opencode = AgentSession {
+            agent: "opencode".into(),
+            ..session("oc").unwrap()
+        };
+        note_own(&mut sides, Some(&opencode));
+        assert_eq!(sides[0].own.len(), 1);
         // Answered, it still does until the next turn: no new session.
         sides[0].state = SideState::Answered;
         note_own(&mut sides, session("other").as_ref());
