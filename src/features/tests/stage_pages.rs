@@ -3096,11 +3096,12 @@ fn a_pushed_bases_ci_shows_on_ship_with_its_failed_runs_to_run_again() {
     );
 }
 
-/// Skills its stages name that their agents lack show first on Discover's
-/// page, in the warning colour, with the button installing them, and so
-/// does a machine they weren't checked on; other pages don't say.
+/// Skills its stages name that their agents lack show first on the page of
+/// the stage it is at, in the warning colour, with the button installing
+/// them, and so does a machine they weren't checked on; other pages don't
+/// say. A feature from a brief, past Discover, is told on Plan's.
 #[test]
-fn discover_warns_of_missing_skills_with_a_button_to_install_them() {
+fn the_stage_at_warns_of_missing_skills_with_a_button_to_install_them() {
     use crate::feature::skills::Missing;
     let f = feature("s", vec![repo("api", true)], 0);
     let mut probe = probe(None);
@@ -3150,6 +3151,11 @@ fn discover_warns_of_missing_skills_with_a_button_to_install_them() {
     // All installed: neither card nor button.
     let none = page_actions(&f, Stage::Discover, RowCtx::default());
     assert!(!none.iter().any(|(_, o)| *o == PanelOutcome::InstallSkills));
+    let briefed = feature("s", vec![repo("api", true)], 1);
+    let actions = page_actions(&briefed, Stage::Plan, ctx);
+    assert!(actions.iter().any(|(_, o)| *o == PanelOutcome::InstallSkills));
+    let plan = stage_page(&briefed, Stage::Plan, &state, &actions, 2_000);
+    assert!(matches!(&plan.sections[0], PageSection::File { name, .. } if name == "Skills"));
 }
 
 /// A done feature's Ship page offers its retro, then its review once it is

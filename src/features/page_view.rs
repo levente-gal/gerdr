@@ -428,8 +428,9 @@ pub(super) fn stage_page(
             .map_or(0, |i| i + 1);
         sections.splice(at..at, own);
     }
-    // The first page says what the agents lack, at its top, before they start.
-    if stage == Stage::Discover {
+    // The page of the stage it is at says what the agents of the stages
+    // still to run lack, at its top.
+    if feature.current() == Some(stage) {
         let checked = state.probe.map(|p| &p.skills);
         sections.splice(0..0, checked.and_then(|c| skills_card(c, actions)));
     }

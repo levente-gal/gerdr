@@ -210,10 +210,10 @@ impl Gerdr {
             probed.fetch_at = Some(now);
         }
         let data = store::dir(None, project, slug);
-        // The first page tells the skills missing, while it is the stage at.
-        // Past it, another machine is asked once since start: the prompts
-        // of its stages name the skills it has.
-        let at_discover = feature.current() == Some(Stage::Discover);
+        // The page of the stage it is at tells the skills its stages still
+        // to run lack, here. Another machine is asked once since start: the
+        // prompts of its stages name the skills it has.
+        let at_stage = feature.current().is_some();
         let known = &self.features.skills_there;
         let unknown = |ask: &feature::skills::Ask| match &ask.on {
             feature::skills::On::There(remote, _) => (crate::integrations::by_command(&ask.base)
@@ -224,7 +224,7 @@ impl Gerdr {
         let skill_asks = match feature.writer {
             Some(_) => Vec::new(),
             None => (self.skill_asks(&feature).into_iter())
-                .filter(|ask| at_discover || unknown(ask))
+                .filter(|ask| at_stage || unknown(ask))
                 .collect(),
         };
         let (project, slug) = (project.to_owned(), slug.to_owned());
@@ -269,6 +269,13 @@ impl Gerdr {
             return self.show_notice("Its stages' skills are installed".to_owned());
         }
         let lines = feature::skills::install_lines(&self.settings.skills.source, &missing);
+        self.type_install_lines(lines);
+    }
+
+    /// Run the skills' install `lines`, each in a new tab of the shown
+    /// workspace typed at its shell, so what runs shows; on the clipboard
+    /// with no workspace.
+    pub(crate) fn type_install_lines(&mut self, lines: Vec<String>) {
         if self.workspace().is_none() {
             self.copy_text(lines.join("\n"));
             let text = "No workspace to install the skills in: its commands are on the clipboard";

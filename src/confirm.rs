@@ -136,6 +136,10 @@ pub enum Then {
     FileRun(u64),
     /// Make a project run's proposals one new feature.
     RunFeature(u64),
+    /// Start a project run of this kind without the skills it names.
+    StartRun(crate::features::project_run::RunKind),
+    /// Install the skills a project run names, by these lines.
+    InstallSkills(Vec<String>),
     /// Submit this project's pull request review to GitHub as `event` (see
     /// `pr_post`).
     SubmitReview {
@@ -270,6 +274,8 @@ impl Then {
                 | Then::RetroFeature { .. }
                 | Then::FileRun(_)
                 | Then::RunFeature(_)
+                | Then::StartRun(_)
+                | Then::InstallSkills(_)
                 | Then::SubmitReview { .. }
                 | Then::PushPr { .. }
                 | Then::FixHere { .. }
@@ -999,6 +1005,8 @@ impl Gerdr {
             Then::RetroFeature { project, slug } => self.retro_feature(&project, &slug),
             Then::FileRun(id) => self.file_run(id),
             Then::RunFeature(id) => self.run_feature(id),
+            Then::StartRun(kind) => self.start_run_without_skills(kind),
+            Then::InstallSkills(lines) => self.type_install_lines(lines),
             Then::SubmitReview {
                 project,
                 slug,

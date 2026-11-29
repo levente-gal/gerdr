@@ -193,7 +193,8 @@ pub struct RowCtx {
     /// the Build agent's chat comes back to commit them, Build locked or not.
     pub dirty: bool,
     /// Skills its stages name aren't installed for their agents, as last
-    /// probed (`Probe::skills`): Discover's page offers to install them.
+    /// probed (`Probe::skills`): the page of the stage it is at offers to
+    /// install them.
     pub skills_missing: bool,
     /// Its project's `retro` isn't off: a done feature's Ship page offers
     /// its retro.

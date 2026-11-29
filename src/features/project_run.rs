@@ -65,6 +65,14 @@ impl RunKind {
         }
     }
 
+    /// The skills its agent is told to use, where installed.
+    fn skills(self) -> Vec<String> {
+        match self {
+            RunKind::Retro => Vec::new(),
+            RunKind::Architecture => vec!["codebase-design".to_owned()],
+        }
+    }
+
     /// The Features menu's row that reviews its last proposals.
     fn review_label(self) -> &'static str {
         match self {
@@ -516,6 +524,56 @@ impl Gerdr {
     /// folder made (for a retro across features, the team's records since
     /// the last one read), then its agent.
     pub(crate) fn start_run(&mut self, kind: RunKind) {
+        if !self.ask_run_skills(kind) {
+            self.start_run_without_skills(kind);
+        }
+    }
+
+    /// Whether a run of `kind` names skills not installed for its agent
+    /// here, and the user is asked to install them or start without.
+    fn ask_run_skills(&mut self, kind: RunKind) -> bool {
+        let (Some(project), Some(home)) = (self.project.clone(), self.project_home()) else {
+            return false;
+        };
+        let Some(command) = self.run_command(&project) else {
+            return false;
+        };
+        let agent = crate::integrations::by_command(&command);
+        let Some(id) = agent.skills_agent() else {
+            return false;
+        };
+        let wanted = kind.skills();
+        let found = feature::skills::installed_for(agent, &home, &wanted);
+        let names: Vec<String> = (wanted.into_iter())
+            .filter(|n| !found.contains(n))
+            .collect();
+        if names.is_empty() {
+            return false;
+        }
+        let missing = feature::skills::Missing {
+            agent: agent.label().to_owned(),
+            id,
+            names,
+            there: None,
+        };
+        let lines = feature::skills::install_lines(&self.settings.skills.source, &[missing]);
+        let listed = kind.skills().join(", ");
+        self.ask_or(
+            format!("Install {listed} for {}?", agent.label()),
+            format!(
+                "The {} tells its agent to use {listed} when installed. Install runs \
+                 `npx skills add` in a new tab: start it again once that is done.",
+                kind.what().to_lowercase()
+            ),
+            Some(("Start without", crate::confirm::Then::StartRun(kind))),
+            "Install",
+            crate::confirm::Then::InstallSkills(lines),
+        );
+        true
+    }
+
+    /// Start a run of `kind` as `start_run` does, not asking for its skills.
+    pub(crate) fn start_run_without_skills(&mut self, kind: RunKind) {
         let Some(project) = self.project.clone() else {
             return;
         };
@@ -594,7 +652,7 @@ impl Gerdr {
         let template = match run.kind {
             RunKind::Retro => "retro-across",
             RunKind::Architecture => {
-                let wanted = ["codebase-design".to_owned()];
+                let wanted = run.kind.skills();
                 let agent = crate::integrations::by_command(&command);
                 let skills = feature::skills::installed_for(agent, &run.home, &wanted);
                 vars.insert("skills".into(), feature::skills::listed(&skills));
