@@ -28,7 +28,7 @@ use crate::{
         zst,
     },
     chrome::{self, StatsColumn, StatsFocus, StatsHit, StatsRow, StatsView},
-    clock::ago,
+    sys::clock::ago,
     features::Done,
     input::Overlay,
     key_table::{self, Binding, alias},
@@ -1691,10 +1691,10 @@ impl Gerdr {
             building: view.building || filling,
             ..view
         }));
-        panel.settle(panel.selected, true, page, crate::clock::now_secs());
+        panel.settle(panel.selected, true, page, crate::sys::clock::now_secs());
         // Enter pressed while they were to come acts on them now.
         if std::mem::take(&mut panel.enter_queued)
-            && let Some(outcome) = panel.drill(crate::clock::now_secs())
+            && let Some(outcome) = panel.drill(crate::sys::clock::now_secs())
         {
             self.apply_ai_stats(outcome);
         }
@@ -1711,7 +1711,7 @@ impl Gerdr {
             self.overlays
                 .ai_stats
                 .as_ref()?
-                .view(crate::clock::now_secs()),
+                .view(crate::sys::clock::now_secs()),
         )
     }
 
@@ -1725,7 +1725,7 @@ impl Gerdr {
     ) -> Option<Outcome> {
         let page = self.ai_stats_page();
         let panel = self.overlays.ai_stats.as_mut()?;
-        panel.key(mods, sym, typed, page, crate::clock::now_secs())
+        panel.key(mods, sym, typed, page, crate::sys::clock::now_secs())
     }
 
     /// Do what the panel asked.
@@ -1899,7 +1899,7 @@ impl Gerdr {
             Some(hit) => {
                 let page = self.ai_stats_page();
                 let panel = self.overlays.ai_stats.as_mut();
-                panel.and_then(|panel| panel.click(hit, page, crate::clock::now_secs()))
+                panel.and_then(|panel| panel.click(hit, page, crate::sys::clock::now_secs()))
             }
             None => match self.toast_press(pos) {
                 Some(ToastHit::Action(action)) => {
@@ -1920,7 +1920,7 @@ impl Gerdr {
     pub(crate) fn ai_stats_hover(&mut self, pos: Point<f64, Logical>) -> Option<Tooltip> {
         let size = self.output_size();
         let panel = self.overlays.ai_stats.as_mut()?;
-        panel.hover_at(pos, size, crate::clock::now_secs())
+        panel.hover_at(pos, size, crate::sys::clock::now_secs())
     }
 
     /// Whether a control of the panel is at `pos`: the pointer is a hand
@@ -1928,7 +1928,7 @@ impl Gerdr {
     pub(crate) fn ai_stats_control_at(&self, pos: Point<f64, Logical>) -> bool {
         let size = self.output_size();
         (self.overlays.ai_stats.as_ref())
-            .is_some_and(|panel| panel.control_at(pos, size, crate::clock::now_secs()))
+            .is_some_and(|panel| panel.control_at(pos, size, crate::sys::clock::now_secs()))
     }
 
     /// The wheel or the touchpad moved the panel's list.
@@ -1939,7 +1939,7 @@ impl Gerdr {
         let rows = self.motion_rows(motion, chrome::stats_row() as f64);
         let page = self.ai_stats_page();
         if let Some(panel) = self.overlays.ai_stats.as_mut() {
-            panel.scroll_by(rows, page, crate::clock::now_secs());
+            panel.scroll_by(rows, page, crate::sys::clock::now_secs());
         }
     }
 
@@ -1948,7 +1948,7 @@ impl Gerdr {
     pub(crate) fn ai_stats_scroll_to(&mut self, pos: f64) {
         let page = self.ai_stats_page();
         if let Some(panel) = self.overlays.ai_stats.as_mut() {
-            panel.scroll_to(pos, page, crate::clock::now_secs());
+            panel.scroll_to(pos, page, crate::sys::clock::now_secs());
         }
     }
 

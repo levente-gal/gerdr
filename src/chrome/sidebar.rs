@@ -46,7 +46,7 @@ use crate::ci::{CiState, Group};
 use crate::cursor_agents::CursorChat;
 use crate::git::{Change, GitStatus, Worktree};
 use crate::herdr::{AgentInfo, AgentStatus, PaneState};
-use crate::paths::{repo_root, short_path, tidy_title};
+use crate::sys::paths::{repo_root, short_path, tidy_title};
 use crate::text_field::Line;
 use smithay::backend::renderer::element::memory::MemoryRenderBuffer;
 use smithay::utils::{Logical, Point, Rectangle, Size};

@@ -1145,7 +1145,7 @@ fn all_features() -> Value {
         "features": features,
         "agents": others,
         "problems": problems,
-        "now": crate::clock::now_secs(),
+        "now": crate::sys::clock::now_secs(),
     })
 }
 
@@ -1327,7 +1327,7 @@ fn feature_page(project: &str, slug: &str, stage: Option<usize>) -> Reply {
     );
     page["page"] = shown;
     page["offer"] = offer;
-    page["now"] = crate::clock::now_secs().into();
+    page["now"] = crate::sys::clock::now_secs().into();
     Reply::json(&page)
 }
 

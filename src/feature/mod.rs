@@ -1946,7 +1946,7 @@ impl PerProject<String> {
 }
 
 /// The Unix second now, as the feature code reads it (`clock::now_secs`).
-pub use crate::clock::now_secs as now;
+pub use crate::sys::clock::now_secs as now;
 
 #[cfg(test)]
 pub(crate) mod tests {

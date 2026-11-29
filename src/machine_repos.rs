@@ -254,7 +254,7 @@ impl Look {
 /// `path` with `home` as `~`.
 fn tilde(path: &str, home: &str) -> String {
     // An empty home is one not known: every path would be under it.
-    crate::paths::tilde(Path::new(path), (!home.is_empty()).then(|| Path::new(home)))
+    crate::sys::paths::tilde(Path::new(path), (!home.is_empty()).then(|| Path::new(home)))
 }
 
 impl Gerdr {

@@ -99,7 +99,7 @@ impl CheckoutDialog {
             branch: wt.name(),
             worktree: wt.path,
             main_name,
-            main_folder: crate::paths::folder_name(main),
+            main_folder: crate::sys::paths::folder_name(main),
             files,
             clashes: git::clashes(main, &paths),
             selected: BRING,
@@ -181,7 +181,7 @@ impl CheckoutDialog {
         CheckoutView {
             branch: self.branch.clone(),
             main: self.main_folder.clone(),
-            worktree: crate::paths::folder_name(&self.worktree),
+            worktree: crate::sys::paths::folder_name(&self.worktree),
             rows,
             can_bring: self.can_bring(),
             selected: self.selected,

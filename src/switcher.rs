@@ -54,7 +54,7 @@ use crate::{
     integrations::{self, PickedFor},
     key_table::{self, Binding, alias},
     launch::{self, Place},
-    paths::tilde,
+    sys::paths::tilde,
     profile_import,
     project_list::RowTops,
     projects::Project,
@@ -1548,7 +1548,7 @@ impl Gerdr {
         }
         let detail = match &phone.server {
             None => "the phone view is stopped".to_owned(),
-            Some(_) => match self.keep.phone.task(crate::clock::now_secs()) {
+            Some(_) => match self.keep.phone.task(crate::sys::clock::now_secs()) {
                 Some(task) => task.detail,
                 None => String::new(),
             },
@@ -1620,7 +1620,7 @@ impl Gerdr {
             let Some((step, done)) = undoable else {
                 continue;
             };
-            let when = crate::clock::ago(now, done.at);
+            let when = crate::sys::clock::ago(now, done.at);
             let title = &feature.title;
             let (label, detail) = match (step, feature.status) {
                 (AfterStep::Close, _) => (

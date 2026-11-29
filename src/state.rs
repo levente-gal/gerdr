@@ -427,15 +427,15 @@ pub struct CursorWatch {
 pub struct Notices {
     /// gerdr's connection to the host's notification daemon; `None` without
     /// a session bus.
-    pub notifier: Option<notify::Notifier>,
+    pub notifier: Option<sys::notify::Notifier>,
     /// The host's xdg-activation for gerdr's window, made at the first
     /// notification click; `None` until then or on a host without it.
-    pub activation: Option<activate::Activation>,
+    pub activation: Option<sys::activate::Activation>,
     /// gerdr's own window has the host's keyboard focus.
     pub host_focused: bool,
     /// The host's word on whether the user is away; `None` on a host that
     /// can't tell (see `host_idle`).
-    pub idle: Option<crate::host_idle::HostIdle>,
+    pub idle: Option<crate::sys::host_idle::HostIdle>,
     /// When a key or the pointer last came to gerdr: whether the user is
     /// away, on a host that can't tell.
     pub last_input: Option<Instant>,
@@ -447,7 +447,7 @@ pub struct Notices {
     /// `push_phone`).
     pub held: Vec<(crate::web_push::Note, Instant)>,
     /// Brings the clipboard's text read for a paste back (see `clipboard`).
-    pub paste: Option<channel::Sender<crate::clipboard::Pasted>>,
+    pub paste: Option<channel::Sender<crate::sys::clipboard::Pasted>>,
     /// The text copied from one of gerdr's own text fields, while gerdr
     /// owns the clipboard with it (see `clipboard`).
     pub copied: Option<String>,

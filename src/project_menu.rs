@@ -33,7 +33,7 @@ use crate::{
     fuzzy, home_dir, hooks,
     input::Overlay,
     key_table::{self, Binding, alias},
-    paths::{display, tilde},
+    sys::paths::{display, tilde},
     project_list::{self, PATH_CHARS, RowTops},
     scroll::{Bounds, Motion, Scroll},
     text_field::{Edit, Line, TextField},

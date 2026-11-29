@@ -63,7 +63,7 @@ use serde::{Deserialize, Serialize};
 use super::{Feature, PerProject, now, patch, setup::minutes};
 use crate::desktop::shell_quote;
 use crate::git_ops::{self, Reach};
-use crate::process::kill_group;
+use crate::sys::process::kill_group;
 
 /// The checks' key for the feature folder as a whole.
 pub const FEATURE_KEY: &str = "_feature";

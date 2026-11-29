@@ -25,7 +25,7 @@ use crate::{
     Gerdr, cursor_agents,
     herdr::runtime_dir,
     home_dir, launch,
-    process::{self, Process},
+    sys::process::{self, Process},
     toast::Level,
 };
 

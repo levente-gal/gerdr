@@ -1950,7 +1950,7 @@ pub(crate) fn run_gh(gh: &str, dir: &Path, args: &[&str]) -> Result<String, Stri
         .env("GH_PROMPT_DISABLED", "1")
         .env("GH_NO_UPDATE_NOTIFIER", "1")
         .env("NO_COLOR", "1");
-    let out = crate::process::output_within(command, GH_TIMEOUT).map_err(|err| match err {
+    let out = crate::sys::process::output_within(command, GH_TIMEOUT).map_err(|err| match err {
         missing if missing.starts_with("gh ") => missing,
         err => format!("gh {what}: {err}"),
     })?;

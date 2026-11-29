@@ -33,7 +33,7 @@ use crate::{
     Gerdr,
     chrome::{self, BarStatus, RestartHit, RestartRow, RestartView},
     feature_sandbox::SandboxLine,
-    home_dir, paths,
+    home_dir, sys::paths,
     projects::{Captured, RestartChoice},
 };
 

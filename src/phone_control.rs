@@ -23,7 +23,7 @@ use smithay::reexports::calloop::{
 use crate::{
     Gerdr,
     features::PhoneAct,
-    host_idle,
+    sys::host_idle,
     web_push::{Note, Pusher},
 };
 

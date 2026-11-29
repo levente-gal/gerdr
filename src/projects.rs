@@ -1418,7 +1418,7 @@ pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
 /// What it did goes to the problems list (see `problems`): the user may
 /// want what was in it.
 pub(crate) fn set_aside(path: &Path) -> bool {
-    let bad = bad_name(path, crate::clock::now_secs());
+    let bad = bad_name(path, crate::sys::clock::now_secs());
     match std::fs::rename(path, &bad) {
         Ok(()) => {
             let name = bad.file_name().unwrap_or_default().to_string_lossy();
@@ -1917,7 +1917,7 @@ pub fn migrate(
     let workspaces = from_live
         .or_else(|| session_json.map(saved_records))
         .filter(|records| !records.is_empty())?;
-    let now = crate::clock::now_secs();
+    let now = crate::sys::clock::now_secs();
     Some(Project {
         id: LEGACY.to_owned(),
         name: LEGACY.to_owned(),
@@ -3396,9 +3396,9 @@ MISE_VERSION=x\0MISE_PYTHON_VERSION=3.12=rc\0HOME=/home/me\0garbage\0";
             (90 * 86400, "3mo ago"),
         ];
         for (secs, text) in cases {
-            assert_eq!(crate::clock::ago(now, now - secs), text, "{secs}s");
+            assert_eq!(crate::sys::clock::ago(now, now - secs), text, "{secs}s");
         }
-        assert_eq!(crate::clock::ago(now, now + 500), "just now");
+        assert_eq!(crate::sys::clock::ago(now, now + 500), "just now");
     }
 
     #[test]

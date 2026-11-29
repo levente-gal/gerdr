@@ -1105,7 +1105,7 @@ impl Gerdr {
             crate::feature::setup::cleanup_log_path(&feature::store::dir(None, project, slug));
         self.show_warning(format!(
             "Cleanup of \u{201c}{title}\u{201d} failed: {failed}; its output is in {}",
-            crate::paths::display(&log, crate::home_dir().as_deref(), 60)
+            crate::sys::paths::display(&log, crate::home_dir().as_deref(), 60)
         ));
     }
 

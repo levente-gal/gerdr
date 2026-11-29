@@ -313,7 +313,7 @@ impl Gerdr {
             .session
             .pane_state(pane_id)
             .and_then(|p| p.cwd.as_deref()))
-        .map(|cwd| crate::paths::tilde(cwd, crate::home_dir().as_deref()))
+        .map(|cwd| crate::sys::paths::tilde(cwd, crate::home_dir().as_deref()))
         .unwrap_or(content.label)
     }
 

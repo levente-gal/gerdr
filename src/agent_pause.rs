@@ -23,7 +23,7 @@ use crate::{
     chrome::Dot,
     herdr::{self, Herdr},
     menu::MenuAction,
-    process::{self, Process},
+    sys::process::{self, Process},
     project_lock,
     tasks::Task,
     toast::Level,

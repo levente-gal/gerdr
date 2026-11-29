@@ -704,7 +704,7 @@ fn detail_view(item: &InboxItem, actions: &[ItemAction], now: u64) -> InboxDetai
         } => {
             field("Status", chrome::status_meaning(*status).to_owned());
             if let Some(age) = item.age {
-                field("For", crate::clock::age(age));
+                field("For", crate::sys::clock::age(age));
             }
             if let Some(model) = model {
                 field("Model", model.clone());
@@ -821,7 +821,7 @@ fn detail_view(item: &InboxItem, actions: &[ItemAction], now: u64) -> InboxDetai
                 "Workspace",
                 workspace.clone().unwrap_or_else(|| "None".to_owned()),
             );
-            field("Written", crate::clock::ago(now, *created));
+            field("Written", crate::sys::clock::ago(now, *created));
             block_title = Some("Todo".to_owned());
             block = text.lines().map(str::to_owned).collect();
         }
@@ -831,7 +831,7 @@ fn detail_view(item: &InboxItem, actions: &[ItemAction], now: u64) -> InboxDetai
                 "Due",
                 match since {
                     0 => "now: it never ran".to_owned(),
-                    at => crate::clock::ago(now, *at),
+                    at => crate::sys::clock::ago(now, *at),
                 },
             );
             field("Every", format!("{every} days"));
@@ -863,9 +863,9 @@ fn detail_view(item: &InboxItem, actions: &[ItemAction], now: u64) -> InboxDetai
             // Both as the same kind of "ago".
             if let Some(age) = item.age {
                 let last = now.saturating_sub(age.as_secs());
-                field("Last", crate::clock::ago(now, last));
+                field("Last", crate::sys::clock::ago(now, last));
             }
-            field("First", crate::clock::ago(now, *first));
+            field("First", crate::sys::clock::ago(now, *first));
             if !lines.is_empty() {
                 let title = if *stopped { "Last output" } else { "Output" };
                 block_title = Some(title.to_owned());
@@ -921,7 +921,7 @@ fn detail_view(item: &InboxItem, actions: &[ItemAction], now: u64) -> InboxDetai
                 K::PrEnded { merged: true } => ("Merged", "Enter opens the review to finish it"),
                 K::PrEnded { merged: false } => ("Closed", "Enter opens the review to finish it"),
             };
-            field(when, crate::clock::ago(now, *since));
+            field(when, crate::sys::clock::ago(now, *since));
             field("Next", next.to_owned());
         }
     }
@@ -2212,7 +2212,7 @@ impl Panel {
                         subtitle,
                         icon: item.icon(),
                         tone: item.tone,
-                        age: item.age.map(crate::clock::age).unwrap_or_default(),
+                        age: item.age.map(crate::sys::clock::age).unwrap_or_default(),
                         // An ignored error is listed light, as a hidden one.
                         hidden: self.show_hidden || item.section == Section::Ignored,
                         buttons,
@@ -2240,7 +2240,7 @@ impl Panel {
             let why = match triage.until {
                 Some(until) => {
                     let left = Duration::from_secs(until.saturating_sub(list.now));
-                    format!("snoozed, back in {}", crate::clock::age(left))
+                    format!("snoozed, back in {}", crate::sys::clock::age(left))
                 }
                 None => "dismissed until it changes".to_owned(),
             };

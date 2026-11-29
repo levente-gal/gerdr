@@ -150,7 +150,7 @@ pub(super) fn check_lines(
         .squash_at
         .filter(|_| feature.squash_going())
     {
-        let when = crate::clock::ago(now, at);
+        let when = crate::sys::clock::ago(now, at);
         let text = format!("Squash started {when}: done once it is merged");
         return vec![line(text, CheckTone::Note)];
     }
@@ -514,7 +514,7 @@ fn ship_repo_meta(repo: &ship::RepoCheck, stat: Option<feature::page::Stat>) -> 
 
 /// When a step ran and what it sent, for its row: "2h ago \u{b7} a1b2c3d".
 fn ran_when(done: &feature::ShipDone, now: u64) -> String {
-    let when = (done.at > 0).then(|| crate::clock::ago(now, done.at));
+    let when = (done.at > 0).then(|| crate::sys::clock::ago(now, done.at));
     let sha = (done.sha.as_deref()).map(|sha| sha.chars().take(7).collect::<String>());
     let url = done.url.as_deref().map(pr_tail);
     let parts: Vec<String> = when.into_iter().chain(sha).chain(url).collect();
@@ -974,13 +974,13 @@ pub(super) fn shipped_after_group(
                 }
                 AfterStep::Remove => "Removed the worktree and branch",
             };
-            let mut when = crate::clock::ago(now, done.at);
+            let mut when = crate::sys::clock::ago(now, done.at);
             if let Some(at) = done.undone {
                 let word = match step {
                     AfterStep::Close | AfterStep::CloseTabs => "reopened",
                     AfterStep::Remove => "restored",
                 };
-                when = format!("{when} \u{b7} {word} {}", crate::clock::ago(now, at));
+                when = format!("{when} \u{b7} {word} {}", crate::sys::clock::ago(now, at));
             }
             let button = (actions.iter()).position(|(_, o)| *o == PanelOutcome::UndoAfter(step));
             Some(chrome::ShipStepRow {
@@ -1075,10 +1075,10 @@ pub(super) fn ship_log_lines(feature: &Feature, now: u64) -> Vec<CheckLine> {
             .repo(&done.repo)
             .map_or("its base", |r| r.base.as_str());
         let said = format!("{}: {}", done.repo, done.said(&branch, base));
-        let when = (done.at > 0).then(|| crate::clock::ago(now, done.at));
+        let when = (done.at > 0).then(|| crate::sys::clock::ago(now, done.at));
         let sha = done.sha.as_deref().map(short);
         let url = done.url.as_deref().map(pr_tail);
-        let undone = (done.undone).map(|at| format!("undone {}", crate::clock::ago(now, at)));
+        let undone = (done.undone).map(|at| format!("undone {}", crate::sys::clock::ago(now, at)));
         let parts: Vec<String> = (when.into_iter())
             .chain(std::iter::once(said))
             .chain(sha)
@@ -1091,7 +1091,7 @@ pub(super) fn ship_log_lines(feature: &Feature, now: u64) -> Vec<CheckLine> {
     let updates = feature.shipping.updates.iter().map(|update| {
         let text = format!(
             "{} \u{b7} {}: {} {} \u{b7} {}",
-            crate::clock::ago(now, update.at),
+            crate::sys::clock::ago(now, update.at),
             update.repo,
             update.way.done_word(),
             update.onto,
@@ -1107,10 +1107,10 @@ pub(super) fn ship_log_lines(feature: &Feature, now: u64) -> Vec<CheckLine> {
             feature::AfterStep::Remove => "removed the worktrees",
         };
         let undone =
-            (done.undone).map(|at| format!(" \u{b7} undone {}", crate::clock::ago(now, at)));
+            (done.undone).map(|at| format!(" \u{b7} undone {}", crate::sys::clock::ago(now, at)));
         let text = format!(
             "{} \u{b7} {said}{}",
-            crate::clock::ago(now, done.at),
+            crate::sys::clock::ago(now, done.at),
             undone.unwrap_or_default()
         );
         (done.at, text)

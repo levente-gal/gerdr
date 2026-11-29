@@ -693,7 +693,7 @@ pub fn chat_clocks(view: &ChatView, now: u64) -> Vec<(String, Rect, f32)> {
     let Some(since) = view.since.filter(|_| works(view)) else {
         return Vec::new();
     };
-    let text = crate::clock::took(std::time::Duration::from_millis(now.saturating_sub(since)));
+    let text = crate::sys::clock::took(std::time::Duration::from_millis(now.saturating_sub(since)));
     let parts = parts(view);
     let fit = |slot: Rect, size: f32| {
         let w = (width_in(&text, Face::Ui, size).ceil() as i32).min(slot.size.w);

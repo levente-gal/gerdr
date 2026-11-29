@@ -104,7 +104,7 @@ impl crate::inbox::Inbox {
         let Some((id, file)) = self.store.as_mut() else {
             return;
         };
-        inbox_store::prune(file, crate::clock::now_secs());
+        inbox_store::prune(file, crate::sys::clock::now_secs());
         if let Err(err) = inbox_store::save(None, id, file) {
             tracing::warn!("inbox of {id}: {err}");
         }
@@ -240,7 +240,7 @@ impl Gerdr {
     /// Mark the triage of the items still there as seen, so they aren't
     /// pruned, and prune the rest; saved when anything changed.
     fn inbox_mark_seen(&mut self) {
-        let now = crate::clock::now_secs();
+        let now = crate::sys::clock::now_secs();
         let ids: HashSet<String> = self
             .inbox_parts()
             .items
@@ -339,7 +339,7 @@ impl Gerdr {
             ignored_errors: &ignored_errors,
             gates: &gates,
             now: Instant::now(),
-            now_secs: crate::clock::now_secs(),
+            now_secs: crate::sys::clock::now_secs(),
         })
     }
 
@@ -351,7 +351,7 @@ impl Gerdr {
             .inbox
             .file(self.project.as_deref())
             .map(|file| &file.triage);
-        let now = crate::clock::now_secs();
+        let now = crate::sys::clock::now_secs();
         self.inbox_items(workspaces, agents)
             .iter()
             .filter(|item| {
@@ -397,7 +397,7 @@ impl Gerdr {
             project: project.map(|p| p.name.clone()),
             active: self.workspace().map(|_| self.active_workspace),
             page: chrome::inbox_page(self.output_size()),
-            now: crate::clock::now_secs(),
+            now: crate::sys::clock::now_secs(),
         }
     }
 
@@ -569,7 +569,7 @@ impl Gerdr {
         let Some(item) = self.inbox_item(id) else {
             return;
         };
-        let now = crate::clock::now_secs();
+        let now = crate::sys::clock::now_secs();
         let link = match &item.target {
             Target::Page { url, .. } | Target::Link(url) => Some(url.clone()),
             _ => None,
@@ -760,7 +760,7 @@ impl Gerdr {
         for item in &items {
             unsee.extend(self.see_inbox_service(item));
         }
-        let now = crate::clock::now_secs();
+        let now = crate::sys::clock::now_secs();
         let Some(file) = self.inbox.file_mut(self.project.as_deref()) else {
             return;
         };
@@ -842,7 +842,7 @@ impl Gerdr {
         let record = workspace
             .and_then(|w| self.workspaces.get(w))
             .map(|ws| ws.record.clone());
-        let now = crate::clock::now_secs();
+        let now = crate::sys::clock::now_secs();
         let Some(file) = self.inbox.file_mut(self.project.as_deref()) else {
             return self.show_notice("Todos are kept per project: open one first".into());
         };

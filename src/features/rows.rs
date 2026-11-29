@@ -1338,7 +1338,7 @@ pub(super) fn check_card(
         None if running => (FindingTag::Running, None),
         None => (FindingTag::NotRun, None),
     };
-    let took = |secs: u64| crate::clock::took(std::time::Duration::from_secs(secs));
+    let took = |secs: u64| crate::sys::clock::took(std::time::Duration::from_secs(secs));
     let mut said = Vec::new();
     let mut clock = String::new();
     match (tag, outcome) {

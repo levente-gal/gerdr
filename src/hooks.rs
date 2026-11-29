@@ -128,7 +128,7 @@ pub fn run(line: &str, dir: &Path, log: &Path, timeout: Duration) -> Result<(), 
             Ok(Some(status)) => break status,
             Ok(None) if Instant::now() < deadline => std::thread::sleep(POLL),
             Ok(None) => {
-                use crate::process;
+                use crate::sys::process;
                 process::kill_group(process::group_of(&child), libc::SIGKILL);
                 // Only reaping: it was just killed.
                 let _ = child.wait();
@@ -154,7 +154,7 @@ pub fn spawn(id: String, hook: Hook, line: String, dir: PathBuf, tx: channel::Se
             // What failed says where all it wrote is, not only its last line.
             let result = run(&line, &dir, &log, hook.timeout()).map_err(|err| {
                 let home = crate::home_dir();
-                let at = crate::paths::display(&log, home.as_deref(), 60);
+                let at = crate::sys::paths::display(&log, home.as_deref(), 60);
                 format!("{err} \u{b7} all of it in {at}")
             });
             if let Err(err) = &result {

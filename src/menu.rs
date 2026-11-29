@@ -674,7 +674,7 @@ impl Gerdr {
             MenuAction::RaiseInotifyLimit => self.ask_raise_inotify(),
             MenuAction::Theme(mode) => self.set_theme_mode(mode),
             MenuAction::RetryExpected(pane) => self.retry_expected(pane),
-            MenuAction::UnlockKeyring => crate::keyring::ask(),
+            MenuAction::UnlockKeyring => crate::sys::keyring::ask(),
             MenuAction::CloseExpected(pane) => self.close_expected(pane),
             MenuAction::RunApp(place) => self.open_run_prompt(place),
             MenuAction::Worktrees(dir) => self.open_worktrees(Some(dir)),

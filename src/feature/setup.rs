@@ -1242,7 +1242,7 @@ pub(super) fn shell_until(
         Ok(child) => child,
         Err(err) => return Exit::Failed(err.to_string()),
     };
-    let group = crate::process::group_of(&child);
+    let group = crate::sys::process::group_of(&child);
     let started = Instant::now();
     let status = loop {
         match child.try_wait() {
@@ -1253,11 +1253,11 @@ pub(super) fn shell_until(
         }
     };
     let Some(status) = status else {
-        crate::process::stop_group(&mut child, Duration::from_secs(2));
+        crate::sys::process::stop_group(&mut child, Duration::from_secs(2));
         return Exit::TimedOut(timeout);
     };
     // What it left behind in the background.
-    crate::process::kill_group(group, libc::SIGKILL);
+    crate::sys::process::kill_group(group, libc::SIGKILL);
     match (status.code(), status.signal()) {
         (Some(code), _) => Exit::Code(code),
         (None, Some(signal)) => Exit::Code(128 + signal),

@@ -35,7 +35,7 @@ pub(super) fn stage_page(
         StageMark::Done if stage == Stage::Ship && pr_wait(feature, state.probe).is_some() => {
             feature.marks.get(&stage).map(|m| {
                 let wait = pr_wait(feature, state.probe).unwrap_or_default();
-                let when = crate::clock::ago(now, m.at);
+                let when = crate::sys::clock::ago(now, m.at);
                 line(
                     format!("Shipped {when} by {}: {wait}", m.by),
                     CheckTone::Note,
@@ -43,7 +43,7 @@ pub(super) fn stage_page(
             })
         }
         StageMark::Done => feature.marks.get(&stage).map(|m| {
-            let mut text = format!("Done {} by {}", crate::clock::ago(now, m.at), m.by);
+            let mut text = format!("Done {} by {}", crate::sys::clock::ago(now, m.at), m.by);
             if let Some(by) = state.ctx.locked_by(feature, stage) {
                 text.push_str(&format!(" \u{b7} locked: {}", lock_why(feature, by)));
             }
@@ -318,7 +318,7 @@ pub(super) fn stage_page(
                 // Why shipping last stopped, until it runs again, and an
                 // agent to fix it.
                 if let Some(problem) = &feature.shipping.problem {
-                    let when = crate::clock::ago(now, problem.at);
+                    let when = crate::sys::clock::ago(now, problem.at);
                     let whose = match crate::ship_fix::by_hook(&problem.why) {
                         true => {
                             "A hook refused the code: the Build agent fixes it, then Verify and the reviews run again"
@@ -910,7 +910,7 @@ pub(super) fn activity(feature: &Feature, now: u64) -> Vec<ActivityRow> {
         .map(|e| ActivityRow {
             // Capitalised as every line is, older records' "created" too.
             what: capitalised(&e.what),
-            ago: crate::clock::ago(now, e.at),
+            ago: crate::sys::clock::ago(now, e.at),
             tone: event_tone(&e.what),
         })
         .collect()
@@ -1042,7 +1042,7 @@ fn repo_row(
         RepoEntry::Removed(i) => {
             if let Some(gone) = feature.removed.get(i) {
                 row.name = state.names.label_of(gone.project.as_deref(), &gone.name);
-                row.line = format!("removed {}", crate::clock::ago(now, gone.at));
+                row.line = format!("removed {}", crate::sys::clock::ago(now, gone.at));
             }
         }
         RepoEntry::Offered { source, repo } => {
@@ -1299,7 +1299,7 @@ pub(super) fn tab_view(
         "{} \u{b7} {} \u{b7} started {}",
         feature.slug,
         short_folder(&feature.dir),
-        crate::clock::ago(now, feature.created)
+        crate::sys::clock::ago(now, feature.created)
     );
     if feature.status == Status::Done {
         sub = format!("done \u{b7} {sub}");

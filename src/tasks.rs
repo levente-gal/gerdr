@@ -411,7 +411,7 @@ impl Gerdr {
         tasks.extend(self.take_tasks());
         tasks.extend(self.ai_work.tasks());
         tasks.extend(self.paused_task());
-        tasks.extend(self.keep.phone.task(crate::clock::now_secs()));
+        tasks.extend(self.keep.phone.task(crate::sys::clock::now_secs()));
         tasks
     }
 
@@ -419,7 +419,7 @@ impl Gerdr {
     /// dialog the phone view and its phones.
     fn panel_tasks(&self) -> Vec<Task> {
         match &self.overlays.tasks_panel {
-            Some(panel) if panel.phones => self.keep.phone.rows(crate::clock::now_secs()),
+            Some(panel) if panel.phones => self.keep.phone.rows(crate::sys::clock::now_secs()),
             _ => self.tasks(),
         }
     }

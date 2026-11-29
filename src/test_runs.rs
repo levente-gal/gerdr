@@ -14,7 +14,7 @@ use crate::{
     chrome::{AgentLine, AgentView},
     ci::CiState,
     herdr::{AgentStatus, PaneState, ProcessInfo, TabDetail},
-    paths::{repo_root, short_path},
+    sys::paths::{repo_root, short_path},
 };
 
 /// How many lines at the end of a pane's text are read for how a run went.
@@ -399,7 +399,7 @@ impl TestRun {
                     .clone()
                     .or(self.finished_word().map(str::to_owned))
                     .unwrap_or_default();
-                format!("{how} · {}", crate::clock::took(outcome.took))
+                format!("{how} · {}", crate::sys::clock::took(outcome.took))
             }
         }
     }

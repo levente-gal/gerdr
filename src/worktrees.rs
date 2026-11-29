@@ -38,7 +38,7 @@ use crate::{
     input::Overlay,
     key_table::{self, Binding, alias},
     menu::MenuAction,
-    paths,
+    sys::paths,
     scroll::{Bounds, Motion, Scroll},
     text_field::{Edit, TextField},
     toast::{Level, ToastHit},

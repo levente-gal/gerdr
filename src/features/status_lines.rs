@@ -392,7 +392,7 @@ pub(super) fn card_line(
     let mut what = current_line(feature, stage, state, now);
     if what.is_empty() {
         let last = feature.history.iter().map(|e| e.at).max();
-        what = crate::clock::ago(now, last.unwrap_or(feature.created));
+        what = crate::sys::clock::ago(now, last.unwrap_or(feature.created));
     }
     match &state.machine {
         Some((line, true)) => what.clone_from(line),
@@ -482,7 +482,7 @@ pub(super) fn waits(feature: &Feature, stage: Stage, state: &LineState) -> bool 
 /// "working 14m": how long an agent started at `started` has worked.
 fn running_for(now: u64, started: u64) -> String {
     let word = chrome::Standing::Working.word();
-    match crate::clock::ago(now, started).strip_suffix(" ago") {
+    match crate::sys::clock::ago(now, started).strip_suffix(" ago") {
         Some(long) => format!("{word} {long}"),
         None => word.to_owned(),
     }
@@ -651,11 +651,11 @@ pub(super) fn rail_node(feature: &Feature, stage: Stage, state: &PanelState, now
         (StageMark::Done, _) if mark == NodeMark::Stale => "code changed".to_owned(),
         (StageMark::Done, _) => {
             let at = feature.marks.get(&stage).map_or(0, |m| m.at);
-            crate::clock::ago(now, at)
+            crate::sys::clock::ago(now, at)
         }
         (StageMark::Current, _) => current_line(feature, stage, &lines, now),
         (StageMark::Later, _) => (feature.ran_once.get(&stage))
-            .map_or_else(String::new, |at| crate::clock::ago(now, *at)),
+            .map_or_else(String::new, |at| crate::sys::clock::ago(now, *at)),
     };
     RailNode {
         label: stage.label().to_owned(),
@@ -832,7 +832,7 @@ pub(super) fn submit_sections(
             let mut text = format!(
                 "{} {} at {short}",
                 r.event.done(),
-                crate::clock::ago(now, r.at)
+                crate::sys::clock::ago(now, r.at)
             );
             if r.inline + r.in_body > 0 {
                 text.push_str(&format!(
@@ -1169,14 +1169,14 @@ pub(super) fn pull_card(
     let state = if let Some(end) = pull.ended() {
         let how = if end.merged() { "merged" } else { "closed" };
         line(
-            format!("{how} on GitHub {}", crate::clock::ago(now, end.at)),
+            format!("{how} on GitHub {}", crate::sys::clock::ago(now, end.at)),
             CheckTone::Note,
         )
     } else if let Some(moved) = pull.moved() {
         let text = match moved.base_ref == pull.base_ref {
             true => format!(
                 "new commits on GitHub {}: at {}, reviewed at {}",
-                crate::clock::ago(now, moved.at),
+                crate::sys::clock::ago(now, moved.at),
                 moved.head_sha.get(..7).unwrap_or(&moved.head_sha),
                 pull.short_head()
             ),

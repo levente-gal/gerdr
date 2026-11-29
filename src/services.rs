@@ -557,7 +557,7 @@ impl Gerdr {
         error: ServiceError,
         said: Option<String>,
     ) {
-        let now = crate::clock::now_secs();
+        let now = crate::sys::clock::now_secs();
         // An error ignored is only counted on its record: no group, no
         // notification.
         if record_ignored(

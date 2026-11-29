@@ -145,7 +145,7 @@ use crate::{
     herdr::AgentStatus,
     home_dir,
     menu::MenuAction,
-    paths, projects,
+    sys::paths, projects,
     review::Comment,
     scroll::{Bounds, Motion, Scroll},
     tasks::Task,

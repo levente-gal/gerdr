@@ -110,7 +110,7 @@ impl Holder {
                 "{} (pid {}, {})",
                 self.command,
                 self.pid,
-                crate::paths::display(dir, home.as_deref(), DIR_CHARS)
+                crate::sys::paths::display(dir, home.as_deref(), DIR_CHARS)
             ),
             None => format!("{} (pid {})", self.command, self.pid),
         }

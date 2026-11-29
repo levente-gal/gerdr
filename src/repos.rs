@@ -5382,7 +5382,7 @@ impl Panel {
             let state = match run.map(|r| (&r.state, r.since)) {
                 Some((RunState::Running(what), Some(since))) => LineState::Busy(format!(
                     "{what} {}",
-                    crate::clock::took(ctx.now.duration_since(since).unwrap_or_default())
+                    crate::sys::clock::took(ctx.now.duration_since(since).unwrap_or_default())
                 )),
                 Some((RunState::Running(what), None)) => LineState::Busy(what.clone()),
                 Some((RunState::Queued, _)) => LineState::Busy("waiting…".into()),
@@ -5477,7 +5477,7 @@ impl Panel {
             match items.iter().filter_map(|i| i.status.fetched).max() {
                 Some(at) => format!(
                     "fetched {} ago",
-                    crate::clock::age(ctx.now.duration_since(at).unwrap_or_default())
+                    crate::sys::clock::age(ctx.now.duration_since(at).unwrap_or_default())
                 ),
                 None => "never fetched".into(),
             }
@@ -5924,7 +5924,7 @@ impl Panel {
             if !batch.finished() {
                 text = format!(
                     "{text} · {}",
-                    crate::clock::took(ctx.now.duration_since(batch.started).unwrap_or_default())
+                    crate::sys::clock::took(ctx.now.duration_since(batch.started).unwrap_or_default())
                 );
                 if !batch.stopping {
                     buttons.push(ReposButton::Stop);

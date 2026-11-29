@@ -433,7 +433,7 @@ impl Gerdr {
             return;
         }
         let names: Vec<String> = (changed.iter())
-            .map(|c| crate::paths::tilde(&c.path, Some(&home)))
+            .map(|c| crate::sys::paths::tilde(&c.path, Some(&home)))
             .collect();
         self.toast_with(
             format!(

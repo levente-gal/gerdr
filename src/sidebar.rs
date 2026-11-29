@@ -31,7 +31,7 @@ use crate::{
     input::{BTN_LEFT, BTN_MIDDLE},
     launch,
     menu::{MenuAction, MenuItem, MenuSpec},
-    paths,
+    sys::paths,
     projects::VenvSetting,
     rename::RenameTarget,
     repo_batches::repos_tip,

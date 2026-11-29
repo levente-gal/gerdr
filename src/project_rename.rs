@@ -576,7 +576,7 @@ impl Gerdr {
         if let Some(there) = taken_on_disk(&crate::projects::data_dir(), new) {
             return Err(format!(
                 "{} is already there",
-                crate::paths::tilde(&there, None)
+                crate::sys::paths::tilde(&there, None)
             ));
         }
         Ok(())

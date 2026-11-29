@@ -23,7 +23,7 @@ use std::{
 use serde::{Deserialize, Serialize};
 use smithay::reexports::calloop::channel;
 
-use crate::{Gerdr, chrome::Dot, clock::now_secs, menu::MenuAction, tasks::Task, web_push};
+use crate::{Gerdr, chrome::Dot, sys::clock::now_secs, menu::MenuAction, tasks::Task, web_push};
 
 /// How long after its last request a phone counts as connected.
 pub const CONNECTED: u64 = 15;

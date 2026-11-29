@@ -29,7 +29,7 @@ use crate::{
     desktop::shell_quote,
     diff::{self, FileDiff},
     git::{self, Change, InProgress},
-    process,
+    sys::process,
 };
 
 /// How long a command that talks to a remote may take before it is killed.

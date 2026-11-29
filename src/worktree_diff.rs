@@ -2318,7 +2318,7 @@ impl crate::repos::Repos {
     fn worktree_reviews(&mut self, ui: &mut crate::toast::Ui) -> &mut crate::review::Worktrees {
         if self.worktree_reviews.is_none() {
             let mut reviews = crate::review::load_worktrees(None);
-            if reviews.prune(crate::clock::now_secs(), Path::is_dir) {
+            if reviews.prune(crate::sys::clock::now_secs(), Path::is_dir) {
                 save_worktree_reviews(ui, &reviews);
             }
             self.worktree_reviews = Some(reviews);
@@ -2499,7 +2499,7 @@ impl crate::Gerdr {
         };
         wd.diff.review_dirty = false;
         let (root, branch, review) = (wd.root.clone(), wd.branch.clone(), wd.diff.review.clone());
-        let now = crate::clock::now_secs();
+        let now = crate::sys::clock::now_secs();
         let mut ui = ui!(self);
         let reviews = self.repos.worktree_reviews(&mut ui);
         reviews.put(&root, branch.as_deref(), &review, now);

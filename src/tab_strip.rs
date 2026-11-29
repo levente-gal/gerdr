@@ -502,7 +502,7 @@ impl Gerdr {
         let mut items = problems_menu_items(&texts, &settings, &log);
         if problems
             .iter()
-            .any(|p| p.source == crate::inotify_limit::PROBLEM)
+            .any(|p| p.source == crate::sys::inotify_limit::PROBLEM)
         {
             // Where to fix it, with the other places: before settings and log.
             let raise = MenuItem::new("Raise inotify limit…", MenuAction::RaiseInotifyLimit);

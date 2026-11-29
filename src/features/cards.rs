@@ -76,7 +76,7 @@ fn agent_card_at(
             .map_or(line.as_str(), str::trim_start)
             .to_owned(),
         _ => {
-            let started = format!("started {}", crate::clock::ago(now, run.started));
+            let started = format!("started {}", crate::sys::clock::ago(now, run.started));
             match &run.model {
                 Some(model) => format!("{model} \u{b7} {started}"),
                 None => started,
@@ -142,7 +142,7 @@ pub(super) fn own_cards(
         let status = (state.own_status.iter())
             .find(|(n, _)| *n == own.n)
             .and_then(|(_, s)| *s);
-        let started = format!("started {}", crate::clock::ago(now, own.started));
+        let started = format!("started {}", crate::sys::clock::ago(now, own.started));
         let words = match status {
             Some(AgentStatus::Working) => "working",
             Some(AgentStatus::Blocked) => "asks you",
@@ -192,7 +192,7 @@ pub(super) fn research_cards(
             let status = (state.research_status.iter())
                 .find(|(id, _)| *id == run.id)
                 .and_then(|(_, s)| *s);
-            let ago = |at| crate::clock::ago(now, at);
+            let ago = |at| crate::sys::clock::ago(now, at);
             let (dot, said) = match (run.done, &run.stopped, run.started) {
                 (Some(at), _, _) => (Dot::Done, format!("answered {}", ago(at))),
                 (None, Some(why), _) => (Dot::Failed, format!("stopped \u{b7} {why}")),
@@ -264,7 +264,7 @@ pub(super) fn resolving_card(
         true => "plans",
         false => "resolves",
     };
-    let started = format!("started {}", crate::clock::ago(now, r.at));
+    let started = format!("started {}", crate::sys::clock::ago(now, r.at));
     let status_line = match words {
         "" => format!("{doing} the conflicts in {} \u{b7} {started}", r.names()),
         words => format!(
@@ -498,7 +498,7 @@ pub(super) fn fix_round_card(
 ) -> PageSection {
     let mut state = fix_round_state(feature, round);
     if let Some(at) = round.ready.filter(|_| round.phase == FixPhase::Ready) {
-        let written = format!(" \u{b7} written {}", crate::clock::ago(now, at));
+        let written = format!(" \u{b7} written {}", crate::sys::clock::ago(now, at));
         state.text.push_str(&written);
     }
     PageSection::File {
@@ -546,7 +546,7 @@ pub(super) fn last_round_card(
     now: u64,
 ) -> PageSection {
     let mut said = vec![round.what.clone(), round.made()];
-    let ago = |at| crate::clock::ago(now, at);
+    let ago = |at| crate::sys::clock::ago(now, at);
     said.extend(round.ready.map(|at| format!("written {}", ago(at))));
     said.extend(round.ended.map(|at| format!("finished {}", ago(at))));
     PageSection::File {
@@ -1166,8 +1166,8 @@ pub(super) fn fix_round_open(newest: Option<u32>, n: u32, flipped: &BTreeSet<u32
 /// ago", "making fixes · 1 of 3 made".
 pub(crate) fn round_state_words(round: &FixRound, now: u64) -> String {
     match (round.trail.dropped, round.ended) {
-        (Some(at), _) => format!("dropped {}", crate::clock::ago(now, at)),
-        (None, Some(at)) => format!("{} {}", round.made(), crate::clock::ago(now, at)),
+        (Some(at), _) => format!("dropped {}", crate::sys::clock::ago(now, at)),
+        (None, Some(at)) => format!("{} {}", round.made(), crate::sys::clock::ago(now, at)),
         (None, None) => round.stalled.clone().unwrap_or_else(|| round.line()),
     }
 }
@@ -1362,25 +1362,25 @@ fn fix_card(
         meta.push(format!(
             "run {} failed {}",
             fix.run,
-            crate::clock::ago(now, fix.at)
+            crate::sys::clock::ago(now, fix.at)
         ));
     }
     // A round kept only by its number has no times.
     match (asked_by, round.asked > 0) {
-        (Some(by), true) => meta.insert(0, format!("{by} {}", crate::clock::ago(now, round.asked))),
+        (Some(by), true) => meta.insert(0, format!("{by} {}", crate::sys::clock::ago(now, round.asked))),
         (Some(by), false) => meta.insert(0, by),
-        (None, true) => meta.push(format!("asked {}", crate::clock::ago(now, round.asked))),
+        (None, true) => meta.push(format!("asked {}", crate::sys::clock::ago(now, round.asked))),
         (None, false) => {}
     }
     if let Some(at) = round.ready.filter(|_| round.trail.went.is_none()) {
-        meta.push(format!("plan written {}", crate::clock::ago(now, at)));
+        meta.push(format!("plan written {}", crate::sys::clock::ago(now, at)));
     }
     if let Some(went) = round.trail.went {
-        meta.push(format!("fixes went {}", crate::clock::ago(now, went)));
+        meta.push(format!("fixes went {}", crate::sys::clock::ago(now, went)));
     }
     if let Some(over) = round.over_at() {
         if round.trail.dropped.is_none() {
-            meta.push(format!("finished {}", crate::clock::ago(now, over)));
+            meta.push(format!("finished {}", crate::sys::clock::ago(now, over)));
         }
         if let Some(went) = round.trail.went {
             meta.push(format!("took {}", took(went, over)));
@@ -2153,12 +2153,12 @@ pub(super) fn draft_cards(
                 false => format!("{} ({})", draft.agent, draft.model),
             });
         }
-        meta.push(format!("written {}", crate::clock::ago(now, draft.written)));
+        meta.push(format!("written {}", crate::sys::clock::ago(now, draft.written)));
         if let Some(at) = draft.sent_back {
-            meta.push(format!("sent back {}", crate::clock::ago(now, at)));
+            meta.push(format!("sent back {}", crate::sys::clock::ago(now, at)));
         }
         if let Some(at) = draft.approved {
-            meta.push(format!("approved {}", crate::clock::ago(now, at)));
+            meta.push(format!("approved {}", crate::sys::clock::ago(now, at)));
         }
         let held = |o: &PanelOutcome| match o {
             PanelOutcome::DraftChanges(s, k) => *s == stage && *k == draft.k,

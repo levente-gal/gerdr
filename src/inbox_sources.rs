@@ -939,7 +939,7 @@ pub fn due_item(src: &Sources) -> Option<InboxItem> {
     let kind = crate::features::project_run::RunKind::Architecture;
     let subtitle = match since {
         0 => "never run yet".to_owned(),
-        _ => format!("due {}", crate::clock::ago(src.now_secs, since)),
+        _ => format!("due {}", crate::sys::clock::ago(src.now_secs, since)),
     };
     Some(InboxItem {
         id: ItemId("due:architecture".into()),

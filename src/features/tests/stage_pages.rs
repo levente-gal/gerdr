@@ -808,7 +808,7 @@ fn a_cards_line_says_the_stage_and_how_it_stands_else_how_long_it_sat() {
     }];
     assert_eq!(
         card_line(&f, Some(Stage::Build), &state, now),
-        format!("Build \u{b7} {}", crate::clock::ago(now, now - 3 * 86_400)),
+        format!("Build \u{b7} {}", crate::sys::clock::ago(now, now - 3 * 86_400)),
     );
     let setting_up = LineState {
         setup: Some("npm ci"),

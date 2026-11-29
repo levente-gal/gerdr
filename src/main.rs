@@ -19,8 +19,6 @@ macro_rules! ui {
         }
     };
 }
-
-mod activate;
 mod agent_icons;
 mod agent_pause;
 mod agent_tell;
@@ -35,8 +33,6 @@ mod chrome;
 mod ci;
 mod ci_watch;
 mod cli_agents;
-mod clipboard;
-mod clock;
 mod config;
 mod confirm;
 mod criteria_strip;
@@ -73,18 +69,15 @@ mod handlers;
 mod herdr;
 mod highlight;
 mod hooks;
-mod host_idle;
 mod inbox;
 mod inbox_panel;
 mod inbox_sources;
 mod inbox_store;
-mod inotify_limit;
 mod input;
 mod integrations;
 mod issues;
 mod keep;
 mod key_table;
-mod keyring;
 mod keys;
 mod launch;
 mod layout;
@@ -106,24 +99,20 @@ mod md_preview;
 mod menu;
 mod nav;
 mod nav_history;
-mod notify;
 mod overlay;
 mod page_text;
 mod pane_control;
 mod pane_drag;
 mod pane_moves;
-mod paths;
 mod phone;
 mod phone_control;
 mod phone_devices;
 mod plan_doc;
-mod port_holder;
 mod pr_post;
 mod pr_review;
 mod pr_watch;
 mod prepare;
 mod problems;
-mod process;
 mod profile_import;
 mod project_commands;
 mod project_list;
@@ -159,14 +148,13 @@ mod ship_update;
 mod shot_images;
 mod shot_viewer;
 mod sidebar;
-mod sound;
 mod stage_lock;
 mod stage_models;
 mod state;
 mod stats_panel;
 mod switcher;
 mod syntax;
-mod system_theme;
+mod sys;
 mod tab_strip;
 mod tasks;
 mod team;
@@ -205,7 +193,7 @@ use hooks::Hook;
 use layout::{Dir, Node, SavedLeaf, SavedNode, Side};
 use menu::{ContextMenu, MenuAction, MenuSpec};
 use overlay::Overlay;
-use paths::tilde;
+use sys::paths::tilde;
 use projects::{PaneRecord, RunState, TabRecord, VenvSetting, WorkspaceRecord};
 use rename::{Rename, RenameTarget};
 use smithay::{
@@ -1282,7 +1270,7 @@ fn project_detail(dirs: &[&Path], home: Option<&Path>) -> String {
     match common_dir(dirs).filter(|d| d.parent().is_some()) {
         Some(dir) => format!(
             "{count} · {}",
-            paths::display(&dir, home, project_list::PATH_CHARS)
+            sys::paths::display(&dir, home, project_list::PATH_CHARS)
         ),
         None => count,
     }
@@ -1633,7 +1621,7 @@ pub struct Gerdr {
     pub active_workspace: usize,
     pub chrome: Chrome,
     /// How close the user is to the inotify limit (see `inotify_limit`).
-    pub inotify: inotify_limit::Watch,
+    pub inotify: sys::inotify_limit::Watch,
     /// Other machines, and the dialog connecting one (see `machines`).
     pub machines: machines::Machines,
     /// The features of every project, and the dialog and panel on them.
@@ -1733,7 +1721,7 @@ pub struct Gerdr {
     pub data_control_state: DataControlState,
     pub ext_data_control_state: ExtDataControlState,
     /// Clipboard bridge to the host; `None` if the host doesn't support it.
-    pub host_clipboard: Option<clipboard::HostClipboard>,
+    pub host_clipboard: Option<sys::clipboard::HostClipboard>,
     pub viewporter_state: ViewporterState,
     pub fractional_scale_state: FractionalScaleManagerState,
     pub cursor_shape_state: CursorShapeManagerState,
@@ -2504,7 +2492,7 @@ impl Gerdr {
                             }
                         }
                         None => {
-                            process::kill_pid(pid, libc::SIGTERM);
+                            sys::process::kill_pid(pid, libc::SIGTERM);
                         }
                     }
                 }
@@ -3168,7 +3156,7 @@ impl Gerdr {
         self.mark_seen_agents();
         // One sound a round, however many changed: needing input first.
         if let Some(news) = news.iter().max_by_key(|n| n.blocked) {
-            sound::play(&self.settings.sounds, news.blocked);
+            sys::sound::play(&self.settings.sounds, news.blocked);
         }
         if let Some(notifier) = self
             .notices
@@ -3199,7 +3187,7 @@ impl Gerdr {
     /// Follow what look the system prefers (see `system_theme`), for
     /// `ThemeMode::System`, from `first`, the reading started at start if
     /// it wasn't waited for.
-    fn watch_system_theme(&mut self, first: Option<system_theme::Reading>) {
+    fn watch_system_theme(&mut self, first: Option<sys::system_theme::Reading>) {
         let (tx, rx) = channel::channel();
         let inserted = self.loop_handle.insert_source(rx, |event, _, state| {
             if let channel::Event::Msg(dark) = event {
@@ -3207,7 +3195,7 @@ impl Gerdr {
             }
         });
         match inserted {
-            Ok(_) => system_theme::watch(first, move |dark| {
+            Ok(_) => sys::system_theme::watch(first, move |dark| {
                 let _ = tx.send(dark);
             }),
             Err(err) => tracing::warn!("system theme: {err}"),
@@ -3217,11 +3205,11 @@ impl Gerdr {
     /// Show and focus gerdr's window on the host, with `token` from the
     /// notification daemon if it sent one (see `activate`).
     fn raise_window(&mut self, token: Option<&str>) {
-        if token.is_none() && activate::niri_focus() {
+        if token.is_none() && sys::activate::niri_focus() {
             return;
         }
         if self.notices.activation.is_none() {
-            self.notices.activation = activate::Activation::new(self.backend.window());
+            self.notices.activation = sys::activate::Activation::new(self.backend.window());
         }
         match self.notices.activation.as_mut() {
             Some(activation) => activation.activate(token),
@@ -3232,7 +3220,7 @@ impl Gerdr {
     /// Connect to the host's notification daemon, and show the agent of
     /// each notification the user clicks.
     fn connect_notifier(&mut self) {
-        let notifier = match notify::Notifier::connect(config::load_notifications()) {
+        let notifier = match sys::notify::Notifier::connect(config::load_notifications()) {
             Ok(notifier) => notifier,
             Err(err) => return tracing::warn!("notifications: {err}"),
         };
@@ -3405,7 +3393,7 @@ impl Gerdr {
     /// show in the "Needs you" list, unless the config hides it or the inbox has them
     /// dismissed or snoozed.
     pub fn agent_views(&self) -> Vec<Vec<AgentView>> {
-        let now = crate::clock::now_secs();
+        let now = crate::sys::clock::now_secs();
         self.workspaces
             .iter()
             .enumerate()
@@ -3992,7 +3980,7 @@ impl Gerdr {
             // the ones after it (see `keyring`).
             let e = &mut self.workspaces[w].tabs[t].expected[i];
             if e.app_command.as_deref().is_some_and(launch::uses_keyring)
-                && !keyring::state().ready()
+                && !sys::keyring::state().ready()
             {
                 e.held = true;
                 self.wait_for_keyring();
@@ -5232,7 +5220,7 @@ impl Gerdr {
                 true
             }
             (_, Some(command), _)
-                if launch::uses_keyring(&command) && !keyring::state().ready() =>
+                if launch::uses_keyring(&command) && !sys::keyring::state().ready() =>
             {
                 self.workspaces[w].tabs[t].expected[i].held = true;
                 self.wait_for_keyring();
@@ -5277,9 +5265,9 @@ impl Gerdr {
         // the `zed` itself is ended, not the windows with it.
         // A process, or a process group, gerdr started (see `spawn`).
         if self.group_shows_windows(pid as i32) {
-            process::kill_pid(pid, libc::SIGTERM);
+            sys::process::kill_pid(pid, libc::SIGTERM);
         } else {
-            process::kill_group(pid as i32, libc::SIGTERM);
+            sys::process::kill_group(pid as i32, libc::SIGTERM);
         }
     }
 
@@ -6176,7 +6164,7 @@ impl Gerdr {
         self.load_inbox();
         self.projects.last_active = Some(id.to_owned());
         if let Some(project) = self.projects.project_mut(id) {
-            project.last_used = crate::clock::now_secs();
+            project.last_used = crate::sys::clock::now_secs();
             project.state = RunState::Kept;
         }
         self.projects.save();
@@ -6368,7 +6356,7 @@ impl Gerdr {
         let end = move |_, _: &mut (), _: &mut Gerdr| {
             for &group in &groups {
                 // A process group gerdr started.
-                process::kill_group(group, libc::SIGTERM);
+                sys::process::kill_group(group, libc::SIGTERM);
             }
             TimeoutAction::Drop
         };
@@ -6387,7 +6375,7 @@ impl Gerdr {
         self.retire_shared();
         for &group in groups.iter().chain(&self.procs.retired) {
             // A process group gerdr started.
-            process::kill_group(group, libc::SIGTERM);
+            sys::process::kill_group(group, libc::SIGTERM);
         }
         self.procs.retired.extend(groups);
     }
@@ -6459,7 +6447,7 @@ impl Gerdr {
             }
             taken.push(id);
         };
-        let now = crate::clock::now_secs();
+        let now = crate::sys::clock::now_secs();
         self.projects.projects.push(projects::Project {
             id: id.clone(),
             name: name.to_owned(),
@@ -6677,7 +6665,7 @@ impl Gerdr {
     /// The projects for the welcome screen, most recently used first, by id;
     /// `running` is left `None`.
     pub fn project_rows(&self) -> Vec<(String, chrome::ProjectRow)> {
-        let now = crate::clock::now_secs();
+        let now = crate::sys::clock::now_secs();
         let home = home_dir();
         let mut projects: Vec<_> = self.projects.projects.iter().collect();
         projects.sort_by_key(|p| std::cmp::Reverse(p.last_used));
@@ -6688,7 +6676,7 @@ impl Gerdr {
                 let row = chrome::ProjectRow {
                     name: p.name.clone(),
                     detail: project_detail(&dirs, home.as_deref()),
-                    ago: crate::clock::ago(now, p.last_used),
+                    ago: crate::sys::clock::ago(now, p.last_used),
                     running: None,
                     current: self.project.as_deref() == Some(p.id.as_str()),
                 };
@@ -7331,7 +7319,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     extend_path();
     leave_service_manager();
     // The portal can be slow to answer: asked now, alongside the setup.
-    let system_theme = system_theme::read();
+    let system_theme = sys::system_theme::read();
 
     let mut event_loop: EventLoop<'static, Gerdr> = EventLoop::try_new()?;
     let display: Display<Gerdr> = Display::new()?;
@@ -7629,7 +7617,7 @@ fn new_gerdr(
         workspaces: Vec::new(),
         active_workspace: 0,
         chrome: Chrome::new(),
-        inotify: inotify_limit::Watch::default(),
+        inotify: sys::inotify_limit::Watch::default(),
         sidebar_width: at_text(store.sidebar_width.unwrap_or(SIDEBAR_WIDTH))
             .clamp(at_text(SIDEBAR_MIN_WIDTH), at_text(SIDEBAR_MAX_WIDTH)),
         machines: machines::Machines::default(),
@@ -7681,7 +7669,7 @@ fn new_gerdr(
         primary_selection_state,
         data_control_state,
         ext_data_control_state,
-        host_clipboard: clipboard::HostClipboard::init(&event_loop.handle()),
+        host_clipboard: sys::clipboard::HostClipboard::init(&event_loop.handle()),
         viewporter_state: ViewporterState::new::<Gerdr>(&dh),
         fractional_scale_state: FractionalScaleManagerState::new::<Gerdr>(&dh),
         cursor_shape_state: CursorShapeManagerState::new::<Gerdr>(&dh),
@@ -8035,7 +8023,7 @@ fn start(
     state: &mut Gerdr,
     store: projects::Store,
     loaded: projects::Loaded,
-    system_theme: system_theme::Reading,
+    system_theme: sys::system_theme::Reading,
     saved_machines: std::collections::BTreeMap<String, config::Addresses>,
     settings_problems: Vec<String>,
     args: Args,
@@ -8078,7 +8066,7 @@ fn start(
     state.watch_machines(saved_machines);
     state.watch_web_control();
     state.watch_phone();
-    state.notices.idle = host_idle::HostIdle::new(state.backend.window());
+    state.notices.idle = sys::host_idle::HostIdle::new(state.backend.window());
     state.watch_web_pages();
     state.watch_ci();
     state.watch_pr_reviews();

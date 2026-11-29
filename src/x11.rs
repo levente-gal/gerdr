@@ -123,7 +123,7 @@ impl Bridge {
     pub fn stop(&mut self) {
         if let Some(mut child) = self.child.take() {
             // The process group gerdr started for the bridge.
-            crate::process::kill_group(crate::process::group_of(&child), libc::SIGTERM);
+            crate::sys::process::kill_group(crate::sys::process::group_of(&child), libc::SIGTERM);
             let _ = child.wait();
         }
         self.display = None;

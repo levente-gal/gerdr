@@ -1008,7 +1008,7 @@ pub(crate) fn short_folder(path: &Path) -> String {
 
 /// What a done stage's row says of its mark.
 pub(super) fn mark_detail(mark: &feature::Mark, now: u64) -> String {
-    let when = crate::clock::ago(now, mark.at);
+    let when = crate::sys::clock::ago(now, mark.at);
     if mark.note.is_empty() {
         format!("done {when} by {}", mark.by)
     } else {

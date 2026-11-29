@@ -746,7 +746,7 @@ fn signal(herdr: &mut Herdr, pane_id: &str, phase: Phase, group: i32) {
     };
     // `seen` only gives a group that isn't the pane's shell's; `kill_group`
     // refuses gerdr's and init's.
-    crate::process::kill_group(group, signal);
+    crate::sys::process::kill_group(group, signal);
 }
 
 impl Gerdr {

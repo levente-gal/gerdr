@@ -398,7 +398,7 @@ impl PaneBarView {
     pub fn clock(&self, now: u64) -> Option<(String, Rect, f32)> {
         let slot = self.clock_in(self.rect).filter(|_| self.rect.size.h > 0)?;
         let since = self.since?;
-        let text = crate::clock::took(std::time::Duration::from_millis(now.saturating_sub(since)));
+        let text = crate::sys::clock::took(std::time::Duration::from_millis(now.saturating_sub(since)));
         let size = detail_font_size();
         let w = (width_in(&text, Face::Ui, size).ceil() as i32).min(slot.size.w);
         Some((

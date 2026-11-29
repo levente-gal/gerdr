@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 
 use super::{Feature, KeptHead, Link, Repo, hook, pr::PullRef};
 use crate::git_ops::{self, Reach};
-use crate::paths::folder_name;
+use crate::sys::paths::folder_name;
 
 /// The folder features' worktrees go in, under a root.
 pub const FEATURES_DIR: &str = ".features";
@@ -2335,7 +2335,7 @@ fn clear_dir(dir: &Path, force: bool) -> Result<(), String> {
 
 /// `path` as the user reads it: `~/…` under the home folder.
 pub(super) fn shown(path: &Path) -> String {
-    crate::paths::tilde(path, crate::home_dir().as_deref())
+    crate::sys::paths::tilde(path, crate::home_dir().as_deref())
 }
 
 #[cfg(test)]

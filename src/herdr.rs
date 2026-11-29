@@ -471,7 +471,7 @@ impl AgentInfo {
             &self.terminal_title,
         ];
         (titles.into_iter().flatten())
-            .map(|t| crate::paths::tidy_title(t))
+            .map(|t| crate::sys::paths::tidy_title(t))
             .find(|t| !t.is_empty())
     }
 }

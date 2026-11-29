@@ -1374,7 +1374,7 @@ pub(crate) fn agent_line(
     if run.held {
         return format!("{} closed \u{b7} its prompt wasn't sent", run.agent);
     }
-    let started = format!("started {}", crate::clock::ago(now, run.started));
+    let started = format!("started {}", crate::sys::clock::ago(now, run.started));
     if !run.live() {
         return match run.resumes() {
             true => format!("{} closed \u{b7} can be resumed", run.agent),

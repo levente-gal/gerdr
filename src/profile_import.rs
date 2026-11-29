@@ -18,7 +18,7 @@ use std::{
 
 use smithay::reexports::calloop::channel;
 
-use crate::{Gerdr, desktop, home_dir, launch, paths::tilde, toast::Level};
+use crate::{Gerdr, desktop, home_dir, launch, sys::paths::tilde, toast::Level};
 
 /// The kinds of apps gerdr keeps a profile of.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -322,7 +322,7 @@ fn lock_holder(dir: &Path) -> Option<u32> {
 /// When process `pid` started, from `/proc`.
 fn started(pid: u32) -> Option<SystemTime> {
     // In clock ticks since boot.
-    let ticks = crate::process::start_time(pid)?;
+    let ticks = crate::sys::process::start_time(pid)?;
     let booted: u64 = std::fs::read_to_string("/proc/stat")
         .ok()?
         .lines()
@@ -600,7 +600,7 @@ fn stamp() -> String {
         let now = libc::time(std::ptr::null_mut());
         let mut tm: libc::tm = std::mem::zeroed();
         if libc::localtime_r(&now, &mut tm).is_null() {
-            return crate::clock::now_secs().to_string();
+            return crate::sys::clock::now_secs().to_string();
         }
         tm
     };

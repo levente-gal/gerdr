@@ -230,7 +230,7 @@ impl crate::machines::Machines {
         }
         let own = crate::machine_views::own_id();
         let known = known_ids(self);
-        for reached in to_offer(found, own.as_deref(), &known, crate::clock::now_secs()) {
+        for reached in to_offer(found, own.as_deref(), &known, crate::sys::clock::now_secs()) {
             mark_told(&dir, &reached.id);
             let action = MenuAction::AddMachineFrom {
                 target: reached.target(),
@@ -330,7 +330,7 @@ mod tests {
             ("ana@1.2.3.4", false)
         );
         assert_eq!((found[1].0.name.as_str(), found[1].1), ("desk", true));
-        assert!(found[0].0.around(crate::clock::now_secs()));
+        assert!(found[0].0.around(crate::sys::clock::now_secs()));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
