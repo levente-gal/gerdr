@@ -715,7 +715,7 @@ fn gh_out(root: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
         .env("GH_PROMPT_DISABLED", "1")
         .env("NO_COLOR", "1");
     // A gh stuck on the network is stopped, its group with it.
-    let out = crate::t3_update::output_within(command, GH_TIME).map_err(|err| match err {
+    let out = crate::process::output_within(command, GH_TIME).map_err(|err| match err {
         missing if missing.starts_with("gh ") => missing,
         err => format!("gh {what}: {err}"),
     })?;
@@ -792,7 +792,7 @@ fn read_gh_token() -> Option<String> {
         .args(["auth", "token", "--hostname", "github.com"])
         .env("GH_PROMPT_DISABLED", "1");
     // The keyring can hang it: stopped, the token is gh's to read itself.
-    let out = crate::t3_update::output_within(command, KEYRING_WAIT)
+    let out = crate::process::output_within(command, KEYRING_WAIT)
         .inspect_err(|err| tracing::debug!("gh auth token: {err}"))
         .ok()?;
     let token = String::from_utf8_lossy(&out.stdout).trim().to_owned();

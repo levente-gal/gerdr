@@ -224,7 +224,6 @@ impl Gerdr {
             view,
             &self.session.agents,
             &self.cursor.chats,
-            &self.t3.threads,
             &self.test_runs,
         )
         .is_some_and(|print| {
@@ -329,7 +328,6 @@ impl Gerdr {
             agents,
             herdr_agents: &self.session.agents,
             cursor_chats: &self.cursor.chats,
-            t3_threads: &self.t3.threads,
             test_runs: &self.test_runs,
             agent_since: &self.agent_since,
             ci: &self.ci.repos,

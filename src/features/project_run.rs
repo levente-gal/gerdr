@@ -694,10 +694,10 @@ impl Gerdr {
                     .as_deref()
                     .is_some_and(|n| a.name.eq_ignore_ascii_case(n))
             })
-            .and_then(|a| a.command())
+            .map(|a| a.command.as_str())
             .filter(|c| told(c));
         named
-            .or_else(|| agents.iter().filter_map(|a| a.command()).find(|c| told(c)))
+            .or_else(|| agents.iter().map(|a| a.command.as_str()).find(|c| told(c)))
             .map(str::to_owned)
     }
 

@@ -1,6 +1,6 @@
 //! The footer along the bottom of the window, under everything else: a
-//! chip per background task (T3 Code's server, a git fetch, an app kept
-//! running...) with its dot, and at its right end how many there are. A
+//! chip per background task (a git fetch, an app kept running, agents
+//! paused...) with its dot, and at its right end how many there are. A
 //! click opens the tasks panel over it: each task with what it is up to
 //! and buttons to act on it.
 
@@ -606,7 +606,7 @@ mod tests {
         let view = TasksView {
             title: "Background tasks",
             rows: vec![
-                task("T3 Code", &["Open", "Restart", "Stop"]),
+                task("Cursor", &["Open", "Restart", "Stop"]),
                 task("fetch", &[]),
             ],
             first: 0,

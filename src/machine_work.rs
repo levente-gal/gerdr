@@ -1779,12 +1779,7 @@ impl Gerdr {
             Stage::ManualTest => feature.sandbox.is_some(),
             _ => feature.is_done(stage),
         };
-        if feature.status != Status::Open
-            || !takes_a_place(stage)
-            || over
-            || running
-            || !self.takes_a_machine(feature, stage)
-        {
+        if feature.status != Status::Open || !takes_a_place(stage) || over || running {
             return None;
         }
         let picked = feature.stage_machines.contains_key(&stage);
@@ -1824,11 +1819,9 @@ impl Gerdr {
             ));
         }
         if self.place_label(feature, stage).is_none() {
-            let why = match self.takes_a_machine(feature, stage) {
-                true => "Connect a machine first, from the launcher: Connect a machine\u{2026}",
-                false => "T3 Code runs on this machine only",
-            };
-            return self.show_warning(why.to_owned());
+            return self.show_warning(
+                "Connect a machine first, from the launcher: Connect a machine\u{2026}".to_owned(),
+            );
         }
         let mut ids: Vec<(String, String)> = (self.machines.links.values())
             .filter_map(|link| link.work.as_ref())

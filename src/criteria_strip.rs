@@ -182,7 +182,7 @@ fn origin(url: &str) -> Option<String> {
 /// Whether `url` is a page of a sandbox's app: of `set`, the page the
 /// project's sandbox opens, or without one, of this machine's `localhost`,
 /// where the sandbox's pages and ports open (`machine_sandbox` for one
-/// elsewhere). T3 Code's `*.localhost` pages aren't.
+/// elsewhere). `*.localhost` pages aren't (see `is_local_page`).
 fn sandbox_page(url: &str, set: Option<&str>) -> bool {
     match set.and_then(origin) {
         Some(set) => origin(url).is_some_and(|at| at == set),
@@ -1500,7 +1500,7 @@ mod tests {
         assert!(sandbox_page("http://localhost:3000/rows", None));
         assert!(sandbox_page("http://127.0.0.1:8080", None));
         assert!(sandbox_page("http://[::1]:8080/a", None));
-        // T3 Code's pages, not the sandbox's.
+        // Another app's pages, not the sandbox's.
         assert!(!sandbox_page("http://app.localhost:5173/", None));
         assert!(!sandbox_page("https://github.com/x/y", None));
         assert!(!sandbox_page("http://localhostile.com", None));

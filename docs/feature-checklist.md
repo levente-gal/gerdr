@@ -145,8 +145,8 @@ How to use it:
 - **W4** Lists that name all kinds are updated: the "+" menu and tooltip,
   launcher rows, help panel, inbox groups, docs.
 - **W5** No internal jargon in user text. Say what happened and what the
-  user can do ("A newer T3 Code is out, but gerdr can't fully read its
-  threads yet", not "Newer T3 Code isn't readable yet").
+  user can do ("Its tab closed: Start agent opens it again", not "pane
+  gone").
 - **W6** Dialog questions fit on one line at `DIALOG_WIDTH`. Check the
   dumped image, not the string.
 

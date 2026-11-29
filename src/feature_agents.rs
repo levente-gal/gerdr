@@ -33,8 +33,8 @@ use crate::{
     feature::{
         self, Feature, PerProject, Stage, Status,
         agents::{
-            StageRun, Stop, T3Run, command_line, needs, resume_line, run_needs, session_file,
-            with_effort, with_model, with_prompt,
+            StageRun, Stop, command_line, needs, resume_line, run_needs, session_file, with_effort,
+            with_model, with_prompt,
         },
         artifacts,
         fix_round::FixPhase,
@@ -625,16 +625,14 @@ fn pick_agent(configured: Option<&str>, installed: &[CliAgent]) -> Option<(Strin
         let named = installed
             .iter()
             .find(|a| a.name.eq_ignore_ascii_case(want))
-            .map(|a| (a.name.clone(), a.stage_base().to_owned()));
+            .map(|a| (a.name.clone(), a.command.clone()));
         return named.or_else(|| {
             let program = want.split_whitespace().next().unwrap_or(want);
             let name = program.rsplit('/').next().unwrap_or(program);
             Some((name.to_owned(), want.to_owned()))
         });
     }
-    installed
-        .iter()
-        .find_map(|a| Some((a.name.clone(), a.command()?.to_owned())))
+    (installed.first()).map(|a| (a.name.clone(), a.command.clone()))
 }
 
 /// Who reviews the code at AI review.
@@ -661,11 +659,6 @@ fn program(command: &str) -> &str {
 /// Whether `name`, run by `command`, is `builder` (an agent's name and
 /// command): the same name, or the same program.
 fn same_agent(name: &str, command: &str, builder: Option<(&str, &str)>) -> bool {
-    // T3 Code runs whichever agent the user picks in its draft: told apart
-    // once its thread runs (see `Gerdr::t3_stage_thread_sent`).
-    if by_command(command).in_app() {
-        return false;
-    }
     builder.is_some_and(|(b_name, b_command)| {
         let (prog, b_prog) = (program(command), program(b_command));
         b_name.eq_ignore_ascii_case(name) || (!prog.is_empty() && prog.eq_ignore_ascii_case(b_prog))
@@ -699,7 +692,7 @@ fn pick_reviewer(
     }
     let other = installed
         .iter()
-        .filter_map(|a| Some((a.name.clone(), a.command()?.to_owned())))
+        .map(|a| (a.name.clone(), a.command.clone()))
         .find(|(name, command)| !same(name, command));
     if let Some((name, command)) = other {
         return Pick::Agent(name, command);
@@ -721,12 +714,7 @@ fn builder_of(
     installed: &[CliAgent],
 ) -> Option<(String, String)> {
     if let Some(run) = feature.runs.get(&Stage::Build) {
-        return Some(match &run.t3 {
-            Some(T3Run::Thread {
-                agent: Some(agent), ..
-            }) => (agent.clone(), t3_agent_program(agent).to_owned()),
-            _ => (run.agent.clone(), run.command.clone()),
-        });
+        return Some((run.agent.clone(), run.command.clone()));
     }
     if feature.is_done(Stage::Build) {
         return None;
@@ -753,8 +741,7 @@ fn default_pick(
 
 /// The agent `stage` starts with nothing picked for it: the fixes after
 /// Build go to the agent that built (its last run), Ship's summary and
-/// conflicts to the one fixes go to (the first CLI agent when that is T3
-/// Code, which can't write them), the rest to `default_pick`.
+/// conflicts to the one fixes go to, the rest to `default_pick`.
 fn unpicked(
     feature: &Feature,
     stage: Stage,
@@ -762,15 +749,13 @@ fn unpicked(
     installed: &[CliAgent],
 ) -> Pick {
     match stage {
-        Stage::Build if let Some(run) = feature.runs.get(&Stage::Build) => {
+        Stage::Build
+            if let Some(run) =
+                (feature.runs.get(&Stage::Build)).filter(|r| !gone_agent(&r.agent)) =>
+        {
             resolve_pick(Some(&run.agent), feature, stage, workflow, installed)
         }
-        Stage::Ship => match stage_pick(feature, Stage::Build, workflow, installed) {
-            Pick::Agent(_, base) if by_command(&base).in_app() => {
-                resolve_pick(None, feature, stage, workflow, installed)
-            }
-            pick => pick,
-        },
+        Stage::Ship => stage_pick(feature, Stage::Build, workflow, installed),
         _ => default_pick(feature, stage, workflow, installed),
     }
 }
@@ -827,7 +812,8 @@ fn stage_pick(
     workflow: Option<&Workflow>,
     installed: &[CliAgent],
 ) -> Pick {
-    let Some(picked) = feature.stage_agents.get(&stage) else {
+    let picked = feature.stage_agents.get(&stage).filter(|p| !gone_agent(p));
+    let Some(picked) = picked else {
         return unpicked(feature, stage, workflow, installed);
     };
     let there = |a: &CliAgent| a.name.eq_ignore_ascii_case(picked);
@@ -838,6 +824,12 @@ fn stage_pick(
         ));
     }
     resolve_pick(Some(picked), feature, stage, workflow, installed)
+}
+
+/// Whether `name` is an agent gerdr no longer has: T3 Code, which records
+/// from before still name. Its picks and runs go to the default agent.
+fn gone_agent(name: &str) -> bool {
+    name.eq_ignore_ascii_case("T3 Code")
 }
 
 /// The agent whose model can be picked on `stage`'s page: the one its next
@@ -906,7 +898,7 @@ impl Gerdr {
                 else {
                     return None;
                 };
-                if names.is_empty() || by_command(&base).in_app() {
+                if names.is_empty() {
                     return None;
                 }
                 let on = match self.placed(feature, stage) {
@@ -1003,15 +995,11 @@ pub(crate) fn stage_chips(
     if !fires(feature, stage) {
         return Vec::new();
     }
-    // T3 Code can't write Ship's summary (`summary_agent`).
-    let t3 = stage != Stage::Ship;
     let mut agents: Vec<(String, String)> = installed
         .iter()
         .filter_map(|a| {
-            let base = a.stage_base();
-            let agent = by_command(base);
-            (agent.runs_stages() && (t3 || !agent.in_app()))
-                .then(|| (a.name.clone(), base.to_owned()))
+            let base = a.command.as_str();
+            (by_command(base).runs_stages()).then(|| (a.name.clone(), base.to_owned()))
         })
         .collect();
     // One chip per program: the project's `claude` is the installed
@@ -1020,7 +1008,6 @@ pub(crate) fn stage_chips(
         n.eq_ignore_ascii_case(name) || program(c) == program(command)
     };
     if let Pick::Agent(name, command) = unpicked(feature, stage, workflow, installed)
-        && (t3 || !by_command(&command).in_app())
         && !agents.iter().any(|a| same(a, &name, &command))
     {
         agents.push((name, command));
@@ -1087,7 +1074,7 @@ pub(crate) fn new_discover_agents(
 ) -> (Vec<String>, Option<String>) {
     let fresh = Feature::default();
     let asks = |name: &str| {
-        (installed.iter()).any(|a| a.name == name && by_command(a.stage_base()).adds_dirs())
+        (installed.iter()).any(|a| a.name == name && by_command(&a.command).adds_dirs())
     };
     let chips: Vec<AgentChip> = stage_chips(&fresh, Stage::Discover, workflow, installed)
         .into_iter()
@@ -1097,31 +1084,6 @@ pub(crate) fn new_discover_agents(
     // its command.
     let default = chips.iter().find(|c| c.lit).map(|c| c.name.clone());
     (chips.into_iter().map(|c| c.name).collect(), default)
-}
-
-/// The program of the CLI agent T3 Code names `agent` (`ThreadRow::agent`).
-fn t3_agent_program(agent: &str) -> &str {
-    match agent {
-        "cursor" => "cursor-agent",
-        other => other,
-    }
-}
-
-/// Who built `feature`'s code, when T3 Code reviews it with `agent`
-/// (`ThreadRow::agent`) and that is them: the page can't refuse that, as
-/// the model is picked in T3 Code's draft.
-pub(crate) fn t3_reviews_its_build(
-    feature: &Feature,
-    workflow: Option<&Workflow>,
-    installed: &[CliAgent],
-    agent: &str,
-) -> Option<String> {
-    if workflow.is_some_and(|w| w.allow_same_reviewer) {
-        return None;
-    }
-    let (name, command) = builder_of(feature, workflow, installed)?;
-    let same = same_agent(agent, t3_agent_program(agent), Some((&name, &command)));
-    same.then_some(name)
 }
 
 /// The chip after the one lit among `chips` that can be picked, round the
@@ -1424,9 +1386,6 @@ pub(crate) fn agent_line(
     if let Some((_, why)) = watch.and_then(|w| w.refused.as_ref()).filter(|_| !written) {
         return format!("not ready: {why}");
     }
-    if run.t3 == Some(T3Run::Draft) {
-        return "draft in T3 Code \u{b7} send it".into();
-    }
     if run.waits_to_send() {
         // Told something in its tab: the stage's prompt is still to send.
         if status == Some(AgentStatus::Working) {
@@ -1508,7 +1467,7 @@ pub(crate) fn gerdr_reads(watch: Option<&Watch>, run: &StageRun) -> bool {
 /// Whether `run`'s agent left its tab: herdr sees no agent in it, past the
 /// time it takes one to start (see `GONE_AFTER`).
 fn exited(run: &StageRun, now: u64) -> bool {
-    run.t3.is_none() && now >= run.started + GONE_AFTER
+    now >= run.started + GONE_AFTER
 }
 
 /// How `stage`'s agent in `run` stands at `status`: whose turn it is, in
@@ -1537,13 +1496,10 @@ pub(crate) fn agent_standing(
 }
 
 /// Whether `stage`'s agent in `run`, at `status`, waits on the user, as
-/// `agent_line` says it: asked something, held for its prompt, a T3 Code
-/// draft, stopped at a milestone, or idle with its work not done. Its
-/// card on the stage's page stands out for it.
+/// `agent_line` says it: asked something, held for its prompt, stopped
+/// at a milestone, or idle with its work not done. Its card on the
+/// stage's page stands out for it.
 pub(crate) fn waits_on_you(run: &StageRun, stage: Stage, status: Option<AgentStatus>) -> bool {
-    if run.t3 == Some(T3Run::Draft) {
-        return true;
-    }
     if !run.live() {
         return false;
     }
@@ -1751,10 +1707,6 @@ impl Gerdr {
         };
         let workflow = self.projects.project(&feature.project).map(|p| &p.workflow);
         match stage_pick(feature, stage, workflow, &self.launcher.cli_agents) {
-            Pick::Agent(agent, base) if run.t3.is_some() => {
-                !by_command(&base).in_app()
-                    || run.asked_model != picked_model(feature, stage, &agent)
-            }
             Pick::Agent(agent, base) => {
                 run.base != base
                     || run.asked_model != picked_model(feature, stage, &agent)
@@ -1824,9 +1776,7 @@ impl Gerdr {
         let line = feature::agents::allowed_into(command, &dirs);
         let n = feature.own_agents.last().map_or(1, |a| a.n + 1);
         let agent = (self.launcher.cli_agents.iter())
-            .find(|a| {
-                (a.command()).is_some_and(|c| command == c || command.starts_with(&format!("{c} ")))
-            })
+            .find(|a| command == a.command || command.starts_with(&format!("{} ", a.command)))
             .map_or_else(
                 || feature::agents::program(command).to_owned(),
                 |a| a.name.clone(),
@@ -1982,8 +1932,7 @@ impl Gerdr {
             return;
         };
         // Cursor's models carry it in their names.
-        let in_model = (self.model_slot_of(project, slug, stage))
-            .is_some_and(|slot| !by_command(&slot.base).in_app());
+        let in_model = self.model_slot_of(project, slug, stage).is_some();
         let why = match in_model {
             true => format!("{} takes its effort with its model: pick that", chip.name),
             false => format!(
@@ -2030,32 +1979,8 @@ impl Gerdr {
         agent: &str,
         model: Option<String>,
     ) {
-        let in_t3 = (self.model_slot_of(project, slug, stage))
-            .is_some_and(|slot| by_command(&slot.base).in_app());
-        if in_t3
-            && let Some(typed) = model.as_deref()
-            && crate::integrations::t3::launch::selection(typed).is_none()
-        {
-            return self.show_warning(format!(
-                "T3 Code's model goes as provider/model, like claudeAgent/{typed}"
-            ));
-        }
         let Some(feature) = self.feature_mut(project, slug) else {
             return;
-        };
-        // A draft waiting takes the new pick (see `show_t3_stage`); Default
-        // leaves it on the model it shows.
-        let waiting = (feature.runs.get_mut(&stage))
-            .filter(|r| in_t3 && r.t3 == Some(T3Run::Draft) && r.agent.eq_ignore_ascii_case(agent));
-        let draft = match waiting {
-            Some(run) => {
-                run.asked_model.clone_from(&model);
-                if let Some(id) = &model {
-                    run.model = Some(crate::integrations::t3::launch::model_name(id).to_owned());
-                }
-                model.is_some()
-            }
-            None => false,
         };
         let models = feature.stage_models.entry(stage).or_default();
         models.retain(|a, _| !a.eq_ignore_ascii_case(agent));
@@ -2066,9 +1991,6 @@ impl Gerdr {
             feature.stage_models.remove(&stage);
         }
         self.save_feature(project, slug);
-        if draft {
-            return self.show_t3_stage(project, slug, stage);
-        }
         self.picked_now(project, slug, stage);
     }
 
@@ -2105,16 +2027,6 @@ impl Gerdr {
         }
     }
 
-    /// Whether `stage`'s next agent can run on another machine: T3 Code's
-    /// threads are this machine's.
-    pub(crate) fn takes_a_machine(&self, feature: &Feature, stage: Stage) -> bool {
-        let workflow = self.projects.project(&feature.project).map(|p| &p.workflow);
-        !matches!(
-            stage_pick(feature, stage, workflow, &self.launcher.cli_agents),
-            Pick::Agent(_, base) if by_command(&base).in_app()
-        )
-    }
-
     /// Pick the next agent `stage`'s chips offer (Ctrl+Shift+A).
     pub(crate) fn cycle_stage_agent(&mut self, project: &str, slug: &str, stage: Stage) {
         let chips = self.chips_of(project, slug, stage);
@@ -2147,14 +2059,10 @@ impl Gerdr {
     ) -> Result<(String, String), String> {
         let workflow = self.projects.project(&feature.project).map(|p| &p.workflow);
         match stage_pick(feature, stage, workflow, &self.launcher.cli_agents) {
-            Pick::Agent(agent, base) if !by_command(&base).in_app() => {
+            Pick::Agent(agent, base) => {
                 let base = with_picks(feature, stage, &agent, &base);
                 Ok((agent, base))
             }
-            Pick::Agent(..) => Err(match stage {
-                Stage::Ship => "T3 Code can't write it: pick a CLI agent on Ship".into(),
-                _ => "T3 Code can't do it: pick a CLI agent as the fix agent".into(),
-            }),
             Pick::NoCli => Err("No coding agent CLI is installed".into()),
             Pick::Refused(why) => Err(why),
         }
@@ -2199,9 +2107,6 @@ impl Gerdr {
         if let Err(why) = startable(feature, stage) {
             return self.show_warning(why);
         }
-        if !fresh && feature.runs.get(&stage).is_some_and(|r| r.t3.is_some()) {
-            return self.show_t3_stage(project, slug, stage);
-        }
         let pane = feature.runs.get(&stage).and_then(|r| r.pane.clone());
         // The first agent gets a failed setup run again, like a fresh one.
         let first = !feature.runs.contains_key(&stage);
@@ -2229,8 +2134,7 @@ impl Gerdr {
 
     /// Show `stage`'s agent just started by the user if its first move is to
     /// ask them something, so they can answer at once. Its pane is none yet
-    /// on another machine (`machine_started` shows it), and in T3 Code, which
-    /// shows itself.
+    /// on another machine (`machine_started` shows it).
     fn show_agent_asking(&mut self, project: &str, slug: &str, stage: Stage) {
         if !asks_first(stage) {
             return;
@@ -2265,7 +2169,7 @@ impl Gerdr {
         // on the old, which keeps its tab (`picked_now`).
         let workflow = self.projects.project(project).map(|p| &p.workflow);
         let (agent, base) = match stage_pick(&feature, stage, workflow, &self.launcher.cli_agents) {
-            Pick::Agent(agent, base) if !by_command(&base).in_app() => (agent, base),
+            Pick::Agent(agent, base) => (agent, base),
             _ => (run.agent.clone(), run.base.clone()),
         };
         let model = picked_model(&feature, stage, &agent);
@@ -2440,7 +2344,7 @@ impl Gerdr {
 
     /// The agent Discover of `feature` starts, as its page picked it, with
     /// its picked model: its name and command. Why none, for an agent gerdr
-    /// can't hand a prompt as it starts (OpenCode, T3 Code).
+    /// can't hand a prompt as it starts (OpenCode).
     pub(crate) fn discover_agent(&self, feature: &Feature) -> Result<(String, String), String> {
         let stage = Stage::Discover;
         let workflow = self.projects.project(&feature.project).map(|p| &p.workflow);
@@ -2562,8 +2466,7 @@ impl Gerdr {
     /// all, not to a second tab: its new prompt names the one it never got.
     /// Whether it started. It starts on its prompt in a tab behind what
     /// shows, clicked or not; with checks running on the code its prompt
-    /// waits for the user (see `send_stage_prompt`), and in T3 Code the user
-    /// sends its draft.
+    /// waits for the user (see `send_stage_prompt`).
     pub(crate) fn launch_stage_agent(
         &mut self,
         project: &str,
@@ -2603,16 +2506,7 @@ impl Gerdr {
                 return false;
             }
         };
-        let in_t3 = by_command(&base).in_app();
-        if in_t3 && let Err(why) = self.t3_can_draft() {
-            self.log_not_started(project, slug, stage, &why);
-            return false;
-        }
-        let machine = match if in_t3 {
-            Placed::Here
-        } else {
-            self.placed(&feature, stage)
-        } {
+        let machine = match self.placed(&feature, stage) {
             Placed::Here => None,
             Placed::There(id) => Some(id),
             Placed::Away(name) => {
@@ -2708,32 +2602,23 @@ impl Gerdr {
         // once its run is new; checks running on the code hold off both.
         let refused = self.checks_refusal(project, slug);
         let at_once = waiting.is_none() && refused.is_none();
-        let command = if in_t3 {
-            base.clone()
-        } else {
-            let started = with_picks(&feature, stage, &agent, &base);
-            let line = command_line(&started, &prompt, &feature.agent_dirs_for(&base, &data));
-            if at_once {
-                match self.start_line(&feature, project, slug, stage, &prompt) {
-                    Ok(text) => with_prompt(&line, &text),
-                    Err(err) => {
-                        tracing::warn!("rendering the start of {}: {err}", stage.label());
-                        self.show_error(format!(
-                            "Couldn't write the {} prompt: {err}",
-                            stage.label()
-                        ));
-                        self.log_not_started(
-                            project,
-                            slug,
-                            stage,
-                            "its prompt couldn't be written",
-                        );
-                        return false;
-                    }
+        let started = with_picks(&feature, stage, &agent, &base);
+        let line = command_line(&started, &prompt, &feature.agent_dirs_for(&base, &data));
+        let command = if at_once {
+            match self.start_line(&feature, project, slug, stage, &prompt) {
+                Ok(text) => with_prompt(&line, &text),
+                Err(err) => {
+                    tracing::warn!("rendering the start of {}: {err}", stage.label());
+                    self.show_error(format!(
+                        "Couldn't write the {} prompt: {err}",
+                        stage.label()
+                    ));
+                    self.log_not_started(project, slug, stage, "its prompt couldn't be written");
+                    return false;
                 }
-            } else {
-                line
             }
+        } else {
+            line
         };
         // Its chat goes on under the new prompt: `resume` looks beside that.
         if let Some(r) = waiting
@@ -2741,16 +2626,12 @@ impl Gerdr {
         {
             tracing::warn!("keeping the chat id of {}: {err}", r.prompt.display());
         }
-        // The agent runs in a tab of the feature's own workspace; T3 Code's
-        // once the user sends its draft.
-        let pane = match (in_t3, waiting) {
-            (true, _) => None,
-            (false, Some(r)) => r.pane.clone(),
+        // The agent runs in a tab of the feature's own workspace.
+        let pane = match waiting {
+            Some(r) => r.pane.clone(),
             // Once its run is kept: `machine_started` gives it its pane.
-            (false, None) if machine.is_some() => None,
-            (false, None) => {
-                self.open_feature_tab_behind(project, slug, &feature.dir, command.clone())
-            }
+            None if machine.is_some() => None,
+            None => self.open_feature_tab_behind(project, slug, &feature.dir, command.clone()),
         };
         // Nothing here could show the one before, or end it.
         let replaced = (last.filter(|_| waiting.is_none()))
@@ -2781,15 +2662,7 @@ impl Gerdr {
         let sent_model = asked_model.clone();
         let run = StageRun {
             // What it was asked for, until its chat says what it used.
-            model: (asked_model.as_deref())
-                .map(|m| {
-                    if in_t3 {
-                        crate::integrations::t3::launch::model_name(m)
-                    } else {
-                        m
-                    }
-                })
-                .map(str::to_owned),
+            model: asked_model.clone(),
             asked_model,
             asked_effort,
             n,
@@ -2798,7 +2671,6 @@ impl Gerdr {
             base,
             pane,
             machine: machine.clone(),
-            t3: in_t3.then_some(T3Run::Draft),
             prompt,
             template: format!("builtin:{}@{version}{stamped}", need.template),
             started: now,
@@ -2809,7 +2681,7 @@ impl Gerdr {
             context: None,
             context_last: false,
             blocked: None,
-            held: !in_t3 && !sent,
+            held: !sent,
         };
         let opened = run.pane.clone();
         if let Some(pane) = &opened {
@@ -2832,10 +2704,6 @@ impl Gerdr {
             .remove(&(project.to_owned(), slug.to_owned(), stage));
         if let Some(old) = replaced {
             self.close_machine_pane(&old);
-        }
-        if in_t3 {
-            self.t3_stage_drafted(project, slug, stage, &title);
-            return true;
         }
         if let (Some(id), Some(job)) = (machine.as_deref(), job) {
             self.start_on_machine(id, job);
@@ -2876,12 +2744,11 @@ impl Gerdr {
         self.conflicts_agents_tick(&project);
         self.own_agents_tick(&project);
         self.research_tick(&project);
-        self.t3_drafts_tick(&project);
         let Some(all) = self.features.all.get(&project) else {
             return;
         };
         // Slugs, not features: a feature is read where it is needed, and
-        // cloned only for the rare nudge or T3 thread.
+        // cloned only for the rare nudge.
         let runs: Vec<(String, Stage, StageRun)> = all
             .iter()
             .filter(|f| f.status == Status::Open)
@@ -2978,9 +2845,7 @@ impl Gerdr {
                 *watch = Watch {
                     n: run.n,
                     after: if build { 0 } else { run.started },
-                    // A thread of T3 Code's is there once it was sent.
-                    worked: run.t3_thread().is_some()
-                        || stamp(&path).is_some_and(|s| s.0 >= run.started),
+                    worked: stamp(&path).is_some_and(|s| s.0 >= run.started),
                     ..Watch::default()
                 };
             }
@@ -3180,7 +3045,6 @@ impl Gerdr {
     /// What agent `key` does, if known, and whether it is still there.
     pub(crate) fn agent_key_state(&self, key: &agents::AgentKey) -> (Option<AgentStatus>, bool) {
         match key {
-            agents::AgentKey::T3(id) => self.t3_thread_state(id),
             agents::AgentKey::Herdr(pane) => {
                 if let Some(state) = self.machine_pane_state(pane) {
                     return state;
@@ -3218,12 +3082,11 @@ impl Gerdr {
         Some(agent_standing(&run, stage, status, feature::now()))
     }
 
-    /// What `run`'s agent does, if known, and whether it is still there. A
-    /// draft in T3 Code is, as far as gerdr can tell: it can't see drafts.
+    /// What `run`'s agent does, if known, and whether it is still there.
     pub(crate) fn stage_run_state(&self, run: &StageRun) -> (Option<AgentStatus>, bool) {
         match run.agent_key() {
             Some(key) => self.agent_key_state(&key),
-            None => (None, run.t3.is_some()),
+            None => (None, false),
         }
     }
 
@@ -3234,11 +3097,10 @@ impl Gerdr {
             && let Some(r) = f.runs.get_mut(&stage)
         {
             r.pane = None;
-            let what = match r.t3.take() {
-                Some(_) => "agent's thread is gone from T3 Code",
-                None => "agent's tab closed",
-            };
-            f.log(feature::now(), format!("{} {what}", stage.label()));
+            f.log(
+                feature::now(),
+                format!("{} agent's tab closed", stage.label()),
+            );
             self.save_feature(project, slug);
         }
     }
@@ -4172,7 +4034,6 @@ mod tests {
     }
     use crate::{
         agent_icons::AgentIcon,
-        cli_agents::Start,
         features::tests::{feature, repo},
     };
 
@@ -4373,21 +4234,17 @@ mod tests {
         assert_eq!(validate(&f, Stage::Plan, &both, Path::new("")), Ok(()));
     }
 
-    fn agent(name: &str, start: Start) -> CliAgent {
+    fn agent(name: &str, command: &str) -> CliAgent {
         CliAgent {
             name: name.into(),
-            start,
+            command: command.into(),
             icon: AgentIcon::Claude,
         }
     }
 
     #[test]
     fn the_agent_is_the_configured_one_else_the_first_cli() {
-        let installed = [
-            agent("T3 Code", Start::T3),
-            agent("Codex", Start::Command("codex".into())),
-            agent("Claude Code", Start::Command("claude".into())),
-        ];
+        let installed = [agent("Codex", "codex"), agent("Claude Code", "claude")];
         assert_eq!(
             pick_agent(None, &installed),
             Some(("Codex".into(), "codex".into()))
@@ -4400,17 +4257,13 @@ mod tests {
             pick_agent(Some("/opt/bin/aider --yes"), &installed),
             Some(("aider".into(), "/opt/bin/aider --yes".into()))
         );
-        assert_eq!(pick_agent(Some(" "), &installed[..1]), None);
+        assert_eq!(pick_agent(Some(" "), &[]), None);
     }
 
     #[test]
     fn the_reviewer_is_not_the_builder() {
         const CODEX: (&str, &str) = ("Codex", "codex --add-dir /d -- \"$(cat /d/p.md)\"");
-        let installed = [
-            agent("T3 Code", Start::T3),
-            agent("Codex", Start::Command("codex".into())),
-            agent("Claude Code", Start::Command("claude".into())),
-        ];
+        let installed = [agent("Codex", "codex"), agent("Claude Code", "claude")];
         let codex = Pick::Agent("Codex".into(), "codex".into());
         let claude = Pick::Agent("Claude Code".into(), "claude".into());
         assert_eq!(pick_reviewer(None, None, &installed, false), codex);
@@ -4431,17 +4284,14 @@ mod tests {
             codex
         );
         // No other agent: refused, or the builder when allowed.
-        let only = &installed[..2];
+        let only = &installed[..1];
         let Pick::Refused(why) = pick_reviewer(None, Some(CODEX), only, false) else {
             panic!("not refused");
         };
         assert!(why.starts_with("No agent but Codex, which built the code, is installed"));
         assert!(why.contains("allow_same_reviewer"));
         assert_eq!(pick_reviewer(None, Some(CODEX), only, true), codex);
-        assert_eq!(
-            pick_reviewer(None, None, &installed[..1], false),
-            Pick::NoCli
-        );
+        assert_eq!(pick_reviewer(None, None, &[], false), Pick::NoCli);
         // Built by Claude Code set as a command: the same agent.
         let by_claude = Some((
             "claude",
@@ -5388,8 +5238,8 @@ mod tests {
 
     fn claude_and_cursor() -> [CliAgent; 2] {
         [
-            agent("Claude Code", Start::Command("claude".into())),
-            agent("Cursor", Start::Command("cursor-agent".into())),
+            agent("Claude Code", "claude"),
+            agent("Cursor", "cursor-agent"),
         ]
     }
 
@@ -5427,7 +5277,7 @@ mod tests {
 
     #[test]
     fn a_pick_since_uninstalled_warns_and_runs_no_command() {
-        let installed = [agent("Claude Code", Start::Command("claude".into()))];
+        let installed = [agent("Claude Code", "claude")];
         let mut f = feature("a", vec![repo("r", true)], 0);
         f.stage_agents.insert(Stage::Plan, "Cursor".into());
         let Pick::Refused(why) = stage_pick(&f, Stage::Plan, None, &installed) else {
@@ -5444,14 +5294,13 @@ mod tests {
     #[test]
     fn the_chips_offer_claude_and_cursor_and_light_who_starts() {
         let mut installed = claude_and_cursor().to_vec();
-        installed.insert(0, agent("Codex", Start::Command("codex".into())));
-        installed.insert(0, agent("T3 Code", Start::T3));
+        installed.insert(0, agent("Codex", "codex"));
         let mut f = feature("a", vec![repo("r", true)], 0);
         let names =
             |chips: &[AgentChip]| -> Vec<String> { chips.iter().map(|c| c.name.clone()).collect() };
         // Codex comes first of the commands, so it is who would start.
         let chips = stage_chips(&f, Stage::Build, None, &installed);
-        assert_eq!(names(&chips), ["T3 Code", "Claude Code", "Cursor", "Codex"]);
+        assert_eq!(names(&chips), ["Claude Code", "Cursor", "Codex"]);
         assert_eq!(lit(&chips), ["Codex"]);
         f.stage_agents.insert(Stage::Build, "Cursor".into());
         let chips = stage_chips(&f, Stage::Build, None, &installed);
@@ -5459,76 +5308,20 @@ mod tests {
     }
 
     #[test]
-    fn t3_code_starts_only_when_picked_and_no_flag_is_its_command() {
-        let installed = [
-            agent("T3 Code", Start::T3),
-            agent("Claude Code", Start::Command("claude".into())),
-        ];
+    fn a_pick_of_t3_code_from_before_goes_to_the_default_agent() {
+        let installed = claude_and_cursor();
         let mut f = feature("a", vec![repo("r", true)], 0);
         let claude = Pick::Agent("Claude Code".into(), "claude".into());
-        assert_eq!(stage_pick(&f, Stage::Plan, None, &installed), claude);
         f.stage_agents.insert(Stage::Plan, "T3 Code".into());
-        let t3 = Pick::Agent("T3 Code".into(), "t3".into());
-        assert_eq!(stage_pick(&f, Stage::Plan, None, &installed), t3);
-        // Set by the project's file too, by its name: no shell line "T3 Code".
-        assert_eq!(
-            pick_agent(Some("t3 code"), &installed),
-            Some(("T3 Code".into(), "t3".into()))
-        );
-    }
-
-    #[test]
-    fn t3_code_reviews_what_another_of_its_agents_built() {
-        let installed = [
-            agent("T3 Code", Start::T3),
-            agent("Claude Code", Start::Command("claude".into())),
-            agent("Cursor", Start::Command("cursor-agent".into())),
-        ];
-        let mut f = feature("a", vec![repo("r", true)], 0);
-        let built_in_t3 = |agent: Option<&str>| StageRun {
-            agent: "T3 Code".into(),
-            command: "t3".into(),
-            t3: Some(T3Run::Thread {
-                id: "t".into(),
-                agent: agent.map(str::to_owned),
-            }),
-            ..StageRun::default()
-        };
-        let off = |f: &Feature| -> Vec<String> {
-            let chips = stage_chips(f, Stage::AiReview, None, &installed);
-            chips
-                .into_iter()
-                .filter(|c| c.off)
-                .map(|c| c.name)
-                .collect()
-        };
-        // Which agent it ran isn't known yet: none is told apart.
-        f.runs.insert(Stage::Build, built_in_t3(None));
-        assert!(off(&f).is_empty());
-        // Claude built it through T3 Code: Claude Code may not review it,
-        // but T3 Code may, by another of its agents.
-        f.runs.insert(Stage::Build, built_in_t3(Some("claude")));
-        assert_eq!(off(&f), ["Claude Code"]);
-        f.runs.insert(Stage::Build, built_in_t3(Some("cursor")));
-        assert_eq!(off(&f), ["Cursor"]);
-        // Picked in the draft, the same agent can only be told of after.
-        let builder = t3_reviews_its_build(&f, None, &installed, "cursor");
-        assert_eq!(builder.as_deref(), Some("cursor"));
-        assert_eq!(t3_reviews_its_build(&f, None, &installed, "claude"), None);
-    }
-
-    #[test]
-    fn a_draft_says_so_and_waits_for_its_thread() {
+        assert_eq!(stage_pick(&f, Stage::Plan, None, &installed), claude);
+        // Built in it, fixes go to the default agent too.
         let run = StageRun {
             agent: "T3 Code".into(),
-            t3: Some(T3Run::Draft),
+            base: "t3".into(),
             ..StageRun::default()
         };
-        assert!(run.live());
-        assert!(run.t3_thread().is_none());
-        assert!(run.agent_key().is_none());
-        let line = agent_line(&run, Stage::Plan, None, None, 0);
-        assert!(line.ends_with("send it"), "{line}");
+        f.runs.insert(Stage::Build, run);
+        assert_eq!(stage_pick(&f, Stage::Build, None, &installed), claude);
     }
 
     #[test]
@@ -5717,30 +5510,27 @@ mod tests {
         );
         let chips = stage_chips(&f, Stage::Build, None, &installed);
         assert_eq!(lit(&chips), ["Cursor"]);
-        // Ship follows the fixer, never T3 Code.
+        // Ship follows the fixer.
         assert_eq!(who(stage_pick(&f, Stage::Ship, None, &installed)), "Cursor");
-        let mut with_t3 = installed.to_vec();
-        with_t3.push(agent("T3 Code", Start::T3));
-        let ship = stage_chips(&f, Stage::Ship, None, &with_t3);
-        assert!(ship.iter().all(|c| c.name != "T3 Code"), "{ship:?}");
         f.stage_agents.insert(Stage::Ship, "Claude Code".into());
         assert_eq!(
             who(stage_pick(&f, Stage::Ship, None, &installed)),
             "Claude Code"
         );
-        // Built in T3 Code, Ship's unpicked agent is the first CLI one.
+        // Built in T3 Code, from before, Ship's unpicked agent is the
+        // default one.
         f.stage_agents.clear();
         let run = StageRun {
             agent: "T3 Code".into(),
-            base: crate::cli_agents::T3.into(),
+            base: "t3".into(),
             ..StageRun::default()
         };
         f.runs.insert(Stage::Build, run);
         assert_eq!(
-            who(stage_pick(&f, Stage::Ship, None, &with_t3)),
+            who(stage_pick(&f, Stage::Ship, None, &installed)),
             "Claude Code"
         );
-        let ship = stage_chips(&f, Stage::Ship, None, &with_t3);
+        let ship = stage_chips(&f, Stage::Ship, None, &installed);
         assert_eq!(lit(&ship), ["Claude Code"]);
     }
 

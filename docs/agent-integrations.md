@@ -47,7 +47,6 @@ names an `AgentKind::` variant or an agent's name outside its tests.
 | `src/integrations/cursor_acp.rs` | Cursor CLI over ACP, through gerdr's host (`cursor-acp`) |
 | `src/integrations/pi/` | pi |
 | `src/integrations/antigravity/` | Antigravity CLI (agy) |
-| `src/integrations/t3/` | T3 Code: finding only, no chat |
 | `src/integrations/plain.rs` | an unknown agent: all defaults |
 
 ## The trait, method by method
@@ -214,7 +213,6 @@ first message as its last argument, no flag, no going back to its chat.
 | Method | What gerdr does with it | Default |
 |---|---|---|
 | `command` | The program that starts it, and its `[agents]` key. The launcher offers it, named by `label`, once it is installed; `by_command` finds it by it. | none: not offered, not known by command |
-| `in_app` | It starts as a draft in its own app, not in a terminal (T3 Code). | no |
 | `asks_trust` | It asks to trust a new folder: it is started with `--trust`. | no |
 | `adds_dirs` | It takes `--add-dir`, and its first message after `--`: it can be told what to do as it starts, so it can run Discover. | no |
 | `add_dirs` | How its command is allowed into a feature's folders. Claude's go in `--settings`. | one `--add-dir` each |
@@ -225,7 +223,7 @@ first message as its last argument, no flag, no going back to its chat.
 | `resumes` | gerdr keeps its chat's id, to go back to it with `--resume <id>`. | no |
 | `new_chat` | The words that make its new chat's id known, kept beside the prompt, for one that `resumes`. | none |
 | `retells_model` | Gone back to, its chat is told its model again. | no: it keeps its own |
-| `runs_stages` | A feature's stages are offered to it. | `resumes` or `in_app` |
+| `runs_stages` | A feature's stages are offered to it. | `resumes` |
 | `launcher_script` | Where its launcher's own words end in what its process shows, so a rerun leaves them out (Cursor's node script). | none |
 | `runs_as` | A command runs it by another name (Cursor's `agent`). | no |
 | `run_model` | The model a stage's chat ran on, by the id `new_chat` kept, for the stage's card. | not said |

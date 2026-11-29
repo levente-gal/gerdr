@@ -313,22 +313,6 @@ pub fn allowed_into(base: &str, dirs: &[PathBuf]) -> String {
     }
 }
 
-/// Where a stage's agent runs in T3 Code.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum T3Run {
-    /// Its prompt waits in a draft in T3 Code's app, for the user to pick
-    /// a model and send it.
-    Draft,
-    /// In a thread, sent from that draft.
-    Thread {
-        id: String,
-        /// The agent T3 Code runs it with, as `ThreadRow::agent` names it.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        agent: Option<String>,
-    },
-}
-
 /// An agent the user started for the feature with its AI button: told what
 /// the feature is, then theirs to direct. Kept so the feature's page shows it
 /// while its tab is there.
@@ -422,10 +406,6 @@ pub struct StageRun {
     /// machine of its run.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub machine: Option<String>,
-    /// Where it runs in T3 Code, for one that runs there: gone with the
-    /// thread.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub t3: Option<T3Run>,
     /// The rendered prompt.
     pub prompt: PathBuf,
     /// The template it was rendered from, and the skills it named with
@@ -452,7 +432,7 @@ pub struct StageRun {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub blocked: Option<Blocked>,
     /// Its agent waits for the prompt, which the user sends once they
-    /// picked its model. Never for one in T3 Code: that one has its draft.
+    /// picked its model.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub held: bool,
     /// How full its context was when last read: once its agent is gone,
@@ -466,9 +446,9 @@ pub struct StageRun {
 }
 
 impl StageRun {
-    /// Whether its agent is still around: a pane, or a place in T3 Code.
+    /// Whether its agent is still around: its pane.
     pub fn live(&self) -> bool {
-        self.pane.is_some() || self.t3.is_some()
+        self.pane.is_some()
     }
 
     /// Whether its agent is there, waiting for the user to send its prompt.
@@ -476,28 +456,15 @@ impl StageRun {
         self.held && self.live()
     }
 
-    /// Whether its prompt waits for the user to send it: held in its tab,
-    /// or a draft in T3 Code. Its work starts once it goes.
+    /// Whether its prompt waits for the user to send it, held in its tab.
+    /// Its work starts once it goes.
     pub fn unsent(&self) -> bool {
-        self.held || self.t3 == Some(T3Run::Draft)
-    }
-
-    /// Its T3 Code thread's id, once it was sent.
-    pub fn t3_thread(&self) -> Option<&str> {
-        match &self.t3 {
-            Some(T3Run::Thread { id, .. }) => Some(id),
-            _ => None,
-        }
+        self.held
     }
 
     /// How the rest of gerdr knows its agent, once it has one to know.
     pub fn agent_key(&self) -> Option<crate::agents::AgentKey> {
-        use crate::agents::AgentKey;
-        match (self.t3_thread(), &self.pane) {
-            (Some(id), _) => Some(AgentKey::T3(id.to_owned())),
-            (None, Some(pane)) => Some(AgentKey::Herdr(pane.clone())),
-            (None, None) => None,
-        }
+        (self.pane.clone()).map(crate::agents::AgentKey::Herdr)
     }
 
     /// Whether its chat can be gone back to once its tab is closed.
@@ -537,8 +504,7 @@ fn models_in(
     (feature.runs.iter())
         .filter(|(stage, run)| run.model.is_none() || !feature.is_done(**stage))
         .filter_map(|(stage, run)| {
-            // T3 Code's thread names it when bound; the others can't be
-            // told a chat id to look for.
+            // Only an agent that resumes is told a chat id to look for.
             let agent = by_command(&run.base);
             let model = agent
                 .resumes()
@@ -655,32 +621,11 @@ mod tests {
         assert_eq!(kind("/usr/bin/claude --model opus"), AgentKind::Claude);
         assert_eq!(kind("env FOO=1 codex"), AgentKind::Codex);
         assert_eq!(kind("cursor-agent"), AgentKind::Cursor);
-        assert_eq!(kind("t3"), AgentKind::T3);
-        let t3 = by_command("t3");
-        assert!(!t3.adds_dirs());
-        assert!(!t3.resumes());
-        assert!(t3.picks_model() && !t3.takes_model());
+        assert_eq!(kind("t3"), AgentKind::Unknown);
         assert_eq!(kind("aider"), AgentKind::Unknown);
         assert_eq!(kind(""), AgentKind::Unknown);
         assert!(by_command("cursor-agent").adds_dirs());
         assert!(!by_command("aider").adds_dirs());
-    }
-
-    #[test]
-    fn a_t3_draft_is_unsent_until_its_thread_runs() {
-        let mut run = StageRun {
-            t3: Some(T3Run::Draft),
-            ..StageRun::default()
-        };
-        assert!(run.unsent() && !run.held);
-        run.t3 = Some(T3Run::Thread {
-            id: "t".into(),
-            agent: None,
-        });
-        assert!(!run.unsent());
-        run.t3 = None;
-        run.held = true;
-        assert!(run.unsent());
     }
 
     #[test]

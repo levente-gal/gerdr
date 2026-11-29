@@ -1,54 +1,20 @@
 //! The agents a workspace can start (see `Gerdr::start_agent`): the known
 //! agent CLIs that are installed, as the `[agents]` table of the config
-//! file changes them, the ones it adds, and T3 Code once it ran here,
-//! whose threads start in its app in a web pane instead of in a terminal.
+//! file changes them, and the ones it adds.
 
 use std::collections::BTreeMap;
 
 use crate::{agent_icons::AgentIcon, desktop};
 
-/// An agent to start.
+/// An agent to start: run by `sh` in the workspace folder in a new tab.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CliAgent {
     /// What the picker calls it ("Claude Code").
     pub name: String,
-    pub start: Start,
+    /// The command it runs, which a feature stage's agent starts from too.
+    pub command: String,
     pub icon: AgentIcon,
 }
-
-/// How an agent starts.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Start {
-    /// By this command, run by `sh` in the workspace folder in a new tab.
-    Command(String),
-    /// As a new thread of T3 Code's app, in the workspace's web pane
-    /// showing it (see `Gerdr::new_t3_thread`).
-    T3,
-}
-
-impl CliAgent {
-    /// The command it runs, for a CLI.
-    pub fn command(&self) -> Option<&str> {
-        match &self.start {
-            Start::Command(command) => Some(command),
-            Start::T3 => None,
-        }
-    }
-
-    /// What a feature stage's agent starts from: the command, or for T3
-    /// Code, which has none, its key (see `Integration::in_app`).
-    pub fn stage_base(&self) -> &str {
-        match &self.start {
-            Start::Command(command) => command,
-            Start::T3 => T3,
-        }
-    }
-}
-
-/// The `[agents]` key of T3 Code, which isn't a command: `""` hides it,
-/// another value is ignored. A stage's run keeps it for its command too
-/// (see `CliAgent::stage_base`).
-pub const T3: &str = "t3";
 
 /// The agents gerdr knows but has no integration of (`crate::integrations`),
 /// offered after those: (the `[agents]` key and command, the name).
@@ -67,48 +33,32 @@ const OTHERS: &[(&str, &str)] = &[
     ("crush", "Crush"),
 ];
 
-/// The agents gerdr knows, in the order offered: (the `[agents]` key and,
-/// but for one started in its app, command, the name, whether it is).
-fn known() -> impl Iterator<Item = (&'static str, &'static str, bool)> {
+/// The agents gerdr knows, in the order offered: (the `[agents]` key and
+/// command, the name).
+fn known() -> impl Iterator<Item = (&'static str, &'static str)> {
     let ours = (crate::integrations::ALL.iter())
-        .filter_map(|agent| Some((agent.command()?, agent.label(), agent.in_app())));
-    ours.chain(OTHERS.iter().map(|(key, name)| (*key, *name, false)))
+        .filter_map(|agent| Some((agent.command()?, agent.label())));
+    ours.chain(OTHERS.iter().copied())
 }
 
 /// The agents installed: the known ones with `config`'s commands for them
-/// (an empty one hides it), T3 Code if it ran here, then the ones `config`
-/// adds, by name.
+/// (an empty one hides it), then the ones `config` adds, by name.
 pub fn installed(config: &BTreeMap<String, String>) -> Vec<CliAgent> {
-    let t3 = crate::t3_agents::home().is_some();
-    offered(config, desktop::installed, t3)
+    offered(config, desktop::installed)
 }
 
-/// `installed`, with `installed` telling whether a program is and `t3`
-/// whether T3 Code ran here.
-fn offered(
-    config: &BTreeMap<String, String>,
-    installed: impl Fn(&str) -> bool,
-    t3: bool,
-) -> Vec<CliAgent> {
-    let ours = known().filter_map(|(key, name, in_app)| {
-        let set = config.get(key).map(|c| c.trim());
-        let start = if in_app {
-            (t3 && set != Some("")).then_some(Start::T3)?
-        } else {
-            let command = set.unwrap_or(key);
-            let on_path = program(command).is_some_and(&installed);
-            on_path.then(|| Start::Command(command.to_owned()))?
-        };
-        Some(agent(key, name.to_owned(), start))
+/// `installed`, with `installed` telling whether a program is.
+fn offered(config: &BTreeMap<String, String>, installed: impl Fn(&str) -> bool) -> Vec<CliAgent> {
+    let ours = known().filter_map(|(key, name)| {
+        let command = config.get(key).map(|c| c.trim()).unwrap_or(key);
+        let on_path = program(command).is_some_and(&installed);
+        on_path.then(|| agent(key, name.to_owned(), command.to_owned()))
     });
     let added = config
         .iter()
         .filter(|(key, _)| !known().any(|(k, ..)| k == key.as_str()))
         .filter(|(_, command)| program(command).is_some_and(&installed))
-        .map(|(key, command)| {
-            let start = Start::Command(command.trim().to_owned());
-            agent(key, key.clone(), start)
-        });
+        .map(|(key, command)| agent(key, key.clone(), command.trim().to_owned()));
     ours.chain(added).collect()
 }
 
@@ -129,12 +79,12 @@ pub fn runs_agent(command: &str, config: &BTreeMap<String, String>) -> bool {
             .any(|c| command_program(c).as_ref() == Some(&program))
 }
 
-/// The agent `[agents]` calls `key`, named `name`, started by `start`.
-fn agent(key: &str, name: String, start: Start) -> CliAgent {
+/// The agent `[agents]` calls `key`, named `name`, run by `command`.
+fn agent(key: &str, name: String, command: String) -> CliAgent {
     CliAgent {
         icon: AgentIcon::from_agent(key),
         name,
-        start,
+        command,
     }
 }
 
@@ -206,13 +156,13 @@ mod tests {
     }
 
     fn commands(agents: &[CliAgent]) -> Vec<&str> {
-        agents.iter().map(|a| a.command().unwrap_or("T3")).collect()
+        agents.iter().map(|a| a.command.as_str()).collect()
     }
 
     #[test]
     fn only_the_installed_known_agents_show_in_order() {
         let on_path = |p: &str| ["opencode", "claude", "cursor-agent"].contains(&p);
-        let agents = offered(&BTreeMap::new(), on_path, false);
+        let agents = offered(&BTreeMap::new(), on_path);
         assert_eq!(commands(&agents), ["claude", "cursor-agent", "opencode"]);
         assert_eq!(agents[0].name, "Claude Code");
         assert_eq!(agents[0].icon, AgentIcon::Claude);
@@ -228,7 +178,7 @@ mod tests {
             ("missing", "not-installed"),
         ]);
         let on_path = |p: &str| ["claude", "opencode", "my-agent"].contains(&p);
-        let agents = offered(&config, on_path, false);
+        let agents = offered(&config, on_path);
         assert_eq!(
             commands(&agents),
             [
@@ -238,24 +188,6 @@ mod tests {
         );
         assert_eq!(agents[1].name, "my-agent");
         assert_eq!(agents[1].icon, AgentIcon::Generic);
-    }
-
-    #[test]
-    fn t3_code_shows_once_it_ran_and_only_its_empty_entry_hides_it() {
-        let on_path = |p: &str| ["claude", "opencode"].contains(&p);
-        let agents = offered(&BTreeMap::new(), on_path, true);
-        assert_eq!(commands(&agents), ["claude", "T3", "opencode"]);
-        assert_eq!(agents[1].name, "T3 Code");
-        assert_eq!(agents[1].start, Start::T3);
-        assert_eq!(agents[1].icon, AgentIcon::T3);
-        // A command for it is no command: it still opens the app.
-        let set = config(&[("t3", "t3 serve")]);
-        assert_eq!(commands(&offered(&set, on_path, true))[1], "T3");
-        let hidden = config(&[("t3", " ")]);
-        assert_eq!(
-            commands(&offered(&hidden, on_path, true)),
-            ["claude", "opencode"]
-        );
     }
 
     #[test]

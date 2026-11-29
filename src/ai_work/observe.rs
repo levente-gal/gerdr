@@ -130,20 +130,15 @@ pub fn verify_key(run: &verify::VerifyRun) -> String {
 /// The chat of run `run` of `stage` on `feature`, its id `session` as its
 /// command kept it (see `StageRun::session`).
 pub fn chat(feature: &Feature, stage: Stage, run: &StageRun, session: Option<String>) -> Chat {
-    let (agent, id) = match run.t3_thread() {
-        Some(id) => (AgentKind::T3, Some(id.to_owned())),
-        None => match AgentKind::of(&run.agent) {
-            // The command says it when the name doesn't.
-            AgentKind::Unknown => {
-                let first = run.base.split_whitespace().next().unwrap_or_default();
-                (
-                    AgentKind::of(first.rsplit('/').next().unwrap_or(first)),
-                    session,
-                )
-            }
-            kind => (kind, session),
-        },
+    let agent = match AgentKind::of(&run.agent) {
+        // The command says it when the name doesn't.
+        AgentKind::Unknown => {
+            let first = run.base.split_whitespace().next().unwrap_or_default();
+            AgentKind::of(first.rsplit('/').next().unwrap_or(first))
+        }
+        kind => kind,
     };
+    let id = session;
     let mut folders = vec![feature.dir.clone()];
     for worktree in feature.repos.iter().map(|r| &r.worktree) {
         if !folders.contains(worktree) {
@@ -296,10 +291,6 @@ pub fn diff_with(
         if lost {
             change(None, RunChange::PaneLost);
         }
-        let threaded = was.t3_thread().is_none() && run.t3_thread().is_some();
-        if threaded {
-            change(None, RunChange::T3Thread);
-        }
         // Going on: past its stop, or its chat taken up again.
         if was.stop.is_some() && run.stop.is_none() && run.blocked.is_none() {
             out.tell(None, started(stage, run, StartHow::Milestone));
@@ -317,7 +308,7 @@ pub fn diff_with(
                 reason: format!("{} run {n} ready", stage.label()),
             });
         }
-        if lost || back || threaded {
+        if lost || back {
             out.then(Follow::Watch);
         }
     }
@@ -590,7 +581,7 @@ mod tests {
 
     use super::*;
     use crate::feature::{
-        agents::{Blocked, Stop, T3Run},
+        agents::{Blocked, Stop},
         tests::feature,
         verify::{CheckRun, Outcome, VerifyRun},
     };
@@ -840,13 +831,6 @@ mod tests {
         assert_eq!(told(&|r| r.nudged = true), [RunChange::Nudged]);
         assert_eq!(told(&|r| r.model = Some("opus".into())), [RunChange::Model]);
         assert_eq!(told(&|r| r.sent_back = 1), [RunChange::SentBack]);
-        assert_eq!(
-            told(&|r| r.t3 = Some(T3Run::Thread {
-                id: "t".into(),
-                agent: None
-            })),
-            [RunChange::T3Thread]
-        );
         let ready = edit(&|r| r.ready = Some(9));
         assert_eq!(
             ready.events,
@@ -1215,12 +1199,5 @@ mod tests {
             super::chat(&f, Stage::Build, &r, None).agent,
             AgentKind::Codex
         );
-        // In T3 Code, its thread.
-        r.t3 = Some(T3Run::Thread {
-            id: "t9".into(),
-            agent: None,
-        });
-        let chat = super::chat(&f, Stage::Build, &r, Some("id".into()));
-        assert_eq!((chat.agent, chat.id), (AgentKind::T3, Some("t9".into())));
     }
 }

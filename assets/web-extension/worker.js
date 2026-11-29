@@ -9,8 +9,7 @@
 // a pane's tab to another page (in a single-page app by the app's own
 // router, see `goInApp`), back, forward, or load it again, send back a
 // screenshot of it, or of an area of it the user selects there (see
-// `pick`), keep T3 Code's app in it to the projects under some folders, and start a thread
-// there in one of them (see `inT3`).
+// `pick`).
 
 const HOST = "dev.gerdr.web";
 const BOOT = chrome.runtime.getURL("open.html");
@@ -18,20 +17,12 @@ const BOOT = chrome.runtime.getURL("open.html");
 // The pane of each tab gerdr opened, by the tab's id. Kept in the
 // session's storage too: the worker comes and goes.
 let panes = {};
-// The folders whose T3 Code projects each tab's app shows, and the
-// app's origin, by tab id: `{ origin, dirs }`.
-let scopes = {};
-// The new threads asked of each tab's T3 Code app, by tab id, until
-// started: `{ origin, dirs, at }` (see `startThread`).
-let threads = {};
-const loaded = chrome.storage.session.get(["panes", "scopes", "threads"]).then((stored) => {
+const loaded = chrome.storage.session.get(["panes"]).then((stored) => {
   panes = stored.panes || {};
-  scopes = stored.scopes || {};
-  threads = stored.threads || {};
 });
 
 function save() {
-  return chrome.storage.session.set({ panes, scopes, threads });
+  return chrome.storage.session.set({ panes });
 }
 
 let port = null;
@@ -176,418 +167,6 @@ async function goInApp(tab, url) {
   } catch {
     // Not a page the extension reaches, or one that loaded meanwhile.
     return false;
-  }
-}
-
-// In T3 Code's app, for the folders `dirs`: `job` "scope" shows their
-// projects only, "thread" starts a new thread in one of them. Runs in the
-// page, in its own world.
-//
-// Scope: by the app's sidebar's own project filter. That filter is kept
-// in the page's localStorage by project key, which the app works out from
-// each repository's remote: the keys are read from the app's own project
-// groups, found in React's tree by their fields. The filter is set in the
-// app's own ui-state store (a zustand store in its `uiStateStore` chunk,
-// imported again from the page's module preloads: the same module), which
-// shows it at once and keeps it. Where that store isn't found, it is set
-// in localStorage, which the app reads as it starts: the page loads again
-// once then, once per page session.
-//
-// Thread: by the app's own `handleNewThread`, which its new-thread
-// buttons call, found in React's tree next to the fields it comes with,
-// given the project: the one at a folder (the workspace's own), else the
-// one the shown thread or draft is of when it is in the folders, else the
-// app's default when it is in them, else the first. It opens a draft of that project. With a
-// `prompt` (a feature stage's) the project is the one at a folder and no
-// other, or the agent would run in another checkout; the draft says the
-// prompt, on the project's own folder, and the user sends it. The draft
-// shown already saying it is left as it is. With a `model`
-// ({instanceId, model}) the draft is set to it by the app's own composer
-// draft store, as its model picker does, found among the modules the page
-// loaded; one not set is told as `{ ok: true, model: { reason, detail } }`.
-//
-// None of that is T3 Code's API: a version that changes it is told of,
-// as `{ ok: true }` where it worked, else `{ reason, detail }` (see
-// gerdr's `t3_unscoped` and `t3_no_thread`). The page loading again ends
-// it unanswered, as does a page asked to scope to the same folders
-// already (undefined).
-function inT3(job, dirs, prompt, model) {
-  if (job === "scope") {
-    if (window.__gerdrScope === JSON.stringify(dirs)) return undefined;
-    window.__gerdrScope = JSON.stringify(dirs);
-  }
-  const trim = (path) => path.replace(/\/+$/, "") || "/";
-  const want = dirs.map(trim);
-  // A feature's folder (`<root>/.features/<slug>`, gerdr's FEATURES_DIR)
-  // holds its worktrees: `git init` there would make it a repository over
-  // theirs, so the app's "Initialize Git" button is hidden while it shows,
-  // with its panel section when it is that section's only button.
-  if (job === "scope" && want.length && want.every((d) => /\/\.features\/[^/]+$/.test(d)) && !window.__gerdrNoGitInit) {
-    window.__gerdrNoGitInit = true;
-    let queued = false;
-    const hide = () => {
-      queued = false;
-      for (const button of document.querySelectorAll("button")) {
-        if (!/^(Initialize Git|Initializing\.\.\.)$/.test(button.textContent.trim())) continue;
-        const section = button.closest("section");
-        (section?.querySelectorAll("button").length === 1 ? section : button).style.display = "none";
-      }
-    };
-    new MutationObserver(() => {
-      if (!queued) (queued = true), requestAnimationFrame(hide);
-    }).observe(document.documentElement, { childList: true, subtree: true });
-    hide();
-  }
-  const inside = (path, dir) => path === dir || path.startsWith(dir === "/" ? dir : dir + "/");
-  const isGroup = (g) =>
-    g && typeof g === "object" && typeof g.projectKey === "string" && Array.isArray(g.memberProjects);
-  const isGroups = (v) => Array.isArray(v) && v.length > 0 && v.every(isGroup);
-  // The React tree's root fiber, if the page has one.
-  function root() {
-    const host = document.getElementById("root") || document.body?.firstElementChild;
-    const key = host && Object.keys(host).find((k) => k.startsWith("__reactContainer$"));
-    return key ? host[key] : null;
-  }
-  // Give `take` every value React's tree holds in its props, hooks and
-  // memo caches; whether the page has a tree.
-  function walk(take) {
-    const top = root();
-    if (!top) return false;
-    const stack = [top];
-    for (let seen = 0; stack.length && seen < 500000; seen++) {
-      const fiber = stack.pop();
-      const props = fiber.memoizedProps;
-      if (props && typeof props === "object") for (const k in props) take(props[k]);
-      for (let h = fiber.memoizedState, i = 0; h && typeof h === "object" && i < 200; h = h.next, i++) {
-        take(h.memoizedState);
-        if (Array.isArray(h.memoizedState)) take(h.memoizedState[0]);
-      }
-      for (const slot of fiber.updateQueue?.memoCache?.data || []) {
-        if (Array.isArray(slot)) for (const v of slot) take(v);
-      }
-      if (fiber.sibling) stack.push(fiber.sibling);
-      if (fiber.child) stack.push(fiber.child);
-    }
-    return true;
-  }
-  // Every list of project groups in the tree: merged by key (one may be
-  // the sidebar's, filtered already), and each list's keys.
-  function groups() {
-    const found = new Map();
-    const lists = [];
-    walk((v) => {
-      if (!isGroups(v)) return;
-      for (const g of v) found.set(g.projectKey, g);
-      lists.push(v.filter((g) => !g.isScratch).map((g) => g.projectKey).sort());
-    });
-    return found.size ? { all: [...found.values()], lists } : null;
-  }
-  const roots = (g) => g.memberProjects.map((p) => p.workspaceRoot).filter((r) => typeof r === "string").map(trim);
-  // The groups with a project in one of the folders; else those holding
-  // one of them, the nearest.
-  function keys(all) {
-    const real = all.filter((g) => !g.isScratch);
-    const under = real.filter((g) => roots(g).some((r) => want.some((d) => inside(r, d))));
-    if (under.length) return under.map((g) => g.projectKey).sort();
-    let best = [], depth = -1;
-    for (const g of real) {
-      for (const r of roots(g)) {
-        if (!want.some((d) => inside(d, r)) || r.length < depth) continue;
-        if (r.length > depth) (best = []), (depth = r.length);
-        if (!best.includes(g.projectKey)) best.push(g.projectKey);
-      }
-    }
-    return best.sort();
-  }
-  // How long the app may take to start, and to show the projects.
-  const LOOKS = 120, EVERY = 500;
-  // The first store of the app's that `isStore` takes, from the modules
-  // the page loaded already (those at `named` first): importing one again
-  // gives the same module, not a new one.
-  async function moduleStore(isStore, named) {
-    const tags = document.querySelectorAll('script[type="module"][src], link[rel="modulepreload"][href]');
-    const loaded = performance.getEntriesByType("resource").map((e) => e.name);
-    const urls = [...new Set([...[...tags].map((t) => t.src || t.href), ...loaded])]
-      .filter((url) => /\.js$/.test(url.split(/[?#]/)[0]) && new URL(url).origin === location.origin)
-      .sort((a, b) => named.test(b) - named.test(a));
-    for (const url of urls) {
-      try {
-        const found = Object.values(await import(url)).find(isStore);
-        if (found) return found;
-      } catch {}
-    }
-    return null;
-  }
-  // The page without its hash: a sign-in link's token is there.
-  const failing = (done) => (reason, detail) =>
-    done({ reason, detail: `${detail} (page ${location.origin}${location.pathname}, folders ${want.join(", ")})` });
-  if (job === "thread") {
-    const isProject = (p) =>
-      p && typeof p.workspaceRoot === "string" && p.id != null && p.environmentId != null;
-    const ref = (p) => ({ environmentId: p.environmentId, projectId: p.id });
-    const same = (a, p) => a && a.environmentId === p.environmentId && a.projectId === p.id;
-    const isDrafts = (v) => {
-      const state = v && typeof v.getState === "function" && v.getState();
-      return state && typeof state.setModelSelection === "function" && typeof state.getComposerDraft === "function";
-    };
-    // Set draft `draftId` to `model`; why it isn't, if so.
-    async function setModel(draftId) {
-      const drafts = await moduleStore(isDrafts, /\/(utils|main)-[^/]*$/);
-      if (!drafts) return { reason: "no-model", detail: "no composer draft store with setModelSelection among the page's modules" };
-      drafts.getState().setModelSelection(draftId, model, { explicit: true, replaceOptions: true });
-      const draft = drafts.getState().getComposerDraft(draftId);
-      const set = draft?.modelSelectionByProvider?.[model.instanceId];
-      if (draft?.activeProvider === model.instanceId && set?.model === model.model) return null;
-      return { reason: "no-model", detail: `draft ${draftId} reads ${JSON.stringify(set || null)} on ${draft?.activeProvider}, not ${JSON.stringify(model)}` };
-    }
-    return new Promise((resolve) => {
-      // The draft made or shown is set to the model, if one.
-      const done = (result, draftId) => {
-        if (!result.ok || !model) return resolve(result);
-        if (!draftId) return resolve({ ok: true, model: { reason: "no-model", detail: "no draft id from the app" } });
-        setModel(draftId).then(
-          (unset) => resolve(unset ? { ok: true, model: unset } : result),
-          (err) => resolve({ ok: true, model: { reason: "no-model", detail: String(err?.stack || err).slice(0, 800) } }),
-        );
-      };
-      const fail = failing(done);
-      let looks = 0, refused = 0;
-      function look() {
-        try {
-          step();
-        } catch (err) {
-          fail("error", String(err?.stack || err).slice(0, 800));
-        }
-      }
-      function step() {
-        if (location.pathname.startsWith("/pair")) return void setTimeout(look, EVERY);
-        let app = null;
-        const projects = new Map();
-        const tree = walk((v) => {
-          if (!v || typeof v !== "object") return;
-          if (!app && typeof v.handleNewThread === "function" && "defaultProjectRef" in v) app = v;
-          if (!isGroups(v)) return;
-          for (const g of v) {
-            if (g.isScratch) continue;
-            for (const p of g.memberProjects) if (isProject(p)) projects.set(`${p.environmentId}\n${p.id}`, p);
-          }
-        });
-        const all = [...projects.values()];
-        let picks = prompt
-          ? all.filter((p) => want.includes(trim(p.workspaceRoot)))
-          : all.filter((p) => want.some((d) => inside(trim(p.workspaceRoot), d)));
-        if (!picks.length && !prompt) {
-          // A folder inside a project: the nearest project holding it.
-          const holding = all.filter((p) => want.some((d) => inside(d, trim(p.workspaceRoot))));
-          const depth = Math.max(-1, ...holding.map((p) => trim(p.workspaceRoot).length));
-          picks = holding.filter((p) => trim(p.workspaceRoot).length === depth);
-        }
-        if (!app || !picks.length) {
-          // Not loaded yet, or the project not added yet.
-          if (++looks < LOOKS) return void setTimeout(look, EVERY);
-          if (!tree) return fail("no-react", "no React root (__reactContainer$) on #root");
-          if (!app) return fail("no-handler", "no object with handleNewThread and defaultProjectRef in React's tree");
-          return fail("no-match", `no project at or around the folders; roots: ${all.map((p) => p.workspaceRoot).join(", ") || "none"}`);
-        }
-        picks.sort((a, b) => a.workspaceRoot.localeCompare(b.workspaceRoot));
-        const shown = [app.activeThread, app.activeDraftThread];
-        const project =
-          picks.find((p) => want.includes(trim(p.workspaceRoot))) ||
-          picks.find((p) => shown.some((t) => same(t, p))) ||
-          picks.find((p) => same(app.defaultProjectRef, p)) ||
-          picks[0];
-        if (prompt) {
-          const first = prompt.trim().split("\n")[0].trim();
-          const shows = !app.activeThread && same(app.activeDraftThread, project);
-          const text = document.querySelector('[contenteditable="true"]')?.textContent || "";
-          if (shows && first && text.trim().startsWith(first)) return done({ ok: true }, app.routeDraftId);
-        }
-        const options = prompt ? { prompt, envMode: "local", branch: null, worktreePath: null } : undefined;
-        Promise.resolve(app.handleNewThread(ref(project), options)).then(
-          (made) => {
-            if (made) return done({ ok: true }, made.draftId);
-            // The app gives none when the page went elsewhere meanwhile,
-            // as its home page does as it opens its own draft.
-            if (++refused < 5) return void setTimeout(look, EVERY);
-            fail("refused", `handleNewThread(${JSON.stringify(ref(project))}) gave ${made}`);
-          },
-          (err) => fail("error", String(err?.stack || err).slice(0, 800)),
-        );
-      }
-      look();
-    });
-  }
-  const name =
-    Object.keys(localStorage)
-      .filter((k) => /^t3code:ui-state:v\d+$/.test(k))
-      .sort((a, b) => Number(b.split(":v")[1]) - Number(a.split(":v")[1]))[0] || "t3code:ui-state:v1";
-  const read = () => {
-    try {
-      return JSON.parse(localStorage.getItem(name) || "{}") || {};
-    } catch {
-      return {};
-    }
-  };
-  const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
-  const isStore = (v) =>
-    v && typeof v.getState === "function" && typeof v.getState()?.setSidebarProjectScopeKeys === "function";
-  const mark = "gerdr-t3-scope";
-  // How long ago a filter set and loaded again counts as just set.
-  const FRESH = 15000;
-  return new Promise((done) => {
-    let looks = 0;
-    // The app's store, once looked for; whether the filter was set in it.
-    let store = null, setLive = false;
-    const fail = (reason, detail) =>
-      failing(done)(reason, `${detail}, storage ${store ? "ui-state store" : name}`);
-    // A change that breaks the reading itself is told too.
-    function look() {
-      try {
-        step();
-      } catch (err) {
-        fail("error", String(err?.stack || err).slice(0, 800));
-      }
-    }
-    function step() {
-      // Signing in: the app and its projects come after, however long it
-      // takes.
-      if (location.pathname.startsWith("/pair")) return void setTimeout(look, EVERY);
-      const seen = groups();
-      const wanted = seen ? keys(seen.all) : [];
-      if (!wanted.length) {
-        // Not loaded yet, or the project not added yet.
-        if (++looks < LOOKS) return void setTimeout(look, EVERY);
-        if (!root()) return fail("no-react", "no React root (__reactContainer$) on #root");
-        // An app without projects shows no groups either: gerdr tells that
-        // apart by T3 Code's database.
-        if (!seen) return fail("no-groups", "no arrays of {projectKey, memberProjects} in React's tree");
-        const all = seen.all.filter((g) => !g.isScratch);
-        if (all.length && all.every((g) => !roots(g).length)) {
-          return fail("no-roots", `groups have no memberProjects[].workspaceRoot: ${JSON.stringify(all[0]).slice(0, 400)}`);
-        }
-        return fail("no-match", `no project at or around the folders; roots: ${all.flatMap(roots).join(", ") || "none"}`);
-      }
-      const state = read();
-      const held = store ? store.getState().sidebarProjectScopeKeys : state.sidebarProjectScopeKeys;
-      const now = [...(held || [])].sort();
-      if (same(now, wanted)) {
-        // Set: the app shows those projects only, unless it no longer
-        // reads the filter from there.
-        if (seen.all.filter((g) => !g.isScratch).length === wanted.length) return done({ ok: true });
-        if (seen.lists.some((l) => same(l, wanted))) return done({ ok: true });
-        if (++looks < LOOKS) return void setTimeout(look, EVERY);
-        return fail("ignored", `filter ${JSON.stringify(wanted)} stored, but no project list shows only those; lists: ${JSON.stringify(seen.lists).slice(0, 400)}`);
-      }
-      if (store) {
-        // Set once: the next look sees whether the app shows it.
-        if (setLive) {
-          return fail("overwritten", `filter ${JSON.stringify(wanted)} set in the app's store, but it reads ${JSON.stringify(now)}`);
-        }
-        setLive = true;
-        store.getState().setSidebarProjectScopeKeys(wanted);
-        return void setTimeout(look, EVERY);
-      }
-      let set = {};
-      try {
-        set = JSON.parse(sessionStorage.getItem(mark) || "{}") || {};
-      } catch {}
-      if (same(set.keys, wanted)) {
-        // Set before: changed since by the app as it started, or by hand.
-        if (Date.now() - (set.at || 0) < FRESH) {
-          return fail("overwritten", `filter ${JSON.stringify(wanted)} stored and the page loaded again, but it reads ${JSON.stringify(now)}`);
-        }
-        return done({ ok: true });
-      }
-      sessionStorage.setItem(mark, JSON.stringify({ keys: wanted, at: Date.now() }));
-      state.sidebarProjectScopeKeys = wanted;
-      state.sidebarProjectScopeKey = wanted.length === 1 ? wanted[0] : null;
-      localStorage.setItem(name, JSON.stringify(state));
-      location.reload();
-    }
-    // The app's modules are there once it started: looked for then.
-    function start() {
-      // Signing in first, however long it takes.
-      if (location.pathname.startsWith("/pair")) return void setTimeout(start, EVERY);
-      if (!groups()) {
-        if (++looks < LOOKS) return void setTimeout(start, EVERY);
-        return look();
-      }
-      looks = 0;
-      moduleStore(isStore, /\/uiStateStore-[^/]*$/).then(
-        (found) => ((store = found), look()),
-        () => look(),
-      );
-    }
-    start();
-  });
-}
-
-// The tabs whose T3 Code app is being scoped, or starting a thread, now.
-const scoping = new Set();
-const starting = new Set();
-
-// Apply `tab`'s folders to its T3 Code app, while the tab is at that
-// app's origin; whether it took them is told to gerdr.
-async function scope(tab) {
-  const scoped = scopes[tab];
-  if (!scoped?.origin) return;
-  let result;
-  scoping.add(tab);
-  try {
-    const { url } = await chrome.tabs.get(tab);
-    // At another site since: not T3 Code's app.
-    if (!url || new URL(url).origin !== scoped.origin) return;
-    const [frame] = await chrome.scripting.executeScript({ target: { tabId: tab }, world: "MAIN", func: inT3, args: ["scope", scoped.dirs] });
-    result = frame?.result;
-  } catch {
-    // Not a page the extension reaches, or one that loaded again.
-    return;
-  } finally {
-    scoping.delete(tab);
-  }
-  const pane = panes[tab];
-  if (pane === undefined) return;
-  if (result?.ok) send({ type: "scoped", pane });
-  else if (result?.reason) send({ type: "unscoped", pane, reason: result.reason, detail: result.detail });
-}
-
-// How long a new thread asked of a tab waits for its app.
-const THREAD_WAIT = 120000;
-
-// Start the new thread asked of `tab`'s T3 Code app, once the tab is done
-// loading at the app and its folders are applied (a page loaded again for
-// them would end it); one that failed is told to gerdr.
-async function startThread(tab) {
-  const asked = threads[tab];
-  if (!asked || scoping.has(tab) || starting.has(tab)) return;
-  if (Date.now() - asked.at > THREAD_WAIT) {
-    delete threads[tab];
-    await save();
-    return;
-  }
-  let result;
-  starting.add(tab);
-  try {
-    const { url, status } = await chrome.tabs.get(tab);
-    // Still loading, or at another page: tried again at its next load.
-    if (status !== "complete" || !url || new URL(url).origin !== asked.origin) return;
-    // Absent is null: an undefined argument fails the injection.
-    const args = ["thread", asked.dirs, asked.prompt ?? null, asked.model ?? null];
-    const [frame] = await chrome.scripting.executeScript({ target: { tabId: tab }, world: "MAIN", func: inT3, args });
-    result = frame?.result;
-  } catch {
-    return;
-  } finally {
-    starting.delete(tab);
-  }
-  // The page loaded again meanwhile: tried again at its next load.
-  if (!result) return;
-  delete threads[tab];
-  await save();
-  const pane = panes[tab];
-  const failed = result.reason ? result : result.model;
-  if (pane !== undefined && failed) {
-    send({ type: "nothread", pane, reason: failed.reason, detail: failed.detail });
   }
 }
 
@@ -907,12 +486,6 @@ async function command(message) {
       case "reload":
         await chrome.tabs.reload(tab, { bypassCache: !!message.bypassCache });
         break;
-      case "scope":
-        scopes[tab] = { origin: message.origin, dirs: message.dirs };
-        await save();
-        await scope(tab);
-        await startThread(tab);
-        break;
       // What the pane's tab shows, for a manual test's failure: a PNG,
       // or why there is none, goes back either way.
       case "capture": {
@@ -934,11 +507,6 @@ async function command(message) {
       case "unselect":
         if (unselect(tab, "cancelled")) await unpick(tab);
         break;
-      case "newthread":
-        threads[tab] = { origin: message.origin, dirs: message.dirs, prompt: message.prompt, model: message.model, at: Date.now() };
-        await save();
-        await startThread(tab);
-        break;
     }
   } catch {
     // Nothing that way: gerdr is told where the tab is anyway.
@@ -959,12 +527,6 @@ async function connect() {
   const open = new Set(tabs.map((tab) => String(tab.id)));
   for (const id of Object.keys(panes)) {
     if (!open.has(id)) delete panes[id];
-  }
-  for (const id of Object.keys(scopes)) {
-    if (!open.has(id)) delete scopes[id];
-  }
-  for (const id of Object.keys(threads)) {
-    if (!open.has(id)) delete threads[id];
   }
   await save();
   for (const tab of tabs) {
@@ -988,20 +550,12 @@ chrome.tabs.onUpdated.addListener(async (id, change, tab) => {
   if (change.status === "complete") await retry(tab);
   // A load done is when the page's history can be asked for sure.
   if (change.url || change.title || change.status === "complete") await report(tab);
-  // Not waited for: setting the filter can take a minute.
-  if (change.status === "complete") {
-    scope(id)
-      .then(() => startThread(id))
-      .catch(() => {});
-  }
 });
 
 chrome.tabs.onRemoved.addListener(async (id) => {
   unselect(id, "navigated");
   await loaded;
   const pane = panes[id];
-  delete scopes[id];
-  delete threads[id];
   if (pane === undefined) return;
   delete panes[id];
   await save();

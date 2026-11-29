@@ -1117,8 +1117,7 @@ impl Gerdr {
     /// Feature `slug`'s Build agent was just sent work: its tab comes up only
     /// when the agent waits for the user to send its prompt. One told the
     /// work by itself runs behind the page, where the rail and the stage's
-    /// card say so, and the user stays where they are. A T3 Code draft shows
-    /// itself (`t3_stage_drafted`).
+    /// card say so, and the user stays where they are.
     pub(crate) fn show_build_agent(&mut self, project: &str, slug: &str) {
         let Some(run) = (self.feature(project, slug)).and_then(|f| f.runs.get(&Stage::Build))
         else {

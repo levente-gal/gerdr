@@ -167,9 +167,6 @@ mod stats_panel;
 mod switcher;
 mod syntax;
 mod system_theme;
-mod t3_agents;
-mod t3_server;
-mod t3_update;
 mod tab_strip;
 mod tasks;
 mod team;
@@ -1557,8 +1554,8 @@ pub enum Action {
     /// Open the inbox, to go through what wants the user across the
     /// project, or close it again.
     Inbox,
-    /// Open the background tasks (T3 Code's server, git operations, kept
-    /// apps), or close them again.
+    /// Open the background tasks (git operations, kept apps), or close
+    /// them again.
     Tasks,
     /// Open the machines panel, to see and manage the machines gerdr
     /// reaches, or close it again.
@@ -1643,8 +1640,6 @@ pub struct Gerdr {
     pub features: features::Features,
     /// Each feature's code review counts, once read (see `feature_diff`).
     pub code_reviews: feature_diff::Lines,
-    /// T3 Code's server gerdr started, as last looked at.
-    pub t3_started: Option<t3_server::Started>,
     pub sidebar_width: i32,
     /// The next pane id to hand out.
     pub next_pane: u32,
@@ -1684,8 +1679,6 @@ pub struct Gerdr {
     /// What each agent is doing, and since when it has been, for the
     /// inbox's ages.
     pub agent_since: HashMap<agents::AgentKey, (herdr::AgentStatus, Instant)>,
-    /// What gerdr knows of T3 Code's threads (see `t3_agents`).
-    pub t3: t3_agents::T3,
 
     /// The projects gerdr knows, and what it remembers of them.
     pub projects: projects::Store,
@@ -3147,7 +3140,6 @@ impl Gerdr {
             })
             .collect();
         watched.extend(self.cursor_watched());
-        watched.extend(self.t3_watched());
         watched.extend(self.test_watched());
         // Away from the machine, nothing is in sight.
         if self.away() {
@@ -3325,8 +3317,7 @@ impl Gerdr {
         }
     }
 
-    /// Show agent `key`: herdr's in its pane, a Cursor chat in Cursor, a T3
-    /// Code thread in its app.
+    /// Show agent `key`: herdr's in its pane, a Cursor chat in Cursor.
     pub fn focus_agent(&mut self, key: &agents::AgentKey) {
         match key {
             agents::AgentKey::Herdr(pane_id) => self.focus_herdr_agent(pane_id),
@@ -3335,7 +3326,6 @@ impl Gerdr {
             agents::AgentKey::Test(pane_id) => {
                 self.focus_test_run(pane_id);
             }
-            agents::AgentKey::T3(thread) => self.focus_t3_thread(thread),
         }
     }
 
@@ -3429,7 +3419,6 @@ impl Gerdr {
                     view.paused = paused;
                 }
                 views.extend(self.cursor_cards(w));
-                views.extend(self.t3_cards(w));
                 views.extend(self.test_cards(ws));
                 if self.settings.needs_you && w != self.active_workspace {
                     for view in &mut views {
@@ -5055,7 +5044,6 @@ impl Gerdr {
                 }
             });
         self.kept_client_exited(&exited);
-        self.t3_child_exited(&exited);
         let now = Instant::now();
         let mut dropped = false;
         // A Zed that exited without a window: the next queued one may start.
@@ -6014,7 +6002,6 @@ impl Gerdr {
                     .iter()
                     .filter(|chat| self.cursor_chat_place(chat) == Some(w))
                     .map(|chat| chat.status)
-                    .chain(self.t3_statuses(w))
                     .chain(view.status)
                     .max_by_key(|s| chrome::urgency(*s));
                 if let Some(git) = self.git.status.get(&ws.dir) {
@@ -6719,9 +6706,6 @@ impl Gerdr {
         self.record_tabs();
         self.web.close_web_control();
         let stopped = stops.session && self.stop_session();
-        if stops.t3 {
-            self.stop_t3_now();
-        }
         // Its apps kept running go if asked: their windows close with the
         // others (see `close_windows`).
         if stops.apps
@@ -6945,7 +6929,6 @@ impl Gerdr {
         self.chat_scroll_tick(now);
         self.hover.tooltip.tick(now);
         self.expire_toasts(now);
-        self.t3_seen();
         let mut doc_tab = self.sync_doc_tab();
         let doc_page = self.doc_page_view();
         let flat = doc_tab.is_some();
@@ -7397,10 +7380,16 @@ fn command_line() -> Option<Args> {
     // `chat::live`).
     // Run by an ACP agent's command name (`cursor-acp`, a link to gerdr):
     // gerdr's host of it in its pane, until it ends.
-    let called = (std::env::args_os().next())
-        .and_then(|a| Path::new(&a).file_name().map(|n| n.to_string_lossy().into_owned()));
+    let called = (std::env::args_os().next()).and_then(|a| {
+        Path::new(&a)
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+    });
     if let Some(agent) = (integrations::ALL.iter()).find(|agent| {
-        agent.acp_server().is_some() && agent.command().is_some_and(|c| called.as_deref() == Some(c))
+        agent.acp_server().is_some()
+            && agent
+                .command()
+                .is_some_and(|c| called.as_deref() == Some(c))
     }) {
         integrations::common::acp::host::run(*agent);
     }
@@ -7616,7 +7605,6 @@ fn new_gerdr(
         agents: agent_config,
         machines: saved_machines,
         services: service_settings,
-        t3: t3_settings,
         terminal,
         fixes,
         notifications,
@@ -7647,7 +7635,6 @@ fn new_gerdr(
         machines: machines::Machines::default(),
         features: features::Features::default(),
         code_reviews: Default::default(),
-        t3_started: None,
         next_pane: 0,
         sidebar_scroll: scroll::Scroll::default(),
         sidebar_shown: None,
@@ -7667,7 +7654,6 @@ fn new_gerdr(
             ..Default::default()
         },
         agent_since: HashMap::new(),
-        t3: Default::default(),
         projects: projects::Store::default(),
         project: None,
         doc_tab_shown: None,
@@ -7724,7 +7710,6 @@ fn new_gerdr(
             fixes,
             settings_modified: config::modified(),
             show_footer: ui.footer,
-            t3_log: false,
             agent_config,
             skills,
         },
@@ -7886,7 +7871,6 @@ fn new_gerdr(
         },
     };
     state.x11.ensure(&socket_name);
-    state.t3.auto_update = t3_settings.updates;
     (state, saved_machines, settings_problems)
 }
 
@@ -8090,7 +8074,6 @@ fn start(
     state.watch_git();
     state.watch_records();
     state.watch_cursor_agents();
-    state.watch_t3_agents();
     state.watch_tasks();
     state.watch_machines(saved_machines);
     state.watch_web_control();

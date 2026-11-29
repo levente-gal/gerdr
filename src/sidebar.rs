@@ -332,17 +332,13 @@ impl Gerdr {
     }
 
     /// The agent whose pane has the keyboard in the shown tab: herdr's in
-    /// it, the T3 Code thread its app shows, or the Cursor chat last shown
-    /// from its card in Cursor.
+    /// it, or the Cursor chat last shown from its card in Cursor.
     fn focused_agent(&self) -> Option<AgentKey> {
         let tab = self.tab()?;
         let id = tab.focused_id()?;
         let pane = tab.panes.iter().find(|p| p.id == id)?;
         if let Some(herdr) = &pane.herdr {
             return Some(AgentKey::Herdr(herdr.pane_id.clone()));
-        }
-        if let Some(thread) = self.shown_t3_thread() {
-            return Some(AgentKey::T3(thread));
         }
         let cursor = pane.app_command.as_deref().and_then(launch::program_name);
         let chat = self
@@ -879,11 +875,7 @@ impl Gerdr {
                 Some(match self.launcher.picked_agent(layout, i, k) {
                     Some(agent) => {
                         let tip = Tooltip::new(&format!("New {} agent", agent.name), rect);
-                        let field = match agent.command() {
-                            Some(command) => ("Runs", command),
-                            None => ("Opens", "T3 Code's app, in a web pane"),
-                        };
-                        tip.fields(vec![(field.0.to_owned(), field.1.to_owned())])
+                        tip.fields(vec![("Runs".to_owned(), agent.command.clone())])
                     }
                     None => {
                         let tip = Tooltip::new("More agents…", rect);

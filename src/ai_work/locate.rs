@@ -1,7 +1,7 @@
 //! Where each agent CLI keeps a chat: Claude's `projects/*/<id>.jsonl`,
 //! Cursor's `chats/*/<id>/store.db`, Codex's `sessions/*/*/*/rollout-*.jsonl`,
-//! OpenCode's database and T3 Code's. On another machine they are looked
-//! up by a script and pulled into `.staging` first.
+//! OpenCode's database. On another machine they are looked up by a script
+//! and pulled into `.staging` first.
 
 use std::{
     collections::HashSet,
@@ -52,8 +52,8 @@ pub struct Found {
     pub extra: Vec<(String, PathBuf)>,
     /// What `main` is, and how it is kept.
     pub form: Form,
-    /// Pieces read out of a database, by their path in `extra/`: T3 Code's
-    /// thread and runs, OpenCode's session.
+    /// Pieces read out of a database, by their path in `extra/`: OpenCode's
+    /// session.
     pub rows: Vec<(String, Vec<u8>)>,
 }
 
@@ -66,9 +66,6 @@ pub enum Form {
     Store,
     /// The chat as lines read out of `main`, a database (OpenCode).
     Made(Vec<u8>),
-    /// No transcript of its own: only `rows` (a T3 thread whose agent's
-    /// chat wasn't found).
-    Nothing,
 }
 
 /// Where the agent CLIs keep their chats: the home's, or a test's.
@@ -82,8 +79,6 @@ pub struct Homes {
     pub codex: PathBuf,
     /// OpenCode's database.
     pub opencode: PathBuf,
-    /// T3 Code's home, when it ran here.
-    pub t3: Option<PathBuf>,
     /// Where pi keeps its sessions: `~/.pi/agent/sessions`.
     pub pi: PathBuf,
     /// The Antigravity CLI's home: `~/.gemini/antigravity-cli`.
@@ -106,13 +101,13 @@ impl Homes {
     /// This machine's. None without a home.
     pub fn here() -> Option<Self> {
         let home = crate::home_dir()?;
-        let mut homes = Self::with_env(&home, |name| std::env::var_os(name).map(PathBuf::from));
-        homes.t3 = crate::t3_agents::home();
-        Some(homes)
+        Some(Self::with_env(&home, |name| {
+            std::env::var_os(name).map(PathBuf::from)
+        }))
     }
 
     /// Those under home folder `home` where `env` gives the settings that
-    /// move them (`AGENT_ENV`, `XDG_DATA_HOME`); no T3 Code.
+    /// move them (`AGENT_ENV`, `XDG_DATA_HOME`).
     pub fn with_env(home: &Path, env: impl Fn(&str) -> Option<PathBuf>) -> Self {
         let env = |name: &str| env(name).filter(|dir| dir.is_absolute());
         let mut homes = Self::under(home);
@@ -136,14 +131,13 @@ impl Homes {
     }
 
     /// All of them under home folder `home`, as each CLI keeps them by
-    /// default; no T3 Code.
+    /// default.
     pub fn under(home: &Path) -> Self {
         Self {
             claude: vec![home.join(".claude")],
             cursor: home.join(".cursor"),
             codex: home.join(".codex"),
             opencode: home.join(".local/share/opencode/opencode.db"),
-            t3: None,
             pi: home.join(".pi/agent/sessions"),
             antigravity: home.join(".gemini/antigravity-cli"),
             acp: home.join(".local/share/gerdr/acp"),
@@ -212,7 +206,7 @@ say() { printf '%s\t%s\t%s\t%s\n' "$1" "$(st "$3")" "$2" "$3"; }
 
 /// The script that lists `chat`'s files on another machine, for `here`'s
 /// search there. Its lines are read by `read_listing`. None for what isn't
-/// kept from there: OpenCode and T3 Code chats, and ids that aren't plain.
+/// kept from there: OpenCode chats, and ids that aren't plain.
 pub fn script(chat: &Chat) -> Option<String> {
     let id = chat.id.as_deref();
     if id.is_some_and(|id| !plain_id(id)) {

@@ -34,7 +34,6 @@ mod cursor_acp;
 pub(crate) mod opencode;
 mod pi;
 mod plain;
-pub(crate) mod t3;
 
 /// Where an agent keeps a chat.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -392,11 +391,6 @@ pub trait Integration: Sync {
     fn acp_server(&self) -> Option<(&'static str, &'static [&'static str])> {
         None
     }
-    /// Whether it starts in its own app rather than in a terminal: its
-    /// threads are drafts there (T3 Code).
-    fn in_app(&self) -> bool {
-        false
-    }
     /// Whether it asks to trust a new folder unless told `--trust`.
     fn asks_trust(&self) -> bool {
         false
@@ -435,9 +429,9 @@ pub trait Integration: Sync {
         false
     }
     /// Whether a feature's stages are offered to it: one gerdr can go back
-    /// to the chat of, or that starts in its app.
+    /// to the chat of.
     fn runs_stages(&self) -> bool {
-        self.resumes() || self.in_app()
+        self.resumes()
     }
     /// Whether its chat, gone back to, is told its model again: one that
     /// isn't keeps its own.
@@ -560,9 +554,8 @@ pub trait DbChat: Send {
 }
 
 /// Every agent, in the order the launcher offers them (`cli_agents`).
-pub const ALL: [&dyn Integration; 9] = [
+pub const ALL: [&dyn Integration; 8] = [
     &claude::Claude,
-    &t3::T3,
     &codex::Codex,
     &cursor::Cursor,
     &cursor_acp::CursorAcp,
@@ -642,10 +635,10 @@ pub fn of(kind: AgentKind) -> &'static dyn Integration {
         AgentKind::CursorAcp => &cursor_acp::CursorAcp,
         AgentKind::Codex => &codex::Codex,
         AgentKind::OpenCode => &opencode::OpenCode,
-        AgentKind::T3 => &t3::T3,
         AgentKind::Pi => &pi::Pi,
         AgentKind::Antigravity => &antigravity::Antigravity,
-        AgentKind::Unknown => &plain::Plain,
+        // T3 Code is gone; its kind stays for the AI work kept of it.
+        AgentKind::T3 | AgentKind::Unknown => &plain::Plain,
     }
 }
 
@@ -776,15 +769,14 @@ mod tests {
         );
     }
 
-    /// The agents of the doc's launch table: those of a chat, and T3 Code.
-    const STARTS: [(AgentKind, &str); 7] = [
+    /// The agents of the doc's launch table: those of a chat.
+    const STARTS: [(AgentKind, &str); 6] = [
         (AgentKind::Claude, "Claude"),
         (AgentKind::Codex, "Codex"),
         (AgentKind::OpenCode, "OpenCode"),
         (AgentKind::Cursor, "Cursor"),
         (AgentKind::Pi, "pi"),
         (AgentKind::Antigravity, "agy"),
-        (AgentKind::T3, "T3"),
     ];
 
     /// How `agent` starts, as the doc's launch table says it.
@@ -793,10 +785,6 @@ mod tests {
         let command = agent.command().map_or("—".to_owned(), |c| format!("`{c}`"));
         vec![
             ("`command`: its program and `[agents]` key", command),
-            (
-                "`in_app`: starts as a draft in its app",
-                yes(agent.in_app()),
-            ),
             (
                 "`adds_dirs`: `--add-dir`, told its first message",
                 yes(agent.adds_dirs()),

@@ -329,8 +329,6 @@ pub(super) enum Rework {
     Waits,
     /// Its prompt still to send, and its tab closed.
     Closed,
-    /// Waiting in T3 Code as a draft.
-    Draft,
     /// Running, with this dot.
     Runs(Dot),
 }
@@ -341,7 +339,6 @@ impl Rework {
         let (mark, line) = match self {
             Rework::Waits => (NodeMark::Waiting, "waiting to send"),
             Rework::Closed => (NodeMark::Waiting, "agent closed"),
-            Rework::Draft => (NodeMark::Waiting, "draft in T3 Code"),
             Rework::Runs(_) => (NodeMark::Fixing, "working again"),
         };
         (mark, line.to_owned())
@@ -351,7 +348,7 @@ impl Rework {
     pub(super) fn tone(self) -> chrome::CardTone {
         match self {
             Rework::Runs(_) => chrome::CardTone::Working,
-            Rework::Waits | Rework::Closed | Rework::Draft => chrome::CardTone::Waits,
+            Rework::Waits | Rework::Closed => chrome::CardTone::Waits,
         }
     }
 
@@ -360,7 +357,6 @@ impl Rework {
         match self {
             Rework::Waits => "your turn \u{b7} send the prompt",
             Rework::Closed => "its tab closed \u{b7} Start Build agent opens it again",
-            Rework::Draft => "draft in T3 Code \u{b7} send it",
             Rework::Runs(Dot::Blocked) => "your turn \u{b7} it asks you something",
             Rework::Runs(_) => "working again",
         }
@@ -369,10 +365,7 @@ impl Rework {
     /// Whether its agent waits on the user: its card stands out for it.
     /// A closed tab waits on nobody's answer.
     pub(super) fn waits_on_you(self) -> bool {
-        matches!(
-            self,
-            Rework::Waits | Rework::Draft | Rework::Runs(Dot::Blocked)
-        )
+        matches!(self, Rework::Waits | Rework::Runs(Dot::Blocked))
     }
 }
 
@@ -382,9 +375,6 @@ pub(super) fn rework(feature: &Feature, ctx: RowCtx) -> Option<Rework> {
         return None;
     }
     let run = feature.runs.get(&Stage::Build)?;
-    if run.t3 == Some(feature::agents::T3Run::Draft) {
-        return Some(Rework::Draft);
-    }
     if run.held {
         return Some(if run.live() {
             Rework::Waits

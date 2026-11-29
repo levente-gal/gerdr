@@ -646,7 +646,7 @@ impl Gerdr {
             self.show_warning(local);
         }
         self.feature_cursor_to_current_of(project, slug);
-        let mut text = format!("\u{201c}{title}\u{201d} is merged: done");
+        let text = format!("\u{201c}{title}\u{201d} is merged: done");
         // Pushed here, not in the tab: a tab closing with the workspace would
         // take a failed push's words with it. What follows waits for it.
         if !bases.is_empty() {
@@ -668,8 +668,8 @@ impl Gerdr {
                 slug,
             });
         }
-        if finishing && let Some(kept) = self.after_ship(project, slug) {
-            text = format!("{text}; {kept}");
+        if finishing {
+            self.after_ship(project, slug);
         }
         self.show_shipped(project, slug, text);
     }
@@ -718,15 +718,14 @@ impl Gerdr {
             });
         }
         self.save_feature(project, slug);
-        let kept = finishing.then(|| self.after_ship(project, slug)).flatten();
+        if finishing {
+            self.after_ship(project, slug);
+        }
         if let Some(text) = failed {
             self.features.just_closed = None;
             return self.ship_failed(project, slug, format!("\u{201c}{title}\u{201d}: {text}"));
         }
-        let mut text = format!("Pushed {} for \u{201c}{title}\u{201d}", went.join(", "));
-        if let Some(kept) = kept {
-            text = format!("{text}; {kept}");
-        }
+        let text = format!("Pushed {} for \u{201c}{title}\u{201d}", went.join(", "));
         self.show_shipped(project, slug, text);
     }
 

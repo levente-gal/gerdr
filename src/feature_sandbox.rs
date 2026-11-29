@@ -253,8 +253,8 @@ pub(crate) fn sandbox_pane(feature: &Feature, pane: &str) -> bool {
 }
 
 /// Whether `command` opens a page on this machine's `localhost`, which means
-/// the sandbox's own inside it. `*.localhost` isn't: T3 Code's pages are named
-/// that way, and its server runs outside.
+/// the sandbox's own inside it. `*.localhost` isn't: apps whose servers run
+/// outside the sandbox name their pages that way.
 pub(crate) fn is_local_page(command: &str) -> bool {
     host_and_port(command)
         .is_some_and(|(host, _)| matches!(host, "localhost" | "127.0.0.1" | "::1"))

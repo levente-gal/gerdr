@@ -45,7 +45,7 @@ use crate::{
     agents::AgentKey,
     app_icons::AppIcon,
     chrome::{self, ItemIcon, SwitcherRow, SwitcherView, status_label},
-    cli_agents::{CliAgent, Start},
+    cli_agents::CliAgent,
     desktop,
     feature::Stage,
     feature_agents::ModelSlot,
@@ -112,13 +112,6 @@ pub enum Target {
     RepoPage(String),
     /// An app's own profile, to bring into gerdr's shared one of it.
     ImportProfile(profile_import::Source),
-    /// A new thread in T3 Code's app, for workspace `.0` (see
-    /// `Gerdr::new_t3_thread`).
-    T3(usize),
-    /// T3 Code, updated (see `Gerdr::update_t3`).
-    UpdateT3,
-    /// Taking newer versions of T3 Code without asking, turned on or off.
-    T3Updates,
     /// New terminals reloading their config file, turned on or off.
     TerminalReload,
     /// Everything drawn a step bigger or smaller, or at the monitor's size.
@@ -206,9 +199,6 @@ impl Target {
             | Target::ConnectMachine
             | Target::PauseAgents
             | Target::NewAgent(..)
-            | Target::T3(_)
-            | Target::UpdateT3
-            | Target::T3Updates
             | Target::TerminalReload
             | Target::Zoom(_)
             | Target::TextSize(_)
@@ -247,9 +237,6 @@ impl Target {
             | Target::ConnectMachine
             | Target::PauseAgents
             | Target::NewAgent(..)
-            | Target::T3(_)
-            | Target::UpdateT3
-            | Target::T3Updates
             | Target::TerminalReload
             | Target::Zoom(_)
             | Target::TextSize(_)
@@ -1046,7 +1033,7 @@ fn free_model_pick(w: usize, command: &str, agents: &[CliAgent]) -> Option<(Mode
     if !integrations::by_command(command).takes_model() {
         return None;
     }
-    let agent = agents.iter().find(|a| a.command() == Some(command))?;
+    let agent = agents.iter().find(|a| a.command == command)?;
     let slot = ModelSlot {
         agent: agent.name.clone(),
         base: command.to_owned(),
@@ -1100,7 +1087,6 @@ fn frecency_key(
             format!("effort:{}:{}", pick.agent, pick.model.as_ref()?)
         }
         Target::StageModel(pick) => format!("model:{}:{}", pick.agent, pick.model.as_ref()?),
-        Target::T3(_) => "t3".to_owned(),
         Target::Project(id) => format!("project:{id}"),
         Target::Folder(dir) => format!("folder:{}", dir.display()),
         Target::App(command) | Target::Command(command) | Target::RepoPage(command) => {
@@ -1116,8 +1102,6 @@ fn frecency_key(
         | Target::ProjectFile(_)
         | Target::ReloadProjects
         | Target::ProjectCommands(_)
-        | Target::UpdateT3
-        | Target::T3Updates
         | Target::TerminalReload
         | Target::Zoom(_)
         | Target::TextSize(_)
@@ -1376,12 +1360,9 @@ impl Gerdr {
         if matches!(pick.of, ModelFor::StageEffort { .. }) {
             return effort_rows(slot, pick, agent.efforts());
         }
-        let listed = match (agent.models_read(), agent.in_app()) {
-            (true, _) => self.features.listed_models.offers.clone(),
-            (false, true) => {
-                integrations::t3::launch::offers(self.t3.home.as_deref(), &self.t3.rows)
-            }
-            (false, false) => Vec::new(),
+        let listed = match agent.models_read() {
+            true => self.features.listed_models.offers.clone(),
+            false => Vec::new(),
         };
         self.weighed(model_rows(slot, pick, &listed))
     }
@@ -1461,7 +1442,6 @@ impl Gerdr {
             )
         }));
         items.extend(self.agent_entries(self.active_workspace));
-        items.extend(self.t3_update_entries());
         items.push(self.inbox_entry());
         items.push(self.tasks_entry());
         items.extend(self.phones_entry());
@@ -1489,8 +1469,8 @@ impl Gerdr {
         self.weighed(items)
     }
 
-    /// A row per installed agent, starting it in workspace `w` (T3 Code
-    /// as a new thread in its app), naming it; none without the workspace.
+    /// A row per installed agent, starting it in workspace `w`, naming it;
+    /// none without the workspace.
     fn agent_entries(&self, w: usize) -> Vec<Item> {
         let Some(ws) = self.workspaces.get(w) else {
             return Vec::new();
@@ -1502,61 +1482,15 @@ impl Gerdr {
                 let icon = agent.icon.picture().map_or(ItemIcon::Command, |picture| {
                     ItemIcon::Picture(picture.clone())
                 });
-                let (detail, target) = match &agent.start {
-                    Start::Command(command) => (
-                        format!("in {}", ws.name),
-                        Target::NewAgent(w, command.clone()),
-                    ),
-                    Start::T3 => (format!("in {}, in a web pane", ws.name), Target::T3(w)),
-                };
-                Item::new(icon, format!("New {} agent", agent.name), detail, target)
+                let target = Target::NewAgent(w, agent.command.clone());
+                Item::new(
+                    icon,
+                    format!("New {} agent", agent.name),
+                    format!("in {}", ws.name),
+                    target,
+                )
             })
             .collect()
-    }
-
-    /// The launcher's rows updating T3 Code, once it ran here.
-    fn t3_update_entries(&self) -> Vec<crate::switcher::Item> {
-        if self.t3.home.is_none() {
-            return Vec::new();
-        }
-        let updates = &self.t3.updates;
-        let running = self.t3.server.as_ref().and_then(|s| s.version.clone());
-        let mut detail = running.map_or_else(|| "not running".to_owned(), |v| format!("runs {v}"));
-        if let Some(pin) = updates
-            .pin
-            .as_ref()
-            .filter(|pin| detail != format!("runs {pin}"))
-        {
-            detail.push_str(&format!(", {pin} next"));
-        }
-        if let crate::t3_agents::Source::Cli(_) = self.t3.source {
-            detail.push_str(" · gerdr shows basic status only");
-        }
-        // Settings' `[t3] updates`, written there.
-        let auto = if self.t3.auto_update {
-            Item::new(
-                ItemIcon::Command,
-                "Turn off T3 Code updates in Settings",
-                "update only when asked \u{b7} [t3] updates = false",
-                Target::T3Updates,
-            )
-        } else {
-            Item::new(
-                ItemIcon::Command,
-                "Turn on T3 Code updates in Settings",
-                "to each newer version gerdr fully reads, checked every 6 hours \u{b7} [t3] updates",
-                Target::T3Updates,
-            )
-        };
-        vec![
-            Item::new(
-                ItemIcon::Command,
-                "Update T3 Code",
-                detail,
-                Target::UpdateT3,
-            ),
-            auto,
-        ]
     }
 
     /// The row opening the inbox, saying how many items its button counts.
@@ -1931,9 +1865,6 @@ impl Gerdr {
                     None => self.new_agent(w, &command),
                 }
             }
-            Target::T3(w) => self.new_t3_thread(w),
-            Target::UpdateT3 => self.update_t3(None),
-            Target::T3Updates => self.toggle_t3_updates(),
             Target::TerminalReload => self.toggle_terminal_reload(),
             Target::Zoom(step) => self.step_zoom(step),
             Target::TextSize(step) => self.step_text_size(step),
@@ -2686,21 +2617,17 @@ mod tests {
         assert!(switcher.matches.is_empty(), "no typed effort row");
     }
 
-    fn cli(name: &str, start: Start) -> CliAgent {
+    fn cli(name: &str, command: &str) -> CliAgent {
         CliAgent {
             name: name.into(),
-            start,
+            command: command.into(),
             icon: AgentIcon::from_agent(name),
         }
     }
 
     #[test]
     fn a_new_claude_agent_picks_its_model_first() {
-        let agents = [
-            cli("Claude Code", Start::Command("claude".into())),
-            cli("Codex", Start::Command("codex".into())),
-            cli("T3 Code", Start::T3),
-        ];
+        let agents = [cli("Claude Code", "claude"), cli("Codex", "codex")];
         let (of, slot) = free_model_pick(2, "claude", &agents).expect("a model step");
         let free = ModelFor::Free {
             workspace: 2,
@@ -2738,7 +2665,7 @@ mod tests {
 
     #[test]
     fn an_agent_gerdr_cant_tell_a_model_starts_at_once() {
-        let agents = [cli("Codex", Start::Command("codex".into()))];
+        let agents = [cli("Codex", "codex")];
         assert_eq!(free_model_pick(0, "codex", &agents), None);
         // Nor does one whose command no agent runs.
         assert_eq!(free_model_pick(0, "claude", &agents), None);

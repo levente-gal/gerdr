@@ -66,11 +66,6 @@ pub enum Then {
     /// Stop this project's session and apps, then give it the second id
     /// (see `Gerdr::change_project_id`).
     ChangeProjectId(String, String),
-    /// Restart T3 Code's server at the version waiting (see
-    /// `Gerdr::restart_t3`).
-    RestartT3,
-    /// Stop T3 Code's server (see `Gerdr::stop_t3`).
-    StopT3,
     /// Raise the inotify limit (see `Gerdr::raise_inotify_limit`).
     RaiseInotifyLimit,
     /// Stop the apps this project keeps running (see `Gerdr::stop_kept`).
@@ -269,7 +264,6 @@ impl Then {
             self,
             Then::TakeOver(..)
                 | Then::ChangeProjectId(..)
-                | Then::RestartT3
                 | Then::ImportProfile(..)
                 | Then::ShipFeature { .. }
                 | Then::FileRetro { .. }
@@ -453,31 +447,6 @@ fn forget_question(name: &str) -> (String, String) {
     )
 }
 
-/// What a confirm dialog about restarting T3 Code (at `version`, if
-/// any) while `busy` of its threads work or wait says: its title and the
-/// line under it, short enough for the dialog's one line.
-fn restart_t3_question(version: Option<&str>, busy: usize) -> (String, String) {
-    let title = match version {
-        Some(version) => format!("Restart T3 Code at {version}?"),
-        None => "Restart T3 Code?".to_owned(),
-    };
-    let body = match busy {
-        1 => "A thread is at work: restarting now stops it".to_owned(),
-        n => format!("{n} threads are at work: restarting now stops them"),
-    };
-    (title, body)
-}
-
-/// What a confirm dialog about stopping T3 Code's server while `busy` of
-/// its threads work or wait says.
-fn stop_t3_question(busy: usize) -> (String, String) {
-    let body = match busy {
-        1 => "A thread is at work: stopping now stops it".to_owned(),
-        n => format!("{n} threads are at work: stopping now stops them"),
-    };
-    ("Stop T3 Code's server?".to_owned(), body)
-}
-
 /// What a confirm dialog about stopping `apps`, which project `name`
 /// keeps running, says.
 fn stop_kept_question(name: &str, apps: &[String]) -> (String, String) {
@@ -550,8 +519,7 @@ impl Gerdr {
 
     /// Close the agent of card `key`, as its "×" does (see
     /// `AgentView::close_label`): one whose pane still runs asks first. A
-    /// Cursor chat or T3 Code thread never does: it runs on there and
-    /// comes back.
+    /// Cursor chat never does: it runs on there and comes back.
     pub fn close_agent(&mut self, key: &AgentKey) {
         let Some(card) = self.agent_card(key).filter(|card| card.closable) else {
             return;
@@ -560,7 +528,7 @@ impl Gerdr {
             // Done or idle, the agent still runs in its pane.
             AgentKey::Herdr(pane_id) => card.running() || self.herdr_pane_runs(pane_id),
             AgentKey::Test(_) => card.running(),
-            AgentKey::Cursor(_) | AgentKey::T3(_) | AgentKey::Ci(_) => false,
+            AgentKey::Cursor(_) | AgentKey::Ci(_) => false,
         };
         if !runs {
             return self.close_agent_now(&card);
@@ -701,38 +669,6 @@ impl Gerdr {
     /// bar says.
     fn herdr_pane_runs(&self, pane_id: &str) -> bool {
         self.pane_bar_content(pane_id).status.runs()
-    }
-
-    /// Ask before restarting T3 Code's server at `version` while `busy`
-    /// of its threads work or wait: cancelled, it restarts once they're
-    /// done, and says so.
-    pub fn ask_restart_t3(&mut self, version: String, busy: usize) {
-        let (title, body) = restart_t3_question(Some(&version), busy);
-        self.ask(title, body, "Restart now", Then::RestartT3);
-    }
-
-    /// Restart T3 Code's server now (at the version waiting, if any):
-    /// asked first while its threads work or wait.
-    pub fn restart_t3_asking(&mut self) {
-        match self.t3_busy() {
-            0 => self.restart_t3(),
-            busy => {
-                let version = self.t3.restart_at.clone();
-                let (title, body) = restart_t3_question(version.as_deref(), busy);
-                self.ask(title, body, "Restart now", Then::RestartT3);
-            }
-        }
-    }
-
-    /// Stop T3 Code's server: asked first while its threads work or wait.
-    pub fn stop_t3_asking(&mut self) {
-        match self.t3_busy() {
-            0 => self.stop_t3(|_| {}),
-            busy => {
-                let (title, body) = stop_t3_question(busy);
-                self.ask(title, body, "Stop server", Then::StopT3);
-            }
-        }
     }
 
     /// Stop the apps project `id` keeps running, after asking: their
@@ -912,7 +848,6 @@ impl Gerdr {
                 self.dismiss_test(pane_id);
             }
             AgentKey::Cursor(chat) => self.delete_cursor_chat(chat),
-            AgentKey::T3(thread) => self.delete_t3_thread(thread),
             AgentKey::Ci(_) => {}
         }
     }
@@ -928,14 +863,7 @@ impl Gerdr {
             (Outcome::Go, _) => dialog.then,
             (Outcome::Other, Some((_, then))) => then,
             (Outcome::Other, None) => return,
-            (Outcome::Cancel, _) => {
-                // Not now, but still once its threads are done.
-                if dialog.then == Then::RestartT3 && self.t3.restart_at.is_some() {
-                    let text = "T3 Code restarts once its threads are done".to_owned();
-                    self.show_notice(text);
-                }
-                return;
-            }
+            (Outcome::Cancel, _) => return,
         };
         match then {
             // As it is now: it may have stopped running since.
@@ -945,7 +873,6 @@ impl Gerdr {
                 }
             }
             Then::ClosePane(id) => self.close_pane_now(id),
-            Then::RestartT3 => self.restart_t3(),
             Then::StopOnMachine(project, slug, stage) => {
                 self.stop_on_machine(&project, &slug, stage);
             }
@@ -954,7 +881,6 @@ impl Gerdr {
             Then::FreshOnMachine(project, slug, stage) => {
                 self.start_stage_agent_now(&project, &slug, stage, true);
             }
-            Then::StopT3 => self.stop_t3(|_| {}),
             Then::RaiseInotifyLimit => self.raise_inotify_limit(),
             Then::StopKept(id) => {
                 let apps = keep::app_names(&id).join(", ");
@@ -1229,7 +1155,7 @@ mod tests {
     #[test]
     fn a_third_button_sits_between_cancel_and_the_action() {
         let mut d = dialog();
-        d.other = Some(("Keep", Then::RestartT3));
+        d.other = Some(("Keep", Then::RaiseInotifyLimit));
         assert_eq!(d.view().labels(), ["Cancel", "Keep", "Close pane"]);
         assert_eq!(d.key(Keysym::Return), Some(Outcome::Cancel));
         assert_eq!(d.key(Keysym::Tab), None);
@@ -1307,22 +1233,6 @@ mod tests {
         );
         assert_eq!(stop_question("aft", false, &cursor).1, "Cursor closes");
         assert_eq!(forget_question("aft").0, "Forget \u{201c}aft\u{201d}?");
-    }
-
-    #[test]
-    fn the_t3_restart_question_fits_the_dialog_line() {
-        let (title, body) = restart_t3_question(Some("0.1.7-nightly.20261102.4066"), 1);
-        assert_eq!(title, "Restart T3 Code at 0.1.7-nightly.20261102.4066?");
-        assert_eq!(body, "A thread is at work: restarting now stops it");
-        let many = restart_t3_question(Some("0.1.7"), 12).1;
-        assert_eq!(many, "12 threads are at work: restarting now stops them");
-        // No longer than the longest body the other dialogs have.
-        let longest = close_many_question("workspace", "w", &["a".into(), "b".into()]).1;
-        assert!(many.chars().count() <= longest.chars().count());
-        assert_eq!(restart_t3_question(None, 2).0, "Restart T3 Code?");
-        let stop = stop_t3_question(12).1;
-        assert_eq!(stop, "12 threads are at work: stopping now stops them");
-        assert!(stop.chars().count() <= longest.chars().count());
     }
 
     #[test]

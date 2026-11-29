@@ -18,7 +18,7 @@ use crate::{
 };
 
 /// A line typed into a stage's agent, as the AI work keeps it. It goes
-/// along to where it can still fail later: another machine, T3 Code.
+/// along to where it can still fail later: another machine.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Told {
     pub project: String,
@@ -40,7 +40,7 @@ impl Gerdr {
     /// Type `line` into the agent of `stage` of feature `slug`, for `kind`.
     /// It goes as it does today: a nudge straight to where the agent is; a
     /// prompt to its tab while it waits for one; anything else only once
-    /// the prompt was sent, and on Build to its T3 Code thread too.
+    /// the prompt was sent.
     pub(crate) fn tell_stage_agent(
         &mut self,
         project: &str,
@@ -93,16 +93,15 @@ impl Gerdr {
             text: line.to_owned(),
         };
         let sent = self.send_told(run, &told);
-        self.ai_work.keep_told(&told, via(run, stage, kind), &sent);
+        self.ai_work.keep_told(&told, via(run), &sent);
         sent
     }
 
     /// Type `told` into the agent of `run`.
     fn send_told(&mut self, run: Option<&StageRun>, told: &Told) -> Result<(), String> {
-        let (stage, kind) = (told.stage, told.kind);
+        let kind = told.kind;
         if kind == SendKind::Nudge {
             return match run.and_then(StageRun::agent_key) {
-                Some(AgentKey::T3(id)) => self.t3_send(&id, told),
                 Some(AgentKey::Herdr(pane)) if split_pane(&pane).is_some() => {
                     self.tell_machine_pane(&pane, told)
                 }
@@ -114,18 +113,6 @@ impl Gerdr {
         }
         if kind != SendKind::Start && run.is_some_and(|r| r.held) {
             return Err("its prompt wasn't sent yet".into());
-        }
-        if stage == Stage::Build
-            && kind != SendKind::Start
-            && let Some(run) = run.filter(|r| r.t3.is_some())
-        {
-            let id = run
-                .t3_thread()
-                .ok_or_else(|| String::from("its T3 Code draft wasn't sent yet"))?;
-            if !self.t3_thread_state(id).1 {
-                return Err("its T3 Code thread is gone".into());
-            }
-            return self.t3_send(id, told);
         }
         let pane = run
             .and_then(|r| r.pane.clone())
@@ -201,15 +188,9 @@ impl ai_work::Live {
     }
 }
 
-/// How `kind` reaches the agent of `run` of `stage` (see `send_told`).
-fn via(run: Option<&StageRun>, stage: Stage, kind: SendKind) -> Via {
-    let t3 = match kind {
-        SendKind::Nudge => run.and_then(StageRun::t3_thread).is_some(),
-        SendKind::Start => false,
-        _ => stage == Stage::Build && run.is_some_and(|r| r.t3.is_some()),
-    };
+/// How a line reaches the agent of `run` (see `send_told`).
+fn via(run: Option<&StageRun>) -> Via {
     match run.and_then(|r| r.pane.as_deref()) {
-        _ if t3 => Via::T3,
         Some(pane) if split_pane(pane).is_some() => Via::Machine,
         _ => Via::Pane,
     }
@@ -280,7 +261,6 @@ fn keep_files(dir: &Path, paths: &[PathBuf]) -> BTreeMap<String, BlobRef> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::feature::agents::T3Run;
 
     fn told(kind: SendKind) -> Told {
         Told {
@@ -330,8 +310,8 @@ mod tests {
     fn a_failure_now_or_later_is_kept_with_why() {
         let event = failed_event(
             &told(SendKind::FixGo),
-            Via::T3,
-            "T3 Code's server isn't running",
+            Via::Machine,
+            "the machine didn't answer",
             true,
         );
         assert_eq!(
@@ -341,8 +321,8 @@ mod tests {
                 n: 3,
                 send: SendKind::FixGo,
                 text: "FixGo line".into(),
-                via: Via::T3,
-                why: "T3 Code's server isn't running".into(),
+                via: Via::Machine,
+                why: "the machine didn't answer".into(),
                 went: true,
             }
         );
@@ -387,26 +367,8 @@ mod tests {
             pane: Some(p.into()),
             ..StageRun::default()
         };
-        let thread = StageRun {
-            t3: Some(T3Run::Thread {
-                id: "t".into(),
-                agent: None,
-            }),
-            ..StageRun::default()
-        };
-        let draft = StageRun {
-            t3: Some(T3Run::Draft),
-            ..StageRun::default()
-        };
-        use SendKind::*;
-        assert_eq!(via(Some(&pane("p1")), Stage::Plan, SendBack), Via::Pane);
-        assert_eq!(via(Some(&pane("m/p1")), Stage::Plan, Start), Via::Machine);
-        assert_eq!(via(Some(&pane("m/p1")), Stage::Build, Nudge), Via::Machine);
-        assert_eq!(via(Some(&thread), Stage::Build, FixGo), Via::T3);
-        assert_eq!(via(Some(&draft), Stage::Build, FixGo), Via::T3);
-        assert_eq!(via(Some(&thread), Stage::AiReview, Nudge), Via::T3);
-        assert_eq!(via(Some(&draft), Stage::Build, Nudge), Via::Pane);
-        assert_eq!(via(Some(&thread), Stage::AiReview, SendBack), Via::Pane);
-        assert_eq!(via(None, Stage::Build, Continue), Via::Pane);
+        assert_eq!(via(Some(&pane("p1"))), Via::Pane);
+        assert_eq!(via(Some(&pane("m/p1"))), Via::Machine);
+        assert_eq!(via(None), Via::Pane);
     }
 }
