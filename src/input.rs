@@ -213,117 +213,8 @@ impl Gerdr {
                             }
                             return FilterResult::Forward;
                         }
-                        let top = state.key_overlay();
-                        let keys = top.map(|o| o.facts().keys);
-                        // A key moves what an overlay shows from under
-                        // its tooltip.
-                        if state.grabbing_overlay().is_some() {
-                            state.hover.tooltip.hide();
-                            state.hover.drop_agent_strip();
-                        }
-                        // The popup with every key (a dialog, a name being
-                        // typed) takes the prefix too, and a paste if it
-                        // has a field.
-                        if let Some(o) = top.filter(|_| keys == Some(overlay::Keys::All)) {
-                            state.key_state.suppressed_keys.push(code);
-                            state.key_state.prefix_armed = false;
-                            if text_field::is_paste(mods, sym) && o.glue().takes_paste(state) {
-                                state.paste_clipboard();
-                                return FilterResult::Intercept(None);
-                            }
-                            let typed = handle.modified_sym();
-                            return FilterResult::Intercept(state.held_key(code, mods, sym, typed));
-                        }
-                        // The menu takes every key (see `menu_key`): what
-                        // isn't one of its own closes it and goes nowhere
-                        // else, neither to a panel under it nor to an app.
-                        // Only the prefix, or the key after it, closes it and
-                        // goes on, to be armed or to pick an action.
-                        if let Some(o) = top.filter(|_| keys == Some(overlay::Keys::Menu)) {
-                            if state.key_state.prefix_armed
-                                || state.key_state.keymap.is_prefix(mods, sym)
-                            {
-                                o.glue().close(state);
-                            } else {
-                                state.key_state.suppressed_keys.push(code);
-                                let typed = handle.modified_sym();
-                                return FilterResult::Intercept(state.popup_key(mods, sym, typed));
-                            }
-                        }
-                        // A paste into a popup's text field: the
-                        // clipboard's text comes back as a key for it.
-                        if !state.key_state.prefix_armed
-                            && text_field::is_paste(mods, sym)
-                            && !state.doc_cycles(mods, sym)
-                            && let Some(o) = state.key_overlay()
-                            && o.glue().takes_paste(state)
-                        {
-                            state.key_state.suppressed_keys.push(code);
-                            state.paste_clipboard();
-                            return FilterResult::Intercept(None);
-                        }
-                        // The welcome screen, the panels and the tabs take
-                        // every key, repeating what their fields take while
-                        // held. The prefix works there too, for what the
-                        // popup lets it (see `Facts::works_over`), and the
-                        // key that opened a panel closes it.
-                        if let Some(top) = state.key_overlay()
-                            && top.facts().keys == overlay::Keys::WithPrefix
-                        {
-                            state.key_state.suppressed_keys.push(code);
-                            if state.key_state.prefix_armed {
-                                state.key_state.prefix_armed = false;
-                                let out = state.prefix_key(Some(top), mods, sym);
-                                return FilterResult::Intercept(out);
-                            }
-                            if state.key_state.keymap.is_prefix(mods, sym) {
-                                state.key_state.prefix_armed = true;
-                                arm_prefix(mods);
-                                return FilterResult::Intercept(None);
-                            }
-                            let typed = handle.modified_sym();
-                            return FilterResult::Intercept(state.held_key(code, mods, sym, typed));
-                        }
-                        if state.key_state.prefix_armed {
-                            state.key_state.prefix_armed = false;
-                            // The prefix twice sends it to the app.
-                            if state.key_state.keymap.is_prefix(mods, sym) {
-                                return FilterResult::Forward;
-                            }
-                            state.key_state.suppressed_keys.push(code);
-                            return FilterResult::Intercept(state.prefix_key(None, mods, sym));
-                        }
-                        if state.key_state.keymap.is_prefix(mods, sym) {
-                            state.key_state.prefix_armed = true;
-                            arm_prefix(mods);
-                            state.key_state.suppressed_keys.push(code);
-                            return FilterResult::Intercept(None);
-                        }
-                        // What takes the keys after the prefix (a pane shown
-                        // as a chat) has them, not its window, repeating what
-                        // its field takes.
-                        if state
-                            .key_overlay()
-                            .is_some_and(|o| o.facts().keys == overlay::Keys::AfterPrefix)
-                        {
-                            state.key_state.suppressed_keys.push(code);
-                            state.hover.tooltip.hide();
-                            let typed = handle.modified_sym();
-                            return FilterResult::Intercept(state.held_key(code, mods, sym, typed));
-                        }
-                        // Esc takes down the tooltip and the pinned help,
-                        // and still goes on to the app: it may be what
-                        // leaves a mode there.
-                        if sym == Keysym::Escape {
-                            state.hover.tooltip.hide();
-                            state.hover.drop_agent_strip();
-                            state.hover.help_pinned = false;
-                        }
-                        // What it interrupts stopped on purpose.
-                        if mods.ctrl && matches!(sym, Keysym::c | Keysym::C | Keysym::backslash) {
-                            state.note_interrupt();
-                        }
-                        FilterResult::Forward
+                        let typed = handle.modified_sym();
+                        state.key_pressed(code, mods, sym, typed)
                     },
                 );
                 if let Some(Some(later)) = action {
@@ -495,6 +386,123 @@ impl Gerdr {
         }
     }
 
+    /// A key `code` went down (`sym` as its layout's unshifted key, `typed`
+    /// as typed), not a modifier: the popup with the keys takes it, else the
+    /// prefix, else the app. What gerdr took asks for `Later`.
+    pub(crate) fn key_pressed(
+        &mut self,
+        code: Keycode,
+        mods: &ModifiersState,
+        sym: Keysym,
+        typed: Keysym,
+    ) -> FilterResult<Option<overlay::Later>> {
+        let top = self.key_overlay();
+        let keys = top.map(|o| o.facts().keys);
+        // A key moves what an overlay shows from under
+        // its tooltip.
+        if self.grabbing_overlay().is_some() {
+            self.hover.tooltip.hide();
+            self.hover.drop_agent_strip();
+        }
+        // The popup with every key (a dialog, a name being
+        // typed) takes the prefix too, and a paste if it
+        // has a field.
+        if let Some(o) = top.filter(|_| keys == Some(overlay::Keys::All)) {
+            self.key_state.suppressed_keys.push(code);
+            self.key_state.prefix_armed = false;
+            if text_field::is_paste(mods, sym) && o.glue().takes_paste(self) {
+                self.paste_clipboard();
+                return FilterResult::Intercept(None);
+            }
+            return FilterResult::Intercept(self.held_key(code, mods, sym, typed));
+        }
+        // The menu takes every key (see `menu_key`): what
+        // isn't one of its own closes it and goes nowhere
+        // else, neither to a panel under it nor to an app.
+        // Only the prefix, or the key after it, closes it and
+        // goes on, to be armed or to pick an action.
+        if let Some(o) = top.filter(|_| keys == Some(overlay::Keys::Menu)) {
+            if self.key_state.prefix_armed || self.key_state.keymap.is_prefix(mods, sym) {
+                o.glue().close(self);
+            } else {
+                self.key_state.suppressed_keys.push(code);
+                return FilterResult::Intercept(self.popup_key(mods, sym, typed));
+            }
+        }
+        // A paste into a popup's text field: the
+        // clipboard's text comes back as a key for it.
+        if !self.key_state.prefix_armed
+            && text_field::is_paste(mods, sym)
+            && !self.doc_cycles(mods, sym)
+            && let Some(o) = self.key_overlay()
+            && o.glue().takes_paste(self)
+        {
+            self.key_state.suppressed_keys.push(code);
+            self.paste_clipboard();
+            return FilterResult::Intercept(None);
+        }
+        // The welcome screen, the panels and the tabs take
+        // every key, repeating what their fields take while
+        // held. The prefix works there too, for what the
+        // popup lets it (see `Facts::works_over`), and the
+        // key that opened a panel closes it.
+        if let Some(top) = self.key_overlay()
+            && top.facts().keys == overlay::Keys::WithPrefix
+        {
+            self.key_state.suppressed_keys.push(code);
+            if self.key_state.prefix_armed {
+                self.key_state.prefix_armed = false;
+                let out = self.prefix_key(Some(top), mods, sym);
+                return FilterResult::Intercept(out);
+            }
+            if self.key_state.keymap.is_prefix(mods, sym) {
+                self.key_state.prefix_armed = true;
+                arm_prefix(mods);
+                return FilterResult::Intercept(None);
+            }
+            return FilterResult::Intercept(self.held_key(code, mods, sym, typed));
+        }
+        if self.key_state.prefix_armed {
+            self.key_state.prefix_armed = false;
+            // The prefix twice sends it to the app.
+            if self.key_state.keymap.is_prefix(mods, sym) {
+                return FilterResult::Forward;
+            }
+            self.key_state.suppressed_keys.push(code);
+            return FilterResult::Intercept(self.prefix_key(None, mods, sym));
+        }
+        if self.key_state.keymap.is_prefix(mods, sym) {
+            self.key_state.prefix_armed = true;
+            arm_prefix(mods);
+            self.key_state.suppressed_keys.push(code);
+            return FilterResult::Intercept(None);
+        }
+        // What takes the keys after the prefix (a pane shown
+        // as a chat) has them, not its window, repeating what
+        // its field takes.
+        if self
+            .key_overlay()
+            .is_some_and(|o| o.facts().keys == overlay::Keys::AfterPrefix)
+        {
+            self.key_state.suppressed_keys.push(code);
+            self.hover.tooltip.hide();
+            return FilterResult::Intercept(self.held_key(code, mods, sym, typed));
+        }
+        // Esc takes down the tooltip and the pinned help,
+        // and still goes on to the app: it may be what
+        // leaves a mode there.
+        if sym == Keysym::Escape {
+            self.hover.tooltip.hide();
+            self.hover.drop_agent_strip();
+            self.hover.help_pinned = false;
+        }
+        // What it interrupts stopped on purpose.
+        if mods.ctrl && matches!(sym, Keysym::c | Keysym::C | Keysym::backslash) {
+            self.note_interrupt();
+        }
+        FilterResult::Forward
+    }
+
     /// `button` went down at `location` with no client grabbing the
     /// pointer: an overlay or a menu takes it, else the region under it
     /// (the sidebar, the tab strip, a pane bar: a right press asks the
@@ -661,7 +669,9 @@ impl Gerdr {
         }
         if button == BTN_LEFT
             && facts.grabs
-            && glue.panel(self).is_some_and(|panel| !panel.to_f64().contains(pos))
+            && glue
+                .panel(self)
+                .is_some_and(|panel| !panel.to_f64().contains(pos))
         {
             if facts.outside == overlay::Outside::Close {
                 glue.close(self);
@@ -920,9 +930,11 @@ impl Gerdr {
         let under = self.pointer_client(pos);
         // Over gerdr's chrome or a divider: gerdr's cursor shape, not a client's.
         if under.is_none() {
-            let over_field = at.is_some() && at == self.key_overlay() && self
-                .field_spot()
-                .is_some_and(|field| field.area.to_f64().contains(pos))
+            let over_field = at.is_some()
+                && at == self.key_overlay()
+                && self
+                    .field_spot()
+                    .is_some_and(|field| field.area.to_f64().contains(pos))
                 || at.is_some_and(|o| o.glue().text_cursor(self, pos));
             let hit = self.region_hit(pos, &regions);
             // What can be held and dragged: a workspace row, a tab, a

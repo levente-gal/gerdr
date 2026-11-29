@@ -397,7 +397,12 @@ pub trait Popup: Sync {
     ) -> Option<(FieldSpot, usize)> {
         let spot = self.field_spot(g)?;
         if self.field_wraps(g) {
-            return Some(chrome::wrap_field_spot(spot.area, &spot.line, pos, g.scale()));
+            return Some(chrome::wrap_field_spot(
+                spot.area,
+                &spot.line,
+                pos,
+                g.scale(),
+            ));
         }
         Some((spot, 0))
     }
@@ -685,7 +690,11 @@ mod tests {
                     assert_eq!(f.over, Over::Nothing, "{o:?}: a dialog asks first");
                     assert_eq!(f.toggled_by, None, "{o:?}");
                     // What was typed is never thrown away by a press off it.
-                    let outside = if f.field { Outside::Stay } else { Outside::Close };
+                    let outside = if f.field {
+                        Outside::Stay
+                    } else {
+                        Outside::Close
+                    };
                     assert_eq!(f.outside, outside, "{o:?}");
                 }
                 Class::Panel => {
@@ -758,8 +767,8 @@ mod tests {
                             .is_some_and(|c| c.is_alphanumeric() || c == '_');
                         let word: String =
                             after.chars().take_while(|c| c.is_alphanumeric()).collect();
-                        let variant = word.chars().next().is_some_and(char::is_uppercase)
-                            && word != "ORDER";
+                        let variant =
+                            word.chars().next().is_some_and(char::is_uppercase) && word != "ORDER";
                         if variant && !glued {
                             found.push(format!("{}: {}", i + 1, line.trim()));
                         }
