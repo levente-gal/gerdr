@@ -1448,9 +1448,10 @@ pub(crate) fn as_read(f: &Feature, stage: Stage, run: &StageRun) -> StageRun {
 }
 
 /// Whether gerdr, not the agent, is what `run`'s work waits on (see
-/// `Watch::reads`). Once read in, its file is the user's.
+/// `Watch::reads`). Once read in, its file is the user's: so too at a
+/// milestone stop or blocked, where the stamp it read stays in the watch.
 pub(crate) fn gerdr_reads(watch: Option<&Watch>, run: &StageRun) -> bool {
-    run.ready().is_none() && watch.is_some_and(Watch::reads)
+    matches!(run.phase(), Phase::Work { .. }) && watch.is_some_and(Watch::reads)
 }
 
 /// Whether `run`'s agent left its tab: herdr sees no agent in it, past the
@@ -3140,6 +3141,15 @@ impl Gerdr {
         self.features.idle_gone = seen;
     }
 
+    /// gerdr closed tab `pane`, and herdr said so: a run held for its
+    /// prompt there forgets it now, not after `STABLE` as when herdr only
+    /// stops listing it.
+    pub(crate) fn held_tab_closed(&mut self, pane: &str) {
+        for (project, slug, stage) in held_in(self.features.all.values().flatten(), pane) {
+            self.forget_pane(&project, &slug, stage);
+        }
+    }
+
     /// The tab of `stage`'s agent of feature `slug` is gone: its run
     /// forgets it.
     pub(crate) fn forget_pane(&mut self, project: &str, slug: &str, stage: Stage) {
@@ -3863,6 +3873,21 @@ fn idle_panes(all: &[Feature]) -> Vec<(String, Stage, String)> {
         .collect()
 }
 
+/// The runs of `features` held for their prompt in tab `pane`: project,
+/// slug and stage.
+fn held_in<'a>(
+    features: impl Iterator<Item = &'a Feature>,
+    pane: &str,
+) -> Vec<(String, String, Stage)> {
+    features
+        .flat_map(|f| {
+            (f.runs.iter())
+                .filter(|(_, r)| r.unsent() && r.pane.as_deref() == Some(pane))
+                .map(|(stage, _)| (f.project.clone(), f.slug.clone(), *stage))
+        })
+        .collect()
+}
+
 /// Whether the tab of an agent waiting for its prompt is gone: not there
 /// for `STABLE`, as herdr may only be coming back.
 fn held_tab_gone(watch: &mut Watch, alive: bool, now: Instant) -> bool {
@@ -3970,6 +3995,51 @@ mod tests {
         let line = agent_line(&run, Stage::Build, Some(AgentStatus::Idle), None, 9);
         assert_eq!(line, "your turn \u{b7} blocked: no such table");
         assert!(waits_on_you(&run, Stage::Build, Some(AgentStatus::Idle)));
+    }
+
+    #[test]
+    fn a_tab_gerdr_closed_is_forgotten_by_the_run_held_there() {
+        let mut f = crate::features::tests::feature(
+            "a",
+            vec![crate::features::tests::repo("api", true)],
+            1,
+        );
+        let at = |pane: &str, phase| StageRun {
+            pane: Some(pane.into()),
+            phase,
+            ..StageRun::default()
+        };
+        f.runs.insert(Stage::Plan, at("p1", Phase::Prompt));
+        f.runs.insert(Stage::Discover, at("p2", Phase::Prompt));
+        f.runs.insert(Stage::Build, at("p1", Phase::default()));
+        let held = held_in(std::iter::once(&f), "p1");
+        // Only the held run there: one at work keeps its own watch.
+        assert_eq!(held, [(f.project.clone(), f.slug.clone(), Stage::Plan)]);
+    }
+
+    #[test]
+    fn gerdr_reads_only_while_its_agent_works() {
+        let mut watch = Watch::of(1);
+        watch.stable = Some(((5, 10), Instant::now()));
+        let at = |phase| StageRun {
+            pane: Some("p1".into()),
+            phase,
+            ..StageRun::default()
+        };
+        assert!(gerdr_reads(Some(&watch), &at(Phase::default())));
+        let stop = Stop {
+            done: 1,
+            total: 2,
+            at: 3,
+        };
+        // Stopped at a milestone, its card is the user's turn, not gerdr's.
+        assert!(!gerdr_reads(Some(&watch), &at(Phase::Milestone(stop))));
+        let blocked = feature::agents::Blocked {
+            why: "x".into(),
+            at: 3,
+        };
+        assert!(!gerdr_reads(Some(&watch), &at(Phase::Blocked(blocked))));
+        assert!(!gerdr_reads(Some(&watch), &at(Phase::Prompt)));
     }
 
     #[test]
