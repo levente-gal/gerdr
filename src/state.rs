@@ -158,7 +158,7 @@ pub struct Hover {
 #[derive(Default)]
 pub struct Overlays {
     /// The screenshot viewer, while it is open (see `shot_viewer`).
-    pub shot_viewer: Option<crate::shot_viewer::ShotViewer>,
+    pub shot_viewer: Option<crate::features::stages::shot_viewer::ShotViewer>,
     /// The tasks panel, while it is open over the footer.
     pub tasks_panel: Option<ui::tasks::TasksPanel>,
     /// The machines panel, while it is open (see `machines_panel`).

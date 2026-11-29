@@ -78,7 +78,7 @@ pub struct ItemId(pub String);
 /// The list's sections, in the order they show.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Section {
-    /// Feature gates waiting for the user (see `feature_agents::Gate`).
+    /// Feature gates waiting for the user (see `agents::Gate`).
     Gates,
     Agents,
     Services,
@@ -224,7 +224,7 @@ pub enum Target {
         project: String,
         slug: String,
         stage: crate::feature::Stage,
-        kind: crate::feature_agents::GateKind,
+        kind: crate::features::stages::agents::GateKind,
     },
     /// Show the agent (`Gerdr::focus_agent`).
     Agent(AgentKey),
@@ -463,7 +463,7 @@ pub enum Detail {
         /// The feature's title.
         feature: String,
         stage: crate::feature::Stage,
-        kind: crate::feature_agents::GateKind,
+        kind: crate::features::stages::agents::GateKind,
         /// The file to look at: `brief.md`, `plan.md`, `evidence.md`.
         file: Option<&'static str>,
         /// When it got ready, in seconds since the epoch.
@@ -886,7 +886,7 @@ fn detail_view(item: &InboxItem, actions: &[ItemAction], now: u64) -> InboxDetai
             file,
             since,
         } => {
-            use crate::feature_agents::GateKind as K;
+            use crate::features::stages::agents::GateKind as K;
             field("Feature", feature.clone());
             field("Stage", stage.label().to_owned());
             field("Project", project.clone());
@@ -2385,7 +2385,7 @@ mod tests {
 
     #[test]
     fn a_gates_detail_says_what_enter_does_for_its_kind() {
-        use crate::feature_agents::GateKind;
+        use crate::features::stages::agents::GateKind;
         let next = |kind: GateKind| {
             let mut it = gate("gate:p|log-in");
             if let Detail::Gate { kind: k, .. } = &mut it.detail {

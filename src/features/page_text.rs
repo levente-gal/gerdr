@@ -484,8 +484,8 @@ impl Gerdr {
             search.at = here;
         }
         let from = match here {
-            Some(_) => crate::manual_test::MatchFrom::Here,
-            None => crate::manual_test::MatchFrom::Fresh,
+            Some(_) => crate::features::stages::manual_test::MatchFrom::Here,
+            None => crate::features::stages::manual_test::MatchFrom::Fresh,
         };
         self.go_to_match(back, from);
         true

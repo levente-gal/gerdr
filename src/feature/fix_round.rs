@@ -26,7 +26,7 @@
 //! failures (`mark_criteria_made`), so those pages show them made as they go.
 //!
 //! This is the round's record and what decides its next step. Gerdr's side
-//! is `crate::feature_fix`.
+//! is `crate::features::stages::fix`.
 
 use std::{
     collections::BTreeMap,

@@ -4,7 +4,7 @@
 use std::{path::Path, process::Command, time::Duration};
 
 use crate::{
-    ai_work::locate::Homes, feature::agents::program, sys::process::output_within, stage_models::Offer,
+    ai_work::locate::Homes, feature::agents::program, sys::process::output_within, features::stages::models::Offer,
 };
 
 /// What makes it start a chat it made first with `create-chat`, its id

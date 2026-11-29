@@ -4,7 +4,7 @@
 //! An agent stage (Discover, Plan, Build; later AI review) starts its
 //! agent in a new tab of the feature's workspace, in the feature folder,
 //! with the stage's prompt rendered to `<feature data dir>/prompts/<stage>-<n>.md`
-//! (see `crate::prompts`). The agent is told to write its stage's file
+//! (see `crate::features::prompts`). The agent is told to write its stage's file
 //! (`brief.md`, `plan.md`; see `artifacts`) into the feature data dir,
 //! which it is let into (`allowed_into`): the code's worktrees stay clean.
 //!
@@ -59,7 +59,7 @@ pub struct Needs {
     /// The file it must write, in the feature data dir; `None` for a
     /// stage without one.
     pub artifact: Option<&'static str>,
-    /// The built-in template it starts with (`crate::prompts::builtin`).
+    /// The built-in template it starts with (`crate::features::prompts::builtin`).
     pub template: &'static str,
 }
 

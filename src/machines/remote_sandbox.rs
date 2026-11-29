@@ -51,7 +51,7 @@ use crate::{
         sandbox,
         sandbox_run::{self, Elsewhere, Host, SandboxRun},
     },
-    feature_sandbox::{self, SandboxLine, StopFor, is_local_page, local_port},
+    features::stages::gerdr_sandbox::{self, SandboxLine, StopFor, is_local_page, local_port},
     features::{Busy, Done, Job},
     panes::herdr::Herdr,
     machines::checks::Remote,
@@ -183,7 +183,7 @@ impl ThereJob {
         }
         let repos = repos_there(&self.feature.repos, paths);
         let roots = self.roots_there();
-        let dir = feature_sandbox::sandbox_dir(&self.feature.project, &self.feature.slug);
+        let dir = gerdr_sandbox::sandbox_dir(&self.feature.project, &self.feature.slug);
         let dir = paths.map(&dir);
         let prepare: Vec<sandbox_run::PrepareStep> = (self.prepares.iter())
             .map(|line| sandbox_run::PrepareStep {
@@ -487,7 +487,7 @@ impl SandboxRemoval {
             },
             None => format!("A removed feature's sandbox stayed behind: {why}"),
         };
-        crate::problems::report(feature_sandbox::PROBLEMS, text);
+        crate::problems::report(gerdr_sandbox::PROBLEMS, text);
     }
 }
 
@@ -727,7 +727,7 @@ impl SandboxView {
         self.taken.retain(|port, text| {
             let kept = ports.contains(port);
             if !kept {
-                crate::problems::forget(feature_sandbox::PROBLEMS, text);
+                crate::problems::forget(gerdr_sandbox::PROBLEMS, text);
             }
             kept
         });
@@ -740,7 +740,7 @@ impl SandboxView {
                 Ok(relay) => {
                     self.relays.insert(port, relay);
                     if let Some(text) = self.taken.remove(&port) {
-                        crate::problems::forget(feature_sandbox::PROBLEMS, &text);
+                        crate::problems::forget(gerdr_sandbox::PROBLEMS, &text);
                     }
                 }
                 Err(err) => {
@@ -760,7 +760,7 @@ impl SandboxView {
 impl Drop for SandboxView {
     fn drop(&mut self) {
         for text in self.taken.values() {
-            crate::problems::forget(feature_sandbox::PROBLEMS, text);
+            crate::problems::forget(gerdr_sandbox::PROBLEMS, text);
         }
     }
 }
@@ -816,7 +816,7 @@ impl crate::machines::Machines {
     /// Where stack `left` is, and its sandbox's folder on a machine.
     pub(crate) fn left_stack_place(
         &self,
-        left: &feature_sandbox::LeftStack,
+        left: &gerdr_sandbox::LeftStack,
     ) -> (Result<Host, String>, Option<std::path::PathBuf>) {
         let Some(id) = left.machine.as_deref() else {
             return (Ok(Host::Here), None);
@@ -835,7 +835,7 @@ impl crate::machines::Machines {
     pub(crate) fn left_there_forgotten(&mut self, id: &str) {
         let name = self.machine_name(id);
         for (_, feature) in left_records(id) {
-            crate::problems::forget(feature_sandbox::PROBLEMS, &left_text(&feature.title, &name));
+            crate::problems::forget(gerdr_sandbox::PROBLEMS, &left_text(&feature.title, &name));
         }
         (self.left_told).retain(|left| left.machine.as_deref() != Some(id));
         self.left.remove(&Some(id.to_owned()));
@@ -847,7 +847,7 @@ impl crate::machines::Machines {
         for id in crate::feature::view::kept_ids(&data) {
             for (_, feature) in left_records(&id) {
                 let text = left_text(&feature.title, &self.machine_name(&id));
-                crate::problems::report(feature_sandbox::PROBLEMS, text);
+                crate::problems::report(gerdr_sandbox::PROBLEMS, text);
             }
         }
     }
@@ -903,7 +903,7 @@ impl Gerdr {
 
     pub(crate) fn left_stack_place(
         &self,
-        left: &feature_sandbox::LeftStack,
+        left: &gerdr_sandbox::LeftStack,
     ) -> (Result<Host, String>, Option<std::path::PathBuf>) {
         self.machines.left_stack_place(left)
     }
@@ -944,8 +944,8 @@ impl Gerdr {
         let runs = self.projects.workflows(feature, |w| w.run.clone());
         Some(ThereJob {
             remote,
-            prepares: on(feature_sandbox::lines_of(feature, &prepares, true)),
-            runs: on(feature_sandbox::lines_of(feature, &runs, false)),
+            prepares: on(gerdr_sandbox::lines_of(feature, &prepares, true)),
+            runs: on(gerdr_sandbox::lines_of(feature, &runs, false)),
             feature: feature.clone(),
             env: env.iter().map(|(k, v)| (k.clone(), v.clone())).collect(),
             taken,
@@ -958,16 +958,16 @@ impl Gerdr {
     pub(crate) fn set_up_there_first(&mut self, feature: &Feature, id: &str) -> bool {
         let (project, slug) = (feature.project.as_str(), feature.slug.as_str());
         let key = (project.to_owned(), slug.to_owned());
-        let now = crate::feature_build::SetupNow {
+        let now = crate::features::stages::build::SetupNow {
             has_commands: crate::feature::setup::has_work(feature),
             run: crate::feature::setup::standing(feature, Some(id)),
             running: self.setting_up(project, slug),
         };
-        let first = crate::feature_build::setup_first(now, false);
+        let first = crate::features::stages::build::setup_first(now, false);
         let waits = match first {
-            crate::feature_build::SetupFirst::No => false,
-            crate::feature_build::SetupFirst::Wait => true,
-            crate::feature_build::SetupFirst::Run => {
+            crate::features::stages::build::SetupFirst::No => false,
+            crate::features::stages::build::SetupFirst::Wait => true,
+            crate::features::stages::build::SetupFirst::Run => {
                 self.start_setup_on(project, slug, None, Some(id.to_owned()))
             }
         };
@@ -1168,7 +1168,7 @@ impl Gerdr {
         if let Err(err) = std::fs::remove_file(file) {
             tracing::warn!("removing {}: {err}", file.display());
         }
-        crate::problems::forget(feature_sandbox::PROBLEMS, &left_text(title, name));
+        crate::problems::forget(gerdr_sandbox::PROBLEMS, &left_text(title, name));
         self.show_success(format!(
             "The sandbox of \u{201c}{title}\u{201d} is gone from {name}"
         ));
@@ -1311,7 +1311,7 @@ impl Gerdr {
         let missing = view.missing.0.load(Ordering::Relaxed) && !view.said_missing;
         view.said_missing |= missing;
         for (_, text) in &newly {
-            crate::problems::report(feature_sandbox::PROBLEMS, text.clone());
+            crate::problems::report(gerdr_sandbox::PROBLEMS, text.clone());
             self.show_warning(text.clone());
         }
         if missing {
@@ -1345,7 +1345,7 @@ impl Gerdr {
         }
         let ports = run.listening();
         let set = self.set_sandbox_url(project);
-        let Some(url) = crate::feature_sandbox::sandbox_url(&run, page, &ports, set.as_deref())
+        let Some(url) = crate::features::stages::gerdr_sandbox::sandbox_url(&run, page, &ports, set.as_deref())
         else {
             return self.warn_nothing_listens(project, slug, &run, page);
         };

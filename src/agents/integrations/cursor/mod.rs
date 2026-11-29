@@ -25,7 +25,7 @@ use crate::{
         usage::Message,
     },
     chat::{commands::Command, parse::Reader},
-    stage_models::Offer,
+    features::stages::models::Offer,
 };
 
 pub struct Cursor;

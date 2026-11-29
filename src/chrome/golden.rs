@@ -7374,7 +7374,7 @@ fn review_sections(
 /// fix with the keyboard.
 fn tab_findings() -> super::FeatureTabView {
     use crate::feature::review_import::{Finding, FindingState, Severity};
-    use crate::review_cards::{CardPage, Item, item_buttons, item_card};
+    use crate::features::stages::review_cards::{CardPage, Item, item_buttons, item_card};
     let mut view = feature_tab();
     view.focus = super::TabArea::Findings;
     view.page.title = "AI review".into();
@@ -7876,7 +7876,7 @@ fn tab_plan_review(writing: bool) -> super::FeatureTabView {
         true => (
             "4 accepted \u{b7} 1 rejected \u{b7} 1 citation not found in the code",
             vec![tab_line(
-                crate::review_cards::SUGGESTIONS_WRITING,
+                crate::features::stages::review_cards::SUGGESTIONS_WRITING,
                 CheckTone::Note,
             )],
             5,
@@ -7892,7 +7892,7 @@ fn tab_plan_review(writing: bool) -> super::FeatureTabView {
     // look. Opened as the fixture shows them, the rejected one closed.
     use crate::feature::plan_review::{Evidence, Kind, Placed, Source, State, Suggestion};
     use crate::feature::review_import::Severity;
-    use crate::review_cards::{CardPage, Item, item_buttons, item_card};
+    use crate::features::stages::review_cards::{CardPage, Item, item_buttons, item_card};
     let standing = |state| if writing { State::Accepted } else { state };
     let suggestion = |id: &str, severity, kind, plan: &str, title: &str, state| Suggestion {
         id: id.into(),
@@ -9696,7 +9696,7 @@ fn golden_shots() -> Vec<super::SheetShot> {
     let path = path.clone();
     vec![
         super::SheetShot {
-            size: crate::shot_images::size(&path),
+            size: crate::features::stages::shot_images::size(&path),
             path,
         },
         super::SheetShot {
@@ -10338,7 +10338,7 @@ fn chat_view(i: usize) -> super::ChatView {
         25 => {
             use crate::chat::pick::{List, What};
             let offers = ["Default", "Fable", "Opus", "Sonnet", "Haiku"].map(|name| {
-                crate::stage_models::Offer {
+                crate::features::stages::models::Offer {
                     id: name.to_lowercase(),
                     name: name.into(),
                 }

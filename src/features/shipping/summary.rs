@@ -13,8 +13,8 @@ use crate::{
         agents::{command_line, with_prompt},
         store,
     },
-    feature_agents::{vars, write_prompt},
-    prompts,
+    features::stages::agents::{vars, write_prompt},
+    features::prompts,
 };
 
 /// What tells each repository's diff, for the prompt: "- <worktree>: `git
@@ -93,7 +93,7 @@ impl Gerdr {
             // Opening the tab said why.
             return;
         };
-        self.name_pane_tab(&pane, crate::feature_agents::summary_tab_label(&agent));
+        self.name_pane_tab(&pane, crate::features::stages::agents::summary_tab_label(&agent));
         let now = feature::now();
         let Some(feature) = self.feature_mut(project, slug) else {
             return;

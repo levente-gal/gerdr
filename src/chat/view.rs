@@ -934,7 +934,7 @@ fn chat_footer(
     }
     // Words selected take Ctrl+C, `y` and Esc from the list.
     let pick = match chat.pick.is_some() && chat.focus == ChatFocus::List {
-        true => crate::page_text::pick_hints(false),
+        true => crate::features::page_text::pick_hints(false),
         false => Vec::new(),
     };
     let picks = |chord: &str| {
@@ -2683,7 +2683,7 @@ impl Gerdr {
     }
 
     /// The models pane chats offer for agent `kind`: its own choice first.
-    fn chat_model_offers(&self, kind: AgentKind) -> Vec<crate::stage_models::Offer> {
+    fn chat_model_offers(&self, kind: AgentKind) -> Vec<crate::features::stages::models::Offer> {
         let agent = crate::agents::integrations::of(kind);
         let listed = model::offers(kind, &self.features.listed_models.offers);
         agent.own_model().into_iter().chain(listed).collect()
@@ -2692,7 +2692,7 @@ impl Gerdr {
     /// Why a list of agent `kind`'s models shows none: they are being read,
     /// or the read failed.
     fn chat_models_note(&self, kind: AgentKind) -> Option<String> {
-        use crate::stage_models::Reading;
+        use crate::features::stages::models::Reading;
         let name = model::name(kind);
         match self.features.listed_models.reading {
             Reading::Failed => Some(format!("Couldn't read {name}'s models")),
@@ -3275,7 +3275,7 @@ impl Gerdr {
             ChatHit::Path(i) => self.chat_open_path(&pane_id, i),
             ChatHit::CopyCode(item, k) => {
                 if let Some(text) = chrome::chat_code(&view, item, k) {
-                    let note = crate::page_text::copied_note(&text);
+                    let note = crate::features::page_text::copied_note(&text);
                     self.copy_text(text);
                     self.show_success(note);
                 }
@@ -3393,7 +3393,7 @@ impl Gerdr {
             chat.pick_by = None;
             return;
         };
-        let (pick, by) = crate::page_text::press_pick(had, chat.pick_by, spot, shift, count);
+        let (pick, by) = crate::features::page_text::press_pick(had, chat.pick_by, spot, shift, count);
         (chat.pick, chat.pick_by) = (Some(pick), Some(by));
         (self.chats.text_drag, self.chats.text_edge) = (Some(pane_id.to_owned()), None);
     }
@@ -3425,7 +3425,7 @@ impl Gerdr {
         if let Some(chat) = chat_mut(&mut self.workspaces, &pane_id)
             && let (Some(pick), Some(by)) = (chat.pick.as_mut(), chat.pick_by)
         {
-            crate::page_text::drag_pick(pick, by, spot, said);
+            crate::features::page_text::drag_pick(pick, by, spot, said);
         }
     }
 
@@ -3488,20 +3488,20 @@ impl Gerdr {
             return false;
         }
         let picked = chrome::chat_picked_text(&view);
-        let ctx = crate::page_text::PickCtx {
+        let ctx = crate::features::page_text::PickCtx {
             picked: picked.is_some(),
             criteria: false,
         };
-        match key_table::press(crate::page_text::PICK_KEYS, &ctx, mods, sym) {
-            Some(crate::page_text::PickKey::Copy) => {
+        match key_table::press(crate::features::page_text::PICK_KEYS, &ctx, mods, sym) {
+            Some(crate::features::page_text::PickKey::Copy) => {
                 if let Some(text) = picked {
-                    let note = crate::page_text::copied_note(&text);
+                    let note = crate::features::page_text::copied_note(&text);
                     self.copy_text(text);
                     self.show_success(note);
                 }
                 true
             }
-            Some(crate::page_text::PickKey::Unselect) => {
+            Some(crate::features::page_text::PickKey::Unselect) => {
                 if let Some(chat) = chat_mut(&mut self.workspaces, pane_id) {
                     (chat.pick, chat.pick_by) = (None, None);
                 }
@@ -3618,7 +3618,7 @@ pub(crate) enum LineFor {
     /// A reply from its chat: it goes back in the chat's draft.
     Chat,
     /// A line to a feature's stage agent: kept as not told with its AI work.
-    Told(Box<crate::agent_tell::Told>),
+    Told(Box<crate::features::stages::tell::Told>),
     /// A line whose going is said once it is typed: `done` logged with
     /// feature `slug` of `project` in `log`, if any, its `doc` done there
     /// (`doc_done`), and `success` as a toast; else `failed` logged with
@@ -3628,7 +3628,7 @@ pub(crate) enum LineFor {
         done: String,
         failed: String,
         success: Option<String>,
-        doc: Option<crate::doc_review::DocFile>,
+        doc: Option<crate::features::stages::doc_review::DocFile>,
     },
 }
 

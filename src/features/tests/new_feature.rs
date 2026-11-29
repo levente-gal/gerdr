@@ -423,7 +423,7 @@ fn alt_e_is_hinted_only_while_it_folds() {
 fn the_review_views_hint_the_key_to_the_other_one() {
     let at = stage_index(Stage::CodeReview);
     let f = feature("c", vec![repo("api", true)], at);
-    assert!(crate::feature_diff::review_views(&f));
+    assert!(crate::features::stages::code_review::review_views(&f));
     let mut panel = FeaturePanel {
         review_view: Some(chrome::ReviewView::Fixes),
         ..FeaturePanel::default()

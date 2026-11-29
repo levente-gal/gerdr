@@ -16,7 +16,7 @@ use crate::{
     Gerdr,
     ai_work::SendKind,
     ui::confirm::Then,
-    doc_review::DocFile,
+    features::stages::doc_review::DocFile,
     feature::{
         self, Feature, Stage, Status,
         fix_round::{
@@ -24,10 +24,10 @@ use crate::{
         },
         store,
     },
-    feature_agents::{stamp, vars, write_prompt},
-    feature_build::FRESH_BUILD_AGENT,
+    features::stages::agents::{stamp, vars, write_prompt},
+    features::stages::build::FRESH_BUILD_AGENT,
     panes::herdr::AgentStatus,
-    prompts, git::repos::review,
+    features::prompts, git::repos::review,
 };
 
 /// What gerdr keeps of an open round while it watches it; not saved: a
@@ -39,12 +39,12 @@ pub(crate) struct FixWatch {
     /// When it was last told.
     since: Instant,
     /// The plan's stamp when its check last refused it.
-    refused: Option<crate::feature_agents::Stamp>,
+    refused: Option<crate::features::stages::agents::Stamp>,
     /// Since when an agent making fixes showed no work and left the build
     /// log alone, or one planning them was last seen at work.
     rest: Instant,
     /// The build log's stamp when last read.
-    log: Option<crate::feature_agents::Stamp>,
+    log: Option<crate::features::stages::agents::Stamp>,
     /// The fixes left when it was last told, or first seen.
     left: Option<usize>,
     /// How many times it was told to go on with no more ticked since.
@@ -754,7 +754,7 @@ impl Gerdr {
         let values = vars(feature, &names, &data, Stage::Build);
         let path = build_log(&data);
         if let (Some(planned), Ok(log)) = (
-            crate::feature_build::planned_milestones(&values),
+            crate::features::stages::build::planned_milestones(&values),
             std::fs::read_to_string(&path),
         ) {
             let tidy = fix_round::without_added_milestones(&log, planned);
@@ -800,7 +800,7 @@ impl Gerdr {
         &mut self,
         feature: &Feature,
         path: &Path,
-        at: Option<crate::feature_agents::Stamp>,
+        at: Option<crate::features::stages::agents::Stamp>,
     ) {
         let (project, slug, title) = (
             feature.project.as_str(),
@@ -1349,7 +1349,7 @@ impl Gerdr {
     /// Put Code review's comments kept at `copy` back with the ones there:
     /// in its file, and in its review if it is open.
     fn comments_back(&mut self, project: &str, slug: &str, copy: &Path) {
-        let to = store::dir(None, project, slug).join(crate::feature_diff::COMMENTS);
+        let to = store::dir(None, project, slug).join(crate::features::stages::code_review::COMMENTS);
         let kept = review::load_file(copy);
         let mut now = review::load_file(&to);
         now.comments.extend(kept.comments.iter().cloned());

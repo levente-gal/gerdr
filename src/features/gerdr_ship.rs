@@ -235,7 +235,7 @@ impl Gerdr {
         }
         if !gone.is_empty() {
             self.save_feature(project, slug);
-            crate::pr_review::brief_drops(project, slug, &left_out);
+            crate::features::pr::review::brief_drops(project, slug, &left_out);
             self.follow_auto_title(project, slug, auto);
             self.show_success(match to_context {
                 true => context_text(&named.join(", ")),
@@ -612,7 +612,7 @@ impl Gerdr {
                 // Its commit message is asked with it: git takes it from there.
                 let (heading, about) = crate::ui::confirm::ship_question(&title, &branch, &steps);
                 let message = ship::squash_message(&feature);
-                let ship = crate::finding_dialog::Squash::Ship;
+                let ship = crate::features::stages::finding_dialog::Squash::Ship;
                 self.ask_squash_message(project, slug, "", heading, about, message, ship);
             }
         }
@@ -759,7 +759,7 @@ impl Gerdr {
         };
         let plan = feature.ship_plan.clone();
         if feature.sandbox.is_some() {
-            self.finish_stop(project, slug, crate::feature_sandbox::StopFor::Remove);
+            self.finish_stop(project, slug, crate::features::stages::gerdr_sandbox::StopFor::Remove);
         }
         crate::panes::launch::remove_sandbox_profiles(project, slug);
         self.halt_checks(project, slug, None);
@@ -989,7 +989,7 @@ impl Gerdr {
         };
         if let Some(w) = self.feature_workspace(&project, &slug) {
             let running = self.workspace_running(w);
-            lines.push(crate::feature_workspace::closing_text(&running));
+            lines.push(crate::features::workspace::closing_text(&running));
         }
         lines.push("Restore brings it back: its toast, or Find and switch".to_owned());
         let body = format!("{}.", lines.join(".\n"));

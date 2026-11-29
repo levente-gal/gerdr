@@ -310,7 +310,7 @@ fn what_followed_shipping_shows_with_its_undo() {
         changes: None,
     };
     f.after_ran(after(1_990, AfterStep::Remove, vec![head]));
-    let why = crate::ship_after::after_refusal(&f, AfterStep::Close).unwrap();
+    let why = crate::features::shipping::after::after_refusal(&f, AfterStep::Close).unwrap();
     assert_eq!(
         why,
         "The worktrees of \u{201c}Feature s\u{201d} are gone: restore them first"
@@ -859,12 +859,12 @@ fn a_fix_round_sent_back_to_build_by_its_commits_reads_the_same_everywhere() {
         ..Default::default()
     };
     let idle = Some(AgentStatus::Idle);
-    let read = crate::feature_agents::as_read(&f, Stage::Build, &run);
+    let read = crate::features::stages::agents::as_read(&f, Stage::Build, &run);
     assert_eq!(
-        crate::feature_agents::agent_standing(&read, Stage::Build, idle, 9),
+        crate::features::stages::agents::agent_standing(&read, Stage::Build, idle, 9),
         chrome::Standing::Done
     );
-    let waits = crate::feature_agents::waits_on_you(&read, Stage::Build, idle);
+    let waits = crate::features::stages::agents::waits_on_you(&read, Stage::Build, idle);
     assert!(!waits);
 }
 

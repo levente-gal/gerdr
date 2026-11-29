@@ -23,7 +23,7 @@ use crate::{
         locate::{Form, Found, Homes, Span},
     },
     chat::{commands::Command, parse::Reader},
-    stage_models::Offer,
+    features::stages::models::Offer,
 };
 
 /// Its command, the name gerdr's host is run by.

@@ -44,8 +44,8 @@ use crate::{
         store,
         verify::{self, Evidence, Scope, VerifyRun},
     },
-    feature_agents::{self, Stamp, Watch},
-    feature_checks::checks_running,
+    features::stages::agents::{self, Stamp, Watch},
+    features::stages::checks::checks_running,
     features::{Busy, Done, Job},
     panes::herdr::AgentStatus,
     ui::menu::MenuAction,
@@ -95,7 +95,7 @@ pub(crate) struct BuildState {
     /// code is probed once it rests, not at the patch watch's next round.
     fixing: BTreeMap<Key, Fixing>,
     /// The open fix rounds' watches (see `feature_fix`).
-    pub(crate) fix_watches: BTreeMap<Key, crate::feature_fix::FixWatch>,
+    pub(crate) fix_watches: BTreeMap<Key, crate::features::stages::fix::FixWatch>,
     /// The user just picked the agent of the fix round starting again: it
     /// isn't asked once more (see `Gerdr::fix_agent_picked`).
     pub(crate) fix_agent_picked: bool,
@@ -268,7 +268,7 @@ fn fixing_next(seen: Seen) -> FixingNext {
 
 /// How many milestones the plan a prompt's `values` point at has: none if
 /// it can't be read or has none, as nothing can be said from it then.
-pub(crate) fn planned_milestones(values: &crate::prompts::render::Vars) -> Option<usize> {
+pub(crate) fn planned_milestones(values: &crate::features::prompts::render::Vars) -> Option<usize> {
     let plan = std::fs::read_to_string(values.get("plan.path")?).ok()?;
     let (_, total) = feature::artifacts::milestones(&plan);
     (total > 0).then_some(total)
@@ -969,7 +969,7 @@ impl Gerdr {
         // milestones: they go as the round they came from, not one by one.
         let names = self.projects.names(&feature);
         let values =
-            feature_agents::vars(&feature, &names, &store::dir(None, project, slug), stage);
+            agents::vars(&feature, &names, &store::dir(None, project, slug), stage);
         if feature.fix_round.is_none()
             && feature.last_fix_round.is_some()
             && planned_milestones(&values).is_some_and(|n| stop.done as usize >= n)
@@ -983,7 +983,7 @@ impl Gerdr {
         if fresh {
             sent = Err(String::from("each milestone gets a fresh agent"));
         } else if alive {
-            sent = crate::prompts::render_builtin("continue", &values)
+            sent = crate::features::prompts::render_builtin("continue", &values)
                 .map_err(|e| e.to_string())
                 .and_then(|line| self.tell_build_agent(&feature, SendKind::Continue, line.trim()));
         }

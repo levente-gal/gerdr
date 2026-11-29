@@ -1,4 +1,4 @@
-//! The criteria strip over a sandbox's app (see `crate::criteria_strip`):
+//! The criteria strip over a sandbox's app (see `crate::features::stages::criteria_strip`):
 //! a feature's acceptance criteria, one at a time, to try in the app and mark
 //! passed or failed there, without going back to the feature tab. It floats at
 //! the bottom of the pane, or folds to a chip in its corner.

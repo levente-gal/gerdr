@@ -1019,7 +1019,7 @@ impl Gerdr {
             ("sandbox.excerpt", step.excerpt.join("\n")),
             ("sandbox.log", log),
         ];
-        let task = crate::feature_agents::OwnTask {
+        let task = crate::features::stages::agents::OwnTask {
             template: "sandbox-fix",
             dirs: Vec::new(),
             vars: vars.into_iter().map(|(k, v)| (k.to_owned(), v)).collect(),

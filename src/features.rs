@@ -50,6 +50,15 @@
 //! `feature::ship::probe`). Code changed since sends it back to Build, a
 //! squash merged makes it done.
 
+pub(crate) mod doc_tab;
+pub(crate) mod gerdr_graph;
+pub(crate) mod page_text;
+pub(crate) mod pr;
+pub(crate) mod prompts;
+pub(crate) mod shipping;
+pub(crate) mod stages;
+pub(crate) mod workspace;
+
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
     path::{Path, PathBuf},
@@ -106,8 +115,8 @@ use review_page::{
 
 use crate::feature::manual::Verdict;
 use crate::machines::work::takes_a_place;
-use crate::manual_test::Row;
-pub(crate) use crate::review_cards::{
+use crate::features::stages::manual_test::Row;
+pub(crate) use crate::features::stages::review_cards::{
     CardId, CardKey, CardPage, Item, ItemAct, ReviewCard, SUGGESTIONS_WRITING, can_decide,
     card_key, card_tag, item_buttons, item_card, item_hints, items, items_count, next_open_card,
     note_actions, offers_fix_all, outcome_note, review_cards, why_not_decide,
@@ -123,7 +132,7 @@ use crate::{
         PageSection, RailBack, RailNode, RepoKind, RepoNote, StageMark, StagePage, TabArea,
         TabColumn,
     },
-    doc_review::DocFile,
+    features::stages::doc_review::DocFile,
     feature::{
         self, Event, Feature, Pr, Repo, Route, ShipStep, Stage, Status,
         agents::needs,
@@ -140,8 +149,8 @@ use crate::{
         store,
         verify::PlannedCheck,
     },
-    feature_checks::{check_passed, checks_running},
-    feature_graph::stop_graphs,
+    features::stages::checks::{check_passed, checks_running},
+    features::gerdr_graph::stop_graphs,
     panes::herdr::AgentStatus,
     home_dir,
     ui::menu::MenuAction,
@@ -203,11 +212,11 @@ pub struct Features {
     pub(crate) research_seen: HashMap<String, Instant>,
     /// How each feature's `research.md` stood when last read, by project and
     /// slug: it is read again only once it changes.
-    pub(crate) research_read: HashMap<(String, String), crate::feature_agents::Stamp>,
+    pub(crate) research_read: HashMap<(String, String), crate::features::stages::agents::Stamp>,
     /// When each machine was last told its record lost, by machine, project, slug.
     pub(crate) claims: HashMap<(String, String, String), Instant>,
     /// Cursor's models, for the picker of a stage's model.
-    pub listed_models: crate::stage_models::ListedModels,
+    pub listed_models: crate::features::stages::models::ListedModels,
     pub dialog: Option<NewFeatureDialog>,
     /// The project commands dialog, while it is open.
     pub commands: Option<crate::projects::commands::CommandsDialog>,
@@ -215,13 +224,13 @@ pub struct Features {
     pub commands_drafts:
         BTreeMap<crate::projects::commands::CommandsScope, crate::projects::commands::CommandsDraft>,
     /// The dialog asking for a finding's text (see `finding_dialog`).
-    pub finding_dialog: Option<crate::finding_dialog::FindingDialog>,
+    pub finding_dialog: Option<crate::features::stages::finding_dialog::FindingDialog>,
     /// What was typed in it and left, for its next opening on the same.
-    pub finding_drafts: crate::finding_dialog::Drafts,
+    pub finding_drafts: crate::features::stages::finding_dialog::Drafts,
     /// The areas of the app's page selected for a comment that a draft
     /// kept, by its draft's key (see `FindingDialog::pick`).
     pub(crate) pick_drafts:
-        HashMap<crate::finding_dialog::DraftKey, Box<crate::criteria_strip::Pick>>,
+        HashMap<crate::features::stages::finding_dialog::DraftKey, Box<crate::features::stages::criteria_strip::Pick>>,
     pub panel: Option<FeaturePanel>,
     /// The feature last shown in the panel, by project: the features key
     /// opens it again.
@@ -277,10 +286,10 @@ pub struct Features {
     pending: Option<(String, String)>,
     done: Option<channel::Sender<Done>>,
     /// The stage agents being watched (see `feature_agents`).
-    pub(crate) agents: BTreeMap<crate::feature_agents::WatchKey, crate::feature_agents::Watch>,
+    pub(crate) agents: BTreeMap<crate::features::stages::agents::WatchKey, crate::features::stages::agents::Watch>,
     /// What Build and Verify keep while gerdr runs (see `feature_build`).
     #[allow(dead_code)] // read by `feature_build` (inc 4 contract)
-    pub(crate) build: crate::feature_build::BuildState,
+    pub(crate) build: crate::features::stages::build::BuildState,
     /// The acceptance criteria of each open feature's brief, by project
     /// and slug, as last read: none kept for a brief without.
     pub(crate) criteria: BTreeMap<(String, String), Vec<feature::manual::Criterion>>,
@@ -453,7 +462,7 @@ pub(crate) enum Done {
     ReviewPosted {
         project: String,
         slug: String,
-        results: Vec<(u64, Result<Box<crate::pr_post::Submitted>, String>)>,
+        results: Vec<(u64, Result<Box<crate::features::shipping::pr_post::Submitted>, String>)>,
     },
     /// Whether the user can push to each pull request's branch was read:
     /// by number, its repository, or why not.
@@ -488,7 +497,7 @@ pub(crate) enum Done {
         project: String,
         slug: String,
         drops: Vec<String>,
-        result: Result<Box<crate::pr_review::Added>, String>,
+        result: Result<Box<crate::features::pr::review::Added>, String>,
     },
     /// The open pull requests of a repository of the review dialog of
     /// `serial` were listed, or not.
@@ -542,7 +551,7 @@ pub(crate) enum Done {
     SandboxStopped {
         project: String,
         slug: String,
-        what: crate::feature_sandbox::StopFor,
+        what: crate::features::stages::gerdr_sandbox::StopFor,
         result: Result<(), String>,
     },
     /// What a removed feature left on a machine went, or still can't.
@@ -556,13 +565,13 @@ pub(crate) enum Done {
     SandboxLeftovers {
         /// Where they were looked for: none, here.
         machine: Option<String>,
-        stacks: Vec<crate::feature_sandbox::LeftStack>,
+        stacks: Vec<crate::features::stages::gerdr_sandbox::LeftStack>,
         /// Containers a copy cut short left paused that wouldn't unpause.
         still_paused: Vec<String>,
     },
     /// Removing those ended.
     SandboxLeftoversRemoved {
-        removed: Vec<crate::feature_sandbox::LeftStack>,
+        removed: Vec<crate::features::stages::gerdr_sandbox::LeftStack>,
         problems: Vec<String>,
     },
     /// The repositories of `project` for the commands dialog of `serial`,
@@ -715,7 +724,7 @@ pub(crate) enum Done {
         project: String,
         slug: String,
         n: u32,
-        stamp: crate::feature_agents::Stamp,
+        stamp: crate::features::stages::agents::Stamp,
         result: Result<Reading, String>,
     },
     /// The code and `review.json` read once run `n` of the AI review
@@ -732,8 +741,8 @@ pub(crate) enum Done {
         project: String,
         slug: String,
         n: u32,
-        stamp: crate::feature_agents::Stamp,
-        result: Result<Box<crate::feature_plan_review::PlanRead>, String>,
+        stamp: crate::features::stages::agents::Stamp,
+        result: Result<Box<crate::features::stages::plan_review::PlanRead>, String>,
     },
     /// What changed since the last AI review, read before its agent starts
     /// (see `Gerdr::review_scope`).
@@ -749,7 +758,7 @@ pub(crate) enum Done {
         project: String,
         slug: String,
         n: u32,
-        stamp: crate::feature_agents::Stamp,
+        stamp: crate::features::stages::agents::Stamp,
         result: Result<Box<CodeRead>, String>,
     },
     Shipped {
@@ -845,7 +854,7 @@ pub(crate) enum Done {
         project: String,
         slug: String,
         n: u32,
-        stamp: crate::feature_agents::Stamp,
+        stamp: crate::features::stages::agents::Stamp,
         result: Result<Reading, String>,
     },
     /// Work under way waits for `what` ("waiting for a fetch"); "" once it
@@ -1132,7 +1141,7 @@ pub enum DialogOutcome {
         title: String,
         root: Root,
         links: Vec<LinkSpec>,
-        picks: Vec<crate::pr_review::Pick>,
+        picks: Vec<crate::features::pr::review::Pick>,
         /// The open review whose pull requests become these, by slug.
         into: Option<String>,
         /// The agent its AI review starts with, when not the one it would
@@ -1234,7 +1243,7 @@ pub struct FeaturePanel {
     /// `FeaturePanel::picked`).
     pub repo_pick: Option<usize>,
     /// The search through Manual test's criteria, while open.
-    pub search: Option<crate::manual_test::Search>,
+    pub search: Option<crate::features::stages::manual_test::Search>,
     /// The text selected on the page with the pointer.
     pub pick: Option<chrome::TextPick>,
     /// The pointer holds a press selecting text on the page.
@@ -1435,7 +1444,7 @@ pub enum PanelOutcome {
     /// Give the keyboard to Manual test's criteria.
     ManualTest,
     /// What a Manual test page's criteria ask.
-    Manual(crate::manual_test::Outcome),
+    Manual(crate::features::stages::manual_test::Outcome),
     /// Open Manual test's criterion `.0` to its steps (true), or fold it.
     FoldCriterion(usize, bool),
     /// Show Manual test's criterion `.0`'s screenshot `.1` in the

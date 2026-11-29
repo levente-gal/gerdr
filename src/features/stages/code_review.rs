@@ -38,7 +38,7 @@ use crate::{
     chrome::ReposButton,
     git::diff::{FileDiff, LineKind},
     git::diff_view::Section,
-    doc_review::DocFile,
+    features::stages::doc_review::DocFile,
     feature::{
         Feature, Repo, Stage, Status,
         fix_round::FixPhase,
@@ -405,7 +405,7 @@ impl FeatureOf {
             return Some(ROUND_ONLY_READ);
         }
         if self.seen {
-            return Some(crate::doc_review::WRITTEN_ELSEWHERE);
+            return Some(crate::features::stages::doc_review::WRITTEN_ELSEWHERE);
         }
         match self.role() {
             Role::Done if self.closed => Some(FEATURE_CLOSED),
@@ -1995,7 +1995,7 @@ impl Gerdr {
         // What is kept to give back must be all that was sent. Saved now: once
         // the round is open the review on the page is no longer `wd`.
         self.feature_save_review();
-        let again = Some(crate::feature_fix::FixStart::CodeReview(text.clone()));
+        let again = Some(crate::features::stages::fix::FixStart::CodeReview(text.clone()));
         let what = "review comments";
         if !self.send_to_build(&project, &slug, Stage::CodeReview, what, text, again) {
             return;
@@ -2191,7 +2191,7 @@ mod tests {
 
     #[test]
     fn since_the_last_review_a_changed_file_shows_only_what_changed_since() {
-        use crate::{doc_review::added_file, git::repos::review::Quoted};
+        use crate::{features::stages::doc_review::added_file, git::repos::review::Quoted};
         let mut api = repo("api", &["a.rs"]);
         api.files = vec![added_file("a.rs", "one\ntwo\nthree\n")];
         api.since_viewed = BTreeMap::from([("a.rs".to_owned(), added_file("a.rs", "three\n"))]);
@@ -2723,7 +2723,7 @@ mod tests {
         let mut wd = WorktreeDiff::of_feature(fe, "/w".into(), 0, own);
         let read = viewed::Read {
             since: api.since.clone(),
-            files: vec![crate::doc_review::added_file("a.rs", "let x = 1;\n")],
+            files: vec![crate::features::stages::doc_review::added_file("a.rs", "let x = 1;\n")],
             blobs: api.blobs.clone(),
             dirty: Default::default(),
             since_viewed: Default::default(),
@@ -2742,7 +2742,7 @@ mod tests {
         // The fix round's commit changed a.rs, viewed before: read again,
         // the review that stayed open goes to what changed since.
         let api = wd.feature.as_ref().unwrap().repos[0].clone();
-        let file = crate::doc_review::added_file("a.rs", "let x = 2;\n");
+        let file = crate::features::stages::doc_review::added_file("a.rs", "let x = 2;\n");
         let read = viewed::Read {
             since: api.since.clone(),
             files: vec![file.clone()],
@@ -2791,7 +2791,7 @@ mod tests {
         wd.tree = Some(FileTree::new(crate::git::repos::Grouping::Folders));
         let files = paths
             .iter()
-            .map(|p| crate::doc_review::added_file(p, "x\n"));
+            .map(|p| crate::features::stages::doc_review::added_file(p, "x\n"));
         let read = viewed::Read {
             since: api.since.clone(),
             files: files.collect(),
@@ -3789,7 +3789,7 @@ mod tests {
         let mut wd = WorktreeDiff::of_feature(fe, "/w".into(), 0, Review::default());
         let read = viewed::Read {
             since: api.since.clone(),
-            files: vec![crate::doc_review::added_file("a.rs", "let x = 1;\n")],
+            files: vec![crate::features::stages::doc_review::added_file("a.rs", "let x = 1;\n")],
             blobs: api.blobs.clone(),
             dirty: Default::default(),
             since_viewed: Default::default(),

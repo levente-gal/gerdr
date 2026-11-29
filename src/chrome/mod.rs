@@ -1085,12 +1085,12 @@ impl<K: PartialEq> Cached<K> {
         let text = text_size().to_bits();
         let came = self
             .waits
-            .is_some_and(|done| crate::shot_images::done() != done);
+            .is_some_and(|done| crate::features::stages::shot_images::done() != done);
         if self.key.as_ref() != Some(&key) || self.text != text || came {
             self.buffer = None;
         }
         let buffer = self.buffer.get_or_insert_with(|| {
-            let (buffer, waits) = crate::shot_images::drawing(|| draw(&key));
+            let (buffer, waits) = crate::features::stages::shot_images::drawing(|| draw(&key));
             self.waits = waits;
             buffer
         });

@@ -354,7 +354,7 @@ pub(super) fn page_cards<'a>(
     stage: Stage,
     notes: &'a [Comment],
 ) -> Vec<ReviewCard<'a>> {
-    match crate::feature_diff::review_page(panel, feature) {
+    match crate::features::stages::code_review::review_page(panel, feature) {
         true => Vec::new(),
         false => review_cards(feature, stage, notes),
     }
@@ -479,12 +479,12 @@ impl<'a> TabCtx<'a> {
     }
 
     /// The item's card with the keyboard, as `review_cards`' keys read it.
-    fn card_ctx(&self) -> Option<crate::review_cards::CardCtx> {
+    fn card_ctx(&self) -> Option<crate::features::stages::review_cards::CardCtx> {
         let page = CardPage {
             decides: can_decide(self.feature, self.stage),
             posts: self.feature.posts_review(),
         };
-        (self.item()).map(|i| crate::review_cards::CardCtx::of(i, page, self.armed.is_some()))
+        (self.item()).map(|i| crate::features::stages::review_cards::CardCtx::of(i, page, self.armed.is_some()))
     }
 
     /// Alt+E: fold the earlier reviews and fix round cards, on a page of
@@ -502,7 +502,7 @@ impl<'a> TabCtx<'a> {
     /// Ctrl+Enter on the criteria tried makes the fixes, the user's own
     /// issues too, with no plan; Ctrl+Shift+Enter plans them.
     fn manual_gate(&self, plans: bool) -> Option<TabKey> {
-        use crate::manual_test::Outcome;
+        use crate::features::stages::manual_test::Outcome;
         let on =
             self.criteria > 0 && self.page() && fix_round_on(self.feature, self.stage).is_none();
         if !on {
@@ -597,7 +597,7 @@ impl<'a> TabCtx<'a> {
             // The keys of an item's card, as `review_cards` reads them.
             Link::Cards => {
                 let card = self.card_ctx().filter(|_| self.findings())?;
-                crate::review_cards::card_key_of(&card, &mods, sym).map(|k| match k {
+                crate::features::stages::review_cards::card_key_of(&card, &mods, sym).map(|k| match k {
                     CardKey::CtrlO => TabKey::CardOpen,
                     k => TabKey::Card(k),
                 })
@@ -696,7 +696,7 @@ fn out(outcome: PanelOutcome) -> Option<TabKey> {
 /// the handler had; runs of rows are by F1 section.
 pub(super) fn chain<'a>() -> &'a [Link<'a>] {
     use crate::feature::manual::FoldScope;
-    use crate::manual_test::Outcome;
+    use crate::features::stages::manual_test::Outcome;
     &[
         Link::Rows(
             REPOS,
@@ -1119,7 +1119,7 @@ pub(super) fn chain<'a>() -> &'a [Link<'a>] {
                     "show the code, or the fixes the comments asked for",
                     |t| {
                         let views = t.stage == Stage::CodeReview
-                            && crate::feature_diff::review_views(t.feature);
+                            && crate::features::stages::code_review::review_views(t.feature);
                         views.then_some(TabKey::Out(PanelOutcome::ReviewView(
                             chrome::ReviewView::Code,
                         )))
@@ -1130,7 +1130,7 @@ pub(super) fn chain<'a>() -> &'a [Link<'a>] {
                     "show the code, or the fixes the comments asked for",
                     |t| {
                         let views = t.stage == Stage::CodeReview
-                            && crate::feature_diff::review_views(t.feature);
+                            && crate::features::stages::code_review::review_views(t.feature);
                         views.then_some(TabKey::Out(PanelOutcome::ReviewView(
                             chrome::ReviewView::Fixes,
                         )))
@@ -1253,7 +1253,7 @@ pub(super) fn chain<'a>() -> &'a [Link<'a>] {
                     "write the final plan, or use the plan as it is, once none is left to decide",
                     |t| {
                         let deciding = plan_review_open(t.feature, t.stage)
-                            && crate::feature_plan_review::deciding(t.feature).is_some();
+                            && crate::features::stages::plan_review::deciding(t.feature).is_some();
                         (t.page() && deciding).then_some(TabKey::Out(PanelOutcome::WriteFinalPlan))
                     }
                 ),
@@ -1262,7 +1262,7 @@ pub(super) fn chain<'a>() -> &'a [Link<'a>] {
                     "ask the reviewer about your comments",
                     |t| {
                         let deciding = plan_review_open(t.feature, t.stage)
-                            && crate::feature_plan_review::deciding(t.feature).is_some();
+                            && crate::features::stages::plan_review::deciding(t.feature).is_some();
                         (t.page() && deciding).then_some(TabKey::Out(PanelOutcome::AskReviewer))
                     }
                 ),
@@ -1805,7 +1805,7 @@ impl Footer<'_, '_> {
     /// the fixes (or marks it passed with none to send), Ctrl+Shift+Enter
     /// plans them.
     fn manual_gate(&self) -> Vec<(String, String)> {
-        use crate::manual_test::Outcome;
+        use crate::features::stages::manual_test::Outcome;
         let gate = self.said_key("Ctrl+Enter", |o| {
             matches!(
                 o,
@@ -1821,7 +1821,7 @@ impl Footer<'_, '_> {
     /// Plan review's keys while its suggestions are decided: going on once
     /// none is left, and asking the reviewer about the notes on them.
     fn plan_review(&self) -> Vec<(String, String)> {
-        let Some(review) = crate::feature_plan_review::deciding(self.t.feature) else {
+        let Some(review) = crate::features::stages::plan_review::deciding(self.t.feature) else {
             return Vec::new();
         };
         let go_on = match review.any_accepted() {
@@ -1895,14 +1895,14 @@ pub(super) fn fix_page(feature: &Feature, stage: Stage) -> bool {
         stage,
         Stage::AiReview | Stage::Verify | Stage::CodeReview | Stage::ManualTest
     ) && feature.current() == Some(stage)
-        && crate::feature_agents::fires(feature, Stage::Build)
+        && crate::features::stages::agents::fires(feature, Stage::Build)
 }
 
 /// The stage whose agent Ctrl+Shift+A and Alt+Shift+A pick on `stage`'s
 /// page: its own while one can start, else the one fixes go to; on AI
 /// review, that one while the keyboard is on the findings.
 pub(super) fn keyed_stage(feature: &Feature, stage: Stage, findings: bool) -> Option<Stage> {
-    let own = crate::feature_agents::fires(feature, stage);
+    let own = crate::features::stages::agents::fires(feature, stage);
     match (own, fix_page(feature, stage)) {
         (true, true) if findings => Some(Stage::Build),
         (true, _) => Some(stage),
@@ -1939,7 +1939,7 @@ pub(super) fn tab_hints(
         hints.retain(|(k, _)| k != "Esc");
         hints.splice(
             0..0,
-            crate::page_text::pick_hints(shows_criteria(feature, stage)),
+            crate::features::page_text::pick_hints(shows_criteria(feature, stage)),
         );
     }
     let quiet = panel.keys || panel.note.is_some();
@@ -1984,11 +1984,11 @@ fn page_hints(f: &Footer, choices: AgentChoices) -> Vec<(String, String)> {
         return vec![hint("Esc", "back"), hint("F1", "hide the keys")];
     }
     if let Some((on, field)) = &panel.note {
-        return crate::manual_test::note_hints(on, field.trim().is_empty());
+        return crate::features::stages::manual_test::note_hints(on, field.trim().is_empty());
     }
     let typing = panel.search.as_ref().is_some_and(|s| s.typing);
     if typing && shows_criteria(feature, stage) {
-        return crate::manual_test::search_hints(panel.search.as_ref());
+        return crate::features::stages::manual_test::search_hints(panel.search.as_ref());
     }
     let mut hints = Vec::new();
     let h = &mut hints;
@@ -2069,12 +2069,12 @@ fn page_hints(f: &Footer, choices: AgentChoices) -> Vec<(String, String)> {
                 outs(|o| matches!(o, O::Manual(_))),
             ));
             h.extend(f.key("Del", |k| match k {
-                TabKey::Out(O::Manual(crate::manual_test::Outcome::Clear(_))) => "clear".to_owned(),
+                TabKey::Out(O::Manual(crate::features::stages::manual_test::Outcome::Clear(_))) => "clear".to_owned(),
                 TabKey::Out(O::Manual(_)) | TabKey::Arm(_) => f.delete("delete"),
                 _ => String::new(),
             }));
             h.extend(f.says("c", "add issue\u{2026}", is(TabKey::Out(O::AddComment))));
-            h.extend(crate::manual_test::search_hints(panel.search.as_ref()));
+            h.extend(crate::features::stages::manual_test::search_hints(panel.search.as_ref()));
             h.extend(f.manual_gate());
             h.extend(f.reopen(None));
             h.extend(f.tab());
@@ -2086,7 +2086,7 @@ fn page_hints(f: &Footer, choices: AgentChoices) -> Vec<(String, String)> {
                 "fold / open",
                 outs(|o| matches!(o, O::FoldCriterion(..))),
             ));
-            h.extend(crate::manual_test::search_hints(panel.search.as_ref()));
+            h.extend(crate::features::stages::manual_test::search_hints(panel.search.as_ref()));
             h.extend(f.reopen(Some("reopen")));
             h.extend(f.tab());
         }
@@ -2479,7 +2479,7 @@ pub(super) fn keys_page() -> StagePage {
         match link {
             Link::Rows(section, table) => add(*section, key_table::f1_rows(table)),
             Link::Cards => {
-                let cards = key_table::f1_rows(crate::review_cards::CARD_KEYS);
+                let cards = key_table::f1_rows(crate::features::stages::review_cards::CARD_KEYS);
                 add(FINDINGS, cards.clone());
                 add(SUGGESTIONS, cards);
             }
@@ -2489,17 +2489,17 @@ pub(super) fn keys_page() -> StagePage {
     add(STAGES, key_table::f1_rows(SUBMIT_KEYS));
     add(
         CRITERIA,
-        key_table::f1_rows(crate::manual_test::SEARCH_KEYS),
+        key_table::f1_rows(crate::features::stages::manual_test::SEARCH_KEYS),
     );
-    add(CRITERIA, key_table::f1_rows(crate::page_text::PICK_KEYS));
+    add(CRITERIA, key_table::f1_rows(crate::features::page_text::PICK_KEYS));
     add(ANYWHERE, key_table::f1_rows(PRE_KEYS));
-    let notes = key_table::f1_rows(crate::manual_test::NOTE_KEYS);
+    let notes = key_table::f1_rows(crate::features::stages::manual_test::NOTE_KEYS);
     rows[ANYWHERE].extend(
         notes
             .into_iter()
             .map(|(k, w)| (k, format!("writing a note on a card: {w}"))),
     );
-    rows[CRITERIA].extend(crate::criteria_strip::f1_rows());
+    rows[CRITERIA].extend(crate::features::stages::criteria_strip::f1_rows());
     // Not a key of the tab's: the prefix's (`keys::ACTIONS`).
     rows[ANYWHERE].push((
         "Prefix, then U",

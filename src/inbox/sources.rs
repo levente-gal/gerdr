@@ -15,7 +15,7 @@ use crate::{
     github::ci::{self, CiState, Group, RepoCi, Subject},
     agents::cursor::CursorChat,
     feature::Stage,
-    feature_agents::{Gate, GateKind},
+    features::stages::agents::{Gate, GateKind},
     git::{GitStatus, InProgress, Worktree},
     panes::herdr::{AgentInfo, AgentStatus},
     inbox::{Detail, InboxItem, ItemAction, ItemId, PaneText, Section, Target, Tone},

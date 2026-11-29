@@ -50,7 +50,7 @@ impl Gerdr {
     /// A left click in the feature tab: a stage's node shows its page, a
     /// repository takes the keyboard, a button does what it says.
     pub fn feature_panel_click(&mut self, pos: Point<f64, Logical>) {
-        use crate::manual_test::Outcome;
+        use crate::features::stages::manual_test::Outcome;
         let Some(feature) = self.features.panel_feature().cloned() else {
             return;
         };
@@ -105,7 +105,7 @@ impl Gerdr {
                     chrome::SearchPart::Close => self.close_criteria_search(),
                     chrome::SearchPart::Prev | chrome::SearchPart::Next => {
                         let back = part == chrome::SearchPart::Prev;
-                        self.go_to_match(back, crate::manual_test::MatchFrom::Here);
+                        self.go_to_match(back, crate::features::stages::manual_test::MatchFrom::Here);
                     }
                     _ => self.open_criteria_search(),
                 }
@@ -146,7 +146,7 @@ impl Gerdr {
                 let text = (self.feature_tab_parts())
                     .and_then(|(_, layout)| layout.code_text(k).map(str::to_owned));
                 if let Some(text) = text {
-                    let note = crate::page_text::copied_note(&text);
+                    let note = crate::features::page_text::copied_note(&text);
                     self.copy_text(text);
                     self.show_success(note);
                 }
@@ -669,7 +669,7 @@ impl Gerdr {
                     .shots
                     .get(n)?
                     .clone();
-                let text = match crate::shot_images::size(&shot) {
+                let text = match crate::features::stages::shot_images::size(&shot) {
                     None => "This screenshot's file is gone",
                     Some(_) => "Show it full screen (Alt+I: its first)",
                 };
@@ -1043,9 +1043,9 @@ impl Gerdr {
         let agent = run.map(|(stage, run)| {
             let watch_key = (panel.project.clone(), panel.slug.clone(), stage);
             let watch = self.features.agents.get(&watch_key);
-            let run = crate::feature_agents::as_read(feature, stage, run);
-            agent_read = crate::feature_agents::gerdr_reads(watch, &run);
-            crate::feature_agents::agent_line(&run, stage, agent_status, watch, now)
+            let run = crate::features::stages::agents::as_read(feature, stage, run);
+            agent_read = crate::features::stages::agents::gerdr_reads(watch, &run);
+            crate::features::stages::agents::agent_line(&run, stage, agent_status, watch, now)
         });
         let manual_counts = self.manual_counts(feature);
         let pane = run.and_then(|(_, run)| run.pane.as_deref());
@@ -1118,7 +1118,7 @@ impl Gerdr {
                 .map(|id| self.machine_name(id)),
             sandbox_seen: self.sandbox_seen(feature),
             sandbox_lan: self.sandbox_lan(&feature.project, &feature.slug),
-            manual: manual_counts.map(crate::manual_test::counts_text),
+            manual: manual_counts.map(crate::features::stages::manual_test::counts_text),
             criteria: self.criterion_rows(feature),
             manual_gate: manual_counts.map(manual_gate),
             rounds_open: panel.rounds_open.clone(),
@@ -1182,7 +1182,7 @@ impl Gerdr {
             code_counts: self.code_reviews.get(&key).copied(),
             agent: self.agent_standing_of(f),
         };
-        let gate = crate::feature_agents::gate_of(f, |_| manual).is_some();
+        let gate = crate::features::stages::agents::gate_of(f, |_| manual).is_some();
         let busy = mine().next().is_some();
         let hold = CardHold { gate, busy };
         let back = rework(f, ctx);
@@ -1239,7 +1239,7 @@ impl Gerdr {
             .map(|all| sidebar_features(all));
         let mut features = own.unwrap_or_default();
         features.extend(sidebar_features(self.viewed_of(project)));
-        let mut listed = crate::feature_workspace::without_workspace(features, &dirs);
+        let mut listed = crate::features::workspace::without_workspace(features, &dirs);
         listed.extend(
             linked_in(&self.features.all, project)
                 .into_iter()

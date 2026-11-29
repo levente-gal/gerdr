@@ -17,7 +17,7 @@ use crate::feature::review_items::words_in;
 use crate::{
     chrome::ReviewSummary,
     feature::review_items::Standing,
-    review_cards::{card_group, card_tag, page_card},
+    features::stages::review_cards::{card_group, card_tag, page_card},
 };
 
 /// Whether `stage` is a review stage whose page this lays out.
@@ -336,7 +336,7 @@ pub(super) fn review_page_actions(
         out.push((button(w.add_own, true), PanelOutcome::AddComment));
     }
     if plan_review_open(feature, stage) {
-        let deciding = crate::feature_plan_review::deciding(feature);
+        let deciding = crate::features::stages::plan_review::deciding(feature);
         let review = feature.plan_review.as_ref();
         if let Some(r) = deciding {
             // Asked already, it waits for the answer.

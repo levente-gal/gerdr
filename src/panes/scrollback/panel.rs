@@ -342,7 +342,7 @@ impl Gerdr {
             return;
         };
         if n == feature.fix_rounds {
-            return self.open_doc_tab(project, slug, crate::doc_review::DocFile::FixPlan);
+            return self.open_doc_tab(project, slug, crate::features::stages::doc_review::DocFile::FixPlan);
         }
         let title = feature.title.clone();
         let label = fix_round::label(n);

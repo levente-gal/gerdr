@@ -1135,7 +1135,7 @@ pub enum RepoEvent {
     },
     /// A feature's touched repositories read for its code review
     /// (`feature_diff`).
-    FeatureDiff(Box<crate::feature_diff::Read>),
+    FeatureDiff(Box<crate::features::stages::code_review::Read>),
     /// The name and email guessed for opening `serial` of the identity
     /// dialog.
     IdentityGuess {

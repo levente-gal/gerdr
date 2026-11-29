@@ -275,7 +275,7 @@ pub(crate) const OWN_ACCEPTED: &str = "Your own suggestion stays accepted: delet
 /// Whether the items on `stage`'s page of `feature` can be decided, and a
 /// comment of the user's added: AI review, current, its latest run read;
 /// Plan review, current, a review read in and the final plan not being
-/// written from it (`feature_plan_review::deciding`). A reviewer at work on
+/// written from it (`plan_review::deciding`). A reviewer at work on
 /// its next run doesn't stop it: decisions go across by id.
 pub(crate) fn can_decide(feature: &Feature, stage: Stage) -> bool {
     let current = feature.status == Status::Open && feature.current() == Some(stage);
@@ -285,7 +285,7 @@ pub(crate) fn can_decide(feature: &Feature, stage: Stage) -> bool {
                 && (feature.runs.get(&stage)).is_some_and(|r| r.ready.is_some())
                 && feature.review.is_some()
         }
-        Stage::PlanReview => current && crate::feature_plan_review::deciding(feature).is_some(),
+        Stage::PlanReview => current && crate::features::stages::plan_review::deciding(feature).is_some(),
         _ => false,
     }
 }

@@ -73,7 +73,7 @@ pub fn shown<'a>(rows: &[&'a str], n: usize) -> Option<&'a str> {
 
 /// The models the host last kept in `dir`, as offers: none before its
 /// first session, which starts on the agent's own choice.
-pub fn models(dir: &Path) -> Result<Vec<crate::stage_models::Offer>, String> {
+pub fn models(dir: &Path) -> Result<Vec<crate::features::stages::models::Offer>, String> {
     let Ok(text) = std::fs::read_to_string(models_path(dir)) else {
         return Ok(Vec::new());
     };
@@ -81,7 +81,7 @@ pub fn models(dir: &Path) -> Result<Vec<crate::stage_models::Offer>, String> {
         serde_json::from_str(&text).map_err(|err| format!("its models file: {err}"))?;
     Ok(listed
         .into_iter()
-        .map(|(id, name)| crate::stage_models::Offer { id, name })
+        .map(|(id, name)| crate::features::stages::models::Offer { id, name })
         .collect())
 }
 

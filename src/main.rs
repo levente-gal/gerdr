@@ -19,30 +19,14 @@ macro_rules! ui {
         }
     };
 }
-mod agent_tell;
 mod agents;
 mod ai_work;
 mod bench;
 mod chat;
 mod chrome;
 mod config;
-mod criteria_strip;
-mod doc_review;
-mod doc_tab;
 mod feature;
-mod feature_agents;
-mod feature_build;
-mod feature_checks;
-mod feature_diff;
-mod feature_fix;
-mod feature_graph;
-mod feature_plan_review;
-mod feature_research;
-mod feature_review;
-mod feature_sandbox;
-mod feature_workspace;
 mod features;
-mod finding_dialog;
 mod git;
 mod github;
 mod handlers;
@@ -50,31 +34,12 @@ mod inbox;
 mod input;
 mod keys;
 mod machines;
-mod manual_test;
 mod nav;
 mod overlay;
-mod page_text;
 mod panes;
 mod phone;
-mod plan_doc;
-mod pr_post;
-mod pr_review;
-mod pr_watch;
 mod problems;
 mod projects;
-mod prompts;
-mod review_cards;
-mod ship_after;
-mod ship_ci;
-mod ship_conflicts;
-mod ship_fix;
-mod ship_summary;
-mod ship_undo;
-mod ship_update;
-mod shot_images;
-mod shot_viewer;
-mod stage_lock;
-mod stage_models;
 mod state;
 mod stats_panel;
 mod sys;
@@ -506,7 +471,7 @@ pub enum TabKind {
     Feature,
     /// A feature's file, its review and its page (see `doc_tab`): closed
     /// and moved as any tab, but no pane comes to it from elsewhere.
-    Review(Box<doc_tab::ReviewTab>),
+    Review(Box<features::doc_tab::ReviewTab>),
 }
 
 impl Tab {
@@ -522,7 +487,7 @@ impl Tab {
     }
 
     /// A feature's file's, if it is that.
-    pub fn review(&self) -> Option<&doc_tab::ReviewTab> {
+    pub fn review(&self) -> Option<&features::doc_tab::ReviewTab> {
         match &self.kind {
             TabKind::Review(review) => Some(review),
             _ => None,
@@ -530,7 +495,7 @@ impl Tab {
     }
 
     /// `review`, to change.
-    pub fn review_mut(&mut self) -> Option<&mut doc_tab::ReviewTab> {
+    pub fn review_mut(&mut self) -> Option<&mut features::doc_tab::ReviewTab> {
         match &mut self.kind {
             TabKind::Review(review) => Some(review),
             _ => None,
@@ -664,7 +629,7 @@ impl Tab {
                     command: String::new(),
                 }),
                 label: None,
-                doc: Some(doc_tab::DocRecord {
+                doc: Some(features::doc_tab::DocRecord {
                     file: doc.file,
                     mode: review.mode,
                 }),
@@ -1536,7 +1501,7 @@ pub struct Gerdr {
     /// The features of every project, and the dialog and panel on them.
     pub features: features::Features,
     /// Each feature's code review counts, once read (see `feature_diff`).
-    pub code_reviews: feature_diff::Lines,
+    pub code_reviews: features::stages::code_review::Lines,
     pub sidebar_width: i32,
     /// The next pane id to hand out.
     pub next_pane: u32,
@@ -1570,7 +1535,7 @@ pub struct Gerdr {
     /// The inbox panel and what it reads for itself (see `inbox`).
     pub inbox: inbox::Inbox,
     /// The criteria strip over a sandbox's app, and what it holds.
-    pub criteria_strip: criteria_strip::CriteriaStrip,
+    pub criteria_strip: features::stages::criteria_strip::CriteriaStrip,
     /// What reads the chats panes show in their place (see `chat`).
     pub chats: Chats,
     /// What each agent is doing, and since when it has been, for the
@@ -3674,8 +3639,8 @@ impl Gerdr {
             // A feature's workspace comes back with only its panel tab.
             let feature = (self.project.as_ref()).is_some_and(|id| {
                 let own = self.features.all.get(id).map_or(&[][..], Vec::as_slice);
-                feature_workspace::feature_on(own, &record.dir).is_some()
-                    || feature_workspace::feature_on(self.viewed_of(id), &record.dir).is_some()
+                features::workspace::feature_on(own, &record.dir).is_some()
+                    || features::workspace::feature_on(self.viewed_of(id), &record.dir).is_some()
             });
             if !feature && !record.tabs.iter().any(|t| t.layout.holds_apps()) {
                 if record.herdr_id.is_none() && !record.keeps_place() {
@@ -5846,8 +5811,8 @@ impl Gerdr {
                 };
                 view.running = feature.is_some_and(|f| {
                     tab.herdr_panes().any(|h| {
-                        feature_checks::check_runs_in(f, &h.pane_id)
-                            || (feature_sandbox::sandbox_pane(f, &h.pane_id) && runs(&h.pane_id))
+                        features::stages::checks::check_runs_in(f, &h.pane_id)
+                            || (features::stages::gerdr_sandbox::sandbox_pane(f, &h.pane_id) && runs(&h.pane_id))
                     })
                 });
                 view
@@ -5911,7 +5876,7 @@ impl Gerdr {
                 // A feature's own workspace: called after it, its stage
                 // marks on its header.
                 if let Some(feature) = self.workspace_feature(w) {
-                    view.name = feature_workspace::feature_label(&ws.name, &ws.dir, &feature.title);
+                    view.name = features::workspace::feature_label(&ws.name, &ws.dir, &feature.title);
                     view.feature = Some(self.feature_card(feature));
                 }
                 // Folded by hand, else while quiet and not the active one.
@@ -7242,7 +7207,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let (mut state, saved_machines, settings_problems) =
         new_gerdr(&event_loop, dh, backend, wayland, settings, &store, &args);
     state.rescale();
-    shot_images::warm();
+    features::stages::shot_images::warm();
     register_sources(&event_loop, socket, display, winit_loop, output)?;
     start(
         &mut state,

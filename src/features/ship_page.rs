@@ -1035,7 +1035,7 @@ pub(super) fn ship_after_line(
             false => "Then its worktree and branch go".to_owned(),
         });
     }
-    let ending = crate::feature_workspace::ending_text(plan.keep_workspace, running);
+    let ending = crate::features::workspace::ending_text(plan.keep_workspace, running);
     Some(format!("Then {ending}"))
 }
 

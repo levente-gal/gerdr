@@ -25,7 +25,7 @@ use crate::{
     Gerdr,
     chat::{Item, PaneChat},
     panes::herdr::AgentStatus,
-    prompts,
+    features::prompts,
 };
 
 /// How long a snapshot or its comments are kept untouched.

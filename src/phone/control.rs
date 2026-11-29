@@ -336,7 +336,7 @@ impl Gerdr {
                 let models = &self.features.listed_models;
                 if read_models
                     && models.offers.is_empty()
-                    && models.reading == crate::stage_models::Reading::Idle
+                    && models.reading == crate::features::stages::models::Reading::Idle
                     && let Some(cli) = crate::chat::model::read_from()
                 {
                     self.read_listed_models(cli);

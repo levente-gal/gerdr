@@ -557,7 +557,7 @@ pub struct TabRecord {
     pub label: Option<String>,
     /// The feature's file it shows, if it is a file's tab (see `doc_tab`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub doc: Option<crate::doc_tab::DocRecord>,
+    pub doc: Option<crate::features::doc_tab::DocRecord>,
 }
 
 /// What ran in a herdr pane, to run again when its server restarts.
@@ -3547,9 +3547,9 @@ MISE_VERSION=x\0MISE_PYTHON_VERSION=3.12=rc\0HOME=/home/me\0garbage\0";
         assert!(!json.contains("doc"), "{json}");
         assert_eq!(serde_json::from_str::<TabRecord>(&json).unwrap(), plain);
         let file = TabRecord {
-            doc: Some(crate::doc_tab::DocRecord {
-                file: crate::doc_review::DocFile::Evidence,
-                mode: crate::doc_tab::DocMode::Preview,
+            doc: Some(crate::features::doc_tab::DocRecord {
+                file: crate::features::stages::doc_review::DocFile::Evidence,
+                mode: crate::features::doc_tab::DocMode::Preview,
             }),
             ..plain
         };

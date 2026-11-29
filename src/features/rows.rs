@@ -562,7 +562,7 @@ fn plan_review_action(feature: &Feature) -> PanelOutcome {
     if feature.runs.get(&stage).is_some_and(|r| r.waits_to_send()) {
         return PanelOutcome::SendPrompt(stage);
     }
-    match crate::feature_plan_review::deciding(feature) {
+    match crate::features::stages::plan_review::deciding(feature) {
         Some(review) if review.open() > 0 => PanelOutcome::ReviewInPlan,
         Some(_) => PanelOutcome::WriteFinalPlan,
         None => agent_action(feature, stage),
@@ -593,7 +593,7 @@ pub(crate) fn shown_notes<'a>(
 /// Whether Code review's page of `feature` lists comments: while it waits for
 /// them, and for good once some went to Build.
 pub(super) fn lists_comments(feature: &Feature) -> bool {
-    feature.current() == Some(Stage::CodeReview) || crate::feature_diff::has_rounds(feature)
+    feature.current() == Some(Stage::CodeReview) || crate::features::stages::code_review::has_rounds(feature)
 }
 
 /// Whether `stage`'s page of `feature` takes a comment of the user's own.
@@ -1017,7 +1017,7 @@ fn reached_manual(feature: &Feature) -> bool {
 /// it back; Fail on one not failed asks what went wrong. A failed one can
 /// have its note edited too.
 pub(crate) fn criterion_buttons(i: usize, row: &Row) -> Vec<(PageButton, PanelOutcome)> {
-    use crate::manual_test::Outcome;
+    use crate::features::stages::manual_test::Outcome;
     let button = |label: &str, style, outcome| {
         let button = PageButton {
             label: label.to_owned(),
@@ -1059,7 +1059,7 @@ pub(crate) fn criterion_buttons(i: usize, row: &Row) -> Vec<(PageButton, PanelOu
 /// Done again opens it again; Not done on one whose fix is made says the fix
 /// didn't do it, to send again.
 fn comment_buttons(i: usize, row: &Row) -> Vec<(PageButton, PanelOutcome)> {
-    use crate::manual_test::Outcome;
+    use crate::features::stages::manual_test::Outcome;
     let button = |label: &str, style, outcome| {
         let button = PageButton {
             label: label.to_owned(),
@@ -1197,7 +1197,7 @@ pub(super) fn criterion_card(
             whole: false,
             shots: (row.shots.iter())
                 .map(|path| chrome::SheetShot {
-                    size: crate::shot_images::size(path),
+                    size: crate::features::stages::shot_images::size(path),
                     path: path.clone(),
                 })
                 .collect(),
@@ -1637,7 +1637,7 @@ pub(super) fn test_strip(rows: &[Row]) -> Option<chrome::TestStrip> {
         passed: n.passed - n.comments_done,
         failed: n.failed - n.comments_open,
         untested: n.untested - n.comments_untested,
-        text: crate::manual_test::strip_text(n),
+        text: crate::features::stages::manual_test::strip_text(n),
         search: None,
         shown: None,
     })
@@ -1780,9 +1780,9 @@ pub(super) fn action_hint(action: &PanelOutcome) -> &'static str {
         PanelOutcome::EditCommands(_) => "edit commands",
         PanelOutcome::CodeReview => "review code",
         PanelOutcome::ManualTest => "try the criteria",
-        PanelOutcome::Manual(crate::manual_test::Outcome::MarkPassed) => "mark passed",
-        PanelOutcome::Manual(crate::manual_test::Outcome::SendFailures) => "plan fixes",
-        PanelOutcome::Manual(crate::manual_test::Outcome::MakeFixes) => "make fixes",
+        PanelOutcome::Manual(crate::features::stages::manual_test::Outcome::MarkPassed) => "mark passed",
+        PanelOutcome::Manual(crate::features::stages::manual_test::Outcome::SendFailures) => "plan fixes",
+        PanelOutcome::Manual(crate::features::stages::manual_test::Outcome::MakeFixes) => "make fixes",
         PanelOutcome::ReviewInPlan => "review in plan",
         PanelOutcome::AcceptAllSuggestions => "accept all open",
         PanelOutcome::AskReviewer => "ask reviewer",
@@ -2086,7 +2086,7 @@ fn recap_stage_words(feature: &Feature, stage: Stage, state: &PanelState) -> Vec
         }
         // Its general comments are no criteria: as its page counts them.
         Stage::ManualTest if state.ctx.criteria > 0 => {
-            vec![crate::manual_test::counts_text(state.ctx.manual)]
+            vec![crate::features::stages::manual_test::counts_text(state.ctx.manual)]
         }
         _ => Vec::new(),
     }

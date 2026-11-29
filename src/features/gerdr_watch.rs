@@ -486,7 +486,7 @@ impl Gerdr {
         let key = (project.to_owned(), slug.to_owned());
         if !self.features.summary_tried.contains(&key)
             && (self.feature(project, slug))
-                .is_some_and(|f| crate::ship_summary::wants_summary(f, &data))
+                .is_some_and(|f| crate::features::shipping::summary::wants_summary(f, &data))
         {
             self.features.summary_tried.insert(key.clone());
             self.write_ship_summary(project, slug, false);
@@ -729,7 +729,7 @@ impl Gerdr {
         project: &str,
         slug: &str,
         n: u32,
-        stamp: crate::feature_agents::Stamp,
+        stamp: crate::features::stages::agents::Stamp,
     ) {
         let Some(feature) = self.feature(project, slug).cloned() else {
             return;

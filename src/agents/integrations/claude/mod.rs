@@ -31,7 +31,7 @@ use crate::{
     chat::{Source, commands::Command, parse::Reader},
     panes::herdr::Herdr,
     panes::scrollback::Styled,
-    stage_models::Offer,
+    features::stages::models::Offer,
 };
 
 pub struct Claude;

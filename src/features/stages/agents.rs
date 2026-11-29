@@ -48,7 +48,7 @@ use crate::{
     agents::integrations::by_command,
     machines::work::{Placed, StartKind},
     projects::Workflow,
-    prompts::{self, render::Vars},
+    features::prompts::{self, render::Vars},
 };
 
 /// A gate waiting for the user: an agent stage's file is ready to review,
@@ -475,7 +475,7 @@ pub(crate) fn approval(
     }
     // The brief waits for the facts it asked for.
     if stage == Stage::Discover
-        && let Some(why) = crate::feature_research::unanswered(feature)
+        && let Some(why) = crate::features::stages::research::unanswered(feature)
     {
         return Err(why);
     }
@@ -540,7 +540,7 @@ pub(crate) fn gate_of(
             Some((stage, since, GateKind::Review))
         }
         Stage::PlanReview => {
-            if let Some(review) = crate::feature_plan_review::deciding(f) {
+            if let Some(review) = crate::features::stages::plan_review::deciding(f) {
                 let open = u32::try_from(review.open()).unwrap_or(u32::MAX);
                 let since = review.stamp.map_or(f.created, |s| s.0);
                 return Some((stage, since, GateKind::Suggestions { open }));
@@ -1263,7 +1263,7 @@ pub(crate) fn vars(
         (
             "fixes.criteria",
             match stage == Stage::Build
-                && (!crate::manual_test::criteria_in(data).is_empty()
+                && (!crate::features::stages::manual_test::criteria_in(data).is_empty()
                     || (feature.manual.as_ref()).is_some_and(|m| !m.comments.is_empty()))
             {
                 true => "yes".to_owned(),
@@ -1428,7 +1428,7 @@ pub(crate) fn as_read(f: &Feature, stage: Stage, run: &StageRun) -> StageRun {
     // A fix round's agent, its commits sending the flow back to Build, is
     // through when the round says so (`fixes_tick`), not by its build log.
     let round = (f.fix_round.as_ref()).is_some_and(|r| !r.before_fixing() && !r.fixes_stopped());
-    if (stage == Stage::PlanReview && crate::feature_plan_review::deciding(f).is_some())
+    if (stage == Stage::PlanReview && crate::features::stages::plan_review::deciding(f).is_some())
         || (stage == Stage::Build && round)
     {
         run.ready = run.ready.or(Some(run.started));
@@ -2274,7 +2274,7 @@ impl Gerdr {
         }
         let pane = (run.pane.clone()).filter(|p| self.pane_there(p));
         let sent = match &pane {
-            None => Err(String::from(crate::feature_build::TAB_GONE)),
+            None => Err(String::from(crate::features::stages::build::TAB_GONE)),
             Some(_) => self
                 .start_line(&feature, project, slug, stage, &run.prompt)
                 .and_then(|line| {
@@ -2287,7 +2287,7 @@ impl Gerdr {
                 "sending {} prompt of {project}/{slug} to {agent}: {why}",
                 stage.label()
             );
-            let lost = pane.is_none() || why == crate::feature_build::AGENT_QUIT;
+            let lost = pane.is_none() || why == crate::features::stages::build::AGENT_QUIT;
             if lost
                 && let Some(r) = self
                     .feature_mut(project, slug)
@@ -2458,7 +2458,7 @@ impl Gerdr {
         if !self.starts_while_paused() {
             return false;
         }
-        if let Some(why) = crate::stage_lock::authors_agent(&feature, stage, extra) {
+        if let Some(why) = crate::features::stages::lock::authors_agent(&feature, stage, extra) {
             self.show_warning(why);
             return false;
         }
@@ -2503,7 +2503,7 @@ impl Gerdr {
         let mut values = vars(&feature, &names, &data, stage);
         if stage == Stage::AiReview {
             let heads = self.feature_reading(project, slug).map(|r| &r.heads);
-            values.extend(crate::feature_review::review_vars(&feature, heads));
+            values.extend(crate::features::stages::review::review_vars(&feature, heads));
         }
         let config = self.projects.workflows(&feature, |w| w.verify.clone());
         values.insert(
@@ -2806,7 +2806,7 @@ impl Gerdr {
                 continue;
             };
             let build = stage == Stage::Build;
-            let deciding = crate::feature_plan_review::deciding(feature).map(|r| r.stamp);
+            let deciding = crate::features::stages::plan_review::deciding(feature).map(|r| r.stamp);
             let fixing = (feature.fix_round.as_ref()).is_some_and(|r| !r.before_fixing());
             let fresh_milestones = feature.fresh_milestones;
             let back = build && run.ready.is_some();
@@ -3638,7 +3638,7 @@ impl Gerdr {
         let back = run.sent_back + 1;
         let name = format!("{}-{}-back-{back}.md", stage_key(stage), run.n);
         let alive = run.pane.as_deref().is_some_and(|p| self.pane_there(p));
-        let mut sent = Err(String::from(crate::feature_build::TAB_GONE));
+        let mut sent = Err(String::from(crate::features::stages::build::TAB_GONE));
         if alive {
             sent = write_prompt(&data, &name, &comments)
                 .and_then(|file| {
@@ -4407,7 +4407,7 @@ mod tests {
             Stage::AiReview,
         );
         assert_eq!(v["artifact.path"], "/data/a/review.json");
-        v.extend(crate::feature_review::review_vars(&f, None));
+        v.extend(crate::features::stages::review::review_vars(&f, None));
         let text = prompts::render_builtin("ai-review", &v).unwrap();
         assert!(text.contains("`git diff abc123...HEAD`"));
         assert!(text.contains("/data/a/brief.md") && text.contains("/data/a/plan.md"));

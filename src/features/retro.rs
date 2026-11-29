@@ -119,12 +119,12 @@ impl Gerdr {
                 (chats.as_ref()).map_or(String::new(), |d| d.display().to_string()),
             ),
         ];
-        let mut vars: crate::prompts::render::Vars =
+        let mut vars: crate::features::prompts::render::Vars =
             vars.into_iter().map(|(k, v)| (k.to_owned(), v)).collect();
         let method = feature::skills::method(&home, method);
         let skill_dir = (!method.is_empty() || !skills.is_empty()).then(|| home.clone());
         vars.extend(method);
-        let task = crate::feature_agents::OwnTask {
+        let task = crate::features::stages::agents::OwnTask {
             template: "retro",
             dirs: chats.into_iter().chain(skill_dir).collect(),
             vars,
@@ -469,7 +469,7 @@ impl Gerdr {
                 ("comments.path", sent.display().to_string()),
             ];
             let values = values.into_iter().map(|(k, v)| (k.to_owned(), v)).collect();
-            let line = crate::prompts::render_builtin("send-back", &values).ok()?;
+            let line = crate::features::prompts::render_builtin("send-back", &values).ok()?;
             // Said once typed: typing can still fail.
             let then = crate::chat::LineFor::Said {
                 log: Some((project.to_owned(), slug.to_owned())),
@@ -496,13 +496,13 @@ impl Gerdr {
         then: crate::chat::LineFor,
     ) -> Result<(), String> {
         if !self.pane_there(pane) || crate::machines::work::split_pane(pane).is_some() {
-            return Err(crate::feature_build::TAB_GONE.into());
+            return Err(crate::features::stages::build::TAB_GONE.into());
         }
         let Some(herdr) = self.session.herdr.as_mut() else {
             return Err("herdr isn't connected".into());
         };
         if crate::panes::prepare::step(&herdr.process_info(pane)) != crate::panes::prepare::Step::Busy {
-            return Err(crate::feature_build::AGENT_QUIT.into());
+            return Err(crate::features::stages::build::AGENT_QUIT.into());
         }
         self.type_to_agent(pane, line, then)
     }

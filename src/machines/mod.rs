@@ -54,7 +54,7 @@ use crate::{
     Gerdr,
     chrome::{self, Dot, MachineFocus, MachineHit, MachineView},
     panes::desktop::shell_quote,
-    feature_agents::WatchKey,
+    features::stages::agents::WatchKey,
     panes::herdr::Herdr,
     machines::work::{Work, WorkEvent},
     ui::menu::MenuAction,
@@ -1073,9 +1073,9 @@ pub struct Machines {
     pub(crate) repos_looked: HashMap<(String, String), Vec<std::path::PathBuf>>,
     /// What sandboxes of gone features left, by the machine they are on (none:
     /// here), as last looked for: the tasks panel offers to remove each.
-    pub(crate) left: HashMap<Option<String>, Vec<crate::feature_sandbox::LeftStack>>,
+    pub(crate) left: HashMap<Option<String>, Vec<crate::features::stages::gerdr_sandbox::LeftStack>>,
     /// What gone features left that was already offered to be removed.
-    pub(crate) left_told: std::collections::HashSet<crate::feature_sandbox::LeftStack>,
+    pub(crate) left_told: std::collections::HashSet<crate::features::stages::gerdr_sandbox::LeftStack>,
     /// When a line was last typed to a pane on a machine.
     pub(crate) lines: HashMap<String, Instant>,
     /// What keeps each feature's work from coming back.

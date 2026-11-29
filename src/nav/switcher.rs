@@ -48,7 +48,7 @@ use crate::{
     agents::cli::CliAgent,
     panes::desktop,
     feature::Stage,
-    feature_agents::ModelSlot,
+    features::stages::agents::ModelSlot,
     text::fuzzy, git, home_dir,
     input::Overlay,
     agents::integrations::{self, PickedFor},
@@ -59,7 +59,7 @@ use crate::{
     projects::list::RowTops,
     projects::Project,
     ui::scroll::{Bounds, Motion, Scroll},
-    stage_models::{Offer, Reading},
+    features::stages::models::{Offer, Reading},
     ui::text_field::{Edit, TextField},
     ui::toast::{Level, ToastHit},
     ui::tooltip::Tooltip,
@@ -1614,7 +1614,7 @@ impl Gerdr {
                 let done = feature.after_done(step)?;
                 let open = step == AfterStep::Close
                     && self.feature_workspace(project, &feature.slug).is_some();
-                let refused = crate::ship_after::after_refusal(feature, step).is_some();
+                let refused = crate::features::shipping::after::after_refusal(feature, step).is_some();
                 (!open && !refused).then_some((step, done))
             });
             let Some((step, done)) = undoable else {

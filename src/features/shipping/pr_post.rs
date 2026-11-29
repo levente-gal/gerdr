@@ -18,7 +18,7 @@ use crate::{
         review_import::FindingState,
         store,
     },
-    feature_diff::COMMENTS,
+    features::stages::code_review::COMMENTS,
     features::{Busy, Done, Job},
     ui::menu::MenuAction,
     git::repos::review,

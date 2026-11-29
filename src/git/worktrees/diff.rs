@@ -40,13 +40,13 @@ use crate::{
     chrome::{Density, DetailView, Hint, ReposButton, ReposHit, SheetView, TreeTool},
     git::diff::FileDiff,
     git::diff_view::{self, CheckOf, DiffView, Keys, NoteOf, Outcome, Section},
-    doc_review::DocFile,
-    doc_tab::{DocMode, PREVIEW_KEY},
+    features::stages::doc_review::DocFile,
+    features::doc_tab::{DocMode, PREVIEW_KEY},
     feature::fix_round::FixPhase,
     feature::review_import::Decision,
     feature::review_items::ItemOf,
     feature::{Stage, Standing},
-    feature_diff::{FeatureOf, Role},
+    features::stages::code_review::{FeatureOf, Role},
     git::repos::file_tree::{self, Asked, FileTree, ListKey},
     git::Change,
     git::runner::Since,
@@ -140,7 +140,7 @@ pub struct DocOf {
     pub base: Option<String>,
     /// Plan review's suggestions flagged on the plan, as the record had them
     /// last (`DocFile::Suggestions`); none for any other file.
-    pub suggestions: Option<crate::plan_doc::SuggestionsOf>,
+    pub suggestions: Option<crate::features::stages::plan_doc::SuggestionsOf>,
     /// The chat's plan card it is (`DocFile::ChatPlan`): none for a
     /// feature's file.
     pub chat: Option<ChatPlanOf>,
@@ -200,7 +200,7 @@ impl DocOf {
     pub fn why_closed(&self) -> &'static str {
         (self.suggestions.as_ref().and_then(|s| s.frozen))
             .or(self.locked)
-            .unwrap_or(crate::doc_review::APPROVED_FILE)
+            .unwrap_or(crate::features::stages::doc_review::APPROVED_FILE)
     }
 
     /// The file's name: `brief.md`, also for a draft kept as `brief-2.md`.
@@ -988,8 +988,8 @@ impl WorktreeDiff {
         let flagged = doc.suggestions.is_some();
         let name = doc.name();
         let file = match &doc.base {
-            Some(base) => crate::doc_review::changed_file(&name, base, &text),
-            None => crate::doc_review::added_file(&name, &text),
+            Some(base) => crate::features::stages::doc_review::changed_file(&name, base, &text),
+            None => crate::features::stages::doc_review::added_file(&name, &text),
         };
         doc.text = Some(text);
         let since = Since {
@@ -1083,7 +1083,7 @@ impl WorktreeDiff {
 
     /// Whether it shows Plan review's suggestions on the plan: Write final
     /// plan and Ask reviewer where others have Approve and Send back.
-    fn suggestions(&self) -> Option<&crate::plan_doc::SuggestionsOf> {
+    fn suggestions(&self) -> Option<&crate::features::stages::plan_doc::SuggestionsOf> {
         self.doc.as_ref()?.suggestions.as_ref()
     }
 
@@ -1163,7 +1163,7 @@ impl WorktreeDiff {
         if self.feature.is_some() {
             return Some(match self.with_ctx(env, |ctx| self.diff.send_review(ctx)) {
                 Ok(Outcome::Copy { text, .. }) => Done::SendBack(text),
-                _ => Done::Diff(Outcome::Notice(crate::feature_diff::NO_OWN_COMMENT)),
+                _ => Done::Diff(Outcome::Notice(crate::features::stages::code_review::NO_OWN_COMMENT)),
             });
         }
         // The comments on the suggestions are in their record: the host
@@ -1240,7 +1240,7 @@ impl WorktreeDiff {
             // A chat's plan is a copy, not its agent's file: Zed has nothing
             // of it to open.
             Some(Outcome::OpenInZed { .. }) if self.chat_plan().is_some() => {
-                Some(Outcome::Notice(crate::doc_review::CHAT_PLAN_READ_ONLY))
+                Some(Outcome::Notice(crate::features::stages::doc_review::CHAT_PLAN_READ_ONLY))
             }
             Some(o) if self.only_read() && refused(&o) => {
                 Some(Outcome::Notice(locked.unwrap_or(EVIDENCE_READ_ONLY)))
@@ -1654,7 +1654,7 @@ impl WorktreeDiff {
         // stage's page, the final plan waits until nothing is to decide.
         if let Some(of) = self.suggestions() {
             view.title_buttons.push(Hint {
-                label: crate::plan_doc::ASK_REVIEWER.into(),
+                label: crate::features::stages::plan_doc::ASK_REVIEWER.into(),
                 disabled: (!of.asks())
                     .then(|| "Comment on a suggestion or reject one first".to_owned()),
                 ..hint(ReposButton::SendBack, SEND_BACK_KEY)
@@ -1670,14 +1670,14 @@ impl WorktreeDiff {
         let fixing = |d: &DocOf| {
             matches!(
                 d.locked,
-                Some(crate::doc_review::FIXING_THEM | crate::doc_review::FIXES_MADE)
+                Some(crate::features::stages::doc_review::FIXING_THEM | crate::features::stages::doc_review::FIXES_MADE)
             )
         };
         if self.fix_plan() && self.doc.as_ref().is_some_and(fixing) {
             return;
         }
         // Its agent stopped with fixes left: they go on, not back to be planned.
-        let stopped = |d: &DocOf| d.state.contains(crate::doc_review::STOPPED);
+        let stopped = |d: &DocOf| d.state.contains(crate::features::stages::doc_review::STOPPED);
         let stopped = self.fix_plan() && self.doc.as_ref().is_some_and(stopped);
         let go = match self.fix_plan() {
             true => Hint {
@@ -1719,7 +1719,7 @@ impl WorktreeDiff {
                 key: fe.key_of(button, self.diff.review.own()).into(),
                 disabled: match button {
                     ReposButton::Approve => (self.approve_gate(fe.stage))
-                        .and_then(|gate| crate::feature_diff::approve_refusal(&gate)),
+                        .and_then(|gate| crate::features::stages::code_review::approve_refusal(&gate)),
                     _ => disabled,
                 },
                 style: Default::default(),
@@ -1915,7 +1915,7 @@ impl WorktreeDiff {
                         .map(|of| of.approve_label().to_lowercase())
                         .unwrap_or_default(),
                     B::SendBack if flagged.is_some() => {
-                        crate::plan_doc::ASK_REVIEWER.to_lowercase()
+                        crate::features::stages::plan_doc::ASK_REVIEWER.to_lowercase()
                     }
                     // As its button over the diff says it: "copy 2 comments".
                     B::CopyReview => match self.diff.review.own() {
@@ -1974,7 +1974,7 @@ impl WorktreeDiff {
     /// and unchanged fold with the first and open with the second.
     fn toggle_scope(&mut self, env: Env) -> Option<Done> {
         if !self.read {
-            let still = crate::feature_diff::STILL_READING;
+            let still = crate::features::stages::code_review::STILL_READING;
             return Some(Done::Diff(Outcome::Notice(still)));
         }
         let fe = self.feature.as_mut()?;
@@ -1982,7 +1982,7 @@ impl WorktreeDiff {
             return Some(Done::Diff(Outcome::Notice(NOTHING_SINCE)));
         }
         fe.since = !fe.since;
-        let fold = crate::feature_diff::since_review(fe);
+        let fold = crate::features::stages::code_review::since_review(fe);
         let shown: Vec<(PathBuf, Vec<FileDiff>)> = (fe.repos.iter())
             .filter(|r| r.error.is_none())
             .map(|r| {
@@ -4348,7 +4348,7 @@ pub(crate) mod tests {
             waits,
         };
         let text = "# Cache the tokens\nStep one.\n";
-        let doc = crate::doc_review::chat_plan_doc("p", 7, chat, text, Path::new("/w"));
+        let doc = crate::features::stages::doc_review::chat_plan_doc("p", 7, chat, text, Path::new("/w"));
         let mut wd = WorktreeDiff::of_doc(doc, 2, Review::default());
         wd.set_doc(Ok(text.into()), ENV);
         wd
@@ -4370,7 +4370,7 @@ pub(crate) mod tests {
         assert_eq!(buttons(&wd), [CommentFile, SendBack]);
         assert!(wd.hints().iter().all(|h| h.button != Approve));
         let key = |wd: &mut WorktreeDiff, sym: Keysym| wd.key(&none(), sym, sym, ENV);
-        let why = crate::doc_review::CHAT_PLAN_READ_ONLY;
+        let why = crate::features::stages::doc_review::CHAT_PLAN_READ_ONLY;
         let why = Some(Done::Diff(Outcome::Notice(why)));
         let row = texts(&wd).iter().position(|t| t == "Step one.").unwrap();
         wd.click(ReposHit::DiffRow(row), ENV);
@@ -4396,8 +4396,8 @@ pub(crate) mod tests {
         (it.standing, it.current) = (standing, Some(Stage::Plan));
         it.state = "approved 1m ago by you".into();
         it.locked = Some(match standing {
-            Standing::Locked(_) => crate::doc_review::LOCKED_FILE,
-            _ => crate::doc_review::APPROVED_FILE,
+            Standing::Locked(_) => crate::features::stages::doc_review::LOCKED_FILE,
+            _ => crate::features::stages::doc_review::APPROVED_FILE,
         });
         wd
     }
@@ -4414,7 +4414,7 @@ pub(crate) mod tests {
             ..ctrl
         };
         let enter = Keysym::Return;
-        let why = crate::doc_review::APPROVED_FILE;
+        let why = crate::features::stages::doc_review::APPROVED_FILE;
         let refused = Some(Done::Diff(Outcome::Notice(why)));
         // Its own buttons, not those of a file under review.
         let shown = |wd: &WorktreeDiff| -> Vec<(ReposButton, String)> {
@@ -4484,7 +4484,7 @@ pub(crate) mod tests {
             ..ctrl
         };
         let enter = Keysym::Return;
-        let why = crate::doc_review::LOCKED_FILE;
+        let why = crate::features::stages::doc_review::LOCKED_FILE;
         let refused = Some(Done::Diff(Outcome::Notice(why)));
         let view = wd.view(ENV);
         let buttons: Vec<ReposButton> = view.title_buttons.iter().map(|h| h.button).collect();

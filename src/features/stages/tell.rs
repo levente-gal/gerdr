@@ -13,7 +13,7 @@ use crate::{
     ai_work::{self, BlobRef, Event, Line, SendKind, Via},
     chat::LineFor,
     feature::{Feature, Stage, agents::StageRun, store},
-    feature_build::{AGENT_QUIT, TAB_GONE},
+    features::stages::build::{AGENT_QUIT, TAB_GONE},
     machines::work::split_pane,
 };
 

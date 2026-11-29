@@ -131,7 +131,7 @@ impl FeaturePanel {
     /// code until fixes were asked for, and those from then on.
     pub fn review_view_of(&self, feature: &Feature) -> chrome::ReviewView {
         self.review_view
-            .unwrap_or(match crate::feature_diff::has_rounds(feature) {
+            .unwrap_or(match crate::features::stages::code_review::has_rounds(feature) {
                 true => chrome::ReviewView::Fixes,
                 false => chrome::ReviewView::Code,
             })

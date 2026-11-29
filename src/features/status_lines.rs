@@ -17,13 +17,13 @@ pub(super) struct PanelState<'a> {
     /// Its pull requests are being opened.
     pub(super) shipping: bool,
     /// What its current stage's agent does, for that stage's row (see
-    /// `feature_agents::agent_line`).
+    /// `agents::agent_line`).
     pub(super) agent: Option<String>,
     /// Its current stage's agent's status, while its tab is there.
     pub(super) agent_status: Option<AgentStatus>,
     /// Whose turn it is with that agent (see `Gerdr::agent_standing_of`).
     pub(super) agent_standing: Option<chrome::Standing>,
-    /// gerdr reads what that agent wrote (`feature_agents::Watch::reads`):
+    /// gerdr reads what that agent wrote (`agents::Watch::reads`):
     /// it waits on gerdr, not on the user.
     pub(super) agent_read: bool,
     /// What each of its own agents with a tab does, by `OwnRun::n`.
@@ -51,12 +51,12 @@ pub(super) struct PanelState<'a> {
     /// `code_review_line`).
     pub(super) code_review: Option<String>,
     /// That line's figures, once its diff was read.
-    pub(super) code_counts: Option<crate::feature_diff::Counts>,
+    pub(super) code_counts: Option<crate::features::stages::code_review::Counts>,
     /// How far Manual test's criteria went, in words, when the brief has
     /// some (see `manual_test::counts_text`).
     pub(super) manual: Option<String>,
     /// How many of Manual test's criteria passed, of how many (see
-    /// `feature_agents::gate_of`).
+    /// `agents::gate_of`).
     pub(super) manual_gate: Option<(u32, u32)>,
     /// Manual test's criteria, as their cards show them.
     pub(super) criteria: Vec<Row>,
@@ -67,13 +67,13 @@ pub(super) struct PanelState<'a> {
     /// `FeaturePanel::fix_rounds_flipped`).
     pub(super) fix_rounds_flipped: BTreeSet<u32>,
     /// The chips to pick the agent of the stage on the page with (see
-    /// `feature_agents::stage_chips`).
+    /// `agents::stage_chips`).
     pub(super) picks: Vec<AgentChip>,
     /// The button picking its model, where gerdr can start the agent on
-    /// one (see `feature_agents::stage_model_slot`).
+    /// one (see `agents::stage_model_slot`).
     pub(super) model: Option<String>,
     /// The button picking its effort, where gerdr can start the agent on
-    /// one (see `feature_agents::stage_effort_slot`).
+    /// one (see `agents::stage_effort_slot`).
     pub(super) effort: Option<String>,
     /// The same for the agent fixes go to (Build's), on a page sending
     /// them (`keys::fix_page`).
@@ -297,7 +297,7 @@ pub(super) fn is_stale(feature: &Feature, stage: Stage, probe: Option<&Probe>) -
 }
 
 /// How many of Manual test's criteria passed, of how many (see
-/// `feature_agents::gate_of`).
+/// `agents::gate_of`).
 pub(super) fn manual_gate(n: crate::feature::manual::Counts) -> (u32, u32) {
     let count = |n: usize| u32::try_from(n).unwrap_or(u32::MAX);
     // The user's comments aren't criteria: "3 of 4 passed" counts the
@@ -319,7 +319,7 @@ pub(super) struct LineState<'a> {
     pub(super) verify: Option<&'a str>,
     pub(super) manual_gate: Option<(u32, u32)>,
     /// How far its code review came, once its diff was read.
-    pub(super) code_counts: Option<crate::feature_diff::Counts>,
+    pub(super) code_counts: Option<crate::features::stages::code_review::Counts>,
     /// Where its current agent runs, if on another machine, and whether that
     /// says all there is to say of it.
     pub(super) machine: Option<(String, bool)>,
@@ -461,22 +461,22 @@ pub(super) fn stage_failed(feature: &Feature, stage: Stage, probe: Option<&Probe
 }
 
 /// Whether the agent of `stage`, where `feature` is at, waits on the user
-/// (`feature_agents::agent_standing`).
+/// (`agents::agent_standing`).
 fn agent_yours(feature: &Feature, stage: Stage, state: &LineState) -> bool {
     feature.current() == Some(stage) && state.agent == Some(chrome::Standing::Yours)
 }
 
 /// Whether the agent of `stage`, where `feature` is at, left its tab with its
-/// work not done (`feature_agents::agent_standing`).
+/// work not done (`agents::agent_standing`).
 fn agent_failed(feature: &Feature, stage: Stage, state: &LineState) -> bool {
     feature.current() == Some(stage) && state.agent == Some(chrome::Standing::Failed)
 }
 
 /// Whether the current `stage` of `feature` waits for the user: a file to
 /// review, a stop to go on from, findings to decide (see
-/// `feature_agents::gate_of`).
+/// `agents::gate_of`).
 pub(super) fn waits(feature: &Feature, stage: Stage, state: &LineState) -> bool {
-    crate::feature_agents::gate_of(feature, |_| state.manual_gate).is_some_and(|g| g.0 == stage)
+    crate::features::stages::agents::gate_of(feature, |_| state.manual_gate).is_some_and(|g| g.0 == stage)
 }
 
 /// "working 14m": how long an agent started at `started` has worked.
@@ -517,7 +517,7 @@ pub(super) fn current_line(feature: &Feature, stage: Stage, state: &LineState, n
         Stage::Discover | Stage::Plan if run.is_some_and(|r| r.ready.is_some()) => {
             "ready for review".into()
         }
-        Stage::PlanReview => match crate::feature_plan_review::deciding(feature) {
+        Stage::PlanReview => match crate::features::stages::plan_review::deciding(feature) {
             Some(review) if review.open() > 0 => format!("{} to decide", review.open()),
             Some(_) => "all decided".into(),
             None if run.is_some_and(|r| r.ready.is_some()) => "ready for review".into(),

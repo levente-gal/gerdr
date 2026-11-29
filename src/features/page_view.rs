@@ -99,7 +99,7 @@ pub(super) fn stage_page(
             sections.extend(review_page_sections(feature, stage, mark, state, actions));
         }
         // And the comments, whose fixes this came back for.
-        if stage == Stage::CodeReview && crate::feature_diff::has_rounds(feature) {
+        if stage == Stage::CodeReview && crate::features::stages::code_review::has_rounds(feature) {
             sections.extend(comment_sections(feature, state, actions));
         }
         // Its fixes took it back to Verify: what it found stays, and more
@@ -204,7 +204,7 @@ pub(super) fn stage_page(
             Stage::CodeReview => {
                 sections.extend(danger_section(feature));
                 // The switcher above says it, where there is one.
-                if mark == StageMark::Current && !crate::feature_diff::review_views(feature) {
+                if mark == StageMark::Current && !crate::features::stages::code_review::review_views(feature) {
                     let text = (state.code_review.clone())
                         .unwrap_or_else(|| "review every changed file".into());
                     sections.push(lines("Files", vec![line(text, CheckTone::Note)]));
@@ -319,7 +319,7 @@ pub(super) fn stage_page(
                 // agent to fix it.
                 if let Some(problem) = &feature.shipping.problem {
                     let when = crate::sys::clock::ago(now, problem.at);
-                    let whose = match crate::ship_fix::by_hook(&problem.why) {
+                    let whose = match crate::features::shipping::fix::by_hook(&problem.why) {
                         true => {
                             "A hook refused the code: the Build agent fixes it, then Verify and the reviews run again"
                         }
@@ -444,7 +444,7 @@ pub(super) fn stage_page(
     // Ship's check says how it stands, and more.
     let checked = mark == StageMark::Current && stage == Stage::Ship;
     // Code review's switch says how its files stand.
-    let switched = stage == Stage::CodeReview && crate::feature_diff::review_views(feature);
+    let switched = stage == Stage::CodeReview && crate::features::stages::code_review::review_views(feature);
     let status = status.filter(|l| !carded(l) && !checked && !switched);
     // A restart runs the agent picked: the button says so when it's another.
     let lit = state.picks.iter().find(|c| c.lit).map(|c| c.name.as_str());
@@ -704,7 +704,7 @@ fn review_toolbar(
 ) -> (Option<(String, bool)>, Vec<chrome::ReviewButton>) {
     use crate::chrome::ReposButton as B;
     let wd = (panel.review.as_deref())
-        .filter(|_| crate::feature_diff::review_page(panel, feature))
+        .filter(|_| crate::features::stages::code_review::review_page(panel, feature))
         .filter(|wd| {
             (wd.feature.as_ref())
                 .is_some_and(|fe| fe.project == feature.project && fe.slug == feature.slug)
@@ -727,12 +727,12 @@ fn review_toolbar(
                 true,
             ),
         },
-        false => crate::feature_diff::next_step(&gate, total, changed),
+        false => crate::features::stages::code_review::next_step(&gate, total, changed),
     };
     let buttons = (wd.feature_hints().into_iter())
         .map(|mut hint| {
             if let (B::Reopen, Some(by)) = (hint.button, locked) {
-                let why = crate::stage_lock::locked_warning(feature, Stage::CodeReview, by);
+                let why = crate::features::stages::lock::locked_warning(feature, Stage::CodeReview, by);
                 hint.disabled = Some(why);
             }
             let style = match (&hint.disabled, hint.button) {
@@ -862,7 +862,7 @@ pub(super) fn forget_problems_of(title: &str) {
     let of = |what: &str| format!("{what} \u{201c}{title}\u{201d} ");
     let (setup, sandbox) = (of("Setup of"), of("The sandbox of"));
     crate::problems::forget_matching("features", |t| t.starts_with(&setup));
-    crate::problems::forget_matching(crate::feature_sandbox::PROBLEMS, |t| {
+    crate::problems::forget_matching(crate::features::stages::gerdr_sandbox::PROBLEMS, |t| {
         t.starts_with(&sandbox) && !t.ends_with("until that can be reached")
     });
 }
@@ -1153,11 +1153,11 @@ pub(super) fn tab_view(
     let search = (panel.search.as_ref()).filter(|_| !panel.keys && shows_criteria(feature, stage));
     let whole = search.is_some_and(|s| s.whole);
     let needle = search
-        .map(crate::manual_test::Search::needle)
+        .map(crate::features::stages::manual_test::Search::needle)
         .filter(|n| !n.is_empty());
     let mut said = None;
     if let Some(needle) = &needle {
-        let shown = crate::manual_test::shown(&state.criteria, needle, whole);
+        let shown = crate::features::stages::manual_test::shown(&state.criteria, needle, whole);
         // Under the field, how many of the list show: the count by the field
         // is of the places found, more than one in a criterion as may be.
         let k = shown.iter().filter(|s| **s).count();
@@ -1322,13 +1322,13 @@ pub(super) fn tab_view(
         .filter(|_| panel.expanded && focus == TabArea::Repos)
         .and_then(|e| panel.picked(feature, *e));
     let review_switch =
-        (stage == Stage::CodeReview && !panel.keys && crate::feature_diff::review_views(feature))
+        (stage == Stage::CodeReview && !panel.keys && crate::features::stages::code_review::review_views(feature))
             .then(|| {
                 let files = review_files(feature, state);
                 let (next, buttons) = review_toolbar(panel, feature, files, state.ctx);
                 // The code's view hides the fixes' card: its chips go on
                 // the bar, by its buttons.
-                let code = crate::feature_diff::review_page(panel, feature);
+                let code = crate::features::stages::code_review::review_page(panel, feature);
                 chrome::ReviewSwitch {
                     view: panel.review_view_of(feature),
                     files,
@@ -1361,7 +1361,7 @@ pub(super) fn tab_view(
             strip
         });
     let mut view = FeatureTabView {
-        review_page: crate::feature_diff::review_page(panel, feature),
+        review_page: crate::features::stages::code_review::review_page(panel, feature),
         review_switch,
         test_strip,
         review_keys: false,

@@ -430,8 +430,8 @@ fn plan_review_goes_from_its_agent_to_the_decisions_to_the_final_plan() {
             .any(|s| matches!(s, PageSection::Round(_)))
     );
     assert_eq!(
-        crate::feature_agents::gate_of(&f, |_| None).map(|g| g.2),
-        Some(crate::feature_agents::GateKind::Suggestions { open: 2 })
+        crate::features::stages::agents::gate_of(&f, |_| None).map(|g| g.2),
+        Some(crate::features::stages::agents::GateKind::Suggestions { open: 2 })
     );
     // All rejected: nothing for a final plan to add.
     let review = f.plan_review.as_mut().unwrap();
@@ -477,8 +477,8 @@ fn plan_review_goes_from_its_agent_to_the_decisions_to_the_final_plan() {
     );
     assert!(names(&f).contains(&"Change decisions\u{2026}".to_owned()));
     assert_eq!(
-        crate::feature_agents::gate_of(&f, |_| None).map(|g| g.2),
-        Some(crate::feature_agents::GateKind::Review)
+        crate::features::stages::agents::gate_of(&f, |_| None).map(|g| g.2),
+        Some(crate::features::stages::agents::GateKind::Review)
     );
     // Its keys, only there.
     let mut panel = FeaturePanel::default();

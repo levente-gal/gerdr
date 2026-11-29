@@ -5,7 +5,7 @@
 //! each agent's picker looks alike.
 
 use super::menu::Menu;
-use crate::{agents::integrations::common::screen::asked, stage_models::Offer};
+use crate::{agents::integrations::common::screen::asked, features::stages::models::Offer};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum What {

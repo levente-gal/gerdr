@@ -37,7 +37,7 @@ use crate::{
         ModeSwitch, Rect, ReposButton, ReposView,
     },
     text::doc_page::{self, DocPage},
-    doc_review::{self, DocFile, Failed},
+    features::stages::doc_review::{self, DocFile, Failed},
     git::repos::review::{self, Review},
     ui::scroll::Motion,
     ui::tooltip::Tooltip,
@@ -879,7 +879,7 @@ impl Gerdr {
                 return true;
             }
             DocPageHit::Copy(text) => {
-                let note = crate::page_text::copied_note(&text);
+                let note = crate::features::page_text::copied_note(&text);
                 self.copy_text(text);
                 self.show_success(note);
                 return true;

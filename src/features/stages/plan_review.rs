@@ -26,11 +26,11 @@ use crate::{
         review_items::{ItemOf, words},
         store,
     },
-    feature_agents::Stamp,
+    features::stages::agents::Stamp,
     features::{CardNote, Done, plural},
     ui::menu::MenuAction,
-    prompts,
-    review_cards::{self, ItemAct},
+    features::prompts,
+    features::stages::review_cards::{self, ItemAct},
     ui::text_field::TextField,
     ui::toast::Level,
 };
@@ -993,7 +993,7 @@ impl Gerdr {
         let data = store::dir(None, project, slug);
         let back = run.sent_back + 1;
         let name = format!("plan-review-{}-back-{back}.md", run.n);
-        let file = match crate::feature_agents::write_prompt(&data, &name, &notes) {
+        let file = match crate::features::stages::agents::write_prompt(&data, &name, &notes) {
             Ok(file) => file,
             Err(why) => {
                 tracing::warn!("asking the reviewer of {project}/{slug}: {why}");
@@ -1001,7 +1001,7 @@ impl Gerdr {
             }
         };
         let names = self.projects.names(&feature);
-        let mut values = crate::feature_agents::vars(&feature, &names, &data, STAGE);
+        let mut values = crate::features::stages::agents::vars(&feature, &names, &data, STAGE);
         values.insert("comments.path".into(), file.display().to_string());
         let sent = prompts::render_builtin("plan-review-back", &values)
             .map_err(|e| e.to_string())

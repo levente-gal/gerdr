@@ -631,7 +631,7 @@ impl Column {
     fn image(&mut self, url: &str, alt: &str) {
         let path = Path::new(url);
         let size = (path.is_absolute())
-            .then(|| crate::shot_images::size(path))
+            .then(|| crate::features::stages::shot_images::size(path))
             .flatten();
         if let Some((w, h)) = size.filter(|(w, h)| *w > 0 && *h > 0) {
             let (w, h) = (i64::from(w), i64::from(h));
@@ -758,7 +758,7 @@ pub(super) fn laid_later(
         if let Some(entry) = found(memo, blocks, w).or_else(|| done(blocks, w)) {
             return Ok(kept(memo, entry));
         }
-        crate::shot_images::awaited();
+        crate::features::stages::shot_images::awaited();
         ask(blocks, w);
         let was = was.and_then(|was| {
             memo.iter()
@@ -853,7 +853,7 @@ static WORKER: LazyLock<Option<Sender<Asked>>> = LazyLock::new(|| {
             if let Ok(mut all) = ASKED.lock() {
                 all.retain(|a| !same(a, &asked));
             }
-            crate::shot_images::arrived();
+            crate::features::stages::shot_images::arrived();
         }
     });
     match started {
@@ -921,7 +921,7 @@ fn ask(blocks: &Arc<Vec<DocBlock>>, w: i32) {
 fn here(key: Asked) {
     let s = stack(&key.0, key.1, (0, key.1));
     put(key, s);
-    crate::shot_images::arrived();
+    crate::features::stages::shot_images::arrived();
 }
 
 /// `s`, laid out for `asked`, kept for `done` to find.
@@ -1071,7 +1071,7 @@ impl Painter {
             }
             DocPiece::Image(path) => {
                 let (x, y, w, h) = rect_px(rect, scale);
-                match crate::shot_images::picture(path, w.max(h).round() as usize) {
+                match crate::features::stages::shot_images::picture(path, w.max(h).round() as usize) {
                     Some(picture) => {
                         let size = rect.size.w.max(rect.size.h);
                         c.picture_sized(&picture, rect, scale, p.text, size);

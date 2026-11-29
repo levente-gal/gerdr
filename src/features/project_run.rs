@@ -610,7 +610,7 @@ impl Gerdr {
             .collect();
         let name =
             (self.projects.project(&run.project)).map_or(run.project.clone(), |p| p.name.clone());
-        let vars: crate::prompts::render::Vars = [
+        let vars: crate::features::prompts::render::Vars = [
             ("project.name", name),
             ("project.home", run.home.display().to_string()),
             ("run.data", folder.display().to_string()),
@@ -635,7 +635,7 @@ impl Gerdr {
             RunKind::Retro => "retro-across",
             RunKind::Architecture => "architecture",
         };
-        let text = match crate::prompts::render_builtin(template, &vars) {
+        let text = match crate::features::prompts::render_builtin(template, &vars) {
             Ok(text) => text,
             Err(err) => {
                 return self.show_error(format!("Couldn't write the agent's prompt: {err}"));
@@ -654,7 +654,7 @@ impl Gerdr {
             &format!("Read {} and follow it.", prompt.display()),
         );
         let dirs = self.workspaces.iter().map(|ws| ws.dir.as_path());
-        let w = crate::feature_workspace::workspace_on(dirs, &run.home).unwrap_or(0);
+        let w = crate::features::workspace::workspace_on(dirs, &run.home).unwrap_or(0);
         let Some(pane) = self.new_tab_pane(w, &run.home, Some(line)) else {
             return;
         };
@@ -724,8 +724,8 @@ impl Gerdr {
         let open = self.doc_tab_in(w, file);
         self.close_panels_for_tab();
         let t = open.unwrap_or_else(|| {
-            let doc = crate::doc_review::proposal_doc(&run);
-            let mode = crate::doc_tab::DocMode::opens_on(file, self.doc_wide());
+            let doc = crate::features::stages::doc_review::proposal_doc(&run);
+            let mode = crate::features::doc_tab::DocMode::opens_on(file, self.doc_wide());
             self.insert_doc_tab(w, doc, text, mode)
         });
         self.switch_workspace(w);
@@ -993,7 +993,7 @@ impl Gerdr {
                 ("comments.path", sent.display().to_string()),
             ];
             let values = values.into_iter().map(|(k, v)| (k.to_owned(), v)).collect();
-            let line = crate::prompts::render_builtin("send-back", &values).ok()?;
+            let line = crate::features::prompts::render_builtin("send-back", &values).ok()?;
             let what = run.what();
             let then = crate::chat::LineFor::Said {
                 log: None,

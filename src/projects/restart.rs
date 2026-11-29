@@ -32,7 +32,7 @@ use smithay::{
 use crate::{
     Gerdr,
     chrome::{self, BarStatus, RestartHit, RestartRow, RestartView},
-    feature_sandbox::SandboxLine,
+    features::stages::gerdr_sandbox::SandboxLine,
     home_dir, sys::paths,
     projects::{Captured, RestartChoice},
 };

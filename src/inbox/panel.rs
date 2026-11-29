@@ -23,7 +23,7 @@ use crate::{
     Gerdr,
     agents::AgentKey,
     chrome::{self, AgentView, InboxHit, InboxRow, InboxView, WorkspaceView},
-    doc_review::DocFile,
+    features::stages::doc_review::DocFile,
     panes::herdr,
     inbox::{
         self, Detail, InboxItem, ItemAction, ItemId, Listing, Outcome, PaneText, Panel, Section,
@@ -810,12 +810,12 @@ impl Gerdr {
                 project,
                 slug,
                 stage,
-                kind: crate::feature_agents::GateKind::Review,
+                kind: crate::features::stages::agents::GateKind::Review,
             } => self.open_doc_tab(&project, &slug, DocFile::Stage(stage)),
             Target::Gate {
                 project,
                 slug,
-                kind: crate::feature_agents::GateKind::FixPlan,
+                kind: crate::features::stages::agents::GateKind::FixPlan,
                 ..
             } => self.open_doc_tab(&project, &slug, DocFile::FixPlan),
             Target::Gate {

@@ -9,16 +9,16 @@
 use crate::{
     Gerdr,
     ui::confirm::Then,
-    doc_review::{CONFLICT_PLAN_PAST, DocFile},
+    features::stages::doc_review::{CONFLICT_PLAN_PAST, DocFile},
     feature::{
         self, Resolving, Stage, Taking, UpdateWay,
         agents::{command_line, with_prompt},
         ship::{self, MergeBegun, Resolution},
         store,
     },
-    feature_agents::{vars, write_prompt},
+    features::stages::agents::{vars, write_prompt},
     features::{Busy, Done, Job},
-    prompts,
+    features::prompts,
 };
 
 /// The next turn at conflicts in data dir `data`: past any whose files are
@@ -302,7 +302,7 @@ impl Gerdr {
         let Some(pane) = self.open_feature_tab_behind(project, slug, &dir, command) else {
             return;
         };
-        self.name_pane_tab(&pane, crate::feature_agents::conflicts_tab_label(&agent));
+        self.name_pane_tab(&pane, crate::features::stages::agents::conflicts_tab_label(&agent));
         resolving.agent = agent.clone();
         resolving.pane = Some(pane);
         // Its agent too, now.
@@ -586,7 +586,7 @@ impl Gerdr {
         };
         let told = step.and_then(|step| match (step, r.pane.as_deref()) {
             (crate::panes::prepare::Step::Busy, Some(pane)) => self.type_to_agent(pane, &line, then),
-            _ => Err(crate::feature_build::AGENT_QUIT.to_owned()),
+            _ => Err(crate::features::stages::build::AGENT_QUIT.to_owned()),
         });
         if let Err(why) = told {
             tracing::warn!("sending the conflicts plan of {project}/{slug} back: {why}");

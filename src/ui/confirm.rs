@@ -77,10 +77,10 @@ pub enum Then {
     StopSandbox {
         project: String,
         slug: String,
-        what: crate::feature_sandbox::StopFor,
+        what: crate::features::stages::gerdr_sandbox::StopFor,
     },
     /// Remove what sandboxes of features that are gone left.
-    RemoveSandboxLeftovers(Vec<crate::feature_sandbox::LeftStack>),
+    RemoveSandboxLeftovers(Vec<crate::features::stages::gerdr_sandbox::LeftStack>),
     /// Forget machine `name`, whose sandboxes stay on it.
     RemoveMachine(String),
     /// Merge machine `drop` into `keep`, the same machine (see
@@ -171,7 +171,7 @@ pub enum Then {
         project: String,
         slug: String,
         fresh: bool,
-        again: crate::feature_fix::FixStart,
+        again: crate::features::stages::fix::FixStart,
     },
     /// Allow the plan of this chat item its pane's agent waits on, its
     /// review comments deleted unsent (see `Gerdr::allow_chat_plan_now`).

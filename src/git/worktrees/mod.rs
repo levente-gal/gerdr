@@ -1370,7 +1370,7 @@ impl Gerdr {
                 let heading = format!("Squash {branch} into {}?", item.target);
                 let about = format!("Its commits go into {} as one commit", item.target);
                 let id = item.wt.path.to_string_lossy().into_owned();
-                let squash = crate::finding_dialog::Squash::Worktree { path: item.wt.path };
+                let squash = crate::features::stages::finding_dialog::Squash::Worktree { path: item.wt.path };
                 self.ask_squash_message("", "", &id, heading, about, branch, squash);
             }
             Outcome::Delete { path, force } => {

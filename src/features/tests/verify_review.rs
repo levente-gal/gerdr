@@ -49,7 +49,7 @@ fn verifys_checks_are_cards_with_their_own_keys() {
 /// `f`, with a fix round asked by `stage`, in `phase`.
 #[test]
 fn a_code_review_at_hand_or_done_goes_on_its_page() {
-    use crate::feature_diff::review_views;
+    use crate::features::stages::code_review::review_views;
     let code_review = stage_index(Stage::CodeReview);
     let f = feature("f", vec![repo("api", true)], code_review);
     assert_eq!(f.current(), Some(Stage::CodeReview));
@@ -79,7 +79,7 @@ fn a_code_review_at_hand_or_done_goes_on_its_page() {
 
 #[test]
 fn the_review_page_goes_by_the_page_showing_and_the_keys_list() {
-    use crate::feature_diff::review_page;
+    use crate::features::stages::code_review::review_page;
     let code_review = stage_index(Stage::CodeReview);
     let f = feature("f", vec![repo("api", true)], code_review);
     let mut panel = FeaturePanel::default();
@@ -130,7 +130,7 @@ fn fixes_probe(notes: Vec<Comment>, plan: bool) -> Probe {
 
 #[test]
 fn code_review_opens_on_its_code_then_on_its_fixes_for_good() {
-    use crate::{chrome::ReviewView::*, feature_diff::review_page};
+    use crate::{chrome::ReviewView::*, features::stages::code_review::review_page};
     let code_review = stage_index(Stage::CodeReview);
     let f = feature("f", vec![repo("api", true)], code_review);
     let mut panel = FeaturePanel::default();
@@ -164,7 +164,7 @@ fn code_review_opens_on_its_code_then_on_its_fixes_for_good() {
     assert_eq!(panel.page_stage(&back), Stage::AiReview);
     panel.pick(&back, Stage::CodeReview);
     assert_eq!(panel.review_view_of(&back), Fixes);
-    assert!(crate::feature_diff::review_views(&back));
+    assert!(crate::features::stages::code_review::review_views(&back));
     panel.unpick();
     // Picked, it stays so whatever the default.
     panel.review_view = Some(Code);
@@ -509,7 +509,7 @@ fn ai_reviews_rounds_say_how_each_finding_they_took_stands() {
 fn the_switch_says_how_far_the_review_and_its_fixes_have_come() {
     let code_review = stage_index(Stage::CodeReview);
     let f = feature("f", vec![repo("api", true)], code_review);
-    let counts = crate::feature_diff::Counts {
+    let counts = crate::features::stages::code_review::Counts {
         files: 8,
         viewed: 3,
         changed: 1,

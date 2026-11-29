@@ -1,6 +1,6 @@
 //! The screenshot viewer: one of a Manual test criterion's screenshots over
 //! the whole output, as big as fits, with what it is of and how many there
-//! are over it (see `crate::shot_viewer`).
+//! are over it (see `crate::features::stages::shot_viewer`).
 
 use std::path::PathBuf;
 
@@ -226,7 +226,7 @@ impl Painter {
         let image = shift(layout.image);
         let (ix, iy, iw, ih) = rect_px(image, scale);
         let picture = (view.size.is_some())
-            .then(|| crate::shot_images::picture(&view.path, iw.max(ih).round() as usize))
+            .then(|| crate::features::stages::shot_images::picture(&view.path, iw.max(ih).round() as usize))
             .flatten();
         match picture {
             Some(picture) => {

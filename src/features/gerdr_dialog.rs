@@ -79,7 +79,7 @@ impl Gerdr {
         let workflow = self.projects.project(&id).map(|p| &p.workflow);
         dialog.review = wanted.map(|w| {
             let (reviewers, default_reviewer) =
-                crate::feature_agents::new_review_chips(workflow, &self.launcher.cli_agents);
+                crate::features::stages::agents::new_review_chips(workflow, &self.launcher.cli_agents);
             Reviewing {
                 wanted: (w.2 != 0).then_some(w),
                 reviewers,

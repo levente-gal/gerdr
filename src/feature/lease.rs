@@ -285,7 +285,7 @@ pub struct Request {
 /// Another machine asks a gerdr open on the writer to do this to a sandbox.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SandboxAsk {
-    pub what: crate::feature_sandbox::StopFor,
+    pub what: crate::features::stages::gerdr_sandbox::StopFor,
     /// What that machine calls itself.
     pub name: String,
     /// When the sandbox it is about started: a later one is another.
@@ -1152,7 +1152,7 @@ mod tests {
         let dir = t.0.to_string_lossy().into_owned();
         assert_eq!(sh(&sandbox_waits_script(&dir)), "");
         let ask = SandboxAsk {
-            what: crate::feature_sandbox::StopFor::Stop,
+            what: crate::features::stages::gerdr_sandbox::StopFor::Stop,
             name: "lap'top".into(),
             started: 7,
         };

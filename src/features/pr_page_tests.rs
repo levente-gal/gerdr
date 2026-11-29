@@ -160,7 +160,7 @@ fn new_commits_on_github_wait_for_enter() {
         Some((
             Stage::Verify,
             1_900,
-            crate::feature_agents::GateKind::NewHead
+            crate::features::stages::agents::GateKind::NewHead
         ))
     );
 }
@@ -190,7 +190,7 @@ fn a_merged_one_is_to_finish() {
         Some((
             Stage::Verify,
             1_900,
-            crate::feature_agents::GateKind::PrEnded { merged: true }
+            crate::features::stages::agents::GateKind::PrEnded { merged: true }
         ))
     );
 }
@@ -334,7 +334,7 @@ fn its_findings_are_to_comment_on_github() {
 
 #[test]
 fn its_manual_test_failures_go_with_the_review() {
-    use crate::manual_test::Outcome;
+    use crate::features::stages::manual_test::Outcome;
     let mut f = review();
     for stage in [Stage::Verify, Stage::AiReview, Stage::CodeReview] {
         f.tick(1, "you", None);
@@ -545,8 +545,8 @@ fn someone_elses_can_be_fixed_here_and_pushed() {
     );
 }
 
-fn feature_agents_gate(f: &Feature) -> Option<(Stage, u64, crate::feature_agents::GateKind)> {
-    crate::feature_agents::gate_of(f, |_| None)
+fn feature_agents_gate(f: &Feature) -> Option<(Stage, u64, crate::features::stages::agents::GateKind)> {
+    crate::features::stages::agents::gate_of(f, |_| None)
 }
 
 #[test]

@@ -137,7 +137,7 @@ impl Gerdr {
             self.save_feature(project, slug);
         }
         let text = failures_text(&title, &failing);
-        let again = Some(crate::feature_fix::FixStart::ShipCi { planning });
+        let again = Some(crate::features::stages::fix::FixStart::ShipCi { planning });
         let started = match planning {
             true => self.send_to_build(project, slug, Stage::Ship, WHAT, text, again),
             false => {

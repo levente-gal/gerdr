@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 
 use super::*;
 use crate::{
-    ui::confirm::Outcome, doc_review::DocFile, manual_test::Outcome as Manual, review_cards::ItemAct,
+    ui::confirm::Outcome, features::stages::doc_review::DocFile, features::stages::manual_test::Outcome as Manual, features::stages::review_cards::ItemAct,
     ui::toast::Level,
 };
 
@@ -572,7 +572,7 @@ impl Gerdr {
             .map(|id| {
                 let workflow = self.projects.project(id).map(|p| &p.workflow);
                 let (names, default) =
-                    crate::feature_agents::new_discover_agents(workflow, &self.launcher.cli_agents);
+                    crate::features::stages::agents::new_discover_agents(workflow, &self.launcher.cli_agents);
                 (id.clone(), json!({ "agents": names, "default": default }))
             })
             .collect();
@@ -611,7 +611,7 @@ impl Gerdr {
         if let Some(name) = &agent {
             let workflow = Some(&p.workflow);
             let (names, _) =
-                crate::feature_agents::new_discover_agents(workflow, &self.launcher.cli_agents);
+                crate::features::stages::agents::new_discover_agents(workflow, &self.launcher.cli_agents);
             if !names.contains(name) {
                 return refuse(format!("{name} can't run Discover here"));
             }
@@ -1038,7 +1038,7 @@ impl Gerdr {
                     return json!({ "error": "Say what should change" });
                 }
                 let comments = all.join("\n\n");
-                let sent = crate::doc_review::drafts_comments(&review);
+                let sent = crate::features::stages::doc_review::drafts_comments(&review);
                 self.phone_said(confirm, move |g| {
                     g.send_back_doc(&project, &slug, file, comments, sent);
                 })

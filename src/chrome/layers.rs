@@ -231,7 +231,7 @@ impl<K: PartialEq> RowCache<K> {
             self.text = text;
         }
         let frame = self.frame;
-        let done = crate::shot_images::done();
+        let done = crate::features::stages::shot_images::done();
         let kept = self
             .rows
             .iter()
@@ -242,7 +242,7 @@ impl<K: PartialEq> RowCache<K> {
                 self.rows.retain(|r| r.key != key);
                 self.drawn.set(self.drawn.get() + 1);
                 let px = physical(size, scale);
-                let (buffer, waits) = crate::shot_images::drawing(|| draw(&key));
+                let (buffer, waits) = crate::features::stages::shot_images::drawing(|| draw(&key));
                 Row {
                     buffer,
                     waits,

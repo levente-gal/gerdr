@@ -186,7 +186,7 @@ fn preview_of(path: &Path) -> Result<Vec<DocBlock>, std::io::Error> {
 /// holds. A bad file counts as none: opening the diff says so, and sets it
 /// aside.
 fn own_comments(data: &Path) -> Vec<crate::git::repos::review::Comment> {
-    std::fs::read(data.join(crate::feature_diff::COMMENTS))
+    std::fs::read(data.join(crate::features::stages::code_review::COMMENTS))
         .ok()
         .and_then(|raw| serde_json::from_slice::<crate::git::repos::review::Review>(&raw).ok())
         .map_or_else(Vec::new, |review| review.without_findings().comments)

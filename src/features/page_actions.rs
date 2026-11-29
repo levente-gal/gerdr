@@ -369,7 +369,7 @@ fn manual_order(
     ctx: RowCtx,
     out: &mut Vec<(PageButton, PanelOutcome)>,
 ) {
-    use crate::manual_test::Outcome;
+    use crate::features::stages::manual_test::Outcome;
     if !tries_criteria(feature, stage) {
         return;
     }
@@ -640,7 +640,7 @@ fn writers_page_actions(
         out.push((button(label, style), main));
     }
     if tries_criteria(feature, stage) && ctx.criteria > 0 {
-        use crate::manual_test::Outcome;
+        use crate::features::stages::manual_test::Outcome;
         // What the fix plan, Build or Verify's failures wait for comes first.
         let free = back != Some(Rework::Waits) && round.is_none() && !plan_fixes;
         let style = |next: bool| match free && next {
@@ -716,7 +716,7 @@ fn writers_page_actions(
     }
     if plan_review_open(feature, stage) {
         let suggestions = PanelOutcome::ReviewInPlan;
-        let deciding = crate::feature_plan_review::deciding(feature);
+        let deciding = crate::features::stages::plan_review::deciding(feature);
         if deciding.is_some() && !has(&out, &suggestions) {
             let label = crate::git::worktrees::diff::REVIEW_IN_PLAN;
             out.push((button(label, ButtonStyle::Plain), suggestions));
@@ -868,7 +868,7 @@ fn writers_page_actions(
             let Some(done) = feature.after_done(step) else {
                 continue;
             };
-            if crate::ship_after::after_refusal(feature, step).is_none() {
+            if crate::features::shipping::after::after_refusal(feature, step).is_none() {
                 undos.push((
                     done.at,
                     button("Undo", ButtonStyle::Quiet),

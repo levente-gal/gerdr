@@ -33,7 +33,7 @@ use crate::{
         sandbox_run::{self, SandboxRun},
         setup, store, view,
     },
-    feature_checks::checks_running,
+    features::stages::checks::checks_running,
     features::{Job, PanelOutcome},
     panes::herdr::AgentStatus,
     machines::views::{flipped, own_id},
@@ -1323,7 +1323,7 @@ impl Gerdr {
             for pane in &run.panes {
                 self.close_herdr_pane(pane);
             }
-            let dir = crate::feature_sandbox::sandbox_dir(project, slug);
+            let dir = crate::features::stages::gerdr_sandbox::sandbox_dir(project, slug);
             let spawned = std::thread::Builder::new()
                 .name("sandbox of a feature gone".into())
                 .spawn(move || {

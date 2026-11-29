@@ -42,7 +42,7 @@ fn manual_test_goes_by_its_criteria_when_the_brief_has_some() {
 
 #[test]
 fn manual_tests_buttons_press_what_comes_next() {
-    use crate::{feature::manual::Counts, manual_test::Outcome};
+    use crate::{feature::manual::Counts, features::stages::manual_test::Outcome};
     let f = feature("m", vec![repo("api", true)], 7);
     let ctx = |passed, failed, sent, untested| RowCtx {
         criteria: 3,
@@ -86,7 +86,7 @@ fn manual_tests_buttons_press_what_comes_next() {
 
 #[test]
 fn a_comment_is_done_or_not_and_its_keys_edit_and_delete_it() {
-    use crate::{feature::manual::Counts, manual_test::Outcome};
+    use crate::{feature::manual::Counts, features::stages::manual_test::Outcome};
     let f = feature("m", vec![repo("api", true)], 7);
     let comment = |found| Row {
         id: "C1".into(),
@@ -434,7 +434,7 @@ fn a_search_shows_only_the_criteria_saying_it_open_and_tinted() {
         criteria: rows,
         ..PanelState::default()
     };
-    let mut search = crate::manual_test::Search::default();
+    let mut search = crate::features::stages::manual_test::Search::default();
     search.query.set("CSV");
     let panel = FeaturePanel {
         search: Some(search),
@@ -464,7 +464,7 @@ fn a_search_shows_only_the_criteria_saying_it_open_and_tinted() {
 
 #[test]
 fn a_criterions_card_holds_its_keys_and_buttons() {
-    use crate::{chrome::FindingTag, manual_test::Outcome};
+    use crate::{chrome::FindingTag, features::stages::manual_test::Outcome};
     let f = feature("m", vec![repo("api", true)], 7);
     let row = |found, note: &str| Row {
         open: false,
@@ -624,7 +624,7 @@ fn a_criterions_card_holds_its_keys_and_buttons() {
 
 #[test]
 fn manual_test_goes_on_while_its_fixes_are_made() {
-    use crate::{chrome::FindingTag, manual_test::Outcome};
+    use crate::{chrome::FindingTag, features::stages::manual_test::Outcome};
     let f = feature("m", vec![repo("api", true)], 7);
     assert_eq!(f.current(), Some(Stage::ManualTest));
     let row = |found, sent, made| Row {
@@ -766,7 +766,7 @@ fn manual_test_goes_on_while_its_fixes_are_made() {
 #[test]
 fn an_approved_manual_test_keeps_its_criteria_to_try_more() {
     use crate::chrome::FindingTag;
-    use crate::manual_test::Outcome;
+    use crate::features::stages::manual_test::Outcome;
     let f = feature("m", vec![repo("api", true)], 8);
     assert_eq!(stage_mark(&f, Stage::ManualTest), StageMark::Done);
     let row = |found| Row {
@@ -924,7 +924,7 @@ fn an_approved_manual_test_keeps_its_criteria_to_try_more() {
 
 #[test]
 fn manual_test_back_at_verify_keeps_its_criteria_and_sandbox_to_try_more() {
-    use crate::manual_test::Outcome;
+    use crate::features::stages::manual_test::Outcome;
     let row = |found| Row {
         open: false,
         seen: false,

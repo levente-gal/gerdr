@@ -220,7 +220,7 @@ impl DocFile {
             // Its suggestions are decided only while the page can decide
             // them; else it is a record.
             (DocFile::Suggestions, Some(feature))
-                if !crate::review_cards::can_decide(feature, Stage::PlanReview) =>
+                if !crate::features::stages::review_cards::can_decide(feature, Stage::PlanReview) =>
             {
                 match feature.standing(Stage::PlanReview, |s| docs.written.contains(&s)) {
                     Standing::Open => Standing::Locked(Stage::PlanReview),
@@ -381,7 +381,7 @@ fn suggestions_state(feature: Option<&Feature>) -> String {
     if review.writing {
         return "the final plan is being written from these".into();
     }
-    if crate::plan_doc::frozen(Some(feature)).is_some() {
+    if crate::features::stages::plan_doc::frozen(Some(feature)).is_some() {
         return "only to read".into();
     }
     let open = review.open();
@@ -937,7 +937,7 @@ impl Gerdr {
             base,
             // Laid on the plan once it is read (`place_suggestions`).
             suggestions: (file == DocFile::Suggestions)
-                .then(|| crate::plan_doc::SuggestionsOf::of(Some(feature), None)),
+                .then(|| crate::features::stages::plan_doc::SuggestionsOf::of(Some(feature), None)),
             chat: None,
         };
         Ok((doc, text))
@@ -1323,7 +1323,7 @@ mod tests {
             ..PlanReview::default()
         });
         // Open, and said how they stand, only while the page decides them.
-        let open = crate::review_cards::can_decide(&f, Stage::PlanReview);
+        let open = crate::features::stages::review_cards::can_decide(&f, Stage::PlanReview);
         assert_eq!(file.standing(Some(&f), &docs) == Standing::Open, open);
         let state = file.state(Some(&f), false, &docs, 0);
         match open {

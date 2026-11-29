@@ -33,7 +33,7 @@ use smithay::reexports::calloop::channel;
 
 use crate::{
     Gerdr,
-    agent_tell::Told,
+    features::stages::tell::Told,
     agents,
     ui::confirm::Then,
     panes::desktop::shell_quote,
@@ -45,7 +45,7 @@ use crate::{
         sandbox_run::{self, Elsewhere, SandboxRun},
         store,
     },
-    feature_agents::WatchKey,
+    features::stages::agents::WatchKey,
     panes::herdr::{AgentStatus, Herdr},
     machines::load::{LEAST_BUSY, Load},
     machines::{LinkInfo, LinkState, Machines},
@@ -751,7 +751,7 @@ fn type_line(herdr: &mut Herdr, pane: &str, line: &str) -> Result<(), (String, b
         Err(err) => Err((err.clone(), Herdr::says_no_pane(&err))),
         Ok(info) => {
             if prepare::step(&Ok(info)) != prepare::Step::Busy {
-                return Err((crate::feature_build::AGENT_QUIT.to_owned(), true));
+                return Err((crate::features::stages::build::AGENT_QUIT.to_owned(), true));
             }
             herdr
                 .send_agent_line(pane, line)
@@ -1646,7 +1646,7 @@ impl Gerdr {
                 // answer it. Gone elsewhere, the screen stays theirs.
                 let at_feature = (self.features.panel.as_ref())
                     .is_some_and(|p| p.project == project && p.slug == slug);
-                if crate::feature_agents::asks_first(stage) && at_feature {
+                if crate::features::stages::agents::asks_first(stage) && at_feature {
                     self.show_machine_pane(&pane);
                 }
             }
@@ -1772,7 +1772,7 @@ impl Gerdr {
     /// What the button placing `stage`'s next agent says: none with no
     /// machine to place it on.
     pub(crate) fn place_label(&self, feature: &Feature, stage: Stage) -> Option<String> {
-        let running = stage == Stage::Verify && crate::feature_checks::checks_running(feature);
+        let running = stage == Stage::Verify && crate::features::stages::checks::checks_running(feature);
         // A sandbox's page offers it as long as there is no sandbox. It can be
         // tried again once its stage is done, and has what it's on to say so.
         let over = match stage {
@@ -1803,7 +1803,7 @@ impl Gerdr {
         let Some(feature) = self.feature(project, slug) else {
             return;
         };
-        if stage == Stage::Verify && crate::feature_checks::checks_running(feature) {
+        if stage == Stage::Verify && crate::features::stages::checks::checks_running(feature) {
             return self.show_warning(
                 "Its checks are running: pick their machine once they ended".to_owned(),
             );
@@ -1880,7 +1880,7 @@ impl Gerdr {
         if stage == Stage::Verify {
             let run = feature.verify.as_ref()?;
             let id = run.machine.as_deref()?;
-            if !crate::feature_checks::checks_running(feature) {
+            if !crate::features::stages::checks::checks_running(feature) {
                 return None;
             }
             let name = self.machines.machine_name(id);

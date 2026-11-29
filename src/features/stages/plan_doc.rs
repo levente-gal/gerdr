@@ -15,7 +15,7 @@ use std::path::Path;
 use crate::{
     Gerdr,
     git::diff::{FileDiff, LineKind},
-    doc_review::DocFile,
+    features::stages::doc_review::DocFile,
     feature::{
         Feature, Stage, Status,
         plan_review::{Placed, Source, State, Suggestion, place},
@@ -23,13 +23,13 @@ use crate::{
         review_items::{self, ItemOf},
     },
     git::repos::review::{Comment, Flag, Quoted},
-    review_cards::ItemAct,
+    features::stages::review_cards::ItemAct,
     git::worktrees::diff::{Env, WorktreeDiff},
 };
 
 /// Why the suggestions can't be decided while the final plan is written,
 /// and once Plan review is done: the page's words.
-pub(crate) use crate::review_cards::{SUGGESTIONS_DONE as DONE, SUGGESTIONS_WRITING as WRITING};
+pub(crate) use crate::features::stages::review_cards::{SUGGESTIONS_DONE as DONE, SUGGESTIONS_WRITING as WRITING};
 /// Why they can't be on a feature another machine writes.
 const ELSEWHERE: &str = "This feature is written on another machine: decide on its page there";
 /// Why they can't be on a closed feature.
@@ -113,10 +113,10 @@ pub fn frozen(feature: Option<&Feature>) -> Option<&'static str> {
     if feature.status != Status::Open {
         return Some(CLOSED);
     }
-    if crate::review_cards::can_decide(feature, Stage::PlanReview) {
+    if crate::features::stages::review_cards::can_decide(feature, Stage::PlanReview) {
         return None;
     }
-    Some(crate::review_cards::why_not_decide(feature, Stage::PlanReview).unwrap_or(NOT_NOW))
+    Some(crate::features::stages::review_cards::why_not_decide(feature, Stage::PlanReview).unwrap_or(NOT_NOW))
 }
 
 /// `text` with its first letter a capital: "Not placed in the plan".
@@ -384,7 +384,7 @@ impl Gerdr {
 mod tests {
     use super::*;
     use crate::{
-        doc_review::added_file,
+        features::stages::doc_review::added_file,
         feature::{
             plan_review::{Evidence, Kind, PlanReview},
             review_import::{FindingState, Severity},
@@ -526,7 +526,7 @@ mod tests {
             ..PlanReview::default()
         });
         // Decided only while the page decides them.
-        let open = crate::review_cards::can_decide(&f, Stage::PlanReview);
+        let open = crate::features::stages::review_cards::can_decide(&f, Stage::PlanReview);
         assert_eq!(frozen(Some(&f)).is_none(), open);
         f.plan_review.as_mut().unwrap().writing = true;
         assert_eq!(frozen(Some(&f)), Some(WRITING));

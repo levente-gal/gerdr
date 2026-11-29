@@ -170,7 +170,7 @@ enum Intercepted {
     Machines(crate::machines::panel::Outcome),
     /// The new feature dialog asked for this.
     NewFeature(crate::features::DialogOutcome),
-    FindingDialog(crate::finding_dialog::FindingDialogOutcome),
+    FindingDialog(crate::features::stages::finding_dialog::FindingDialogOutcome),
     /// The name and email dialog asked for this.
     Identity(crate::git::identity::IdentityOutcome),
     /// The dialog connecting a machine asked for this.

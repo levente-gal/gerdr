@@ -36,7 +36,7 @@ use crate::{
         store,
         verify::{self, Begun, CheckRun, Evidence, Files, VerifyRun},
     },
-    feature_checks::not_started,
+    features::stages::checks::not_started,
     features::{Done, Job},
     panes::herdr::Herdr,
     machines::work::{self, open_there, qualified, split_pane},

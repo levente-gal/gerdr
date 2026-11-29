@@ -536,7 +536,7 @@ pub(crate) fn search_hints(search: Option<&Search>) -> Vec<(String, String)> {
         }
         .to_owned()
     };
-    crate::page_text::paired(key_table::hints(SEARCH_KEYS, &ctx, label))
+    crate::features::page_text::paired(key_table::hints(SEARCH_KEYS, &ctx, label))
 }
 
 /// What a key does while a card's note is written (`NOTE_KEYS`): a
@@ -1443,7 +1443,7 @@ impl Gerdr {
             (0, _) => "manual test issues",
             _ => "manual test failures and issues",
         };
-        let again = Some(crate::feature_fix::FixStart::ManualTest { unplanned });
+        let again = Some(crate::features::stages::fix::FixStart::ManualTest { unplanned });
         let started = match unplanned {
             false => self.send_to_build(project, slug, Stage::ManualTest, what, text, again),
             true => {

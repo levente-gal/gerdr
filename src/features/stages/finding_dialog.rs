@@ -97,7 +97,7 @@ pub struct FindingDialog {
     pub shot: Option<bool>,
     /// A comment added on an area selected on the app's page: where, and
     /// its screenshot. It is input as what is typed is: a draft keeps it.
-    pub(crate) pick: Option<Box<crate::criteria_strip::Pick>>,
+    pub(crate) pick: Option<Box<crate::features::stages::criteria_strip::Pick>>,
 }
 
 /// A finding of the user's own, or a comment in the diff, with nothing typed.
@@ -418,7 +418,7 @@ impl Gerdr {
     }
 
     /// Item `id` of kind `of` of `slug`, while its stage is current and its
-    /// items can be decided (for a suggestion, `feature_plan_review::
+    /// items can be decided (for a suggestion, `plan_review::
     /// decidable`); else says why not.
     pub(crate) fn item_to_ask(
         &mut self,
@@ -438,7 +438,7 @@ impl Gerdr {
                 let found = feature.review.as_ref().and_then(|r| r.finding(id));
                 found.cloned().map(Asked::Finding)
             }
-            ItemOf::Suggestion => match crate::feature_plan_review::decidable(feature) {
+            ItemOf::Suggestion => match crate::features::stages::plan_review::decidable(feature) {
                 Ok(review) => review.suggestion(id).cloned().map(Asked::Suggestion),
                 Err(why) => {
                     self.show_warning(why);
@@ -624,7 +624,7 @@ impl Gerdr {
         let Some(feature) = self.feature(project, slug) else {
             return;
         };
-        if let Err(why) = crate::feature_plan_review::decidable(feature) {
+        if let Err(why) = crate::features::stages::plan_review::decidable(feature) {
             return self.show_warning(why);
         }
         let of = ItemOf::Suggestion;

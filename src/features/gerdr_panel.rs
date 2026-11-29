@@ -165,7 +165,7 @@ impl Gerdr {
             .then(|| self.feature(project, slug))
             .flatten()
             .filter(|f| f.status == Status::Open && f.current() == Some(stage))
-            .and_then(crate::feature_plan_review::deciding)
+            .and_then(crate::features::stages::plan_review::deciding)
             .and_then(|r| Some(r.first_open()?.id.clone()));
         let testing = stage == Stage::ManualTest
             && self
@@ -455,7 +455,7 @@ impl Gerdr {
             PanelOutcome::SandboxLan => self.ask_sandbox_lan(&project, &slug),
             PanelOutcome::ShowSandbox => self.show_sandbox_terminals(&project, &slug),
             PanelOutcome::RestartSandbox => {
-                let what = crate::feature_sandbox::StopFor::Restart;
+                let what = crate::features::stages::gerdr_sandbox::StopFor::Restart;
                 self.finish_stop(&project, &slug, what);
             }
             PanelOutcome::ResetSandbox => self.ask_reset_sandbox(&project, &slug),

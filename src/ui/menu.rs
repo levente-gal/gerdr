@@ -311,7 +311,7 @@ pub enum MenuAction {
         tab: crate::chrome::CommandsTab,
     },
     /// Ask before removing what sandboxes of gone features left.
-    AskRemoveSandboxLeftovers(Vec<crate::feature_sandbox::LeftStack>),
+    AskRemoveSandboxLeftovers(Vec<crate::features::stages::gerdr_sandbox::LeftStack>),
     /// Read the project files again, after one was edited by hand.
     ReloadProjects,
     /// Join project `id`, open in another gerdr, here (see
@@ -570,7 +570,7 @@ impl Gerdr {
             MenuAction::NewTerminal => self.run_action(Action::NewTerminal),
             MenuAction::UndoLiveHooks(changed) => self.undo_live_hooks(&changed),
             MenuAction::ReviewDoc(project, slug, stage) => {
-                let file = crate::doc_review::DocFile::Stage(stage);
+                let file = crate::features::stages::doc_review::DocFile::Stage(stage);
                 self.open_doc_tab(&project, &slug, file);
             }
             MenuAction::FeatureOutcome(outcome) => {

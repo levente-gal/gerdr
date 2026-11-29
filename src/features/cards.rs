@@ -99,8 +99,8 @@ fn agent_card_at(
         Some(back) => back.waits_on_you(),
         None if current && state.agent_read => false,
         None if current => {
-            let run = crate::feature_agents::as_read(feature, stage, run);
-            crate::feature_agents::waits_on_you(&run, stage, state.agent_status)
+            let run = crate::features::stages::agents::as_read(feature, stage, run);
+            crate::features::stages::agents::waits_on_you(&run, stage, state.agent_status)
         }
         None => run.waits_to_send(),
     };

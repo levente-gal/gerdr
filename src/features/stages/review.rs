@@ -6,7 +6,7 @@
 //! the feature's diff too.
 //!
 //! Verify passing starts the reviewer, an agent other than Build's (see
-//! `feature_agents::pick_reviewer`). Once it is done, its findings are read
+//! `agents::pick_reviewer`). Once it is done, its findings are read
 //! in against the code Verify passed: code that changed since sends the
 //! feature back. A review with no finding that holds up marks AI review
 //! done; else its gate waits for the user to decide each one, then to send
@@ -29,9 +29,9 @@ use crate::{
         review_import::{self, AiReview, CodeRead, Decision, Finding, FindingState, SinceReview},
         store,
     },
-    feature_agents::Stamp,
-    feature_diff::{COMMENTS, decide_first},
-    feature_fix::FixStart,
+    features::stages::agents::Stamp,
+    features::stages::code_review::{COMMENTS, decide_first},
+    features::stages::fix::FixStart,
     features::{CardNote, Done, plural},
     ui::menu::MenuAction,
     git::repos::review,
@@ -1192,11 +1192,11 @@ impl Gerdr {
             .find(|name| !dir.join(name).exists())
             .unwrap_or_default();
         // Its agent names the criteria its fixes change, from these.
-        let mut criteria = crate::manual_test::criteria_in(&data);
+        let mut criteria = crate::features::stages::manual_test::criteria_in(&data);
         criteria.extend(feature::manual::comment_criteria(feature.manual.as_ref()));
         let criteria = feature::manual::criteria_block(&criteria);
         let text = format!("{text}{criteria}");
-        match crate::feature_agents::write_prompt(&data, &name, &text) {
+        match crate::features::stages::agents::write_prompt(&data, &name, &text) {
             Ok(path) => Some(path),
             Err(why) => {
                 tracing::warn!("{why}");
@@ -1240,7 +1240,7 @@ impl Gerdr {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::prompts;
+    use crate::features::prompts;
     use crate::{
         feature::review_import::{Raw, Severity},
         features::tests::{feature, repo},
@@ -1355,7 +1355,7 @@ mod tests {
             "- r1-2 (high, api/src/a.rs:3): dismissed. Dismissed because: by design"
         );
         assert_eq!(v["review.open"], "- r1-3 (high, api/src/a.rs:3): open");
-        let mut all = crate::feature_agents::vars(
+        let mut all = crate::features::stages::agents::vars(
             &reviewed(),
             &crate::feature::PerProject::all("Acme".to_owned()),
             std::path::Path::new("/d"),
@@ -1382,7 +1382,7 @@ mod tests {
         );
         assert!(v["review.diffs"].contains("web, in"));
         assert_eq!(v["review.unchanged"], "api");
-        let mut all = crate::feature_agents::vars(
+        let mut all = crate::features::stages::agents::vars(
             &f,
             &crate::feature::PerProject::all("Acme".to_owned()),
             std::path::Path::new("/d"),

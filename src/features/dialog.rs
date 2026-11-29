@@ -465,7 +465,7 @@ impl NewFeatureDialog {
                     pull.number, key.1
                 ));
             };
-            picks.push(crate::pr_review::Pick {
+            picks.push(crate::features::pr::review::Pick {
                 project: key.0.clone(),
                 repo: key.1.clone(),
                 main: found.main.clone(),

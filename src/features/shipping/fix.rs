@@ -105,7 +105,7 @@ impl Gerdr {
             ("ship.bases", bases),
             ("ship.plan", plan.to_owned()),
         ];
-        let task = crate::feature_agents::OwnTask {
+        let task = crate::features::stages::agents::OwnTask {
             template: "ship-fix",
             dirs: Vec::new(),
             vars: vars.into_iter().map(|(k, v)| (k.to_owned(), v)).collect(),
@@ -150,7 +150,7 @@ impl Gerdr {
             self.save_feature(project, slug);
         }
         let text = hook_text(&title, why, log);
-        let again = Some(crate::feature_fix::FixStart::ShipProblem { planning });
+        let again = Some(crate::features::stages::fix::FixStart::ShipProblem { planning });
         let started = match planning {
             true => self.send_to_build(project, slug, Stage::Ship, WHAT, text, again),
             false => {

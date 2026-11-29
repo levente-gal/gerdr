@@ -557,7 +557,7 @@ impl Gerdr {
                 if !run.opened
                     && let Some(evidence) = remote.open_checks(&feature, at, &mut run, &begun, &tx)
                 {
-                    let evidence = crate::feature_build::write_evidence(&feature, &data, evidence);
+                    let evidence = crate::features::stages::build::write_evidence(&feature, &data, evidence);
                     return Done::Verified {
                         project,
                         slug,
@@ -656,7 +656,7 @@ impl Gerdr {
             if let Some(remote) = &there {
                 remote.after_checks(&feature, &begun, &mut evidence);
             }
-            let evidence = crate::feature_build::write_evidence(&feature, &data, evidence);
+            let evidence = crate::features::stages::build::write_evidence(&feature, &data, evidence);
             Done::Verified {
                 project,
                 slug,
@@ -696,7 +696,7 @@ impl Gerdr {
                 project,
                 slug,
                 n: run.n,
-                evidence: crate::feature_build::write_evidence(&feature, &data, evidence),
+                evidence: crate::features::stages::build::write_evidence(&feature, &data, evidence),
             }
         });
     }

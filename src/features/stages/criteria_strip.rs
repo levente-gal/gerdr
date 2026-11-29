@@ -59,7 +59,7 @@ use crate::{
     },
     features::{PanelOutcome, criterion_buttons, criterion_details, marks_criteria},
     ui::key_table::{self, Binding},
-    manual_test::{Outcome, Row},
+    features::stages::manual_test::{Outcome, Row},
     ui::text_field::TextField,
     ui::tooltip::Tooltip,
 };
@@ -186,7 +186,7 @@ fn origin(url: &str) -> Option<String> {
 fn sandbox_page(url: &str, set: Option<&str>) -> bool {
     match set.and_then(origin) {
         Some(set) => origin(url).is_some_and(|at| at == set),
-        None => crate::feature_sandbox::is_local_page(url),
+        None => crate::features::stages::gerdr_sandbox::is_local_page(url),
     }
 }
 
@@ -1339,7 +1339,7 @@ impl Gerdr {
         .kept(&dir);
         // One open on something else keeps what it holds as its draft.
         if self.features.finding_dialog.is_some() {
-            self.apply_finding_dialog(crate::finding_dialog::FindingDialogOutcome::Cancel);
+            self.apply_finding_dialog(crate::features::stages::finding_dialog::FindingDialogOutcome::Cancel);
         }
         self.ask_add_comment(&project, &slug);
         if let Some(dialog) = (self.features.finding_dialog.as_mut())

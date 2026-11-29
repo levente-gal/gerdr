@@ -31,8 +31,8 @@ use crate::{
     ai_work::AgentKind,
     chat::{DiffSide, Item, Source, ToolOut, mode, model, model_menu},
     feature::{Feature, Stage, Status, layout, setup, store},
-    feature_agents::{self, Gate},
-    feature_workspace::feature_on,
+    features::stages::agents::{self, Gate},
+    features::workspace::feature_on,
     panes::herdr::{self, AgentInfo, AgentStatus, Herdr, WorkspaceInfo},
     inbox::sources,
     agents::integrations::{self, ModelSwitch},
@@ -556,9 +556,9 @@ fn pane_models(
     let Some(kind) = kind.filter(|k| integrations::caps(*k).model.typed()) else {
         return [json!([]), Value::Null, Value::Null];
     };
-    let read: Vec<crate::stage_models::Offer> = (read.as_array().into_iter().flatten())
+    let read: Vec<crate::features::stages::models::Offer> = (read.as_array().into_iter().flatten())
         .filter_map(|o| {
-            Some(crate::stage_models::Offer {
+            Some(crate::features::stages::models::Offer {
                 id: o["id"].as_str()?.to_owned(),
                 name: o["name"].as_str()?.to_owned(),
             })
@@ -1199,7 +1199,7 @@ fn summary(
         .collect();
     // shortcut: no manual test counts here (they need the criteria read),
     // so a Manual test gate isn't shown; read them if that one is missed.
-    let waits = feature_agents::gate_of(f, |_| None).map(|(stage, since, kind)| {
+    let waits = agents::gate_of(f, |_| None).map(|(stage, since, kind)| {
         let gate = Gate {
             project: project.id.clone(),
             slug: f.slug.clone(),

@@ -384,7 +384,7 @@ impl Gerdr {
         };
         let own = (self.project.clone()).and_then(|project| {
             let all = self.features.all.get(&project)?;
-            let slug = crate::feature_workspace::feature_on(all, &dir)?
+            let slug = crate::features::workspace::feature_on(all, &dir)?
                 .slug
                 .clone();
             Some((project, slug))

@@ -547,9 +547,9 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let svg = br##"<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20"><rect width="40" height="20" fill="#3080c0"/></svg>"##;
         let files: [(&str, &[u8]); 4] = [
-            ("a.JPG", include_bytes!("../assets/test-pictures/a.jpg")),
-            ("a.gif", include_bytes!("../assets/test-pictures/a.gif")),
-            ("a.webp", include_bytes!("../assets/test-pictures/a.webp")),
+            ("a.JPG", include_bytes!("../../../assets/test-pictures/a.jpg")),
+            ("a.gif", include_bytes!("../../../assets/test-pictures/a.gif")),
+            ("a.webp", include_bytes!("../../../assets/test-pictures/a.webp")),
             ("a.svg", svg),
         ];
         for (name, data) in files {

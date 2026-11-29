@@ -1,4 +1,4 @@
-//! The dialog asking for a finding's text (see `crate::finding_dialog`):
+//! The dialog asking for a finding's text (see `crate::features::stages::finding_dialog`):
 //! why it is dismissed, its fix and the user's comment, or a comment of the
 //! user's own. Its fields hold lines, wrapped to the field.
 

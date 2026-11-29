@@ -24,7 +24,7 @@ use std::{
 use crate::{
     Gerdr,
     feature::Status,
-    feature_sandbox,
+    features::stages::gerdr_sandbox,
     machines::remote_sandbox::{Missing, Relay, relay_script, start_relay_on},
     sys::port_holder,
 };
@@ -95,7 +95,7 @@ impl LanOpen {
         self.taken.retain(|port, text| {
             let kept = ports.contains(port);
             if !kept {
-                crate::problems::forget(feature_sandbox::PROBLEMS, text);
+                crate::problems::forget(gerdr_sandbox::PROBLEMS, text);
             }
             kept
         });
@@ -108,7 +108,7 @@ impl LanOpen {
                 Ok(relay) => {
                     self.relays.insert(port, relay);
                     if let Some(text) = self.taken.remove(&port) {
-                        crate::problems::forget(feature_sandbox::PROBLEMS, &text);
+                        crate::problems::forget(gerdr_sandbox::PROBLEMS, &text);
                     }
                 }
                 Err(err) => {
@@ -128,7 +128,7 @@ impl LanOpen {
 impl Drop for LanOpen {
     fn drop(&mut self) {
         for text in self.taken.values() {
-            crate::problems::forget(feature_sandbox::PROBLEMS, text);
+            crate::problems::forget(gerdr_sandbox::PROBLEMS, text);
         }
     }
 }
@@ -164,7 +164,7 @@ fn relay_into(ip: Ipv4Addr, holder: i32, port: u16, missing: Missing) -> io::Res
     start_relay_on(vec![listener], port, command, missing)
 }
 
-impl crate::feature_build::BuildState {
+impl crate::features::stages::build::BuildState {
     /// The sandbox of feature `slug` is open on the network: how it stands.
     pub(crate) fn lan_seen(&self, project: &str, slug: &str) -> Option<LanSeen> {
         let key = (project.to_owned(), slug.to_owned());
@@ -301,7 +301,7 @@ impl Gerdr {
             open.missing.0.load(std::sync::atomic::Ordering::Relaxed) && !open.said_missing;
         open.said_missing |= missing;
         for (_, text) in newly {
-            crate::problems::report(feature_sandbox::PROBLEMS, text.clone());
+            crate::problems::report(gerdr_sandbox::PROBLEMS, text.clone());
             self.show_warning(text);
         }
         if missing {
@@ -416,7 +416,7 @@ mod tests {
 
     #[test]
     fn build_state_says_how_an_open_sandbox_stands() {
-        let mut build = crate::feature_build::BuildState::default();
+        let mut build = crate::features::stages::build::BuildState::default();
         assert_eq!(build.lan_seen("p", "s"), None);
         let open = LanOpen {
             title: "T".into(),

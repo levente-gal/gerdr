@@ -64,7 +64,7 @@ impl Gerdr {
         let viewer = self.overlays.shot_viewer.as_ref()?;
         let path = viewer.shots.get(viewer.at)?.clone();
         Some(chrome::ShotViewerView {
-            size: crate::shot_images::size(&path),
+            size: crate::features::stages::shot_images::size(&path),
             path,
             title: viewer.title.clone(),
             at: viewer.at,
