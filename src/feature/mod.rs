@@ -53,6 +53,7 @@ pub mod sandbox_run;
 pub mod setup;
 pub mod ship;
 pub mod skills;
+pub mod stage_facts;
 pub mod store;
 pub mod suggest;
 pub mod verify;
@@ -1304,16 +1305,7 @@ impl Feature {
     /// `artifacts::outputs`): a stage's own file, or the code review's
     /// comments.
     pub fn has_output(&self, stage: Stage, wrote: impl Fn(Stage) -> bool) -> bool {
-        wrote(stage)
-            || match stage {
-                Stage::Discover | Stage::Plan | Stage::Build => false,
-                Stage::PlanReview => self.plan_review.as_ref().is_some_and(|r| r.stamp.is_some()),
-                Stage::Verify => self.verify.is_some(),
-                Stage::AiReview => self.review.is_some(),
-                Stage::CodeReview => !self.viewed.is_empty(),
-                Stage::ManualTest => self.manual.is_some(),
-                Stage::Ship => !self.shipping.is_empty(),
-            }
+        wrote(stage) || stage.facts().record.is_some_and(|r| self.holds(r))
     }
 
     /// The later stage that keeps done `stage` from being reopened: the
@@ -1390,17 +1382,8 @@ impl Feature {
         if stage <= Stage::CodeReview {
             self.comment_fixes.clear();
         }
-        match stage {
-            Stage::Discover | Stage::Plan | Stage::Build => {}
-            Stage::PlanReview => self.plan_review = None,
-            Stage::Verify => self.verify = None,
-            Stage::AiReview => self.review = None,
-            Stage::CodeReview => self.viewed = viewed::Viewed::default(),
-            Stage::ManualTest => self.manual = None,
-            Stage::Ship => {
-                self.shipping = Shipping::default();
-                self.ship_plan = ShipPlan::default();
-            }
+        if let Some(record) = stage.facts().record {
+            self.forget(record);
         }
         self.log(now, format!("{} started over", stage.label()));
         true

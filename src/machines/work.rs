@@ -824,12 +824,6 @@ pub(crate) fn open_there(
     Ok((pane, terminal, info))
 }
 
-/// Whether what `stage` runs can go on another machine: its agent, for Verify
-/// its checks, for Manual test its sandbox.
-pub fn takes_a_place(stage: Stage) -> bool {
-    matches!(stage, Stage::Verify | Stage::ManualTest) || feature::agents::needs(stage).is_some()
-}
-
 /// Where a stage's next agent runs.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Placed {
@@ -1715,7 +1709,7 @@ impl Gerdr {
                 // answer it. Gone elsewhere, the screen stays theirs.
                 let at_feature = (self.features.panel.as_ref())
                     .is_some_and(|p| p.project == project && p.slug == slug);
-                if crate::features::stages::agents::asks_first(stage) && at_feature {
+                if stage.facts().asks_first && at_feature {
                     self.show_machine_pane(&pane);
                 }
             }
@@ -1849,7 +1843,7 @@ impl Gerdr {
             Stage::ManualTest => feature.sandbox.is_some(),
             _ => feature.is_done(stage),
         };
-        if feature.status != Status::Open || !takes_a_place(stage) || over || running {
+        if feature.status != Status::Open || !stage.facts().placed || over || running {
             return None;
         }
         let picked = feature.stage_machines.contains_key(&stage);

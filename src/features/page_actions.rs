@@ -769,7 +769,7 @@ fn writers_page_actions(
     }
     out.extend(sandbox_actions(feature, stage, ctx));
     // The review pages' are with their own, above.
-    if can_add_comment(feature, stage) && !is_review_stage(stage) {
+    if can_add_comment(feature, stage) && !stage.facts().reviews {
         // Manual test's is a row of its own, not a note on a criterion.
         let label = match stage {
             Stage::ManualTest => "Add issue\u{2026}",

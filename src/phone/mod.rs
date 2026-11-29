@@ -1336,20 +1336,20 @@ fn feature_page(project: &str, slug: &str, stage: Option<usize>) -> Reply {
     Reply::json(&page)
 }
 
-/// A stage's files, the one to read first first. Those a fix round or a
-/// merge writes go with Build's and Ship's.
-fn stage_files(stage: Stage) -> &'static [&'static str] {
-    match stage {
-        Stage::Discover => &["brief.md", "decisions.md", "idea.md"],
-        Stage::Plan => &["plan.md"],
-        Stage::PlanReview => &["plan-final.md"],
-        Stage::Build => &["build.md", "fix-plan.md"],
-        Stage::Verify => &["evidence.md", "fix-plan.md"],
-        Stage::AiReview => &["fix-plan.md"],
-        Stage::ManualTest => &["evidence.md", "fix-plan.md"],
-        Stage::CodeReview => &["fix-plan.md"],
+/// A stage's pages, the one to read first first: its own files' (as its
+/// start over archives them), then what else goes with it. Those a fix
+/// round or a merge writes go with the stages that ask for one.
+fn stage_files(stage: Stage) -> Vec<&'static str> {
+    let fix_plan = crate::feature::fix_round::FILE;
+    let also: &[&str] = match stage {
+        Stage::Discover => &["decisions.md", "idea.md"],
+        Stage::Plan | Stage::PlanReview => &[],
+        Stage::Build | Stage::Verify | Stage::AiReview | Stage::CodeReview => &[fix_plan],
+        Stage::ManualTest => &[crate::feature::verify::EVIDENCE, fix_plan],
         Stage::Ship => &["summary.md"],
-    }
+    };
+    let own = stage.facts().files().filter(|n| n.ends_with(".md"));
+    own.chain(also.iter().copied()).collect()
 }
 
 /// The stage file `name` goes with, if any: research's with Discover's,

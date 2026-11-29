@@ -65,10 +65,10 @@ fn start_over_body(stage: Stage, live: bool) -> String {
     let file = artifacts::name(stage).unwrap_or("Its file");
     let mut body = match stage {
         Stage::Discover | Stage::Plan => format!("{file} moves to the archive folder."),
-        Stage::PlanReview => {
-            "Its suggestions and decisions are forgotten and its files move to the archive folder."
-                .to_owned()
-        }
+        Stage::PlanReview => format!(
+            "Its suggestions and decisions are forgotten and {file} and {} move to the archive folder.",
+            feature::plan_review::FILE
+        ),
         Stage::Build => format!("{file} moves to the archive folder. Its commits stay."),
         Stage::Verify => format!(
             "Its run is forgotten and {} moves to the archive folder.",
@@ -364,5 +364,12 @@ mod tests {
         );
         assert!(start_over_body(Stage::Build, false).contains("Its commits stay"));
         assert!(start_over_body(Stage::Ship, false).contains("stay open on GitHub"));
+        // It names each file the start over archives.
+        for stage in Stage::ALL {
+            let body = start_over_body(stage, false);
+            for file in stage.facts().files() {
+                assert!(body.contains(file), "{stage:?} doesn't name {file}: {body}");
+            }
+        }
     }
 }

@@ -379,7 +379,7 @@ fn prompt_kind(name: &str) -> Prompt {
     };
     // The longest first: `plan-review-1` isn't Plan's.
     let mut stages: Vec<(Stage, String)> = (Stage::ALL.into_iter())
-        .map(|stage| (stage, stage_key(stage)))
+        .map(|stage| (stage, stage.key()))
         .collect();
     stages.sort_by_key(|(_, key)| std::cmp::Reverse(key.len()));
     for (stage, key) in stages {
@@ -418,11 +418,6 @@ fn number(text: &str) -> Option<u32> {
         true => text.parse().ok(),
         false => None,
     }
-}
-
-/// `stage` as the names of its files have it: `ai-review`.
-fn stage_key(stage: Stage) -> String {
-    value(&stage).as_str().unwrap_or_default().to_owned()
 }
 
 /// A file of `prompts/`.

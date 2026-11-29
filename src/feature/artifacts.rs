@@ -27,7 +27,7 @@ use super::Stage;
 
 /// The file `stage` writes, if any: `brief.md`, `plan.md`.
 pub fn name(stage: Stage) -> Option<&'static str> {
-    super::agents::needs(stage)?.artifact
+    stage.facts().file()
 }
 
 /// Where `stage`'s file is, under feature data dir `dir`.
@@ -160,19 +160,6 @@ fn archive_slot(archive: &Path, name: &str) -> PathBuf {
         .unwrap_or_else(|| archive.join(name))
 }
 
-/// The files of `stage` a start over moves away, by name, under feature
-/// data dir `dir`: its own, Verify's evidence, its review comments.
-fn stage_files(stage: Stage) -> Vec<&'static str> {
-    let mut files: Vec<&'static str> = name(stage).into_iter().collect();
-    if stage == Stage::Verify {
-        files.push(super::verify::EVIDENCE);
-    }
-    if stage == Stage::PlanReview {
-        files.push(super::plan_review::FILE);
-    }
-    files
-}
-
 /// Move what `stage` made into the archive of feature data dir `dir`, and
 /// drop the copies kept of it. Returns the live files moved and where to,
 /// relative to `dir`, its own file first. A failure says why, and puts back
@@ -183,7 +170,7 @@ pub fn archive_stage(dir: &Path, stage: Stage) -> Result<Vec<(String, String)>, 
     let comments = comments
         .file_name()
         .map(|n| n.to_string_lossy().into_owned());
-    let files = (stage_files(stage).into_iter().map(str::to_owned)).chain(comments);
+    let files = (stage.facts().files().map(str::to_owned)).chain(comments);
     let there: Vec<String> = files.filter(|name| dir.join(name).is_file()).collect();
     if there.is_empty() {
         drop_kept(dir, stage);

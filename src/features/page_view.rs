@@ -95,7 +95,7 @@ pub(super) fn stage_page(
             sections.extend(round_cards(feature, stage, state, actions, now));
         }
         // So does the review they came from, or the plan's last.
-        if is_review_stage(stage) && review_kept(feature, stage) {
+        if stage.facts().reviews && review_kept(feature, stage) {
             sections.extend(review_page_sections(feature, stage, mark, state, actions));
         }
         // And the comments, whose fixes this came back for.
@@ -946,15 +946,6 @@ pub(super) fn fold_tip(page: &chrome::StagePage, i: usize) -> Option<String> {
     };
     let verb = if open { "Open" } else { "Fold" };
     Some(format!("{verb} {what} ({key})"))
-}
-
-/// The kind of item `stage`'s page has as cards: Plan review's
-/// suggestions, else findings.
-pub(super) fn stage_items(stage: Stage) -> ItemOf {
-    match stage {
-        Stage::PlanReview => ItemOf::Suggestion,
-        _ => ItemOf::Finding,
-    }
 }
 
 /// The key opening the feature tab's `⋯` menu (Shift+F10 and the Menu key

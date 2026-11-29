@@ -550,7 +550,7 @@ fn parse(raw: &[u8]) -> Parsed {
 
 /// `stage` as the index keeps it: `ai-review`.
 pub fn stage_name(stage: Stage) -> String {
-    name_of(&stage)
+    stage.key()
 }
 
 /// The stage named `name` in the index.

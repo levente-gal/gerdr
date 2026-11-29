@@ -1594,7 +1594,7 @@ impl Gerdr {
     /// detail: its stage, how many features choose their own, and a button
     /// naming its machine, which goes to the next.
     fn placement_content(&self) -> Content {
-        use crate::{machines::load::LEAST_BUSY, machines::work::takes_a_place};
+        use crate::machines::load::LEAST_BUSY;
         let project = self
             .project
             .as_deref()
@@ -1614,7 +1614,7 @@ impl Gerdr {
             (self.machines.links.get(name)).is_some_and(|l| matches!(l.state, LinkState::Up(_)))
         };
         let (mut runs, mut presses) = (Vec::new(), Vec::new());
-        for stage in Stage::ALL.into_iter().filter(|s| takes_a_place(*s)) {
+        for stage in Stage::ALL.into_iter().filter(|s| s.facts().placed) {
             let (label, dot) = match project.workflow.machines.get(&stage).map(String::as_str) {
                 None => ("Runs here".to_owned(), Dot::Done),
                 Some(LEAST_BUSY) => ("Least busy".to_owned(), Dot::Done),

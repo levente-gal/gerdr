@@ -20,11 +20,6 @@ use crate::{
     features::stages::review_cards::{card_group, card_tag, page_card},
 };
 
-/// Whether `stage` is a review stage whose page this lays out.
-pub(super) fn is_review_stage(stage: Stage) -> bool {
-    matches!(stage, Stage::AiReview | Stage::PlanReview)
-}
-
 /// Whether `stage`'s review of `feature` has been read: its items are
 /// there to show.
 pub(super) fn review_read(feature: &Feature, stage: Stage) -> bool {
@@ -92,7 +87,7 @@ fn item_sections(
     state: &PanelState,
     actions: &[(PageButton, PanelOutcome)],
 ) -> Vec<PageSection> {
-    let w = words(stage_items(stage));
+    let w = words(stage.facts().items);
     let cards = review_cards(feature, stage, notes_of(state.probe));
     if cards.is_empty() {
         return vec![lines(w.heading, review_empty(feature, stage))];
@@ -182,7 +177,7 @@ fn item_sections(
 /// What the items' line says while there are no cards: not written yet, none,
 /// or how many of each stand where (AI review's kept in earlier reviews).
 fn review_empty(feature: &Feature, stage: Stage) -> Vec<CheckLine> {
-    let w = words(stage_items(stage));
+    let w = words(stage.facts().items);
     if !review_read(feature, stage) {
         return vec![line("not written yet", CheckTone::Note)];
     }
@@ -220,7 +215,7 @@ fn review_notes(
     mark: StageMark,
     state: &PanelState,
 ) -> Vec<CheckLine> {
-    let w = words(stage_items(stage));
+    let w = words(stage.facts().items);
     let mut notes = Vec::new();
     match mark {
         StageMark::Later => notes.push(line(
@@ -299,10 +294,10 @@ pub(super) fn review_page_actions(
     feature: &Feature,
     stage: Stage,
 ) -> Vec<(PageButton, PanelOutcome)> {
-    if !is_review_stage(stage) {
+    if !stage.facts().reviews {
         return Vec::new();
     }
-    let w = words_in(stage_items(stage), feature.posts_review());
+    let w = words_in(stage.facts().items, feature.posts_review());
     let button = |label: &str, on: bool| PageButton {
         label: label.to_owned(),
         style: match on {

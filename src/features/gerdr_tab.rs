@@ -652,7 +652,7 @@ impl Gerdr {
                     .panel
                     .as_ref()?
                     .page_stage(self.features.panel_feature()?);
-                let w = words(stage_items(stage));
+                let w = words(stage.facts().items);
                 let text = match tag.word()? {
                     "yours" => format!("Go to your first {}", w.item),
                     word => format!("Go to the first {word} {}", w.item),

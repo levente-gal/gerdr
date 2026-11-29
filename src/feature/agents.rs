@@ -90,36 +90,7 @@ pub fn run_needs(feature: &super::Feature, stage: Stage) -> Option<Needs> {
 
 /// What `stage` needs of its agent; `None` for a stage no agent runs.
 pub fn needs(stage: Stage) -> Option<Needs> {
-    match stage {
-        Stage::Discover => Some(Needs {
-            read_only: false,
-            artifact: Some("brief.md"),
-            template: "discover",
-        }),
-        Stage::Plan => Some(Needs {
-            read_only: true,
-            artifact: Some("plan.md"),
-            template: "plan",
-        }),
-        // Its own file is the final plan: what is reviewed, approved and
-        // read by Build. `run_needs` says what its reviewer writes first.
-        Stage::PlanReview => Some(Needs {
-            read_only: true,
-            artifact: Some(FINAL_PLAN),
-            template: "plan-final",
-        }),
-        Stage::Build => Some(Needs {
-            read_only: false,
-            artifact: Some("build.md"),
-            template: "build",
-        }),
-        Stage::AiReview => Some(Needs {
-            read_only: true,
-            artifact: Some(super::review_import::REVIEW),
-            template: "ai-review",
-        }),
-        _ => None,
-    }
+    stage.facts().agent
 }
 
 /// The shell command that opens `base` (an `[agents]` command such as

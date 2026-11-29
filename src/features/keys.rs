@@ -1449,7 +1449,9 @@ pub(super) fn chain<'a>() -> &'a [Link<'a>] {
                     "Ctrl+Shift+W",
                     "pick the machine the stage's next agent or check run goes on",
                     |t| {
-                        takes_a_place(t.stage)
+                        t.stage
+                            .facts()
+                            .placed
                             .then_some(TabKey::Out(PanelOutcome::CycleMachine(t.stage)))
                     }
                 ),
@@ -1787,7 +1789,7 @@ impl Footer<'_, '_> {
                 TabArea::Stages => "stages",
                 TabArea::Repos => "repositories",
                 TabArea::Findings if !t.ships.is_empty() => "steps",
-                TabArea::Findings if !t.cards.is_empty() => words(stage_items(t.stage)).items,
+                TabArea::Findings if !t.cards.is_empty() => words(t.stage.facts().items).items,
                 TabArea::Findings if !t.checks.is_empty() => "checks",
                 TabArea::Findings => "criteria",
             }
@@ -2132,7 +2134,7 @@ fn page_hints(f: &Footer, choices: AgentChoices) -> Vec<(String, String)> {
         }
         TabArea::Findings => {
             let (on, item, note) = (t.on(), t.item(), t.note());
-            let w = words(item.map_or(stage_items(stage), Item::of));
+            let w = words(item.map_or(stage.facts().items, Item::of));
             // Named by the card with the keyboard: Build's and Code review's
             // are comments.
             let noun = match on {
@@ -2171,7 +2173,7 @@ fn page_hints(f: &Footer, choices: AgentChoices) -> Vec<(String, String)> {
                 h.extend(item_hints(i, page, panel.armed.is_some()));
             }
             // Off a reviewer's card, `c` adds a comment of the user's own.
-            let own = words(stage_items(stage)).add_own.to_lowercase();
+            let own = words(stage.facts().items).add_own.to_lowercase();
             h.extend(f.says("c", &own, |k| {
                 decides && note.is_none() && *k == TabKey::Out(O::AddComment)
             }));
@@ -2193,7 +2195,7 @@ fn page_hints(f: &Footer, choices: AgentChoices) -> Vec<(String, String)> {
                 TabKey::Out(o) => f.said(o),
                 _ => String::new(),
             }));
-            let all = words(stage_items(stage)).want_all.to_lowercase();
+            let all = words(stage.facts().items).want_all.to_lowercase();
             h.extend(f.says("Shift+F", &all, |k| matches!(k, TabKey::Out(_))));
             h.extend(f.sends());
             h.extend(f.manual_gate());
@@ -2214,7 +2216,7 @@ fn page_hints(f: &Footer, choices: AgentChoices) -> Vec<(String, String)> {
             }
             h.extend(f.said_key("Ctrl+Enter", |o| matches!(o, O::ApproveDoc(_))));
             if can_decide(feature, stage) {
-                let own = words(stage_items(stage)).add_own.to_lowercase();
+                let own = words(stage.facts().items).add_own.to_lowercase();
                 h.extend(f.says("c", &own, is(TabKey::Out(O::AddComment))));
             }
             let current = feature.current() == Some(stage);

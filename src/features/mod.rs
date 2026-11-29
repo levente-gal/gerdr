@@ -109,9 +109,7 @@ use self::{ship_page::*, status_lines::*};
 
 use keys::{AgentChoices, keys_page, ship_keys, submit_key, tab_hints};
 
-use review_page::{
-    is_review_stage, review_kept, review_page_actions, review_page_sections, want_all_outcome,
-};
+use review_page::{review_kept, review_page_actions, review_page_sections, want_all_outcome};
 
 use crate::feature::manual::Verdict;
 use crate::features::stages::manual_test::Row;
@@ -120,7 +118,6 @@ pub(crate) use crate::features::stages::review_cards::{
     card_key, card_tag, item_buttons, item_card, item_hints, items, items_count, next_open_card,
     note_actions, offers_fix_all, outcome_note, review_cards, why_not_decide,
 };
-use crate::machines::work::takes_a_place;
 use crate::{
     Gerdr,
     agents::icons::AgentIcon,

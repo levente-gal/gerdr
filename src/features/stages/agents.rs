@@ -1063,14 +1063,6 @@ fn next_chip(chips: &[AgentChip]) -> Option<&AgentChip> {
         .find(|c| !c.off && !c.lit)
 }
 
-/// `stage` as file names have it: `discover`, `ai-review`.
-fn stage_key(stage: Stage) -> String {
-    serde_json::to_value(stage)
-        .ok()
-        .and_then(|v| v.as_str().map(str::to_owned))
-        .unwrap_or_else(|| stage.label().to_lowercase())
-}
-
 /// The values the stage templates are rendered with. `names` holds the
 /// projects' names (`Store::names`): the home one, and each link's.
 pub(crate) fn vars(
@@ -2148,7 +2140,7 @@ impl Gerdr {
     /// ask them something, so they can answer at once. Its pane is none yet
     /// on another machine (`machine_started` shows it).
     fn show_agent_asking(&mut self, project: &str, slug: &str, stage: Stage) {
-        if !asks_first(stage) {
+        if !stage.facts().asks_first {
             return;
         }
         let pane = (self.feature(project, slug)).and_then(|f| f.runs.get(&stage)?.pane.clone());
@@ -2610,7 +2602,7 @@ impl Gerdr {
                 None => text,
             },
         };
-        let prompt = match write_prompt(&data, &format!("{}-{n}.md", stage_key(stage)), &text) {
+        let prompt = match write_prompt(&data, &format!("{}-{n}.md", stage.key()), &text) {
             Ok(prompt) => prompt,
             Err(why) => {
                 tracing::warn!("{why}");
@@ -3630,7 +3622,7 @@ impl Gerdr {
         let data = store::dir(None, project, slug);
         let comments = with_edits_told(comments, &data, stage);
         let back = run.sent_back + 1;
-        let name = format!("{}-{}-back-{back}.md", stage_key(stage), run.n);
+        let name = format!("{}-{}-back-{back}.md", stage.key(), run.n);
         let alive = run.pane.as_deref().is_some_and(|p| self.pane_there(p));
         let mut sent = Err(String::from(crate::features::stages::build::TAB_GONE));
         if alive {
@@ -3752,12 +3744,6 @@ fn held_text(agent: &str, stage: Stage, title: &str) -> String {
         "{agent} is open on {} of \u{201c}{title}\u{201d}: send the prompt once the checks end",
         stage.label()
     )
-}
-
-/// Whether `stage`'s agent starts by asking the user something, and waits:
-/// Discover's first message is its question (`assets/prompts/discover.md`).
-pub(crate) fn asks_first(stage: Stage) -> bool {
-    stage == Stage::Discover
 }
 
 /// What gerdr says of `agent` started on `stage`, with `model` if picked, its
@@ -4796,7 +4782,7 @@ mod tests {
         assert!(v["repos"].contains("- web: /work/.features/bulk/web (context only)"));
         let text = prompts::render_builtin("plan", &v).unwrap();
         assert!(text.contains("Feature a") && text.contains("Acme"));
-        assert_eq!(stage_key(Stage::AiReview), "ai-review");
+        assert_eq!(Stage::AiReview.key(), "ai-review");
         // An own agent is told where the feature is and to wait.
         let mut v = v;
         v.insert("stage".into(), "Plan".into());

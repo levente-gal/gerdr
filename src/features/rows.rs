@@ -235,23 +235,20 @@ impl RowCtx {
 }
 
 /// Why `by` locks the stage before it in `feature`, as a page or a tab
-/// says it: "Plan has plan.md".
+/// says it: "Plan has plan.md". What it records says first; else it is its
+/// file, as `Feature::has_output` goes: its own, or the code review's
+/// comments.
 pub(crate) fn lock_why(feature: &Feature, by: Stage) -> String {
     let label = by.label();
     if feature.is_done(by) {
         return format!("{label} is done");
     }
-    match by {
-        Stage::Verify => format!("{label} has a run"),
-        Stage::AiReview => format!("{label} has its review"),
-        Stage::CodeReview => format!("{label} has viewed files or comments"),
-        Stage::ManualTest => format!("{label} has results"),
-        Stage::Ship => format!("{label} has pull requests"),
-        _ => {
-            let name = crate::feature::artifacts::name(by).unwrap_or("its file");
-            format!("{label} has {name}")
-        }
-    }
+    let facts = by.facts();
+    let what = match facts.record.filter(|r| feature.holds(*r)) {
+        Some(record) => record.noun(),
+        None => facts.file().unwrap_or("comments"),
+    };
+    format!("{label} has {what}")
 }
 
 /// What Enter (or the row's button) does on `row` of `feature`.
