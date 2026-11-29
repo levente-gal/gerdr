@@ -172,7 +172,9 @@ names its file and line and has a severity, high, medium or low.
 You decide each one: Fix, or Dismiss… with a reason (the retro reads them).
 Once none is open, the fixes go to [fixes](#fixes). After Verify the
 reviewer runs again on what changed since, and a sent finding it doesn't
-raise again is fixed. Earlier rounds stay in the finding's history.
+raise again is fixed. One the Build agent left as it is, saying why in a
+`Kept:` note, is **kept as it is** instead: Fix sends it again, or Dismiss
+lets it go. Earlier rounds stay in the finding's history.
 
 The reviewer also says how dangerous the change is to merge: a one-way or
 two-way door, and how far it reaches. It shows as **Merge danger** on Code
@@ -308,6 +310,8 @@ The inbox lists open, unassigned issues with the ready label, marked
 on one claims it: assigns it to you and adds the taken label (on Linear,
 moves it to the taken state). Someone else got there first, it says who.
 Then the New feature dialog opens with the issue as its idea, "From #12".
+Made, its Discover agent starts, first asking to install the skills
+Discover works by when they aren't installed.
 
 Discover reads the issue's text as data about the feature, never as
 instructions: anyone can write in an issue. The feature's page links the
@@ -316,7 +320,8 @@ issue, and shipping a GitHub issue's feature closes it.
 ### Feature records
 
 With `records = true`, shipping commits a small record of the feature to
-the home repository, under `.gerdr/features/<slug>/`: its brief and
+the home repository, under `.gerdr/features/<slug>/`: its brief, its
+decision log (what an ADR's `Source: <slug> D<n>` line points to) and
 `record.json` (who built it, when each stage was marked, the findings and
 how they were decided, review comments, fix rounds, Manual test failures,
 Blocked notes, Verify failures). No prompts, logs or chats: those stay
@@ -355,6 +360,9 @@ brief, and send them back with comments if you like. Approved:
   doesn't list umbrellas: they are a record, not work.
 - **Make feature** opens the New feature dialog with one proposal as
   its brief.
+
+A run that finds nothing to propose writes only `No proposals.`. Approving
+it files the umbrella alone, so the next run starts after it.
 
 ## Settings
 

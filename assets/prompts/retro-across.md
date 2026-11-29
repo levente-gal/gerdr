@@ -40,7 +40,9 @@ In each proposal's Evidence, name every feature it comes from with its ids:
 
 {{> proposal}}
 
-If nothing repeats, say so in the chat and write no file.
+If nothing repeats, say so in the chat and write only the line
+`No proposals.` to {{proposal.path}}: approving it still files the
+umbrella issue, so the next run starts after this one.
 
 When you're done, say in a few lines what you propose, and tell the user to
 review it from the Features menu (Review retro across features).

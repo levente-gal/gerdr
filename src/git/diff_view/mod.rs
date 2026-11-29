@@ -109,12 +109,13 @@ fn finding_state_word(flag: &review::Flag) -> Option<&'static str> {
         (_, FindingState::Open) => None,
         (_, FindingState::Fix) => Some(words.wanted),
         (_, FindingState::Dismissed) => Some(words.refused),
-        (ItemOf::Suggestion, FindingState::Sent | FindingState::Fixed) => None,
+        (ItemOf::Suggestion, FindingState::Sent | FindingState::Fixed | FindingState::Kept) => None,
         (ItemOf::Finding, FindingState::Sent) => Some(crate::feature::review_import::sent_word(
             flag.made,
             flag.planning,
         )),
         (ItemOf::Finding, FindingState::Fixed) => Some("fixed"),
+        (ItemOf::Finding, FindingState::Kept) => Some("kept as it is"),
         (_, FindingState::Posted) => Some("on GitHub"),
     }
 }
@@ -3256,6 +3257,13 @@ impl DiffView {
                 vec![
                     keyed(B::FixFinding, chord(DiffKey::Fix)),
                     keyed(B::ReopenFinding, chord(DiffKey::Delete)),
+                ]
+            }
+            // Kept by Build as it is: the user can send it again or let it go.
+            FindingState::Kept => {
+                vec![
+                    keyed(B::FixFinding, chord(DiffKey::Fix)),
+                    keyed(B::DismissFinding, chord(DiffKey::Delete)),
                 ]
             }
             FindingState::Sent | FindingState::Fixed | FindingState::Posted => Vec::new(),

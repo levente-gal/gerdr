@@ -541,6 +541,9 @@ fn umbrella(run: &Run, filed: &[(String, String)]) -> (String, String) {
     for (key, title) in filed {
         body.push_str(&format!("- {key} {title}\n"));
     }
+    if filed.is_empty() && run.features_made.is_empty() {
+        body.push_str("- none: it proposed nothing\n");
+    }
     if !run.features_made.is_empty() {
         body.push_str("\nMade features by whoever ran it:\n");
         for slug in run.features_made.values() {
@@ -806,6 +809,19 @@ impl Gerdr {
             return self.run_feature(id);
         };
         let n = found.len();
+        // Nothing proposed: its umbrella alone says what it read, so the
+        // next run starts after it.
+        if n == 0 {
+            return self.ask_or(
+                format!("File the {} umbrella issue?", run.what().to_lowercase()),
+                "Its agent proposes nothing. The umbrella issue says what the run read, so the \
+                 next one starts after it."
+                    .to_owned(),
+                None,
+                "File umbrella",
+                crate::ui::confirm::Then::FileRun(id),
+            );
+        }
         let issues = proposals::issues(n);
         self.ask_or(
             format!("File {issues} for the team?"),
@@ -827,6 +843,9 @@ impl Gerdr {
             self.show_warning("Its agent hasn't written the proposals yet".into());
             return None;
         };
+        if text.trim() == proposals::NONE {
+            return Some(Vec::new());
+        }
         match proposals::parse(&text) {
             Ok(found) => Some(found),
             Err(lacks) => {
@@ -1098,6 +1117,12 @@ mod tests {
         assert!(title.starts_with("Retro across features 2026-"), "{title}");
         assert!(body.contains("- dark-mode\n- csv\n"), "{body}");
         assert!(body.contains("- #20 A lint\n"), "{body}");
+        // Proposing nothing, its umbrella still says what it read.
+        let (_, none) = umbrella(&run, &[]);
+        assert!(
+            none.contains("- csv\n\nIssues:\n- none: it proposed nothing\n"),
+            "{none}"
+        );
         assert!(!run.done() && !run.locked());
         // Filed in part, it waits for the rest, its proposals kept as they are.
         let part = Run {

@@ -143,7 +143,19 @@ impl Gerdr {
                 return self.show_error(format!("Couldn't keep what it is for: {err}"));
             }
         }
-        self.start_stage_agent(&project, &slug, Stage::Discover, false);
+        // Started on its own: asked first where its skills aren't here.
+        let set = (self.feature(&project, &slug))
+            .map(|f| self.projects.workflows(f, |w| w.skills.clone()).home)
+            .unwrap_or_default();
+        let wanted = feature::skills::wanted(&set, &self.settings.skills, Stage::Discover);
+        let without = crate::ui::confirm::Then::StartStage {
+            project: project.clone(),
+            slug: slug.clone(),
+            stage: Stage::Discover,
+        };
+        if !self.ask_skills(&wanted, "Discover stage", without) {
+            self.start_stage_agent(&project, &slug, Stage::Discover, false);
+        }
     }
 }
 

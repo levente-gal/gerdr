@@ -628,9 +628,10 @@ impl Gerdr {
         let (rested, told) = (watch.rest.elapsed(), watch.told);
         let done = u32::try_from(round.items.len() - left.len()).unwrap_or(u32::MAX);
         // AI review's page says which of its findings are made by now.
+        let kept = fix_round::kept(&log, round.n, &round.items);
         let made = (self.feature_mut(project, slug))
             .and_then(|f| f.review.as_mut())
-            .is_some_and(|review| fix_round::mark_made(review, round, &left));
+            .is_some_and(|review| fix_round::mark_made(review, round, &left, &kept));
         if made {
             self.feature_findings_changed(project, slug);
         }

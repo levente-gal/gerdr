@@ -14,6 +14,10 @@ pub const SECTIONS: [&str; 5] = [
     "Evidence",
 ];
 
+/// The whole proposals file of a run that proposes nothing: kept so its
+/// umbrella issue can still be filed.
+pub const NONE: &str = "No proposals.";
+
 /// `n` issues, said: "1 issue", "3 issues".
 pub fn issues(n: usize) -> String {
     match n {

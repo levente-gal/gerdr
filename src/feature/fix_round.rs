@@ -820,8 +820,14 @@ pub fn findings_back(review: &mut AiReview, ids: &[String]) {
 
 /// Mark the findings `round` was sent as `left` says: a finding's fix is made
 /// once every item naming it is ticked, and `items` gives each one at least
-/// one. Says whether any changed.
-pub fn mark_made(review: &mut AiReview, round: &FixRound, left: &[String]) -> bool {
+/// one; made by changing nothing when every item naming it is in `kept`. Says
+/// whether any changed.
+pub fn mark_made(
+    review: &mut AiReview,
+    round: &FixRound,
+    left: &[String],
+    kept: &[String],
+) -> bool {
     let GiveBack::Findings { ids, .. } = &round.give_back else {
         return false;
     };
@@ -833,10 +839,48 @@ pub fn mark_made(review: &mut AiReview, round: &FixRound, left: &[String]) -> bo
         let id = &finding.id;
         let mut named = round.items.iter().filter(|item| names(item, id)).peekable();
         let made = named.peek().is_some() && !named.any(|item| left.contains(item));
-        changed |= finding.made != made;
+        // Kept only when no item naming it changed anything.
+        let unchanged = made
+            && (round.items.iter())
+                .filter(|i| names(i, id))
+                .all(|i| kept.contains(i));
+        changed |= (finding.made, finding.kept) != (made, unchanged);
         finding.made = made;
+        finding.kept = unchanged;
     }
     changed
+}
+
+/// Round `n`'s items of `items` the agent ticked in build log `log` with a
+/// note saying `Kept:`: it changed nothing for them, and says why.
+pub fn kept(log: &str, n: u32, items: &[String]) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let mut at: Option<&String> = None;
+    for line in artifacts::lines_under(log, &heading(n)) {
+        if let Some(mark) = artifacts::checkbox(&line) {
+            let rest = (artifacts::list_item(&line))
+                .and_then(|l| l.strip_prefix(mark))
+                .unwrap_or_default()
+                .trim();
+            at = (artifacts::ticked(mark))
+                .then(|| items.iter().find(|i| is_item(rest, i)))
+                .flatten();
+            if rest.contains("Kept:")
+                && let Some(item) = at
+            {
+                out.push(item.clone());
+                at = None;
+            }
+            continue;
+        }
+        let note = line.trim_start_matches(['-', '*', ' ']);
+        if note.starts_with("Kept:")
+            && let Some(item) = at.take()
+        {
+            out.push(item.clone());
+        }
+    }
+    out
 }
 
 /// Mark Manual test's failures `round` was sent in `test` as `left` says,
@@ -1310,6 +1354,17 @@ mod tests {
     }
 
     #[test]
+    fn a_fix_ticked_with_a_kept_note_changed_nothing() {
+        let items: Vec<String> = vec!["r1-1: a".into(), "r1-2: b".into(), "r1-3: c".into()];
+        let log = "# T\n\n## Fix round 1\n\n- [x] r1-1: a\n  - Fix: done.\n\
+                   - [x] r1-2: b\n  - Kept: the line is meant.\n- [ ] r1-3: c\n  - Kept: no.\n";
+        assert_eq!(kept(log, 1, &items), ["r1-2: b"]);
+        // On its box's own line too.
+        let inline = "## Fix round 1\n\n- [x] r1-1: a. Kept: right as it is.\n";
+        assert_eq!(kept(inline, 1, &items), ["r1-1: a"]);
+    }
+
+    #[test]
     fn items_go_in_their_rounds_section_once_and_keep_their_ticks() {
         let items: Vec<String> = vec!["r1-1: a".into(), "r1-2: b".into()];
         let log = "# T\n\n## Milestones\n\n- [x] One\n";
@@ -1452,17 +1507,22 @@ mod tests {
                 .map(|f| f.id.clone())
                 .collect()
         };
-        assert!(!mark_made(&mut review, &round, &items));
+        assert!(!mark_made(&mut review, &round, &items, &[]));
         assert!(made(&review).is_empty());
         // One item of two for r1-2, the only one for r1-1.
-        assert!(mark_made(&mut review, &round, &items[1..]));
+        assert!(mark_made(&mut review, &round, &items[1..], &[]));
         assert_eq!(made(&review), ["r1-1"]);
         // As it was: nothing to save.
-        assert!(!mark_made(&mut review, &round, &items[1..]));
-        assert!(mark_made(&mut review, &round, &[]));
+        assert!(!mark_made(&mut review, &round, &items[1..], &[]));
+        assert!(mark_made(&mut review, &round, &[], &[]));
         assert_eq!(made(&review), ["r1-1", "r1-2", "r1-3"]);
+        // Made by changing nothing, said so.
+        assert!(mark_made(&mut review, &round, &[], &items[..1]));
+        assert!(review.findings.iter().filter(|f| f.kept).count() == 1);
+        assert!(mark_made(&mut review, &round, &[], &[]));
+        assert!(review.findings.iter().all(|f| !f.kept));
         // A box unticked again takes it back.
-        assert!(mark_made(&mut review, &round, &items[2..]));
+        assert!(mark_made(&mut review, &round, &items[2..], &[]));
         assert_eq!(made(&review), ["r1-1", "r1-2"]);
         // Past Build, the word goes whatever the flag says.
         review.findings[0].state = FindingState::Fixed;
@@ -1472,7 +1532,7 @@ mod tests {
             give_back: GiveBack::Nothing,
             ..round
         };
-        assert!(!mark_made(&mut review, &other, &items));
+        assert!(!mark_made(&mut review, &other, &items, &[]));
     }
 
     #[test]

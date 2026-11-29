@@ -44,7 +44,9 @@ Your job: find what is wrong with the change before a person reviews it.
      decision (D2).
    - Standards: is it built the way this code is meant to be built? Hold
      it to the guidance files, `CODING_STANDARDS.md` or `CONTRIBUTING.md`
-     where there, the glossary's terms and the decision records. Look for
+     where there, the glossary's terms and the decision records. A
+     decision record's last line `Source: <feature> D<n>` is gerdr's link
+     to the decision it records: it belongs there. Look for
      bugs, security holes, data loss and broken error handling, and for
      code that will be hard to change: the same logic copied, a module that
      only passes calls on, a test that only repeats the code.

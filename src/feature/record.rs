@@ -174,7 +174,7 @@ pub fn shipped(file: &Path) -> Option<u64> {
 }
 
 /// The files of `feature`'s record, by their path from the repository's
-/// top folder: its record and its brief.
+/// top folder: its record, its brief and its decision log.
 pub fn files(feature: &Feature, data: &Path, author: &str, now: u64) -> Vec<(String, Vec<u8>)> {
     let dir = format!("{DIR}/{}", feature.slug);
     let record = build(feature, data, author, now);
@@ -184,6 +184,11 @@ pub fn files(feature: &Feature, data: &Path, author: &str, now: u64) -> Vec<(Str
     let brief = artifacts::path(data, Stage::Discover).and_then(|p| std::fs::read(p).ok());
     if let Some(brief) = brief {
         files.push((format!("{dir}/brief.md"), brief));
+    }
+    // What an ADR's `Source: <slug> D<n>` line points to.
+    let decisions = artifacts::DECISIONS;
+    if let Ok(log) = std::fs::read(data.join(decisions)) {
+        files.push((format!("{dir}/{decisions}"), log));
     }
     files
 }
@@ -311,6 +316,11 @@ mod tests {
                 ".gerdr/features/dark/record.json",
                 ".gerdr/features/dark/brief.md"
             ]
+        );
+        std::fs::write(data.join(artifacts::DECISIONS), "## D1: Dark\n").unwrap();
+        assert_eq!(
+            names(&f).last().map(String::as_str),
+            Some(".gerdr/features/dark/decisions.md")
         );
     }
 

@@ -109,7 +109,8 @@ How to work, every time:
    all of them in one go: do not stop between them. Each has a box under
    `## {{fixes.section}}` in {{artifact.path}}: tick it (`- [x] …`) with a
    short note once it is committed. Some may be made already: check, and
-   tick those. Do not add them under `## Milestones`, and do not start a new
+   tick those. One that needs no change, the code being right as it is:
+   tick it with a note that starts `Kept:` and says why. Do not add them under `## Milestones`, and do not start a new
    milestone. Stop only once every one is ticked. Do not skip, delete or
    weaken a check to do it, and run only the tests of what you change, with
    those of every use of a signature, field or name you change, and the

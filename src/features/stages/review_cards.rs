@@ -695,6 +695,7 @@ fn finding_card(f: &ReviewFinding, multi: bool, w: &Words) -> FindingCard {
         FindingState::Fix => w.wanted.to_owned(),
         FindingState::Sent => review_import::sent_word(f.made, false).to_owned(),
         FindingState::Fixed => "fixed".to_owned(),
+        FindingState::Kept => "kept as it is".to_owned(),
         FindingState::Dismissed => format!("dismissed: {}", f.reason),
         FindingState::Posted => "on GitHub".to_owned(),
     };

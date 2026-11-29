@@ -201,6 +201,7 @@ fn review_empty(feature: &Feature, stage: Stage) -> Vec<CheckLine> {
             CheckTone::Note,
         ),
         (FindingState::Fixed, "fixed", CheckTone::Ready),
+        (FindingState::Kept, "kept as it is", CheckTone::Note),
         (FindingState::Dismissed, "dismissed", CheckTone::Note),
     ];
     (states.into_iter())

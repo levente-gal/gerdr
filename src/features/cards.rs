@@ -1583,6 +1583,7 @@ pub(super) fn asked_now(
             let found = review.find(id)?;
             Some(match found.state {
                 FindingState::Fixed => line("fixed", CheckTone::Ready),
+                FindingState::Kept => line("kept as it is", CheckTone::Note),
                 FindingState::Dismissed => line("dismissed", CheckTone::Note),
                 FindingState::Sent if found.fix_made() => line("fix made", CheckTone::Ready),
                 FindingState::Sent if open => line(sent_now(round), CheckTone::Note),

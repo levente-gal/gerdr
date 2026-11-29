@@ -135,6 +135,13 @@ pub enum Then {
     StartRun(crate::features::project_run::RunKind),
     /// Start a shipped feature's retro without the skills it works by.
     StartRetro { project: String, slug: String },
+    /// Start this stage's agent of this project's feature without the
+    /// skills it works by.
+    StartStage {
+        project: String,
+        slug: String,
+        stage: crate::feature::Stage,
+    },
     /// Install the skills a run works by, by these lines.
     InstallSkills(Vec<String>),
     /// Submit this project's pull request review to GitHub as `event` (see
@@ -272,6 +279,7 @@ impl Then {
                 | Then::RunFeature(_)
                 | Then::StartRun(_)
                 | Then::StartRetro { .. }
+                | Then::StartStage { .. }
                 | Then::InstallSkills(_)
                 | Then::SubmitReview { .. }
                 | Then::PushPr { .. }
@@ -936,6 +944,11 @@ impl Gerdr {
             Then::RunFeature(id) => self.run_feature(id),
             Then::StartRun(kind) => self.start_run_without_skills(kind),
             Then::StartRetro { project, slug } => self.start_retro(&project, &slug, None),
+            Then::StartStage {
+                project,
+                slug,
+                stage,
+            } => self.start_stage_agent_now(&project, &slug, stage, false),
             Then::InstallSkills(lines) => self.type_install_lines(lines),
             Then::SubmitReview {
                 project,

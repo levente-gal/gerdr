@@ -1544,6 +1544,7 @@ pub(super) fn round_count(round: &ReviewRound) -> String {
     };
     [
         (count(&[FindingState::Fixed]), "fixed"),
+        (count(&[FindingState::Kept]), "kept as it is"),
         (count(&[FindingState::Sent]), "raised again"),
         (count(&[FindingState::Dismissed]), "dismissed"),
         (

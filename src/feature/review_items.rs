@@ -229,7 +229,7 @@ pub fn rank(yours: bool, severity: Severity) -> (bool, Severity) {
 /// why it does nothing.
 pub fn want_key(of: ItemOf, standing: Standing) -> Result<Decision, &'static str> {
     match (of, standing) {
-        (_, Standing::Open | Standing::Dismissed) => Ok(Decision::Fix),
+        (_, Standing::Open | Standing::Dismissed | Standing::Kept) => Ok(Decision::Fix),
         (_, Standing::Fix) => Ok(Decision::Reopen),
         (ItemOf::Finding, Standing::Sent) => Err(SENT),
         (ItemOf::Finding, Standing::Fixed) => Err(FIXED),
@@ -243,7 +243,7 @@ pub fn want_key(of: ItemOf, standing: Standing) -> Result<Decision, &'static str
 /// to undecided (from refused); else why it does nothing.
 pub fn refuse_key(of: ItemOf, standing: Standing) -> Result<Option<Decision>, &'static str> {
     match (of, standing) {
-        (_, Standing::Open | Standing::Fix) => Ok(None),
+        (_, Standing::Open | Standing::Fix | Standing::Kept) => Ok(None),
         (_, Standing::Dismissed) => Ok(Some(Decision::Reopen)),
         (ItemOf::Finding, Standing::Sent) => Err(SENT),
         (ItemOf::Finding, Standing::Fixed) => Err(FIXED),
@@ -256,7 +256,7 @@ pub fn refuse_key(of: ItemOf, standing: Standing) -> Result<Option<Decision>, &'
 /// commented on: undecided or wanted; else why not.
 pub fn editable(of: ItemOf, id: &str, standing: Standing) -> Result<(), String> {
     match (of, standing) {
-        (_, Standing::Open | Standing::Fix) => Ok(()),
+        (_, Standing::Open | Standing::Fix | Standing::Kept) => Ok(()),
         (ItemOf::Finding, Standing::Dismissed) => {
             Err(format!("{id} is dismissed: reopen it first"))
         }

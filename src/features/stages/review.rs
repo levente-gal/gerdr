@@ -1076,6 +1076,7 @@ impl Gerdr {
                 if finding.state == FindingState::Fix {
                     finding.state = FindingState::Sent;
                     finding.made = false;
+                    finding.kept = false;
                 }
             }
         }

@@ -99,6 +99,9 @@ pub enum FindingState {
     Sent,
     /// Sent, and the next review didn't raise it again.
     Fixed,
+    /// Sent, and the Build agent changed nothing for it, saying why in its
+    /// build log (`Kept:`); the next review didn't raise it again.
+    Kept,
     /// The user dismissed it (`Finding::reason` says why).
     Dismissed,
     /// It went to GitHub as a comment of a review the user submitted, of
@@ -152,6 +155,10 @@ pub struct Finding {
     /// means nothing unless `state` is `Sent` (see `fix_made`).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub made: bool,
+    /// Made, as `made`, by changing nothing: the agent's note on its box
+    /// says `Kept:` and why. Cleared with `made`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub kept: bool,
     /// The review run that raised it last.
     pub run: u32,
     /// Its file (and line) is in the diff it was read against.
@@ -725,7 +732,10 @@ pub fn import(
         // or fixed; one sent and not raised again is fixed.
         |f, raised| {
             f.state = match (f.state, raised) {
-                (FindingState::Sent | FindingState::Fixed, true) => FindingState::Open,
+                (FindingState::Sent | FindingState::Fixed | FindingState::Kept, true) => {
+                    FindingState::Open
+                }
+                (FindingState::Sent, false) if f.kept => FindingState::Kept,
                 (FindingState::Sent, false) => {
                     fixed += 1;
                     FindingState::Fixed
@@ -736,7 +746,10 @@ pub fn import(
     );
     for f in &mut kept {
         if f.state == FindingState::Sent && !merged.raised.contains(&f.id) {
-            f.state = FindingState::Fixed;
+            f.state = match f.kept {
+                true => FindingState::Kept,
+                false => FindingState::Fixed,
+            };
         }
     }
     if !kept.is_empty() {
@@ -776,7 +789,7 @@ pub fn decide(review: &mut AiReview, id: &str, decision: &Decision) -> Result<St
         }
         (_, S::Fixed) => Err(format!("{id} is fixed already")),
         (_, S::Posted) => Err(format!("{id} is on GitHub already")),
-        (Decision::Fix, S::Open | S::Dismissed) => {
+        (Decision::Fix, S::Open | S::Dismissed | S::Kept) => {
             f.state = S::Fix;
             f.reason.clear();
             Ok("to fix".into())
@@ -785,13 +798,13 @@ pub fn decide(review: &mut AiReview, id: &str, decision: &Decision) -> Result<St
         (Decision::Fix | Decision::Reopen, S::Sent) => {
             Err(format!("{id} is being fixed: the next review checks it"))
         }
-        (Decision::Dismiss(why), S::Open | S::Fix | S::Sent) => {
+        (Decision::Dismiss(why), S::Open | S::Fix | S::Sent | S::Kept) => {
             f.state = S::Dismissed;
             f.reason = clean(why, true);
             Ok(format!("dismissed: {}", f.reason))
         }
         (Decision::Dismiss(_), S::Dismissed) => Err(format!("{id} is dismissed already")),
-        (Decision::Reopen, S::Fix | S::Dismissed) => {
+        (Decision::Reopen, S::Fix | S::Dismissed | S::Kept) => {
             f.state = S::Open;
             f.reason.clear();
             Ok("reopened".into())
@@ -1743,6 +1756,26 @@ mod tests {
         let review: AiReview = serde_json::from_str(r#"{"n": 1}"#).unwrap();
         assert!(review.rounds.is_empty());
         assert!(!serde_json::to_string(&review).unwrap().contains("rounds"));
+    }
+
+    #[test]
+    fn a_sent_finding_kept_as_it_is_and_not_raised_again_is_kept() {
+        let mut review = AiReview::default();
+        import(
+            &mut review,
+            1,
+            vec![raw(None, "src/a.rs", None, "one")],
+            &repos(),
+            &diff(),
+        );
+        let f = &mut review.findings[0];
+        (f.state, f.made, f.kept) = (FindingState::Sent, true, true);
+        import(&mut review, 2, Vec::new(), &repos(), &diff());
+        let f = review.finding("r1-1").unwrap();
+        assert_eq!(f.state, FindingState::Kept);
+        assert!(!f.state.holds_up());
+        // The user can still send it to be fixed.
+        assert!(decide(&mut review, "r1-1", &Decision::Fix).is_ok());
     }
 
     #[test]

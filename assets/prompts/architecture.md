@@ -31,7 +31,9 @@ decision in `docs/adr/`, name the ADR and say why it no longer holds.
 
 {{> proposal}}
 
-If you find nothing worth changing, say so in the chat and write no file.
+If you find nothing worth changing, say so in the chat and write only the line
+`No proposals.` to {{proposal.path}}: approving it still files the
+umbrella issue, so the next run starts after this one.
 
 When you're done, say in a few lines what you propose, and tell the user to
 review it from the Features menu (Review architecture proposals).
