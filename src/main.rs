@@ -621,7 +621,7 @@ impl Tab {
         // A file's tab comes back on its file (`doc`): its layout holds
         // nothing to start.
         if let Some(review) = self.review() {
-            let doc = review.wd.doc.as_ref()?;
+            let doc = review.wd.doc()?;
             return Some(TabRecord {
                 herdr_tab: None,
                 layout: SavedNode::Leaf(SavedLeaf::App {
@@ -5785,7 +5785,7 @@ impl Gerdr {
             .iter()
             .map(|tab| {
                 // A feature's file's tab, by what it shows.
-                if let Some(doc) = tab.review().and_then(|r| r.wd.doc.as_ref()) {
+                if let Some(doc) = tab.review().and_then(|r| r.wd.doc()) {
                     return TabView {
                         title: doc.tab_title().into(),
                         ..TabView::default()

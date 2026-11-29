@@ -273,7 +273,7 @@ pub fn mode_switch(file: DocFile, mode: DocMode, wide: bool) -> Option<ModeSwitc
 fn page_marks(tab: &ReviewTab) -> (Option<usize>, Vec<(usize, String)>) {
     let lines = &tab.doc.lines;
     let caret = (tab.wd.diff.cursor_line()).and_then(|line| doc_page::pick_block(lines, line));
-    let comments = match tab.wd.doc.as_ref().is_some_and(DocOf::only_read) {
+    let comments = match tab.wd.doc().is_some_and(DocOf::only_read) {
         true => Vec::new(),
         false => tab.wd.diff.comment_lines(),
     };
@@ -341,7 +341,7 @@ impl Gerdr {
         let Some(tab) = self.review_tab() else {
             return self.inline_review_view();
         };
-        let file = tab.wd.doc.as_ref()?.file;
+        let file = tab.wd.doc()?.file;
         let mut view = tab.wd.repos_view(self.doc_env(tab.mode));
         let wide = self.doc_wide();
         view.flat = true;
@@ -365,7 +365,7 @@ impl Gerdr {
             self.doc_review_read();
             // What it says it is locked by is the latest there is.
             if let Some((project, slug)) = (self.review_tab())
-                .and_then(|r| r.wd.doc.as_ref())
+                .and_then(|r| r.wd.doc())
                 .map(|d| (d.project.clone(), d.slug.clone()))
             {
                 self.probe_feature(&project, &slug);
@@ -386,7 +386,7 @@ impl Gerdr {
         let page = chrome::repos_layout(&view, self.content_rect()).page;
         let review = self.review_tab_mut()?;
         review.page = page;
-        let doc = review.wd.doc.as_ref()?;
+        let doc = review.wd.doc()?;
         let text = doc.text.as_deref().ok_or("The file can't be read");
         let dir = doc.path.parent().map(Path::to_path_buf);
         review.doc.set_text(text, dir.as_deref());
@@ -415,7 +415,7 @@ impl Gerdr {
         let Some(tab) = self.review_tab() else {
             return;
         };
-        if let Some(doc) = &tab.wd.doc {
+        if let Some(doc) = tab.wd.doc() {
             self.set_doc_mode(tab.mode.next(doc.file, self.doc_wide()));
         }
     }
@@ -539,7 +539,7 @@ impl Gerdr {
     pub(crate) fn doc_tab_in(&self, w: usize, file: DocFile) -> Option<usize> {
         let tabs = &self.workspaces.get(w)?.tabs;
         tabs.iter().position(|tab| {
-            let doc = tab.review().and_then(|r| r.wd.doc.as_ref());
+            let doc = tab.review().and_then(|r| r.wd.doc());
             doc.is_some_and(|doc| doc.file == file)
         })
     }
@@ -638,7 +638,7 @@ impl Gerdr {
         let ids: Vec<u64> = (ws.tabs.iter())
             .filter(|tab| {
                 tab.review().is_some_and(|r| {
-                    r.wd.diff.editing.is_none() && r.wd.doc.as_ref().is_some_and(|d| done(d.file))
+                    r.wd.diff.editing.is_none() && r.wd.doc().is_some_and(|d| done(d.file))
                 })
             })
             .map(|tab| tab.id)

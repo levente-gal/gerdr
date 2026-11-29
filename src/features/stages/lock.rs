@@ -294,7 +294,7 @@ impl Gerdr {
         let is_it = |d: &DocOf| d.project == project && d.slug == slug && d.file.stage() == stage;
         let tabs = self.workspaces.iter_mut().flat_map(|ws| &mut ws.tabs);
         for wd in tabs.filter_map(|tab| tab.review_mut()).map(|r| &mut r.wd) {
-            if wd.doc.as_ref().is_some_and(is_it) {
+            if wd.doc().is_some_and(is_it) {
                 wd.diff.review = Review::default();
                 wd.diff.review_dirty = false;
             }
@@ -304,7 +304,7 @@ impl Gerdr {
         };
         let here: Vec<usize> = (ws.tabs.iter().enumerate())
             .filter(|(_, tab)| {
-                let doc = tab.review().and_then(|r| r.wd.doc.as_ref());
+                let doc = tab.review().and_then(|r| r.wd.doc());
                 doc.is_some_and(is_it)
             })
             .map(|(idx, _)| idx)

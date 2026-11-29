@@ -1024,7 +1024,7 @@ impl Gerdr {
             return;
         }
         // A commit's diff closes with the panel it was opened over.
-        let commit = self.wd().is_some_and(|wd| wd.commit.is_some());
+        let commit = self.wd().is_some_and(|wd| wd.commit().is_some());
         if self.wd().is_some() {
             self.close_worktree_diff();
             if !commit {

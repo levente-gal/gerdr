@@ -696,7 +696,7 @@ impl Gerdr {
         let selected = self.selected_review_card();
         let env = self.worktree_env();
         let open = self.wd_mut().filter(|wd| {
-            (wd.feature.as_ref()).is_some_and(|fe| fe.project == project && fe.slug == slug)
+            (wd.feature()).is_some_and(|fe| fe.project == project && fe.slug == slug)
         });
         let (done, own) = if let Some(wd) = open {
             let mut own = wd.diff.review.without_findings().comments;
@@ -784,7 +784,7 @@ impl Gerdr {
     pub(crate) fn show_diff_note(&mut self, project: &str, slug: &str, c: review::Comment) {
         self.open_feature_diff(project, slug, None);
         let sent = self.sent_notes(project, slug);
-        if let Some(fe) = (self.wd_mut().and_then(|wd| wd.feature.as_mut()))
+        if let Some(fe) = (self.wd_mut().and_then(|wd| wd.feature_mut()))
             .filter(|fe| fe.project == project && fe.slug == slug)
         {
             fe.sent_notes = sent;
@@ -871,7 +871,7 @@ impl Gerdr {
             Ok(format!("You added comment {added}"))
         });
         if done {
-            if let Some(fe) = (self.wd_mut().and_then(|wd| wd.feature.as_mut()))
+            if let Some(fe) = (self.wd_mut().and_then(|wd| wd.feature_mut()))
                 .filter(|fe| fe.project == project && fe.slug == slug)
             {
                 fe.focus = Some(added.clone());

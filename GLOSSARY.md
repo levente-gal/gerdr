@@ -65,3 +65,6 @@ _Avoid_: git helper, git wrapper.
 
 **Reach**: what a git command does, as its caller names it to the git runner: a read (asks only, takes no lock), local (writes here) or network (talks to a remote). It sets the time limit and whether the command takes the repository's turn.
 _Avoid_: kind, mode.
+
+**Diff kind**: what a diff shows: a worktree's changes, a commit, a stage's file under review, or a feature's code review (`git::worktrees::diff::Kind`). Each kind says once what the diff permits: edits, restores, comments and opening in Zed, each allowed or refused with the words why (`diff_view::Permits`). Its keys, clicks, footer and F1 all read that answer.
+_Avoid_: diff mode (Preview, Review and Split are a file's modes), read-only diff.

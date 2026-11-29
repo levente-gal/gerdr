@@ -709,7 +709,7 @@ fn review_toolbar(
     let wd = (panel.review.as_deref())
         .filter(|_| crate::features::stages::code_review::review_page(panel, feature))
         .filter(|wd| {
-            (wd.feature.as_ref())
+            (wd.feature())
                 .is_some_and(|fe| fe.project == feature.project && fe.slug == feature.slug)
         });
     let Some((wd, gate)) = wd.and_then(|wd| Some((wd, wd.approve_gate(feature.current())?))) else {
@@ -717,7 +717,7 @@ fn review_toolbar(
     };
     let (total, changed) = files.map_or((0, 0), |f| (f.total, f.changed));
     // Done with, it reads as it was worked; Reopen waits on the next stage.
-    let done = (wd.feature.as_ref()).is_some_and(|fe| fe.locked().is_some());
+    let done = (wd.feature()).is_some_and(|fe| fe.locked().is_some());
     let locked = (ctx.locked_by(feature, Stage::CodeReview)).filter(|_| done);
     let next = match done {
         true => match locked {

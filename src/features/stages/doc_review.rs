@@ -849,7 +849,7 @@ impl Gerdr {
         // A chat's plan stands by its agent's ask, not a feature.
         if let Some(chat) = &doc.chat {
             let waits = self.plan_ask_waits(&chat.pane_id, &chat.item_id);
-            if let Some(doc) = self.wd_mut().and_then(|wd| wd.doc.as_mut())
+            if let Some(doc) = self.wd_mut().and_then(|wd| wd.doc_mut())
                 && let Some(chat) = doc.chat.as_mut()
                 && chat.waits != waits
             {
@@ -859,7 +859,7 @@ impl Gerdr {
             return;
         }
         let stands = self.doc_stands(&doc.project, &doc.slug, doc.file);
-        if let Some(doc) = self.wd_mut().and_then(|wd| wd.doc.as_mut()) {
+        if let Some(doc) = self.wd_mut().and_then(|wd| wd.doc_mut()) {
             doc.state = stands.state;
             doc.locked = stands.locked;
             doc.standing = stands.standing;
@@ -990,7 +990,7 @@ impl Gerdr {
 
     /// The file under review, if one is open.
     fn doc_of(&self) -> Option<&DocOf> {
-        self.wd()?.doc.as_ref()
+        self.wd()?.doc()
     }
 
     /// Read the file under review again, and where its stage stands: a
@@ -1021,7 +1021,7 @@ impl Gerdr {
         });
         self.doc_stand();
         if let Some(Some(base)) = base
-            && let Some(doc) = self.wd_mut().and_then(|wd| wd.doc.as_mut())
+            && let Some(doc) = self.wd_mut().and_then(|wd| wd.doc_mut())
             && doc.base.as_ref() != Some(&base)
         {
             doc.base = Some(base);
@@ -1039,12 +1039,12 @@ impl Gerdr {
     pub(crate) fn doc_save_review(&mut self) {
         let Some(wd) = self
             .wd_mut()
-            .filter(|wd| wd.diff.review_dirty && wd.doc.is_some())
+            .filter(|wd| wd.diff.review_dirty && wd.doc().is_some())
         else {
             return;
         };
         wd.diff.review_dirty = false;
-        let path = wd.doc.as_ref().map(|d| d.comments.clone());
+        let path = wd.doc().map(|d| d.comments.clone());
         let review = wd.diff.review.clone();
         if let Some(path) = path {
             self.doc_write_review(&path, &review);
@@ -1070,7 +1070,7 @@ impl Gerdr {
         let Some(wd) = self.wd() else {
             return;
         };
-        let Some(doc) = wd.doc.clone() else {
+        let Some(doc) = wd.doc().cloned() else {
             return;
         };
         // A chat's plan: allowed as the chat's Allow, while its agent waits.
@@ -1127,7 +1127,7 @@ impl Gerdr {
     fn chat_plan_done(&mut self, item_id: &str) {
         let file = DocFile::ChatPlan(crate::chat::plan_review::key(item_id));
         let project = (self.workspaces.iter().flat_map(|ws| &ws.tabs))
-            .filter_map(|tab| tab.review()?.wd.doc.as_ref())
+            .filter_map(|tab| tab.review()?.wd.doc())
             .find(|d| d.file == file)
             .map(|d| d.project.clone());
         self.doc_done(&project.unwrap_or_default(), "", file);
@@ -1161,7 +1161,7 @@ impl Gerdr {
         let tab = (self.workspaces.iter().flat_map(|ws| &ws.tabs))
             .filter_map(|tab| tab.review())
             .map(|r| &r.wd)
-            .find(|wd| wd.doc.as_ref().is_some_and(is_it));
+            .find(|wd| wd.doc().is_some_and(is_it));
         match tab {
             Some(wd) if wd.diff.editing.is_some() => Err(crate::git::worktrees::diff::DRAFT_OPEN),
             Some(wd) => Ok(wd.diff.review.clone()),
@@ -1290,7 +1290,7 @@ impl Gerdr {
         let is_it = |d: &DocOf| d.project == project && d.slug == slug && d.file == file;
         let tabs = self.workspaces.iter_mut().flat_map(|ws| &mut ws.tabs);
         for wd in tabs.filter_map(|tab| tab.review_mut()).map(|r| &mut r.wd) {
-            if wd.doc.as_ref().is_some_and(is_it) {
+            if wd.doc().is_some_and(is_it) {
                 wd.diff.review = Review::default();
                 wd.diff.review_dirty = false;
             }

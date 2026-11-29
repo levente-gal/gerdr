@@ -51,7 +51,7 @@ use crate::{
     git::repos::file_tree::FileTree,
     git::repos::review::{self, Comment, Flag, Quoted, Review},
     git::runner::Since,
-    git::worktrees::diff::{DRAFT_OPEN, Env, WorktreeDiff},
+    git::worktrees::diff::{DRAFT_OPEN, Env, Kind, WorktreeDiff},
     ui::toast::Level,
 };
 
@@ -1074,7 +1074,7 @@ impl WorktreeDiff {
     /// What Approve looks at, for the feature at `stage`: none for a diff of
     /// no feature.
     pub fn approve_gate(&self, stage: Option<Stage>) -> Option<Gate> {
-        let fe = self.feature.as_ref()?;
+        let fe = self.feature()?;
         Some(Gate {
             stage,
             draft: self.diff.editing.is_some(),
@@ -1099,7 +1099,7 @@ impl WorktreeDiff {
             root,
             label: fe.title.clone(),
             workspace,
-            feature: Some(fe),
+            kind: Kind::Feature(fe),
             tree: Some(FileTree::default()),
             ..WorktreeDiff::default()
         };
@@ -1115,7 +1115,7 @@ impl WorktreeDiff {
         env: Env,
     ) {
         self.reading = false;
-        let (Some(fe), Some(tree)) = (self.feature.as_mut(), self.tree.as_mut()) else {
+        let (Some(fe), Some(tree)) = (self.kind.feature_mut(), self.tree.as_mut()) else {
             return;
         };
         // Whether the last read had changes since the last review to show.
@@ -1177,7 +1177,7 @@ impl WorktreeDiff {
             }
         });
         self.place_findings(env);
-        if let (Some(tree), Some(fe)) = (self.tree.as_mut(), self.feature.as_ref()) {
+        if let (Some(tree), Some(fe)) = (self.tree.as_mut(), self.kind.feature()) {
             tree.settle(&fe.sections(), env.tree_page);
         }
         self.follow_diff(env);
@@ -1186,7 +1186,7 @@ impl WorktreeDiff {
     /// The findings, as the record has them now, as comments after the
     /// user's own; the cursor on the one to show first, once.
     pub fn place_findings(&mut self, env: Env) {
-        let Some(fe) = self.feature.as_mut() else {
+        let Some(fe) = self.kind.feature_mut() else {
             return;
         };
         let mut comments = fe.finding_comments(&self.diff.diffs);
@@ -1195,7 +1195,7 @@ impl WorktreeDiff {
         let focus_note = fe.focus_note.clone();
         self.diff.notes_open = fe.role() == Role::Deciding;
         if self.lay_flags(comments, focus.as_deref(), focus_note.as_ref(), env)
-            && let Some(fe) = self.feature.as_mut()
+            && let Some(fe) = self.kind.feature_mut()
         {
             fe.focus = None;
             fe.focus_note = None;
@@ -1274,7 +1274,7 @@ impl Gerdr {
             return;
         };
         wd.diff.review = Review::default();
-        if let Some(fe) = wd.feature.as_mut() {
+        if let Some(fe) = wd.feature_mut() {
             fe.findings.clear();
             fe.viewed = Viewed::default();
             fe.comments = PathBuf::new();
@@ -1347,7 +1347,7 @@ impl Gerdr {
         let Some(wd) = self.inline_wd_mut() else {
             return false;
         };
-        if let Some(fe) = wd.feature.as_mut() {
+        if let Some(fe) = wd.feature_mut() {
             fe.focus = finding.map(str::to_owned);
         }
         // Once read it goes there now; before, when it is.
@@ -1457,7 +1457,7 @@ impl Gerdr {
         if !made {
             let mut wd = self.new_feature_diff(&project, &slug, None)?;
             wd.tree = Some(FileTree::new(self.projects.repo_grouping));
-            if let Some(fe) = wd.feature.as_mut() {
+            if let Some(fe) = wd.feature_mut() {
                 fe.inline = true;
             }
             self.features.panel.as_mut()?.review = Some(Box::new(wd));
@@ -1490,11 +1490,11 @@ impl Gerdr {
             (wd.reading, wd.again) = (false, false);
             // What was left on its code from elsewhere meanwhile.
             if !wd.diff.review_dirty {
-                let path = wd.feature.as_ref().map(|fe| fe.comments.clone());
+                let path = wd.feature().map(|fe| fe.comments.clone());
                 if let Some(path) = path {
                     wd.diff.review = review::load_file(&path).without_findings();
                 }
-                if let Some(fe) = wd.feature.as_mut() {
+                if let Some(fe) = wd.feature_mut() {
                     fe.sent_notes = sent;
                 }
                 if wd.read {
@@ -1547,7 +1547,7 @@ impl Gerdr {
         let Some(wd) = self.wd_mut() else {
             return;
         };
-        if !(wd.feature.as_ref()).is_some_and(|fe| fe.project == project && fe.slug == slug) {
+        if !(wd.feature()).is_some_and(|fe| fe.project == project && fe.slug == slug) {
             return;
         }
         wd.again |= wd.reading;
@@ -1560,7 +1560,7 @@ impl Gerdr {
         let Some(standing) = self.feature(project, slug).map(Standing::of) else {
             return;
         };
-        if let Some(fe) = (self.wd_mut().and_then(|wd| wd.feature.as_mut()))
+        if let Some(fe) = (self.wd_mut().and_then(|wd| wd.feature_mut()))
             .filter(|fe| fe.project == project && fe.slug == slug)
         {
             fe.stands(standing);
@@ -1569,7 +1569,7 @@ impl Gerdr {
 
     /// The feature code review open, if one is.
     pub(crate) fn feature_of(&self) -> Option<&FeatureOf> {
-        self.wd()?.feature.as_ref()
+        self.wd()?.feature()
     }
 
     /// Read the feature's touched repositories again, off the event
@@ -1613,7 +1613,7 @@ impl Gerdr {
         let mut seen: BTreeMap<String, viewed::Seen> = BTreeMap::new();
         if let Some(wd) = self.wd_mut() {
             wd.reading = true;
-            if let Some(fe) = wd.feature.as_mut() {
+            if let Some(fe) = wd.feature_mut() {
                 seen = (fe.repos.iter())
                     .filter_map(|r| Some((r.name.clone(), r.seen.clone()?)))
                     .collect();
@@ -1656,7 +1656,7 @@ impl Gerdr {
             return;
         };
         let open =
-            (wd.feature.as_ref()).is_some_and(|f| f.project == read.project && f.slug == read.slug);
+            (wd.feature()).is_some_and(|f| f.project == read.project && f.slug == read.slug);
         if !open {
             return;
         }
@@ -1686,7 +1686,7 @@ impl Gerdr {
         own: usize,
     ) {
         let open = self.wd_mut().filter(|wd| {
-            (wd.feature.as_ref()).is_some_and(|fe| fe.project == project && fe.slug == slug)
+            (wd.feature()).is_some_and(|fe| fe.project == project && fe.slug == slug)
         });
         if let Some(wd) = open {
             wd.diff.review.comments.extend(back);
@@ -1701,7 +1701,7 @@ impl Gerdr {
         let Some(wd) = self.wd().filter(|wd| wd.read) else {
             return;
         };
-        let Some(fe) = wd.feature.as_ref().filter(|fe| fe.span.is_none()) else {
+        let Some(fe) = wd.feature().filter(|fe| fe.span.is_none()) else {
             return;
         };
         let counts = fe.counts(wd.diff.review.own());
@@ -1712,7 +1712,7 @@ impl Gerdr {
     /// Tick file `path` of the repository at `root` viewed, or untick it:
     /// kept in the feature's record.
     pub(crate) fn feature_toggle(&mut self, root: &Path, path: &str) {
-        let locked = (self.wd().and_then(|wd| wd.feature.as_ref())).and_then(FeatureOf::locked);
+        let locked = (self.wd().and_then(|wd| wd.feature())).and_then(FeatureOf::locked);
         if let Some(why) = locked {
             return self.show_warning(why.to_owned());
         }
@@ -1737,7 +1737,7 @@ impl Gerdr {
         }
         let viewed = feature.viewed.clone();
         self.save_feature(&project, &slug);
-        if let Some(fe) = self.wd_mut().and_then(|wd| wd.feature.as_mut()) {
+        if let Some(fe) = self.wd_mut().and_then(|wd| wd.feature_mut()) {
             fe.viewed = viewed;
         }
         self.code_review_counted();
@@ -1747,7 +1747,7 @@ impl Gerdr {
     /// as a folder's or a repository's checkbox does: kept in the feature's
     /// record, and said when some have changes not committed.
     pub(crate) fn feature_toggle_many(&mut self, root: &Path, paths: &[String]) {
-        let locked = (self.wd().and_then(|wd| wd.feature.as_ref())).and_then(FeatureOf::locked);
+        let locked = (self.wd().and_then(|wd| wd.feature())).and_then(FeatureOf::locked);
         if let Some(why) = locked {
             return self.show_warning(why.to_owned());
         }
@@ -1780,7 +1780,7 @@ impl Gerdr {
         };
         let viewed = feature.viewed.clone();
         self.save_feature(&project, &slug);
-        if let Some(fe) = self.wd_mut().and_then(|wd| wd.feature.as_mut()) {
+        if let Some(fe) = self.wd_mut().and_then(|wd| wd.feature_mut()) {
             fe.viewed = viewed;
         }
         self.code_review_counted();
@@ -1803,7 +1803,7 @@ impl Gerdr {
             .then(|| self.wd()?.diff.next_undecided(&id))
             .flatten();
         self.decide_finding(&project, &slug, &id, decision);
-        if let Some(fe) = self.wd_mut().and_then(|wd| wd.feature.as_mut()) {
+        if let Some(fe) = self.wd_mut().and_then(|wd| wd.feature_mut()) {
             fe.focus = next;
         }
         self.feature_findings_changed(&project, &slug);
@@ -1878,7 +1878,7 @@ impl Gerdr {
         };
         let env = self.worktree_env();
         let open = self.wd_mut().filter(|wd| {
-            (wd.feature.as_ref()).is_some_and(|fe| fe.project == project && fe.slug == slug)
+            (wd.feature()).is_some_and(|fe| fe.project == project && fe.slug == slug)
         });
         if let Some(wd) = open {
             wd.diff.review.comments.push(comment);
@@ -1915,7 +1915,7 @@ impl Gerdr {
         let env = self.worktree_env();
         if let Some(wd) = self.wd_mut()
             && let Some(fe) =
-                (wd.feature.as_mut()).filter(|fe| fe.project == project && fe.slug == slug)
+                (wd.feature_mut()).filter(|fe| fe.project == project && fe.slug == slug)
         {
             fe.findings = findings;
             wd.place_findings(env);
@@ -1958,7 +1958,7 @@ impl Gerdr {
         let Some(wd) = self.wd() else {
             return;
         };
-        let Some(fe) = wd.feature.as_ref() else {
+        let Some(fe) = wd.feature() else {
             return;
         };
         let stage = self
@@ -2026,7 +2026,7 @@ impl Gerdr {
     /// with the round open, and from what counts them.
     fn sent_comments_gone(&mut self, project: &str, slug: &str) {
         let of = |wd: &mut crate::git::worktrees::diff::WorktreeDiff| {
-            (wd.feature.as_ref()).is_some_and(|fe| fe.project == project && fe.slug == slug)
+            (wd.feature()).is_some_and(|fe| fe.project == project && fe.slug == slug)
         };
         let popup = self.repos.worktree.as_mut();
         let page = (self.features.panel.as_mut()).and_then(|panel| panel.review.as_deref_mut());
@@ -2042,7 +2042,7 @@ impl Gerdr {
     /// only then does `code_reviews` know more than its file does.
     pub(crate) fn diff_open_of(&self, project: &str, slug: &str) -> bool {
         let of = |wd: &crate::git::worktrees::diff::WorktreeDiff| {
-            (wd.feature.as_ref())
+            (wd.feature())
                 .is_some_and(|fe| fe.project == project && fe.slug == slug && fe.span.is_none())
         };
         self.repos.worktree.as_ref().is_some_and(of)
@@ -2075,12 +2075,12 @@ impl Gerdr {
     /// the findings left out; a failure says so.
     pub(crate) fn feature_save_review(&mut self) {
         let Some(wd) = self.wd_mut().filter(|wd| {
-            wd.diff.review_dirty && (wd.feature.as_ref()).is_some_and(|fe| fe.span.is_none())
+            wd.diff.review_dirty && (wd.feature()).is_some_and(|fe| fe.span.is_none())
         }) else {
             return;
         };
         wd.diff.review_dirty = false;
-        let path = wd.feature.as_ref().map(|f| f.comments.clone());
+        let path = wd.feature().map(|f| f.comments.clone());
         let review = wd.diff.review.without_findings();
         if let Some(path) = path
             && let Err(err) = review::save_file(&path, &review)
@@ -2374,7 +2374,7 @@ mod tests {
 
     /// `wd` after the record's comment on its first finding became `note`.
     fn noted(wd: &mut WorktreeDiff, note: &str) {
-        let fe = wd.feature.as_mut().unwrap();
+        let fe = wd.feature_mut().unwrap();
         fe.findings[0].note = note.to_owned();
         wd.place_findings(POPUP_ENV);
     }
@@ -2741,12 +2741,12 @@ mod tests {
     #[test]
     fn a_review_read_before_a_fix_round_opens_on_what_the_fixes_changed() {
         let mut wd = popup(Stage::CodeReview, Vec::new(), Review::default());
-        let fe = wd.feature.as_ref().unwrap();
+        let fe = wd.feature().unwrap();
         assert!(!fe.since);
         assert_eq!(wd.lead(), "Since its base");
         // The fix round's commit changed a.rs, viewed before: read again,
         // the review that stayed open goes to what changed since.
-        let api = wd.feature.as_ref().unwrap().repos[0].clone();
+        let api = wd.feature().unwrap().repos[0].clone();
         let file = crate::features::stages::doc_review::added_file("a.rs", "let x = 2;\n");
         let read = viewed::Read {
             since: api.since.clone(),
@@ -2758,12 +2758,12 @@ mod tests {
         };
         let api = || vec![("api".into(), "/w/api".into(), Ok(read.clone()))];
         wd.set_feature(api(), POPUP_ENV);
-        assert!(wd.feature.as_ref().unwrap().since);
+        assert!(wd.feature().unwrap().since);
         assert_eq!(wd.lead(), "Since last review");
         // Switched back to all changes, a read with nothing new keeps that.
-        wd.feature.as_mut().unwrap().since = false;
+        wd.feature_mut().unwrap().since = false;
         wd.set_feature(api(), POPUP_ENV);
-        assert!(!wd.feature.as_ref().unwrap().since);
+        assert!(!wd.feature().unwrap().since);
     }
 
     #[test]
@@ -2776,9 +2776,9 @@ mod tests {
             hint.map(|h| h.label.clone()).unwrap_or_default()
         };
         assert_eq!(close(&wd), "close");
-        wd.feature.as_mut().unwrap().inline = true;
+        wd.feature_mut().unwrap().inline = true;
         assert_eq!(close(&wd), "back");
-        let keys = wd.feature.as_ref().unwrap().keys(0);
+        let keys = wd.feature().unwrap().keys(0);
         assert_eq!(keys[0], ("Esc", "back to the stages"));
     }
 
@@ -2852,9 +2852,9 @@ mod tests {
         );
         let root = PathBuf::from("/w/api");
         let header =
-            |wd: &WorktreeDiff, path: &str| wd.feature.as_ref().unwrap().check(&root, path);
+            |wd: &WorktreeDiff, path: &str| wd.feature().unwrap().check(&root, path);
         let record = |wd: &mut WorktreeDiff, path: &str| {
-            let fe = wd.feature.as_mut().unwrap();
+            let fe = wd.feature_mut().unwrap();
             let key = viewed::key("api", path);
             let blob = format!("b-{path}");
             fe.viewed.0.insert(key, blob);
@@ -2879,7 +2879,7 @@ mod tests {
             tree_texts(&wd, POPUP_ENV),
             ["api On", "src/ On", "a.rs On", "b.rs On", "top.rs On"]
         );
-        let counts = wd.feature.as_ref().unwrap().counts(0);
+        let counts = wd.feature().unwrap().counts(0);
         assert_eq!((counts.files, counts.viewed), (3, 3));
     }
 
@@ -3145,7 +3145,7 @@ mod tests {
         use ReposButton as B;
         let enter = Keysym::Return;
         let mut wd = popup(Stage::ManualTest, Vec::new(), Review::default());
-        let fe = wd.feature.as_ref().unwrap();
+        let fe = wd.feature().unwrap();
         assert_eq!(fe.role(), Role::Done);
         assert_eq!(fe.locked(), Some(REVIEW_DONE));
         // Going on, or back to it: no comment, no viewed tick.
@@ -3189,9 +3189,9 @@ mod tests {
             Some(Done::Diff(Outcome::Notice(REVIEW_DONE)))
         );
         // Closed, it has nothing to go on to.
-        wd.feature.as_mut().unwrap().closed = true;
+        wd.feature_mut().unwrap().closed = true;
         assert_eq!(offered(&wd).0, Vec::<ReposButton>::new());
-        assert_eq!(wd.feature.as_ref().unwrap().locked(), Some(FEATURE_CLOSED));
+        assert_eq!(wd.feature().unwrap().locked(), Some(FEATURE_CLOSED));
     }
 
     #[test]
@@ -3393,7 +3393,7 @@ mod tests {
         wd.reading = false;
         // Laid into its page, they leave the title row for the page's line;
         // the footer keeps their keys.
-        wd.feature.as_mut().unwrap().inline = true;
+        wd.feature_mut().unwrap().inline = true;
         let (title, hints) = offered(&wd);
         for gone in [B::AddComment, B::PlanFixes, B::Approve] {
             assert!(!title.contains(&gone), "{gone:?} in {title:?}");
@@ -3465,7 +3465,7 @@ mod tests {
         use crate::git::diff_view::SENT_COMMENT;
         let mut wd = popup(Stage::CodeReview, Vec::new(), Review::default());
         let note = Comment {
-            root: wd.feature.as_ref().unwrap().repos[0].root.clone(),
+            root: wd.feature().unwrap().repos[0].root.clone(),
             path: "src/a.rs".into(),
             text: "Rename it".into(),
             flag: Some(Flag {
@@ -3477,8 +3477,8 @@ mod tests {
             }),
             ..Comment::default()
         };
-        wd.feature.as_mut().unwrap().sent_notes = vec![note.clone()];
-        wd.feature.as_mut().unwrap().focus = Some("C1".into());
+        wd.feature_mut().unwrap().sent_notes = vec![note.clone()];
+        wd.feature_mut().unwrap().focus = Some("C1".into());
         wd.place_findings(POPUP_ENV);
         assert!(wd.diff.review.comments.contains(&note));
         assert!(!wd.diff.on_yours());
@@ -3497,7 +3497,7 @@ mod tests {
     fn a_comment_whose_fix_is_made_opens_the_commit_it_was_made_in() {
         use crate::git::diff_view::{NO_FIX_COMMIT, Outcome, SHOW_FIX};
         let mut wd = popup(Stage::CodeReview, Vec::new(), Review::default());
-        let root = wd.feature.as_ref().unwrap().repos[0].root.clone();
+        let root = wd.feature().unwrap().repos[0].root.clone();
         let note = Comment {
             root: root.clone(),
             path: "src/a.rs".into(),
@@ -3519,8 +3519,8 @@ mod tests {
             wd.key(&shift, Keysym::o, o, POPUP_ENV),
             Some(Done::Diff(Outcome::Notice(NO_FIX_COMMIT)))
         );
-        wd.feature.as_mut().unwrap().sent_notes = vec![note];
-        wd.feature.as_mut().unwrap().focus = Some("C1".into());
+        wd.feature_mut().unwrap().sent_notes = vec![note];
+        wd.feature_mut().unwrap().focus = Some("C1".into());
         wd.place_findings(POPUP_ENV);
         let shown = wd.view(POPUP_ENV).row_buttons;
         assert!(shown.iter().any(|(_, h)| h.label == SHOW_FIX), "{shown:?}");
@@ -3808,7 +3808,7 @@ mod tests {
         assert_eq!(wd.diff.review.comments.len(), 1);
         assert_eq!(wd.diff.review.comments[0].lines.len(), 1);
         assert_eq!(wd.diff.review.own(), 0);
-        assert_eq!(wd.feature.as_ref().and_then(|f| f.focus.clone()), None);
+        assert_eq!(wd.feature().and_then(|f| f.focus.clone()), None);
         // Footer: viewed, next unviewed, Approve and Send back.
         let hints: Vec<ReposButton> = wd.hints().iter().map(|h| h.button).collect();
         for b in [
@@ -3829,7 +3829,7 @@ mod tests {
         };
         let down = Keysym::Down;
         assert_eq!(wd.key(&mods, down, down, ENV), None);
-        if let Some(fe) = wd.feature.as_mut() {
+        if let Some(fe) = wd.feature_mut() {
             fe.viewed.0.insert("api/a.rs".into(), "b-a.rs".into());
         }
         let all = Some(Done::Diff(Outcome::Notice(

@@ -236,7 +236,7 @@ impl WorktreeDiff {
     /// Lay the suggestions, as `DocOf::suggestions` has them, on the plan
     /// as it reads now; the cursor on the one to focus, once shown.
     pub fn place_suggestions(&mut self, env: Env) {
-        let Some(doc) = self.doc.as_ref() else {
+        let Some(doc) = self.doc() else {
             return;
         };
         let Some(of) = doc.suggestions.as_ref() else {
@@ -251,7 +251,7 @@ impl WorktreeDiff {
         self.diff.flags_only = Some(FLAGS_ONLY);
         // Not shown yet (the plan not read): it waits for the next lay.
         if self.lay_flags(comments, focus.as_deref(), None, env)
-            && let Some(of) = self.doc.as_mut().and_then(|d| d.suggestions.as_mut())
+            && let Some(of) = self.doc_mut().and_then(|d| d.suggestions.as_mut())
         {
             of.focus = None;
         }
@@ -293,7 +293,7 @@ impl Gerdr {
         let mut tabs = Vec::new();
         for (w, ws) in self.workspaces.iter().enumerate() {
             for (t, tab) in ws.tabs.iter().enumerate() {
-                let Some(doc) = tab.review().and_then(|r| r.wd.doc.as_ref()) else {
+                let Some(doc) = tab.review().and_then(|r| r.wd.doc()) else {
                     continue;
                 };
                 let wanted = only.is_none_or(|(p, s)| doc.project == p && doc.slug == s);
@@ -320,7 +320,7 @@ impl Gerdr {
                 continue;
             };
             let wd = &mut review.wd;
-            let Some(doc) = wd.doc.as_mut() else {
+            let Some(doc) = wd.kind.doc_mut() else {
                 continue;
             };
             if wd.diff.editing.is_some() || doc.suggestions.as_ref() == Some(&fresh) {
@@ -333,7 +333,7 @@ impl Gerdr {
 
     /// The feature whose Suggestions tab shows.
     fn shown_suggestions(&self) -> Option<(String, String)> {
-        let doc = self.wd()?.doc.as_ref()?;
+        let doc = self.wd()?.doc()?;
         (doc.file == DocFile::Suggestions).then(|| (doc.project.clone(), doc.slug.clone()))
     }
 
@@ -548,7 +548,7 @@ mod tests {
     #[test]
     fn the_cursor_goes_to_the_suggestion_asked_for() {
         let mut wd = crate::git::worktrees::diff::tests::doc();
-        let doc = wd.doc.as_mut().unwrap();
+        let doc = wd.doc_mut().unwrap();
         doc.file = DocFile::Suggestions;
         let headed = Suggestion {
             plan: "Milestone 2".into(),
@@ -561,7 +561,7 @@ mod tests {
         });
         doc.text = None;
         wd.set_doc(Ok(PLAN.into()), crate::git::worktrees::diff::tests::ENV);
-        let of = wd.doc.as_ref().unwrap().suggestions.as_ref().unwrap();
+        let of = wd.doc().unwrap().suggestions.as_ref().unwrap();
         assert_eq!(of.focus, None);
         assert_eq!(on(&wd).as_deref(), Some("r1-2"));
         assert_eq!(wd.diff.comments_to_visit(), Some("suggestion"));
@@ -578,7 +578,7 @@ mod tests {
     /// first.
     fn flagged(list: Vec<Suggestion>, frozen: Option<&'static str>) -> WorktreeDiff {
         let mut wd = crate::git::worktrees::diff::tests::doc();
-        let doc = wd.doc.as_mut().unwrap();
+        let doc = wd.doc_mut().unwrap();
         doc.file = DocFile::Suggestions;
         let focus = list.first().map(|s| s.id.clone());
         doc.suggestions = Some(SuggestionsOf {

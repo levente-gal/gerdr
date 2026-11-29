@@ -137,7 +137,7 @@ impl Gerdr {
             due.push((panel.project.clone(), panel.slug.clone(), PANEL_EVERY));
         }
         // A file's tab says whether its stage is locked by now.
-        if let Some(doc) = (self.tab().and_then(|t| t.review())).and_then(|r| r.wd.doc.as_ref()) {
+        if let Some(doc) = (self.tab().and_then(|t| t.review())).and_then(|r| r.wd.doc()) {
             due.push((doc.project.clone(), doc.slug.clone(), PANEL_EVERY));
         }
         for (project, all) in &self.features.all {

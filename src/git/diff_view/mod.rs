@@ -208,13 +208,100 @@ pub struct Ctx<'a> {
     pub note: Option<NoteOf<'a>>,
     /// The file the host has selected, its header marked.
     pub selected: Option<(&'a Path, &'a str)>,
-    /// What it shows isn't the files as they are (a commit's diff): no
-    /// edits, restores or review comments from it.
-    pub read_only: bool,
-    /// Comments work but the keys changing the files don't, or are refused
-    /// by the host (a feature's code review, a locked file): the title
-    /// doesn't offer them. `read_only` says as much.
-    pub no_edits: bool,
+    /// What its keys and clicks may do, as its host says.
+    pub permits: Permits,
+}
+
+/// Whether a diff allows something: else the words saying why not.
+pub type Permit = Result<(), &'static str>;
+
+/// What a diff lets its keys and clicks do (`Ctx::permits`): each allowed,
+/// or refused with the words saying why. Its host decides them once, for
+/// the kind of diff it shows; the keys, the clicks and F1 all read them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Permits {
+    /// Changing the files: deletes, pastes, undoing and redoing them.
+    pub edit: Permit,
+    /// Putting a change back as it was.
+    pub restore: Permit,
+    /// Review comments on its lines.
+    pub comment: Permit,
+    /// Opening its code in Zed.
+    pub open: Permit,
+}
+
+impl Permits {
+    /// The files as they are: everything.
+    pub const ALL: Permits = Permits {
+        edit: Ok(()),
+        restore: Ok(()),
+        comment: Ok(()),
+        open: Ok(()),
+    };
+
+    /// What isn't the files as they are, a commit's diff: only read.
+    pub const READ: Permits = Permits {
+        edit: Err(READ_ONLY),
+        restore: Err(READ_ONLY),
+        comment: Err(READ_ONLY),
+        open: Ok(()),
+    };
+
+    /// Why `outcome` is refused here, if it is.
+    pub fn refuses(&self, outcome: &Outcome) -> Option<&'static str> {
+        let permit = match outcome {
+            Outcome::Cut(edit) if edit.cut.restored().is_some() => self.restore,
+            o if o.edits() => self.edit,
+            Outcome::OpenInZed { .. } => self.open,
+            _ => Ok(()),
+        };
+        permit.err()
+    }
+
+    /// Whether F1 lists a key needing `needs`.
+    fn allows(&self, needs: Needs) -> bool {
+        match needs {
+            Needs::Nothing => true,
+            Needs::Edit => self.edit.is_ok(),
+            Needs::Restore => self.restore.is_ok(),
+            Needs::Comment => self.comment.is_ok(),
+            Needs::NoEdit => self.edit.is_err(),
+        }
+    }
+}
+
+impl Default for Permits {
+    fn default() -> Self {
+        Permits::ALL
+    }
+}
+
+/// What a key of the diff needs of its `Permits` for F1 to list it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Needs {
+    Nothing,
+    Edit,
+    Restore,
+    Comment,
+    /// Only where edits are refused: the words of a row without them.
+    NoEdit,
+}
+
+impl DiffKey {
+    /// What it needs to be offered.
+    fn needs(self) -> Needs {
+        use ReposButton as B;
+        match self {
+            DiffKey::Button(B::Comment | B::CommentFile | B::SaveComment)
+            | DiffKey::Delete
+            | DiffKey::NewLine
+            | DiffKey::Keep
+            | DiffKey::Discard => Needs::Comment,
+            DiffKey::Button(B::Restore) => Needs::Restore,
+            DiffKey::Redo => Needs::Edit,
+            _ => Needs::Nothing,
+        }
+    }
 }
 
 impl std::fmt::Debug for Ctx<'_> {
@@ -771,71 +858,104 @@ pub(crate) const FIND_KEYS: &[Binding<(), Find>] = &[
 /// The diff's keys no row's chord names, as F1 lists them: what is typed
 /// (`/`, vim's symbols, K8), what takes more than one key (`gg`, `dw`),
 /// and the moves (the pages, the keypad's).
-const TYPED_F1: &[(&str, &str)] = &[
+const TYPED_F1: &[(&str, &str, Needs)] = &[
     (
         "c / Del Del",
         "in the diff, comment on the lines (on a file's header, the file) or edit the comment; delete it",
+        Needs::Comment,
     ),
     (
         "g Space / Ctrl+click",
         "in the diff, open the code in Zed at the caret; on a file's name, the file",
+        Needs::Nothing,
     ),
     (
         "/",
         "in the diff, find its lines, paths, hunks; capitals match case (Ctrl+Shift+F from anywhere)",
+        Needs::Nothing,
     ),
 ];
 
 /// The search's and vim's, after the find keys.
-const VIM_F1: &[(&str, &str)] = &[
+const VIM_F1: &[(&str, &str, Needs)] = &[
     (
         "Enter / Shift+Enter",
         "in the search, the next place, the one before",
+        Needs::Nothing,
     ),
     (
         "n / N, F3 / Shift+F3",
         "the next place found, the one before",
+        Needs::Nothing,
     ),
     (
         "h j k l w b e 0 ^ $",
         "in the diff, move the caret, as in vim",
+        Needs::Nothing,
     ),
     (
         "gg G { } Ctrl+U Ctrl+D",
         "in the diff, the top, the end, the hunk before or after, half a page",
+        Needs::Nothing,
     ),
-    ("* / #", "find the word at the caret, back for #"),
+    (
+        "* / #",
+        "find the word at the caret, back for #",
+        Needs::Nothing,
+    ),
     (
         "x X D dd dw de d$ 3dd",
         "in the diff, delete from the file, as in vim",
+        Needs::Edit,
     ),
     (
         "v / V, then d",
         "select by chars, by lines; delete it from the file",
+        Needs::Edit,
     ),
+    // One row where pastes work, the yanks alone where they don't.
     (
         "yy yw y$ Y, p / P",
         "in the diff, yank (and copy); paste after, before",
+        Needs::Edit,
     ),
-    ("u / U", "undo the last edit to this file, do it again"),
+    ("yy yw y$ Y", "in the diff, yank (and copy)", Needs::NoEdit),
+    (
+        "u / U",
+        "undo the last edit to this file, do it again",
+        Needs::Edit,
+    ),
 ];
 
 /// The rest, after vim's own keys.
-const MORE_F1: &[(&str, &str)] = &[
-    ("PgUp / PgDn", "a page of lines"),
-    ("Right click", "the actions, on a line or anywhere"),
+const MORE_F1: &[(&str, &str, Needs)] = &[
+    ("PgUp / PgDn", "a page of lines", Needs::Nothing),
+    (
+        "Right click",
+        "the actions, on a line or anywhere",
+        Needs::Nothing,
+    ),
 ];
 
-/// The diff's keys as the keys sheet (F1) lists them, before its host's.
-pub(crate) fn help_rows() -> Vec<(&'static str, &'static str)> {
-    use key_table::f1_rows as rows;
+/// The diff's keys as the keys sheet (F1) lists them, before its host's:
+/// those `permits` allows.
+pub(crate) fn help_rows(permits: &Permits) -> Vec<(&'static str, &'static str)> {
+    let rows = |table: &[Binding<(), DiffKey>]| -> Vec<(&'static str, &'static str, Needs)> {
+        (table.iter())
+            .filter(|b| !b.f1.is_empty())
+            .map(|b| (b.chord, b.f1, (b.does)(&()).map_or(Needs::Nothing, DiffKey::needs)))
+            .collect()
+    };
+    let find = key_table::f1_rows(FIND_KEYS).into_iter();
     (rows(DIFF_KEYS).into_iter())
         .chain(TYPED_F1.iter().copied())
-        .chain(rows(FIND_KEYS))
+        .chain(find.map(|(chord, f1)| (chord, f1, Needs::Nothing)))
         .chain(rows(EDITOR_KEYS))
         .chain(VIM_F1.iter().copied())
         .chain(rows(vim::VIM_KEYS))
         .chain(MORE_F1.iter().copied())
+        .filter(|(.., needs)| permits.allows(*needs))
+        .map(|(chord, f1, _)| (chord, f1))
         .collect()
 }
 
@@ -957,7 +1077,7 @@ pub fn in_dir(path: &str, dir: &str) -> bool {
 impl DiffView {
     /// Over the diff: `All changes · 2 repositories · 5 files · +12 −3`.
     fn title(&self, ctx: &Ctx) -> String {
-        if let Some(mode) = self.mode_title(!(ctx.read_only || ctx.no_edits)) {
+        if let Some(mode) = self.mode_title(ctx.permits.edit.is_ok()) {
             return mode;
         }
         let dirty: Vec<&Section> = ctx
@@ -3787,13 +3907,13 @@ impl DiffView {
                 }
                 return Some(self.open_diff_row(r));
             }
-            Some(DiffKey::Button(B::Comment)) if ctx.read_only => {
-                return Some(Some(Outcome::Notice(READ_ONLY)));
+            Some(DiffKey::Button(B::Comment)) if ctx.permits.comment.is_err() => {
+                return Some(ctx.permits.comment.err().map(Outcome::Notice));
             }
             Some(DiffKey::Button(B::Comment)) => self.comment_here(ctx),
             // A whole file's comment is a page's.
-            Some(DiffKey::Button(B::CommentFile)) if self.plain && ctx.read_only => {
-                return Some(Some(Outcome::Notice(READ_ONLY)));
+            Some(DiffKey::Button(B::CommentFile)) if self.plain && ctx.permits.comment.is_err() => {
+                return Some(ctx.permits.comment.err().map(Outcome::Notice));
             }
             Some(DiffKey::Button(B::CommentFile)) if self.plain => self.comment_file(ctx),
             Some(DiffKey::Delete) => {
@@ -3951,7 +4071,7 @@ impl DiffView {
             None => self.found_on(r),
         };
         let mut found: Vec<_> = shown.iter().map(|&r| found_on(r)).collect();
-        let mut row_buttons = self.row_buttons(&shown, ctx.read_only);
+        let mut row_buttons = self.row_buttons(&shown, ctx.permits.comment.is_err());
         let line_h = crate::chrome::repos_detail_line(ctx.density);
         let pin = |h| self.diff_pin(h, page, line_h);
         let (pin, stuck) = sticky.map_or((0.0, false), pin);
@@ -4068,7 +4188,10 @@ impl DiffView {
     ) -> Option<Option<Outcome>> {
         let outcome = self.any_key(mods, sym, typed, ctx);
         match outcome {
-            Some(Some(o)) if ctx.read_only && o.edits() => Some(Some(Outcome::Notice(READ_ONLY))),
+            Some(Some(o)) => Some(Some(match ctx.permits.refuses(&o) {
+                Some(why) => Outcome::Notice(why),
+                None => o,
+            })),
             outcome => outcome,
         }
     }
@@ -4171,8 +4294,8 @@ impl DiffView {
         // A hunk's header puts the hunk back; the cursor's row, the change
         // there or the lines selected.
         if let ReposHit::DiffRestore(i) = hit {
-            if ctx.read_only {
-                return Some(Some(Outcome::Notice(READ_ONLY)));
+            if let Err(why) = ctx.permits.restore {
+                return Some(Some(Outcome::Notice(why)));
             }
             let r = self.detail_row_at(i, ctx);
             return Some(match r.map(|r| self.rows[r]) {

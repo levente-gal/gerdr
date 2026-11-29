@@ -47,7 +47,7 @@ use crate::{
     features::stages::doc_review::DocFile,
     git::Change,
     git::diff::FileDiff,
-    git::diff_view::{self, CheckOf, DiffView, Keys, NoteOf, Outcome, Section},
+    git::diff_view::{self, CheckOf, DiffView, Keys, NoteOf, Outcome, Permits, Section},
     git::repos::file_tree::{self, Asked, FileTree, ListKey},
     git::repos::review::Review,
     git::repos::{Grouping, f1_lines, help_title, key, key_name, scroll_lines, sheet_step, unpad},
@@ -96,22 +96,70 @@ pub struct WorktreeDiff {
     pub clearing_outdated: bool,
     /// The keys sheet (F1), while open: the line it is scrolled to.
     pub help: Option<usize>,
-    /// A commit's diff instead, opened from the panel's Log tab: read
-    /// once, not edited, no review.
-    pub commit: Option<CommitOf>,
-    /// A feature stage's file under review instead: read again with
-    /// every Git status read, edited while its agent isn't writing it.
-    pub doc: Option<DocOf>,
-    /// A feature's code review instead: its changes over every repository
-    /// it touched, read again with every Git status read, not edited.
-    pub feature: Option<FeatureOf>,
+    /// What it is a diff of, and so what it permits (`permits`).
+    pub kind: Kind,
     /// A feature's code review's list of its files, beside the diff when
     /// there is room for it (`Env::tree_share`).
     pub tree: Option<FileTree>,
 }
 
+/// What a diff shows: each kind says once what its keys and clicks may do
+/// (`WorktreeDiff::permits`).
+#[derive(Debug, Default)]
+pub enum Kind {
+    /// A worktree's changes, as its files are now.
+    #[default]
+    Worktree,
+    /// A commit's diff, opened from the panel's Log tab: read once, not
+    /// edited, no review.
+    Commit(CommitOf),
+    /// A feature stage's file under review: read again with every Git
+    /// status read, edited while its agent isn't writing it.
+    Doc(DocOf),
+    /// A feature's code review: its changes over every repository it
+    /// touched, read again with every Git status read, not edited.
+    Feature(FeatureOf),
+}
+
+impl Kind {
+    pub fn commit(&self) -> Option<&CommitOf> {
+        match self {
+            Kind::Commit(commit) => Some(commit),
+            _ => None,
+        }
+    }
+
+    pub fn doc(&self) -> Option<&DocOf> {
+        match self {
+            Kind::Doc(doc) => Some(doc),
+            _ => None,
+        }
+    }
+
+    pub fn doc_mut(&mut self) -> Option<&mut DocOf> {
+        match self {
+            Kind::Doc(doc) => Some(doc),
+            _ => None,
+        }
+    }
+
+    pub fn feature(&self) -> Option<&FeatureOf> {
+        match self {
+            Kind::Feature(fe) => Some(fe),
+            _ => None,
+        }
+    }
+
+    pub fn feature_mut(&mut self) -> Option<&mut FeatureOf> {
+        match self {
+            Kind::Feature(fe) => Some(fe),
+            _ => None,
+        }
+    }
+}
+
 /// The feature stage's file a diff shows for review
-/// (`WorktreeDiff::doc`).
+/// (`Kind::Doc`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DocOf {
     pub project: String,
@@ -263,7 +311,7 @@ enum WtKey {
 
 /// Whether `w` shows a file under review still open to its decision.
 fn deciding(w: &WorktreeDiff) -> bool {
-    w.doc.is_some() && !w.closed() && !w.only_read()
+    w.doc().is_some() && !w.closed() && !w.only_read()
 }
 
 /// Its keys before the diff's, while no comment or search has them (but
@@ -273,7 +321,7 @@ fn deciding(w: &WorktreeDiff) -> bool {
 const KEYS: &[Binding<WorktreeDiff, WtKey>] = &[
     Binding {
         chord: "F1",
-        does: |w| w.feature.is_none().then_some(WtKey::Help),
+        does: |w| w.feature().is_none().then_some(WtKey::Help),
         footer: true,
         f1: "list the keys",
     },
@@ -291,13 +339,13 @@ const KEYS: &[Binding<WorktreeDiff, WtKey>] = &[
     },
     Binding {
         chord: PREVIEW_KEY,
-        does: |w| (w.doc.is_some() && w.suggestions().is_none()).then_some(WtKey::Mode),
+        does: |w| (w.doc().is_some() && w.suggestions().is_none()).then_some(WtKey::Mode),
         footer: false,
         f1: "go between Review and Split",
     },
     Binding {
         chord: PREVIEW_KEY,
-        does: |w| w.doc.is_some().then_some(WtKey::Mode),
+        does: |w| w.doc().is_some().then_some(WtKey::Mode),
         footer: false,
         f1: "",
     },
@@ -322,13 +370,13 @@ const KEYS: &[Binding<WorktreeDiff, WtKey>] = &[
     },
     Binding {
         chord: APPROVE_KEY,
-        does: |w| (w.doc.is_some() && w.suggestions().is_some()).then_some(WtKey::Approve),
+        does: |w| (w.doc().is_some() && w.suggestions().is_some()).then_some(WtKey::Approve),
         footer: true,
         f1: "write the final plan from what you decided",
     },
     Binding {
         chord: APPROVE_KEY,
-        does: |w| (w.doc.is_some() && w.fix_plan()).then_some(WtKey::Approve),
+        does: |w| (w.doc().is_some() && w.fix_plan()).then_some(WtKey::Approve),
         footer: true,
         f1: "make the fixes as the file says",
     },
@@ -340,14 +388,14 @@ const KEYS: &[Binding<WorktreeDiff, WtKey>] = &[
     },
     Binding {
         chord: APPROVE_KEY,
-        does: |w| w.doc.is_some().then_some(WtKey::Approve),
+        does: |w| w.doc().is_some().then_some(WtKey::Approve),
         footer: true,
         f1: "approve the file as it is",
     },
     Binding {
         chord: APPROVE_KEY,
         does: |w| {
-            let fe = w.feature.as_ref()?;
+            let fe = w.feature()?;
             Some(WtKey::Feature(match fe.role() {
                 Role::Deciding => fe.deciding_button(false, w.diff.review.own()),
                 Role::Done => ReposButton::GoOn,
@@ -379,7 +427,7 @@ const KEYS: &[Binding<WorktreeDiff, WtKey>] = &[
     },
     Binding {
         chord: SEND_BACK_KEY,
-        does: |w| (w.doc.is_some() && w.suggestions().is_some()).then_some(WtKey::SendBack),
+        does: |w| (w.doc().is_some() && w.suggestions().is_some()).then_some(WtKey::SendBack),
         footer: true,
         f1: "ask the reviewer about your comments",
     },
@@ -391,14 +439,14 @@ const KEYS: &[Binding<WorktreeDiff, WtKey>] = &[
     },
     Binding {
         chord: SEND_BACK_KEY,
-        does: |w| w.doc.is_some().then_some(WtKey::SendBack),
+        does: |w| w.doc().is_some().then_some(WtKey::SendBack),
         footer: true,
         f1: "send it back to its agent with the comments",
     },
     Binding {
         chord: SEND_BACK_KEY,
         does: |w| {
-            let fe = w.feature.as_ref()?;
+            let fe = w.feature()?;
             Some(WtKey::Feature(match fe.role() {
                 Role::Deciding => fe.deciding_button(true, w.diff.review.own()),
                 Role::Done => ReposButton::Reopen,
@@ -411,7 +459,7 @@ const KEYS: &[Binding<WorktreeDiff, WtKey>] = &[
     Binding {
         chord: "Shift+C",
         does: |w| {
-            w.feature
+            w.feature()
                 .is_some()
                 .then_some(WtKey::Feature(ReposButton::AddComment))
         },
@@ -427,13 +475,13 @@ const KEYS: &[Binding<WorktreeDiff, WtKey>] = &[
     },
     Binding {
         chord: "Shift+F",
-        does: |w| (w.feature.is_some()).then_some(WtKey::Feature(ReposButton::FixAllFindings)),
+        does: |w| (w.feature().is_some()).then_some(WtKey::Feature(ReposButton::FixAllFindings)),
         footer: true,
         f1: "mark every undecided finding to fix",
     },
     Binding {
         chord: "Shift+A",
-        does: |w| w.feature.is_some().then_some(WtKey::Scope),
+        does: |w| w.feature().is_some().then_some(WtKey::Scope),
         footer: true,
         f1: "all changes, or only those since your last review",
     },
@@ -464,13 +512,13 @@ const KEYS: &[Binding<WorktreeDiff, WtKey>] = &[
     },
     Binding {
         chord: "Alt+Shift+Down",
-        does: |w| w.feature.is_some().then_some(WtKey::Unviewed(true)),
+        does: |w| w.feature().is_some().then_some(WtKey::Unviewed(true)),
         footer: true,
         f1: "go to the next or the previous file not viewed",
     },
     Binding {
         chord: "Alt+Shift+Up",
-        does: |w| w.feature.is_some().then_some(WtKey::Unviewed(false)),
+        does: |w| w.feature().is_some().then_some(WtKey::Unviewed(false)),
         footer: true,
         f1: "go to the next or the previous file not viewed",
     },
@@ -487,13 +535,13 @@ const KEYS: &[Binding<WorktreeDiff, WtKey>] = &[
 const CLOSE_KEYS: &[Binding<WorktreeDiff, ()>] = &[
     Binding {
         chord: "Esc",
-        does: |w| w.feature.is_some().then_some(()),
+        does: |w| w.feature().is_some().then_some(()),
         footer: true,
         f1: "",
     },
     Binding {
         chord: "Esc",
-        does: |w| w.doc.is_some().then_some(()),
+        does: |w| w.doc().is_some().then_some(()),
         footer: true,
         f1: "back to the feature",
     },
@@ -704,6 +752,29 @@ fn walk_meta(dir: &Path) -> Option<(u64, SystemTime)> {
 }
 
 impl WorktreeDiff {
+    /// The commit it shows, if it is a commit's diff.
+    pub fn commit(&self) -> Option<&CommitOf> {
+        self.kind.commit()
+    }
+
+    /// The stage's file it shows for review, if it does.
+    pub fn doc(&self) -> Option<&DocOf> {
+        self.kind.doc()
+    }
+
+    pub fn doc_mut(&mut self) -> Option<&mut DocOf> {
+        self.kind.doc_mut()
+    }
+
+    /// The feature's code review it is, if it is one.
+    pub fn feature(&self) -> Option<&FeatureOf> {
+        self.kind.feature()
+    }
+
+    pub fn feature_mut(&mut self) -> Option<&mut FeatureOf> {
+        self.kind.feature_mut()
+    }
+
     /// The diff of the worktree at `root`, of repository `label`, on
     /// `branch`, against `target`; its review comments `review`, kept
     /// from when it was shown last.
@@ -736,7 +807,7 @@ impl WorktreeDiff {
             label,
             workspace,
             home: Some(workspace),
-            commit: Some(commit),
+            kind: Kind::Commit(commit),
             ..WorktreeDiff::default()
         }
     }
@@ -756,7 +827,7 @@ impl WorktreeDiff {
             label: doc.title.clone(),
             workspace,
             diff,
-            doc: Some(doc),
+            kind: Kind::Doc(doc),
             ..WorktreeDiff::default()
         }
     }
@@ -776,7 +847,7 @@ impl WorktreeDiff {
         if self.closed() {
             view.summary_tone = crate::chrome::Tone::Success;
         }
-        if let (Some(tree), Some(fe), true) = (&self.tree, &self.feature, env.tree_share > 0.0) {
+        if let (Some(tree), Some(fe), true) = (&self.tree, self.feature(), env.tree_share > 0.0) {
             view.diff_tree = true;
             view.tree_share = env.tree_share;
             view.empty = fe.empty(self.read).into();
@@ -794,14 +865,14 @@ impl WorktreeDiff {
 
     /// The file list, if it shows at `env`.
     fn tree_shows(&self, env: Env) -> bool {
-        self.tree.is_some() && self.feature.is_some() && env.tree_share > 0.0
+        self.tree.is_some() && self.feature().is_some() && env.tree_share > 0.0
     }
 
     /// Follow what the diff did: where its cursor went shows in the file list,
     /// and it took the keyboard from the list.
     pub fn follow_diff(&mut self, env: Env) {
         let (moved, focus) = self.diff.take_followed();
-        let (Some(tree), Some(fe)) = (self.tree.as_mut(), self.feature.as_ref()) else {
+        let (Some(tree), Some(fe)) = (self.tree.as_mut(), self.kind.feature()) else {
             return;
         };
         if focus {
@@ -814,7 +885,7 @@ impl WorktreeDiff {
 
     /// The files listed by `grouping`, and the diff in that order.
     pub fn set_grouping(&mut self, grouping: Grouping, env: Env) {
-        let (Some(tree), Some(fe)) = (self.tree.as_mut(), self.feature.as_ref()) else {
+        let (Some(tree), Some(fe)) = (self.tree.as_mut(), self.kind.feature()) else {
             return;
         };
         if tree.grouping == grouping {
@@ -836,7 +907,7 @@ impl WorktreeDiff {
             TreeTool::List => Grouping::List,
             TreeTool::Folders => Grouping::Folders,
             TreeTool::Expand | TreeTool::Collapse => {
-                let (tree, fe) = (self.tree.as_mut()?, self.feature.as_ref()?);
+                let (tree, fe) = (self.tree.as_mut()?, self.kind.feature()?);
                 let open = tool == TreeTool::Expand;
                 tree.fold_all(open, &fe.sections(), env.tree_page);
                 return None;
@@ -910,7 +981,7 @@ impl WorktreeDiff {
             Some(ToolKey::Tool(tool)) => return Some(self.tree_tool(tool, env)),
             None => {}
         }
-        let (tree, fe) = (self.tree.as_mut()?, self.feature.as_ref()?);
+        let (tree, fe) = (self.tree.as_mut()?, self.kind.feature()?);
         if !tree.focused {
             return None;
         }
@@ -927,7 +998,7 @@ impl WorktreeDiff {
             return Some(self.tree_tool(tool, env));
         }
         let page = env.tree_page;
-        let (tree, fe) = (self.tree.as_mut()?, self.feature.as_ref()?);
+        let (tree, fe) = (self.tree.as_mut()?, self.kind.feature()?);
         let sections = fe.sections();
         let asked = match hit {
             ReposHit::Line(i) => tree.press_line(i, &sections, page),
@@ -944,7 +1015,7 @@ impl WorktreeDiff {
     /// The file on line `i` of the file list opened in Zed, as a double click
     /// does: a folder's or a repository's line opens nothing.
     pub fn open_tree_line(&mut self, i: usize, env: Env) -> Option<Done> {
-        let (tree, fe) = (self.tree.as_ref()?, self.feature.as_ref()?);
+        let (tree, fe) = (self.tree.as_ref()?, self.feature()?);
         let (root, path) = tree.file_at(i, &fe.sections(), env.tree_page)?;
         Some(Done::Diff(Outcome::OpenInZed {
             root,
@@ -955,7 +1026,7 @@ impl WorktreeDiff {
 
     /// The file list moved by `motion` at `now`.
     pub fn scroll_tree(&mut self, motion: Motion, now: Instant, env: Env) {
-        if let (Some(tree), Some(fe)) = (self.tree.as_mut(), self.feature.as_ref()) {
+        if let (Some(tree), Some(fe)) = (self.tree.as_mut(), self.kind.feature()) {
             let bounds = tree.bounds(&fe.sections(), env.tree_page, env.density);
             tree.scroll.apply(motion, now, bounds);
         }
@@ -963,7 +1034,7 @@ impl WorktreeDiff {
 
     /// Stand the file list at line `pos`, as its thumb held there puts it.
     pub fn stand_tree_at(&mut self, pos: f64, env: Env) {
-        if let (Some(tree), Some(fe)) = (self.tree.as_mut(), self.feature.as_ref()) {
+        if let (Some(tree), Some(fe)) = (self.tree.as_mut(), self.kind.feature()) {
             let bounds = tree.bounds(&fe.sections(), env.tree_page, env.density);
             tree.scroll.jump(pos.clamp(0.0, bounds.max.max(0.0)));
         }
@@ -973,7 +1044,7 @@ impl WorktreeDiff {
     /// as all added lines (saved comments quote them so) and shown as a
     /// page, where it stood; the same text as before left as it is.
     pub fn set_doc(&mut self, read: Result<String, String>, env: Env) {
-        let Some(doc) = self.doc.as_mut() else {
+        let Some(doc) = self.kind.doc_mut() else {
             return;
         };
         let text = match read {
@@ -1036,7 +1107,7 @@ impl WorktreeDiff {
                 .position(|c| Some(c) == focus_note)
         });
         let branch = self.branch.as_deref();
-        let feature = self.feature.as_ref();
+        let feature = self.kind.feature();
         let sections = sections(&self.root, &self.label, branch, &self.since, feature);
         self.diff.rebuild(&sections);
         at.is_some_and(|at| self.with_diff(env, |diff, ctx| diff.show_comment(at, ctx)))
@@ -1050,7 +1121,7 @@ impl WorktreeDiff {
     /// The review comments as Markdown for the agent that wrote the file
     /// under review: those whose lines are gone say so.
     pub fn doc_markdown(&self) -> String {
-        let name = self.doc.as_ref().map(DocOf::name).unwrap_or_default();
+        let name = self.doc().map(DocOf::name).unwrap_or_default();
         let file = self.doc_file();
         let outdated = |c: &crate::git::repos::review::Comment| {
             !c.lines.is_empty()
@@ -1062,65 +1133,92 @@ impl WorktreeDiff {
     /// Whether it shows a file only to read whatever its stage: Verify's
     /// evidence, the decision log, the final plan's changes.
     fn only_read(&self) -> bool {
-        (self.doc.as_ref()).is_some_and(|d| d.only_read() || d.file.shows_changes())
+        (self.doc()).is_some_and(|d| d.only_read() || d.file.shows_changes())
     }
 
     /// Why the file it shows only to read takes no action: its own reason.
     fn read_only_notice(&self) -> &'static str {
-        (self.doc.as_ref())
+        (self.doc())
             .and_then(|d| d.locked)
             .unwrap_or(EVIDENCE_READ_ONLY)
     }
 
     /// Whether it shows a file whose stage is done.
     fn closed(&self) -> bool {
-        self.doc.as_ref().is_some_and(DocOf::closed)
+        self.doc().is_some_and(DocOf::closed)
     }
 
     /// Why a file whose stage is done changes nothing.
     fn closed_notice(&self) -> Option<Done> {
-        let doc = self.doc.as_ref().filter(|d| d.closed())?;
+        let doc = self.doc().filter(|d| d.closed())?;
         Some(Done::Diff(Outcome::Notice(doc.why_closed())))
     }
 
     /// Whether it shows Plan review's suggestions on the plan: Write final
     /// plan and Ask reviewer where others have Approve and Send back.
     fn suggestions(&self) -> Option<&crate::features::stages::plan_doc::SuggestionsOf> {
-        self.doc.as_ref()?.suggestions.as_ref()
+        self.doc()?.suggestions.as_ref()
     }
 
     /// Whether it shows the fix plan: Make fixes where others have Approve.
     fn fix_plan(&self) -> bool {
-        self.doc
+        self.doc()
             .as_ref()
             .is_some_and(|d| d.file == DocFile::FixPlan)
     }
 
     /// The chat's plan card it shows, if it shows one (`DocFile::ChatPlan`).
     fn chat_plan(&self) -> Option<&ChatPlanOf> {
-        self.doc.as_ref()?.chat.as_ref()
+        self.doc()?.chat.as_ref()
     }
 
-    /// Whether its lines take no comments: a commit's, the evidence, a
-    /// file whose stage is done.
-    fn read_only(&self) -> bool {
-        self.commit.is_some() || self.only_read() || self.closed() || self.locked().is_some()
-    }
-
-    /// Why it shows a feature's code only to read (`FeatureOf::locked`).
-    fn locked(&self) -> Option<&'static str> {
-        self.feature.as_ref().and_then(FeatureOf::locked)
-    }
-
-    /// Whether the keys changing files are refused though comments aren't:
-    /// a feature's code, a file its agent is writing.
-    fn no_edits(&self) -> bool {
-        self.feature.is_some() || self.doc.as_ref().is_some_and(|d| d.locked.is_some())
+    /// What its keys and clicks may do, as its kind says: each allowed, or
+    /// refused with the words saying why. The diff's keys, its clicks, the
+    /// footer and F1 all go by it.
+    pub(crate) fn permits(&self) -> Permits {
+        let only = |why: &'static str| Permits {
+            edit: Err(why),
+            restore: Err(why),
+            comment: Err(why),
+            open: Ok(()),
+        };
+        match &self.kind {
+            Kind::Worktree => Permits::ALL,
+            Kind::Commit(_) => Permits::READ,
+            // Its code is the feature's to change, never the review's; once
+            // locked, it takes no comments either.
+            Kind::Feature(fe) => Permits {
+                comment: fe.locked().map_or(Ok(()), Err),
+                ..only(fe.locked().unwrap_or(FEATURE_READ_ONLY))
+            },
+            Kind::Doc(doc) => {
+                // A chat's plan is a copy, not its agent's file: Zed has
+                // nothing of it to open.
+                let open = match doc.chat {
+                    Some(_) => Err(crate::features::stages::doc_review::CHAT_PLAN_READ_ONLY),
+                    None => Ok(()),
+                };
+                if self.only_read() {
+                    return Permits { open, ..only(self.read_only_notice()) };
+                }
+                if doc.closed() {
+                    return Permits { open, ..only(doc.why_closed()) };
+                }
+                // A file under review shows as all added: nothing to
+                // restore. It is edited while its agent isn't writing it.
+                Permits {
+                    edit: doc.locked.map_or(Ok(()), Err),
+                    restore: Err(DOC_NO_RESTORE),
+                    comment: Ok(()),
+                    open,
+                }
+            }
+        }
     }
 
     /// Reopen the file's stage, unless it is locked.
     fn reopen(&self) -> Option<Done> {
-        let doc = self.doc.as_ref()?;
+        let doc = self.doc()?;
         match doc.standing {
             Standing::Approved => Some(Done::Reopen),
             _ => self.closed_notice(),
@@ -1129,7 +1227,7 @@ impl WorktreeDiff {
 
     /// Go to the stage the feature is at, from a file whose stage is done.
     fn go_on(&self) -> Option<Done> {
-        match self.doc.as_ref()?.current {
+        match self.doc()?.current {
             Some(_) => Some(Done::GoOn),
             None => Some(Done::Diff(Outcome::Notice(ALL_DONE))),
         }
@@ -1162,7 +1260,7 @@ impl WorktreeDiff {
         if self.diff.editing.is_some() {
             return Some(Done::Diff(Outcome::Notice(DRAFT_OPEN)));
         }
-        if self.feature.is_some() {
+        if self.feature().is_some() {
             return Some(match self.with_ctx(env, |ctx| self.diff.send_review(ctx)) {
                 Ok(Outcome::Copy { text, .. }) => Done::SendBack(text),
                 _ => Done::Diff(Outcome::Notice(
@@ -1185,7 +1283,7 @@ impl WorktreeDiff {
     /// have now says why, as does one greyed once its host looks.
     fn feature_press(&self, button: ReposButton, env: Env) -> Option<Done> {
         use ReposButton as B;
-        let fe = self.feature.as_ref()?;
+        let fe = self.feature()?;
         let has = (fe.buttons(self.diff.review.own()).iter()).any(|(b, _)| *b == button);
         if !has {
             let own = self.diff.review.own();
@@ -1218,97 +1316,34 @@ impl WorktreeDiff {
     /// Whether it is a file under review: not the evidence, nor one whose
     /// stage is done.
     fn reviewed(&self) -> bool {
-        self.doc.is_some() && !self.only_read() && !self.closed()
+        self.doc().is_some() && !self.only_read() && !self.closed()
     }
 
-    /// What the diff asked for, on a file under review: edits only while
-    /// it isn't locked, no restore, and the review copied as the agent is
-    /// sent it.
-    fn doc_outcome(&self, outcome: Option<Outcome>) -> Option<Outcome> {
-        if self.feature.is_some() {
-            return match outcome {
-                Some(Outcome::Notice(diff_view::READ_ONLY)) if self.locked().is_some() => {
-                    self.locked().map(Outcome::Notice)
-                }
-                Some(o) if o.edits() => Some(Outcome::Notice(FEATURE_READ_ONLY)),
-                outcome => outcome,
-            };
+    /// What the diff asked for, as it permits (`permits`): refused with
+    /// the words why; on a file under review, the review copied as the
+    /// agent is sent it.
+    fn permitted(&self, outcome: Option<Outcome>) -> Option<Outcome> {
+        let outcome = outcome?;
+        if let Some(why) = self.permits().refuses(&outcome) {
+            return Some(Outcome::Notice(why));
         }
-        if self.doc.is_none() {
-            return outcome;
-        }
-        let refused = |o: &Outcome| o.edits() || *o == Outcome::Notice(diff_view::READ_ONLY);
-        let restores = |o: &Outcome| matches!(o, Outcome::Cut(e) if e.cut.restored().is_some());
-        let locked = self.doc.as_ref().and_then(|d| d.locked);
-        match outcome {
-            // A chat's plan is a copy, not its agent's file: Zed has nothing
-            // of it to open.
-            Some(Outcome::OpenInZed { .. }) if self.chat_plan().is_some() => Some(Outcome::Notice(
-                crate::features::stages::doc_review::CHAT_PLAN_READ_ONLY,
-            )),
-            Some(o) if self.only_read() && refused(&o) => {
-                Some(Outcome::Notice(locked.unwrap_or(EVIDENCE_READ_ONLY)))
-            }
-            // Its comments and edits are refused as read-only: it says why.
-            Some(Outcome::Notice(diff_view::READ_ONLY)) if self.closed() => {
-                let frozen = self.suggestions().and_then(|s| s.frozen);
-                frozen.or(locked).map(Outcome::Notice)
-            }
-            Some(o) if restores(&o) => Some(Outcome::Notice(DOC_NO_RESTORE)),
-            Some(o) if o.edits() && locked.is_some() => locked.map(Outcome::Notice),
-            Some(Outcome::Copy { count, .. }) => Some(Outcome::Copy {
+        Some(match outcome {
+            Outcome::Copy { count, .. } if self.doc().is_some() => Outcome::Copy {
                 text: self.doc_markdown(),
                 count,
-            }),
+            },
             outcome => outcome,
-        }
+        })
     }
 
     /// The keys sheet's lines: a file under review's own keys first.
     fn help_lines(&self) -> Vec<(String, String, crate::chrome::Tone)> {
-        // A read-only diff refuses the keys that edit the files.
-        let edits = |what: &str| {
-            [
-                "delete from the file",
-                "delete it from the file",
-                "restore the change",
-                "edit to this file",
-                "edit undone",
-            ]
-            .iter()
-            .any(|edit| what.contains(edit))
-        };
-        let yank = |what: &str| what.contains("yank");
-        // Evidence takes no comments either.
-        let comments = |what: &str| what.contains("comment");
-        // A file under review is edited while unlocked, never restored.
-        let restore = |what: &str| what.contains("restore the change");
-        let locked = self.doc.as_ref().is_some_and(|d| d.locked.is_some());
-        let read_only = self.commit.is_some() || self.feature.is_some() || self.only_read();
-        let evidence = self.only_read();
-        let closed = self.closed();
         // A file under review is a page: no other file to go to, no header.
         let other_file = |what: &str| what.contains("the file before or after");
-        let on_page = self.doc.is_some();
+        let on_page = self.doc().is_some();
         let flagged = self.suggestions().is_some();
-        let diff = (f1_lines(diff_view::help_rows()).into_iter())
-            .filter(|(_, what, _)| {
-                !(read_only && edits(what))
-                    && !(locked && edits(what))
-                    && !(on_page && (restore(what) || other_file(what)))
-                    && !((evidence || closed) && comments(what))
-            })
-            // Yanks work on any diff, pastes only where it can be edited.
-            .map(
-                |(key, what, tone)| match (read_only || locked) && yank(&what) {
-                    true => (
-                        key.replace(", p / P", ""),
-                        what.replace("; paste after, before", ""),
-                        tone,
-                    ),
-                    false => (key, what, tone),
-                },
-            )
+        let diff = (f1_lines(diff_view::help_rows(&self.permits())).into_iter())
+            .filter(|(_, what, _)| !(on_page && other_file(what)))
             .map(|(key, what, tone)| match on_page {
                 true => (
                     key.replace(" { }", ""),
@@ -1341,7 +1376,7 @@ impl WorktreeDiff {
                 false => (key, what, tone),
             });
         // Its own keys as it stands: a feature's say what they do there.
-        let own: Vec<(&str, &str)> = match &self.feature {
+        let own: Vec<(&str, &str)> = match self.feature() {
             Some(fe) => (fe.keys(self.diff.review.own()).into_iter())
                 .chain(offered_f1(KEYS, self))
                 .collect(),
@@ -1355,7 +1390,7 @@ impl WorktreeDiff {
                 .collect(),
             false => Vec::new(),
         };
-        let on_page: &[(&str, &str)] = match self.feature.as_ref().is_some_and(|fe| fe.inline) {
+        let on_page: &[(&str, &str)] = match self.feature().is_some_and(|fe| fe.inline) {
             // The feature tab's keys (`features`).
             true => &[(
                 "Alt+1 / Alt+2",
@@ -1364,7 +1399,7 @@ impl WorktreeDiff {
             false => &[],
         };
         // A file with a Preview: its page's own keys there (`doc_tab::page_key`).
-        let preview = (self.doc.as_ref())
+        let preview = (self.doc())
             .is_some_and(|d| DocMode::choices(d.file).contains(&DocMode::Preview));
         let page: &[(&str, &str)] = match preview {
             true => &[
@@ -1393,19 +1428,18 @@ impl WorktreeDiff {
     ) -> R {
         let lead = self.lead();
         let empty = self.empty();
-        let read_only = self.read_only();
-        let no_edits = self.no_edits();
+        let permits = self.permits();
         let WorktreeDiff {
             root,
             label,
             branch,
             since,
             diff,
-            feature,
+            kind,
             tree,
             ..
         } = self;
-        let feature = feature.as_ref();
+        let feature = kind.feature();
         let tree = tree.as_ref().filter(|_| env.tree_share > 0.0);
         let sections = sections(root, label, branch.as_deref(), since, feature);
         let check =
@@ -1415,8 +1449,7 @@ impl WorktreeDiff {
             Some(fe) if fe.span.is_none() => (Some(&check), Some(&note)),
             _ => (None, None),
         };
-        let mut ctx = ctx(&sections, env, &lead, empty, read_only);
-        ctx.no_edits = no_edits;
+        let mut ctx = ctx(&sections, env, &lead, empty, permits);
         (ctx.check, ctx.note) = marks;
         ctx.count_sections = feature.is_some_and(|f| f.repos.len() > 1);
         if let Some(tree) = tree {
@@ -1431,7 +1464,7 @@ impl WorktreeDiff {
     /// Call `f` with the diff's `Ctx`, to look.
     fn with_ctx<R>(&self, env: Env, f: impl FnOnce(&diff_view::Ctx) -> R) -> R {
         let lead = self.lead();
-        let feature = self.feature.as_ref();
+        let feature = self.feature();
         let sections = self.sections();
         let check =
             |root: &Path, path: &str| feature.map(|f| f.check(root, path)).unwrap_or_default();
@@ -1440,8 +1473,7 @@ impl WorktreeDiff {
             Some(fe) if fe.span.is_none() => (Some(&check), Some(&note)),
             _ => (None, None),
         };
-        let mut ctx = ctx(&sections, env, &lead, self.empty(), self.read_only());
-        ctx.no_edits = self.no_edits();
+        let mut ctx = ctx(&sections, env, &lead, self.empty(), self.permits());
         (ctx.check, ctx.note) = marks;
         ctx.count_sections = feature.is_some_and(|f| f.repos.len() > 1);
         if let Some(tree) = self.tree.as_ref().filter(|_| env.tree_share > 0.0) {
@@ -1461,23 +1493,23 @@ impl WorktreeDiff {
             &self.label,
             branch,
             &self.since,
-            self.feature.as_ref(),
+            self.feature(),
         )
     }
 
     /// Over the diff, before its counts: what it is against.
     pub(crate) fn lead(&self) -> String {
-        if let Some(fe) = &self.feature {
+        if let Some(fe) = self.feature() {
             return match (&fe.span, fe.since) {
                 (Some(_), _) => "What its fixes changed".into(),
                 (None, true) => "Since last review".into(),
                 (None, false) => "Since its base".into(),
             };
         }
-        if self.commit.is_some() {
+        if self.commit().is_some() {
             return "This commit".into();
         }
-        if let Some(doc) = &self.doc {
+        if let Some(doc) = self.doc() {
             return doc.name();
         }
         match &self.target {
@@ -1488,15 +1520,15 @@ impl WorktreeDiff {
 
     /// What the diff says with nothing to show.
     fn empty(&self) -> &'static str {
-        if let Some(feature) = &self.feature {
+        if let Some(feature) = self.feature() {
             return feature.empty(self.read);
         }
         match (&self.error, self.read, &self.target) {
-            (Some(_), ..) if self.doc.is_some() => "The file couldn't be read",
+            (Some(_), ..) if self.doc().is_some() => "The file couldn't be read",
             (Some(_), ..) => "Its changes couldn't be read",
             (None, false, _) => "Reading…",
-            (None, true, _) if self.commit.is_some() => "No changes in this commit",
-            (None, true, _) if self.doc.is_some() => "The file is empty",
+            (None, true, _) if self.commit().is_some() => "No changes in this commit",
+            (None, true, _) if self.doc().is_some() => "The file is empty",
             (None, true, Some(_)) => "No changes since it forked",
             (None, true, None) => "No changes",
         }
@@ -1504,13 +1536,13 @@ impl WorktreeDiff {
 
     /// The panel's heading: whose diff it is.
     pub fn heading(&self) -> String {
-        if let Some(feature) = &self.feature {
+        if let Some(feature) = self.feature() {
             return feature.heading();
         }
-        if self.commit.is_some() {
+        if self.commit().is_some() {
             return format!("Commit · {}", self.label);
         }
-        if let Some(doc) = &self.doc {
+        if let Some(doc) = self.doc() {
             if doc.only_read() {
                 let of = match doc.file {
                     DocFile::Research(_) => "for",
@@ -1562,16 +1594,16 @@ impl WorktreeDiff {
         if !self.read {
             return "reading…".into();
         }
-        if let Some(feature) = &self.feature {
+        if let Some(feature) = self.feature() {
             return feature.summary(self.diff.review.own());
         }
-        if let Some(doc) = &self.doc {
+        if let Some(doc) = self.doc() {
             if doc.only_read() {
                 return doc.state.clone();
             }
             return format!("\u{201c}{}\u{201d} · {}", doc.title, doc.state);
         }
-        if let Some(commit) = &self.commit {
+        if let Some(commit) = self.commit() {
             return commit.line.clone();
         }
         match (&self.target, self.since.commits) {
@@ -1585,7 +1617,7 @@ impl WorktreeDiff {
     /// The diff, as the panel's detail shows it.
     pub fn view(&self, env: Env) -> DetailView {
         let mut view = self.with_ctx(env, |ctx| self.diff.view(ctx));
-        if self.doc.is_some() || self.feature.is_some() {
+        if self.doc().is_some() || self.feature().is_some() {
             self.doc_view(&mut view);
         }
         crate::chrome::mark_primary(&mut view.title_buttons);
@@ -1596,8 +1628,8 @@ impl WorktreeDiff {
     /// Restore buttons, Approve and Send back on the title row.
     fn doc_view(&self, view: &mut DetailView) {
         if let (Some(doc), Some(file)) = (
-            &self.doc,
-            self.doc_file().filter(|_| self.feature.is_none()),
+            self.doc(),
+            self.doc_file().filter(|_| self.feature().is_none()),
         ) && self.diff.mode_title(false).is_none()
         {
             view.title = match (doc.file.shows_changes(), file.added) {
@@ -1618,7 +1650,7 @@ impl WorktreeDiff {
         if self.only_read() {
             return;
         }
-        if let Some(fe) = &self.feature {
+        if let Some(fe) = self.feature() {
             // Laid into its page, the review's actions are on the page's line
             // over it (`ReviewSwitch::buttons`).
             if !fe.inline {
@@ -1640,7 +1672,7 @@ impl WorktreeDiff {
             }
             return;
         }
-        if let Some(doc) = self.doc.as_ref().filter(|d| d.closed()) {
+        if let Some(doc) = self.doc().filter(|d| d.closed()) {
             if doc.standing == Standing::Approved {
                 view.title_buttons
                     .push(hint(ReposButton::Reopen, SEND_BACK_KEY));
@@ -1680,7 +1712,7 @@ impl WorktreeDiff {
                 )
             )
         };
-        if self.fix_plan() && self.doc.as_ref().is_some_and(fixing) {
+        if self.fix_plan() && self.doc().is_some_and(fixing) {
             return;
         }
         // Its agent stopped with fixes left: they go on, not back to be planned.
@@ -1688,7 +1720,7 @@ impl WorktreeDiff {
             d.state
                 .contains(crate::features::stages::doc_review::STOPPED)
         };
-        let stopped = self.fix_plan() && self.doc.as_ref().is_some_and(stopped);
+        let stopped = self.fix_plan() && self.doc().is_some_and(stopped);
         let go = match self.fix_plan() {
             true => Hint {
                 label: "Make fixes".to_owned(),
@@ -1716,7 +1748,7 @@ impl WorktreeDiff {
     /// A feature's buttons as it stands, with their keys; Approve with what
     /// holds it up.
     pub(crate) fn feature_hints(&self) -> Vec<Hint> {
-        let Some(fe) = self.feature.as_ref() else {
+        let Some(fe) = self.feature() else {
             return Vec::new();
         };
         (fe.buttons(self.diff.review.own()).into_iter())
@@ -1824,7 +1856,7 @@ impl WorktreeDiff {
             tree.focused = true;
         }
         let done = match outcome {
-            Some(outcome) => self.doc_outcome(outcome).map(Done::Diff),
+            Some(outcome) => self.permitted(outcome).map(Done::Diff),
             None => key_table::press(CLOSE_KEYS, self, mods, sym).map(|_| Done::Close),
         };
         self.asked(done)
@@ -1855,11 +1887,11 @@ impl WorktreeDiff {
         let flagged = self.suggestions();
         // On the plan, comments go on the suggestions alone.
         let on_flag = self.diff.on_finding();
-        if !self.read_only() && (flagged.is_none() || on_flag) {
+        if self.permits().comment.is_ok() && (flagged.is_none() || on_flag) {
             buttons.push(B::Comment);
         }
         buttons.push(B::CopyLines);
-        if self.feature.is_some() && self.locked().is_none() {
+        if self.feature().is_some_and(|fe| fe.locked().is_none()) {
             buttons.extend([B::MarkViewed, B::NextUnviewed]);
         }
         if self.diff.comments_to_visit().is_some() {
@@ -1876,7 +1908,7 @@ impl WorktreeDiff {
         }
         let feature_hints = self.feature_hints();
         buttons.extend(feature_hints.iter().map(|hint| hint.button));
-        if let Some(doc) = self.doc.as_ref().filter(|d| d.closed()) {
+        if let Some(doc) = self.doc().filter(|d| d.closed()) {
             if doc.standing == Standing::Approved {
                 buttons.push(B::Reopen);
             }
@@ -1904,9 +1936,9 @@ impl WorktreeDiff {
                     B::Comment if self.diff.on_yours() => "edit the comment".into(),
                     B::Comment if self.diff.on_finding() => "edit the finding".into(),
                     B::Comment => "comment on the lines".into(),
-                    B::Close if self.commit.is_some() || self.doc.is_some() => "back".into(),
-                    B::Close if self.feature.as_ref().is_some_and(|f| f.inline) => "back".into(),
-                    B::Close if self.feature.as_ref().is_some_and(|f| f.back) => "back".into(),
+                    B::Close if self.commit().is_some() || self.doc().is_some() => "back".into(),
+                    B::Close if self.feature().is_some_and(|f| f.inline) => "back".into(),
+                    B::Close if self.feature().is_some_and(|f| f.back) => "back".into(),
                     B::Close => "close".into(),
                     B::NextUnviewed => "next, previous unviewed".into(),
                     B::NextComment => match self.diff.comments_to_visit() {
@@ -1915,8 +1947,8 @@ impl WorktreeDiff {
                         }
                         _ => "next, previous comment".into(),
                     },
-                    B::GoOn => match (self.doc.as_ref().and_then(|d| d.current))
-                        .or_else(|| self.feature.as_ref().and_then(|f| f.stage))
+                    B::GoOn => match (self.doc().and_then(|d| d.current))
+                        .or_else(|| self.feature().and_then(|f| f.stage))
                     {
                         Some(current) => format!("go to {}", current.label()),
                         None => "go on".into(),
@@ -1950,7 +1982,7 @@ impl WorktreeDiff {
                             key_name(B::PrevComment)
                         )
                     }
-                    button => match self.feature.as_ref() {
+                    button => match self.feature() {
                         Some(fe) if !fe.key_of(button, self.diff.review.own()).is_empty() => {
                             fe.key_of(button, self.diff.review.own())
                         }
@@ -1988,7 +2020,7 @@ impl WorktreeDiff {
             let still = crate::features::stages::code_review::STILL_READING;
             return Some(Done::Diff(Outcome::Notice(still)));
         }
-        let fe = self.feature.as_mut()?;
+        let fe = self.kind.feature_mut()?;
         if fe.scope_button().is_none() {
             return Some(Done::Diff(Outcome::Notice(NOTHING_SINCE)));
         }
@@ -2038,7 +2070,7 @@ impl WorktreeDiff {
         if let Some(done) = self.tree_click(hit, env) {
             return done;
         }
-        if self.feature.is_some() {
+        if self.feature().is_some() {
             match hit {
                 ReposHit::Button(ReposButton::AllChanges | ReposButton::SinceReview) => {
                     return self.toggle_scope(env);
@@ -2067,7 +2099,7 @@ impl WorktreeDiff {
                 _ => {}
             }
         }
-        if self.doc.is_some() {
+        if self.doc().is_some() {
             match hit {
                 ReposHit::Button(ReposButton::Approve) => return self.approve(),
                 ReposHit::Button(ReposButton::SendBack) => return self.send_back(env),
@@ -2083,7 +2115,7 @@ impl WorktreeDiff {
             }
         }
         let outcome = self.with_diff(env, |diff, ctx| diff.click(hit, ctx));
-        let outcome = self.doc_outcome(outcome.flatten());
+        let outcome = self.permitted(outcome.flatten());
         self.asked(outcome.map(Done::Diff))
     }
 
@@ -2131,8 +2163,8 @@ impl WorktreeDiff {
             let top = top.min(lines.len().saturating_sub(1));
             return Some(SheetView {
                 title: help_title(
-                    match (&self.commit, &self.doc) {
-                        _ if self.feature.is_some() => "Keys in a feature's code review",
+                    match (self.commit(), self.doc()) {
+                        _ if self.feature().is_some() => "Keys in a feature's code review",
                         (Some(_), _) => "Keys in a commit's diff",
                         (_, Some(doc)) if doc.file == DocFile::Decisions => "Keys in the decisions",
                         (_, Some(doc)) if matches!(doc.file, DocFile::Research(_)) => {
@@ -2221,7 +2253,7 @@ impl WorktreeDiff {
     /// Moved on to `now`; whether it still moves.
     pub fn scroll_tick(&mut self, now: Instant, env: Env) -> bool {
         let mut moving = self.with_diff(env, |diff, ctx| diff.scroll_tick(now, ctx));
-        if let (Some(tree), Some(fe)) = (self.tree.as_mut(), self.feature.as_ref())
+        if let (Some(tree), Some(fe)) = (self.tree.as_mut(), self.kind.feature())
             && tree.scroll.moving(now)
         {
             let bounds = tree.bounds(&fe.sections(), env.tree_page, env.density);
@@ -2262,7 +2294,7 @@ impl WorktreeDiff {
     /// feature's repositories, each in a worktree of its own.
     pub fn shows(&self, path: &Path) -> bool {
         self.is(path)
-            || (self.feature.as_ref())
+            || (self.feature())
                 .is_some_and(|fe| fe.repos.iter().any(|repo| repo.root == path))
     }
 }
@@ -2295,7 +2327,7 @@ fn ctx<'a>(
     env: Env,
     lead: &'a str,
     empty: &'a str,
-    read_only: bool,
+    permits: Permits,
 ) -> diff_view::Ctx<'a> {
     diff_view::Ctx {
         sections,
@@ -2309,8 +2341,7 @@ fn ctx<'a>(
         check: None,
         note: None,
         selected: None,
-        read_only,
-        no_edits: false,
+        permits,
     }
 }
 
@@ -2484,7 +2515,7 @@ impl crate::Gerdr {
     /// fix was made, read-only over the feature's review: closing it goes
     /// back to the feature's page.
     fn open_fix_commit(&mut self, root: PathBuf, oid: String) {
-        let label = (self.wd().and_then(|wd| wd.feature.as_ref()))
+        let label = (self.wd().and_then(|wd| wd.feature()))
             .and_then(|fe| fe.repos.iter().find(|r| r.root == root))
             .map_or_else(|| root.display().to_string(), |r| r.name.clone());
         if self.repos.worktree.is_some() {
@@ -2503,10 +2534,10 @@ impl crate::Gerdr {
     /// Save the worktree diff's review, if it changed: with the others,
     /// pruned; a file under review's in its own file.
     pub(crate) fn worktree_save_review(&mut self) {
-        if self.wd().is_some_and(|wd| wd.doc.is_some()) {
+        if self.wd().is_some_and(|wd| wd.doc().is_some()) {
             return self.doc_save_review();
         }
-        if self.wd().is_some_and(|wd| wd.feature.is_some()) {
+        if self.wd().is_some_and(|wd| wd.feature().is_some()) {
             return self.feature_save_review();
         }
         // A commit's diff has no review.
@@ -2514,7 +2545,7 @@ impl crate::Gerdr {
             .repos
             .worktree
             .as_mut()
-            .filter(|wd| wd.diff.review_dirty && wd.commit.is_none())
+            .filter(|wd| wd.diff.review_dirty && wd.commit().is_none())
         else {
             return;
         };
@@ -2539,7 +2570,7 @@ impl crate::Gerdr {
         // the worktrees popup.
         let other = self
             .wd()
-            .is_some_and(|wd| wd.commit.is_some() || wd.feature.is_some());
+            .is_some_and(|wd| wd.commit().is_some() || wd.feature().is_some());
         self.repos.close_worktree();
         if !other {
             self.worktrees.unpark();
@@ -2553,13 +2584,13 @@ impl crate::Gerdr {
         let Some(wd) = self.wd().filter(|wd| !wd.reading) else {
             return;
         };
-        if wd.doc.is_some() {
+        if wd.doc().is_some() {
             return self.doc_review_read();
         }
-        if wd.feature.is_some() {
+        if wd.feature().is_some() {
             return self.feature_diff_read();
         }
-        if let Some(commit) = &wd.commit {
+        if let Some(commit) = wd.commit() {
             // A commit doesn't change: read once.
             if wd.read {
                 return;
@@ -2632,7 +2663,7 @@ impl crate::Gerdr {
             return;
         };
         // Another commit's, opened before this one: not what is shown.
-        if let (Some(commit), Ok((since, _))) = (&wd.commit, &read)
+        if let (Some(commit), Ok((since, _))) = (wd.commit(), &read)
             && since.base != format!("{}^", commit.oid)
         {
             return;
@@ -2702,9 +2733,9 @@ impl crate::Gerdr {
             Some((ItemOf::Suggestion, id, text)) => self.plan_doc_note(&id, &text),
             None => {}
         }
-        let commit = self.wd().is_some_and(|wd| wd.commit.is_some());
-        let doc = self.wd().is_some_and(|wd| wd.doc.is_some());
-        let feature = self.wd().is_some_and(|wd| wd.feature.is_some());
+        let commit = self.wd().is_some_and(|wd| wd.commit().is_some());
+        let doc = self.wd().is_some_and(|wd| wd.doc().is_some());
+        let feature = self.wd().is_some_and(|wd| wd.feature().is_some());
         match done? {
             // On the Code review page there is nothing to close: the rail has
             // the keys, to go to another page.
@@ -2768,7 +2799,7 @@ impl crate::Gerdr {
             // are kept with the file, and the page opens it again. One with a
             // comment being written stays, not to lose it.
             Done::Close if doc => {
-                let of = self.wd().and_then(|wd| wd.doc.clone());
+                let of = self.wd().and_then(|wd| wd.doc().cloned());
                 let writing = self.wd().is_some_and(|wd| wd.diff.editing.is_some());
                 let id = self.tab().map(|tab| tab.id).filter(|_| !writing);
                 // A chat's plan: back to the tab of its agent's pane.
@@ -2812,7 +2843,7 @@ impl crate::Gerdr {
             }
             Done::Reopen => {
                 // A chat's plan is never closed: nothing to reopen.
-                let of = self.wd().and_then(|wd| wd.doc.clone());
+                let of = self.wd().and_then(|wd| wd.doc().cloned());
                 if let Some(of) = of.filter(|of| of.chat.is_none()) {
                     self.reopen_stage(&of.project, &of.slug, of.file.stage());
                 } else if let Some(fe) = self.feature_of() {
@@ -2822,7 +2853,7 @@ impl crate::Gerdr {
                 None
             }
             Done::GoOn => {
-                let of = (self.wd().and_then(|wd| wd.doc.clone()))
+                let of = (self.wd().and_then(|wd| wd.doc().cloned()))
                     .map(|of| (of.project, of.slug))
                     .or_else(|| (self.feature_of()).map(|f| (f.project.clone(), f.slug.clone())));
                 // A feature's popup makes way for the page it goes to.
@@ -3931,7 +3962,7 @@ pub(crate) mod tests {
         };
         let mut wd = doc();
         assert!(!scrolls(&wd));
-        if let Some(d) = wd.doc.as_mut() {
+        if let Some(d) = wd.doc_mut() {
             d.file = DocFile::Research(1);
         }
         assert!(scrolls(&wd));
@@ -4333,7 +4364,7 @@ pub(crate) mod tests {
     fn a_locked_file_under_review_says_why_it_isnt_edited() {
         let mut wd = doc();
         let why = "The agent is still writing the file";
-        if let Some(doc) = wd.doc.as_mut() {
+        if let Some(doc) = wd.doc_mut() {
             doc.locked = Some(why);
         }
         let key = |wd: &mut WorktreeDiff, sym: Keysym| wd.key(&none(), sym, sym, ENV);
@@ -4414,7 +4445,7 @@ pub(crate) mod tests {
     /// The review of the brief with its stage done, the feature at Plan.
     fn closed_doc(standing: Standing) -> WorktreeDiff {
         let mut wd = doc();
-        let it = wd.doc.as_mut().unwrap();
+        let it = wd.doc_mut().unwrap();
         (it.standing, it.current) = (standing, Some(Stage::Plan));
         it.state = "approved 1m ago by you".into();
         it.locked = Some(match standing {
@@ -4488,7 +4519,10 @@ pub(crate) mod tests {
         assert!(says("reopen the file"));
         assert!(says("yank"));
         assert!(!says("paste"));
-        assert!(!says("comment"));
+        // Comments kept on it are still gone over, never written.
+        assert!(!says("comment on the lines"));
+        assert!(!says("in a comment"));
+        assert!(says("the next or the previous finding or comment"));
         assert!(!says("approve"));
         assert!(!says("delete from the file"));
         assert_eq!(key(&mut wd, Keysym::Escape), Some(Done::Close));
@@ -4518,7 +4552,7 @@ pub(crate) mod tests {
         let reopen = ReposHit::Button(ReposButton::Reopen);
         assert_eq!(wd.click(reopen, ENV), refused);
         // Every stage done: nowhere to go on to, and it says so.
-        wd.doc.as_mut().unwrap().current = None;
+        wd.doc_mut().unwrap().current = None;
         let view = wd.view(ENV);
         assert!(view.title_buttons.is_empty());
         let all_done = Some(Done::Diff(Outcome::Notice(ALL_DONE)));
@@ -4623,7 +4657,8 @@ pub(crate) mod tests {
         let lines = wd.help_lines();
         assert_eq!(lines[0].1, "back to the feature");
         assert!(
-            lines.iter().all(|(key, what, _)| !what.contains("comment")
+            lines.iter().all(|(key, what, _)| !what.contains("comment on")
+                && !what.contains("in a comment")
                 && key != APPROVE_KEY
                 && key != SEND_BACK_KEY),
             "{lines:?}"
@@ -4664,5 +4699,90 @@ pub(crate) mod tests {
         // Gone: it says why.
         wd.set_doc(Err("brief.md is gone".into()), ENV);
         assert_eq!(wd.summary(), "brief.md is gone");
+    }
+
+    /// Each kind of diff, what it permits, and F1 listing exactly the keys
+    /// it permits (checklist K3).
+    #[test]
+    fn each_kind_says_once_what_it_permits() {
+        use crate::features::stages::code_review::FeatureOf;
+        use crate::features::stages::doc_review::{APPROVED_FILE, CHAT_PLAN_READ_ONLY};
+        let ok = Ok(());
+        let only = |why| Permits {
+            edit: Err(why),
+            restore: Err(why),
+            comment: Err(why),
+            open: Ok(()),
+        };
+        let feature = |seen: bool| {
+            let fe = FeatureOf {
+                stage: Some(Stage::CodeReview),
+                seen,
+                ..FeatureOf::default()
+            };
+            WorktreeDiff::of_feature(fe, PathBuf::from("/w"), 0, Review::default())
+        };
+        let writing = "The agent is still writing the file";
+        let mut locked = doc();
+        locked.doc_mut().unwrap().locked = Some(writing);
+        let elsewhere = crate::features::stages::doc_review::WRITTEN_ELSEWHERE;
+        let kinds = [
+            ("worktree", read(), Permits::ALL),
+            ("commit", commit_of_two(), Permits::READ),
+            (
+                "file under review",
+                doc(),
+                Permits {
+                    restore: Err(DOC_NO_RESTORE),
+                    ..Permits::ALL
+                },
+            ),
+            (
+                "file its agent writes",
+                locked,
+                Permits {
+                    edit: Err(writing),
+                    restore: Err(DOC_NO_RESTORE),
+                    comment: ok,
+                    open: ok,
+                },
+            ),
+            ("approved file", closed_doc(Standing::Approved), only(APPROVED_FILE)),
+            ("evidence", evidence(), only(EVIDENCE_READ_ONLY)),
+            (
+                "chat's plan",
+                chat_plan(true),
+                Permits {
+                    edit: Err(CHAT_PLAN_READ_ONLY),
+                    restore: Err(DOC_NO_RESTORE),
+                    comment: ok,
+                    open: Err(CHAT_PLAN_READ_ONLY),
+                },
+            ),
+            (
+                "feature's code",
+                feature(false),
+                Permits {
+                    comment: ok,
+                    ..only(FEATURE_READ_ONLY)
+                },
+            ),
+            ("feature written elsewhere", feature(true), only(elsewhere)),
+        ];
+        for (name, wd, permits) in kinds {
+            assert_eq!(wd.permits(), permits, "{name}");
+            let lines = wd.help_lines();
+            let says = |what: &str| lines.iter().any(|(_, w, _)| w.contains(what));
+            let edits = permits.edit.is_ok();
+            assert_eq!(says("delete from the file"), edits, "{name}: deletes");
+            assert_eq!(says("paste after"), edits, "{name}: pastes");
+            assert_eq!(says("undo the last edit"), edits, "{name}: undo");
+            assert!(says("yank"), "{name}: yanks");
+            let restores = permits.restore.is_ok();
+            assert_eq!(says("restore the change"), restores, "{name}: restores");
+            let comments = permits.comment.is_ok();
+            assert_eq!(says("comment on the lines"), comments, "{name}: comments");
+            assert_eq!(says("in a comment, save it"), comments, "{name}: saves");
+        }
     }
 }

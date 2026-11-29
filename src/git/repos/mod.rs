@@ -1249,8 +1249,7 @@ macro_rules! diff_ctx {
             check: Some(&check),
             note: None,
             selected: selected_file(&$panel.selected),
-            read_only: false,
-            no_edits: false,
+            permits: diff_view::Permits::ALL,
         };
     };
 }
@@ -1984,7 +1983,7 @@ fn help_lines() -> Vec<(String, String, Tone)> {
             .chain(rows(STASH_KEYS))
             .chain(rows(LOG_KEYS))
             .chain(rows(MENU_KEYS))
-            .chain(diff_view::help_rows())
+            .chain(diff_view::help_rows(&diff_view::Permits::ALL))
             .chain(rows(ACTIONS))
             .chain(rows(SHEET_KEYS)),
     )
