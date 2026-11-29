@@ -2387,19 +2387,24 @@ impl Gerdr {
         let Some(run) = feature.runs.get(&stage).filter(|r| r.resumes()) else {
             return self.show_warning(format!("{} has no chat to resume", stage.label()));
         };
-        // Its tab back since the page was drawn only shows it: that changes
-        // nothing. A chat to go on with would.
-        let live = (run.pane.as_deref()).is_some_and(|p| self.pane_there(p));
-        let ctx = self.row_ctx(&feature);
-        if !live
-            && !crate::features::build_left_changes(stage, ctx)
-            && let Some(why) = self.stage_lock_warning(project, slug, stage)
-        {
-            return self.show_warning(why);
-        }
-        // Its tab came back since the page was drawn: one chat, one tab.
-        if let Some(pane) = (run.pane.clone()).filter(|p| self.pane_there(p)) {
-            return self.focus_agent(&agents::AgentKey::Herdr(pane));
+        // As the page asks: its tab back since the page was drawn only shows
+        // it, and a lock keeps its chat from going on.
+        let locked = crate::features::chat_locked(&feature, stage, self.row_ctx(&feature));
+        match run.to_agent(self.stage_agent(run), locked) {
+            Some(Next::Resume) => {}
+            Some(Next::Show) => {
+                if let Some(pane) = run.pane.clone() {
+                    return self.focus_agent(&agents::AgentKey::Herdr(pane));
+                }
+            }
+            Some(Next::Starting) => {
+                return self.show_notice(format!("{}'s agent is still starting", stage.label()));
+            }
+            _ => {
+                let why = self.stage_lock_warning(project, slug, stage);
+                let why = why.unwrap_or_else(|| format!("{} is locked", stage.label()));
+                return self.show_warning(why);
+            }
         }
         let Some(session) = run.session() else {
             tracing::warn!("no chat id in {}", session_file(&run.prompt).display());

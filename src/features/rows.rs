@@ -279,13 +279,13 @@ pub fn row_action(feature: &Feature, row: PanelRow, ctx: RowCtx) -> Option<Panel
             // At the head reviewed, GitHub's checks are its Verify.
             StageMark::Current if stage == Stage::Verify && ctx.on_head => ci_action(feature),
             StageMark::Current if stage == Stage::Verify && ctx.checks => PanelOutcome::RunChecks,
-            StageMark::Current if stage == Stage::PlanReview => plan_review_action(feature)?,
-            StageMark::Current if stage == Stage::AiReview => review_action(feature)?,
+            StageMark::Current if stage == Stage::PlanReview => plan_review_action(feature, ctx)?,
+            StageMark::Current if stage == Stage::AiReview => review_action(feature, ctx)?,
             StageMark::Current if stage == Stage::CodeReview => PanelOutcome::CodeReview,
             StageMark::Current if stage == Stage::ManualTest && ctx.criteria > 0 => {
                 PanelOutcome::ManualTest
             }
-            StageMark::Current if needs(stage).is_some() => agent_action(feature, stage)?,
+            StageMark::Current if needs(stage).is_some() => agent_action(feature, stage, ctx)?,
             StageMark::Current => PanelOutcome::Tick,
             StageMark::Later => PanelOutcome::NotYet(feature.current()?),
         }),
@@ -305,7 +305,7 @@ pub(super) fn agent_button(
         return None;
     }
     let run = feature.runs.get(&stage)?;
-    let locked = ctx.locked_by(feature, stage).is_some() && !build_left_changes(stage, ctx);
+    let locked = chat_locked(feature, stage, ctx);
     let open = feature.status == Status::Open;
     match run.to_agent(presence(run), locked)? {
         Next::Show => Some(("Show agent", PanelOutcome::ShowAgent(stage))),
@@ -337,6 +337,15 @@ fn outcome(next: Next, stage: Stage) -> Option<PanelOutcome> {
         Next::Start => PanelOutcome::StartAgent(stage, false),
         Next::Starting => return None,
     })
+}
+
+/// Whether `stage`'s chat of `feature` is kept from going on: a later stage
+/// locks it, or a pull request's author did the stage. A Build agent that
+/// left changes goes on (`build_left_changes`). The page and the press both
+/// ask this.
+pub(crate) fn chat_locked(feature: &Feature, stage: Stage, ctx: RowCtx) -> bool {
+    let author = crate::features::stages::lock::authors_stage(feature, stage).is_some();
+    !build_left_changes(stage, ctx) && (author || ctx.locked_by(feature, stage).is_some())
 }
 
 /// Whether `stage` is Build and its agent left changes not committed: its
@@ -547,9 +556,13 @@ pub(super) fn agent_key(
 /// What an agent stage's row does: start its agent, show it while its
 /// tab is there, review its file once ready. Build has no file to review:
 /// stopped after a milestone, it is let go on.
-fn agent_action(feature: &Feature, stage: Stage) -> Option<PanelOutcome> {
+fn agent_action(feature: &Feature, stage: Stage, ctx: RowCtx) -> Option<PanelOutcome> {
+    let locked = chat_locked(feature, stage, ctx);
     match feature.runs.get(&stage) {
-        Some(run) => outcome(run.next(presence(run), false, stage != Stage::Build), stage),
+        Some(run) => outcome(
+            run.next(presence(run), locked, stage != Stage::Build),
+            stage,
+        ),
         None => Some(PanelOutcome::StartAgent(stage, false)),
     }
 }
@@ -578,7 +591,7 @@ pub(super) const DOC_UNREAD: &str = "Not read yet: the agent may still change it
 /// What Plan review's row does: as any agent stage's while its agent
 /// reviews or writes the final plan; in between, the suggestions to decide,
 /// then what comes of them.
-fn plan_review_action(feature: &Feature) -> Option<PanelOutcome> {
+fn plan_review_action(feature: &Feature, ctx: RowCtx) -> Option<PanelOutcome> {
     let stage = Stage::PlanReview;
     if feature.runs.get(&stage).is_some_and(|r| r.waits_to_send()) {
         return Some(PanelOutcome::SendPrompt(stage));
@@ -586,7 +599,7 @@ fn plan_review_action(feature: &Feature) -> Option<PanelOutcome> {
     match crate::features::stages::plan_review::deciding(feature) {
         Some(review) if review.open() > 0 => Some(PanelOutcome::ReviewInPlan),
         Some(_) => Some(PanelOutcome::WriteFinalPlan),
-        None => agent_action(feature, stage),
+        None => agent_action(feature, stage, ctx),
     }
 }
 
@@ -1600,7 +1613,7 @@ pub(super) fn round_card(f: &ReviewFinding, multi: bool) -> FindingCard {
 /// the user to read first (`makes_findings` says whether Make fixes can
 /// skip it). Never marked done by hand: gerdr marks it once no finding
 /// holds up.
-pub(super) fn review_action(feature: &Feature) -> Option<PanelOutcome> {
+pub(super) fn review_action(feature: &Feature, ctx: RowCtx) -> Option<PanelOutcome> {
     let stage = Stage::AiReview;
     let Some(run) = feature.runs.get(&stage) else {
         return Some(PanelOutcome::StartAgent(stage, false));
@@ -1612,7 +1625,10 @@ pub(super) fn review_action(feature: &Feature) -> Option<PanelOutcome> {
         // Nothing holds it up, yet it is still current: marking it done
         // was refused (changes not committed, the feature busy). Try again.
         Some(r) if r.open() == 0 => Some(PanelOutcome::Tick),
-        _ => outcome(run.next(presence(run), false, false), stage),
+        _ => outcome(
+            run.next(presence(run), chat_locked(feature, stage, ctx), false),
+            stage,
+        ),
     }
 }
 

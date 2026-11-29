@@ -347,12 +347,12 @@ fn the_reviewer_waits_for_its_prompt_too() {
     assert_eq!(f.current(), Some(Stage::AiReview));
     f.runs.insert(Stage::AiReview, held_run(Some("p1")));
     assert_eq!(
-        review_action(&f),
+        review_action(&f, RowCtx::default()),
         Some(PanelOutcome::SendPrompt(Stage::AiReview))
     );
     f.runs.insert(Stage::AiReview, held_run(None));
     assert_eq!(
-        review_action(&f),
+        review_action(&f, RowCtx::default()),
         Some(PanelOutcome::StartAgent(Stage::AiReview, false))
     );
 }
@@ -1457,4 +1457,25 @@ fn a_start_on_another_machine_offers_nothing_until_it_answers() {
         row_action(&f, PanelRow::Stage(Stage::Plan), ctx),
         Some(PanelOutcome::StartAgent(Stage::Plan, false))
     );
+}
+
+/// A pull request's author did its Build: a chat of a fix agent there is
+/// kept from going on, on the page as on the press.
+#[test]
+fn a_chat_of_the_authors_stage_is_not_offered_to_resume() {
+    let mut f = feature("pr-3", vec![repo("api", true)], 4);
+    f.runs.insert(Stage::Build, kept_run("claude"));
+    let ctx = RowCtx::default();
+    assert!(!chat_locked(&f, Stage::Build, ctx));
+    assert_eq!(
+        agent_button(&f, Stage::Build, ctx).map(|(label, _)| label),
+        Some("Resume agent")
+    );
+    f.kind = feature::Kind::PrReview(vec![feature::pr::PullRef {
+        repo: "api".into(),
+        number: 3,
+        ..Default::default()
+    }]);
+    assert!(chat_locked(&f, Stage::Build, ctx));
+    assert_eq!(agent_button(&f, Stage::Build, ctx), None);
 }
