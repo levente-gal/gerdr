@@ -214,19 +214,25 @@ and Ctrl+C or `y` copies what it says.
   the AI review page comes to the front of the feature's workspace; another
   workspace keeps the screen. Discover's agent is the exception: its first
   message is a question, so Start agent shows its tab, ready to answer in.
-- While Discover is the stage a feature is at, its page says first, in the
-  warning colour, which skills its stages name (`[skills]` in Settings, a
-  project's `skills`) aren't installed for the agent CLI each stage runs,
-  on the machine it runs on ("Codex on desk: tdd"), in the folders its
-  login shell gives those CLIs there (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`,
-  pi's). A machine not connected, or one that couldn't be asked, is said
-  ("Not checked on desk: it isn't connected"). Its Install skills types the `npx skills add … -g` line in a new
+- Gerdr keeps the skills its agents work by in a folder of its own,
+  `<data>/skills/<source>/`, a clone of `[skills]`' `source`
+  (mattpocock/skills by default), and reads no other skills: not the
+  agent CLIs' own folders, which the user never pointed it at. A prompt
+  names each skill by its `SKILL.md` there, and the agent may read that
+  folder. The page of the stage a feature is at says first, in the
+  warning colour, which skills its stages still to run name (`[skills]`
+  in Settings, a project's `skills`) that folder lacks, on the machine
+  each runs on ("on desk: tdd"). A machine not connected, or one that
+  couldn't be asked, is said ("Not checked on desk: it isn't
+  connected"). Its Install skills types the clone (or pull) in a new
   terminal tab of the workspace, one per machine, another machine's over
   SSH in its login shell, so what runs shows (on the clipboard with no
-  workspace); the card goes once a probe finds them installed. Another
-  machine's agent is told the skills last found there: past Discover, gerdr
-  asks each machine a stage is placed on once after it starts. A missing
-  skill is only left out of the stage's prompt: nothing waits for it.
+  workspace); the card goes once a probe finds them. Another machine's
+  agent is told the skills last found there: gerdr asks each machine a
+  stage is placed on once after it starts. A retro or architecture
+  review whose skills are missing asks to install them or start
+  without. A missing skill is only left out of the prompt: nothing
+  waits for it.
 - A done feature's Ship page offers its retro (Retro): an agent of its own,
   on AI review's agent CLI, reads what gerdr kept of the feature (findings
   and why they were dismissed, review comments, fix rounds, Manual test,

@@ -138,7 +138,8 @@ apps = ["cursor"]
 
 The other sections are `[git]`, `[inbox]`, `[services]`, `[t3]`, `[terminal]`,
 `[fixes]`, `[notifications]`, `[skills]` (the skills each feature stage's agent is
-told to use, and where Discover's Install skills gets them) and `[effort]`
+told to work by, and the repository Install skills clones them from into
+gerdr's own folder) and `[effort]`
 (the effort a new feature's stages start Claude Code on). The comments at the top of `src/config.rs` and
 `src/keys.rs` describe every key.
 

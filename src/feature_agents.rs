@@ -891,9 +891,14 @@ fn with_picks(feature: &Feature, stage: Stage, agent: &str, base: &str) -> Strin
 }
 
 impl Gerdr {
-    /// Each stage of `feature` still to run with skills to name: its agent
-    /// (picker name and command) and those skills, for `skills::missing`.
-    /// An agent in an app is left out: its skills aren't read here.
+    /// The folder gerdr keeps the `[skills]` source's skills in, here.
+    pub(crate) fn skills_home(&self) -> PathBuf {
+        feature::skills::home(&crate::projects::data_dir(), &self.settings.skills.source)
+    }
+
+    /// Each stage of `feature` still to run with skills to name: those
+    /// skills and the machine its agent runs on, for `skills::check`. An
+    /// agent in an app is left out: its prompt is a draft the user sends.
     pub(crate) fn skill_asks(&self, feature: &Feature) -> Vec<feature::skills::Ask> {
         let workflow = self.projects.project(&feature.project).map(|p| &p.workflow);
         let set = self.projects.workflows(feature, |w| w.skills.clone()).home;
@@ -901,7 +906,7 @@ impl Gerdr {
             .filter(|stage| fires(feature, *stage))
             .filter_map(|stage| {
                 let names = feature::skills::wanted(&set, &self.settings.skills, stage);
-                let Pick::Agent(agent, base) =
+                let Pick::Agent(_, base) =
                     stage_pick(feature, stage, workflow, &self.launcher.cli_agents)
                 else {
                     return None;
@@ -911,46 +916,24 @@ impl Gerdr {
                 }
                 let on = match self.placed(feature, stage) {
                     Placed::Here => feature::skills::On::Here,
-                    Placed::There(id) => {
-                        let (remote, folders) = self.skills_folders(feature, &id)?;
-                        feature::skills::On::There(remote, folders)
-                    }
+                    Placed::There(id) => feature::skills::On::There(self.skills_remote(&id)?),
                     Placed::Away(name) => feature::skills::On::Away(name),
                 };
-                Some(feature::skills::Ask {
-                    agent,
-                    base,
-                    names,
-                    on,
-                })
+                Some(feature::skills::Ask { names, on })
             })
             .collect()
     }
 
-    /// Machine `id`, which is up, as the skills check reaches it, with its
-    /// folders for `feature`.
-    fn skills_folders(
-        &self,
-        feature: &Feature,
-        id: &str,
-    ) -> Option<(feature::skills::Remote, feature::skills::Folders)> {
+    /// Machine `id`, which is up, as the skills check reaches it.
+    fn skills_remote(&self, id: &str) -> Option<feature::skills::Remote> {
         let work = self.machines.work_of(id)?;
-        let cwd = self.machine_paths(id, Some(feature))?.there(&feature.dir);
-        let remote = feature::skills::Remote {
+        Some(feature::skills::Remote {
             id: id.to_owned(),
             name: self.machines.machine_name(id),
             target: work.target.clone(),
             control: work.info.control.clone(),
-        };
-        let site = &work.info.site;
-        let (home, config, env) = (site.home.clone(), site.config.clone(), site.env.clone());
-        let folders = feature::skills::Folders {
-            home,
-            config,
-            cwd,
-            env,
-        };
-        Some((remote, folders))
+            data: work.side().data,
+        })
     }
 }
 
@@ -2640,21 +2623,25 @@ impl Gerdr {
         );
         let set = self.projects.workflows(&feature, |w| w.skills.clone()).home;
         let wanted = feature::skills::wanted(&set, &self.settings.skills, stage);
+        // Named by their files in gerdr's folder here: on another machine the
+        // prompt's paths are made its own, as its data folder holds them.
+        let skills_home = self.skills_home();
         let skills = match &machine {
-            None => feature::skills::installed_for(by_command(&base), &feature.dir, &wanted),
+            None => feature::skills::found(&skills_home, &wanted),
             // shortcut: another machine's are as the probe last found them,
             // none in the seconds after gerdr starts before it has asked.
             Some(id) => {
-                let cli = by_command(&base).skills_agent().unwrap_or_default();
-                let found = self
-                    .features
-                    .skills_there
-                    .get(&(id.clone(), cli.to_owned()));
+                let found = self.features.skills_there.get(id);
                 let found = found.map_or(&[][..], Vec::as_slice);
-                wanted.into_iter().filter(|n| found.contains(n)).collect()
+                (wanted.iter())
+                    .filter_map(|n| found.iter().find(|f| &f.name == n).cloned())
+                    .collect()
             }
         };
-        values.insert("skills".into(), feature::skills::listed(&skills));
+        values.insert(
+            "skills".into(),
+            feature::skills::listed(&skills_home, &skills),
+        );
         for (key, value) in extra {
             values.insert((*key).to_owned(), value.clone());
         }
@@ -2662,7 +2649,7 @@ impl Gerdr {
             self.plan_review_starts(project, slug);
         }
         let version = prompts::builtin(need.template).map_or(0, |(_, v)| v);
-        let stamped = feature::skills::stamp(&skills, &feature::skills::lock_here());
+        let stamped = feature::skills::stamp(&skills, &skills_home);
         let asked_model = (by_command(&base).picks_model())
             .then(|| picked_model(&feature, stage, &agent))
             .flatten();
@@ -2712,7 +2699,11 @@ impl Gerdr {
             base.clone()
         } else {
             let started = with_picks(&feature, stage, &agent, &base);
-            let line = command_line(&started, &prompt, &feature.agent_dirs_for(&base, &data));
+            let mut dirs = feature.agent_dirs_for(&base, &data);
+            if !skills.is_empty() {
+                dirs.push(skills_home.clone());
+            }
+            let line = command_line(&started, &prompt, &dirs);
             if at_once {
                 match self.start_line(&feature, project, slug, stage, &prompt) {
                     Ok(text) => with_prompt(&line, &text),

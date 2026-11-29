@@ -65,7 +65,7 @@ impl RunKind {
         }
     }
 
-    /// The skills its agent is told to use, where installed.
+    /// The skills its agent works by, where installed: its method first.
     fn skills(self) -> Vec<String> {
         match self {
             RunKind::Retro => RETRO_SKILLS,
@@ -542,24 +542,10 @@ impl Gerdr {
     /// folder made (for a retro across features, the team's records since
     /// the last one read), then its agent.
     pub(crate) fn start_run(&mut self, kind: RunKind) {
-        if !self.ask_run_skills(kind) {
+        let what = kind.what().to_lowercase();
+        if !self.ask_skills(&kind.skills(), &what, crate::confirm::Then::StartRun(kind)) {
             self.start_run_without_skills(kind);
         }
-    }
-
-    /// Whether a run of `kind` names skills not installed for its agent
-    /// here, and the user is asked to install them or start without.
-    fn ask_run_skills(&mut self, kind: RunKind) -> bool {
-        let (Some(project), Some(home)) = (self.project.clone(), self.project_home()) else {
-            return false;
-        };
-        let Some(command) = self.run_command(&project) else {
-            return false;
-        };
-        let agent = crate::integrations::by_command(&command);
-        let what = kind.what().to_lowercase();
-        let without = crate::confirm::Then::StartRun(kind);
-        self.ask_skills(agent, &home, &kind.skills(), &what, without)
     }
 
     /// Start a run of `kind` as `start_run` does, not asking for its skills.
@@ -639,11 +625,11 @@ impl Gerdr {
         .map(|(k, v)| (k.to_owned(), v))
         .collect();
         let mut vars = vars;
-        let agent = crate::integrations::by_command(&command);
-        let wanted = run.kind.skills();
-        let skills = feature::skills::installed_for(agent, &run.home, &wanted[1..]);
-        vars.insert("skills".into(), feature::skills::listed(&skills));
-        let (method, skill_dir) = feature::skills::method(agent, &run.home, run.kind.method());
+        let home = self.skills_home();
+        let skills = feature::skills::found(&home, &run.kind.skills()[1..]);
+        vars.insert("skills".into(), feature::skills::listed(&home, &skills));
+        let method = feature::skills::method(&home, run.kind.method());
+        let skill_dir = (!method.is_empty() || !skills.is_empty()).then(|| home.clone());
         vars.extend(method);
         let template = match run.kind {
             RunKind::Retro => "retro-across",

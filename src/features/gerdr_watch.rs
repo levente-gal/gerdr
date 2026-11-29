@@ -216,9 +216,7 @@ impl Gerdr {
         let at_stage = feature.current().is_some();
         let known = &self.features.skills_there;
         let unknown = |ask: &feature::skills::Ask| match &ask.on {
-            feature::skills::On::There(remote, _) => (crate::integrations::by_command(&ask.base)
-                .skills_agent())
-            .is_some_and(|id| !known.contains_key(&(remote.id.clone(), id.to_owned()))),
+            feature::skills::On::There(remote) => !known.contains_key(&remote.id),
             _ => false,
         };
         let skill_asks = match feature.writer {
@@ -228,8 +226,10 @@ impl Gerdr {
                 .collect(),
         };
         let (project, slug) = (project.to_owned(), slug.to_owned());
+        let source = self.settings.skills.source.clone();
         self.feature_work(None, move |_| {
-            let skills = feature::skills::check(&feature.dir, &skill_asks);
+            let here = crate::projects::data_dir();
+            let skills = feature::skills::check(&here, &source, &skill_asks);
             Done::Probed {
                 probe: Box::new(match feature.writer {
                     Some(_) => Probe {
@@ -257,8 +257,8 @@ impl Gerdr {
         });
     }
 
-    /// Install the skills feature `slug`'s stages name that their agents
-    /// lack, as last probed, in a new tab typed at its shell, so what runs
+    /// Install the skills feature `slug`'s stages name that gerdr's folder
+    /// of them lacks, as last probed, in a new tab typed at its shell, so what runs
     /// shows. With no workspace to open it in, the line goes on the
     /// clipboard. The next probe sees them installed.
     pub(crate) fn install_skills(&mut self, project: &str, slug: &str) {
@@ -268,45 +268,38 @@ impl Gerdr {
         if missing.is_empty() {
             return self.show_notice("Its stages' skills are installed".to_owned());
         }
-        let lines = feature::skills::install_lines(&self.settings.skills.source, &missing);
+        let data = crate::projects::data_dir();
+        let lines = feature::skills::install_lines(&data, &self.settings.skills.source, &missing);
         self.type_install_lines(lines);
     }
 
-    /// Whether skills of `wanted` aren't installed for `agent` in `cwd`
-    /// here, and the user is asked to install them or go on `without`:
-    /// what `what`, the run about to start, is told to work by.
+    /// Whether skills of `wanted` aren't in gerdr's folder of them here,
+    /// and the user is asked to install them or go on `without`: what
+    /// `what`, the run about to start, is told to work by.
     pub(crate) fn ask_skills(
         &mut self,
-        agent: &dyn crate::integrations::Integration,
-        cwd: &std::path::Path,
         wanted: &[String],
         what: &str,
         without: crate::confirm::Then,
     ) -> bool {
-        let Some(id) = agent.skills_agent() else {
-            return false;
-        };
-        let found = feature::skills::installed_for(agent, cwd, wanted);
+        let found = feature::skills::found(&self.skills_home(), wanted);
         let names: Vec<String> = (wanted.iter())
-            .filter(|n| feature::skills::plain(n) && !found.contains(n))
+            .filter(|n| feature::skills::plain(n) && !found.iter().any(|f| &f.name == *n))
             .cloned()
             .collect();
         if names.is_empty() {
             return false;
         }
         let listed = names.join(", ");
-        let missing = feature::skills::Missing {
-            agent: agent.label().to_owned(),
-            id,
-            names,
-            there: None,
-        };
-        let lines = feature::skills::install_lines(&self.settings.skills.source, &[missing]);
+        let source = self.settings.skills.source.clone();
+        let missing = feature::skills::Missing { names, there: None };
+        let data = crate::projects::data_dir();
+        let lines = feature::skills::install_lines(&data, &source, &[missing]);
         self.ask_or(
-            format!("Install {listed} for {}?", agent.label()),
+            format!("Install {listed}?"),
             format!(
-                "The {what} tells its agent to work by them when installed. Install runs \
-                 `npx skills add` in a new tab: start it again once that is done."
+                "The {what} tells its agent to work by them. Install clones {source} into \
+                 gerdr's folder of skills in a new tab: start it again once that is done."
             ),
             Some(("Start without", without)),
             "Install",

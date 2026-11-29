@@ -118,15 +118,16 @@
 //! sound-done = "~/sounds/ding.oga"
 //!
 //! [skills]
-//! # The skills a feature stage's agent is told to use, by name, where
-//! # they are installed for its CLI (a project's file names its own under
-//! # "skills"); [] names none. A stage left out keeps gerdr's: discover
+//! # The skills a feature stage's agent is told to work by, by name, where
+//! # gerdr's own folder of them holds them (a project's file names its own
+//! # under "skills"); [] names none. A stage left out keeps gerdr's: discover
 //! # grilling and domain-modeling, plan and ai-review codebase-design,
 //! # build tdd and diagnosing-bugs.
 //! discover = ["grilling", "domain-modeling"]
 //! build = ["tdd"]
-//! # Where the Discover page's "Install skills" gets missing ones from,
-//! # with `npx skills add`. By default mattpocock/skills.
+//! # The git repository "Install skills" clones into gerdr's folder of
+//! # them (~/.local/share/gerdr/skills): a GitHub owner/repo, a URL or a
+//! # path. By default mattpocock/skills. Gerdr reads no other skills.
 //! source = "mattpocock/skills"
 //!
 //! [effort]

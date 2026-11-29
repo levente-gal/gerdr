@@ -348,17 +348,6 @@ pub trait Integration: Sync {
         _found: &mut Vec<Command>,
     ) {
     }
-    /// The folders it reads skills from (each skill a `<name>/SKILL.md` in
-    /// one), for folder `cwd`; `config` as in `disk_commands`. None: it
-    /// reads no skills.
-    fn skill_dirs(&self, _cwd: &Path, _homes: &Homes, _config: &Path) -> Vec<PathBuf> {
-        Vec::new()
-    }
-    /// Its name to the `skills` CLI (`npx skills add -a <name>`), which
-    /// installs skills for it; none for one that CLI doesn't know.
-    fn skills_agent(&self) -> Option<&'static str> {
-        None
-    }
 
     // Live hooks.
 

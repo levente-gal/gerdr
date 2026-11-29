@@ -3106,8 +3106,6 @@ fn the_stage_at_warns_of_missing_skills_with_a_button_to_install_them() {
     let f = feature("s", vec![repo("api", true)], 0);
     let mut probe = probe(None);
     probe.skills.missing = vec![Missing {
-        agent: "Claude Code".into(),
-        id: "claude-code",
         names: vec!["grilling".into(), "tdd".into()],
         there: None,
     }];
@@ -3130,8 +3128,7 @@ fn the_stage_at_warns_of_missing_skills_with_a_button_to_install_them() {
         PageSection::File {
             name: "Skills".into(),
             state: line(
-                "Not installed for Claude Code: grilling, tdd. \
-                 Not checked on desk: it isn't connected",
+                "Not installed: grilling, tdd. Not checked on desk: it isn't connected",
                 CheckTone::Blocker
             ),
             buttons: vec![at],
@@ -3153,7 +3150,11 @@ fn the_stage_at_warns_of_missing_skills_with_a_button_to_install_them() {
     assert!(!none.iter().any(|(_, o)| *o == PanelOutcome::InstallSkills));
     let briefed = feature("s", vec![repo("api", true)], 1);
     let actions = page_actions(&briefed, Stage::Plan, ctx);
-    assert!(actions.iter().any(|(_, o)| *o == PanelOutcome::InstallSkills));
+    assert!(
+        actions
+            .iter()
+            .any(|(_, o)| *o == PanelOutcome::InstallSkills)
+    );
     let plan = stage_page(&briefed, Stage::Plan, &state, &actions, 2_000);
     assert!(matches!(&plan.sections[0], PageSection::File { name, .. } if name == "Skills"));
 }

@@ -179,16 +179,7 @@ impl Integration for Codex {
         commands::CODEX
     }
 
-    fn disk_commands(&self, cwd: &Path, homes: &Homes, config: &Path, found: &mut Vec<Command>) {
-        let dirs = self.skill_dirs(cwd, homes, config);
-        commands::codex_disk(homes, &dirs, found);
-    }
-
-    fn skills_agent(&self) -> Option<&'static str> {
-        Some("codex")
-    }
-
-    fn skill_dirs(&self, cwd: &Path, homes: &Homes, _config: &Path) -> Vec<PathBuf> {
+    fn disk_commands(&self, cwd: &Path, homes: &Homes, _config: &Path, found: &mut Vec<Command>) {
         let mut dirs = vec![cwd.join(".agents/skills"), homes.codex.join("skills")];
         dirs.extend(
             homes
@@ -196,6 +187,6 @@ impl Integration for Codex {
                 .parent()
                 .map(|home| home.join(".agents/skills")),
         );
-        dirs
+        commands::codex_disk(homes, &dirs, found);
     }
 }

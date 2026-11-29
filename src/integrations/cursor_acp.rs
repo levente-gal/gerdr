@@ -145,14 +145,6 @@ impl Integration for CursorAcp {
         }));
     }
 
-    fn skills_agent(&self) -> Option<&'static str> {
-        Cursor.skills_agent()
-    }
-
-    fn skill_dirs(&self, cwd: &Path, homes: &Homes, config: &Path) -> Vec<PathBuf> {
-        Cursor.skill_dirs(cwd, homes, config)
-    }
-
     fn command(&self) -> Option<&'static str> {
         Some(COMMAND)
     }

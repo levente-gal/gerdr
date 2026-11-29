@@ -29,7 +29,7 @@ pub fn builtin(name: &str) -> Option<(&'static str, u32)> {
         "rules" => (include_str!("../../assets/prompts/rules.md"), 1),
         "repos" => (include_str!("../../assets/prompts/repos.md"), 7),
         "memory" => (include_str!("../../assets/prompts/memory.md"), 1),
-        "skills" => (include_str!("../../assets/prompts/skills.md"), 1),
+        "skills" => (include_str!("../../assets/prompts/skills.md"), 2),
         "decisions" => (include_str!("../../assets/prompts/decisions.md"), 2),
         "research" => (include_str!("../../assets/prompts/research.md"), 1),
         "summary" => (include_str!("../../assets/prompts/summary.md"), 2),
@@ -175,8 +175,9 @@ mod tests {
     fn a_stage_names_its_skills_only_when_it_has_some() {
         let mut v = vars(false, "");
         let none = render_builtin("discover", &v).unwrap();
-        assert!(!none.contains("Skills installed"), "{none}");
-        v.insert("skills".into(), "- `grilling`".into());
+        assert!(!none.contains("Skills that fit"), "{none}");
+        let grilling = "- `grilling`: /d/skills/mattpocock-skills/grilling/SKILL.md";
+        v.insert("skills".into(), grilling.into());
         v.insert("retro.path".into(), "/data/bulk-edit/retro.md".into());
         v.insert(
             "retro.comments".into(),
@@ -184,7 +185,7 @@ mod tests {
         );
         let some = render_builtin("discover", &v).unwrap();
         assert!(
-            some.contains("- `grilling`") && some.contains("come first"),
+            some.contains(grilling) && some.contains("Read one when you reach"),
             "{some}"
         );
     }

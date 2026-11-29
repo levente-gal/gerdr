@@ -396,7 +396,7 @@ impl Work {
         }
     }
 
-    fn side(&self) -> Side {
+    pub(crate) fn side(&self) -> Side {
         Side {
             home: self.info.site.home.clone(),
             data: format!("{}/gerdr", self.info.site.data),

@@ -165,10 +165,10 @@ pub struct Features {
     pub(crate) viewed: BTreeMap<String, Vec<Feature>>,
     /// The panes their records name, as their writers say (see `feature::view`).
     pub(crate) seen: BTreeMap<String, feature::view::SeenPane>,
-    /// The skills found installed on other machines, by machine id and the
-    /// `skills` CLI's name for the agent, as last checked
-    /// (`Probe::skills_there`): their stages' prompts name only those.
-    pub(crate) skills_there: BTreeMap<(String, String), Vec<String>>,
+    /// The skills found in gerdr's folder of them on other machines, by
+    /// machine id, as last checked (`Checked::there`): their stages'
+    /// prompts name only those.
+    pub(crate) skills_there: BTreeMap<String, Vec<crate::feature::skills::Found>>,
     /// The features being made from an approved retro, by project and new
     /// slug: the slug of the feature whose retro it is.
     pub(crate) retro_new: BTreeMap<(String, String), String>,
@@ -1579,8 +1579,8 @@ pub enum PanelOutcome {
     /// Hand a feature written here back to the machine it was taken over from:
     /// that machine's gerdr takes it (see `machine_handback`).
     HandBack,
-    /// Install the skills its stages name that its agents lack, in a new
-    /// terminal tab (see `skills::install_line`).
+    /// Install the skills its stages name into gerdr's folder of them, in a
+    /// new terminal tab (see `skills::install_lines`).
     InstallSkills,
     /// Start the done feature's retro agent (see `retro::start_retro`).
     StartRetro,
