@@ -61,6 +61,8 @@ pub enum Agent {
     Gone,
     /// Sent to start on another machine, not answered yet.
     Starting,
+    /// Its pane is on a machine that can't be reached now.
+    Unreachable,
 }
 
 /// How long a start on another machine is waited for before its run is
@@ -99,6 +101,8 @@ pub enum Next {
     Start,
     /// Nothing: its agent is on its way up on another machine.
     Starting,
+    /// Nothing: its agent is on a machine that can't be reached now.
+    Unreachable,
 }
 
 /// The flags a run was kept with before `Phase` (record version 3), read
@@ -199,6 +203,7 @@ impl StageRun {
         match agent {
             Agent::Here => Some(Next::Show),
             Agent::Starting => Some(Next::Starting),
+            Agent::Unreachable => Some(Next::Unreachable),
             Agent::Gone if self.unsent() => Some(Next::Start),
             Agent::Gone if self.resumes() && !locked => Some(Next::Resume),
             Agent::Gone => None,
@@ -484,6 +489,12 @@ mod tests {
         resumed.start_sent("m".into(), 10, true);
         resumed.start_lost();
         assert_eq!(resumed.phase, Phase::Gate { at: 1 });
+        // Out of reach, only what needs no agent is offered.
+        let away = phases
+            .clone()
+            .map(|p| run(p).next(Agent::Unreachable, false, true));
+        let none = Next::Unreachable;
+        assert_eq!(away, [none, none, OpenDoc, Continue, OpenBlocked]);
         // Build's gate has no file: the way to its agent instead.
         let r = run(Phase::Gate { at: 5 });
         assert_eq!(r.next(Agent::Here, false, false), Show);

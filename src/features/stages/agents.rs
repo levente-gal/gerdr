@@ -2052,6 +2052,13 @@ impl Gerdr {
 
     /// Whether `run`'s agent is there, as the live pane lists say.
     pub(crate) fn stage_agent(&self, run: &StageRun) -> Agent {
+        if run
+            .pane
+            .as_deref()
+            .is_some_and(|p| self.pane_out_of_reach(p))
+        {
+            return Agent::Unreachable;
+        }
         match run.pane.as_deref().is_some_and(|p| self.pane_there(p)) {
             true => Agent::Here,
             false if run.starting.is_some() => Agent::Starting,
@@ -2112,6 +2119,15 @@ impl Gerdr {
         }
         if way == Some(Next::Resume) {
             return self.resume_stage_agent(project, slug, stage);
+        }
+        // Out of reach, not gone: a new agent would work beside it.
+        if way == Some(Next::Unreachable) {
+            let id = last.and_then(|r| r.machine.as_deref());
+            let name = id.map_or_else(|| "Its machine".to_owned(), |id| self.machine_name(id));
+            return self.show_warning(format!(
+                "{name} can't be reached: {}'s agent is still there",
+                stage.label()
+            ));
         }
         if stage == Stage::Build && self.setup_before_build(project, slug, fresh || first) {
             return;

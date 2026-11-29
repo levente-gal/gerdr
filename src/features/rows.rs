@@ -158,6 +158,9 @@ pub struct RowCtx {
     /// probe found them (see `page::Docs`): an earlier stage locks by
     /// them, and the brief's and the plan's pages offer Review.
     pub written: [bool; Stage::ALL.len()],
+    /// Whether each stage's agent is on a machine that can't be reached
+    /// now: what needs it isn't offered.
+    pub away: [bool; Stage::ALL.len()],
     /// The Build agent's dot while it runs again with Build done (see
     /// `Gerdr::build_agent_fixing`).
     pub fixing: Option<Dot>,
@@ -211,6 +214,11 @@ impl RowCtx {
     /// Whether `stage` has a file of its own, as the latest probe found.
     pub(crate) fn has_file(self, stage: Stage) -> bool {
         self.written[stage_index(stage)]
+    }
+
+    /// Whether `stage`'s agent is on a machine that can't be reached now.
+    pub(crate) fn away(self, stage: Stage) -> bool {
+        self.away[stage_index(stage)]
     }
 
     /// Whether `stage`'s file is there to read on its page: Discover's
@@ -307,7 +315,7 @@ pub(super) fn agent_button(
     let run = feature.runs.get(&stage)?;
     let locked = chat_locked(feature, stage, ctx);
     let open = feature.status == Status::Open;
-    match run.to_agent(presence(run), locked)? {
+    match run.to_agent(presence(run, ctx.away(stage)), locked)? {
         Next::Show => Some(("Show agent", PanelOutcome::ShowAgent(stage))),
         // Its prompt is still to send, also from a done Build: fixes wait so.
         Next::Start => open.then_some(("Start agent", PanelOutcome::StartAgent(stage, false))),
@@ -316,9 +324,11 @@ pub(super) fn agent_button(
     }
 }
 
-/// Whether `run`'s agent is there, as the page sees it.
-fn presence(run: &StageRun) -> Agent {
+/// Whether `run`'s agent is there, as the page sees it; `away`: its
+/// machine can't be reached.
+fn presence(run: &StageRun, away: bool) -> Agent {
     match () {
+        _ if away && run.live() => Agent::Unreachable,
         _ if run.live() => Agent::Here,
         _ if run.starting.is_some() => Agent::Starting,
         _ => Agent::Gone,
@@ -335,7 +345,7 @@ fn outcome(next: Next, stage: Stage) -> Option<PanelOutcome> {
         Next::Show => PanelOutcome::ShowAgent(stage),
         Next::Resume => PanelOutcome::ResumeAgent(stage),
         Next::Start => PanelOutcome::StartAgent(stage, false),
-        Next::Starting => return None,
+        Next::Starting | Next::Unreachable => return None,
     })
 }
 
@@ -560,7 +570,11 @@ fn agent_action(feature: &Feature, stage: Stage, ctx: RowCtx) -> Option<PanelOut
     let locked = chat_locked(feature, stage, ctx);
     match feature.runs.get(&stage) {
         Some(run) => outcome(
-            run.next(presence(run), locked, stage != Stage::Build),
+            run.next(
+                presence(run, ctx.away(stage)),
+                locked,
+                stage != Stage::Build,
+            ),
             stage,
         ),
         None => Some(PanelOutcome::StartAgent(stage, false)),
@@ -1626,7 +1640,11 @@ pub(super) fn review_action(feature: &Feature, ctx: RowCtx) -> Option<PanelOutco
         // was refused (changes not committed, the feature busy). Try again.
         Some(r) if r.open() == 0 => Some(PanelOutcome::Tick),
         _ => outcome(
-            run.next(presence(run), chat_locked(feature, stage, ctx), false),
+            run.next(
+                presence(run, ctx.away(stage)),
+                chat_locked(feature, stage, ctx),
+                false,
+            ),
             stage,
         ),
     }

@@ -1479,3 +1479,18 @@ fn a_chat_of_the_authors_stage_is_not_offered_to_resume() {
     assert!(chat_locked(&f, Stage::Build, ctx));
     assert_eq!(agent_button(&f, Stage::Build, ctx), None);
 }
+
+#[test]
+fn an_agent_out_of_reach_offers_only_what_needs_no_agent() {
+    let mut f = feature("u", vec![repo("api", true)], 1);
+    f.runs.insert(Stage::Plan, agent_run(Some("m1/p1"), None));
+    let mut ctx = RowCtx::default();
+    ctx.away[1] = true;
+    assert!(ctx.away(Stage::Plan));
+    let row = |f: &Feature| row_action(f, PanelRow::Stage(Stage::Plan), ctx);
+    assert_eq!(row(&f), None);
+    assert_eq!(agent_button(&f, Stage::Plan, ctx), None);
+    f.runs
+        .insert(Stage::Plan, agent_run(Some("m1/p1"), Some(1_500)));
+    assert_eq!(row(&f), Some(PanelOutcome::OpenDoc(Stage::Plan)));
+}

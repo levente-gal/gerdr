@@ -953,6 +953,15 @@ impl Gerdr {
                 stage.label()
             ));
         };
+        // Its agent can't be told, and a fresh one would build beside it.
+        let away = |r: &&feature::agents::StageRun| {
+            r.pane.as_deref().is_some_and(|p| self.pane_out_of_reach(p))
+        };
+        if let Some(run) = run.filter(away) {
+            let name = run.machine.as_deref().map(|id| self.machine_name(id));
+            let name = name.unwrap_or_else(|| "Its machine".to_owned());
+            return self.show_warning(format!("{name} can't be reached: Continue once it is back"));
+        }
         self.go_on_from(project, slug, stage, stop, true);
     }
 

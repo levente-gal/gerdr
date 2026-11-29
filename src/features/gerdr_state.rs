@@ -1062,6 +1062,10 @@ impl Gerdr {
         let last = (self.features.probes.get(&key)).and_then(|p| p.last.as_ref());
         let docs = last.map(|p| &p.docs);
         let written = Stage::ALL.map(|stage| docs.is_some_and(|d| d.written.contains(&stage)));
+        let away = Stage::ALL.map(|stage| {
+            (feature.runs.get(&stage).and_then(|r| r.pane.as_deref()))
+                .is_some_and(|pane| self.pane_out_of_reach(pane))
+        });
         // The open diff's may not be saved yet. Its count means nothing once
         // it is closed: the file says, and a press looks again (`findings_go`).
         let open = (self.diff_open_of(&feature.project, &feature.slug))
@@ -1073,6 +1077,7 @@ impl Gerdr {
             criteria,
             manual,
             written,
+            away,
             fixing: self.build_agent_fixing(feature),
             sandbox_busy: (self.features.build.sandbox_stops)
                 .contains_key(&(feature.project.clone(), feature.slug.clone()))
