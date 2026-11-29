@@ -1362,7 +1362,7 @@ fn a_fix_plan_stays_on_the_page_once_its_fixes_went() {
     working.runs.insert(
         Stage::Verify,
         feature::agents::StageRun {
-            ready: Some(1),
+            phase: crate::feature::run::Phase::Gate { at: 1 },
             ..run
         },
     );

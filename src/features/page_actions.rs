@@ -133,7 +133,7 @@ pub(super) fn sends_round_again(feature: &Feature, stage: Stage, ctx: RowCtx) ->
 /// its file, or Verify's checks run. A round sent again now would go to code
 /// the run already read, its word on the fixes from before them.
 pub(crate) fn stage_works(feature: &Feature, stage: Stage) -> bool {
-    (feature.runs.get(&stage)).is_some_and(|r| r.live() && r.ready.is_none())
+    (feature.runs.get(&stage)).is_some_and(|r| r.live() && r.ready().is_none())
         || (stage == Stage::Verify && checks_running(feature))
 }
 
