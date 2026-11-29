@@ -1655,8 +1655,9 @@ fn message(view: &ChatView) -> Option<Say<'_>> {
         Reading::Failed(why) => Some(Say::Problem(why)),
         Reading::Missing(why) if why != NOT_YET => Some(Say::Problem(why)),
         _ if !view.running.is_empty() || works(view) => None,
-        // The agent writes its chat with its first message.
-        Reading::Missing(_) => Some(Say::Start),
+        // The agent writes its chat with its first message; side questions
+        // asked before it show meanwhile.
+        Reading::Missing(_) if view.items.is_empty() => Some(Say::Start),
         Reading::Finding if view.items.is_empty() => Some(Say::Note("Reading the chat…")),
         Reading::Read if view.items.is_empty() => Some(Say::Start),
         _ => None,
@@ -4124,6 +4125,23 @@ pub(super) mod tests {
         // None asked: neither.
         let none = parts(&view());
         assert!(none.sides.is_none() && none.side_rows.is_empty());
+        // Asked before the agent's first message: its card shows, not the
+        // start's placeholder.
+        let side = crate::chat::btw::Side::new("why?", 1);
+        let early = ChatView {
+            reading: Reading::Missing(NOT_YET.into()),
+            status: AgentStatus::Idle,
+            items: crate::chat::btw::with_sides(&Arc::new(Vec::new()), &[side]),
+            ..view()
+        };
+        assert!(message(&early).is_none());
+        let empty = ChatView {
+            reading: Reading::Missing(NOT_YET.into()),
+            status: AgentStatus::Idle,
+            items: Arc::new(Vec::new()),
+            ..view()
+        };
+        assert!(matches!(message(&empty), Some(Say::Start)));
     }
 
     #[test]
