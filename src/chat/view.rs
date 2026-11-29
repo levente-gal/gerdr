@@ -3772,8 +3772,38 @@ impl crate::overlay::Popup for ChatPopup {
         }
     }
 
-    fn is_open(&self, g: &crate::Gerdr) -> bool {
+    fn is_open(&self, g: &Gerdr) -> bool {
         g.focused_chat().is_some()
+    }
+
+    /// The chat takes its presses and wheel in the panes' own way (see
+    /// `chat_press`, `chat_scroll`), not as a popup.
+    fn covers(&self, _g: &Gerdr, _pos: Point<f64, Logical>) -> bool {
+        false
+    }
+
+    fn key(
+        &self,
+        g: &mut Gerdr,
+        mods: &ModifiersState,
+        sym: Keysym,
+        typed: Keysym,
+    ) -> Option<crate::overlay::Later> {
+        g.chat_key(mods, sym, typed);
+        None
+    }
+
+    fn field_spot(&self, g: &Gerdr) -> Option<FieldSpot> {
+        g.chat_field_spot()
+    }
+
+    fn field_mut<'g>(&self, g: &'g mut Gerdr) -> Option<&'g mut TextField> {
+        g.chat_field_mut()
+    }
+
+    /// Its reply box holds lines wrapped to it.
+    fn field_wraps(&self, _g: &Gerdr) -> bool {
+        true
     }
 }
 
