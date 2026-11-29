@@ -354,6 +354,19 @@ pub fn blocked(text: &str) -> Option<String> {
     body.iter().find_map(|line| blocked_why(line))
 }
 
+/// The line of build log `text` the `Blocked: …` that `blocked` reads is
+/// on, from 1.
+pub fn blocked_line(text: &str) -> Option<usize> {
+    let why = blocked(text)?;
+    let lines: Vec<&str> = text.lines().collect();
+    let from = lines
+        .iter()
+        .position(|l| l.trim_start().starts_with("## Milestones"))?;
+    (from..lines.len())
+        .find(|&i| blocked_why(lines[i].trim()).as_ref() == Some(&why))
+        .map(|i| i + 1)
+}
+
 /// What `Blocked: …` line `line` (trimmed) says, if it is one.
 fn blocked_why(line: &str) -> Option<String> {
     let line = list_item(line).unwrap_or(line);
@@ -1016,6 +1029,9 @@ mod tests {
             blocked(&log("**Blocked:** no such table")).as_deref(),
             Some("no such table")
         );
+        assert_eq!(blocked_line(&log("- Blocked: no such table")), Some(3));
+        let earlier = format!("Blocked: a draft\n{}", log("Blocked: no such table"));
+        assert_eq!(blocked_line(&earlier), Some(4));
         assert_eq!(blocked(&log("  Endpoint added.")), None);
         assert_eq!(blocked(&log("Blocked:")), None);
         assert_eq!(blocked("## Notes\nBlocked: elsewhere\n"), None);

@@ -89,6 +89,7 @@ impl DocMode {
             DocFile::Stage(_) | DocFile::ChatPlan(_) => &[DocMode::Review, DocMode::Split],
             DocFile::Evidence
             | DocFile::Decisions
+            | DocFile::BuildLog
             | DocFile::Research(_)
             | DocFile::Findings
             | DocFile::FixPlan
@@ -121,9 +122,11 @@ impl DocMode {
             | DocFile::Retro
             | DocFile::Proposal(_)
             | DocFile::ChatPlan(_) => DocMode::Review,
-            DocFile::Evidence | DocFile::Decisions | DocFile::Research(_) | DocFile::Findings => {
-                DocMode::Preview
-            }
+            DocFile::Evidence
+            | DocFile::Decisions
+            | DocFile::BuildLog
+            | DocFile::Research(_)
+            | DocFile::Findings => DocMode::Preview,
             DocFile::PlanChanges | DocFile::DraftChanges(..) | DocFile::Suggestions => {
                 DocMode::Review
             }
@@ -179,6 +182,8 @@ pub struct ReviewTab {
     caret: Option<usize>,
     /// Closed by the user: it goes with its panes (see `Gerdr::prune`).
     pub closing: bool,
+    /// The line of the file to show first, once its page is laid out.
+    pub goto: Option<f64>,
 }
 
 impl ReviewTab {
@@ -190,6 +195,7 @@ impl ReviewTab {
             doc: DocPage::default(),
             caret: None,
             closing: false,
+            goto: None,
         }
     }
 }
@@ -447,6 +453,11 @@ impl Gerdr {
     /// Show `file` of feature `slug` in its tab: one already open as it
     /// stands, a new one as `DocMode::opens_on` it.
     pub fn open_doc_tab(&mut self, project: &str, slug: &str, file: DocFile) {
+        self.open_doc_tab_at(project, slug, file, None);
+    }
+
+    /// `open_doc_tab`, shown from line `line` of the file, if one is asked.
+    pub fn open_doc_tab_at(&mut self, project: &str, slug: &str, file: DocFile, line: Option<f64>) {
         let (doc, text) = match self.read_doc(project, slug, file) {
             Ok(read) => read,
             Err(failed) => return self.show_failed(failed),
@@ -460,6 +471,9 @@ impl Gerdr {
             gerdr.switch_workspace(w);
             gerdr.switch_tab(t);
         });
+        if let Some(tab) = self.review_tab_mut().filter(|_| line.is_some()) {
+            tab.goto = line;
+        }
         self.refresh_pointer_focus();
     }
 
@@ -549,6 +563,7 @@ impl Gerdr {
             | DocFile::ChatPlan(_) => review::load_file(&doc.comments),
             DocFile::Evidence
             | DocFile::Decisions
+            | DocFile::BuildLog
             | DocFile::Research(_)
             | DocFile::Findings
             | DocFile::PlanChanges
@@ -743,6 +758,16 @@ impl Gerdr {
         let b = doc_page::bounds(h, f64::from(rect.size.h));
         let lines = tab.doc.lines.clone();
         let page_line = |doc: &DocPage| doc_page::y_line(&lines, &spans, doc.top());
+        if let Some(line) = tab.goto.take() {
+            let review = tab.wd.with_diff(env, |diff, ctx| {
+                diff.stand_at_line(line, ctx);
+                diff.top_line()
+            });
+            let y = doc_page::line_y(&lines, &spans, line);
+            tab.doc.scroll.jump(y.clamp(0.0, b.max));
+            tab.doc.stood = Some((page_line(&tab.doc), review.unwrap_or(line)));
+            return;
+        }
         let review = tab.wd.diff.top_line();
         let moved = |was: f64, now: f64| (was - now).abs() >= SCROLL_STILL;
         let (page, review) = match (tab.doc.stood, review) {

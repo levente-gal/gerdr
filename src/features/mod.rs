@@ -1334,6 +1334,8 @@ pub enum PanelOutcome {
     /// Show the stage's file in its tab: one already open as it stands, a
     /// new one as `DocMode::opens_on` it.
     OpenDoc(Stage),
+    /// Show Build's log at the line where its agent says why it is blocked.
+    OpenBlocked,
     /// Approve `stage`'s file from its page, without opening its tab.
     ApproveDoc(Stage),
     /// Let this agent stage's agent go on after a milestone stop.
@@ -1661,6 +1663,7 @@ impl PanelOutcome {
                 | Self::SandboxLan
                 | Self::ShowSandbox
                 | Self::OpenDoc(_)
+                | Self::OpenBlocked
                 | Self::ReviewFixPlan
                 | Self::Evidence
                 | Self::Decisions

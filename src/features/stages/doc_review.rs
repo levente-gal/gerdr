@@ -57,6 +57,9 @@ pub enum DocFile {
     /// Discover's decision log (`artifacts::DECISIONS`), only read as the
     /// evidence is: its agent keeps it.
     Decisions,
+    /// Build's log (`build.md`), only read: its agent keeps it. Opened at
+    /// its `Blocked:` line while Build is blocked.
+    BuildLog,
     /// The answer to research question `.0` (`artifacts::research_path`),
     /// only read as the evidence is: its agent wrote it.
     Research(u32),
@@ -102,7 +105,7 @@ impl DocFile {
             DocFile::Stage(stage) => stage,
             DocFile::Evidence => Stage::Verify,
             DocFile::Decisions | DocFile::Research(_) => Stage::Discover,
-            DocFile::FixPlan => Stage::Build,
+            DocFile::FixPlan | DocFile::BuildLog => Stage::Build,
             DocFile::PlanChanges | DocFile::Suggestions => Stage::PlanReview,
             DocFile::ConflictPlan(_) => Stage::Ship,
             DocFile::DraftChanges(stage, _) => stage,
@@ -122,6 +125,7 @@ impl DocFile {
             DocFile::ConflictPlan(n) => dir.join(format!("conflicts-{n}-comments.json")),
             // It takes none, but must not share the brief's.
             DocFile::Decisions => dir.join("decisions-comments.json"),
+            DocFile::BuildLog => dir.join("build-log-comments.json"),
             DocFile::Findings => dir.join("findings-comments.json"),
             DocFile::Retro => dir.join("retro-comments.json"),
             DocFile::Proposal(id) => crate::features::project_run::comments_path(id),
@@ -138,6 +142,7 @@ impl DocFile {
             DocFile::Stage(stage) => artifacts::name(stage),
             DocFile::Evidence => Some(EVIDENCE),
             DocFile::Decisions => Some(artifacts::DECISIONS),
+            DocFile::BuildLog => artifacts::name(Stage::Build),
             DocFile::FixPlan => Some(fix_round::FILE),
             DocFile::PlanChanges => artifacts::name(Stage::PlanReview),
             DocFile::DraftChanges(stage, _) => artifacts::name(stage),
@@ -159,6 +164,7 @@ impl DocFile {
             DocFile::Stage(stage) => state(feature, stage, docs, now),
             DocFile::Evidence => evidence_state(feature, running),
             DocFile::Decisions => decisions_state(docs.decisions),
+            DocFile::BuildLog => build_log_state(feature),
             DocFile::Research(id) => research_state(feature, id),
             DocFile::FixPlan => fix_plan_state(feature, now),
             DocFile::DraftChanges(_, k) => format!("draft {k} against draft {}", k - 1),
@@ -189,6 +195,7 @@ impl DocFile {
             DocFile::Stage(stage) => locked(feature, stage, docs),
             DocFile::Evidence => Some(EVIDENCE_READ_ONLY),
             DocFile::Decisions => Some(DECISIONS_READ_ONLY),
+            DocFile::BuildLog => Some(BUILD_LOG_READ_ONLY),
             DocFile::Research(_) => Some(RESEARCH_READ_ONLY),
             DocFile::Findings => Some(FINDINGS_READ_ONLY),
             DocFile::PlanChanges => Some(PLAN_CHANGES_READ_ONLY),
@@ -252,7 +259,11 @@ impl DocFile {
     pub fn only_read(self) -> bool {
         matches!(
             self,
-            DocFile::Evidence | DocFile::Decisions | DocFile::Research(_) | DocFile::Findings
+            DocFile::Evidence
+                | DocFile::Decisions
+                | DocFile::BuildLog
+                | DocFile::Research(_)
+                | DocFile::Findings
         )
     }
 
@@ -706,6 +717,7 @@ fn fix_plan_locked(feature: Option<&Feature>) -> Option<&'static str> {
 /// `running` while its checks run again.
 /// Why the decision log takes no edit or comment.
 pub const DECISIONS_READ_ONLY: &str = "The decisions are only read: Discover's agent keeps them";
+pub const BUILD_LOG_READ_ONLY: &str = "The build log is only read: Build's agent keeps it";
 
 /// Why a research answer takes no edit or comment.
 pub const RESEARCH_READ_ONLY: &str = "The answer is only read: its research agent wrote it";
@@ -741,6 +753,15 @@ fn research_state(feature: Option<&Feature>, id: u32) -> String {
 
 /// How the decision log stands, as its tab's header says it: how many
 /// decisions it holds, as last read.
+/// Where Build stands, as its log's header says it.
+fn build_log_state(feature: Option<&Feature>) -> String {
+    let run = feature.and_then(|f| f.runs.get(&Stage::Build));
+    match run.and_then(|r| r.blocked()) {
+        Some(blocked) => format!("blocked: {}", blocked.why.trim_end_matches('.')),
+        None => "Build's log".to_owned(),
+    }
+}
+
 fn decisions_state(n: usize) -> String {
     match n {
         1 => "1 decision".to_owned(),
@@ -890,6 +911,9 @@ impl Gerdr {
                     }
                     DocFile::Decisions => {
                         Failed::Warning(format!("No decisions yet for \u{201c}{title}\u{201d}"))
+                    }
+                    DocFile::BuildLog => {
+                        Failed::Warning(format!("No build log yet for \u{201c}{title}\u{201d}"))
                     }
                     DocFile::PlanChanges => {
                         Failed::Warning(format!("No final plan yet for \u{201c}{title}\u{201d}"))

@@ -482,6 +482,7 @@ impl Gerdr {
             PanelOutcome::OpenDoc(stage) => {
                 self.open_doc_tab(&project, &slug, DocFile::Stage(stage));
             }
+            PanelOutcome::OpenBlocked => self.open_blocked(&project, &slug),
             PanelOutcome::ApproveDoc(stage) => self.approve_doc(&project, &slug, stage),
             PanelOutcome::Continue(stage) => self.continue_stage_agent(&project, &slug, stage),
             PanelOutcome::RunChecks => match self.feature(&project, &slug) {
@@ -695,6 +696,15 @@ impl Gerdr {
             // In its own tab, its workspace opened if need be.
             PanelOutcome::Show(to) => self.open_feature(&project, &to),
         }
+    }
+
+    /// Show Build's log of feature `slug` from the line its agent says why
+    /// it is blocked on.
+    pub(crate) fn open_blocked(&mut self, project: &str, slug: &str) {
+        let path = feature::artifacts::path(&store::dir(None, project, slug), Stage::Build);
+        let text = path.and_then(|path| std::fs::read_to_string(path).ok());
+        let line = text.as_deref().and_then(feature::artifacts::blocked_line);
+        self.open_doc_tab_at(project, slug, DocFile::BuildLog, line.map(|l| l as f64));
     }
 
     /// Show the tab of `stage`'s agent; one gone is forgotten, and Enter

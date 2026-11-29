@@ -167,6 +167,7 @@ impl DocOf {
         match self.file {
             DocFile::Evidence => "Evidence",
             DocFile::Decisions => "Decisions",
+            DocFile::BuildLog => "Build log",
             DocFile::Research(_) => "Research",
             DocFile::Findings => "Findings",
             DocFile::FixPlan => "Fix plan",

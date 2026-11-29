@@ -71,6 +71,8 @@ pub enum Next {
     Continue,
     /// Read the file at its gate.
     OpenDoc,
+    /// Read why a Build agent is blocked, in its build log.
+    OpenBlocked,
     /// Show its agent's tab.
     Show,
     /// Go back to its agent's chat in a new tab.
@@ -165,6 +167,7 @@ impl StageRun {
         match (&self.phase, agent) {
             (Phase::Prompt, Agent::Here) => Next::SendPrompt,
             (Phase::Milestone(_), _) => Next::Continue,
+            (Phase::Blocked(_), _) => Next::OpenBlocked,
             (Phase::Gate { .. }, _) if doc => Next::OpenDoc,
             _ => self.to_agent(agent, locked).unwrap_or(Next::Start),
         }
@@ -390,14 +393,14 @@ mod tests {
             Phase::Milestone(stop),
             Phase::Blocked(blocked),
         ];
-        use Next::{Continue, OpenDoc, Resume, SendPrompt, Show, Start};
+        use Next::{Continue, OpenBlocked, OpenDoc, Resume, SendPrompt, Show, Start};
         // Per phase: Here, Gone, Gone with a chat, Gone with a chat locked.
         let want = [
             [SendPrompt, Start, Start, Start],
             [Show, Start, Resume, Start],
             [OpenDoc, OpenDoc, OpenDoc, OpenDoc],
             [Continue, Continue, Continue, Continue],
-            [Show, Start, Resume, Start],
+            [OpenBlocked, OpenBlocked, OpenBlocked, OpenBlocked],
         ];
         for (phase, want) in phases.into_iter().zip(want) {
             let mut r = run(phase.clone());
