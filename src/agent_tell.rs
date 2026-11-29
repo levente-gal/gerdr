@@ -131,7 +131,7 @@ impl Gerdr {
         let Some(herdr) = self.session.herdr.as_mut() else {
             return Err("herdr isn't connected".into());
         };
-        if crate::prepare::step(&herdr.process_info(pane)) != crate::prepare::Step::Busy {
+        if crate::panes::prepare::step(&herdr.process_info(pane)) != crate::panes::prepare::Step::Busy {
             return Err(AGENT_QUIT.into());
         }
         self.type_to_agent(pane, &told.text, LineFor::Told(Box::new(told.clone())))

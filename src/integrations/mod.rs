@@ -20,8 +20,8 @@ use crate::{
         usage::Message,
     },
     chat::{Source, commands::Command, menu::Menu, parse::Reader},
-    herdr::Herdr,
-    scrollback::Styled,
+    panes::herdr::Herdr,
+    panes::scrollback::Styled,
     stage_models::Offer,
 };
 

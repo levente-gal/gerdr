@@ -711,7 +711,7 @@ pub const FINDINGS_READ_ONLY: &str =
 /// to be read: in the runtime folder, as the folder of a feature another
 /// machine writes is a copy that its next copy wipes; there without one.
 fn findings_path(dir: &Path) -> PathBuf {
-    let runtime = crate::herdr::runtime_dir().map(|r| r.join("gerdr").join("findings"));
+    let runtime = crate::panes::herdr::runtime_dir().map(|r| r.join("gerdr").join("findings"));
     let project = dir.parent().and_then(Path::file_name);
     match (runtime, project, dir.file_name()) {
         (Some(runtime), Some(project), Some(slug)) => {
@@ -1538,7 +1538,7 @@ mod tests {
         assert_eq!(file.state(Some(&f), false, &docs, 0), "no review yet");
         let dir = Path::new("/data/features/home/login");
         let path = file.path(dir).unwrap();
-        match crate::herdr::runtime_dir() {
+        match crate::panes::herdr::runtime_dir() {
             Some(run) => assert_eq!(path, run.join("gerdr/findings/home/login-findings.md")),
             None => assert_eq!(path, dir.join("findings.md")),
         }

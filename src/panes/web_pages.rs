@@ -13,7 +13,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use crate::launch;
+use crate::panes::launch;
 
 /// A page the browser shows, by its window's title.
 #[derive(Clone, Debug, PartialEq, Eq)]

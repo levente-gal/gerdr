@@ -1,7 +1,7 @@
 //! A buffer of premultiplied ARGB pixels drawn on the CPU.
 
 use super::{APP_ICON_SIZE, Palette, Rect, Rgb, SHADOW, coverage, rounded_rect};
-use crate::app_icons::AppIcon;
+use crate::panes::app_icons::AppIcon;
 use smithay::backend::allocator::Fourcc;
 use smithay::backend::renderer::element::memory::{MemoryBuffer, MemoryRenderBuffer};
 use smithay::utils::{Logical, Rectangle, Size, Transform};

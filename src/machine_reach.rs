@@ -12,7 +12,7 @@ use std::{
     time::{Duration, Instant, UNIX_EPOCH},
 };
 
-use crate::{Gerdr, desktop::shell_quote, ui::menu::MenuAction};
+use crate::{Gerdr, panes::desktop::shell_quote, ui::menu::MenuAction};
 
 /// The folder of those files, in gerdr's data folder.
 pub(crate) const DIR: &str = "reached-by";

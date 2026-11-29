@@ -13,7 +13,7 @@ use crate::{
     Gerdr, Workspace, agents,
     chrome::{AgentLine, AgentView},
     ci::CiState,
-    herdr::{AgentStatus, PaneState, ProcessInfo, TabDetail},
+    panes::herdr::{AgentStatus, PaneState, ProcessInfo, TabDetail},
     sys::paths::{repo_root, short_path},
 };
 
@@ -648,7 +648,7 @@ impl Gerdr {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::herdr::{Process, TabInfo};
+    use crate::panes::herdr::{Process, TabInfo};
 
     fn info(argv: &[&str]) -> ProcessInfo {
         ProcessInfo {

@@ -1,7 +1,7 @@
 //! What Claude Code's screen shows: its mode under its reply box, and what
 //! it suggests saying next in it.
 
-use crate::{integrations::SidePanel, scrollback::Styled};
+use crate::{integrations::SidePanel, panes::scrollback::Styled};
 
 /// The version of its CLI that gerdr's reading of its screen was checked
 /// on; `integrations::check_screens` says when the one installed differs.
@@ -63,7 +63,7 @@ mod tests {
 
     #[test]
     fn a_suggestion_is_the_dim_text_of_the_reply_line_only() {
-        let read = |ansi: &str| suggestion(&crate::scrollback::parse_ansi(ansi));
+        let read = |ansi: &str| suggestion(&crate::panes::scrollback::parse_ansi(ansi));
         // As Claude Code 2.1.332 drew it under herdr: the chat's own `❯`
         // lines above, then its reply box.
         let rule = "\x1b[0m\x1b[38;2;138;138;138m────\x1b[0m\r\n";

@@ -11,7 +11,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use crate::{app_icons::IconIndex, home_dir, launch::App};
+use crate::{panes::app_icons::IconIndex, home_dir, panes::launch::App};
 
 /// How deep the `applications` folders are searched.
 const MAX_DEPTH: usize = 4;
@@ -428,7 +428,7 @@ mod tests {
     use std::path::Path;
 
     use super::{app, as_url, exec_args, shell_quote, unescape, url_command};
-    use crate::app_icons::IconIndex;
+    use crate::panes::app_icons::IconIndex;
 
     fn args(exec: &str) -> Option<Vec<String>> {
         exec_args(&unescape(exec), "Files", Path::new("/a/b.desktop"))

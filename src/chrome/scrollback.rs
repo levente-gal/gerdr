@@ -1,4 +1,4 @@
-//! The scrollback viewer over a terminal pane (see `crate::scrollback`):
+//! The scrollback viewer over a terminal pane (see `crate::panes::scrollback`):
 //! a title row, the pane's output in the monospace font on the terminal's
 //! own colours (in those it was drawn in, as far as known), and the key
 //! hints under it. Each row is a buffer of its
@@ -14,7 +14,7 @@ use super::{
     layers::Part, line, measure, measure_mono, mix, mono_font_size, phys, physical, rect_px,
     row_button, search_field_text, search_spots, small_font_size,
 };
-use crate::scrollback::{Fit, Ink, Style};
+use crate::panes::scrollback::{Fit, Ink, Style};
 use smithay::utils::{Logical, Point, Rectangle, Size};
 
 /// The title row's height, and the footer's under the list.
@@ -628,7 +628,7 @@ impl Painter {
         c
     }
 
-    /// Terminal rows, as `crate::scrollback::parse_ansi` reads them, in the
+    /// Terminal rows, as `crate::panes::scrollback::parse_ansi` reads them, in the
     /// monospace font `row_px()` apart down from the top left of `rect` and cut
     /// to it, over a ground the caller fills: each run in its colour, bold
     /// (in the bold monospace face) and dim, where its first character
@@ -1156,7 +1156,7 @@ mod tests {
         // Three rows too long for the rect, two of them high: the rest is cut.
         let long = "x".repeat(80);
         let ansi = format!("\x1b[1;31mbold red\x1b[0m {long}\n\x1b[2mdim\x1b[0m {long}\n{long}");
-        let parsed = crate::scrollback::parse_ansi(&ansi);
+        let parsed = crate::panes::scrollback::parse_ansi(&ansi);
         assert_eq!(parsed[0].1.len(), 1);
         let rows: Vec<StyledRow> = parsed
             .iter()

@@ -37,7 +37,7 @@ use std::{
 };
 
 use crate::{
-    herdr::{Herdr, OutputWatch, ProcessInfo},
+    panes::herdr::{Herdr, OutputWatch, ProcessInfo},
     projects::{self, Foreground},
     service_errors::{self, Anchor, Patterns, ServiceError},
 };

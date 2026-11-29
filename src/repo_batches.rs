@@ -28,7 +28,7 @@ use crate::{
         self, Density, DetailTab, Hint, RepoMark, ReposButton, ReposHit, ReposView, SearchPart,
         Tone, TreeLine, TreeTool,
     },
-    desktop,
+    panes::desktop,
     diff_edit::{self, Cut, Done, FileEdit, Put, Register},
     diff_view::Position,
     feature::hook,
@@ -927,7 +927,7 @@ impl Gerdr {
             let Some(id) = self.workspaces.get(w).and_then(|ws| ws.herdr_id()) else {
                 continue;
             };
-            let here: Vec<&crate::herdr::AgentInfo> = self
+            let here: Vec<&crate::panes::herdr::AgentInfo> = self
                 .session
                 .agents
                 .iter()
@@ -2809,7 +2809,7 @@ impl Gerdr {
     /// else in a new tab with one, in workspace `w`.
     fn open_in_worktree_zed(&mut self, w: usize, root: &Path, files: &[PathBuf]) {
         let home = crate::home_dir().unwrap_or_default();
-        let data = crate::launch::worktree_zed_dir(&home, &self.instance_dir);
+        let data = crate::panes::launch::worktree_zed_dir(&home, &self.instance_dir);
         let quote = |p: &Path| desktop::shell_quote(&p.to_string_lossy());
         let folders = self.zed_folders(root);
         // Flags before the folder: Zed takes every word after a path as a path.
@@ -2855,11 +2855,11 @@ impl Gerdr {
         let Some(feature) =
             features.find(|f| f.folders().iter().any(|(_, dir)| root.starts_with(dir)))
         else {
-            return crate::launch::zed_roots(root);
+            return crate::panes::launch::zed_roots(root);
         };
         let folders = feature.folders().into_iter();
         let mut roots: Vec<PathBuf> = folders
-            .flat_map(|(_, dir)| crate::launch::zed_roots(dir))
+            .flat_map(|(_, dir)| crate::panes::launch::zed_roots(dir))
             .collect();
         let docs = feature.dir.join(crate::feature::layout::DOCS_LINK);
         roots.extend(std::fs::canonicalize(docs).ok());

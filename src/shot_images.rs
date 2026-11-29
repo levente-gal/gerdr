@@ -18,7 +18,7 @@ use std::{
 
 use resvg::{tiny_skia, usvg};
 
-use crate::app_icons::AppIcon;
+use crate::panes::app_icons::AppIcon;
 
 /// How many pictures at a size drawn are kept: a page's thumbnails and a
 /// few opened ones.

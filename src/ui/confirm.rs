@@ -23,9 +23,9 @@ use crate::{
     Gerdr,
     agents::AgentKey,
     chrome::{self, AgentView, ConfirmView},
-    herdr::{self, AgentStatus},
-    keep,
-    profile_import::Source,
+    panes::herdr::{self, AgentStatus},
+    panes::keep,
+    panes::profile_import::Source,
     projects::Stops,
 };
 

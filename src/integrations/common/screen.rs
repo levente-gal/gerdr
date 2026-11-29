@@ -3,7 +3,7 @@
 
 use crate::{
     chat::menu::{Choice, ChoiceKind},
-    scrollback::{Style, Styled},
+    panes::scrollback::{Style, Styled},
 };
 
 /// What Codex and Cursor say after their mode.

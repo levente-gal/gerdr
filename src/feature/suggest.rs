@@ -119,7 +119,7 @@ fn python(dir: &Path, out: &mut Suggested) {
     if !dir.join("pyproject.toml").is_file() {
         return;
     }
-    if crate::prepare::is_poetry_project(dir) {
+    if crate::panes::prepare::is_poetry_project(dir) {
         out.checks.push("poetry run pytest".into());
         out.setup.push("poetry install".into());
     } else if dir.join("uv.lock").is_file() {

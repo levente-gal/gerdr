@@ -61,7 +61,7 @@ use std::{
 use serde::{Deserialize, Serialize};
 
 use super::{Feature, PerProject, now, patch, setup::minutes};
-use crate::desktop::shell_quote;
+use crate::panes::desktop::shell_quote;
 use crate::git_ops::{self, Reach};
 use crate::sys::process::kill_group;
 

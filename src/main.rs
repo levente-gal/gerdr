@@ -24,7 +24,6 @@ mod agent_pause;
 mod agent_tell;
 mod agents;
 mod ai_work;
-mod app_icons;
 mod bench;
 mod chat;
 mod checkout;
@@ -35,7 +34,6 @@ mod cli_agents;
 mod config;
 mod criteria_strip;
 mod cursor_agents;
-mod desktop;
 mod diff;
 mod diff_edit;
 mod diff_view;
@@ -60,15 +58,11 @@ mod git;
 mod git_identity;
 mod git_ops;
 mod handlers;
-mod herdr;
 mod hooks;
 mod inbox;
 mod input;
 mod integrations;
-mod keep;
 mod keys;
-mod launch;
-mod layout;
 mod machine_checks;
 mod machine_edit;
 mod machine_handback;
@@ -85,17 +79,13 @@ mod manual_test;
 mod nav;
 mod overlay;
 mod page_text;
-mod pane_control;
-mod pane_drag;
-mod pane_moves;
+mod panes;
 mod phone;
 mod plan_doc;
 mod pr_post;
 mod pr_review;
 mod pr_watch;
-mod prepare;
 mod problems;
-mod profile_import;
 mod project_commands;
 mod project_list;
 mod project_lock;
@@ -110,8 +100,6 @@ mod repos;
 mod restart;
 mod review;
 mod review_cards;
-mod scrollback;
-mod scrollback_panel;
 mod service_errors;
 mod service_watch;
 mod services;
@@ -133,12 +121,9 @@ mod team;
 mod test_runs;
 mod text;
 mod ui;
-mod web_control;
-mod web_pages;
 mod welcome;
 mod worktree_diff;
 mod worktrees;
-mod x11;
 
 use std::{
     collections::{HashMap, HashSet, VecDeque},
@@ -158,7 +143,7 @@ use chrome::{
 };
 use nav::frecency::Frecency;
 use hooks::Hook;
-use layout::{Dir, Node, SavedLeaf, SavedNode, Side};
+use panes::layout::{Dir, Node, SavedLeaf, SavedNode, Side};
 use ui::menu::{ContextMenu, MenuAction, MenuSpec};
 use overlay::Overlay;
 use sys::paths::tilde;
@@ -303,7 +288,7 @@ pub struct Pane {
     pub id: u32,
     pub window: Window,
     /// The herdr pane it shows, for a terminal.
-    pub herdr: Option<herdr::PaneInfo>,
+    pub herdr: Option<panes::herdr::PaneInfo>,
     /// The command it was launched with from the run prompt, for an app;
     /// for a web page, the link to where it is now (see `web_pages`).
     pub app_command: Option<String>,
@@ -320,9 +305,9 @@ pub struct Pane {
     pub chat: Option<Box<chat::PaneChat>>,
 }
 
-/// A pane's screen rows with their colours, as `scrollback::parse_ansi`
+/// A pane's screen rows with their colours, as `panes::scrollback::parse_ansi`
 /// reads them.
-pub type ChatRows = Vec<(String, scrollback::Styled)>;
+pub type ChatRows = Vec<(String, panes::scrollback::Styled)>;
 
 /// A mode switch of an agent pane come back: its pane, the mode wanted,
 /// and how it went (`chat::mode::switch`).
@@ -336,7 +321,7 @@ pub struct Chats {
     pub tail: Option<chat::tail::Tail>,
     /// The panes it follows, with the agent session herdr said each holds
     /// when it was asked to: another one is followed afresh.
-    pub followed: HashMap<String, Option<herdr::AgentSession>>,
+    pub followed: HashMap<String, Option<panes::herdr::AgentSession>>,
     /// How each chat's list moves (see `scroll`): its `top` follows it.
     pub scrolls: HashMap<String, ui::scroll::Scroll>,
     /// The screen rows each chat shows while its agent waits on the user,
@@ -405,7 +390,7 @@ pub struct Expected {
     /// When `pid` exited; the expectation is dropped `HANDOFF_GRACE` later.
     pub exited: Option<Instant>,
     /// The herdr pane the window will show, for a terminal.
-    pub herdr: Option<herdr::PaneInfo>,
+    pub herdr: Option<panes::herdr::PaneInfo>,
     /// The command it was launched with from the run prompt, for an app.
     pub app_command: Option<String>,
     /// When the process was started (or queued).
@@ -512,7 +497,7 @@ impl Expected {
                 .unwrap_or_else(|| "app".into()),
             // A browser's app window is named by its id, not for people.
             other
-                if other.contains(web_control::EXTENSION_ID)
+                if other.contains(panes::web_control::EXTENSION_ID)
                     || other.starts_with("chrome-")
                     || other.starts_with("chromium-") =>
             {
@@ -523,7 +508,7 @@ impl Expected {
     }
 
     /// A terminal started as `pid`, showing the herdr pane `herdr` if any.
-    fn terminal(pid: u32, pane: u32, focus: bool, herdr: Option<herdr::PaneInfo>) -> Self {
+    fn terminal(pid: u32, pane: u32, focus: bool, herdr: Option<panes::herdr::PaneInfo>) -> Self {
         Self {
             herdr,
             ..Self::new(Some(pid), "alacritty", pane, focus)
@@ -541,7 +526,7 @@ pub struct Tab {
     /// Window that gets keyboard focus when the tab is shown.
     pub focused: Option<Window>,
     /// Its panes in the order they last had the focus, the latest at the
-    /// end (see `layout::neighbor`).
+    /// end (see `panes::layout::neighbor`).
     pub recent: Vec<u32>,
     /// The name it was given, shown ahead of the title derived from what
     /// runs in it.
@@ -665,7 +650,7 @@ pub struct Zoom {
 
 impl Tab {
     /// A tab holding one terminal, started as `pid`, in pane `id`.
-    fn terminal(pid: u32, id: u32, herdr: Option<herdr::PaneInfo>) -> Self {
+    fn terminal(pid: u32, id: u32, herdr: Option<panes::herdr::PaneInfo>) -> Self {
         Self {
             layout: Some(Node::Leaf(id)),
             expected: vec![Expected::terminal(pid, id, true, herdr)],
@@ -674,7 +659,7 @@ impl Tab {
     }
 
     /// The herdr panes of the tab: shown, then still starting.
-    fn herdr_panes(&self) -> impl Iterator<Item = &herdr::PaneInfo> {
+    fn herdr_panes(&self) -> impl Iterator<Item = &panes::herdr::PaneInfo> {
         self.panes
             .iter()
             .filter_map(|p| p.herdr.as_ref())
@@ -688,7 +673,7 @@ impl Tab {
 
     /// The herdr pane a new split goes next to: the focused one if it is a
     /// terminal, else the last one.
-    fn herdr_split_target(&self) -> Option<&herdr::PaneInfo> {
+    fn herdr_split_target(&self) -> Option<&panes::herdr::PaneInfo> {
         let focused = self
             .focused
             .as_ref()
@@ -700,7 +685,7 @@ impl Tab {
 
     /// The herdr pane the tab's restart marker and toggle are about: the
     /// focused one if it is a terminal, else the first.
-    fn restart_target(&self) -> Option<&herdr::PaneInfo> {
+    fn restart_target(&self) -> Option<&panes::herdr::PaneInfo> {
         let focused = self
             .focused
             .as_ref()
@@ -767,7 +752,7 @@ impl Tab {
     }
 
     /// The herdr pane pane `id` shows, if it is a terminal.
-    fn herdr_pane(&self, id: u32) -> Option<&herdr::PaneInfo> {
+    fn herdr_pane(&self, id: u32) -> Option<&panes::herdr::PaneInfo> {
         self.panes.iter().find(|p| p.id == id)?.herdr.as_ref()
     }
 
@@ -946,7 +931,7 @@ impl Tab {
 /// its `chat`), the command an app was launched with, or as the
 /// workspace's Zed. A plain terminal (without herdr) can't come back.
 fn saved_leaf(
-    herdr: Option<&herdr::PaneInfo>,
+    herdr: Option<&panes::herdr::PaneInfo>,
     app_command: Option<&str>,
     zed: bool,
     chat: bool,
@@ -966,7 +951,7 @@ fn saved_leaf(
 }
 
 /// Whether `command` is a web page's link, which opens as a web app (see
-/// `launch::web_app`).
+/// `panes::launch::web_app`).
 fn is_web_link(command: &str) -> bool {
     let command = command.trim();
     let web =
@@ -1613,12 +1598,12 @@ pub struct Gerdr {
 
     pub socket_name: OsString,
     /// The X display for apps that speak only X11.
-    pub x11: x11::Bridge,
+    pub x11: panes::x11::Bridge,
     /// The folder of the project's Zed and VS Code data (see
-    /// `launch::instance_dir`).
+    /// `panes::launch::instance_dir`).
     pub instance_dir: PathBuf,
     /// The data dir of the project's Zed, which all its workspaces run in
-    /// (see `launch::zed_data_dir`).
+    /// (see `panes::launch::zed_data_dir`).
     pub zed_data: PathBuf,
     /// The test runs seen in herdr's panes, a run each (see `test_runs`).
     pub test_runs: Vec<test_runs::TestRun>,
@@ -1634,7 +1619,7 @@ pub struct Gerdr {
     pub chats: Chats,
     /// What each agent is doing, and since when it has been, for the
     /// inbox's ages.
-    pub agent_since: HashMap<agents::AgentKey, (herdr::AgentStatus, Instant)>,
+    pub agent_since: HashMap<agents::AgentKey, (panes::herdr::AgentStatus, Instant)>,
 
     /// The projects gerdr knows, and what it remembers of them.
     pub projects: projects::Store,
@@ -1657,7 +1642,7 @@ pub struct Gerdr {
     /// The errors the services print (see `services`).
     pub service_errors: services::ServiceErrors,
     /// Where those jobs report; `None` until set up.
-    pub pane_job_tx: Option<channel::Sender<pane_control::JobEvent>>,
+    pub pane_job_tx: Option<channel::Sender<panes::control::JobEvent>>,
     /// Windows opened by the shells of projects not shown, by project id
     /// (`""` for windows of no known project while none is shown): shown
     /// once their project is.
@@ -1911,7 +1896,7 @@ impl Gerdr {
     }
 
     /// Start a child on our socket, in its own process group; what it
-    /// writes to its stderr goes to `app`'s log (see `launch::log_file`).
+    /// writes to its stderr goes to `app`'s log (see `panes::launch::log_file`).
     fn spawn(&mut self, cmd: Command, dir: &Path, app: &str) -> Option<u32> {
         let display = self.socket_name.clone();
         self.x11.ensure(&display);
@@ -1951,7 +1936,7 @@ impl Gerdr {
             .herdr
             .as_ref()
             .map(|h| h.socket().to_path_buf());
-        herdr::scrub_env(&mut cmd, socket.as_deref());
+        panes::herdr::scrub_env(&mut cmd, socket.as_deref());
         match x_display {
             Some(x_display) => cmd.env("DISPLAY", x_display),
             None => cmd.env_remove("DISPLAY"),
@@ -1959,7 +1944,7 @@ impl Gerdr {
         cmd.env("WAYLAND_DISPLAY", display)
             .current_dir(dir)
             .process_group(0);
-        if let Some(log) = launch::log_file(app) {
+        if let Some(log) = panes::launch::log_file(app) {
             cmd.stderr(Stdio::from(log));
         }
         match cmd.spawn() {
@@ -1991,7 +1976,7 @@ impl Gerdr {
         w: usize,
         t: Option<usize>,
         split: Dir,
-    ) -> Option<(u32, Option<herdr::PaneInfo>)> {
+    ) -> Option<(u32, Option<panes::herdr::PaneInfo>)> {
         self.start_terminal_running(w, t, split, None)
     }
 
@@ -2003,7 +1988,7 @@ impl Gerdr {
         t: Option<usize>,
         split: Dir,
         run: Option<(PathBuf, Option<String>)>,
-    ) -> Option<(u32, Option<herdr::PaneInfo>)> {
+    ) -> Option<(u32, Option<panes::herdr::PaneInfo>)> {
         let dir = match &run {
             Some((cd, _)) => cd.clone(),
             None => self.workspaces[w].dir.clone(),
@@ -2039,7 +2024,7 @@ impl Gerdr {
         target: Option<String>,
         split: Dir,
         cwd: &Path,
-    ) -> Option<Result<herdr::PaneInfo, String>> {
+    ) -> Option<Result<panes::herdr::PaneInfo, String>> {
         let env = self
             .session
             .herdr
@@ -2070,7 +2055,7 @@ impl Gerdr {
         t: Option<usize>,
         split: Dir,
         run: Option<(PathBuf, Option<String>)>,
-    ) -> Option<herdr::PaneInfo> {
+    ) -> Option<panes::herdr::PaneInfo> {
         let ws = &self.workspaces[w];
         let target = t
             .and_then(|t| ws.tabs.get(t)?.herdr_split_target())
@@ -2093,8 +2078,8 @@ impl Gerdr {
             .map(|r| r.venv.clone())
             .unwrap_or_default();
         let opened_in = pane.cwd.clone().unwrap_or_else(|| dir.clone());
-        let prep = prepare::Prep::new_pane(pane.pane_id.clone(), opened_in, dir, venv, run);
-        prepare::spawn_prepare(socket, vec![prep]);
+        let prep = panes::prepare::Prep::new_pane(pane.pane_id.clone(), opened_in, dir, venv, run);
+        panes::prepare::spawn_prepare(socket, vec![prep]);
         Some(pane)
     }
 
@@ -2111,7 +2096,7 @@ impl Gerdr {
     }
 
     /// The shown project's record of herdr pane `pane`.
-    fn pane_record(&self, pane: &herdr::PaneInfo) -> Option<&PaneRecord> {
+    fn pane_record(&self, pane: &panes::herdr::PaneInfo) -> Option<&PaneRecord> {
         let record = self.herdr_record(&pane.workspace_id)?;
         record.panes.iter().find(|r| r.pane_id == pane.pane_id)
     }
@@ -2191,7 +2176,7 @@ impl Gerdr {
     }
 
     /// Show herdr pane `pane` in an Alacritty window.
-    fn attach(&mut self, pane: &herdr::PaneInfo, dir: &Path) -> Option<u32> {
+    fn attach(&mut self, pane: &panes::herdr::PaneInfo, dir: &Path) -> Option<u32> {
         let dir = pane
             .cwd
             .as_deref()
@@ -2199,7 +2184,7 @@ impl Gerdr {
             .unwrap_or(dir)
             .to_path_buf();
         let options = self.terminal_options();
-        let term = herdr::attach_command(&pane.terminal_id, &dir, &options);
+        let term = panes::herdr::attach_command(&pane.terminal_id, &dir, &options);
         self.spawn(term, &dir, "alacritty")
     }
 
@@ -2210,9 +2195,9 @@ impl Gerdr {
     /// one has none.
     fn connect_herdr(&mut self, session: &str) {
         // Read before a server starting may save over it.
-        let saved = herdr::saved_workspace_count(session);
+        let saved = panes::herdr::saved_workspace_count(session);
         let (mut herdr, start) =
-            match herdr::Herdr::connect_or_start(session, &self.socket_name, self.x11.display()) {
+            match panes::herdr::Herdr::connect_or_start(session, &self.socket_name, self.x11.display()) {
                 Ok(connected) => connected,
                 Err(err) => {
                     return self.report_problem("herdr", format!("{err}: terminals won't persist"));
@@ -2223,7 +2208,7 @@ impl Gerdr {
         // A restarted server answers before it has brought back all it
         // saved. Those that come later are shown and run again as they come
         // (see `capture_commands`).
-        if start == herdr::Start::Restored {
+        if start == panes::herdr::Start::Restored {
             let deadline = Instant::now() + RESTORE_WAIT;
             while workspaces.len() < saved && Instant::now() < deadline {
                 std::thread::sleep(Duration::from_millis(100));
@@ -2243,9 +2228,9 @@ impl Gerdr {
         // ids of the old ones). A restarted one must have brought back all
         // it saved.
         let complete = match start {
-            herdr::Start::Fresh => true,
-            herdr::Start::Attached => !workspaces.is_empty(),
-            herdr::Start::Restored => workspaces.len() >= saved,
+            panes::herdr::Start::Fresh => true,
+            panes::herdr::Start::Attached => !workspaces.is_empty(),
+            panes::herdr::Start::Restored => workspaces.len() >= saved,
         };
         if complete
             && let Some(project) = self
@@ -2283,7 +2268,7 @@ impl Gerdr {
             self.sync_herdr_workspace(&ws.workspace_id);
         }
         self.restore_saved(false);
-        if start == herdr::Start::Restored {
+        if start == panes::herdr::Start::Restored {
             self.session.restored_at = Some(Instant::now());
             self.session.replay_pending = self
                 .project
@@ -2303,7 +2288,7 @@ impl Gerdr {
         let tabs = self.watch_herdr_tabs(socket.clone());
         self.session.sources.extend(tabs);
         if let Some(project) = self.project.clone() {
-            let fresh = start != herdr::Start::Attached;
+            let fresh = start != panes::herdr::Start::Attached;
             self.watch_project_services(&project, socket, fresh);
         }
         let sub = match subscribed {
@@ -2358,7 +2343,7 @@ impl Gerdr {
     /// server restart, each in its venv; the panes without a command just
     /// get their venv. A pane is found in the records by its id, else by its
     /// place in the workspace.
-    fn replay(&mut self, workspaces: &[herdr::WorkspaceInfo]) {
+    fn replay(&mut self, workspaces: &[panes::herdr::WorkspaceInfo]) {
         let Some(herdr) = self.session.herdr.as_mut() else {
             return;
         };
@@ -2387,7 +2372,7 @@ impl Gerdr {
                     .unwrap_or_default();
                 let found = record
                     .and_then(|r| find_pane_record(&r.panes, &pane.pane_id, tab, index, &live));
-                preps.push(prepare::Prep {
+                preps.push(panes::prepare::Prep {
                     pane_id: pane.pane_id.clone(),
                     pane_cwd: pane.cwd.clone().unwrap_or_else(|| ws_dir.clone()),
                     ws_dir,
@@ -2412,30 +2397,30 @@ impl Gerdr {
                     cwd: Some(prep.cd.clone().unwrap_or_else(|| prep.pane_cwd.clone())),
                     env: prep.captured_env.clone(),
                 };
-                let service = pane_control::Remembered::service(captured, now);
+                let service = panes::control::Remembered::service(captured, now);
                 self.session
                     .last_commands
                     .insert(prep.pane_id.clone(), service);
             }
         }
-        prepare::spawn_prepare(socket, preps);
+        panes::prepare::spawn_prepare(socket, preps);
     }
 
-    fn on_herdr_event(&mut self, event: herdr::Event) {
+    fn on_herdr_event(&mut self, event: panes::herdr::Event) {
         tracing::debug!("herdr event {event:?}");
         let agents_changed = matches!(
             event,
-            herdr::Event::AgentsChanged | herdr::Event::PaneGone { .. }
+            panes::herdr::Event::AgentsChanged | panes::herdr::Event::PaneGone { .. }
         );
         match event {
-            herdr::Event::AgentsChanged => {}
-            herdr::Event::Created { workspace_id } => self.sync_herdr_workspace(&workspace_id),
+            panes::herdr::Event::AgentsChanged => {}
+            panes::herdr::Event::Created { workspace_id } => self.sync_herdr_workspace(&workspace_id),
             // Its window closes by itself when the attach ends.
-            herdr::Event::PaneGone { pane_id } => {
+            panes::herdr::Event::PaneGone { pane_id } => {
                 self.forget_service_pane(&pane_id);
                 self.forget_herdr_pane(&pane_id);
             }
-            herdr::Event::PaneMoved {
+            panes::herdr::Event::PaneMoved {
                 previous_pane_id,
                 pane,
             } => {
@@ -2467,13 +2452,13 @@ impl Gerdr {
                 self.sync_herdr_workspace(&pane.workspace_id);
             }
             // Forgotten if it stays closed (see `capture_commands`).
-            herdr::Event::WorkspaceClosed { workspace_id } => {
+            panes::herdr::Event::WorkspaceClosed { workspace_id } => {
                 self.session
                     .closed_workspaces
                     .entry(workspace_id)
                     .or_insert_with(Instant::now);
             }
-            herdr::Event::WorkspaceRenamed {
+            panes::herdr::Event::WorkspaceRenamed {
                 workspace_id,
                 label,
             } => {
@@ -2520,7 +2505,7 @@ impl Gerdr {
     /// event loop, and remember what runs in the panes. Returns the event
     /// loop source.
     fn watch_herdr_tabs(&mut self, socket: PathBuf) -> Option<RegistrationToken> {
-        let (tx, rx): (_, Channel<herdr::Round>) = channel::channel();
+        let (tx, rx): (_, Channel<panes::herdr::Round>) = channel::channel();
         let inserted = self.loop_handle.insert_source(rx, |event, _, state| {
             // Rounds are dropped once the server is gone.
             if let channel::Event::Msg(round) = event
@@ -2554,7 +2539,7 @@ impl Gerdr {
             Ok(token) => {
                 // The thread stops once the source is removed.
                 let poke =
-                    herdr::watch_tabs(socket, AGENT_INTERVAL, move |round| tx.send(round).is_ok());
+                    panes::herdr::watch_tabs(socket, AGENT_INTERVAL, move |round| tx.send(round).is_ok());
                 self.session.poke = Some(poke);
                 Some(token)
             }
@@ -2596,7 +2581,7 @@ impl Gerdr {
                     .process
                     .as_ref()
                     .and_then(|info| projects::foreground_command(info, pane.cwd.as_deref()));
-                pane_control::remember(
+                panes::control::remember(
                     &mut self.session.last_commands,
                     &pane.pane_id,
                     foreground.as_ref(),
@@ -2924,7 +2909,7 @@ impl Gerdr {
             .session
             .agents
             .iter()
-            .filter(|a| a.agent_status == herdr::AgentStatus::Working);
+            .filter(|a| a.agent_status == panes::herdr::AgentStatus::Working);
         for dir in working.filter_map(|a| a.foreground_cwd.as_ref().or(a.cwd.as_ref())) {
             self.git.busy_at.insert(dir.clone(), now);
         }
@@ -2963,7 +2948,7 @@ impl Gerdr {
     /// Ask the browsers where the web pages' windows are now and every
     /// `WEB_INTERVAL`, off the event loop (see `web_pages`).
     fn watch_web_pages(&mut self) {
-        let (tx, rx): (_, Channel<Vec<(web_pages::WebPane, String)>>) = channel::channel();
+        let (tx, rx): (_, Channel<Vec<(panes::web_pages::WebPane, String)>>) = channel::channel();
         let read = self.loop_handle.insert_source(rx, |event, _, state| {
             if let channel::Event::Msg(found) = event {
                 state.web.pending = false;
@@ -2979,7 +2964,7 @@ impl Gerdr {
                         state.web.pending = true;
                         let tx = tx.clone();
                         let instance = state.instance_dir.clone();
-                        web_pages::read_all(panes, instance, move |found| {
+                        panes::web_pages::read_all(panes, instance, move |found| {
                             let _ = tx.send(found);
                         });
                     }
@@ -2997,7 +2982,7 @@ impl Gerdr {
     /// The panes showing a web page launched by its link, with their
     /// windows' titles, but those gerdr's extension follows (see
     /// `web_control`).
-    fn web_panes(&self) -> Vec<web_pages::WebPane> {
+    fn web_panes(&self) -> Vec<panes::web_pages::WebPane> {
         let mut panes = Vec::new();
         for (w, ws) in self.workspaces.iter().enumerate() {
             for (t, tab) in ws.tabs.iter().enumerate() {
@@ -3011,7 +2996,7 @@ impl Gerdr {
                     let Some(title) = window_title(&pane.window) else {
                         continue;
                     };
-                    panes.push(web_pages::WebPane {
+                    panes.push(panes::web_pages::WebPane {
                         workspace: w,
                         tab: t,
                         pane: pane.id,
@@ -3027,7 +3012,7 @@ impl Gerdr {
     /// Take in where the web pages are now: each pane still showing the
     /// link it was asked about now has the page's URL as its command, for
     /// the tab layouts to save (see `record_tabs`) and a restart to open.
-    fn take_web_urls(&mut self, found: Vec<(web_pages::WebPane, String)>) {
+    fn take_web_urls(&mut self, found: Vec<(panes::web_pages::WebPane, String)>) {
         for (web, url) in found {
             let pane = self
                 .workspaces
@@ -3243,8 +3228,8 @@ impl Gerdr {
     /// what its own client shows, so an agent that finished in sight stayed
     /// `done`. Once while it stays `done`, so herdr isn't asked every round.
     fn mark_seen_agents(&mut self) {
-        use herdr::AgentStatus::Done;
-        let done: Vec<&herdr::AgentInfo> = (self.session.agents.iter())
+        use panes::herdr::AgentStatus::Done;
+        let done: Vec<&panes::herdr::AgentInfo> = (self.session.agents.iter())
             .filter(|a| a.agent_status == Done)
             .collect();
         self.session
@@ -3336,7 +3321,7 @@ impl Gerdr {
         if machine_work::split_pane(pane_id).is_some() {
             return self.close_machine_pane(pane_id);
         }
-        let is_it = |h: &Option<herdr::PaneInfo>| h.as_ref().is_some_and(|p| p.pane_id == pane_id);
+        let is_it = |h: &Option<panes::herdr::PaneInfo>| h.as_ref().is_some_and(|p| p.pane_id == pane_id);
         let mut panes = Vec::new();
         for tab in self.workspaces.iter().flat_map(|ws| &ws.tabs) {
             let shown = tab.panes.iter().filter(|p| is_it(&p.herdr));
@@ -3379,7 +3364,7 @@ impl Gerdr {
                 if self.settings.needs_you && w != self.active_workspace {
                     for view in &mut views {
                         // Only what is the user's turn, as the inbox counts.
-                        let yours = view.status == herdr::AgentStatus::Blocked
+                        let yours = view.status == panes::herdr::AgentStatus::Blocked
                             || view.test == Some(crate::ci::CiState::Failed);
                         view.inbox = yours && !self.inbox_hides_agent(view, now);
                     }
@@ -3394,7 +3379,7 @@ impl Gerdr {
     fn forget_herdr_pane(&mut self, pane_id: &str) -> Vec<(Option<Window>, u32)> {
         let mut found = Vec::new();
         let mut dropped = false;
-        let is_it = |h: &Option<herdr::PaneInfo>| h.as_ref().is_some_and(|p| p.pane_id == pane_id);
+        let is_it = |h: &Option<panes::herdr::PaneInfo>| h.as_ref().is_some_and(|p| p.pane_id == pane_id);
         for tab in self.workspaces.iter_mut().flat_map(|ws| &mut ws.tabs) {
             for pane in tab.panes.iter_mut().filter(|p| is_it(&p.herdr)) {
                 pane.herdr = None;
@@ -3409,7 +3394,7 @@ impl Gerdr {
             // A parked one has nothing left to attach: its leaf goes.
             let gone = |e: &Expected| e.parked && e.herdr.is_none();
             for e in tab.expected.extract_if(.., |e| gone(e)) {
-                layout::remove(&mut tab.layout, e.pane);
+                panes::layout::remove(&mut tab.layout, e.pane);
                 dropped = true;
             }
         }
@@ -3468,7 +3453,7 @@ impl Gerdr {
         // The new panes by tab, in herdr's tab order, with herdr's layout for new tabs.
         let order = herdr.tabs(workspace_id).unwrap_or_default();
         let focused_tab = order.iter().find(|t| t.focused).map(|t| t.tab_id.clone());
-        let mut tabs: Vec<(String, Vec<herdr::PaneInfo>, Vec<herdr::LayoutPane>)> = Vec::new();
+        let mut tabs: Vec<(String, Vec<panes::herdr::PaneInfo>, Vec<panes::herdr::LayoutPane>)> = Vec::new();
         for tab_id in order.into_iter().map(|t| t.tab_id) {
             let in_tab: Vec<_> = panes
                 .iter()
@@ -3805,7 +3790,7 @@ impl Gerdr {
                     tab.expected.push(expected);
                 }
                 None => {
-                    layout::remove(&mut tab.layout, id);
+                    panes::layout::remove(&mut tab.layout, id);
                 }
             }
         }
@@ -3879,14 +3864,14 @@ impl Gerdr {
     /// apart by app_id. Start them one at a time: the next queued one once the
     /// previous window has shown up (or never will). A window restored with
     /// the project opens the workspace folder; one launched by command runs
-    /// that command (with gerdr's data dir, see `launch::own_instance`).
+    /// that command (with gerdr's data dir, see `panes::launch::own_instance`).
     /// Whether a window that didn't start left its leaf, for the caller to
     /// prune.
     fn launch_next_zed(&mut self) -> bool {
         if self.procs.old_zed_running() {
             return false; // reaping tries again
         }
-        self.launch_next(launch::ZED_APP_ID, |gerdr, w, t, i| {
+        self.launch_next(panes::launch::ZED_APP_ID, |gerdr, w, t, i| {
             let dir = gerdr.workspaces[w].dir.clone();
             let mut command = gerdr.workspaces[w].tabs[t].expected[i].app_command.clone();
             if let Some(now) = command.as_deref().and_then(|c| gerdr.zed_on_now(c)) {
@@ -3947,7 +3932,7 @@ impl Gerdr {
             // One keeping its logins in the keyring waits for it, and
             // the ones after it (see `keyring`).
             let e = &mut self.workspaces[w].tabs[t].expected[i];
-            if e.app_command.as_deref().is_some_and(launch::uses_keyring)
+            if e.app_command.as_deref().is_some_and(panes::launch::uses_keyring)
                 && !sys::keyring::state().ready()
             {
                 e.held = true;
@@ -3966,7 +3951,7 @@ impl Gerdr {
                     return dropped;
                 }
                 // A Zed keeps its leaf, for the layout, with a Retry.
-                None if app_id == launch::ZED_APP_ID => {
+                None if app_id == panes::launch::ZED_APP_ID => {
                     let e = &mut tab.expected[i];
                     e.timed_out = true;
                     let (pane, label) = (e.pane, e.label());
@@ -3974,7 +3959,7 @@ impl Gerdr {
                 }
                 None => {
                     let gone = tab.expected.remove(i);
-                    layout::remove(&mut tab.layout, gone.pane);
+                    panes::layout::remove(&mut tab.layout, gone.pane);
                     dropped = true;
                 }
             }
@@ -4178,13 +4163,13 @@ impl Gerdr {
             .partition(|e| e.pid.is_none() && e.herdr.is_none());
         tab.expected = kept;
         for e in gone {
-            layout::remove(&mut tab.layout, e.pane);
+            panes::layout::remove(&mut tab.layout, e.pane);
         }
     }
 
     /// What closing `tab` takes: each window with the herdr pane it shows,
     /// and the herdr panes whose windows haven't shown up yet.
-    fn closing(tab: &Tab) -> Vec<(Option<Window>, Option<herdr::PaneInfo>)> {
+    fn closing(tab: &Tab) -> Vec<(Option<Window>, Option<panes::herdr::PaneInfo>)> {
         let shown = tab
             .panes
             .iter()
@@ -4201,7 +4186,7 @@ impl Gerdr {
 
     /// Close herdr panes in herdr, which ends their attached windows; ask
     /// other windows to close.
-    fn close_panes(&mut self, panes: Vec<(Option<Window>, Option<herdr::PaneInfo>)>) {
+    fn close_panes(&mut self, panes: Vec<(Option<Window>, Option<panes::herdr::PaneInfo>)>) {
         for (window, pane) in panes {
             let closed = match (self.session.herdr.as_mut(), &pane) {
                 (Some(herdr), Some(pane)) => herdr
@@ -4317,7 +4302,7 @@ impl Gerdr {
     /// The command of a project tab's Zed on `dir`: `zed -n` on the folders
     /// `zed_folders` has for it.
     fn zed_on(&self, dir: &Path) -> String {
-        let quote = |p: &PathBuf| crate::desktop::shell_quote(&p.to_string_lossy());
+        let quote = |p: &PathBuf| crate::panes::desktop::shell_quote(&p.to_string_lossy());
         let folders: Vec<String> = self.zed_folders(dir).iter().map(quote).collect();
         format!("zed -n {}", folders.join(" "))
     }
@@ -4355,7 +4340,7 @@ impl Gerdr {
             layout: Some(Node::Leaf(zed)),
             ..Default::default()
         };
-        let mut expected = Expected::new(None, launch::ZED_APP_ID, zed, true);
+        let mut expected = Expected::new(None, panes::launch::ZED_APP_ID, zed, true);
         expected.app_command = Some(command);
         tab.expected.push(expected);
         let ws = &mut self.workspaces[w];
@@ -4555,15 +4540,15 @@ impl Gerdr {
                 self.focus_pane(|tab| {
                     // By the layout under a zoom: moving on ends it.
                     let from = tab.focused_id()?;
-                    layout::neighbor(&tab.shown_layout_rects(area), from, side, &tab.recent)
+                    panes::layout::neighbor(&tab.shown_layout_rects(area), from, side, &tab.recent)
                 });
             }
             Action::ToggleTheme => self.toggle_theme(),
             Action::ReloadProjects => self.reload_projects(),
             Action::Shortcuts => self.hover.help_pinned = !self.hover.help_pinned,
             Action::Switcher => self.open_switcher(),
-            Action::Run => self.open_run_prompt(launch::Place::Split),
-            Action::RunTab => self.open_run_prompt(launch::Place::Tab),
+            Action::Run => self.open_run_prompt(panes::launch::Place::Split),
+            Action::RunTab => self.open_run_prompt(panes::launch::Place::Tab),
             Action::Projects if self.project.is_some() => self.toggle_project_menu(),
             Action::Projects => self.open_welcome(true),
             Action::LastProject => self.switch_to_last_project(),
@@ -4792,12 +4777,12 @@ impl Gerdr {
     /// zenity gave back `dir` for the venv of `project`'s `workspace`: the
     /// venv, or the `bin` folder in it.
     fn set_venv(&mut self, project: &str, workspace: &str, dir: PathBuf) {
-        let venv = if dir.ends_with("bin") && !prepare::is_venv(&dir) {
+        let venv = if dir.ends_with("bin") && !panes::prepare::is_venv(&dir) {
             dir.parent().map(Path::to_path_buf)
         } else {
             Some(dir.clone())
         };
-        let Some(venv) = venv.filter(|venv| prepare::is_venv(venv)) else {
+        let Some(venv) = venv.filter(|venv| panes::prepare::is_venv(venv)) else {
             let dir = tilde(&dir, home_dir().as_deref());
             return self.show_warning(format!("Not a Python venv: {dir}"));
         };
@@ -5061,7 +5046,7 @@ impl Gerdr {
                     return true;
                 }
                 // A Zed keeps its leaf, for the layout, until Retry or Close.
-                if e.app_id == launch::ZED_APP_ID {
+                if e.app_id == panes::launch::ZED_APP_ID {
                     if !e.timed_out {
                         overdue.push((e.pane, e.label()));
                     }
@@ -5072,7 +5057,7 @@ impl Gerdr {
                     return true;
                 }
                 if !e.showed_window
-                    && let Some(app) = e.app_command.as_deref().and_then(launch::program_name)
+                    && let Some(app) = e.app_command.as_deref().and_then(panes::launch::program_name)
                 {
                     if e.pid.is_some_and(|pid| failed.contains(&pid)) {
                         no_window.push(app);
@@ -5085,7 +5070,7 @@ impl Gerdr {
             });
             // The space kept for a window that never came goes to the other panes.
             for pane in gone {
-                layout::remove(&mut tab.layout, pane);
+                panes::layout::remove(&mut tab.layout, pane);
                 dropped = true;
             }
         }
@@ -5108,20 +5093,20 @@ impl Gerdr {
         for app in no_window {
             tracing::warn!(
                 "{app} closed without a window, see {}",
-                launch::log_path(&app).display()
+                panes::launch::log_path(&app).display()
             );
             if self.x11.display().is_some() {
                 let open_log = ("Open log".to_owned(), MenuAction::OpenLog);
-                let name = launch::shown_name(&app);
+                let name = panes::launch::shown_name(&app);
                 let text = format!("{name} closed without a window");
                 self.toast_with(text, Level::Error, Some(open_log));
             } else {
-                let text = x11::no_bridge_text(launch::shown_name(&app));
-                self.report_problem(x11::PROBLEM, text);
+                let text = panes::x11::no_bridge_text(panes::launch::shown_name(&app));
+                self.report_problem(panes::x11::PROBLEM, text);
             }
         }
         for app in handed_over {
-            let name = launch::shown_name(&app);
+            let name = panes::launch::shown_name(&app);
             self.show_warning(format!(
                 "{name} closed without a window; it may be running already"
             ));
@@ -5188,7 +5173,7 @@ impl Gerdr {
                 true
             }
             (_, Some(command), _)
-                if launch::uses_keyring(&command) && !sys::keyring::state().ready() =>
+                if panes::launch::uses_keyring(&command) && !sys::keyring::state().ready() =>
             {
                 self.workspaces[w].tabs[t].expected[i].held = true;
                 self.wait_for_keyring();
@@ -5214,7 +5199,7 @@ impl Gerdr {
             let tab = &mut self.workspaces[w].tabs[t];
             if let Some(i) = tab.expected.iter().position(|e| e.pane == pane) {
                 let gone = tab.expected.remove(i);
-                layout::remove(&mut tab.layout, gone.pane);
+                panes::layout::remove(&mut tab.layout, gone.pane);
                 dropped = true;
             }
         }
@@ -5254,7 +5239,7 @@ impl Gerdr {
         };
         let tab = &mut self.workspaces[w].tabs[t];
         let gone = tab.expected.remove(i);
-        layout::remove(&mut tab.layout, gone.pane);
+        panes::layout::remove(&mut tab.layout, gone.pane);
         if let Some(pid) = gone.pid {
             self.end_expected(pid);
         }
@@ -5286,7 +5271,7 @@ impl Gerdr {
             })
         };
         // The process we started nearest up the window's own, else its app_id.
-        let lineage = pid.map(launch::lineage).unwrap_or_default();
+        let lineage = pid.map(panes::launch::lineage).unwrap_or_default();
         // A window of an app kept running comes through the client of the
         // project's server: it goes to a pane waiting for such an app, one
         // of its program first (see `keep`).
@@ -5298,7 +5283,7 @@ impl Gerdr {
                 e.app_command
                     .as_deref()
                     .or(e.window_of.as_ref().map(|(command, _)| command.as_str()))
-                    .and_then(launch::program_name)
+                    .and_then(panes::launch::program_name)
                     .is_some_and(|program| app_id.contains(&program.to_ascii_lowercase()))
             };
             let other = |e: &Expected| e.window_of.is_some();
@@ -5336,7 +5321,7 @@ impl Gerdr {
             let of_program = |e: &Expected| {
                 e.app_command
                     .as_deref()
-                    .and_then(launch::program_name)
+                    .and_then(panes::launch::program_name)
                     .is_some_and(|program| app_id.contains(&program.to_ascii_lowercase()))
             };
             find(&|e| e.waits_for_x11_window() && of_program(e))
@@ -5390,7 +5375,7 @@ impl Gerdr {
         };
         let expected = &self.workspaces[w].tabs[t].expected[e];
         let since = booting.unwrap_or_else(Instant::now);
-        if expected.app_id.contains(web_control::EXTENSION_ID)
+        if expected.app_id.contains(panes::web_control::EXTENSION_ID)
             && !self.web.control.follows(expected.pane)
             && since.elapsed() < WEB_PAGE_WAIT
         {
@@ -5732,7 +5717,7 @@ impl Gerdr {
         // process, so they all go at once.
         if is_zed(&pane.window) && !asked {
             tracing::warn!("a Zed window went away");
-            let mut e = Expected::new(None, launch::ZED_APP_ID, pane.id, false);
+            let mut e = Expected::new(None, panes::launch::ZED_APP_ID, pane.id, false);
             e.focus = tab.focused.as_ref() == Some(&pane.window);
             e.app_command = pane.app_command;
             e.timed_out = true;
@@ -5767,7 +5752,7 @@ impl Gerdr {
             return;
         }
         // Like herdr: the pane that takes over the space takes the focus too.
-        let next = layout::remove(&mut tab.layout, pane.id);
+        let next = panes::layout::remove(&mut tab.layout, pane.id);
         if tab.focused.as_ref() == Some(&pane.window) {
             let next = next
                 .and_then(|id| tab.window(id))
@@ -6009,7 +5994,7 @@ impl Gerdr {
         {
             let name = project.name.clone();
             let cold = || {
-                !Hook::BeforeStart.line(project).is_empty() && !herdr::is_running(&project.session)
+                !Hook::BeforeStart.line(project).is_empty() && !panes::herdr::is_running(&project.session)
             };
             let still_starting = self.life.starting.contains(id);
             if still_starting || cold() {
@@ -6125,8 +6110,8 @@ impl Gerdr {
             id.to_owned()
         };
         let home = home_dir().unwrap_or_default();
-        self.instance_dir = launch::instance_dir(&home, &instance);
-        self.zed_data = launch::zed_data_dir(&home, &self.instance_dir);
+        self.instance_dir = panes::launch::instance_dir(&home, &instance);
+        self.zed_data = panes::launch::zed_data_dir(&home, &self.instance_dir);
         // Before what it restores asks for its apps kept running.
         self.attach_keeper();
         self.load_inbox();
@@ -6408,7 +6393,7 @@ impl Gerdr {
         let id = loop {
             let refs: Vec<&str> = taken.iter().map(String::as_str).collect();
             let id = projects::slugify(name, &refs);
-            let left_behind = herdr::session_dir(&projects::session_name(&id)).exists()
+            let left_behind = panes::herdr::session_dir(&projects::session_name(&id)).exists()
                 || projects::project_file(&id).exists();
             if !left_behind || taken.len() > 1000 {
                 break id;
@@ -6545,7 +6530,7 @@ impl Gerdr {
         };
         let id = id.to_owned();
         std::thread::spawn(move || {
-            let stopped = match herdr::stop_server(&session) {
+            let stopped = match panes::herdr::stop_server(&session) {
                 Ok(()) => true,
                 Err(err) => {
                     tracing::warn!("stopping project {id}'s herdr session: {err}");
@@ -6658,7 +6643,7 @@ impl Gerdr {
     pub fn quit_app(&mut self, stops: projects::Stops) {
         // Best effort: their rsync stops rather than going on alone.
         self.ai_work.stop_pulls();
-        self.take_web_urls(web_pages::read_now(self.web_panes(), &self.instance_dir));
+        self.take_web_urls(panes::web_pages::read_now(self.web_panes(), &self.instance_dir));
         self.record_tabs();
         self.web.close_web_control();
         let stopped = stops.session && self.stop_session();
@@ -6717,8 +6702,8 @@ impl Gerdr {
         };
         let stopped = match self.session.herdr.as_mut() {
             Some(herdr) => herdr.stop(),
-            None if herdr::is_running(&session) => {
-                herdr::Herdr::on_socket(herdr::socket_path(&session)).stop()
+            None if panes::herdr::is_running(&session) => {
+                panes::herdr::Herdr::on_socket(panes::herdr::socket_path(&session)).stop()
             }
             // Nothing runs.
             None => return true,
@@ -6726,7 +6711,7 @@ impl Gerdr {
         match stopped {
             Ok(()) => true,
             // It may go before it answers.
-            Err(_) if !herdr::is_running(&session) => true,
+            Err(_) if !panes::herdr::is_running(&session) => true,
             Err(err) => {
                 tracing::warn!("stopping the project's herdr session: {err}");
                 false
@@ -6742,7 +6727,7 @@ impl Gerdr {
     /// project another gerdr has open isn't shown (see `refuse_open`).
     /// Without herdr, projects can't run: the welcome screen says so.
     fn start_project(&mut self, name: Option<&str>, folders: Vec<PathBuf>) {
-        if !herdr::is_installed() {
+        if !panes::herdr::is_installed() {
             let skipped = match name {
                 Some(name) => format!(": {name} isn't shown"),
                 None => String::new(),
@@ -7075,7 +7060,7 @@ impl crate::state::Session {
                     .collect();
                 // By tab, keeping herdr's order within one.
                 cards.sort_by_key(|(tab, _)| tab.unwrap_or(usize::MAX));
-                let pane_of = |a: &herdr::AgentInfo| {
+                let pane_of = |a: &panes::herdr::AgentInfo| {
                     self.tabs
                         .get(&a.tab_id)?
                         .panes
@@ -7229,7 +7214,7 @@ fn init_logging() {
     let stderr = fmt::layer()
         .with_writer(std::io::stderr)
         .with_filter(EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("warn")));
-    let file = launch::append_log(&log_path()).map(|file| {
+    let file = panes::launch::append_log(&log_path()).map(|file| {
         fmt::layer()
             .with_ansi(false)
             .with_writer(std::sync::Mutex::new(file))
@@ -7362,9 +7347,9 @@ fn command_line() -> Option<Args> {
     // Run by the browser, for gerdr's extension in it: nothing may go to
     // stdout but its messages.
     let mut args = std::env::args_os().skip(1);
-    if args.next().as_deref() == Some(web_control::HOST_COMMAND.as_ref()) {
+    if args.next().as_deref() == Some(panes::web_control::HOST_COMMAND.as_ref()) {
         if let Some(socket) = args.next() {
-            web_control::run_host(Path::new(&socket));
+            panes::web_control::run_host(Path::new(&socket));
         }
         return None;
     }
@@ -7402,7 +7387,7 @@ fn host_window(
     let attrs = WindowAttributes::default()
         .with_title("gerdr")
         .with_name("gerdr", "gerdr")
-        .with_window_icon(app_icons::window_icon())
+        .with_window_icon(panes::app_icons::window_icon())
         .with_inner_size({
             let (w, h) = store.window_size.unwrap_or(WINDOW_SIZE);
             smithay::reexports::winit::dpi::LogicalSize::new(w.max(320) as f64, h.max(240) as f64)
@@ -7503,8 +7488,8 @@ fn wayland(
     let socket_name = socket.socket_name().to_os_string();
     // Until a project is shown, the apps' data dirs are this gerdr's own.
     let home = home_dir().unwrap_or_default();
-    let instance_dir = launch::instance_dir(&home, &socket_name.to_string_lossy());
-    let zed_data = launch::zed_data_dir(&home, &instance_dir);
+    let instance_dir = panes::launch::instance_dir(&home, &socket_name.to_string_lossy());
+    let zed_data = panes::launch::zed_data_dir(&home, &instance_dir);
     let wayland = Wayland {
         output,
         space,
@@ -7642,7 +7627,7 @@ fn new_gerdr(
         fractional_scale_state: FractionalScaleManagerState::new::<Gerdr>(&dh),
         cursor_shape_state: CursorShapeManagerState::new::<Gerdr>(&dh),
         seat,
-        x11: x11::Bridge::default(),
+        x11: panes::x11::Bridge::default(),
         launcher: state::Launcher {
             frecency: Frecency::load(),
             recent_dirs: Vec::new(),
@@ -7783,7 +7768,7 @@ fn new_gerdr(
         },
         web: state::Web {
             pending: false,
-            control: web_control::WebControl::default(),
+            control: panes::web_control::WebControl::default(),
         },
         cursor: state::CursorWatch {
             reads: Default::default(),
@@ -7975,7 +7960,7 @@ fn register_sources(
         .handle()
         .insert_source(Timer::from_duration(LOG_CUT_INTERVAL), |_, _, _| {
             let cut = std::thread::Builder::new().name("log cut".into());
-            if let Err(err) = cut.spawn(launch::cut_big_logs) {
+            if let Err(err) = cut.spawn(panes::launch::cut_big_logs) {
                 tracing::warn!("cutting big logs: {err}");
             }
             TimeoutAction::ToDuration(LOG_CUT_INTERVAL)
@@ -8076,7 +8061,7 @@ fn zed_n_folder(command: &str) -> Option<&Path> {
         .and_then(|w| w.strip_suffix('\''))
         .unwrap_or(word);
     let dir = Path::new(folder);
-    (crate::desktop::shell_quote(folder) == word && dir.is_dir()).then_some(dir)
+    (crate::panes::desktop::shell_quote(folder) == word && dir.is_dir()).then_some(dir)
 }
 
 #[cfg(test)]
@@ -8092,7 +8077,7 @@ mod tests {
         std::fs::create_dir_all(&spaced).unwrap();
         let quoted = format!(
             "zed -n {}",
-            crate::desktop::shell_quote(&spaced.to_string_lossy())
+            crate::panes::desktop::shell_quote(&spaced.to_string_lossy())
         );
         assert_eq!(zed_n_folder(&quoted), Some(spaced.as_path()));
         let _ = std::fs::remove_dir(&spaced);
@@ -8258,7 +8243,7 @@ mod tests {
             |l| assert!(l.as_mut().unwrap().swap(1, 3)),
             |l| assert!(l.as_mut().unwrap().flip(2)),
             |l| {
-                layout::remove(l, 3);
+                panes::layout::remove(l, 3);
             },
         ];
         for change in changes {
@@ -8391,7 +8376,7 @@ mod tests {
 
     #[test]
     fn leaves_are_named_by_what_fills_them() {
-        let pane = herdr::PaneInfo {
+        let pane = panes::herdr::PaneInfo {
             pane_id: "w1:p4".into(),
             terminal_id: "t".into(),
             workspace_id: "w1".into(),

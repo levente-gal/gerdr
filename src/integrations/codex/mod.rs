@@ -28,7 +28,7 @@ use crate::{
         usage::Message,
     },
     chat::{Source, commands::Command, menu::Menu, parse::Reader},
-    scrollback::Styled,
+    panes::scrollback::Styled,
 };
 
 pub struct Codex;

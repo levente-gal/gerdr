@@ -32,7 +32,7 @@ use crate::{
     features::Done,
     input::Overlay,
     ui::key_table::{self, Binding, alias},
-    scrollback::{Scrollback, Source},
+    panes::scrollback::{Scrollback, Source},
     ui::text_field::{Edit, PASTE, TextField},
     ui::toast::ToastHit,
     ui::tooltip::Tooltip,

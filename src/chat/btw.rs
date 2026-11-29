@@ -15,7 +15,7 @@ use serde::Serialize;
 use super::Item;
 use crate::{
     ai_work::AgentKind,
-    herdr::AgentSession,
+    panes::herdr::AgentSession,
     integrations::{self, SidePanel},
     text::markdown::{self, DocBlock, Inline, Styled},
 };

@@ -17,8 +17,8 @@ use std::{
 };
 
 use crate::{
-    desktop::shell_quote,
-    herdr::{Herdr, Process, ProcessInfo},
+    panes::desktop::shell_quote,
+    panes::herdr::{Herdr, Process, ProcessInfo},
     home_dir,
     projects::VenvSetting,
 };

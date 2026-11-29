@@ -35,7 +35,7 @@ use crate::{
     },
     feature_checks::checks_running,
     features::{Job, PanelOutcome},
-    herdr::AgentStatus,
+    panes::herdr::AgentStatus,
     machine_views::{flipped, own_id},
     machine_work::{WorkEvent, split_pane},
     ui::menu::MenuAction,

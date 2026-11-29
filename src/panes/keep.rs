@@ -23,8 +23,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     Gerdr, cursor_agents,
-    herdr::runtime_dir,
-    home_dir, launch,
+    panes::herdr::runtime_dir,
+    home_dir, panes::launch,
     sys::process::{self, Process},
     ui::toast::Level,
 };

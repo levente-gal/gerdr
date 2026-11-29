@@ -72,8 +72,8 @@ pub fn compact_line(kind: AgentKind) -> Option<String> {
 /// The line `agent` compacts its context with now, or why it can't: none
 /// while it works (the line would join its turn) or waits on an answer
 /// (it would answer its menu). The desktop chat's and the phone's Compact.
-pub fn compact_now(agent: &crate::herdr::AgentInfo) -> Result<String, &'static str> {
-    use crate::herdr::AgentStatus;
+pub fn compact_now(agent: &crate::panes::herdr::AgentInfo) -> Result<String, &'static str> {
+    use crate::panes::herdr::AgentStatus;
     let line = (super::source::kind(agent).and_then(compact_line))
         .ok_or("the agent has no command to compact with")?;
     match agent.agent_status {
@@ -381,7 +381,7 @@ pub(crate) mod tests {
 
     #[test]
     fn compact_goes_only_while_the_agent_is_free() {
-        let agent = |name: &str, status: &str| -> crate::herdr::AgentInfo {
+        let agent = |name: &str, status: &str| -> crate::panes::herdr::AgentInfo {
             serde_json::from_value(serde_json::json!({
                 "pane_id": "p", "terminal_id": "t", "workspace_id": "w", "tab_id": "b",
                 "agent": name, "agent_status": status,

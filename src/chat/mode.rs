@@ -6,7 +6,7 @@
 
 use std::time::{Duration, Instant};
 
-use crate::{ai_work::AgentKind, herdr::Herdr};
+use crate::{ai_work::AgentKind, panes::herdr::Herdr};
 
 /// The key every agent CLI here goes to its next mode with, as herdr names
 /// it (`pane.send_keys`).
@@ -44,7 +44,7 @@ pub fn shown(kind: AgentKind, rows: &[&str]) -> Option<String> {
 /// The mode agent `kind` shows on `ansi`, a pane's text with its escape
 /// sequences as herdr reads it.
 pub fn shown_in(kind: AgentKind, ansi: &str) -> Option<String> {
-    let rows = crate::scrollback::parse_ansi(ansi);
+    let rows = crate::panes::scrollback::parse_ansi(ansi);
     let texts: Vec<&str> = rows.iter().map(|(text, _)| text.as_str()).collect();
     shown(kind, &texts)
 }

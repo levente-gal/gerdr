@@ -45,7 +45,7 @@ use crate::{
         rows::{self, Row, Summary},
         source::NOT_YET,
     },
-    herdr::AgentStatus,
+    panes::herdr::AgentStatus,
     text::markdown::DocBlock,
     ui::text_field::Line,
 };
@@ -74,7 +74,7 @@ pub struct ChatView {
     /// This pane has the keys.
     pub focused: bool,
     pub draft: Line,
-    pub waiting: Option<Arc<Vec<(String, crate::scrollback::Styled)>>>,
+    pub waiting: Option<Arc<Vec<(String, crate::panes::scrollback::Styled)>>>,
     /// What its agent suggests saying next: the empty reply box shows it
     /// in place of its placeholder.
     pub suggestion: Option<String>,
@@ -3536,16 +3536,16 @@ pub(super) mod tests {
     }
 
     /// A pane's screen rows of an approval menu, as herdr gives them.
-    pub(in crate::chrome) fn screen() -> Arc<Vec<(String, crate::scrollback::Styled)>> {
+    pub(in crate::chrome) fn screen() -> Arc<Vec<(String, crate::panes::scrollback::Styled)>> {
         let ansi = "\x1b[1mBash command\x1b[0m\n\n  rm -rf target\n\n\x1b[33mDo you want to proceed?\x1b[0m\n\x1b[36m❯ 1. Yes\x1b[0m\n  2. Yes, and don't ask again\n  3. No\n\n\n";
-        Arc::new(crate::scrollback::parse_ansi(ansi))
+        Arc::new(crate::panes::scrollback::parse_ansi(ansi))
     }
 
     /// Claude Code asking the second of its questions, as herdr reads the
     /// screen: the current tab in reverse.
-    pub(in crate::chrome) fn question() -> Arc<Vec<(String, crate::scrollback::Styled)>> {
+    pub(in crate::chrome) fn question() -> Arc<Vec<(String, crate::panes::scrollback::Styled)>> {
         let ansi = "←  ☒ Size  \x1b[7m☐ Where\x1b[27m  ✔ Submit  →\n\n\x1b[1mWhere should the size be changed from? The switcher has rows for it already, keys are quicker.\x1b[0m\n\n❯ 1. Switcher\n     Rows 'Bigger UI', 'Smaller UI' and 'Reset UI size' in the switcher, in steps of 10%.\n  2. Keys\n     Prefix keys only.\n  3. Type something.\n\nEnter to select · Tab/Arrow keys to navigate · Esc to cancel\n";
-        Arc::new(crate::scrollback::parse_ansi(ansi))
+        Arc::new(crate::panes::scrollback::parse_ansi(ansi))
     }
 
     /// Claude asking three questions on its card: a size (one pick, with
@@ -3607,7 +3607,7 @@ pub(super) mod tests {
     /// Claude Code asking a question of several picks, as herdr read the
     /// user's screen: an edge at the end of every row, its arrow on the
     /// user's own answer.
-    pub(in crate::chrome) fn ticks() -> Arc<Vec<(String, crate::scrollback::Styled)>> {
+    pub(in crate::chrome) fn ticks() -> Arc<Vec<(String, crate::panes::scrollback::Styled)>> {
         let rule = "─".repeat(50);
         let rows = [
             "←  ☒ Languages  ☐ Fruits  ☐ Places  ✔ Submit  →".to_owned(),
@@ -3625,7 +3625,7 @@ pub(super) mod tests {
             String::new(),
         ];
         let ansi: String = rows.iter().map(|row| format!("{row:<70}│\n")).collect();
-        Arc::new(crate::scrollback::parse_ansi(&ansi))
+        Arc::new(crate::panes::scrollback::parse_ansi(&ansi))
     }
 
     fn middle(r: Rect) -> Point<f64, Logical> {
@@ -3694,7 +3694,7 @@ pub(super) mod tests {
         let mut v = view();
         // No menu on it: a prompt asking for a word.
         let ansi = "\x1b[1mTrust this folder?\x1b[0m\n\n  /home/u/api\n\n  Type yes or no\n\n\n";
-        v.waiting = Some(Arc::new(crate::scrollback::parse_ansi(ansi)));
+        v.waiting = Some(Arc::new(crate::panes::scrollback::parse_ansi(ansi)));
         let p = parts(&v);
         let panel = p.waiting.expect("a waiting panel");
         assert!(p.menu.is_none());
@@ -3742,7 +3742,7 @@ pub(super) mod tests {
     /// screen: its effort slider shows, the arrow on the second row.
     pub(in crate::chrome) fn model_menu() -> Arc<Menu> {
         let ansi = include_str!("../chat/fixtures/model_menu/agy.ansi");
-        let rows = crate::scrollback::parse_ansi(ansi);
+        let rows = crate::panes::scrollback::parse_ansi(ansi);
         let m = crate::chat::model_menu::read(crate::ai_work::AgentKind::Antigravity, &rows);
         Arc::new(m.expect("its model menu"))
     }

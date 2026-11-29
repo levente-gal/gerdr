@@ -25,6 +25,8 @@
 //! found take it. Shift with the arrows, or `v` (`V` by lines), select
 //! from it as it goes.
 
+pub(crate) mod panel;
+
 use std::{ops::Range, path::PathBuf, time::Instant};
 
 use smithay::{

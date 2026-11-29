@@ -29,7 +29,7 @@ use super::{
     remote::{Paths, Side},
     store,
 };
-use crate::{desktop::shell_quote, herdr::AgentStatus, machine_work::qualified};
+use crate::{panes::desktop::shell_quote, panes::herdr::AgentStatus, machine_work::qualified};
 
 /// The file a gerdr keeps in its project's features folder saying how the panes
 /// of its features stand.

@@ -38,7 +38,7 @@ use super::{
     sandbox::{self, Engine, Forward, Generated, Input, Stack},
     setup::{self, Exit},
 };
-use crate::desktop::shell_quote;
+use crate::panes::desktop::shell_quote;
 
 /// How long one container command may run: pulling an image can take a while.
 const ENGINE_TIMEOUT: Duration = Duration::from_secs(10 * 60);

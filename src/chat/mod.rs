@@ -198,8 +198,8 @@ pub struct PaneChat {
     pub attached: Vec<std::path::PathBuf>,
     /// The pane's last screen rows while its agent waits on the user: the
     /// approval menu, which the transcript doesn't hold. As
-    /// `crate::scrollback::parse_ansi` reads them.
-    pub waiting: Option<Vec<(String, crate::scrollback::Styled)>>,
+    /// `crate::panes::scrollback::parse_ansi` reads them.
+    pub waiting: Option<Vec<(String, crate::panes::scrollback::Styled)>>,
     /// What Claude Code suggests the user says next, read off its screen
     /// once its turn ends (`view::suggestion`): the empty reply box shows
     /// it, and Left fills it in.
@@ -245,8 +245,8 @@ pub struct Turn {
 impl Turn {
     /// A round saw its agent at `status` at `now` (Unix ms). Only idle or
     /// done ends a turn: paused (unknown) or asking (blocked), it goes on.
-    pub fn note(&mut self, status: crate::herdr::AgentStatus, now: u64) {
-        use crate::herdr::AgentStatus as S;
+    pub fn note(&mut self, status: crate::panes::herdr::AgentStatus, now: u64) {
+        use crate::panes::herdr::AgentStatus as S;
         match status {
             S::Working => _ = self.seen.get_or_insert(now),
             S::Idle | S::Done => (self.seen, self.idle_at) = (None, now),
@@ -309,7 +309,7 @@ mod tests {
 
     #[test]
     fn a_turn_begins_at_the_users_words_or_when_seen_working() {
-        use crate::herdr::AgentStatus::{Blocked, Idle, Unknown, Working};
+        use crate::panes::herdr::AgentStatus::{Blocked, Idle, Unknown, Working};
         let mut turn = Turn::default();
         assert_eq!(turn.since(&[user(5)]), None);
         // gerdr started mid-turn: the transcript knows when it began.

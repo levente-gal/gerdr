@@ -7,7 +7,7 @@ use crate::{
         SidePanel,
         common::screen::{asked, choice},
     },
-    scrollback::Styled,
+    panes::scrollback::Styled,
 };
 
 /// The version of its CLI that gerdr's reading of its screen was checked
@@ -185,7 +185,7 @@ mod tests {
     use crate::{
         ai_work::AgentKind,
         chat::{menu::Menu, model_menu::read},
-        scrollback::{Styled, parse_ansi},
+        panes::scrollback::{Styled, parse_ansi},
     };
 
     fn screen(ansi: &str) -> Vec<(String, Styled)> {

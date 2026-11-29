@@ -37,8 +37,8 @@ use std::{
 use smithay::reexports::calloop::channel;
 
 use crate::{
-    Expected, Gerdr, Tab, Workspace, WorkspaceKind, app_icons::AppIcon, cli_agents, desktop,
-    home_dir, hooks, sys::keyring, layout, state_dir, web_control,
+    Expected, Gerdr, Tab, Workspace, WorkspaceKind, panes::app_icons::AppIcon, cli_agents, panes::desktop,
+    home_dir, hooks, sys::keyring, panes::layout, state_dir, panes::web_control,
 };
 
 /// The start of the class of the Ghostty gerdr keeps (see `Gerdr::shared_name`),
@@ -969,7 +969,7 @@ pub fn remove_sandbox_profiles(project: &str, slug: &str) {
     };
     let dir = sandbox_profiles(&home, project, slug);
     let mut entries = std::fs::read_dir(&dir).into_iter().flatten().flatten();
-    if entries.any(|e| crate::profile_import::running(&e.path())) {
+    if entries.any(|e| crate::panes::profile_import::running(&e.path())) {
         // shortcut: left in place while its browser runs, until the user removes it.
         let shown = dir.display();
         return tracing::warn!("{shown}: a browser still runs on it, left in place");
@@ -1181,7 +1181,7 @@ const WEB_APPS_LEFT_OUT: &str = ".gerdr-web-apps-left-out";
 /// they open in gerdr. Web apps installed in the profile after that stay.
 fn leave_out_web_apps(profile: &Path) {
     let marker = profile.join(WEB_APPS_LEFT_OUT);
-    if marker.exists() || !profile.is_dir() || crate::profile_import::running(profile) {
+    if marker.exists() || !profile.is_dir() || crate::panes::profile_import::running(profile) {
         return;
     }
     // Each of the browser's profiles: `Default`, `Profile 1`…

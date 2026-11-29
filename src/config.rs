@@ -156,7 +156,7 @@ use crate::{
     chrome::{DEFAULT_TEXT, Density, TEXT_MAX, TEXT_MIN, ThemeMode},
     home_dir,
     keys::{Keymap, KeysConfig},
-    launch::App,
+    panes::launch::App,
     ui::menu::MenuAction,
     service_errors::{DEFAULT_ERRORS, Patterns},
     ui::toast::Level,

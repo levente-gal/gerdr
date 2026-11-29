@@ -36,7 +36,7 @@ use serde::{Deserialize, Serialize};
 use smithay::reexports::calloop::channel;
 
 use crate::{
-    Gerdr, desktop,
+    Gerdr, panes::desktop,
     feature::manual::{Area, Picked},
 };
 
@@ -52,10 +52,10 @@ const HOST_NAME: &str = "dev.gerdr.web";
 /// The argument gerdr runs as the host with, followed by its socket.
 pub const HOST_COMMAND: &str = "--web-host";
 
-const MANIFEST: &str = include_str!("../assets/web-extension/manifest.json");
-const WORKER: &str = include_str!("../assets/web-extension/worker.js");
-const OPEN_HTML: &str = include_str!("../assets/web-extension/open.html");
-const OPEN_JS: &str = include_str!("../assets/web-extension/open.js");
+const MANIFEST: &str = include_str!("../../assets/web-extension/manifest.json");
+const WORKER: &str = include_str!("../../assets/web-extension/worker.js");
+const OPEN_HTML: &str = include_str!("../../assets/web-extension/open.html");
+const OPEN_JS: &str = include_str!("../../assets/web-extension/open.js");
 /// The extension's other files, by name: the page a tab opens on.
 const FILES: [(&str, &str); 2] = [("open.html", OPEN_HTML), ("open.js", OPEN_JS)];
 

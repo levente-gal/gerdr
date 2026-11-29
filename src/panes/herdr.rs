@@ -24,7 +24,7 @@ use std::{
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::{home_dir, layout::Dir, state_dir};
+use crate::{home_dir, panes::layout::Dir, state_dir};
 
 /// Who gerdr's workspace metadata is reported as.
 const SOURCE: &str = "gerdr";

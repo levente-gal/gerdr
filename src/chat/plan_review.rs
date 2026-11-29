@@ -24,7 +24,7 @@ use std::{
 use crate::{
     Gerdr,
     chat::{Item, PaneChat},
-    herdr::AgentStatus,
+    panes::herdr::AgentStatus,
     prompts,
 };
 

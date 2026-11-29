@@ -25,7 +25,7 @@ use crate::{
         MachinesFocus, MachinesHit, MachinesPanelView, MachinesTab,
     },
     feature::{Feature, Stage},
-    herdr::AgentStatus,
+    panes::herdr::AgentStatus,
     ui::key_table::{self, Binding, alias},
     machine_edit::{Draft, EditForm},
     machine_load::Load,

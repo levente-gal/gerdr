@@ -12,8 +12,8 @@
 use smithay::utils::{Logical, Rectangle};
 
 use crate::{
-    DIVIDER, Expected, Gerdr, Pane, SPLIT_RATIO, Tab, herdr,
-    layout::{self, Dir, Node, Side},
+    DIVIDER, Expected, Gerdr, Pane, SPLIT_RATIO, Tab, panes::herdr,
+    panes::layout::{self, Dir, Node, Side},
 };
 
 impl Gerdr {

@@ -24,7 +24,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use super::Item;
-use crate::herdr::AgentSession;
+use crate::panes::herdr::AgentSession;
 
 pub(crate) mod serve;
 
@@ -320,7 +320,7 @@ pub struct Hub {
 pub fn socket_for(herdr_socket: &Path) -> Option<PathBuf> {
     let hash = Sha256::digest(herdr_socket.as_os_str().as_encoded_bytes());
     let hex: String = hash[..8].iter().map(|b| format!("{b:02x}")).collect();
-    Some(crate::herdr::runtime_dir()?.join(format!("gerdr-live-{hex}.sock")))
+    Some(crate::panes::herdr::runtime_dir()?.join(format!("gerdr-live-{hex}.sock")))
 }
 
 /// For a hook program: gerdr's socket for the herdr session it runs under,

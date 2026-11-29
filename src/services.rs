@@ -37,7 +37,7 @@ use smithay::reexports::calloop::{
 use crate::{
     Gerdr, Tab, chrome, cli_agents,
     config::Services,
-    herdr,
+    panes::herdr,
     inbox::Section,
     inbox::sources, project_lock,
     service_errors::ServiceError,

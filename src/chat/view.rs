@@ -40,11 +40,11 @@ use crate::{
     ChatRows, Gerdr, Pane, Workspace,
     ai_work::AgentKind,
     chrome::{self, CardHit, ChatHit, ChatLayout, ChatView, FieldSpot, WaitKey},
-    herdr::{AgentInfo, AgentSession, AgentStatus, Herdr, ProcessInfo},
+    panes::herdr::{AgentInfo, AgentSession, AgentStatus, Herdr, ProcessInfo},
     integrations::{ModelSwitch, PickedFor, caps},
     ui::key_table::{self, Binding},
     text::markdown::{DocBlock, ItemMark, Styled},
-    prepare::{self, Step},
+    panes::prepare::{self, Step},
     ui::scroll::{Bounds, Motion, NOTCH_PX, Scroll},
     ui::text_field::{self, TextField},
 };
@@ -1417,7 +1417,7 @@ pub(crate) fn screen_rows(herdr: &mut Herdr, pane_id: &str, n: usize) -> Result<
         true => herdr.pane_screen_styled(pane_id, n)?,
         false => text,
     };
-    Ok(last_rows(crate::scrollback::parse_ansi(&text), n))
+    Ok(last_rows(crate::panes::scrollback::parse_ansi(&text), n))
 }
 
 /// Follow side question `follow` asked of pane `pane_id`'s agent, of kind
@@ -1487,7 +1487,7 @@ pub(crate) fn suggests(agent: &AgentInfo) -> bool {
 /// What `kind`'s screen `rows` suggest saying next.
 pub(crate) fn suggestion(
     kind: AgentKind,
-    rows: &[(String, crate::scrollback::Styled)],
+    rows: &[(String, crate::panes::scrollback::Styled)],
 ) -> Option<String> {
     crate::integrations::of(kind).suggestion(rows)
 }
@@ -3004,7 +3004,7 @@ impl Gerdr {
         {
             file = cwd.join(file);
         }
-        self.open_in_zed(&file, crate::launch::Place::Tab, "the file");
+        self.open_in_zed(&file, crate::panes::launch::Place::Tab, "the file");
     }
 
     /// Open link `url` in agent pane `pane_id`'s chat: a web page in a tab
@@ -3670,7 +3670,7 @@ mod tests {
         assert!(!covers_chat(Some(Overlay::Tooltip)));
     }
     use crate::chat::{DiffLine, DiffSide, Source, ToolOut};
-    use crate::herdr::Process;
+    use crate::panes::herdr::Process;
 
     fn agent(pane: &str, session: Option<&str>) -> AgentInfo {
         let session = session.map(|id| {

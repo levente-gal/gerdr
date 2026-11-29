@@ -11,10 +11,10 @@ use super::{
     stages_mark, status_dot, status_label, sun, tab_strip_height, tray, zoom_corners,
 };
 use crate::agent_icons::AgentIcon;
-use crate::app_icons::github_icon;
-use crate::herdr::{AgentInfo, AgentStatus, PaneState, Process, TabDetail};
+use crate::panes::app_icons::github_icon;
+use crate::panes::herdr::{AgentInfo, AgentStatus, PaneState, Process, TabDetail};
 use crate::sys::paths::{repo_root, short_path, tidy_title};
-use crate::prepare::is_interactive_shell;
+use crate::panes::prepare::is_interactive_shell;
 use crate::ui::text_field::Line;
 use smithay::backend::renderer::element::memory::MemoryRenderBuffer;
 use smithay::utils::{Logical, Point, Rectangle, Size};
@@ -1450,7 +1450,7 @@ mod tests {
     use crate::chrome::{
         Density, Painter, Rect, Rgb, Theme, ThemeMode, inside, mix, tab_strip_height,
     };
-    use crate::herdr::{
+    use crate::panes::herdr::{
         AgentInfo, AgentStatus, PaneState, Process, ProcessInfo, TabDetail, TabInfo,
     };
     use crate::ui::text_field::Line;

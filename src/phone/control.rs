@@ -43,7 +43,7 @@ const HOLD_LOOK: Duration = Duration::from_secs(5);
 
 /// The folder of the sockets: `$XDG_RUNTIME_DIR/gerdr`.
 pub fn dir() -> Option<PathBuf> {
-    Some(crate::herdr::runtime_dir()?.join("gerdr"))
+    Some(crate::panes::herdr::runtime_dir()?.join("gerdr"))
 }
 
 /// Whether `name` is a phone socket's file name.

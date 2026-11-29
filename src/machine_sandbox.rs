@@ -44,7 +44,7 @@ use std::{
 
 use crate::{
     Gerdr,
-    desktop::shell_quote,
+    panes::desktop::shell_quote,
     feature::{
         Feature, Repo, Status, lease,
         remote::{self, Paths, Reach},
@@ -53,11 +53,11 @@ use crate::{
     },
     feature_sandbox::{self, SandboxLine, StopFor, is_local_page, local_port},
     features::{Busy, Done, Job},
-    herdr::Herdr,
+    panes::herdr::Herdr,
     machine_checks::Remote,
     machine_work::{open_there, qualified},
     sys::port_holder::{self, Holder},
-    prepare,
+    panes::prepare,
 };
 
 /// How long a look at the listening sockets waits before seeing whether to stop.

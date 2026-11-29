@@ -20,7 +20,7 @@ use super::{
 };
 use crate::{
     ai_work::locate::Homes,
-    herdr::{AgentInfo, Herdr},
+    panes::herdr::{AgentInfo, Herdr},
     integrations::{
         DbChat,
         common::files::{self, Stamp, SubFiles},

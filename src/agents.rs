@@ -8,7 +8,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use crate::herdr::AgentStatus;
+use crate::panes::herdr::AgentStatus;
 
 /// Which agent: the herdr pane it runs in, or the Cursor chat it is. Or,
 /// for a notification about the CI (see `ci_watch`), the GitHub page it

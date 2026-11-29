@@ -16,8 +16,8 @@ use crate::{
     Gerdr,
     ai_work::AgentKind,
     chat::view::chat_mut,
-    herdr::AgentInfo,
-    herdr::AgentSession,
+    panes::herdr::AgentInfo,
+    panes::herdr::AgentSession,
     integrations::common::install::{Changed, undo},
     ui::menu::MenuAction,
 };

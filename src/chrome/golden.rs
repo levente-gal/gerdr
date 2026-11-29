@@ -18,7 +18,7 @@ use super::{
 use super::{CardTone, FeatureCard, NodeMark, Standing};
 use crate::feature::{Stage, page::Stat};
 use crate::{
-    Action, WorkspaceKind, git::GitStatus, herdr::AgentStatus, ui::text_field::Line, ui::toast::Level,
+    Action, WorkspaceKind, git::GitStatus, panes::herdr::AgentStatus, ui::text_field::Line, ui::toast::Level,
 };
 use smithay::backend::renderer::element::memory::MemoryRenderBuffer;
 
@@ -10456,7 +10456,7 @@ fn chat_view(i: usize) -> super::ChatView {
             );
             super::ChatView {
                 status: AgentStatus::Blocked,
-                waiting: Some(std::sync::Arc::new(crate::scrollback::parse_ansi(&ansi))),
+                waiting: Some(std::sync::Arc::new(crate::panes::scrollback::parse_ansi(&ansi))),
                 ..v
             }
         }
@@ -10477,7 +10477,7 @@ fn chat_view(i: usize) -> super::ChatView {
             let ansi = format!(" ┌{edge}┐\n{text} └{edge}┘\n");
             super::ChatView {
                 status: AgentStatus::Blocked,
-                waiting: Some(std::sync::Arc::new(crate::scrollback::parse_ansi(&ansi))),
+                waiting: Some(std::sync::Arc::new(crate::panes::scrollback::parse_ansi(&ansi))),
                 ..v
             }
         }
@@ -10491,7 +10491,7 @@ fn chat_view(i: usize) -> super::ChatView {
             );
             super::ChatView {
                 status: AgentStatus::Blocked,
-                waiting: Some(std::sync::Arc::new(crate::scrollback::parse_ansi(&ansi))),
+                waiting: Some(std::sync::Arc::new(crate::panes::scrollback::parse_ansi(&ansi))),
                 ..v
             }
         }

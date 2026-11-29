@@ -56,7 +56,7 @@ use crate::{
     chrome::{self, InboxCompose, InboxDetailView, InboxHit, InboxLine, InboxRow, InboxView},
     ci::CiState,
     config, text::fuzzy,
-    herdr::AgentStatus,
+    panes::herdr::AgentStatus,
     inbox::store::{InboxFile, TodoId, Triage},
     inbox::issues::{IssueSource, IssuesRead, IssuesState, TicketRepo},
     ui::key_table::{self, Binding, alias},

@@ -69,7 +69,7 @@ use serde::{Deserialize, Serialize};
 use super::{Feature, PerProject, Repo, layout::shown, now};
 use crate::git_ops::{self, Reach};
 use crate::{
-    prepare::{Tools, background_command},
+    panes::prepare::{Tools, background_command},
     projects::VenvSetting,
 };
 
@@ -312,7 +312,7 @@ pub fn builds_there(repo: &Repo, environments: &[String]) -> Vec<(String, Built)
         let built = match built {
             Built::By(command) if !folder.is_empty() => Built::By(format!(
                 "cd {} && {command}",
-                crate::desktop::shell_quote(folder)
+                crate::panes::desktop::shell_quote(folder)
             )),
             built => built,
         };
@@ -325,7 +325,7 @@ pub fn builds_there(repo: &Repo, environments: &[String]) -> Vec<(String, Built)
 /// that manages its packages there; `here` is the one in main, whose Python
 /// version a plain venv asks for.
 fn venv_build(dir: &Path, name: &str, here: &Path) -> Option<String> {
-    let q = crate::desktop::shell_quote;
+    let q = crate::panes::desktop::shell_quote;
     let dotted = name == ".venv";
     if dir.join("uv.lock").is_file() {
         return Some(match dotted {
@@ -333,7 +333,7 @@ fn venv_build(dir: &Path, name: &str, here: &Path) -> Option<String> {
             false => format!("UV_PROJECT_ENVIRONMENT={} uv sync", q(name)),
         });
     }
-    if dotted && crate::prepare::is_poetry_project(dir) {
+    if dotted && crate::panes::prepare::is_poetry_project(dir) {
         return Some("POETRY_VIRTUALENVS_IN_PROJECT=true poetry install".to_owned());
     }
     if dotted && dir.join("Pipfile.lock").is_file() {
@@ -436,7 +436,7 @@ pub fn script_there(
     notes: &[String],
     prelude: &str,
 ) -> String {
-    let q = crate::desktop::shell_quote;
+    let q = crate::panes::desktop::shell_quote;
     let mut script = format!(
         r#"trap : INT TERM
 d={dir}
@@ -825,8 +825,8 @@ fn copy_tree(
         }
         let command = format!(
             "cp {how} -- {} {}",
-            crate::desktop::shell_quote(&from_text),
-            crate::desktop::shell_quote(&to_text),
+            crate::panes::desktop::shell_quote(&from_text),
+            crate::panes::desktop::shell_quote(&to_text),
         );
         let err = log.try_clone().map_err(|err| err.to_string())?;
         exit = shell(

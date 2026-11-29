@@ -14,7 +14,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use crate::{herdr, launch};
+use crate::{panes::herdr, panes::launch};
 
 const BRIDGE: &str = "xwayland-satellite";
 

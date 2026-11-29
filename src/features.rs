@@ -142,7 +142,7 @@ use crate::{
     },
     feature_checks::{check_passed, checks_running},
     feature_graph::stop_graphs,
-    herdr::AgentStatus,
+    panes::herdr::AgentStatus,
     home_dir,
     ui::menu::MenuAction,
     sys::paths, projects,
@@ -1243,7 +1243,7 @@ pub struct FeaturePanel {
     /// lines a double or triple click took) and the span its press took,
     /// which it keeps whichever way it is dragged or Shift+clicked on.
     pub(crate) pick_by: Option<(
-        crate::scrollback::Grain,
+        crate::panes::scrollback::Grain,
         (chrome::TextSpot, chrome::TextSpot),
     )>,
     /// A press selecting the page's text held past its top or bottom:

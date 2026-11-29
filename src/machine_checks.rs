@@ -28,7 +28,7 @@ use smithay::reexports::calloop::channel;
 
 use crate::{
     Gerdr,
-    desktop::shell_quote,
+    panes::desktop::shell_quote,
     feature::{
         Feature,
         remote::{self, Look, Paths, Place, Reach, Trouble},
@@ -38,9 +38,9 @@ use crate::{
     },
     feature_checks::not_started,
     features::{Done, Job},
-    herdr::Herdr,
+    panes::herdr::Herdr,
     machine_work::{self, open_there, qualified, split_pane},
-    prepare,
+    panes::prepare,
 };
 
 /// How often files there are looked at.
@@ -439,7 +439,7 @@ impl Remote {
         cwd: &str,
         used: &mut Vec<String>,
         stop: &AtomicBool,
-    ) -> Result<(String, crate::herdr::ProcessInfo), Trouble> {
+    ) -> Result<(String, crate::panes::herdr::ProcessInfo), Trouble> {
         let mine = (row.pane.as_deref())
             .and_then(split_pane)
             .filter(|(id, bare)| *id == self.id && !used.iter().any(|u| u == bare))

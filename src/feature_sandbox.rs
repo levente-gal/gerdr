@@ -43,7 +43,7 @@ use crate::{
     features::{Busy, Done, Job},
     machine_work::Placed,
     ui::menu::MenuAction,
-    prepare::{Prep, Tools, background_command, spawn_prepare},
+    panes::prepare::{Prep, Tools, background_command, spawn_prepare},
 };
 
 /// What a tab of a sandbox's terminals is called.
@@ -325,7 +325,7 @@ impl Gerdr {
             })?;
         let holder = feature.sandbox.as_ref()?.holder.as_ref()?.pid;
         let home = crate::home_dir()?;
-        let profile = crate::launch::sandbox_profiles(&home, &feature.project, &feature.slug);
+        let profile = crate::panes::launch::sandbox_profiles(&home, &feature.project, &feature.slug);
         Some((holder, profile))
     }
 

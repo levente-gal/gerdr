@@ -24,7 +24,7 @@ use crate::{
     agents::AgentKey,
     chrome::{self, AgentView, InboxHit, InboxRow, InboxView, WorkspaceView},
     doc_review::DocFile,
-    herdr,
+    panes::herdr,
     inbox::{
         self, Detail, InboxItem, ItemAction, ItemId, Listing, Outcome, PaneText, Panel, Section,
         Target,

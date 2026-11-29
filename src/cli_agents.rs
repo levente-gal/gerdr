@@ -4,7 +4,7 @@
 
 use std::collections::BTreeMap;
 
-use crate::{agent_icons::AgentIcon, desktop};
+use crate::{agent_icons::AgentIcon, panes::desktop};
 
 /// An agent to start: run by `sh` in the workspace folder in a new tab.
 #[derive(Clone, Debug, PartialEq, Eq)]

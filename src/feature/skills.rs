@@ -336,7 +336,7 @@ fn files_there(remote: &Remote, home: &Path) -> Result<Vec<PathBuf>, String> {
 fn there_script(home: &Path) -> String {
     format!(
         "cd {} 2>/dev/null && find . -mindepth 2 -maxdepth {} -name SKILL.md -not -path '*/.*/*'; true\n",
-        crate::desktop::shell_quote(&home.to_string_lossy()),
+        crate::panes::desktop::shell_quote(&home.to_string_lossy()),
         DEPTH + 1,
     )
 }
@@ -386,7 +386,7 @@ pub fn install_lines(data: &Path, source: &str, missing: &[Missing]) -> Vec<Stri
         }
     }
     machines.sort_by_key(Option::is_some);
-    let quote = crate::desktop::shell_quote;
+    let quote = crate::panes::desktop::shell_quote;
     (machines.into_iter())
         .map(|on| match on {
             None => fetch_line(&home(data, source), source),
@@ -405,7 +405,7 @@ pub fn install_lines(data: &Path, source: &str, missing: &[Missing]) -> Vec<Stri
 
 /// The line that clones `source` into `home`, or pulls it there.
 fn fetch_line(home: &Path, source: &str) -> String {
-    let quote = crate::desktop::shell_quote;
+    let quote = crate::panes::desktop::shell_quote;
     let h = quote(&home.to_string_lossy());
     let parent = quote(&home.parent().unwrap_or(home).to_string_lossy());
     let url = quote(&clone_url(source));

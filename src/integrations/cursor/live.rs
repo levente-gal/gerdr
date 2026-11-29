@@ -50,10 +50,10 @@ pub fn run_hook() {
     };
     // Cursor's agent CLI runs the same hooks, but herdr shows it already,
     // as the agent of its pane: its word goes to that pane's chat.
-    let under_cli = crate::launch::lineage(std::process::id())
+    let under_cli = crate::panes::launch::lineage(std::process::id())
         .into_iter()
         .filter_map(|pid| std::fs::read(format!("/proc/{pid}/cmdline")).ok())
-        .any(|cmdline| is_cli_agent(&crate::launch::cmdline_args(&cmdline)));
+        .any(|cmdline| is_cli_agent(&crate::panes::launch::cmdline_args(&cmdline)));
     if under_cli {
         if let Some(what) = live_what(&payload) {
             hook::tell(LIVE_AGENT, event.at_ms, what);
@@ -239,7 +239,7 @@ mod tests {
         std::fs::write(&store, "").unwrap();
         // As `Gerdr::live_event` keeps it, laid over herdr's naming none.
         let mut agent = crate::chat::source::tests::agent(LIVE_AGENT, "id", "x");
-        agent.agent_session = Some(crate::herdr::AgentSession {
+        agent.agent_session = Some(crate::panes::herdr::AgentSession {
             source: live::SOURCE.into(),
             agent: LIVE_AGENT.into(),
             kind,

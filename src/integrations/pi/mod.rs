@@ -24,7 +24,7 @@ use crate::{
     },
     chat::{commands::Command, menu::Menu, source},
     integrations::common::install::Changed,
-    scrollback::Styled,
+    panes::scrollback::Styled,
 };
 
 pub struct Pi;

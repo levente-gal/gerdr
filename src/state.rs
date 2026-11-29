@@ -14,14 +14,14 @@ pub struct Launcher {
     pub zoxide: Option<channel::Sender<Vec<PathBuf>>>,
     /// Where an import of an app's profile tells how it went; `None` until
     /// set up (see `profile_import`).
-    pub profile_imports: Option<channel::Sender<profile_import::Imported>>,
+    pub profile_imports: Option<channel::Sender<panes::profile_import::Imported>>,
     /// The apps named in the config file, to launch into a split.
-    pub apps: Vec<launch::App>,
+    pub apps: Vec<panes::launch::App>,
     /// The apps installed on the system, offered in the run prompt.
-    pub installed: Vec<launch::App>,
+    pub installed: Vec<panes::launch::App>,
     pub cli_agents: Vec<cli_agents::CliAgent>,
     /// Where a read of the installed apps sends them; `None` until set up.
-    pub installed_tx: Option<channel::Sender<Vec<launch::App>>>,
+    pub installed_tx: Option<channel::Sender<Vec<panes::launch::App>>>,
 }
 
 /// What settings.toml says, as last read (see `config::apply_settings`).
@@ -81,7 +81,7 @@ pub struct Mouse {
     /// The divider being dragged, while the left button holds it.
     pub drag: Option<Drag>,
     /// Where the held pane (see `reorder`) would land if dropped now.
-    pub pane_drop: Option<pane_drag::PaneDrop>,
+    pub pane_drop: Option<panes::drag::PaneDrop>,
     /// The workspace row or tab held, while the left button holds it.
     pub reorder: Option<Reorder>,
     /// The web pane whose bar's Reload is held, and since when: let go
@@ -166,7 +166,7 @@ pub struct Overlays {
     /// A workspace or tab being renamed in place.
     pub rename: Option<Rename>,
     /// The scrollback viewer, while it is open over a terminal pane.
-    pub scrollback: Option<scrollback::Scrollback>,
+    pub scrollback: Option<panes::scrollback::Scrollback>,
     /// The herdr pane whose output is being read for the viewer, off the
     /// event loop (see `scrollback_panel`).
     pub scrollback_reading: Option<String>,
@@ -319,7 +319,7 @@ pub struct Keep {
     pub apps: Vec<String>,
     /// The shown project's server of apps kept running, while gerdr shows
     /// its windows.
-    pub keeper: Option<keep::Keeper>,
+    pub keeper: Option<panes::keep::Keeper>,
     /// Whether gerdr said that keeping apps running needs wprs.
     pub warned: bool,
     /// The phone view, as last looked at (see `phone_devices`).
@@ -400,7 +400,7 @@ pub struct Web {
     pub pending: bool,
     /// The browsers following and steering the web pages (see
     /// `web_control`).
-    pub control: web_control::WebControl,
+    pub control: panes::web_control::WebControl,
 }
 
 /// Cursor agent chats read from Cursor's database.
@@ -457,20 +457,20 @@ pub struct Notices {
 #[derive(Default)]
 pub struct Session {
     /// gerdr's herdr session, holding the terminals; `None` without herdr.
-    pub herdr: Option<herdr::Herdr>,
+    pub herdr: Option<panes::herdr::Herdr>,
     /// The coding agents herdr sees in the session, shown in the sidebar.
-    pub agents: Vec<herdr::AgentInfo>,
+    pub agents: Vec<panes::herdr::AgentInfo>,
     /// The panes of `done` agents herdr was told the user saw (see
     /// `Gerdr::mark_seen_agents`).
     pub seen_sent: HashSet<String>,
     /// What herdr reports about the tabs of gerdr's workspaces, by herdr tab
     /// id, shown in the tab strip.
-    pub tabs: HashMap<String, herdr::TabDetail>,
+    pub tabs: HashMap<String, panes::herdr::TabDetail>,
     /// Since when each blocked agent was last notified of (or seen to be
     /// blocked): a reminder goes after `BLOCKED_REMINDER`.
     pub blocked_since: HashMap<agents::AgentKey, Instant>,
     /// What each agent was doing when last looked at, to tell news by.
-    pub agent_statuses: HashMap<agents::AgentKey, herdr::AgentStatus>,
+    pub agent_statuses: HashMap<agents::AgentKey, panes::herdr::AgentStatus>,
     /// The event loop sources following the project's herdr session, removed
     /// when switching to another project.
     pub sources: Vec<RegistrationToken>,
@@ -488,9 +488,9 @@ pub struct Session {
     pub pane_leaders: HashMap<String, i32>,
     /// The last command run in each herdr pane, by pane id, to run again
     /// from its bar.
-    pub last_commands: HashMap<String, pane_control::Remembered>,
+    pub last_commands: HashMap<String, panes::control::Remembered>,
     /// The panes being stopped or restarted, by herdr pane id.
-    pub pane_jobs: HashMap<String, pane_control::Job>,
+    pub pane_jobs: HashMap<String, panes::control::Job>,
     /// Since when each workspace herdr said closed has been, by herdr id:
     /// forgotten only after a while, so a server going down doesn't count.
     pub closed_workspaces: HashMap<String, Instant>,

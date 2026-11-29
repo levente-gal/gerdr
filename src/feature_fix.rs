@@ -26,7 +26,7 @@ use crate::{
     },
     feature_agents::{stamp, vars, write_prompt},
     feature_build::FRESH_BUILD_AGENT,
-    herdr::AgentStatus,
+    panes::herdr::AgentStatus,
     prompts, review,
 };
 

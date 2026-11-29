@@ -23,7 +23,7 @@ use crate::{
     Action, Gerdr,
     ui::anim::Hover,
     chrome::{self, ProjectRow, WelcomeHit, WelcomeView},
-    herdr,
+    panes::herdr,
     input::Overlay,
     ui::key_table::{self, Binding, alias},
     project_list::{self, scrolled},

@@ -20,9 +20,9 @@ use serde_json::Value;
 
 use crate::{
     cursor_agents::History,
-    desktop::shell_quote,
-    herdr, home_dir,
-    layout::SavedNode,
+    panes::desktop::shell_quote,
+    panes::herdr, home_dir,
+    panes::layout::SavedNode,
     nav::history::{NavHistory, Visit},
     repos::Grouping,
 };
@@ -1746,7 +1746,7 @@ pub fn foreground_command(
         .or(info.foreground_processes.first())?;
     // Login shells show up as `-zsh`; one running a script isn't idle.
     let name = leader.name.trim_start_matches('-');
-    if SHELLS.contains(&name) && (name == "herdr" || !crate::prepare::runs_script(&leader.argv)) {
+    if SHELLS.contains(&name) && (name == "herdr" || !crate::panes::prepare::runs_script(&leader.argv)) {
         return Some(Foreground::Idle);
     }
     let pid = leader.pid;
@@ -1998,7 +1998,7 @@ fn saved_records(session_json: &str) -> Vec<WorkspaceRecord> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::layout::{Dir, SavedLeaf};
+    use crate::panes::layout::{Dir, SavedLeaf};
     use serde_json::json;
 
     // Above the kernel's pid limit, so `/proc` has nothing for them.

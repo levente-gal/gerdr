@@ -4,8 +4,8 @@
 
 use std::sync::OnceLock;
 
-use crate::app_icons::AppIcon;
-use crate::herdr::AgentInfo;
+use crate::panes::app_icons::AppIcon;
+use crate::panes::herdr::AgentInfo;
 
 /// Which icon an agent's card shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -159,7 +159,7 @@ mod tests {
 
     #[test]
     fn the_display_name_counts_when_the_id_is_unknown() {
-        let mut info: crate::herdr::AgentInfo = serde_json::from_value(serde_json::json!({
+        let mut info: crate::panes::herdr::AgentInfo = serde_json::from_value(serde_json::json!({
             "pane_id": "p1", "terminal_id": "t1", "workspace_id": "w1", "tab_id": "t1",
             "agent": "claude-next", "display_agent": "Claude",
         }))

@@ -1,7 +1,7 @@
 //! The light and dark looks: Zed's One Dark and One Light palettes.
 
 use super::sidebar::contrast;
-use crate::herdr::AgentStatus;
+use crate::panes::herdr::AgentStatus;
 use crate::text::syntax::Kind;
 
 pub(super) type Rgb = [u8; 3];

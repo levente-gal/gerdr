@@ -42,7 +42,7 @@ use super::{
     review_import::{AiReview, FindingState},
     verify::{Evidence, VerifyRun},
 };
-use crate::{ai_work::context::Context, config::FixesSettings, herdr::AgentStatus};
+use crate::{ai_work::context::Context, config::FixesSettings, panes::herdr::AgentStatus};
 
 /// The plan the agent writes, in the feature data dir.
 pub const FILE: &str = "fix-plan.md";

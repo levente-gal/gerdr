@@ -2,7 +2,7 @@
 
 use super::{Canvas, Rect, Rgb};
 use crate::ci::CiState;
-use crate::herdr::AgentStatus;
+use crate::panes::herdr::AgentStatus;
 
 /// Signed distance from (x, y) to a rounded rectangle: negative inside.
 pub(super) fn rounded_rect(x: f32, y: f32, left: f32, top: f32, w: f32, h: f32, r: f32) -> f32 {

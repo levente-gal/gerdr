@@ -21,7 +21,7 @@ use smithay::reexports::calloop::channel;
 use crate::{
     Gerdr,
     chrome::Dot,
-    herdr::{self, Herdr},
+    panes::herdr::{self, Herdr},
     ui::menu::MenuAction,
     sys::process::{self, Process},
     project_lock,

@@ -4,7 +4,7 @@
 use crate::{
     chat::menu::Menu,
     integrations::common::screen::{CYCLE, wide_split},
-    scrollback::Styled,
+    panes::scrollback::Styled,
 };
 
 /// The version of its CLI that gerdr's reading of its screen was checked

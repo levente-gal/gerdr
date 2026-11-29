@@ -14,7 +14,7 @@ use crate::{
     Gerdr, chrome,
     chrome::{FeatureTabHit, TabArea, TabColumn, TextPick, TextSpot},
     ui::key_table::{self, Binding},
-    scrollback::Grain,
+    panes::scrollback::Grain,
 };
 
 /// What `grain` takes of `text` (the line at `at`) at `at`: the place

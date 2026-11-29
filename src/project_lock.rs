@@ -27,7 +27,7 @@ const TESTS: u32 = 3;
 /// The folder of the locks: `$XDG_RUNTIME_DIR/gerdr/projects`; none
 /// without a runtime folder, and then no project counts as open elsewhere.
 pub fn dir() -> Option<PathBuf> {
-    Some(crate::herdr::runtime_dir()?.join("gerdr/projects"))
+    Some(crate::panes::herdr::runtime_dir()?.join("gerdr/projects"))
 }
 
 /// The lock of the project shown, held until dropped.

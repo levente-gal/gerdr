@@ -8,8 +8,8 @@ use std::collections::{HashMap, HashSet};
 
 use crate::{
     Gerdr,
-    herdr::{self, Herdr},
-    layout::{Dir, SavedLeaf, SavedNode},
+    panes::herdr::{self, Herdr},
+    panes::layout::{Dir, SavedLeaf, SavedNode},
     projects::{Project, Reread},
     ui::toast::Level,
 };

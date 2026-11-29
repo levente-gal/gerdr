@@ -29,7 +29,7 @@ use smithay::input::keyboard::{Keysym, ModifiersState, xkb};
 use crate::{
     Action, ZoomStep,
     chrome::{Help, HelpPress},
-    layout::{Dir, Side},
+    panes::layout::{Dir, Side},
 };
 
 const DEFAULT_PREFIX: &str = "Ctrl+B";
@@ -1260,7 +1260,7 @@ mod tests {
     use super::{ACTIONS, Chord, Keymap};
     use crate::{
         Action, config,
-        layout::{Dir, Side},
+        panes::layout::{Dir, Side},
     };
 
     fn from_config(text: &str) -> (Keymap, Vec<String>) {

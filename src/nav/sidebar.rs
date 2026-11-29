@@ -29,7 +29,7 @@ use crate::{
     home_dir,
     inbox::Section,
     input::{BTN_LEFT, BTN_MIDDLE},
-    launch,
+    panes::launch,
     ui::menu::{MenuAction, MenuItem, MenuSpec},
     sys::paths,
     projects::VenvSetting,
@@ -765,7 +765,7 @@ impl Gerdr {
                 let cards = self.agent_views().into_iter().nth(i).unwrap_or_default();
                 let blocked: Vec<_> = cards
                     .iter()
-                    .filter(|c| c.status == crate::herdr::AgentStatus::Blocked)
+                    .filter(|c| c.status == crate::panes::herdr::AgentStatus::Blocked)
                     .collect();
                 let chip = layout.rows.get(i).and_then(|row| row.chip);
                 match (blocked.as_slice(), chip) {

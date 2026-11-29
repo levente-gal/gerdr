@@ -20,7 +20,7 @@ use crate::{
     Gerdr, Tab, TabKind, Workspace, WorkspaceKind,
     feature::{AfterStep, Feature, Stage, Status, layout, store},
     features::Done,
-    herdr::AgentStatus,
+    panes::herdr::AgentStatus,
 };
 
 /// How often a removal waiting for a closed feature workspace's panes to
@@ -600,10 +600,10 @@ impl Gerdr {
             return Vec::new();
         };
         let in_use = panes_in_use(feature);
-        let agent = |h: &crate::herdr::PaneInfo| {
+        let agent = |h: &crate::panes::herdr::PaneInfo| {
             self.session.agents.iter().find(|a| a.pane_id == h.pane_id)
         };
-        let old = |h: &crate::herdr::PaneInfo| match agent(h) {
+        let old = |h: &crate::panes::herdr::PaneInfo| match agent(h) {
             Some(a) => {
                 let busy = matches!(a.agent_status, AgentStatus::Working | AgentStatus::Blocked);
                 !busy && !in_use.contains(&a.pane_id.as_str())

@@ -41,11 +41,11 @@ use super::{
 use crate::WorkspaceKind;
 use crate::agent_icons::AgentIcon;
 use crate::agents::AgentKey;
-use crate::app_icons::{AppIcon, github_icon};
+use crate::panes::app_icons::{AppIcon, github_icon};
 use crate::ci::{CiState, Group};
 use crate::cursor_agents::CursorChat;
 use crate::git::{Change, GitStatus, Worktree};
-use crate::herdr::{AgentInfo, AgentStatus, PaneState};
+use crate::panes::herdr::{AgentInfo, AgentStatus, PaneState};
 use crate::sys::paths::{repo_root, short_path, tidy_title};
 use crate::ui::text_field::Line;
 use smithay::backend::renderer::element::memory::MemoryRenderBuffer;
@@ -4269,7 +4269,7 @@ impl SidebarLayers {
                     .agents
                     .get(i)
                     .and_then(|cards| cards.get(k))
-                    .is_some_and(|card| card.status == crate::herdr::AgentStatus::Blocked)
+                    .is_some_and(|card| card.status == crate::panes::herdr::AgentStatus::Blocked)
             };
             // The rows in the workspaces, and those in the "Needs you" list.
             let rows = layout
@@ -4451,7 +4451,7 @@ mod tests {
     use crate::chrome::{BAR_HEIGHT, Rect, TabView};
     use crate::ci::{CiState, Group};
     use crate::git::{GitStatus, Worktree};
-    use crate::herdr::AgentStatus;
+    use crate::panes::herdr::AgentStatus;
     use smithay::utils::Rectangle;
 
     /// A header with a branch: its name's band and its branch's line.

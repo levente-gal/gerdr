@@ -11,7 +11,7 @@ use crate::{
     Action, Gerdr, Reorderable, Tab,
     chrome::{self, AgentView, TabHit, TabLayout, TabStripView, TabView, ThemeMode, WorkspaceView},
     input::{BTN_LEFT, BTN_MIDDLE},
-    layout::Dir,
+    panes::layout::Dir,
     ui::menu::{MenuAction, MenuItem, MenuSpec},
     nav::history::Visit,
     ui::rename::RenameTarget,
@@ -227,7 +227,7 @@ pub fn plus_menu_items(w: usize, mode: ThemeMode, hints: &KeyHints) -> Vec<MenuI
     }];
     let run = MenuItem::new(
         "Run an app in a new tab…",
-        MenuAction::RunApp(crate::launch::Place::Tab),
+        MenuAction::RunApp(crate::panes::launch::Place::Tab),
     );
     items.push(match &hints.run_tab {
         Some(hint) => run.hint(hint),
@@ -376,7 +376,7 @@ impl Gerdr {
         let others = (workspaces.iter().enumerate())
             .filter(|(w, _)| self.workspace().is_none() || *w != self.active_workspace);
         let elsewhere = others.fold((0, 0), |(n, blocked), (_, ws)| {
-            let is_blocked = ws.status == Some(crate::herdr::AgentStatus::Blocked);
+            let is_blocked = ws.status == Some(crate::panes::herdr::AgentStatus::Blocked);
             (n + 1, blocked + usize::from(is_blocked))
         });
         let inbox = self.inbox_count(workspaces, agents);
@@ -517,7 +517,7 @@ impl Gerdr {
             .into_iter()
             .enumerate()
             .filter(|(w, (ws, _))| {
-                *w != self.active_workspace && ws.status == Some(crate::herdr::AgentStatus::Blocked)
+                *w != self.active_workspace && ws.status == Some(crate::panes::herdr::AgentStatus::Blocked)
             })
             .map(|(w, (ws, _))| (w, ws.name))
             .collect()
@@ -535,7 +535,7 @@ impl Gerdr {
                     .get(*w)
                     .into_iter()
                     .flatten()
-                    .filter(|agent| agent.status == crate::herdr::AgentStatus::Blocked)
+                    .filter(|agent| agent.status == crate::panes::herdr::AgentStatus::Blocked)
                     .map(move |agent| {
                         let who = agent.name.as_deref().unwrap_or(&agent.kind);
                         MenuItem::new(
@@ -795,7 +795,7 @@ mod tests {
         next_mode, overflow_tooltip, plus_menu_items, problems_menu_items, problems_tooltip,
         tab_key, tab_menu_items, theme_items, wrap_lines,
     };
-    use crate::{chrome::ThemeMode, layout::Dir, ui::menu::MenuAction};
+    use crate::{chrome::ThemeMode, panes::layout::Dir, ui::menu::MenuAction};
 
     #[test]
     fn the_inbox_tooltip_says_how_many_need_the_user() {
@@ -884,7 +884,7 @@ mod tests {
         assert!(items[1].enabled);
         assert_eq!(
             items[1].action,
-            MenuAction::RunApp(crate::launch::Place::Tab)
+            MenuAction::RunApp(crate::panes::launch::Place::Tab)
         );
         assert_eq!(items[3].hint.as_deref(), Some("current"));
         assert_eq!(items[4].action, MenuAction::Theme(ThemeMode::Light));

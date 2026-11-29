@@ -36,7 +36,7 @@ use crate::{
     agent_tell::Told,
     agents,
     ui::confirm::Then,
-    desktop::shell_quote,
+    panes::desktop::shell_quote,
     feature::{
         self, Feature, Stage, Status,
         agents::program,
@@ -46,10 +46,10 @@ use crate::{
         store,
     },
     feature_agents::WatchKey,
-    herdr::{AgentStatus, Herdr},
+    panes::herdr::{AgentStatus, Herdr},
     machine_load::{LEAST_BUSY, Load},
     machines::{LinkInfo, LinkState, Machines},
-    prepare,
+    panes::prepare,
     projects::Store,
 };
 
@@ -791,7 +791,7 @@ pub(crate) fn open_there(
     project: &str,
     cwd: &str,
     stop: &AtomicBool,
-) -> Result<(String, String, crate::herdr::ProcessInfo), Trouble> {
+) -> Result<(String, String, crate::panes::herdr::ProcessInfo), Trouble> {
     let link = |err: String| Trouble::Link(err);
     let dir = Path::new(cwd);
     let workspaces = herdr.workspace_list().map_err(link)?;

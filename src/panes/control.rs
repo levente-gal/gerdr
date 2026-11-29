@@ -44,14 +44,14 @@ use crate::{
     Action, Gerdr, Pane, Tab,
     chrome::{self, BarButton, BarButtons, BarHit, BarStatus, Help, PaneBarView, Rect},
     cli_agents,
-    herdr::{AgentStatus, Herdr, PaneState, Process, ProcessInfo},
-    layout::Dir,
+    panes::herdr::{AgentStatus, Herdr, PaneState, Process, ProcessInfo},
+    panes::layout::Dir,
     ui::menu::{MenuAction, MenuItem, MenuSpec},
-    prepare::{self, Plan, Prep, Shell, Step, Tools},
+    panes::prepare::{self, Plan, Prep, Shell, Step, Tools},
     projects::{Captured, Foreground, VenvSetting},
     ui::toast::Level,
     ui::tooltip::Tooltip,
-    web_control::WebStep,
+    panes::web_control::WebStep,
 };
 
 /// How often a pane is asked about while it is stopped.

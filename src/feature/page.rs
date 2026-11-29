@@ -19,7 +19,7 @@ use super::{
 };
 use crate::git_ops::{self, Reach};
 use crate::{
-    herdr::Herdr,
+    panes::herdr::Herdr,
     text::markdown::{self, DocBlock},
     text::markdown_html,
 };

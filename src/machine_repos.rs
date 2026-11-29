@@ -21,7 +21,7 @@ use std::{
 
 use crate::{
     Gerdr,
-    desktop::shell_quote,
+    panes::desktop::shell_quote,
     feature::{
         Status,
         remote::{self, Paths, Reach},

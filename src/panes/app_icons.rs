@@ -352,7 +352,7 @@ impl AppIcon {
 pub fn window_icon() -> Option<smithay::reexports::winit::window::Icon> {
     const PX: u32 = 128;
     let tree = usvg::Tree::from_data(
-        include_bytes!("../dist/gerdr.svg"),
+        include_bytes!("../../dist/gerdr.svg"),
         &usvg::Options::default(),
     )
     .ok()?;
@@ -379,7 +379,7 @@ pub fn window_icon() -> Option<smithay::reexports::winit::window::Icon> {
 /// icon of GitHub workspaces and of the CI card.
 pub fn github_icon() -> Option<AppIcon> {
     static ICON: OnceLock<Option<AppIcon>> = OnceLock::new();
-    ICON.get_or_init(|| AppIcon::from_svg(include_bytes!("../assets/github-mark.svg"), true))
+    ICON.get_or_init(|| AppIcon::from_svg(include_bytes!("../../assets/github-mark.svg"), true))
         .clone()
 }
 

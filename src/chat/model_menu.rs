@@ -6,7 +6,7 @@
 //! and Cursor take the model on the line instead (`model`).
 
 use super::menu::Menu;
-use crate::{ai_work::AgentKind, scrollback::Styled};
+use crate::{ai_work::AgentKind, panes::scrollback::Styled};
 
 /// The line that opens it.
 pub const LINE: &str = "/model";
@@ -28,7 +28,7 @@ pub fn read(kind: AgentKind, rows: &[(String, Styled)]) -> Option<Menu> {
 /// any agent's model menu: the line that opened it was taken, and an Enter
 /// now would pick a model.
 pub fn shows(screen: &str) -> bool {
-    let rows = crate::scrollback::parse_ansi(screen);
+    let rows = crate::panes::scrollback::parse_ansi(screen);
     (crate::integrations::ALL.iter()).any(|agent| read(agent.kind(), &rows).is_some())
 }
 
@@ -79,7 +79,7 @@ fn said<'a>(rows: &[&'a str], read: impl Fn(&[&'a str]) -> Option<&'a str>) -> O
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use crate::scrollback::parse_ansi;
+    use crate::panes::scrollback::parse_ansi;
 
     pub(crate) fn screen(ansi: &str) -> Vec<(String, Styled)> {
         parse_ansi(ansi)

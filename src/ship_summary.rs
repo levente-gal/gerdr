@@ -125,6 +125,6 @@ impl Gerdr {
             tracing::warn!("making {}: {err}", path.display());
             return self.show_error(format!("Couldn't make {}: {err}", path.display()));
         }
-        self.open_in_zed(&path, crate::launch::Place::Tab, "the summary");
+        self.open_in_zed(&path, crate::panes::launch::Place::Tab, "the summary");
     }
 }

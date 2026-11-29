@@ -27,9 +27,9 @@ use crate::{
         verify::{self, Begun, CheckRun, Outcome, Scope, Turn, Unread, Waited},
     },
     features::{Busy, Done, Job},
-    herdr::Herdr,
-    layout::{Dir, Node},
-    prepare::{self, Prep},
+    panes::herdr::Herdr,
+    panes::layout::{Dir, Node},
+    panes::prepare::{self, Prep},
     projects::VenvSetting,
 };
 
@@ -335,7 +335,7 @@ impl Gerdr {
                 continue;
             };
             let script = verify::script_path(dir, i);
-            let script = crate::desktop::shell_quote(&script.to_string_lossy());
+            let script = crate::panes::desktop::shell_quote(&script.to_string_lossy());
             preps.push(Prep {
                 pane_id: pane,
                 pane_cwd: row.dir.clone(),

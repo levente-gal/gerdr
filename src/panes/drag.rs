@@ -11,7 +11,7 @@ use smithay::utils::{Logical, Point, Rectangle};
 use crate::{
     Gerdr, Reorderable,
     chrome::{self, Rect, TabHit},
-    layout::Side,
+    panes::layout::Side,
 };
 
 /// How far in from each edge of a pane, as a share of its width or

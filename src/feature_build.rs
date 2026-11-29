@@ -47,7 +47,7 @@ use crate::{
     feature_agents::{self, Stamp, Watch},
     feature_checks::checks_running,
     features::{Busy, Done, Job},
-    herdr::AgentStatus,
+    panes::herdr::AgentStatus,
     ui::menu::MenuAction,
     ui::toast::Level,
 };

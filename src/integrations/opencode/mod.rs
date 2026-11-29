@@ -25,7 +25,7 @@ use crate::{
         locate::{Found, Homes, Span},
     },
     chat::{commands::Command, menu::Menu},
-    scrollback::Styled,
+    panes::scrollback::Styled,
 };
 
 pub struct OpenCode;

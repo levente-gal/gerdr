@@ -12,7 +12,7 @@ use crate::{
         locate::{self, Homes, Span},
     },
     feature::Stage,
-    herdr::AgentInfo,
+    panes::herdr::AgentInfo,
     integrations,
 };
 
@@ -266,7 +266,7 @@ pub(crate) fn transcript(
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use crate::herdr::AgentSession;
+    use crate::panes::herdr::AgentSession;
 
     #[test]
     fn a_claude_chat_named_before_its_first_line_is_not_written_yet() {

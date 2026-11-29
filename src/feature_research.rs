@@ -18,7 +18,7 @@ use crate::{
         store,
     },
     feature_agents::{stamp, vars, write_prompt},
-    herdr::AgentStatus,
+    panes::herdr::AgentStatus,
     prompts,
 };
 

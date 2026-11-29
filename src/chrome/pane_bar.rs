@@ -21,7 +21,7 @@ use super::{
     pane_bar_height, physical, rect_px, restart_arrow, rounded_rect, segment, send, status_dot,
     status_mark, stop, terminal, text_lines, zoom_corners,
 };
-use crate::herdr::AgentStatus;
+use crate::panes::herdr::AgentStatus;
 use smithay::backend::renderer::element::memory::MemoryRenderBuffer;
 use smithay::utils::{Logical, Point, Rectangle, Size};
 
@@ -705,7 +705,7 @@ mod tests {
         pane_bar_field, pane_bar_hit, pane_bar_rects, split_address, unzoom_button_rect,
     };
     use crate::chrome::{BAR_BUTTON, BAR_INSET, Painter, Rect, Theme, pane_bar_height};
-    use crate::herdr::AgentStatus;
+    use crate::panes::herdr::AgentStatus;
 
     fn view(w: i32) -> PaneBarView {
         PaneBarView {

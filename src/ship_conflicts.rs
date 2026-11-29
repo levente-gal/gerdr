@@ -572,7 +572,7 @@ impl Gerdr {
         );
         // A pane back at its shell would run the line as a command.
         let step = match (r.pane.as_deref(), self.session.herdr.as_mut()) {
-            (Some(pane), Some(herdr)) => Ok(crate::prepare::step(&herdr.process_info(pane))),
+            (Some(pane), Some(herdr)) => Ok(crate::panes::prepare::step(&herdr.process_info(pane))),
             (None, _) => Err("its agent's tab is gone".to_owned()),
             (_, None) => Err("herdr isn't connected".to_owned()),
         };
@@ -585,7 +585,7 @@ impl Gerdr {
             doc: Some(file),
         };
         let told = step.and_then(|step| match (step, r.pane.as_deref()) {
-            (crate::prepare::Step::Busy, Some(pane)) => self.type_to_agent(pane, &line, then),
+            (crate::panes::prepare::Step::Busy, Some(pane)) => self.type_to_agent(pane, &line, then),
             _ => Err(crate::feature_build::AGENT_QUIT.to_owned()),
         });
         if let Err(why) = told {

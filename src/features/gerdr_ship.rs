@@ -761,7 +761,7 @@ impl Gerdr {
         if feature.sandbox.is_some() {
             self.finish_stop(project, slug, crate::feature_sandbox::StopFor::Remove);
         }
-        crate::launch::remove_sandbox_profiles(project, slug);
+        crate::panes::launch::remove_sandbox_profiles(project, slug);
         self.halt_checks(project, slug, None);
         if let Some(mut feature) = self.feature(project, slug).cloned() {
             // Its sandbox went its own way just now.
@@ -1136,7 +1136,7 @@ impl Gerdr {
         if abandon {
             feature.status = Status::Abandoned;
             feature.log(now, "abandoned");
-            crate::launch::remove_sandbox_profiles(project, slug);
+            crate::panes::launch::remove_sandbox_profiles(project, slug);
         } else {
             feature.log(now, "worktrees removed");
         }

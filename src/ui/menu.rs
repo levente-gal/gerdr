@@ -17,7 +17,7 @@ use crate::{
     Action, Gerdr, WorkspaceKind,
     chrome::{self, MenuRow, MenuView, Rect, ReposButton, ThemeMode},
     inbox::store,
-    layout::{Dir, Side},
+    panes::layout::{Dir, Side},
     ui::rename::RenameTarget,
 };
 
@@ -145,7 +145,7 @@ pub enum MenuAction {
     SendPrompt(u32),
     /// Take the web page in pane `id` of the active tab back, forward, or
     /// load it again.
-    WebStep(u32, crate::web_control::WebStep),
+    WebStep(u32, crate::panes::web_control::WebStep),
     /// Copy the address of the web page in pane `id` of the active tab.
     CopyPaneUrl(u32),
     /// Show the agent.
@@ -163,7 +163,7 @@ pub enum MenuAction {
     /// the pane.
     CloseExpected(u32),
     /// Open the run prompt for an app in `place`.
-    RunApp(crate::launch::Place),
+    RunApp(crate::panes::launch::Place),
     /// Open the worktrees popup, the repository of the workspace in this
     /// folder first.
     Worktrees(PathBuf),
@@ -656,8 +656,8 @@ impl Gerdr {
             MenuAction::CloseAgent(key) => self.close_agent(&key),
             MenuAction::CopyPath(path) => self.copy_text(path.display().to_string()),
             MenuAction::AttachProject(id) => self.attach_project(&id),
-            MenuAction::OpenSettings => self.open_settings(crate::launch::Place::Tab),
-            MenuAction::OpenLog => self.open_log(crate::launch::Place::Tab),
+            MenuAction::OpenSettings => self.open_settings(crate::panes::launch::Place::Tab),
+            MenuAction::OpenLog => self.open_log(crate::panes::launch::Place::Tab),
             MenuAction::SetupLog(project, slug) => self.open_setup_log(&project, &slug),
             MenuAction::SandboxLog(project, slug) => self.open_sandbox_log(&project, &slug),
             MenuAction::FixShipProblem(project, slug) => {

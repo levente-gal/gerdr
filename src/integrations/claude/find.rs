@@ -61,7 +61,7 @@ pub(crate) fn projects(homes: &[PathBuf]) -> Vec<PathBuf> {
 /// The transcript of the Claude Code chat running in herdr pane `pane`, if
 /// herdr knows its id and it is on disk. Claude Code draws on the
 /// alternate screen, where herdr keeps no scrollback: this stands for it.
-pub(crate) fn claude_chat(herdr: &mut crate::herdr::Herdr, pane: &str) -> Option<PathBuf> {
+pub(crate) fn claude_chat(herdr: &mut crate::panes::herdr::Herdr, pane: &str) -> Option<PathBuf> {
     let agent = herdr
         .agent_list()
         .ok()?

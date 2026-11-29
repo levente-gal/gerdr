@@ -44,7 +44,7 @@ use crate::{
         review_import::FindingState,
         store, verify,
     },
-    herdr::AgentStatus,
+    panes::herdr::AgentStatus,
     integrations::by_command,
     machine_work::{Placed, StartKind},
     projects::Workflow,

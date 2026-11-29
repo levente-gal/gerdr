@@ -246,7 +246,7 @@ fn server() -> Option<(Server, bool)> {
 }
 
 fn unit_path() -> PathBuf {
-    crate::herdr::config_home()
+    crate::panes::herdr::config_home()
         .join("systemd/user")
         .join(format!("{UNIT}.service"))
 }

@@ -17,8 +17,8 @@ use super::{
     status_dot, switcher_input, switcher_section, tab, terminal, tiny_font_size,
 };
 use crate::WorkspaceKind;
-use crate::app_icons::AppIcon;
-use crate::herdr::AgentStatus;
+use crate::panes::app_icons::AppIcon;
+use crate::panes::herdr::AgentStatus;
 use crate::project_list::RowTops;
 use crate::ui::text_field::Line;
 use smithay::backend::renderer::element::memory::MemoryRenderBuffer;
@@ -1208,7 +1208,7 @@ mod tests {
     fn agents_at_work_blink_while_their_row_shows_whole() {
         use crate::agent_icons::AgentIcon;
         use crate::chrome::{Badge, Dot, inside};
-        use crate::herdr::AgentStatus;
+        use crate::panes::herdr::AgentStatus;
         let area = Rectangle::new((200, 36).into(), (1000, 800).into());
         let agent = |dot| SwitcherRow {
             icon: ItemIcon::Agent(

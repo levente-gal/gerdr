@@ -17,7 +17,7 @@ use crate::{
     feature::Stage,
     feature_agents::{Gate, GateKind},
     git::{GitStatus, InProgress, Worktree},
-    herdr::{AgentInfo, AgentStatus},
+    panes::herdr::{AgentInfo, AgentStatus},
     inbox::{Detail, InboxItem, ItemAction, ItemId, PaneText, Section, Target, Tone},
     inbox::store::InboxFile,
     inbox::issues::{Issue, IssueSource, IssuesRead, IssuesState, TicketRepo},

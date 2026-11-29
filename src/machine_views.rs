@@ -509,12 +509,12 @@ impl Gerdr {
     pub(crate) fn seen_pane_state(
         &self,
         pane: &str,
-    ) -> Option<(Option<crate::herdr::AgentStatus>, bool)> {
+    ) -> Option<(Option<crate::panes::herdr::AgentStatus>, bool)> {
         let seen = self.features.seen.get(pane)?;
         let known = seen.stands(feature::now()) && self.machines.work_of(&seen.writer).is_some();
         Some(match known {
             true => (seen.status, seen.alive),
-            false => (Some(crate::herdr::AgentStatus::Unknown), true),
+            false => (Some(crate::panes::herdr::AgentStatus::Unknown), true),
         })
     }
 

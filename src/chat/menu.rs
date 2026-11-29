@@ -3,7 +3,7 @@
 //! waiting panel can show it as gerdr's own: Claude writes a question to
 //! its transcript only once it is answered.
 
-use crate::scrollback::Styled;
+use crate::panes::scrollback::Styled;
 
 /// What the menu asks and the choices it offers.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -456,7 +456,7 @@ fn joined<'a>(rows: impl Iterator<Item = (&'a str, bool)>, width: usize) -> Vec<
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::scrollback::parse_ansi;
+    use crate::panes::scrollback::parse_ansi;
 
     /// Claude Code asking its second question of three, as herdr reads the
     /// screen, the current tab on a ground of its own.

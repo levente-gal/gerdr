@@ -33,7 +33,7 @@ use crate::{
     feature::{Feature, Stage, Status, layout, setup, store},
     feature_agents::{self, Gate},
     feature_workspace::feature_on,
-    herdr::{self, AgentInfo, AgentStatus, Herdr, WorkspaceInfo},
+    panes::herdr::{self, AgentInfo, AgentStatus, Herdr, WorkspaceInfo},
     inbox::sources,
     integrations::{self, ModelSwitch},
     text::markdown_html, projects::{self, Project, WorkspaceRecord},
@@ -566,7 +566,7 @@ fn pane_models(
         .collect();
     let mut offers = model::offers(kind, &read);
     let now = integrations::of(kind).model_now(chat).or_else(|| {
-        let rows = crate::scrollback::parse_ansi(screen);
+        let rows = crate::panes::scrollback::parse_ansi(screen);
         let rows: Vec<&str> = rows.iter().map(|(text, _)| text.as_str()).collect();
         integrations::of(kind)
             .model_on_screen(&rows)
@@ -1536,7 +1536,7 @@ fn commands(project: &str, slug: &str, pane: &str) -> Reply {
 /// bottom of its screen as gerdr's chat reads it.
 fn pane_suggestion(herdr: &mut Herdr, pane: &str, kind: AgentKind) -> Option<String> {
     match herdr.pane_screen_styled(pane, SUGGEST_ROWS) {
-        Ok(text) => crate::chat::suggestion(kind, &crate::scrollback::parse_ansi(&text)),
+        Ok(text) => crate::chat::suggestion(kind, &crate::panes::scrollback::parse_ansi(&text)),
         Err(why) => {
             tracing::debug!("phone: the suggestion in pane {pane}: {why}");
             None

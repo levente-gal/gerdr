@@ -28,7 +28,7 @@ pub(crate) fn edge_steps(held: &mut Option<(Instant, f64)>, now: Instant, edge: 
     }
     let steps = match *held {
         Some((at, carried)) => {
-            carried + crate::scrollback::edge_speed(edge) * now.duration_since(at).as_secs_f64()
+            carried + crate::panes::scrollback::edge_speed(edge) * now.duration_since(at).as_secs_f64()
         }
         None => 0.0,
     };

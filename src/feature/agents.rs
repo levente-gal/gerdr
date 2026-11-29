@@ -130,7 +130,7 @@ pub fn needs(stage: Stage) -> Option<Needs> {
 /// The command keeps its chat's id in `session_file(prompt)`, for a CLI that
 /// can go back to it.
 pub fn command_line(base: &str, prompt: &Path, dirs: &[PathBuf]) -> String {
-    use crate::desktop::shell_quote;
+    use crate::panes::desktop::shell_quote;
     let mut line = unattended(base, dirs);
     let id_file = shell_quote(&session_file(prompt).to_string_lossy());
     if let Some(words) = by_command(base).new_chat(base, &id_file) {
@@ -145,7 +145,7 @@ pub fn with_model(base: &str, model: Option<&str>) -> String {
         Some(model) => format!(
             "{} --model {}",
             base.trim(),
-            crate::desktop::shell_quote(model)
+            crate::panes::desktop::shell_quote(model)
         ),
         None => base.trim().to_owned(),
     }
@@ -216,7 +216,7 @@ pub fn effort_defaults() -> EffortDefaults {
 /// so `--add-dir` can't take it for a folder; another gets it as its last
 /// argument and nothing else.
 pub fn with_prompt(line: &str, text: &str) -> String {
-    let text = crate::desktop::shell_quote(text);
+    let text = crate::panes::desktop::shell_quote(text);
     match by_command(line).adds_dirs() {
         true => format!("{line} -- {text}"),
         false => format!("{line} {text}"),
@@ -236,7 +236,7 @@ pub fn resume_base(run: &StageRun) -> String {
 /// The shell command that goes back to chat `session` of `base`, in the
 /// folder it ran in, allowed into `dirs` too.
 pub fn resume_line(base: &str, session: &str, dirs: &[PathBuf]) -> String {
-    let id = crate::desktop::shell_quote(session);
+    let id = crate::panes::desktop::shell_quote(session);
     format!("{} --resume {id}", unattended(base, dirs))
 }
 
@@ -253,7 +253,7 @@ pub fn without_launcher(line: &str) -> Option<String> {
     let argv: Vec<&str> = words.iter().map(String::as_str).collect();
     launcher_script(&argv)?;
     let quoted: Vec<_> = (rerun_argv(&argv).iter())
-        .map(|word| crate::desktop::shell_quote(word))
+        .map(|word| crate::panes::desktop::shell_quote(word))
         .collect();
     Some(quoted.join(" "))
 }

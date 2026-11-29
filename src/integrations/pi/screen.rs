@@ -3,7 +3,7 @@
 use crate::{
     chat::menu::Menu,
     integrations::common::screen::{asked, choice, wide_split},
-    scrollback::Styled,
+    panes::scrollback::Styled,
 };
 
 /// The version of its CLI that gerdr's reading of its screen was checked

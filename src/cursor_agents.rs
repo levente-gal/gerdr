@@ -26,7 +26,7 @@ use std::{
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::herdr::{AgentStatus, runtime_dir};
+use crate::panes::herdr::{AgentStatus, runtime_dir};
 
 /// How often the database is read.
 pub const DB_INTERVAL: Duration = Duration::from_secs(1);
@@ -1041,7 +1041,7 @@ impl crate::Gerdr {
             channel,
             timer::{TimeoutAction, Timer},
         };
-        let Some(db) = crate::launch::cursor_profile()
+        let Some(db) = crate::panes::launch::cursor_profile()
             .map(|profile| profile.join("User/globalStorage/state.vscdb"))
         else {
             return;
@@ -1258,7 +1258,7 @@ impl crate::Gerdr {
 /// Whether app `command` starts Cursor.
 fn is_cursor(command: Option<&str>) -> bool {
     command
-        .and_then(crate::launch::program_name)
+        .and_then(crate::panes::launch::program_name)
         .is_some_and(|name| name == "cursor")
 }
 

@@ -41,9 +41,9 @@ use smithay::{
 use crate::{
     Gerdr,
     chrome::{self, Dot, MachineFocus, MachineHit, MachineView},
-    desktop::shell_quote,
+    panes::desktop::shell_quote,
     feature_agents::WatchKey,
-    herdr::Herdr,
+    panes::herdr::Herdr,
     machine_work::{Work, WorkEvent},
     ui::menu::MenuAction,
     ui::tasks::Task,
@@ -141,8 +141,8 @@ impl Failure {
             Self::NoHerdr => "herdr isn't installed there.".into(),
             Self::OldHerdr(version) => format!(
                 "It has herdr {version}; gerdr needs {}.{} or newer.",
-                crate::herdr::MIN_VERSION.0,
-                crate::herdr::MIN_VERSION.1
+                crate::panes::herdr::MIN_VERSION.0,
+                crate::panes::herdr::MIN_VERSION.1
             ),
             Self::Clock(secs) => format!("Its clock is {} s off from this one's.", secs.abs()),
             Self::Forwarding => "Its SSH server doesn't allow forwarding.".into(),
@@ -292,7 +292,7 @@ impl Site {
         if self.herdr.is_none() {
             return Some(Failure::NoHerdr);
         }
-        if !crate::herdr::new_enough(&self.version) {
+        if !crate::panes::herdr::new_enough(&self.version) {
             return Some(Failure::OldHerdr(self.version.clone()));
         }
         (clock_off.abs() > CLOCK_SKEW).then_some(Failure::Clock(clock_off))
@@ -326,7 +326,7 @@ echo "NOW=$(date +%s)"
 /// The socket of this machine's own worker session, where another gerdr's work
 /// runs here.
 pub(crate) fn worker_socket_here() -> PathBuf {
-    crate::herdr::socket_path(WORKER_SESSION)
+    crate::panes::herdr::socket_path(WORKER_SESSION)
 }
 
 /// What `look_script` printed.
@@ -390,7 +390,7 @@ pub enum LinkEvent {
 /// A folder of this gerdr's sockets to machines; each gerdr has its own
 /// masters, so one quitting doesn't take the others' links.
 fn links_dir() -> Option<PathBuf> {
-    Some(crate::herdr::runtime_dir()?.join("gerdr/m"))
+    Some(crate::panes::herdr::runtime_dir()?.join("gerdr/m"))
 }
 
 /// The start of this gerdr's socket names for a connection to `target`: a
