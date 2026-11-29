@@ -10,7 +10,7 @@ use crate::{
     Gerdr,
     chrome::{self, FieldSpot},
     input::BTN_LEFT,
-    text_field::TextField,
+    ui::text_field::TextField,
 };
 
 /// What is being renamed.

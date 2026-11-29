@@ -1966,7 +1966,7 @@ pub(super) fn with_ship_hints(
     }
     // A pull request's review submits instead: its own keys.
     if feature.pull().is_some() {
-        let keys = crate::key_table::hints(keys::SUBMIT_KEYS, feature, keys::submit_said);
+        let keys = crate::ui::key_table::hints(keys::SUBMIT_KEYS, feature, keys::submit_said);
         hints.retain(|(chord, _)| !keys.iter().any(|(k, _)| k == chord));
         let at = (hints.iter())
             .position(|(chord, _)| chord == "F1")

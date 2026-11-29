@@ -11,7 +11,7 @@ use super::{
     PADDING, PROJECT_MENU_PADDING, Painter, Palette, Rect, Rgb, band, chevron_down, cross,
     font_size, icon_sdf, magnifier, mix, physical, rect_px, small_font_size,
 };
-use crate::text_field::Line;
+use crate::ui::text_field::Line;
 use smithay::backend::renderer::element::memory::MemoryRenderBuffer;
 use smithay::utils::{Logical, Rectangle, Size};
 
@@ -33,7 +33,7 @@ const SEARCH_TICK: i32 = 2;
 /// places it found (`3 of 17`, `No matches`; empty with nothing typed).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SearchBar {
-    pub query: crate::text_field::Line,
+    pub query: crate::ui::text_field::Line,
     pub placeholder: String,
     pub count: String,
     /// It found some.

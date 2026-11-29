@@ -89,9 +89,9 @@ use crate::{
     file_tree::{self, Folds, Row, change_text, file_name_text, file_rows, path_parts, tree_order},
     git::{Change, GitStatus, InProgress},
     git_ops::{Failure, Head, Integrate, OpResult, Pull, Ran, Verdict},
-    key_table::{self, Binding},
-    scroll::{Bounds, Motion, Scroll},
-    text_field::{self, Edit, TextField},
+    ui::key_table::{self, Binding},
+    ui::scroll::{Bounds, Motion, Scroll},
+    ui::text_field::{self, Edit, TextField},
     worktree_diff::WorktreeDiff,
 };
 

@@ -10,7 +10,7 @@
 //! toasts over the apps; the welcome screen covering it all, and the quit
 //! dialog over that. All are drawn on the CPU into memory buffers at
 //! physical resolution (crisp at fractional scales) and only redrawn when
-//! they change. The popups fade in and out (see `crate::anim`): only a
+//! they change. The popups fade in and out (see `crate::ui::anim`): only a
 //! part whose opacity moves is handed to the renderer anew.
 //!
 //! The look follows Zed's default themes, One Dark and One Light.
@@ -72,7 +72,7 @@ use smithay::{
 };
 
 use crate::{
-    anim::{FAST, Fade, Hover, SLOW, phase},
+    ui::anim::{FAST, Fade, Hover, SLOW, phase},
     overlay::Overlay as Kind,
 };
 
@@ -461,7 +461,7 @@ impl Chrome {
         let pointer = view.pointer;
         let painter = &self.painter;
         let spinner_step = self.spinner_step(now);
-        let blink = crate::anim::blink(self.epoch, now);
+        let blink = crate::ui::anim::blink(self.epoch, now);
         let dot = self.blink_dot.get((theme, scale), |_| {
             blink_dot(Dot::Working, scale, theme.palette())
         });

@@ -51,7 +51,7 @@ use crate::{
     file_tree::FileTree,
     git_ops::Since,
     review::{self, Comment, Flag, Quoted, Review},
-    toast::Level,
+    ui::toast::Level,
     worktree_diff::{DRAFT_OPEN, Env, WorktreeDiff},
 };
 

@@ -1,5 +1,5 @@
 //! The confirm dialog over everything: whether to do something that can't
-//! be undone (see `crate::confirm`). Also where every modal dialog's
+//! be undone (see `crate::ui::confirm`). Also where every modal dialog's
 //! buttons go (`dialog_buttons`, painted by `Painter::button`), and the
 //! keys a dialog takes besides them, said at the left of its buttons
 //! (`Painter::dialog_keys`).

@@ -31,11 +31,11 @@ use crate::{
     sys::clock::ago,
     features::Done,
     input::Overlay,
-    key_table::{self, Binding, alias},
+    ui::key_table::{self, Binding, alias},
     scrollback::{Scrollback, Source},
-    text_field::{Edit, PASTE, TextField},
-    toast::ToastHit,
-    tooltip::Tooltip,
+    ui::text_field::{Edit, PASTE, TextField},
+    ui::toast::ToastHit,
+    ui::tooltip::Tooltip,
 };
 
 /// The tabs, in the order the segmented control shows them.
@@ -1777,7 +1777,7 @@ impl Gerdr {
             "Delete this feature's AI work?".into(),
             body,
             "Delete",
-            crate::confirm::Then::DeleteAiWork {
+            crate::ui::confirm::Then::DeleteAiWork {
                 project: kept.project,
                 slug: kept.slug,
                 title: kept.title,
@@ -1932,7 +1932,7 @@ impl Gerdr {
     }
 
     /// The wheel or the touchpad moved the panel's list.
-    pub(crate) fn ai_stats_scroll(&mut self, motion: crate::scroll::Motion) {
+    pub(crate) fn ai_stats_scroll(&mut self, motion: crate::ui::scroll::Motion) {
         if self.overlays.ai_stats.is_none() {
             return;
         }

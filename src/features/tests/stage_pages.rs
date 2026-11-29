@@ -538,7 +538,7 @@ fn ships_buttons_have_keys_that_follow_the_selected_repository() {
             ..ModifiersState::default()
         };
         (keys.iter())
-            .find(|k| crate::key_table::is(k.chord, &mods, sym))
+            .find(|k| crate::ui::key_table::is(k.chord, &mods, sym))
             .map(|k| k.chord)
     };
     assert_eq!(pressed(true, false, false, Keysym::m), Some("Ctrl+M"));
@@ -2784,7 +2784,7 @@ fn checks_failing_on_a_pull_request_go_to_build_from_its_card() {
     };
     let rerun = keys
         .iter()
-        .find(|k| crate::key_table::is(k.chord, &alt, Keysym::r));
+        .find(|k| crate::ui::key_table::is(k.chord, &alt, Keysym::r));
     assert_eq!(rerun.map(|k| k.what.as_str()), Some("rerun failed"));
     // Its card names what failed, and holds its buttons.
     let state = PanelState {

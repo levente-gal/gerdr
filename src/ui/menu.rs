@@ -18,7 +18,7 @@ use crate::{
     chrome::{self, MenuRow, MenuView, Rect, ReposButton, ThemeMode},
     inbox_store,
     layout::{Dir, Side},
-    rename::RenameTarget,
+    ui::rename::RenameTarget,
 };
 
 /// What a menu item does when picked.

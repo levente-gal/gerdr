@@ -173,9 +173,9 @@ pub struct MachineDetailView {
 /// The form editing a machine's name and address, in its detail.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MachineEditView {
-    pub name: crate::text_field::Line,
+    pub name: crate::ui::text_field::Line,
     /// Its addresses, in the order they are tried: at least one.
-    pub addresses: Vec<crate::text_field::Line>,
+    pub addresses: Vec<crate::ui::text_field::Line>,
     /// What is wrong with the form, or why the address didn't connect.
     pub error: Option<String>,
     /// What to do about it, when gerdr knows.
@@ -1294,7 +1294,7 @@ impl Painter {
             if e.busy && !line.is_empty() {
                 // Waiting while the address is tried: the field's text
                 // muted, no caret.
-                let empty = crate::text_field::Line::default();
+                let empty = crate::ui::text_field::Line::default();
                 self.field(c, &empty, "", rect, false, scale, p);
                 let (x, end) = super::field_text(rect, scale);
                 self.text(

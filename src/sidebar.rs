@@ -16,7 +16,7 @@ use smithay::{
 use crate::{
     Action, Gerdr, Reorderable, WorkspaceKind,
     agents::AgentKey,
-    anim::quantize,
+    ui::anim::quantize,
     chrome::{
         self, AgentView, BAR_HEIGHT, BarStatus, CardState, CiCardState, Rect, RowState, SidebarHit,
         SidebarLayout, SidebarState, TooltipRow, WorkspaceView,
@@ -30,13 +30,13 @@ use crate::{
     inbox::Section,
     input::{BTN_LEFT, BTN_MIDDLE},
     launch,
-    menu::{MenuAction, MenuItem, MenuSpec},
+    ui::menu::{MenuAction, MenuItem, MenuSpec},
     sys::paths,
     projects::VenvSetting,
-    rename::RenameTarget,
+    ui::rename::RenameTarget,
     repo_batches::repos_tip,
-    scroll::{Bounds, Motion},
-    tooltip::Tooltip,
+    ui::scroll::{Bounds, Motion},
+    ui::tooltip::Tooltip,
 };
 
 /// How far a notch of the wheel scrolls the sidebar's rows, in logical
@@ -1434,7 +1434,7 @@ mod tests {
 
     #[test]
     fn a_menu_covers_the_sidebar_and_dropping_the_strip_forgets_it() {
-        use crate::menu::{ContextMenu, MenuSpec};
+        use crate::ui::menu::{ContextMenu, MenuSpec};
         let mut overlays = crate::state::Overlays::default();
         assert!(!overlays.sidebar_covered());
         let spec = MenuSpec {

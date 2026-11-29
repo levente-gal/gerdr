@@ -19,7 +19,7 @@ use crate::{
     Gerdr,
     chrome::{self, CheckoutRow, CheckoutView},
     git::{self, Untracked},
-    key_table::{self, Binding, alias},
+    ui::key_table::{self, Binding, alias},
 };
 
 /// Leave behind, after Cancel.

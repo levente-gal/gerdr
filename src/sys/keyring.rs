@@ -25,7 +25,7 @@ use std::{
 use dbus::{Message, blocking::Connection, message::MatchRule};
 use smithay::reexports::calloop::channel;
 
-use crate::{Gerdr, layout, menu::MenuAction, toast::Level};
+use crate::{Gerdr, layout, ui::menu::MenuAction, ui::toast::Level};
 
 const SERVICE: &str = "org.freedesktop.secrets";
 const SERVICE_PATH: &str = "/org/freedesktop/secrets";

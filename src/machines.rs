@@ -45,9 +45,9 @@ use crate::{
     feature_agents::WatchKey,
     herdr::Herdr,
     machine_work::{Work, WorkEvent},
-    menu::MenuAction,
-    tasks::Task,
-    text_field::{Edit, TextField},
+    ui::menu::MenuAction,
+    ui::tasks::Task,
+    ui::text_field::{Edit, TextField},
 };
 
 /// The herdr session work runs in on another machine.
@@ -1850,7 +1850,7 @@ impl Gerdr {
             format!("Remove {name}?"),
             remove_machine_body(&stays),
             "Remove",
-            crate::confirm::Then::RemoveMachine(name.to_owned()),
+            crate::ui::confirm::Then::RemoveMachine(name.to_owned()),
         );
     }
 
@@ -1877,7 +1877,7 @@ impl Gerdr {
                 });
                 self.toast_with(
                     format!("Removed {name}; its herdr keeps running there"),
-                    crate::toast::Level::Success,
+                    crate::ui::toast::Level::Success,
                     undo,
                 );
             }

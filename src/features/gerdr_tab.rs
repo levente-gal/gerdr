@@ -503,7 +503,7 @@ impl Gerdr {
     }
 
     pub(super) fn open_feature_menu(&mut self, feature: &Feature, ctx: RowCtx) {
-        use crate::menu::{MenuAction, MenuItem, MenuSpec};
+        use crate::ui::menu::{MenuAction, MenuItem, MenuSpec};
         let Some((view, layout)) = self.feature_tab_parts() else {
             return;
         };

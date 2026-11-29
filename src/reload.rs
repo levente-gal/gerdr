@@ -11,7 +11,7 @@ use crate::{
     herdr::{self, Herdr},
     layout::{Dir, SavedLeaf, SavedNode},
     projects::{Project, Reread},
-    toast::Level,
+    ui::toast::Level,
 };
 
 /// A herdr workspace as it is now.

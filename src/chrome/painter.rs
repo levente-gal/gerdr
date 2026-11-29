@@ -9,7 +9,7 @@ use super::{
     key_font_size, line, mix, segment, small_font_size, tiny_font_size,
 };
 use crate::git::{Change, GitStatus};
-use crate::text_field::Line;
+use crate::ui::text_field::Line;
 use smithay::utils::{Logical, Rectangle, Size};
 use std::cell::RefCell;
 
@@ -1315,7 +1315,7 @@ mod tests {
     use super::{Canvas, Painter};
     use crate::chrome::{Check, Theme, font_size};
     use crate::git::{Change, GitStatus, InProgress};
-    use crate::text_field::Line;
+    use crate::ui::text_field::Line;
 
     #[test]
     fn a_conflict_or_an_operation_half_done_adds_a_mark_before_the_dirty_dot() {

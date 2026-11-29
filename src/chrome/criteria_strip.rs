@@ -15,7 +15,7 @@ use super::{
     font_size, hint_at, hint_spots, hint_strs, icon_sdf, line, measure, quit_button, rect_px,
     row_button, small_font_size, wrap_field_height,
 };
-use crate::text_field::Line;
+use crate::ui::text_field::Line;
 use smithay::backend::renderer::element::memory::MemoryRenderBuffer;
 use smithay::utils::{Logical, Point, Rectangle};
 

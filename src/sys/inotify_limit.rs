@@ -15,7 +15,7 @@ use std::{path::Path, time::Duration};
 
 use smithay::reexports::calloop::channel;
 
-use crate::{Gerdr, confirm::Then, menu::MenuAction, toast::Level};
+use crate::{Gerdr, ui::confirm::Then, ui::menu::MenuAction, ui::toast::Level};
 
 /// The limit, as the kernel has it now.
 const LIMIT_FILE: &str = "/proc/sys/fs/inotify/max_user_instances";

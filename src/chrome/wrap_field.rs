@@ -11,7 +11,7 @@ use super::{
     CARET_WIDTH, Canvas, FieldSpot, ListBar, PADDING, Painter, Palette, Rect, Thumb,
     field_lines_height, field_text, font_size, measure, mix, rect_px,
 };
-use crate::text_field::Line;
+use crate::ui::text_field::Line;
 use smithay::utils::{Logical, Point, Rectangle};
 
 use super::painter::SubLine;

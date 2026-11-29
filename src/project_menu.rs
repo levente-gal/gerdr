@@ -25,20 +25,20 @@ use smithay::{
 
 use crate::{
     Gerdr, WorkspaceKind,
-    anim::Hover,
+    ui::anim::Hover,
     chrome::{
         self, FormField, FormView, MenuEntry, MenuHit, ProjectMenuView, ProjectRow, RowButton,
         SettingsField, SettingsView,
     },
     text::fuzzy, home_dir, hooks,
     input::Overlay,
-    key_table::{self, Binding, alias},
+    ui::key_table::{self, Binding, alias},
     sys::paths::{display, tilde},
     project_list::{self, PATH_CHARS, RowTops},
-    scroll::{Bounds, Motion, Scroll},
-    text_field::{Edit, Line, TextField},
-    toast::ToastHit,
-    tooltip::Tooltip,
+    ui::scroll::{Bounds, Motion, Scroll},
+    ui::text_field::{Edit, Line, TextField},
+    ui::toast::ToastHit,
+    ui::tooltip::Tooltip,
 };
 
 /// How many of zoxide's folders the list offers as new projects.
@@ -2633,7 +2633,7 @@ mod tests {
         };
         assert_eq!(at(&m, start), (Some(MenuHit::Entry(1)), 0));
         assert_eq!(
-            at(&m, start + crate::anim::FAST),
+            at(&m, start + crate::ui::anim::FAST),
             (Some(MenuHit::Entry(1)), 16)
         );
         m.set_hover(None, start);

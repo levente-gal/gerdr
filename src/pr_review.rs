@@ -325,7 +325,7 @@ impl Gerdr {
         match theirs {
             true => self.toast(
                 format!("{text} \u{b7} not set up: that would run the code of {numbers}; set it up (Ctrl+Shift+U) once you trust it"),
-                crate::toast::Level::Success,
+                crate::ui::toast::Level::Success,
             ),
             false => {
                 self.show_success(text);

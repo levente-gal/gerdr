@@ -41,7 +41,7 @@ use crate::{
     },
     features::{Job, lock_why},
     review::{self, Review},
-    toast::Level,
+    ui::toast::Level,
     worktree_diff::{ChatPlanOf, DocOf, EVIDENCE_READ_ONLY},
 };
 

@@ -517,8 +517,8 @@ impl Gerdr {
     /// The Features menu's rows of the project runs: there only for a
     /// project of a team; a kind's Review once its last one has proposals
     /// not filed nor made a feature.
-    pub(crate) fn project_run_items(&self) -> Vec<crate::menu::MenuItem> {
-        use crate::menu::{MenuAction, MenuItem};
+    pub(crate) fn project_run_items(&self) -> Vec<crate::ui::menu::MenuItem> {
+        use crate::ui::menu::{MenuAction, MenuItem};
         let (Some(project), Some(home)) = (self.project.as_deref(), self.project_home()) else {
             return Vec::new();
         };
@@ -543,7 +543,7 @@ impl Gerdr {
     /// the last one read), then its agent.
     pub(crate) fn start_run(&mut self, kind: RunKind) {
         let what = kind.what().to_lowercase();
-        if !self.ask_skills(&kind.skills(), &what, crate::confirm::Then::StartRun(kind)) {
+        if !self.ask_skills(&kind.skills(), &what, crate::ui::confirm::Then::StartRun(kind)) {
             self.start_run_without_skills(kind);
         }
     }
@@ -564,7 +564,7 @@ impl Gerdr {
             RunKind::Retro => "Reading the team's records\u{2026}".to_owned(),
             RunKind::Architecture => "Starting the architecture review\u{2026}".to_owned(),
         };
-        self.toast(doing, crate::toast::Level::Info);
+        self.toast(doing, crate::ui::toast::Level::Info);
         self.feature_work(None, move |_| Done::RunReady {
             result: prepare(kind, project, home, linear),
         });
@@ -767,9 +767,9 @@ impl Gerdr {
                  here instead.",
                 team.ready_label
             ),
-            Some(("Make feature", crate::confirm::Then::RunFeature(id))),
+            Some(("Make feature", crate::ui::confirm::Then::RunFeature(id))),
             "File issues",
-            crate::confirm::Then::FileRun(id),
+            crate::ui::confirm::Then::FileRun(id),
         );
     }
 
@@ -810,7 +810,7 @@ impl Gerdr {
         };
         self.toast(
             format!("Filing {what} for the team\u{2026}"),
-            crate::toast::Level::Info,
+            crate::ui::toast::Level::Info,
         );
         self.feature_work(None, move |_| {
             let footer = format!(
@@ -880,7 +880,7 @@ impl Gerdr {
                 let under = umbrella.map_or(String::new(), |u| format!(" under {u}"));
                 self.toast(
                     format!("Filed {}{under} for the team", run.filed.join(", ")),
-                    crate::toast::Level::Success,
+                    crate::ui::toast::Level::Success,
                 );
             }
             Some(why) if run.filed.is_empty() => {
@@ -909,7 +909,7 @@ impl Gerdr {
         if let [(n, _)] = found[..] {
             return self.run_proposal_feature(id, n);
         }
-        use crate::menu::{MenuAction, MenuItem, MenuSpec};
+        use crate::ui::menu::{MenuAction, MenuItem, MenuSpec};
         let mut items = vec![MenuItem::note("Make which proposal a feature?")];
         items.extend(
             (found.iter())

@@ -21,15 +21,15 @@ use smithay::{
 
 use crate::{
     Action, Gerdr,
-    anim::Hover,
+    ui::anim::Hover,
     chrome::{self, ProjectRow, WelcomeHit, WelcomeView},
     herdr,
     input::Overlay,
-    key_table::{self, Binding, alias},
+    ui::key_table::{self, Binding, alias},
     project_list::{self, scrolled},
     projects,
-    text_field::{Edit, TextField},
-    tooltip::Tooltip,
+    ui::text_field::{Edit, TextField},
+    ui::tooltip::Tooltip,
 };
 
 /// What a key of the welcome screen does (see `KEYS`).
@@ -792,7 +792,7 @@ mod tests {
         };
         assert_eq!(at(&w, start), (Some(WelcomeHit::Row(0)), 0));
         assert_eq!(
-            at(&w, start + crate::anim::FAST),
+            at(&w, start + crate::ui::anim::FAST),
             (Some(WelcomeHit::Row(0)), 16)
         );
         w.set_hover(None, start);

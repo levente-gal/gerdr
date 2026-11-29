@@ -163,7 +163,7 @@ impl Gerdr {
             "Delete this screenshot?".into(),
             format!("{name} goes from {id}'s failure and from disk. This can't be undone."),
             "Delete",
-            crate::confirm::Then::DeleteShot {
+            crate::ui::confirm::Then::DeleteShot {
                 project,
                 slug,
                 id,

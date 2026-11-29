@@ -7,7 +7,7 @@ use super::{
     QUIT_LINE_GAP, QUIT_PADDING, Rect, Rgb, SHADOW, band, dialog_buttons, field_text, font_size,
     label_font_size, phys, quit_body, quit_button, quit_title,
 };
-use crate::text_field::Line;
+use crate::ui::text_field::Line;
 use smithay::backend::renderer::element::memory::MemoryRenderBuffer;
 use smithay::utils::{Logical, Point, Rectangle, Size};
 

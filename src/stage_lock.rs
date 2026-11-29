@@ -9,11 +9,11 @@
 
 use crate::{
     Gerdr,
-    confirm::Then,
+    ui::confirm::Then,
     feature::{self, Feature, Stage, Status, artifacts, store},
     features::lock_why,
     review::Review,
-    toast::Level,
+    ui::toast::Level,
     worktree_diff::DocOf,
 };
 
@@ -179,7 +179,7 @@ impl Gerdr {
         artifacts::forget_approved(&store::dir(None, project, slug), stage);
         self.save_feature(project, slug);
         // Nothing was lost, so it didn't ask: Undo marks it done again.
-        let undo = crate::menu::MenuAction::Redone {
+        let undo = crate::ui::menu::MenuAction::Redone {
             project: project.to_owned(),
             slug: slug.to_owned(),
             stage,

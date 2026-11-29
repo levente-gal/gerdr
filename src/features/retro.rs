@@ -69,7 +69,7 @@ impl Gerdr {
         let wanted: Vec<String> = (super::project_run::RETRO_SKILLS.iter())
             .map(|n| (*n).to_owned())
             .collect();
-        let without = crate::confirm::Then::StartRetro {
+        let without = crate::ui::confirm::Then::StartRetro {
             project: project.to_owned(),
             slug: slug.to_owned(),
         };
@@ -186,13 +186,13 @@ impl Gerdr {
             ),
             Some((
                 "Make feature",
-                crate::confirm::Then::RetroFeature {
+                crate::ui::confirm::Then::RetroFeature {
                     project: project.clone(),
                     slug: slug.clone(),
                 },
             )),
             "File issues",
-            crate::confirm::Then::FileRetro { project, slug },
+            crate::ui::confirm::Then::FileRetro { project, slug },
         );
     }
 
@@ -235,7 +235,7 @@ impl Gerdr {
                 "Filing {} for the team\u{2026}",
                 proposals::issues(proposals.len())
             ),
-            crate::toast::Level::Info,
+            crate::ui::toast::Level::Info,
         );
         self.feature_work(None, move |_| {
             let (filed, failed) =
@@ -276,7 +276,7 @@ impl Gerdr {
                 self.doc_done(project, slug, DocFile::Retro);
                 self.toast(
                     format!("Filed {} for the team", keys.join(", ")),
-                    crate::toast::Level::Success,
+                    crate::ui::toast::Level::Success,
                 );
             }
             Some(why) if keys.is_empty() => {

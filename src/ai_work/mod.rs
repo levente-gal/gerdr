@@ -634,11 +634,11 @@ impl Live {
 
     /// The AI work's tasks: a backfill or a rescan under way, and the AI
     /// work coming from other machines.
-    pub(crate) fn tasks(&self) -> Vec<crate::tasks::Task> {
-        let mut tasks: Vec<crate::tasks::Task> = (self.pulls.iter())
+    pub(crate) fn tasks(&self) -> Vec<crate::ui::tasks::Task> {
+        let mut tasks: Vec<crate::ui::tasks::Task> = (self.pulls.iter())
             .map(|((project, slug), pull)| {
                 let stopping = pull.stop.load(Ordering::Relaxed);
-                crate::tasks::Task {
+                crate::ui::tasks::Task {
                     title: format!(
                         "Bringing the AI work of \u{201c}{}\u{201d} from {}",
                         pull.title, pull.from
@@ -653,7 +653,7 @@ impl Live {
                         true => Vec::new(),
                         false => vec![(
                             "Stop",
-                            crate::menu::MenuAction::StopAiWorkPull(project.clone(), slug.clone()),
+                            crate::ui::menu::MenuAction::StopAiWorkPull(project.clone(), slug.clone()),
                         )],
                     },
                 }
@@ -683,9 +683,9 @@ impl Live {
         };
         let actions = match stopping {
             true => Vec::new(),
-            false => vec![("Stop", crate::menu::MenuAction::StopAiWork)],
+            false => vec![("Stop", crate::ui::menu::MenuAction::StopAiWork)],
         };
-        tasks.push(crate::tasks::Task {
+        tasks.push(crate::ui::tasks::Task {
             title: format!("{title} ({done} of {total})"),
             chip: "ai work".to_owned(),
             detail,

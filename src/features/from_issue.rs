@@ -47,7 +47,7 @@ impl Gerdr {
         self.close_inbox();
         self.toast(
             format!("Reading {}\u{2026}", issue.key),
-            crate::toast::Level::Info,
+            crate::ui::toast::Level::Info,
         );
         self.feature_work(None, move |_| {
             let result = take(&home, &issue, linear.as_ref());

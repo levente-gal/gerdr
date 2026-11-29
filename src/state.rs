@@ -119,7 +119,7 @@ pub struct Mouse {
     /// the next frame.
     pub repos_drag_edge: Option<(std::time::Instant, f64)>,
     /// A scrollbar's thumb held with the left button: moving drags it.
-    pub thumb_drag: Option<scrollbars::ThumbDrag>,
+    pub thumb_drag: Option<ui::scrollbars::ThumbDrag>,
 }
 
 /// What the pointer is over in the chrome, and what that shows.
@@ -133,9 +133,9 @@ pub struct Hover {
     pub help: Option<HelpHit>,
     /// What the pointer is over in the tab strip, and how far it has lit
     /// up (or faded since the pointer left).
-    pub tab: anim::Hover<chrome::TabHit>,
+    pub tab: ui::anim::Hover<chrome::TabHit>,
     /// What the pointer is over in the sidebar, with its fades.
-    pub sidebar: anim::Hover<chrome::SidebarHit>,
+    pub sidebar: ui::anim::Hover<chrome::SidebarHit>,
     /// The tooltip offered for what is under the pointer, and the one shown.
     pub tooltip: TooltipState,
     /// The workspace whose header shows the strip of agents to start,
@@ -160,7 +160,7 @@ pub struct Overlays {
     /// The screenshot viewer, while it is open (see `shot_viewer`).
     pub shot_viewer: Option<crate::shot_viewer::ShotViewer>,
     /// The tasks panel, while it is open over the footer.
-    pub tasks_panel: Option<tasks::TasksPanel>,
+    pub tasks_panel: Option<ui::tasks::TasksPanel>,
     /// The machines panel, while it is open (see `machines_panel`).
     pub machines_panel: Option<machines_panel::MachinesPanel>,
     /// A workspace or tab being renamed in place.
@@ -187,7 +187,7 @@ pub struct Overlays {
     /// The checkout dialog, while it is open.
     pub checkout: Option<checkout::CheckoutDialog>,
     /// The confirm dialog, while it is open.
-    pub confirm: Option<confirm::ConfirmDialog>,
+    pub confirm: Option<ui::confirm::ConfirmDialog>,
     /// The stats panel on the AI work, while it is open (see `stats_panel`).
     pub(crate) ai_stats: Option<stats_panel::StatsPanel>,
     /// The stats panel as it was when it opened a file in the scrollback
@@ -314,7 +314,7 @@ pub struct Nav {
 #[derive(Default)]
 pub struct Keep {
     /// The apps projects keep running, as last looked at (see `tasks`).
-    pub kept: Vec<tasks::Kept>,
+    pub kept: Vec<ui::tasks::Kept>,
     /// The programs whose apps keep running when gerdr quits (see `keep`).
     pub apps: Vec<String>,
     /// The shown project's server of apps kept running, while gerdr shows

@@ -1084,7 +1084,7 @@ mod tests {
         v.part = 0.4;
         v.hover = Some(ScrollbackHit::Hint(1));
         v.search = Some(SearchBar {
-            query: crate::text_field::Line {
+            query: crate::ui::text_field::Line {
                 text: "app.py".into(),
                 caret: 6,
                 anchor: 6,

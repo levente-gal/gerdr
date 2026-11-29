@@ -214,7 +214,7 @@ impl Gerdr {
             "Open the sandbox to your network?".into(),
             body,
             "Open",
-            crate::confirm::Then::OpenSandboxLan(project.to_owned(), slug.to_owned()),
+            crate::ui::confirm::Then::OpenSandboxLan(project.to_owned(), slug.to_owned()),
         );
     }
 

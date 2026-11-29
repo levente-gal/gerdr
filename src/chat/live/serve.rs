@@ -19,7 +19,7 @@ use crate::{
     herdr::AgentInfo,
     herdr::AgentSession,
     integrations::common::install::{Changed, undo},
-    menu::MenuAction,
+    ui::menu::MenuAction,
 };
 
 /// How often a waiting ask looks whether its chat is still in sight.
@@ -440,7 +440,7 @@ impl Gerdr {
                 "Agent chats now hear their agents at once: gerdr added its hooks to {}",
                 names.join(", ")
             ),
-            crate::toast::Level::Info,
+            crate::ui::toast::Level::Info,
             Some(("Undo".into(), MenuAction::UndoLiveHooks(changed))),
         );
     }

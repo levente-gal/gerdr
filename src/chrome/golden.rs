@@ -18,7 +18,7 @@ use super::{
 use super::{CardTone, FeatureCard, NodeMark, Standing};
 use crate::feature::{Stage, page::Stat};
 use crate::{
-    Action, WorkspaceKind, git::GitStatus, herdr::AgentStatus, text_field::Line, toast::Level,
+    Action, WorkspaceKind, git::GitStatus, herdr::AgentStatus, ui::text_field::Line, ui::toast::Level,
 };
 use smithay::backend::renderer::element::memory::MemoryRenderBuffer;
 
@@ -1664,7 +1664,7 @@ fn phones_panel() -> super::TasksView {
         rows: seen
             .rows(now)
             .iter()
-            .map(crate::tasks::Task::view)
+            .map(crate::ui::tasks::Task::view)
             .collect(),
         first: 0,
         selected: Some(2),
@@ -2402,7 +2402,7 @@ fn dump_project_menu() {
     let size = (800, 600).into();
     let mut changing = project_menu();
     if let Some(MenuEntry::Project { renaming, .. }) = changing.entries.get_mut(3) {
-        *renaming = Some(crate::text_field::TextField::from("gerdr-app").line());
+        *renaming = Some(crate::ui::text_field::TextField::from("gerdr-app").line());
     }
     changing.hints = vec![
         ("Enter".into(), "change id".into()),
@@ -2432,7 +2432,7 @@ fn dump_project_menu() {
 /// The dialog connecting a machine: empty, connecting, and after a failure
 /// with what to do about it.
 fn machine(case: usize) -> super::MachineView {
-    use crate::text_field::TextField;
+    use crate::ui::text_field::TextField;
     let mut target = TextField::default();
     if case > 0 {
         target.set("ana@build-box");
@@ -6150,7 +6150,7 @@ fn feature_tab_manual_test(note: bool) -> super::FeatureTabView {
         view.hints = [
             ("Enter", "save"),
             ("Shift+Enter", "new line"),
-            (crate::text_field::DISCARD_KEY, "discard"),
+            (crate::ui::text_field::DISCARD_KEY, "discard"),
             ("Esc", "keep draft"),
         ]
         .iter()
@@ -7606,7 +7606,7 @@ fn finding_dialog(error: bool) -> super::FindingDialogView {
         let at = text.len();
         super::FindingFieldView {
             label,
-            line: crate::text_field::Line {
+            line: crate::ui::text_field::Line {
                 text: text.to_owned(),
                 caret: at,
                 anchor: at,
@@ -7684,7 +7684,7 @@ fn comment_dialog_pick() -> super::FindingDialogView {
     view.shot = None;
     view.keys = vec![
         ("Shift+Enter", "new line"),
-        (crate::text_field::DISCARD_KEY, "discard"),
+        (crate::ui::text_field::DISCARD_KEY, "discard"),
         ("Esc", "keep draft"),
     ];
     view
@@ -8004,7 +8004,7 @@ fn tab_plan_review(writing: bool) -> super::FeatureTabView {
     let answering = &mut cards[4];
     answering.field_hint = "Your answer";
     if !writing {
-        answering.field = Some(crate::text_field::Line::default());
+        answering.field = Some(crate::ui::text_field::Line::default());
         answering.selected = true;
     }
     let want_all = (!writing).then_some("Accept all open");
@@ -8078,7 +8078,7 @@ fn finding_dialog_reject() -> super::FindingDialogView {
         about: "No milestone moves the old sessions over".into(),
         fields: vec![super::FindingFieldView {
             label: "Why?",
-            line: crate::text_field::Line::default(),
+            line: crate::ui::text_field::Line::default(),
             placeholder: w.why_hint,
             rows: 4,
         }],
@@ -9844,7 +9844,7 @@ fn dump_shot_viewer() {
 /// message, filled with the title and the summary, the caret at its end.
 fn ship_squash_dialog() -> super::FindingDialogView {
     let text = "Faster sidebar\n\nThe sidebar reads Git once per change, not per frame.";
-    let mut line = crate::text_field::Line {
+    let mut line = crate::ui::text_field::Line {
         text: text.into(),
         ..Default::default()
     };

@@ -42,7 +42,7 @@ use crate::{
     },
     features::{Busy, Done, Job},
     machine_work::Placed,
-    menu::MenuAction,
+    ui::menu::MenuAction,
     prepare::{Prep, Tools, background_command, spawn_prepare},
 };
 
@@ -729,7 +729,7 @@ impl Gerdr {
                 let action = MenuAction::SandboxLog(project.to_owned(), slug.to_owned());
                 ("Show log".to_owned(), action)
             });
-            return self.toast_with(text, crate::toast::Level::Error, log);
+            return self.toast_with(text, crate::ui::toast::Level::Error, log);
         }
         if !run.outward.is_empty() {
             self.show_warning(format!(
@@ -897,7 +897,7 @@ impl Gerdr {
         };
         self.toast_with(
             nothing_listens(run, page),
-            crate::toast::Level::Warning,
+            crate::ui::toast::Level::Warning,
             Some(("Edit pages".to_owned(), edit)),
         );
     }
@@ -916,7 +916,7 @@ impl Gerdr {
         slug: &str,
         what: StopFor,
     ) {
-        let then = crate::confirm::Then::StopSandbox {
+        let then = crate::ui::confirm::Then::StopSandbox {
             project: project.to_owned(),
             slug: slug.to_owned(),
             what,
@@ -939,7 +939,7 @@ impl Gerdr {
             "Remove what these sandboxes left?".into(),
             body,
             "Remove",
-            crate::confirm::Then::RemoveSandboxLeftovers(stacks),
+            crate::ui::confirm::Then::RemoveSandboxLeftovers(stacks),
         );
     }
 
@@ -1249,7 +1249,7 @@ impl Gerdr {
 
     /// What sandboxes of gone features left, as tasks: a row each, while its
     /// machine is connected, with Remove.
-    pub(crate) fn sandbox_left_tasks(&self) -> Vec<crate::tasks::Task> {
+    pub(crate) fn sandbox_left_tasks(&self) -> Vec<crate::ui::tasks::Task> {
         let shown = (self.machines.left.iter()).filter(|(machine, _)| match machine {
             Some(id) => self.work_of(id).is_some(),
             None => true,
@@ -1273,7 +1273,7 @@ impl Gerdr {
                     }
                     None => started,
                 });
-                crate::tasks::Task {
+                crate::ui::tasks::Task {
                     title: format!("Sandbox left: {slug}"),
                     chip: "sandbox left".to_owned(),
                     detail: detail.join(" \u{b7} "),
@@ -1323,7 +1323,7 @@ impl Gerdr {
         tracing::warn!("{text}");
         self.toast_with(
             text,
-            crate::toast::Level::Warning,
+            crate::ui::toast::Level::Warning,
             Some((
                 "Remove…".to_owned(),
                 MenuAction::AskRemoveSandboxLeftovers(stacks),

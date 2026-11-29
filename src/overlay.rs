@@ -28,7 +28,7 @@ use std::time::Instant;
 
 use smithay::utils::{Logical, Point};
 
-use crate::{Action, Gerdr, chrome, scroll::Motion, tooltip::Tooltip};
+use crate::{Action, Gerdr, chrome, ui::scroll::Motion, ui::tooltip::Tooltip};
 
 /// A popup, panel or dialog over the apps.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

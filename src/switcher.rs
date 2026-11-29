@@ -52,17 +52,17 @@ use crate::{
     text::fuzzy, git, home_dir,
     input::Overlay,
     integrations::{self, PickedFor},
-    key_table::{self, Binding, alias},
+    ui::key_table::{self, Binding, alias},
     launch::{self, Place},
     sys::paths::tilde,
     profile_import,
     project_list::RowTops,
     projects::Project,
-    scroll::{Bounds, Motion, Scroll},
+    ui::scroll::{Bounds, Motion, Scroll},
     stage_models::{Offer, Reading},
-    text_field::{Edit, TextField},
-    toast::{Level, ToastHit},
-    tooltip::Tooltip,
+    ui::text_field::{Edit, TextField},
+    ui::toast::{Level, ToastHit},
+    ui::tooltip::Tooltip,
 };
 
 /// What an item switches to.
@@ -3085,7 +3085,7 @@ mod tests {
         ));
         type_in(&mut switcher, "echo ");
         let none = ModifiersState::default();
-        crate::text_field::pasting("a\tb\nc\n", |sym| switcher.key(&none, sym, sym));
+        crate::ui::text_field::pasting("a\tb\nc\n", |sym| switcher.key(&none, sym, sym));
         assert_eq!(&*switcher.query, "echo a b c");
     }
 

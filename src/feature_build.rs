@@ -48,8 +48,8 @@ use crate::{
     feature_checks::checks_running,
     features::{Busy, Done, Job},
     herdr::AgentStatus,
-    menu::MenuAction,
-    toast::Level,
+    ui::menu::MenuAction,
+    ui::toast::Level,
 };
 
 /// A feature: its project and slug.

@@ -16,8 +16,8 @@ use serde_json::{Value, json};
 
 use super::*;
 use crate::{
-    confirm::Outcome, doc_review::DocFile, manual_test::Outcome as Manual, review_cards::ItemAct,
-    toast::Level,
+    ui::confirm::Outcome, doc_review::DocFile, manual_test::Outcome as Manual, review_cards::ItemAct,
+    ui::toast::Level,
 };
 
 /// Whether the phone may press a button doing `outcome`.

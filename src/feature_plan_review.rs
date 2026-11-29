@@ -17,7 +17,7 @@ use std::{
 use crate::{
     Gerdr,
     ai_work::SendKind,
-    confirm::Then,
+    ui::confirm::Then,
     feature::{
         self, Feature, Stage, Status,
         artifacts::{self},
@@ -28,11 +28,11 @@ use crate::{
     },
     feature_agents::Stamp,
     features::{CardNote, Done, plural},
-    menu::MenuAction,
+    ui::menu::MenuAction,
     prompts,
     review_cards::{self, ItemAct},
-    text_field::TextField,
-    toast::Level,
+    ui::text_field::TextField,
+    ui::toast::Level,
 };
 
 const STAGE: Stage = Stage::PlanReview;

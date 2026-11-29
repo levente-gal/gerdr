@@ -10,7 +10,7 @@ use super::{
     field_line, field_line_spot, field_lines_height, field_text, font_size, gutter_track,
     label_font_size, line, phys, quit_body, quit_button, quit_title, rect_px, small_font_size,
 };
-use crate::text_field::Line;
+use crate::ui::text_field::Line;
 use smithay::backend::renderer::element::memory::MemoryRenderBuffer;
 use smithay::utils::{Logical, Point, Rectangle, Size};
 

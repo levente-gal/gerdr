@@ -23,7 +23,7 @@ use std::{
 use serde::{Deserialize, Serialize};
 use smithay::reexports::calloop::channel;
 
-use crate::{Gerdr, chrome::Dot, sys::clock::now_secs, menu::MenuAction, tasks::Task, web_push};
+use crate::{Gerdr, chrome::Dot, sys::clock::now_secs, ui::menu::MenuAction, ui::tasks::Task, web_push};
 
 /// How long after its last request a phone counts as connected.
 pub const CONNECTED: u64 = 15;
@@ -275,7 +275,7 @@ pub fn look() -> Seen {
 fn ago(at: u64, now: u64) -> String {
     match now.saturating_sub(at) {
         0..CONNECTED => "just now".to_owned(),
-        secs => format!("{} ago", crate::tasks::uptime(secs)),
+        secs => format!("{} ago", crate::ui::tasks::uptime(secs)),
     }
 }
 
@@ -328,7 +328,7 @@ impl Seen {
                     detail: format!(
                         "on port {} · up {}",
                         server.port,
-                        crate::tasks::uptime(now.saturating_sub(server.since))
+                        crate::ui::tasks::uptime(now.saturating_sub(server.since))
                     ),
                     dot: Dot::Done,
                     actions,

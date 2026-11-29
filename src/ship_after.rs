@@ -9,7 +9,7 @@ use crate::{
     Gerdr, Tab,
     feature::{self, AfterDone, AfterStep, layout},
     features::{Busy, Done, Job},
-    menu::MenuAction,
+    ui::menu::MenuAction,
     projects::TabRecord,
 };
 
@@ -118,7 +118,7 @@ impl Gerdr {
         let closed =
             (self.features.just_closed.take()).filter(|(p, s, _)| p == project && s == slug);
         let button = closed.map(|(_, _, step)| toast_button(project, slug, step));
-        self.toast_with(text, crate::toast::Level::Success, button);
+        self.toast_with(text, crate::ui::toast::Level::Success, button);
     }
 
     /// Say that feature `slug`'s worktrees went, with a Restore button when
@@ -135,8 +135,8 @@ impl Gerdr {
         let button = can.then(|| toast_button(project, slug, AfterStep::Remove));
         // Not a success: no done green on what was given up.
         let level = match abandoned {
-            true => crate::toast::Level::Info,
-            false => crate::toast::Level::Success,
+            true => crate::ui::toast::Level::Info,
+            false => crate::ui::toast::Level::Success,
         };
         self.toast_with(text, level, button);
     }

@@ -458,7 +458,7 @@ fn keys_hinted_from_before_the_panel_come_from_their_handlers_rows() {
         keys::pre_key(&pre, &mods, sym),
         Some(keys::PreKey::Page(false))
     );
-    crate::key_table::check(keys::PRE_KEYS, &[pre]);
+    crate::ui::key_table::check(keys::PRE_KEYS, &[pre]);
 }
 
 #[test]
@@ -521,7 +521,7 @@ fn each_table_of_the_tab_hints_what_it_presses() {
                 .collect();
             for link in keys::chain() {
                 if let keys::Link::Rows(_, rows) = link {
-                    crate::key_table::check(rows, &ctxs);
+                    crate::ui::key_table::check(rows, &ctxs);
                 }
             }
         }

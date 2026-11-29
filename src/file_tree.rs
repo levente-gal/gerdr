@@ -15,9 +15,9 @@ use crate::{
     chrome::{Check, Density, DirLine, FileLine, LineState, RepoLine, ReposView, TreeLine},
     diff_view::{CheckOf, DiffView, Moved, Place, Section, bounds, in_dir, move_to, showing},
     git::Change,
-    key_table::{self, Binding},
+    ui::key_table::{self, Binding},
     repos::{Grouping, Selected, key, standing},
-    scroll::{Bounds, Scroll},
+    ui::scroll::{Bounds, Scroll},
 };
 
 /// A tree line, by index: a repository of `Ctx::items`, a folder of its

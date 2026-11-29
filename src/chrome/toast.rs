@@ -5,7 +5,7 @@
 use super::{
     Painter, Palette, Rect, Rgb, SHADOW, band, cross, font_size, icon_sdf, line, measure, rect_px,
 };
-use crate::toast::Level;
+use crate::ui::toast::Level;
 use smithay::backend::renderer::element::memory::MemoryRenderBuffer;
 use smithay::utils::{Logical, Point, Rectangle, Size};
 
@@ -325,7 +325,7 @@ mod tests {
     };
     use crate::{
         chrome::{Painter, Rect, Theme, inside},
-        toast::Level,
+        ui::toast::Level,
     };
     use smithay::backend::renderer::element::memory::MemoryRenderBuffer;
 

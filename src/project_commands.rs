@@ -38,11 +38,11 @@ use crate::{
         suggest::{self, Suggested},
         verify::FEATURE_KEY,
     },
-    menu::MenuAction,
+    ui::menu::MenuAction,
     projects::Workflow,
-    scroll::Motion,
-    text_field::{Edit, TextField},
-    toast::Level,
+    ui::scroll::Motion,
+    ui::text_field::{Edit, TextField},
+    ui::toast::Level,
 };
 
 /// Where a dialog was opened for: a project, or a feature of it.

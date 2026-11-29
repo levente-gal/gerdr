@@ -58,7 +58,7 @@ impl Features {
     /// warning with a button to make that branch its base.
     pub(crate) fn feature_bases_read(
         &mut self,
-        ui: &mut crate::toast::Ui,
+        ui: &mut crate::ui::toast::Ui,
         project: &str,
         slug: &str,
         was: &Bases,
@@ -204,7 +204,7 @@ impl Features {
     /// when it can.
     pub(crate) fn repos_locked(
         &mut self,
-        ui: &mut crate::toast::Ui,
+        ui: &mut crate::ui::toast::Ui,
         project: &str,
         slug: &str,
     ) -> bool {
@@ -288,7 +288,7 @@ impl Features {
     /// says why not.
     pub(crate) fn ship_plan_open(
         &mut self,
-        ui: &mut crate::toast::Ui,
+        ui: &mut crate::ui::toast::Ui,
         project: &str,
         slug: &str,
     ) -> bool {

@@ -46,11 +46,11 @@ use crate::{
     cli_agents,
     herdr::{AgentStatus, Herdr, PaneState, Process, ProcessInfo},
     layout::Dir,
-    menu::{MenuAction, MenuItem, MenuSpec},
+    ui::menu::{MenuAction, MenuItem, MenuSpec},
     prepare::{self, Plan, Prep, Shell, Step, Tools},
     projects::{Captured, Foreground, VenvSetting},
-    toast::Level,
-    tooltip::Tooltip,
+    ui::toast::Level,
+    ui::tooltip::Tooltip,
     web_control::WebStep,
 };
 

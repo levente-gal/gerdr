@@ -12,7 +12,7 @@ use std::{
     time::{Duration, Instant, UNIX_EPOCH},
 };
 
-use crate::{Gerdr, desktop::shell_quote, menu::MenuAction};
+use crate::{Gerdr, desktop::shell_quote, ui::menu::MenuAction};
 
 /// The folder of those files, in gerdr's data folder.
 pub(crate) const DIR: &str = "reached-by";
@@ -218,7 +218,7 @@ fn offer_text(reached: &Reached) -> String {
 impl crate::machines::Machines {
     /// Now and then: offer to add each gerdr that reached this machine and that
     /// this one doesn't know, once.
-    pub(crate) fn reach_tick(&mut self, ui: &mut crate::toast::Ui) {
+    pub(crate) fn reach_tick(&mut self, ui: &mut crate::ui::toast::Ui) {
         if (self.reach_looked).is_some_and(|at| at.elapsed() < LOOK_EVERY) {
             return;
         }
@@ -238,7 +238,7 @@ impl crate::machines::Machines {
             };
             ui.toast_with(
                 offer_text(&reached),
-                crate::toast::Level::Info,
+                crate::ui::toast::Level::Info,
                 Some(("Add\u{2026}".to_owned(), action)),
             );
         }

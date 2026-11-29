@@ -25,7 +25,7 @@ use std::{
 use crate::{
     Gerdr,
     chrome::Dot,
-    confirm::Then,
+    ui::confirm::Then,
     feature::{
         self, Feature, Status,
         lease::{self, Answer, Request},
@@ -38,8 +38,8 @@ use crate::{
     herdr::AgentStatus,
     machine_views::{flipped, own_id},
     machine_work::{WorkEvent, split_pane},
-    menu::MenuAction,
-    tasks::Task,
+    ui::menu::MenuAction,
+    ui::tasks::Task,
 };
 
 /// How often the thread looks for the answer of a gerdr open on the writer.

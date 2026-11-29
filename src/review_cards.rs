@@ -14,7 +14,7 @@ use crate::{
         review_items::{self, ItemOf, Standing, Words, words, words_in},
     },
     features::{PanelOutcome, can_edit_note, shown_notes, stage_mark},
-    key_table::{self, Binding},
+    ui::key_table::{self, Binding},
     review::Comment,
 };
 use smithay::input::keyboard::{Keysym, ModifiersState};

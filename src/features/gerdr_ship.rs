@@ -129,7 +129,7 @@ impl Gerdr {
             ),
         };
         let repos = keys.len();
-        let then = crate::confirm::Then::RemoveRepos {
+        let then = crate::ui::confirm::Then::RemoveRepos {
             project,
             slug,
             keys,
@@ -553,7 +553,7 @@ impl Gerdr {
             // Held up only by a base to pull: that is offered.
             ShipAsk::Blocked(why) => match pull_first_of(&feature, probe) {
                 Some((repo, base, said)) => {
-                    let then = crate::confirm::Then::PullBase {
+                    let then = crate::ui::confirm::Then::PullBase {
                         project: project.to_owned(),
                         slug: slug.to_owned(),
                         repo: repo.clone(),
@@ -610,7 +610,7 @@ impl Gerdr {
                     );
                 }
                 // Its commit message is asked with it: git takes it from there.
-                let (heading, about) = crate::confirm::ship_question(&title, &branch, &steps);
+                let (heading, about) = crate::ui::confirm::ship_question(&title, &branch, &steps);
                 let message = ship::squash_message(&feature);
                 let ship = crate::finding_dialog::Squash::Ship;
                 self.ask_squash_message(project, slug, "", heading, about, message, ship);
@@ -994,7 +994,7 @@ impl Gerdr {
         lines.push("Restore brings it back: its toast, or Find and switch".to_owned());
         let body = format!("{}.", lines.join(".\n"));
         let force = !losses.is_empty();
-        let then = crate::confirm::Then::RemoveFeature {
+        let then = crate::ui::confirm::Then::RemoveFeature {
             project,
             slug,
             abandon,

@@ -33,10 +33,10 @@ use crate::{
     inbox_store::{self, InboxFile, Todo, TodoId, Triage},
     input::Overlay,
     issues::{self, GhRepo, IssuesRead, TicketRepo},
-    menu::MenuAction,
+    ui::menu::MenuAction,
     services::{self, ServiceErrorKey},
-    toast::{Level, ToastHit},
-    tooltip::Tooltip,
+    ui::toast::{Level, ToastHit},
+    ui::tooltip::Tooltip,
 };
 
 /// How often the issues are read while the panel is closed.
@@ -488,7 +488,7 @@ impl Gerdr {
     }
 
     /// The wheel or the touchpad moved the panel's list.
-    pub fn inbox_scroll(&mut self, motion: crate::scroll::Motion) {
+    pub fn inbox_scroll(&mut self, motion: crate::ui::scroll::Motion) {
         if self.inbox.panel.is_none() {
             return;
         }

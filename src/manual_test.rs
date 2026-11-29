@@ -37,8 +37,8 @@ use crate::{
         store,
     },
     features::{CardNote, plural},
-    key_table::{self, Binding},
-    text_field::{Edit, TextField},
+    ui::key_table::{self, Binding},
+    ui::text_field::{Edit, TextField},
 };
 
 /// What Enter says with no note written.
@@ -603,13 +603,13 @@ pub(crate) const NOTE_KEYS: &[Binding<NoteCtx, NoteKey>] = &[
         f1: "start a new line",
     },
     Binding {
-        chord: crate::text_field::DISCARD_KEY,
+        chord: crate::ui::text_field::DISCARD_KEY,
         does: |c| (!c.empty).then_some(NoteKey::Discard),
         footer: true,
         f1: "discard it",
     },
     Binding {
-        chord: crate::text_field::DISCARD_KEY,
+        chord: crate::ui::text_field::DISCARD_KEY,
         does: |_| Some(NoteKey::Discard),
         footer: false,
         f1: "",
@@ -1592,14 +1592,14 @@ impl Gerdr {
             return self.show_warning(format!("There's no issue {id}"));
         };
         self.comments_changed(project, slug);
-        let undo = crate::menu::MenuAction::RestoreManualComment {
+        let undo = crate::ui::menu::MenuAction::RestoreManualComment {
             project: project.to_owned(),
             slug: slug.to_owned(),
             removed: Box::new(removed),
         };
         self.toast_with(
             format!("Issue {id} deleted"),
-            crate::toast::Level::Success,
+            crate::ui::toast::Level::Success,
             Some(("Undo".to_owned(), undo)),
         );
     }

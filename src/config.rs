@@ -152,14 +152,14 @@ use smithay::reexports::calloop::timer::{TimeoutAction, Timer};
 
 use crate::{
     Gerdr, ZoomStep,
-    anim::Motion,
+    ui::anim::Motion,
     chrome::{DEFAULT_TEXT, Density, TEXT_MAX, TEXT_MIN, ThemeMode},
     home_dir,
     keys::{Keymap, KeysConfig},
     launch::App,
-    menu::MenuAction,
+    ui::menu::MenuAction,
     service_errors::{DEFAULT_ERRORS, Patterns},
-    toast::Level,
+    ui::toast::Level,
 };
 
 /// The file's tables, as written; each read on its own (see `read`).
@@ -1535,7 +1535,7 @@ impl Gerdr {
             self.hover.footer = None;
             self.overlays.tasks_panel = None;
         }
-        crate::anim::set_motion(settings.ui.motion);
+        crate::ui::anim::set_motion(settings.ui.motion);
         if let Some(mode) = settings
             .ui
             .theme
@@ -2035,7 +2035,7 @@ other = 1
                 density: Density::Compact,
                 theme: Some(ThemeMode::Light),
                 needs_you: true,
-                motion: crate::anim::Motion::Full,
+                motion: crate::ui::anim::Motion::Full,
                 footer: true,
                 agent_hooks: true,
                 zoom: 100,

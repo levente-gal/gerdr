@@ -36,13 +36,13 @@ use crate::{
     git::{self, Untracked, Worktree},
     git_ops::Turn,
     input::Overlay,
-    key_table::{self, Binding, alias},
-    menu::MenuAction,
+    ui::key_table::{self, Binding, alias},
+    ui::menu::MenuAction,
     sys::paths,
-    scroll::{Bounds, Motion, Scroll},
-    text_field::{Edit, TextField},
-    toast::{Level, ToastHit},
-    tooltip::Tooltip,
+    ui::scroll::{Bounds, Motion, Scroll},
+    ui::text_field::{Edit, TextField},
+    ui::toast::{Level, ToastHit},
+    ui::tooltip::Tooltip,
 };
 
 /// The worktrees popup, while open, and what is being done to worktrees.
@@ -1015,7 +1015,7 @@ impl Worktrees {
     /// to be: told in a toast.
     fn checked_out(
         &mut self,
-        ui: &mut crate::toast::Ui,
+        ui: &mut crate::ui::toast::Ui,
         path: &Path,
         said: String,
         result: Result<(), String>,
@@ -1041,7 +1041,7 @@ impl Worktrees {
 
     /// Worktrees were deleted, or failed to be: told in toasts. Gives the
     /// paths of those gone.
-    fn deleted(&mut self, ui: &mut crate::toast::Ui, deleted: Deleted) -> Vec<PathBuf> {
+    fn deleted(&mut self, ui: &mut crate::ui::toast::Ui, deleted: Deleted) -> Vec<PathBuf> {
         let (mut gone, mut paths) = (Vec::new(), Vec::new());
         for (name, path, result) in deleted {
             self.busy.remove(&path);

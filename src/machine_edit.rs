@@ -24,9 +24,9 @@ use crate::{
     config::Addresses,
     feature::view,
     machines::{Failure, Fix, LinkInfo, LinkState, default_name, valid_target},
-    menu::MenuAction,
+    ui::menu::MenuAction,
     projects::Workflow,
-    text_field::TextField,
+    ui::text_field::TextField,
 };
 
 /// What the form holds, as a draft is kept: name, addresses.
@@ -403,7 +403,7 @@ impl Gerdr {
                 };
                 self.toast_with(
                     format!("Renamed {machine} to {name}"),
-                    crate::toast::Level::Success,
+                    crate::ui::toast::Level::Success,
                     Some(("Undo".to_owned(), undo)),
                 );
             }
@@ -691,7 +691,7 @@ impl Gerdr {
         if trouble {
             self.toast_with(
                 format!("{new} is renamed, but gerdr couldn't write all it keeps of it"),
-                crate::toast::Level::Warning,
+                crate::ui::toast::Level::Warning,
                 Some(("Open log".to_owned(), MenuAction::OpenLog)),
             );
         }
@@ -709,7 +709,7 @@ impl Gerdr {
             format!("Merge {drop} into {keep}?"),
             merge_body(keep, drop),
             "Merge",
-            crate::confirm::Then::MergeMachines {
+            crate::ui::confirm::Then::MergeMachines {
                 keep: keep.to_owned(),
                 drop: drop.to_owned(),
             },
@@ -811,7 +811,7 @@ impl Gerdr {
         match trouble {
             true => self.toast_with(
                 format!("Merged {drop} into {keep}, but gerdr couldn't write all it keeps of it"),
-                crate::toast::Level::Warning,
+                crate::ui::toast::Level::Warning,
                 Some(("Open log".to_owned(), MenuAction::OpenLog)),
             ),
             false => self.show_success(format!("Merged {drop} into {keep}")),

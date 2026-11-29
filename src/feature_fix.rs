@@ -15,7 +15,7 @@ use std::{
 use crate::{
     Gerdr,
     ai_work::SendKind,
-    confirm::Then,
+    ui::confirm::Then,
     doc_review::DocFile,
     feature::{
         self, Feature, Stage, Status,

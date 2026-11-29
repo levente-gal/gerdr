@@ -29,7 +29,7 @@ use std::ops::Range;
 
 use crate::diff::LineKind;
 use crate::repos::Grouping;
-use crate::text_field::Line;
+use crate::ui::text_field::Line;
 use smithay::backend::renderer::element::memory::MemoryRenderBuffer;
 use smithay::utils::{Logical, Point, Rectangle, Size};
 

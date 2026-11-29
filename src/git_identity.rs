@@ -19,7 +19,7 @@ use crate::{
     chrome::{self, IDENTITY_SAVE, IdentityFocus, IdentityHit, IdentityView},
     git_ops::{self, Failure, Identity},
     repos::{RepoEvent, RunState},
-    text_field::{Edit, TextField},
+    ui::text_field::{Edit, TextField},
 };
 
 /// The dialog's state, while it is open.

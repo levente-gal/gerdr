@@ -23,9 +23,9 @@ use smithay::{
 
 use crate::{
     Gerdr,
-    anim::FAST,
+    ui::anim::FAST,
     chrome::{self, Chrome, Rect, ToastView},
-    menu::MenuAction,
+    ui::menu::MenuAction,
 };
 
 /// How long a toast stays: news for a moment, what needs a look longer,

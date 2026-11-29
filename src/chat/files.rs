@@ -13,7 +13,7 @@ use std::{
 };
 
 use super::commands::Command;
-use crate::text_field::Line;
+use crate::ui::text_field::Line;
 
 /// The most files the `@` menu lists: past it, the rest are left out.
 const MOST: usize = 50_000;

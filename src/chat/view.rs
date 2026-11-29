@@ -42,11 +42,11 @@ use crate::{
     chrome::{self, CardHit, ChatHit, ChatLayout, ChatView, FieldSpot, WaitKey},
     herdr::{AgentInfo, AgentSession, AgentStatus, Herdr, ProcessInfo},
     integrations::{ModelSwitch, PickedFor, caps},
-    key_table::{self, Binding},
+    ui::key_table::{self, Binding},
     text::markdown::{DocBlock, ItemMark, Styled},
     prepare::{self, Step},
-    scroll::{Bounds, Motion, NOTCH_PX, Scroll},
-    text_field::{self, TextField},
+    ui::scroll::{Bounds, Motion, NOTCH_PX, Scroll},
+    ui::text_field::{self, TextField},
 };
 
 /// How many of a pane's last screen rows are read while its agent waits:
@@ -3182,33 +3182,33 @@ impl Gerdr {
     }
 
     /// The tooltip of a chat's part under `pos`: its button to the end's.
-    pub(crate) fn chat_tip(&self, pos: Point<f64, Logical>) -> Option<crate::tooltip::Tooltip> {
+    pub(crate) fn chat_tip(&self, pos: Point<f64, Logical>) -> Option<crate::ui::tooltip::Tooltip> {
         let (_, _, view) = self.chat_place_at(pos)?;
         if let Some((i, rect)) = chrome::chat_mode_at(&view, pos) {
             let tip = format!(
                 "Switch the agent to {}, or to its next mode with",
                 view.modes[i]
             );
-            return Some(crate::tooltip::Tooltip::new(&tip, rect).key(MODE_KEYS[0].chord));
+            return Some(crate::ui::tooltip::Tooltip::new(&tip, rect).key(MODE_KEYS[0].chord));
         }
         if let Some(bar) = chrome::chat_pinned(&view).filter(|bar| bar.to_f64().contains(pos)) {
-            return Some(crate::tooltip::Tooltip::new("Go to your message", bar));
+            return Some(crate::ui::tooltip::Tooltip::new("Go to your message", bar));
         }
         if let Some(rect) = chrome::chat_model_at(&view, pos) {
             let tip = "Pick the model the agent runs on";
-            return Some(crate::tooltip::Tooltip::new(tip, rect).key(MODEL_KEYS[0].chord));
+            return Some(crate::ui::tooltip::Tooltip::new(tip, rect).key(MODEL_KEYS[0].chord));
         }
         if let Some(rect) = chrome::chat_effort_at(&view, pos) {
             let tip = "Pick the effort the agent reasons with";
-            return Some(crate::tooltip::Tooltip::new(tip, rect).key(EFFORT_KEYS[0].chord));
+            return Some(crate::ui::tooltip::Tooltip::new(tip, rect).key(EFFORT_KEYS[0].chord));
         }
         if let Some(rect) = chrome::chat_compact_at(&view, pos) {
             let tip = "Have the agent compact its context, keeping a summary";
-            return Some(crate::tooltip::Tooltip::new(tip, rect).key(COMPACT_KEYS[0].chord));
+            return Some(crate::ui::tooltip::Tooltip::new(tip, rect).key(COMPACT_KEYS[0].chord));
         }
         let button = chrome::chat_bottom_button(&view)?;
         (button.to_f64().contains(pos))
-            .then(|| crate::tooltip::Tooltip::new("Go to the end", button).key("Shift+G"))
+            .then(|| crate::ui::tooltip::Tooltip::new("Go to the end", button).key("Shift+G"))
     }
 
     /// `button` went down at `pos` over a chat: its pane takes the focus, and
@@ -3464,7 +3464,7 @@ impl Gerdr {
             y if y > bottom => y - bottom,
             _ => 0.0,
         };
-        let by = crate::scrolling::edge_steps(&mut self.chats.text_edge, now, edge);
+        let by = crate::ui::scrolling::edge_steps(&mut self.chats.text_edge, now, edge);
         if by != 0 {
             let max = chat_bounds(&layout).max;
             let to = (view.top + (by * i64::from(chrome::body_line())) as f64).clamp(0.0, max);

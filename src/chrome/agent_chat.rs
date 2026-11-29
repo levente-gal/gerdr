@@ -47,7 +47,7 @@ use crate::{
     },
     herdr::AgentStatus,
     text::markdown::DocBlock,
-    text_field::Line,
+    ui::text_field::Line,
 };
 
 /// What a pane's chat is painted from, each frame. Cheap to compare: the
@@ -4753,11 +4753,11 @@ pub(super) mod tests {
         v.focus = ChatFocus::Composer;
         v.hints = crate::chat::footer(ChatFocus::Composer, true, false, false, false);
         assert_eq!(chat_hints(&v)[2], ("Esc", "back"));
-        assert!(!keys(&v).iter().any(|k| k == crate::text_field::DISCARD_KEY));
+        assert!(!keys(&v).iter().any(|k| k == crate::ui::text_field::DISCARD_KEY));
         v.draft.text = "half a reply".into();
         v.hints = crate::chat::footer(ChatFocus::Composer, false, false, false, false);
         assert_eq!(chat_hints(&v)[2], ("Esc", "keep draft"));
-        assert!(keys(&v).iter().any(|k| k == crate::text_field::DISCARD_KEY));
+        assert!(keys(&v).iter().any(|k| k == crate::ui::text_field::DISCARD_KEY));
         let spots = hint_spots(&chat_hints(&v), parts(&v).hints);
         let (i, spot) = spots[0];
         assert_eq!(chat_hint_at(&v, middle(spot)), Some(i));

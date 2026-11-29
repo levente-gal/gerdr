@@ -50,10 +50,10 @@ use crate::{
     file_tree::{self, Asked, FileTree, ListKey},
     git::Change,
     git_ops::Since,
-    key_table::{self, Binding},
+    ui::key_table::{self, Binding},
     repos::{Grouping, f1_lines, help_title, key, key_name, scroll_lines, sheet_step, unpad},
     review::Review,
-    scroll::Motion,
+    ui::scroll::Motion,
 };
 
 /// A read's stamp and the diff it read.
@@ -2315,7 +2315,7 @@ pub(crate) struct DiffClick {
 impl crate::repos::Repos {
     /// The reviews of worktrees' diffs: read when first wanted, those of
     /// worktrees gone, on another branch or too old dropped.
-    fn worktree_reviews(&mut self, ui: &mut crate::toast::Ui) -> &mut crate::review::Worktrees {
+    fn worktree_reviews(&mut self, ui: &mut crate::ui::toast::Ui) -> &mut crate::review::Worktrees {
         if self.worktree_reviews.is_none() {
             let mut reviews = crate::review::load_worktrees(None);
             if reviews.prune(crate::sys::clock::now_secs(), Path::is_dir) {
@@ -2327,7 +2327,7 @@ impl crate::repos::Repos {
     }
 
     /// Drop the reviews of the worktrees at `paths`, deleted.
-    pub(crate) fn forget_worktree_reviews(&mut self, ui: &mut crate::toast::Ui, paths: &[PathBuf]) {
+    pub(crate) fn forget_worktree_reviews(&mut self, ui: &mut crate::ui::toast::Ui, paths: &[PathBuf]) {
         let reviews = self.worktree_reviews(ui);
         let mut gone = false;
         for path in paths {
@@ -2340,12 +2340,12 @@ impl crate::repos::Repos {
 }
 
 /// Write the worktrees' reviews, saying so when that fails.
-fn save_worktree_reviews(ui: &mut crate::toast::Ui, reviews: &crate::review::Worktrees) {
+fn save_worktree_reviews(ui: &mut crate::ui::toast::Ui, reviews: &crate::review::Worktrees) {
     if let Err(err) = crate::review::save_worktrees(None, reviews) {
         tracing::warn!("saving the worktrees' reviews: {err}");
         ui.toast(
             format!("Couldn't save the review: {err}"),
-            crate::toast::Level::Error,
+            crate::ui::toast::Level::Error,
         );
     }
 }

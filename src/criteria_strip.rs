@@ -58,10 +58,10 @@ use crate::{
         store,
     },
     features::{PanelOutcome, criterion_buttons, criterion_details, marks_criteria},
-    key_table::{self, Binding},
+    ui::key_table::{self, Binding},
     manual_test::{Outcome, Row},
-    text_field::TextField,
-    tooltip::Tooltip,
+    ui::text_field::TextField,
+    ui::tooltip::Tooltip,
 };
 
 /// The buttons on the strip for row `i`, as `strip_buttons` lists them:
@@ -433,7 +433,7 @@ const NOTE_KEYS: &[Binding<(), StripKey>] = &[
         f1: "leave it unsaved, kept as a draft for its next note",
     },
     Binding {
-        chord: crate::text_field::DISCARD_KEY,
+        chord: crate::ui::text_field::DISCARD_KEY,
         does: |_| Some(StripKey::Discard),
         footer: true,
         f1: "discard it",

@@ -18,9 +18,9 @@ use crate::{
     Gerdr,
     chrome::{self, Dot, FooterHit, FooterView, TaskView, TasksHit, TasksView},
     git_ops, keep,
-    key_table::{self, Binding, alias},
-    menu::MenuAction,
-    tooltip::Tooltip,
+    ui::key_table::{self, Binding, alias},
+    ui::menu::MenuAction,
+    ui::tooltip::Tooltip,
 };
 
 /// How often the apps projects keep running are looked at.

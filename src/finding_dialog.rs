@@ -27,7 +27,7 @@ use crate::{
         review_import::{self, Decision, Finding, FindingState},
         review_items::{self, ItemOf, Standing, Words, words},
     },
-    text_field::{Edit, TextField},
+    ui::text_field::{Edit, TextField},
 };
 
 /// What the dialog asks for.
@@ -205,7 +205,7 @@ impl FindingDialog {
         match sym {
             // Closed, what was typed kept for the next opening.
             Keysym::Escape => return Some(FindingDialogOutcome::Cancel),
-            Keysym::Delete | Keysym::KP_Delete if crate::text_field::discard_key(mods) => {
+            Keysym::Delete | Keysym::KP_Delete if crate::ui::text_field::discard_key(mods) => {
                 return Some(FindingDialogOutcome::Discard);
             }
             _ if enter && mods.shift && !mods.ctrl && !others => {
@@ -307,7 +307,7 @@ impl FindingDialog {
         match self.texts() == self.from && self.pick.is_none() {
             true => keys.push(("Esc", "close")),
             false => {
-                keys.push((crate::text_field::DISCARD_KEY, "discard"));
+                keys.push((crate::ui::text_field::DISCARD_KEY, "discard"));
                 keys.push(("Esc", "keep draft"));
             }
         }

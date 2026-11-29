@@ -736,7 +736,7 @@ impl Gerdr {
             tracing::warn!("adding gerdr to Cursor's hooks: {err}");
             self.toast(
                 format!("Cursor's agents won't show at once: {err}"),
-                crate::toast::Level::Warning,
+                crate::ui::toast::Level::Warning,
             );
         }
         // Not one that hands its window to another process: that one's

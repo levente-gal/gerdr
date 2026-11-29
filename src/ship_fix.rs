@@ -49,9 +49,9 @@ impl Gerdr {
     /// Say `text`, why shipping feature `slug` stopped, with a way to have
     /// an agent plan its fix.
     pub(crate) fn ship_failed(&mut self, project: &str, slug: &str, text: String) {
-        let action = crate::menu::MenuAction::FixShipProblem(project.to_owned(), slug.to_owned());
+        let action = crate::ui::menu::MenuAction::FixShipProblem(project.to_owned(), slug.to_owned());
         let fix = Some(("Plan fix".to_owned(), action));
-        self.toast_with(text, crate::toast::Level::Error, fix);
+        self.toast_with(text, crate::ui::toast::Level::Error, fix);
     }
 
     /// Keep `why` as why shipping feature `slug` stopped, or clear it.

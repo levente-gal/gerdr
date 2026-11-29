@@ -26,7 +26,7 @@ use crate::{
     herdr::runtime_dir,
     home_dir, launch,
     sys::process::{self, Process},
-    toast::Level,
+    ui::toast::Level,
 };
 
 /// The wprs server, which outlives gerdr.

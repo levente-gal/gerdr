@@ -1,5 +1,5 @@
 //! The context menu: a popup under its anchor with a row per item, each
-//! with the key doing the same at its right (see `crate::menu` for what
+//! with the key doing the same at its right (see `crate::ui::menu` for what
 //! opens one and what its items do).
 
 use super::{
@@ -70,7 +70,7 @@ pub fn menu_width(rows: &[MenuRow]) -> i32 {
 }
 
 /// How many rows a menu has room for on an output `height` high: a menu
-/// with more shows only these (see `crate::menu::ContextMenu`).
+/// with more shows only these (see `crate::ui::menu::ContextMenu`).
 pub fn menu_rows_fitting(height: i32) -> usize {
     ((height - 2 * MENU_PADDING) / menu_item_height()).max(1) as usize
 }

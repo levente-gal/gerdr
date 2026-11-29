@@ -11,7 +11,7 @@ use std::path::Path;
 use crate::git_ops::{self, Reach};
 use crate::{
     Gerdr,
-    confirm::Then,
+    ui::confirm::Then,
     feature::{
         self, Feature, Stage, Status, manual,
         pr_submit::{self, BODY_FILE, Event, From, Posted},
@@ -20,9 +20,9 @@ use crate::{
     },
     feature_diff::COMMENTS,
     features::{Busy, Done, Job},
-    menu::MenuAction,
+    ui::menu::MenuAction,
     review,
-    toast::Level,
+    ui::toast::Level,
 };
 
 /// What a submit took, for its end to mark.

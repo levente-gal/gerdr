@@ -25,7 +25,7 @@ use crate::{
     chrome::ReposButton,
     diff::LineKind,
     diff_edit::{self, Cut, FileEdit, Put, Register, Spot},
-    key_table::{self, Binding},
+    ui::key_table::{self, Binding},
     repos::key,
 };
 

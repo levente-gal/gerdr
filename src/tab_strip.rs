@@ -12,10 +12,10 @@ use crate::{
     chrome::{self, AgentView, TabHit, TabLayout, TabStripView, TabView, ThemeMode, WorkspaceView},
     input::{BTN_LEFT, BTN_MIDDLE},
     layout::Dir,
-    menu::{MenuAction, MenuItem, MenuSpec},
+    ui::menu::{MenuAction, MenuItem, MenuSpec},
     nav_history::Visit,
-    rename::RenameTarget,
-    tooltip::Tooltip,
+    ui::rename::RenameTarget,
+    ui::tooltip::Tooltip,
 };
 
 /// The mode the theme switch goes to from `mode`: the system's choice,
@@ -795,7 +795,7 @@ mod tests {
         next_mode, overflow_tooltip, plus_menu_items, problems_menu_items, problems_tooltip,
         tab_key, tab_menu_items, theme_items, wrap_lines,
     };
-    use crate::{chrome::ThemeMode, layout::Dir, menu::MenuAction};
+    use crate::{chrome::ThemeMode, layout::Dir, ui::menu::MenuAction};
 
     #[test]
     fn the_inbox_tooltip_says_how_many_need_the_user() {

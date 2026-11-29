@@ -32,11 +32,11 @@ use crate::{
     feature::review_items::{self, ItemOf},
     text::find,
     git::Change,
-    key_table::{self, Binding},
+    ui::key_table::{self, Binding},
     repos::{key, unpad},
     review::{self, Comment, Quoted, Review},
-    scroll::{Bounds, Scroll},
-    text_field::{Edit, TextField},
+    ui::scroll::{Bounds, Scroll},
+    ui::text_field::{Edit, TextField},
 };
 
 mod restore;
@@ -4316,7 +4316,7 @@ impl DiffView {
     }
 
     /// Moved by `motion` at `now`.
-    pub fn scroll(&mut self, motion: crate::scroll::Motion, now: std::time::Instant, ctx: &Ctx) {
+    pub fn scroll(&mut self, motion: crate::ui::scroll::Motion, now: std::time::Instant, ctx: &Ctx) {
         let b = self.scroll_bounds(ctx);
         self.scroll.apply(motion, now, b);
         self.take_slack(ctx.page);

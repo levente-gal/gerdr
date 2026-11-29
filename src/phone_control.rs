@@ -372,8 +372,8 @@ impl Gerdr {
             } => {
                 let act = PhoneAct::Press { stage, id, text };
                 let answer = match other {
-                    true => crate::confirm::Outcome::Other,
-                    false => crate::confirm::Outcome::Go,
+                    true => crate::ui::confirm::Outcome::Other,
+                    false => crate::ui::confirm::Outcome::Go,
                 };
                 self.phone_act(&project, &slug, act, confirm.then_some(answer))
             }
@@ -384,7 +384,7 @@ impl Gerdr {
                 confirm,
             } => {
                 // Empty, it may still have line comments to send.
-                let answer = confirm.then_some(crate::confirm::Outcome::Go);
+                let answer = confirm.then_some(crate::ui::confirm::Outcome::Go);
                 self.phone_act(&project, &slug, PhoneAct::SendBack(text), answer)
             }
         };

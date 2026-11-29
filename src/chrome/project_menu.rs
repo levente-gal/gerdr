@@ -17,7 +17,7 @@ use super::{
 };
 use crate::WorkspaceKind;
 use crate::project_list::RowTops;
-use crate::text_field::Line;
+use crate::ui::text_field::Line;
 use smithay::backend::renderer::element::memory::MemoryRenderBuffer;
 use smithay::utils::{Logical, Point, Rectangle, Size};
 
@@ -1594,8 +1594,8 @@ mod tests {
         SIDEBAR_MAX_WIDTH, SIDEBAR_MIN_WIDTH, SIDEBAR_WIDTH, SidebarState, SidebarView, Theme,
         ToastView, inside,
     };
-    use crate::text_field::Line;
-    use crate::toast::Level;
+    use crate::ui::text_field::Line;
+    use crate::ui::toast::Level;
     use smithay::utils::{Logical, Point, Size};
 
     fn menu_row(name: &str, running: Option<bool>, current: bool) -> ProjectRow {

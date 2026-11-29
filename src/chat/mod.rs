@@ -6,7 +6,7 @@
 
 use std::{collections::HashSet, path::PathBuf, sync::Arc};
 
-use crate::{ai_work::AgentKind, text::markdown::DocBlock, text_field::TextField};
+use crate::{ai_work::AgentKind, text::markdown::DocBlock, ui::text_field::TextField};
 
 pub mod btw;
 pub mod commands;

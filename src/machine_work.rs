@@ -35,7 +35,7 @@ use crate::{
     Gerdr,
     agent_tell::Told,
     agents,
-    confirm::Then,
+    ui::confirm::Then,
     desktop::shell_quote,
     feature::{
         self, Feature, Stage, Status,

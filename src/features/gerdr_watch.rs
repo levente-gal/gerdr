@@ -280,7 +280,7 @@ impl Gerdr {
         &mut self,
         wanted: &[String],
         what: &str,
-        without: crate::confirm::Then,
+        without: crate::ui::confirm::Then,
     ) -> bool {
         let found = feature::skills::found(&self.skills_home(), wanted);
         let names: Vec<String> = (wanted.iter())
@@ -303,7 +303,7 @@ impl Gerdr {
             ),
             Some(("Start without", without)),
             "Install",
-            crate::confirm::Then::InstallSkills(lines),
+            crate::ui::confirm::Then::InstallSkills(lines),
         );
         true
     }

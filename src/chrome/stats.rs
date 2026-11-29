@@ -17,7 +17,7 @@ use super::{
     hints_height, icon_sdf, label_font_size, line, measure, phys, project_menu_input, query_text,
     row_button, small_font_size, trash,
 };
-use crate::text_field::Line;
+use crate::ui::text_field::Line;
 
 /// The least the panel takes of the output, room allowing: it fits an
 /// output 870 px wide with no room to spare.

@@ -144,14 +144,14 @@ use crate::{
     feature_graph::stop_graphs,
     herdr::AgentStatus,
     home_dir,
-    menu::MenuAction,
+    ui::menu::MenuAction,
     sys::paths, projects,
     review::Comment,
-    scroll::{Bounds, Motion, Scroll},
-    tasks::Task,
-    text_field::{Edit, TextField},
-    toast::Level,
-    tooltip::Tooltip,
+    ui::scroll::{Bounds, Motion, Scroll},
+    ui::tasks::Task,
+    ui::text_field::{Edit, TextField},
+    ui::toast::Level,
+    ui::tooltip::Tooltip,
 };
 
 /// The features of every project, and the dialog and panel on them.

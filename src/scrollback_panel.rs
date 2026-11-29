@@ -23,12 +23,12 @@ use crate::{
     feature::{fix_round, setup, store},
     herdr,
     input::{MULTI_CLICK, MULTI_CLICK_SLOP, Overlay},
-    key_table,
-    scroll::Motion,
+    ui::key_table,
+    ui::scroll::Motion,
     scrollback::{self, Fit, Key, Outcome, Scrollback, Source},
     stats_panel,
-    toast::ToastHit,
-    tooltip::Tooltip,
+    ui::toast::ToastHit,
+    ui::tooltip::Tooltip,
 };
 
 /// A pane smaller than this either way has the viewer over the whole app

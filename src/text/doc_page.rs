@@ -21,7 +21,7 @@ use std::{
 use crate::{
     text::markdown::{self, DocBlock, Lines},
     text::markdown_html::FILE_MAX,
-    scroll::{Bounds, Motion, NOTCH_PX, Scroll},
+    ui::scroll::{Bounds, Motion, NOTCH_PX, Scroll},
 };
 
 /// What the page says of a file too big for it.

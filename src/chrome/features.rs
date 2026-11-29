@@ -30,7 +30,7 @@ use super::{
     repos::draw_counted,
     ship_arrow, sparkle, text_lines,
 };
-use crate::text_field::Line;
+use crate::ui::text_field::Line;
 use crate::{
     agent_icons::AgentIcon,
     feature::{Stage, page::Stat},
@@ -2198,8 +2198,8 @@ pub(super) fn sweep_part(
 ) -> super::layers::Part {
     let w = sweep_width(track);
     let travel = f64::from(track.size.w + w);
-    let dx = match crate::anim::motion() == crate::anim::Motion::Full {
-        true => f64::from(crate::anim::phase(epoch, SWEEP_PERIOD, now)) * travel - f64::from(w),
+    let dx = match crate::ui::anim::motion() == crate::ui::anim::Motion::Full {
+        true => f64::from(crate::ui::anim::phase(epoch, SWEEP_PERIOD, now)) * travel - f64::from(w),
         false => 0.0,
     };
     let loc = track.loc.to_f64() + Point::from((dx, 0.0));
@@ -6517,7 +6517,7 @@ impl FeatureTabLayers {
             }
             if let Some(card) = l.running_card {
                 use super::placeholder::{SPINNER_PERIOD, SPINNER_STEPS};
-                let turn = crate::anim::phase(epoch, SPINNER_PERIOD, now);
+                let turn = crate::ui::anim::phase(epoch, SPINNER_PERIOD, now);
                 let step = (turn * SPINNER_STEPS as f32) as u32 % SPINNER_STEPS;
                 let buffer = spinner[step as usize]
                     .get((theme, scale), |_| painter.running_spinner(step, scale, p));

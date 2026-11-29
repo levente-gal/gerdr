@@ -15,7 +15,7 @@ use super::{Ctx, DiffRow, DiffView, Keys, Outcome, copy_key, move_to};
 use crate::{
     chrome::{self, SearchBar, SearchPart},
     text::find,
-    text_field::{Edit, TextField},
+    ui::text_field::{Edit, TextField},
 };
 
 /// The search, while open.

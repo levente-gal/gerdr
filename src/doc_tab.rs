@@ -39,8 +39,8 @@ use crate::{
     text::doc_page::{self, DocPage},
     doc_review::{self, DocFile, Failed},
     review::{self, Review},
-    scroll::Motion,
-    tooltip::Tooltip,
+    ui::scroll::Motion,
+    ui::tooltip::Tooltip,
     worktree_diff::{ChatPlanOf, DRAFT_OPEN, DocOf, Env, WorktreeDiff},
 };
 

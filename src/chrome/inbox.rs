@@ -17,7 +17,7 @@ use super::{
     row_button, row_dot, row_fill, search::query_text, segment, small_font_size, status_dot, tray,
 };
 use crate::git::{GitStatus, InProgress};
-use crate::text_field::Line;
+use crate::ui::text_field::Line;
 use smithay::utils::{Logical, Point, Rectangle, Size};
 
 /// The panel: at most this wide and high, a margin in from the output's

@@ -10,7 +10,7 @@ use smithay::backend::input::{Axis, Event, InputBackend, PointerAxisEvent};
 
 use crate::{
     Gerdr,
-    scroll::{Motion, NOTCH_PX},
+    ui::scroll::{Motion, NOTCH_PX},
 };
 
 /// How many logical pixels a list moves for each a touchpad's fingers move.

@@ -10,7 +10,7 @@ use crate::{
     Gerdr,
     chrome::ProjectRow,
     text::fuzzy, herdr,
-    scroll::{Bounds, Scroll},
+    ui::scroll::{Bounds, Scroll},
 };
 
 /// The most characters a path shown in a project row or menu entry takes.

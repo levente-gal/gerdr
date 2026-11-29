@@ -35,9 +35,9 @@ use smithay::{
 use crate::{
     chrome::{self, ScrollbackHit, SearchBar, SearchPart},
     text::find,
-    key_table::{self, Binding, alias},
-    scroll::{Bounds, Motion, Scroll},
-    text_field::{Edit, TextField},
+    ui::key_table::{self, Binding, alias},
+    ui::scroll::{Bounds, Motion, Scroll},
+    ui::text_field::{Edit, TextField},
 };
 
 /// What a key of the viewer does (see `KEYS`).

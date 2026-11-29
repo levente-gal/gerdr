@@ -26,12 +26,12 @@ use crate::{
     },
     feature::{Feature, Stage},
     herdr::AgentStatus,
-    key_table::{self, Binding, alias},
+    ui::key_table::{self, Binding, alias},
     machine_edit::{Draft, EditForm},
     machine_load::Load,
     machines::{Failure, LinkState},
-    tasks::uptime,
-    text_field::{Edit, TextField},
+    ui::tasks::uptime,
+    ui::text_field::{Edit, TextField},
 };
 
 /// The machines panel's state, while it is open.
@@ -1958,7 +1958,7 @@ impl Gerdr {
 
     /// The edit form's focused field, for the pointer and pastes; none while
     /// the form is shut or its address is tried.
-    pub(crate) fn machines_panel_field_mut(&mut self) -> Option<&mut crate::text_field::TextField> {
+    pub(crate) fn machines_panel_field_mut(&mut self) -> Option<&mut crate::ui::text_field::TextField> {
         if self.machines.edit_try().is_some() {
             return None;
         }

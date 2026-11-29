@@ -18,11 +18,11 @@ use smithay::reexports::calloop::timer::{TimeoutAction, Timer};
 
 use crate::{
     Gerdr,
-    confirm::Then,
+    ui::confirm::Then,
     feature::{self, Status, layout, pr},
     features::{Busy, Done, Job},
-    menu::MenuAction,
-    toast::Level,
+    ui::menu::MenuAction,
+    ui::toast::Level,
 };
 
 /// How often the pull requests under review are read; while checks of one

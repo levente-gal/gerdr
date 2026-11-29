@@ -8,11 +8,11 @@
 //! other Wayland app can be launched into a split too (see `launch`); some,
 //! Cursor by default, keep running when gerdr quits as well (see `keep`).
 
-/// The toasts' part of `Gerdr` (`toast::Ui`), borrowing only the fields it
+/// The toasts' part of `Gerdr` (`ui::toast::Ui`), borrowing only the fields it
 /// needs: a group's method can take it beside `&mut gerdr.<group>`.
 macro_rules! ui {
     ($gerdr:expr) => {
-        $crate::toast::Ui {
+        $crate::ui::toast::Ui {
             toasts: &mut $gerdr.toasts,
             loop_handle: &$gerdr.loop_handle,
             chrome: &$gerdr.chrome,
@@ -24,7 +24,6 @@ mod agent_pause;
 mod agent_tell;
 mod agents;
 mod ai_work;
-mod anim;
 mod app_icons;
 mod bench;
 mod chat;
@@ -34,7 +33,6 @@ mod ci;
 mod ci_watch;
 mod cli_agents;
 mod config;
-mod confirm;
 mod criteria_strip;
 mod cursor_agents;
 mod desktop;
@@ -73,7 +71,6 @@ mod input;
 mod integrations;
 mod issues;
 mod keep;
-mod key_table;
 mod keys;
 mod launch;
 mod layout;
@@ -90,7 +87,6 @@ mod machine_work;
 mod machines;
 mod machines_panel;
 mod manual_test;
-mod menu;
 mod nav;
 mod nav_history;
 mod overlay;
@@ -117,18 +113,14 @@ mod projects;
 mod prompts;
 mod quit;
 mod reload;
-mod rename;
 mod repo_batches;
 mod repos;
 mod restart;
 mod review;
 mod review_cards;
 mod sandbox_lan;
-mod scroll;
 mod scrollback;
 mod scrollback_panel;
-mod scrollbars;
-mod scrolling;
 mod service_errors;
 mod service_watch;
 mod services;
@@ -149,14 +141,11 @@ mod stats_panel;
 mod switcher;
 mod sys;
 mod tab_strip;
-mod tasks;
 mod team;
 mod test_runs;
 mod text;
-mod text_field;
-mod toast;
-mod tooltip;
 mod tracker;
+mod ui;
 mod web_control;
 mod web_pages;
 mod web_push;
@@ -184,11 +173,11 @@ use chrome::{
 use frecency::Frecency;
 use hooks::Hook;
 use layout::{Dir, Node, SavedLeaf, SavedNode, Side};
-use menu::{ContextMenu, MenuAction, MenuSpec};
+use ui::menu::{ContextMenu, MenuAction, MenuSpec};
 use overlay::Overlay;
 use sys::paths::tilde;
 use projects::{PaneRecord, RunState, TabRecord, VenvSetting, WorkspaceRecord};
-use rename::{Rename, RenameTarget};
+use ui::rename::{Rename, RenameTarget};
 use smithay::{
     backend::{
         egl::EGLDevice,
@@ -237,8 +226,8 @@ use smithay::{
         viewporter::ViewporterState,
     },
 };
-use toast::{Level, Toast};
-use tooltip::TooltipState;
+use ui::toast::{Level, Toast};
+use ui::tooltip::TooltipState;
 
 /// Share of the content height given to Zed in the first tab, at start.
 const TOP_RATIO: f64 = 0.7;
@@ -363,7 +352,7 @@ pub struct Chats {
     /// when it was asked to: another one is followed afresh.
     pub followed: HashMap<String, Option<herdr::AgentSession>>,
     /// How each chat's list moves (see `scroll`): its `top` follows it.
-    pub scrolls: HashMap<String, scroll::Scroll>,
+    pub scrolls: HashMap<String, ui::scroll::Scroll>,
     /// The screen rows each chat shows while its agent waits on the user,
     /// as handed to the painter (see `chat::PaneChat::waiting`).
     pub waiting: HashMap<String, Arc<ChatRows>>,
@@ -379,7 +368,7 @@ pub struct Chats {
     /// The pane whose list's scrollbar is held.
     pub bar_drag: Option<String>,
     /// The pane whose words a held press selects, and since when it is
-    /// held past the list's top or bottom (`scrolling::edge_steps`).
+    /// held past the list's top or bottom (`ui::scrolling::edge_steps`).
     pub text_drag: Option<String>,
     pub text_edge: Option<(Instant, f64)>,
     /// The panes showing their chat as last arranged: an agent coming or
@@ -1626,7 +1615,7 @@ pub struct Gerdr {
     pub next_pane: u32,
     /// How far the sidebar's rows are scrolled up, in logical pixels, and
     /// the active workspace they were last scrolled to show.
-    pub sidebar_scroll: scroll::Scroll,
+    pub sidebar_scroll: ui::scroll::Scroll,
     pub sidebar_shown: Option<usize>,
     /// Where each pane bar stands between hidden and shown.
     /// Where a window goes once it has drawn a new size, by its surface:
@@ -6975,7 +6964,7 @@ impl Gerdr {
                 features: self.feature_rows(),
                 state: sidebar_state,
             },
-            pulse: anim::pulse(self.start_time, now),
+            pulse: ui::anim::pulse(self.start_time, now),
             tab_strip,
             focused_pane,
             pane_drop: self.pane_drop_rect(),
@@ -6998,7 +6987,7 @@ impl Gerdr {
                 .overlays
                 .confirm
                 .as_ref()
-                .map(confirm::ConfirmDialog::view),
+                .map(ui::confirm::ConfirmDialog::view),
             new_feature: self.new_feature_view(),
             finding_dialog: self.finding_dialog_view(),
             identity: self.identity_view(),
@@ -7594,7 +7583,7 @@ fn new_gerdr(
         effort,
         problems: settings_problems,
     } = settings;
-    anim::set_motion(ui.motion);
+    ui::anim::set_motion(ui.motion);
     feature::agents::set_effort_defaults(effort);
     chrome::set_text_size(f32::from(ui.text_size));
     let mut state = Gerdr {
@@ -7617,7 +7606,7 @@ fn new_gerdr(
         features: features::Features::default(),
         code_reviews: Default::default(),
         next_pane: 0,
-        sidebar_scroll: scroll::Scroll::default(),
+        sidebar_scroll: ui::scroll::Scroll::default(),
         sidebar_shown: None,
         pending_place: HashMap::new(),
         socket_name: socket_name.clone(),
@@ -7722,8 +7711,8 @@ fn new_gerdr(
             footer: None,
             help_pinned: false,
             help: None,
-            tab: anim::Hover::default(),
-            sidebar: anim::Hover::default(),
+            tab: ui::anim::Hover::default(),
+            sidebar: ui::anim::Hover::default(),
             tooltip: TooltipState::default(),
             strip: None,
             strip_record: None,

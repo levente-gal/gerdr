@@ -28,7 +28,7 @@ use crate::{
     chrome::{self, QuitHit, QuitRow, QuitView},
     herdr, keep, launch,
     projects::{QuitChoice, Stops},
-    toast::Level,
+    ui::toast::Level,
 };
 
 /// Cancel, the first.

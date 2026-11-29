@@ -53,16 +53,16 @@ use smithay::{
 use crate::{
     Action, Drag, Gerdr, REORDER_START, REPEAT_DELAY, REPEAT_RATE, Reorder, Reorderable, checkout,
     chrome::{self, BarHit, FieldSpot, HelpHit},
-    confirm, inbox,
+    ui::confirm, inbox,
     launch::Place,
     layout::Dir,
-    menu::MenuAction,
+    ui::menu::MenuAction,
     overlay, project_menu, quit,
-    rename::RenameTarget,
+    ui::rename::RenameTarget,
     repos, restart, scrollback,
     switcher::Target,
-    text_field::{self, TextField},
-    toast::ToastHit,
+    ui::text_field::{self, TextField},
+    ui::toast::ToastHit,
     welcome, worktrees,
 };
 
@@ -165,7 +165,7 @@ enum Intercepted {
     /// The switcher's key, pressed after the prefix over it, closes it.
     CloseSwitcher,
     /// The tasks panel asked for this.
-    Tasks(crate::tasks::Outcome),
+    Tasks(crate::ui::tasks::Outcome),
     /// The machines panel asked for this.
     Machines(crate::machines_panel::Outcome),
     /// The new feature dialog asked for this.
@@ -287,7 +287,7 @@ fn closing(over: overlay::Overlay) -> Option<Intercepted> {
         O::AiStats => Intercepted::AiStats(crate::stats_panel::Outcome::Close),
         O::Scrollback => Intercepted::Scrollback(scrollback::Outcome::Close),
         O::Switcher => Intercepted::CloseSwitcher,
-        O::Tasks => Intercepted::Tasks(crate::tasks::Outcome::Close),
+        O::Tasks => Intercepted::Tasks(crate::ui::tasks::Outcome::Close),
         O::Machines => Intercepted::Machines(crate::machines_panel::Outcome::Close),
         _ => return None,
     })
@@ -1638,7 +1638,7 @@ impl Gerdr {
     /// The wheel over a field wrapped to its width that holds more rows
     /// than it shows: its view moves by rows, its caret along onto the
     /// nearest row in view. Whether the pointer was over one.
-    fn field_wheel(&mut self, motion: crate::scroll::Motion) -> bool {
+    fn field_wheel(&mut self, motion: crate::ui::scroll::Motion) -> bool {
         let pos = self.mouse.pos;
         let by = || self.motion_rows(motion, chrome::field_line() as f64);
         let (at, field) = if self.text_overlay() == Some(Overlay::FindingDialog) {
@@ -1842,7 +1842,7 @@ impl Gerdr {
             true => self.field_edge(self.mouse.pos),
             false => 0.0,
         };
-        let by = crate::scrolling::edge_steps(&mut self.mouse.field_edge, now, edge);
+        let by = crate::ui::scrolling::edge_steps(&mut self.mouse.field_edge, now, edge);
         if by != 0 {
             self.mouse.field_scroll_due = true;
             if self.holds_finding_field() {

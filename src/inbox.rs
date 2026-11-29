@@ -53,9 +53,9 @@ use crate::{
     herdr::AgentStatus,
     inbox_store::{InboxFile, TodoId, Triage},
     issues::{IssueSource, IssuesRead, IssuesState, TicketRepo},
-    key_table::{self, Binding, alias},
-    scroll::{Bounds, Motion, Scroll},
-    text_field::{Edit, TextField},
+    ui::key_table::{self, Binding, alias},
+    ui::scroll::{Bounds, Motion, Scroll},
+    ui::text_field::{Edit, TextField},
 };
 
 /// What colour an item is: the chrome's own, as it has nothing to

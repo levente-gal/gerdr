@@ -262,7 +262,7 @@ impl Gerdr {
         } else if !quiet && on.page_stage(&feature) == Stage::Ship {
             let repo = ship_row_repo(on, &ships);
             let ship = keys::ShipCtx::new(&feature, ctx, probe, repo.as_deref());
-            if let Some(outcome) = crate::key_table::press(keys::SHIP_KEYS, &ship, mods, sym) {
+            if let Some(outcome) = crate::ui::key_table::press(keys::SHIP_KEYS, &ship, mods, sym) {
                 return Some(outcome);
             }
         }

@@ -5,7 +5,7 @@
 //!   their place while a pull request's review submits.
 
 use super::*;
-use crate::key_table::{self, Binding};
+use crate::ui::key_table::{self, Binding};
 
 /// What Ship's page offers now, for its keys: the buttons, each with the
 /// repository it acts on, and the repository of the row the keyboard is

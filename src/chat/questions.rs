@@ -6,7 +6,7 @@
 use std::collections::BTreeSet;
 
 use super::live::{Answers, PendingAsk, Question};
-use crate::text_field::{Line, TextField};
+use crate::ui::text_field::{Line, TextField};
 
 /// A question card's picks, for the ask `ask`; another ask starts afresh.
 #[derive(Clone, Debug, Default)]

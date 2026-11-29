@@ -8,7 +8,7 @@
 
 use crate::{
     Gerdr,
-    confirm::Then,
+    ui::confirm::Then,
     doc_review::{CONFLICT_PLAN_PAST, DocFile},
     feature::{
         self, Resolving, Stage, Taking, UpdateWay,

@@ -22,11 +22,11 @@ use crate::{
     Gerdr,
     chrome::Dot,
     herdr::{self, Herdr},
-    menu::MenuAction,
+    ui::menu::MenuAction,
     sys::process::{self, Process},
     project_lock,
-    tasks::Task,
-    toast::Level,
+    ui::tasks::Task,
+    ui::toast::Level,
 };
 
 /// An agent paused: its pane in its project's herdr session, and what was

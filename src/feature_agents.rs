@@ -3423,9 +3423,9 @@ impl Gerdr {
         self.notify_feature(project, slug, pane, &summary);
         // The user's turn: yellow, as the rail and the card say it; its
         // button opens the file to review.
-        let review = crate::menu::MenuAction::ReviewDoc(project.to_owned(), slug.to_owned(), stage);
+        let review = crate::ui::menu::MenuAction::ReviewDoc(project.to_owned(), slug.to_owned(), stage);
         let button = Some(("Review".into(), review));
-        self.toast_with(summary, crate::toast::Level::Warning, button);
+        self.toast_with(summary, crate::ui::toast::Level::Warning, button);
     }
 
     /// Notify `summary` of feature `slug`, unless its agent's tab (`pane`)

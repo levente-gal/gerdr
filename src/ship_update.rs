@@ -5,7 +5,7 @@
 
 use crate::{
     Gerdr,
-    confirm::Then,
+    ui::confirm::Then,
     feature::{self, UpdateWay, ship},
     features::{Busy, Done, Job},
 };

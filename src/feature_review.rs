@@ -33,10 +33,10 @@ use crate::{
     feature_diff::{COMMENTS, decide_first},
     feature_fix::FixStart,
     features::{CardNote, Done, plural},
-    menu::MenuAction,
+    ui::menu::MenuAction,
     review,
-    text_field::TextField,
-    toast::Level,
+    ui::text_field::TextField,
+    ui::toast::Level,
 };
 
 /// The values the AI review prompt gets of `feature` besides the stage's

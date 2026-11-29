@@ -21,7 +21,7 @@ use smithay::{
     utils::{Logical, Point, Size},
 };
 
-use crate::menu::{MenuAction, MenuItem, MenuSpec};
+use crate::ui::menu::{MenuAction, MenuItem, MenuSpec};
 use crate::{
     Drag, Gerdr,
     chrome::{
@@ -39,8 +39,8 @@ use crate::{
         RepoItem, RepoRun, Repos, RunState,
     },
     review,
-    toast::Level,
-    tooltip::Tooltip,
+    ui::toast::Level,
+    ui::tooltip::Tooltip,
 };
 
 /// How many repositories a batch works in at once.
@@ -715,7 +715,7 @@ impl crate::repos::Repos {
 
     /// Say under the field why the panel's last ask wasn't done; in a toast
     /// when the panel is closed.
-    fn refuse(&mut self, ui: &mut crate::toast::Ui, why: &str) {
+    fn refuse(&mut self, ui: &mut crate::ui::toast::Ui, why: &str) {
         match self.panel.as_mut() {
             Some(panel) => panel.error = Some(why.to_owned()),
             None => ui.toast(why.to_owned(), Level::Warning),
@@ -745,7 +745,7 @@ impl crate::repos::Repos {
 
     /// A batch running in the background is done: told in a toast, as
     /// the result bar shows another.
-    fn background_finished(&mut self, ui: &mut crate::toast::Ui, id: u64) {
+    fn background_finished(&mut self, ui: &mut crate::ui::toast::Ui, id: u64) {
         let Some(at) = (self.background.iter()).position(|b| b.id == id && b.finished()) else {
             return;
         };
@@ -1556,7 +1556,7 @@ impl Gerdr {
             false => 0.0,
         };
         // The whole rows, as many as a page at most.
-        let steps = crate::scrolling::edge_steps(&mut self.mouse.repos_drag_edge, now, edge);
+        let steps = crate::ui::scrolling::edge_steps(&mut self.mouse.repos_drag_edge, now, edge);
         let (list, diff) = self.repos_page();
         let page = list.max(diff).max(1) as i64;
         if steps != 0 {
@@ -1839,7 +1839,7 @@ impl Gerdr {
     /// The wheel or the touchpad moved the list under the pointer: the
     /// branch menu's, the detail's, else the tree's. What is under the
     /// pointer is left as it was while it moves.
-    pub fn repos_scroll(&mut self, motion: crate::scroll::Motion) {
+    pub fn repos_scroll(&mut self, motion: crate::ui::scroll::Motion) {
         if self.doc_page_scroll(self.pointer().current_location(), motion) {
             return;
         }

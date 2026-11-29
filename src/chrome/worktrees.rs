@@ -18,7 +18,7 @@ use super::{
     small_font_size,
 };
 use crate::git::GitStatus;
-use crate::text_field::Line;
+use crate::ui::text_field::Line;
 use smithay::backend::renderer::element::memory::MemoryRenderBuffer;
 use smithay::utils::{Logical, Point, Rectangle, Size};
 

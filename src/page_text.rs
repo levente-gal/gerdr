@@ -13,7 +13,7 @@ use std::time::Instant;
 use crate::{
     Gerdr, chrome,
     chrome::{FeatureTabHit, TabArea, TabColumn, TextPick, TextSpot},
-    key_table::{self, Binding},
+    ui::key_table::{self, Binding},
     scrollback::Grain,
 };
 
@@ -323,7 +323,7 @@ impl Gerdr {
         let Some(panel) = self.features.panel.as_mut() else {
             return false;
         };
-        let by = crate::scrolling::edge_steps(&mut panel.pick_edge, now, edge);
+        let by = crate::ui::scrolling::edge_steps(&mut panel.pick_edge, now, edge);
         if by != 0 {
             let scroll = &mut panel.scroll[col];
             let to = (scroll.pos() + (by * i64::from(chrome::body_line())) as f64).clamp(0.0, room);
