@@ -39,7 +39,7 @@ use super::{
 use crate::{
     ChatRows, Gerdr, Pane, Workspace,
     agents::integrations::{ModelSwitch, PickedFor, caps},
-    ai_work::AgentKind,
+    ai_work::{AgentKind, locate::Homes},
     chrome::{self, CardHit, ChatHit, ChatLayout, ChatView, FieldSpot, WaitKey},
     panes::herdr::{AgentInfo, AgentSession, AgentStatus, Herdr, ProcessInfo},
     panes::prepare::{self, Step},
@@ -1608,6 +1608,15 @@ impl Gerdr {
     /// herdr's agents, after a round of them: a chat whose agent came or
     /// went shows or hides.
     pub(crate) fn chats_refresh(&mut self) {
+        // herdr and the hooks may name a side question's own conversation
+        // the pane's (see `with_live_session`).
+        for agent in &mut self.session.agents {
+            if let Some(sides) = self.chats.sides.get_mut(&agent.pane_id) {
+                btw::note_own(sides, agent.agent_session.as_ref());
+                btw::note_own(sides, self.chats.live.sessions.get(&agent.pane_id));
+                btw::main_of(sides, &mut agent.agent_session);
+            }
+        }
         let shown: HashSet<String> = (self.workspaces.iter().flat_map(|ws| &ws.tabs))
             .flat_map(|tab| &tab.panes)
             .filter(|p| self.chat_shown(p))
@@ -1675,13 +1684,32 @@ impl Gerdr {
             turn.note(agent.agent_status, now);
         }
         // Side questions asked before `/clear` or `/new` go with that session.
-        let sessions: Vec<(String, Option<AgentSession>)> = (self.session.agents.iter())
-            .map(|a| (a.pane_id.clone(), self.with_live_session(a).agent_session))
+        let agents: Vec<AgentInfo> = (self.session.agents.iter())
+            .map(|a| self.with_live_session(a))
             .collect();
+        let homes = Homes::here();
         let mut left = Vec::new();
         for (pane_id, sides) in &mut self.chats.sides {
-            let now = (sessions.iter()).find(|(id, _)| id == pane_id);
-            if btw::drop_left(sides, now.and_then(|(_, s)| s.as_ref())) {
+            let Some(agent) = agents.iter().find(|a| a.pane_id == *pane_id) else {
+                continue;
+            };
+            // Asked in a session with no chat, a side question's own that
+            // gerdr didn't follow, it is the next one's: a `/clear` leaves one.
+            if let (Some(now), Some(homes)) = (&agent.agent_session, &homes) {
+                for side in sides.iter_mut().filter(|s| !s.going()) {
+                    let Some(was) = side.session.clone().filter(|was| was != now) else {
+                        continue;
+                    };
+                    let asked_in = AgentInfo {
+                        agent_session: Some(was),
+                        ..agent.clone()
+                    };
+                    if super::source::find(&asked_in, homes).is_err() {
+                        side.session = Some(now.clone());
+                    }
+                }
+            }
+            if btw::drop_left(sides, agent.agent_session.as_ref()) {
                 left.push(pane_id.clone());
             }
         }
@@ -2282,7 +2310,9 @@ impl Gerdr {
         else {
             return;
         };
-        *slot = side;
+        // Its follower doesn't know the conversation it got.
+        let own = std::mem::take(&mut slot.own);
+        *slot = Side { own, ..side };
         self.chat_put_sides(&pane_id);
     }
 

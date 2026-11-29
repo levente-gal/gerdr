@@ -10147,13 +10147,17 @@ fn chat_view(i: usize) -> super::ChatView {
                 .to_vec(),
                 state: SideState::Answered,
                 session: None,
+                own: Vec::new(),
             };
             let asked = Side::new("and the most it waits?", u64::MAX);
             let sides = vec![answered.question.clone(), asked.question.clone()];
             // Wide: listed right of the column, the first under the
             // pointer; else behind their button.
             let (rect, hover) = match i {
-                32 => (super::Rect::new(v.rect.loc, (1400, v.rect.size.h).into()), Some(ChatHit::Side(0))),
+                32 => (
+                    super::Rect::new(v.rect.loc, (1400, v.rect.size.h).into()),
+                    Some(ChatHit::Side(0)),
+                ),
                 _ => (v.rect, None),
             };
             super::ChatView {

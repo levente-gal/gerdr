@@ -394,6 +394,10 @@ impl Gerdr {
         if let Some(heard) = live_session(&agent, self.chats.live.sessions.get(&agent.pane_id)) {
             agent.agent_session = Some(heard.clone());
         }
+        // Not a side question's own conversation, but the one it was asked in.
+        if let Some(sides) = self.chats.sides.get(&agent.pane_id) {
+            crate::chat::btw::main_of(sides, &mut agent.agent_session);
+        }
         agent
     }
 

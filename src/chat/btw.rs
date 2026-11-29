@@ -33,6 +33,10 @@ pub struct Side {
     /// The agent's session it was asked in, as gerdr knew it: a new one
     /// (`/clear`, `/new`, `/resume`) leaves it behind.
     pub session: Option<AgentSession>,
+    /// The conversation of its own the agent asked it in, which herdr and
+    /// the agent's hooks then name the pane's until its next turn
+    /// (Antigravity, 2026-11-29), as each names it: it stands for `session`.
+    pub own: Vec<AgentSession>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -54,6 +58,7 @@ impl Side {
             lines: Vec::new(),
             state: SideState::Asked,
             session: None,
+            own: Vec::new(),
         }
     }
 
@@ -284,10 +289,20 @@ impl Follow {
     }
 
     /// Whether `panel` is this question's: its row shows as much of it as
-    /// fits, cut with an ellipsis maybe.
+    /// fits, cut with an ellipsis maybe: at its end, or in its middle
+    /// (OpenCode's `Give a table ...Only the table.`).
     fn ours(&self, panel: &Panel) -> bool {
+        let all = words(&self.side.question);
         let shown = panel.question.trim_end_matches(['…', '.']).trim_end();
-        !shown.is_empty() && words(&self.side.question).starts_with(shown)
+        let middle = (panel
+            .question
+            .split_once("...")
+            .or_else(|| panel.question.split_once('…')))
+        .map(|(head, tail)| (head.trim_end(), tail.trim_start()))
+        .is_some_and(|(head, tail)| {
+            !head.is_empty() && all.starts_with(head) && all.ends_with(tail)
+        });
+        middle || (!shown.is_empty() && all.starts_with(shown))
     }
 
     /// The rows of `panel` past the question: a long one wraps onto them.
@@ -432,6 +447,28 @@ pub fn drop_left(sides: &mut Vec<Side>, now: Option<&AgentSession>) -> bool {
     sides.len() != before
 }
 
+/// Note `heard`, a session of the pane's agent as herdr or its hooks
+/// name it, as the own conversation of the side question going, unless it
+/// is the one that was asked in.
+pub fn note_own(sides: &mut [Side], heard: Option<&AgentSession>) {
+    let Some(now) = heard else {
+        return;
+    };
+    let going = (sides.iter_mut()).find(|s| s.going() && s.session.is_some());
+    if let Some(side) = going.filter(|s| s.session.as_ref() != Some(now) && !s.own.contains(now)) {
+        side.own.push(now.clone());
+    }
+}
+
+/// `heard`, put back as the session its side question was asked in when it
+/// is one's own conversation.
+pub fn main_of(sides: &[Side], heard: &mut Option<AgentSession>) {
+    let own = |s: &&Side| heard.as_ref().is_some_and(|now| s.own.contains(now));
+    if let Some(side) = sides.iter().find(own) {
+        *heard = side.session.clone();
+    }
+}
+
 /// Whether chat item `id` is a side question's card.
 pub fn is_side(id: &str) -> bool {
     id.starts_with(ID)
@@ -519,7 +556,8 @@ pub fn answer_md(lines: &[String]) -> String {
 }
 
 /// Row `line` of a table: as pipes (`| a | b |`) when it is one of its
-/// rows, drawn with pipes or a box's bars; none when it is a box's rule.
+/// rows, drawn with pipes or a box's bars, or with bars between its cells
+/// only (Antigravity's `a │ b`); none when it is a box's rule.
 fn table_row(line: &str) -> Option<Option<String>> {
     let line = line.trim();
     let rule = |c: char| "┌┬┐├┼┤└┴┘╞╪╡╔╦╗╠╬╣╚╩╝─━═╌┄ ".contains(c);
@@ -530,9 +568,17 @@ fn table_row(line: &str) -> Option<Option<String>> {
         return Some(None);
     }
     let bar = |c: char| "|│┃║".contains(c);
+    let piped = || {
+        line.chars()
+            .map(|c| if bar(c) { '|' } else { c })
+            .collect::<String>()
+    };
     let (first, last) = (line.chars().next()?, line.chars().last()?);
-    (line.chars().count() >= 2 && bar(first) && bar(last))
-        .then(|| Some(line.chars().map(|c| if bar(c) { '|' } else { c }).collect()))
+    if line.chars().count() >= 2 && bar(first) && bar(last) {
+        return Some(Some(piped()));
+    }
+    line.contains(['│', '┃', '║'])
+        .then(|| Some(format!("| {} |", piped())))
 }
 
 /// A table's screen rows as a markdown table: its rules gone, a
@@ -746,6 +792,39 @@ mod tests {
     }
 
     #[test]
+    fn a_side_questions_own_conversation_stands_for_the_one_it_was_asked_in() {
+        let session = |v: &str| {
+            Some(AgentSession {
+                source: "herdr".into(),
+                agent: "agy".into(),
+                kind: "id".into(),
+                value: v.into(),
+            })
+        };
+        let mut sides = vec![Side {
+            session: session("main"),
+            state: SideState::Answering,
+            ..Side::new("q", 1)
+        }];
+        // While it goes, herdr names its own conversation the pane's.
+        note_own(&mut sides, session("btw").as_ref());
+        note_own(&mut sides, session("main").as_ref());
+        assert_eq!(sides[0].own, vec![session("btw").unwrap()]);
+        // Answered, it still does until the next turn: no new session.
+        sides[0].state = SideState::Answered;
+        note_own(&mut sides, session("other").as_ref());
+        let mut heard = session("btw");
+        main_of(&sides, &mut heard);
+        assert_eq!(heard, session("main"));
+        assert!(!drop_left(&mut sides, heard.as_ref()));
+        // The next turn's, or a new one after `/clear`, is as heard.
+        let mut heard = session("new");
+        main_of(&sides, &mut heard);
+        assert_eq!(heard, session("new"));
+        assert!(drop_left(&mut sides, heard.as_ref()));
+    }
+
+    #[test]
     fn a_new_session_leaves_its_side_questions_behind() {
         let session = |v: &str| AgentSession {
             source: "herdr".into(),
@@ -881,6 +960,38 @@ mod tests {
     }
 
     #[test]
+    fn a_question_cut_in_its_middle_is_ours_and_its_box_table_a_table() {
+        // As OpenCode 2.3 drew it, 2026-11-29: a long question cut in its
+        // middle, the table's body rows ruled apart.
+        let screen = "                        /btw  Give a markdown table of 3 fruits ...uit, Color, Taste. Only the table.  esc
+     Hi!
+
+     Build · GPT-5.6    ┌──────────┬───────────┐
+                        │ Fruit    │ Color     │
+                        ├──────────┼───────────┤
+                        │ Apple    │ Red       │
+                        ├──────────┼───────────┤
+                        │ Grape    │ Purple    │
+  ┃                     └──────────┴───────────┘
+  ┃
+  ┃  Build · GPT-5.6    copy c  scroll j/k ↑/↓";
+        let question =
+            "Give a markdown table of 3 fruits with columns Fruit, Color, Taste. Only the table.";
+        let f = Follow::new(Side::new(question, 1), Instant::now());
+        let p = panel_of(AgentKind::OpenCode, &rows(screen)).expect("panel");
+        assert!(f.ours(&p));
+        let other = Follow::new(
+            Side::new("Give a markdown table of 3 cars", 1),
+            Instant::now(),
+        );
+        assert!(!other.ours(&p));
+        assert_eq!(
+            answer_md(&f.answer(&p)),
+            "| Fruit    | Color     |\n| --- | --- |\n| Apple    | Red       |\n| Grape    | Purple    |"
+        );
+    }
+
+    #[test]
     fn rows_the_agent_wrapped_are_joined_again() {
         let wrapped = lines(&[
             "On a clear day, the sky looks blue. Sunlight contains all colours, and",
@@ -945,6 +1056,23 @@ mod tests {
         ]);
         let md = answer_md(&rows);
         assert_eq!(md, "| Name | Size |\n| --- | --- |\n| a    | 1    |");
+        assert!(has_table(&md));
+    }
+
+    #[test]
+    fn a_table_with_bars_between_its_cells_only_is_a_table() {
+        // As Antigravity 1.5.20 drew it, 2026-11-29.
+        let rows = lines(&[
+            "Make           │ Country",
+            "───────────────┼──────────────",
+            "Toyota         │ Japan",
+            "Ford           │ United States",
+        ]);
+        let md = answer_md(&rows);
+        assert_eq!(
+            md,
+            "| Make           | Country |\n| --- | --- |\n| Toyota         | Japan |\n| Ford           | United States |"
+        );
         assert!(has_table(&md));
     }
 
