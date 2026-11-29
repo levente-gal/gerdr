@@ -1585,6 +1585,9 @@ pub(super) fn asked_now(
                 FindingState::Fixed => line("fixed", CheckTone::Ready),
                 FindingState::Kept => line("kept as it is", CheckTone::Note),
                 FindingState::Dismissed => line("dismissed", CheckTone::Note),
+                FindingState::Sent if found.fix_made() && found.kept => {
+                    line("kept as it is", CheckTone::Note)
+                }
                 FindingState::Sent if found.fix_made() => line("fix made", CheckTone::Ready),
                 FindingState::Sent if open => line(sent_now(round), CheckTone::Note),
                 FindingState::Sent => line("not marked made", CheckTone::Note),

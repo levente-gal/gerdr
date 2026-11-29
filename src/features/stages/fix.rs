@@ -780,6 +780,18 @@ impl Gerdr {
         {
             f.checks_due = true;
         }
+        // Every finding kept as it is: no code changed for a review to read.
+        if let Some(round) = feature.fix_round.as_ref()
+            && let Some(f) = self.feature_mut(project, slug)
+            && let Some(review) = f.review.as_mut()
+            && fix_round::settle_kept(review, round)
+        {
+            f.log(
+                feature::now(),
+                format!("Fix round {} kept every finding as it is", round.n),
+            );
+            self.feature_findings_changed(project, slug);
+        }
         self.end_fix_round(project, slug, false);
         self.probe_feature(project, slug);
         let title = &feature.title;

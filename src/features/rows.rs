@@ -1672,6 +1672,8 @@ pub(super) fn review_line(feature: &Feature, agent: Option<&str>) -> Option<Stri
         }
     } else if review.findings.is_empty() {
         "no findings".into()
+    } else if review.count(FindingState::Kept) > 0 {
+        "all findings fixed, kept or dismissed".into()
     } else {
         "all findings fixed or dismissed".into()
     })

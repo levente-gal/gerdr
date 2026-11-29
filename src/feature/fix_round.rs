@@ -851,6 +851,27 @@ pub fn mark_made(
     changed
 }
 
+/// The sent findings `round`'s items name, when its agent kept every one
+/// as it is: settled as kept, since no code changed for a review to read.
+/// Says whether it did; a round that changed anything waits for the
+/// review. By its items, as a round sent again keeps no ids.
+pub fn settle_kept(review: &mut AiReview, round: &FixRound) -> bool {
+    if round.stage != Stage::AiReview {
+        return false;
+    }
+    let sent = |f: &&mut super::review_import::Finding| {
+        f.state == FindingState::Sent && round.items.iter().any(|i| names(i, &f.id))
+    };
+    let mut those: Vec<_> = review.findings.iter_mut().filter(sent).collect();
+    if those.is_empty() || !those.iter().all(|f| f.made && f.kept) {
+        return false;
+    }
+    for f in &mut those {
+        f.state = FindingState::Kept;
+    }
+    true
+}
+
 /// Round `n`'s items of `items` the agent ticked in build log `log` with a
 /// note saying `Kept:`: it changed nothing for them, and says why.
 pub fn kept(log: &str, n: u32, items: &[String]) -> Vec<String> {
@@ -1533,6 +1554,16 @@ mod tests {
             ..round
         };
         assert!(!mark_made(&mut review, &other, &items, &[]));
+        // Every finding a round sent kept as it is: settled with no review.
+        let round = FixRound {
+            items: vec!["r1-3: a typo".into()],
+            ..other
+        };
+        (review.findings[2].made, review.findings[2].kept) = (true, false);
+        assert!(!settle_kept(&mut review, &round));
+        review.findings[2].kept = true;
+        assert!(settle_kept(&mut review, &round));
+        assert_eq!(review.findings[2].state, FindingState::Kept);
     }
 
     #[test]

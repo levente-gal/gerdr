@@ -814,9 +814,17 @@ impl Gerdr {
         if n == 0 {
             return self.ask_or(
                 format!("File the {} umbrella issue?", run.what().to_lowercase()),
-                "Its agent proposes nothing. The umbrella issue says what the run read, so the \
-                 next one starts after it."
-                    .to_owned(),
+                match run.kind {
+                    RunKind::Retro => {
+                        "Its agent proposes nothing. The umbrella issue says what \
+                                       the run read, so the next one starts after it."
+                    }
+                    RunKind::Architecture => {
+                        "Its agent proposes nothing. The next review falls \
+                                              due counted from the umbrella issue."
+                    }
+                }
+                .to_owned(),
                 None,
                 "File umbrella",
                 crate::ui::confirm::Then::FileRun(id),
@@ -945,10 +953,11 @@ impl Gerdr {
             None => {
                 self.doc_done(&run.project, "", DocFile::Proposal(id));
                 let under = umbrella.map_or(String::new(), |u| format!(" under {u}"));
-                self.toast(
-                    format!("Filed {}{under} for the team", run.filed.join(", ")),
-                    crate::ui::toast::Level::Success,
-                );
+                let text = match run.filed.is_empty() {
+                    true => format!("Filed the umbrella issue{under}: nothing was proposed"),
+                    false => format!("Filed {}{under} for the team", run.filed.join(", ")),
+                };
+                self.toast(text, crate::ui::toast::Level::Success);
             }
             Some(why) if run.filed.is_empty() => {
                 self.show_warning(format!("Couldn't file the proposals: {why}"))

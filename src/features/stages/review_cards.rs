@@ -693,6 +693,7 @@ fn finding_card(f: &ReviewFinding, multi: bool, w: &Words) -> FindingCard {
     let state = match f.state {
         FindingState::Open => "to decide".to_owned(),
         FindingState::Fix => w.wanted.to_owned(),
+        FindingState::Sent if f.made && f.kept => "kept as it is".to_owned(),
         FindingState::Sent => review_import::sent_word(f.made, false).to_owned(),
         FindingState::Fixed => "fixed".to_owned(),
         FindingState::Kept => "kept as it is".to_owned(),

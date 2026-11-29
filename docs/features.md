@@ -19,7 +19,7 @@ tab is pinned: it closes only with the workspace, at Ship or on Abandon.
 | Plan review | another agent checks the plan | the suggestions you took, in the final plan |
 | Build | an agent writes the code | every milestone ticked, committed |
 | Verify | gerdr runs the project's checks | every check passed |
-| AI review | another model reviews the diff | every finding fixed or dismissed |
+| AI review | another model reviews the diff | every finding fixed, kept or dismissed |
 | Code review | you read every changed file | the review approved |
 | Manual test | you try it | every acceptance criterion passed |
 | Ship | gerdr | pull requests opened, or the branch merged |
@@ -174,7 +174,8 @@ Once none is open, the fixes go to [fixes](#fixes). After Verify the
 reviewer runs again on what changed since, and a sent finding it doesn't
 raise again is fixed. One the Build agent left as it is, saying why in a
 `Kept:` note, is **kept as it is** instead: Fix sends it again, or Dismiss
-lets it go. Earlier rounds stay in the finding's history.
+lets it go. When a round keeps every finding it took, they are kept at once,
+with no review run: no code changed for one to read. Earlier rounds stay in the finding's history.
 
 The reviewer also says how dangerous the change is to merge: a one-way or
 two-way door, and how far it reaches. It shows as **Merge danger** on Code

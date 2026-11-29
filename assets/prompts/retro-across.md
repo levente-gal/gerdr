@@ -28,8 +28,10 @@ that keeps failing in Manual test. One feature's slip is not a pattern.
 
 Prefer, in this order, a proposal that a machine enforces:
 
-1. A test, lint rule, hook or `workflow.verify` check that fails on the
-   problem.
+1. A test, lint rule, hook or check script that fails on the
+   problem. gerdr's Verify runs the checks each member sets in their own
+   project settings (`workflow.verify`), never a file in the repository:
+   a proposal for one names the command, for each member to set.
 2. A fix to `GLOSSARY.md` or an ADR in `docs/adr/`, where a term or a
    decision was unclear.
 3. A line in the guidance files (`CLAUDE.md`, `AGENTS.md`), only for what
