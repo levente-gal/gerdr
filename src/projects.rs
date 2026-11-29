@@ -23,7 +23,7 @@ use crate::{
     desktop::shell_quote,
     herdr, home_dir,
     layout::SavedNode,
-    nav_history::{NavHistory, Visit},
+    nav::history::{NavHistory, Visit},
     repos::Grouping,
 };
 

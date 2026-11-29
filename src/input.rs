@@ -60,7 +60,7 @@ use crate::{
     overlay, project_menu, quit,
     ui::rename::RenameTarget,
     repos, restart, scrollback,
-    switcher::Target,
+    nav::switcher::Target,
     ui::text_field::{self, TextField},
     ui::toast::ToastHit,
     welcome, worktrees,

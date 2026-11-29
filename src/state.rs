@@ -175,7 +175,7 @@ pub struct Overlays {
     /// The context menu open, if one is.
     pub context_menu: Option<ContextMenu>,
     /// The switcher, while it is open.
-    pub switcher: Option<switcher::Switcher>,
+    pub switcher: Option<nav::switcher::Switcher>,
     /// The welcome screen, while it is shown.
     pub welcome: Option<welcome::Welcome>,
     /// The project menu, while it is open.
@@ -302,12 +302,12 @@ mod git_watch_tests {
 #[derive(Default)]
 pub struct Nav {
     /// The tabs shown, to go back and forward through.
-    pub history: nav_history::NavHistory<nav_history::Visit>,
+    pub history: nav::history::NavHistory<nav::history::Visit>,
     /// A step back or forward to a tab of another project, waiting for it
     /// to show (see `nav`).
     pub pending: Option<nav::PendingVisit>,
     /// The history as it was last put in the store (see `Gerdr::keep_nav`).
-    pub kept: Option<nav_history::NavHistory<nav_history::Visit>>,
+    pub kept: Option<nav::history::NavHistory<nav::history::Visit>>,
 }
 
 /// Apps kept across gerdr restarts (see `keep`).

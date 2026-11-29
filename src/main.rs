@@ -56,7 +56,6 @@ mod feature_workspace;
 mod features;
 mod file_tree;
 mod finding_dialog;
-mod frecency;
 mod git;
 mod git_identity;
 mod git_ops;
@@ -88,7 +87,6 @@ mod machines;
 mod machines_panel;
 mod manual_test;
 mod nav;
-mod nav_history;
 mod overlay;
 mod page_text;
 mod pane_control;
@@ -133,14 +131,11 @@ mod ship_undo;
 mod ship_update;
 mod shot_images;
 mod shot_viewer;
-mod sidebar;
 mod stage_lock;
 mod stage_models;
 mod state;
 mod stats_panel;
-mod switcher;
 mod sys;
-mod tab_strip;
 mod team;
 mod test_runs;
 mod text;
@@ -170,7 +165,7 @@ use chrome::{
     SIDEBAR_MAX_WIDTH, SIDEBAR_MIN_WIDTH, SIDEBAR_WIDTH, TabView, Theme, ThemeMode, WorkspaceView,
     at_text, from_text,
 };
-use frecency::Frecency;
+use nav::frecency::Frecency;
 use hooks::Hook;
 use layout::{Dir, Node, SavedLeaf, SavedNode, Side};
 use ui::menu::{ContextMenu, MenuAction, MenuSpec};
@@ -3839,7 +3834,7 @@ impl Gerdr {
             return;
         }
 
-        switcher::remember(&dir);
+        nav::switcher::remember(&dir);
         self.launcher
             .frecency
             .touch(&format!("folder:{}", dir.display()));
@@ -3873,7 +3868,7 @@ impl Gerdr {
     /// Open a new terminal workspace in `dir` (one full-height terminal) and show it.
     pub fn open_terminal(&mut self, dir: PathBuf) {
         let dir = dir.canonicalize().unwrap_or(dir);
-        switcher::remember(&dir);
+        nav::switcher::remember(&dir);
         let ws = self.new_workspace(dir, WorkspaceKind::Terminal);
         self.workspaces.push(ws);
         let w = self.workspaces.len() - 1;

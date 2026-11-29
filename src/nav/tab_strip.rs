@@ -13,7 +13,7 @@ use crate::{
     input::{BTN_LEFT, BTN_MIDDLE},
     layout::Dir,
     ui::menu::{MenuAction, MenuItem, MenuSpec},
-    nav_history::Visit,
+    nav::history::Visit,
     ui::rename::RenameTarget,
     ui::tooltip::Tooltip,
 };

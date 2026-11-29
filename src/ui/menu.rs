@@ -331,7 +331,7 @@ pub enum MenuAction {
     SwitchTab(usize, usize),
     /// Go back (`true`) or forward to tab `id`, as the back or forward
     /// button's menu lists it (see `nav_history`).
-    GoToVisited(crate::nav_history::Visit, bool),
+    GoToVisited(crate::nav::history::Visit, bool),
     /// Open the file stage `.2` of feature `.1` of project `.0` wrote, in its
     /// tab, to review it: a toast's button once it is ready.
     ReviewDoc(String, String, crate::feature::Stage),

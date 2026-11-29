@@ -12,7 +12,7 @@ use smithay::utils::{Logical, Point, Rectangle, Size};
 /// How much wider a menu is when its rows carry key hints.
 const MENU_HINT_ROOM: i32 = 80;
 /// How wide a menu holding a message is (the problems button's): its
-/// lines hold `crate::tab_strip`'s `PROBLEM_LINE` characters.
+/// lines hold `crate::nav::tab_strip`'s `PROBLEM_LINE` characters.
 const MENU_NOTE_WIDTH: i32 = 460;
 /// The gap between the menu and its anchor.
 const MENU_GAP: i32 = 2;

@@ -1878,7 +1878,7 @@ impl Gerdr {
     /// else there.
     pub(crate) fn pick_stage_model(&mut self, project: &str, slug: &str, stage: Stage) {
         if let Some(slot) = self.model_slot_of(project, slug, stage) {
-            let of = crate::switcher::ModelFor::Stage {
+            let of = crate::nav::switcher::ModelFor::Stage {
                 project: project.to_owned(),
                 slug: slug.to_owned(),
                 stage,
@@ -1898,7 +1898,7 @@ impl Gerdr {
     /// Alt+Shift+E). An agent gerdr can't start on one is said so.
     pub(crate) fn pick_stage_effort(&mut self, project: &str, slug: &str, stage: Stage) {
         if let Some(slot) = self.effort_slot_of(project, slug, stage) {
-            let of = crate::switcher::ModelFor::StageEffort {
+            let of = crate::nav::switcher::ModelFor::StageEffort {
                 project: project.to_owned(),
                 slug: slug.to_owned(),
                 stage,

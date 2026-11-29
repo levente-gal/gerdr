@@ -8,12 +8,18 @@
 //! gerdr starts. A project shown (gerdr starting, a switch) comes back on
 //! the latest of its tabs in the history, the one it was left on.
 
+pub(crate) mod frecency;
+pub(crate) mod history;
+pub(crate) mod sidebar;
+pub(crate) mod switcher;
+pub(crate) mod tab_strip;
+
 use std::time::{Duration, Instant};
 
 use crate::{
     Gerdr,
-    nav_history::{NavHistory, Visit},
-    tab_strip::visited_label,
+    nav::history::{NavHistory, Visit},
+    nav::tab_strip::visited_label,
 };
 
 /// How long a tab of another project gone to is waited for once that

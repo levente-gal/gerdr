@@ -423,7 +423,7 @@ pub enum TabHit {
     Inbox,
     /// The button listing what went wrong (see `crate::problems`).
     Problems,
-    /// The back button, to the tab shown before (see `crate::nav_history`).
+    /// The back button, to the tab shown before (see `crate::nav::history`).
     Back,
     /// The forward button, undoing a step back.
     Forward,
