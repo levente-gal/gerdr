@@ -4,7 +4,7 @@
 use super::*;
 use crate::feature::{
     agents::StageRun,
-    run::{Agent, Next},
+    run::{Agent, Next, Phase},
 };
 
 /// The repositories the feature tab lists, in order: those on the feature's
@@ -419,14 +419,11 @@ pub(super) fn rework(feature: &Feature, ctx: RowCtx) -> Option<Rework> {
         return None;
     }
     let run = feature.runs.get(&Stage::Build)?;
-    if run.unsent() {
-        return Some(if run.live() {
-            Rework::Waits
-        } else {
-            Rework::Closed
-        });
+    match run.phase() {
+        Phase::Prompt if run.live() => Some(Rework::Waits),
+        Phase::Prompt => Some(Rework::Closed),
+        _ => ctx.fixing.map(Rework::Runs),
     }
-    ctx.fixing.map(Rework::Runs)
 }
 
 /// The stage that sent work back to `feature`'s Build agent, while the flow

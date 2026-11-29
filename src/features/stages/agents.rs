@@ -548,17 +548,17 @@ pub(crate) fn gate_of(
             let since = f.runs.get(&stage)?.ready()?;
             Some((stage, since, GateKind::Review))
         }
-        Stage::Build => {
-            if let Some(blocked) = &f.runs.get(&stage)?.blocked() {
-                return Some((stage, blocked.at, GateKind::Blocked));
+        Stage::Build => match f.runs.get(&stage)?.phase() {
+            Phase::Blocked(blocked) => Some((stage, blocked.at, GateKind::Blocked)),
+            Phase::Milestone(stop) => {
+                let kind = GateKind::Milestone {
+                    done: stop.done,
+                    total: stop.total,
+                };
+                Some((stage, stop.at, kind))
             }
-            let stop = f.runs.get(&stage)?.stop()?;
-            let kind = GateKind::Milestone {
-                done: stop.done,
-                total: stop.total,
-            };
-            Some((stage, stop.at, kind))
-        }
+            _ => None,
+        },
         Stage::Verify => {
             let run = f.verify.as_ref()?;
             let since = run.finished.filter(|_| run.passed == Some(false))?;
@@ -1344,12 +1344,19 @@ pub(crate) fn agent_line(
         return format!("starting on {}", start.on);
     }
     if stage == Stage::Build {
-        // Its `ready` says Build was marked done: never a review.
-        if let Some(stop) = run.stop() {
-            return format!(
-                "your turn \u{b7} stopped after milestone {} of {}: let it go on",
-                stop.done, stop.total
-            );
+        // Its gate says Build was marked done: never a review.
+        match run.phase() {
+            Phase::Milestone(stop) => {
+                return format!(
+                    "your turn \u{b7} stopped after milestone {} of {}: let it go on",
+                    stop.done, stop.total
+                );
+            }
+            Phase::Blocked(blocked) => {
+                let why = blocked.why.trim_end_matches('.');
+                return format!("your turn \u{b7} blocked: {why}");
+            }
+            _ => {}
         }
         if watch.is_some_and(|w| w.checking.is_some()) {
             return "checking the code".into();
@@ -1485,18 +1492,17 @@ pub(crate) fn waits_on_you(run: &StageRun, stage: Stage, status: Option<AgentSta
     if !run.live() {
         return false;
     }
-    // Told something in its tab: it is at work, its prompt still to send.
-    if run.unsent() {
-        return status != Some(AgentStatus::Working);
-    }
-    if stage == Stage::Build && run.stop().is_some() {
-        return true;
-    }
-    match status {
-        Some(AgentStatus::Blocked) => true,
-        // Its file ready, or Build marked done, it waits on nothing.
-        Some(AgentStatus::Idle | AgentStatus::Done) => run.ready().is_none(),
-        _ => false,
+    match run.phase() {
+        // Told something in its tab: it is at work, its prompt still to send.
+        Phase::Prompt => status != Some(AgentStatus::Working),
+        Phase::Milestone(_) | Phase::Blocked(_) => stage == Stage::Build,
+        // Its file ready, or Build marked done, it waits on nothing but a
+        // question.
+        Phase::Gate { .. } => status == Some(AgentStatus::Blocked),
+        Phase::Work { .. } => matches!(
+            status,
+            Some(AgentStatus::Blocked | AgentStatus::Idle | AgentStatus::Done)
+        ),
     }
 }
 
@@ -3950,6 +3956,21 @@ mod tests {
         chat: false,
         nudged: true,
     };
+
+    #[test]
+    fn a_blocked_build_says_why_and_waits_on_you() {
+        let run = StageRun {
+            pane: Some("p1".into()),
+            phase: Phase::Blocked(feature::agents::Blocked {
+                why: "no such table.".into(),
+                at: 3,
+            }),
+            ..StageRun::default()
+        };
+        let line = agent_line(&run, Stage::Build, Some(AgentStatus::Idle), None, 9);
+        assert_eq!(line, "your turn \u{b7} blocked: no such table");
+        assert!(waits_on_you(&run, Stage::Build, Some(AgentStatus::Idle)));
+    }
 
     #[test]
     fn the_runs_the_watch_skips_are_swept_for_gone_tabs() {

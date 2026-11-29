@@ -1,6 +1,7 @@
 //! What the feature panel says: the state it draws from, card and stage lines, the rail.
 
 use super::*;
+use crate::feature::run::Phase;
 
 /// What the feature panel shows of a feature besides the feature itself.
 #[derive(Default)]
@@ -526,10 +527,10 @@ pub(super) fn current_line(feature: &Feature, stage: Stage, state: &LineState, n
         },
         Stage::Build if state.setup.is_some() => "setting up".into(),
         Stage::Build if failed_setup && run.is_none() => "setup failed".into(),
-        Stage::Build if run.is_some_and(|r| r.blocked().is_some()) => "blocked".into(),
-        Stage::Build => match run.and_then(|r| r.stop()) {
-            Some(stop) => format!("milestone {}/{}", stop.done, stop.total),
-            None => agent(),
+        Stage::Build => match run.map(feature::agents::StageRun::phase) {
+            Some(Phase::Blocked(_)) => "blocked".into(),
+            Some(Phase::Milestone(stop)) => format!("milestone {}/{}", stop.done, stop.total),
+            _ => agent(),
         },
         Stage::Verify if state.verify.is_some() => "running".into(),
         Stage::Verify => match &feature.verify {
