@@ -29,7 +29,7 @@ use crate::{
     },
     chrome::{self, StatsColumn, StatsFocus, StatsHit, StatsRow, StatsView},
     features::Done,
-    input::Overlay,
+    overlay::Overlay,
     panes::scrollback::{Scrollback, Source},
     sys::clock::ago,
     ui::key_table::{self, Binding, alias},
@@ -2100,6 +2100,20 @@ pub(crate) mod fixtures {
         panel.view = Some(Ok(detail(panel.scope.clone())));
         panel.settle(0, true, 10, NOW);
         panel
+    }
+}
+
+
+/// Its glue to the popup router (see `crate::overlay::Popup`).
+pub(crate) struct AiStatsPopup;
+
+impl crate::overlay::Popup for AiStatsPopup {
+    fn facts(&self) -> crate::overlay::Facts {
+        crate::overlay::Facts::panel("the AI work stats", crate::Action::AiStats, true)
+    }
+
+    fn is_open(&self, g: &crate::Gerdr) -> bool {
+        g.overlays.ai_stats.is_some()
     }
 }
 

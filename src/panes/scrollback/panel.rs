@@ -22,7 +22,8 @@ use crate::{
     ai_work::panel,
     chrome::{self, Rect, ScrollbackHit, ScrollbackRow, ScrollbackView, SearchPart},
     feature::{fix_round, setup, store},
-    input::{MULTI_CLICK, MULTI_CLICK_SLOP, Overlay},
+    input::{MULTI_CLICK, MULTI_CLICK_SLOP},
+    overlay::Overlay,
     panes::herdr,
     panes::scrollback::{self, Fit, Key, Outcome, Scrollback, Source},
     ui::key_table,
@@ -884,5 +885,18 @@ impl crate::state::Overlays {
         if let Some(viewer) = self.scrollback.as_mut() {
             viewer.release();
         }
+    }
+}
+
+/// Its glue to the popup router (see `crate::overlay::Popup`).
+pub(crate) struct ScrollbackPopup;
+
+impl crate::overlay::Popup for ScrollbackPopup {
+    fn facts(&self) -> crate::overlay::Facts {
+        crate::overlay::Facts::panel("the scrollback viewer", crate::Action::Scrollback, true)
+    }
+
+    fn is_open(&self, g: &crate::Gerdr) -> bool {
+        g.overlays.scrollback.is_some()
     }
 }

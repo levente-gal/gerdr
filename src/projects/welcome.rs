@@ -22,7 +22,7 @@ use smithay::{
 use crate::{
     Action, Gerdr,
     chrome::{self, ProjectRow, WelcomeHit, WelcomeView},
-    input::Overlay,
+    overlay::Overlay,
     panes::herdr,
     projects,
     projects::list::{self, scrolled},
@@ -686,6 +686,30 @@ fn welcome_hit(
         .to_f64()
         .contains(pos)
         .then_some(WelcomeHit::Button)
+}
+
+
+/// Its glue to the popup router (see `crate::overlay::Popup`).
+pub(crate) struct WelcomePopup;
+
+impl crate::overlay::Popup for WelcomePopup {
+    fn facts(&self) -> crate::overlay::Facts {
+        crate::overlay::Facts {
+            name: "the welcome screen",
+            class: crate::overlay::Class::Screen,
+            grabs: true,
+            keys: crate::overlay::Keys::WithPrefix,
+            over: crate::overlay::Over::GerdrOnly,
+            toggled_by: None,
+            outside: crate::overlay::Outside::Stay,
+            field: true,
+            all_buttons: false,
+        }
+    }
+
+    fn is_open(&self, g: &crate::Gerdr) -> bool {
+        g.overlays.welcome.is_some()
+    }
 }
 
 #[cfg(test)]

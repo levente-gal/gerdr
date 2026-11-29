@@ -2439,3 +2439,73 @@ mod tests {
         assert!(saved_said("Commands", false, true).ends_with("from the next run"));
     }
 }
+
+/// Its glue to the popup router (see `crate::overlay::Popup`).
+pub(crate) struct CommandsPopup;
+
+impl crate::overlay::Popup for CommandsPopup {
+    fn facts(&self) -> crate::overlay::Facts {
+        crate::overlay::Facts::dialog("the project commands dialog", true)
+    }
+
+    fn is_open(&self, g: &Gerdr) -> bool {
+        g.features.commands.is_some()
+    }
+
+    fn panel(&self, g: &Gerdr) -> Option<chrome::Rect> {
+        let dialog = g.features.commands.as_ref()?;
+        Some(chrome::commands_layout(&dialog.view(), g.output_size()).panel)
+    }
+
+    fn press(&self, g: &mut Gerdr, pos: Point<f64, Logical>, _button: u32) {
+        g.commands_click(pos);
+    }
+
+    fn control_at(&self, g: &Gerdr, pos: Point<f64, Logical>) -> bool {
+        g.commands_controls().iter().any(|r| r.to_f64().contains(pos))
+    }
+
+    fn hover(&self, g: &mut Gerdr, pos: Point<f64, Logical>) -> Option<crate::ui::tooltip::Tooltip> {
+        g.commands_hover(pos);
+        None
+    }
+
+    fn scroll(&self, g: &mut Gerdr, motion: Option<Motion>) {
+        if let Some(motion) = motion {
+            g.commands_scroll(motion);
+        }
+    }
+
+    fn key(
+        &self,
+        g: &mut Gerdr,
+        mods: &ModifiersState,
+        sym: Keysym,
+        typed: Keysym,
+    ) -> Option<crate::overlay::Later> {
+        let outcome = g.commands_key(mods, sym, typed)?;
+        Some(crate::overlay::later(move |g| g.apply_commands(outcome)))
+    }
+
+    fn close(&self, g: &mut Gerdr) {
+        g.apply_commands(CommandsOutcome::Close);
+    }
+
+    fn field_spot(&self, g: &Gerdr) -> Option<chrome::FieldSpot> {
+        chrome::commands_field(&g.commands_view()?, g.output_size(), g.scale())
+    }
+
+    fn field_mut<'g>(&self, g: &'g mut Gerdr) -> Option<&'g mut TextField> {
+        g.commands_field_mut()
+    }
+
+    fn field_line_at(
+        &self,
+        g: &Gerdr,
+        pos: Point<f64, Logical>,
+        held: bool,
+    ) -> Option<(chrome::FieldSpot, usize)> {
+        let (size, scale) = (g.output_size(), g.scale());
+        chrome::commands_field_at(&g.commands_view()?, size, scale, pos, held)
+    }
+}

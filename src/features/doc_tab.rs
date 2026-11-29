@@ -968,6 +968,23 @@ impl Gerdr {
     }
 }
 
+
+/// Its glue to the popup router (see `crate::overlay::Popup`).
+pub(crate) struct DocPopup;
+
+impl crate::overlay::Popup for DocPopup {
+    fn facts(&self) -> crate::overlay::Facts {
+        crate::overlay::Facts {
+            all_buttons: true,
+            ..crate::overlay::Facts::tab("the file's tab", true)
+        }
+    }
+
+    fn is_open(&self, g: &crate::Gerdr) -> bool {
+        g.review_tab().is_some() || g.inline_wd().is_some()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -206,3 +206,16 @@ impl Gerdr {
         }
     }
 }
+
+/// Its glue to the popup router (see `crate::overlay::Popup`).
+pub(crate) struct ShotViewerPopup;
+
+impl crate::overlay::Popup for ShotViewerPopup {
+    fn facts(&self) -> crate::overlay::Facts {
+        crate::overlay::Facts::dialog("the screenshot viewer", false)
+    }
+
+    fn is_open(&self, g: &crate::Gerdr) -> bool {
+        g.overlays.shot_viewer.is_some()
+    }
+}

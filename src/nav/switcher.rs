@@ -50,7 +50,7 @@ use crate::{
     features::stages::agents::ModelSlot,
     features::stages::models::{Offer, Reading},
     git, home_dir,
-    input::Overlay,
+    overlay::Overlay,
     panes::app_icons::AppIcon,
     panes::desktop,
     panes::launch::{self, Place},
@@ -1793,11 +1793,11 @@ impl Gerdr {
         // A key hint: its key, pressed.
         if let Some(view) = self.overlays.switcher_view() {
             let layout = chrome::switcher_geometry(&view, self.content_rect());
-            if let (Some(i), Some(switcher)) = (
+            if let (Some(i), Some(_)) = (
                 chrome::switcher_hint(&view, &layout, pos),
                 &self.overlays.switcher,
             ) {
-                let into = Overlay::Switcher(switcher.serial);
+                let into = Overlay::Switcher;
                 return self.press_hint(into, &view.hints[i].0, pos);
             }
         }
@@ -2285,6 +2285,20 @@ pub fn remember(dir: &Path) {
     std::thread::spawn(move || {
         let _ = cmd.status();
     });
+}
+
+
+/// Its glue to the popup router (see `crate::overlay::Popup`).
+pub(crate) struct SwitcherPopup;
+
+impl crate::overlay::Popup for SwitcherPopup {
+    fn facts(&self) -> crate::overlay::Facts {
+        crate::overlay::Facts::panel("the switcher", crate::Action::Switcher, true)
+    }
+
+    fn is_open(&self, g: &crate::Gerdr) -> bool {
+        g.overlays.switcher.is_some()
+    }
 }
 
 #[cfg(test)]

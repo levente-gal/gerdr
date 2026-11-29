@@ -1113,6 +1113,20 @@ fn button_at(layout: &chrome::ConfirmLayout, pos: Point<f64, Logical>) -> Option
         .position(|rect| rect.to_f64().contains(pos))
 }
 
+
+/// Its glue to the popup router (see `crate::overlay::Popup`).
+pub(crate) struct ConfirmPopup;
+
+impl crate::overlay::Popup for ConfirmPopup {
+    fn facts(&self) -> crate::overlay::Facts {
+        crate::overlay::Facts::dialog("the dialog", false)
+    }
+
+    fn is_open(&self, g: &crate::Gerdr) -> bool {
+        g.overlays.confirm.is_some()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -846,6 +846,9 @@ impl Chrome {
                         painter.criteria_strip(view, scale, theme.palette())
                     }));
                 }
+                // A name being typed is drawn where it is, by the sidebar or
+                // the tab strip; a chat by its pane.
+                Kind::Rename | Kind::Chat => {}
                 // The switcher at the top of the app area.
                 Kind::Switcher => parts.extend(self.switcher.parts(
                     view.switcher.take(),

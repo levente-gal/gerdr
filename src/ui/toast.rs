@@ -479,3 +479,58 @@ mod tests {
         assert!(ids.windows(2).all(|w| w[0] < w[1]));
     }
 }
+
+impl Gerdr {
+    /// Whether a toast staying is at `pos`.
+    pub fn toast_at(&self, pos: Point<f64, Logical>) -> bool {
+        let views = self.toast_views();
+        let layouts = chrome::toast_layout(&views, self.toast_rect());
+        layouts
+            .iter()
+            .zip(&views)
+            .any(|(layout, view)| !view.leaving && layout.panel.to_f64().contains(pos))
+    }
+}
+
+/// Its glue to the popup router (see `crate::overlay::Popup`): the toasts
+/// take only what lands on them.
+pub(crate) struct ToastsPopup;
+
+impl crate::overlay::Popup for ToastsPopup {
+    fn facts(&self) -> crate::overlay::Facts {
+        crate::overlay::Facts::passive("the notices")
+    }
+
+    fn is_open(&self, g: &Gerdr) -> bool {
+        let now = Instant::now();
+        g.toasts.iter().any(|toast| now < toast.until)
+    }
+
+    fn covers(&self, g: &Gerdr, pos: Point<f64, Logical>) -> bool {
+        g.toast_at(pos)
+    }
+
+    /// A click on a toast dismisses it, on its button does what the button
+    /// says.
+    fn press(&self, g: &mut Gerdr, pos: Point<f64, Logical>, _button: u32) {
+        if let Some(ToastHit::Action(action)) = g.toast_press(pos) {
+            g.menu_action(action);
+        }
+    }
+
+    fn control_at(&self, _g: &Gerdr, _pos: Point<f64, Logical>) -> bool {
+        true
+    }
+
+    /// The toast under the pointer waits there; the others go on.
+    fn hover(&self, g: &mut Gerdr, pos: Point<f64, Logical>) -> Option<crate::ui::tooltip::Tooltip> {
+        g.toast_hover(Some(pos));
+        None
+    }
+
+    fn unhover(&self, g: &mut Gerdr) {
+        if !g.toasts.is_empty() {
+            g.toast_hover(None);
+        }
+    }
+}

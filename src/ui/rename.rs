@@ -158,3 +158,26 @@ impl Gerdr {
         }
     }
 }
+
+/// Its glue to the popup router (see `crate::overlay::Popup`).
+pub(crate) struct RenamePopup;
+
+impl crate::overlay::Popup for RenamePopup {
+    fn facts(&self) -> crate::overlay::Facts {
+        crate::overlay::Facts {
+            name: "the name being typed",
+            class: crate::overlay::Class::Inline,
+            grabs: false,
+            keys: crate::overlay::Keys::All,
+            over: crate::overlay::Over::Nothing,
+            toggled_by: None,
+            outside: crate::overlay::Outside::CloseAndPass,
+            field: true,
+            all_buttons: false,
+        }
+    }
+
+    fn is_open(&self, g: &crate::Gerdr) -> bool {
+        g.overlays.rename.is_some()
+    }
+}

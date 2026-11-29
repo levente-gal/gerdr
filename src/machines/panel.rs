@@ -1850,7 +1850,7 @@ impl Gerdr {
             }
             Some(MachinesHit::Hint(i)) => {
                 if let Some((keys, _)) = view.hints.get(i) {
-                    self.press_hint(crate::input::Overlay::MachinesPanel, keys, pos);
+                    self.press_hint(crate::overlay::Overlay::Machines, keys, pos);
                 }
                 None
             }
@@ -1972,6 +1972,20 @@ impl Gerdr {
         (self.machines_panel_view()).map_or_else(Vec::new, |v| {
             chrome::machines_layout(&v, self.output_size()).controls()
         })
+    }
+}
+
+
+/// Its glue to the popup router (see `crate::overlay::Popup`).
+pub(crate) struct MachinesPopup;
+
+impl crate::overlay::Popup for MachinesPopup {
+    fn facts(&self) -> crate::overlay::Facts {
+        crate::overlay::Facts::panel("the machines panel", crate::Action::Machines, true)
+    }
+
+    fn is_open(&self, g: &crate::Gerdr) -> bool {
+        g.overlays.machines_panel.is_some()
     }
 }
 

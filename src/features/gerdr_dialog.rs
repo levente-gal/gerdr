@@ -814,3 +814,16 @@ impl Gerdr {
         self.features.new_feature_view(&self.projects)
     }
 }
+
+/// Its glue to the popup router (see `crate::overlay::Popup`).
+pub(crate) struct NewFeaturePopup;
+
+impl crate::overlay::Popup for NewFeaturePopup {
+    fn facts(&self) -> crate::overlay::Facts {
+        crate::overlay::Facts::dialog("the new feature dialog", true)
+    }
+
+    fn is_open(&self, g: &crate::Gerdr) -> bool {
+        g.features.dialog.is_some()
+    }
+}

@@ -805,6 +805,30 @@ impl Gerdr {
     }
 }
 
+
+/// Its glue to the popup router (see `crate::overlay::Popup`).
+pub(crate) struct MenuPopup;
+
+impl crate::overlay::Popup for MenuPopup {
+    fn facts(&self) -> crate::overlay::Facts {
+        crate::overlay::Facts {
+            name: "the menu",
+            class: crate::overlay::Class::Menu,
+            grabs: false,
+            keys: crate::overlay::Keys::Menu,
+            over: crate::overlay::Over::Nothing,
+            toggled_by: None,
+            outside: crate::overlay::Outside::Close,
+            field: false,
+            all_buttons: true,
+        }
+    }
+
+    fn is_open(&self, g: &crate::Gerdr) -> bool {
+        g.overlays.context_menu.is_some()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{ContextMenu, MenuAction, MenuItem, MenuSpec};

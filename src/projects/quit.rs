@@ -461,6 +461,20 @@ fn quit_hit(layout: &chrome::QuitLayout, pos: Point<f64, Logical>) -> Option<Qui
         .map(QuitHit::Row)
 }
 
+
+/// Its glue to the popup router (see `crate::overlay::Popup`).
+pub(crate) struct QuitPopup;
+
+impl crate::overlay::Popup for QuitPopup {
+    fn facts(&self) -> crate::overlay::Facts {
+        crate::overlay::Facts::dialog("the quit dialog", false)
+    }
+
+    fn is_open(&self, g: &crate::Gerdr) -> bool {
+        g.overlays.quit.is_some()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

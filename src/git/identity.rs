@@ -422,6 +422,20 @@ impl Gerdr {
     }
 }
 
+
+/// Its glue to the popup router (see `crate::overlay::Popup`).
+pub(crate) struct IdentityPopup;
+
+impl crate::overlay::Popup for IdentityPopup {
+    fn facts(&self) -> crate::overlay::Facts {
+        crate::overlay::Facts::dialog("the name and email dialog", true)
+    }
+
+    fn is_open(&self, g: &crate::Gerdr) -> bool {
+        g.repos.identity.is_some()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

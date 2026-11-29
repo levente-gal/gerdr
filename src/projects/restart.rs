@@ -543,6 +543,20 @@ fn restart_hit(
         .map(|slot| RestartHit::Row(top + slot))
 }
 
+
+/// Its glue to the popup router (see `crate::overlay::Popup`).
+pub(crate) struct RestartPopup;
+
+impl crate::overlay::Popup for RestartPopup {
+    fn facts(&self) -> crate::overlay::Facts {
+        crate::overlay::Facts::dialog("the restart dialog", false)
+    }
+
+    fn is_open(&self, g: &crate::Gerdr) -> bool {
+        g.overlays.restart.is_some()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

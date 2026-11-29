@@ -53,24 +53,11 @@ use smithay::{
 use crate::{
     Action, Drag, Gerdr, REORDER_START, REPEAT_DELAY, REPEAT_RATE, Reorder, Reorderable,
     chrome::{self, BarHit, FieldSpot, HelpHit},
-    git::repos,
-    git::worktrees,
-    git::worktrees::checkout,
-    inbox,
-    nav::switcher::Target,
     overlay,
-    panes::launch::Place,
     panes::layout::Dir,
-    panes::scrollback,
-    projects::menu,
-    projects::quit,
-    projects::restart,
-    projects::welcome,
-    ui::confirm,
     ui::menu::MenuAction,
     ui::rename::RenameTarget,
     ui::text_field::{self, TextField},
-    ui::toast::ToastHit,
 };
 
 /// What a press or the pointer lands on in gerdr's own chrome, as far as
@@ -140,164 +127,6 @@ fn after_prefix(
         return (alone, keymap.action(mods, sym));
     }
     (*mods, keymap.action(mods, sym))
-}
-
-/// What a key gerdr kept from the apps does, once the keyboard is free again.
-enum Intercepted {
-    Action(Action),
-    /// The switcher picked this, to launch in that place if it is an app.
-    Switch(Target, Place),
-    /// The welcome screen asked for this.
-    Welcome(welcome::Outcome),
-    /// The project menu asked for this.
-    ProjectMenu(menu::Outcome),
-    /// The quit dialog asked for this.
-    Quit(quit::Outcome),
-    /// The restart dialog asked for this.
-    Restart(restart::Outcome),
-    /// The checkout dialog asked for this.
-    Checkout(checkout::Outcome),
-    /// The confirm dialog asked for this.
-    Confirm(confirm::Outcome),
-    /// The worktrees popup asked for this.
-    Worktrees(worktrees::Outcome),
-    /// The repositories panel asked for this.
-    Repos(repos::Outcome),
-    /// The inbox panel asked for this.
-    Inbox(inbox::Outcome),
-    /// The scrollback viewer asked for this.
-    Scrollback(scrollback::Outcome),
-    /// The stats panel on the AI work asked for this.
-    AiStats(crate::ai_work::panel::Outcome),
-    /// The switcher's key, pressed after the prefix over it, closes it.
-    CloseSwitcher,
-    /// The tasks panel asked for this.
-    Tasks(crate::ui::tasks::Outcome),
-    /// The machines panel asked for this.
-    Machines(crate::machines::panel::Outcome),
-    /// The new feature dialog asked for this.
-    NewFeature(crate::features::DialogOutcome),
-    FindingDialog(crate::features::stages::finding_dialog::FindingDialogOutcome),
-    /// The name and email dialog asked for this.
-    Identity(crate::git::identity::IdentityOutcome),
-    /// The dialog connecting a machine asked for this.
-    Machine(crate::machines::MachineOutcome),
-    /// The project commands dialog asked for this.
-    Commands(crate::projects::commands::CommandsOutcome),
-    /// The feature panel asked for this.
-    Features(crate::features::PanelOutcome),
-}
-
-/// An overlay with text fields, which takes pastes (see `text_field`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Overlay {
-    Welcome,
-    ProjectMenu,
-    Worktrees,
-    Repos,
-    Inbox,
-    /// The stats panel on the AI work, with its search.
-    AiStats,
-    /// The scrollback viewer, whose search has a field.
-    Scrollback,
-    /// The switcher of this serial: not one opened after it.
-    Switcher(u64),
-    /// The background tasks, which has no field: only its key hints come
-    /// this way.
-    Tasks,
-    /// The machines panel, with its edit form's two fields.
-    MachinesPanel,
-    /// The new feature dialog, with its title field.
-    NewFeature,
-    FindingDialog,
-    /// The name and email dialog, with its two fields.
-    Identity,
-    /// The dialog connecting a machine, with its two fields.
-    Machine,
-    /// The project commands dialog, with a field per repository.
-    Commands,
-    /// The feature tab: its key hints come this way, and what is typed into
-    /// a criterion's note while one is written.
-    Features,
-    /// The criteria strip over a sandbox's app, once given the keys: what is
-    /// typed into the note being written there.
-    Criteria,
-    /// The focused pane's chat (see `crate::chat`), with its reply box.
-    Chat,
-}
-
-/// Whether `action`, picked with the prefix, works over the welcome screen:
-/// only what acts on gerdr itself rather than on the project behind (the
-/// welcome screen is already open).
-fn over_welcome(action: &Action) -> bool {
-    matches!(action, Action::ToggleTheme | Action::Quit)
-}
-
-/// Whether `action`, picked with the prefix, works over a panel: what acts
-/// on gerdr itself, the help, and the keys of the panels that open over
-/// the others (or in their place). The key that opened a panel closes it
-/// (see `Overlay::toggled_by`).
-fn over_panel(action: &Action) -> bool {
-    matches!(
-        action,
-        Action::ToggleTheme
-            | Action::Quit
-            | Action::Shortcuts
-            | Action::Projects
-            | Action::Inbox
-            | Action::AiStats
-            | Action::Tasks
-            | Action::Machines
-            | Action::Features
-            | Action::Repos
-            | Action::Worktrees
-    )
-}
-
-/// Whether `action`, picked with the prefix, works over open `over`.
-pub(crate) fn works_over(over: overlay::Overlay, action: &Action) -> bool {
-    match over {
-        overlay::Overlay::Welcome => over_welcome(action),
-        // A dialog asks first: nothing else goes on over it.
-        o if o.is_dialog() => false,
-        // The feature panel and a file's tab are tabs: every key works there,
-        // as over the app the criteria strip is on.
-        overlay::Overlay::Features | overlay::Overlay::Doc | overlay::Overlay::Criteria => true,
-        _ => over_panel(action),
-    }
-}
-
-/// Whether `action` opens one of the panels.
-fn opens_panel(action: &Action) -> bool {
-    matches!(
-        action,
-        Action::Projects
-            | Action::Inbox
-            | Action::AiStats
-            | Action::Repos
-            | Action::Worktrees
-            | Action::Switcher
-            | Action::Scrollback
-            | Action::Features
-            | Action::Machines
-    )
-}
-
-/// What closes panel `over`, as its own Esc would.
-fn closing(over: overlay::Overlay) -> Option<Intercepted> {
-    use crate::overlay::Overlay as O;
-    Some(match over {
-        O::ProjectMenu => Intercepted::ProjectMenu(menu::Outcome::Closed),
-        O::Worktrees => Intercepted::Worktrees(worktrees::Outcome::Close),
-        O::Repos => Intercepted::Repos(repos::Outcome::Close),
-        O::Inbox => Intercepted::Inbox(inbox::Outcome::Close),
-        O::AiStats => Intercepted::AiStats(crate::ai_work::panel::Outcome::Close),
-        O::Scrollback => Intercepted::Scrollback(scrollback::Outcome::Close),
-        O::Switcher => Intercepted::CloseSwitcher,
-        O::Tasks => Intercepted::Tasks(crate::ui::tasks::Outcome::Close),
-        O::Machines => Intercepted::Machines(crate::machines::panel::Outcome::Close),
-        _ => return None,
-    })
 }
 
 /// How a notice names the key pressed with `mods` held, like "Shift+Q"
@@ -385,93 +214,62 @@ impl Gerdr {
                             return FilterResult::Forward;
                         }
                         let top = state.key_overlay();
+                        let keys = top.map(|o| o.facts().keys);
                         // A key moves what an overlay shows from under
                         // its tooltip.
                         if state.grabbing_overlay().is_some() {
                             state.hover.tooltip.hide();
                             state.hover.drop_agent_strip();
                         }
-                        // A dialog takes every key.
-                        if let Some(dialog) = top.filter(|o| o.is_dialog()) {
+                        // The popup with every key (a dialog, a name being
+                        // typed) takes the prefix too, and a paste if it
+                        // has a field.
+                        if let Some(o) = top.filter(|_| keys == Some(overlay::Keys::All)) {
                             state.key_state.suppressed_keys.push(code);
-                            // The dialogs with fields take pastes, and
-                            // repeat what they take while held.
-                            let fielded = match dialog {
-                                overlay::Overlay::NewFeature => Some(Overlay::NewFeature),
-                                overlay::Overlay::FindingDialog => Some(Overlay::FindingDialog),
-                                overlay::Overlay::GitIdentity => Some(Overlay::Identity),
-                                overlay::Overlay::ConnectMachine => Some(Overlay::Machine),
-                                overlay::Overlay::ProjectCommands => Some(Overlay::Commands),
-                                _ => None,
-                            };
-                            if let Some(into) = fielded {
-                                state.key_state.prefix_armed = false;
-                                if text_field::is_paste(mods, sym) {
-                                    state.paste_clipboard(into);
-                                    return FilterResult::Intercept(None);
-                                }
-                                let typed = handle.modified_sym();
-                                text_field::took_key();
-                                let out = state.overlay_key(into, mods, sym, typed);
-                                let took = text_field::took_key();
-                                state.repeat_key(code, *mods, sym, typed, took);
-                                return FilterResult::Intercept(out);
+                            state.key_state.prefix_armed = false;
+                            if text_field::is_paste(mods, sym) && o.glue().takes_paste(state) {
+                                state.paste_clipboard();
+                                return FilterResult::Intercept(None);
                             }
-                            let out = state.dialog_key(dialog, mods, sym);
-                            return FilterResult::Intercept(out);
-                        }
-                        // A name being typed takes every key, repeating
-                        // what its field takes while held.
-                        if state.overlays.rename.is_some() {
-                            state.key_state.suppressed_keys.push(code);
                             let typed = handle.modified_sym();
-                            text_field::took_key();
-                            state.rename_key(mods, sym, typed);
-                            let took = text_field::took_key();
-                            state.repeat_key(code, *mods, sym, typed, took);
-                            return FilterResult::Intercept(None);
+                            return FilterResult::Intercept(state.held_key(code, mods, sym, typed));
                         }
                         // The menu takes every key (see `menu_key`): what
                         // isn't one of its own closes it and goes nowhere
                         // else, neither to a panel under it nor to an app.
                         // Only the prefix, or the key after it, closes it and
                         // goes on, to be armed or to pick an action.
-                        if top == Some(overlay::Overlay::ContextMenu) {
+                        if let Some(o) = top.filter(|_| keys == Some(overlay::Keys::Menu)) {
                             if state.key_state.prefix_armed
                                 || state.key_state.keymap.is_prefix(mods, sym)
                             {
-                                state.close_menu();
+                                o.glue().close(state);
                             } else {
-                                state.menu_key(sym);
                                 state.key_state.suppressed_keys.push(code);
-                                return FilterResult::Intercept(None);
+                                let typed = handle.modified_sym();
+                                return FilterResult::Intercept(state.popup_key(mods, sym, typed));
                             }
                         }
-                        // A paste into an overlay's text field: the
+                        // A paste into a popup's text field: the
                         // clipboard's text comes back as a key for it.
                         if !state.key_state.prefix_armed
                             && text_field::is_paste(mods, sym)
                             && !state.doc_cycles(mods, sym)
-                            && let Some(overlay) = state.text_overlay().filter(|o| {
-                                *o != Overlay::Scrollback
-                                    || state
-                                        .overlays
-                                        .scrollback
-                                        .as_ref()
-                                        .is_some_and(|s| s.find_focused())
-                            })
+                            && let Some(o) = state.key_overlay()
+                            && o.glue().takes_paste(state)
                         {
                             state.key_state.suppressed_keys.push(code);
-                            state.paste_clipboard(overlay);
+                            state.paste_clipboard();
                             return FilterResult::Intercept(None);
                         }
-                        // The welcome screen and the panels take every key,
-                        // repeating what their fields take while held. The
-                        // prefix works there too, for what acts on gerdr
-                        // itself rather than on what is behind (see
-                        // `works_over`), and the key that opened a panel
-                        // closes it.
-                        if let Some(top) = state.key_overlay() {
+                        // The welcome screen, the panels and the tabs take
+                        // every key, repeating what their fields take while
+                        // held. The prefix works there too, for what the
+                        // popup lets it (see `Facts::works_over`), and the
+                        // key that opened a panel closes it.
+                        if let Some(top) = state.key_overlay()
+                            && top.facts().keys == overlay::Keys::WithPrefix
+                        {
                             state.key_state.suppressed_keys.push(code);
                             if state.key_state.prefix_armed {
                                 state.key_state.prefix_armed = false;
@@ -484,13 +282,7 @@ impl Gerdr {
                                 return FilterResult::Intercept(None);
                             }
                             let typed = handle.modified_sym();
-                            text_field::took_key();
-                            let out = state
-                                .text_overlay()
-                                .and_then(|into| state.overlay_key(into, mods, sym, typed));
-                            let took = text_field::took_key();
-                            state.repeat_key(code, *mods, sym, typed, took);
-                            return FilterResult::Intercept(out);
+                            return FilterResult::Intercept(state.held_key(code, mods, sym, typed));
                         }
                         if state.key_state.prefix_armed {
                             state.key_state.prefix_armed = false;
@@ -507,17 +299,17 @@ impl Gerdr {
                             state.key_state.suppressed_keys.push(code);
                             return FilterResult::Intercept(None);
                         }
-                        // A pane shown as a chat has the keys, not its
-                        // window, repeating what its reply box takes.
-                        if state.text_overlay() == Some(Overlay::Chat) {
+                        // What takes the keys after the prefix (a pane shown
+                        // as a chat) has them, not its window, repeating what
+                        // its field takes.
+                        if state
+                            .key_overlay()
+                            .is_some_and(|o| o.facts().keys == overlay::Keys::AfterPrefix)
+                        {
                             state.key_state.suppressed_keys.push(code);
                             state.hover.tooltip.hide();
                             let typed = handle.modified_sym();
-                            text_field::took_key();
-                            let out = state.overlay_key(Overlay::Chat, mods, sym, typed);
-                            let took = text_field::took_key();
-                            state.repeat_key(code, *mods, sym, typed, took);
-                            return FilterResult::Intercept(out);
+                            return FilterResult::Intercept(state.held_key(code, mods, sym, typed));
                         }
                         // Esc takes down the tooltip and the pinned help,
                         // and still goes on to the app: it may be what
@@ -534,8 +326,8 @@ impl Gerdr {
                         FilterResult::Forward
                     },
                 );
-                if let Some(Some(intercepted)) = action {
-                    self.apply_intercepted(intercepted);
+                if let Some(Some(later)) = action {
+                    later(self);
                 }
                 self.copy_from_field();
             }
@@ -612,9 +404,7 @@ impl Gerdr {
                 {
                     self.hover.tooltip.hide();
                     self.chrome.drop_tooltip();
-                    if self.overlays.rename.is_some() {
-                        self.commit_rename();
-                    }
+                    self.close_passed(location, None);
                     return;
                 }
                 // A press while a list is flung stops it where it is, and
@@ -647,19 +437,10 @@ impl Gerdr {
             InputEvent::PointerAxis { event, .. } => {
                 let motion = self.scroll_motion::<I>(&event);
                 let at = self.overlay_at(self.mouse.pos);
-                // The wheel over an open context menu leaves it be; off
-                // it, the wheel closes it, as a press outside would, and
-                // scrolls nothing.
-                if at == Some(overlay::Overlay::ContextMenu) {
-                    let over_menu = self
-                        .overlays
-                        .context_menu
-                        .as_ref()
-                        .is_some_and(|menu| menu.layout().0.to_f64().contains(self.mouse.pos));
-                    if !over_menu {
-                        self.close_menu();
-                    }
-                    return;
+                // The wheel over the menu goes to it (off it, it closes
+                // the menu, as a press outside would, and scrolls nothing).
+                if let Some(menu) = at.filter(|o| o.facts().class == overlay::Class::Menu) {
+                    return self.overlay_scroll(menu, motion);
                 }
                 // Over a field holding more rows than it shows, its rows
                 // move, not the page it is on.
@@ -667,26 +448,15 @@ impl Gerdr {
                     return;
                 }
                 // Nothing scrolls behind an overlay; what the one on top
-                // lists moves instead (see `overlay_scroll`), if it lists
-                // anything.
-                // A file's preview beside its review scrolls itself.
-                if let Some(top) = self.grabbing_overlay() {
-                    if let Some(motion) = motion {
-                        self.overlay_scroll(top, motion);
-                    }
-                    return;
+                // lists moves instead, if it lists anything: the one that
+                // grabs, else the one at the pointer (the feature panel's
+                // tab moves its repositories, a file's tab its review; a
+                // toast or the help, nothing).
+                if let Some(top) = self.grabbing_overlay().or(at) {
+                    return self.overlay_scroll(top, motion);
                 }
-                // Over the feature panel's tab, its repositories move;
-                // over a file's tab, its review.
-                if let Some(tab @ (overlay::Overlay::Features | overlay::Overlay::Doc)) = at {
-                    if let Some(motion) = motion {
-                        self.overlay_scroll(tab, motion);
-                    }
-                    return;
-                }
-                // Over a toast, the help panel or the footer, nothing
-                // moves.
-                if at.is_some() || self.on_footer(self.mouse.pos) {
+                // Over the footer, nothing moves.
+                if self.on_footer(self.mouse.pos) {
                     return;
                 }
                 // Over a chat, its items move.
@@ -737,20 +507,11 @@ impl Gerdr {
         // tooltip: a click on the AI button opens the agent picker, and
         // the strip must not open beside it.
         self.hover.strip_due = None;
-        // A press in the name being typed moves its caret; anywhere else
-        // keeps the name.
-        if self.overlays.rename.is_some() {
-            if self.rename_press(location, button) {
-                return true;
-            }
-            self.commit_rename();
-        }
         let hit = self.overlay_at(location);
-        // A press off the pinned help, on what is under it, closes it and
-        // goes on.
-        if self.hover.help_pinned && hit.is_none_or(|o| overlay::Overlay::Help.is_above(o)) {
-            self.hover.help_pinned = false;
-        }
+        // A press off what closes and passes it on (the name being typed
+        // keeps it, the pinned help goes), on what is under it, closes it
+        // and goes on.
+        self.close_passed(location, hit);
         if let Some(hit) = hit {
             self.overlay_press(hit, location, button);
             return true;
@@ -884,72 +645,27 @@ impl Gerdr {
 
     /// `button` went down at `pos` on open `overlay`, the one on top
     /// there, which takes it. Only the left button does anything there,
-    /// but on the repositories panel, where the right one opens a menu.
+    /// but on the popups every button reaches (the menu: a press anywhere
+    /// goes to it; the repositories panel, where the right one opens a
+    /// menu). A left press off the panel of one that grabs does what its
+    /// `Outside` says.
     fn overlay_press(&mut self, overlay: overlay::Overlay, pos: Point<f64, Logical>, button: u32) {
-        use crate::overlay::Overlay as O;
-        match (overlay, button) {
-            // A press anywhere while the menu is open goes to it: off it,
-            // it closes the menu.
-            (O::ContextMenu, _) => return self.menu_press(pos),
-            (O::Repos | O::Doc, BTN_RIGHT) => return self.repos_right_click(pos),
-            (_, BTN_LEFT) => {}
-            _ => return,
+        let (glue, facts) = (overlay.glue(), overlay.facts());
+        if button != BTN_LEFT && !facts.all_buttons {
+            return;
         }
-        match overlay {
-            O::Quit => _ = self.quit_click(pos),
-            O::Restart => _ = self.restart_click(pos),
-            O::Checkout => _ = self.checkout_click(pos),
-            O::Confirm => _ = self.confirm_click(pos),
-            O::ShotViewer => self.shot_viewer_click(pos),
-            O::Tasks => self.tasks_click(pos),
-            O::Machines => self.machines_panel_click(pos),
-            O::NewFeature => self.new_feature_click(pos),
-            O::FindingDialog => self.finding_dialog_click(pos),
-            O::GitIdentity => self.identity_click(pos),
-            O::ConnectMachine => self.machine_click(pos),
-            O::ProjectCommands => self.commands_click(pos),
-            O::Features => self.feature_panel_click(pos),
-            O::Criteria => self.criteria_strip_click(pos),
-            // A click on a toast dismisses it, on its button does what the
-            // button says.
-            O::Toasts => {
-                if let Some(ToastHit::Action(action)) = self.toast_press(pos) {
-                    self.menu_action(action);
-                }
+        if button == BTN_LEFT
+            && facts.grabs
+            && glue.panel(self).is_some_and(|panel| !panel.to_f64().contains(pos))
+        {
+            if facts.outside == overlay::Outside::Close {
+                glue.close(self);
             }
-            // A click on a key of the help does what the key does after
-            // the prefix.
-            O::Help => {
-                let press = self
-                    .help_hit(pos)
-                    .and_then(|hit| self.key_state.keymap.help().press(hit));
-                if let Some(press) = press {
-                    self.help_press(press, pos);
-                }
-            }
-            O::Welcome => _ = self.welcome_click(pos),
-            O::ProjectMenu => self.project_menu_click(pos),
-            O::Worktrees => self.worktrees_click(pos),
-            O::Repos | O::Doc => self.repos_click(pos),
-            O::Inbox => self.inbox_click(pos),
-            O::AiStats => self.ai_stats_click(pos),
-            O::Scrollback => self.scrollback_click(pos),
-            O::Switcher => self.switcher_click(pos),
-            O::Tooltip | O::ContextMenu => {}
+            return;
         }
-        // On the feature tab's page, a press on text selects from there.
-        if overlay == O::Features {
-            self.press_page_text(pos);
-        }
+        glue.press(self, pos, button);
         // A click on a field focuses it, and puts the caret there.
-        let takes_field = matches!(overlay, O::Features | O::Criteria | O::Doc)
-            || overlay.grabs()
-                && (!overlay.is_dialog()
-                    || matches!(
-                        overlay,
-                        O::NewFeature | O::GitIdentity | O::ConnectMachine | O::ProjectCommands
-                    ));
-        if takes_field {
+        if button == BTN_LEFT && facts.field && glue.own_field().is_none() {
             self.press_field(pos);
         }
     }
@@ -957,70 +673,7 @@ impl Gerdr {
     /// Whether a control of open `overlay` is at `pos`: the pointer is a
     /// hand over it.
     fn overlay_control_at(&self, overlay: overlay::Overlay, pos: Point<f64, Logical>) -> bool {
-        use crate::overlay::Overlay as O;
-        let output = self.output_size();
-        let on = |rect: &chrome::Rect| rect.to_f64().contains(pos);
-        match overlay {
-            O::Quit => {
-                let quit = self.quit_layout();
-                quit.buttons.iter().chain(&quit.rows).any(on)
-            }
-            O::Restart => self.restart_controls().iter().any(on),
-            O::Checkout => self.checkout_controls().iter().any(on),
-            O::Confirm => self.confirm_controls().iter().any(on),
-            O::ShotViewer => self.shot_viewer_controls().iter().any(on),
-            O::Tasks => self.tasks_controls().iter().any(on),
-            O::Machines => self.machines_panel_controls().iter().any(on),
-            O::NewFeature => self.new_feature_controls().iter().any(on),
-            O::FindingDialog => self.finding_dialog_controls().iter().any(on),
-            O::GitIdentity => self.identity_controls().iter().any(on),
-            O::ConnectMachine => self.machine_controls().iter().any(on),
-            O::ProjectCommands => self.commands_controls().iter().any(on),
-            O::Features => self.feature_tab_control_at(pos),
-            O::Criteria => !matches!(
-                self.criteria_strip_hit(pos),
-                None | Some(chrome::StripHit::Panel)
-            ),
-            O::ContextMenu => self
-                .overlays
-                .context_menu
-                .as_ref()
-                .is_some_and(|menu| menu.item_at(pos).is_some()),
-            O::Toasts => true,
-            O::Repos | O::Doc => self.repos_view().is_some_and(|view| {
-                let layout = chrome::repos_layout(&view, self.repos_rect());
-                let mut controls = layout
-                    .lines
-                    .iter()
-                    .map(|(line, ..)| *line)
-                    .chain(layout.buttons.iter().map(|(_, r)| *r))
-                    .chain(layout.detail_tabs.iter().map(|(_, r)| *r))
-                    .chain(layout.modes.iter().flat_map(|(_, parts)| parts.clone()))
-                    .chain([layout.branch])
-                    .chain(layout.more)
-                    .chain(layout.branch_menu.iter().flat_map(|(_, rows)| rows.clone()));
-                controls.any(|r| on(&r))
-            }),
-            O::Inbox => self.inbox_view().is_some_and(|view| {
-                let layout = chrome::inbox_layout(&view, output);
-                let hit = chrome::inbox_hit(&view, &layout, pos);
-                !matches!(
-                    hit,
-                    None | Some(chrome::InboxHit::Panel | chrome::InboxHit::Query)
-                )
-            }),
-            O::AiStats => self.ai_stats_control_at(pos),
-            O::Worktrees => self.worktrees_view().is_some_and(|view| {
-                let layout = chrome::worktrees_layout(&view, output);
-                layout.entries.iter().any(|(rect, _)| on(rect))
-            }),
-            O::Switcher => self.overlays.switcher_view().is_some_and(|switcher| {
-                let layout = chrome::switcher_geometry(&switcher, self.content_rect());
-                layout.rows.iter().chain(&layout.chips).any(on)
-            }),
-            // The help's keys light up by its own hover (see `help_hover`).
-            O::Tooltip | O::Welcome | O::Help | O::ProjectMenu | O::Scrollback => false,
-        }
+        overlay.glue().control_at(self, pos)
     }
 
     /// The client surface the pointer at `pos` is over, if one has it:
@@ -1030,34 +683,8 @@ impl Gerdr {
     /// menu.
     fn pointer_client(&self, pos: Point<f64, Logical>) -> Option<(WlSurface, Point<f64, Logical>)> {
         match self.overlay_at(pos) {
-            Some(overlay::Overlay::ContextMenu) | None => self.pointer_target(pos),
-            Some(_) => None,
-        }
-    }
-
-    /// A key pressed while `dialog` is open, through its own key handling.
-    fn dialog_key(
-        &mut self,
-        dialog: overlay::Overlay,
-        mods: &ModifiersState,
-        sym: Keysym,
-    ) -> Option<Intercepted> {
-        use crate::overlay::Overlay as O;
-        match dialog {
-            O::Quit => self
-                .overlays
-                .quit
-                .as_mut()?
-                .key(mods, sym)
-                .map(Intercepted::Quit),
-            O::Restart => self.restart_key(mods, sym).map(Intercepted::Restart),
-            O::Checkout => self.checkout_key(mods, sym).map(Intercepted::Checkout),
-            O::Confirm => (self.overlays.confirm.as_mut()?.key(sym)).map(Intercepted::Confirm),
-            O::ShotViewer => {
-                self.shot_viewer_key(mods, sym);
-                None
-            }
-            _ => None,
+            Some(o) if o.facts().class != overlay::Class::Menu => None,
+            _ => self.pointer_target(pos),
         }
     }
 
@@ -1070,7 +697,7 @@ impl Gerdr {
         over: Option<overlay::Overlay>,
         mods: &ModifiersState,
         sym: Keysym,
-    ) -> Option<Intercepted> {
+    ) -> Option<overlay::Later> {
         let carried = CTRL_FROM_PREFIX.replace(false);
         if sym == Keysym::Escape || self.key_state.keymap.is_prefix(mods, sym) {
             return None;
@@ -1086,26 +713,19 @@ impl Gerdr {
             return None;
         };
         let Some(over) = over else {
-            return Some(Intercepted::Action(action));
+            return Some(overlay::later(move |g| g.run_action(action)));
         };
-        if over.toggled_by() == Some(action)
-            && let Some(close) = closing(over)
-        {
-            return Some(close);
+        let (glue, facts) = (over.glue(), over.facts());
+        if facts.toggled_by == Some(action) {
+            return Some(overlay::later(move |g| glue.close(g)));
         }
-        if !works_over(over, &action) {
-            self.show_warning(format!("{keys} doesn't work over {}", over.name()));
+        if !facts.works_over(&action) {
+            self.show_warning(format!("{keys} doesn't work over {}", facts.name));
             return None;
         }
-        // The tasks panel, over the others, makes way for the one asked.
-        if over == overlay::Overlay::Tasks && opens_panel(&action) {
-            self.close_tasks();
-        }
-        // So does the machines panel.
-        if over == overlay::Overlay::Machines && (opens_panel(&action) || action == Action::Tasks) {
-            self.close_machines();
-        }
-        Some(Intercepted::Action(action))
+        // A panel over the others may make way for the one asked.
+        glue.makes_way(self, &action);
+        Some(overlay::later(move |g| g.run_action(action)))
     }
 
     /// The pane whose placeholder's button is at `pos`, and which button,
@@ -1257,30 +877,9 @@ impl Gerdr {
         // everything under it; its icons have tooltips of their own.
         let at = self.overlay_at(pos);
         let overlay_tip = at.and_then(|overlay| self.overlay_hover(overlay, pos));
-        if at != Some(overlay::Overlay::Doc)
-            && let Some(review) = self.review_tab_mut()
-        {
-            review.wd.hover = None;
-        }
-        if at != Some(overlay::Overlay::Criteria) {
-            self.criteria_strip.hover = None;
-        }
-        if at != Some(overlay::Overlay::Features)
-            && let Some(panel) = self.features.panel.as_mut()
-        {
-            panel.tab_hover = None;
-        }
-        // The keys of the help panel light up under the pointer.
-        self.hover.help = if at == Some(overlay::Overlay::Help) {
-            self.help_hit(pos)
-        } else {
-            None
-        };
-        // The toast under the pointer waits there; the others go on.
-        if !self.toasts.is_empty() {
-            let over = (at == Some(overlay::Overlay::Toasts)).then_some(pos);
-            self.toast_hover(over);
-        }
+        // Nothing of the others stays lit (the toasts under the pointer
+        // wait there, the others go on).
+        self.unhover_others(at);
         // The region under the pointer lights up, with nothing open
         // over it, and may offer a tooltip. Its layout is worked
         // out once for the event.
@@ -1316,13 +915,10 @@ impl Gerdr {
         let under = self.pointer_client(pos);
         // Over gerdr's chrome or a divider: gerdr's cursor shape, not a client's.
         if under.is_none() {
-            let over_field = at.is_some_and(|o| {
-                o.grabs() || matches!(o, overlay::Overlay::Features | overlay::Overlay::Criteria)
-            }) && self
+            let over_field = at.is_some() && at == self.key_overlay() && self
                 .field_spot()
                 .is_some_and(|field| field.area.to_f64().contains(pos))
-                || self.on_scrollback_text(pos)
-                || at == Some(overlay::Overlay::Features) && self.on_page_text(pos);
+                || at.is_some_and(|o| o.glue().text_cursor(self, pos));
             let hit = self.region_hit(pos, &regions);
             // What can be held and dragged: a workspace row, a tab, a
             // pane by its bar's label, a scrollbar's thumb.
@@ -1384,165 +980,62 @@ impl Gerdr {
         pointer.frame(self);
     }
 
-    /// Do what a key gerdr kept from the apps asked for.
-    fn apply_intercepted(&mut self, intercepted: Intercepted) {
-        match intercepted {
-            Intercepted::Action(action) => self.run_action(action),
-            Intercepted::Switch(target, place) => self.switch_to(target, place),
-            Intercepted::Welcome(outcome) => self.apply_welcome(outcome),
-            Intercepted::ProjectMenu(outcome) => self.apply_project_menu(outcome),
-            Intercepted::Quit(outcome) => self.apply_quit(outcome),
-            Intercepted::Restart(outcome) => self.apply_restart(outcome),
-            Intercepted::Checkout(outcome) => self.apply_checkout(outcome),
-            Intercepted::Confirm(outcome) => self.apply_confirm(outcome),
-            Intercepted::Worktrees(outcome) => self.apply_worktrees(outcome),
-            Intercepted::Repos(outcome) => self.apply_repos(outcome),
-            Intercepted::Inbox(outcome) => self.apply_inbox(outcome),
-            Intercepted::Scrollback(outcome) => self.apply_scrollback(outcome),
-            Intercepted::AiStats(outcome) => self.apply_ai_stats(outcome),
-            Intercepted::CloseSwitcher => {
-                self.overlays.switcher = None;
-                self.refresh_pointer_focus();
-            }
-            Intercepted::Tasks(outcome) => self.apply_tasks(outcome),
-            Intercepted::Machines(outcome) => self.apply_machines_panel(outcome),
-            Intercepted::NewFeature(outcome) => self.apply_new_feature(outcome),
-            Intercepted::FindingDialog(outcome) => self.apply_finding_dialog(outcome),
-            Intercepted::Identity(outcome) => self.apply_identity(outcome),
-            Intercepted::Machine(outcome) => self.apply_machine(outcome),
-            Intercepted::Commands(outcome) => self.apply_commands(outcome),
-            Intercepted::Features(outcome) => self.apply_feature_panel(outcome),
+    /// A key for the popup with the keys, through its own key handling.
+    /// Up or Down in a field wrapped to its width goes a row first.
+    fn popup_key(
+        &mut self,
+        mods: &ModifiersState,
+        sym: Keysym,
+        typed: Keysym,
+    ) -> Option<overlay::Later> {
+        let glue = self.key_overlay()?.glue();
+        if glue.field_wraps(self) && self.wrapped_step(mods, sym) {
+            return None;
         }
+        glue.key(self, mods, sym, typed)
     }
 
-    /// The overlay with text fields that has the keyboard, if any: the
-    /// one on top that grabs it. The dialogs have none.
-    fn text_overlay(&self) -> Option<Overlay> {
-        use crate::overlay::Overlay as O;
-        // The feature panel's tab or a file's tab, with nothing over it.
-        let Some(top) = self.grabbing_overlay() else {
-            match self.key_overlay() {
-                Some(O::Doc) => return Some(Overlay::Repos),
-                Some(O::Criteria) => return Some(Overlay::Criteria),
-                _ => {}
-            }
-            if self.is_open(O::Features) {
-                return Some(Overlay::Features);
-            }
-            return self.chat_has_keys().then_some(Overlay::Chat);
-        };
-        match top {
-            O::Welcome => Some(Overlay::Welcome),
-            O::ProjectMenu => Some(Overlay::ProjectMenu),
-            O::Worktrees => Some(Overlay::Worktrees),
-            O::Repos => Some(Overlay::Repos),
-            O::Inbox => Some(Overlay::Inbox),
-            O::AiStats => Some(Overlay::AiStats),
-            O::Scrollback => Some(Overlay::Scrollback),
-            O::Switcher => self
-                .overlays
-                .switcher
-                .as_ref()
-                .map(|s| Overlay::Switcher(s.serial)),
-            O::Tasks => Some(Overlay::Tasks),
-            O::Machines => Some(Overlay::MachinesPanel),
-            O::NewFeature => Some(Overlay::NewFeature),
-            O::FindingDialog => Some(Overlay::FindingDialog),
-            O::GitIdentity => Some(Overlay::Identity),
-            O::ConnectMachine => Some(Overlay::Machine),
-            O::ProjectCommands => Some(Overlay::Commands),
-            _ => None,
-        }
+    /// A key `code` pressed for the popup with the keys, repeated while
+    /// held as far as the popup lets it (see `Popup::repeats`).
+    fn held_key(
+        &mut self,
+        code: Keycode,
+        mods: &ModifiersState,
+        sym: Keysym,
+        typed: Keysym,
+    ) -> Option<overlay::Later> {
+        text_field::took_key();
+        let out = self.popup_key(mods, sym, typed);
+        let took = text_field::took_key();
+        self.repeat_key(code, *mods, sym, typed, took);
+        out
     }
 
-    /// The clipboard's text read for a paste into overlay `into`, if it
-    /// still has the keyboard: typed into its focused field as the key
-    /// `text_field::PASTE`, through its own key handling.
-    pub fn paste_text(&mut self, into: Overlay, text: &str) {
-        if self.text_overlay() != Some(into) {
+    /// The clipboard's text read for a paste into `into`, if that popup
+    /// still has the keyboard, in the same opening: typed into its focused
+    /// field as the key `text_field::PASTE`, through its own key handling.
+    pub fn paste_text(&mut self, into: overlay::Keyed, text: &str) {
+        if self.keyed() != Some(into) {
             return;
         }
         self.mouse.field_scroll_due = true;
         let mods = ModifiersState::default();
-        let out = text_field::pasting(text, |key| self.overlay_key(into, &mods, key, key));
-        if let Some(out) = out {
-            self.apply_intercepted(out);
+        let out = text_field::pasting(text, |key| self.popup_key(&mods, key, key));
+        if let Some(later) = out {
+            later(self);
         }
     }
 
-    /// A key for overlay `into`, through its own key handling.
-    fn overlay_key(
-        &mut self,
-        into: Overlay,
-        mods: &ModifiersState,
-        sym: Keysym,
-        typed: Keysym,
-    ) -> Option<Intercepted> {
-        if matches!(into, Overlay::Features | Overlay::Criteria | Overlay::Chat)
-            && self.wrapped_step(mods, sym)
-        {
-            return None;
-        }
-        match into {
-            Overlay::Welcome => self.welcome_key(mods, sym, typed).map(Intercepted::Welcome),
-            Overlay::ProjectMenu => self
-                .project_menu_key(mods, sym, typed)
-                .map(Intercepted::ProjectMenu),
-            Overlay::Worktrees => self
-                .worktrees_key(mods, sym, typed)
-                .map(Intercepted::Worktrees),
-            Overlay::Repos => self.repos_key(mods, sym, typed).map(Intercepted::Repos),
-            Overlay::Inbox => self.inbox_key(mods, sym, typed).map(Intercepted::Inbox),
-            Overlay::AiStats => self
-                .ai_stats_key(mods, sym, typed)
-                .map(Intercepted::AiStats),
-            Overlay::Scrollback => self
-                .scrollback_key(mods, sym, typed)
-                .map(Intercepted::Scrollback),
-            Overlay::Switcher(_) => self
-                .switcher_key(mods, sym, typed)
-                .map(|(target, place)| Intercepted::Switch(target, place)),
-            Overlay::Tasks => self.tasks_key(mods, sym).map(Intercepted::Tasks),
-            Overlay::MachinesPanel => self
-                .machines_panel_key(mods, sym, typed)
-                .map(Intercepted::Machines),
-            Overlay::NewFeature => self
-                .new_feature_key(mods, sym, typed)
-                .map(Intercepted::NewFeature),
-            Overlay::FindingDialog => self
-                .finding_dialog_key(mods, sym, typed)
-                .map(Intercepted::FindingDialog),
-            Overlay::Identity => self
-                .identity_key(mods, sym, typed)
-                .map(Intercepted::Identity),
-            Overlay::Machine => self.machine_key(mods, sym, typed).map(Intercepted::Machine),
-            Overlay::Commands => self
-                .commands_key(mods, sym, typed)
-                .map(Intercepted::Commands),
-            Overlay::Features => self
-                .feature_panel_key(mods, sym, typed)
-                .map(Intercepted::Features),
-            Overlay::Criteria => {
-                self.criteria_strip_key(mods, sym, typed);
-                None
-            }
-            Overlay::Chat => {
-                self.chat_key(mods, sym, typed);
-                None
-            }
-        }
-    }
-
-    /// A click at `pos` on a key hint of overlay `into` showing `keys`:
-    /// that key pressed, through the overlay's own key handling. What the
-    /// pointer is over is found again, as the overlay may have changed
-    /// under it.
-    pub fn press_hint(&mut self, into: Overlay, keys: &str, pos: Point<f64, Logical>) {
+    /// A click at `pos` on a key hint of popup `into` showing `keys`: that
+    /// key pressed, through the popup's own key handling. What the pointer
+    /// is over is found again, as the popup may have changed under it.
+    pub fn press_hint(&mut self, into: overlay::Overlay, keys: &str, pos: Point<f64, Logical>) {
         let Some((mods, sym)) = crate::keys::hint_key(keys) else {
             return;
         };
-        if let Some(out) = self.overlay_key(into, &mods, sym, sym) {
-            self.apply_intercepted(out);
+        let glue = into.glue();
+        if let Some(later) = glue.key(self, &mods, sym, sym) {
+            later(self);
         }
         self.copy_from_field();
         if let Some(overlay) = self.overlay_at(pos) {
@@ -1550,128 +1043,50 @@ impl Gerdr {
         }
     }
 
-    /// Where the text field with the keyboard is, in the overlay that has
+    /// Where the text field with the keyboard is, in the popup that has
     /// it, and what it shows.
     fn field_spot(&self) -> Option<FieldSpot> {
-        let (size, scale) = (self.output_size(), self.scale());
-        match self.text_overlay()? {
-            Overlay::Welcome => chrome::welcome_field(&self.welcome_view()?, size, scale),
-            Overlay::ProjectMenu => {
-                chrome::project_menu_field(&self.project_menu_view()?, size, scale)
-            }
-            Overlay::Worktrees => Some(chrome::worktrees_field(
-                &self.worktrees_view()?,
-                size,
-                scale,
-            )),
-            Overlay::Repos => Some(chrome::repos_field(
-                &self.repos_view()?,
-                self.repos_rect(),
-                scale,
-            )),
-            Overlay::Inbox => Some(chrome::inbox_field(&self.inbox_view()?, size, scale)),
-            Overlay::AiStats => chrome::stats_field(&self.ai_stats_view()?, size, scale),
-            Overlay::Scrollback => chrome::scrollback_field(&self.scrollback_view()?, scale),
-            Overlay::Switcher(_) => Some(chrome::switcher_field(
-                &self.overlays.switcher_view()?,
-                self.content_rect(),
-                scale,
-            )),
-            // Its fields hold lines: it places their carets itself.
-            Overlay::MachinesPanel => {
-                chrome::machines_panel_field(&self.machines_panel_view()?, size, scale)
-            }
-            Overlay::Tasks | Overlay::FindingDialog => None,
-            // A criterion's note, while one is written, or their search
-            // while it has the keys.
-            Overlay::Features => {
-                // Code review's diff, its search while it has the keys.
-                if (self.inline_wd()).is_some_and(|wd| wd.diff.search_focused()) {
-                    let view = self.repos_view()?;
-                    return Some(chrome::repos_field(&view, self.repos_rect(), scale));
-                }
-                let panel = self.features.panel.as_ref()?;
-                let typing = (panel.search.as_ref()).is_some_and(|s| s.typing);
-                if panel.note.is_none() && !typing {
-                    return None;
-                }
-                chrome::feature_tab_field(&self.feature_tab_view()?, self.content_rect(), scale)
-            }
-            Overlay::Criteria => chrome::criteria_strip_field(&self.criteria_strip_view()?, scale),
-            Overlay::NewFeature => Some(chrome::new_feature_field(
-                &self.new_feature_view()?,
-                size,
-                scale,
-            )),
-            Overlay::Identity => chrome::identity_field(&self.identity_view()?, size, scale),
-            Overlay::Machine => chrome::machine_field(&self.machine_view()?, size, scale),
-            Overlay::Commands => chrome::commands_field(&self.commands_view()?, size, scale),
-            Overlay::Chat => self.chat_field_spot(),
-        }
+        self.key_overlay()?.glue().field_spot(self)
     }
 
     /// The text field with the keyboard as the pointer at `pos` finds it,
-    /// and the byte of its text that starts at: a field of lines is the
-    /// line there (`held`: a press from it is being dragged out of it).
+    /// and the byte of its text that starts at (see `Popup::field_line_at`).
     fn field_line_at(&self, pos: Point<f64, Logical>, held: bool) -> Option<(FieldSpot, usize)> {
-        if self.text_overlay() == Some(Overlay::Commands) {
-            let (size, scale) = (self.output_size(), self.scale());
-            return chrome::commands_field_at(&self.commands_view()?, size, scale, pos, held);
-        }
-        let spot = self.field_spot()?;
-        // A card's note holds lines wrapped to it, as the criteria strip's
-        // does; one line, as Code review's search, is the field as it is.
-        if self.field_wraps() {
-            let scale = self.scale();
-            return Some(chrome::wrap_field_spot(spot.area, &spot.line, pos, scale));
-        }
-        Some((spot, 0))
+        self.key_overlay()?.glue().field_line_at(self, pos, held)
     }
 
     /// Whether the text field with the keyboard wraps its lines to its
-    /// width (`chrome::wrap_field_height`): a note being written on the
-    /// feature tab or the criteria strip.
+    /// width (`chrome::wrap_field_height`).
     fn field_wraps(&self) -> bool {
-        match self.text_overlay() {
-            Some(Overlay::Criteria | Overlay::Chat) => true,
-            Some(Overlay::Features) => {
-                !(self.inline_wd()).is_some_and(|wd| wd.diff.search_focused())
-                    && (self.features.panel.as_ref()).is_some_and(|p| p.note.is_some())
-            }
-            _ => false,
-        }
+        self.key_overlay()
+            .is_some_and(|o| o.glue().field_wraps(self))
+    }
+
+    /// The text field of its own shape with the keyboard, if it is one
+    /// (see `Popup::own_field`).
+    fn own_field(&self) -> Option<&'static dyn overlay::OwnField> {
+        self.key_overlay()?.glue().own_field()
     }
 
     /// The wheel over a field wrapped to its width that holds more rows
     /// than it shows: its view moves by rows, its caret along onto the
     /// nearest row in view. Whether the pointer was over one.
     fn field_wheel(&mut self, motion: crate::ui::scroll::Motion) -> bool {
+        if let Some(own) = self.own_field() {
+            return own.wheel(self, motion);
+        }
         let pos = self.mouse.pos;
-        let by = || self.motion_rows(motion, chrome::field_line() as f64);
-        let (at, field) = if self.text_overlay() == Some(Overlay::FindingDialog) {
-            let Some(view) = self.finding_dialog_view() else {
-                return false;
-            };
-            let size = self.output_size();
-            let Some((i, at)) = chrome::finding_field_wheel(&view, size, pos, by()) else {
-                return false;
-            };
-            let dialog = self.features.finding_dialog.as_mut();
-            (at, dialog.and_then(|dialog| dialog.fields.get_mut(i)))
-        } else {
-            let Some(spot) = self.field_spot().filter(|_| self.field_wraps()) else {
-                return false;
-            };
-            if !spot.area.to_f64().contains(pos) {
-                return false;
-            }
-            let Some(at) = chrome::wrap_field_wheel(&spot, by()) else {
-                return false;
-            };
-            (at, self.field_mut())
+        let Some(spot) = self.field_spot().filter(|_| self.field_wraps()) else {
+            return false;
         };
-        if let Some(field) = field {
-            let (first, caret) = at;
+        if !spot.area.to_f64().contains(pos) {
+            return false;
+        }
+        let by = self.motion_rows(motion, chrome::field_line() as f64);
+        let Some((first, caret)) = chrome::wrap_field_wheel(&spot, by) else {
+            return false;
+        };
+        if let Some(field) = self.field_mut() {
             let extend = !field.line().selection().is_empty();
             field.move_to(caret, extend);
             field.set_scroll(first);
@@ -1704,41 +1119,9 @@ impl Gerdr {
         true
     }
 
-    /// The text field with the keyboard, in the overlay that has it.
+    /// The text field with the keyboard, in the popup that has it.
     fn field_mut(&mut self) -> Option<&mut TextField> {
-        match self.text_overlay()? {
-            Overlay::Welcome => self.overlays.welcome.as_mut()?.field_mut(),
-            Overlay::ProjectMenu => self.overlays.project_menu.as_mut()?.field_mut(),
-            Overlay::Worktrees => self.worktrees.field_mut(),
-            // A file's tab holds its own search.
-            Overlay::Repos if !self.repos.is_open() => self.wd_mut()?.diff.search_field_mut(),
-            Overlay::Repos => self.repos.field_mut(),
-            Overlay::Inbox => self.inbox.field_mut(),
-            Overlay::AiStats => self.ai_stats_field_mut(),
-            Overlay::Scrollback => self.overlays.scrollback.as_mut()?.field_mut(),
-            Overlay::Switcher(_) => Some(self.overlays.switcher.as_mut()?.field_mut()),
-            Overlay::MachinesPanel => self.machines_panel_field_mut(),
-            Overlay::Tasks => None,
-            Overlay::Features => {
-                if (self.inline_wd()).is_some_and(|wd| wd.diff.search_focused()) {
-                    return self.inline_wd_mut()?.diff.search_field_mut();
-                }
-                let panel = self.features.panel.as_mut()?;
-                match &mut panel.note {
-                    Some((_, field)) => Some(field),
-                    None => (panel.search.as_mut())
-                        .filter(|s| s.typing)
-                        .map(|s| &mut s.query),
-                }
-            }
-            Overlay::Criteria => self.criteria_field_mut(),
-            Overlay::NewFeature => Some(self.features.dialog.as_mut()?.field_mut()),
-            Overlay::FindingDialog => self.finding_dialog_field_mut(),
-            Overlay::Identity => self.identity_field_mut(),
-            Overlay::Machine => self.machine_field_mut(),
-            Overlay::Commands => self.commands_field_mut(),
-            Overlay::Chat => self.chat_field_mut(),
-        }
+        self.key_overlay()?.glue().field_mut(self)
     }
 
     /// A left press at `pos` over an overlay, once the overlay took it (a
@@ -1762,47 +1145,15 @@ impl Gerdr {
         self.mouse.field_drag = count == 1;
     }
 
-    /// The text field a held press drags in, as the pointer at `pos` finds
-    /// it, and the byte of its text that starts at (see `field_line_at`):
-    /// the name being typed, else the overlay's field with the keyboard.
-    fn held_field_at(&self, pos: Point<f64, Logical>) -> Option<(FieldSpot, usize)> {
-        if self.overlays.rename.is_some() {
-            return self.rename_field_spot().map(|spot| (spot, 0));
-        }
-        self.field_line_at(pos, true)
-    }
-
-    /// The text field a held press drags in: see `held_field_at`.
-    fn held_field_mut(&mut self) -> Option<&mut TextField> {
-        if self.overlays.rename.is_none() {
-            return self.field_mut();
-        }
-        self.overlays
-            .rename
-            .as_mut()
-            .map(|rename| &mut rename.field)
-    }
-
-    /// Whether a held press drags in the finding dialog's field.
-    fn holds_finding_field(&self) -> bool {
-        self.overlays.rename.is_none() && self.text_overlay() == Some(Overlay::FindingDialog)
-    }
-
-    /// Whether a press is held in a field wrapped to its width (see
-    /// `field_wraps`).
-    fn holds_wrapped_field(&self) -> bool {
-        self.overlays.rename.is_none() && self.field_wraps()
-    }
-
     /// The pointer moved to `pos` holding a press in a text field: the
     /// selection reaches the character there, of the text in view (held
     /// past it, `field_edge_tick` scrolls).
     fn drag_field(&mut self, pos: Point<f64, Logical>) {
         self.mouse.field_scroll_due = true;
-        if self.holds_finding_field() {
-            return self.finding_dialog_drag(pos);
+        if let Some(own) = self.own_field() {
+            return own.drag(self, pos);
         }
-        let Some((field, base)) = self.held_field_at(pos) else {
+        let Some((field, base)) = self.field_line_at(pos, true) else {
             self.mouse.field_drag = false;
             return;
         };
@@ -1810,7 +1161,7 @@ impl Gerdr {
         let (from, to) = (field.text.0 as f64 / scale, field.text.1 as f64 / scale);
         let x = pos.x.clamp(from, to.max(from));
         let at = base + self.chrome.caret_at(&field, x, scale);
-        if let Some(field) = self.held_field_mut() {
+        if let Some(field) = self.field_mut() {
             field.drag_to(at);
         }
     }
@@ -1820,14 +1171,14 @@ impl Gerdr {
     /// within. A field of lines that doesn't scroll is past only to the
     /// left or right, on the line there.
     fn field_edge(&self, pos: Point<f64, Logical>) -> f64 {
-        if self.holds_finding_field() {
-            return self.finding_dialog_edge(pos);
+        if let Some(own) = self.own_field() {
+            return own.edge(self, pos);
         }
         // A field wrapped to its width scrolls by rows, held over or under it.
-        if self.holds_wrapped_field() {
+        if self.field_wraps() {
             return (self.field_spot()).map_or(0.0, |spot| chrome::wrap_field_edge(&spot, pos));
         }
-        let Some((field, _)) = self.held_field_at(pos) else {
+        let Some((field, _)) = self.field_line_at(pos, true) else {
             return 0.0;
         };
         let scale = self.scale();
@@ -1842,7 +1193,7 @@ impl Gerdr {
     /// While a press is held in a text field past its text, scroll on to
     /// `now`, the pointer moving or not, as fast as the pointer is far past
     /// (see `scrollback::edge_speed`): the selection goes on a character a
-    /// step along the line there, or a row a step in the finding dialog.
+    /// step along the line there, or a row a step in a field of rows.
     /// Whether it scrolls.
     pub(crate) fn field_edge_tick(&mut self, now: Instant) -> bool {
         let edge = match self.mouse.field_drag {
@@ -1852,18 +1203,18 @@ impl Gerdr {
         let by = crate::ui::scrolling::edge_steps(&mut self.mouse.field_edge, now, edge);
         if by != 0 {
             self.mouse.field_scroll_due = true;
-            if self.holds_finding_field() {
-                self.finding_dialog_past(by);
-            } else if self.holds_wrapped_field() {
+            if let Some(own) = self.own_field() {
+                own.past(self, by);
+            } else if self.field_wraps() {
                 let x = self.mouse.pos.x;
                 let at = (self.field_spot()).and_then(|spot| chrome::wrap_field_past(&spot, by, x));
                 if let (Some(at), Some(field)) = (at, self.field_mut()) {
                     field.drag_to(at);
                 }
-            } else if let Some((field, base)) = self.held_field_at(self.mouse.pos) {
+            } else if let Some((field, base)) = self.field_line_at(self.mouse.pos, true) {
                 let line = &field.line;
                 let at = base + text_field::chars_from(line, line.caret.min(line.len()), by);
-                if let Some(field) = self.held_field_mut() {
+                if let Some(field) = self.field_mut() {
                     field.drag_to(at);
                 }
             }
@@ -1879,16 +1230,10 @@ impl Gerdr {
         if !std::mem::take(&mut self.mouse.field_scroll_due) {
             return;
         }
+        if let Some(own) = self.own_field() {
+            return own.keep_scroll(self);
+        }
         let scale = self.scale();
-        if self.overlays.rename.is_some() {
-            let at = (self.rename_field_spot()).map(|spot| self.chrome.field_first(&spot, scale));
-            if let (Some(at), Some(rename)) = (at, self.overlays.rename.as_mut()) {
-                rename.field.set_scroll(at);
-            }
-        }
-        if self.text_overlay() == Some(Overlay::FindingDialog) {
-            return self.finding_dialog_keep_scroll();
-        }
         let wraps = self.field_wraps();
         let at = (self.field_spot()).map(|spot| match wraps {
             true => chrome::wrap_field_first(&spot),
@@ -1906,12 +1251,12 @@ impl Gerdr {
         }
     }
 
-    /// Repeat a key held over an overlay, as long as it is held, the way
-    /// the apps' keyboards do: the host sends gerdr only the press and the
-    /// release. `took` is whether a text field took it. In the switcher any
-    /// key but Esc and Enter repeats; over the welcome screen and the
-    /// project menu, where keys act on projects (Delete forgets one), only
-    /// the arrows and what a text field takes, until it takes it no more.
+    /// Repeat a key held over a popup, as long as it is held, the way the
+    /// apps' keyboards do: the host sends gerdr only the press and the
+    /// release. `took` is whether a text field took it. Whether it repeats,
+    /// and goes on repeating, is the popup's (see `Popup::repeats`): in the
+    /// switcher any key but Esc and Enter; elsewhere the arrows and what a
+    /// text field takes, until it takes it no more.
     pub fn repeat_key(
         &mut self,
         code: Keycode,
@@ -1921,74 +1266,29 @@ impl Gerdr {
         took: bool,
     ) {
         self.stop_key_repeat();
-        if self.overlays.rename.is_some() {
-            self.repeat_rename_key(code, mods, sym, typed, took);
-            return;
-        }
-        let Some(overlay) = self.text_overlay() else {
+        let Some(keyed) = self.keyed() else {
             return;
         };
-        let switcher = matches!(overlay, Overlay::Switcher(_));
-        let moves = matches!(
-            sym,
-            Keysym::Up | Keysym::Down | Keysym::KP_Up | Keysym::KP_Down
-        );
-        let repeats = if switcher {
-            !matches!(sym, Keysym::Escape | Keysym::Return | Keysym::KP_Enter)
-        } else {
-            took || moves
-        };
-        if !repeats || text_field::is_paste(&mods, sym) {
+        let glue = keyed.overlay.glue();
+        if !glue.repeats(sym, took) || text_field::is_paste(&mods, sym) {
             return;
         }
         let interval = Duration::from_millis(1000 / u64::from(REPEAT_RATE));
         let timer = Timer::from_duration(Duration::from_millis(REPEAT_DELAY.into()));
         let repeat = self.loop_handle.insert_source(timer, move |_, _, state| {
             state.mouse.field_scroll_due = true;
-            if state.text_overlay() != Some(overlay) {
+            if state.keyed() != Some(keyed) {
                 state.key_state.key_repeat = None;
                 return TimeoutAction::Drop;
             }
             text_field::took_key();
-            let out = state.overlay_key(overlay, &mods, sym, typed);
+            let out = state.popup_key(&mods, sym, typed);
             let took = text_field::took_key();
-            if let Some(out) = out {
-                state.apply_intercepted(out);
+            if let Some(later) = out {
+                later(state);
             }
             state.copy_from_field();
-            if !(switcher || took || moves) {
-                state.key_state.key_repeat = None;
-                return TimeoutAction::Drop;
-            }
-            TimeoutAction::ToDuration(interval)
-        });
-        self.key_state.key_repeat = repeat.ok().map(|token| (code, token));
-    }
-
-    /// Repeat `code`, held while a name is typed, for as long as the
-    /// name's field takes it (`took`: it did once) and the rename runs.
-    fn repeat_rename_key(
-        &mut self,
-        code: Keycode,
-        mods: ModifiersState,
-        sym: Keysym,
-        typed: Keysym,
-        took: bool,
-    ) {
-        if !took || text_field::is_paste(&mods, sym) {
-            return;
-        }
-        let interval = Duration::from_millis(1000 / u64::from(REPEAT_RATE));
-        let timer = Timer::from_duration(Duration::from_millis(REPEAT_DELAY.into()));
-        let repeat = self.loop_handle.insert_source(timer, move |_, _, state| {
-            state.mouse.field_scroll_due = true;
-            if state.overlays.rename.is_none() {
-                state.key_state.key_repeat = None;
-                return TimeoutAction::Drop;
-            }
-            text_field::took_key();
-            state.rename_key(&mods, sym, typed);
-            if !text_field::took_key() {
+            if !glue.repeats(sym, took) {
                 state.key_state.key_repeat = None;
                 return TimeoutAction::Drop;
             }
@@ -2086,45 +1386,6 @@ mod tests {
         let far: Point<f64, Logical> = (10.0 + MULTI_CLICK_SLOP + 1.0, 10.0).into();
         assert!(!mouse.is_double(far));
         assert_eq!(mouse.count_press(far, BTN_LEFT), 1);
-    }
-
-    #[test]
-    fn over_the_welcome_screen_the_prefix_only_acts_on_gerdr() {
-        assert!(over_welcome(&Action::ToggleTheme));
-        assert!(over_welcome(&Action::Quit));
-        // Already open, and nothing behind it to act on.
-        assert!(!over_welcome(&Action::Projects));
-        assert!(!over_welcome(&Action::NewTab));
-        assert!(!over_welcome(&Action::Switcher));
-    }
-
-    #[test]
-    fn over_a_panel_the_prefix_acts_on_gerdr_and_opens_the_other_panels() {
-        assert!(over_panel(&Action::ToggleTheme));
-        assert!(over_panel(&Action::Quit));
-        assert!(over_panel(&Action::Shortcuts));
-        // These open over the others, or in their place.
-        assert!(over_panel(&Action::Projects));
-        assert!(over_panel(&Action::Inbox));
-        assert!(over_panel(&Action::Repos));
-        assert!(over_panel(&Action::Worktrees));
-        assert!(!over_panel(&Action::LastProject));
-        assert!(!over_panel(&Action::NewTab));
-        assert!(!over_panel(&Action::Switcher));
-    }
-
-    #[test]
-    fn the_key_that_opened_a_panel_closes_it() {
-        use crate::overlay::Overlay as O;
-        for panel in O::ORDER.into_iter().filter(|o| o.is_panel()) {
-            assert!(panel.toggled_by().is_some(), "{panel:?}");
-            assert!(closing(panel).is_some(), "{panel:?}");
-        }
-        assert!(closing(O::Welcome).is_none());
-        // Over the welcome screen, only what needs no project.
-        assert!(works_over(O::Welcome, &Action::Quit));
-        assert!(!works_over(O::Welcome, &Action::Repos));
-        assert!(works_over(O::Switcher, &Action::Inbox));
     }
 
     #[test]

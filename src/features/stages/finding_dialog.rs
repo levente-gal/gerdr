@@ -928,6 +928,20 @@ impl Gerdr {
     }
 }
 
+
+/// Its glue to the popup router (see `crate::overlay::Popup`).
+pub(crate) struct FindingPopup;
+
+impl crate::overlay::Popup for FindingPopup {
+    fn facts(&self) -> crate::overlay::Facts {
+        crate::overlay::Facts::dialog("the finding dialog", true)
+    }
+
+    fn is_open(&self, g: &crate::Gerdr) -> bool {
+        g.features.finding_dialog.is_some()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

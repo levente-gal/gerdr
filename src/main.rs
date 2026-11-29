@@ -4409,7 +4409,7 @@ impl Gerdr {
     fn shown_help(&self) -> Arc<Help> {
         let over = self
             .open_overlays()
-            .find(|o| o.takes_keys() && *o != Overlay::ContextMenu);
+            .find(|o| matches!(o.facts().keys, overlay::Keys::All | overlay::Keys::WithPrefix));
         let Some(over) = over else {
             return self.key_state.keymap.help();
         };
@@ -7065,13 +7065,8 @@ impl crate::state::Settings {
 /// screen only what acts on gerdr itself; a panel that and the keys of
 /// the panels, its own closing it again.
 fn prefix_works(over: Overlay, action: Action) -> bool {
-    if over.is_dialog() {
-        return false;
-    }
-    if over.toggled_by() == Some(action) {
-        return true;
-    }
-    crate::input::works_over(over, &action)
+    let facts = over.facts();
+    facts.toggled_by == Some(action) || facts.works_over(&action)
 }
 
 /// Move the item at `active` to place `to`, keeping `active` on it.

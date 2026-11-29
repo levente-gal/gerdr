@@ -30,7 +30,7 @@ use crate::{
         SettingsField, SettingsView,
     },
     home_dir,
-    input::Overlay,
+    overlay::Overlay,
     projects::hooks,
     projects::list::{self, PATH_CHARS, RowTops},
     sys::paths::{display, tilde},
@@ -1845,6 +1845,20 @@ impl Gerdr {
     /// How high the project menu's list may be.
     fn project_menu_room(&self) -> i32 {
         chrome::project_menu_room(self.output_size())
+    }
+}
+
+
+/// Its glue to the popup router (see `crate::overlay::Popup`).
+pub(crate) struct ProjectMenuPopup;
+
+impl crate::overlay::Popup for ProjectMenuPopup {
+    fn facts(&self) -> crate::overlay::Facts {
+        crate::overlay::Facts::panel("the project menu", crate::Action::Projects, true)
+    }
+
+    fn is_open(&self, g: &crate::Gerdr) -> bool {
+        g.overlays.project_menu.is_some()
     }
 }
 

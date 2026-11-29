@@ -876,7 +876,7 @@ impl Gerdr {
         if let StripHit::Hint(i) = hit {
             let keys = (self.criteria_strip_view()).and_then(|v| v.hints.get(i).cloned());
             if let Some((keys, _)) = keys {
-                self.press_hint(crate::input::Overlay::Criteria, &keys, pos);
+                self.press_hint(crate::overlay::Overlay::Criteria, &keys, pos);
             }
             return;
         }
@@ -1490,6 +1490,20 @@ impl Gerdr {
     /// the feature's criteria and code.
     pub(crate) fn sandbox_shown(&mut self, project: &str, slug: &str) {
         self.probe_feature(project, slug);
+    }
+}
+
+
+/// Its glue to the popup router (see `crate::overlay::Popup`).
+pub(crate) struct CriteriaPopup;
+
+impl crate::overlay::Popup for CriteriaPopup {
+    fn facts(&self) -> crate::overlay::Facts {
+        crate::overlay::Facts::tab("the criteria strip", true)
+    }
+
+    fn is_open(&self, g: &crate::Gerdr) -> bool {
+        g.criteria_strip_view().is_some()
     }
 }
 

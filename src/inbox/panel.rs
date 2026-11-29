@@ -31,7 +31,7 @@ use crate::{
         self, Detail, InboxItem, ItemAction, ItemId, Listing, Outcome, PaneText, Panel, Section,
         Target,
     },
-    input::Overlay,
+    overlay::Overlay,
     panes::herdr,
     projects::services::{self, ServiceErrorKey},
     ui::menu::MenuAction,
@@ -1171,6 +1171,20 @@ fn next_todo_id(file: &mut InboxFile) -> TodoId {
         if !file.todos.iter().any(|t| t.id == id) {
             return id;
         }
+    }
+}
+
+
+/// Its glue to the popup router (see `crate::overlay::Popup`).
+pub(crate) struct InboxPopup;
+
+impl crate::overlay::Popup for InboxPopup {
+    fn facts(&self) -> crate::overlay::Facts {
+        crate::overlay::Facts::panel("the inbox", crate::Action::Inbox, true)
+    }
+
+    fn is_open(&self, g: &crate::Gerdr) -> bool {
+        g.inbox.is_open()
     }
 }
 

@@ -639,7 +639,7 @@ impl Gerdr {
             Some(TasksHit::Hint(i)) => {
                 let keys = view.hints.get(i).map(|(k, _)| k.clone());
                 if let Some(keys) = keys {
-                    self.press_hint(crate::input::Overlay::Tasks, &keys, pos);
+                    self.press_hint(crate::overlay::Overlay::Tasks, &keys, pos);
                 }
                 None
             }
@@ -689,6 +689,20 @@ impl Gerdr {
     pub fn tasks_controls(&self) -> Vec<chrome::Rect> {
         self.tasks_layout()
             .map_or_else(Vec::new, |(_, _, layout)| layout.controls())
+    }
+}
+
+
+/// Its glue to the popup router (see `crate::overlay::Popup`).
+pub(crate) struct TasksPopup;
+
+impl crate::overlay::Popup for TasksPopup {
+    fn facts(&self) -> crate::overlay::Facts {
+        crate::overlay::Facts::panel("the background tasks", crate::Action::Tasks, false)
+    }
+
+    fn is_open(&self, g: &crate::Gerdr) -> bool {
+        g.overlays.tasks_panel.is_some()
     }
 }
 

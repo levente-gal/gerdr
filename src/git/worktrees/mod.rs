@@ -37,7 +37,7 @@ use crate::{
     },
     git::runner::Turn,
     git::{self, Untracked, Worktree},
-    input::Overlay,
+    overlay::Overlay,
     sys::paths,
     text::fuzzy,
     ui::key_table::{self, Binding, alias},
@@ -1726,6 +1726,20 @@ impl Gerdr {
                 Some(("Delete worktree".into(), delete)),
             );
         }
+    }
+}
+
+
+/// Its glue to the popup router (see `crate::overlay::Popup`).
+pub(crate) struct WorktreesPopup;
+
+impl crate::overlay::Popup for WorktreesPopup {
+    fn facts(&self) -> crate::overlay::Facts {
+        crate::overlay::Facts::panel("the worktrees popup", crate::Action::Worktrees, true)
+    }
+
+    fn is_open(&self, g: &crate::Gerdr) -> bool {
+        g.worktrees.is_open()
     }
 }
 

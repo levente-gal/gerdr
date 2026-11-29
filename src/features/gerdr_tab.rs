@@ -216,7 +216,7 @@ impl Gerdr {
                     .feature_tab_view()
                     .and_then(|v| v.hints.get(i).cloned());
                 if let Some((keys, _)) = keys {
-                    self.press_hint(crate::input::Overlay::Features, &keys, pos);
+                    self.press_hint(crate::overlay::Overlay::Features, &keys, pos);
                 }
                 None
             }
@@ -1249,5 +1249,18 @@ impl Gerdr {
                 .map(|(_, f)| f),
         );
         listed
+    }
+}
+
+/// Its glue to the popup router (see `crate::overlay::Popup`).
+pub(crate) struct FeaturesPopup;
+
+impl crate::overlay::Popup for FeaturesPopup {
+    fn facts(&self) -> crate::overlay::Facts {
+        crate::overlay::Facts::tab("the feature panel", true)
+    }
+
+    fn is_open(&self, g: &crate::Gerdr) -> bool {
+        g.features.panel.is_some()
     }
 }

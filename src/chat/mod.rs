@@ -24,7 +24,7 @@ pub mod questions;
 pub mod rows;
 pub mod source;
 pub mod tail;
-mod view;
+pub(crate) mod view;
 
 pub(crate) use view::{LineFor, LineJob, blocks_markdown, screen_rows, suggestion, suggests};
 #[cfg(test)]

@@ -274,6 +274,20 @@ fn checkout_hit(layout: &chrome::CheckoutLayout, pos: Point<f64, Logical>) -> Op
     layout.buttons.iter().position(|b| b.to_f64().contains(pos))
 }
 
+
+/// Its glue to the popup router (see `crate::overlay::Popup`).
+pub(crate) struct CheckoutPopup;
+
+impl crate::overlay::Popup for CheckoutPopup {
+    fn facts(&self) -> crate::overlay::Facts {
+        crate::overlay::Facts::dialog("the checkout dialog", false)
+    }
+
+    fn is_open(&self, g: &crate::Gerdr) -> bool {
+        g.overlays.checkout.is_some()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

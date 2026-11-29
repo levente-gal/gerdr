@@ -3352,3 +3352,92 @@ mod tests {
         );
     }
 }
+
+impl Gerdr {
+    /// Whether one of the repositories panel's controls is at `pos` (it,
+    /// or a file's tab, which shows it laid flat).
+    pub(crate) fn repos_control_at(&self, pos: Point<f64, Logical>) -> bool {
+        let on = |rect: &chrome::Rect| rect.to_f64().contains(pos);
+        self.repos_view().is_some_and(|view| {
+            let layout = chrome::repos_layout(&view, self.repos_rect());
+            let mut controls = layout
+                .lines
+                .iter()
+                .map(|(line, ..)| *line)
+                .chain(layout.buttons.iter().map(|(_, r)| *r))
+                .chain(layout.detail_tabs.iter().map(|(_, r)| *r))
+                .chain(layout.modes.iter().flat_map(|(_, parts)| parts.clone()))
+                .chain([layout.branch])
+                .chain(layout.more)
+                .chain(layout.branch_menu.iter().flat_map(|(_, rows)| rows.clone()));
+            controls.any(|r| on(&r))
+        })
+    }
+
+    /// A press of `button` at `pos` on the repositories panel, or on a
+    /// file's tab: the right one opens a menu.
+    pub(crate) fn repos_pointer_press(&mut self, pos: Point<f64, Logical>, button: u32) {
+        match button {
+            crate::input::BTN_RIGHT => self.repos_right_click(pos),
+            crate::input::BTN_LEFT => self.repos_click(pos),
+            _ => {}
+        }
+    }
+}
+
+/// Its glue to the popup router (see `crate::overlay::Popup`).
+pub(crate) struct ReposPopup;
+
+impl crate::overlay::Popup for ReposPopup {
+    fn facts(&self) -> crate::overlay::Facts {
+        crate::overlay::Facts {
+            all_buttons: true,
+            ..crate::overlay::Facts::panel("the repositories panel", crate::Action::Repos, true)
+        }
+    }
+
+    fn is_open(&self, g: &Gerdr) -> bool {
+        g.repos.is_open()
+    }
+
+    fn press(&self, g: &mut Gerdr, pos: Point<f64, Logical>, button: u32) {
+        g.repos_pointer_press(pos, button);
+    }
+
+    fn control_at(&self, g: &Gerdr, pos: Point<f64, Logical>) -> bool {
+        g.repos_control_at(pos)
+    }
+
+    fn hover(&self, g: &mut Gerdr, pos: Point<f64, Logical>) -> Option<crate::ui::tooltip::Tooltip> {
+        g.repos_hover(pos)
+    }
+
+    fn scroll(&self, g: &mut Gerdr, motion: Option<crate::ui::scroll::Motion>) {
+        if let Some(motion) = motion {
+            g.repos_scroll(motion);
+        }
+    }
+
+    fn key(
+        &self,
+        g: &mut Gerdr,
+        mods: &ModifiersState,
+        sym: Keysym,
+        typed: Keysym,
+    ) -> Option<crate::overlay::Later> {
+        let outcome = g.repos_key(mods, sym, typed)?;
+        Some(crate::overlay::later(move |g| g.apply_repos(outcome)))
+    }
+
+    fn close(&self, g: &mut Gerdr) {
+        g.apply_repos(Outcome::Close);
+    }
+
+    fn field_spot(&self, g: &Gerdr) -> Option<chrome::FieldSpot> {
+        Some(chrome::repos_field(&g.repos_view()?, g.repos_rect(), g.scale()))
+    }
+
+    fn field_mut<'g>(&self, g: &'g mut Gerdr) -> Option<&'g mut crate::ui::text_field::TextField> {
+        g.repos.field_mut()
+    }
+}
