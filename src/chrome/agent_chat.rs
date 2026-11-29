@@ -1653,7 +1653,9 @@ enum Say<'a> {
 fn message(view: &ChatView) -> Option<Say<'_>> {
     match &view.reading {
         Reading::Failed(why) => Some(Say::Problem(why)),
-        Reading::Missing(why) if why != NOT_YET => Some(Say::Problem(why)),
+        // A chat not found holds side questions only: they show in its place.
+        Reading::Missing(why) if why != NOT_YET && view.items.is_empty() => Some(Say::Problem(why)),
+        Reading::Missing(why) if why != NOT_YET => None,
         _ if !view.running.is_empty() || works(view) => None,
         // The agent writes its chat with its first message; side questions
         // asked before it show meanwhile.
@@ -4142,6 +4144,12 @@ pub(super) mod tests {
             ..view()
         };
         assert!(matches!(message(&empty), Some(Say::Start)));
+        // A chat not found: its side card shows in the problem's place.
+        let lost = ChatView {
+            reading: Reading::Missing(crate::chat::source::NOT_FOUND.into()),
+            ..early
+        };
+        assert!(message(&lost).is_none());
     }
 
     #[test]

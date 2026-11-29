@@ -29,14 +29,20 @@ pub(super) fn mode_shown(rows: &[&str]) -> Option<String> {
 pub(super) fn model_now<'a>(rows: &[&'a str]) -> Option<&'a str> {
     rows.iter().find_map(|row| {
         let row = row.strip_prefix('┃')?;
-        row.split(" · ").nth(1)
+        row.split(" · ").nth(1).map(own_words)
     })
+}
+
+/// Its own words only: its `/btw` panel's keys ("copy c  scroll j/k") sit
+/// on that line too, a wide gap before them.
+fn own_words(part: &str) -> &str {
+    part.split("  ").next().unwrap_or(part).trim()
 }
 
 /// OpenCode's variant (its effort), after the model on that same line.
 pub(super) fn effort_now<'a>(rows: &[&'a str]) -> Option<&'a str> {
     rows.iter()
-        .find_map(|row| row.strip_prefix('┃')?.split(" · ").nth(2))
+        .find_map(|row| row.strip_prefix('┃')?.split(" · ").nth(2).map(own_words))
 }
 
 /// The titles of its dialogs gerdr shows: its models, its variants.
@@ -135,6 +141,16 @@ mod tests {
 
     fn picked(m: &Menu) -> &str {
         (m.choices.iter().find(|c| c.picked)).map_or("", |c| c.label.as_str())
+    }
+
+    #[test]
+    fn its_model_reads_without_the_side_panels_keys() {
+        // As OpenCode 2.3 drew it while its /btw panel showed, 2026-11-29.
+        let rows = ["┃  Build · GPT-5.6    copy c  scroll j/k ↑/↓"];
+        assert_eq!(super::model_now(&rows), Some("GPT-5.6"));
+        let rows = ["┃  Build · GPT-5.6 Sol OpenAI · high"];
+        assert_eq!(super::model_now(&rows), Some("GPT-5.6 Sol OpenAI"));
+        assert_eq!(super::effort_now(&rows), Some("high"));
     }
 
     #[test]
