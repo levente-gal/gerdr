@@ -4,6 +4,7 @@
 pub(crate) mod agents;
 pub(crate) mod build;
 pub(crate) mod checks;
+pub(crate) mod code_check;
 pub(crate) mod code_review;
 pub(crate) mod criteria_strip;
 pub(crate) mod doc_review;

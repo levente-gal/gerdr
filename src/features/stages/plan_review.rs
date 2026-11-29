@@ -11,7 +11,6 @@
 use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
-    time::Instant,
 };
 
 use crate::{
@@ -27,6 +26,7 @@ use crate::{
     },
     features::prompts,
     features::stages::agents::Stamp,
+    features::stages::code_check::Refusal,
     features::stages::review_cards::{self, ItemAct},
     features::{CardNote, Done, plural},
     ui::confirm::Then,
@@ -93,7 +93,7 @@ pub(crate) fn citation_place(
 /// Read what the code is and, while reviewing, the suggestions in `path`,
 /// placed in the plan at `plan` as `review` comes to be once they are read
 /// in as run `n`. Reads git and files: not for the UI thread.
-fn read_plan(
+pub(super) fn read_plan(
     feature: &Feature,
     path: &Path,
     plan: Option<&Path>,
@@ -165,6 +165,23 @@ fn changed_code(reading: &Reading, baseline: Option<&str>) -> Vec<String> {
     changed.sort();
     changed.dedup();
     changed
+}
+
+/// Whether the Plan review agent left the code as it was when the review
+/// began: it may only read.
+pub(super) fn judge(feature: &Feature, read: &PlanRead) -> Result<(), Refusal> {
+    let review = feature.plan_review.as_ref();
+    let changed = changed_code(&read.reading, review.and_then(|r| r.baseline.as_deref()));
+    if changed.is_empty() {
+        return Ok(());
+    }
+    let repos = changed.join(", ");
+    Err(Refusal::new(
+        format!("the agent changed the code in {repos}"),
+        format!(
+            "The Plan review agent changed the code in {repos}; undo its changes for its work to be read, or start a fresh agent"
+        ),
+    ))
 }
 
 /// Whether `feature` has suggestions waiting to be decided, or decided and
@@ -275,130 +292,38 @@ impl Gerdr {
         self.save_feature(project, slug);
     }
 
-    /// Read the code of feature `slug` and, while reviewing, its suggestions
-    /// off the thread, for run `n` whose file has `stamp`.
-    pub(crate) fn check_plan_review_code(
+    /// Take what run `n` of feature `slug`'s Plan review left, its file at
+    /// `stamp`, once its agent left the code as it was (`judge`): its
+    /// suggestions are read in, or its final plan goes up for review.
+    pub(super) fn take_plan_review(
         &mut self,
         project: &str,
         slug: &str,
         n: u32,
         stamp: Stamp,
-    ) {
-        let Some(feature) = self.feature(project, slug).cloned() else {
-            return;
+        read: PlanRead,
+    ) -> Result<(), Refusal> {
+        let Some(feature) = self.feature(project, slug) else {
+            return Ok(());
         };
-        let repos = citable(&feature);
-        let dir = store::dir(None, project, slug);
-        let path = dir.join(plan_review::FILE);
-        let plan = artifacts::path(&dir, Stage::Plan);
-        let (project, slug) = (project.to_owned(), slug.to_owned());
-        let there = self.machine_dirt(&project, &slug);
-        self.feature_work(None, move |_| Done::PlanReviewRead {
-            result: read_plan(&feature, &path, plan.as_deref(), &repos, n).map(|mut read| {
-                crate::machines::work::with_dirt(&feature, &mut read.reading, &there);
-                Box::new(read)
-            }),
-            project,
-            slug,
-            n,
-            stamp,
-        });
-    }
-
-    /// Run `n`'s file at `stamp` can't be taken, as `why` says for the
-    /// panel; `text` is told once until it changes.
-    fn refuse_plan_review(
-        &mut self,
-        project: &str,
-        slug: &str,
-        stamp: Stamp,
-        why: String,
-        text: String,
-    ) {
-        let key = (project.to_owned(), slug.to_owned(), STAGE);
-        let Some(watch) = self.features.agents.get_mut(&key) else {
-            return;
-        };
-        let again = watch.refused.as_ref() == Some(&(stamp, why.clone()));
-        watch.refused = Some((stamp, why.clone()));
-        if again {
-            return;
-        }
-        tracing::warn!("feature {project}/{slug}: Plan review not read: {why}");
-        if let Some(feature) = self.feature_mut(project, slug) {
-            feature.log(feature::now(), format!("Plan review not read: {why}"));
-            self.save_feature(project, slug);
-        }
-        self.show_warning(text);
-    }
-
-    /// What run `n` left was read. The agent must have left the code as it
-    /// was; then its suggestions are read in, or its final plan goes up for
-    /// review.
-    pub(crate) fn plan_review_read(
-        &mut self,
-        project: &str,
-        slug: &str,
-        n: u32,
-        stamp: Stamp,
-        result: Result<Box<PlanRead>, String>,
-    ) {
-        let key = (project.to_owned(), slug.to_owned(), STAGE);
-        let Some(watch) = self.features.agents.get_mut(&key).filter(|w| w.n == n) else {
-            return;
-        };
-        watch.checking = None;
-        watch.refused_at = Some(Instant::now());
-        let Some(feature) = self.feature(project, slug).cloned() else {
-            return;
-        };
-        let running = feature.status == Status::Open
-            && feature.current() == Some(STAGE)
-            && feature.runs.get(&STAGE).is_some_and(|r| r.n == n);
-        if !running {
-            return;
-        }
         let title = feature.title.clone();
-        let read = match result {
-            Ok(read) => read,
-            Err(why) => {
-                let text = format!("Couldn't read the code of \u{201c}{title}\u{201d}: {why}");
-                let why = format!("couldn't read the code: {why}");
-                return self.refuse_plan_review(project, slug, stamp, why, text);
-            }
-        };
-        let review = feature.plan_review.as_ref();
-        let changed = changed_code(&read.reading, review.and_then(|r| r.baseline.as_deref()));
-        if !changed.is_empty() {
-            let repos = changed.join(", ");
-            let text = format!(
-                "The Plan review agent changed the code in {repos}; undo its changes for its work to be read, or start a fresh agent"
-            );
-            let why = format!("the agent changed the code in {repos}");
-            return self.refuse_plan_review(project, slug, stamp, why, text);
-        }
         let Some(raws) = read.raws else {
-            if let Some(watch) = self.features.agents.get_mut(&key) {
-                watch.refused = None;
-            }
-            return self.stage_ready(project, slug, STAGE);
+            self.stage_ready(project, slug, STAGE);
+            return Ok(());
         };
         let raws = match raws {
             Ok(raws) => raws,
             Err(why) => {
                 let text = format!("Couldn't read the suggestions of the plan review: {why}");
                 let why = format!("couldn't read {}: {why}", plan_review::FILE);
-                return self.refuse_plan_review(project, slug, stamp, why, text);
+                return Err(Refusal::new(why, text));
             }
         };
-        if let Some(watch) = self.features.agents.get_mut(&key) {
-            watch.refused = None;
-        }
         let now = feature::now();
         // The cards come and go around the one the user is on: it stays theirs.
         let selected = self.selected_review_card();
         let Some(f) = self.feature_mut(project, slug) else {
-            return;
+            return Ok(());
         };
         let review = f.plan_review.get_or_insert_with(PlanReview::default);
         let first = review.stamp.is_none();
@@ -457,6 +382,7 @@ impl Gerdr {
                 plural(not_found, "citation")
             ));
         }
+        Ok(())
     }
 
     /// Change feature `slug`'s suggestions by `change` and keep them:

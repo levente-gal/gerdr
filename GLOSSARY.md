@@ -24,6 +24,9 @@ _Avoid_: state, status (an agent's status is what herdr says of its pane).
 **Next**: what a stage's button offers for its run, and what pressing it does, from the run's phase, whether its agent is there, the stage's lock and whether its chat resumes: send the prompt, continue, open the file, show the agent, resume its chat or start one. The page and the press both ask it. See ADR 0004.
 _Avoid_: action (a row's action is any outcome, of any row).
 
+**Code check**: gerdr reading a feature's code once a Plan, Build, AI review or Plan review agent rests with its file written, to take the file or refuse it: Plan and the reviews may only read the code, and Build must have committed every milestone. A refusal is said once until its reason changes, and the code is read again every 10 s. Owned by `features::stages::code_check`.
+_Avoid_: file check, verify (Verify runs the project's checks).
+
 **Fix round**: one pass of fixes: an agent plans them (the fix plan, which the user approves; Make fixes skips it), the agent makes them and ticks each one, and the feature goes back through Verify. Verify's failures, AI review's findings, code review comments, Manual test's failures and Ship's all go through it.
 _Avoid_: rework, iteration.
 

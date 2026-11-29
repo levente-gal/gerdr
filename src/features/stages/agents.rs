@@ -38,14 +38,13 @@ use crate::{
         },
         artifacts,
         fix_round::FixPhase,
-        graph, layout,
-        patch::Reading,
-        plan_review,
+        graph, layout, plan_review,
         review_import::FindingState,
         run::{Agent, Next, Phase},
         store, verify,
     },
     features::prompts::{self, render::Vars},
+    features::stages::code_check::CodeCheck,
     machines::work::{Placed, StartKind},
     panes::herdr::AgentStatus,
     projects::Workflow,
@@ -114,9 +113,6 @@ pub enum GateKind {
 /// herdr can't say what the agent does, and how long a pane must be gone
 /// before its run forgets it.
 const STABLE: Duration = Duration::from_secs(10);
-/// How often a refused Plan's or review's code is read again: undoing the agent's
-/// changes lets the plan go up for review.
-const RECHECK: Duration = Duration::from_secs(10);
 /// How long a done agent rests before it is told its file isn't right. An
 /// agent just started can rest for a moment before its prompt reaches it.
 const REST: Duration = Duration::from_secs(30);
@@ -145,15 +141,8 @@ pub(crate) struct Watch {
     gone: Option<Instant>,
     /// What its file lacks, as last read.
     pub(crate) missing: Vec<String>,
-    /// The code is being read for a Plan, Build or review file with this
-    /// stamp.
-    pub(crate) checking: Option<Stamp>,
-    /// The Plan, Build or review file with this stamp was refused: the code
-    /// isn't as it should be, as the text says ("uncommitted changes in
-    /// api").
-    pub(crate) refused: Option<(Stamp, String)>,
-    /// When the code was last read for the refused file.
-    pub(crate) refused_at: Option<Instant>,
+    /// The code read for its Plan, Build or review file, or refused.
+    pub(crate) check: CodeCheck,
     /// The Build agent was told to go on with this many milestones ticked.
     /// Resting with no more than that, telling it again won't help: the
     /// milestone gate is the user's.
@@ -185,7 +174,7 @@ impl Watch {
     /// written and left to settle before it is read, or the code is read
     /// for it.
     pub(crate) fn reads(&self) -> bool {
-        self.checking.is_some() || (self.stable.is_some() && self.refused.is_none())
+        self.check.checking() || (self.stable.is_some() && self.check.refused_why().is_none())
     }
 }
 
@@ -1358,20 +1347,23 @@ pub(crate) fn agent_line(
             }
             _ => {}
         }
-        if watch.is_some_and(|w| w.checking.is_some()) {
+        if watch.is_some_and(|w| w.check.checking()) {
             return "checking the code".into();
         }
     } else if stage == Stage::AiReview {
         if run.ready().is_some() {
             return "done \u{b7} findings read".into();
         }
-        if watch.is_some_and(|w| w.checking.is_some()) {
+        if watch.is_some_and(|w| w.check.checking()) {
             return "reading the findings".into();
         }
     }
     // A file ready is the file's to say: the agent is only asked about itself.
     let written = run.ready().is_some() && stage != Stage::Build;
-    if let Some((_, why)) = watch.and_then(|w| w.refused.as_ref()).filter(|_| !written) {
+    if let Some(why) = watch
+        .and_then(|w| w.check.refused_why())
+        .filter(|_| !written)
+    {
         return format!("not ready: {why}");
     }
     if run.waits_to_send() {
@@ -2883,7 +2875,7 @@ impl Gerdr {
             }
             if build && working {
                 // What it was told it lacked is its to mend: read anew.
-                watch.refused = None;
+                watch.check.clear();
             }
             // Making a round's fixes it is no milestone's agent, however
             // its log reads: the round says when it is over (`fixes_tick`).
@@ -2943,24 +2935,9 @@ impl Gerdr {
                     // A refused file is read again now and then: the
                     // user may have undone the agent's changes, or
                     // committed them.
-                    let refused = watch.refused.as_ref().is_some_and(|(s, _)| *s == stamp)
-                        && watch
-                            .refused_at
-                            .is_some_and(|at| now.duration_since(at) < RECHECK);
-                    if watch.checking.is_none() && !refused {
-                        watch.checking = Some(stamp);
-                        match stage {
-                            Stage::Build => {
-                                self.check_build_code(&project, &slug, run.n, stamp);
-                            }
-                            Stage::Plan => {
-                                self.check_plan_code(&project, &slug, run.n, stamp);
-                            }
-                            Stage::PlanReview => {
-                                self.check_plan_review_code(&project, &slug, run.n, stamp);
-                            }
-                            _ => self.check_review_code(&project, &slug, run.n, stamp),
-                        }
+                    if watch.check.due(stamp, now) {
+                        watch.check.begin(stamp);
+                        self.check_code(&project, &slug, stage, run.n, stamp);
                     }
                 }
                 Verdict::Ready(_) => self.stage_ready(&project, &slug, stage),
@@ -3556,74 +3533,6 @@ impl Gerdr {
         self.push_phone(note, false);
     }
 
-    /// The code of feature `slug` was read for run `n` of its Plan agent,
-    /// whose file had `stamp`: unchanged makes the plan ready; else the
-    /// agent broke read-only, and the gate stays shut.
-    pub(crate) fn plan_code_checked(
-        &mut self,
-        project: &str,
-        slug: &str,
-        n: u32,
-        stamp: Stamp,
-        result: Result<Reading, String>,
-    ) {
-        let key = (project.to_owned(), slug.to_owned(), Stage::Plan);
-        let Some(watch) = self.features.agents.get_mut(&key).filter(|w| w.n == n) else {
-            return;
-        };
-        watch.checking = None;
-        watch.refused_at = Some(Instant::now());
-        let reading = match result {
-            Ok(reading) => reading,
-            Err(why) => {
-                // Read again now and then; said once until it changes.
-                let line = format!("couldn't read the code: {why}");
-                let again = watch.refused.as_ref() == Some(&(stamp, line.clone()));
-                watch.refused = Some((stamp, line));
-                if again {
-                    return;
-                }
-                tracing::warn!("reading the code of feature {project}/{slug}: {why}");
-                return self.show_error(format!("Couldn't check the Plan agent's code: {why}"));
-            }
-        };
-        // Glossary and decision records may be left for Build to commit.
-        let mut changed: Vec<String> = reading.code_dirty();
-        changed.extend(reading.stray.iter().cloned());
-        changed.extend(
-            reading
-                .commits
-                .iter()
-                .filter(|(_, n)| **n > 0)
-                .map(|(repo, _)| repo.clone()),
-        );
-        changed.sort();
-        changed.dedup();
-        if changed.is_empty() {
-            watch.refused = None;
-            return self.stage_ready(project, slug, Stage::Plan);
-        }
-        let repos = changed.join(", ");
-        let why = format!("the agent changed the code in {repos}");
-        let again = watch.refused.as_ref() == Some(&(stamp, why.clone()));
-        watch.refused = Some((stamp, why));
-        if again {
-            return;
-        }
-        let text = format!(
-            "The Plan agent changed the code in {repos}; undo its changes for the plan to go up for review, or start a fresh agent"
-        );
-        tracing::warn!("feature {project}/{slug}: {text}");
-        if let Some(feature) = self.feature_mut(project, slug) {
-            feature.log(
-                feature::now(),
-                format!("Plan refused: the agent changed the code in {repos}"),
-            );
-            self.save_feature(project, slug);
-        }
-        self.show_warning(text);
-    }
-
     /// The gates waiting for the user, oldest first, over every project.
     pub fn waiting_gates(&self) -> Vec<Gate> {
         let manual = |f: &Feature| {
@@ -3641,7 +3550,7 @@ impl Gerdr {
     ///
     /// Build isn't approved: with its `build.md` good, its code is read now
     /// as if the agent were done, and gerdr marks it done if it holds (see
-    /// `build_code_checked`); false.
+    /// `code_checked`); false.
     pub fn approve_stage(&mut self, project: &str, slug: &str, stage: Stage) -> bool {
         let Some(feature) = self.feature(project, slug) else {
             return false;
@@ -3664,16 +3573,14 @@ impl Gerdr {
             if watch.n != n {
                 *watch = Watch::of(n);
             }
-            if watch.checking.is_some() {
+            // Asked for: what it finds is said again.
+            if !watch.check.ask(stamp) {
                 self.show_warning(format!(
                     "Checking the code of \u{201c}{title}\u{201d} already"
                 ));
                 return false;
             }
-            // Asked for: what it finds is said again.
-            watch.refused = None;
-            watch.checking = Some(stamp);
-            self.check_build_code(project, slug, n, stamp);
+            self.check_code(project, slug, stage, n, stamp);
             return false;
         }
         // A copy that can't be kept only costs saying it changed later.
@@ -4589,10 +4496,8 @@ mod tests {
             agent_line(&r, Stage::AiReview, Some(AgentStatus::Working), None, now),
             "Codex working \u{b7} reviewing \u{b7} started 2m ago"
         );
-        let checking = Watch {
-            checking: Some((1, 1)),
-            ..Watch::default()
-        };
+        let mut checking = Watch::default();
+        checking.check.begin((1, 1));
         assert_eq!(
             agent_line(&r, Stage::AiReview, None, Some(&checking), now),
             "reading the findings"
@@ -5369,18 +5274,16 @@ mod tests {
     fn the_build_agent_line_says_milestones_checks_and_what_is_missing() {
         let now = 1_000 + 180;
         let mut r = run(None);
-        let checking = Watch {
-            checking: Some((1, 1)),
-            ..Watch::default()
-        };
+        let mut checking = Watch::default();
+        checking.check.begin((1, 1));
         assert_eq!(
             agent_line(&r, Stage::Build, None, Some(&checking), now),
             "checking the code"
         );
-        let refused = Watch {
-            refused: Some(((1, 1), "uncommitted changes in api".into())),
-            ..Watch::default()
-        };
+        let mut refused = Watch::default();
+        refused
+            .check
+            .refuse((1, 1), "uncommitted changes in api".into());
         assert_eq!(
             agent_line(&r, Stage::Build, None, Some(&refused), now),
             "not ready: uncommitted changes in api"

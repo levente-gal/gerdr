@@ -18,18 +18,17 @@
 use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
-    time::Instant,
 };
 
 use crate::{
     Gerdr,
     feature::{
-        self, Feature, Repo, Stage, Status, artifacts,
+        self, Feature, Repo, Stage, Status,
         fix_round::GiveBack,
         review_import::{self, AiReview, CodeRead, Decision, Finding, FindingState, SinceReview},
         store,
     },
-    features::stages::agents::Stamp,
+    features::stages::code_check::Refusal,
     features::stages::code_review::{COMMENTS, decide_first},
     features::stages::fix::FixStart,
     features::{CardNote, Done, plural},
@@ -201,32 +200,25 @@ fn waiting_text(title: &str, review: &AiReview) -> Option<String> {
     Some(format!("AI review of \u{201c}{title}\u{201d}: {what}"))
 }
 
-impl Gerdr {
-    /// Read the code of feature `slug` and its `review.json` off the
-    /// thread for run `n` of its AI review agent, whose file has `stamp`
-    /// (see `review_read`).
-    pub(crate) fn check_review_code(&mut self, project: &str, slug: &str, n: u32, stamp: Stamp) {
-        let Some(feature) = self.feature(project, slug).cloned() else {
-            return;
-        };
-        let data = store::dir(None, project, slug);
-        let Some(path) = artifacts::path(&data, Stage::AiReview) else {
-            return;
-        };
-        let (project, slug) = (project.to_owned(), slug.to_owned());
-        let there = self.machine_dirt(&project, &slug);
-        self.feature_work(None, move |_| Done::ReviewRead {
-            result: review_import::read_code(&feature, &path).map(|mut read| {
-                crate::machines::work::with_dirt(&feature, &mut read.reading, &there);
-                Box::new(read)
-            }),
-            project,
-            slug,
-            n,
-            stamp,
-        });
+/// Whether the AI review agent left the code as it was: it may only read.
+pub(super) fn judge(read: &CodeRead) -> Result<(), Refusal> {
+    let mut changed: Vec<String> = read.reading.dirty.clone();
+    changed.extend(read.reading.stray.iter().cloned());
+    changed.sort();
+    changed.dedup();
+    if changed.is_empty() {
+        return Ok(());
     }
+    let repos = changed.join(", ");
+    Err(Refusal::new(
+        format!("the agent changed the code in {repos}"),
+        format!(
+            "The AI review agent changed the code in {repos}; undo its changes for its findings to be read, or start a fresh agent"
+        ),
+    ))
+}
 
+impl Gerdr {
     /// Whether AI review of feature `slug` may go without its agent, so what
     /// changed since the last review is read first (`review_scope`): a
     /// later review, with no finding left to check. The HEADs it read.
@@ -331,88 +323,22 @@ impl Gerdr {
         ));
     }
 
-    /// The review of run `n` (file at `stamp`) can't be read in, as `why`
-    /// says for the panel; `text` is told once until it changes (`error`:
-    /// as an error, else a warning).
-    fn refuse_review(
-        &mut self,
-        project: &str,
-        slug: &str,
-        stamp: Stamp,
-        why: String,
-        text: String,
-        error: bool,
-    ) {
-        let key = (project.to_owned(), slug.to_owned(), Stage::AiReview);
-        let Some(watch) = self.features.agents.get_mut(&key) else {
-            return;
-        };
-        let again = watch.refused.as_ref() == Some(&(stamp, why.clone()));
-        watch.refused = Some((stamp, why.clone()));
-        if again {
-            return;
-        }
-        tracing::warn!("feature {project}/{slug}: AI review not read: {why}");
-        if let Some(feature) = self.feature_mut(project, slug) {
-            feature.log(feature::now(), format!("AI review not read: {why}"));
-            self.save_feature(project, slug);
-        }
-        if error {
-            self.show_error(text);
-        } else {
-            self.show_warning(text);
-        }
-    }
-
-    /// The code and `review.json` of feature `slug` were read for run `n`
-    /// of its AI review agent, whose file had `stamp`. The agent must have
-    /// left the code as Verify passed it; then its findings are read in,
-    /// and AI review is marked done when none holds up, else its gate
-    /// waits.
-    pub(crate) fn review_read(
+    /// Take the findings of run `n` of feature `slug`'s AI review, `read`
+    /// once its agent left the code as Verify passed it (`judge`). Code
+    /// other than Verify's goes back through Build and Verify. AI review
+    /// is marked done when no finding holds up, else its gate waits.
+    pub(super) fn take_review(
         &mut self,
         project: &str,
         slug: &str,
         n: u32,
-        stamp: Stamp,
-        result: Result<Box<CodeRead>, String>,
-    ) {
+        read: CodeRead,
+    ) -> Result<(), Refusal> {
         let key = (project.to_owned(), slug.to_owned(), Stage::AiReview);
-        let Some(watch) = self.features.agents.get_mut(&key).filter(|w| w.n == n) else {
-            return;
-        };
-        watch.checking = None;
-        watch.refused_at = Some(Instant::now());
         let Some(feature) = self.feature(project, slug).cloned() else {
-            return;
+            return Ok(());
         };
         let title = feature.title.clone();
-        let read = match result {
-            Ok(read) => read,
-            Err(why) => {
-                let text = format!("Couldn't read the code of \u{201c}{title}\u{201d}: {why}");
-                let why = format!("couldn't read the code: {why}");
-                return self.refuse_review(project, slug, stamp, why, text, true);
-            }
-        };
-        let running = feature.status == Status::Open
-            && feature.current() == Some(Stage::AiReview)
-            && feature.runs.get(&Stage::AiReview).is_some_and(|r| r.n == n);
-        if !running {
-            return;
-        }
-        let mut changed: Vec<String> = read.reading.dirty.clone();
-        changed.extend(read.reading.stray.iter().cloned());
-        changed.sort();
-        changed.dedup();
-        if !changed.is_empty() {
-            let repos = changed.join(", ");
-            let text = format!(
-                "The AI review agent changed the code in {repos}; undo its changes for its findings to be read, or start a fresh agent"
-            );
-            let why = format!("the agent changed the code in {repos}");
-            return self.refuse_review(project, slug, stamp, why, text, false);
-        }
         let patch = read.reading.patch.clone();
         let verified = feature
             .marks
@@ -438,7 +364,7 @@ impl Gerdr {
                     "The code of \u{201c}{title}\u{201d} changed since Verify; mark Verify again"
                 ));
             }
-            return;
+            return Ok(());
         }
         let raws = match read
             .text
@@ -449,19 +375,16 @@ impl Gerdr {
             Err(why) => {
                 let text = format!("Couldn't read AI review's findings: {why}");
                 let why = format!("couldn't read {}: {why}", review_import::REVIEW);
-                return self.refuse_review(project, slug, stamp, why, text, true);
+                return Err(Refusal::new(why, text));
             }
         };
-        if let Some(watch) = self.features.agents.get_mut(&key) {
-            watch.refused = None;
-        }
         let repos: Vec<(String, PathBuf)> = feature
             .touched()
             .map(|r| (r.key(), r.worktree.clone()))
             .collect();
         let now = feature::now();
         let Some(f) = self.feature_mut(project, slug) else {
-            return;
+            return Ok(());
         };
         let posts = f.posts_review();
         let review = f.review.get_or_insert_with(AiReview::default);
@@ -496,11 +419,13 @@ impl Gerdr {
                 format!("AI review of \u{201c}{title}\u{201d} found nothing to fix")
             };
             self.notify_feature(project, slug, pane, &summary);
-            return self.show_success(summary);
+            self.show_success(summary);
+            return Ok(());
         };
         self.save_feature(project, slug);
         self.notify_feature(project, slug, pane, &summary);
         self.show_warning(summary);
+        Ok(())
     }
 
     /// Decide finding `id` of feature `slug`'s AI review: Fix, Dismiss

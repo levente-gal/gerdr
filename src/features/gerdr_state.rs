@@ -772,20 +772,14 @@ impl Gerdr {
                 self.unbusy(&project, &slug, Job::Read);
                 self.feature_read(&project, &slug, stage, result);
             }
-            Done::PlanChecked {
+            Done::Checked {
                 project,
                 slug,
+                stage,
                 n,
                 stamp,
                 result,
-            } => self.plan_code_checked(&project, &slug, n, stamp, result),
-            Done::ReviewRead {
-                project,
-                slug,
-                n,
-                stamp,
-                result,
-            } => self.review_read(&project, &slug, n, stamp, result),
+            } => self.code_checked(&project, &slug, stage, n, stamp, result),
             Done::ReviewScope {
                 project,
                 slug,
@@ -798,13 +792,6 @@ impl Gerdr {
                 slug,
                 result,
             } => self.plan_review_baseline(&project, &slug, result),
-            Done::PlanReviewRead {
-                project,
-                slug,
-                n,
-                stamp,
-                result,
-            } => self.plan_review_read(&project, &slug, n, stamp, result),
             Done::Shipped {
                 project,
                 slug,
@@ -905,13 +892,6 @@ impl Gerdr {
                     false => self.ask_remove_feature(project, slug, losses),
                 }
             }
-            Done::BuildChecked {
-                project,
-                slug,
-                n,
-                stamp,
-                result,
-            } => self.build_code_checked(&project, &slug, n, stamp, result),
             Done::Waiting {
                 project,
                 slug,

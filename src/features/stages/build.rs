@@ -39,13 +39,14 @@ use crate::{
     feature::{
         self, Feature, Stage, Status,
         fix_round::Seen,
-        patch::{self, Reading},
+        patch::Reading,
         setup::{self, SetupRun},
         store,
         verify::{self, Evidence, Scope, VerifyRun},
     },
-    features::stages::agents::{self, Stamp, Watch},
+    features::stages::agents::{self, Watch},
     features::stages::checks::checks_running,
+    features::stages::code_check::Refusal,
     features::{Busy, Done, Job},
     panes::herdr::AgentStatus,
     ui::menu::MenuAction,
@@ -746,102 +747,9 @@ impl Gerdr {
 
     // ------------------------------------------------------------ build
 
-    /// Read the code of feature `slug` off the thread for run `n` of its
-    /// Build agent, whose `build.md` has `stamp` (see
-    /// `build_code_checked`).
-    pub(crate) fn check_build_code(&mut self, project: &str, slug: &str, n: u32, stamp: Stamp) {
-        let Some(feature) = self.feature(project, slug).cloned() else {
-            return;
-        };
-        let (project, slug) = (project.to_owned(), slug.to_owned());
-        let there = self.machine_dirt(&project, &slug);
-        self.feature_work(None, move |_| Done::BuildChecked {
-            result: patch::read(&feature).map(|mut reading| {
-                crate::machines::work::with_dirt(&feature, &mut reading, &there);
-                reading
-            }),
-            project,
-            slug,
-            n,
-            stamp,
-        });
-    }
-
-    /// The code of feature `slug` was read for run `n` of its Build agent,
-    /// whose `build.md` had `stamp`: Build is marked done on it if it
-    /// holds, and Verify runs; else the agent is told what is missing.
-    pub(crate) fn build_code_checked(
-        &mut self,
-        project: &str,
-        slug: &str,
-        n: u32,
-        stamp: Stamp,
-        result: Result<Reading, String>,
-    ) {
-        let Some(feature) = self.feature(project, slug).cloned() else {
-            return;
-        };
-        let key = (project.to_owned(), slug.to_owned(), Stage::Build);
-        let Some(watch) = self.features.agents.get_mut(&key).filter(|w| w.n == n) else {
-            return;
-        };
-        watch.checking = None;
-        watch.refused_at = Some(std::time::Instant::now());
-        if feature.status != Status::Open || feature.current() != Some(Stage::Build) {
-            return;
-        }
-        let reading = match result {
-            Ok(reading) => reading,
-            Err(why) => {
-                // Read again now and then; said once until it changes.
-                let line = format!("couldn't read the code: {why}");
-                if !refuse(watch, stamp, line) {
-                    return;
-                }
-                tracing::warn!("reading the code of feature {project}/{slug}: {why}");
-                return self.show_error(format!("Couldn't check the Build agent's code: {why}"));
-            }
-        };
-        let check = BuildCheck::of(&reading);
-        if check == BuildCheck::Holds {
-            watch.refused = None;
-            return self.build_done(project, slug, &reading.patch);
-        }
-        let why = check.why();
-        if !refuse(watch, stamp, why.clone()) {
-            return;
-        }
-        let title = &feature.title;
-        tracing::warn!("feature {project}/{slug}: Build isn't done: {why}");
-        let told = check
-            .nudge(&feature.branch())
-            .map(|line| self.tell_build_agent(&feature, SendKind::BuildCheck, &line));
-        let text = match (&check, told) {
-            (BuildCheck::Stray(repos), _) => format!(
-                "Build of \u{201c}{title}\u{201d} changed {}, which the feature doesn't touch; undo it",
-                repos.join(", ")
-            ),
-            (_, Some(Ok(()))) => {
-                format!("Build of \u{201c}{title}\u{201d} isn't done: {why}; told the agent")
-            }
-            (_, Some(Err(err))) => {
-                tracing::warn!("telling the Build agent of {project}/{slug}: {err}");
-                format!(
-                    "Build of \u{201c}{title}\u{201d} isn't done: {why}; the agent couldn't be told ({err})"
-                )
-            }
-            (_, None) => format!("Build of \u{201c}{title}\u{201d} isn't done: {why}"),
-        };
-        if let Some(f) = self.feature_mut(project, slug) {
-            f.log(feature::now(), format!("Build not done: {why}"));
-            self.save_feature(project, slug);
-        }
-        self.show_warning(text);
-    }
-
     /// The Build of feature `slug` holds on the code `patch`: marked done
     /// by gerdr, and Verify runs.
-    fn build_done(&mut self, project: &str, slug: &str, patch: &str) {
+    pub(super) fn build_done(&mut self, project: &str, slug: &str, patch: &str) {
         let now = feature::now();
         let config = match self.feature(project, slug) {
             Some(feature) => self.projects.workflows(feature, |w| w.verify.clone()),
@@ -1471,12 +1379,23 @@ impl Gerdr {
     }
 }
 
-/// Keep `why` as what `watch` refused the file with `stamp` for; whether
-/// it is new (said once until it changes).
-fn refuse(watch: &mut Watch, stamp: Stamp, why: String) -> bool {
-    let again = watch.refused.as_ref() == Some(&(stamp, why.clone()));
-    watch.refused = Some((stamp, why));
-    !again
+/// Whether Build holds on `reading` of `feature`'s code: every milestone
+/// committed, nothing stray. Else why not, and what to tell its agent.
+pub(super) fn judge(feature: &Feature, reading: &Reading) -> Result<(), Refusal> {
+    let check = BuildCheck::of(reading);
+    if check == BuildCheck::Holds {
+        return Ok(());
+    }
+    let title = &feature.title;
+    let why = check.why();
+    let text = match &check {
+        BuildCheck::Stray(repos) => format!(
+            "Build of \u{201c}{title}\u{201d} changed {}, which the feature doesn't touch; undo it",
+            repos.join(", ")
+        ),
+        _ => format!("Build of \u{201c}{title}\u{201d} isn't done: {why}"),
+    };
+    Err(Refusal::new(why, text).telling(check.nudge(&feature.branch())))
 }
 
 #[cfg(test)]
@@ -1580,15 +1499,6 @@ mod tests {
             BuildCheck::of(&reading(&[], &[], &[("api", 0), ("db", 1)])),
             BuildCheck::Holds
         );
-    }
-
-    #[test]
-    fn the_same_refusal_is_said_once() {
-        let mut w = Watch::of(1);
-        assert!(refuse(&mut w, (1, 1), "no commits yet".into()));
-        assert!(!refuse(&mut w, (1, 1), "no commits yet".into()));
-        assert!(refuse(&mut w, (1, 1), "uncommitted changes in api".into()));
-        assert!(refuse(&mut w, (2, 1), "uncommitted changes in api".into()));
     }
 
     fn seen(worked: bool, status: Option<AgentStatus>, alive: bool) -> Seen {

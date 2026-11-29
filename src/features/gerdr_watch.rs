@@ -722,32 +722,6 @@ impl Gerdr {
         self.show_shipped(project, slug, text);
     }
 
-    /// Read the code of feature `slug` off the thread for run `n` of its
-    /// Plan agent, whose file has `stamp` (see `plan_code_checked`).
-    pub(crate) fn check_plan_code(
-        &mut self,
-        project: &str,
-        slug: &str,
-        n: u32,
-        stamp: crate::features::stages::agents::Stamp,
-    ) {
-        let Some(feature) = self.feature(project, slug).cloned() else {
-            return;
-        };
-        let (project, slug) = (project.to_owned(), slug.to_owned());
-        let there = self.machine_dirt(&project, &slug);
-        self.feature_work(None, move |_| Done::PlanChecked {
-            result: patch::read(&feature).map(|mut reading| {
-                crate::machines::work::with_dirt(&feature, &mut reading, &there);
-                reading
-            }),
-            project,
-            slug,
-            n,
-            stamp,
-        });
-    }
-
     /// Mark bound stage `stage` of feature `slug` done once its code is
     /// read off the thread (see `feature_read`).
     pub(crate) fn read_and_tick(&mut self, project: &str, slug: &str, stage: Stage) {

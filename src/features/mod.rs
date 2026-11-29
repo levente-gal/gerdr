@@ -140,9 +140,7 @@ use crate::{
         hook::Guard,
         layout::{self, AddSpec, Created, Found, LinkSpec, Root},
         patch::{self, Reading},
-        review_import::{
-            self, CodeRead, Decision, Finding as ReviewFinding, FindingState, ReviewRound,
-        },
+        review_import::{self, Decision, Finding as ReviewFinding, FindingState, ReviewRound},
         review_items::{ItemOf, words, words_in},
         ship::{self, Action, Planned, Probe},
         store,
@@ -730,14 +728,15 @@ pub(crate) enum Done {
         stage: Stage,
         result: Result<Reading, String>,
     },
-    /// The code read once run `n` of the Plan agent was done, its file
-    /// at `stamp`: whether the agent kept to reading.
-    PlanChecked {
+    /// The code read once run `n` of the `stage` agent was done, its file
+    /// at `stamp` (see `Gerdr::code_checked`).
+    Checked {
         project: String,
         slug: String,
+        stage: Stage,
         n: u32,
         stamp: crate::features::stages::agents::Stamp,
-        result: Result<Reading, String>,
+        result: Result<crate::features::stages::code_check::Read, String>,
     },
     /// The code and `review.json` read once run `n` of the AI review
     /// agent was done, its file at `stamp` (see `feature_review`).
@@ -746,15 +745,6 @@ pub(crate) enum Done {
         slug: String,
         /// The code's patch-id as a plan review's agent starts.
         result: Result<String, String>,
-    },
-    /// The code and what the agent wrote, once run `n` of Plan review's
-    /// agent rested, its file at `stamp` (see `feature_plan_review`).
-    PlanReviewRead {
-        project: String,
-        slug: String,
-        n: u32,
-        stamp: crate::features::stages::agents::Stamp,
-        result: Result<Box<crate::features::stages::plan_review::PlanRead>, String>,
     },
     /// What changed since the last AI review, read before its agent starts
     /// (see `Gerdr::review_scope`).
@@ -765,13 +755,6 @@ pub(crate) enum Done {
         /// AI review's last run then: one started meanwhile has it.
         n: Option<u32>,
         result: Result<crate::feature::review_import::SinceReview, String>,
-    },
-    ReviewRead {
-        project: String,
-        slug: String,
-        n: u32,
-        stamp: crate::features::stages::agents::Stamp,
-        result: Result<Box<CodeRead>, String>,
     },
     Shipped {
         project: String,
@@ -858,16 +841,6 @@ pub(crate) enum Done {
         project: String,
         slug: String,
         losses: Vec<String>,
-    },
-    /// The code read once run `n` of the Build agent was done, its
-    /// `build.md` at `stamp`: whether Build holds (see `feature_build`).
-    #[allow(dead_code)] // sent from `feature_build` (inc 4 contract)
-    BuildChecked {
-        project: String,
-        slug: String,
-        n: u32,
-        stamp: crate::features::stages::agents::Stamp,
-        result: Result<Reading, String>,
     },
     /// Work under way waits for `what` ("waiting for a fetch"); "" once it
     /// goes on.
