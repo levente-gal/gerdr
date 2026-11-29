@@ -3294,6 +3294,7 @@ impl Gerdr {
                         && self.stage_turn_at(pane)
                     {
                         view.status = panes::herdr::AgentStatus::Blocked;
+                        view.turn = true;
                     }
                 }
                 views.extend(self.cursor_cards(w));

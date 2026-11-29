@@ -949,7 +949,7 @@ impl Gerdr {
                 };
                 let fields = cards
                     .iter()
-                    .map(|c| (c.label(), chrome::status_meaning(c.status).to_owned()))
+                    .map(|c| (c.label(), c.meaning().to_owned()))
                     .collect();
                 let click = if blocked == 1 {
                     "click to show the blocked one"

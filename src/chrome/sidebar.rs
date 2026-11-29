@@ -421,6 +421,9 @@ pub struct AgentView {
     /// Stopped where it was until resumed (see `agent_pause`): its status
     /// is herdr's from before.
     pub paused: bool,
+    /// A stage agent whose turn is the user's, as its feature's card says:
+    /// shown as blocked, but nothing was asked (see `stage_turn_at`).
+    pub turn: bool,
 }
 
 /// A subagent on its parent's row: what it is on, and the agent a click
@@ -500,6 +503,7 @@ impl AgentView {
             test: None,
             icon: AgentIcon::from_info(info),
             paused: false,
+            turn: false,
         }
     }
 
@@ -561,6 +565,7 @@ impl AgentView {
             test: None,
             icon: AgentIcon::Cursor,
             paused: false,
+            turn: false,
         }
     }
 
@@ -661,6 +666,16 @@ impl AgentView {
         Rectangle::new((x, y).into(), (w, card_line_px()).into())
     }
 
+    /// What its status means, said in full: a stage agent's turn says so
+    /// in place of "blocked".
+    pub fn meaning(&self) -> &'static str {
+        if self.turn && self.status == AgentStatus::Blocked {
+            YOUR_TURN
+        } else {
+            status_meaning(self.status)
+        }
+    }
+
     /// Everything known of it, for its tooltip under `label`: a line each,
     /// its status first, said in full.
     pub fn tooltip_fields(&self) -> Vec<(String, String)> {
@@ -668,7 +683,7 @@ impl AgentView {
         let status = match self.test {
             Some(state) => test_meaning(state),
             None if self.paused => "Paused until resumed",
-            None => status_meaning(self.status),
+            None => self.meaning(),
         };
         let mut fields = vec![("Status".to_owned(), status.to_owned())];
         fields.extend(self.lines.iter().map(|l| match l {
@@ -715,6 +730,9 @@ pub fn status_label(status: AgentStatus) -> &'static str {
         AgentStatus::Unknown => "unknown",
     }
 }
+
+/// What a stage agent waiting on the user means, said in full for a tooltip.
+pub const YOUR_TURN: &str = "Your turn, its stage waits on you";
 
 /// What `status` means, said in full for a tooltip.
 pub fn status_meaning(status: AgentStatus) -> &'static str {
@@ -4536,6 +4554,14 @@ mod tests {
         assert!(view.tooltip_fields().contains(&on));
     }
 
+    #[test]
+    fn a_stage_agents_turn_says_so_not_blocked() {
+        let mut view = agent("p1", AgentStatus::Blocked, None);
+        assert_eq!(view.tooltip_fields()[0].1, "Blocked, needs your answer");
+        view.turn = true;
+        assert_eq!(view.tooltip_fields()[0].1, super::YOUR_TURN);
+    }
+
     fn agent(pane: &str, status: AgentStatus, cwd: Option<&str>) -> AgentView {
         AgentView {
             key: crate::agents::AgentKey::Herdr(pane.into()),
@@ -4554,6 +4580,7 @@ mod tests {
             test: None,
             icon: crate::agents::icons::AgentIcon::Claude,
             paused: false,
+            turn: false,
         }
     }
 

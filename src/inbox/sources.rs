@@ -13,7 +13,7 @@ use crate::{
     agents::AgentKey,
     agents::cursor::CursorChat,
     agents::test_runs::TestRun,
-    chrome::{AgentView, WorkspaceView, status_label, status_meaning},
+    chrome::{AgentView, WorkspaceView, status_label},
     feature::Stage,
     features::stages::agents::{Gate, GateKind},
     git::{GitStatus, InProgress, Worktree},
@@ -239,7 +239,7 @@ pub fn agent_items(src: &Sources) -> Vec<InboxItem> {
                 .get(&view.key)
                 .filter(|(s, _)| *s == view.status)
                 .map(|(_, at)| src.now.saturating_duration_since(*at));
-            let doing = view.title().unwrap_or(status_meaning(view.status));
+            let doing = view.title().unwrap_or(view.meaning());
             items.push(InboxItem {
                 id: ItemId(format!("agent:{}", view.key)),
                 section: Section::Agents,
@@ -1123,6 +1123,7 @@ mod tests {
             test: None,
             icon: crate::agents::icons::AgentIcon::Claude,
             paused: false,
+            turn: false,
         }
     }
 

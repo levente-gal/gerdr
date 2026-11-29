@@ -104,6 +104,7 @@ fn agents() -> Vec<Vec<AgentView>> {
             test: None,
             icon: crate::agents::icons::AgentIcon::Claude,
             paused: false,
+            turn: false,
         }],
         vec![],
     ]

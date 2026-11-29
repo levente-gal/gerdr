@@ -431,6 +431,7 @@ impl TestRun {
             )),
             icon: crate::agents::icons::AgentIcon::Test,
             paused: false,
+            turn: false,
         }
     }
 }
