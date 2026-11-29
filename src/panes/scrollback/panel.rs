@@ -899,4 +899,58 @@ impl crate::overlay::Popup for ScrollbackPopup {
     fn is_open(&self, g: &crate::Gerdr) -> bool {
         g.overlays.scrollback.is_some()
     }
+
+    fn panel(&self, g: &crate::Gerdr) -> Option<Rect> {
+        let view = g.scrollback_view()?;
+        Some(chrome::scrollback_layout(view.panel, &view.hints).panel)
+    }
+
+    fn press(&self, g: &mut crate::Gerdr, pos: Point<f64, Logical>, _button: u32) {
+        g.scrollback_click(pos);
+    }
+
+    fn text_cursor(&self, g: &crate::Gerdr, pos: Point<f64, Logical>) -> bool {
+        g.on_scrollback_text(pos)
+    }
+
+    fn hover(&self, g: &mut crate::Gerdr, pos: Point<f64, Logical>) -> Option<Tooltip> {
+        g.scrollback_hover(pos)
+    }
+
+    fn scroll(&self, g: &mut crate::Gerdr, motion: Option<Motion>) {
+        if let Some(motion) = motion {
+            g.scrollback_scroll(motion);
+        }
+    }
+
+    fn key(
+        &self,
+        g: &mut crate::Gerdr,
+        mods: &ModifiersState,
+        sym: Keysym,
+        typed: Keysym,
+    ) -> Option<crate::overlay::Later> {
+        let outcome = g.scrollback_key(mods, sym, typed)?;
+        Some(crate::overlay::later(move |g| g.apply_scrollback(outcome)))
+    }
+
+    fn close(&self, g: &mut crate::Gerdr) {
+        g.apply_scrollback(Outcome::Close);
+    }
+
+    // Only its search takes a paste, while it has the keyboard.
+    fn takes_paste(&self, g: &crate::Gerdr) -> bool {
+        (g.overlays.scrollback.as_ref()).is_some_and(|s| s.find_focused())
+    }
+
+    fn field_spot(&self, g: &crate::Gerdr) -> Option<chrome::FieldSpot> {
+        chrome::scrollback_field(&g.scrollback_view()?, g.scale())
+    }
+
+    fn field_mut<'g>(
+        &self,
+        g: &'g mut crate::Gerdr,
+    ) -> Option<&'g mut crate::ui::text_field::TextField> {
+        g.overlays.scrollback.as_mut()?.field_mut()
+    }
 }
