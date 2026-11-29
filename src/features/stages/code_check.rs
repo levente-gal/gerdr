@@ -234,16 +234,22 @@ impl Gerdr {
         let reader = match stage {
             Stage::Plan => Reader::Plan,
             Stage::Build => Reader::Build,
-            Stage::AiReview => match artifacts::path(&data, Stage::AiReview) {
-                Some(path) => Reader::Review(path),
-                None => return,
-            },
+            // AI review's file is `review.json` (`feature::agents::needs`).
+            Stage::AiReview => Reader::Review(data.join(review_import::REVIEW)),
             Stage::PlanReview => Reader::PlanReview {
                 path: data.join(feature::plan_review::FILE),
                 plan: artifacts::path(&data, Stage::Plan),
                 repos: plan_review::citable(&feature),
             },
-            _ => return,
+            _ => {
+                // No code check: let go of it, or it reads "checking" for good.
+                tracing::warn!("no code check for {project}/{slug}'s {}", stage.label());
+                let key = (project.to_owned(), slug.to_owned(), stage);
+                if let Some(watch) = self.features.agents.get_mut(&key) {
+                    watch.check.landed(Instant::now());
+                }
+                return;
+            }
         };
         let (project, slug) = (project.to_owned(), slug.to_owned());
         let there = self.machine_dirt(&project, &slug);
