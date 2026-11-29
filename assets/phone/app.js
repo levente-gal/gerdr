@@ -697,7 +697,7 @@ async function pane(p, s, id) {
     `<button type="button" class="side-pick" data-show-side="${x.at}" data-last="${d.sides.at(-1).at}">${esc(x.question)}</button>`).join("")}`;
   const headMenu = viewItem || sideItems ? `<details class="menu"><summary aria-label="More">⋯</summary><div class="menu-list">
     ${viewItem}${sideItems}</div></details>` : "";
-  return { title: d.title ? `${d.label} · ${d.title}` : d.label, back: s ? href("f", p, s) : "#/", headMenu, html: `${viewPick(d.chat)}${above}${asChat ? `<div class="chat">${chatHtml(d.chat)}${working}</div>`
+  return { title: d.title ? `${d.label} · ${d.title}` : d.label, back: s ? href("f", p, s) : "#/", headMenu, html: `${above}${asChat ? `<div class="chat">${chatHtml(d.chat)}${working}</div>`
       : `<div class="term-box"><pre class="term">${text}</pre>${working}</div>`}`, pane: true, since,
     said: d.said || [], ask, askId: a?.ask || "", asking: !!a?.questions?.length, suggestion: d.suggestion || "",
     modes, modesKey: JSON.stringify([d.modes, d.mode, d.models, d.model, d.model_id, d.menu, d.context, d.efforts, d.effort, d.effort_menu, d.compact]),
@@ -712,10 +712,6 @@ async function pane(p, s, id) {
 
 // Chat or Screen: the viewer's pick, for every agent page.
 const paneView = () => { try { return localStorage.getItem("paneView") || "chat"; } catch { return "chat"; } };
-// The switch between them, for an agent whose chat gerdr reads.
-const viewPick = (chat) => !Array.isArray(chat) ? "" : `<div class="view-pick" role="group" aria-label="Show">${
-  [["chat", "Chat"], ["screen", "Screen"]].map(([v, l]) =>
-    `<button type="button" data-view="${v}" aria-pressed="${paneView() === v}">${l}</button>`).join("")}</div>`;
 // A step's output, its end only when long.
 const outHtml = (out) => !out ? "" : `<pre class="out${out.failed ? " failed" : ""}">${
   out.cut ? `<span class="quiet">… ${out.cut} characters before this\n</span>` : ""}${esc(out.text)}</pre>`;

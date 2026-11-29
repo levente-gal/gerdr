@@ -236,9 +236,6 @@ a.row:active { background: var(--raised); }
 }
 /* An agent's chat, as gerdr's chat view draws it: the user's words in a
    bubble, the agent's as a doc, each step one line with its output folded. */
-.view-pick { display: flex; gap: 4px; margin: 0 0 10px; }
-.view-pick button { min-height: 34px; padding: 4px 14px; font-size: 14px; background: transparent; border-color: transparent; }
-.view-pick button[aria-pressed="true"] { background: var(--raised); border-color: var(--accent); font-weight: 650; }
 .chat { display: flex; flex-direction: column; gap: 8px; min-height: 60vh; padding-bottom: 10px; }
 .chat .msg { overflow-wrap: anywhere; }
 .chat .you { align-self: flex-end; max-width: 88%; background: var(--raised); border-radius: 14px 14px 4px 14px;
