@@ -31,6 +31,7 @@
 use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
+    time::Duration,
 };
 
 use serde::{Deserialize, Serialize};
@@ -777,7 +778,8 @@ pub fn fixes_next(look: Look, left: usize, blocked: Option<&str>) -> Fixes {
     let rest = match look.presence {
         Presence::Here if look.working() => return Fixes::Worked,
         Presence::Leaving => return Fixes::Wait,
-        Presence::Gone => REST,
+        // Gone past `STABLE` already: it isn't coming back.
+        Presence::Gone => Duration::ZERO,
         Presence::Here if look.resting() => REST,
         Presence::Here => Work::Fixes.quiet(),
     };
@@ -1039,7 +1041,6 @@ pub fn agent_hint(
 mod tests {
     use super::*;
     use crate::panes::herdr::AgentStatus;
-    use std::time::Duration;
 
     #[test]
     fn the_hint_follows_the_context_of_the_agent_open() {
@@ -1743,6 +1744,8 @@ mod tests {
         assert_eq!(next(Some(Idle), true, long, 3, true, 0), Fixes::Blocked);
         assert_eq!(next(None, false, long, 3, false, 0), Fixes::Gone);
         assert_eq!(next(None, false, long, 0, false, 0), Fixes::Done);
+        // Gone for good, it doesn't wait out a rest as well.
+        assert_eq!(next(None, false, Duration::ZERO, 3, false, 0), Fixes::Gone);
         // herdr can't say: only a long quiet counts.
         assert_eq!(next(None, true, long, 3, false, 0), Fixes::Wait);
         assert_eq!(
