@@ -21,51 +21,16 @@ use crate::{
             self, AgentHint, Asked, Compact, FixPhase, FixRound, Fixes, GiveBack, Plan, VerifyFix,
         },
         store,
+        watch::{Seen, Work},
     },
     features::page_actions::stage_works,
     features::prompts,
-    features::stages::agents::{stamp, vars, write_prompt},
+    features::stages::agents::{Watch, WatchKey, stamp, vars, write_prompt},
     features::stages::build::FRESH_BUILD_AGENT,
     features::stages::doc_review::DocFile,
     git::repos::review,
-    panes::herdr::AgentStatus,
     ui::confirm::Then,
 };
-
-/// What gerdr keeps of an open round while it watches it; not saved: a
-/// round seen first after a restart starts its watch afresh.
-#[derive(Clone, Debug)]
-pub(crate) struct FixWatch {
-    /// The agent was seen working since it was last told.
-    worked: bool,
-    /// When it was last told.
-    since: Instant,
-    /// The plan's stamp when its check last refused it.
-    refused: Option<crate::features::stages::agents::Stamp>,
-    /// Since when an agent making fixes showed no work and left the build
-    /// log alone, or one planning them was last seen at work.
-    rest: Instant,
-    /// The build log's stamp when last read.
-    log: Option<crate::features::stages::agents::Stamp>,
-    /// The fixes left when it was last told, or first seen.
-    left: Option<usize>,
-    /// How many times it was told to go on with no more ticked since.
-    told: u32,
-}
-
-impl Default for FixWatch {
-    fn default() -> Self {
-        FixWatch {
-            worked: false,
-            since: Instant::now(),
-            refused: None,
-            rest: Instant::now(),
-            log: None,
-            left: None,
-            told: 0,
-        }
-    }
-}
 
 /// A fix round the user started, as their press started it: it starts so
 /// again once they picked its agent (`Gerdr::ask_fix_agent`).
@@ -86,6 +51,41 @@ pub enum FixStart {
 }
 
 impl Gerdr {
+    /// The watch of feature `slug`'s Build agent, given `work` by its fix
+    /// round: a fresh one when it had other work.
+    fn fix_watch(&mut self, project: &str, slug: &str, work: Work) -> &mut Watch {
+        let now = Instant::now();
+        let watch = (self.features.agents)
+            .entry(build_key(project, slug))
+            .or_insert_with(|| Watch::for_work(work, now));
+        if watch.agent.work() != work {
+            *watch = Watch::for_work(work, now);
+        }
+        watch
+    }
+
+    /// Feature `slug`'s Build agent was told something new by its fix
+    /// round, or the round is over: its watch starts again.
+    pub(crate) fn forget_fix_watch(&mut self, project: &str, slug: &str) {
+        let key = build_key(project, slug);
+        if (self.features.agents.get(&key)).is_some_and(|w| w.agent.work() != Work::Stage) {
+            self.features.agents.remove(&key);
+        }
+    }
+
+    /// Whether feature `slug`'s Build agent makes a round's fixes and its
+    /// code wasn't read since it rested: Verify's checks wait for it.
+    pub(crate) fn fixing(&self, project: &str, slug: &str) -> bool {
+        (self.features.agents.get(&build_key(project, slug)))
+            .is_some_and(|w| w.agent.work() == Work::Fixes && !w.probed)
+    }
+
+    /// What herdr says of the fix round's agent, Build's `run`: none while
+    /// it is paused or on a machine out of reach.
+    fn fix_agent_seen(&self, run: Option<&feature::agents::StageRun>) -> Option<Seen> {
+        run.map_or(Some(Seen::default()), |run| self.run_seen(run))
+    }
+
     /// Start the fix round `start` of feature `slug` again.
     fn start_fixes(&mut self, project: &str, slug: &str, start: FixStart) {
         match start {
@@ -186,12 +186,7 @@ impl Gerdr {
         (feature.runs.get(&Stage::Build))
             .filter(|run| !run.unsent())
             .and_then(|run| run.agent_key())
-            .is_some_and(|key| {
-                matches!(
-                    self.agent_key_state(&key).0,
-                    Some(AgentStatus::Working | AgentStatus::Blocked)
-                )
-            })
+            .is_some_and(|key| feature::watch::working(self.agent_key_state(&key).0))
     }
 
     /// Start a fix round on feature `slug`, of `what` in the file `input`;
@@ -335,10 +330,7 @@ impl Gerdr {
         });
         f.log(now, format!("Fix round {n} started: {what}"));
         self.save_feature(project, slug);
-        self.features
-            .build
-            .fix_watches
-            .insert(fix_key(project, slug), FixWatch::default());
+        self.forget_fix_watch(project, slug);
         true
     }
 
@@ -427,10 +419,7 @@ impl Gerdr {
             round.stalled = None;
         }
         self.save_feature(project, slug);
-        self.features
-            .build
-            .fix_watches
-            .insert(fix_key(project, slug), FixWatch::default());
+        self.forget_fix_watch(project, slug);
         self.show_success(text);
     }
 
@@ -485,28 +474,20 @@ impl Gerdr {
             return self.end_fix_round(project, slug, true);
         }
         let run = feature.runs.get(&Stage::Build);
-        let key = fix_key(project, slug);
+        // Paused, or on a machine out of reach: nothing it shows says anything.
+        let Some(seen) = self.fix_agent_seen(run) else {
+            return;
+        };
+        let now = Instant::now();
         match round.phase {
             FixPhase::Ready => {}
-            FixPhase::Fixing => self.fixes_tick(feature, round),
+            FixPhase::Fixing => self.fixes_tick(feature, round, seen),
             // Only a round saved before each round got a fresh agent is told
             // to compact: it goes on from there.
             FixPhase::Compacting | FixPhase::CompactingToFix => {
-                let state = run.and_then(|r| r.agent_key());
-                let (status, alive) = match &state {
-                    Some(agent) => self.agent_key_state(agent),
-                    None => (None, false),
-                };
-                let watch = self.features.build.fix_watches.entry(key).or_default();
-                let since = watch.since.elapsed();
-                let seen = fix_round::Seen {
-                    worked: watch.worked,
-                    status,
-                    alive,
-                };
-                match fix_round::compact_next(seen, since) {
-                    Compact::Wait => {}
-                    Compact::Worked => watch.worked = true,
+                let watch = self.fix_watch(project, slug, Work::Compact);
+                match fix_round::compact_next(watch.agent.look(seen, now)) {
+                    Compact::Wait | Compact::Worked => {}
                     Compact::Go if round.phase == FixPhase::Compacting => {
                         self.ask_fix_plan(project, slug);
                     }
@@ -521,33 +502,21 @@ impl Gerdr {
             FixPhase::Planning => {
                 // Not at work yet: picking its model isn't planning.
                 if run.is_some_and(|r| r.unsent()) {
-                    let watch = self.features.build.fix_watches.entry(key).or_default();
-                    watch.since = Instant::now();
+                    self.fix_watch(project, slug, Work::PlanFixes)
+                        .agent
+                        .hold(now);
                     return;
                 }
-                let agent = run.and_then(|r| r.agent_key());
-                let (status, alive) = match &agent {
-                    Some(agent) => self.agent_key_state(agent),
-                    None => (None, false),
-                };
                 let data = store::dir(None, project, slug);
                 let path = fix_round::path(&data);
                 let at = stamp(&path);
                 let written = at.is_some_and(|(at, _)| at >= round.asked);
-                let watch = self.features.build.fix_watches.entry(key).or_default();
-                let since = watch.since.elapsed();
-                let rested = watch.rest.elapsed();
+                let watch = self.fix_watch(project, slug, Work::PlanFixes);
+                let look = watch.agent.look(seen, now);
                 let refused = watch.refused;
-                let seen = fix_round::Seen {
-                    worked: watch.worked,
-                    status,
-                    alive,
-                };
-                match fix_round::plan_next(seen, since, rested, written) {
+                match fix_round::plan_next(look, written) {
                     Plan::Wait => {}
                     Plan::Worked => {
-                        watch.worked = true;
-                        watch.rest = Instant::now();
                         if round.stalled.is_some() {
                             self.fix_round_going(project, slug);
                         }
@@ -583,14 +552,13 @@ impl Gerdr {
     /// Look at the agent making the fixes of `round`: it goes on until
     /// every one is ticked in the build log, whatever it stops for on the
     /// way, and the round ends then. One that won't is the user's to settle.
-    fn fixes_tick(&mut self, feature: &Feature, round: &FixRound) {
+    fn fixes_tick(&mut self, feature: &Feature, round: &FixRound, seen: Seen) {
         let (project, slug) = (feature.project.as_str(), feature.slug.as_str());
         let run = feature.runs.get(&Stage::Build);
-        let key = fix_key(project, slug);
+        let now = Instant::now();
         // A fresh agent's work starts once its prompt goes.
         if run.is_some_and(|r| r.unsent()) {
-            let watch = self.features.build.fix_watches.entry(key).or_default();
-            watch.rest = Instant::now();
+            self.fix_watch(project, slug, Work::Fixes).agent.hold(now);
             return;
         }
         let path = build_log(&store::dir(None, project, slug));
@@ -604,10 +572,6 @@ impl Gerdr {
         let left = fix_round::left(&log, round.n, &round.items);
         let blocked = feature::artifacts::blocked(&log);
         let at = stamp(&path);
-        let (status, alive) = match run.and_then(|r| r.agent_key()) {
-            Some(agent) => self.agent_key_state(&agent),
-            None => (None, false),
-        };
         // Its line isn't seen taken yet: it hasn't rested on it.
         let told_now = (run.and_then(|r| r.pane.as_deref())).is_some_and(|pane| {
             self.machine_line_pending(pane)
@@ -617,16 +581,26 @@ impl Gerdr {
                     .as_ref()
                     .is_some_and(|h| h.line_pending(pane))
         });
-        let watch = self.features.build.fix_watches.entry(key).or_default();
+        let watch = self.fix_watch(project, slug, Work::Fixes);
         if watch.log != at || told_now {
             watch.log = at;
-            watch.rest = Instant::now();
+            watch.agent.touched(now);
         }
-        if watch.left.is_none_or(|was| left.len() < was) {
-            watch.left = Some(left.len());
-            watch.told = 0;
+        if watch.fixes_left.is_none_or(|was| left.len() < was) {
+            watch.fixes_left = Some(left.len());
+            watch.agent.got_on();
         }
-        let (rested, told) = (watch.rest.elapsed(), watch.told);
+        let look = watch.agent.look(seen, now);
+        // Its code is read once it rests or is gone, or shows no work in
+        // time (too quick to see, or it never took the line): Verify's page
+        // and its checks due wait on that, not on the patch watch's round.
+        let rests = look.worked && (look.resting() || !look.alive());
+        let lost = !look.worked && look.since >= Work::Fixes.starts();
+        let probe = !watch.probed && (rests || lost);
+        watch.probed |= probe;
+        if probe {
+            self.probe_feature(project, slug);
+        }
         let done = u32::try_from(round.items.len() - left.len()).unwrap_or(u32::MAX);
         // AI review's page says which of its findings are made by now.
         let kept = fix_round::kept(&log, round.n, &round.items);
@@ -660,13 +634,9 @@ impl Gerdr {
             1 => "1 fix".to_owned(),
             n => format!("{n} fixes"),
         };
-        match fix_round::fixes_next(status, alive, rested, left.len(), blocked.as_deref(), told) {
+        match fix_round::fixes_next(look, left.len(), blocked.as_deref()) {
             Fixes::Wait => {}
             Fixes::Worked => {
-                let watch = (self.features.build.fix_watches)
-                    .entry(fix_key(project, slug))
-                    .or_default();
-                watch.rest = Instant::now();
                 if round.stalled.is_some() {
                     self.fix_round_going(project, slug);
                 }
@@ -716,11 +686,8 @@ impl Gerdr {
                 ),
             );
         }
-        let watch = (self.features.build.fix_watches)
-            .entry(fix_key(project, slug))
-            .or_default();
-        watch.told += 1;
-        watch.rest = Instant::now();
+        let watch = self.fix_watch(project, slug, Work::Fixes);
+        watch.agent.tell(Instant::now());
         if let Some(f) = self.feature_mut(project, slug) {
             f.log(
                 feature::now(),
@@ -836,10 +803,7 @@ impl Gerdr {
             }
         };
         if !missing.is_empty() {
-            let watch = (self.features.build.fix_watches)
-                .entry(fix_key(project, slug))
-                .or_default();
-            watch.refused = at;
+            self.fix_watch(project, slug, Work::PlanFixes).refused = at;
             let lacks = missing.join(", ");
             return self.fix_round_stalled(
                 project,
@@ -864,7 +828,7 @@ impl Gerdr {
         }
         f.log(now, "Fix plan ready for review");
         self.save_feature(project, slug);
-        (self.features.build.fix_watches).remove(&fix_key(project, slug));
+        self.forget_fix_watch(project, slug);
         self.doc_reread_shown(project, slug, DocFile::FixPlan);
         // Code review's page shows it.
         self.probe_feature(project, slug);
@@ -955,7 +919,7 @@ impl Gerdr {
         }
         f.log(now, format!("Fix plan sent back ({back})"));
         self.save_feature(project, slug);
-        (self.features.build.fix_watches).insert(fix_key(project, slug), FixWatch::default());
+        self.forget_fix_watch(project, slug);
         self.doc_done(project, slug, DocFile::FixPlan);
         self.show_success(text);
     }
@@ -1105,7 +1069,7 @@ impl Gerdr {
         }
         f.log(now, "Fixes not sent: the fix plan waits again");
         self.save_feature(project, slug);
-        (self.features.build.fix_watches).remove(&fix_key(project, slug));
+        self.forget_fix_watch(project, slug);
     }
 
     /// Tell the Build agent of feature `slug`, or a fresh one, to make the
@@ -1184,12 +1148,8 @@ impl Gerdr {
             run.go_on();
         }
         f.log(now, format!("{why}: fixes sent to {to}"));
-        let agent = f.runs.get(&Stage::Build).and_then(|r| r.agent_key());
         self.save_feature(project, slug);
-        (self.features.build.fix_watches).remove(&fix_key(project, slug));
-        if let Some(agent) = agent {
-            self.features.build.watch_fixing(project, slug, agent);
-        }
+        self.forget_fix_watch(project, slug);
         // Build's page lists them from now on.
         self.probe_feature(project, slug);
         self.show_success(format!("Sent the fixes of \u{201c}{title}\u{201d} to {to}"));
@@ -1299,7 +1259,7 @@ impl Gerdr {
             }
         }
         self.save_feature(project, slug);
-        (self.features.build.fix_watches).remove(&fix_key(project, slug));
+        self.forget_fix_watch(project, slug);
         self.doc_done(project, slug, DocFile::FixPlan);
         self.close_done_doc_tabs(project, slug, |file| file == DocFile::FixPlan);
         // Code review's page shows its fixes again, whatever was looked at
@@ -1623,8 +1583,9 @@ fn claim_build(feature: &mut Feature) {
     }
 }
 
-fn fix_key(project: &str, slug: &str) -> (String, String) {
-    (project.to_owned(), slug.to_owned())
+/// The key of feature `slug`'s Build agent's watch: a fix round's is its.
+fn build_key(project: &str, slug: &str) -> WatchKey {
+    (project.to_owned(), slug.to_owned(), Stage::Build)
 }
 
 /// Move the plan of round `n` out of the way of the next one, its comments

@@ -31,7 +31,6 @@
 use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
-    time::Duration,
 };
 
 use serde::{Deserialize, Serialize};
@@ -42,7 +41,11 @@ use super::{
     review_import::{AiReview, FindingState},
     verify::{Evidence, VerifyRun},
 };
-use crate::{ai_work::context::Context, config::FixesSettings, panes::herdr::AgentStatus};
+use crate::{
+    ai_work::context::Context,
+    config::FixesSettings,
+    feature::watch::{Look, Presence, REST, Work},
+};
 
 /// The plan the agent writes, in the feature data dir.
 pub const FILE: &str = "fix-plan.md";
@@ -60,20 +63,6 @@ pub fn header(title: &str, from: &str) -> String {
 
 /// How a round stands once every fix of it is ticked in the build log.
 pub const SENT: &str = "fixes made";
-/// How long an agent told to compact may show no work: a chat too short to
-/// compact stays idle, and the round must not hang on it. A compact that
-/// was only not seen does no harm: the next line waits in the agent.
-pub const COMPACT_STARTS: Duration = Duration::from_secs(15);
-/// How long an agent told to plan may show no work before a file there
-/// counts anyway: a written plan needn't wait for a status that was missed,
-/// but one from before it was told again mustn't count at once.
-pub const PLAN_STARTS: Duration = Duration::from_secs(15);
-/// How long a fixing agent must show no work and leave the build log alone
-/// to count as resting: herdr can show one idle for a moment between two
-/// steps, and a line typed then lands in the middle of its work.
-pub const REST: Duration = Duration::from_secs(30);
-/// The same when herdr can't say what the agent does.
-pub const QUIET: Duration = Duration::from_secs(180);
 /// How many times an agent resting with no more fixes ticked is told to go
 /// on before the user is asked.
 pub const GO_ONS: u32 = 1;
@@ -781,30 +770,23 @@ pub enum Fixes {
     Gone,
 }
 
-/// The next step of an agent making a round's fixes: `status` and `alive`
-/// as it is now, `rested` since it last worked or touched the build log,
-/// `left` fixes not ticked, `blocked` why the log says it is, `told` times
-/// to go on with no more ticked since.
-pub fn fixes_next(
-    status: Option<AgentStatus>,
-    alive: bool,
-    rested: Duration,
-    left: usize,
-    blocked: Option<&str>,
-    told: u32,
-) -> Fixes {
-    let rest = match status {
-        Some(AgentStatus::Working | AgentStatus::Blocked) if alive => return Fixes::Worked,
-        Some(AgentStatus::Idle | AgentStatus::Done) => REST,
-        _ if !alive => REST,
-        _ => QUIET,
+/// The next step of an agent making a round's fixes, as its watch sees it
+/// (`look.still`: since it last worked, touched the build log or was told),
+/// with `left` fixes not ticked, `blocked` why the log says it is.
+pub fn fixes_next(look: Look, left: usize, blocked: Option<&str>) -> Fixes {
+    let rest = match look.presence {
+        Presence::Here if look.working() => return Fixes::Worked,
+        Presence::Leaving => return Fixes::Wait,
+        Presence::Gone => REST,
+        Presence::Here if look.resting() => REST,
+        Presence::Here => Work::Fixes.quiet(),
     };
     match () {
-        () if rested < rest => Fixes::Wait,
+        () if look.still < rest => Fixes::Wait,
         () if left == 0 => Fixes::Done,
-        () if !alive => Fixes::Gone,
+        () if !look.alive() => Fixes::Gone,
         () if blocked.is_some() => Fixes::Blocked,
-        () if told >= GO_ONS => Fixes::Stopped,
+        () if look.told >= GO_ONS => Fixes::Stopped,
         () => Fixes::GoOn,
     }
 }
@@ -982,28 +964,13 @@ pub enum Compact {
     Go,
 }
 
-/// An agent told something, as its watch sees it now.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Seen {
-    /// It was seen working since it was told.
-    pub worked: bool,
-    /// herdr's status for its pane (`None`: herdr doesn't list it).
-    pub status: Option<AgentStatus>,
-    /// Its pane is still there.
-    pub alive: bool,
-}
-
-/// The next step of an agent told to compact, as `seen`, told `since` ago.
-pub fn compact_next(seen: Seen, since: Duration) -> Compact {
-    let Seen {
-        worked,
-        status,
-        alive,
-    } = seen;
-    match status {
-        _ if !alive => Compact::Go,
-        Some(AgentStatus::Working | AgentStatus::Blocked) => Compact::Worked,
-        _ if worked || since >= COMPACT_STARTS => Compact::Go,
+/// The next step of an agent told to compact, as its watch sees it.
+pub fn compact_next(look: Look) -> Compact {
+    match look.presence {
+        Presence::Gone => Compact::Go,
+        Presence::Leaving => Compact::Wait,
+        Presence::Here if look.working() => Compact::Worked,
+        _ if look.worked || look.since >= Work::Compact.starts() => Compact::Go,
         _ => Compact::Wait,
     }
 }
@@ -1022,21 +989,20 @@ pub enum Plan {
     Gone,
 }
 
-/// The next step of an agent told to write the plan, as `seen`, told
-/// `since` ago, at rest for `rested` since it was last seen at work, `written`
-/// a file newer than that is there. herdr can show one idle for a moment
+/// The next step of an agent told to write the plan, as its watch sees it
+/// (`look.still`: since it was last seen at work or told), `written` a file
+/// newer than its telling is there. herdr can show one idle for a moment
 /// between two steps: it stopped only once it rested `REST` with no file.
-pub fn plan_next(seen: Seen, since: Duration, rested: Duration, written: bool) -> Plan {
-    let Seen {
-        worked,
-        status,
-        alive,
-    } = seen;
-    match status {
-        Some(AgentStatus::Working | AgentStatus::Blocked) if alive => Plan::Worked,
-        _ if written && (worked || !alive || since >= PLAN_STARTS) => Plan::Read,
-        _ if !alive => Plan::Gone,
-        _ if worked && rested >= REST => Plan::Stopped,
+pub fn plan_next(look: Look, written: bool) -> Plan {
+    let gone = look.presence == Presence::Gone;
+    match look.presence {
+        Presence::Here if look.working() => Plan::Worked,
+        Presence::Leaving => Plan::Wait,
+        _ if written && (look.worked || gone || look.since >= Work::PlanFixes.starts()) => {
+            Plan::Read
+        }
+        _ if gone => Plan::Gone,
+        _ if look.worked && look.still >= REST => Plan::Stopped,
         _ => Plan::Wait,
     }
 }
@@ -1072,6 +1038,8 @@ pub fn agent_hint(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::panes::herdr::AgentStatus;
+    use std::time::Duration;
 
     #[test]
     fn the_hint_follows_the_context_of_the_agent_open() {
@@ -1305,11 +1273,72 @@ mod tests {
     const SOON: Duration = Duration::from_secs(1);
     const LATE: Duration = Duration::from_secs(60);
 
-    fn seen(worked: bool, status: Option<AgentStatus>, alive: bool) -> Seen {
-        Seen {
-            worked,
+    fn seen(
+        worked: bool,
+        status: Option<AgentStatus>,
+        alive: bool,
+    ) -> (bool, Option<AgentStatus>, bool) {
+        (worked, status, alive)
+    }
+
+    /// An agent as `seen`, told `since` ago and still for `still`.
+    fn look(
+        (worked, status, alive): (bool, Option<AgentStatus>, bool),
+        since: Duration,
+        still: Duration,
+    ) -> Look {
+        let resting = matches!(status, Some(AgentStatus::Done | AgentStatus::Idle));
+        Look {
             status,
-            alive,
+            presence: if alive {
+                Presence::Here
+            } else {
+                Presence::Gone
+            },
+            worked,
+            since,
+            still,
+            rested: resting.then_some(still),
+            told: 0,
+        }
+    }
+
+    /// One rule set over every fix round work: at work is at work, a pane
+    /// only just gone waits, one gone for good goes on.
+    #[test]
+    fn every_fix_work_reads_the_watch_alike() {
+        let working = Some(AgentStatus::Blocked);
+        let leaving = Look {
+            presence: Presence::Leaving,
+            ..look(seen(true, None, false), LATE, LATE)
+        };
+        let gone = look(seen(true, None, false), LATE, LATE);
+        let busy = look(seen(true, working, true), LATE, LATE);
+        let table = [
+            (
+                Work::Compact,
+                compact_next(busy) == Compact::Worked,
+                compact_next(leaving) == Compact::Wait,
+                compact_next(gone) == Compact::Go,
+            ),
+            (
+                Work::PlanFixes,
+                plan_next(busy, true) == Plan::Worked,
+                plan_next(leaving, false) == Plan::Wait,
+                plan_next(gone, false) == Plan::Gone,
+            ),
+            (
+                Work::Fixes,
+                fixes_next(busy, 1, None) == Fixes::Worked,
+                fixes_next(leaving, 1, None) == Fixes::Wait,
+                fixes_next(gone, 1, None) == Fixes::Gone,
+            ),
+        ];
+        for (work, at_work, waits, goes) in table {
+            assert!(
+                at_work && waits && goes,
+                "{work:?}: {at_work} {waits} {goes}"
+            );
         }
     }
 
@@ -1317,19 +1346,31 @@ mod tests {
     fn a_compact_goes_on_once_done_or_if_nothing_comes_of_it() {
         let idle = Some(AgentStatus::Idle);
         let working = Some(AgentStatus::Working);
-        assert_eq!(compact_next(seen(false, idle, true), SOON), Compact::Wait);
         assert_eq!(
-            compact_next(seen(false, working, true), SOON),
+            compact_next(look(seen(false, idle, true), SOON, SOON)),
+            Compact::Wait
+        );
+        assert_eq!(
+            compact_next(look(seen(false, working, true), SOON, SOON)),
             Compact::Worked
         );
         assert_eq!(
-            compact_next(seen(true, working, true), LATE),
+            compact_next(look(seen(true, working, true), LATE, LATE)),
             Compact::Worked
         );
-        assert_eq!(compact_next(seen(true, idle, true), SOON), Compact::Go);
+        assert_eq!(
+            compact_next(look(seen(true, idle, true), SOON, SOON)),
+            Compact::Go
+        );
         // "Not enough messages to compact": it never works, and goes on.
-        assert_eq!(compact_next(seen(false, idle, true), LATE), Compact::Go);
-        assert_eq!(compact_next(seen(false, None, false), SOON), Compact::Go);
+        assert_eq!(
+            compact_next(look(seen(false, idle, true), LATE, LATE)),
+            Compact::Go
+        );
+        assert_eq!(
+            compact_next(look(seen(false, None, false), SOON, SOON)),
+            Compact::Go
+        );
     }
 
     #[test]
@@ -1338,50 +1379,50 @@ mod tests {
         let working = Some(AgentStatus::Working);
         let blocked = Some(AgentStatus::Blocked);
         assert_eq!(
-            plan_next(seen(false, idle, true), SOON, LATE, false),
+            plan_next(look(seen(false, idle, true), SOON, LATE), false),
             Plan::Wait
         );
         assert_eq!(
-            plan_next(seen(false, working, true), SOON, LATE, false),
+            plan_next(look(seen(false, working, true), SOON, LATE), false),
             Plan::Worked
         );
         // Still writing it, or asking something.
         assert_eq!(
-            plan_next(seen(true, working, true), SOON, LATE, true),
+            plan_next(look(seen(true, working, true), SOON, LATE), true),
             Plan::Worked
         );
         assert_eq!(
-            plan_next(seen(true, blocked, true), SOON, LATE, true),
+            plan_next(look(seen(true, blocked, true), SOON, LATE), true),
             Plan::Worked
         );
         assert_eq!(
-            plan_next(seen(true, idle, true), SOON, LATE, true),
+            plan_next(look(seen(true, idle, true), SOON, LATE), true),
             Plan::Read
         );
         assert_eq!(
-            plan_next(seen(true, idle, true), SOON, LATE, false),
+            plan_next(look(seen(true, idle, true), SOON, LATE), false),
             Plan::Stopped
         );
         // Idle for a moment between two steps: not stopped yet.
         assert_eq!(
-            plan_next(seen(true, idle, true), SOON, SOON, false),
+            plan_next(look(seen(true, idle, true), SOON, SOON), false),
             Plan::Wait
         );
         // A file just written, the agent not seen working yet: not at once.
         assert_eq!(
-            plan_next(seen(false, idle, true), SOON, LATE, true),
+            plan_next(look(seen(false, idle, true), SOON, LATE), true),
             Plan::Wait
         );
         assert_eq!(
-            plan_next(seen(false, idle, true), LATE, LATE, true),
+            plan_next(look(seen(false, idle, true), LATE, LATE), true),
             Plan::Read
         );
         assert_eq!(
-            plan_next(seen(true, None, false), SOON, LATE, false),
+            plan_next(look(seen(true, None, false), SOON, LATE), false),
             Plan::Gone
         );
         assert_eq!(
-            plan_next(seen(false, None, false), SOON, LATE, true),
+            plan_next(look(seen(false, None, false), SOON, LATE), true),
             Plan::Read
         );
     }
@@ -1682,7 +1723,9 @@ mod tests {
         use AgentStatus::{Idle, Working};
         let long = REST + Duration::from_secs(1);
         let next = |status, alive, rested, left, blocked: bool, told| {
-            fixes_next(status, alive, rested, left, blocked.then_some("why"), told)
+            let mut l = look(seen(false, status, alive), rested, rested);
+            l.told = told;
+            fixes_next(l, left, blocked.then_some("why"))
         };
         assert_eq!(next(Some(Working), true, long, 3, false, 0), Fixes::Worked);
         // Idle for a moment between two steps is no rest.
@@ -1702,7 +1745,10 @@ mod tests {
         assert_eq!(next(None, false, long, 0, false, 0), Fixes::Done);
         // herdr can't say: only a long quiet counts.
         assert_eq!(next(None, true, long, 3, false, 0), Fixes::Wait);
-        assert_eq!(next(None, true, QUIET, 3, false, 0), Fixes::GoOn);
+        assert_eq!(
+            next(None, true, Work::Fixes.quiet(), 3, false, 0),
+            Fixes::GoOn
+        );
     }
 
     #[test]

@@ -27,22 +27,21 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     path::Path,
     sync::{Arc, atomic::AtomicBool},
-    time::{Duration, Instant},
+    time::Instant,
 };
 
 use crate::machines::work::Placed;
 use crate::{
     Gerdr,
-    agents::AgentKey,
     ai_work::SendKind,
     chrome::{CommandsTab, Dot},
     feature::{
         self, Feature, Stage, Status,
-        fix_round::Seen,
         patch::Reading,
         setup::{self, SetupRun},
         store,
         verify::{self, Evidence, Scope, VerifyRun},
+        watch::Work,
     },
     features::stages::agents::{self, Watch},
     features::stages::checks::checks_running,
@@ -62,10 +61,6 @@ pub(crate) const TAB_GONE: &str = "its tab is gone";
 pub(crate) const AGENT_QUIT: &str = "its agent has quit";
 /// Who gets fixes when the last Build agent can't.
 pub(crate) const FRESH_BUILD_AGENT: &str = "a fresh Build agent";
-
-/// How long an agent just sent work counts as running before herdr sees it
-/// at work.
-const FIXING_STARTS: Duration = Duration::from_secs(30);
 
 /// What Build and Verify keep while gerdr runs; not saved.
 #[derive(Debug, Default)]
@@ -92,11 +87,6 @@ pub(crate) struct BuildState {
     pub(crate) sandbox_pages: BTreeMap<Key, usize>,
     /// Sandboxes open to the network, for a phone (see `sandbox_lan`).
     pub(crate) sandbox_lan: BTreeMap<Key, crate::phone::sandbox_lan::LanOpen>,
-    /// Features whose Build agent was sent Verify's failures to fix: the
-    /// code is probed once it rests, not at the patch watch's next round.
-    fixing: BTreeMap<Key, Fixing>,
-    /// The open fix rounds' watches (see `feature_fix`).
-    pub(crate) fix_watches: BTreeMap<Key, crate::features::stages::fix::FixWatch>,
     /// The user just picked the agent of the fix round starting again: it
     /// isn't asked once more (see `Gerdr::fix_agent_picked`).
     pub(crate) fix_agent_picked: bool,
@@ -108,39 +98,6 @@ impl BuildState {
         let key = (project.to_owned(), slug.to_owned());
         self.setting_up.contains(&key)
     }
-
-    /// Watch the Build agent in `pane` of feature `slug`, sent findings or
-    /// comments to fix: once it worked and rests, its code is probed (see
-    /// `fixing_tick`).
-    pub(crate) fn watch_fixing(&mut self, project: &str, slug: &str, agent: AgentKey) {
-        self.fixing.insert(
-            (project.to_owned(), slug.to_owned()),
-            Fixing {
-                agent,
-                worked: false,
-                since: Instant::now(),
-            },
-        );
-    }
-
-    /// The Build agent watched as fixing feature `slug`, if any, is now
-    /// `agent`.
-    pub(crate) fn fixing_moved(&mut self, project: &str, slug: &str, agent: AgentKey) {
-        let key = (project.to_owned(), slug.to_owned());
-        if let Some(fixing) = self.fixing.get_mut(&key) {
-            fixing.agent = agent;
-        }
-    }
-}
-
-/// A Build agent fixing Verify's failures.
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct Fixing {
-    agent: AgentKey,
-    /// It was seen working since it was sent the failures.
-    worked: bool,
-    /// When it was sent them, or last still waited for its prompt.
-    since: Instant,
 }
 
 /// Whether the Build agent's start waits for the feature's setup.
@@ -239,31 +196,6 @@ impl BuildCheck {
             )),
             Self::Stray(_) | Self::Holds => None,
         }
-    }
-}
-
-/// What a Build agent fixing Verify's failures comes to.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum FixingNext {
-    Wait,
-    /// It works on them.
-    Worked,
-    /// It is done, or gone: probe the code.
-    Probe,
-}
-
-/// What the fixing agent comes to as `seen` since it was sent them.
-fn fixing_next(seen: Seen) -> FixingNext {
-    let Seen {
-        worked,
-        status,
-        alive,
-    } = seen;
-    match status {
-        Some(AgentStatus::Working | AgentStatus::Blocked) => FixingNext::Worked,
-        Some(AgentStatus::Idle | AgentStatus::Done) if worked => FixingNext::Probe,
-        _ if !alive => FixingNext::Probe,
-        _ => FixingNext::Wait,
     }
 }
 
@@ -1013,7 +945,7 @@ impl Gerdr {
         let config = self.projects.workflows(feature, |w| w.verify.clone());
         let now = due_checks(
             feature,
-            self.features.build.fixing.contains_key(&key),
+            self.fixing(project, slug),
             self.project.as_deref() == Some(project),
             self.features.build.verifying.contains(&key),
             verify::checks(feature, &config).len(),
@@ -1213,7 +1145,6 @@ impl Gerdr {
             if asker == Some(Stage::Verify) {
                 self.end_fix_round(project, slug, false);
             }
-            self.features.build.fixing.remove(&key);
             self.feature_cursor_to_current_of(project, slug);
             return self.start_reviewer(project, slug, &title);
         }
@@ -1294,87 +1225,17 @@ impl Gerdr {
         if !feature.is_done(Stage::Build) || !run.live() {
             return None;
         }
-        let key = (feature.project.clone(), feature.slug.clone());
-        let sent = (self.features.build.fixing.get(&key))
-            .is_some_and(|f| f.worked || f.since.elapsed() < FIXING_STARTS);
+        let key = (feature.project.clone(), feature.slug.clone(), Stage::Build);
+        let sent = (self.features.agents.get(&key))
+            .filter(|w| w.agent.work() == Work::Fixes && !w.probed)
+            .is_some_and(|w| {
+                w.agent.worked() || w.agent.since(Instant::now()) < Work::Fixes.starts()
+            });
         match self.stage_run_state(run).0 {
             Some(status @ (AgentStatus::Working | AgentStatus::Blocked)) => {
                 Some(Dot::of_status(status))
             }
             _ => sent.then_some(Dot::Working),
-        }
-    }
-
-    /// The Build agent watched as fixing feature `slug`, if any, is now
-    /// `agent`.
-    pub(crate) fn fixing_moved(&mut self, project: &str, slug: &str, agent: AgentKey) {
-        self.features.build.fixing_moved(project, slug, agent);
-    }
-
-    /// Look at the Build agents of `project` fixing what Verify or a review
-    /// found: one that worked and rests has its code probed now. Watched
-    /// while Build is done and a later stage is current.
-    pub(crate) fn fixing_tick(&mut self, project: &str) {
-        let keys: Vec<Key> = self
-            .features
-            .build
-            .fixing
-            .keys()
-            .filter(|(p, _)| p == project)
-            .cloned()
-            .collect();
-        for key in keys {
-            let (project, slug) = (&key.0, &key.1);
-            let verifying = self.feature(project, slug).is_some_and(|f| {
-                f.status == Status::Open
-                    && f.is_done(Stage::Build)
-                    && f.current().is_some_and(|c| c > Stage::Build)
-            });
-            let Some(fixing) = self.features.build.fixing.get(&key).cloned() else {
-                continue;
-            };
-            let (status, alive) = self.agent_key_state(&fixing.agent);
-            if !verifying {
-                self.features.build.fixing.remove(&key);
-                continue;
-            }
-            // Not fixing yet: picking its model isn't work, nor its tab
-            // closing, as Start agent opens one again.
-            let held = (self.feature(project, slug))
-                .and_then(|f| f.runs.get(&Stage::Build))
-                .is_some_and(|r| r.unsent());
-            if held {
-                // Its work starts once its prompt goes.
-                if let Some(f) = self.features.build.fixing.get_mut(&key) {
-                    f.since = Instant::now();
-                }
-                continue;
-            }
-            // Not seen at work in time: it was too quick to see, or it never
-            // took the line. Reading its code tells either way, and a fix
-            // round must not wait on it for good.
-            let lost = !fixing.worked && fixing.since.elapsed() >= FIXING_STARTS;
-            let seen = Seen {
-                worked: fixing.worked,
-                status,
-                alive,
-            };
-            match fixing_next(seen) {
-                FixingNext::Wait if lost => {
-                    self.features.build.fixing.remove(&key);
-                    self.probe_feature(project, slug);
-                }
-                FixingNext::Wait => {}
-                FixingNext::Worked => {
-                    if let Some(f) = self.features.build.fixing.get_mut(&key) {
-                        f.worked = true;
-                    }
-                }
-                FixingNext::Probe => {
-                    self.features.build.fixing.remove(&key);
-                    self.probe_feature(project, slug);
-                }
-            }
         }
     }
 }
@@ -1501,27 +1362,6 @@ mod tests {
         );
     }
 
-    fn seen(worked: bool, status: Option<AgentStatus>, alive: bool) -> Seen {
-        Seen {
-            worked,
-            status,
-            alive,
-        }
-    }
-
-    #[test]
-    fn a_fixing_agent_is_probed_once_it_worked_and_rests() {
-        let idle = Some(AgentStatus::Idle);
-        assert_eq!(fixing_next(seen(false, idle, true)), FixingNext::Wait);
-        assert_eq!(
-            fixing_next(seen(false, Some(AgentStatus::Working), true)),
-            FixingNext::Worked
-        );
-        assert_eq!(fixing_next(seen(true, idle, true)), FixingNext::Probe);
-        assert_eq!(fixing_next(seen(true, None, true)), FixingNext::Wait);
-        assert_eq!(fixing_next(seen(false, None, false)), FixingNext::Probe);
-    }
-
     fn mark(patch: &str) -> Mark {
         Mark {
             at: 5,
@@ -1619,24 +1459,11 @@ mod tests {
     }
 
     #[test]
-    fn build_state_watches_a_fixing_agent_until_it_moves() {
+    fn build_state_knows_what_is_set_up() {
         let mut build = BuildState::default();
         let key = ("p".to_owned(), "s".to_owned());
         assert!(!build.setting_up("p", "s"));
         build.setting_up.insert(key.clone());
         assert!(build.setting_up("p", "s") && !build.setting_up("p", "t"));
-
-        // Moving an agent nobody watches watches nothing.
-        build.fixing_moved("p", "s", AgentKey::Herdr("2".into()));
-        assert!(build.fixing.is_empty());
-        build.watch_fixing("p", "s", AgentKey::Herdr("1".into()));
-        assert!(!build.fixing[&key].worked);
-        build.fixing.get_mut(&key).unwrap().worked = true;
-        build.fixing_moved("p", "s", AgentKey::Herdr("2".into()));
-        assert_eq!(build.fixing[&key].agent, AgentKey::Herdr("2".into()));
-        assert!(build.fixing[&key].worked, "a move keeps what was seen");
-        // Watched again, it starts over.
-        build.watch_fixing("p", "s", AgentKey::Herdr("3".into()));
-        assert!(!build.fixing[&key].worked);
     }
 }

@@ -42,6 +42,7 @@ use crate::{
         review_import::FindingState,
         run::{Agent, Next, Phase},
         store, verify,
+        watch::{AgentWatch, Presence, REST, STABLE, Seen, Work},
     },
     features::prompts::{self, render::Vars},
     features::stages::code_check::CodeCheck,
@@ -109,36 +110,26 @@ pub enum GateKind {
     PrEnded { merged: bool },
 }
 
-/// How long a file must stay good and unchanged to count as done when
-/// herdr can't say what the agent does, and how long a pane must be gone
-/// before its run forgets it.
-const STABLE: Duration = Duration::from_secs(10);
-/// How long a done agent rests before it is told its file isn't right. An
-/// agent just started can rest for a moment before its prompt reaches it.
-const REST: Duration = Duration::from_secs(30);
 /// How long a build log with milestones left must stay unchanged to count as
-/// its agent stopped when herdr can't say what it does: a milestone can take
-/// minutes between one line in the log and the next.
-const MILESTONE_QUIET: Duration = Duration::from_secs(600);
+/// its agent stopped when herdr can't say what it does.
+const MILESTONE_QUIET: Duration = Work::Stage.quiet();
 
-/// A file's modification time (unix seconds) and length: whether it
-/// changed.
-pub(crate) type Stamp = (u64, u64);
+pub(crate) use crate::feature::watch::Stamp;
 
-/// What gerdr keeps of a stage agent's run while it watches it; not
-/// saved: a run seen first after a restart starts afresh.
+/// What gerdr keeps of an agent's run while it watches it, a stage's or a
+/// fix round's (`feature::watch`); not saved: a run seen first after a
+/// restart starts afresh.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Watch {
+    /// The agent over time, and the work it was given: new work starts the
+    /// watch again.
+    pub(crate) agent: AgentWatch,
     /// The run watched: a new one starts the watch again.
     pub(crate) n: u32,
-    /// herdr saw it working since it started or was sent back.
-    pub(crate) worked: bool,
     /// Unix seconds its file must be written at or after to count.
     pub(crate) after: u64,
     /// Its file's stamp, good, and since when unchanged.
     stable: Option<(Stamp, Instant)>,
-    /// Since when its pane is gone.
-    gone: Option<Instant>,
     /// What its file lacks, as last read.
     pub(crate) missing: Vec<String>,
     /// The code read for its Plan, Build or review file, or refused.
@@ -148,16 +139,21 @@ pub(crate) struct Watch {
     /// milestone gate is the user's.
     pub(crate) went_on: Option<u32>,
     /// The build log as last seen, whatever it says.
-    log: Option<Stamp>,
+    pub(crate) log: Option<Stamp>,
     /// When it first looked done, for an agent on another machine: what it
     /// did by then has to come back first.
     seen_done: Option<Instant>,
     /// The file the user was told can't be read: told once until it changes.
     told_bad: Option<Stamp>,
-    /// Since when it has rested, done and its file not right.
-    rested: Option<Instant>,
     /// Since when herdr sees no agent in its tab, past its start.
     left: Option<Instant>,
+    /// Writing a fix plan: its stamp when its check last refused it.
+    pub(crate) refused: Option<Stamp>,
+    /// Making fixes: how many were left when it was last told, or first seen.
+    pub(crate) fixes_left: Option<usize>,
+    /// Making fixes: its code was read once it rested, or showed no work in
+    /// time.
+    pub(crate) probed: bool,
 }
 
 impl Watch {
@@ -166,6 +162,14 @@ impl Watch {
     pub(crate) fn of(n: u32) -> Self {
         Self {
             n,
+            ..Self::default()
+        }
+    }
+
+    /// A watch of an agent given `work` at `now`.
+    pub(crate) fn for_work(work: Work, now: Instant) -> Self {
+        Self {
+            agent: AgentWatch::new(work, now),
             ..Self::default()
         }
     }
@@ -272,6 +276,7 @@ fn judge(
     now: Instant,
 ) -> Verdict {
     let Asked { chat, nudged } = asked;
+    let look = watch.agent.look(Seen { status, alive }, now);
     match file {
         File::Bad(_, lacks) => watch.missing = lacks.clone(),
         _ => watch.missing.clear(),
@@ -279,28 +284,20 @@ fn judge(
     if file.finished().is_none() {
         watch.stable = None;
     }
-    if matches!(status, Some(AgentStatus::Working | AgentStatus::Blocked)) {
-        watch.worked = true;
+    if look.working() {
         watch.stable = None;
-        watch.gone = None;
-        watch.rested = None;
         return Verdict::Wait;
     }
-    if !alive {
-        let since = *watch.gone.get_or_insert(now);
-        if now.duration_since(since) < STABLE {
-            return Verdict::Wait;
-        }
-        return file.verdict().unwrap_or(Verdict::Gone);
+    match look.presence {
+        Presence::Here => {}
+        Presence::Leaving => return Verdict::Wait,
+        Presence::Gone => return file.verdict().unwrap_or(Verdict::Gone),
     }
-    watch.gone = None;
-    let done = matches!(status, Some(AgentStatus::Done | AgentStatus::Idle)) && watch.worked;
-    if done {
+    if look.resting() && look.worked {
         if let Some(verdict) = file.verdict() {
             return verdict;
         }
-        let rested = *watch.rested.get_or_insert(now);
-        if now.duration_since(rested) < REST {
+        if !look.rested_after_work() {
             return Verdict::Wait;
         }
         let verdict = match file {
@@ -314,11 +311,10 @@ fn judge(
         };
         if matches!(verdict, Verdict::Nudge { .. }) {
             // Its rest starts over: it reads as done until it takes the nudge up.
-            watch.rested = None;
+            watch.agent.tell(now);
         }
         return verdict;
     }
-    watch.rested = None;
     // herdr doesn't say, or the agent rests never seen at work (done too
     // fast for it): its file is read once it stays as it is.
     if let Some(stamp) = file.finished() {
@@ -386,8 +382,14 @@ fn rested_enough(
     if fresh || !matches!(status, Some(AgentStatus::Done | AgentStatus::Idle)) {
         return true;
     }
-    let rested = *watch.rested.get_or_insert(now);
-    now.duration_since(rested) >= REST
+    let look = watch.agent.look(
+        Seen {
+            status,
+            alive: true,
+        },
+        now,
+    );
+    look.rested.is_some_and(|r| r >= REST)
 }
 
 /// Whether `text` is a good `stage` file of `feature`, in feature data dir
@@ -1840,6 +1842,11 @@ impl Gerdr {
         let now = Instant::now();
         let mut gone = Vec::new();
         for (slug, n, pane) in panes {
+            // Paused, or on a machine out of reach: not gone.
+            if self.pane_out_of_reach(&pane) || self.pane_paused(&pane) {
+                self.features.own_gone.remove(&pane);
+                continue;
+            }
             let alive = self
                 .agent_key_state(&agents::AgentKey::Herdr(pane.clone()))
                 .1;
@@ -2256,11 +2263,6 @@ impl Gerdr {
         self.features
             .agents
             .remove(&(project.to_owned(), slug.to_owned(), stage));
-        if stage == Stage::Build {
-            self.features
-                .build
-                .fixing_moved(project, slug, agents::AgentKey::Herdr(pane));
-        }
         self.show_success(sent_text(&agent, stage, model.as_deref()));
         self.show_agent_asking(project, slug, stage);
     }
@@ -2755,7 +2757,6 @@ impl Gerdr {
         self.agent_lines_tick();
         self.machine_work_tick();
         self.starts_overdue_tick();
-        self.fixing_tick(&project);
         self.fix_rounds_tick(&project);
         self.adopt_checks(&project);
         self.conflicts_agents_tick(&project);
@@ -2765,6 +2766,14 @@ impl Gerdr {
         let Some(all) = self.features.all.get(&project) else {
             return;
         };
+        // Watches of features closed or gone, or of conflicts no longer
+        // taken on (Ship runs no agent of its own), have nothing to watch.
+        let open = |slug: &str| (all.iter()).find(|f| f.slug == slug && f.status == Status::Open);
+        (self.features.agents).retain(|(p, slug, stage), _| {
+            p != &project
+                || open(slug)
+                    .is_some_and(|f| *stage != Stage::Ship || f.shipping.resolving.is_some())
+        });
         // Slugs, not features: a feature is read where it is needed, and
         // cloned only for the rare nudge.
         let runs: Vec<(String, Stage, StageRun)> = all
@@ -2834,10 +2843,10 @@ impl Gerdr {
             };
             let build = stage == Stage::Build;
             let deciding = crate::features::stages::plan_review::deciding(feature).map(|r| r.stamp);
-            let fixing = (feature.fix_round.as_ref()).is_some_and(|r| !r.before_fixing());
+            let fixing = build && feature.fix_round.is_some();
             let fresh_milestones = feature.fresh_milestones;
             let back = build && run.ready().is_some();
-            let working = matches!(status, Some(AgentStatus::Working | AgentStatus::Blocked));
+            let working = crate::feature::watch::working(status);
             if back || (build && working && (run.stop().is_some() || run.blocked().is_some())) {
                 // Back at Build, or going on past its stop: nothing waits.
                 if let Some(r) = self
@@ -2848,32 +2857,33 @@ impl Gerdr {
                     self.save_feature(&project, &slug);
                 }
             }
+            // While a fix round is open its watch has the Build agent: the
+            // round says when it is over, however its log reads.
+            if fixing {
+                continue;
+            }
             let watch = self.features.agents.entry(key.clone()).or_default();
-            if watch.n != run.n {
+            if watch.n != run.n || watch.agent.work() != Work::Stage {
                 // Seen first now: after a restart, a file there already
                 // stands for the work done. A build log of any age counts:
                 // a fresh Build agent goes on from it.
                 *watch = Watch {
                     n: run.n,
                     after: if build { 0 } else { run.started },
-                    worked: stamp(&path).is_some_and(|s| s.0 >= run.started),
-                    ..Watch::default()
+                    ..Watch::for_work(Work::Stage, now)
                 };
+                if stamp(&path).is_some_and(|s| s.0 >= run.started) {
+                    watch.agent.set_worked();
+                }
             }
             if back {
                 // Its code changed after it was done: read it again once
                 // the agent rests, whatever it did since.
-                watch.worked = true;
+                watch.agent.set_worked();
             }
             if build && working {
                 // What it was told it lacked is its to mend: read anew.
                 watch.check.clear();
-            }
-            // Making a round's fixes it is no milestone's agent, however
-            // its log reads: the round says when it is over (`fixes_tick`).
-            if build && fixing {
-                watch.worked |= working;
-                continue;
             }
             // By field, not `self.feature`: `watch` holds `self.features.agents`.
             let Some(feature) = (self.features.all.get(&project))
@@ -3091,6 +3101,16 @@ impl Gerdr {
         })
     }
 
+    /// What herdr says of `run`'s agent now, unless it is paused or on a
+    /// machine out of reach: nothing it shows says anything then, and every
+    /// watch waits.
+    pub(crate) fn run_seen(&self, run: &StageRun) -> Option<Seen> {
+        let held =
+            (run.pane.as_deref()).is_some_and(|p| self.pane_out_of_reach(p) || self.pane_paused(p));
+        let (status, alive) = self.stage_run_state(run);
+        (!held).then_some(Seen { status, alive })
+    }
+
     /// What `run`'s agent does, if known, and whether it is still there.
     pub(crate) fn stage_run_state(&self, run: &StageRun) -> (Option<AgentStatus>, bool) {
         match run.agent_key() {
@@ -3257,6 +3277,10 @@ impl Gerdr {
             // shortcut: only a local tab is nudged, as one on another
             // machine would need its own way in; add it if conflicts run there.
             if crate::machines::work::split_pane(&pane).is_some() {
+                continue;
+            }
+            // Paused: nothing it shows says anything.
+            if self.pane_paused(&pane) {
                 continue;
             }
             let (status, alive) = self.agent_key_state(&agents::AgentKey::Herdr(pane.clone()));
@@ -3797,11 +3821,11 @@ fn held_in<'a>(
 /// Whether the tab of an agent waiting for its prompt is gone: not there
 /// for `STABLE`, as herdr may only be coming back.
 fn held_tab_gone(watch: &mut Watch, alive: bool, now: Instant) -> bool {
-    if alive {
-        watch.gone = None;
-        return false;
-    }
-    now.duration_since(*watch.gone.get_or_insert(now)) >= STABLE
+    let seen = Seen {
+        status: None,
+        alive,
+    };
+    watch.agent.look(seen, now).presence == Presence::Gone
 }
 
 fn startable(feature: &Feature, stage: Stage) -> Result<(), String> {
@@ -3872,6 +3896,12 @@ fn pull_checks(pull: &crate::feature::pr::PullRef) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `w`, seen at work.
+    fn worked(mut w: Watch) -> Watch {
+        w.agent.set_worked();
+        w
+    }
     use crate::feature::fix_round::FixRound;
 
     /// A run asked nothing special, one that is a chat, one told once.
@@ -4542,7 +4572,7 @@ mod tests {
     fn done_without_a_good_file_is_nudged_once() {
         let t = Instant::now();
         let mut w = watch();
-        w.worked = true;
+        w.agent.set_worked();
         let idle = Some(AgentStatus::Idle);
         judge(&mut w, idle, true, &File::Absent, PLAIN, t);
         let t = t + REST;
@@ -4634,7 +4664,7 @@ mod tests {
         let good = File::Good((5, 9));
         assert_eq!(judge(&mut w, idle, true, &good, PLAIN, t), Verdict::Wait);
         // Meanwhile gerdr, not the user, is what it waits on.
-        assert!(w.reads() && !w.worked);
+        assert!(w.reads() && !w.agent.worked());
         let line = agent_line(&run(None), Stage::Plan, idle, Some(&w), 5_000);
         assert_eq!(line, "reading plan.md");
         // Read in, its file is the user's: gerdr reads no more.
@@ -5103,11 +5133,10 @@ mod tests {
             Verdict::Stop { done: 3, total: 4 }
         );
         // herdr seeing it rest after working still stops it where it is.
-        let mut w = Watch {
+        let mut w = worked(Watch {
             went_on: Some(2),
-            worked: true,
             ..watch()
-        };
+        });
         assert_eq!(
             judge(&mut w, Some(AgentStatus::Idle), true, &partial, PLAIN, t),
             Verdict::Stop { done: 2, total: 4 }
@@ -5131,10 +5160,7 @@ mod tests {
         assert!(rested_enough(&mut w, false, unknown, t));
         // herdr sees it rest: `REST` from the first stop, whatever ticks between.
         let idle = Some(AgentStatus::Idle);
-        let mut w = Watch {
-            worked: true,
-            ..watch()
-        };
+        let mut w = worked(Watch { ..watch() });
         assert_eq!(at(&mut w, idle, t), stop);
         assert!(!rested_enough(&mut w, false, idle, t));
         assert_eq!(at(&mut w, idle, t + REST), stop);
@@ -5684,14 +5710,16 @@ mod tests {
         features.agents.insert(key.clone(), Watch::of(3));
         features.watch_its_work("p", "s", Stage::Build);
         assert!(features.agents.is_empty(), "nothing worth keeping");
-        let waiting = Watch {
+        let waiting = worked(Watch {
             went_on: Some(2),
-            worked: true,
             ..Watch::of(3)
-        };
+        });
         features.agents.insert(key.clone(), waiting);
         features.watch_its_work("p", "s", Stage::Build);
         let watch = &features.agents[&key];
-        assert_eq!((watch.n, watch.went_on, watch.worked), (3, Some(2), false));
+        assert_eq!(
+            (watch.n, watch.went_on, watch.agent.worked()),
+            (3, Some(2), false)
+        );
     }
 }

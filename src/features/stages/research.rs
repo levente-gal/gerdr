@@ -25,8 +25,8 @@ use crate::{
 /// How many research agents of a feature run at once: the rest wait.
 pub const AT_ONCE: usize = 3;
 
-/// How long a research agent's tab must stay done, or gone, before gerdr
-/// takes it so: herdr may only be catching up.
+/// How long a research agent must stay done before gerdr takes it so:
+/// herdr may only be catching up. Gone is `watch::STABLE`, as for any agent.
 const SETTLE: Duration = Duration::from_secs(5);
 
 /// The name a research agent's tab goes by: "Claude Code · Research R1".
@@ -76,7 +76,8 @@ pub(crate) enum Seen {
 pub(crate) fn seen(answered: bool, alive: bool, status: Option<AgentStatus>) -> Seen {
     match (answered, alive) {
         (true, false) => Seen::Answered,
-        (true, true) if status != Some(AgentStatus::Working) => Seen::Answered,
+        // Blocked on a permission, it is still at it.
+        (true, true) if !crate::feature::watch::working(status) => Seen::Answered,
         (false, false) => Seen::Gone,
         _ => Seen::Going,
     }
@@ -192,7 +193,11 @@ impl Gerdr {
                 .research_seen
                 .entry(pane.clone())
                 .or_insert(now);
-            if now.duration_since(since) < SETTLE {
+            let settle = match came {
+                Seen::Gone => crate::feature::watch::STABLE,
+                _ => SETTLE,
+            };
+            if now.duration_since(since) < settle {
                 continue;
             }
             self.features.research_seen.remove(&pane);
@@ -392,6 +397,8 @@ mod tests {
     fn an_answer_counts_once_its_agent_is_at_rest_or_gone() {
         use AgentStatus::*;
         assert_eq!(seen(true, true, Some(Working)), Seen::Going);
+        // Asking for a permission, it isn't through.
+        assert_eq!(seen(true, true, Some(Blocked)), Seen::Going);
         assert_eq!(seen(true, true, Some(Idle)), Seen::Answered);
         assert_eq!(seen(true, true, None), Seen::Answered);
         assert_eq!(seen(true, false, None), Seen::Answered);

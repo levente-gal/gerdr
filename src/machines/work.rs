@@ -32,7 +32,7 @@ use serde_json::json;
 use smithay::reexports::calloop::channel;
 
 use crate::{
-    Gerdr, agents,
+    Gerdr,
     feature::{
         self, Feature, Stage, Status,
         agents::program,
@@ -1699,9 +1699,6 @@ impl Gerdr {
         );
         self.save_feature(project, slug);
         self.features.agents.remove(&key);
-        if stage == Stage::Build {
-            self.fixing_moved(project, slug, agents::AgentKey::Herdr(pane.clone()));
-        }
         match kind {
             StartKind::Sent => {
                 self.show_success(format!("{agent} is on {} on {name}", stage.label()));
