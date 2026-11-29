@@ -8,6 +8,7 @@ const titleEl = document.getElementById("title");
 const back = document.getElementById("back");
 const seen = document.getElementById("seen");
 const work = document.getElementById("work");
+const headMenu = document.getElementById("headMenu");
 const offline = document.getElementById("offline");
 const note = document.getElementById("note");
 const bar = document.getElementById("bar");
@@ -459,19 +460,21 @@ const settledWord = (xs) => [...new Set(xs.map((x) =>
   SETTLED[x.buttons?.find((b) => b.tone === "passed")?.label] || "Decided"))]
   .map((w, i) => i ? w.toLowerCase() : w).join(" or ");
 
-// A stage's page: what it is for, how it stands, its rare buttons in a
-// menu at its top right, its sections as the desktop's page has them,
+// The stage's rare buttons, in a ⋯ menu in the page head.
+const stageMenu = (f) => !f.offer.elsewhere && f.offer.menu?.length ? `<details class="menu"><summary aria-label="More">⋯</summary>
+    <div class="menu-list">${f.offer.menu.map((b) => btn(b)).join("")}</div></details>` : "";
+
+// A stage's page: what it is for, how it stands (its rare buttons are in
+// the head, see `stageMenu`), its sections as the desktop's page has them,
 // each with its buttons, and its latest files: the fix plan and evidence
 // folded open there, the others to open.
 function stagePage(f, p, s) {
   const pg = f.page;
   writable = !f.offer.elsewhere;
-  const menu = writable && f.offer.menu?.length ? `<details class="menu"><summary aria-label="More">⋯</summary>
-    <div class="menu-list">${f.offer.menu.map((b) => btn(b)).join("")}</div></details>` : "";
   const at = f.card ? f.card.big : f.stages.findIndex((x) => x.now);
   const where = pg.own || at < 0 ? ""
     : `<div class="quiet small">The feature is at <a href="${href("f", p, s, String(at))}">${esc(atStage(f))}</a></div>`;
-  let html = `<div class="page-head">${menu}<h2>${esc(pg.label)}</h2>${where}
+  let html = `<div class="page-head"><h2>${esc(pg.label)}</h2>${where}
     ${pg.about ? `<div class="quiet small">${esc(pg.about)}</div>` : ""}
     ${pg.status ? `<div class="pstatus">${toned(pg.status)}</div>` : ""}</div>`;
   // The stage's agents first, as they're what's at work.
@@ -536,7 +539,7 @@ async function feature(p, s, stage) {
     html += `<h2>Agents</h2><p class="quiet small">${esc(f.agentsError || "No agent running for it here.")}</p>`;
   }
   html += history(f.history, f.now);
-  return { title: f.title, back: stage === undefined ? "#/" : href("f", p, s), html };
+  return { title: f.title, back: stage === undefined ? "#/" : href("f", p, s), headMenu: stageMenu(f), html };
 }
 
 function actions(offer) {
@@ -691,8 +694,7 @@ async function pane(p, s, id) {
   const sideMenu = d.sides?.length ? `<details class="menu"><summary aria-label="Side questions">⋯</summary><div class="menu-list">
     <div class="quiet small">Side questions</div>${d.sides.slice().reverse().map((x) =>
     `<button type="button" class="side-pick" data-show-side="${x.at}" data-last="${d.sides.at(-1).at}">${esc(x.question)}</button>`).join("")}</div></details>` : "";
-  const head = sideMenu ? `<div class="page-head">${sideMenu}${viewPick(d.chat)}</div>` : viewPick(d.chat);
-  return { title: d.title ? `${d.label} · ${d.title}` : d.label, back: s ? href("f", p, s) : "#/", html: `${head}${above}${asChat ? `<div class="chat">${chatHtml(d.chat)}${working}</div>`
+  return { title: d.title ? `${d.label} · ${d.title}` : d.label, back: s ? href("f", p, s) : "#/", headMenu: sideMenu, html: `${viewPick(d.chat)}${above}${asChat ? `<div class="chat">${chatHtml(d.chat)}${working}</div>`
       : `<div class="term-box"><pre class="term">${text}</pre>${working}</div>`}`, pane: true, since,
     said: d.said || [], ask, askId: a?.ask || "", asking: !!a?.questions?.length, suggestion: d.suggestion || "",
     modes, modesKey: JSON.stringify([d.modes, d.mode, d.models, d.model, d.model_id, d.menu, d.context, d.efforts, d.effort, d.effort_menu, d.compact]),
@@ -1008,6 +1010,12 @@ async function render(fresh, force, keepBottom) {
     tickClocks();
     back.hidden = !v.back;
     if (v.back) back.href = v.back;
+    // The page's ⋯ menu sits in the head, in reach however far it scrolls;
+    // redrawn only when it changes, so an open one stays open.
+    if (headMenu.dataset.key !== (v.headMenu || "")) {
+      headMenu.innerHTML = v.headMenu || "";
+      headMenu.dataset.key = v.headMenu || "";
+    }
     if (barFor !== hash) {
       bar.innerHTML = v.bar || "";
       bar.hidden = !v.bar;
