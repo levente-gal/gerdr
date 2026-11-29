@@ -19,7 +19,10 @@ use smithay::{
 };
 
 use super::doc_layout::{self, DocPiece, width_in};
-use super::features::{Font, small_line};
+use super::features::{
+    Font, LineText, TextPick, TextSpot, char_at_x, doc_text, inset, picked_ground, small_line,
+    text_width_of,
+};
 use super::glyphs::Face;
 use super::repos::{DIFF_BAR, DIFF_INSET, DIFF_TINT};
 use super::scrollback::{StyledRow, styled_row};
@@ -122,6 +125,9 @@ pub struct ChatView {
     /// (`chat::model_menu`): in the waiting panel's place, its rows picked
     /// with the arrows.
     pub picker: Option<Arc<Menu>>,
+    /// Its words selected with the pointer: lines as `chat_line_text`
+    /// counts them.
+    pub pick: Option<TextPick>,
 }
 
 /// The `/` menu's rows in sight, as painted.
@@ -193,6 +199,7 @@ impl PartialEq for ChatView {
             && self.compact == other.compact
             && self.card == other.card
             && self.picker == other.picker
+            && self.pick == other.pick
     }
 }
 
@@ -427,6 +434,101 @@ impl ChatLayout {
             None => ChatHit::Item(i),
         })
     }
+}
+
+/// The lines of words and code down the list's `items` (as `stacked` lays
+/// them out), as the pointer selects them: each one's place in the list's
+/// content, from the column's left, and what it says.
+fn text_lines(items: &[(i32, Rc<Laid>)]) -> Vec<(Rect, LineText<'_>, bool)> {
+    let mut out = Vec::new();
+    for (y, laid) in items {
+        for (r, bit) in &laid.bits {
+            if let Bit::Doc(piece) = bit
+                && let Some(line) = doc_text(piece)
+            {
+                let joins = matches!(piece, DocPiece::Text { joins: true, .. });
+                let r = Rectangle::new(r.loc + Point::from((0, *y)), r.size);
+                out.push((r, line, joins));
+            }
+        }
+    }
+    out
+}
+
+/// The line of the list's words at `pos`, and the char in it nearest the
+/// pointer: on the line under it, nearest it across. With `near`, also off
+/// the words or the list: the line nearest, as a drag goes on past the
+/// list's edge.
+pub fn chat_text_at(view: &ChatView, pos: Point<f64, Logical>, near: bool) -> Option<TextSpot> {
+    let parts = parts(view);
+    if message(view).is_some() || (!near && !parts.list.to_f64().contains(pos)) {
+        return None;
+    }
+    let (items, content) = stacked(view, parts.column.1);
+    let top = top_of(view, content, parts.list.size.h);
+    let at: Point<i32, Logical> = Point::from((
+        (pos.x - f64::from(parts.column.0)).floor() as i32,
+        (pos.y - f64::from(parts.list.loc.y)).floor() as i32 + top,
+    ));
+    let lines = text_lines(&items);
+    let apart = |(r, (text, font, bold, runs, code), _): &(Rect, LineText, bool)| {
+        let dy = (r.loc.y - at.y).max(at.y - (r.loc.y + r.size.h - 1)).max(0);
+        let end =
+            r.loc.x + inset(*code) + text_width_of(text, *font, *bold, runs, *code).ceil() as i32;
+        let dx = (r.loc.x - at.x).max(at.x - end).max(0);
+        (dy, dx)
+    };
+    let (line, found) = lines.iter().enumerate().min_by_key(|(_, l)| apart(l))?;
+    if !near && apart(found) != (0, 0) {
+        return None;
+    }
+    let (r, (text, font, bold, runs, code), _) = found;
+    let x = (at.x - r.loc.x - inset(*code)) as f32;
+    let ch = char_at_x(text, *font, *bold, runs, *code, x);
+    Some(TextSpot { line, ch })
+}
+
+/// What line `line` of the list's words says (see `chat_text_at`).
+pub fn chat_line_text(view: &ChatView, line: usize) -> Option<String> {
+    let (items, _) = stacked(view, parts(view).column.1);
+    text_lines(&items)
+        .get(line)
+        .map(|(_, (text, ..), _)| (*text).to_owned())
+}
+
+/// `pick`'s ends, first to last, while the lines it was made on say what
+/// they did then and it holds a char.
+fn pick_ends(
+    pick: Option<&TextPick>,
+    lines: &[(Rect, LineText, bool)],
+) -> Option<(TextSpot, TextSpot)> {
+    let pick = pick?;
+    let says = |spot: TextSpot, said: &str| lines.get(spot.line).is_some_and(|l| l.1.0 == said);
+    (says(pick.anchor, &pick.said[0]) && says(pick.cursor, &pick.said[1]))
+        .then(|| pick.ends())
+        .filter(|(from, to)| from != to)
+}
+
+/// The words `view` has selected, as they go on the clipboard: lines
+/// side by side or wrapped joined by a space, others by a new line. `None`
+/// with none, or once the chat changed under it.
+pub fn chat_picked_text(view: &ChatView) -> Option<String> {
+    let (items, _) = stacked(view, parts(view).column.1);
+    let lines = text_lines(&items);
+    let (from, to) = pick_ends(view.pick.as_ref(), &lines)?;
+    let mut out = String::new();
+    for line in from.line..=to.line {
+        let (r, (text, ..), joins) = &lines[line];
+        let n = text.chars().count();
+        let start = if line == from.line { from.ch } else { 0 };
+        let end = if line == to.line { to.ch } else { n };
+        if line > from.line {
+            let beside = lines[line - 1].0.loc.y == r.loc.y;
+            out.push(if beside || *joins { ' ' } else { '\n' });
+        }
+        out.extend(text.chars().skip(start).take(end.saturating_sub(start)));
+    }
+    (!out.is_empty()).then_some(out)
 }
 
 /// What "Copy" on code block `k` copies (`ChatHit::CopyCode`): of item
@@ -2023,6 +2125,10 @@ enum NodeMark {
     Running,
 }
 
+/// What of an item's words is selected: where its lines start among the
+/// list's, and the selection's ends (see `pick_ends`).
+type Picked = Option<(usize, (TextSpot, TextSpot))>;
+
 /// How thick the rail joining a turn's steps is, as the stage rail's lines.
 const RAIL: i32 = 2;
 
@@ -2831,10 +2937,24 @@ impl Painter {
                     let frame = Rectangle::new(frame.loc + at, frame.size);
                     cards::group_frame(c, frame, scale, p);
                 }
+                let lines = text_lines(&items);
+                let pick = pick_ends(view.pick.as_ref(), &lines);
+                // Where each item's lines start among the list's.
+                let mut first = 0;
+                let firsts: Vec<usize> = (items.iter())
+                    .map(|(_, laid)| {
+                        let at = first;
+                        first += (laid.bits.iter())
+                            .filter(|(_, b)| matches!(b, Bit::Doc(d) if doc_text(d).is_some()))
+                            .count();
+                        at
+                    })
+                    .collect();
                 for i in in_view(&items, top, list.size.h) {
                     let (y, laid) = &items[i];
                     let at = Point::from((parts.column.0 - r.loc.x, list.loc.y + y - top));
-                    self.chat_item(c, view, (i, laid), at, parts.column.1, scale, p);
+                    let pick = pick.map(|ends| (firsts[i], ends));
+                    self.chat_item(c, view, (i, laid), (at, pick), parts.column.1, scale, p);
                 }
                 // The turn's rail, between its steps' nodes.
                 let at = Point::from((parts.column.0 - r.loc.x, list.loc.y - top));
@@ -2902,7 +3022,7 @@ impl Painter {
                         _ => {}
                     }
                 }
-                self.laid_bits(&mut c, view, (None, laid), at, scale, p);
+                self.laid_bits(&mut c, view, (None, laid), (at, None), scale, p);
                 let buttons = ask_buttons(view);
                 let ready = view.card.as_ref().is_none_or(CardView::ready);
                 for (hit, rect) in &parts.answers {
@@ -3135,7 +3255,7 @@ impl Painter {
         c: &mut Canvas,
         view: &ChatView,
         (i, laid): (usize, &Laid),
-        at: Point<i32, Logical>,
+        (at, pick): (Point<i32, Logical>, Picked),
         w: i32,
         scale: f64,
         p: &Palette,
@@ -3158,24 +3278,44 @@ impl Painter {
         );
         let hover = if hovered { 1.0 } else { 0.0 };
         self.row_highlight(c, ground, (view.picked == Some(i), hover), scale, p);
-        self.laid_bits(c, view, (Some(i), laid), at, scale, p);
+        self.laid_bits(c, view, (Some(i), laid), (at, pick), scale, p);
     }
 
     /// `laid`'s bits with its `(0, 0)` at `at`: of row `item`, or the
     /// asking card's (`None`), each code block's Copy lit while the pointer
-    /// is on it (`ChatHit::CopyCode`).
+    /// is on it (`ChatHit::CopyCode`); the ground of what `pick` selected
+    /// under its words.
     fn laid_bits(
         &self,
         c: &mut Canvas,
         view: &ChatView,
         (item, laid): (Option<usize>, &Laid),
-        at: Point<i32, Logical>,
+        (at, pick): (Point<i32, Logical>, Picked),
         scale: f64,
         p: &Palette,
     ) {
         let mut code = 0;
+        let mut line = pick.map_or(0, |(first, _)| first);
         for (rect, bit) in &laid.bits {
             let rect = Rectangle::new(rect.loc + at, rect.size);
+            if let Bit::Doc(piece) = bit
+                && let Some(text) = doc_text(piece)
+            {
+                if let Some((_, (from, to))) = pick
+                    && (from.line..=to.line).contains(&line)
+                {
+                    let start = if line == from.line { from.ch } else { 0 };
+                    let end = if line == to.line {
+                        to.ch
+                    } else {
+                        text.0.chars().count()
+                    };
+                    if start < end {
+                        picked_ground(c, rect, text, start..end, scale, p);
+                    }
+                }
+                line += 1;
+            }
             match bit {
                 Bit::Doc(DocPiece::CodeHead { lang, .. }) => {
                     let lit = view.hover == Some(ChatHit::CopyCode(item, code));
@@ -3362,6 +3502,7 @@ pub(super) mod tests {
         ChatView {
             rect: Rectangle::new((200, 60).into(), (640, 760).into()),
             label: "claude · api".into(),
+            pick: None,
             cwd: None,
             status: AgentStatus::Working,
             paused: false,
@@ -4000,6 +4141,54 @@ pub(super) mod tests {
         let ran = laid(&tool, (500, 0), 0, &open, None);
         assert!(ran.codes.is_empty());
         assert!(!ran.spots.iter().any(|(_, s)| matches!(s, Spot::Copy(_))));
+    }
+
+    /// The agent's words select from where the pointer pressed to where it
+    /// went: a wrapped paragraph copies joined by spaces, a new paragraph
+    /// on a line of its own, code by its lines; and the selection goes once
+    /// the words under it change.
+    #[test]
+    fn the_words_select_with_the_pointer_and_copy() {
+        let mut v = view();
+        let long = "word ".repeat(60);
+        let md = format!("{}\n\nNext one.\n\n```\nls -l\n```\n", long.trim_end());
+        v.items = Arc::new(vec![Item::Assistant {
+            id: "said".into(),
+            at: None,
+            blocks: Arc::new(crate::md_blocks::blocks(&md)),
+        }]);
+        v.top = 0.0;
+        v.status = AgentStatus::Idle;
+        let layout = chat_layout(&v);
+        let p = parts(&v);
+        let (shown, _) = stacked(&v, p.column.1);
+        let lines = text_lines(&shown);
+        assert!(lines.len() >= 4, "the paragraph wraps");
+        assert!(lines[1].2, "its second line goes on its first");
+        let last = lines.len() - 1;
+        assert_eq!(lines[last].1.0, "ls -l");
+        // The pointer on the first line's first char finds it.
+        let (r, ..) = lines[0];
+        let at = Point::from((
+            f64::from(p.column.0 + r.loc.x) + 1.0,
+            f64::from(layout.list.loc.y + shown[0].0 + r.loc.y + r.size.h / 2),
+        ));
+        assert_eq!(
+            chat_text_at(&v, at, false),
+            Some(TextSpot { line: 0, ch: 0 })
+        );
+        let said = |s: TextSpot| chat_line_text(&v, s.line).expect("a line");
+        let (from, to) = (TextSpot { line: 0, ch: 0 }, TextSpot { line: last, ch: 2 });
+        v.pick = Some(TextPick {
+            anchor: to,
+            cursor: from,
+            said: [said(to), said(from)],
+        });
+        let text = chat_picked_text(&v).expect("text selected");
+        assert_eq!(text, format!("{}\nNext one.\nls", long.trim_end()));
+        // A line saying something else now: nothing selected.
+        v.pick.as_mut().expect("a pick").said[0] = "gone".into();
+        assert_eq!(chat_picked_text(&v), None);
     }
 
     /// A link in the agent's words is pressed where it is drawn: its

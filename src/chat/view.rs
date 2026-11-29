@@ -932,7 +932,19 @@ fn chat_footer(
                 .map(|(chord, said)| (chord.to_owned(), said)),
         );
     }
-    hints.extend(rest.into_iter().filter(|(chord, _)| !taken(chord)));
+    // Words selected take Ctrl+C, `y` and Esc from the list.
+    let pick = match chat.pick.is_some() && chat.focus == ChatFocus::List {
+        true => crate::page_text::pick_hints(false),
+        false => Vec::new(),
+    };
+    let picks = |chord: &str| {
+        (pick.iter()).any(|(keys, _)| keys.split(" / ").any(|k| k.eq_ignore_ascii_case(chord)))
+    };
+    hints.extend(pick.iter().cloned());
+    hints.extend(
+        rest.into_iter()
+            .filter(|(chord, _)| !taken(chord) && !picks(chord)),
+    );
     hints
 }
 
@@ -1995,6 +2007,12 @@ impl Gerdr {
 
     /// A key for the focused chat (see `chat_key`).
     pub(crate) fn chat_key(&mut self, mods: &ModifiersState, sym: Keysym, typed: Keysym) {
+        let Some((pane_id, _)) = self.focused_chat_mut() else {
+            return;
+        };
+        if self.chat_pick_key(&pane_id, mods, sym) {
+            return;
+        }
         let Some((pane_id, chat)) = self.focused_chat_mut() else {
             return;
         };
@@ -3141,6 +3159,7 @@ impl Gerdr {
                     context: chat.context.map(|c| c.said()),
                     compact,
                     picker: chat.picker.clone(),
+                    pick: chat.pick.clone(),
                 };
                 view.hover = pointer
                     .filter(|pos| view.rect.to_f64().contains(*pos))
@@ -3218,6 +3237,16 @@ impl Gerdr {
         let Some(hit) = chrome::chat_layout(&view).hit(&view, pos) else {
             return true;
         };
+        let Some(chat) = chat_mut(&mut self.workspaces, &pane_id) else {
+            return true;
+        };
+        // A press on the words selects from there; anywhere else, what was
+        // selected goes.
+        if matches!(hit, ChatHit::Item(_)) {
+            self.chat_press_text(&pane_id, &view, pos);
+        } else {
+            (chat.pick, chat.pick_by) = (None, None);
+        }
         let Some(chat) = chat_mut(&mut self.workspaces, &pane_id) else {
             return true;
         };
@@ -3344,6 +3373,142 @@ impl Gerdr {
             }
         }
         true
+    }
+
+    /// A press at `pos` on pane `pane_id`'s chat `view`, on an item: on its
+    /// words, it starts selecting there, by chars; a second in a row by
+    /// words and a third by lines; with Shift, what was selected reaches
+    /// there instead (`page_text::press_pick`). Off them, what was
+    /// selected goes.
+    fn chat_press_text(&mut self, pane_id: &str, view: &ChatView, pos: Point<f64, Logical>) {
+        let spot = chrome::chat_text_at(view, pos, false)
+            .and_then(|at| Some((at, chrome::chat_line_text(view, at.line)?)));
+        let shift = (self.seat.get_keyboard()).is_some_and(|k| k.modifier_state().shift);
+        let count = self.mouse.press_count;
+        let Some(chat) = chat_mut(&mut self.workspaces, pane_id) else {
+            return;
+        };
+        let had = chat.pick.take();
+        let Some(spot) = spot else {
+            chat.pick_by = None;
+            return;
+        };
+        let (pick, by) = crate::page_text::press_pick(had, chat.pick_by, spot, shift, count);
+        (chat.pick, chat.pick_by) = (Some(pick), Some(by));
+        (self.chats.text_drag, self.chats.text_edge) = (Some(pane_id.to_owned()), None);
+    }
+
+    /// The pointer moved to `pos` holding a press on a chat's words: the
+    /// selection reaches the char nearest it in view. Past the list's top
+    /// or bottom the list scrolls on (`chat_text_edge_tick`).
+    pub(crate) fn chat_text_drag(&mut self, pos: Point<f64, Logical>) {
+        let Some(pane_id) = self.chats.text_drag.clone() else {
+            return;
+        };
+        let Some((_, _, view)) = (self.chat_places().into_iter()).find(|(_, p, _)| *p == pane_id)
+        else {
+            self.chats.text_drag = None;
+            return;
+        };
+        let list = chrome::chat_layout(&view).list;
+        let mut at = pos;
+        at.y = at.y.clamp(
+            f64::from(list.loc.y),
+            f64::from(list.loc.y + list.size.h - 1),
+        );
+        let Some(spot) = chrome::chat_text_at(&view, at, true) else {
+            return;
+        };
+        let Some(said) = chrome::chat_line_text(&view, spot.line) else {
+            return;
+        };
+        if let Some(chat) = chat_mut(&mut self.workspaces, &pane_id)
+            && let (Some(pick), Some(by)) = (chat.pick.as_mut(), chat.pick_by)
+        {
+            crate::page_text::drag_pick(pick, by, spot, said);
+        }
+    }
+
+    /// The press selecting a chat's words is let go: a click that went
+    /// nowhere selects nothing.
+    pub(crate) fn chat_text_release(&mut self) {
+        self.chats.text_edge = None;
+        let Some(pane_id) = self.chats.text_drag.take() else {
+            return;
+        };
+        if let Some(chat) = chat_mut(&mut self.workspaces, &pane_id)
+            && chat.pick.as_ref().is_some_and(|p| p.anchor == p.cursor)
+        {
+            (chat.pick, chat.pick_by) = (None, None);
+        }
+    }
+
+    /// Every frame: a press selecting a chat's words held past its list's
+    /// top or bottom scrolls it on that way, faster the further past, and
+    /// the selection with it. Whether it is past.
+    pub(crate) fn chat_text_edge_tick(&mut self, now: Instant) -> bool {
+        let Some(pane_id) = self.chats.text_drag.clone() else {
+            return false;
+        };
+        let Some((_, _, view)) = (self.chat_places().into_iter()).find(|(_, p, _)| *p == pane_id)
+        else {
+            return false;
+        };
+        let layout = chrome::chat_layout(&view);
+        let (top, bottom) = (
+            f64::from(layout.list.loc.y),
+            f64::from(layout.list.loc.y + layout.list.size.h),
+        );
+        let edge = match self.mouse.pos.y {
+            y if y < top => y - top,
+            y if y > bottom => y - bottom,
+            _ => 0.0,
+        };
+        let by = crate::scrolling::edge_steps(&mut self.chats.text_edge, now, edge);
+        if by != 0 {
+            let max = chat_bounds(&layout).max;
+            let to = (view.top + (by * i64::from(chrome::body_line())) as f64).clamp(0.0, max);
+            if to != view.top {
+                self.chat_scroll_to(&pane_id, Some(to));
+                self.chat_text_drag(self.mouse.pos);
+            }
+        }
+        edge != 0.0
+    }
+
+    /// A key for the words selected in the focused chat: Ctrl+C and `y`
+    /// copy them, Esc lets them go (`page_text::PICK_KEYS`). False when
+    /// none are selected or the key isn't one of those.
+    fn chat_pick_key(&mut self, pane_id: &str, mods: &ModifiersState, sym: Keysym) -> bool {
+        let Some((_, _, view)) = (self.chat_places().into_iter()).find(|(_, p, _)| p == pane_id)
+        else {
+            return false;
+        };
+        if view.pick.is_none() || view.focus != ChatFocus::List {
+            return false;
+        }
+        let picked = chrome::chat_picked_text(&view);
+        let ctx = crate::page_text::PickCtx {
+            picked: picked.is_some(),
+            criteria: false,
+        };
+        match key_table::press(crate::page_text::PICK_KEYS, &ctx, mods, sym) {
+            Some(crate::page_text::PickKey::Copy) => {
+                if let Some(text) = picked {
+                    let note = crate::page_text::copied_note(&text);
+                    self.copy_text(text);
+                    self.show_success(note);
+                }
+                true
+            }
+            Some(crate::page_text::PickKey::Unselect) => {
+                if let Some(chat) = chat_mut(&mut self.workspaces, pane_id) {
+                    (chat.pick, chat.pick_by) = (None, None);
+                }
+                true
+            }
+            _ => false,
+        }
     }
 
     /// The pointer moved to `pos` holding a chat's scrollbar: its list

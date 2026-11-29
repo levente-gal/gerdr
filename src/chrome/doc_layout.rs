@@ -61,6 +61,9 @@ pub(super) enum DocPiece {
         font: Font,
         ink: Ink,
         bold: bool,
+        /// It goes on the line before it, wrapped: copied, a space joins
+        /// them, not a new line.
+        joins: bool,
     },
     /// What a list item starts with, right in its gutter.
     ItemMark(ItemMark),
@@ -341,10 +344,11 @@ impl Column {
         let mut lines = Vec::new();
         for part in text.text.split('\n') {
             let part_at = from..from + part.len();
-            lines.extend(doc_lines(&text.slice(part_at), self.w, measure));
+            let wrapped = doc_lines(&text.slice(part_at), self.w, measure);
+            lines.extend(wrapped.into_iter().enumerate().map(|(i, l)| (l, i > 0)));
             from += part.len() + 1;
         }
-        for line in lines {
+        for (line, joins) in lines {
             let shift = match self.align {
                 Align::Left => 0,
                 align => {
@@ -368,6 +372,7 @@ impl Column {
                     font,
                     ink,
                     bold,
+                    joins,
                 },
             );
             self.x -= shift;
@@ -984,6 +989,7 @@ impl Painter {
                 font,
                 ink,
                 bold,
+                ..
             } => {
                 let ((x, end), b) = (super::phys(rect, scale), band(rect, scale));
                 let (size, color) = (font.size(), ink.color(p));

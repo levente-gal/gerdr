@@ -550,6 +550,7 @@ impl Gerdr {
                     self.mouse.repos_editor_drag = false;
                     self.overlays.scrollback_release();
                     self.release_page_text();
+                    self.chat_text_release();
                     if self.release_reload()
                         || self.mouse.thumb_drag.take().is_some()
                         || self.chats.bar_drag.take().is_some()
@@ -1241,6 +1242,9 @@ impl Gerdr {
         }
         if self.chats.bar_drag.is_some() {
             self.chat_drag(pos);
+        }
+        if self.chats.text_drag.is_some() {
+            self.chat_text_drag(pos);
         }
         // The overlay on top at the pointer takes the hover from
         // everything under it; its icons have tooltips of their own.

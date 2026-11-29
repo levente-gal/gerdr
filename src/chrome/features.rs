@@ -5507,11 +5507,11 @@ fn mark_page(
 }
 
 /// A line's runs, as `md_blocks::Styled` has them.
-type Runs = [(std::ops::Range<usize>, Inline)];
+pub(super) type Runs = [(std::ops::Range<usize>, Inline)];
 
 /// A piece's line of text, its font, whether bold, its runs and whether
 /// a code block's line: what can be selected on the page.
-fn piece_text(piece: &Piece) -> Option<(&str, Font, bool, &Runs, bool)> {
+fn piece_text(piece: &Piece) -> Option<LineText<'_>> {
     match piece {
         Piece::Text {
             text, font, bold, ..
@@ -5519,21 +5519,62 @@ fn piece_text(piece: &Piece) -> Option<(&str, Font, bool, &Runs, bool)> {
         | Piece::Found {
             text, font, bold, ..
         } => Some((text, *font, *bold, &[], false)),
-        Piece::Doc(DocPiece::Text {
+        Piece::Doc(piece) => doc_text(piece),
+        _ => None,
+    }
+}
+
+/// A line of text: what it says, its font, whether bold, its runs and
+/// whether a code block's line.
+pub(super) type LineText<'a> = (&'a str, Font, bool, &'a Runs, bool);
+
+/// The ground of chars `range` of a line of text selected, painted under
+/// it in its piece's `rect`.
+pub(super) fn picked_ground(
+    c: &mut Canvas,
+    rect: Rect,
+    (text, font, bold, runs, code): LineText,
+    range: std::ops::Range<usize>,
+    scale: f64,
+    p: &Palette,
+) {
+    let s = scale as f32;
+    let (x, end) = phys(rect, scale);
+    let x = x + inset(code) as f32 * s;
+    let (y, h) = band(rect, scale);
+    let px = font.size() * s;
+    // Measured physical, as painted; the runs' room is logical.
+    let width = |at: usize| {
+        let measure = |t: &str, face| glyphs::width(t, mono(code, face), px) / s;
+        doc_layout::x_at(text, runs, bold, at, measure) * s
+    };
+    let byte = |n: usize| text.char_indices().nth(n).map_or(text.len(), |(b, _)| b);
+    let x0 = x + width(byte(range.start));
+    let x1 = (x + width(byte(range.end))).min(end);
+    if x1 > x0 {
+        let color = mix(p.background, p.accent, PICKED_TINT);
+        c.rounded(x0, y as f32, x1 - x0, h as f32, 2.0 * s, color);
+    }
+}
+
+/// A file's line of text or code block's line, as `piece_text` gives it.
+pub(super) fn doc_text(piece: &DocPiece) -> Option<LineText<'_>> {
+    match piece {
+        DocPiece::Text {
             text,
             runs,
             font,
             bold,
             ..
-        }) => Some((text, *font, *bold, runs, false)),
-        Piece::Doc(DocPiece::CodeLine(text, _)) => Some((text, Font::Small, false, &[], true)),
+        } => Some((text, *font, *bold, runs, false)),
+        DocPiece::CodeLine(text, _) => Some((text, Font::Small, false, &[], true)),
         _ => None,
     }
 }
 
 /// How far in from its piece's left a line's text starts: a code block's
 /// past the block's room (`Painter::code_line`).
-fn inset(code: bool) -> i32 {
+pub(super) fn inset(code: bool) -> i32 {
     if code { DOC_CODE_PAD } else { 0 }
 }
 
@@ -5544,7 +5585,7 @@ fn mono(code: bool, face: glyphs::Face) -> glyphs::Face {
 
 /// How wide `text` with `runs` is in `font`, bold or not (mono for a code
 /// block's line), in logical pixels.
-fn text_width_of(text: &str, font: Font, bold: bool, runs: &Runs, code: bool) -> f32 {
+pub(super) fn text_width_of(text: &str, font: Font, bold: bool, runs: &Runs, code: bool) -> f32 {
     doc_layout::line_width(text, runs, bold, |t, face| {
         doc_layout::width_in(t, mono(code, face), font.size())
     })
@@ -5553,7 +5594,14 @@ fn text_width_of(text: &str, font: Font, bold: bool, runs: &Runs, code: bool) ->
 /// The char of `text` (with `runs`, mono for a code block's line) nearest
 /// `x`, its first at 0: the one whose middle `x` is before, else past the
 /// last.
-fn char_at_x(text: &str, font: Font, bold: bool, runs: &Runs, code: bool, x: f32) -> usize {
+pub(super) fn char_at_x(
+    text: &str,
+    font: Font,
+    bold: bool,
+    runs: &Runs,
+    code: bool,
+    x: f32,
+) -> usize {
     let mut pen = 0.0;
     let mut i = 0;
     for (range, on) in spans(text, runs) {
@@ -8508,22 +8556,8 @@ impl Painter {
                 range,
                 code,
             } => {
-                let (x, end) = phys(rect, scale);
-                let x = x + inset(*code) as f32 * s;
-                let (y, h) = band(rect, scale);
-                let px = font.size() * s;
-                // Measured physical, as painted; the runs' room is logical.
-                let width = |at: usize| {
-                    let measure = |t: &str, face| glyphs::width(t, mono(*code, face), px) / s;
-                    doc_layout::x_at(text, runs, *bold, at, measure) * s
-                };
-                let byte = |n: usize| text.char_indices().nth(n).map_or(text.len(), |(b, _)| b);
-                let x0 = x + width(byte(range.start));
-                let x1 = (x + width(byte(range.end))).min(end);
-                if x1 > x0 {
-                    let color = mix(p.background, p.accent, PICKED_TINT);
-                    c.rounded(x0, y as f32, x1 - x0, h as f32, 2.0 * s, color);
-                }
+                let line = (text.as_str(), *font, *bold, runs.as_slice(), *code);
+                picked_ground(c, rect, line, range.clone(), scale, p);
             }
             Piece::Found {
                 text,

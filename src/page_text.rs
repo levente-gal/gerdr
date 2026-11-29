@@ -19,7 +19,7 @@ use crate::{
 
 /// What `grain` takes of `text` (the line at `at`) at `at`: the place
 /// itself, the word or the gap between words there, or the whole line.
-fn span(text: &str, at: TextSpot, grain: Grain) -> (TextSpot, TextSpot) {
+pub(crate) fn span(text: &str, at: TextSpot, grain: Grain) -> (TextSpot, TextSpot) {
     let spot = |ch| TextSpot { line: at.line, ch };
     let cs: Vec<char> = text.chars().collect();
     match grain {
@@ -41,12 +41,52 @@ fn span(text: &str, at: TextSpot, grain: Grain) -> (TextSpot, TextSpot) {
 
 /// A selection's anchor and cursor, from the span its press took (`home`)
 /// to the span the pointer is on: that one's end after it, else its start.
-fn reach(home: (TextSpot, TextSpot), to: (TextSpot, TextSpot)) -> (TextSpot, TextSpot) {
+pub(crate) fn reach(home: (TextSpot, TextSpot), to: (TextSpot, TextSpot)) -> (TextSpot, TextSpot) {
     if to.0 < home.0 {
         (home.1, to.0)
     } else {
         (home.0, to.1.max(home.1))
     }
+}
+
+/// What a press selected by, and the span it took (see `press_pick`).
+pub(crate) type PickBy = (Grain, (TextSpot, TextSpot));
+
+/// What a press at `at` on line `text` selects: from there by chars, by
+/// words on a second press in a row (`count`) and by lines on a third;
+/// with `shift`, the selection `had` (pressed `by`) reaches there
+/// instead. Gives the selection and what its press took.
+pub(crate) fn press_pick(
+    had: Option<TextPick>,
+    by: Option<PickBy>,
+    (at, text): (TextSpot, String),
+    shift: bool,
+    count: u32,
+) -> (TextPick, PickBy) {
+    if shift && let (Some(mut pick), Some((grain, home))) = (had, by) {
+        pick.said[1] = text.clone();
+        (pick.anchor, pick.cursor) = reach(home, span(&text, at, grain));
+        return (pick, (grain, home));
+    }
+    let grain = match count {
+        0 | 1 => Grain::Char,
+        2 => Grain::Word,
+        _ => Grain::Line,
+    };
+    let home = span(&text, at, grain);
+    let pick = TextPick {
+        anchor: home.0,
+        cursor: home.1,
+        said: [text.clone(), text],
+    };
+    (pick, (grain, home))
+}
+
+/// The pointer held from a press (`by`) went to `spot` on line `said`:
+/// `pick` reaches there, by what the press selected by.
+pub(crate) fn drag_pick(pick: &mut TextPick, (grain, home): PickBy, spot: TextSpot, said: String) {
+    (pick.anchor, pick.cursor) = reach(home, span(&said, spot, grain));
+    pick.said[1] = said;
 }
 
 /// What a selection copied says it copied.
@@ -217,27 +257,8 @@ impl Gerdr {
             return;
         };
         panel.picking = true;
-        match (shift, had, panel.pick_by) {
-            (true, Some(mut pick), Some((grain, home))) => {
-                pick.said[1] = text.clone();
-                (pick.anchor, pick.cursor) = reach(home, span(&text, at, grain));
-                panel.pick = Some(pick);
-            }
-            _ => {
-                let grain = match count {
-                    1 => Grain::Char,
-                    2 => Grain::Word,
-                    _ => Grain::Line,
-                };
-                let home = span(&text, at, grain);
-                panel.pick_by = Some((grain, home));
-                panel.pick = Some(TextPick {
-                    anchor: home.0,
-                    cursor: home.1,
-                    said: [text.clone(), text],
-                });
-            }
-        }
+        let (pick, by) = press_pick(had, panel.pick_by, (at, text), shift, count);
+        (panel.pick, panel.pick_by) = (Some(pick), Some(by));
         self.sync_feature_page();
     }
 
@@ -268,10 +289,9 @@ impl Gerdr {
             return;
         };
         if let Some(pick) = panel.pick.as_mut()
-            && let Some((grain, home)) = panel.pick_by
+            && let Some(by) = panel.pick_by
         {
-            (pick.anchor, pick.cursor) = reach(home, span(&said, spot, grain));
-            pick.said[1] = said;
+            drag_pick(pick, by, spot, said);
         }
         self.sync_feature_page();
     }
