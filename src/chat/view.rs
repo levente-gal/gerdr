@@ -617,6 +617,15 @@ pub(crate) const COMPACT_KEYS: &[Binding<(), ()>] = &[Binding {
     f1: "have the agent compact its context (its /compact; Cursor's /summarize)",
 }];
 
+/// The side questions' key, from the list and the reply box alike (also
+/// their list right of the column, or "Side questions" under the reply box).
+pub(crate) const SIDES_KEYS: &[Binding<(), ()>] = &[Binding {
+    chord: "Alt+Shift+B",
+    does: |_| Some(()),
+    footer: true,
+    f1: "list the side questions (/btw) asked in the agent's session, to show one",
+}];
+
 /// Whether `line` is agent `kind`'s bare effort line (`/effort`,
 /// `/thinking`, `/variants`): the chat's effort picker opens instead.
 fn effort_typed(kind: AgentKind, line: &str) -> bool {
@@ -908,6 +917,9 @@ fn chat_footer(
             let compact = (key_table::hints(COMPACT_KEYS, &(), |_| "compact".to_owned()))
                 .into_iter()
                 .filter(|_| compacts);
+            let sides = (key_table::hints(SIDES_KEYS, &(), |_| "side questions".to_owned()))
+                .into_iter()
+                .filter(|_| chat.items.iter().any(|i| btw::is_side(i.id())));
             footer(
                 chat.focus,
                 chat.draft.line().text.is_empty(),
@@ -917,8 +929,12 @@ fn chat_footer(
             )
             .into_iter()
             .chain(
-                (effort.chain(compact).chain(unattach).chain(attach))
-                    .map(|(chord, said)| (chord.to_owned(), said)),
+                (effort
+                    .chain(compact)
+                    .chain(sides)
+                    .chain(unattach)
+                    .chain(attach))
+                .map(|(chord, said)| (chord.to_owned(), said)),
             )
             .collect()
         }
@@ -971,6 +987,8 @@ enum ChatDo {
     PickEffort,
     /// Have the agent compact its context.
     Compact,
+    /// List the side questions asked.
+    Sides,
     /// Open plan item `.0`'s review.
     Review(String),
     /// Open the file picker, to attach files to the reply.
@@ -1103,6 +1121,9 @@ fn chat_key(
     }
     if key_table::press(COMPACT_KEYS, &(), mods, sym).is_some() {
         return Some(ChatDo::Compact);
+    }
+    if key_table::press(SIDES_KEYS, &(), mods, sym).is_some() {
+        return Some(ChatDo::Sides);
     }
     if key_table::press(ATTACH_KEYS, &(), mods, sym).is_some() {
         return Some(ChatDo::PickFiles);
@@ -2034,6 +2055,7 @@ impl Gerdr {
             Some(ChatDo::PickModel) => self.chat_open_model_picker(&pane_id),
             Some(ChatDo::PickEffort) => self.chat_open_effort_picker(&pane_id),
             Some(ChatDo::Compact) => self.chat_compact(&pane_id),
+            Some(ChatDo::Sides) => self.chat_open_side_list(&pane_id),
             Some(ChatDo::Review(item_id)) => self.open_chat_plan(&pane_id, &item_id),
             Some(ChatDo::PickFiles) => self.chat_pick_files(&pane_id),
             Some(ChatDo::MenuKey(key)) => self.chat_menu_press(&pane_id, Press::Key(key)),
@@ -2291,6 +2313,8 @@ impl Gerdr {
                 let html = crate::text::markdown_html::render(&btw::answer_md(&side.lines));
                 let mut entry = serde_json::to_value(&side.state).unwrap_or_default();
                 entry["question"] = side.question.clone().into();
+                // Which it is, for the phone: a new one is asked later.
+                entry["at"] = side.at.into();
                 entry["html"] = html.into();
                 entry
             })
@@ -2714,6 +2738,41 @@ impl Gerdr {
         chat.list = Some(list);
     }
 
+    /// Open the list of the side questions asked of pane `pane_id`'s agent
+    /// in its session, the latest first and picked.
+    fn chat_open_side_list(&mut self, pane_id: &str) {
+        let sides = self
+            .chats
+            .sides
+            .get(pane_id)
+            .map(Vec::as_slice)
+            .unwrap_or_default();
+        let offers = (sides.iter().enumerate().rev())
+            .map(|(n, side)| crate::features::stages::models::Offer {
+                id: n.to_string(),
+                name: side.question.clone(),
+            })
+            .collect::<Vec<_>>();
+        if offers.is_empty() {
+            return self.show_notice("No side questions asked in this session yet".to_owned());
+        }
+        self.chat_show_list(pane_id, pick::List::new(pick::What::Side, offers, None));
+    }
+
+    /// Show side question `n` of pane `pane_id`: its card in the chat,
+    /// picked and scrolled into sight.
+    fn chat_show_side(&mut self, pane_id: &str, n: usize) {
+        let Some(chat) = chat_mut(&mut self.workspaces, pane_id) else {
+            return;
+        };
+        let Some(row) = btw::row_of(&chat.items, &chat.unfolded, n) else {
+            return;
+        };
+        chat.picked = Some(row);
+        chat.focus = ChatFocus::List;
+        self.chat_show_picked(pane_id, None);
+    }
+
     /// Bring the chats' lists of models up to date, after a read of them.
     pub(crate) fn refresh_chat_lists(&mut self) {
         let mut kinds = Vec::new();
@@ -2807,6 +2866,10 @@ impl Gerdr {
                 }
             }
             pick::Step::Close => close(self),
+            pick::Step::Side(n) => {
+                close(self);
+                self.chat_show_side(pane_id, n);
+            }
             pick::Step::Pick { line, name } => {
                 let what = chat_mut(&mut self.workspaces, pane_id)
                     .and_then(|c| c.list.as_ref())
@@ -3158,6 +3221,9 @@ impl Gerdr {
                     effort,
                     context: chat.context.map(|c| c.said()),
                     compact,
+                    sides: (self.chats.sides.get(pane_id).into_iter().flatten())
+                        .map(|side| side.question.clone())
+                        .collect(),
                     picker: chat.picker.clone(),
                     pick: chat.pick.clone(),
                 };
@@ -3205,6 +3271,10 @@ impl Gerdr {
         if let Some(rect) = chrome::chat_compact_at(&view, pos) {
             let tip = "Have the agent compact its context, keeping a summary";
             return Some(crate::ui::tooltip::Tooltip::new(tip, rect).key(COMPACT_KEYS[0].chord));
+        }
+        if let Some(rect) = chrome::chat_sides_at(&view, pos) {
+            let tip = "List the side questions asked in this session";
+            return Some(crate::ui::tooltip::Tooltip::new(tip, rect).key(SIDES_KEYS[0].chord));
         }
         let button = chrome::chat_bottom_button(&view)?;
         (button.to_f64().contains(pos))
@@ -3325,6 +3395,8 @@ impl Gerdr {
             ChatHit::Model => self.chat_open_model_picker(&pane_id),
             ChatHit::Effort => self.chat_open_effort_picker(&pane_id),
             ChatHit::Compact => self.chat_compact(&pane_id),
+            ChatHit::Sides => self.chat_open_side_list(&pane_id),
+            ChatHit::Side(n) => self.chat_show_side(&pane_id, n),
             ChatHit::Answer(reply) => self.chat_answer(&pane_id, reply, None),
             ChatHit::Card(hit) => {
                 let answers = card_press(chat, hit);
@@ -4222,6 +4294,10 @@ mod tests {
             .collect();
         assert!(!others.contains(&COMPACT_KEYS[0].chord));
         assert!(crate::keys::hint_key(COMPACT_KEYS[0].chord).is_some());
+        assert!(
+            !others.contains(&SIDES_KEYS[0].chord) && SIDES_KEYS[0].chord != COMPACT_KEYS[0].chord
+        );
+        assert!(crate::keys::hint_key(SIDES_KEYS[0].chord).is_some());
     }
 
     #[test]

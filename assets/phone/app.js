@@ -686,7 +686,13 @@ async function pane(p, s, id) {
   // Compact: the agent's own /compact (Cursor's /summarize), as gerdr's chat has.
   const compact = d.compact ? `<button type="button" class="compact" data-compact>Compact</button>` : "";
   const modes = group || model || context || compact ? `<div class="modes-row">${group}${context}${compact}${model}</div>` : "";
-  return { title: d.title ? `${d.label} · ${d.title}` : d.label, back: s ? href("f", p, s) : "#/", html: `${viewPick(d.chat)}${above}${asChat ? `<div class="chat">${chatHtml(d.chat)}${working}</div>`
+  // Its side questions in a ⋯ menu by what they ask, the latest first: each
+  // opens its card again, hidden or not.
+  const sideMenu = d.sides?.length ? `<details class="menu"><summary aria-label="Side questions">⋯</summary><div class="menu-list">
+    <div class="quiet small">Side questions</div>${d.sides.slice().reverse().map((x) =>
+    `<button type="button" class="side-pick" data-show-side="${x.at}" data-last="${d.sides.at(-1).at}">${esc(x.question)}</button>`).join("")}</div></details>` : "";
+  const head = sideMenu ? `<div class="page-head">${sideMenu}${viewPick(d.chat)}</div>` : viewPick(d.chat);
+  return { title: d.title ? `${d.label} · ${d.title}` : d.label, back: s ? href("f", p, s) : "#/", html: `${head}${above}${asChat ? `<div class="chat">${chatHtml(d.chat)}${working}</div>`
       : `<div class="term-box"><pre class="term">${text}</pre>${working}</div>`}`, pane: true, since,
     said: d.said || [], ask, askId: a?.ask || "", asking: !!a?.questions?.length, suggestion: d.suggestion || "",
     modes, modesKey: JSON.stringify([d.modes, d.mode, d.models, d.model, d.model_id, d.menu, d.context, d.efforts, d.effort, d.effort_menu, d.compact]),
@@ -808,23 +814,33 @@ document.addEventListener("input", (e) => {
 
 // The side questions (`/btw …`) asked of the agent this run, as gerdr
 // keeps them: its own chat doesn't. The last shows on a card until hidden,
-// the earlier ones folded under it; a new one shows the card again.
-let sidesHidden = { pane: "", n: 0 };
+// the earlier ones folded under it; a new one shows the card again. Each
+// is known by when it was asked (`at`): what was hidden stays hidden on
+// this phone, the page opened again or reloaded.
+// shortcut: the hidden map keeps a key per pane ever hidden; pane ids
+// last one herdr run, so drop old keys if the map ever grows big.
+const sidesHidden = () => { try { return JSON.parse(localStorage.getItem("sidesHidden") || "{}"); } catch { return {}; } };
+// The one picked from the page's ⋯ menu, shown alone until a newer one
+// (`last` then) comes.
+let sideShown = { pane: "", at: 0, last: 0 };
 function sideCard(id, sides) {
-  const hidden = sidesHidden.pane === id ? sidesHidden.n : 0;
-  if (!sides?.length || sides.length <= hidden) return "";
+  if (!sides?.length) return "";
+  const last = sides.at(-1).at;
+  const picked = sideShown.pane === id && sideShown.last === last && sides.find((x) => x.at === sideShown.at);
+  if (!picked && (sidesHidden()[id] || 0) >= last) return "";
   const one = (x) => {
     const going = x.state === "asked" || x.state === "answering";
     const answer = x.state === "failed" ? `<p class="quiet small">Side question: ${esc(x.why)}</p>`
-      : x.html.trim() ? `<div class="answer">${x.html}</div>`
+      : x.html.trim() ? `<div class="answer doc">${x.html}</div>`
       : going ? `<p class="quiet small">answering on the side</p>` : "";
     return `<div class="question"><b>/btw</b> ${esc(x.question)}</div>${answer}`;
   };
+  const hide = `<div class="buttons"><button data-hide-sides="${last}">Hide</button></div>`;
+  if (picked) return `<div class="side">${one(picked)}${hide}</div>`;
   const earlier = sides.slice(0, -1).reverse();
   const n = earlier.length;
   const fold = n ? `<details><summary class="quiet small">${n} earlier side question${n === 1 ? "" : "s"}</summary>${earlier.map(one).join("")}</details>` : "";
-  return `<div class="side">${one(sides[n])}${fold}
-    <div class="buttons"><button data-hide-sides="${sides.length}">Hide</button></div></div>`;
+  return `<div class="side">${one(sides[n])}${fold}${hide}</div>`;
 }
 // Claude's questions, one at a time: a tab for each, its options as rows,
 // and an Other row to type in. The card is drawn once per ask (see
@@ -1146,12 +1162,22 @@ document.addEventListener("pointerdown", (e) => {
 });
 
 document.addEventListener("click", async (e) => {
-  const b = e.target.closest("button[data-press], button[data-sendback], button[data-key], button[data-push], button[data-answer], button[data-mode], button[data-hide-sides], button[data-menu-pick], button[data-model-menu], button[data-effort-menu], button[data-compact], button[data-list], button[data-list-pick], button[data-list-close]");
+  const b = e.target.closest("button[data-press], button[data-sendback], button[data-key], button[data-push], button[data-answer], button[data-mode], button[data-hide-sides], button[data-show-side], button[data-menu-pick], button[data-model-menu], button[data-effort-menu], button[data-compact], button[data-list], button[data-list-pick], button[data-list-close]");
   if (!b || b.disabled) return;
   const [, p, s, pane] = here();
   if (b.dataset.hideSides) {
-    sidesHidden = { pane, n: Number(b.dataset.hideSides) };
-    document.getElementById("sides").innerHTML = "";
+    const hidden = { ...sidesHidden(), [pane]: Number(b.dataset.hideSides) };
+    try { localStorage.setItem("sidesHidden", JSON.stringify(hidden)); } catch {}
+    sideShown = { pane: "", at: 0, last: 0 };
+    const el = document.getElementById("sides");
+    el.innerHTML = "";
+    el.dataset.html = "";
+    return;
+  }
+  if (b.dataset.showSide) {
+    sideShown = { pane, at: Number(b.dataset.showSide), last: Number(b.dataset.last) };
+    b.closest("details.menu")?.removeAttribute("open");
+    render(false, true);
     return;
   }
   // The feature's page names its stage where the address does.

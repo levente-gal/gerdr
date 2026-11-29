@@ -18,6 +18,7 @@ use smithay::{
     utils::{Logical, Point, Rectangle},
 };
 
+use super::consts::{SIDEBAR_WIDTH, at_text};
 use super::doc_layout::{self, DocPiece, width_in};
 use super::features::{
     Font, LineText, TextPick, TextSpot, char_at_x, doc_text, inset, picked_ground, small_line,
@@ -118,6 +119,10 @@ pub struct ChatView {
     /// (`chat::commands::compact_line`): Compact under the reply box, left
     /// of the model's button.
     pub compact: bool,
+    /// The side questions (`/btw …`) asked in its agent's session, in the
+    /// order asked: listed right of the column when there is room, else
+    /// behind "Side questions" under the reply box.
+    pub sides: Vec<String>,
     /// The user's picks on the card of the ask's questions, while it asks
     /// some.
     pub card: Option<CardView>,
@@ -197,6 +202,7 @@ impl PartialEq for ChatView {
             && self.effort == other.effort
             && self.context == other.context
             && self.compact == other.compact
+            && self.sides == other.sides
             && self.card == other.card
             && self.picker == other.picker
             && self.pick == other.pick
@@ -276,6 +282,11 @@ pub enum ChatHit {
     Effort,
     /// Compact under the reply box: has the agent compact its context.
     Compact,
+    /// "Side questions" under the reply box: lists them.
+    Sides,
+    /// A side question in the list right of the column, by its place in
+    /// `ChatView::sides`: shows its card in the chat.
+    Side(usize),
     /// A part of the card of the ask's questions.
     Card(CardHit),
     /// "Copy" on code block `.1` of item `.0` (its place among the item's
@@ -352,6 +363,9 @@ impl ChatLayout {
         if parts.compact.is_some_and(on) {
             return Some(ChatHit::Compact);
         }
+        if parts.sides.is_some_and(on) {
+            return Some(ChatHit::Sides);
+        }
         // Elsewhere on the reply's card: its words.
         if on(parts.reply) {
             return Some(ChatHit::Composer);
@@ -385,6 +399,10 @@ impl ChatLayout {
                     Spot::Key(key) => Some(ChatHit::Key(*key)),
                     _ => None,
                 });
+        }
+        // The side questions' list lies in the list's room right of the column.
+        if let Some((n, _)) = parts.side_rows.iter().find(|(_, rect)| on(*rect)) {
+            return Some(ChatHit::Side(*n));
         }
         if !on(self.list) {
             return None;
@@ -931,10 +949,27 @@ struct Parts {
     /// Compact, left of Send, and how full the context is, left of it.
     compact: Option<Rect>,
     context: Option<Rect>,
+    /// "Side questions", left of Compact, while their list has no room.
+    sides: Option<Rect>,
+    /// Their list right of the column: its title, and its rows, the
+    /// latest first, by their place in `ChatView::sides`.
+    side_title: Option<Rect>,
+    side_rows: Vec<(usize, Rect)>,
 }
 
 /// Compact's label.
 const COMPACT: &str = "Compact";
+/// The side questions' button, and their list's title.
+const SIDES: &str = "Side questions";
+
+/// How wide the side questions' list right of the column is, when `view`
+/// has some and room for it there.
+fn sides_w(view: &ChatView) -> Option<i32> {
+    let full = (view.rect.size.w - 2 * PAD).max(0);
+    let room = (full - full.min(CHAT_MAX_W)) / 2;
+    let w = at_text(SIDEBAR_WIDTH);
+    (!view.sides.is_empty() && room >= w + 2 * PART_GAP).then_some(w)
+}
 /// Attach's label.
 const ATTACH: &str = "Attach";
 
@@ -1001,8 +1036,8 @@ fn parts(view: &ChatView) -> Parts {
     let send = rect(right - send_w, y, send_w, row_button());
     let attach_w = key_width(ATTACH);
     // What fits besides Send and Attach, in the order it goes when the card
-    // is narrow: the context first, then the modes from the last, Compact,
-    // the effort and the model.
+    // is narrow: the context first, then the modes from the last, the side
+    // questions, Compact, the effort and the model.
     let mut room = send.loc.x - FIELD_GAP - left - attach_w;
     let take = |room: &mut i32, want: i32| {
         let fits = want + FIELD_GAP <= *room;
@@ -1016,6 +1051,8 @@ fn parts(view: &ChatView) -> Parts {
     let effort_w = (view.effort.as_ref()).map(|label| key_width(label).min(w / 4));
     let effort_w = effort_w.filter(|ew| take(&mut room, *ew));
     let compact_w = (view.compact.then(|| key_width(COMPACT))).filter(|cw| take(&mut room, *cw));
+    let sides_button = !view.sides.is_empty() && sides_w(view).is_none();
+    let sides_bw = (sides_button.then(|| key_width(SIDES))).filter(|sw| take(&mut room, *sw));
     let mut shown_modes = Vec::new();
     if !view.modes.is_empty() {
         let mut track = 2 * MODE_INSET;
@@ -1056,14 +1093,17 @@ fn parts(view: &ChatView) -> Parts {
     let model = model_w.map(&mut place);
     let effort = effort_w.map(&mut place);
     let attach = place(attach_w);
-    // Right to left from Send: Compact, then how full the context is.
+    // Right to left from Send: Compact, the side questions, then how full
+    // the context is.
     let mut rx = send.loc.x - FIELD_GAP;
-    let compact = compact_w.map(|cw| {
-        rx -= cw;
-        let at = rect(rx, y, cw, row_button());
+    let mut leftwards = |bw: i32| {
+        rx -= bw;
+        let at = rect(rx, y, bw, row_button());
         rx -= FIELD_GAP;
         at
-    });
+    };
+    let compact = compact_w.map(&mut leftwards);
+    let sides = sides_bw.map(&mut leftwards);
     let context = context_w.map(|cw| rect(rx - cw, y, cw, row_button()));
     let field_h = wrap_field_height(&view.draft, w);
     let composer = rect(x, y - field_h, w, field_h);
@@ -1202,6 +1242,27 @@ fn parts(view: &ChatView) -> Parts {
             rect(x, y, w, suggestion_row())
         })
         .collect();
+    // The side questions right of the column, under their title, the latest
+    // first: as many as fit the list's height.
+    let (mut side_title, mut side_rows) = (None, Vec::new());
+    if let Some(sw) = sides_w(view) {
+        // At the right edge, by the scrollbar: a table too wide for the
+        // column reaches out up to it (`reach`).
+        let (sx, row) = (r.loc.x + PAD + full - PART_GAP - sw, suggestion_row());
+        let fit = ((list.size.h - 2 * PART_GAP) / row - 1).max(0) as usize;
+        side_title = Some(rect(sx, list_top + PART_GAP, sw, row));
+        side_rows = (0..view.sides.len())
+            .rev()
+            .take(fit)
+            .enumerate()
+            .map(|(k, n)| {
+                (
+                    n,
+                    rect(sx, list_top + PART_GAP + (k as i32 + 1) * row, sw, row),
+                )
+            })
+            .collect();
+    }
     Parts {
         reply,
         list,
@@ -1226,6 +1287,9 @@ fn parts(view: &ChatView) -> Parts {
         effort,
         compact,
         context,
+        sides,
+        side_title,
+        side_rows,
     }
 }
 
@@ -1787,8 +1851,10 @@ fn earlier_words(reading: bool) -> (&'static str, Mark) {
 
 /// How far past each side of a column `w` wide a table too wide for it
 /// may reach: to the list's edges, the column being in their middle.
+/// The side questions' list takes its room from that.
 fn reach(view: &ChatView, w: i32) -> i32 {
-    ((view.rect.size.w - 2 * PAD).max(0) - w).max(0) / 2
+    let room = ((view.rect.size.w - 2 * PAD).max(0) - w).max(0) / 2;
+    (room - sides_w(view).map_or(0, |sw| sw + 2 * PART_GAP)).max(0)
 }
 
 /// Row `row` of `view` laid out for a column `w` wide: a subagent's own
@@ -2053,6 +2119,11 @@ pub fn chat_compact_at(view: &ChatView, pos: Point<f64, Logical>) -> Option<Rect
     parts(view)
         .compact
         .filter(|rect| rect.to_f64().contains(pos))
+}
+
+/// "Side questions", if `pos` is on it.
+pub fn chat_sides_at(view: &ChatView, pos: Point<f64, Logical>) -> Option<Rect> {
+    parts(view).sides.filter(|rect| rect.to_f64().contains(pos))
 }
 
 /// The effort's button, if `pos` is on it.
@@ -2998,6 +3069,41 @@ impl Painter {
                 self.button(&mut c, "↓", here(button), (lit, false), style, scale, p);
             }
         }
+        // The side questions right of the column, over the pinned bar's
+        // ground: rows as a menu's, a long question cut short.
+        if let Some(title) = parts.side_title {
+            let size = small_font_size();
+            let pad = (f64::from(PART_GAP) * scale) as f32;
+            let (start, end) = phys(here(title), scale);
+            let b = band(here(title), scale);
+            self.text(
+                &mut c,
+                SIDES,
+                size,
+                start + pad,
+                end - pad,
+                b,
+                scale,
+                p.muted,
+            );
+            for (n, row) in &parts.side_rows {
+                let row = here(*row);
+                let lit = view.hover == Some(ChatHit::Side(*n));
+                self.row_highlight(&mut c, row, (false, f32::from(lit)), scale, p);
+                let (start, end) = phys(row, scale);
+                let b = band(row, scale);
+                self.text(
+                    &mut c,
+                    &view.sides[*n],
+                    size,
+                    start + pad,
+                    end - pad,
+                    b,
+                    scale,
+                    p.text,
+                );
+            }
+        }
         rule(&mut c, parts.list.loc.y + parts.list.size.h);
 
         // The waiting panel: the agent's screen rows and the keys to answer.
@@ -3132,6 +3238,7 @@ impl Painter {
             (parts.effort, view.effort.as_deref(), ChatHit::Effort),
             (Some(parts.attach), Some(ATTACH), ChatHit::Attach),
             (parts.compact, Some(COMPACT), ChatHit::Compact),
+            (parts.sides, Some(SIDES), ChatHit::Sides),
         ];
         for (rect, label, hit) in buttons {
             if let (Some(rect), Some(label)) = (rect, label) {
@@ -3531,6 +3638,7 @@ pub(super) mod tests {
             effort: None,
             context: None,
             compact: false,
+            sides: Vec::new(),
             card: None,
             picker: None,
         }
@@ -3985,6 +4093,37 @@ pub(super) mod tests {
         };
         let shown = parts(&narrow).modes.len();
         assert!((1..4).contains(&shown), "{shown}");
+    }
+
+    #[test]
+    fn side_questions_list_right_of_the_column_else_behind_a_button() {
+        let sides: Vec<String> = ["why blue?", "why red?"].map(String::from).into();
+        // A wide pane: listed right of the column, the latest first.
+        let wide = ChatView {
+            rect: Rectangle::new((0, 0).into(), (1500, 760).into()),
+            sides: sides.clone(),
+            ..view()
+        };
+        let (layout, p) = (chat_layout(&wide), parts(&wide));
+        assert!(p.sides.is_none());
+        let rows: Vec<usize> = p.side_rows.iter().map(|(n, _)| *n).collect();
+        assert_eq!(rows, [1, 0]);
+        let (_, first) = p.side_rows[0];
+        assert!(first.loc.x >= p.column.0 + p.column.1);
+        assert!(first.loc.x + first.size.w <= p.bar_x);
+        assert_eq!(layout.hit(&wide, middle(first)), Some(ChatHit::Side(1)));
+        // Tables reach out no further than the list.
+        assert!(p.column.0 + p.column.1 + reach(&wide, p.column.1) <= first.loc.x);
+        // A narrow one: its button under the reply box.
+        let narrow = ChatView { sides, ..view() };
+        let (layout, p) = (chat_layout(&narrow), parts(&narrow));
+        assert!(p.side_rows.is_empty());
+        let button = p.sides.expect("its button");
+        assert_eq!(layout.hit(&narrow, middle(button)), Some(ChatHit::Sides));
+        assert_eq!(chat_sides_at(&narrow, middle(button)), Some(button));
+        // None asked: neither.
+        let none = parts(&view());
+        assert!(none.sides.is_none() && none.side_rows.is_empty());
     }
 
     #[test]

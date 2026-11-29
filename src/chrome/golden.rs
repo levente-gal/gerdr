@@ -9932,7 +9932,7 @@ fn dump_ship_squash() {
 /// top of a list scrolled up past them, and an agent's own model menu in
 /// the waiting panel's place, a row hovered, and the agent's tables in a
 /// wide pane: one as wide as its words, one reaching out of the column.
-const CHATS: [&str; 32] = [
+const CHATS: [&str; 33] = [
     "chat_finding",
     "chat_missing",
     "chat",
@@ -9965,6 +9965,7 @@ const CHATS: [&str; 32] = [
     "chat_waiting_rule",
     "chat_waiting_cursor_question",
     "chat_waiting_cursor_approval",
+    "chat_side_wide",
 ];
 
 fn chat_view(i: usize) -> super::ChatView {
@@ -10130,7 +10131,7 @@ fn chat_view(i: usize) -> super::ChatView {
         },
         // A side question answered, after the chat's last words, and
         // another the agent answers yet.
-        14 => {
+        14 | 32 => {
             use crate::chat::btw::{Side, SideState, with_sides};
             let answered = Side {
                 question: "what does the retry wait between tries?".into(),
@@ -10148,11 +10149,21 @@ fn chat_view(i: usize) -> super::ChatView {
                 session: None,
             };
             let asked = Side::new("and the most it waits?", u64::MAX);
+            let sides = vec![answered.question.clone(), asked.question.clone()];
+            // Wide: listed right of the column, the first under the
+            // pointer; else behind their button.
+            let (rect, hover) = match i {
+                32 => (super::Rect::new(v.rect.loc, (1400, v.rect.size.h).into()), Some(ChatHit::Side(0))),
+                _ => (v.rect, None),
+            };
             super::ChatView {
                 status: AgentStatus::Working,
                 items: with_sides(&v.items, &[answered, asked]),
                 // At its end, where they are.
                 top: 10_000.0,
+                sides,
+                rect,
+                hover,
                 ..v
             }
         }
@@ -10519,7 +10530,7 @@ fn paint_chats(painter: &Painter, theme: Theme, scale: f64) -> Vec<u64> {
 }
 
 /// The recorded hashes of `CHATS`, per case in `CASES`.
-const GOLDEN_CHATS: [[u64; 32]; 4] = [
+const GOLDEN_CHATS: [[u64; 33]; 4] = [
     // Dark at 1
     [
         0xde7c89cfad7fb8a7, // chat_finding
@@ -10536,7 +10547,7 @@ const GOLDEN_CHATS: [[u64; 32]; 4] = [
         0x280aa055d72e61ed, // chat_question_ticks
         0x5ca8e196298bee13, // chat_suggested
         0x44ca5dd96c31ac88, // chat_modes
-        0x9460f9c894454fe7, // chat_side
+        0x5d7a210850706991, // chat_side
         0xeab300b86690f346, // chat_plan
         0xcfe15797b73ea047, // chat_plan_open
         0x5e3591af5a9b04ec, // chat_plan_ask
@@ -10554,6 +10565,7 @@ const GOLDEN_CHATS: [[u64; 32]; 4] = [
         0xa978f1825896b482, // chat_waiting_rule
         0x5bfc9c3e5ad7d9bc, // chat_waiting_cursor_question
         0x11547d4c370b6e3b, // chat_waiting_cursor_approval
+        0xb6fc8538c43e1cde, // chat_side_wide
     ],
     // Dark at 2
     [
@@ -10571,7 +10583,7 @@ const GOLDEN_CHATS: [[u64; 32]; 4] = [
         0x6d6892a4ef4e5c38, // chat_question_ticks
         0x4ee65ae7b51d6964, // chat_suggested
         0x1251d23710c28cd4, // chat_modes
-        0x5d9837571ce8d16d, // chat_side
+        0xad046b99a1b8ac82, // chat_side
         0x011e8d9f6b73f554, // chat_plan
         0x9e9e64c5eff9c37e, // chat_plan_open
         0x1d51f95729fc9b77, // chat_plan_ask
@@ -10589,6 +10601,7 @@ const GOLDEN_CHATS: [[u64; 32]; 4] = [
         0x5c72076db796fa2d, // chat_waiting_rule
         0xf969850262cc8b35, // chat_waiting_cursor_question
         0xfcc86da02e8bf295, // chat_waiting_cursor_approval
+        0xe932f510dd015e8c, // chat_side_wide
     ],
     // Light at 1
     [
@@ -10606,7 +10619,7 @@ const GOLDEN_CHATS: [[u64; 32]; 4] = [
         0xb72af3ffe05d237e, // chat_question_ticks
         0x257df7ed917d8b73, // chat_suggested
         0x59df1c5479494b60, // chat_modes
-        0x6ab5e17699c9293d, // chat_side
+        0xc5c89514249f27c4, // chat_side
         0x0ad026ebc9914c3e, // chat_plan
         0x744803af69cbef32, // chat_plan_open
         0xe0470813f28b667f, // chat_plan_ask
@@ -10624,6 +10637,7 @@ const GOLDEN_CHATS: [[u64; 32]; 4] = [
         0x7afbcbf4971319d4, // chat_waiting_rule
         0xde66cb824b17687d, // chat_waiting_cursor_question
         0x6ed8a0103a86d2f5, // chat_waiting_cursor_approval
+        0xb119069d8a90ecd7, // chat_side_wide
     ],
     // Light at 2
     [
@@ -10641,7 +10655,7 @@ const GOLDEN_CHATS: [[u64; 32]; 4] = [
         0xe44aaab2fcda0898, // chat_question_ticks
         0xfaf069613bd498a8, // chat_suggested
         0x0e52b148ebdf50ee, // chat_modes
-        0xdccefc443b6dbf4d, // chat_side
+        0x7ce978154f3de9b2, // chat_side
         0x9e157b499d8e215d, // chat_plan
         0xe7fac8316b172e0c, // chat_plan_open
         0x637ae0353c3616f1, // chat_plan_ask
@@ -10659,6 +10673,7 @@ const GOLDEN_CHATS: [[u64; 32]; 4] = [
         0xebeb884711c98fd5, // chat_waiting_rule
         0x75f392955dc405c2, // chat_waiting_cursor_question
         0x0dd15c1212eea251, // chat_waiting_cursor_approval
+        0x07f269af20e862ab, // chat_side_wide
     ],
 ];
 

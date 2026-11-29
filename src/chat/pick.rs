@@ -2,7 +2,8 @@
 //! takes them on a typed line (Claude Code's and Cursor's `/model <id>`,
 //! Claude Code's `/effort <level>`): made by gerdr, but shown and keyed as
 //! the menus the other agents draw on their screens (`model_menu`), so
-//! each agent's picker looks alike.
+//! each agent's picker looks alike. The side questions asked in a chat
+//! are listed the same way, to show one.
 
 use super::menu::Menu;
 use crate::{agents::integrations::common::screen::asked, features::stages::models::Offer};
@@ -11,6 +12,8 @@ use crate::{agents::integrations::common::screen::asked, features::stages::model
 pub enum What {
     Model,
     Effort,
+    /// The side questions (`/btw …`), each by its place among them.
+    Side,
 }
 
 /// One such list while it shows.
@@ -42,6 +45,8 @@ pub enum Step {
         line: String,
         name: String,
     },
+    /// Show side question `n` (its place among them).
+    Side(usize),
 }
 
 impl List {
@@ -91,6 +96,7 @@ impl List {
         let title = match self.what {
             What::Model => "Select model",
             What::Effort => "Set effort",
+            What::Side => "Side questions",
         };
         let mut ask = asked(title, &self.query, None);
         if let Some(hint) = self.hint.as_ref().filter(|_| self.query.is_empty()) {
@@ -161,6 +167,7 @@ impl List {
         let line = match self.what {
             What::Model => super::model::line(&o.id),
             What::Effort => effort_line(&o.id),
+            What::Side => return o.id.parse().map_or(Step::Stay, Step::Side),
         };
         Step::Pick {
             line,
@@ -187,6 +194,24 @@ pub fn levels(levels: &[&str]) -> Vec<Offer> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_side_question_picked_is_shown_not_typed() {
+        let all = vec![
+            Offer {
+                id: "1".into(),
+                name: "why red?".into(),
+            },
+            Offer {
+                id: "0".into(),
+                name: "why blue?".into(),
+            },
+        ];
+        let mut l = List::new(What::Side, all, None);
+        assert_eq!(l.menu().ask[0].0, "Side questions");
+        l.typed("blue");
+        assert_eq!(l.press("Enter"), Step::Side(0));
+    }
 
     fn labels(l: &List) -> Vec<String> {
         l.menu().choices.into_iter().map(|c| c.label).collect()

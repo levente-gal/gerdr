@@ -6,6 +6,7 @@
 //! this run: rows of the chat (`with_sides`) and a card on the phone.
 
 use std::{
+    collections::HashSet,
     sync::Arc,
     time::{Duration, Instant},
 };
@@ -434,6 +435,14 @@ pub fn drop_left(sides: &mut Vec<Side>, now: Option<&AgentSession>) -> bool {
 /// Whether chat item `id` is a side question's card.
 pub fn is_side(id: &str) -> bool {
     id.starts_with(ID)
+}
+
+/// The row of the chat's `rows::rows` that holds side question `n`'s
+/// card, among `items` with their sides (`with_sides`).
+pub fn row_of(items: &[Item], unfolded: &HashSet<String>, n: usize) -> Option<usize> {
+    let id = format!("{ID}{n}");
+    (super::rows::rows(items, unfolded).iter())
+        .position(|row| matches!(row, super::rows::Row::Item(i) if items[*i].id() == id))
 }
 
 /// A side question's card: one item, its question and its answer under a
@@ -970,5 +979,8 @@ mod tests {
         // None: the chat as it was, the same list when it had none.
         assert!(Arc::ptr_eq(&with_sides(&items, &[]), &items));
         assert_eq!(with_sides(&two, &[]).len(), 2);
+        // Its card's row, to show it.
+        assert_eq!(row_of(&two, &HashSet::new(), 0), Some(1));
+        assert_eq!(row_of(&two, &HashSet::new(), 1), None);
     }
 }
