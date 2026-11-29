@@ -200,17 +200,17 @@ pub struct Overlays {
 pub struct CiWatch {
     /// The CI of the shown project's repositories, by root (see
     /// `ci_watch`).
-    pub repos: HashMap<PathBuf, ci::RepoCi>,
+    pub repos: HashMap<PathBuf, github::ci::RepoCi>,
     /// The repositories the last round of reading the CI was asked about.
     pub asked: Vec<PathBuf>,
     /// Where each row of the CI stood, for telling what finished.
-    pub states: HashMap<(String, ci::Subject), ci::CiState>,
+    pub states: HashMap<(String, github::ci::Subject), github::ci::CiState>,
     /// A round of reading the CI is still running, and another is wanted
     /// once it is done.
     pub pending: bool,
     pub again: bool,
     /// Hands a round's CI to the event loop (see `watch_ci`).
-    pub sender: Option<channel::Sender<ci_watch::CiRead>>,
+    pub sender: Option<channel::Sender<github::ci_watch::CiRead>>,
 }
 
 /// Git status of the repos: what was read, and the read under way.

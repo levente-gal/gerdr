@@ -15,7 +15,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::{
-    ci, config,
+    github::ci, config,
     inbox::issues::{self, Issue},
     projects::team::Tracker,
 };

@@ -448,7 +448,7 @@ pub fn read_base_ci(feature: &Feature, now: u64) -> BTreeMap<String, BaseCi> {
     (base_pushes(feature, now).into_iter())
         .filter_map(|(key, (base, sha))| {
             let dir = &feature.repo(&key)?.main;
-            let checks = crate::ci::commit_checks(dir, &sha).map(|checks| {
+            let checks = crate::github::ci::commit_checks(dir, &sha).map(|checks| {
                 (checks.into_iter())
                     .map(|c| super::pr::CiCheck {
                         name: c.name,
@@ -522,7 +522,7 @@ impl PrState {
     /// Its failed checks, while it is open: what a fix round is asked for.
     pub fn failed_checks(&self) -> Vec<&super::pr::CiCheck> {
         (self.checks.iter())
-            .filter(|c| self.state == "OPEN" && c.state == crate::ci::CiState::Failed)
+            .filter(|c| self.state == "OPEN" && c.state == crate::github::ci::CiState::Failed)
             .collect()
     }
 }
@@ -557,7 +557,7 @@ pub fn read_prs(feature: &Feature, gh: &str) -> BTreeMap<String, Result<PrState,
             .and_then(|out| serde_json::from_str::<View>(&out).map_err(|e| e.to_string()))
             .map(|view| {
                 let checks: Vec<super::pr::CiCheck> =
-                    (crate::ci::rollup_checks(view.status_check_rollup).into_iter())
+                    (crate::github::ci::rollup_checks(view.status_check_rollup).into_iter())
                         .map(|c| super::pr::CiCheck {
                             name: c.name,
                             state: c.state,
@@ -569,9 +569,9 @@ pub fn read_prs(feature: &Feature, gh: &str) -> BTreeMap<String, Result<PrState,
                     number: view.number,
                     state: view.state,
                     draft: view.is_draft,
-                    passed: count(crate::ci::CiState::Passed),
-                    failed: count(crate::ci::CiState::Failed),
-                    running: count(crate::ci::CiState::Running),
+                    passed: count(crate::github::ci::CiState::Passed),
+                    failed: count(crate::github::ci::CiState::Failed),
+                    running: count(crate::github::ci::CiState::Running),
                     review: view.review_decision.unwrap_or_default(),
                     mergeable: view.mergeable,
                     checks,
@@ -1942,7 +1942,7 @@ pub(crate) fn run_gh(gh: &str, dir: &Path, args: &[&str]) -> Result<String, Stri
     let mut command = Command::new(gh);
     // The real gh, not a test's.
     if gh == "gh" {
-        crate::ci::signed_in(&mut command)?;
+        crate::github::ci::signed_in(&mut command)?;
     }
     command
         .args(args)

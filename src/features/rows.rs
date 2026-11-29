@@ -1329,7 +1329,7 @@ pub(super) fn check_card(
         ),
         Some(o) if o.passed() => {
             let (said, counted) = crate::test_runs::verdict(&o.tail, &entry.command);
-            let counted = counted.filter(|_| said == crate::ci::CiState::Passed);
+            let counted = counted.filter(|_| said == crate::github::ci::CiState::Passed);
             (FindingTag::Passed, counted)
         }
         Some(o) if o.interrupted => (FindingTag::Stopped, Some(o.how())),

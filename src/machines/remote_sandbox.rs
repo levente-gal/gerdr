@@ -777,7 +777,7 @@ fn relay_over(reach: &Reach, holder: i32, port: u16, missing: Missing) -> io::Re
 
 /// Whether `ws`'s tabs show a page on `localhost`, or are about to.
 fn has_local_page(ws: &crate::Workspace) -> bool {
-    crate::ci_watch::showing(ws, is_local_page).is_some()
+    crate::github::ci_watch::showing(ws, is_local_page).is_some()
 }
 
 impl crate::machines::Machines {

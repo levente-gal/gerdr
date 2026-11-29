@@ -195,7 +195,7 @@ fn a_merged_one_is_to_finish() {
     );
 }
 
-fn with_checks(f: &mut Feature, states: &[crate::ci::CiState]) {
+fn with_checks(f: &mut Feature, states: &[crate::github::ci::CiState]) {
     let Some(pull) = f.pulls_mut().first_mut() else {
         unreachable!()
     };
@@ -217,7 +217,7 @@ fn with_checks(f: &mut Feature, states: &[crate::ci::CiState]) {
 
 #[test]
 fn at_its_head_verify_goes_by_githubs_checks() {
-    use crate::ci::CiState::{Failed, Passed, Running};
+    use crate::github::ci::CiState::{Failed, Passed, Running};
     let mut f = review();
     let here = RowCtx {
         checks: true,

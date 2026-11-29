@@ -71,7 +71,7 @@ pub struct Store {
     pub cursor_history: History,
     /// The pull requests whose CI is watched, by repository.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub ci_watched: crate::ci::Watched,
+    pub ci_watched: crate::github::ci::Watched,
     /// How the repositories panel lists changed files, as last picked.
     #[serde(default, skip_serializing_if = "Grouping::is_list")]
     pub repo_grouping: Grouping,
@@ -147,7 +147,7 @@ struct State {
     #[serde(default, skip_serializing_if = "History::is_empty")]
     cursor_history: History,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    ci_watched: crate::ci::Watched,
+    ci_watched: crate::github::ci::Watched,
     #[serde(default, skip_serializing_if = "Grouping::is_list")]
     repo_grouping: Grouping,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]

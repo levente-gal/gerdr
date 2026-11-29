@@ -1835,7 +1835,7 @@ fn base_ci_actions(probe: Option<&Probe>) -> Vec<(PageButton, PanelOutcome)> {
         .filter(|(_, ci)| {
             let checks = ci.checks.as_deref().unwrap_or_default();
             let failed: Vec<feature::pr::CiCheck> = (checks.iter())
-                .filter(|c| c.state == crate::ci::CiState::Failed)
+                .filter(|c| c.state == crate::github::ci::CiState::Failed)
                 .cloned()
                 .collect();
             !feature::pr::rerun_ids(&failed).is_empty()

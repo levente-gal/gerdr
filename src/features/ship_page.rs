@@ -359,12 +359,12 @@ pub(super) fn base_ci_lines(probe: Option<&Probe>) -> Vec<CheckLine> {
                 }
             };
             let of = |state| checks.iter().filter(move |c| c.state == state);
-            let failed: Vec<&str> = of(crate::ci::CiState::Failed)
+            let failed: Vec<&str> = of(crate::github::ci::CiState::Failed)
                 .map(|c| c.name.as_str())
                 .collect();
             let (running, passed) = (
-                of(crate::ci::CiState::Running).count(),
-                of(crate::ci::CiState::Passed).count(),
+                of(crate::github::ci::CiState::Running).count(),
+                of(crate::github::ci::CiState::Passed).count(),
             );
             let (said, tone) = match () {
                 _ if !failed.is_empty() => {

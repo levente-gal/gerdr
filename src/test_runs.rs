@@ -12,7 +12,7 @@ use std::{
 use crate::{
     Gerdr, Workspace, agents,
     chrome::{AgentLine, AgentView},
-    ci::CiState,
+    github::ci::CiState,
     panes::herdr::{AgentStatus, PaneState, ProcessInfo, TabDetail},
     sys::paths::{repo_root, short_path},
 };

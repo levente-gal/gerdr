@@ -1,7 +1,7 @@
 //! The icons, as signed distance fields painted at any scale.
 
 use super::{Canvas, Rect, Rgb};
-use crate::ci::CiState;
+use crate::github::ci::CiState;
 use crate::panes::herdr::AgentStatus;
 
 /// Signed distance from (x, y) to a rounded rectangle: negative inside.

@@ -304,7 +304,7 @@ impl NewFeatureDialog {
         entry.list = Some(result);
         let wanted = (review.wanted.as_ref()).and_then(|(host, slug, number)| {
             entry.listed().iter().find(|p| {
-                crate::ci::pull_request_of(&p.url).is_some_and(|(h, s, n)| {
+                crate::github::ci::pull_request_of(&p.url).is_some_and(|(h, s, n)| {
                     n == *number && h.eq_ignore_ascii_case(host) && s.eq_ignore_ascii_case(slug)
                 })
             })
@@ -458,7 +458,7 @@ impl NewFeatureDialog {
                 continue;
             };
             let (Some(found), Some((host, slug, number))) =
-                (self.repo_found(&key), crate::ci::pull_request_of(&pull.url))
+                (self.repo_found(&key), crate::github::ci::pull_request_of(&pull.url))
             else {
                 return Err(format!(
                     "Can't tell where #{} of {} is.",

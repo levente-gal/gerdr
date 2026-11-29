@@ -111,7 +111,7 @@ fn agents() -> Vec<Vec<AgentView>> {
 /// An agent of each kind and state, to look at their badges.
 fn many_agents() -> Vec<Vec<AgentView>> {
     use crate::agent_icons::AgentIcon::*;
-    use crate::ci::CiState;
+    use crate::github::ci::CiState;
     let base = agents().remove(0).remove(0);
     let card = |icon, kind: &str, status, test| AgentView {
         key: crate::agents::AgentKey::Herdr(kind.into()),

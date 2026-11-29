@@ -18,7 +18,7 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 
-use crate::{ci, config, problems};
+use crate::{github::ci, config, problems};
 
 /// Where the problems reading the issues come from, for
 /// `problems::set`: GitHub's issues, the ticket repositories' tickets,

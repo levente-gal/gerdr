@@ -2677,7 +2677,7 @@ fn a_review_recaps_its_own_stages_on_ship() {
 #[test]
 fn checks_failing_on_a_pull_request_go_to_build_from_its_card() {
     use crate::{
-        ci::CiState,
+        github::ci::CiState,
         feature::{Pr, RepoPlan, ShipDone, pr::CiCheck},
     };
     let root = std::env::temp_dir().join(format!("gerdr-ship-ci-{}", std::process::id()));
@@ -2981,7 +2981,7 @@ fn keys_what(f: &Feature, ctx: RowCtx, p: &Probe, chord: &str) -> String {
 #[test]
 fn a_pushed_bases_ci_shows_on_ship_with_its_failed_runs_to_run_again() {
     use crate::{
-        ci::CiState,
+        github::ci::CiState,
         feature::{RepoPlan, ShipDone, pr::CiCheck, ship::BaseCi},
     };
     // Shipped by merging and pushing main; its worktrees are gone.

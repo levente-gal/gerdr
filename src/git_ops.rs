@@ -2313,7 +2313,7 @@ pub fn guess_identity(roots: &[PathBuf], others: &[PathBuf]) -> Identity {
         && let Some(dir) = roots.first()
     {
         // Only a guess: without gh, or signed out, the user types it.
-        match crate::ci::gh_json::<serde_json::Value>(dir, &["api", "user"]) {
+        match crate::github::ci::gh_json::<serde_json::Value>(dir, &["api", "user"]) {
             Ok(user) => fill(&mut guess, github_identity(&user)),
             Err(why) => tracing::debug!("guessing a git identity from gh: {why}"),
         }

@@ -3828,7 +3828,7 @@ fn pull_others(feature: &Feature) -> String {
 /// How GitHub's checks of a pull request's head stand, for its reviewer's
 /// prompt: "4 of 5 passed, 1 failed (lint)"; none before they are read.
 fn pull_checks(pull: &crate::feature::pr::PullRef) -> String {
-    use crate::ci::CiState;
+    use crate::github::ci::CiState;
     let Some(checks) = pull.checks().filter(|c| !c.is_empty()) else {
         return String::new();
     };

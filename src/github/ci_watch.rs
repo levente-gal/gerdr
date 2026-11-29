@@ -20,7 +20,7 @@ use crate::{
     Gerdr, Tab, Workspace,
     agents::AgentKey,
     chrome::{CiChip, CiView},
-    ci::{self, CiState, RepoCi, Subject},
+    github::ci::{self, CiState, RepoCi, Subject},
     git,
 };
 
@@ -488,7 +488,7 @@ mod tests {
     use super::*;
     use crate::{
         WorkspaceKind,
-        ci::{CiRow, Group},
+        github::ci::{CiRow, Group},
         git::GitStatus,
         state::{CiWatch, GitWatch},
     };

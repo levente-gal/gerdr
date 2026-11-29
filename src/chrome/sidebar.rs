@@ -42,7 +42,7 @@ use crate::WorkspaceKind;
 use crate::agent_icons::AgentIcon;
 use crate::agents::AgentKey;
 use crate::panes::app_icons::{AppIcon, github_icon};
-use crate::ci::{CiState, Group};
+use crate::github::ci::{CiState, Group};
 use crate::cursor_agents::CursorChat;
 use crate::git::{Change, GitStatus, Worktree};
 use crate::panes::herdr::{AgentInfo, AgentStatus, PaneState};
@@ -4449,7 +4449,7 @@ mod tests {
     };
     use crate::WorkspaceKind;
     use crate::chrome::{BAR_HEIGHT, Rect, TabView};
-    use crate::ci::{CiState, Group};
+    use crate::github::ci::{CiState, Group};
     use crate::git::{GitStatus, Worktree};
     use crate::panes::herdr::AgentStatus;
     use smithay::utils::Rectangle;

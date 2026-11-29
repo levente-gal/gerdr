@@ -983,7 +983,7 @@ impl Gerdr {
         }
         let stale = issues.at.is_none_or(|at| at.elapsed() >= every);
         let unread = self.gh_repos().iter().any(|repo| {
-            let key = crate::ci::key(&repo.host, &repo.slug);
+            let key = crate::github::ci::key(&repo.host, &repo.slug);
             !issues.last.github.iter().any(|(k, _)| *k == key)
         });
         let unread_tickets = self.ticket_repos().iter().any(|repo| {

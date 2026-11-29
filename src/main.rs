@@ -28,8 +28,6 @@ mod bench;
 mod chat;
 mod checkout;
 mod chrome;
-mod ci;
-mod ci_watch;
 mod cli_agents;
 mod config;
 mod criteria_strip;
@@ -57,6 +55,7 @@ mod finding_dialog;
 mod git;
 mod git_identity;
 mod git_ops;
+mod github;
 mod handlers;
 mod inbox;
 mod input;
@@ -3340,7 +3339,7 @@ impl Gerdr {
                     for view in &mut views {
                         // Only what is the user's turn, as the inbox counts.
                         let yours = view.status == panes::herdr::AgentStatus::Blocked
-                            || view.test == Some(crate::ci::CiState::Failed);
+                            || view.test == Some(crate::github::ci::CiState::Failed);
                         view.inbox = yours && !self.inbox_hides_agent(view, now);
                     }
                 }
@@ -5853,7 +5852,7 @@ impl Gerdr {
                 view.github = focused
                     .and_then(|id| tab.panes.iter().find(|p| p.id == id))
                     .and_then(|p| p.app_command.as_deref())
-                    .is_some_and(ci::is_github_page);
+                    .is_some_and(github::ci::is_github_page);
                 view.zoomed = tab.zoomed().is_some();
                 // Checks not ended, or sandbox commands still running.
                 let runs = |id: &str| {

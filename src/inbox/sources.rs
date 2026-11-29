@@ -12,7 +12,7 @@ use std::{
 use crate::{
     agents::AgentKey,
     chrome::{AgentView, WorkspaceView, status_label, status_meaning},
-    ci::{self, CiState, Group, RepoCi, Subject},
+    github::ci::{self, CiState, Group, RepoCi, Subject},
     cursor_agents::CursorChat,
     feature::Stage,
     feature_agents::{Gate, GateKind},
@@ -1025,7 +1025,7 @@ mod tests {
     use super::*;
     use crate::{
         WorkspaceKind,
-        ci::{Check, CiRow},
+        github::ci::{Check, CiRow},
         cursor_agents::ChatRow,
         git::Change,
         inbox::store::{Todo, TodoId},

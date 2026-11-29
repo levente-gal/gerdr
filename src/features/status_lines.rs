@@ -976,7 +976,7 @@ pub(super) fn on_head(
 /// while they go (or when they can't run again from here), or mark it done
 /// by hand when GitHub has none (it is marked by itself once they pass).
 pub(super) fn ci_action(feature: &Feature) -> PanelOutcome {
-    use crate::ci::CiState;
+    use crate::github::ci::CiState;
     let Some(first) = feature.pull() else {
         return PanelOutcome::Tick;
     };
@@ -1018,7 +1018,7 @@ pub(super) fn ci_line(feature: &Feature, ctx: RowCtx) -> Option<String> {
         ),
         feature::pr::Verdict::Failed => {
             let first = (checks.iter())
-                .find(|c| c.state != crate::ci::CiState::Passed)
+                .find(|c| c.state != crate::github::ci::CiState::Passed)
                 .map_or("", |c| c.name.as_str());
             format!("{} of {} failed on GitHub: {first}", ci.failed, ci.total)
         }
@@ -1051,10 +1051,10 @@ pub(super) fn ci_sections(
             Some([]) => said.push(line(format!("{of}none ran"), CheckTone::Note)),
             Some(checks) => said.extend(checks.iter().map(|c| {
                 let (word, tone) = match c.state {
-                    crate::ci::CiState::Passed => ("passed", CheckTone::Ready),
-                    crate::ci::CiState::Failed => ("failed", CheckTone::Failed),
-                    crate::ci::CiState::Running => ("running", CheckTone::Note),
-                    crate::ci::CiState::Unknown => ("no result", CheckTone::Blocker),
+                    crate::github::ci::CiState::Passed => ("passed", CheckTone::Ready),
+                    crate::github::ci::CiState::Failed => ("failed", CheckTone::Failed),
+                    crate::github::ci::CiState::Running => ("running", CheckTone::Note),
+                    crate::github::ci::CiState::Unknown => ("no result", CheckTone::Blocker),
                 };
                 line(format!("{of}{}: {word}", c.name), tone)
             })),

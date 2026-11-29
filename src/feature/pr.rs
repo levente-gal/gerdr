@@ -18,7 +18,7 @@ use std::{collections::BTreeMap, path::Path, sync::Mutex};
 
 use serde::{Deserialize, Serialize};
 
-use crate::ci::CiState;
+use crate::github::ci::CiState;
 
 use super::{
     Event, Feature, Kind, Mark, Stage, VERSION,
@@ -479,7 +479,7 @@ pub fn push_access(dir: &Path, pull: &PullRef) -> Access {
     let arg = pull.repo_arg();
     let fields = "maintainerCanModify,isCrossRepository,headRepository,headRepositoryOwner";
     let view: PushView =
-        crate::ci::gh_json(dir, &["pr", "view", &n, "--repo", &arg, "--json", fields])?;
+        crate::github::ci::gh_json(dir, &["pr", "view", &n, "--repo", &arg, "--json", fields])?;
     let owner = view
         .head_repository_owner
         .map(|o| o.login)
@@ -505,7 +505,7 @@ pub fn push_access(dir: &Path, pull: &PullRef) -> Access {
         );
     }
     let perm: Permission =
-        crate::ci::gh_json(dir, &["repo", "view", &arg, "--json", "viewerPermission"])?;
+        crate::github::ci::gh_json(dir, &["repo", "view", &arg, "--json", "viewerPermission"])?;
     Ok(match perm.viewer_permission.as_str() {
         "ADMIN" | "MAINTAIN" | "WRITE" => Ok(pull.slug.clone()),
         _ => Err(format!("You can't push to {}", pull.slug)),
@@ -614,7 +614,7 @@ pub fn read(dir: &Path, host: &str, slug: &str, number: u64) -> Result<Details, 
     let n = number.to_string();
     let arg = repo_arg(host, slug);
     let view: View =
-        crate::ci::gh_json(dir, &["pr", "view", &n, "--repo", &arg, "--json", FIELDS])?;
+        crate::github::ci::gh_json(dir, &["pr", "view", &n, "--repo", &arg, "--json", FIELDS])?;
     if view.head_ref_oid.is_empty() || view.base_ref_name.is_empty() {
         return Err(format!("gh gave no head or base of #{number}"));
     }
@@ -643,7 +643,7 @@ pub fn read_remote(dir: &Path, pull: &PullRef, now: u64) -> Result<Remote, Strin
     let arg = pull.repo_arg();
     let fields = "headRefOid,baseRefName,state,statusCheckRollup";
     let view: RemoteView =
-        crate::ci::gh_json(dir, &["pr", "view", &n, "--repo", &arg, "--json", fields])?;
+        crate::github::ci::gh_json(dir, &["pr", "view", &n, "--repo", &arg, "--json", fields])?;
     if view.head_ref_oid.is_empty() {
         return Err(format!("gh gave no head of #{}", pull.number));
     }
@@ -652,7 +652,7 @@ pub fn read_remote(dir: &Path, pull: &PullRef, now: u64) -> Result<Remote, Strin
         head_sha: view.head_ref_oid,
         base_ref: view.base_ref_name,
         state: view.state,
-        checks: (crate::ci::rollup_checks(view.status_check_rollup).into_iter())
+        checks: (crate::github::ci::rollup_checks(view.status_check_rollup).into_iter())
             .map(|c| CiCheck {
                 name: c.name,
                 state: c.state,
@@ -670,7 +670,7 @@ fn viewer(dir: &Path, host: &str) -> Result<String, String> {
     if let Some(login) = VIEWERS.lock().ok().and_then(|v| v.get(host).cloned()) {
         return Ok(login);
     }
-    let user: Login = crate::ci::gh_json(dir, &["api", "--hostname", host, "user"])?;
+    let user: Login = crate::github::ci::gh_json(dir, &["api", "--hostname", host, "user"])?;
     if user.login.is_empty() {
         return Err("gh gave no login".into());
     }
@@ -804,14 +804,14 @@ pub fn open_pulls(
     wanted: Option<&(String, String, u64)>,
 ) -> Result<Vec<OpenPull>, String> {
     let (host, slug) = (crate::git::web_url(main).as_deref())
-        .and_then(crate::ci::github_repository)
+        .and_then(crate::github::ci::github_repository)
         .ok_or_else(|| "its origin isn't on GitHub".to_owned())?;
     let arg = repo_arg(&host, &slug);
     let fields = "number,title,headRefName,author,isDraft,url";
     let args = [
         "pr", "list", "--repo", &arg, "--state", "open", "-L", "100", "--json", fields,
     ];
-    let listed: Vec<ListView> = crate::ci::gh_json(main, &args)?;
+    let listed: Vec<ListView> = crate::github::ci::gh_json(main, &args)?;
     let me = viewer(main, &host).unwrap_or_else(|err| {
         tracing::warn!("couldn't tell who is signed in to {host}: {err}");
         String::new()

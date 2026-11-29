@@ -54,7 +54,7 @@ use crate::{
     agent_icons::AgentIcon,
     agents::AgentKey,
     chrome::{self, InboxCompose, InboxDetailView, InboxHit, InboxLine, InboxRow, InboxView},
-    ci::CiState,
+    github::ci::CiState,
     config, text::fuzzy,
     panes::herdr::AgentStatus,
     inbox::store::{InboxFile, TodoId, Triage},
@@ -573,7 +573,7 @@ pub fn counted(item: &InboxItem) -> bool {
         Detail::Service { seen, ignored, .. } => !seen && !ignored,
         Detail::Ci { subject, state, .. } => {
             item.tone == Tone::Review
-                || (*state == CiState::Failed && crate::ci::LONG_LIVED.contains(&subject.as_str()))
+                || (*state == CiState::Failed && crate::github::ci::LONG_LIVED.contains(&subject.as_str()))
         }
         _ => false,
     }
