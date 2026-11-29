@@ -57,13 +57,13 @@ use crate::{
     panes::launch::Place,
     panes::layout::Dir,
     ui::menu::MenuAction,
-    overlay, project_menu, quit,
+    overlay, projects::menu, projects::quit,
     ui::rename::RenameTarget,
-    repos, restart, panes::scrollback,
+    repos, projects::restart, panes::scrollback,
     nav::switcher::Target,
     ui::text_field::{self, TextField},
     ui::toast::ToastHit,
-    welcome, worktrees,
+    projects::welcome, worktrees,
 };
 
 /// What a press or the pointer lands on in gerdr's own chrome, as far as
@@ -143,7 +143,7 @@ enum Intercepted {
     /// The welcome screen asked for this.
     Welcome(welcome::Outcome),
     /// The project menu asked for this.
-    ProjectMenu(project_menu::Outcome),
+    ProjectMenu(menu::Outcome),
     /// The quit dialog asked for this.
     Quit(quit::Outcome),
     /// The restart dialog asked for this.
@@ -176,7 +176,7 @@ enum Intercepted {
     /// The dialog connecting a machine asked for this.
     Machine(crate::machines::MachineOutcome),
     /// The project commands dialog asked for this.
-    Commands(crate::project_commands::CommandsOutcome),
+    Commands(crate::projects::commands::CommandsOutcome),
     /// The feature panel asked for this.
     Features(crate::features::PanelOutcome),
 }
@@ -280,7 +280,7 @@ fn opens_panel(action: &Action) -> bool {
 fn closing(over: overlay::Overlay) -> Option<Intercepted> {
     use crate::overlay::Overlay as O;
     Some(match over {
-        O::ProjectMenu => Intercepted::ProjectMenu(project_menu::Outcome::Closed),
+        O::ProjectMenu => Intercepted::ProjectMenu(menu::Outcome::Closed),
         O::Worktrees => Intercepted::Worktrees(worktrees::Outcome::Close),
         O::Repos => Intercepted::Repos(repos::Outcome::Close),
         O::Inbox => Intercepted::Inbox(inbox::Outcome::Close),

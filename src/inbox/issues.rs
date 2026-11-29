@@ -317,7 +317,7 @@ fn read_ready(
     linear: Option<&config::Linear>,
 ) -> Option<Result<Vec<Issue>, String>> {
     let home = home?;
-    let team = match crate::team::read(home) {
+    let team = match crate::projects::team::read(home) {
         Ok(team) => team?,
         Err(err) => return Some(Err(err)),
     };

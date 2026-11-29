@@ -1,5 +1,5 @@
 //! The restart dialog over everything: which of a workspace's commands
-//! restarting it runs again (see `crate::restart`).
+//! restarting it runs again (see `crate::projects::restart`).
 
 use super::{
     ButtonStyle, CHECKBOX_GAP, Check, DIALOG_WIDTH, POPUP_RADIUS, Painter, Palette,
@@ -7,7 +7,7 @@ use super::{
     checkbox_row, dialog_buttons, font_size, label_font_size, mix, phys, quit_body, quit_button,
     quit_title, rect_px,
 };
-use crate::restart::more_rows;
+use crate::projects::restart::more_rows;
 use smithay::backend::renderer::element::memory::MemoryRenderBuffer;
 use smithay::utils::{Logical, Point, Rectangle, Size};
 

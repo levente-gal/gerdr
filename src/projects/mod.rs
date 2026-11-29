@@ -9,6 +9,19 @@
 //! through, the address each machine answered at last) in
 //! `~/.local/share/gerdr/state.json`.
 
+pub(crate) mod commands;
+pub(crate) mod hooks;
+pub(crate) mod list;
+pub(crate) mod lock;
+pub(crate) mod menu;
+pub(crate) mod quit;
+pub(crate) mod reload;
+pub(crate) mod rename;
+pub(crate) mod restart;
+pub(crate) mod services;
+pub(crate) mod team;
+pub(crate) mod welcome;
+
 use std::{
     collections::{BTreeMap, BTreeSet},
     io::ErrorKind,
@@ -91,14 +104,14 @@ pub struct Store {
     /// Where reading each service's output for errors left off, by
     /// `<herdr session>|<pane id>` (see `service_watch`).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub service_anchors: BTreeMap<String, crate::service_errors::Anchor>,
+    pub service_anchors: BTreeMap<String, crate::projects::services::errors::Anchor>,
     /// The services' errors found, the newest first (see `services`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub service_errors: Vec<crate::services::ErrorGroup>,
+    pub service_errors: Vec<crate::projects::services::ErrorGroup>,
     /// The services' errors the user ignores: one per project and
     /// fingerprint, still counted as they come (see `services`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub ignored_errors: Vec<crate::services::ErrorGroup>,
+    pub ignored_errors: Vec<crate::projects::services::ErrorGroup>,
     /// The tabs shown, to go back and forward through, each parked (see
     /// `nav_history`).
     #[serde(default, skip_serializing_if = "NavHistory::is_empty")]
@@ -152,11 +165,11 @@ struct State {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     window_size: Option<(i32, i32)>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    service_anchors: BTreeMap<String, crate::service_errors::Anchor>,
+    service_anchors: BTreeMap<String, crate::projects::services::errors::Anchor>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    service_errors: Vec<crate::services::ErrorGroup>,
+    service_errors: Vec<crate::projects::services::ErrorGroup>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    ignored_errors: Vec<crate::services::ErrorGroup>,
+    ignored_errors: Vec<crate::projects::services::ErrorGroup>,
     #[serde(default, skip_serializing_if = "NavHistory::is_empty")]
     nav: NavHistory<Visit>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -1107,7 +1120,7 @@ impl Store {
     /// the store holds of it (its paths, the state's errors and tab history;
     /// see `project_rename`). Saved by `save`: its new file written, the old
     /// one removed.
-    pub fn change_id(&mut self, rewrite: &crate::project_rename::Rewrite) -> Result<(), String> {
+    pub fn change_id(&mut self, rewrite: &crate::projects::rename::Rewrite) -> Result<(), String> {
         let (old, new) = (rewrite.old.as_str(), rewrite.new.as_str());
         if self.project(new).is_some() {
             return Err(format!("another project has the id {new}"));
@@ -1401,7 +1414,7 @@ fn merge3(base: Option<&Value>, ours: Option<&Value>, theirs: Option<&Value>) ->
 
 /// An error list merged item by item (see `merge3`): newest first again,
 /// and each group once, the newest, should both gerdrs have changed it.
-fn newest_once(groups: &mut Vec<crate::services::ErrorGroup>) {
+fn newest_once(groups: &mut Vec<crate::projects::services::ErrorGroup>) {
     groups.sort_by_key(|g| std::cmp::Reverse(g.last_secs));
     let mut seen = BTreeSet::new();
     groups.retain(|g| seen.insert((g.project.clone(), g.pane_id.clone(), g.fingerprint.clone())));
@@ -2998,7 +3011,7 @@ mod tests {
         store.save();
         let dir = root.join("projects");
         assert!(dir.join("api.json").exists());
-        let rewrite = crate::project_rename::Rewrite::new("api", "api2", &root);
+        let rewrite = crate::projects::rename::Rewrite::new("api", "api2", &root);
         store.change_id(&rewrite).unwrap();
         assert!(store.save_projects(&["api2".to_owned()]));
         assert!(!dir.join("api.json").exists());
@@ -3013,7 +3026,7 @@ mod tests {
             "{parked}"
         );
         // Not over another project.
-        let back = crate::project_rename::Rewrite::new("api2", "api2", &root);
+        let back = crate::projects::rename::Rewrite::new("api2", "api2", &root);
         assert!(store.change_id(&back).is_err());
         let _ = std::fs::remove_dir_all(&root);
     }
@@ -3154,7 +3167,7 @@ mod tests {
     fn two_gerdrs_saving_state_keep_each_others_changes() {
         let root = scratch("state-merge");
         let error = |pane: &str, count: u32, last: u64| {
-            serde_json::from_value::<crate::services::ErrorGroup>(json!({
+            serde_json::from_value::<crate::projects::services::ErrorGroup>(json!({
                 "project": "api", "pane_id": pane, "fingerprint": "f", "title": "t",
                 "lines": [], "count": count, "first_secs": 1, "last_secs": last,
             }))

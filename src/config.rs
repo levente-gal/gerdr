@@ -158,7 +158,7 @@ use crate::{
     keys::{Keymap, KeysConfig},
     panes::launch::App,
     ui::menu::MenuAction,
-    service_errors::{DEFAULT_ERRORS, Patterns},
+    projects::services::errors::{DEFAULT_ERRORS, Patterns},
     ui::toast::Level,
 };
 

@@ -21,6 +21,9 @@
 //! `service_watch` finds them, on a thread per session; this keeps them
 //! and wires them into gerdr.
 
+pub(crate) mod errors;
+pub(crate) mod watch;
+
 use std::{
     collections::HashMap,
     path::PathBuf,
@@ -39,9 +42,9 @@ use crate::{
     config::Services,
     panes::herdr,
     inbox::Section,
-    inbox::sources, project_lock,
-    service_errors::ServiceError,
-    service_watch::{self, Report, Service},
+    inbox::sources, projects::lock,
+    projects::services::errors::ServiceError,
+    projects::services::watch::{Report, Service},
     test_runs,
 };
 
@@ -205,7 +208,7 @@ impl Gerdr {
             Err(err) => return tracing::warn!("service errors: {err}"),
         };
         let patterns = self.service_errors.settings.patterns.clone();
-        let feed = service_watch::spawn(socket, patterns, anchors, move |report| {
+        let feed = watch::spawn(socket, patterns, anchors, move |report| {
             tx.send(report).is_ok()
         });
         tracing::debug!("watching the services of {project}");
@@ -362,7 +365,7 @@ impl Gerdr {
         if self.service_errors.discovering {
             return;
         }
-        let lock_dir = project_lock::dir();
+        let lock_dir = lock::dir();
         let candidates: Vec<(String, String)> = self
             .projects
             .projects
@@ -371,7 +374,7 @@ impl Gerdr {
             .filter(|p| {
                 !lock_dir
                     .as_ref()
-                    .is_some_and(|dir| project_lock::is_open_elsewhere(dir, &p.id))
+                    .is_some_and(|dir| lock::is_open_elsewhere(dir, &p.id))
             })
             .filter(|p| !self.recorded_services(&p.id).is_empty())
             .map(|p| (p.id.clone(), p.session.clone()))

@@ -30,11 +30,11 @@ use crate::{
         self, FormField, FormView, MenuEntry, MenuHit, ProjectMenuView, ProjectRow, RowButton,
         SettingsField, SettingsView,
     },
-    text::fuzzy, home_dir, hooks,
+    text::fuzzy, home_dir, projects::hooks,
     input::Overlay,
     ui::key_table::{self, Binding, alias},
     sys::paths::{display, tilde},
-    project_list::{self, PATH_CHARS, RowTops},
+    projects::list::{self, PATH_CHARS, RowTops},
     ui::scroll::{Bounds, Motion, Scroll},
     ui::text_field::{Edit, Line, TextField},
     ui::toast::ToastHit,
@@ -263,7 +263,7 @@ impl ProjectMenu {
 
     /// Build the list's entries again, for the query.
     fn rebuild(&mut self) {
-        let found = project_list::matches(&self.query, &self.projects);
+        let found = list::matches(&self.query, &self.projects);
         self.hits = vec![Vec::new(); self.projects.len()];
         let matches: Vec<usize> = found
             .into_iter()

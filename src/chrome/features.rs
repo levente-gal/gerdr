@@ -6911,7 +6911,7 @@ impl Painter {
         let first = shift(layout.buttons[0]);
         let left = shift(layout.field).loc.x;
         let end = first.loc.x - QUIT_BUTTON_GAP;
-        match crate::restart::more_rows(view.top, layout.rows.len(), view.repos.len()) {
+        match crate::projects::restart::more_rows(view.top, layout.rows.len(), view.repos.len()) {
             Some(more) => {
                 let spot = Rectangle::new(
                     (left, first.loc.y).into(),

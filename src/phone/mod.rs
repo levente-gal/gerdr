@@ -599,7 +599,7 @@ fn gerdr_within(project: Option<&str>, request: &Value, time: Duration) -> Resul
         .filter_map(|e| Some((e.metadata().ok()?.modified().ok()?, e.path())))
         .collect();
     sockets.sort_by_key(|s| std::cmp::Reverse(s.0));
-    let lock = project.and_then(|id| Some(crate::project_lock::dir()?.join(format!("{id}.lock"))));
+    let lock = project.and_then(|id| Some(crate::projects::lock::dir()?.join(format!("{id}.lock"))));
     if let Some(lock) = lock {
         // Stable: newest first still, among those that don't show it.
         sockets.sort_by_key(|(_, path)| !socket_holds(path, &lock));

@@ -3116,7 +3116,7 @@ fn commands(case: usize) -> super::CommandsView {
         5 => {
             view.tabs = &super::COMMANDS_FEATURE_TABS;
             view.tab = super::CommandsTab::Feature;
-            view.body = crate::project_commands::FEATURE_BODY;
+            view.body = crate::projects::commands::FEATURE_BODY;
             view.rows = vec![
                 row("api", None, None, "./e2e.sh login"),
                 row("web", Some("runs once this feature changes it"), None, ""),
@@ -3137,7 +3137,7 @@ fn commands(case: usize) -> super::CommandsView {
         6 => {
             view.tabs = &super::COMMANDS_FEATURE_TABS;
             view.tab = super::CommandsTab::Pages;
-            view.body = crate::project_commands::PAGES_BODY;
+            view.body = crate::projects::commands::PAGES_BODY;
             view.rows = vec![row(
                 "Sandbox app",
                 Some("listening now: 4200, 8000, 8001"),
@@ -3150,7 +3150,7 @@ fn commands(case: usize) -> super::CommandsView {
         7 => {
             view.tabs = &super::COMMANDS_FEATURE_TABS;
             view.tab = super::CommandsTab::Network;
-            view.body = crate::project_commands::NETWORK_BODY;
+            view.body = crate::projects::commands::NETWORK_BODY;
             view.rows = vec![row("Outside ports", None, None, "8080\n5000")];
             view.limit = None;
             view.error = Some(

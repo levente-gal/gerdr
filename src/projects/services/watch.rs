@@ -39,7 +39,7 @@ use std::{
 use crate::{
     panes::herdr::{Herdr, OutputWatch, ProcessInfo},
     projects::{self, Foreground},
-    service_errors::{self, Anchor, Patterns, ServiceError},
+    projects::services::errors::{self, Anchor, Patterns, ServiceError},
 };
 
 /// How many of a pane's last lines herdr watches for errors.
@@ -271,7 +271,7 @@ fn read_text(
     watch: &mut Watch,
     now: Instant,
 ) -> Option<Report> {
-    let scan = service_errors::scan(
+    let scan = errors::scan(
         patterns,
         text,
         &watch.command,
@@ -336,7 +336,7 @@ fn check(
             let mut reports: Vec<Report> = read_text(patterns, &text, pane_id, watch, now)
                 .into_iter()
                 .collect();
-            let ending = service_errors::ending(patterns, &text, &watch.command, STOP_LINES);
+            let ending = errors::ending(patterns, &text, &watch.command, STOP_LINES);
             reports.push(Report::Stopped {
                 pane_id: pane_id.to_owned(),
                 lines: ending.lines,
@@ -388,7 +388,7 @@ fn draws_own_screen(herdr: &mut Herdr, pane_id: &str, info: &ProcessInfo, comman
 /// process monitor's rows end in its own name too, after a column of numbers.
 fn typed_at_prompt(line: &str, command: &str) -> bool {
     let prompt = line.trim_end().strip_suffix(command.trim()).unwrap_or(line);
-    service_errors::is_command_line(line, command)
+    errors::is_command_line(line, command)
         && prompt
             .trim_end()
             .chars()

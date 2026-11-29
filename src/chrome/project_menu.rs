@@ -16,7 +16,7 @@ use super::{
     search::query_text, small_font_size, stop, suggestion_row,
 };
 use crate::WorkspaceKind;
-use crate::project_list::RowTops;
+use crate::projects::list::RowTops;
 use crate::ui::text_field::Line;
 use smithay::backend::renderer::element::memory::MemoryRenderBuffer;
 use smithay::utils::{Logical, Point, Rectangle, Size};

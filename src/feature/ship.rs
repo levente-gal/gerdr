@@ -2354,7 +2354,7 @@ esac
         assert_eq!(files.trim(), "x");
         run(&main, &["reset", "-q", "--hard", "HEAD~1"]);
         std::fs::create_dir_all(main.join(".gerdr")).unwrap();
-        std::fs::write(main.join(crate::team::FILE), "tracker = \"github:o/api\"\n").unwrap();
+        std::fs::write(main.join(crate::projects::team::FILE), "tracker = \"github:o/api\"\n").unwrap();
         let done = squash(&f, &trees, "Second");
         assert!(done.failed.is_none(), "{:?}", done.failed);
         assert!(done.hooked.is_empty(), "{:?}", done.hooked);

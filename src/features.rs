@@ -210,10 +210,10 @@ pub struct Features {
     pub listed_models: crate::stage_models::ListedModels,
     pub dialog: Option<NewFeatureDialog>,
     /// The project commands dialog, while it is open.
-    pub commands: Option<crate::project_commands::CommandsDialog>,
+    pub commands: Option<crate::projects::commands::CommandsDialog>,
     /// What was typed in it and not saved, for its next opening.
     pub commands_drafts:
-        BTreeMap<crate::project_commands::CommandsScope, crate::project_commands::CommandsDraft>,
+        BTreeMap<crate::projects::commands::CommandsScope, crate::projects::commands::CommandsDraft>,
     /// The dialog asking for a finding's text (see `finding_dialog`).
     pub finding_dialog: Option<crate::finding_dialog::FindingDialog>,
     /// What was typed in it and left, for its next opening on the same.

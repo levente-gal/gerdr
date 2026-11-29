@@ -17,7 +17,7 @@ use serde_json::{Value, json};
 use crate::{
     ci, config,
     inbox::issues::{self, Issue},
-    team::Tracker,
+    projects::team::Tracker,
 };
 
 /// The label of the umbrella issue of a retro across features.

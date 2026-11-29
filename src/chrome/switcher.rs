@@ -19,7 +19,7 @@ use super::{
 use crate::WorkspaceKind;
 use crate::panes::app_icons::AppIcon;
 use crate::panes::herdr::AgentStatus;
-use crate::project_list::RowTops;
+use crate::projects::list::RowTops;
 use crate::ui::text_field::Line;
 use smithay::backend::renderer::element::memory::MemoryRenderBuffer;
 use smithay::utils::{Logical, Point, Rectangle, Size};

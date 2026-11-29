@@ -1182,7 +1182,7 @@ mod tests {
         let data = t.0.to_string_lossy().into_owned();
         // No gerdr ever showed it.
         assert_eq!(sh(&open_script(&data, "p")).trim(), "FREE");
-        let lock = crate::project_lock::ProjectLock::take(&lock_dir(&t.0), "p").unwrap();
+        let lock = crate::projects::lock::ProjectLock::take(&lock_dir(&t.0), "p").unwrap();
         assert_eq!(sh(&open_script(&data, "p")).trim(), "HELD");
         drop(lock);
         assert_eq!(sh(&open_script(&data, "p")).trim(), "FREE");

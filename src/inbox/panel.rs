@@ -34,7 +34,7 @@ use crate::{
     input::Overlay,
     inbox::issues::{self, GhRepo, IssuesRead, TicketRepo},
     ui::menu::MenuAction,
-    services::{self, ServiceErrorKey},
+    projects::services::{self, ServiceErrorKey},
     ui::toast::{Level, ToastHit},
     ui::tooltip::Tooltip,
 };
@@ -962,7 +962,7 @@ impl Gerdr {
     pub(crate) fn project_home(&self) -> Option<std::path::PathBuf> {
         let id = self.project.as_deref()?;
         let first = self.projects.project(id)?.workspaces.first()?.dir.clone();
-        let team = (first.ancestors()).find(|dir| dir.join(crate::team::FILE).is_file());
+        let team = (first.ancestors()).find(|dir| dir.join(crate::projects::team::FILE).is_file());
         Some(team.map_or(first.clone(), std::path::Path::to_path_buf))
     }
 
@@ -1008,7 +1008,7 @@ impl Gerdr {
         let home = self.project_home();
         let team = home
             .as_ref()
-            .is_some_and(|h| h.join(crate::team::FILE).is_file());
+            .is_some_and(|h| h.join(crate::projects::team::FILE).is_file());
         if repos.is_empty() && tickets.is_empty() && linear.is_none() && !team {
             self.inbox.issues.last = IssuesRead::default();
             self.inbox.issues.at = Some(Instant::now());

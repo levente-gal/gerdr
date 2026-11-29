@@ -56,7 +56,7 @@ use crate::{
     panes::launch::{self, Place},
     sys::paths::tilde,
     panes::profile_import,
-    project_list::RowTops,
+    projects::list::RowTops,
     projects::Project,
     ui::scroll::{Bounds, Motion, Scroll},
     stage_models::{Offer, Reading},

@@ -202,7 +202,7 @@ pub fn welcome_layout(size: Size<i32, Logical>, parts: WelcomeParts) -> WelcomeL
 
 /// The key hints under the welcome screen's button for `view`.
 pub fn welcome_hints(view: &WelcomeView) -> Vec<(String, String)> {
-    crate::welcome::hints(view.naming.is_some(), view.in_app)
+    crate::projects::welcome::hints(view.naming.is_some(), view.in_app)
 }
 
 /// The key hints of the welcome screen showing `view` with its parts

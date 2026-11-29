@@ -559,8 +559,8 @@ impl Gerdr {
         if self.life.stopping.contains(id) {
             return Err(format!("{name} is still stopping"));
         }
-        if crate::project_lock::dir()
-            .is_some_and(|dir| crate::project_lock::is_open_elsewhere(&dir, id))
+        if crate::projects::lock::dir()
+            .is_some_and(|dir| crate::projects::lock::is_open_elsewhere(&dir, id))
         {
             return Err(format!("{name} is open in another gerdr"));
         }

@@ -167,7 +167,7 @@ impl Gerdr {
             Some(true) => return self.file_retro(project, slug),
             Some(false) => {}
         }
-        let team = match crate::team::read(&feature.root) {
+        let team = match crate::projects::team::read(&feature.root) {
             Ok(team) => team,
             Err(why) => return self.show_warning(why),
         };
@@ -518,7 +518,7 @@ pub(crate) fn file_proposals(
     proposals: &[Proposal],
     footer: &str,
 ) -> (Vec<crate::inbox::tracker::Filed>, Option<String>) {
-    let team = match crate::team::read(home) {
+    let team = match crate::projects::team::read(home) {
         Ok(Some(team)) => team,
         Ok(None) => return (Vec::new(), Some("the project has no team settings".into())),
         Err(why) => return (Vec::new(), Some(why)),

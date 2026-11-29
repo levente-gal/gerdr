@@ -8,7 +8,7 @@ use super::*;
 use crate::{
     inbox::{Detail, InboxItem, Target},
     inbox::issues::{Issue, IssueSource},
-    team::Tracker,
+    projects::team::Tracker,
     inbox::tracker::{Conn, Text},
 };
 
@@ -196,7 +196,7 @@ fn take(
         linear,
     };
     let text = conn.text(issue)?;
-    if let Some(team) = crate::team::read(home)?
+    if let Some(team) = crate::projects::team::read(home)?
         && same_tracker(&team.tracker, &on)
     {
         conn.claim(issue, &team.taken_label)?;

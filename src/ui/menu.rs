@@ -207,7 +207,7 @@ pub enum MenuAction {
     InboxRestore {
         project: String,
         ids: Vec<String>,
-        unsee: Vec<crate::services::ServiceErrorKey>,
+        unsee: Vec<crate::projects::services::ServiceErrorKey>,
     },
     /// A toast's "Undo" after an inbox todo was deleted: put `todo` back
     /// in project `project`'s file (by id), at index `at` of its todos,
@@ -220,7 +220,7 @@ pub enum MenuAction {
     },
     /// A toast's "Undo" after a service's error was ignored, or ignored
     /// no more: put it back as it was.
-    ServiceErrorsRestore(Box<crate::services::ErrorsSnapshot>),
+    ServiceErrorsRestore(Box<crate::projects::services::ErrorsSnapshot>),
     /// A toast's button undoing what followed shipping feature `.1` of
     /// project `.0`: its workspace closing, its worktrees going.
     UndoAfterShip(String, String, crate::feature::AfterStep),
@@ -303,7 +303,7 @@ pub enum MenuAction {
         suggestion: Box<crate::feature::plan_review::Suggestion>,
     },
     /// Undo a save of the project commands dialog.
-    RestoreProjectCommands(crate::project_commands::CommandsUndo),
+    RestoreProjectCommands(crate::projects::commands::CommandsUndo),
     /// Open the project commands dialog, for feature `slug` if one is given.
     EditCommands {
         project: String,

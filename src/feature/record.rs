@@ -191,7 +191,7 @@ pub fn files(feature: &Feature, data: &Path, author: &str, now: u64) -> Vec<(Str
 /// feature changed it. `None` for a project of no team, or one whose home
 /// the feature doesn't hold.
 pub fn home_repo(feature: &Feature) -> Option<String> {
-    let team = match crate::team::read(&feature.root) {
+    let team = match crate::projects::team::read(&feature.root) {
         Ok(team) => team?,
         Err(err) => {
             tracing::warn!("no record of {}: {err}", feature.slug);
@@ -318,7 +318,7 @@ mod tests {
         let mut f = feature_over(&t, &["api"], &[]);
         f.root = f.repos[0].main.clone();
         assert_eq!(home_repo(&f), None);
-        let file = f.root.join(crate::team::FILE);
+        let file = f.root.join(crate::projects::team::FILE);
         std::fs::create_dir_all(file.parent().unwrap()).unwrap();
         std::fs::write(&file, "tracker = \"github:o/api\"\n").unwrap();
         assert_eq!(home_repo(&f), Some(f.repos[0].key()));

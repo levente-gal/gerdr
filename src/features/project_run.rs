@@ -279,7 +279,7 @@ fn status(home: &Path) -> Result<Vec<String>, String> {
 /// since when, its last umbrella filed at `last` (none: always due, since
 /// 0).
 pub(crate) fn due(
-    arch: &crate::team::Architecture,
+    arch: &crate::projects::team::Architecture,
     me: &[String],
     last: Option<u64>,
     now: u64,
@@ -296,7 +296,7 @@ pub(crate) fn due_here(
     home: &Path,
     linear: Option<&crate::config::Linear>,
 ) -> Result<Option<(u64, u32)>, String> {
-    let Some(team) = crate::team::read(home)? else {
+    let Some(team) = crate::projects::team::read(home)? else {
         return Ok(None);
     };
     let Some(arch) = team.architecture.as_ref() else {
@@ -398,7 +398,7 @@ fn prepare(
     home: PathBuf,
     linear: Option<crate::config::Linear>,
 ) -> Result<Run, String> {
-    crate::team::read(&home)?.ok_or_else(|| {
+    crate::projects::team::read(&home)?.ok_or_else(|| {
         format!(
             "{} needs the team's settings (.gerdr/team.toml)",
             kind.what()
@@ -433,7 +433,7 @@ fn prepare(
 /// one read and kept in its folder.
 fn read_records(mut run: Run, linear: Option<crate::config::Linear>) -> Result<Run, String> {
     let home = run.home.clone();
-    let team = crate::team::read(&home)?
+    let team = crate::projects::team::read(&home)?
         .ok_or("A retro across features needs the team's settings (.gerdr/team.toml)")?;
     let conn = Conn {
         tracker: &team.tracker,
@@ -522,7 +522,7 @@ impl Gerdr {
         let (Some(project), Some(home)) = (self.project.as_deref(), self.project_home()) else {
             return Vec::new();
         };
-        if !home.join(crate::team::FILE).is_file() {
+        if !home.join(crate::projects::team::FILE).is_file() {
             return Vec::new();
         }
         let mut items = Vec::new();
@@ -750,7 +750,7 @@ impl Gerdr {
             return;
         };
         let found = run.open(found);
-        let team = match crate::team::read(&run.home) {
+        let team = match crate::projects::team::read(&run.home) {
             Ok(team) => team,
             Err(why) => return self.show_warning(why),
         };
@@ -827,7 +827,7 @@ impl Gerdr {
                 let titled: Vec<(String, String)> =
                     keys.zip(found.iter().map(|p| p.title.clone())).collect();
                 let (title, body) = umbrella(&run, &titled);
-                match crate::team::read(&run.home) {
+                match crate::projects::team::read(&run.home) {
                     Ok(Some(team)) => {
                         let conn = Conn {
                             tracker: &team.tracker,
@@ -1101,7 +1101,7 @@ mod tests {
 
     #[test]
     fn the_architecture_review_falls_due_for_its_owner_only() {
-        let arch = crate::team::Architecture {
+        let arch = crate::projects::team::Architecture {
             every: 14,
             owner: "Alice".into(),
         };

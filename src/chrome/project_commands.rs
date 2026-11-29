@@ -1,4 +1,4 @@
-//! The project commands dialog (see `crate::project_commands`): Verify's
+//! The project commands dialog (see `crate::projects::commands`): Verify's
 //! checks, the setup commands and what a sandbox runs of a project, a field
 //! of lines per repository, on its tabs, and opened from a feature one more
 //! with the checks only it runs. The list of fields scrolls; the title, the tabs and

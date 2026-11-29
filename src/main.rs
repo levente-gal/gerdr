@@ -58,7 +58,6 @@ mod git;
 mod git_identity;
 mod git_ops;
 mod handlers;
-mod hooks;
 mod inbox;
 mod input;
 mod integrations;
@@ -86,23 +85,12 @@ mod pr_post;
 mod pr_review;
 mod pr_watch;
 mod problems;
-mod project_commands;
-mod project_list;
-mod project_lock;
-mod project_menu;
-mod project_rename;
 mod projects;
 mod prompts;
-mod quit;
-mod reload;
 mod repo_batches;
 mod repos;
-mod restart;
 mod review;
 mod review_cards;
-mod service_errors;
-mod service_watch;
-mod services;
 mod ship_after;
 mod ship_ci;
 mod ship_conflicts;
@@ -117,11 +105,9 @@ mod stage_models;
 mod state;
 mod stats_panel;
 mod sys;
-mod team;
 mod test_runs;
 mod text;
 mod ui;
-mod welcome;
 mod worktree_diff;
 mod worktrees;
 
@@ -142,7 +128,7 @@ use chrome::{
     at_text, from_text,
 };
 use nav::frecency::Frecency;
-use hooks::Hook;
+use projects::hooks::Hook;
 use panes::layout::{Dir, Node, SavedLeaf, SavedNode, Side};
 use ui::menu::{ContextMenu, MenuAction, MenuSpec};
 use overlay::Overlay;
@@ -1223,7 +1209,7 @@ fn project_detail(dirs: &[&Path], home: Option<&Path>) -> String {
     match common_dir(dirs).filter(|d| d.parent().is_some()) {
         Some(dir) => format!(
             "{count} · {}",
-            sys::paths::display(&dir, home, project_list::PATH_CHARS)
+            sys::paths::display(&dir, home, projects::list::PATH_CHARS)
         ),
         None => count,
     }
@@ -1640,7 +1626,7 @@ pub struct Gerdr {
     /// take its workspace order and labels when they start.
     pub order_pending: HashSet<String>,
     /// The errors the services print (see `services`).
-    pub service_errors: services::ServiceErrors,
+    pub service_errors: projects::services::ServiceErrors,
     /// Where those jobs report; `None` until set up.
     pub pane_job_tx: Option<channel::Sender<panes::control::JobEvent>>,
     /// Windows opened by the shells of projects not shown, by project id
@@ -2257,7 +2243,7 @@ impl Gerdr {
             && let (Some(herdr), Some(project)) =
                 (self.session.herdr.as_mut(), self.projects.project(&id))
         {
-            for problem in reload::apply_order(herdr, project) {
+            for problem in projects::reload::apply_order(herdr, project) {
                 tracing::warn!("project file order: {problem}");
             }
             if let Ok(list) = herdr.workspace_list() {
@@ -3189,7 +3175,7 @@ impl Gerdr {
             match notifier.dispatch() {
                 Ok(clicked) => {
                     for click in clicked {
-                        if let Some(key) = click.key.strip_prefix(services::NOTIFY_PREFIX) {
+                        if let Some(key) = click.key.strip_prefix(projects::services::NOTIFY_PREFIX) {
                             state.service_notification_clicked(key);
                         } else {
                             state.focus_agent(&agents::AgentKey::parse(&click.key));
@@ -5970,9 +5956,9 @@ impl Gerdr {
     /// Show project `id`: the project shown now keeps running in the
     /// background. A project without workspaces asks for a folder.
     pub fn switch_project(&mut self, id: &str) {
-        self.ask_switch(quit::Switch {
+        self.ask_switch(projects::quit::Switch {
             id: id.to_owned(),
-            then: quit::Then::Enter {
+            then: projects::quit::Then::Enter {
                 pick: true,
                 folders: Vec::new(),
             },
@@ -6068,13 +6054,13 @@ impl Gerdr {
                 .project_lock
                 .as_ref()
                 .is_none_or(|lock| lock.id() != id)
-            && project_lock::dir().is_some_and(|dir| project_lock::is_open_elsewhere(&dir, id));
+            && projects::lock::dir().is_some_and(|dir| projects::lock::is_open_elsewhere(&dir, id));
         // Taken before the lock held is let go of, so no other gerdr comes
         // in between when it is this project's (see `reload_projects`).
         // Without one, another gerdr would take this project too; without a
         // runtime folder no gerdr can tell, so it is shown regardless.
-        let lock = match project_lock::dir() {
-            Some(dir) => match project_lock::ProjectLock::take(&dir, id) {
+        let lock = match projects::lock::dir() {
+            Some(dir) => match projects::lock::ProjectLock::take(&dir, id) {
                 Ok(lock) => Some(lock),
                 Err(err) => {
                     tracing::warn!("locking project {id} open: {err}");
@@ -6088,7 +6074,7 @@ impl Gerdr {
         self.detach_project();
         self.life.project_lock = lock;
         let lease_dir = feature::lease::lock_dir(&projects::data_dir());
-        self.life.lease_lock = project_lock::ProjectLock::take(&lease_dir, id)
+        self.life.lease_lock = projects::lock::ProjectLock::take(&lease_dir, id)
             .inspect_err(|err| tracing::warn!("saying project {id} is open: {err}"))
             .ok();
         self.overlays.welcome = None;
@@ -6174,7 +6160,7 @@ impl Gerdr {
                 .project_lock
                 .as_ref()
                 .is_none_or(|lock| lock.id() != id)
-            && project_lock::dir().is_some_and(|dir| project_lock::is_open_elsewhere(&dir, id))
+            && projects::lock::dir().is_some_and(|dir| projects::lock::is_open_elsewhere(&dir, id))
     }
 
     /// Show project `id` here although another gerdr has it open, as
@@ -6370,9 +6356,9 @@ impl Gerdr {
     /// Start a new, empty project called `name` and show it.
     pub fn create_project(&mut self, name: &str) {
         let id = self.add_project(name);
-        self.ask_switch(quit::Switch {
+        self.ask_switch(projects::quit::Switch {
             id,
-            then: quit::Then::Enter {
+            then: projects::quit::Then::Enter {
                 pick: true,
                 folders: Vec::new(),
             },
@@ -6427,9 +6413,9 @@ impl Gerdr {
         kind: WorkspaceKind,
     ) {
         let id = self.add_project(name);
-        self.ask_switch(quit::Switch {
+        self.ask_switch(projects::quit::Switch {
             id,
-            then: quit::Then::Open { folder, kind },
+            then: projects::quit::Then::Open { folder, kind },
             created: true,
         });
     }
@@ -6662,8 +6648,8 @@ impl Gerdr {
         {
             let line = Hook::AfterStop.line(project);
             if !line.is_empty() {
-                let dir = hooks::project_dir(project);
-                hooks::spawn_detached(&project.id, Hook::AfterStop, line, &dir);
+                let dir = projects::hooks::project_dir(project);
+                projects::hooks::spawn_detached(&project.id, Hook::AfterStop, line, &dir);
             }
         }
         if let Some(project) = self
@@ -6793,9 +6779,9 @@ impl Gerdr {
         if line.is_empty() || (hook == Hook::BeforeStart && self.life.starting.contains(id)) {
             return false;
         }
-        let dir = hooks::project_dir(project);
+        let dir = projects::hooks::project_dir(project);
         if self.life.hook_status.is_none() {
-            let (tx, rx) = channel::channel::<hooks::Done>();
+            let (tx, rx) = channel::channel::<projects::hooks::Done>();
             let inserted = self.loop_handle.insert_source(rx, |event, _, state| {
                 if let channel::Event::Msg((id, hook, result)) = event {
                     state.hook_done(&id, hook, result);
@@ -6815,7 +6801,7 @@ impl Gerdr {
         if hook == Hook::BeforeStart {
             self.life.starting.insert(id.to_owned());
         }
-        hooks::spawn(id.to_owned(), hook, line, dir, tx);
+        projects::hooks::spawn(id.to_owned(), hook, line, dir, tx);
         true
     }
 
@@ -7604,7 +7590,7 @@ fn new_gerdr(
         toasts: VecDeque::new(),
         shared_generation: 0,
         order_pending: HashSet::new(),
-        service_errors: services::ServiceErrors::new(service_settings),
+        service_errors: projects::services::ServiceErrors::new(service_settings),
         pane_job_tx: None,
         held: HashMap::new(),
         booting: Vec::new(),

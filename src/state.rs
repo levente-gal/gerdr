@@ -177,13 +177,13 @@ pub struct Overlays {
     /// The switcher, while it is open.
     pub switcher: Option<nav::switcher::Switcher>,
     /// The welcome screen, while it is shown.
-    pub welcome: Option<welcome::Welcome>,
+    pub welcome: Option<projects::welcome::Welcome>,
     /// The project menu, while it is open.
-    pub project_menu: Option<project_menu::ProjectMenu>,
+    pub project_menu: Option<projects::menu::ProjectMenu>,
     /// The quit dialog, while it is open.
-    pub quit: Option<quit::QuitDialog>,
+    pub quit: Option<projects::quit::QuitDialog>,
     /// The restart dialog, while it is open.
-    pub restart: Option<restart::RestartDialog>,
+    pub restart: Option<projects::restart::RestartDialog>,
     /// The checkout dialog, while it is open.
     pub checkout: Option<checkout::CheckoutDialog>,
     /// The confirm dialog, while it is open.
@@ -351,10 +351,10 @@ pub struct Life {
     pub stop_left: Option<(String, projects::Stops)>,
     /// The lock that tells other gerdrs the project shown is open here;
     /// kept while it is shown again after a reload.
-    pub project_lock: Option<project_lock::ProjectLock>,
+    pub project_lock: Option<projects::lock::ProjectLock>,
     /// Says to other machines that this gerdr shows the project: `project_lock`
     /// is under a runtime folder they can't name (see `feature::lease`).
-    pub lease_lock: Option<project_lock::ProjectLock>,
+    pub lease_lock: Option<projects::lock::ProjectLock>,
     /// Started with `--attach`: projects another gerdr has open may be
     /// shown here too.
     pub attach: bool,
@@ -368,7 +368,7 @@ pub struct Life {
     pub stop_status: Option<channel::Sender<(String, bool)>>,
     /// Where a project's start or stop commands send how they went; `None`
     /// until set up.
-    pub hook_status: Option<channel::Sender<hooks::Done>>,
+    pub hook_status: Option<channel::Sender<projects::hooks::Done>>,
     /// The projects whose start commands run, by id.
     pub starting: HashSet<String>,
     /// The project to show once its start commands are done.

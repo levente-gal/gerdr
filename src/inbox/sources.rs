@@ -21,7 +21,7 @@ use crate::{
     inbox::{Detail, InboxItem, ItemAction, ItemId, PaneText, Section, Target, Tone},
     inbox::store::InboxFile,
     inbox::issues::{Issue, IssueSource, IssuesRead, IssuesState, TicketRepo},
-    services::ErrorGroup,
+    projects::services::ErrorGroup,
     test_runs::TestRun,
 };
 

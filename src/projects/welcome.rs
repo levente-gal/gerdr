@@ -26,7 +26,7 @@ use crate::{
     panes::herdr,
     input::Overlay,
     ui::key_table::{self, Binding, alias},
-    project_list::{self, scrolled},
+    projects::list::{self, scrolled},
     projects,
     ui::text_field::{Edit, TextField},
     ui::tooltip::Tooltip,
@@ -213,7 +213,7 @@ impl Welcome {
     /// Match the projects against the query again (by name, then detail),
     /// and select the best match, or the button if none.
     fn refilter(&mut self) {
-        self.matches = project_list::matches(&self.query, &self.projects);
+        self.matches = list::matches(&self.query, &self.projects);
         self.selected = (!self.matches.is_empty()).then_some(0);
         self.last_row = 0;
         self.scroll = 0;
