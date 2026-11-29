@@ -68,8 +68,19 @@ impl RunKind {
     /// The skills its agent is told to use, where installed.
     fn skills(self) -> Vec<String> {
         match self {
-            RunKind::Retro => Vec::new(),
-            RunKind::Architecture => vec!["codebase-design".to_owned()],
+            RunKind::Retro => RETRO_SKILLS,
+            RunKind::Architecture => ARCHITECTURE_SKILLS,
+        }
+        .iter()
+        .map(|n| (*n).to_owned())
+        .collect()
+    }
+
+    /// The skill whose method its agent works by (`method.md`).
+    fn method(self) -> &'static str {
+        match self {
+            RunKind::Retro => RETRO_SKILLS[0],
+            RunKind::Architecture => ARCHITECTURE_SKILLS[0],
         }
     }
 
@@ -81,6 +92,13 @@ impl RunKind {
         }
     }
 }
+
+/// The skills a retro's agent works by: the first its method, read from
+/// its file, as the user only may invoke it.
+pub(crate) const RETRO_SKILLS: &[&str] = &["retro", "writing-for-agents"];
+
+/// The skills an architecture review's agent works by, as `RETRO_SKILLS`.
+const ARCHITECTURE_SKILLS: &[&str] = &["improve-codebase-architecture", "codebase-design"];
 
 /// A project run.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -539,37 +557,9 @@ impl Gerdr {
             return false;
         };
         let agent = crate::integrations::by_command(&command);
-        let Some(id) = agent.skills_agent() else {
-            return false;
-        };
-        let wanted = kind.skills();
-        let found = feature::skills::installed_for(agent, &home, &wanted);
-        let names: Vec<String> = (wanted.into_iter())
-            .filter(|n| !found.contains(n))
-            .collect();
-        if names.is_empty() {
-            return false;
-        }
-        let missing = feature::skills::Missing {
-            agent: agent.label().to_owned(),
-            id,
-            names,
-            there: None,
-        };
-        let lines = feature::skills::install_lines(&self.settings.skills.source, &[missing]);
-        let listed = kind.skills().join(", ");
-        self.ask_or(
-            format!("Install {listed} for {}?", agent.label()),
-            format!(
-                "The {} tells its agent to use {listed} when installed. Install runs \
-                 `npx skills add` in a new tab: start it again once that is done.",
-                kind.what().to_lowercase()
-            ),
-            Some(("Start without", crate::confirm::Then::StartRun(kind))),
-            "Install",
-            crate::confirm::Then::InstallSkills(lines),
-        );
-        true
+        let what = kind.what().to_lowercase();
+        let without = crate::confirm::Then::StartRun(kind);
+        self.ask_skills(agent, &home, &kind.skills(), &what, without)
     }
 
     /// Start a run of `kind` as `start_run` does, not asking for its skills.
@@ -649,15 +639,15 @@ impl Gerdr {
         .map(|(k, v)| (k.to_owned(), v))
         .collect();
         let mut vars = vars;
+        let agent = crate::integrations::by_command(&command);
+        let wanted = run.kind.skills();
+        let skills = feature::skills::installed_for(agent, &run.home, &wanted[1..]);
+        vars.insert("skills".into(), feature::skills::listed(&skills));
+        let (method, skill_dir) = feature::skills::method(agent, &run.home, run.kind.method());
+        vars.extend(method);
         let template = match run.kind {
             RunKind::Retro => "retro-across",
-            RunKind::Architecture => {
-                let wanted = run.kind.skills();
-                let agent = crate::integrations::by_command(&command);
-                let skills = feature::skills::installed_for(agent, &run.home, &wanted);
-                vars.insert("skills".into(), feature::skills::listed(&skills));
-                "architecture"
-            }
+            RunKind::Architecture => "architecture",
         };
         let text = match crate::prompts::render_builtin(template, &vars) {
             Ok(text) => text,
@@ -670,7 +660,9 @@ impl Gerdr {
         if let Err(err) = std::fs::write(&prompt, text) {
             return self.show_error(format!("Couldn't write the agent's prompt: {err}"));
         }
-        let line = feature::agents::allowed_into(&command, &[folder.clone(), run.home.clone()]);
+        let mut dirs = vec![folder.clone(), run.home.clone()];
+        dirs.extend(skill_dir);
+        let line = feature::agents::allowed_into(&command, &dirs);
         let line = feature::agents::with_prompt(
             &line,
             &format!("Read {} and follow it.", prompt.display()),

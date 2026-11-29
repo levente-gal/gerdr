@@ -4,6 +4,7 @@ went wrong or cost more than it should have, and propose changes to the
 project that stop it happening to the next feature. You change no code: you
 write proposals for the user to approve.
 
+{{> method}}
 Everything gerdr kept of the feature is in {{feature.data}}. Read what is
 there:
 
@@ -21,6 +22,13 @@ there:
   tokens each Build milestone took (`used`) and the context it was at;
   each stage run's `context`, how full its agent's context ended; each fix
   round's `trail.context`, the same for the agent that made its fixes.
+{{#if feature.chats}}
+- The agents' chats, in {{feature.chats}}: a folder per chat,
+  `<agent>-<id>/`, its `meta.json` naming the stage runs it served
+  (`["build", 2]`) and its transcript beside it, compressed (`zstd -dc
+  <file>` reads it). Read them for where an agent searched long, made
+  costly tool calls, or lacked something it needed.
+{{/if}}
 
 {{> repos}}
 The repository folders above hold the feature's code as it shipped. It is

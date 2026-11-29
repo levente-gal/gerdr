@@ -360,6 +360,35 @@ pub fn installed_for(agent: &dyn Integration, cwd: &Path, names: &[String]) -> V
     installed(names, &agent.skill_dirs(cwd, &homes, &config))
 }
 
+/// The `SKILL.md` of skill `name` installed for `agent` in folder `cwd`,
+/// on this machine: what a prompt points its agent at to work by a skill
+/// it can't load itself (one only the user may invoke).
+pub fn file_for(agent: &dyn Integration, cwd: &Path, name: &str) -> Option<PathBuf> {
+    let homes = Homes::here()?;
+    let config = crate::chat::commands::config_dir();
+    (agent.skill_dirs(cwd, &homes, &config).into_iter())
+        .map(|dir| dir.join(name).join("SKILL.md"))
+        .find(|file| plain(name) && file.is_file())
+}
+
+/// The values of the `method` partial for skill `name` installed for
+/// `agent` in `cwd`, and its folder for the agent to read: none where it
+/// isn't installed, so the prompt goes without.
+pub fn method(
+    agent: &dyn Integration,
+    cwd: &Path,
+    name: &str,
+) -> (Vec<(String, String)>, Option<PathBuf>) {
+    let Some(file) = file_for(agent, cwd, name) else {
+        return (Vec::new(), None);
+    };
+    let vars = vec![
+        ("method.name".into(), name.to_owned()),
+        ("method.path".into(), file.display().to_string()),
+    ];
+    (vars, file.parent().map(Path::to_path_buf))
+}
+
 /// Whether `name` can be a skill's folder.
 pub fn plain(name: &str) -> bool {
     !name.is_empty()

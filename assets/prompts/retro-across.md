@@ -4,6 +4,7 @@ should have in more than one of them, and propose changes to the project
 that stop it happening to the next features. You change no code: you write
 proposals for the user to approve.
 
+{{> method}}
 Each feature's record is in {{run.data}}/features/<slug>/: `record.json`
 (who shipped it and when, its stages, AI review's findings as the user
 decided them with the reasons for those dismissed, the merge danger, Code

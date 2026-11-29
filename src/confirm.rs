@@ -138,7 +138,9 @@ pub enum Then {
     RunFeature(u64),
     /// Start a project run of this kind without the skills it names.
     StartRun(crate::features::project_run::RunKind),
-    /// Install the skills a project run names, by these lines.
+    /// Start a shipped feature's retro without the skills it works by.
+    StartRetro { project: String, slug: String },
+    /// Install the skills a run works by, by these lines.
     InstallSkills(Vec<String>),
     /// Submit this project's pull request review to GitHub as `event` (see
     /// `pr_post`).
@@ -275,6 +277,7 @@ impl Then {
                 | Then::FileRun(_)
                 | Then::RunFeature(_)
                 | Then::StartRun(_)
+                | Then::StartRetro { .. }
                 | Then::InstallSkills(_)
                 | Then::SubmitReview { .. }
                 | Then::PushPr { .. }
@@ -1006,6 +1009,7 @@ impl Gerdr {
             Then::FileRun(id) => self.file_run(id),
             Then::RunFeature(id) => self.run_feature(id),
             Then::StartRun(kind) => self.start_run_without_skills(kind),
+            Then::StartRetro { project, slug } => self.start_retro(&project, &slug, None),
             Then::InstallSkills(lines) => self.type_install_lines(lines),
             Then::SubmitReview {
                 project,

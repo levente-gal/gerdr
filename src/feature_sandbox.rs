@@ -1021,6 +1021,7 @@ impl Gerdr {
         ];
         let task = crate::feature_agents::OwnTask {
             template: "sandbox-fix",
+            dirs: Vec::new(),
             vars: vars.into_iter().map(|(k, v)| (k.to_owned(), v)).collect(),
             called: "Sandbox fix agent",
             picked: "fix agent",

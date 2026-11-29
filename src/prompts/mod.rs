@@ -37,10 +37,11 @@ pub fn builtin(name: &str) -> Option<(&'static str, u32)> {
         "conflicts-plan" => (include_str!("../../assets/prompts/conflicts-plan.md"), 1),
         "sandbox-fix" => (include_str!("../../assets/prompts/sandbox-fix.md"), 1),
         "ship-fix" => (include_str!("../../assets/prompts/ship-fix.md"), 1),
-        "retro" => (include_str!("../../assets/prompts/retro.md"), 3),
+        "retro" => (include_str!("../../assets/prompts/retro.md"), 4),
         "proposal" => (include_str!("../../assets/prompts/proposal.md"), 1),
-        "retro-across" => (include_str!("../../assets/prompts/retro-across.md"), 1),
-        "architecture" => (include_str!("../../assets/prompts/architecture.md"), 1),
+        "retro-across" => (include_str!("../../assets/prompts/retro-across.md"), 2),
+        "architecture" => (include_str!("../../assets/prompts/architecture.md"), 2),
+        "method" => (include_str!("../../assets/prompts/method.md"), 1),
         _ => return None,
     })
 }
@@ -76,6 +77,9 @@ mod tests {
             ("run.data", "/data/runs/7"),
             ("run.features", "- bulk-edit"),
             ("run.comments", ""),
+            ("method.name", "retro"),
+            ("method.path", "/h/.claude/skills/retro/SKILL.md"),
+            ("feature.chats", "/d/ai-work/shop/bulk-edit/sessions"),
             ("project.home", "/w/shop"),
             ("pr.number", ""),
             ("pr.author", ""),
@@ -217,6 +221,7 @@ mod tests {
             "proposal",
             "retro-across",
             "architecture",
+            "method",
             "decisions",
             "research",
         ] {
@@ -233,6 +238,26 @@ mod tests {
             assert!(!text.contains("{{"), "{name}: {text}");
         }
         assert!(render_builtin("nope", &vars(false, "")).is_err());
+    }
+
+    /// A retro or architecture review works by its skill's installed file,
+    /// its own steps overruled, and its agents' chats where kept; without
+    /// them it goes by gerdr's words alone.
+    #[test]
+    fn a_run_works_by_its_skill_only_where_installed() {
+        for name in ["retro", "retro-across", "architecture"] {
+            let text = render_builtin(name, &vars(false, "")).expect(name);
+            assert!(text.contains("installed at\n/h/.claude/skills/retro/SKILL.md"), "{name}");
+            assert!(text.contains("no HTML or temporary files"), "{name}");
+            let mut bare = vars(false, "");
+            for key in ["method.name", "method.path", "feature.chats"] {
+                bare.remove(key);
+            }
+            let text = render_builtin(name, &bare).expect(name);
+            assert!(!text.contains("SKILL.md") && !text.contains("zstd"), "{name}");
+        }
+        let retro = render_builtin("retro", &vars(false, "")).expect("retro");
+        assert!(retro.contains("in /d/ai-work/shop/bulk-edit/sessions:"));
     }
 
     #[test]

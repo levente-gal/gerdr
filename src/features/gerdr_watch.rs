@@ -272,6 +272,49 @@ impl Gerdr {
         self.type_install_lines(lines);
     }
 
+    /// Whether skills of `wanted` aren't installed for `agent` in `cwd`
+    /// here, and the user is asked to install them or go on `without`:
+    /// what `what`, the run about to start, is told to work by.
+    pub(crate) fn ask_skills(
+        &mut self,
+        agent: &dyn crate::integrations::Integration,
+        cwd: &std::path::Path,
+        wanted: &[String],
+        what: &str,
+        without: crate::confirm::Then,
+    ) -> bool {
+        let Some(id) = agent.skills_agent() else {
+            return false;
+        };
+        let found = feature::skills::installed_for(agent, cwd, wanted);
+        let names: Vec<String> = (wanted.iter())
+            .filter(|n| feature::skills::plain(n) && !found.contains(n))
+            .cloned()
+            .collect();
+        if names.is_empty() {
+            return false;
+        }
+        let listed = names.join(", ");
+        let missing = feature::skills::Missing {
+            agent: agent.label().to_owned(),
+            id,
+            names,
+            there: None,
+        };
+        let lines = feature::skills::install_lines(&self.settings.skills.source, &[missing]);
+        self.ask_or(
+            format!("Install {listed} for {}?", agent.label()),
+            format!(
+                "The {what} tells its agent to work by them when installed. Install runs \
+                 `npx skills add` in a new tab: start it again once that is done."
+            ),
+            Some(("Start without", without)),
+            "Install",
+            crate::confirm::Then::InstallSkills(lines),
+        );
+        true
+    }
+
     /// Run the skills' install `lines`, each in a new tab of the shown
     /// workspace typed at its shell, so what runs shows; on the clipboard
     /// with no workspace.

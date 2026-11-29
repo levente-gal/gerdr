@@ -1645,6 +1645,8 @@ pub(crate) struct OwnTask {
     pub template: &'static str,
     /// The values that prompt takes past a stage agent's.
     pub vars: Vars,
+    /// Folders its agent reads past the feature's own.
+    pub dirs: Vec<PathBuf>,
     /// What the feature's log calls it.
     pub called: &'static str,
     /// The pick it comes from, in the words of the page.
@@ -1817,7 +1819,9 @@ impl Gerdr {
             return false;
         };
         let data = store::dir(None, project, slug);
-        let line = feature::agents::allowed_into(command, &feature.agent_dirs_for(command, &data));
+        let mut dirs = feature.agent_dirs_for(command, &data);
+        dirs.extend(task.iter().flat_map(|t| t.dirs.iter().cloned()));
+        let line = feature::agents::allowed_into(command, &dirs);
         let n = feature.own_agents.last().map_or(1, |a| a.n + 1);
         let agent = (self.launcher.cli_agents.iter())
             .find(|a| {

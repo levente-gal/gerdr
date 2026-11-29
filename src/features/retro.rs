@@ -63,6 +63,27 @@ impl Gerdr {
         self.projects.workflows(feature, |w| w.retro).home
     }
 
+    /// Start done feature `slug`'s retro as its page's button asks: first
+    /// asking to install the skills it works by where they aren't.
+    pub(crate) fn ask_retro(&mut self, project: &str, slug: &str) {
+        let feature = self.feature(project, slug).cloned();
+        let picked = (feature.as_ref()).and_then(|f| self.picked_cli(f, Stage::AiReview).ok());
+        if let (Some(feature), Some((_, command))) = (feature, picked) {
+            let agent = crate::integrations::by_command(&command);
+            let wanted: Vec<String> = (super::project_run::RETRO_SKILLS.iter())
+                .map(|n| (*n).to_owned())
+                .collect();
+            let without = crate::confirm::Then::StartRetro {
+                project: project.to_owned(),
+                slug: slug.to_owned(),
+            };
+            if self.ask_skills(agent, &feature.dir, &wanted, "retro", without) {
+                return;
+            }
+        }
+        self.start_retro(project, slug, None);
+    }
+
     /// Start done feature `slug`'s retro agent, an agent of its own on AI
     /// review's agent CLI, in a tab of its workspace; `sent`: the comments
     /// its last retro was sent back with.
@@ -83,14 +104,35 @@ impl Gerdr {
         };
         let data = store::dir(None, project, slug);
         let sent = sent.map(|p| p.display().to_string()).unwrap_or_default();
+        let agent = crate::integrations::by_command(&command);
+        let [method, rest @ ..] = super::project_run::RETRO_SKILLS else {
+            unreachable!("a retro works by a skill");
+        };
+        let rest: Vec<String> = rest.iter().map(|n| (*n).to_owned()).collect();
+        let skills = feature::skills::installed_for(agent, &feature.dir, &rest);
+        // Its agents' chats, kept by AI work: where they searched and what
+        // their tools cost.
+        let chats = (self.ai_work.dir(project, slug))
+            .map(|dir| dir.join("sessions"))
+            .filter(|dir| dir.is_dir());
         let vars = [
             ("retro.path", data.join(FILE).display().to_string()),
             ("proposal.path", data.join(FILE).display().to_string()),
             ("retro.comments", sent),
+            ("skills", feature::skills::listed(&skills)),
+            (
+                "feature.chats",
+                (chats.as_ref()).map_or(String::new(), |d| d.display().to_string()),
+            ),
         ];
+        let mut vars: crate::prompts::render::Vars =
+            vars.into_iter().map(|(k, v)| (k.to_owned(), v)).collect();
+        let (method, skill_dir) = feature::skills::method(agent, &feature.dir, method);
+        vars.extend(method);
         let task = crate::feature_agents::OwnTask {
             template: "retro",
-            vars: vars.into_iter().map(|(k, v)| (k.to_owned(), v)).collect(),
+            dirs: chats.into_iter().chain(skill_dir).collect(),
+            vars,
             called: "Retro agent",
             picked: "AI review agent",
         };

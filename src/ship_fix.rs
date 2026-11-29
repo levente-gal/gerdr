@@ -107,6 +107,7 @@ impl Gerdr {
         ];
         let task = crate::feature_agents::OwnTask {
             template: "ship-fix",
+            dirs: Vec::new(),
             vars: vars.into_iter().map(|(k, v)| (k.to_owned(), v)).collect(),
             called: "Ship fix agent",
             picked: "fix agent",
