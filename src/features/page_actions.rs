@@ -126,6 +126,15 @@ pub(super) fn sends_round_again(feature: &Feature, stage: Stage, ctx: RowCtx) ->
     last_round_on(feature, stage).is_some_and(|r| r.stage == stage)
         && feature.current() == Some(stage)
         && !has_new_fixes(feature, stage, ctx)
+        && !stage_works(feature, stage)
+}
+
+/// Whether `stage` of `feature` is still at work: its agent hasn't written
+/// its file, or Verify's checks run. A round sent again now would go to code
+/// the run already read, its word on the fixes from before them.
+pub(crate) fn stage_works(feature: &Feature, stage: Stage) -> bool {
+    (feature.runs.get(&stage)).is_some_and(|r| r.live() && r.ready.is_none())
+        || (stage == Stage::Verify && checks_running(feature))
 }
 
 /// Whether `stage`'s page can send `feature`'s Verify failures to Build: at

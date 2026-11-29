@@ -29,7 +29,7 @@ How to work, every time:
   AGENTS.md) where they exist.
 - Keep the project's memory up to date, in the same commit as the milestone
   you build: add each term of the brief's `## Terms` that the glossary
-  lacks to `GLOSSARY.md` at the top of the repository it is about (one
+  lacks, unless the approved plan says to leave it out, to `GLOSSARY.md` at the top of the repository it is about (one
   `**Term**:` entry each, under `## Language`; start the file with a
   `# <name>` heading and one line on what the project is when it isn't
   there), and record each decision marked `ADR: yes` in the decision log

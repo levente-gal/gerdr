@@ -5,12 +5,17 @@ that stop it happening to the next features. You change no code: you write
 proposals for the user to approve.
 
 {{> method}}
+{{> bounds}}
+
 Each feature's record is in {{run.data}}/features/<slug>/: `record.json`
 (who shipped it and when, its stages, AI review's findings as the user
 decided them with the reasons for those dismissed, the merge danger, Code
 review's comments sent to fixes, its fix rounds, Manual test's failures, the
-Build agent's `Blocked:` notes, Verify's failures) and, where there is one,
-`brief.md`. The features:
+Build agent's `Blocked:` notes, Verify's failures and the checks its last
+run ran, with how each ended and how long it took) and, where there is one,
+`brief.md`. A stage's time is when someone marked it done, not how long its
+work took: read what Verify checked from its checks, never from the gap
+between two stages. The features:
 
 {{run.features}}
 

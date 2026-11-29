@@ -821,22 +821,25 @@ pub fn findings_back(review: &mut AiReview, ids: &[String]) {
 /// Mark the findings `round` was sent as `left` says: a finding's fix is made
 /// once every item naming it is ticked, and `items` gives each one at least
 /// one; made by changing nothing when every item naming it is in `kept`. Says
-/// whether any changed.
+/// whether any changed. By its items, as a round sent again keeps no ids.
 pub fn mark_made(
     review: &mut AiReview,
     round: &FixRound,
     left: &[String],
     kept: &[String],
 ) -> bool {
-    let GiveBack::Findings { ids, .. } = &round.give_back else {
+    if round.stage != Stage::AiReview {
         return false;
-    };
+    }
     let mut changed = false;
     for finding in &mut review.findings {
-        if finding.state != FindingState::Sent || !ids.contains(&finding.id) {
+        if finding.state != FindingState::Sent {
             continue;
         }
         let id = &finding.id;
+        if !round.items.iter().any(|item| names(item, id)) {
+            continue;
+        }
         let mut named = round.items.iter().filter(|item| names(item, id)).peekable();
         let made = named.peek().is_some() && !named.any(|item| left.contains(item));
         // Kept only when no item naming it changed anything.
@@ -906,16 +909,20 @@ pub fn kept(log: &str, n: u32, items: &[String]) -> Vec<String> {
 
 /// Mark Manual test's failures `round` was sent in `test` as `left` says,
 /// as `mark_made` does findings: a made fix waits to be tried again. Says
-/// whether any changed.
+/// whether any changed. A round sent again keeps no checks: its items name
+/// them.
 pub fn mark_criteria_made(test: &mut ManualTest, round: &FixRound, left: &[String]) -> bool {
-    let GiveBack::Manual { checks } = &round.give_back else {
-        return false;
+    let checks = match &round.give_back {
+        GiveBack::Manual { checks } => Some(checks),
+        GiveBack::Nothing if round.stage == Stage::ManualTest => None,
+        _ => return false,
     };
     let mut changed = false;
     for k in &mut test.checks {
-        let sent = checks
-            .iter()
-            .any(|(id, text)| *id == k.id && *text == k.text);
+        let sent = match checks {
+            Some(checks) => (checks.iter()).any(|(id, text)| *id == k.id && *text == k.text),
+            None => round.items.iter().any(|item| names(item, &k.id)),
+        };
         if !sent || !k.sent || k.state != Verdict::Fail {
             continue;
         }
@@ -932,10 +939,26 @@ pub fn mark_criteria_made(test: &mut ManualTest, round: &FixRound, left: &[Strin
 }
 
 /// Mark the comments `round` was sent in `fix` as `left` says, as `mark_made`
-/// does findings. Says whether any changed.
+/// does findings. Says whether any changed. A round sent again keeps no
+/// ids: its items name them (`review::comment_id`).
 pub fn mark_comments_made(fix: &mut CommentFix, round: &FixRound, left: &[String]) -> bool {
-    let GiveBack::Comments { ids, .. } = &round.give_back else {
-        return false;
+    let ids: Vec<String> = match &round.give_back {
+        GiveBack::Comments { ids, .. } => ids.clone(),
+        GiveBack::Nothing if round.stage == Stage::CodeReview => {
+            let mut ids: Vec<String> = Vec::new();
+            let words = (round.items.iter())
+                .flat_map(|item| item.split(|c: char| !(c.is_alphanumeric() || c == '-')));
+            for w in words {
+                let comment = w
+                    .strip_prefix('C')
+                    .is_some_and(|n| n.parse::<u32>().is_ok());
+                if comment && !ids.iter().any(|id| id == w) {
+                    ids.push(w.to_owned());
+                }
+            }
+            ids
+        }
+        _ => return false,
     };
     let made: Vec<String> = (ids.iter())
         .filter(|id| {
@@ -1163,6 +1186,19 @@ mod tests {
         assert!(!mark_comments_made(&mut fix, &round, &items[1..2]));
         assert!(mark_comments_made(&mut fix, &round, &[]));
         assert_eq!(fix.made, ["C1", "C2", "C10"]);
+        // Sent again, unticked: its items name its comments.
+        let again = FixRound {
+            give_back: GiveBack::Nothing,
+            ..round.clone()
+        };
+        assert!(mark_comments_made(&mut fix, &again, &items[2..]));
+        assert_eq!(fix.made, ["C1", "C2"]);
+        // A round of something else marks nothing.
+        let other = FixRound {
+            stage: Stage::Verify,
+            ..again
+        };
+        assert!(!mark_comments_made(&mut fix, &other, &[]));
     }
 
     #[test]
@@ -1550,14 +1586,21 @@ mod tests {
         assert_eq!(made(&review), ["r1-2"]);
         // A round of something else marks nothing.
         let other = FixRound {
+            stage: Stage::CodeReview,
+            ..round.clone()
+        };
+        assert!(!mark_made(&mut review, &other, &[], &[]));
+        // A round sent again keeps no ids: its items still mark them.
+        let again = FixRound {
             give_back: GiveBack::Nothing,
             ..round
         };
-        assert!(!mark_made(&mut review, &other, &items, &[]));
+        assert!(mark_made(&mut review, &again, &[], &[]));
+        assert_eq!(made(&review), ["r1-2", "r1-3"]);
         // Every finding a round sent kept as it is: settled with no review.
         let round = FixRound {
             items: vec!["r1-3: a typo".into()],
-            ..other
+            ..again
         };
         (review.findings[2].made, review.findings[2].kept) = (true, false);
         assert!(!settle_kept(&mut review, &round));
@@ -1625,6 +1668,13 @@ mod tests {
         assert!(mark_criteria_made(&mut test, &round, &[]));
         assert_eq!(made(&test), ["AC-1", "AC-2"]);
         assert!(!mark_criteria_made(&mut test, &round, &[]));
+        // Sent again, unticked: its items name what it was sent.
+        let again = FixRound {
+            give_back: GiveBack::Nothing,
+            ..round
+        };
+        assert!(mark_criteria_made(&mut test, &again, &items[1..]));
+        assert_eq!(made(&test), ["AC-1"]);
     }
 
     #[test]

@@ -1347,6 +1347,26 @@ fn a_fix_plan_stays_on_the_page_once_its_fixes_went() {
     quiet.verify.as_mut().unwrap().passed = Some(true);
     let (_, labels) = held(&quiet, Stage::Verify).unwrap();
     assert_eq!(labels, [OPEN_PLAN, "Send fix round 1 again"]);
+    // Not while the stage is at work: its word would be on code from before.
+    let mut checking = quiet.clone();
+    let v = checking.verify.as_mut().unwrap();
+    (v.opened, v.finished) = (true, None);
+    assert_eq!(held(&checking, Stage::Verify).unwrap().1, [OPEN_PLAN]);
+    let mut working = quiet.clone();
+    let run = feature::agents::StageRun {
+        pane: Some("w1:p1".into()),
+        ..Default::default()
+    };
+    working.runs.insert(Stage::Verify, run.clone());
+    assert_eq!(held(&working, Stage::Verify).unwrap().1, [OPEN_PLAN]);
+    working.runs.insert(
+        Stage::Verify,
+        feature::agents::StageRun {
+            ready: Some(1),
+            ..run
+        },
+    );
+    assert_eq!(held(&working, Stage::Verify).unwrap().1, labels);
     // Enter still does what the stage waits for.
     assert_eq!(page_enter(&over, Stage::Verify, RowCtx::default()), before);
     assert_ne!(

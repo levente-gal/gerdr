@@ -17,7 +17,7 @@ pub fn builtin(name: &str) -> Option<(&'static str, u32)> {
             1,
         ),
         "plan-final" => (include_str!("../../../assets/prompts/plan-final.md"), 1),
-        "build" => (include_str!("../../../assets/prompts/build.md"), 14),
+        "build" => (include_str!("../../../assets/prompts/build.md"), 15),
         "ai-review" => (include_str!("../../../assets/prompts/ai-review.md"), 8),
         "pr-review" => (include_str!("../../../assets/prompts/pr-review.md"), 2),
         "fix-plan" => (include_str!("../../../assets/prompts/fix-plan.md"), 3),
@@ -30,7 +30,7 @@ pub fn builtin(name: &str) -> Option<(&'static str, u32)> {
         "start" => (include_str!("../../../assets/prompts/start.md"), 1),
         "agent" => (include_str!("../../../assets/prompts/agent.md"), 2),
         "rules" => (include_str!("../../../assets/prompts/rules.md"), 1),
-        "repos" => (include_str!("../../../assets/prompts/repos.md"), 7),
+        "repos" => (include_str!("../../../assets/prompts/repos.md"), 8),
         "memory" => (include_str!("../../../assets/prompts/memory.md"), 1),
         "skills" => (include_str!("../../../assets/prompts/skills.md"), 3),
         "decisions" => (include_str!("../../../assets/prompts/decisions.md"), 2),
@@ -42,9 +42,10 @@ pub fn builtin(name: &str) -> Option<(&'static str, u32)> {
         "ship-fix" => (include_str!("../../../assets/prompts/ship-fix.md"), 1),
         "retro" => (include_str!("../../../assets/prompts/retro.md"), 5),
         "proposal" => (include_str!("../../../assets/prompts/proposal.md"), 2),
-        "retro-across" => (include_str!("../../../assets/prompts/retro-across.md"), 5),
-        "architecture" => (include_str!("../../../assets/prompts/architecture.md"), 3),
+        "retro-across" => (include_str!("../../../assets/prompts/retro-across.md"), 6),
+        "architecture" => (include_str!("../../../assets/prompts/architecture.md"), 4),
         "method" => (include_str!("../../../assets/prompts/method.md"), 1),
+        "bounds" => (include_str!("../../../assets/prompts/bounds.md"), 1),
         _ => return None,
     })
 }
@@ -226,6 +227,7 @@ mod tests {
             "retro-across",
             "architecture",
             "method",
+            "bounds",
             "decisions",
             "research",
         ] {

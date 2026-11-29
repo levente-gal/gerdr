@@ -22,6 +22,7 @@ use crate::{
         },
         store,
     },
+    features::page_actions::stage_works,
     features::prompts,
     features::stages::agents::{stamp, vars, write_prompt},
     features::stages::build::FRESH_BUILD_AGENT,
@@ -1010,6 +1011,14 @@ impl Gerdr {
         if !ok {
             self.show_warning(format!(
                 "\u{201c}{title}\u{201d} has no fix plan waiting for review"
+            ));
+            return false;
+        }
+        let round_stage = (feature.last_fix_round.as_ref()).map(|r| r.stage);
+        if let Some(stage) = round_stage.filter(|&s| go == Go::Again && stage_works(&feature, s)) {
+            let stage = stage.label();
+            self.show_warning(format!(
+                "{stage} of \u{201c}{title}\u{201d} is still at work: send the round again once it is done"
             ));
             return false;
         }

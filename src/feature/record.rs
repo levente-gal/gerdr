@@ -53,6 +53,10 @@ pub struct Record {
     pub blocked: Vec<String>,
     /// What failed in Verify, run by run.
     pub verify_failures: Vec<String>,
+    /// The checks the last Verify run ran, each with how it ended and how
+    /// long it took: "python3 -m unittest: exited with 0 in 3 s".
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub verify_checks: Vec<String>,
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize)]
@@ -116,12 +120,11 @@ pub fn build(feature: &Feature, data: &Path, author: &str, now: u64) -> Record {
             yours: f.yours,
         })
         .collect();
+    // A round's copy is a whole review, as Code review saved it.
     let comments = (1..=feature.fix_rounds)
-        .filter_map(|n| std::fs::read_to_string(fix_round::comments_copy(data, n)).ok())
-        .filter_map(|text| {
-            serde_json::from_str::<Vec<crate::git::repos::review::Comment>>(&text).ok()
-        })
-        .flatten()
+        .map(|n| fix_round::comments_copy(data, n))
+        .filter(|copy| copy.exists())
+        .flat_map(|copy| crate::git::repos::review::load_file(&copy).comments)
         .map(|c| Comment {
             path: c.path,
             text: cap(&c.text),
@@ -144,6 +147,12 @@ pub fn build(feature: &Feature, data: &Path, author: &str, now: u64) -> Record {
         .chain(feature.verify.iter().flat_map(|v| &v.failures))
         .map(|f| cap(f))
         .collect();
+    let verify_checks = (feature.verify.iter().flat_map(|v| &v.checks))
+        .map(|c| match &c.outcome {
+            Some(o) => cap(&format!("{}: {} in {} s", c.command, o.how(), o.secs)),
+            None => cap(&format!("{}: did not end", c.command)),
+        })
+        .collect();
     Record {
         title: feature.title.clone(),
         slug: feature.slug.clone(),
@@ -159,6 +168,7 @@ pub fn build(feature: &Feature, data: &Path, author: &str, now: u64) -> Record {
         manual_failures,
         blocked,
         verify_failures,
+        verify_checks,
     }
 }
 
@@ -267,9 +277,36 @@ mod tests {
             }],
             ..ManualTest::default()
         });
+        use crate::feature::verify::{CheckRun, Outcome, VerifyRun};
+        f.verify = Some(VerifyRun {
+            checks: vec![
+                CheckRun {
+                    command: "python3 -m unittest".into(),
+                    outcome: Some(Outcome {
+                        exit: Some(0),
+                        secs: 3,
+                        ..Outcome::default()
+                    }),
+                    ..CheckRun::default()
+                },
+                CheckRun {
+                    command: "ruff check".into(),
+                    ..CheckRun::default()
+                },
+            ],
+            ..VerifyRun::default()
+        });
         let data = t.0.join("data");
         std::fs::create_dir_all(&data).unwrap();
         std::fs::write(data.join("build.md"), "- did a\nBlocked: no test DB\n").unwrap();
+        f.fix_rounds = 2;
+        let copy = fix_round::comments_copy(&data, 2);
+        std::fs::create_dir_all(copy.parent().unwrap()).unwrap();
+        std::fs::write(
+            &copy,
+            r#"{"version":1,"comments":[{"root":"/r","path":"a.py","lines":[],"text":"Name it"}]}"#,
+        )
+        .unwrap();
         let r = build(&f, &data, "alice", 9);
         assert_eq!((r.author.as_str(), r.shipped), ("alice", 9));
         assert_eq!(r.issue.as_ref().map(|i| i.key.as_str()), Some("#12"));
@@ -287,6 +324,20 @@ mod tests {
         assert!(r.findings[0].reason.ends_with('\u{2026}'));
         assert_eq!(r.manual_failures, ["AC-2: the button is grey"]);
         assert_eq!(r.blocked, ["no test DB"]);
+        assert_eq!(
+            r.comments,
+            [Comment {
+                path: "a.py".into(),
+                text: "Name it".into()
+            }]
+        );
+        assert_eq!(
+            r.verify_checks,
+            [
+                "python3 -m unittest: exited with 0 in 3 s",
+                "ruff check: did not end"
+            ]
+        );
         let json = serde_json::to_string(&r).unwrap();
         assert!(json.contains("\"state\":\"dismissed\""), "{json}");
     }
