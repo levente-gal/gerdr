@@ -543,7 +543,6 @@ fn restart_hit(
         .map(|slot| RestartHit::Row(top + slot))
 }
 
-
 /// Its glue to the popup router (see `crate::overlay::Popup`).
 pub(crate) struct RestartPopup;
 
@@ -554,6 +553,62 @@ impl crate::overlay::Popup for RestartPopup {
 
     fn is_open(&self, g: &crate::Gerdr) -> bool {
         g.overlays.restart.is_some()
+    }
+
+    fn panel(&self, g: &Gerdr) -> Option<chrome::Rect> {
+        Some(g.overlays.restart.as_ref()?.layout(g.output_size()).panel)
+    }
+
+    fn press(&self, g: &mut Gerdr, pos: Point<f64, Logical>, _button: u32) {
+        g.restart_click(pos);
+    }
+
+    fn control_at(&self, g: &Gerdr, pos: Point<f64, Logical>) -> bool {
+        g.restart_controls()
+            .iter()
+            .any(|r| r.to_f64().contains(pos))
+    }
+
+    fn hover(
+        &self,
+        g: &mut Gerdr,
+        pos: Point<f64, Logical>,
+    ) -> Option<crate::ui::tooltip::Tooltip> {
+        g.restart_hover(pos);
+        None
+    }
+
+    /// Its commands move by whole rows.
+    fn scroll(&self, g: &mut Gerdr, motion: Option<crate::ui::scroll::Motion>) {
+        let (Some(motion), Some(dialog)) = (motion, &g.overlays.restart) else {
+            return;
+        };
+        let layout =
+            chrome::restart_layout(g.output_size(), dialog.rows.len(), dialog.asks.action());
+        let rows = g.motion_rows(motion, crate::overlay::row_pitch(&layout.rows));
+        if rows != 0 {
+            g.restart_scroll(rows);
+        }
+    }
+
+    fn key(
+        &self,
+        g: &mut Gerdr,
+        mods: &ModifiersState,
+        sym: Keysym,
+        _typed: Keysym,
+    ) -> Option<crate::overlay::Later> {
+        let outcome = g.restart_key(mods, sym)?;
+        Some(crate::overlay::later(move |g| g.apply_restart(outcome)))
+    }
+
+    fn close(&self, g: &mut Gerdr) {
+        g.apply_restart(Outcome::Cancel);
+    }
+
+    /// A dialog without a field never repeated a held key.
+    fn repeats(&self, _sym: Keysym, _took: bool) -> bool {
+        false
     }
 }
 

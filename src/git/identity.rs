@@ -422,7 +422,6 @@ impl Gerdr {
     }
 }
 
-
 /// Its glue to the popup router (see `crate::overlay::Popup`).
 pub(crate) struct IdentityPopup;
 
@@ -433,6 +432,53 @@ impl crate::overlay::Popup for IdentityPopup {
 
     fn is_open(&self, g: &crate::Gerdr) -> bool {
         g.repos.identity.is_some()
+    }
+
+    fn panel(&self, g: &Gerdr) -> Option<chrome::Rect> {
+        let dialog = g.repos.identity.as_ref()?;
+        Some(chrome::identity_layout(g.output_size(), dialog.error.is_some()).panel)
+    }
+
+    fn press(&self, g: &mut Gerdr, pos: Point<f64, Logical>, _button: u32) {
+        g.identity_click(pos);
+    }
+
+    fn control_at(&self, g: &Gerdr, pos: Point<f64, Logical>) -> bool {
+        g.identity_controls()
+            .iter()
+            .any(|r| r.to_f64().contains(pos))
+    }
+
+    fn hover(
+        &self,
+        g: &mut Gerdr,
+        pos: Point<f64, Logical>,
+    ) -> Option<crate::ui::tooltip::Tooltip> {
+        g.identity_hover(pos);
+        None
+    }
+
+    fn key(
+        &self,
+        g: &mut Gerdr,
+        mods: &ModifiersState,
+        sym: Keysym,
+        typed: Keysym,
+    ) -> Option<crate::overlay::Later> {
+        let outcome = g.identity_key(mods, sym, typed)?;
+        Some(crate::overlay::later(move |g| g.apply_identity(outcome)))
+    }
+
+    fn close(&self, g: &mut Gerdr) {
+        g.apply_identity(IdentityOutcome::Cancel);
+    }
+
+    fn field_spot(&self, g: &Gerdr) -> Option<chrome::FieldSpot> {
+        chrome::identity_field(&g.identity_view()?, g.output_size(), g.scale())
+    }
+
+    fn field_mut<'g>(&self, g: &'g mut Gerdr) -> Option<&'g mut TextField> {
+        g.identity_field_mut()
     }
 }
 
