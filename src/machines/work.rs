@@ -889,10 +889,6 @@ impl Machines {
     }
 
     /// Whether `stage`'s agent of feature `slug` is on its way up there.
-    pub(crate) fn starting_on_machine(&self, project: &str, slug: &str, stage: Stage) -> bool {
-        (self.starting).contains_key(&(project.to_owned(), slug.to_owned(), stage))
-    }
-
     /// What keeps work from coming back goes on the "!" badge.
     fn report_work_troubles(&self) {
         let mut texts: Vec<String> = (self.troubles.iter())
@@ -976,7 +972,8 @@ impl Gerdr {
     }
 
     pub(crate) fn starting_on_machine(&self, project: &str, slug: &str, stage: Stage) -> bool {
-        self.machines.starting_on_machine(project, slug, stage)
+        (self.feature(project, slug).and_then(|f| f.runs.get(&stage)))
+            .is_some_and(|r| r.starting.is_some())
     }
 
     pub(crate) fn machine_pulled_since(
@@ -1336,12 +1333,18 @@ impl Gerdr {
     /// says what came of it.
     pub(crate) fn start_on_machine(&mut self, id: &str, job: StartJob) {
         let name = self.machines.machine_name(id);
-        let key: WatchKey = (job.project.clone(), job.slug.clone(), job.stage);
         let (project, slug, stage) = (job.project.clone(), job.slug.clone(), job.stage);
+        let resumed = job.kind == StartKind::Resumed;
         let sent = (self.machines.work_of(id))
             .is_some_and(|work| work.jobs.send(Job::Start(Box::new(job))).is_ok());
         if sent {
-            self.machines.starting.insert(key, id.to_owned());
+            if let Some(r) = self
+                .feature_mut(&project, &slug)
+                .and_then(|f| f.runs.get_mut(&stage))
+            {
+                r.start_sent(name.clone(), feature::now(), resumed);
+                self.save_feature(&project, &slug);
+            }
             self.show_notice(format!(
                 "Starting the {} agent on {name}\u{2026}",
                 stage.label()
@@ -1354,21 +1357,81 @@ impl Gerdr {
         ));
     }
 
+    /// The runs whose agent is on its way up on another machine, by key,
+    /// with that machine's id.
+    fn starting_runs(&self) -> Vec<(WatchKey, String)> {
+        (self.features.all.iter())
+            .flat_map(|(project, all)| all.iter().map(move |f| (project, f)))
+            .flat_map(|(project, f)| {
+                (f.runs.iter())
+                    .filter(|(_, r)| r.starting.is_some())
+                    .filter_map(move |(stage, r)| {
+                        let key = (project.clone(), f.slug.clone(), *stage);
+                        Some((key, r.machine.clone()?))
+                    })
+            })
+            .collect()
+    }
+
     /// The agents on their way up on a machine whose link has gone won't get
     /// there: their runs wait for Start agent.
     pub(crate) fn starts_lost(&mut self) {
-        let lost: Vec<(WatchKey, String)> = (self.machines.starting.iter())
+        let lost: Vec<(WatchKey, String)> = (self.starting_runs().into_iter())
             .filter(|(_, id)| self.machines.work_of(id).is_none())
-            .map(|(key, id)| (key.clone(), id.clone()))
             .collect();
-        for (key, id) in lost {
-            self.machines.starting.remove(&key);
+        for ((project, slug, stage), id) in lost {
+            self.start_lost(&project, &slug, stage);
             let name = self.machines.machine_name(&id);
-            let stage = key.2.label();
-            tracing::warn!("{}/{}: lost {name} while starting {stage}", key.0, key.1);
+            let stage = stage.label();
+            tracing::warn!("{project}/{slug}: lost {name} while starting {stage}");
             self.show_warning(format!(
                 "{stage}'s agent didn't start: {name} went away. Start agent tries again"
             ));
+        }
+    }
+
+    /// The starts on another machine not answered in `START_WAIT` are
+    /// given up: their runs wait for Start agent. One answering later is
+    /// still taken.
+    pub(crate) fn starts_overdue_tick(&mut self) {
+        let now = feature::now();
+        let overdue: Vec<(WatchKey, String)> = (self.features.all.iter())
+            .flat_map(|(project, all)| all.iter().map(move |f| (project, f)))
+            .flat_map(|(project, f)| {
+                (f.runs.iter())
+                    .filter(|(_, r)| r.start_overdue(now))
+                    .map(move |(stage, r)| {
+                        let on = r
+                            .starting
+                            .as_ref()
+                            .map_or_else(String::new, |s| s.on.clone());
+                        ((project.clone(), f.slug.clone(), *stage), on)
+                    })
+            })
+            .collect();
+        for ((project, slug, stage), on) in overdue {
+            self.start_lost(&project, &slug, stage);
+            tracing::warn!(
+                "{project}/{slug}: start of {} on {on} not answered",
+                stage.label()
+            );
+            self.show_warning(format!(
+                "Start on {on} didn't answer: Start agent tries again"
+            ));
+        }
+    }
+
+    /// `stage`'s start of feature `slug` on another machine won't come.
+    fn start_lost(&mut self, project: &str, slug: &str, stage: Stage) {
+        if let Some(f) = self.feature_mut(project, slug)
+            && let Some(r) = f.runs.get_mut(&stage)
+        {
+            r.start_lost();
+            f.log(
+                feature::now(),
+                format!("{} agent didn't start", stage.label()),
+            );
+            self.save_feature(project, slug);
         }
     }
 
@@ -1576,8 +1639,10 @@ impl Gerdr {
         result: Result<(String, String), String>,
     ) {
         let key = (project.to_owned(), slug.to_owned(), stage);
-        // Said already if its link went first: it is only that coming back.
-        let awaited = self.machines.starting.remove(&key).is_some();
+        // Said already if its link went first, or it was given up on: it is
+        // only that coming back.
+        let awaited = (self.feature(project, slug).and_then(|f| f.runs.get(&stage)))
+            .is_some_and(|r| r.starting.is_some());
         let name = self.machines.machine_name(id);
         let run = self.feature(project, slug).and_then(|f| f.runs.get(&stage));
         let wanted = run.is_some_and(|r| r.n == n && r.machine.as_deref() == Some(id));
@@ -1600,6 +1665,9 @@ impl Gerdr {
                     "Couldn't start {agent} on {name}: {why}; Start agent tries again"
                 ));
                 if let Some(f) = self.feature_mut(project, slug) {
+                    if let Some(r) = f.runs.get_mut(&stage) {
+                        r.start_lost();
+                    }
                     f.log(
                         feature::now(),
                         format!("{} agent couldn't start on {name}: {why}", stage.label()),
@@ -1624,6 +1692,7 @@ impl Gerdr {
             return;
         };
         r.pane = Some(pane.clone());
+        r.start_answered();
         r.nudge_owed();
         if kind == StartKind::Sent {
             r.took_prompt();
@@ -1901,10 +1970,7 @@ impl Gerdr {
         let name = self
             .machines
             .machine_name(feature.writer.as_deref().unwrap_or(id));
-        if self
-            .machines
-            .starting_on_machine(&feature.project, &feature.slug, stage)
-        {
+        if run.starting.is_some() && run.pane.is_none() {
             return Some((format!("starting on {name}\u{2026}"), true));
         }
         let pane = run.pane.as_deref()?;
@@ -2169,10 +2235,6 @@ mod tests {
     #[test]
     fn what_starts_shows_and_is_typed_there_is_kept_by_its_key() {
         let mut machines = Machines::default();
-        let key = ("p".to_owned(), "f".to_owned(), Stage::Build);
-        machines.starting.insert(key, "m".into());
-        assert!(machines.starting_on_machine("p", "f", Stage::Build));
-        assert!(!machines.starting_on_machine("p", "f", Stage::Plan));
         machines.views.insert("m/w1".into(), "local".into());
         assert!(machines.is_machine_view("local"));
         assert!(!machines.is_machine_view("m/w1"));

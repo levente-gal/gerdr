@@ -346,11 +346,14 @@ fn the_reviewer_waits_for_its_prompt_too() {
     let mut f = feature("b", vec![repo("api", true)], 5);
     assert_eq!(f.current(), Some(Stage::AiReview));
     f.runs.insert(Stage::AiReview, held_run(Some("p1")));
-    assert_eq!(review_action(&f), PanelOutcome::SendPrompt(Stage::AiReview));
+    assert_eq!(
+        review_action(&f),
+        Some(PanelOutcome::SendPrompt(Stage::AiReview))
+    );
     f.runs.insert(Stage::AiReview, held_run(None));
     assert_eq!(
         review_action(&f),
-        PanelOutcome::StartAgent(Stage::AiReview, false)
+        Some(PanelOutcome::StartAgent(Stage::AiReview, false))
     );
 }
 
@@ -1433,5 +1436,25 @@ fn builds_page_in_a_fix_round_shows_its_agent_once_and_no_restart() {
     f.fix_round = None;
     assert!(
         page_outcomes(&f, Stage::Build).contains(&PanelOutcome::StartAgent(Stage::Build, true))
+    );
+}
+
+#[test]
+fn a_start_on_another_machine_offers_nothing_until_it_answers() {
+    let mut f = feature("s", vec![repo("api", true)], 1);
+    let mut run = agent_run(None, None);
+    run.machine = Some("m1".into());
+    run.start_sent("desk".into(), 5, false);
+    f.runs.insert(Stage::Plan, run.clone());
+    let ctx = RowCtx::default();
+    assert_eq!(row_action(&f, PanelRow::Stage(Stage::Plan), ctx), None);
+    assert_eq!(agent_button(&f, Stage::Plan, ctx), None);
+    let line = crate::features::stages::agents::agent_line(&run, Stage::Plan, None, None, 9);
+    assert_eq!(line, "starting on desk");
+    // Given up on, Start sends its prompt again.
+    f.runs.get_mut(&Stage::Plan).unwrap().start_lost();
+    assert_eq!(
+        row_action(&f, PanelRow::Stage(Stage::Plan), ctx),
+        Some(PanelOutcome::StartAgent(Stage::Plan, false))
     );
 }

@@ -1340,6 +1340,9 @@ pub(crate) fn agent_line(
     now: u64,
 ) -> String {
     let file = artifacts::name(stage).unwrap_or("its file");
+    if let Some(start) = run.starting.as_ref().filter(|_| run.pane.is_none()) {
+        return format!("starting on {}", start.on);
+    }
     if stage == Stage::Build {
         // Its `ready` says Build was marked done: never a review.
         if let Some(stop) = run.stop() {
@@ -2051,6 +2054,7 @@ impl Gerdr {
     pub(crate) fn stage_agent(&self, run: &StageRun) -> Agent {
         match run.pane.as_deref().is_some_and(|p| self.pane_there(p)) {
             true => Agent::Here,
+            false if run.starting.is_some() => Agent::Starting,
             false => Agent::Gone,
         }
     }
@@ -2738,6 +2742,7 @@ impl Gerdr {
         };
         self.agent_lines_tick();
         self.machine_work_tick();
+        self.starts_overdue_tick();
         self.fixing_tick(&project);
         self.fix_rounds_tick(&project);
         self.adopt_checks(&project);

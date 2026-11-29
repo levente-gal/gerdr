@@ -53,7 +53,6 @@ use smithay::{
 use crate::{
     Gerdr,
     chrome::{self, Dot, MachineFocus, MachineHit, MachineView},
-    features::stages::agents::WatchKey,
     machines::work::{Work, WorkEvent},
     panes::desktop::shell_quote,
     panes::herdr::Herdr,
@@ -1060,8 +1059,6 @@ pub struct Machines {
     /// The name of each machine seen connected, by its id: what its runs are
     /// called by when it isn't.
     pub(crate) names: HashMap<String, String>,
-    /// The runs whose agents are on their way up on a machine.
-    pub(crate) starting: HashMap<WatchKey, String>,
     /// The local pane showing each pane on a machine.
     pub(crate) views: HashMap<String, String>,
     /// What's open here of sandboxes elsewhere, by project and slug.

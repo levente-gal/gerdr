@@ -59,6 +59,24 @@ pub enum Agent {
     Here,
     /// Its pane is closed, or it never had one.
     Gone,
+    /// Sent to start on another machine, not answered yet.
+    Starting,
+}
+
+/// How long a start on another machine is waited for before its run is
+/// told it didn't answer, in seconds.
+pub const START_WAIT: u64 = 120;
+
+/// A start of a run's agent sent to another machine and not answered yet.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Starting {
+    /// The machine's name, as it was when the start was sent.
+    pub on: String,
+    /// When it was sent, unix seconds.
+    pub since: u64,
+    /// Its chat taken up again, not a new agent on its prompt.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub resumed: bool,
 }
 
 /// What a stage's button offers for its run, and what pressing it does:
@@ -79,6 +97,8 @@ pub enum Next {
     Resume,
     /// Start an agent: the held prompt's again, else a new one.
     Start,
+    /// Nothing: its agent is on its way up on another machine.
+    Starting,
 }
 
 /// The flags a run was kept with before `Phase` (record version 3), read
@@ -178,10 +198,40 @@ impl StageRun {
     pub fn to_agent(&self, agent: Agent, locked: bool) -> Option<Next> {
         match agent {
             Agent::Here => Some(Next::Show),
+            Agent::Starting => Some(Next::Starting),
             Agent::Gone if self.unsent() => Some(Next::Start),
             Agent::Gone if self.resumes() && !locked => Some(Next::Resume),
             Agent::Gone => None,
         }
+    }
+
+    /// Its agent was sent to start on machine `on` at `since`.
+    pub fn start_sent(&mut self, on: String, since: u64, resumed: bool) {
+        self.starting = Some(Starting { on, since, resumed });
+    }
+
+    /// The machine answered its start; whether it was waited for.
+    pub fn start_answered(&mut self) -> bool {
+        self.starting.take().is_some()
+    }
+
+    /// Its start on another machine won't come (its link went, or it
+    /// didn't answer in `START_WAIT`): a new agent's prompt waits to be sent
+    /// again, by Start agent. A chat taken up again stays where it was.
+    pub fn start_lost(&mut self) {
+        let Some(start) = self.starting.take() else {
+            return;
+        };
+        if !start.resumed && matches!(self.phase, Phase::Prompt | Phase::Work { .. }) {
+            self.phase = Phase::Prompt;
+            self.pane = None;
+        }
+    }
+
+    /// Whether its start on another machine went unanswered past
+    /// `START_WAIT` at `now`.
+    pub fn start_overdue(&self, now: u64) -> bool {
+        (self.starting.as_ref()).is_some_and(|s| now.saturating_sub(s.since) >= START_WAIT)
     }
 
     /// Bring a run read from a version 3 record to its phase.
@@ -402,7 +452,7 @@ mod tests {
             [Continue, Continue, Continue, Continue],
             [OpenBlocked, OpenBlocked, OpenBlocked, OpenBlocked],
         ];
-        for (phase, want) in phases.into_iter().zip(want) {
+        for (phase, want) in phases.clone().into_iter().zip(want) {
             let mut r = run(phase.clone());
             let got = [
                 r.next(Agent::Here, false, true),
@@ -415,6 +465,25 @@ mod tests {
             ];
             assert_eq!(got, want, "{phase:?}");
         }
+        // On its way up elsewhere, only what waits on the user is offered.
+        let starting = phases
+            .clone()
+            .map(|p| run(p).next(Agent::Starting, false, true));
+        let starts = Next::Starting;
+        assert_eq!(starting, [starts, starts, OpenDoc, Continue, OpenBlocked]);
+        let mut lost = run(Phase::default());
+        lost.start_sent("m".into(), 10, false);
+        assert!(!lost.start_overdue(10 + START_WAIT - 1));
+        assert!(lost.start_overdue(10 + START_WAIT));
+        lost.start_lost();
+        assert_eq!(
+            (lost.phase.clone(), lost.starting.clone()),
+            (Phase::Prompt, None)
+        );
+        let mut resumed = run(Phase::Gate { at: 1 });
+        resumed.start_sent("m".into(), 10, true);
+        resumed.start_lost();
+        assert_eq!(resumed.phase, Phase::Gate { at: 1 });
         // Build's gate has no file: the way to its agent instead.
         let r = run(Phase::Gate { at: 5 });
         assert_eq!(r.next(Agent::Here, false, false), Show);

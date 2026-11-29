@@ -417,6 +417,10 @@ pub struct StageRun {
     /// transitions there.
     #[serde(default)]
     pub phase: super::run::Phase,
+    /// Its agent on its way up on another machine, sent there and not
+    /// answered yet (see `feature::run::Starting`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub starting: Option<super::run::Starting>,
     /// The flags of a record from before `phase` (version 3): read only by
     /// `Feature::migrate`, never written.
     #[serde(default, skip_serializing, flatten)]

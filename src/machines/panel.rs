@@ -1387,21 +1387,15 @@ impl Gerdr {
                 runs.push(run_entry(&what, true, title, detail.join(" \u{b7} "), dot));
             }
         }
-        let mut starting: Vec<_> = (self.machines.starting.iter())
-            .filter(|(_, id)| ids.contains(id))
-            .map(|(key, _)| key.clone())
+        let mut starting: Vec<_> = (features.iter())
+            .flat_map(|f| f.runs.iter().map(move |(stage, r)| (f, *stage, r)))
+            .filter(|(_, _, r)| r.starting.is_some() && r.pane.is_none())
+            .filter(|(_, _, r)| r.machine.as_ref().is_some_and(|id| ids.contains(id)))
+            .map(|(f, stage, _)| (f, stage))
             .collect();
-        starting.sort();
-        for (project, slug, stage) in starting {
-            let Some(f) = features
-                .iter()
-                .find(|f| f.project == project && f.slug == slug)
-            else {
-                continue;
-            };
-            if (f.runs.get(&stage)).is_some_and(|r| r.pane.is_some()) {
-                continue;
-            }
+        starting.sort_by(|(a, s), (b, t)| (&a.project, &a.slug, s).cmp(&(&b.project, &b.slug, t)));
+        for (f, stage) in starting {
+            let (project, slug) = (f.project.clone(), f.slug.clone());
             let what = RunRef::Agent(project, slug, stage);
             let title = format!("{} \u{b7} {} agent", f.title, stage.label());
             runs.push(run_entry(
