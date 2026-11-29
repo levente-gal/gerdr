@@ -1633,7 +1633,7 @@ fn status_panel() -> super::TasksView {
 /// The Phone connections dialog: the server under its unit, a phone
 /// connected, one seen an hour ago with notifications, one blocked.
 fn phones_panel() -> super::TasksView {
-    use crate::phone_devices::{Device, Seen, Server};
+    use crate::phone::devices::{Device, Seen, Server};
     let now = 1_000_000;
     let device = |ip: &str, name: &str, ago: u64, blocked| Device {
         ip: ip.into(),

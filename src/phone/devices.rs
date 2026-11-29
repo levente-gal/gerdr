@@ -23,7 +23,7 @@ use std::{
 use serde::{Deserialize, Serialize};
 use smithay::reexports::calloop::channel;
 
-use crate::{Gerdr, chrome::Dot, sys::clock::now_secs, ui::menu::MenuAction, ui::tasks::Task, web_push};
+use crate::{Gerdr, chrome::Dot, sys::clock::now_secs, ui::menu::MenuAction, ui::tasks::Task, phone::web_push};
 
 /// How long after its last request a phone counts as connected.
 pub const CONNECTED: u64 = 15;
@@ -93,7 +93,7 @@ fn path() -> PathBuf {
 }
 
 fn server_path() -> Option<PathBuf> {
-    Some(crate::phone_control::dir()?.join("phone-server.json"))
+    Some(crate::phone::control::dir()?.join("phone-server.json"))
 }
 
 /// The devices written down; none before the first.

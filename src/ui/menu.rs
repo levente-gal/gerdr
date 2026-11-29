@@ -67,7 +67,7 @@ pub enum MenuAction {
     /// The Phone connections dialog (see `phone_devices`).
     OpenPhones,
     /// A button of it.
-    Phone(crate::phone_devices::PhoneDo),
+    Phone(crate::phone::devices::PhoneDo),
     /// Connect, disconnect or forget the machine of this name.
     ConnectMachine(String),
     DisconnectMachine(String),

@@ -489,9 +489,9 @@ impl Gerdr {
             env.extend(link.clone());
         }
         env.extend(envs.home.clone());
-        let ip = crate::sandbox_lan::lan_ip();
+        let ip = crate::phone::sandbox_lan::lan_ip();
         for value in env.values_mut() {
-            *value = crate::sandbox_lan::with_lan_ip(value, ip);
+            *value = crate::phone::sandbox_lan::with_lan_ip(value, ip);
         }
         let outside = self.sandbox_outside(&feature);
         // A port is only taken on the machine that holds it.
@@ -787,9 +787,9 @@ impl Gerdr {
             .map(|(k, v)| (k.clone(), v.clone()))
             .collect();
         env.extend(envs.home.iter().map(|(k, v)| (k.clone(), v.clone())));
-        let ip = crate::sandbox_lan::lan_ip();
+        let ip = crate::phone::sandbox_lan::lan_ip();
         for (_, value) in &mut env {
-            *value = crate::sandbox_lan::with_lan_ip(value, ip);
+            *value = crate::phone::sandbox_lan::with_lan_ip(value, ip);
         }
         let lines: Vec<_> = lines_of(feature, &runs, false)
             .into_iter()

@@ -3460,7 +3460,7 @@ impl Gerdr {
             );
             notifier.send(&key, summary, &body);
         }
-        let note = crate::web_push::Note {
+        let note = crate::phone::web_push::Note {
             title: summary.to_owned(),
             body,
             tag: format!("feature:{project}/{slug}"),

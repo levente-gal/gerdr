@@ -98,7 +98,7 @@ pub(super) struct PanelState<'a> {
     /// How its sandbox stands here, when another machine has it.
     pub(super) sandbox_seen: Option<crate::machine_sandbox::SandboxSeen>,
     /// How its sandbox stands on the network, when open to it.
-    pub(super) sandbox_lan: Option<crate::sandbox_lan::LanSeen>,
+    pub(super) sandbox_lan: Option<crate::phone::sandbox_lan::LanSeen>,
 }
 
 /// What the button picking a stage's model says.

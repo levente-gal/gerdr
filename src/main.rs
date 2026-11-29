@@ -93,8 +93,6 @@ mod pane_control;
 mod pane_drag;
 mod pane_moves;
 mod phone;
-mod phone_control;
-mod phone_devices;
 mod plan_doc;
 mod pr_post;
 mod pr_review;
@@ -116,7 +114,6 @@ mod repos;
 mod restart;
 mod review;
 mod review_cards;
-mod sandbox_lan;
 mod scrollback;
 mod scrollback_panel;
 mod service_errors;
@@ -143,7 +140,6 @@ mod tracker;
 mod ui;
 mod web_control;
 mod web_pages;
-mod web_push;
 mod welcome;
 mod worktree_diff;
 mod worktrees;
@@ -3151,7 +3147,7 @@ impl Gerdr {
                 _ => "/".to_owned(),
             };
             let tag = news.key.to_string();
-            let note = web_push::Note {
+            let note = phone::web_push::Note {
                 title: news.summary,
                 body: news.body,
                 tag,

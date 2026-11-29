@@ -95,7 +95,7 @@ impl Gerdr {
             if let Some(notifier) = self.notices.notifier.as_mut() {
                 notifier.send(&key, &news.summary, &news.body);
             }
-            let note = crate::web_push::Note {
+            let note = crate::phone::web_push::Note {
                 title: news.summary,
                 body: news.body,
                 tag: key,

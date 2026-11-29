@@ -266,7 +266,7 @@ fn send(sub: &Subscription, secret: &SecretKey, payload: &[u8]) -> Result<u16, S
         now + 12 * 3600,
     );
     let public = b64_encode(point(&secret.public_key()).as_bytes());
-    let file = crate::phone_control::dir()
+    let file = crate::phone::control::dir()
         .unwrap_or_else(std::env::temp_dir)
         .join(format!(
             "push-{}-{}.bin",

@@ -397,7 +397,7 @@ impl Gerdr {
     /// Look again at what reads files: the apps kept.
     pub fn look_at_kept(&mut self) {
         self.keep.look_at_kept(&self.projects.projects);
-        self.keep.phone = crate::phone_devices::look();
+        self.keep.phone = crate::phone::devices::look();
     }
 
     /// Every task running in the background, in the footer's order.

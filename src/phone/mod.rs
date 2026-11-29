@@ -10,6 +10,11 @@
 //! other host is refused, so a web page can't reach it by rebinding a
 //! name of its own to localhost.
 
+pub(crate) mod control;
+pub(crate) mod devices;
+pub(crate) mod sandbox_lan;
+pub(crate) mod web_push;
+
 use std::{
     collections::HashMap,
     io::{BufRead, BufReader, Read, Write},
@@ -31,11 +36,9 @@ use crate::{
     herdr::{self, AgentInfo, AgentStatus, Herdr, WorkspaceInfo},
     inbox_sources,
     integrations::{self, ModelSwitch},
-    text::markdown_html, phone_control, phone_devices,
-    projects::{self, Project, WorkspaceRecord},
+    text::markdown_html, projects::{self, Project, WorkspaceRecord},
     stats_panel::chat_and_screen,
-    web_push,
-};
+    };
 
 /// The option that runs it in place of gerdr.
 pub const COMMAND: &str = "--phone";
@@ -63,13 +66,13 @@ const FILE_LIMIT: u64 = 20 * 1024 * 1024;
 /// How long gerdr is given to answer.
 const GERDR_TIME: Duration = Duration::from_secs(25);
 
-const INDEX: &str = include_str!("../assets/phone/index.html");
-const APP_JS: &str = include_str!("../assets/phone/app.js");
-const SW_JS: &str = include_str!("../assets/phone/sw.js");
-const APP_CSS: &str = include_str!("../assets/phone/app.css");
-const ANSI_UP: &str = include_str!("../assets/phone/ansi_up.js");
-const ICON: &str = include_str!("../dist/gerdr.svg");
-const MANIFEST: &str = include_str!("../assets/phone/manifest.webmanifest");
+const INDEX: &str = include_str!("../../assets/phone/index.html");
+const APP_JS: &str = include_str!("../../assets/phone/app.js");
+const SW_JS: &str = include_str!("../../assets/phone/sw.js");
+const APP_CSS: &str = include_str!("../../assets/phone/app.css");
+const ANSI_UP: &str = include_str!("../../assets/phone/ansi_up.js");
+const ICON: &str = include_str!("../../dist/gerdr.svg");
+const MANIFEST: &str = include_str!("../../assets/phone/manifest.webmanifest");
 
 /// Serve the phone view on `port` (else `PORT`) until killed.
 pub fn run(port: Option<&str>) {
@@ -96,7 +99,7 @@ pub fn run(port: Option<&str>) {
         }
     };
     let icons = Icons::new();
-    phone_devices::started(port);
+    devices::started(port);
     tracing::info!("Phone view on http://127.0.0.1:{port}");
     for stream in listener.incoming() {
         match stream {
@@ -321,7 +324,7 @@ fn refuse(request: &Request) -> Option<Reply> {
     if request.from.is_empty() {
         return None;
     }
-    match phone_devices::seen(&request.from, &request.agent, &request.login) {
+    match devices::seen(&request.from, &request.agent, &request.login) {
         Ok(false) => None,
         Ok(true) => Some(Reply::error(403, "This phone is blocked in gerdr")),
         Err(err) => {
@@ -509,7 +512,7 @@ fn act(target: &str, body: &[u8], host: &str, from: &str) -> Reply {
         request[name] = value;
     }
     let time = match op {
-        "create" => phone_control::CREATE_TIME + Duration::from_secs(5),
+        "create" => control::CREATE_TIME + Duration::from_secs(5),
         _ => GERDR_TIME,
     };
     match gerdr_within(Some(&project), &request, time) {
@@ -588,11 +591,11 @@ fn gerdr(project: Option<&str>, request: &Value) -> Result<Value, String> {
 
 /// `gerdr`, given `time` to answer.
 fn gerdr_within(project: Option<&str>, request: &Value, time: Duration) -> Result<Value, String> {
-    let dir = phone_control::dir().ok_or("No runtime folder to find gerdr in")?;
+    let dir = control::dir().ok_or("No runtime folder to find gerdr in")?;
     let mut sockets: Vec<(std::time::SystemTime, std::path::PathBuf)> = std::fs::read_dir(&dir)
         .map_err(|e| format!("gerdr isn't running ({e})"))?
         .flatten()
-        .filter(|e| phone_control::is_socket_name(&e.file_name().to_string_lossy()))
+        .filter(|e| control::is_socket_name(&e.file_name().to_string_lossy()))
         .filter_map(|e| Some((e.metadata().ok()?.modified().ok()?, e.path())))
         .collect();
     sockets.sort_by_key(|s| std::cmp::Reverse(s.0));

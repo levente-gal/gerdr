@@ -323,7 +323,7 @@ pub struct Keep {
     /// Whether gerdr said that keeping apps running needs wprs.
     pub warned: bool,
     /// The phone view, as last looked at (see `phone_devices`).
-    pub phone: crate::phone_devices::Seen,
+    pub phone: crate::phone::devices::Seen,
 }
 
 /// Child processes and process groups gerdr started and must end.
@@ -440,12 +440,12 @@ pub struct Notices {
     /// away, on a host that can't tell.
     pub last_input: Option<Instant>,
     /// Sends notes to the phones (see `web_push`), started at the first.
-    pub pusher: Option<crate::web_push::Pusher>,
+    pub pusher: Option<crate::phone::web_push::Pusher>,
     /// When each note last went to the phones, by tag.
     pub pushed: HashMap<String, Instant>,
     /// Notes that came before the user counted as away, and when (see
     /// `push_phone`).
-    pub held: Vec<(crate::web_push::Note, Instant)>,
+    pub held: Vec<(crate::phone::web_push::Note, Instant)>,
     /// Brings the clipboard's text read for a paste back (see `clipboard`).
     pub paste: Option<channel::Sender<crate::sys::clipboard::Pasted>>,
     /// The text copied from one of gerdr's own text fields, while gerdr

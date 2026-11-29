@@ -851,8 +851,8 @@ mod tests {
             "src/chrome/agent_chat.rs",
             include_str!("../chrome/agent_chat.rs"),
         ),
-        ("src/phone.rs", include_str!("../phone.rs")),
-        ("src/phone_control.rs", include_str!("../phone_control.rs")),
+        ("src/phone.rs", include_str!("../phone/mod.rs")),
+        ("src/phone_control.rs", include_str!("../phone/control.rs")),
         (
             "assets/phone/app.js",
             include_str!("../../assets/phone/app.js"),

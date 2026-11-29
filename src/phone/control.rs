@@ -24,7 +24,7 @@ use crate::{
     Gerdr,
     features::PhoneAct,
     sys::host_idle,
-    web_push::{Note, Pusher},
+    phone::web_push::{Note, Pusher},
 };
 
 /// The most a request may take.
