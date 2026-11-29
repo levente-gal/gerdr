@@ -499,6 +499,16 @@ impl Gerdr {
         })
     }
 
+    /// Why `stage`'s agent of feature `slug` can't be told its prompt now:
+    /// `checks_refusal`, except for a fix plan, which reads the code and
+    /// changes none (`plan_verify_fixes_early`).
+    pub(crate) fn prompt_refusal(&self, project: &str, slug: &str, stage: Stage) -> Option<String> {
+        let plans = stage == Stage::Build
+            && (self.feature(project, slug)?.fix_round.as_ref())
+                .is_some_and(|r| r.phase == feature::fix_round::FixPhase::Planning);
+        self.checks_refusal(project, slug).filter(|_| !plans)
+    }
+
     /// The user asks to set feature `slug` up again: it copies what is
     /// missing and runs the commands. It says so when it can't start.
     pub(crate) fn set_up_again(&mut self, project: &str, slug: &str) {
@@ -1245,6 +1255,7 @@ impl Gerdr {
         // A run on older code goes again: that one will say.
         if !outdated(feature, &evidence) {
             feature::fix_round::verify_ended(&mut feature.verify_fixes, n, &evidence);
+            feature.verify_failed.extend(failures.iter().cloned());
         }
         // A round asked while it ran keeps what it failed in the end.
         let ran = feature.verify.clone().unwrap_or_default();

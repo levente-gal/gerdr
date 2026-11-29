@@ -1050,6 +1050,10 @@ pub struct Feature {
     /// page says of them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub verify_fixes: Vec<fix_round::VerifyFix>,
+    /// What each failed Verify run failed on, oldest first: what its record
+    /// says. A run again replaces `verify`, so they are kept here.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub verify_failed: Vec<String>,
     /// Which stage sent each fix round, by its number: what Build's page
     /// calls its list. Round numbers go on across a start over, so they stay.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -1372,6 +1376,7 @@ impl Feature {
         // Their runs' numbers start again with Verify's record.
         if stage <= Stage::Verify {
             self.verify_fixes.clear();
+            self.verify_failed.clear();
         }
         // The comments went with the review that made them.
         if stage <= Stage::CodeReview {
@@ -2321,6 +2326,7 @@ pub(crate) mod tests {
             fix_round: None,
             last_fix_round: None,
             verify_fixes: Vec::new(),
+            verify_failed: Vec::new(),
             fix_asked: Default::default(),
             comment_fixes: Vec::new(),
             ran_once: Default::default(),
@@ -2431,6 +2437,7 @@ pub(crate) mod tests {
             fix_round: None,
             last_fix_round: None,
             verify_fixes: Vec::new(),
+            verify_failed: Vec::new(),
             fix_asked: Default::default(),
             comment_fixes: Vec::new(),
             ran_once: Default::default(),
