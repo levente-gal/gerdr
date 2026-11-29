@@ -805,7 +805,6 @@ impl Gerdr {
     }
 }
 
-
 /// Its glue to the popup router (see `crate::overlay::Popup`).
 pub(crate) struct MenuPopup;
 
@@ -824,8 +823,59 @@ impl crate::overlay::Popup for MenuPopup {
         }
     }
 
-    fn is_open(&self, g: &crate::Gerdr) -> bool {
+    fn is_open(&self, g: &Gerdr) -> bool {
         g.overlays.context_menu.is_some()
+    }
+
+    /// A press anywhere while the menu is open goes to it: off it, it
+    /// closes the menu.
+    fn covers(&self, _g: &Gerdr, _pos: Point<f64, Logical>) -> bool {
+        true
+    }
+
+    fn press(&self, g: &mut Gerdr, pos: Point<f64, Logical>, _button: u32) {
+        g.menu_press(pos);
+    }
+
+    fn control_at(&self, g: &Gerdr, pos: Point<f64, Logical>) -> bool {
+        (g.overlays.context_menu.as_ref()).is_some_and(|menu| menu.item_at(pos).is_some())
+    }
+
+    fn hover(
+        &self,
+        g: &mut Gerdr,
+        pos: Point<f64, Logical>,
+    ) -> Option<crate::ui::tooltip::Tooltip> {
+        if let Some(menu) = g.overlays.context_menu.as_mut() {
+            menu.motion(pos);
+        }
+        None
+    }
+
+    /// The wheel over the menu leaves it be; off it, the wheel closes it,
+    /// as a press outside would, and scrolls nothing.
+    fn scroll(&self, g: &mut Gerdr, _motion: Option<crate::ui::scroll::Motion>) {
+        let pos = g.mouse.pos;
+        let over_menu = (g.overlays.context_menu.as_ref())
+            .is_some_and(|menu| menu.layout().0.to_f64().contains(pos));
+        if !over_menu {
+            g.close_menu();
+        }
+    }
+
+    fn key(
+        &self,
+        g: &mut Gerdr,
+        _mods: &smithay::input::keyboard::ModifiersState,
+        sym: Keysym,
+        _typed: Keysym,
+    ) -> Option<crate::overlay::Later> {
+        g.menu_key(sym);
+        None
+    }
+
+    fn close(&self, g: &mut Gerdr) {
+        g.close_menu();
     }
 }
 
