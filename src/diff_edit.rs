@@ -7,7 +7,7 @@
 use std::path::{Path, PathBuf};
 
 use crate::diff::{self, FileDiff, LineKind};
-use crate::find;
+use crate::text::find;
 
 /// A place in a file: a line, by `diff::Line::number` (from 1), and a
 /// char of it as the diff shows it, tabs as four spaces.

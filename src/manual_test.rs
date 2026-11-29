@@ -124,12 +124,12 @@ pub struct Row {
 
 impl Row {
     /// Whether it says `query` anywhere the page shows: its id, title,
-    /// steps or note, as `crate::find` finds it (any case for one in lower
+    /// steps or note, as `crate::text::find` finds it (any case for one in lower
     /// case; a `whole` word only as a word of its own).
     pub fn says(&self, query: &str, whole: bool) -> bool {
         [&self.id, &self.title, &self.text, &self.note]
             .iter()
-            .any(|t| !crate::find::find(t, query, whole).is_empty())
+            .any(|t| !crate::text::find::find(t, query, whole).is_empty())
     }
 }
 
@@ -150,7 +150,7 @@ pub struct Search {
 }
 
 impl Search {
-    /// What it looks for, as typed (see `crate::find`); empty for nothing.
+    /// What it looks for, as typed (see `crate::text::find`); empty for nothing.
     pub fn needle(&self) -> String {
         self.query.trim().to_owned()
     }

@@ -31,7 +31,7 @@ use crate::{
     herdr::{self, AgentInfo, AgentStatus, Herdr, WorkspaceInfo},
     inbox_sources,
     integrations::{self, ModelSwitch},
-    md_preview, phone_control, phone_devices,
+    text::markdown_html, phone_control, phone_devices,
     projects::{self, Project, WorkspaceRecord},
     stats_panel::chat_and_screen,
     web_push,
@@ -1416,7 +1416,7 @@ fn add_files(page: &mut Value, dir: &Path, waits: bool) {
             .then(|| std::fs::read_to_string(dir.join(name)).ok())
             .flatten();
         match text {
-            Some(text) => s["html"] = md_preview::render(&text).into(),
+            Some(text) => s["html"] = markdown_html::render(&text).into(),
             None => s["error"] = format!("Couldn't read {name}").into(),
         }
     };
@@ -1491,9 +1491,9 @@ fn doc(project: &str, slug: &str, name: &str) -> Reply {
     };
     match std::fs::read_to_string(store::dir(None, &project.id, slug).join(name)) {
         Ok(text) if name == setup::LOG => {
-            Reply::json(&json!({ "html": md_preview::render(&log_block(&text)) }))
+            Reply::json(&json!({ "html": markdown_html::render(&log_block(&text)) }))
         }
-        Ok(text) => Reply::json(&json!({ "html": md_preview::render(&text) })),
+        Ok(text) => Reply::json(&json!({ "html": markdown_html::render(&text) })),
         Err(err) => Reply::error(404, &format!("Couldn't read {name}: {err}")),
     }
 }
@@ -1592,7 +1592,7 @@ fn chat_json(items: &[Item]) -> Vec<Value> {
         match item {
             Item::User { id, text, .. } => json!({ "kind": "user", "id": id, "text": text }),
             Item::Assistant { id, blocks, .. } => json!({ "kind": "assistant", "id": id,
-                "html": md_preview::render(&crate::chat::blocks_markdown(blocks)) }),
+                "html": markdown_html::render(&crate::chat::blocks_markdown(blocks)) }),
             Item::Thinking { id, text } => {
                 json!({ "kind": "thinking", "id": id, "text": text_end(text, OUT_CHARS).0 })
             }
@@ -1630,7 +1630,7 @@ fn chat_json(items: &[Item]) -> Vec<Value> {
                 output,
                 ..
             } => json!({ "kind": "plan", "id": id,
-                "path": path, "html": md_preview::render(text), "done": output.is_some() }),
+                "path": path, "html": markdown_html::render(text), "done": output.is_some() }),
             Item::Subagent {
                 id,
                 title,

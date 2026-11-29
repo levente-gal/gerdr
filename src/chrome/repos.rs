@@ -6204,8 +6204,8 @@ mod tests {
             number: 1,
             old: 1,
             words: words.to_vec(),
-            syntax: crate::syntax::lang("x.rs")
-                .map(|lang| crate::syntax::highlight(lang, text, &mut Default::default()))
+            syntax: crate::text::syntax::lang("x.rs")
+                .map(|lang| crate::text::syntax::highlight(lang, text, &mut Default::default()))
                 .unwrap_or_default(),
         })
     }

@@ -424,7 +424,7 @@ mod tests {
     use crate::{
         chat::{DiffLine, DiffSide},
         integrations::common::build::MAX_LINES,
-        md_blocks,
+        text::markdown,
     };
 
     /// A reader of Claude fed `lines`, one JSON value a line.
@@ -538,7 +538,7 @@ mod tests {
             panic!()
         };
         assert_eq!(id, "a1.0");
-        assert_eq!(**blocks, md_blocks::blocks("First part.\n\nSecond part."));
+        assert_eq!(**blocks, markdown::blocks("First part.\n\nSecond part."));
         assert_eq!(items[2].id(), "a3.0");
     }
 
@@ -575,7 +575,7 @@ mod tests {
         let Item::Assistant { blocks, .. } = &items[0] else {
             panic!("{items:?}")
         };
-        assert_eq!(**blocks, md_blocks::blocks("Reading the tail first."));
+        assert_eq!(**blocks, markdown::blocks("Reading the tail first."));
     }
 
     #[test]
@@ -681,7 +681,7 @@ mod tests {
             panic!("{:?}", items[0])
         };
         assert_eq!(path.as_deref(), Some(file));
-        assert_eq!(**blocks, md_blocks::blocks(plan));
+        assert_eq!(**blocks, markdown::blocks(plan));
         assert_eq!(output.as_ref().map(|o| o.text.as_str()), Some("written"));
         assert!(matches!(&items[1], Item::Tool { name, .. } if name == "ExitPlanMode"));
         // Handed over, it names its file.

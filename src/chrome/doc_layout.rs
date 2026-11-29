@@ -1,7 +1,7 @@
 //! A markdown file's blocks (`md_blocks`) laid out in a column and painted:
 //! the copy of a stage's file on its feature page. What is laid out is
 //! pieces from `(0, 0)`, kept for a width (`laid_out`), so a page can put
-//! them where it will. Runs of a line (`md_blocks::Inline`) are set in
+//! them where it will. Runs of a line (`markdown::Inline`) are set in
 //! their own face: bold in bold, italic slanted, code in the monospace
 //! font, a link in the accent, struck through with a line through it.
 
@@ -18,8 +18,8 @@ use smithay::utils::{Logical, Point, Rectangle};
 use super::features::{Font, Ink, StageMark, body_line, small_line, stage_dot, width_of};
 use super::glyphs::{self, Face};
 use super::{ButtonStyle, Canvas, Painter, Palette, Rect, Rgb, band, check, icon_sdf, rect_px};
-use crate::md_blocks::{Alert, Align, DocBlock, Inline, ItemMark, Styled, spans};
-use crate::syntax::{Kind, Spans};
+use crate::text::markdown::{Alert, Align, DocBlock, Inline, ItemMark, Styled, spans};
+use crate::text::syntax::{Kind, Spans};
 
 /// A file's blocks: the room above a block, its list items' indent and
 /// gutter, a quote's indent and bar, a code block's inner room, and how
@@ -1228,7 +1228,7 @@ mod tests {
 
     /// Markdown `md`'s paragraph broken into lines `width` wide by `chars`.
     fn styled_lines(md: &str, width: i32) -> Vec<Styled> {
-        let Some(DocBlock::Para(text)) = crate::md_blocks::blocks(md).into_iter().next() else {
+        let Some(DocBlock::Para(text)) = crate::text::markdown::blocks(md).into_iter().next() else {
             panic!("a paragraph");
         };
         doc_lines(&text, width, chars)
@@ -1335,7 +1335,7 @@ mod tests {
         let url = || Inline::Link("https://x.y".into());
         let text = "go **there** now";
         let Some(DocBlock::Para(line)) =
-            crate::md_blocks::blocks("go [**there**](https://x.y) now")
+            crate::text::markdown::blocks("go [**there**](https://x.y) now")
                 .into_iter()
                 .next()
         else {
@@ -1394,7 +1394,7 @@ mod tests {
     /// paint thread would have.
     #[test]
     fn the_worker_lays_a_file_out_as_here() {
-        let blocks = Arc::new(crate::md_blocks::blocks("# Head\n\nsome words, *more*\n"));
+        let blocks = Arc::new(crate::text::markdown::blocks("# Head\n\nsome words, *more*\n"));
         let started = std::time::Instant::now();
         let laid = loop {
             // Asked again if another test changed the text size meanwhile.
@@ -1501,7 +1501,7 @@ mod tests {
 
     /// The texts `md` lays out at `w`: where each is, and what it says.
     fn texts_of(md: &str, w: i32) -> Vec<(Rect, String)> {
-        let (pieces, _) = stack_of(&crate::md_blocks::blocks(md), w);
+        let (pieces, _) = stack_of(&crate::text::markdown::blocks(md), w);
         (pieces.into_iter())
             .filter_map(|(r, p)| match p {
                 DocPiece::Text { text, .. } => Some((r, text)),
@@ -1528,7 +1528,7 @@ mod tests {
     #[test]
     fn blocks_in_a_quote_or_a_list_item_sit_inside_it() {
         let (pieces, _) = stack_of(
-            &crate::md_blocks::blocks("> ```\n> ls\n> ```\n\n- Run:\n\n  ```\n  ls\n  ```\n"),
+            &crate::text::markdown::blocks("> ```\n> ls\n> ```\n\n- Run:\n\n  ```\n  ls\n  ```\n"),
             400,
         );
         let codes: Vec<Rect> = (pieces.iter())
@@ -1548,7 +1548,7 @@ mod tests {
 
     #[test]
     fn an_alert_has_its_title_and_its_colours_bar() {
-        let (pieces, _) = stack_of(&crate::md_blocks::blocks("> [!CAUTION]\n> Hot.\n"), 400);
+        let (pieces, _) = stack_of(&crate::text::markdown::blocks("> [!CAUTION]\n> Hot.\n"), 400);
         assert!((pieces.iter()).any(|(_, p)| *p == DocPiece::QuoteBar(Some(Alert::Caution))));
         let words: Vec<_> = (pieces.iter())
             .filter_map(|(_, p)| match p {
@@ -1563,7 +1563,7 @@ mod tests {
             words,
             [("Caution", Ink::Text, true), ("Hot.", Ink::Text, false)]
         );
-        let (pieces, _) = stack_of(&crate::md_blocks::blocks("> Said.\n"), 400);
+        let (pieces, _) = stack_of(&crate::text::markdown::blocks("> Said.\n"), 400);
         assert!((pieces.iter()).any(|(_, p)| matches!(
             p,
             DocPiece::Text {
@@ -1576,7 +1576,7 @@ mod tests {
     #[test]
     fn headings_step_down_in_size() {
         let fonts: Vec<(Font, bool)> = (stack_of(
-            &crate::md_blocks::blocks("# a\n## b\n### c\n#### d\n##### e\n###### f\n"),
+            &crate::text::markdown::blocks("# a\n## b\n### c\n#### d\n##### e\n###### f\n"),
             400,
         )
         .0
@@ -1609,7 +1609,7 @@ mod tests {
             path.display(),
             svg.display()
         );
-        let (pieces, h) = stack_of(&crate::md_blocks::blocks(&md), 400);
+        let (pieces, h) = stack_of(&crate::text::markdown::blocks(&md), 400);
         let images: Vec<_> = (pieces.iter())
             .filter(|(_, p)| matches!(p, DocPiece::Image(_)))
             .map(|(r, _)| (r.size.w, r.size.h))

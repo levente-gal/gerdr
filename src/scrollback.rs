@@ -34,7 +34,7 @@ use smithay::{
 
 use crate::{
     chrome::{self, ScrollbackHit, SearchBar, SearchPart},
-    find,
+    text::find,
     key_table::{self, Binding, alias},
     scroll::{Bounds, Motion, Scroll},
     text_field::{Edit, TextField},

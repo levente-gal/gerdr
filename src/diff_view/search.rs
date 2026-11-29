@@ -14,7 +14,7 @@ use smithay::input::keyboard::{Keysym, ModifiersState};
 use super::{Ctx, DiffRow, DiffView, Keys, Outcome, copy_key, move_to};
 use crate::{
     chrome::{self, SearchBar, SearchPart},
-    find,
+    text::find,
     text_field::{Edit, TextField},
 };
 

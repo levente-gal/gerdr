@@ -326,7 +326,7 @@ impl Gerdr {
             } => {
                 let asked = self.phone_ask(&pane).map(|a| {
                     // A plan reads as its markdown, rendered here.
-                    let plan = a.plan.then(|| crate::md_preview::render(&a.input));
+                    let plan = a.plan.then(|| crate::text::markdown_html::render(&a.input));
                     json!({
                         "ask": a.ask, "tool": a.tool, "gist": a.gist, "input": a.input,
                         "questions": a.questions, "plan": plan,

@@ -43,7 +43,7 @@ use crate::{
     herdr::{AgentInfo, AgentSession, AgentStatus, Herdr, ProcessInfo},
     integrations::{ModelSwitch, PickedFor, caps},
     key_table::{self, Binding},
-    md_blocks::{DocBlock, ItemMark, Styled},
+    text::markdown::{DocBlock, ItemMark, Styled},
     prepare::{self, Step},
     scroll::{Bounds, Motion, NOTCH_PX, Scroll},
     text_field::{self, TextField},
@@ -2288,7 +2288,7 @@ impl Gerdr {
             .unwrap_or_default();
         (sides.iter())
             .map(|side| {
-                let html = crate::md_preview::render(&btw::answer_md(&side.lines));
+                let html = crate::text::markdown_html::render(&btw::answer_md(&side.lines));
                 let mut entry = serde_json::to_value(&side.state).unwrap_or_default();
                 entry["question"] = side.question.clone().into();
                 entry["html"] = html.into();
@@ -3015,7 +3015,7 @@ impl Gerdr {
             return self.open_page(self.active_workspace, url);
         }
         let cwd = self.chat_agent(pane_id).and_then(|a| a.cwd.clone());
-        if let Some(file) = crate::md_blocks::file_target(&url, cwd.as_deref()) {
+        if let Some(file) = crate::text::markdown::file_target(&url, cwd.as_deref()) {
             self.open_linked_file(file);
         }
     }
@@ -4022,13 +4022,13 @@ mod tests {
         let said = Item::Assistant {
             id: "a".into(),
             at: None,
-            blocks: Arc::new(crate::md_blocks::blocks("# Done\n\nIt **works**.\n\n- one")),
+            blocks: Arc::new(crate::text::markdown::blocks("# Done\n\nIt **works**.\n\n- one")),
         };
         assert_eq!(item_text(&said), "# Done\n\nIt works.\n\n- one");
         let table = Item::Assistant {
             id: "t".into(),
             at: None,
-            blocks: Arc::new(crate::md_blocks::blocks("| a | b |\n|---|---|\n| 1 | 2 |")),
+            blocks: Arc::new(crate::text::markdown::blocks("| a | b |\n|---|---|\n| 1 | 2 |")),
         };
         assert_eq!(item_text(&table), "| a | b |\n| --- | --- |\n| 1 | 2 |");
     }

@@ -49,7 +49,7 @@ use crate::{
     agents::AgentKey,
     chrome::{self, InboxCompose, InboxDetailView, InboxHit, InboxLine, InboxRow, InboxView},
     ci::CiState,
-    config, fuzzy,
+    config, text::fuzzy,
     herdr::AgentStatus,
     inbox_store::{InboxFile, TodoId, Triage},
     issues::{IssueSource, IssuesRead, IssuesState, TicketRepo},

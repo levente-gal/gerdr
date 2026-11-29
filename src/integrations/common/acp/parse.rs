@@ -14,7 +14,7 @@ use crate::{
             Builder, INTERRUPTED, arg_gist, cap, capped, change, input_text, plan_item,
         },
     },
-    md_blocks,
+    text::markdown,
 };
 
 /// What a reader of the host's log keeps of its own.
@@ -39,7 +39,7 @@ impl Parser for AcpLog {
             self.set(b, Item::User { id, at, text });
         } else if let Some(more) = line["say"].as_str() {
             let text = self.text(&id, more);
-            let blocks = Arc::new(md_blocks::blocks(&text));
+            let blocks = Arc::new(markdown::blocks(&text));
             self.set(b, Item::Assistant { id, at, blocks });
         } else if let Some(more) = line["think"].as_str() {
             let text = self.text(&id, more).trim().to_owned();
@@ -230,7 +230,7 @@ mod tests {
         let Item::Assistant { blocks, .. } = &items[1] else {
             panic!("{:?}", items[1])
         };
-        assert_eq!(*blocks, Arc::new(md_blocks::blocks("I'll make it.")));
+        assert_eq!(*blocks, Arc::new(markdown::blocks("I'll make it.")));
         let Item::Tool {
             name, gist, output, ..
         } = &items[2]

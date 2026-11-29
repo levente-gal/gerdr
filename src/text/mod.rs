@@ -1,5 +1,13 @@
 //! Small text helpers for what programs print.
 
+pub(crate) mod doc_page;
+pub(crate) mod find;
+pub(crate) mod fuzzy;
+pub(crate) mod highlight;
+pub(crate) mod markdown;
+pub(crate) mod markdown_html;
+pub(crate) mod syntax;
+
 /// The last line of `text` with something on it, trimmed.
 pub fn last_line(text: &str) -> Option<&str> {
     text.lines().map(str::trim).rfind(|line| !line.is_empty())

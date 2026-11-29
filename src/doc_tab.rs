@@ -36,7 +36,7 @@ use crate::{
         self, DOCK_MIN_WIDTH, DOCK_SHARE_MAX, DOCK_SHARE_MIN, DetailView, DocPageHit, DocPageView,
         ModeSwitch, Rect, ReposButton, ReposView,
     },
-    doc_page::{self, DocPage},
+    text::doc_page::{self, DocPage},
     doc_review::{self, DocFile, Failed},
     review::{self, Review},
     scroll::Motion,
@@ -918,7 +918,7 @@ impl Gerdr {
         if crate::is_web_link(&url) {
             return self.open_page(self.active_workspace, url);
         }
-        if let Some(file) = crate::md_blocks::file_target(&url, None) {
+        if let Some(file) = crate::text::markdown::file_target(&url, None) {
             self.open_linked_file(file);
         }
     }

@@ -46,7 +46,7 @@ use crate::{
         source::NOT_YET,
     },
     herdr::AgentStatus,
-    md_blocks::DocBlock,
+    text::markdown::DocBlock,
     text_field::Line,
 };
 
@@ -851,7 +851,7 @@ fn plan_blocks(md: &str) -> Arc<Vec<DocBlock>> {
         match kept.as_ref().filter(|(said, _)| said == md) {
             Some((_, blocks)) => blocks.clone(),
             None => {
-                let blocks = Arc::new(crate::md_blocks::blocks(md));
+                let blocks = Arc::new(crate::text::markdown::blocks(md));
                 *kept = Some((md.to_owned(), blocks.clone()));
                 blocks
             }
@@ -2448,7 +2448,7 @@ impl Laid {
         let lines: Vec<String> = (text.lines().take(cut))
             .map(|line| line.replace('\t', "    "))
             .collect();
-        let (pieces, _) = doc_layout::stack_of(&[crate::md_blocks::code_block(None, lines)], w);
+        let (pieces, _) = doc_layout::stack_of(&[crate::text::markdown::code_block(None, lines)], w);
         let top = self.below();
         self.doc(pieces, (x, top));
         let n = text.lines().count();
@@ -3439,7 +3439,7 @@ pub(super) mod tests {
             Item::Assistant {
                 id: "a1".into(),
                 at: None,
-                blocks: Arc::new(crate::md_blocks::blocks(
+                blocks: Arc::new(crate::text::markdown::blocks(
                     "I'll read the client first, then wrap `send` in a **retry**.",
                 )),
             },
@@ -3491,7 +3491,7 @@ pub(super) mod tests {
             Item::Assistant {
                 id: "a2".into(),
                 at: None,
-                blocks: Arc::new(crate::md_blocks::blocks(
+                blocks: Arc::new(crate::text::markdown::blocks(
                     "Done. Retries 3 times with **backoff**:\n\n- 100 ms\n- 200 ms\n- 400 ms",
                 )),
             },
@@ -4104,7 +4104,7 @@ pub(super) mod tests {
         v.items = Arc::new(vec![Item::Assistant {
             id: "said".into(),
             at: None,
-            blocks: Arc::new(crate::md_blocks::blocks(md)),
+            blocks: Arc::new(crate::text::markdown::blocks(md)),
         }]);
         v.top = f64::MAX;
         v.status = AgentStatus::Idle;
@@ -4155,7 +4155,7 @@ pub(super) mod tests {
         v.items = Arc::new(vec![Item::Assistant {
             id: "said".into(),
             at: None,
-            blocks: Arc::new(crate::md_blocks::blocks(&md)),
+            blocks: Arc::new(crate::text::markdown::blocks(&md)),
         }]);
         v.top = 0.0;
         v.status = AgentStatus::Idle;
@@ -4200,7 +4200,7 @@ pub(super) mod tests {
         v.items = Arc::new(vec![Item::Assistant {
             id: "said".into(),
             at: None,
-            blocks: Arc::new(crate::md_blocks::blocks(md)),
+            blocks: Arc::new(crate::text::markdown::blocks(md)),
         }]);
         v.top = f64::MAX;
         v.status = AgentStatus::Idle;
@@ -4313,7 +4313,7 @@ pub(super) mod tests {
         let plan = Item::Plan {
             id: "plan".into(),
             path: None,
-            blocks: Arc::new(crate::md_blocks::blocks(&text)),
+            blocks: Arc::new(crate::text::markdown::blocks(&text)),
             text,
             output: None,
         };
@@ -4330,7 +4330,7 @@ pub(super) mod tests {
         let plan = Item::Plan {
             id: "plan".into(),
             path: Some("/h/.claude/plans/x.md".into()),
-            blocks: Arc::new(crate::md_blocks::blocks(&text)),
+            blocks: Arc::new(crate::text::markdown::blocks(&text)),
             text,
             output: None,
         };
@@ -4395,7 +4395,7 @@ pub(super) mod tests {
         let short = Item::Plan {
             id: "s".into(),
             path: None,
-            blocks: Arc::new(crate::md_blocks::blocks("- one\n")),
+            blocks: Arc::new(crate::text::markdown::blocks("- one\n")),
             text: "- one\n".into(),
             output: None,
         };
@@ -4476,7 +4476,7 @@ pub(super) mod tests {
             Item::Assistant {
                 id: "s1".into(),
                 at: None,
-                blocks: Arc::new(crate::md_blocks::blocks("Looking.")),
+                blocks: Arc::new(crate::text::markdown::blocks("Looking.")),
             },
             Item::Tool {
                 id: "st1".into(),

@@ -676,7 +676,7 @@ mod tests {
             Item::Assistant { blocks, .. } => blocks.clone(),
             other => panic!("{other:?}"),
         };
-        assert_eq!(*words(0), crate::md_blocks::blocks("Here it is."));
+        assert_eq!(*words(0), crate::text::markdown::blocks("Here it is."));
         let Item::Plan { id, text, path, .. } = &items[1] else {
             panic!("{items:?}")
         };
@@ -684,7 +684,7 @@ mod tests {
             (id.as_str(), text.as_str(), path),
             ("m1:plan", "# Retry\n\n- wait", &None)
         );
-        assert_eq!(*words(2), crate::md_blocks::blocks("Say go."));
+        assert_eq!(*words(2), crate::text::markdown::blocks("Say go."));
         assert_eq!(items.len(), 3);
     }
 
@@ -718,7 +718,7 @@ mod tests {
             (id.as_str(), *at),
             ("m1", iso_ms("2026-01-02T03:04:04.000Z"))
         );
-        assert_eq!(**blocks, crate::md_blocks::blocks("Done."));
+        assert_eq!(**blocks, crate::text::markdown::blocks("Done."));
         assert_eq!(items.len(), 2, "{items:?}");
     }
 

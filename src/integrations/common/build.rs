@@ -8,7 +8,7 @@ use serde_json::Value;
 
 use crate::{
     chat::{DiffLine, DiffSide, Item, ToolOut, parse::Reader},
-    md_blocks,
+    text::markdown,
     stats_panel::tool_gist,
 };
 
@@ -131,10 +131,10 @@ impl Builder {
         {
             md.push_str("\n\n");
             md.push_str(text);
-            *blocks = Arc::new(md_blocks::blocks(md));
+            *blocks = Arc::new(markdown::blocks(md));
             return;
         }
-        let blocks = Arc::new(md_blocks::blocks(text));
+        let blocks = Arc::new(markdown::blocks(text));
         self.push(Item::Assistant { id, at, blocks });
         self.answer = Some((message.to_owned(), text.to_owned()));
     }
@@ -238,7 +238,7 @@ pub fn plan_item(id: String, path: Option<String>, text: &str) -> Item {
         id,
         path,
         text: text.to_owned(),
-        blocks: Arc::new(md_blocks::blocks(text)),
+        blocks: Arc::new(markdown::blocks(text)),
         output: None,
     }
 }

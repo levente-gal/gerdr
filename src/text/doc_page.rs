@@ -1,5 +1,5 @@
 //! A markdown file's page in its tab (`doc_tab`), painted by gerdr
-//! (`chrome::doc_page`): its blocks (`md_blocks::lined`) in a column,
+//! (`chrome::doc_page`): its blocks (`markdown::lined`) in a column,
 //! across the tab in Preview or beside its review in Split. Each block
 //! knows the lines of the file it comes from, so the page marks the block
 //! the review's caret is in and those with comments, a click on a block
@@ -19,8 +19,8 @@ use std::{
 };
 
 use crate::{
-    md_blocks::{self, DocBlock, Lines},
-    md_preview::FILE_MAX,
+    text::markdown::{self, DocBlock, Lines},
+    text::markdown_html::FILE_MAX,
     scroll::{Bounds, Motion, NOTCH_PX, Scroll},
 };
 
@@ -60,8 +60,8 @@ impl DocPage {
                 (vec![DocBlock::Note(TOO_BIG.into())], vec![])
             }
             Ok(text) => match dir {
-                Some(dir) => md_blocks::lined_in(text, dir),
-                None => md_blocks::lined(text),
+                Some(dir) => markdown::lined_in(text, dir),
+                None => markdown::lined(text),
             },
             Err(why) => (vec![DocBlock::Note(why.to_owned())], vec![]),
         };

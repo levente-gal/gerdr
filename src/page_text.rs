@@ -352,7 +352,7 @@ impl Gerdr {
         match url {
             Some(url) if crate::is_web_link(&url) => self.open_feature_page(&project, &slug, url),
             Some(url) => {
-                if let Some(file) = crate::md_blocks::file_target(&url, None) {
+                if let Some(file) = crate::text::markdown::file_target(&url, None) {
                     self.open_linked_file(file);
                 }
             }
@@ -440,7 +440,7 @@ impl Gerdr {
             _ => pointer.and_then(|pos| {
                 let at = layout.text_at(&view, pos.to_i32_round(), false)?;
                 let text = layout.line_text(at.line)?;
-                let word = crate::find::word_at(text, at.ch)?;
+                let word = crate::text::find::word_at(text, at.ch)?;
                 let query: String = text.chars().skip(word.start).take(word.len()).collect();
                 let spot = TextSpot {
                     line: at.line,

@@ -30,7 +30,7 @@ use crate::{
         self, FormField, FormView, MenuEntry, MenuHit, ProjectMenuView, ProjectRow, RowButton,
         SettingsField, SettingsView,
     },
-    fuzzy, home_dir, hooks,
+    text::fuzzy, home_dir, hooks,
     input::Overlay,
     key_table::{self, Binding, alias},
     sys::paths::{display, tilde},

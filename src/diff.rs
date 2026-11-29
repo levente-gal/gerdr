@@ -5,7 +5,7 @@
 
 use std::ops::Range;
 
-use crate::{highlight, syntax::Spans};
+use crate::{text::highlight, text::syntax::Spans};
 
 /// How many lines of one file's diff the diff view shows until asked for
 /// them all.
@@ -733,7 +733,7 @@ mod tests {
 
     #[test]
     fn code_is_coloured_each_side_on_its_own() {
-        use crate::syntax::Kind;
+        use crate::text::syntax::Kind;
         let d = text(&[
             "diff --git a/x.rs b/x.rs",
             "--- a/x.rs",

@@ -34,7 +34,7 @@ use crate::text_field::Line;
 use crate::{
     agent_icons::AgentIcon,
     feature::{Stage, page::Stat},
-    md_blocks::{DocBlock, Inline, spans},
+    text::markdown::{DocBlock, Inline, spans},
 };
 use smithay::backend::renderer::element::memory::MemoryRenderBuffer;
 use smithay::utils::{Logical, Point, Rectangle, Size};
@@ -1237,7 +1237,7 @@ pub struct SheetRow {
     pub steps: Vec<(&'static str, String)>,
     /// The search hides it.
     pub hidden: bool,
-    /// What the search looks for, as typed (see `crate::find`), tinted
+    /// What the search looks for, as typed (see `crate::text::find`), tinted
     /// where it shows; empty for none.
     pub needle: String,
     /// It looks for `needle` only as a word of its own (vim's `*`).
@@ -2301,10 +2301,10 @@ const TOOLBAR_PADDING: i32 = 10;
 /// as the scrollback viewer's selection.
 const PICKED_TINT: f32 = 0.35;
 
-/// Where `text` says `needle` (see `crate::find`), by char, for
+/// Where `text` says `needle` (see `crate::text::find`), by char, for
 /// `found_tints`.
 fn found_ranges(text: &str, needle: &str, whole: bool) -> Vec<(std::ops::Range<usize>, bool)> {
-    (crate::find::find(text, needle, whole).into_iter())
+    (crate::text::find::find(text, needle, whole).into_iter())
         .map(|r| (r, false))
         .collect()
 }
@@ -2312,7 +2312,7 @@ fn found_ranges(text: &str, needle: &str, whole: bool) -> Vec<(std::ops::Range<u
 /// A line of `text`, tinted where it says what `sheet` looks for.
 fn found_piece(text: String, font: Font, ink: Ink, bold: bool, sheet: &SheetRow) -> Piece {
     let says = !sheet.needle.is_empty()
-        && !crate::find::find(&text, &sheet.needle, sheet.whole).is_empty();
+        && !crate::text::find::find(&text, &sheet.needle, sheet.whole).is_empty();
     match says {
         true => Piece::Found {
             text,
@@ -2527,7 +2527,7 @@ pub(super) enum Piece {
     Shot(usize, usize),
     /// The × in its corner deleting it (painted over it).
     ShotDelete(usize, usize),
-    /// A line of text, the places saying `needle` (see `crate::find`)
+    /// A line of text, the places saying `needle` (see `crate::text::find`)
     /// tinted, the `current`th of them more: the match gone to.
     Found {
         text: String,
@@ -5482,7 +5482,7 @@ fn mark_page(
             ..
         } = &mut piece
         {
-            for (n, range) in crate::find::find(text, needle, *whole)
+            for (n, range) in crate::text::find::find(text, needle, *whole)
                 .into_iter()
                 .enumerate()
             {
@@ -5506,7 +5506,7 @@ fn mark_page(
     (out, texts, matches)
 }
 
-/// A line's runs, as `md_blocks::Styled` has them.
+/// A line's runs, as `markdown::Styled` has them.
 pub(super) type Runs = [(std::ops::Range<usize>, Inline)];
 
 /// A piece's line of text, its font, whether bold, its runs and whether
@@ -9986,7 +9986,7 @@ mod tests {
     fn a_code_blocks_copy_is_hit_for_its_lines() {
         let mut view = tab_view();
         view.page.sections.clear();
-        let blocks = crate::md_blocks::blocks("```sh\ncargo build\ncargo test\n```\n");
+        let blocks = crate::text::markdown::blocks("```sh\ncargo build\ncargo test\n```\n");
         let view = with_doc(view, blocks);
         let l = tab_at(&view, 1200);
         let (k, (r, _)) = (l.pieces[TabColumn::Page as usize].iter().enumerate())
@@ -10004,7 +10004,7 @@ mod tests {
     fn a_code_blocks_lines_select_as_text() {
         let mut view = tab_view();
         view.page.sections.clear();
-        let blocks = crate::md_blocks::blocks("```sh\ncargo build\ncargo test\n```\n");
+        let blocks = crate::text::markdown::blocks("```sh\ncargo build\ncargo test\n```\n");
         let mut view = with_doc(view, blocks);
         let l = tab_at(&view, 1200);
         let line = (0..l.texts.len())

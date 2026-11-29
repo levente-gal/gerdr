@@ -15,7 +15,7 @@ use syntect::{
     parsing::{ParseState, ScopeStack, ScopeStackOp, SyntaxReference, SyntaxSet},
 };
 
-use crate::syntax::{self, Kind, Spans};
+use crate::text::syntax::{self, Kind, Spans};
 
 /// How many lines one read (a diff's files, a chat's item) gives to
 /// syntect: about a quarter of a second's work. Those after go to the

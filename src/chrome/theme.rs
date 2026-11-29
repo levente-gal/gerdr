@@ -2,7 +2,7 @@
 
 use super::sidebar::contrast;
 use crate::herdr::AgentStatus;
-use crate::syntax::Kind;
+use crate::text::syntax::Kind;
 
 pub(super) type Rgb = [u8; 3];
 

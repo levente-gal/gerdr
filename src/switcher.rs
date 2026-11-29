@@ -49,7 +49,7 @@ use crate::{
     desktop,
     feature::Stage,
     feature_agents::ModelSlot,
-    fuzzy, git, home_dir,
+    text::fuzzy, git, home_dir,
     input::Overlay,
     integrations::{self, PickedFor},
     key_table::{self, Binding, alias},

@@ -30,7 +30,7 @@ use crate::{
     diff_edit::{FileEdit, Put, Register},
     feature::review_import::{Decision, FindingState},
     feature::review_items::{self, ItemOf},
-    find,
+    text::find,
     git::Change,
     key_table::{self, Binding},
     repos::{key, unpad},

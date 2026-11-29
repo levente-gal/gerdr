@@ -17,7 +17,7 @@ use crate::{
     ai_work::AgentKind,
     herdr::AgentSession,
     integrations::{self, SidePanel},
-    md_blocks::{self, DocBlock, Inline, Styled},
+    text::markdown::{self, DocBlock, Inline, Styled},
 };
 
 /// A side question and what came of it.
@@ -446,7 +446,7 @@ fn side_items(n: usize, side: &Side) -> Vec<Item> {
         DocBlock::Para(question),
     ];
     if !side.lines.is_empty() {
-        blocks.extend(md_blocks::blocks(&answer_md(&side.lines)));
+        blocks.extend(markdown::blocks(&answer_md(&side.lines)));
     }
     match &side.state {
         SideState::Asked | SideState::Answering if side.lines.is_empty() => {

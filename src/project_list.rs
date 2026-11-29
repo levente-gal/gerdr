@@ -9,7 +9,7 @@ use smithay::reexports::calloop::channel;
 use crate::{
     Gerdr,
     chrome::ProjectRow,
-    fuzzy, herdr,
+    text::fuzzy, herdr,
     scroll::{Bounds, Scroll},
 };
 

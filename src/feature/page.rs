@@ -20,8 +20,8 @@ use super::{
 use crate::git_ops::{self, Reach};
 use crate::{
     herdr::Herdr,
-    md_blocks::{self, DocBlock},
-    md_preview,
+    text::markdown::{self, DocBlock},
+    text::markdown_html,
 };
 
 /// How often the agent's tail is read while the feature tab shows.
@@ -172,13 +172,13 @@ const TOO_BIG: &str = "Too big to show here: use Review";
 /// `md_preview` wouldn't render either gets a note instead. Its relative
 /// links and images are to files in its folder.
 fn preview_of(path: &Path) -> Result<Vec<DocBlock>, std::io::Error> {
-    if std::fs::metadata(path)?.len() > md_preview::FILE_MAX {
+    if std::fs::metadata(path)?.len() > markdown_html::FILE_MAX {
         return Ok(vec![DocBlock::Note(TOO_BIG.to_owned())]);
     }
     let text = std::fs::read_to_string(path)?;
     Ok(match path.parent() {
-        Some(dir) => md_blocks::blocks_in(&text, dir),
-        None => md_blocks::blocks(&text),
+        Some(dir) => markdown::blocks_in(&text, dir),
+        None => markdown::blocks(&text),
     })
 }
 
@@ -766,7 +766,7 @@ mod tests {
     fn a_file_too_big_to_show_says_so_and_one_not_there_shows_nothing() {
         let dir = std::env::temp_dir().join(format!("gerdr-page-big-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let big = "word ".repeat(md_preview::FILE_MAX as usize / 5 + 1);
+        let big = "word ".repeat(markdown_html::FILE_MAX as usize / 5 + 1);
         std::fs::write(dir.join("brief.md"), big).unwrap();
         let docs = read_docs(&dir);
         std::fs::remove_dir_all(&dir).unwrap();
@@ -794,7 +794,7 @@ mod tests {
     #[test]
     fn a_read_keeps_the_previews_that_are_the_same() {
         let docs = |text: &str| Docs {
-            previews: BTreeMap::from([(Stage::Plan, Arc::new(md_blocks::blocks(text)))]),
+            previews: BTreeMap::from([(Stage::Plan, Arc::new(markdown::blocks(text)))]),
             ..Docs::default()
         };
         let old = docs("# Plan");

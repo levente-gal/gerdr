@@ -32,7 +32,7 @@ use crate::{
     chrome::{
         self, LineState, WorktreeButton, WorktreeEntry, WorktreeLine, WorktreesHit, WorktreesView,
     },
-    fuzzy,
+    text::fuzzy,
     git::{self, Untracked, Worktree},
     git_ops::Turn,
     input::Overlay,

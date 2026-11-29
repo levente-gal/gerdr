@@ -3566,8 +3566,8 @@ fn feature_tab_plan_ready() -> super::FeatureTabView {
 }
 
 /// A brief as a file's page shows it, every kind of block in it.
-fn doc_blocks() -> Vec<crate::md_blocks::DocBlock> {
-    use crate::md_blocks::{Align, DocBlock, ItemMark, Styled, blocks};
+fn doc_blocks() -> Vec<crate::text::markdown::DocBlock> {
+    use crate::text::markdown::{Align, DocBlock, ItemMark, Styled, blocks};
     // Markdown's words with their runs: bold, code and links.
     let styled = |md: &str| match blocks(md).remove(0) {
         DocBlock::Para(text) => text,
@@ -3627,7 +3627,7 @@ fn doc_blocks() -> Vec<crate::md_blocks::DocBlock> {
          1. Reset the tries:\n\n   ```sh\n   gerdr-auth reset a@b.c\n   ```\n",
     ))
     .chain([
-        crate::md_blocks::code_block(
+        crate::text::markdown::code_block(
             Some("rust"),
             vec![
                 "// Too many tries: wait.".into(),
@@ -5366,7 +5366,7 @@ fn feature_tab_review_fixes() -> super::FeatureTabView {
             ),
             PageSection::Doc {
                 name: "fix-plan.md".into(),
-                blocks: std::sync::Arc::new(crate::md_blocks::blocks(
+                blocks: std::sync::Arc::new(crate::text::markdown::blocks(
                     "## Fixes\n\n### C1: Rename the loop\n\nIts name hides that it retries.\n\n\
                      ### C2: Test the last attempt\n\nNothing checks the limit.\n",
                 )),
@@ -9102,7 +9102,7 @@ fn doc_pages() -> [(&'static str, super::DocPageView); 2] {
               signed in. See [the plan](plan.md#L3).\n\n- [x] A wrong password says so\n- [ ] Five \
               tries wait a minute\n\n```rust\nfn wait() -> Duration {\n    MINUTE\n}\n```\n\n> [!NOTE]\n> \
               Kept for a day.\n\n| Tries | Wait |\n|---|---|\n| 5 | 1 min |\n";
-    let blocks = Arc::new(crate::md_blocks::blocks(md));
+    let blocks = Arc::new(crate::text::markdown::blocks(md));
     let page = |w: i32, top: f64| super::DocPageView {
         rect: smithay::utils::Rectangle::from_size((w, 560).into()),
         blocks: blocks.clone(),
@@ -10169,7 +10169,7 @@ fn chat_view(i: usize) -> super::ChatView {
                 id: "plan".into(),
                 path: Some("/home/u/.claude/plans/retry-upload.md".into()),
                 text: text.into(),
-                blocks: std::sync::Arc::new(crate::md_blocks::blocks(text)),
+                blocks: std::sync::Arc::new(crate::text::markdown::blocks(text)),
                 output: None,
             });
             let mut unfolded = v.unfolded.clone();
@@ -10208,7 +10208,7 @@ fn chat_view(i: usize) -> super::ChatView {
             items.extend((0..6).map(|i| crate::chat::Item::Assistant {
                 id: format!("more{i}"),
                 at: None,
-                blocks: std::sync::Arc::new(crate::md_blocks::blocks(
+                blocks: std::sync::Arc::new(crate::text::markdown::blocks(
                     "The wait doubles from 100 ms and stops after three tries.",
                 )),
             }));
@@ -10275,7 +10275,7 @@ fn chat_view(i: usize) -> super::ChatView {
         }
         23 => {
             use crate::chat::Item;
-            use crate::md_blocks::DocBlock;
+            use crate::text::markdown::DocBlock;
             let row = |cells: &[&str]| cells.iter().map(|c| (*c).into()).collect();
             let small = DocBlock::Table {
                 align: Vec::new(),
@@ -10379,7 +10379,7 @@ fn chat_view(i: usize) -> super::ChatView {
             let said = |id: &str, text: &str| Item::Assistant {
                 id: id.into(),
                 at: None,
-                blocks: std::sync::Arc::new(crate::md_blocks::blocks(text)),
+                blocks: std::sync::Arc::new(crate::text::markdown::blocks(text)),
             };
             let edit = v.items.iter().find(|i| i.id() == "e1").cloned();
             let mut items = vec![

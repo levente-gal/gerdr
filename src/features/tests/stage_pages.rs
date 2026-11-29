@@ -1174,7 +1174,7 @@ fn a_written_plan_offers_review() {
 /// to read; a stage not reached shows none of it.
 #[test]
 fn a_stage_page_reads_its_file_last() {
-    use crate::md_blocks::DocBlock;
+    use crate::text::markdown::DocBlock;
     use std::sync::Arc;
     let blocks = Arc::new(vec![DocBlock::Para("why".into())]);
     let mut p = probe(None);

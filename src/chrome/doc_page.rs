@@ -1,4 +1,4 @@
-//! A markdown file's page in its tab (see `crate::doc_page`), painted in
+//! A markdown file's page in its tab (see `crate::text::doc_page`), painted in
 //! the place the tab's flat panel leaves it (`ReposLayout::page`): its
 //! blocks laid out by `doc_layout` in a column, scrolled; a bar left of the
 //! block its review's caret is in, and a dot further left of each block
@@ -14,7 +14,7 @@ use smithay::{
 use super::doc_layout::{self, DocPiece};
 use super::features::body_line;
 use super::{Canvas, Painter, Palette, Rect, physical};
-use crate::md_blocks::DocBlock;
+use crate::text::markdown::DocBlock;
 
 /// The widest the page's column goes, as the agent chat's.
 const PAGE_MAX_W: i32 = 800;
@@ -217,7 +217,7 @@ mod tests {
     fn view(md: &str) -> DocPageView {
         DocPageView {
             rect: Rectangle::new((100, 50).into(), (600, 400).into()),
-            blocks: Arc::new(crate::md_blocks::blocks(md)),
+            blocks: Arc::new(crate::text::markdown::blocks(md)),
             was: None,
             top: 0.0,
             caret: None,

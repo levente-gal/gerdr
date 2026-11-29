@@ -25,7 +25,7 @@ pub fn render(text: &str) -> String {
     options.render.github_pre_lang = true;
     let arena = comrak::Arena::new();
     let root = comrak::parse_document(&arena, text, &options);
-    crate::md_blocks::hard_item_breaks(root);
+    crate::text::markdown::hard_item_breaks(root);
     let mut html = String::new();
     // Writing to a String can't fail.
     let _ = comrak::format_html(root, &options, &mut html);

@@ -15,8 +15,8 @@ use std::{
 };
 
 use crate::{
-    highlight::{self, GRAMMAR_LINES},
-    syntax::Spans,
+    text::highlight::{self, GRAMMAR_LINES},
+    text::syntax::Spans,
 };
 use comrak::{
     Arena, Options,
@@ -767,7 +767,7 @@ mod tests {
             said.markdown(),
             r"a \<b\> \*c\* `` <pre> `x` `` **bold**[site](<https://e.com/a b>)"
         );
-        let html = crate::md_preview::render(&said.markdown());
+        let html = crate::text::markdown_html::render(&said.markdown());
         assert!(html.contains(">&lt;pre&gt; `x`</code>"), "{html}");
         assert!(html.contains("a &lt;b&gt; *c*"), "{html}");
     }
@@ -1043,7 +1043,7 @@ mod tests {
         let rust = syntax("```rust\nfn main() {}\n```\n");
         assert_eq!(rust.len(), 1);
         assert!(
-            rust[0].contains(&(0..2, crate::syntax::Kind::Keyword)),
+            rust[0].contains(&(0..2, crate::text::syntax::Kind::Keyword)),
             "{rust:?}"
         );
         assert!(syntax("```\nfn main() {}\n```\n").is_empty());

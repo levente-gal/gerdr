@@ -158,7 +158,7 @@ mod tests {
     use crate::{
         ai_work::AgentKind,
         chat::{DiffLine, DiffSide, parse::snapshot},
-        md_blocks,
+        text::markdown,
     };
 
     fn read(rows: &[Value]) -> Vec<Item> {
@@ -268,7 +268,7 @@ mod tests {
             Item::Assistant {
                 id: "cursor0.2".into(),
                 at: None,
-                blocks: md_blocks::blocks("One.\n\nTwo.").into(),
+                blocks: markdown::blocks("One.\n\nTwo.").into(),
             },
         ];
         assert_eq!(items, want);
