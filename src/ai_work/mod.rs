@@ -21,6 +21,8 @@
 //! and the transcripts. The heavy work runs on its own thread (see
 //! `thread`).
 
+pub(crate) mod panel;
+
 pub mod backfill;
 pub mod blobs;
 pub mod context;

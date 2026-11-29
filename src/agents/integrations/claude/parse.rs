@@ -18,7 +18,7 @@ use crate::{
             is_plan_file, tag, texts,
         },
     },
-    stats_panel::tool_gist,
+    ai_work::panel::tool_gist,
 };
 
 /// What a reader of Claude Code's keeps of its own.

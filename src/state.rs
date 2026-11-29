@@ -189,10 +189,10 @@ pub struct Overlays {
     /// The confirm dialog, while it is open.
     pub confirm: Option<ui::confirm::ConfirmDialog>,
     /// The stats panel on the AI work, while it is open (see `stats_panel`).
-    pub(crate) ai_stats: Option<stats_panel::StatsPanel>,
+    pub(crate) ai_stats: Option<ai_work::panel::StatsPanel>,
     /// The stats panel as it was when it opened a file in the scrollback
     /// viewer: closing the viewer shows it again.
-    pub(crate) ai_stats_behind: Option<stats_panel::StatsPanel>,
+    pub(crate) ai_stats_behind: Option<ai_work::panel::StatsPanel>,
 }
 
 /// GitHub CI of the repos: what was read, and the read under way.

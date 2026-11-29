@@ -36,7 +36,7 @@ use crate::{
         Parser,
         common::build::{Builder, Sub, cap, change, edit_or_tool, flat_edits, input_text},
     },
-    stats_panel::tool_gist,
+    ai_work::panel::tool_gist,
 };
 
 /// What a reader of the Antigravity CLI's keeps of its own.

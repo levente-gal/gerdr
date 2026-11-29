@@ -12,7 +12,7 @@ use crate::{
         hook,
         install::{self, Changed, hook_command},
     },
-    stats_panel::tool_gist,
+    ai_work::panel::tool_gist,
 };
 
 /// The tool Claude's plan mode asks to go ahead with its plan by: its input

@@ -37,7 +37,7 @@ use crate::{
     inbox::sources,
     agents::integrations::{self, ModelSwitch},
     text::markdown_html, projects::{self, Project, WorkspaceRecord},
-    stats_panel::chat_and_screen,
+    ai_work::panel::chat_and_screen,
     };
 
 /// The option that runs it in place of gerdr.

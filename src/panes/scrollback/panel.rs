@@ -26,7 +26,7 @@ use crate::{
     ui::key_table,
     ui::scroll::Motion,
     panes::scrollback::{self, Fit, Key, Outcome, Scrollback, Source},
-    stats_panel,
+    ai_work::panel,
     ui::toast::ToastHit,
     ui::tooltip::Tooltip,
 };
@@ -146,7 +146,7 @@ fn read_pane(socket: PathBuf, pane_id: &str) -> PaneRead {
     if herdr.pane_scrollback_rows(pane_id) == Ok(0)
         && let Some(chat) = crate::agents::integrations::claude::find::claude_chat(&mut herdr, pane_id)
     {
-        return Ok((stats_panel::chat_and_screen(&chat, &text), 0, String::new()));
+        return Ok((panel::chat_and_screen(&chat, &text), 0, String::new()));
     }
     let styled = read_styled(&mut herdr, pane_id, &text);
     Ok((text, from_bottom, styled))

@@ -23,7 +23,7 @@ pub struct Context {
 
 /// `n` tokens, short: "84k", "1M"; a whole figure needs no ".0".
 pub fn short(n: u64) -> String {
-    crate::stats_panel::tokens(n).replace(".0", "")
+    crate::ai_work::panel::tokens(n).replace(".0", "")
 }
 
 impl Context {

@@ -19,7 +19,7 @@ use super::parse::GIST_KEYS;
 use crate::{
     chat::live::{self, What},
     agents::integrations::common::{hook, install::with_key},
-    stats_panel::tool_gist,
+    ai_work::panel::tool_gist,
 };
 
 /// The subcommand Antigravity's hooks run.

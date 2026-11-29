@@ -30,7 +30,7 @@ use crate::{
             Builder, COMPACTED, INTERRUPTED, Sub, cant_show, cap, capped, change, plan_item,
         },
     },
-    stats_panel::tool_gist,
+    ai_work::panel::tool_gist,
 };
 
 /// A reader of Codex's: what it keeps of its subagents.

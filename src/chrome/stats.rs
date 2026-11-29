@@ -1,4 +1,4 @@
-//! The stats panel on the features' AI work (see `crate::stats_panel`),
+//! The stats panel on the features' AI work (see `crate::ai_work::panel`),
 //! centred on the output: its title and scope (the open project or all of
 //! them; a feature's detail has Back there instead), the tabs Features |
 //! Agents | Checks beside the search, a table of rows that scrolls, and

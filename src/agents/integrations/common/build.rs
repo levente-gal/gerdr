@@ -9,7 +9,7 @@ use serde_json::Value;
 use crate::{
     chat::{DiffLine, DiffSide, Item, ToolOut, parse::Reader},
     text::markdown,
-    stats_panel::tool_gist,
+    ai_work::panel::tool_gist,
 };
 
 // shortcut: a tool's output keeps its first 2000 lines or 200 KB and an

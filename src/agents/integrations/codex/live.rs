@@ -15,7 +15,7 @@ use crate::{
         hook,
         install::{self, Changed, hook_command, with_hooks},
     },
-    stats_panel::tool_gist,
+    ai_work::panel::tool_gist,
 };
 
 /// The subcommand Codex's hooks run.

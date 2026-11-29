@@ -41,7 +41,6 @@ mod phone;
 mod problems;
 mod projects;
 mod state;
-mod stats_panel;
 mod sys;
 mod text;
 mod ui;

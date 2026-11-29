@@ -161,7 +161,7 @@ enum Intercepted {
     /// The scrollback viewer asked for this.
     Scrollback(scrollback::Outcome),
     /// The stats panel on the AI work asked for this.
-    AiStats(crate::stats_panel::Outcome),
+    AiStats(crate::ai_work::panel::Outcome),
     /// The switcher's key, pressed after the prefix over it, closes it.
     CloseSwitcher,
     /// The tasks panel asked for this.
@@ -284,7 +284,7 @@ fn closing(over: overlay::Overlay) -> Option<Intercepted> {
         O::Worktrees => Intercepted::Worktrees(worktrees::Outcome::Close),
         O::Repos => Intercepted::Repos(repos::Outcome::Close),
         O::Inbox => Intercepted::Inbox(inbox::Outcome::Close),
-        O::AiStats => Intercepted::AiStats(crate::stats_panel::Outcome::Close),
+        O::AiStats => Intercepted::AiStats(crate::ai_work::panel::Outcome::Close),
         O::Scrollback => Intercepted::Scrollback(scrollback::Outcome::Close),
         O::Switcher => Intercepted::CloseSwitcher,
         O::Tasks => Intercepted::Tasks(crate::ui::tasks::Outcome::Close),

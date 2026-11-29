@@ -9360,7 +9360,7 @@ const STATS_OUTPUT: (i32, i32) = (870, 720);
 /// a failed read, and on its Agents tab, each from a fake index view.
 fn stats_views() -> [super::StatsView; 6] {
     use crate::ai_work::stats::View;
-    use crate::stats_panel::fixtures;
+    use crate::ai_work::panel::fixtures;
     let empty = fixtures::panel(|scope| {
         Some(Ok(View {
             scope,
