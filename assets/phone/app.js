@@ -689,12 +689,15 @@ async function pane(p, s, id) {
   // Compact: the agent's own /compact (Cursor's /summarize), as gerdr's chat has.
   const compact = d.compact ? `<button type="button" class="compact" data-compact>Compact</button>` : "";
   const modes = group || model || context || compact ? `<div class="modes-row">${group}${context}${compact}${model}</div>` : "";
-  // Its side questions in a ⋯ menu by what they ask, the latest first: each
-  // opens its card again, hidden or not.
-  const sideMenu = d.sides?.length ? `<details class="menu"><summary aria-label="Side questions">⋯</summary><div class="menu-list">
-    <div class="quiet small">Side questions</div>${d.sides.slice().reverse().map((x) =>
-    `<button type="button" class="side-pick" data-show-side="${x.at}" data-last="${d.sides.at(-1).at}">${esc(x.question)}</button>`).join("")}</div></details>` : "";
-  return { title: d.title ? `${d.label} · ${d.title}` : d.label, back: s ? href("f", p, s) : "#/", headMenu: sideMenu, html: `${viewPick(d.chat)}${above}${asChat ? `<div class="chat">${chatHtml(d.chat)}${working}</div>`
+  // Its ⋯ menu: Chat or Screen, in reach however long the chat; then its side
+  // questions by what they ask, the latest first, each opening its card again.
+  const viewItem = !Array.isArray(d.chat) ? "" : asChat
+    ? `<button type="button" data-view="screen">Show screen</button>` : `<button type="button" data-view="chat">Show chat</button>`;
+  const sideItems = !d.sides?.length ? "" : `<div class="quiet small">Side questions</div>${d.sides.slice().reverse().map((x) =>
+    `<button type="button" class="side-pick" data-show-side="${x.at}" data-last="${d.sides.at(-1).at}">${esc(x.question)}</button>`).join("")}`;
+  const headMenu = viewItem || sideItems ? `<details class="menu"><summary aria-label="More">⋯</summary><div class="menu-list">
+    ${viewItem}${sideItems}</div></details>` : "";
+  return { title: d.title ? `${d.label} · ${d.title}` : d.label, back: s ? href("f", p, s) : "#/", headMenu, html: `${viewPick(d.chat)}${above}${asChat ? `<div class="chat">${chatHtml(d.chat)}${working}</div>`
       : `<div class="term-box"><pre class="term">${text}</pre>${working}</div>`}`, pane: true, since,
     said: d.said || [], ask, askId: a?.ask || "", asking: !!a?.questions?.length, suggestion: d.suggestion || "",
     modes, modesKey: JSON.stringify([d.modes, d.mode, d.models, d.model, d.model_id, d.menu, d.context, d.efforts, d.effort, d.effort_menu, d.compact]),
