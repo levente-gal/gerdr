@@ -228,7 +228,7 @@ impl crate::machines::Machines {
         if found.is_empty() {
             return;
         }
-        let own = crate::machine_views::own_id();
+        let own = crate::machines::views::own_id();
         let known = known_ids(self);
         for reached in to_offer(found, own.as_deref(), &known, crate::sys::clock::now_secs()) {
             mark_told(&dir, &reached.id);

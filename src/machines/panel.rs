@@ -27,8 +27,8 @@ use crate::{
     feature::{Feature, Stage},
     panes::herdr::AgentStatus,
     ui::key_table::{self, Binding, alias},
-    machine_edit::{Draft, EditForm},
-    machine_load::Load,
+    machines::edit::{Draft, EditForm},
+    machines::load::Load,
     machines::{Failure, LinkState},
     ui::tasks::uptime,
     ui::text_field::{Edit, TextField},
@@ -436,7 +436,7 @@ fn edit_parts(form: &EditForm, trying: Option<&str>) -> (MachineEditView, EditCo
 /// machine, the machines named `names` in their order, and least busy;
 /// the one before with `back`.
 fn next_place(names: &[String], now: Option<&str>, back: bool) -> Option<String> {
-    use crate::machine_load::LEAST_BUSY;
+    use crate::machines::load::LEAST_BUSY;
     let mut order: Vec<Option<&str>> = vec![None];
     order.extend(names.iter().map(|n| Some(n.as_str())));
     order.push(Some(LEAST_BUSY));
@@ -1600,7 +1600,7 @@ impl Gerdr {
     /// detail: its stage, how many features choose their own, and a button
     /// naming its machine, which goes to the next.
     fn placement_content(&self) -> Content {
-        use crate::{machine_load::LEAST_BUSY, machine_work::takes_a_place};
+        use crate::{machines::load::LEAST_BUSY, machines::work::takes_a_place};
         let project = self
             .project
             .as_deref()
@@ -1825,7 +1825,7 @@ impl Gerdr {
         let setup = f.setup.as_ref().and_then(|s| s.pane.clone());
         match (check, setup) {
             (Some(index), _) => self.show_check(project, slug, index),
-            (None, Some(pane)) if crate::machine_work::split_pane(&pane).is_some() => {
+            (None, Some(pane)) if crate::machines::work::split_pane(&pane).is_some() => {
                 if !self.show_machine_pane(&pane) {
                     self.open_setup_log(project, slug);
                 }

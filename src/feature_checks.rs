@@ -577,7 +577,7 @@ impl Gerdr {
                     pane: c
                         .pane
                         .as_deref()
-                        .map(|p| crate::machine_work::split_pane(p).map_or(p, |(_, bare)| bare))
+                        .map(|p| crate::machines::work::split_pane(p).map_or(p, |(_, bare)| bare))
                         .unwrap_or_default()
                         .to_owned(),
                 })
@@ -825,7 +825,7 @@ impl Gerdr {
         // On another machine what's wrong was said, in that machine's words.
         let there = pane
             .as_deref()
-            .is_some_and(|p| crate::machine_work::split_pane(p).is_some());
+            .is_some_and(|p| crate::machines::work::split_pane(p).is_some());
         if !pane.is_some_and(|pane| self.focus_test_run(&pane)) && !there {
             self.show_warning("That check's terminal isn't open: Run again opens one".into());
         }

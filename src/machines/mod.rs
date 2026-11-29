@@ -18,6 +18,18 @@
 //! kept only once it connected. Machines show as background tasks (see
 //! `tasks`), where they are connected, disconnected and removed.
 
+pub(crate) mod checks;
+pub(crate) mod edit;
+pub(crate) mod handback;
+pub(crate) mod lease;
+pub(crate) mod load;
+pub(crate) mod panel;
+pub(crate) mod reach;
+pub(crate) mod remote_sandbox;
+pub(crate) mod repos;
+pub(crate) mod views;
+pub(crate) mod work;
+
 use std::{
     collections::{BTreeMap, HashMap},
     io::{Read, Write},
@@ -44,7 +56,7 @@ use crate::{
     panes::desktop::shell_quote,
     feature_agents::WatchKey,
     panes::herdr::Herdr,
-    machine_work::{Work, WorkEvent},
+    machines::work::{Work, WorkEvent},
     ui::menu::MenuAction,
     ui::tasks::Task,
     ui::text_field::{Edit, TextField},
@@ -710,9 +722,9 @@ fn connect(
     );
     let mut look = over_master(&link.info.control, target);
     // Leave word there of this gerdr, for that machine's own gerdr.
-    let leave = (crate::machine_lease::own_id_made()).map_or_else(String::new, |own| {
+    let leave = (crate::machines::lease::own_id_made()).map_or_else(String::new, |own| {
         let user = std::env::var("USER").unwrap_or_default();
-        crate::machine_reach::leave_lines(&own, &crate::machine_lease::this_machines_name(), &user)
+        crate::machines::reach::leave_lines(&own, &crate::machines::lease::this_machines_name(), &user)
     });
     look.arg(in_sh(&look_script(&new_id, &leave)));
     let out = run(look, COMMAND, cancel)?;
@@ -837,7 +849,7 @@ fn most_telling(tries: Vec<(String, Failure)>) -> Option<(String, Failure)> {
 
 /// Try the addresses `order` of machine `name` in turn with `connect`,
 /// until one answers as that machine, one of the ids `known` (any, for a
-/// machine never seen: see `machine_edit::same_machine`), which `id` reads
+/// machine never seen: see `edit::same_machine`), which `id` reads
 /// off what `connect` gave. That address and what it gave; an address
 /// answering as another machine is passed over, as `OtherMachine`. Else
 /// what each came to, in order; stopped, only that.
@@ -851,7 +863,7 @@ fn try_addresses<C>(
     let mut tries = Vec::new();
     for target in order {
         match connect(target) {
-            Ok(up) if crate::machine_edit::same_machine(known, id(&up)) => {
+            Ok(up) if crate::machines::edit::same_machine(known, id(&up)) => {
                 return Ok((target.clone(), up));
             }
             // Dropped, its connection ends.
@@ -1049,7 +1061,7 @@ pub struct Machines {
     /// The local pane showing each pane on a machine.
     pub(crate) views: HashMap<String, String>,
     /// What's open here of sandboxes elsewhere, by project and slug.
-    pub(crate) sandboxes: HashMap<(String, String), crate::machine_sandbox::SandboxView>,
+    pub(crate) sandboxes: HashMap<(String, String), crate::machines::remote_sandbox::SandboxView>,
     /// How sandboxes on other machines stand, by the machine that said, for the
     /// features whose record this gerdr holds apart from that machine.
     pub(crate) sandboxes_there:
@@ -1070,7 +1082,7 @@ pub struct Machines {
     pub(crate) troubles: HashMap<(String, String), String>,
     /// The new address of a machine tried from the machines panel's edit
     /// form, while it is: kept only once that machine answers there.
-    pub(crate) editing: Option<crate::machine_edit::EditTry>,
+    pub(crate) editing: Option<crate::machines::edit::EditTry>,
 }
 
 impl Machines {

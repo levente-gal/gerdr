@@ -54,8 +54,8 @@ use crate::{
     feature_sandbox::{self, SandboxLine, StopFor, is_local_page, local_port},
     features::{Busy, Done, Job},
     panes::herdr::Herdr,
-    machine_checks::Remote,
-    machine_work::{open_there, qualified},
+    machines::checks::Remote,
+    machines::work::{open_there, qualified},
     sys::port_holder::{self, Holder},
     panes::prepare,
 };
@@ -197,7 +197,7 @@ impl ThereJob {
             host: &host,
             project: &self.feature.project,
             slug: &self.feature.slug,
-            owner: &crate::machine_lease::own_id_made().unwrap_or_default(),
+            owner: &crate::machines::lease::own_id_made().unwrap_or_default(),
             repos: &repos,
             roots: &roots,
             dir: &dir,
@@ -800,7 +800,7 @@ impl crate::machines::Machines {
     ) -> Option<std::path::PathBuf> {
         // On this machine: in its own data, also for a feature another writes.
         let Some(id) = run.machine.as_deref() else {
-            return Some(crate::machine_lease::own_sandbox_dir(project, slug));
+            return Some(crate::machines::lease::own_sandbox_dir(project, slug));
         };
         Some(std::path::PathBuf::from(self.data_there(id, project, slug)?).join("sandbox"))
     }
@@ -1009,7 +1009,7 @@ impl Gerdr {
             }),
             project: project.to_owned(),
             writer_name: self.machines.machine_name(writer),
-            my_name: crate::machine_lease::this_machines_name(),
+            my_name: crate::machines::lease::this_machines_name(),
             host: self.machines.sandbox_host(&run),
             dir: self.machines.sandbox_dir_of(project, slug, &run),
             run,
@@ -1292,7 +1292,7 @@ impl Gerdr {
         let Some(reach) = self
             .machines
             .work_of(id)
-            .map(crate::machine_work::Work::reach)
+            .map(crate::machines::work::Work::reach)
         else {
             return Vec::new();
         };

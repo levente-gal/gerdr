@@ -16,7 +16,7 @@ use crate::{
     Gerdr,
     feature::{Status, lease, remote::Reach, store},
     features::{Busy, Done, Job},
-    machine_lease::{own_id_made, this_machines_name},
+    machines::lease::{own_id_made, this_machines_name},
 };
 
 /// How often the machine asked is looked at, to see it took the hand back up.

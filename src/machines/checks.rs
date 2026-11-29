@@ -39,7 +39,7 @@ use crate::{
     feature_checks::not_started,
     features::{Done, Job},
     panes::herdr::Herdr,
-    machine_work::{self, open_there, qualified, split_pane},
+    machines::work::{self, open_there, qualified, split_pane},
     panes::prepare,
 };
 
@@ -814,9 +814,9 @@ impl Gerdr {
             _ => crate::feature::Stage::Build,
         };
         match self.placed(feature, stage) {
-            machine_work::Placed::Here => Ok(None),
-            machine_work::Placed::There(id) => Ok(Some(id)),
-            machine_work::Placed::Away(name) => Err(name),
+            work::Placed::Here => Ok(None),
+            work::Placed::There(id) => Ok(Some(id)),
+            work::Placed::Away(name) => Err(name),
         }
     }
 }

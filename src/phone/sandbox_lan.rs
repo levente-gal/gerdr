@@ -1,7 +1,7 @@
 //! A feature's sandbox opened to the local network, for a phone: its app's
 //! ports open on this machine's network address under the same numbers, each
 //! connection a command of its own that enters the sandbox's namespace and
-//! connects to that port there (`machine_sandbox::relay_script`).
+//! connects to that port there (`remote_sandbox::relay_script`).
 //!
 //! The same numbers matter: an app on the phone gets the addresses the
 //! sandbox's commands print (Expo's QR code says `exp://<address>:8081`), and
@@ -25,7 +25,7 @@ use crate::{
     Gerdr,
     feature::Status,
     feature_sandbox,
-    machine_sandbox::{Missing, Relay, relay_script, start_relay_on},
+    machines::remote_sandbox::{Missing, Relay, relay_script, start_relay_on},
     sys::port_holder,
 };
 

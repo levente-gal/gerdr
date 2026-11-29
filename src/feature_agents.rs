@@ -46,7 +46,7 @@ use crate::{
     },
     panes::herdr::AgentStatus,
     integrations::by_command,
-    machine_work::{Placed, StartKind},
+    machines::work::{Placed, StartKind},
     projects::Workflow,
     prompts::{self, render::Vars},
 };
@@ -3201,7 +3201,7 @@ impl Gerdr {
             };
             // shortcut: only a local tab is nudged, as one on another
             // machine would need its own way in; add it if conflicts run there.
-            if crate::machine_work::split_pane(&pane).is_some() {
+            if crate::machines::work::split_pane(&pane).is_some() {
                 continue;
             }
             let (status, alive) = self.agent_key_state(&agents::AgentKey::Herdr(pane.clone()));

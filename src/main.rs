@@ -62,18 +62,7 @@ mod inbox;
 mod input;
 mod integrations;
 mod keys;
-mod machine_checks;
-mod machine_edit;
-mod machine_handback;
-mod machine_lease;
-mod machine_load;
-mod machine_reach;
-mod machine_repos;
-mod machine_sandbox;
-mod machine_views;
-mod machine_work;
 mod machines;
-mod machines_panel;
 mod manual_test;
 mod nav;
 mod overlay;
@@ -3259,7 +3248,7 @@ impl Gerdr {
     /// Show the pane agent card `pane_id` stands for: switch to its workspace
     /// and tab and focus its window. herdr counts the agent as seen then.
     fn focus_herdr_agent(&mut self, pane_id: &str) {
-        if machine_work::split_pane(pane_id).is_some() {
+        if machines::work::split_pane(pane_id).is_some() {
             self.show_machine_pane(pane_id);
             return;
         }
@@ -3304,7 +3293,7 @@ impl Gerdr {
     /// Close herdr pane `pane_id` and what shows it; its tab goes too if
     /// that was all it held.
     pub(crate) fn close_herdr_pane(&mut self, pane_id: &str) {
-        if machine_work::split_pane(pane_id).is_some() {
+        if machines::work::split_pane(pane_id).is_some() {
             return self.close_machine_pane(pane_id);
         }
         let is_it = |h: &Option<panes::herdr::PaneInfo>| h.as_ref().is_some_and(|p| p.pane_id == pane_id);
@@ -4901,7 +4890,7 @@ impl Gerdr {
                 let local = |p: &&Pane| {
                     p.herdr
                         .as_ref()
-                        .is_some_and(|h| machine_work::split_pane(&h.pane_id).is_none())
+                        .is_some_and(|h| machines::work::split_pane(&h.pane_id).is_none())
                 };
                 for pane in tab.panes.iter().filter(local) {
                     let window = &pane.window;

@@ -105,7 +105,7 @@ use review_page::{
 };
 
 use crate::feature::manual::Verdict;
-use crate::machine_work::takes_a_place;
+use crate::machines::work::takes_a_place;
 use crate::manual_test::Row;
 pub(crate) use crate::review_cards::{
     CardId, CardKey, CardPage, Item, ItemAct, ReviewCard, SUGGESTIONS_WRITING, can_decide,
@@ -178,16 +178,16 @@ pub struct Features {
     /// What was last said of this gerdr's own panes, and when.
     pub(crate) live_last: Option<(feature::view::Live, u64)>,
     /// How the code of those shown here stands, by project and slug.
-    pub(crate) code_here: BTreeMap<(String, String), crate::machine_views::CodeHere>,
+    pub(crate) code_here: BTreeMap<(String, String), crate::machines::views::CodeHere>,
     /// The features of other machines already said not to show, by machine and
     /// slug: their names are taken here.
     pub(crate) clashes: BTreeSet<(String, String)>,
     /// Those being taken over from another machine, by project and slug.
-    pub(crate) taking: BTreeMap<(String, String), crate::machine_lease::Taking>,
+    pub(crate) taking: BTreeMap<(String, String), crate::machines::lease::Taking>,
     /// What was pressed on one, while the user is asked whether to take it over.
     pub(crate) take_asked: BTreeMap<(String, String), Option<PanelOutcome>>,
     /// This gerdr's features another machine was told it can have, until it has.
-    pub(crate) handing: BTreeMap<(String, String), crate::machine_lease::Handing>,
+    pub(crate) handing: BTreeMap<(String, String), crate::machines::lease::Handing>,
     /// Sandboxes running here for features another machine writes now, by
     /// project and slug: this gerdr's tabs run their commands (`lease::KEPT`).
     pub(crate) kept: BTreeMap<(String, String), feature::lease::Kept>,
@@ -508,7 +508,7 @@ pub(crate) enum Done {
     SameRepos {
         id: String,
         project: String,
-        result: Result<crate::machine_repos::Paired, String>,
+        result: Result<crate::machines::repos::Paired, String>,
     },
     /// Asking the machine a feature came from to take it back ended.
     HandBack {
@@ -520,7 +520,7 @@ pub(crate) enum Done {
     SandboxAsked {
         project: String,
         slug: String,
-        result: Result<crate::machine_sandbox::StopAfar, String>,
+        result: Result<crate::machines::remote_sandbox::StopAfar, String>,
     },
     /// What a sandbox needs here was looked for before asking for its
     /// commands: what is missing, in words.

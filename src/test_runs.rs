@@ -292,7 +292,7 @@ pub fn step(
     panes.sort_by(|a, b| a.pane_id.cmp(&b.pane_id));
     // One on another machine is no pane here: its check says how it goes.
     runs.retain(|r| {
-        crate::machine_work::split_pane(&r.pane_id).is_some()
+        crate::machines::work::split_pane(&r.pane_id).is_some()
             || panes.iter().any(|p| p.pane_id == r.pane_id)
     });
     let mut finished = Vec::new();
@@ -522,7 +522,7 @@ impl Gerdr {
     /// Show the pane of the test run in `pane_id`; a finished run is seen.
     /// Whether it shows.
     pub(crate) fn focus_test_run(&mut self, pane_id: &str) -> bool {
-        let shown = match crate::machine_work::split_pane(pane_id) {
+        let shown = match crate::machines::work::split_pane(pane_id) {
             Some(_) => self.show_machine_pane(pane_id),
             None => self.show_herdr_pane(pane_id),
         };
@@ -607,7 +607,7 @@ impl Gerdr {
                 continue;
             }
             // One on another machine goes with its feature's workspace here.
-            let place = match crate::machine_work::split_pane(pane_id) {
+            let place = match crate::machines::work::split_pane(pane_id) {
                 Some(_) => self
                     .feature_workspace(&feature.project, &feature.slug)
                     .and_then(|w| self.workspaces[w].herdr_id())

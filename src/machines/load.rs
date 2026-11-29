@@ -1,6 +1,6 @@
 //! How busy machines are, for work placed on whichever is least busy.
 //!
-//! Each link's thread asks its machine now and then (`machine_work::look_there`).
+//! Each link's thread asks its machine now and then (`work::look_there`).
 //! A machine's load average trails what just started on it by a minute, so what
 //! gerdr started there lately counts too: three agents started in a row shouldn't
 //! all go to the one that looked free.
@@ -15,7 +15,7 @@
 use crate::{
     Gerdr,
     feature::{Feature, Stage, now},
-    machine_work::Placed,
+    machines::work::Placed,
 };
 
 /// What a stage's place says for whichever is least busy: in a feature's pick,

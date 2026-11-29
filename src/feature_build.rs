@@ -30,7 +30,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use crate::machine_work::Placed;
+use crate::machines::work::Placed;
 use crate::{
     Gerdr,
     agents::AgentKey,
@@ -642,7 +642,7 @@ impl Gerdr {
                             pane,
                         });
                     };
-                    remote.set_up(&crate::machine_checks::SetupAsked {
+                    remote.set_up(&crate::machines::checks::SetupAsked {
                         feature: &feature,
                         commands: &commands,
                         extras: &extras,
@@ -747,7 +747,7 @@ impl Gerdr {
         let there = self.machine_dirt(&project, &slug);
         self.feature_work(None, move |_| Done::BuildChecked {
             result: patch::read(&feature).map(|mut reading| {
-                crate::machine_work::with_dirt(&feature, &mut reading, &there);
+                crate::machines::work::with_dirt(&feature, &mut reading, &there);
                 reading
             }),
             project,

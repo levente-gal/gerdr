@@ -18,8 +18,8 @@ impl Gerdr {
         let mut all = BTreeMap::new();
         self.features.kept.clear();
         for (id, name) in ids {
-            crate::machine_lease::restore_left_records(&id);
-            for kept in crate::machine_lease::load_kept(&id) {
+            crate::machines::lease::restore_left_records(&id);
+            for kept in crate::machines::lease::load_kept(&id) {
                 (self.features.kept).insert((kept.project.clone(), kept.slug.clone()), kept);
             }
             match store::load_all(None, &id) {

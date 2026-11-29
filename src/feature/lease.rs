@@ -36,7 +36,7 @@ use std::{path::Path, time::Duration};
 use serde::{Deserialize, Serialize};
 
 use super::{Feature, remote::Paths, setup::SetupRun, store, view};
-use crate::{panes::desktop::shell_quote, machine_work::HERE};
+use crate::{panes::desktop::shell_quote, machines::work::HERE};
 
 /// In a feature's folder there: the request to let go.
 pub const REQUEST: &str = ".take.json";
@@ -355,7 +355,7 @@ pub fn taken(
     view::translate(&mut value, paths);
     let mut out: Feature = serde_json::from_value(value).map_err(|err| err.to_string())?;
     let elsewhere =
-        |pane: &str| crate::machine_work::split_pane(pane).is_some_and(|(id, _)| id != me);
+        |pane: &str| crate::machines::work::split_pane(pane).is_some_and(|(id, _)| id != me);
     let cut = |pane: &mut Option<String>| {
         if pane.as_deref().is_some_and(|p| !elsewhere(p)) {
             *pane = None;
@@ -410,7 +410,7 @@ pub fn taken(
                 return None;
             }
             for pane in run.panes.iter_mut().filter(|p| !p.contains('/')) {
-                *pane = crate::machine_work::qualified(from, pane);
+                *pane = crate::machines::work::qualified(from, pane);
             }
             run.machine = Some(from.to_owned());
             run.kept = true;

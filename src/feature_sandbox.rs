@@ -41,7 +41,7 @@ use crate::{
         store,
     },
     features::{Busy, Done, Job},
-    machine_work::Placed,
+    machines::work::Placed,
     ui::menu::MenuAction,
     panes::prepare::{Prep, Tools, background_command, spawn_prepare},
 };
@@ -606,7 +606,7 @@ impl Gerdr {
                 host: &Host::Here,
                 project: &project,
                 slug: &slug,
-                owner: &crate::machine_lease::own_id_made().unwrap_or_default(),
+                owner: &crate::machines::lease::own_id_made().unwrap_or_default(),
                 repos: &feature.repos,
                 roots: &roots,
                 dir: &dir,
@@ -1194,9 +1194,9 @@ impl Gerdr {
             // Not knowing who was there lately, no other gerdr's is offered.
             let reached = match (&host, gerdr_there) {
                 (Host::There(reach), Some(gerdr)) => {
-                    let script = crate::machine_reach::list_script(&gerdr);
+                    let script = crate::machines::reach::list_script(&gerdr);
                     match reach.script(&script, &never) {
-                        Ok(listed) => Some(crate::machine_reach::parse_list(&listed)),
+                        Ok(listed) => Some(crate::machines::reach::parse_list(&listed)),
                         Err(why) => {
                             tracing::warn!("reading which gerdrs reached a machine: {why:?}");
                             None
@@ -1205,13 +1205,13 @@ impl Gerdr {
                 }
                 (Host::There(_), None) => None,
                 (Host::Here, _) => Some(
-                    (crate::machine_reach::read_dir(&crate::machine_reach::dir_here()).into_iter())
+                    (crate::machines::reach::read_dir(&crate::machines::reach::dir_here()).into_iter())
                         .map(|(reached, _)| reached)
                         .collect(),
                 ),
             };
             // With no id yet, nothing started here said it was this gerdr's.
-            let own = crate::machine_views::own_id();
+            let own = crate::machines::views::own_id();
             let others = Others {
                 up: &up,
                 reached: reached.as_deref(),
@@ -1423,7 +1423,7 @@ struct Others<'a> {
     up: &'a [String],
     /// The gerdrs that reached the machine looked at; none if that couldn't
     /// be read.
-    reached: Option<&'a [crate::machine_reach::Reached]>,
+    reached: Option<&'a [crate::machines::reach::Reached]>,
     now: u64,
 }
 
@@ -1439,13 +1439,13 @@ fn feature_known(project: &str, slug: &str, machine: Option<&str>) -> bool {
     has(None)
         // Running here for the machine that writes it now.
         || (machine.is_none()
-            && (crate::machine_lease::own_sandbox_dir(project, slug))
+            && (crate::machines::lease::own_sandbox_dir(project, slug))
                 .join(crate::feature::lease::KEPT)
                 .exists())
         || (crate::feature::view::kept_ids(&data).iter())
             .any(|id| has(Some(&crate::feature::view::root(&data, id))))
         || machine
-            .is_some_and(|id| crate::machine_sandbox::left_file(id, project, slug).exists())
+            .is_some_and(|id| crate::machines::remote_sandbox::left_file(id, project, slug).exists())
 }
 
 /// Of what `found` on `machine` (none: here), what this gerdr can offer to remove:
@@ -1599,7 +1599,7 @@ mod tests {
             found(Some("w"), &["p/known"], &connected),
             [of("p/mine", None), of("p/old", Some(""))]
         );
-        let lately = [crate::machine_reach::Reached {
+        let lately = [crate::machines::reach::Reached {
             id: "them".into(),
             name: "laptop".into(),
             at: NOW - 60,
@@ -1610,8 +1610,8 @@ mod tests {
             ..no_others()
         };
         assert_eq!(found(Some("w"), &["p/known"], &there).len(), 2);
-        let long_ago = [crate::machine_reach::Reached {
-            at: NOW - crate::machine_reach::AROUND - 1,
+        let long_ago = [crate::machines::reach::Reached {
+            at: NOW - crate::machines::reach::AROUND - 1,
             ..lately[0].clone()
         }];
         let gone = Others {

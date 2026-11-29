@@ -295,7 +295,7 @@ impl Gerdr {
         let there = self.machine_dirt(&project, &slug);
         self.feature_work(None, move |_| Done::PlanReviewRead {
             result: read_plan(&feature, &path, plan.as_deref(), &repos, n).map(|mut read| {
-                crate::machine_work::with_dirt(&feature, &mut read.reading, &there);
+                crate::machines::work::with_dirt(&feature, &mut read.reading, &there);
                 Box::new(read)
             }),
             project,

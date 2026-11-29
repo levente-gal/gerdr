@@ -47,7 +47,7 @@ use crate::{
     },
     feature_agents::WatchKey,
     panes::herdr::{AgentStatus, Herdr},
-    machine_load::{LEAST_BUSY, Load},
+    machines::load::{LEAST_BUSY, Load},
     machines::{LinkInfo, LinkState, Machines},
     panes::prepare,
     projects::Store,
@@ -210,14 +210,14 @@ pub enum WorkEvent {
     /// A removed feature couldn't be taken off the machine: why.
     NotForgotten(String),
     /// What the machine has of the project open here.
-    Viewed(Box<crate::machine_views::ViewNews>),
+    Viewed(Box<crate::machines::views::ViewNews>),
     /// How taking a feature over from that machine goes.
-    Take(crate::machine_lease::TakeEvent),
+    Take(crate::machines::lease::TakeEvent),
     /// How a feature's code here stands.
     ViewCode {
         project: String,
         slug: String,
-        state: crate::machine_views::CodeHere,
+        state: crate::machines::views::CodeHere,
     },
     /// The machine's features can't be brought here: why.
     ViewTrouble(String),
@@ -254,7 +254,7 @@ pub struct Work {
     /// came back, they aren't done here (see `settling`).
     rested: HashMap<String, Instant>,
     /// What is wanted of its features (see `machine_views`).
-    views: Arc<Mutex<crate::machine_views::ViewAsk>>,
+    views: Arc<Mutex<crate::machines::views::ViewAsk>>,
     /// How busy it last said it is.
     pub load: Option<Load>,
 }
@@ -309,8 +309,8 @@ impl Work {
         std::thread::Builder::new()
             .name("machine work".into())
             .spawn(worker)?;
-        let views = Arc::new(Mutex::new(crate::machine_views::ViewAsk::default()));
-        let place = crate::machine_views::ViewPlace {
+        let views = Arc::new(Mutex::new(crate::machines::views::ViewAsk::default()));
+        let place = crate::machines::views::ViewPlace {
             id: id.clone(),
             reach: Reach {
                 target: target.clone(),
@@ -327,7 +327,7 @@ impl Work {
             let (ask, stop, id) = (views.clone(), stop.clone(), id.clone());
             move || {
                 let tell = move |event| send(&view_tx, &id, event);
-                crate::machine_views::watch_views(place, ask, stop, tell)
+                crate::machines::views::watch_views(place, ask, stop, tell)
             }
         };
         std::thread::Builder::new()
@@ -404,7 +404,7 @@ impl Work {
     }
 
     /// Say what is wanted of this machine's features.
-    pub(crate) fn ask_views(&self, ask: crate::machine_views::ViewAsk) {
+    pub(crate) fn ask_views(&self, ask: crate::machines::views::ViewAsk) {
         if let Ok(mut mine) = self.views.lock() {
             *mine = ask;
         }
@@ -459,7 +459,7 @@ impl Work {
         let there = viewed_by(
             &views,
             terminal,
-            &crate::machine_lease::this_machines_name(),
+            &crate::machines::lease::this_machines_name(),
             &attach,
         );
         let said = format!("This view ended. What runs there keeps running on {name}.");
@@ -500,7 +500,7 @@ pub(crate) fn attach_here(terminal: &str) -> String {
         shell_quote(terminal),
     );
     let views = crate::projects::data_dir().join(VIEWS);
-    let me = crate::machine_lease::this_machines_name();
+    let me = crate::machines::lease::this_machines_name();
     format!(
         "sh -c {}; echo {}",
         shell_quote(&viewed_by(&views.to_string_lossy(), terminal, &me, &attach)),
@@ -577,7 +577,7 @@ fn look_there(reach: &Reach, stop: &AtomicBool, shared: &Shared, tell: impl Fn(W
             .collect();
         let script = format!(
             "{}{}",
-            crate::machine_load::LOAD_SCRIPT,
+            crate::machines::load::LOAD_SCRIPT,
             sandbox_run::there_script(names.iter().map(|(name, run)| (name.as_str(), *run))),
         );
         // Lost, the link says so itself, and what was known goes with it.
@@ -592,7 +592,7 @@ fn look_there(reach: &Reach, stop: &AtomicBool, shared: &Shared, tell: impl Fn(W
                 })
                 .collect();
             tell(WorkEvent::Looked {
-                load: crate::machine_load::parse_load(&said),
+                load: crate::machines::load::parse_load(&said),
                 sandboxes,
             });
         }
@@ -1242,7 +1242,7 @@ impl Gerdr {
             let sent = (job.zip(self.machines.work_of(&id)))
                 .is_some_and(|(job, w)| w.jobs.send(job).is_ok());
             // What's kept for a sandbox there takes this along once that's back.
-            let waits = crate::machine_sandbox::left_file(&id, &feature.project, &feature.slug);
+            let waits = crate::machines::remote_sandbox::left_file(&id, &feature.project, &feature.slug);
             if !sent && !waits.exists() {
                 let name = self.machines.machine_name(&id);
                 tracing::warn!("{name} is out of reach: {} stays there", feature.slug);
@@ -1422,8 +1422,8 @@ impl Gerdr {
                 slug,
                 state,
             } => {
-                let here = state == crate::machine_views::CodeHere::Here;
-                if let crate::machine_views::CodeHere::Failed(why) = &state {
+                let here = state == crate::machines::views::CodeHere::Here;
+                if let crate::machines::views::CodeHere::Failed(why) = &state {
                     tracing::warn!("the code of {project}/{slug} didn't come: {why}");
                 }
                 (self.features.code_here).insert((project.clone(), slug.clone()), state);
@@ -1434,12 +1434,12 @@ impl Gerdr {
             WorkEvent::ViewTrouble(why) => {
                 let name = self.machines.machine_name(id);
                 tracing::warn!("machine {name}: {why}");
-                let text = crate::machine_views::view_trouble_text(&name, &why);
+                let text = crate::machines::views::view_trouble_text(&name, &why);
                 self.report_problem("machine features", text);
             }
             WorkEvent::ViewTroubleOver(why) => {
                 let name = self.machines.machine_name(id);
-                let text = crate::machine_views::view_trouble_text(&name, &why);
+                let text = crate::machines::views::view_trouble_text(&name, &why);
                 crate::problems::forget("machine features", &text);
             }
             WorkEvent::NotForgotten(why) => {

@@ -167,7 +167,7 @@ enum Intercepted {
     /// The tasks panel asked for this.
     Tasks(crate::ui::tasks::Outcome),
     /// The machines panel asked for this.
-    Machines(crate::machines_panel::Outcome),
+    Machines(crate::machines::panel::Outcome),
     /// The new feature dialog asked for this.
     NewFeature(crate::features::DialogOutcome),
     FindingDialog(crate::finding_dialog::FindingDialogOutcome),
@@ -288,7 +288,7 @@ fn closing(over: overlay::Overlay) -> Option<Intercepted> {
         O::Scrollback => Intercepted::Scrollback(scrollback::Outcome::Close),
         O::Switcher => Intercepted::CloseSwitcher,
         O::Tasks => Intercepted::Tasks(crate::ui::tasks::Outcome::Close),
-        O::Machines => Intercepted::Machines(crate::machines_panel::Outcome::Close),
+        O::Machines => Intercepted::Machines(crate::machines::panel::Outcome::Close),
         _ => return None,
     })
 }

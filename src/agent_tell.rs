@@ -14,7 +14,7 @@ use crate::{
     chat::LineFor,
     feature::{Feature, Stage, agents::StageRun, store},
     feature_build::{AGENT_QUIT, TAB_GONE},
-    machine_work::split_pane,
+    machines::work::split_pane,
 };
 
 /// A line typed into a stage's agent, as the AI work keeps it. It goes

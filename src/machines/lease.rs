@@ -36,8 +36,8 @@ use crate::{
     feature_checks::checks_running,
     features::{Job, PanelOutcome},
     panes::herdr::AgentStatus,
-    machine_views::{flipped, own_id},
-    machine_work::{WorkEvent, split_pane},
+    machines::views::{flipped, own_id},
+    machines::work::{WorkEvent, split_pane},
     ui::menu::MenuAction,
     ui::tasks::Task,
 };
@@ -2009,7 +2009,7 @@ mod tests {
         let raw = std::fs::read(copy.join(store::FILE)).unwrap();
         let shown = view::side_here(&here.home, &root);
         let before =
-            crate::machine_views::read_copy(&raw, &copy, &there, &shown, &BTreeMap::new(), "m1")
+            crate::machines::views::read_copy(&raw, &copy, &there, &shown, &BTreeMap::new(), "m1")
                 .unwrap();
         let job = TakeJob {
             project: "p".into(),

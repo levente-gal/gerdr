@@ -29,7 +29,7 @@ use crate::{
         sandbox_run, store,
         view::{self, Live, LivePane, Placed, PlacedRepo, SeenPane},
     },
-    machine_work::{WorkEvent, split_pane},
+    machines::work::{WorkEvent, split_pane},
 };
 
 /// How often a machine's copy is brought up to date.
@@ -115,10 +115,10 @@ pub fn watch_views(
     // Connecting just left word of this gerdr there.
     let mut touched = Instant::now();
     while !stop.load(Ordering::Relaxed) {
-        if touched.elapsed() >= crate::machine_reach::TOUCH_EVERY {
+        if touched.elapsed() >= crate::machines::reach::TOUCH_EVERY {
             touched = Instant::now();
             let touch = own_id()
-                .and_then(|own| crate::machine_reach::touch_script(&place.there.data, &own));
+                .and_then(|own| crate::machines::reach::touch_script(&place.there.data, &own));
             if let Some(Err(why)) = touch.map(|script| place.reach.script(&script, &stop)) {
                 tracing::warn!(
                     "machine {}: touching what says this gerdr is around: {why:?}",
@@ -541,7 +541,7 @@ impl Gerdr {
             )));
         }
         if Self::is_this_machine(id) {
-            return Some(Ok(crate::machine_work::attach_here(terminal)));
+            return Some(Ok(crate::machines::work::attach_here(terminal)));
         }
         let name = self.machines.machine_name(id);
         let Some(work) = self.machines.work_of(id) else {
@@ -1042,7 +1042,7 @@ impl Gerdr {
             .spawn(move || {
                 view::forget_machine(
                     &root,
-                    &[crate::machine_sandbox::LEFT],
+                    &[crate::machines::remote_sandbox::LEFT],
                     &AtomicBool::new(false),
                 )
             });

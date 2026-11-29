@@ -96,7 +96,7 @@ pub(super) struct PanelState<'a> {
     /// The machine `Feature::setup` ran on, if not this one.
     pub(super) setup_on: Option<String>,
     /// How its sandbox stands here, when another machine has it.
-    pub(super) sandbox_seen: Option<crate::machine_sandbox::SandboxSeen>,
+    pub(super) sandbox_seen: Option<crate::machines::remote_sandbox::SandboxSeen>,
     /// How its sandbox stands on the network, when open to it.
     pub(super) sandbox_lan: Option<crate::phone::sandbox_lan::LanSeen>,
 }

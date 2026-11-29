@@ -592,7 +592,7 @@ fn a_sandbox_here_has_no_button_for_terminals_elsewhere() {
 
 #[test]
 fn the_page_says_where_a_sandbox_elsewhere_runs_and_what_is_open_here() {
-    let texts = |f: &Feature, seen: crate::machine_sandbox::SandboxSeen| -> Vec<String> {
+    let texts = |f: &Feature, seen: crate::machines::remote_sandbox::SandboxSeen| -> Vec<String> {
         let state = PanelState {
             sandbox_seen: Some(seen),
             ..PanelState::default()
@@ -604,7 +604,7 @@ fn the_page_says_where_a_sandbox_elsewhere_runs_and_what_is_open_here() {
             .map(str::to_owned)
             .collect()
     };
-    let seen = crate::machine_sandbox::SandboxSeen {
+    let seen = crate::machines::remote_sandbox::SandboxSeen {
         name: "box".into(),
         here: vec![5173],
         taken: vec![8000],
@@ -614,7 +614,7 @@ fn the_page_says_where_a_sandbox_elsewhere_runs_and_what_is_open_here() {
     assert!(!said.contains("stop it there"), "{said}");
     assert!(said.contains("taken here, so not open: 8000"), "{said}");
     assert!(said.contains("open here on the same ports: 5173"), "{said}");
-    let closed = crate::machine_sandbox::SandboxSeen {
+    let closed = crate::machines::remote_sandbox::SandboxSeen {
         name: "box".into(),
         ..Default::default()
     };

@@ -68,7 +68,7 @@ pub fn dir(data: &Path, project: &str, slug: &str) -> PathBuf {
 /// machines, or "here" while it has none. `Live::start` makes the id, so
 /// two machines never both write `events-here.jsonl` from then on.
 pub fn machine() -> String {
-    crate::machine_views::own_id().unwrap_or_else(|| "here".to_owned())
+    crate::machines::views::own_id().unwrap_or_else(|| "here".to_owned())
 }
 
 /// How many of `ids`, the findings an AI review's file holds, AI review
@@ -544,7 +544,7 @@ impl Live {
         // The lines name this machine: an id first, or each machine's
         // would be `here`, and one would go over another's.
         if data == crate::projects::data_dir() {
-            crate::machine_lease::own_id_made();
+            crate::machines::lease::own_id_made();
         }
         let root = root(data);
         let (tx, rx) = mpsc::channel();

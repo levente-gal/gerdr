@@ -162,7 +162,7 @@ pub struct Overlays {
     /// The tasks panel, while it is open over the footer.
     pub tasks_panel: Option<ui::tasks::TasksPanel>,
     /// The machines panel, while it is open (see `machines_panel`).
-    pub machines_panel: Option<machines_panel::MachinesPanel>,
+    pub machines_panel: Option<machines::panel::MachinesPanel>,
     /// A workspace or tab being renamed in place.
     pub rename: Option<Rename>,
     /// The scrollback viewer, while it is open over a terminal pane.

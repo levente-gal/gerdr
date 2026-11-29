@@ -495,7 +495,7 @@ impl Gerdr {
         line: &str,
         then: crate::chat::LineFor,
     ) -> Result<(), String> {
-        if !self.pane_there(pane) || crate::machine_work::split_pane(pane).is_some() {
+        if !self.pane_there(pane) || crate::machines::work::split_pane(pane).is_some() {
             return Err(crate::feature_build::TAB_GONE.into());
         }
         let Some(herdr) = self.session.herdr.as_mut() else {
