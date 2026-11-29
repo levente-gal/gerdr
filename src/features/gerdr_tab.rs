@@ -216,7 +216,7 @@ impl Gerdr {
                     .feature_tab_view()
                     .and_then(|v| v.hints.get(i).cloned());
                 if let Some((keys, _)) = keys {
-                    self.press_hint(crate::input::Overlay::Features, &keys, pos);
+                    self.press_hint(crate::overlay::Overlay::Features, &keys, pos);
                 }
                 None
             }
@@ -1249,5 +1249,109 @@ impl Gerdr {
                 .map(|(_, f)| f),
         );
         listed
+    }
+}
+
+/// Its glue to the popup router (see `crate::overlay::Popup`).
+pub(crate) struct FeaturesPopup;
+
+impl crate::overlay::Popup for FeaturesPopup {
+    fn facts(&self) -> crate::overlay::Facts {
+        crate::overlay::Facts::tab("the feature panel", true)
+    }
+
+    fn is_open(&self, g: &crate::Gerdr) -> bool {
+        g.features.panel.is_some()
+    }
+
+    /// It takes what lands in its tab.
+    fn covers(&self, g: &crate::Gerdr, pos: Point<f64, Logical>) -> bool {
+        g.content_rect().to_f64().contains(pos)
+    }
+
+    /// A click on the tab; on its page, a press on text selects from there.
+    fn press(&self, g: &mut crate::Gerdr, pos: Point<f64, Logical>, _button: u32) {
+        g.feature_panel_click(pos);
+        g.press_page_text(pos);
+    }
+
+    fn control_at(&self, g: &crate::Gerdr, pos: Point<f64, Logical>) -> bool {
+        g.feature_tab_control_at(pos)
+    }
+
+    fn text_cursor(&self, g: &crate::Gerdr, pos: Point<f64, Logical>) -> bool {
+        g.on_page_text(pos)
+    }
+
+    fn hover(
+        &self,
+        g: &mut crate::Gerdr,
+        pos: Point<f64, Logical>,
+    ) -> Option<crate::ui::tooltip::Tooltip> {
+        g.feature_panel_hover(pos)
+    }
+
+    fn unhover(&self, g: &mut crate::Gerdr) {
+        if let Some(panel) = g.features.panel.as_mut() {
+            panel.tab_hover = None;
+        }
+    }
+
+    /// Over the tab, its repositories move.
+    fn scroll(&self, g: &mut crate::Gerdr, motion: Option<crate::ui::scroll::Motion>) {
+        if let Some(motion) = motion {
+            g.feature_panel_scroll(motion);
+        }
+    }
+
+    fn key(
+        &self,
+        g: &mut crate::Gerdr,
+        mods: &smithay::input::keyboard::ModifiersState,
+        sym: smithay::input::keyboard::Keysym,
+        typed: smithay::input::keyboard::Keysym,
+    ) -> Option<crate::overlay::Later> {
+        let outcome = g.feature_panel_key(mods, sym, typed)?;
+        Some(crate::overlay::later(move |g| g.apply_feature_panel(outcome)))
+    }
+
+    /// Code review's diff, its search while it has the keys; else a
+    /// criterion's note, while one is written, or their search while it
+    /// has the keys.
+    fn field_spot(&self, g: &crate::Gerdr) -> Option<crate::chrome::FieldSpot> {
+        let scale = g.scale();
+        if (g.inline_wd()).is_some_and(|wd| wd.diff.search_focused()) {
+            let view = g.repos_view()?;
+            return Some(crate::chrome::repos_field(&view, g.repos_rect(), scale));
+        }
+        let panel = g.features.panel.as_ref()?;
+        let typing = (panel.search.as_ref()).is_some_and(|s| s.typing);
+        if panel.note.is_none() && !typing {
+            return None;
+        }
+        crate::chrome::feature_tab_field(&g.feature_tab_view()?, g.content_rect(), scale)
+    }
+
+    fn field_mut<'g>(
+        &self,
+        g: &'g mut crate::Gerdr,
+    ) -> Option<&'g mut crate::ui::text_field::TextField> {
+        if (g.inline_wd()).is_some_and(|wd| wd.diff.search_focused()) {
+            return g.inline_wd_mut()?.diff.search_field_mut();
+        }
+        let panel = g.features.panel.as_mut()?;
+        match &mut panel.note {
+            Some((_, field)) => Some(field),
+            None => (panel.search.as_mut())
+                .filter(|s| s.typing)
+                .map(|s| &mut s.query),
+        }
+    }
+
+    /// A card's note holds lines wrapped to it; Code review's search is one
+    /// line.
+    fn field_wraps(&self, g: &crate::Gerdr) -> bool {
+        !(g.inline_wd()).is_some_and(|wd| wd.diff.search_focused())
+            && (g.features.panel.as_ref()).is_some_and(|p| p.note.is_some())
     }
 }

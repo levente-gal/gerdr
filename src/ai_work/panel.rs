@@ -29,7 +29,7 @@ use crate::{
     },
     chrome::{self, StatsColumn, StatsFocus, StatsHit, StatsRow, StatsView},
     features::Done,
-    input::Overlay,
+    overlay::Overlay,
     panes::scrollback::{Scrollback, Source},
     sys::clock::ago,
     ui::key_table::{self, Binding, alias},
@@ -2100,6 +2100,65 @@ pub(crate) mod fixtures {
         panel.view = Some(Ok(detail(panel.scope.clone())));
         panel.settle(0, true, 10, NOW);
         panel
+    }
+}
+
+/// Its glue to the popup router (see `crate::overlay::Popup`).
+pub(crate) struct AiStatsPopup;
+
+impl crate::overlay::Popup for AiStatsPopup {
+    fn facts(&self) -> crate::overlay::Facts {
+        crate::overlay::Facts::panel("the AI work stats", crate::Action::AiStats, true)
+    }
+
+    fn is_open(&self, g: &crate::Gerdr) -> bool {
+        g.overlays.ai_stats.is_some()
+    }
+
+    fn panel(&self, g: &crate::Gerdr) -> Option<chrome::Rect> {
+        let view = g.ai_stats_view()?;
+        Some(chrome::stats_layout(&view, g.output_size()).panel)
+    }
+
+    fn press(&self, g: &mut crate::Gerdr, pos: Point<f64, Logical>, _button: u32) {
+        g.ai_stats_click(pos);
+    }
+
+    fn control_at(&self, g: &crate::Gerdr, pos: Point<f64, Logical>) -> bool {
+        g.ai_stats_control_at(pos)
+    }
+
+    fn hover(&self, g: &mut crate::Gerdr, pos: Point<f64, Logical>) -> Option<Tooltip> {
+        g.ai_stats_hover(pos)
+    }
+
+    fn scroll(&self, g: &mut crate::Gerdr, motion: Option<crate::ui::scroll::Motion>) {
+        if let Some(motion) = motion {
+            g.ai_stats_scroll(motion);
+        }
+    }
+
+    fn key(
+        &self,
+        g: &mut crate::Gerdr,
+        mods: &ModifiersState,
+        sym: Keysym,
+        typed: Keysym,
+    ) -> Option<crate::overlay::Later> {
+        let outcome = g.ai_stats_key(mods, sym, typed)?;
+        Some(crate::overlay::later(move |g| g.apply_ai_stats(outcome)))
+    }
+
+    fn close(&self, g: &mut crate::Gerdr) {
+        g.apply_ai_stats(Outcome::Close);
+    }
+
+    fn field_spot(&self, g: &crate::Gerdr) -> Option<chrome::FieldSpot> {
+        chrome::stats_field(&g.ai_stats_view()?, g.output_size(), g.scale())
+    }
+
+    fn field_mut<'g>(&self, g: &'g mut crate::Gerdr) -> Option<&'g mut TextField> {
+        g.ai_stats_field_mut()
     }
 }
 

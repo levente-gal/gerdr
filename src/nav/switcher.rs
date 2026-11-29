@@ -50,7 +50,7 @@ use crate::{
     features::stages::agents::ModelSlot,
     features::stages::models::{Offer, Reading},
     git, home_dir,
-    input::Overlay,
+    overlay::Overlay,
     panes::app_icons::AppIcon,
     panes::desktop,
     panes::launch::{self, Place},
@@ -1793,11 +1793,11 @@ impl Gerdr {
         // A key hint: its key, pressed.
         if let Some(view) = self.overlays.switcher_view() {
             let layout = chrome::switcher_geometry(&view, self.content_rect());
-            if let (Some(i), Some(switcher)) = (
+            if let (Some(i), Some(_)) = (
                 chrome::switcher_hint(&view, &layout, pos),
                 &self.overlays.switcher,
             ) {
-                let into = Overlay::Switcher(switcher.serial);
+                let into = Overlay::Switcher;
                 return self.press_hint(into, &view.hints[i].0, pos);
             }
         }
@@ -2285,6 +2285,79 @@ pub fn remember(dir: &Path) {
     std::thread::spawn(move || {
         let _ = cmd.status();
     });
+}
+
+/// Its glue to the popup router (see `crate::overlay::Popup`).
+pub(crate) struct SwitcherPopup;
+
+impl crate::overlay::Popup for SwitcherPopup {
+    fn facts(&self) -> crate::overlay::Facts {
+        crate::overlay::Facts::panel("the switcher", crate::Action::Switcher, true)
+    }
+
+    fn is_open(&self, g: &crate::Gerdr) -> bool {
+        g.overlays.switcher.is_some()
+    }
+
+    fn panel(&self, g: &crate::Gerdr) -> Option<chrome::Rect> {
+        let view = g.overlays.switcher_view()?;
+        Some(chrome::switcher_geometry(&view, g.content_rect()).panel)
+    }
+
+    fn press(&self, g: &mut crate::Gerdr, pos: Point<f64, Logical>, _button: u32) {
+        g.switcher_click(pos);
+    }
+
+    fn control_at(&self, g: &crate::Gerdr, pos: Point<f64, Logical>) -> bool {
+        g.overlays.switcher_view().is_some_and(|view| {
+            let layout = chrome::switcher_geometry(&view, g.content_rect());
+            (layout.rows.iter().chain(&layout.chips)).any(|r| r.to_f64().contains(pos))
+        })
+    }
+
+    fn hover(&self, g: &mut crate::Gerdr, pos: Point<f64, Logical>) -> Option<Tooltip> {
+        g.switcher_motion(pos)
+    }
+
+    fn scroll(&self, g: &mut crate::Gerdr, motion: Option<Motion>) {
+        if let Some(motion) = motion {
+            g.switcher_scroll(motion);
+        }
+    }
+
+    fn key(
+        &self,
+        g: &mut crate::Gerdr,
+        mods: &ModifiersState,
+        sym: Keysym,
+        typed: Keysym,
+    ) -> Option<crate::overlay::Later> {
+        let (target, place) = g.switcher_key(mods, sym, typed)?;
+        Some(crate::overlay::later(move |g| g.switch_to(target, place)))
+    }
+
+    fn close(&self, g: &mut crate::Gerdr) {
+        g.overlays.switcher = None;
+        g.refresh_pointer_focus();
+    }
+
+    fn serial(&self, g: &crate::Gerdr) -> u64 {
+        g.overlays.switcher.as_ref().map_or(0, |s| s.serial)
+    }
+
+    // Held, any key but Esc and Enter repeats.
+    fn repeats(&self, sym: Keysym, _took: bool) -> bool {
+        !matches!(sym, Keysym::Escape | Keysym::Return | Keysym::KP_Enter)
+    }
+
+    fn field_spot(&self, g: &crate::Gerdr) -> Option<chrome::FieldSpot> {
+        let view = g.overlays.switcher_view()?;
+        Some(chrome::switcher_field(&view, g.content_rect(), g.scale()))
+    }
+
+    fn field_mut<'g>(&self, g: &'g mut crate::Gerdr) -> Option<&'g mut TextField> {
+        Some(g.overlays.switcher.as_mut()?.field_mut())
+    }
 }
 
 #[cfg(test)]

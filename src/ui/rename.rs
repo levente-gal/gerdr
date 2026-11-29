@@ -158,3 +158,70 @@ impl Gerdr {
         }
     }
 }
+
+/// Its glue to the popup router (see `crate::overlay::Popup`).
+pub(crate) struct RenamePopup;
+
+impl crate::overlay::Popup for RenamePopup {
+    fn facts(&self) -> crate::overlay::Facts {
+        crate::overlay::Facts {
+            name: "the name being typed",
+            class: crate::overlay::Class::Inline,
+            grabs: false,
+            keys: crate::overlay::Keys::All,
+            over: crate::overlay::Over::Nothing,
+            toggled_by: None,
+            outside: crate::overlay::Outside::CloseAndPass,
+            field: true,
+            all_buttons: false,
+        }
+    }
+
+    fn is_open(&self, g: &Gerdr) -> bool {
+        g.overlays.rename.is_some()
+    }
+
+    /// Only its field: a press anywhere else keeps the name and goes on.
+    fn covers(&self, g: &Gerdr, pos: Point<f64, Logical>) -> bool {
+        g.rename_field_spot()
+            .is_some_and(|field| field.area.to_f64().contains(pos))
+    }
+
+    fn press(&self, g: &mut Gerdr, pos: Point<f64, Logical>, button: u32) {
+        g.rename_press(pos, button);
+    }
+
+    fn key(
+        &self,
+        g: &mut Gerdr,
+        mods: &ModifiersState,
+        sym: Keysym,
+        typed: Keysym,
+    ) -> Option<crate::overlay::Later> {
+        g.rename_key(mods, sym, typed);
+        None
+    }
+
+    fn close(&self, g: &mut Gerdr) {
+        g.commit_rename();
+    }
+
+    /// Ctrl+V never pasted into a name being typed: it goes to the field
+    /// as a key, which ignores it.
+    fn takes_paste(&self, _g: &Gerdr) -> bool {
+        false
+    }
+
+    /// Only what its field took repeats, the arrows no more than the rest.
+    fn repeats(&self, _sym: Keysym, took: bool) -> bool {
+        took
+    }
+
+    fn field_spot(&self, g: &Gerdr) -> Option<FieldSpot> {
+        g.rename_field_spot()
+    }
+
+    fn field_mut<'g>(&self, g: &'g mut Gerdr) -> Option<&'g mut TextField> {
+        g.overlays.rename.as_mut().map(|rename| &mut rename.field)
+    }
+}

@@ -30,7 +30,7 @@ use crate::{
         SettingsField, SettingsView,
     },
     home_dir,
-    input::Overlay,
+    overlay::Overlay,
     projects::hooks,
     projects::list::{self, PATH_CHARS, RowTops},
     sys::paths::{display, tilde},
@@ -1845,6 +1845,66 @@ impl Gerdr {
     /// How high the project menu's list may be.
     fn project_menu_room(&self) -> i32 {
         chrome::project_menu_room(self.output_size())
+    }
+}
+
+/// Its glue to the popup router (see `crate::overlay::Popup`).
+pub(crate) struct ProjectMenuPopup;
+
+impl crate::overlay::Popup for ProjectMenuPopup {
+    fn facts(&self) -> crate::overlay::Facts {
+        crate::overlay::Facts::panel("the project menu", crate::Action::Projects, true)
+    }
+
+    fn is_open(&self, g: &crate::Gerdr) -> bool {
+        g.overlays.project_menu.is_some()
+    }
+
+    fn panel(&self, g: &crate::Gerdr) -> Option<chrome::Rect> {
+        let view = g.project_menu_view()?;
+        Some(chrome::project_menu_layout(&view, g.output_size()).panel)
+    }
+
+    fn press(&self, g: &mut crate::Gerdr, pos: Point<f64, Logical>, _button: u32) {
+        g.project_menu_click(pos);
+    }
+
+    fn hover(&self, g: &mut crate::Gerdr, pos: Point<f64, Logical>) -> Option<Tooltip> {
+        g.project_menu_hover(pos)
+    }
+
+    fn scroll(&self, g: &mut crate::Gerdr, motion: Option<Motion>) {
+        if let Some(motion) = motion {
+            g.project_menu_scroll(motion);
+        }
+    }
+
+    fn key(
+        &self,
+        g: &mut crate::Gerdr,
+        mods: &ModifiersState,
+        sym: Keysym,
+        typed: Keysym,
+    ) -> Option<crate::overlay::Later> {
+        let outcome = g.project_menu_key(mods, sym, typed)?;
+        Some(crate::overlay::later(move |g| {
+            g.apply_project_menu(outcome)
+        }))
+    }
+
+    fn close(&self, g: &mut crate::Gerdr) {
+        g.apply_project_menu(Outcome::Closed);
+    }
+
+    fn field_spot(&self, g: &crate::Gerdr) -> Option<chrome::FieldSpot> {
+        chrome::project_menu_field(&g.project_menu_view()?, g.output_size(), g.scale())
+    }
+
+    fn field_mut<'g>(
+        &self,
+        g: &'g mut crate::Gerdr,
+    ) -> Option<&'g mut crate::ui::text_field::TextField> {
+        g.overlays.project_menu.as_mut()?.field_mut()
     }
 }
 

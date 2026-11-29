@@ -22,7 +22,7 @@ use smithay::{
 use crate::{
     Action, Gerdr,
     chrome::{self, ProjectRow, WelcomeHit, WelcomeView},
-    input::Overlay,
+    overlay::Overlay,
     panes::herdr,
     projects,
     projects::list::{self, scrolled},
@@ -686,6 +686,72 @@ fn welcome_hit(
         .to_f64()
         .contains(pos)
         .then_some(WelcomeHit::Button)
+}
+
+/// Its glue to the popup router (see `crate::overlay::Popup`).
+pub(crate) struct WelcomePopup;
+
+impl crate::overlay::Popup for WelcomePopup {
+    fn facts(&self) -> crate::overlay::Facts {
+        crate::overlay::Facts {
+            name: "the welcome screen",
+            class: crate::overlay::Class::Screen,
+            grabs: true,
+            keys: crate::overlay::Keys::WithPrefix,
+            over: crate::overlay::Over::GerdrOnly,
+            toggled_by: None,
+            outside: crate::overlay::Outside::Stay,
+            field: true,
+            all_buttons: false,
+        }
+    }
+
+    fn is_open(&self, g: &Gerdr) -> bool {
+        g.overlays.welcome.is_some()
+    }
+
+    fn press(&self, g: &mut Gerdr, pos: Point<f64, Logical>, _button: u32) {
+        g.welcome_click(pos);
+    }
+
+    fn hover(&self, g: &mut Gerdr, pos: Point<f64, Logical>) -> Option<Tooltip> {
+        g.welcome_hover(pos)
+    }
+
+    /// Its projects move by whole rows.
+    fn scroll(&self, g: &mut Gerdr, motion: Option<crate::ui::scroll::Motion>) {
+        let Some(motion) = motion else {
+            return;
+        };
+        let parts = chrome::WelcomeParts {
+            rows: 2,
+            ..chrome::WelcomeParts::default()
+        };
+        let layout = chrome::welcome_layout(g.output_size(), parts);
+        let rows = g.motion_rows(motion, crate::overlay::row_pitch(&layout.rows));
+        if rows != 0 {
+            g.welcome_scroll(rows);
+        }
+    }
+
+    fn key(
+        &self,
+        g: &mut Gerdr,
+        mods: &ModifiersState,
+        sym: Keysym,
+        typed: Keysym,
+    ) -> Option<crate::overlay::Later> {
+        let outcome = g.welcome_key(mods, sym, typed)?;
+        Some(crate::overlay::later(move |g| g.apply_welcome(outcome)))
+    }
+
+    fn field_spot(&self, g: &Gerdr) -> Option<chrome::FieldSpot> {
+        chrome::welcome_field(&g.welcome_view()?, g.output_size(), g.scale())
+    }
+
+    fn field_mut<'g>(&self, g: &'g mut Gerdr) -> Option<&'g mut TextField> {
+        g.overlays.welcome.as_mut()?.field_mut()
+    }
 }
 
 #[cfg(test)]

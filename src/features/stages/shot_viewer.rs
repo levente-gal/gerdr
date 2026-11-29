@@ -206,3 +206,60 @@ impl Gerdr {
         }
     }
 }
+
+/// Its glue to the popup router (see `crate::overlay::Popup`).
+pub(crate) struct ShotViewerPopup;
+
+impl crate::overlay::Popup for ShotViewerPopup {
+    fn facts(&self) -> crate::overlay::Facts {
+        crate::overlay::Facts::dialog("the screenshot viewer", false)
+    }
+
+    fn is_open(&self, g: &crate::Gerdr) -> bool {
+        g.overlays.shot_viewer.is_some()
+    }
+
+    fn panel(&self, g: &Gerdr) -> Option<chrome::Rect> {
+        Some(g.shot_viewer_layout()?.panel)
+    }
+
+    fn press(&self, g: &mut Gerdr, pos: Point<f64, Logical>, _button: u32) {
+        g.shot_viewer_click(pos);
+    }
+
+    fn control_at(&self, g: &Gerdr, pos: Point<f64, Logical>) -> bool {
+        g.shot_viewer_controls()
+            .iter()
+            .any(|r| r.to_f64().contains(pos))
+    }
+
+    fn hover(
+        &self,
+        g: &mut Gerdr,
+        pos: Point<f64, Logical>,
+    ) -> Option<crate::ui::tooltip::Tooltip> {
+        g.shot_viewer_hover(pos);
+        None
+    }
+
+    /// Done right away, as it always was: it asks for nothing later.
+    fn key(
+        &self,
+        g: &mut Gerdr,
+        mods: &ModifiersState,
+        sym: Keysym,
+        _typed: Keysym,
+    ) -> Option<crate::overlay::Later> {
+        g.shot_viewer_key(mods, sym);
+        None
+    }
+
+    fn close(&self, g: &mut Gerdr) {
+        g.close_shot_viewer();
+    }
+
+    /// A dialog without a field never repeated a held key.
+    fn repeats(&self, _sym: Keysym, _took: bool) -> bool {
+        false
+    }
+}

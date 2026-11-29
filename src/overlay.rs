@@ -3,32 +3,32 @@
 //! paints in the same order, so what takes a click is always what shows.
 //!
 //! From the top: the tooltip, the modal dialogs (quit, restart, checkout,
-//! new feature, the manual test sheet, the plan review's sheet, confirm,
-//! the screenshot viewer), the context menu, the toasts, the welcome screen,
-//! the help panel, then the panels (the tasks, the project menu, the
+//! new feature, the finding dialog, name and email, connect a machine,
+//! the project commands, confirm, the screenshot viewer), a name being
+//! typed, the context menu, the toasts, the welcome screen, the help
+//! panel, then the panels (the tasks, the machines, the project menu, the
 //! worktrees popup, the repositories and inbox panels, the AI work's
 //! stats, the scrollback viewer, the switcher), the criteria strip over a
-//! sandbox's app, and last the feature panel and the file's tab, which are not
-//! over the apps but in a tab of their own.
+//! sandbox's app, the file's tab and the feature panel, which are not over
+//! the apps but in a tab of their own, and last a pane shown as a chat.
 //! The toasts are over every popup but the menu and the dialogs, so what
 //! a panel reports shows while it is open; the help panel is under them,
 //! over the panels it may be pinned over.
 //!
-//! The dialogs, the welcome screen and the panels grab: while one is
-//! open, every key, press and scroll goes to it, wherever the pointer
-//! is. The context menu takes every key and press too (a press outside
-//! closes it). The toasts and the help panel take only what lands on
-//! them; the tooltip takes nothing. The feature panel takes the keys
-//! while its tab shows, and what lands in the tab, like an app would; so
-//! does the file's tab, leaving its page what its page shows on (see
-//! `doc_tab`). The criteria strip takes what lands on it, and the keys only
-//! once given them (see `criteria_strip`).
-
-use std::time::Instant;
+//! Each popup is one module: a unit type implementing [`Popup`], which
+//! declares its [`Facts`] (what kind of popup it is: whether it grabs,
+//! how it takes the keys, what a press outside it does) and answers for
+//! its keys, presses, hover, wheel and text field. `Overlay::glue` is the
+//! one place that names every popup; the router here and in `input`
+//! walks `Overlay::ORDER` and asks the popups, naming none.
 
 use smithay::utils::{Logical, Point};
 
-use crate::{Action, Gerdr, chrome, ui::scroll::Motion, ui::tooltip::Tooltip};
+use crate::{
+    Action, Gerdr,
+    chrome::{self, FieldSpot},
+    ui::{scroll::Motion, text_field::TextField, tooltip::Tooltip},
+};
 
 /// A popup, panel or dialog over the apps.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -52,6 +52,8 @@ pub enum Overlay {
     /// A Manual test criterion's screenshots, one at a time over
     /// everything (see `shot_viewer`).
     ShotViewer,
+    /// A workspace's or a tab's name being typed (see `ui::rename`).
+    Rename,
     ContextMenu,
     Toasts,
     Welcome,
@@ -72,17 +74,363 @@ pub enum Overlay {
     Worktrees,
     Repos,
     Inbox,
-    /// The stats panel on the features' AI work (see `stats_panel`).
+    /// The stats panel on the AI work (see `stats_panel`).
     AiStats,
     Scrollback,
     Switcher,
     /// A feature's criteria, over its sandbox's app (see `criteria_strip`).
     Criteria,
+    /// The focused pane shown as a chat (see `crate::chat`): its reply box
+    /// has the keys when nothing over it does.
+    Chat,
+}
+
+/// What kind of popup it is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Class {
+    /// A modal dialog: over all but the tooltip, asking before something
+    /// goes on.
+    Dialog,
+    /// One of the panels with a list to pick from, opened by its key.
+    Panel,
+    /// The welcome screen: it covers everything.
+    Screen,
+    /// The context menu.
+    Menu,
+    /// What takes no keys: the tooltip, the toasts, the help.
+    Passive,
+    /// What lives in a tab, or on an app, like an app would: the feature
+    /// panel, the file's tab, the criteria strip.
+    Tab,
+    /// A field typed into in place: a name being typed, a chat's reply box.
+    Inline,
+}
+
+/// How a popup takes the keys while it is the one on top that has them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Keys {
+    /// It takes none.
+    None,
+    /// Every key, the prefix too (a dialog, a name being typed).
+    All,
+    /// Every key; the prefix, or the key after it, closes it and goes on
+    /// (the context menu).
+    Menu,
+    /// Every key but the prefix, which acts over it (see `Over`).
+    WithPrefix,
+    /// The keys the prefix doesn't take first, as over the apps (a chat).
+    AfterPrefix,
+}
+
+/// What a key picked with the prefix may do over a popup.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Over {
+    /// Nothing: it asks first.
+    Nothing,
+    /// Only what acts on gerdr itself (the theme, quitting).
+    GerdrOnly,
+    /// What acts on gerdr, the help, and the keys of the panels that open
+    /// over the others (or in their place).
+    Panels,
+    /// Every key, as over the apps.
+    Everything,
+}
+
+/// What a left press outside an open popup does to it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Outside {
+    /// The press closes it (a dialog: cancels it) and goes nowhere else.
+    Close,
+    /// It stays, and the press goes nowhere: what was typed is never
+    /// thrown away.
+    Stay,
+    /// The press closes it (a name being typed: keeps the name) and goes
+    /// on to what is under it.
+    CloseAndPass,
+    /// Nothing: it doesn't grab, so the press is not its business.
+    Nothing,
+}
+
+/// What a popup is, declared once in its module, and obeyed by the router.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Facts {
+    /// What a message calls it: "the repositories panel".
+    pub name: &'static str,
+    pub class: Class,
+    /// Whether, while it is open, every key, press and scroll goes to it,
+    /// wherever the pointer is, and no client has the pointer.
+    pub grabs: bool,
+    pub keys: Keys,
+    pub over: Over,
+    /// The action whose key opens it, after the prefix: the same key over
+    /// it closes it again.
+    pub toggled_by: Option<Action>,
+    pub outside: Outside,
+    /// Whether it has a text field: it takes pastes, and a left press on
+    /// it focuses the field and places the caret.
+    pub field: bool,
+    /// Whether every button reaches its `press`, not only the left one
+    /// (the menu, the repositories panel's right press).
+    pub all_buttons: bool,
+}
+
+impl Facts {
+    /// A modal dialog: one with a text field stays on a press outside it,
+    /// one without is cancelled.
+    pub const fn dialog(name: &'static str, field: bool) -> Self {
+        Self {
+            name,
+            class: Class::Dialog,
+            grabs: true,
+            keys: Keys::All,
+            over: Over::Nothing,
+            toggled_by: None,
+            outside: if field { Outside::Stay } else { Outside::Close },
+            field,
+            all_buttons: false,
+        }
+    }
+
+    /// A panel opened by `toggled_by`'s key, closed by it and by a press
+    /// outside it.
+    pub const fn panel(name: &'static str, toggled_by: Action, field: bool) -> Self {
+        Self {
+            name,
+            class: Class::Panel,
+            grabs: true,
+            keys: Keys::WithPrefix,
+            over: Over::Panels,
+            toggled_by: Some(toggled_by),
+            outside: Outside::Close,
+            field,
+            all_buttons: false,
+        }
+    }
+
+    /// What lives in a tab or on an app: every key with the prefix works
+    /// there.
+    pub const fn tab(name: &'static str, field: bool) -> Self {
+        Self {
+            name,
+            class: Class::Tab,
+            grabs: false,
+            keys: Keys::WithPrefix,
+            over: Over::Everything,
+            toggled_by: None,
+            outside: Outside::Nothing,
+            field,
+            all_buttons: false,
+        }
+    }
+
+    /// What takes no keys.
+    pub const fn passive(name: &'static str) -> Self {
+        Self {
+            name,
+            class: Class::Passive,
+            grabs: false,
+            keys: Keys::None,
+            over: Over::Everything,
+            toggled_by: None,
+            outside: Outside::Nothing,
+            field: false,
+            all_buttons: false,
+        }
+    }
+
+    /// Whether `action`, picked with the prefix, works over it.
+    pub fn works_over(&self, action: &Action) -> bool {
+        match self.over {
+            Over::Nothing => false,
+            Over::GerdrOnly => matches!(action, Action::ToggleTheme | Action::Quit),
+            Over::Panels => matches!(
+                action,
+                Action::ToggleTheme
+                    | Action::Quit
+                    | Action::Shortcuts
+                    | Action::Projects
+                    | Action::Inbox
+                    | Action::AiStats
+                    | Action::Tasks
+                    | Action::Machines
+                    | Action::Features
+                    | Action::Repos
+                    | Action::Worktrees
+            ),
+            Over::Everything => true,
+        }
+    }
+}
+
+/// What a popup's key asked for, done once the keyboard is free again:
+/// a key is taken inside the keyboard's filter, where gerdr may not
+/// change the focus.
+pub type Later = Box<dyn FnOnce(&mut Gerdr)>;
+
+/// Do `f` once the keyboard is free again (see `Later`).
+pub fn later(f: impl FnOnce(&mut Gerdr) + 'static) -> Later {
+    Box::new(f)
+}
+
+/// A popup: one per `Overlay`, a unit type in the popup's own module.
+/// Its state stays where it is on `Gerdr`; these are its glue to the
+/// router. What isn't said does nothing.
+pub trait Popup: Sync {
+    /// What it is.
+    fn facts(&self) -> Facts;
+
+    /// Whether it shows: a tooltip about to show counts, a toast going out
+    /// does not.
+    fn is_open(&self, g: &Gerdr) -> bool;
+
+    /// Whether, open, it has the keys now (a file's tab only while it
+    /// has them, the criteria strip only once given them).
+    fn has_keys(&self, _g: &Gerdr) -> bool {
+        true
+    }
+
+    /// Whether, open, it takes the pointer at `pos`: one that grabs,
+    /// anywhere.
+    fn covers(&self, _g: &Gerdr, _pos: Point<f64, Logical>) -> bool {
+        self.facts().grabs
+    }
+
+    /// Where its panel is, for a press outside it (see `Outside`). One
+    /// that grabs and has none is never pressed outside.
+    fn panel(&self, _g: &Gerdr) -> Option<chrome::Rect> {
+        None
+    }
+
+    /// A press of `button` at `pos`, inside it (only the left button,
+    /// unless `Facts::all_buttons`).
+    fn press(&self, _g: &mut Gerdr, _pos: Point<f64, Logical>, _button: u32) {}
+
+    /// Whether one of its controls is at `pos`: the pointer is a hand
+    /// over it.
+    fn control_at(&self, _g: &Gerdr, _pos: Point<f64, Logical>) -> bool {
+        false
+    }
+
+    /// Whether the pointer at `pos` is over text it can select: an I-beam.
+    fn text_cursor(&self, _g: &Gerdr, _pos: Point<f64, Logical>) -> bool {
+        false
+    }
+
+    /// The pointer moved to `pos` over it: what is under it lights up,
+    /// and the tooltip it offers, if any.
+    fn hover(&self, _g: &mut Gerdr, _pos: Point<f64, Logical>) -> Option<Tooltip> {
+        None
+    }
+
+    /// The pointer is not over it (any more): nothing of it is lit.
+    fn unhover(&self, _g: &mut Gerdr) {}
+
+    /// The wheel or the touchpad moved over it (`None`: a stop): its list
+    /// moves, if it has one.
+    fn scroll(&self, _g: &mut Gerdr, _motion: Option<Motion>) {}
+
+    /// A key it has: `typed` is the key as typed, with Shift and the
+    /// layout. What it asks for runs `Later`.
+    fn key(
+        &self,
+        _g: &mut Gerdr,
+        _mods: &smithay::input::keyboard::ModifiersState,
+        _sym: smithay::input::keyboard::Keysym,
+        _typed: smithay::input::keyboard::Keysym,
+    ) -> Option<Later> {
+        None
+    }
+
+    /// Close it, as its own Esc would (a dialog: cancel it; a name being
+    /// typed: keep it): its toggle key, a press outside it.
+    fn close(&self, _g: &mut Gerdr) {}
+
+    /// `action` was picked with the prefix over it, and works there: it
+    /// may make way for the panel asked for.
+    fn makes_way(&self, _g: &mut Gerdr, _action: &Action) {}
+
+    /// Which opening of it this is: a paste or a held key meant for one
+    /// opening never reaches the next.
+    fn serial(&self, _g: &Gerdr) -> u64 {
+        0
+    }
+
+    /// Whether it takes a paste now (see `Facts::field`).
+    fn takes_paste(&self, _g: &Gerdr) -> bool {
+        self.facts().field
+    }
+
+    /// Whether `sym`, held, repeats: `took`, whether its text field took
+    /// it. The arrows always do.
+    fn repeats(&self, sym: smithay::input::keyboard::Keysym, took: bool) -> bool {
+        use smithay::input::keyboard::Keysym;
+        took || matches!(
+            sym,
+            Keysym::Up | Keysym::Down | Keysym::KP_Up | Keysym::KP_Down
+        )
+    }
+
+    /// Where its text field with the keyboard is, and what it shows.
+    fn field_spot(&self, _g: &Gerdr) -> Option<FieldSpot> {
+        None
+    }
+
+    /// Its text field with the keyboard.
+    fn field_mut<'g>(&self, _g: &'g mut Gerdr) -> Option<&'g mut TextField> {
+        None
+    }
+
+    /// Whether its text field wraps its lines to its width
+    /// (`chrome::wrap_field_height`).
+    fn field_wraps(&self, _g: &Gerdr) -> bool {
+        false
+    }
+
+    /// Its text field as the pointer at `pos` finds it, and the byte of its
+    /// text that starts at: a field of lines is the line there (`held`: a
+    /// press from it is being dragged out of it).
+    fn field_line_at(
+        &self,
+        g: &Gerdr,
+        pos: Point<f64, Logical>,
+        _held: bool,
+    ) -> Option<(FieldSpot, usize)> {
+        let spot = self.field_spot(g)?;
+        if self.field_wraps(g) {
+            return Some(chrome::wrap_field_spot(
+                spot.area,
+                &spot.line,
+                pos,
+                g.scale(),
+            ));
+        }
+        Some((spot, 0))
+    }
+
+    /// A text field of its own shape, which the wheel, a held press and
+    /// its view go to instead (the finding dialog's).
+    fn own_field(&self) -> Option<&'static dyn OwnField> {
+        None
+    }
+}
+
+/// A text field that scrolls, drags and keeps its view its own way.
+pub trait OwnField: Sync {
+    /// The wheel over it: whether the pointer was over it.
+    fn wheel(&self, g: &mut Gerdr, motion: Motion) -> bool;
+    /// A held press moved to `pos`.
+    fn drag(&self, g: &mut Gerdr, pos: Point<f64, Logical>);
+    /// How far the pointer at `pos` is past its text (see `field_edge`).
+    fn edge(&self, g: &Gerdr, pos: Point<f64, Logical>) -> f64;
+    /// A held press past its text goes on `by` steps.
+    fn past(&self, g: &mut Gerdr, by: i64);
+    /// Keep where its view starts as it is drawn.
+    fn keep_scroll(&self, g: &mut Gerdr);
 }
 
 impl Overlay {
     /// Every overlay, top first.
-    pub const ORDER: [Self; 27] = [
+    pub const ORDER: [Self; 29] = [
         Self::Tooltip,
         Self::Quit,
         Self::Restart,
@@ -94,6 +442,8 @@ impl Overlay {
         Self::ProjectCommands,
         Self::Confirm,
         Self::ShotViewer,
+        // Under the dialogs, over the menu: what is typed stays its own.
+        Self::Rename,
         Self::ContextMenu,
         Self::Toasts,
         Self::Welcome,
@@ -114,56 +464,53 @@ impl Overlay {
         // tab it is laid into.
         Self::Doc,
         Self::Features,
+        // In a pane, under everything.
+        Self::Chat,
     ];
 
-    /// Whether it is a modal dialog: over all but the tooltip, asking
-    /// before something goes on.
-    pub fn is_dialog(self) -> bool {
-        matches!(
-            self,
-            Self::Quit
-                | Self::Restart
-                | Self::Checkout
-                | Self::NewFeature
-                | Self::FindingDialog
-                | Self::GitIdentity
-                | Self::ConnectMachine
-                | Self::ProjectCommands
-                | Self::Confirm
-                | Self::ShotViewer
-        )
+    /// Its glue: the one place every popup is named.
+    pub fn glue(self) -> &'static dyn Popup {
+        match self {
+            Self::Tooltip => &crate::ui::tooltip::TooltipPopup,
+            Self::Quit => &crate::projects::quit::QuitPopup,
+            Self::Restart => &crate::projects::restart::RestartPopup,
+            Self::Checkout => &crate::git::worktrees::checkout::CheckoutPopup,
+            Self::NewFeature => &crate::features::gerdr_dialog::NewFeaturePopup,
+            Self::FindingDialog => &crate::features::stages::finding_dialog::FindingPopup,
+            Self::GitIdentity => &crate::git::identity::IdentityPopup,
+            Self::ConnectMachine => &crate::machines::ConnectPopup,
+            Self::ProjectCommands => &crate::projects::commands::CommandsPopup,
+            Self::Confirm => &crate::ui::confirm::ConfirmPopup,
+            Self::ShotViewer => &crate::features::stages::shot_viewer::ShotViewerPopup,
+            Self::Rename => &crate::ui::rename::RenamePopup,
+            Self::ContextMenu => &crate::ui::menu::MenuPopup,
+            Self::Toasts => &crate::ui::toast::ToastsPopup,
+            Self::Welcome => &crate::projects::welcome::WelcomePopup,
+            Self::Help => &crate::ui::help::HelpPopup,
+            Self::Tasks => &crate::ui::tasks::TasksPopup,
+            Self::Machines => &crate::machines::panel::MachinesPopup,
+            Self::Features => &crate::features::gerdr_tab::FeaturesPopup,
+            Self::Doc => &crate::features::doc_tab::DocPopup,
+            Self::ProjectMenu => &crate::projects::menu::ProjectMenuPopup,
+            Self::Worktrees => &crate::git::worktrees::WorktreesPopup,
+            Self::Repos => &crate::git::repos::batches::ReposPopup,
+            Self::Inbox => &crate::inbox::panel::InboxPopup,
+            Self::AiStats => &crate::ai_work::panel::AiStatsPopup,
+            Self::Scrollback => &crate::panes::scrollback::panel::ScrollbackPopup,
+            Self::Switcher => &crate::nav::switcher::SwitcherPopup,
+            Self::Criteria => &crate::features::stages::criteria_strip::CriteriaPopup,
+            Self::Chat => &crate::chat::view::ChatPopup,
+        }
     }
 
-    /// Whether it is one of the panels with a list to pick from.
-    pub fn is_panel(self) -> bool {
-        matches!(
-            self,
-            Self::ProjectMenu
-                | Self::Worktrees
-                | Self::Repos
-                | Self::Inbox
-                | Self::AiStats
-                | Self::Scrollback
-                | Self::Switcher
-                | Self::Tasks
-                | Self::Machines
-        )
+    /// What it is (see `Facts`).
+    pub fn facts(self) -> Facts {
+        self.glue().facts()
     }
 
-    /// Whether, while it is open, every key, press and scroll goes to it,
-    /// wherever the pointer is, and no client has the pointer.
-    pub fn grabs(self) -> bool {
-        self.is_dialog() || self.is_panel() || self == Self::Welcome
-    }
-
-    /// Whether, while it is open, the keys go to it rather than the apps
-    /// (or what is under it).
-    pub fn takes_keys(self) -> bool {
-        self.grabs()
-            || matches!(
-                self,
-                Self::ContextMenu | Self::Features | Self::Doc | Self::Criteria
-            )
+    /// What a message calls it: "the repositories panel".
+    pub fn name(self) -> &'static str {
+        self.facts().name
     }
 
     /// Whether it is over `other`.
@@ -171,95 +518,22 @@ impl Overlay {
         let rank = |o: Self| Self::ORDER.iter().position(|x| *x == o);
         rank(self) < rank(other)
     }
-
-    /// The action whose key opens it, after the prefix: the same key over
-    /// it closes it again.
-    pub fn toggled_by(self) -> Option<Action> {
-        Some(match self {
-            Self::ProjectMenu => Action::Projects,
-            Self::Worktrees => Action::Worktrees,
-            Self::Repos => Action::Repos,
-            Self::Inbox => Action::Inbox,
-            Self::AiStats => Action::AiStats,
-            Self::Scrollback => Action::Scrollback,
-            Self::Switcher => Action::Switcher,
-            Self::Help => Action::Shortcuts,
-            Self::Tasks => Action::Tasks,
-            Self::Machines => Action::Machines,
-            _ => return None,
-        })
-    }
-
-    /// What a message calls it: "the repositories panel".
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::Tooltip => "the tooltip",
-            Self::Quit => "the quit dialog",
-            Self::Restart => "the restart dialog",
-            Self::Checkout => "the checkout dialog",
-            Self::NewFeature => "the new feature dialog",
-            Self::FindingDialog => "the finding dialog",
-            Self::GitIdentity => "the name and email dialog",
-            Self::ConnectMachine => "the connect a machine dialog",
-            Self::ProjectCommands => "the project commands dialog",
-            Self::Confirm => "the dialog",
-            Self::ShotViewer => "the screenshot viewer",
-            Self::ContextMenu => "the menu",
-            Self::Toasts => "the notices",
-            Self::Welcome => "the welcome screen",
-            Self::Help => "the help",
-            Self::Tasks => "the background tasks",
-            Self::Machines => "the machines panel",
-            Self::Features => "the feature panel",
-            Self::Doc => "the file's tab",
-            Self::ProjectMenu => "the project menu",
-            Self::Worktrees => "the worktrees popup",
-            Self::Repos => "the repositories panel",
-            Self::Inbox => "the inbox",
-            Self::AiStats => "the AI work stats",
-            Self::Scrollback => "the scrollback viewer",
-            Self::Switcher => "the switcher",
-            Self::Criteria => "the criteria strip",
-        }
-    }
 }
 
+/// A popup with the keys, in one opening of it: what a paste or a held
+/// key is meant for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Keyed {
+    pub overlay: Overlay,
+    serial: u64,
+}
+
+// ---- The router: from here on, no popup is named (see the guard test). ----
+
 impl Gerdr {
-    /// Whether `overlay` shows: a tooltip about to show counts, a toast
-    /// going out does not.
+    /// Whether `overlay` shows.
     pub fn is_open(&self, overlay: Overlay) -> bool {
-        match overlay {
-            Overlay::Tooltip => self.hover.tooltip.is_up(),
-            Overlay::Quit => self.overlays.quit.is_some(),
-            Overlay::Restart => self.overlays.restart.is_some(),
-            Overlay::Checkout => self.overlays.checkout.is_some(),
-            Overlay::NewFeature => self.features.dialog.is_some(),
-            Overlay::FindingDialog => self.features.finding_dialog.is_some(),
-            Overlay::GitIdentity => self.repos.identity.is_some(),
-            Overlay::ConnectMachine => self.machines.dialog.is_some(),
-            Overlay::ProjectCommands => self.features.commands.is_some(),
-            Overlay::Confirm => self.overlays.confirm.is_some(),
-            Overlay::ShotViewer => self.overlays.shot_viewer.is_some(),
-            Overlay::ContextMenu => self.overlays.context_menu.is_some(),
-            Overlay::Toasts => {
-                let now = Instant::now();
-                self.toasts.iter().any(|toast| now < toast.until)
-            }
-            Overlay::Welcome => self.overlays.welcome.is_some(),
-            Overlay::Help => self.key_state.prefix_armed || self.hover.help_pinned,
-            Overlay::Tasks => self.overlays.tasks_panel.is_some(),
-            Overlay::Machines => self.overlays.machines_panel.is_some(),
-            Overlay::Features => self.features.panel.is_some(),
-            Overlay::Doc => self.review_tab().is_some() || self.inline_wd().is_some(),
-            Overlay::ProjectMenu => self.overlays.project_menu.is_some(),
-            Overlay::Worktrees => self.worktrees.is_open(),
-            Overlay::Repos => self.repos.is_open(),
-            Overlay::Inbox => self.inbox.is_open(),
-            Overlay::AiStats => self.overlays.ai_stats.is_some(),
-            Overlay::Scrollback => self.overlays.scrollback.is_some(),
-            Overlay::Switcher => self.overlays.switcher.is_some(),
-            Overlay::Criteria => self.criteria_strip_view().is_some(),
-        }
+        overlay.glue().is_open(self)
     }
 
     /// The overlays open, top first.
@@ -270,33 +544,27 @@ impl Gerdr {
     /// The overlay on top that grabs every key, press and scroll, if one
     /// is open.
     pub fn grabbing_overlay(&self) -> Option<Overlay> {
-        self.open_overlays().find(|o| o.grabs())
+        self.open_overlays().find(|o| o.facts().grabs)
     }
 
     /// The overlay on top that has the keys, if one does.
     pub fn key_overlay(&self) -> Option<Overlay> {
-        self.open_overlays().find(|o| {
-            o.takes_keys()
-                && (*o != Overlay::Doc || self.doc_tab_takes_keys())
-                && (*o != Overlay::Criteria || self.criteria_strip_has_keys())
+        self.open_overlays()
+            .find(|o| o.facts().keys != Keys::None && o.glue().has_keys(self))
+    }
+
+    /// The popup with the keys, in this opening of it.
+    pub fn keyed(&self) -> Option<Keyed> {
+        let overlay = self.key_overlay()?;
+        Some(Keyed {
+            overlay,
+            serial: overlay.glue().serial(self),
         })
     }
 
-    /// Whether open `overlay` takes the pointer at `pos`: one that grabs,
-    /// and the menu (a press outside it closes it), anywhere; the toasts
-    /// and the help panel where they are; the feature panel in its tab;
-    /// the file's tab there but over its page; the tooltip nowhere.
+    /// Whether open `overlay` takes the pointer at `pos`.
     pub fn overlay_covers(&self, overlay: Overlay, pos: Point<f64, Logical>) -> bool {
-        match overlay {
-            Overlay::Tooltip => false,
-            Overlay::Toasts => self.toast_at(pos),
-            Overlay::Help => self.help_hit(pos).is_some(),
-            Overlay::ContextMenu => true,
-            Overlay::Features => self.content_rect().to_f64().contains(pos),
-            Overlay::Doc => self.doc_tab_covers(pos),
-            Overlay::Criteria => self.criteria_strip_hit(pos).is_some(),
-            _ => overlay.grabs(),
-        }
+        overlay.glue().covers(self, pos)
     }
 
     /// The overlay on top at `pos`: what a press there goes to, and what
@@ -306,121 +574,60 @@ impl Gerdr {
         self.open_overlays().find(|o| self.overlay_covers(*o, pos))
     }
 
-    /// Whether a toast staying is at `pos`.
-    pub fn toast_at(&self, pos: Point<f64, Logical>) -> bool {
-        let views = self.toast_views();
-        let layouts = chrome::toast_layout(&views, self.toast_rect());
-        layouts
-            .iter()
-            .zip(&views)
-            .any(|(layout, view)| !view.leaving && layout.panel.to_f64().contains(pos))
-    }
-
     /// The pointer moved to `pos` over `overlay`: what is under it there
     /// lights up, and the tooltip it offers, if any.
     pub fn overlay_hover(&mut self, overlay: Overlay, pos: Point<f64, Logical>) -> Option<Tooltip> {
-        match overlay {
-            Overlay::Quit => self.quit_hover(pos),
-            Overlay::Restart => self.restart_hover(pos),
-            Overlay::Checkout => self.checkout_hover(pos),
-            Overlay::Confirm => self.confirm_hover(pos),
-            Overlay::ShotViewer => self.shot_viewer_hover(pos),
-            Overlay::Tasks => self.tasks_hover(pos),
-            Overlay::Machines => self.machines_panel_hover(pos),
-            Overlay::NewFeature => return self.new_feature_hover(pos),
-            Overlay::FindingDialog => self.finding_dialog_hover(pos),
-            Overlay::GitIdentity => self.identity_hover(pos),
-            Overlay::ConnectMachine => self.machine_hover(pos),
-            Overlay::ProjectCommands => self.commands_hover(pos),
-            Overlay::Features => return self.feature_panel_hover(pos),
-            Overlay::Doc => return self.repos_hover(pos),
-            Overlay::ContextMenu => {
-                if let Some(menu) = self.overlays.context_menu.as_mut() {
-                    menu.motion(pos);
-                }
-            }
-            Overlay::Welcome => return self.welcome_hover(pos),
-            Overlay::ProjectMenu => return self.project_menu_hover(pos),
-            Overlay::Worktrees => return self.worktrees_hover(pos),
-            Overlay::Repos => return self.repos_hover(pos),
-            Overlay::Inbox => return self.inbox_hover(pos),
-            Overlay::AiStats => return self.ai_stats_hover(pos),
-            Overlay::Scrollback => return self.scrollback_hover(pos),
-            Overlay::Switcher => return self.switcher_motion(pos),
-            Overlay::Criteria => return self.criteria_strip_hover(pos),
-            Overlay::Tooltip | Overlay::Toasts | Overlay::Help => {}
+        overlay.glue().hover(self, pos)
+    }
+
+    /// Nothing of the popups but `at` is lit: the pointer isn't on them.
+    pub fn unhover_others(&mut self, at: Option<Overlay>) {
+        for o in Overlay::ORDER.into_iter().filter(|o| Some(*o) != at) {
+            o.glue().unhover(self);
         }
-        None
     }
 
     /// The wheel or the touchpad moved over `overlay`: its list moves,
-    /// if it has one. The restart dialog's commands and the welcome
-    /// screen's projects move by whole rows.
-    pub fn overlay_scroll(&mut self, overlay: Overlay, motion: Motion) {
-        match overlay {
-            Overlay::Restart => {
-                let Some(dialog) = &self.overlays.restart else {
-                    return;
-                };
-                let layout = chrome::restart_layout(
-                    self.output_size(),
-                    dialog.rows.len(),
-                    dialog.asks.action(),
-                );
-                let rows = self.motion_rows(motion, row_pitch(&layout.rows));
-                if rows != 0 {
-                    self.restart_scroll(rows);
-                }
-            }
-            Overlay::Welcome => {
-                let layout = chrome::welcome_layout(
-                    self.output_size(),
-                    chrome::WelcomeParts {
-                        rows: 2,
-                        ..chrome::WelcomeParts::default()
-                    },
-                );
-                let rows = self.motion_rows(motion, row_pitch(&layout.rows));
-                if rows != 0 {
-                    self.welcome_scroll(rows);
-                }
-            }
-            Overlay::ProjectMenu => self.project_menu_scroll(motion),
-            Overlay::Worktrees => self.worktrees_scroll(motion),
-            Overlay::Repos => self.repos_scroll(motion),
-            Overlay::Inbox => self.inbox_scroll(motion),
-            Overlay::AiStats => self.ai_stats_scroll(motion),
-            Overlay::Scrollback => self.scrollback_scroll(motion),
-            Overlay::Switcher => self.switcher_scroll(motion),
-            Overlay::NewFeature => {
-                let rows = self.motion_rows(motion, row_pitch(&self.new_feature_rows()));
-                if rows != 0 {
-                    self.new_feature_scroll(rows);
-                }
-            }
-            Overlay::ProjectCommands => self.commands_scroll(motion),
-            Overlay::Features => self.feature_panel_scroll(motion),
-            Overlay::Doc => self.repos_scroll(motion),
-            Overlay::Tasks => {
-                let rows = self.motion_rows(motion, row_pitch(&self.tasks_rows()));
-                if rows != 0 {
-                    self.tasks_scroll(rows as i32);
-                }
-            }
-            Overlay::Machines => {
-                let rows = self.motion_rows(motion, row_pitch(&self.machines_panel_rows()));
-                if rows != 0 {
-                    self.machines_panel_scroll(rows as i32);
-                }
-            }
-            _ => {}
+    /// if it has one.
+    pub fn overlay_scroll(&mut self, overlay: Overlay, motion: Option<Motion>) {
+        overlay.glue().scroll(self, motion);
+    }
+
+    /// A press that went to `hit` (the popup that took it, if one): the
+    /// popups it closes and passes (see `Outside::CloseAndPass`) close, but
+    /// `hit` and those under it.
+    pub fn close_passed(&mut self, hit: Option<Overlay>) {
+        let passed: Vec<Overlay> = self
+            .open_overlays()
+            .filter(|o| o.facts().outside == Outside::CloseAndPass)
+            .filter(|o| Some(*o) != hit && hit.is_none_or(|h| o.is_above(h)))
+            .collect();
+        for o in passed {
+            o.glue().close(self);
         }
     }
 }
 
+/// Whether `action` opens one of the panels: what a panel over the
+/// others makes way for (see `Popup::makes_way`).
+pub(crate) fn opens_panel(action: &Action) -> bool {
+    matches!(
+        action,
+        Action::Projects
+            | Action::Inbox
+            | Action::AiStats
+            | Action::Repos
+            | Action::Worktrees
+            | Action::Switcher
+            | Action::Scrollback
+            | Action::Features
+            | Action::Machines
+    )
+}
+
 /// How far apart `rows`, laid out one under the other, are: from the top
 /// of one to the next, or the height of the one there is.
-fn row_pitch(rows: &[chrome::Rect]) -> f64 {
+pub(crate) fn row_pitch(rows: &[chrome::Rect]) -> f64 {
     match rows {
         [first, second, ..] => (second.loc.y - first.loc.y) as f64,
         [only] => only.size.h as f64,
@@ -453,37 +660,133 @@ mod tests {
         assert!(Overlay::Confirm.is_above(Overlay::ContextMenu));
         assert!(Overlay::ContextMenu.is_above(Overlay::Toasts));
         assert!(Overlay::Toasts.is_above(Overlay::Help));
-        for panel in Overlay::ORDER.into_iter().filter(|o| o.is_panel()) {
-            assert!(Overlay::Toasts.is_above(panel));
-            assert!(Overlay::Help.is_above(panel));
-            assert!(Overlay::Welcome.is_above(panel));
-        }
-    }
-
-    #[test]
-    fn what_grabs_takes_the_keys_and_the_menu_does_too() {
         for o in Overlay::ORDER {
-            assert_eq!(
-                o.grabs(),
-                o.is_dialog() || o.is_panel() || o == Overlay::Welcome
-            );
-            if o.grabs() {
-                assert!(o.takes_keys());
+            if o.facts().class == Class::Dialog {
+                assert!(o.is_above(Overlay::Rename), "{o:?}");
+            }
+            if o.facts().class == Class::Panel {
+                assert!(Overlay::Toasts.is_above(o));
+                assert!(Overlay::Help.is_above(o));
+                assert!(Overlay::Welcome.is_above(o));
             }
         }
-        assert!(Overlay::ContextMenu.takes_keys());
-        assert!(!Overlay::Help.takes_keys());
-        assert!(!Overlay::Toasts.takes_keys());
-        assert!(!Overlay::Tooltip.takes_keys());
+        assert_eq!(Overlay::ORDER.last(), Some(&Overlay::Chat));
+    }
+
+    /// The checklist's overlay rules (O1, O3, K2's close), as facts every
+    /// popup declares, checked over every one.
+    #[test]
+    fn every_popup_declares_facts_its_class_allows() {
+        let mut toggles = Vec::new();
+        for o in Overlay::ORDER {
+            let f = o.facts();
+            assert!(f.name.starts_with("the "), "{o:?}: {}", f.name);
+            if f.grabs {
+                assert_ne!(f.keys, Keys::None, "{o:?} grabs but takes no keys");
+            }
+            match f.class {
+                Class::Dialog => {
+                    assert!(f.grabs && f.keys == Keys::All, "{o:?}");
+                    assert_eq!(f.over, Over::Nothing, "{o:?}: a dialog asks first");
+                    assert_eq!(f.toggled_by, None, "{o:?}");
+                    // What was typed is never thrown away by a press off it.
+                    let outside = if f.field {
+                        Outside::Stay
+                    } else {
+                        Outside::Close
+                    };
+                    assert_eq!(f.outside, outside, "{o:?}");
+                }
+                Class::Panel => {
+                    assert!(f.grabs && f.keys == Keys::WithPrefix, "{o:?}");
+                    assert_eq!(f.over, Over::Panels, "{o:?}");
+                    assert!(f.toggled_by.is_some(), "{o:?} closes on its own key");
+                    assert_eq!(f.outside, Outside::Close, "{o:?}");
+                }
+                Class::Screen => {
+                    assert!(f.grabs, "{o:?}");
+                    assert_eq!(f.over, Over::GerdrOnly, "{o:?}");
+                }
+                Class::Menu => {
+                    assert_eq!(f.keys, Keys::Menu, "{o:?}");
+                    assert_eq!(f.outside, Outside::Close, "{o:?}");
+                }
+                Class::Passive => {
+                    assert!(!f.grabs && f.keys == Keys::None, "{o:?}");
+                }
+                Class::Tab => {
+                    assert!(!f.grabs, "{o:?}");
+                    assert_eq!(f.over, Over::Everything, "{o:?}");
+                }
+                Class::Inline => {
+                    assert!(!f.grabs && f.field, "{o:?}");
+                }
+            }
+            if let Some(action) = f.toggled_by {
+                assert!(!toggles.contains(&action), "{o:?}: {action:?} twice");
+                toggles.push(action);
+            }
+        }
+        assert_eq!(Overlay::Repos.facts().toggled_by, Some(Action::Repos));
+        assert_eq!(Overlay::AiStats.facts().toggled_by, Some(Action::AiStats));
+        assert_eq!(Overlay::Rename.facts().outside, Outside::CloseAndPass);
     }
 
     #[test]
-    fn each_panel_closes_on_its_own_key() {
-        for panel in Overlay::ORDER.into_iter().filter(|o| o.is_panel()) {
-            assert!(panel.toggled_by().is_some(), "{panel:?}");
-        }
-        assert_eq!(Overlay::Repos.toggled_by(), Some(Action::Repos));
-        assert_eq!(Overlay::AiStats.toggled_by(), Some(Action::AiStats));
-        assert_eq!(Overlay::Quit.toggled_by(), None);
+    fn over_a_popup_the_prefix_acts_as_its_class_lets_it() {
+        let welcome = Overlay::Welcome.facts();
+        assert!(welcome.works_over(&Action::ToggleTheme));
+        assert!(welcome.works_over(&Action::Quit));
+        assert!(!welcome.works_over(&Action::Projects));
+        assert!(!welcome.works_over(&Action::Repos));
+        let panel = Overlay::Switcher.facts();
+        assert!(panel.works_over(&Action::Inbox));
+        assert!(panel.works_over(&Action::Shortcuts));
+        assert!(!panel.works_over(&Action::LastProject));
+        assert!(!panel.works_over(&Action::NewTab));
+        assert!(!panel.works_over(&Action::Switcher));
+        assert!(!Overlay::Quit.facts().works_over(&Action::Quit));
+        assert!(Overlay::Features.facts().works_over(&Action::NewTab));
+    }
+
+    /// Input and the router name no popup: each popup answers for itself
+    /// (see `Popup`), and `Overlay::glue` is the one place naming them all.
+    #[test]
+    fn the_router_names_no_popup() {
+        let named = |text: &str| -> Vec<String> {
+            let mut found = Vec::new();
+            for (i, line) in text.lines().enumerate() {
+                for pat in ["Overlay::", "O::"] {
+                    let mut rest = line;
+                    while let Some(at) = rest.find(pat) {
+                        let after = &rest[at + pat.len()..];
+                        // `IO::X` is not `O::X`.
+                        let glued = rest[..at]
+                            .chars()
+                            .next_back()
+                            .is_some_and(|c| c.is_alphanumeric() || c == '_');
+                        let word: String =
+                            after.chars().take_while(|c| c.is_alphanumeric()).collect();
+                        let variant =
+                            word.chars().next().is_some_and(char::is_uppercase) && word != "ORDER";
+                        if variant && !glued {
+                            found.push(format!("{}: {}", i + 1, line.trim()));
+                        }
+                        rest = after;
+                    }
+                }
+            }
+            found
+        };
+        let input = include_str!("input.rs");
+        let input = input.split("#[cfg(test)]").next().unwrap();
+        assert_eq!(named(input), Vec::<String>::new(), "input.rs");
+        let this = include_str!("overlay.rs");
+        let router = this
+            .split("// ---- The router")
+            .nth(1)
+            .and_then(|s| s.split("#[cfg(test)]").next())
+            .unwrap();
+        assert_eq!(named(router), Vec::<String>::new(), "overlay.rs's router");
     }
 }

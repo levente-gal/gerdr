@@ -2021,11 +2021,7 @@ impl Gerdr {
     /// Whether the keys go to the focused pane's chat: it shows one, and
     /// nothing over it takes them. The prefix works as everywhere.
     pub(crate) fn chat_has_keys(&self) -> bool {
-        self.overlays.rename.is_none()
-            && self.grabbing_overlay().is_none()
-            && self.key_overlay().is_none()
-            && !self.is_open(crate::overlay::Overlay::Features)
-            && self.focused_chat().is_some()
+        self.key_overlay() == Some(crate::overlay::Overlay::Chat)
     }
 
     /// The herdr pane of the focused chat, and the chat.
@@ -3331,7 +3327,7 @@ impl Gerdr {
         // A key hint does what its key does (checklist K3).
         if let Some(i) = chrome::chat_hint_at(&view, pos) {
             let keys = view.hints[i].0.clone();
-            self.press_hint(crate::input::Overlay::Chat, &keys, pos);
+            self.press_hint(crate::overlay::Overlay::Chat, &keys, pos);
             return true;
         }
         let Some(hit) = chrome::chat_layout(&view).hit(&view, pos) else {
@@ -3757,6 +3753,60 @@ fn chat_label(agent: &AgentInfo, chat: &PaneChat) -> String {
     }
     label
 }
+
+/// Its glue to the popup router (see `crate::overlay::Popup`).
+pub(crate) struct ChatPopup;
+
+impl crate::overlay::Popup for ChatPopup {
+    fn facts(&self) -> crate::overlay::Facts {
+        crate::overlay::Facts {
+            name: "the chat",
+            class: crate::overlay::Class::Inline,
+            grabs: false,
+            keys: crate::overlay::Keys::AfterPrefix,
+            over: crate::overlay::Over::Everything,
+            toggled_by: None,
+            outside: crate::overlay::Outside::Nothing,
+            field: true,
+            all_buttons: false,
+        }
+    }
+
+    fn is_open(&self, g: &Gerdr) -> bool {
+        g.focused_chat().is_some()
+    }
+
+    /// The chat takes its presses and wheel in the panes' own way (see
+    /// `chat_press`, `chat_scroll`), not as a popup.
+    fn covers(&self, _g: &Gerdr, _pos: Point<f64, Logical>) -> bool {
+        false
+    }
+
+    fn key(
+        &self,
+        g: &mut Gerdr,
+        mods: &ModifiersState,
+        sym: Keysym,
+        typed: Keysym,
+    ) -> Option<crate::overlay::Later> {
+        g.chat_key(mods, sym, typed);
+        None
+    }
+
+    fn field_spot(&self, g: &Gerdr) -> Option<FieldSpot> {
+        g.chat_field_spot()
+    }
+
+    fn field_mut<'g>(&self, g: &'g mut Gerdr) -> Option<&'g mut TextField> {
+        g.chat_field_mut()
+    }
+
+    /// Its reply box holds lines wrapped to it.
+    fn field_wraps(&self, _g: &Gerdr) -> bool {
+        true
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

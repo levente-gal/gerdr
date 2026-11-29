@@ -639,7 +639,7 @@ impl Gerdr {
             Some(TasksHit::Hint(i)) => {
                 let keys = view.hints.get(i).map(|(k, _)| k.clone());
                 if let Some(keys) = keys {
-                    self.press_hint(crate::input::Overlay::Tasks, &keys, pos);
+                    self.press_hint(crate::overlay::Overlay::Tasks, &keys, pos);
                 }
                 None
             }
@@ -689,6 +689,68 @@ impl Gerdr {
     pub fn tasks_controls(&self) -> Vec<chrome::Rect> {
         self.tasks_layout()
             .map_or_else(Vec::new, |(_, _, layout)| layout.controls())
+    }
+}
+
+/// Its glue to the popup router (see `crate::overlay::Popup`).
+pub(crate) struct TasksPopup;
+
+impl crate::overlay::Popup for TasksPopup {
+    fn facts(&self) -> crate::overlay::Facts {
+        crate::overlay::Facts::panel("the background tasks", crate::Action::Tasks, false)
+    }
+
+    fn is_open(&self, g: &crate::Gerdr) -> bool {
+        g.overlays.tasks_panel.is_some()
+    }
+
+    fn panel(&self, g: &crate::Gerdr) -> Option<chrome::Rect> {
+        g.tasks_layout().map(|(_, _, layout)| layout.panel)
+    }
+
+    fn press(&self, g: &mut crate::Gerdr, pos: Point<f64, Logical>, _button: u32) {
+        g.tasks_click(pos);
+    }
+
+    fn control_at(&self, g: &crate::Gerdr, pos: Point<f64, Logical>) -> bool {
+        g.tasks_controls().iter().any(|r| r.to_f64().contains(pos))
+    }
+
+    fn hover(&self, g: &mut crate::Gerdr, pos: Point<f64, Logical>) -> Option<Tooltip> {
+        g.tasks_hover(pos);
+        None
+    }
+
+    fn scroll(&self, g: &mut crate::Gerdr, motion: Option<crate::ui::scroll::Motion>) {
+        let Some(motion) = motion else {
+            return;
+        };
+        let rows = g.motion_rows(motion, crate::overlay::row_pitch(&g.tasks_rows()));
+        if rows != 0 {
+            g.tasks_scroll(rows as i32);
+        }
+    }
+
+    fn key(
+        &self,
+        g: &mut crate::Gerdr,
+        mods: &ModifiersState,
+        sym: Keysym,
+        _typed: Keysym,
+    ) -> Option<crate::overlay::Later> {
+        let outcome = g.tasks_key(mods, sym)?;
+        Some(crate::overlay::later(move |g| g.apply_tasks(outcome)))
+    }
+
+    fn close(&self, g: &mut crate::Gerdr) {
+        g.apply_tasks(Outcome::Close);
+    }
+
+    // Over the others, it makes way for the panel asked for.
+    fn makes_way(&self, g: &mut crate::Gerdr, action: &crate::Action) {
+        if crate::overlay::opens_panel(action) {
+            g.close_tasks();
+        }
     }
 }
 

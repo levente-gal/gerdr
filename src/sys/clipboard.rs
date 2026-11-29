@@ -38,14 +38,17 @@ use wayland_protocols_wlr::data_control::v1::client::{
     zwlr_data_control_source_v1::{self, ZwlrDataControlSourceV1},
 };
 
-use crate::{Gerdr, input::Overlay};
+use crate::{
+    Gerdr,
+    overlay::{Keyed, Overlay},
+};
 
 /// Mime types announced by a host offer.
 type OfferMimes = Mutex<Vec<String>>;
 
 /// What a paste brings back to the event loop: the overlay it is for, and
 /// what to put into it or why an image couldn't be pasted.
-pub type Pasted = (Overlay, Result<Paste, String>);
+pub type Pasted = (Keyed, Result<Paste, String>);
 
 /// What a paste puts into a field.
 #[derive(Debug)]
@@ -211,11 +214,15 @@ impl Gerdr {
 
     /// Read the clipboard's text off the event loop (its owner may be one of
     /// our clients, which needs the loop to answer), for `paste_text` into
-    /// overlay `into`: not into one opened later, when the owner is slow.
+    /// the popup with the keys: not into one opened later, when the owner
+    /// is slow.
     /// Nothing comes back when the owner writes nothing. In a chat, files
     /// copied in a file manager are attached, and so is an image pasted,
     /// saved to a file first.
-    pub fn paste_clipboard(&mut self, into: Overlay) {
+    pub fn paste_clipboard(&mut self) {
+        let Some(into) = self.keyed() else {
+            return;
+        };
         let Some(tx) = self.paste_sender() else {
             return;
         };
@@ -223,7 +230,7 @@ impl Gerdr {
             Ok(pipe) => pipe,
             Err(err) => return tracing::warn!("paste: {err}"),
         };
-        let Some(mime) = self.request_clipboard(into, writer.into()) else {
+        let Some(mime) = self.request_clipboard(into.overlay, writer.into()) else {
             return;
         };
         let image = is_image(mime);

@@ -876,7 +876,7 @@ impl Gerdr {
         if let StripHit::Hint(i) = hit {
             let keys = (self.criteria_strip_view()).and_then(|v| v.hints.get(i).cloned());
             if let Some((keys, _)) = keys {
-                self.press_hint(crate::input::Overlay::Criteria, &keys, pos);
+                self.press_hint(crate::overlay::Overlay::Criteria, &keys, pos);
             }
             return;
         }
@@ -1490,6 +1490,68 @@ impl Gerdr {
     /// the feature's criteria and code.
     pub(crate) fn sandbox_shown(&mut self, project: &str, slug: &str) {
         self.probe_feature(project, slug);
+    }
+}
+
+/// Its glue to the popup router (see `crate::overlay::Popup`).
+pub(crate) struct CriteriaPopup;
+
+impl crate::overlay::Popup for CriteriaPopup {
+    fn facts(&self) -> crate::overlay::Facts {
+        crate::overlay::Facts::tab("the criteria strip", true)
+    }
+
+    fn is_open(&self, g: &Gerdr) -> bool {
+        g.criteria_strip_view().is_some()
+    }
+
+    /// Only once given the keys.
+    fn has_keys(&self, g: &Gerdr) -> bool {
+        g.criteria_strip_has_keys()
+    }
+
+    fn covers(&self, g: &Gerdr, pos: Point<f64, Logical>) -> bool {
+        g.criteria_strip_hit(pos).is_some()
+    }
+
+    fn press(&self, g: &mut Gerdr, pos: Point<f64, Logical>, _button: u32) {
+        g.criteria_strip_click(pos);
+    }
+
+    fn control_at(&self, g: &Gerdr, pos: Point<f64, Logical>) -> bool {
+        !matches!(g.criteria_strip_hit(pos), None | Some(StripHit::Panel))
+    }
+
+    fn hover(&self, g: &mut Gerdr, pos: Point<f64, Logical>) -> Option<Tooltip> {
+        g.criteria_strip_hover(pos)
+    }
+
+    fn unhover(&self, g: &mut Gerdr) {
+        g.criteria_strip.hover = None;
+    }
+
+    fn key(
+        &self,
+        g: &mut Gerdr,
+        mods: &ModifiersState,
+        sym: Keysym,
+        typed: Keysym,
+    ) -> Option<crate::overlay::Later> {
+        g.criteria_strip_key(mods, sym, typed);
+        None
+    }
+
+    fn field_spot(&self, g: &Gerdr) -> Option<chrome::FieldSpot> {
+        chrome::criteria_strip_field(&g.criteria_strip_view()?, g.scale())
+    }
+
+    fn field_mut<'g>(&self, g: &'g mut Gerdr) -> Option<&'g mut TextField> {
+        g.criteria_field_mut()
+    }
+
+    /// Its note holds lines wrapped to it.
+    fn field_wraps(&self, _g: &Gerdr) -> bool {
+        true
     }
 }
 

@@ -37,7 +37,7 @@ use crate::{
     },
     git::runner::Turn,
     git::{self, Untracked, Worktree},
-    input::Overlay,
+    overlay::Overlay,
     sys::paths,
     text::fuzzy,
     ui::key_table::{self, Binding, alias},
@@ -1726,6 +1726,75 @@ impl Gerdr {
                 Some(("Delete worktree".into(), delete)),
             );
         }
+    }
+}
+
+/// Its glue to the popup router (see `crate::overlay::Popup`).
+pub(crate) struct WorktreesPopup;
+
+impl crate::overlay::Popup for WorktreesPopup {
+    fn facts(&self) -> crate::overlay::Facts {
+        crate::overlay::Facts::panel("the worktrees popup", crate::Action::Worktrees, true)
+    }
+
+    fn is_open(&self, g: &crate::Gerdr) -> bool {
+        g.worktrees.is_open()
+    }
+
+    fn panel(&self, g: &crate::Gerdr) -> Option<chrome::Rect> {
+        let view = g.worktrees_view()?;
+        Some(chrome::worktrees_layout(&view, g.output_size()).panel)
+    }
+
+    fn press(&self, g: &mut crate::Gerdr, pos: Point<f64, Logical>, _button: u32) {
+        g.worktrees_click(pos);
+    }
+
+    fn control_at(&self, g: &crate::Gerdr, pos: Point<f64, Logical>) -> bool {
+        g.worktrees_view().is_some_and(|view| {
+            let layout = chrome::worktrees_layout(&view, g.output_size());
+            layout
+                .entries
+                .iter()
+                .any(|(rect, _)| rect.to_f64().contains(pos))
+        })
+    }
+
+    fn hover(&self, g: &mut crate::Gerdr, pos: Point<f64, Logical>) -> Option<Tooltip> {
+        g.worktrees_hover(pos)
+    }
+
+    fn scroll(&self, g: &mut crate::Gerdr, motion: Option<Motion>) {
+        if let Some(motion) = motion {
+            g.worktrees_scroll(motion);
+        }
+    }
+
+    fn key(
+        &self,
+        g: &mut crate::Gerdr,
+        mods: &ModifiersState,
+        sym: Keysym,
+        typed: Keysym,
+    ) -> Option<crate::overlay::Later> {
+        let outcome = g.worktrees_key(mods, sym, typed)?;
+        Some(crate::overlay::later(move |g| g.apply_worktrees(outcome)))
+    }
+
+    fn close(&self, g: &mut crate::Gerdr) {
+        g.apply_worktrees(Outcome::Close);
+    }
+
+    fn field_spot(&self, g: &crate::Gerdr) -> Option<chrome::FieldSpot> {
+        Some(chrome::worktrees_field(
+            &g.worktrees_view()?,
+            g.output_size(),
+            g.scale(),
+        ))
+    }
+
+    fn field_mut<'g>(&self, g: &'g mut crate::Gerdr) -> Option<&'g mut TextField> {
+        g.worktrees.field_mut()
     }
 }
 

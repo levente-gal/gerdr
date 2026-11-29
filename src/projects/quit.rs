@@ -461,6 +461,67 @@ fn quit_hit(layout: &chrome::QuitLayout, pos: Point<f64, Logical>) -> Option<Qui
         .map(QuitHit::Row)
 }
 
+/// Its glue to the popup router (see `crate::overlay::Popup`).
+pub(crate) struct QuitPopup;
+
+impl crate::overlay::Popup for QuitPopup {
+    fn facts(&self) -> crate::overlay::Facts {
+        crate::overlay::Facts::dialog("the quit dialog", false)
+    }
+
+    fn is_open(&self, g: &crate::Gerdr) -> bool {
+        g.overlays.quit.is_some()
+    }
+
+    /// None while a project made for the switch waits: a stray press off
+    /// the dialog doesn't lose it (only Cancel or Esc lets it go).
+    fn panel(&self, g: &crate::Gerdr) -> Option<chrome::Rect> {
+        let dialog = g.overlays.quit.as_ref()?;
+        if dialog.switch.as_ref().is_some_and(|s| s.created) {
+            return None;
+        }
+        Some(g.quit_layout().panel)
+    }
+
+    fn press(&self, g: &mut crate::Gerdr, pos: Point<f64, Logical>, _button: u32) {
+        g.quit_click(pos);
+    }
+
+    fn control_at(&self, g: &crate::Gerdr, pos: Point<f64, Logical>) -> bool {
+        let quit = g.quit_layout();
+        (quit.buttons.iter().chain(&quit.rows)).any(|r| r.to_f64().contains(pos))
+    }
+
+    fn hover(
+        &self,
+        g: &mut crate::Gerdr,
+        pos: Point<f64, Logical>,
+    ) -> Option<crate::ui::tooltip::Tooltip> {
+        g.quit_hover(pos);
+        None
+    }
+
+    fn key(
+        &self,
+        g: &mut crate::Gerdr,
+        mods: &ModifiersState,
+        sym: Keysym,
+        _typed: Keysym,
+    ) -> Option<crate::overlay::Later> {
+        let outcome = g.overlays.quit.as_mut()?.key(mods, sym)?;
+        Some(crate::overlay::later(move |g| g.apply_quit(outcome)))
+    }
+
+    fn close(&self, g: &mut crate::Gerdr) {
+        g.apply_quit(Outcome::Cancel);
+    }
+
+    /// A dialog without a field never repeated a held key.
+    fn repeats(&self, _sym: Keysym, _took: bool) -> bool {
+        false
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

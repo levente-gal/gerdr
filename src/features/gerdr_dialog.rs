@@ -814,3 +814,69 @@ impl Gerdr {
         self.features.new_feature_view(&self.projects)
     }
 }
+
+/// Its glue to the popup router (see `crate::overlay::Popup`).
+pub(crate) struct NewFeaturePopup;
+
+impl crate::overlay::Popup for NewFeaturePopup {
+    fn facts(&self) -> crate::overlay::Facts {
+        crate::overlay::Facts::dialog("the new feature dialog", true)
+    }
+
+    fn is_open(&self, g: &crate::Gerdr) -> bool {
+        g.features.dialog.is_some()
+    }
+
+    fn panel(&self, g: &Gerdr) -> Option<chrome::Rect> {
+        Some(g.features.dialog.as_ref()?.layout(g.output_size()).panel)
+    }
+
+    fn press(&self, g: &mut Gerdr, pos: Point<f64, Logical>, _button: u32) {
+        g.new_feature_click(pos);
+    }
+
+    fn control_at(&self, g: &Gerdr, pos: Point<f64, Logical>) -> bool {
+        g.new_feature_controls()
+            .iter()
+            .any(|r| r.to_f64().contains(pos))
+    }
+
+    fn hover(&self, g: &mut Gerdr, pos: Point<f64, Logical>) -> Option<Tooltip> {
+        g.new_feature_hover(pos)
+    }
+
+    /// Its repositories move by whole rows.
+    fn scroll(&self, g: &mut Gerdr, motion: Option<crate::ui::scroll::Motion>) {
+        let Some(motion) = motion else {
+            return;
+        };
+        let rows = g.motion_rows(motion, crate::overlay::row_pitch(&g.new_feature_rows()));
+        if rows != 0 {
+            g.new_feature_scroll(rows);
+        }
+    }
+
+    fn key(
+        &self,
+        g: &mut Gerdr,
+        mods: &ModifiersState,
+        sym: Keysym,
+        typed: Keysym,
+    ) -> Option<crate::overlay::Later> {
+        let outcome = g.new_feature_key(mods, sym, typed)?;
+        Some(crate::overlay::later(move |g| g.apply_new_feature(outcome)))
+    }
+
+    fn close(&self, g: &mut Gerdr) {
+        g.apply_new_feature(DialogOutcome::Cancel);
+    }
+
+    fn field_spot(&self, g: &Gerdr) -> Option<chrome::FieldSpot> {
+        let view = g.new_feature_view()?;
+        Some(chrome::new_feature_field(&view, g.output_size(), g.scale()))
+    }
+
+    fn field_mut<'g>(&self, g: &'g mut Gerdr) -> Option<&'g mut TextField> {
+        Some(g.features.dialog.as_mut()?.field_mut())
+    }
+}

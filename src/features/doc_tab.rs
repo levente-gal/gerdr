@@ -968,6 +968,86 @@ impl Gerdr {
     }
 }
 
+
+/// Its glue to the popup router (see `crate::overlay::Popup`).
+pub(crate) struct DocPopup;
+
+impl crate::overlay::Popup for DocPopup {
+    fn facts(&self) -> crate::overlay::Facts {
+        crate::overlay::Facts {
+            all_buttons: true,
+            ..crate::overlay::Facts::tab("the file's tab", true)
+        }
+    }
+
+    fn is_open(&self, g: &crate::Gerdr) -> bool {
+        g.review_tab().is_some() || g.inline_wd().is_some()
+    }
+
+    fn has_keys(&self, g: &crate::Gerdr) -> bool {
+        g.doc_tab_takes_keys()
+    }
+
+    /// It takes what lands in the tab, but over its page.
+    fn covers(&self, g: &crate::Gerdr, pos: Point<f64, Logical>) -> bool {
+        g.doc_tab_covers(pos)
+    }
+
+    /// The repositories panel laid flat: the right press opens a menu.
+    fn press(&self, g: &mut crate::Gerdr, pos: Point<f64, Logical>, button: u32) {
+        g.repos_pointer_press(pos, button);
+    }
+
+    fn control_at(&self, g: &crate::Gerdr, pos: Point<f64, Logical>) -> bool {
+        g.repos_control_at(pos)
+    }
+
+    fn hover(
+        &self,
+        g: &mut crate::Gerdr,
+        pos: Point<f64, Logical>,
+    ) -> Option<crate::ui::tooltip::Tooltip> {
+        g.repos_hover(pos)
+    }
+
+    fn unhover(&self, g: &mut crate::Gerdr) {
+        if let Some(review) = g.review_tab_mut() {
+            review.wd.hover = None;
+        }
+    }
+
+    /// Over the tab, its review moves.
+    fn scroll(&self, g: &mut crate::Gerdr, motion: Option<crate::ui::scroll::Motion>) {
+        if let Some(motion) = motion {
+            g.repos_scroll(motion);
+        }
+    }
+
+    fn key(
+        &self,
+        g: &mut crate::Gerdr,
+        mods: &smithay::input::keyboard::ModifiersState,
+        sym: smithay::input::keyboard::Keysym,
+        typed: smithay::input::keyboard::Keysym,
+    ) -> Option<crate::overlay::Later> {
+        let outcome = g.repos_key(mods, sym, typed)?;
+        Some(crate::overlay::later(move |g| g.apply_repos(outcome)))
+    }
+
+    fn field_spot(&self, g: &crate::Gerdr) -> Option<crate::chrome::FieldSpot> {
+        let view = g.repos_view()?;
+        Some(crate::chrome::repos_field(&view, g.repos_rect(), g.scale()))
+    }
+
+    /// The tab holds its own search.
+    fn field_mut<'g>(
+        &self,
+        g: &'g mut crate::Gerdr,
+    ) -> Option<&'g mut crate::ui::text_field::TextField> {
+        g.wd_mut()?.diff.search_field_mut()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

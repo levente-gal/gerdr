@@ -1113,6 +1113,62 @@ fn button_at(layout: &chrome::ConfirmLayout, pos: Point<f64, Logical>) -> Option
         .position(|rect| rect.to_f64().contains(pos))
 }
 
+/// Its glue to the popup router (see `crate::overlay::Popup`).
+pub(crate) struct ConfirmPopup;
+
+impl crate::overlay::Popup for ConfirmPopup {
+    fn facts(&self) -> crate::overlay::Facts {
+        crate::overlay::Facts::dialog("the dialog", false)
+    }
+
+    fn is_open(&self, g: &crate::Gerdr) -> bool {
+        g.overlays.confirm.is_some()
+    }
+
+    fn panel(&self, g: &Gerdr) -> Option<chrome::Rect> {
+        Some(g.overlays.confirm.as_ref()?.layout(g.output_size()).panel)
+    }
+
+    fn press(&self, g: &mut Gerdr, pos: Point<f64, Logical>, _button: u32) {
+        g.confirm_click(pos);
+    }
+
+    fn control_at(&self, g: &Gerdr, pos: Point<f64, Logical>) -> bool {
+        g.confirm_controls()
+            .iter()
+            .any(|r| r.to_f64().contains(pos))
+    }
+
+    fn hover(
+        &self,
+        g: &mut Gerdr,
+        pos: Point<f64, Logical>,
+    ) -> Option<crate::ui::tooltip::Tooltip> {
+        g.confirm_hover(pos);
+        None
+    }
+
+    fn key(
+        &self,
+        g: &mut Gerdr,
+        _mods: &smithay::input::keyboard::ModifiersState,
+        sym: Keysym,
+        _typed: Keysym,
+    ) -> Option<crate::overlay::Later> {
+        let outcome = g.overlays.confirm.as_mut()?.key(sym)?;
+        Some(crate::overlay::later(move |g| g.apply_confirm(outcome)))
+    }
+
+    fn close(&self, g: &mut Gerdr) {
+        g.apply_confirm(Outcome::Cancel);
+    }
+
+    /// A dialog without a field never repeated a held key.
+    fn repeats(&self, _sym: Keysym, _took: bool) -> bool {
+        false
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

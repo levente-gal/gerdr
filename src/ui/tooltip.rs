@@ -190,6 +190,20 @@ impl Gerdr {
     }
 }
 
+
+/// Its glue to the popup router (see `crate::overlay::Popup`).
+pub(crate) struct TooltipPopup;
+
+impl crate::overlay::Popup for TooltipPopup {
+    fn facts(&self) -> crate::overlay::Facts {
+        crate::overlay::Facts::passive("the tooltip")
+    }
+
+    fn is_open(&self, g: &crate::Gerdr) -> bool {
+        g.hover.tooltip.is_up()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{SHOW_DELAY, Tooltip, TooltipState, WARM_DELAY, WARM_TIME};

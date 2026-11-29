@@ -928,6 +928,108 @@ impl Gerdr {
     }
 }
 
+/// Its glue to the popup router (see `crate::overlay::Popup`).
+pub(crate) struct FindingPopup;
+
+impl crate::overlay::Popup for FindingPopup {
+    fn facts(&self) -> crate::overlay::Facts {
+        crate::overlay::Facts::dialog("the finding dialog", true)
+    }
+
+    fn is_open(&self, g: &crate::Gerdr) -> bool {
+        g.features.finding_dialog.is_some()
+    }
+
+    fn panel(&self, g: &Gerdr) -> Option<chrome::Rect> {
+        let view = g.finding_dialog_view()?;
+        Some(chrome::finding_dialog_layout(&view, g.output_size()).panel)
+    }
+
+    /// It places the caret in its fields itself (see `own_field`).
+    fn press(&self, g: &mut Gerdr, pos: Point<f64, Logical>, _button: u32) {
+        g.finding_dialog_click(pos);
+    }
+
+    fn control_at(&self, g: &Gerdr, pos: Point<f64, Logical>) -> bool {
+        (g.finding_dialog_controls().iter()).any(|r| r.to_f64().contains(pos))
+    }
+
+    fn hover(
+        &self,
+        g: &mut Gerdr,
+        pos: Point<f64, Logical>,
+    ) -> Option<crate::ui::tooltip::Tooltip> {
+        g.finding_dialog_hover(pos);
+        None
+    }
+
+    fn key(
+        &self,
+        g: &mut Gerdr,
+        mods: &ModifiersState,
+        sym: Keysym,
+        typed: Keysym,
+    ) -> Option<crate::overlay::Later> {
+        let outcome = g.finding_dialog_key(mods, sym, typed)?;
+        Some(crate::overlay::later(move |g| {
+            g.apply_finding_dialog(outcome)
+        }))
+    }
+
+    fn close(&self, g: &mut Gerdr) {
+        g.apply_finding_dialog(FindingDialogOutcome::Cancel);
+    }
+
+    fn field_mut<'g>(&self, g: &'g mut Gerdr) -> Option<&'g mut TextField> {
+        g.finding_dialog_field_mut()
+    }
+
+    fn own_field(&self) -> Option<&'static dyn crate::overlay::OwnField> {
+        Some(&FindingField)
+    }
+}
+
+/// The finding dialog's fields of lines: each scrolls by rows, and its
+/// caret goes by them.
+struct FindingField;
+
+impl crate::overlay::OwnField for FindingField {
+    fn wheel(&self, g: &mut Gerdr, motion: crate::ui::scroll::Motion) -> bool {
+        let Some(view) = g.finding_dialog_view() else {
+            return false;
+        };
+        let (size, pos) = (g.output_size(), g.mouse.pos);
+        let by = g.motion_rows(motion, chrome::field_line() as f64);
+        let Some((i, (first, caret))) = chrome::finding_field_wheel(&view, size, pos, by) else {
+            return false;
+        };
+        let dialog = g.features.finding_dialog.as_mut();
+        if let Some(field) = dialog.and_then(|dialog| dialog.fields.get_mut(i)) {
+            let extend = !field.line().selection().is_empty();
+            field.move_to(caret, extend);
+            field.set_scroll(first);
+        }
+        g.mouse.field_scroll_due = true;
+        true
+    }
+
+    fn drag(&self, g: &mut Gerdr, pos: Point<f64, Logical>) {
+        g.finding_dialog_drag(pos);
+    }
+
+    fn edge(&self, g: &Gerdr, pos: Point<f64, Logical>) -> f64 {
+        g.finding_dialog_edge(pos)
+    }
+
+    fn past(&self, g: &mut Gerdr, by: i64) {
+        g.finding_dialog_past(by);
+    }
+
+    fn keep_scroll(&self, g: &mut Gerdr) {
+        g.finding_dialog_keep_scroll();
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

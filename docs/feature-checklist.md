@@ -87,9 +87,12 @@ How to use it:
 ## O. Overlays, popups, panels
 
 - **O1** A new popup is a new `Overlay` variant in `overlay.rs`, placed in
-  `ORDER`. Set `is_dialog`/`is_panel`/`grabs`/`takes_keys`/`toggled_by`/`name`,
-  and add `closing()` in `input.rs`. Don't write new `if self.x.is_some()`
-  chains for pointer, key, scroll or paint order.
+  `ORDER`, with one arm in `Overlay::glue` and a `Popup` impl in its own
+  module: its `Facts` (class, grabs, keys, toggle key, what a press outside
+  does, field) and its glue (see ADR 0005). `input.rs` and the router never
+  name a popup, and don't get `if self.x.is_some()` chains for pointer, key
+  or scroll; the tests `every_popup_declares_facts_its_class_allows` and
+  `the_router_names_no_popup` say what is missing.
 - **O2** Only the left button activates rows. Right-click and middle-click do
   nothing unless they are meant to.
 - **O3** Opening it over another panel stacks right, or closes the other one.
@@ -99,9 +102,9 @@ How to use it:
   can't see.
 - **O5** Hover and tooltip don't swallow keys or clicks. Pointer focus leaves
   the client under the popup.
-- **O6** A new text field reaches `field_spot`/`field_mut` in `input.rs` (or
-  goes through `press_count`, `field_drag` and `field_edge_tick` as rename
-  and the finding dialog do), and is drawn by `edit_line` or keeps a
+- **O6** A new text field is its popup's `field_spot`/`field_mut` (and
+  `field_wraps`, `field_line_at`, or an `own_field` as the finding dialog's),
+  and is drawn by `edit_line` or keeps a
   `Line::scroll`: click, word and line clicks, drag and held-edge scrolling
   then work as in every other field.
 - **O7** New read-only selectable text selects by chars, words (double
