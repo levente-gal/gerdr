@@ -200,6 +200,8 @@ pub enum MenuAction {
     StartRun(crate::features::project_run::RunKind),
     /// Review the last run of this kind's proposals.
     ReviewRun(crate::features::project_run::RunKind),
+    /// Make proposal `.1` of project run `.0` a feature.
+    RunProposalFeature(u64, usize),
     /// The new feature dialog, from the folder of workspace `.0` (else the
     /// active one's; see `Gerdr::open_new_feature`).
     NewFeature(Option<usize>),
@@ -706,6 +708,7 @@ impl Gerdr {
             MenuAction::FeatureHistory => self.open_feature_history(),
             MenuAction::StartRun(kind) => self.start_run(kind),
             MenuAction::ReviewRun(kind) => self.review_run(kind),
+            MenuAction::RunProposalFeature(id, n) => self.run_proposal_feature(id, n),
             MenuAction::NewFeature(at) => self.open_new_feature(at),
             MenuAction::ReviewPulls(at) => self.open_review_pulls(at),
             MenuAction::OpenFeature(project, slug) => self.open_linked_feature(&project, &slug),

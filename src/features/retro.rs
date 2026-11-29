@@ -452,7 +452,7 @@ impl Gerdr {
 
     /// Type `line` into own agent pane `pane` while an agent still runs
     /// there: one back at its shell's prompt would run it as a command.
-    fn tell_own_agent(
+    pub(super) fn tell_own_agent(
         &mut self,
         pane: &str,
         line: &str,

@@ -88,6 +88,9 @@ pub(crate) struct Run {
     /// The agents it started, so far.
     #[serde(default)]
     pub agents: u32,
+    /// The herdr pane of its last agent, for comments sent back to it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pane: Option<String>,
     /// The issues its proposals were filed as, the first ones, so far; then
     /// its umbrella's key, once all were.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -354,6 +357,7 @@ fn prepare(
         home,
         features: Vec::new(),
         agents: 0,
+        pane: None,
         filed: Vec::new(),
         umbrella: None,
         made: None,
@@ -584,6 +588,7 @@ impl Gerdr {
         if let Some((w, t)) = self.herdr_pane_place(&pane) {
             self.rename_tab(w, t, run.what().to_owned());
         }
+        run.pane = Some(pane);
         if let Err(why) = save(&run) {
             self.show_error(why);
         }
@@ -656,7 +661,7 @@ impl Gerdr {
     }
 
     /// Approve run `id`'s proposals: a team's are filed as issues, or made
-    /// one feature, as the user picks; else they are made one feature.
+    /// one of them made a feature, as the user picks; else one is.
     pub(crate) fn approve_run(&mut self, id: u64) {
         let Some(run) = load(id) else {
             return self.show_warning("That run is gone".into());
@@ -684,7 +689,7 @@ impl Gerdr {
             format!("File {issues} for the team?"),
             format!(
                 "Each proposal becomes an issue labelled {}, for any teammate to start, with an \
-                 umbrella issue saying what the run read. Make feature makes them one feature \
+                 umbrella issue saying what the run read. Make feature makes one of them a feature \
                  here instead.",
                 team.ready_label
             ),
@@ -813,8 +818,8 @@ impl Gerdr {
         }
     }
 
-    /// Make run `id`'s proposals one feature: the new feature dialog opens
-    /// seeded with them as its brief.
+    /// Make one of run `id`'s proposals a feature: picked from a menu when
+    /// it has more than one.
     pub(crate) fn run_feature(&mut self, id: u64) {
         let Some(run) = load(id) else {
             return self.show_warning("That run is gone".into());
@@ -825,18 +830,49 @@ impl Gerdr {
         let Some(found) = self.run_proposals(id) else {
             return;
         };
-        let title = match &found[..] {
-            [one] => one.title.clone(),
-            _ => run.what().to_owned(),
+        if found.len() == 1 {
+            return self.run_proposal_feature(id, 0);
+        }
+        use crate::menu::{MenuAction, MenuItem, MenuSpec};
+        let mut items = vec![MenuItem::note("Make which proposal a feature?")];
+        items.extend(
+            (found.iter().enumerate())
+                .map(|(n, p)| MenuItem::new(&p.title, MenuAction::RunProposalFeature(id, n))),
+        );
+        let area = self.content_rect();
+        let anchor = smithay::utils::Rectangle::new(
+            (area.loc.x + area.size.w / 2, area.loc.y + area.size.h / 3).into(),
+            (0, 0).into(),
+        );
+        self.open_menu(MenuSpec { anchor, items });
+        if let Some(menu) = self.overlays.context_menu.as_mut() {
+            menu.step_to_end(false);
+        }
+    }
+
+    /// Make proposal `n` of run `id` a feature: the new feature dialog
+    /// opens seeded with it as its brief.
+    pub(crate) fn run_proposal_feature(&mut self, id: u64, n: usize) {
+        let Some(run) = load(id) else {
+            return self.show_warning("That run is gone".into());
+        };
+        if run.locked() {
+            return self.show_warning(MADE.into());
+        }
+        let Some(found) = self.run_proposals(id) else {
+            return;
+        };
+        let Some(one) = found.get(n) else {
+            return self.show_warning("That proposal is gone".into());
         };
         let seed = Seed {
             from: format!("the {}", run.what().to_lowercase()),
             idea: String::new(),
             issue: None,
-            brief: Some(proposals::brief(&found)),
+            brief: Some(proposals::brief(std::slice::from_ref(one))),
             run: Some(id),
         };
-        self.open_seeded(Some(run.home.clone()), &title, seed);
+        self.open_seeded(Some(run.home.clone()), &one.title, seed);
     }
 
     /// A feature was made from run `id`'s proposals, as `slug`.
@@ -851,7 +887,8 @@ impl Gerdr {
         self.doc_done(&run.project, "", DocFile::Proposal(id));
     }
 
-    /// Send run `id`'s proposals back with `comments` (Markdown): a new
+    /// Send run `id`'s proposals back with `comments` (Markdown), kept in
+    /// its folder: pasted into its agent while that still runs, else a new
     /// agent writes them again.
     pub(crate) fn send_back_run(&mut self, id: u64, comments: String) {
         let Some(run) = load(id) else {
@@ -864,8 +901,27 @@ impl Gerdr {
         if let Err(err) = std::fs::write(&sent, comments) {
             return self.show_error(format!("Couldn't keep the comments: {err}"));
         }
-        self.doc_done(&run.project, "", DocFile::Proposal(id));
-        self.start_run_agent(run, Some(sent));
+        let told = run.pane.clone().and_then(|pane| {
+            let values = [
+                ("artifact.path", path(id).display().to_string()),
+                ("comments.path", sent.display().to_string()),
+            ];
+            let values = values.into_iter().map(|(k, v)| (k.to_owned(), v)).collect();
+            let line = crate::prompts::render_builtin("send-back", &values).ok()?;
+            let what = run.what();
+            let then = crate::chat::LineFor::Said {
+                log: None,
+                done: format!("{what} sent back"),
+                failed: format!("{what} couldn't be sent back"),
+                success: Some(format!("Sent the {} back", what.to_lowercase())),
+                doc: Some(DocFile::Proposal(id)),
+            };
+            self.tell_own_agent(&pane, line.trim(), then).ok()
+        });
+        if told.is_none() {
+            self.doc_done(&run.project, "", DocFile::Proposal(id));
+            self.start_run_agent(run, Some(sent));
+        }
     }
 }
 
@@ -896,6 +952,7 @@ mod tests {
             home: PathBuf::from("/w/shop"),
             features: vec!["dark-mode".into(), "csv".into()],
             agents: 1,
+            pane: None,
             filed: Vec::new(),
             umbrella: None,
             made: None,
