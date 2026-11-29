@@ -1975,7 +1975,6 @@ impl Gerdr {
     }
 }
 
-
 /// Its glue to the popup router (see `crate::overlay::Popup`).
 pub(crate) struct MachinesPopup;
 
@@ -1986,6 +1985,73 @@ impl crate::overlay::Popup for MachinesPopup {
 
     fn is_open(&self, g: &crate::Gerdr) -> bool {
         g.overlays.machines_panel.is_some()
+    }
+
+    fn panel(&self, g: &crate::Gerdr) -> Option<chrome::Rect> {
+        let view = g.machines_panel_view()?;
+        Some(chrome::machines_layout(&view, g.output_size()).panel)
+    }
+
+    fn press(&self, g: &mut crate::Gerdr, pos: Point<f64, Logical>, _button: u32) {
+        g.machines_panel_click(pos);
+    }
+
+    fn control_at(&self, g: &crate::Gerdr, pos: Point<f64, Logical>) -> bool {
+        g.machines_panel_controls()
+            .iter()
+            .any(|r| r.to_f64().contains(pos))
+    }
+
+    fn hover(
+        &self,
+        g: &mut crate::Gerdr,
+        pos: Point<f64, Logical>,
+    ) -> Option<crate::ui::tooltip::Tooltip> {
+        g.machines_panel_hover(pos);
+        None
+    }
+
+    fn scroll(&self, g: &mut crate::Gerdr, motion: Option<crate::ui::scroll::Motion>) {
+        let Some(motion) = motion else {
+            return;
+        };
+        let rows = g.motion_rows(motion, crate::overlay::row_pitch(&g.machines_panel_rows()));
+        if rows != 0 {
+            g.machines_panel_scroll(rows as i32);
+        }
+    }
+
+    fn key(
+        &self,
+        g: &mut crate::Gerdr,
+        mods: &ModifiersState,
+        sym: Keysym,
+        typed: Keysym,
+    ) -> Option<crate::overlay::Later> {
+        let outcome = g.machines_panel_key(mods, sym, typed)?;
+        Some(crate::overlay::later(move |g| {
+            g.apply_machines_panel(outcome)
+        }))
+    }
+
+    fn close(&self, g: &mut crate::Gerdr) {
+        g.apply_machines_panel(Outcome::Close);
+    }
+
+    // Over the others, it makes way for the panel asked for, and the tasks.
+    fn makes_way(&self, g: &mut crate::Gerdr, action: &crate::Action) {
+        if crate::overlay::opens_panel(action) || *action == crate::Action::Tasks {
+            g.close_machines();
+        }
+    }
+
+    // Its fields hold lines: it places their carets itself.
+    fn field_spot(&self, g: &crate::Gerdr) -> Option<chrome::FieldSpot> {
+        chrome::machines_panel_field(&g.machines_panel_view()?, g.output_size(), g.scale())
+    }
+
+    fn field_mut<'g>(&self, g: &'g mut crate::Gerdr) -> Option<&'g mut TextField> {
+        g.machines_panel_field_mut()
     }
 }
 

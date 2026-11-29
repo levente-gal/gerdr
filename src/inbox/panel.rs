@@ -1174,7 +1174,6 @@ fn next_todo_id(file: &mut InboxFile) -> TodoId {
     }
 }
 
-
 /// Its glue to the popup router (see `crate::overlay::Popup`).
 pub(crate) struct InboxPopup;
 
@@ -1185,6 +1184,65 @@ impl crate::overlay::Popup for InboxPopup {
 
     fn is_open(&self, g: &crate::Gerdr) -> bool {
         g.inbox.is_open()
+    }
+
+    fn panel(&self, g: &crate::Gerdr) -> Option<chrome::Rect> {
+        let view = g.inbox_view()?;
+        Some(chrome::inbox_layout(&view, g.output_size()).panel)
+    }
+
+    fn press(&self, g: &mut crate::Gerdr, pos: Point<f64, Logical>, _button: u32) {
+        g.inbox_click(pos);
+    }
+
+    fn control_at(&self, g: &crate::Gerdr, pos: Point<f64, Logical>) -> bool {
+        g.inbox_view().is_some_and(|view| {
+            let layout = chrome::inbox_layout(&view, g.output_size());
+            !matches!(
+                chrome::inbox_hit(&view, &layout, pos),
+                None | Some(InboxHit::Panel | InboxHit::Query)
+            )
+        })
+    }
+
+    fn hover(&self, g: &mut crate::Gerdr, pos: Point<f64, Logical>) -> Option<Tooltip> {
+        g.inbox_hover(pos)
+    }
+
+    fn scroll(&self, g: &mut crate::Gerdr, motion: Option<crate::ui::scroll::Motion>) {
+        if let Some(motion) = motion {
+            g.inbox_scroll(motion);
+        }
+    }
+
+    fn key(
+        &self,
+        g: &mut crate::Gerdr,
+        mods: &ModifiersState,
+        sym: Keysym,
+        typed: Keysym,
+    ) -> Option<crate::overlay::Later> {
+        let outcome = g.inbox_key(mods, sym, typed)?;
+        Some(crate::overlay::later(move |g| g.apply_inbox(outcome)))
+    }
+
+    fn close(&self, g: &mut crate::Gerdr) {
+        g.apply_inbox(Outcome::Close);
+    }
+
+    fn field_spot(&self, g: &crate::Gerdr) -> Option<chrome::FieldSpot> {
+        Some(chrome::inbox_field(
+            &g.inbox_view()?,
+            g.output_size(),
+            g.scale(),
+        ))
+    }
+
+    fn field_mut<'g>(
+        &self,
+        g: &'g mut crate::Gerdr,
+    ) -> Option<&'g mut crate::ui::text_field::TextField> {
+        g.inbox.field_mut()
     }
 }
 
