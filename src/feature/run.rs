@@ -334,6 +334,17 @@ impl StageRun {
         self.go("go on", from, Phase::default())
     }
 
+    /// A Build agent was told to go on past a milestone: from its stop, or
+    /// at work still when gerdr lets it go on before a stop is recorded. It
+    /// may be nudged again.
+    pub fn went_on(&mut self) {
+        if matches!(self.phase, Phase::Work { .. } | Phase::Milestone(_)) {
+            self.phase = Phase::default();
+        } else {
+            self.go_on();
+        }
+    }
+
     /// Seen as through at `at` without its gate opening: a run whose stage
     /// is done by other means (a fix round's agent, a plan being decided).
     /// Any phase may end so.
@@ -419,6 +430,10 @@ mod tests {
         assert!(r.at_gate(3));
         assert_eq!(r.ready(), Some(3));
         assert!(r.go_on());
+        assert_eq!(r.phase, Phase::default());
+        // Let go on by gerdr before a stop was recorded: no warning.
+        r.phase = Phase::Work { nudged: true };
+        r.went_on();
         assert_eq!(r.phase, Phase::default());
     }
 

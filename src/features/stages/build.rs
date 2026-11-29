@@ -1040,7 +1040,7 @@ impl Gerdr {
             .feature_mut(project, slug)
             .and_then(|f| f.runs.get_mut(&stage))
         {
-            r.go_on();
+            r.went_on();
         }
         if let Some(f) = self.feature_mut(project, slug) {
             f.log(
