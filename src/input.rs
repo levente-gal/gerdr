@@ -881,7 +881,8 @@ impl Gerdr {
                 && self
                     .field_spot()
                     .is_some_and(|field| field.area.to_f64().contains(pos))
-                || at.is_some_and(|o| o.glue().text_cursor(self, pos));
+                || at.is_some_and(|o| o.glue().text_cursor(self, pos))
+                || at.is_none() && self.chat_field_at(pos);
             let hit = self.region_hit(pos, &regions);
             // What can be held and dragged: a workspace row, a tab, a
             // pane by its bar's label, a scrollbar's thumb.

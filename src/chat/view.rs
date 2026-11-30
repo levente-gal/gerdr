@@ -3309,6 +3309,18 @@ impl Gerdr {
         layout.hint_at(pos).is_some() || layout.hit(pos).is_some_and(chrome::ChatHit::is_control)
     }
 
+    /// Whether a chat's text field is under `pos`: its reply box or the
+    /// Other field of its card. The pointer is an I-beam there.
+    pub(crate) fn chat_field_at(&self, pos: Point<f64, Logical>) -> bool {
+        let hit = (self.chat_place_at(pos))
+            .and_then(|(_, _, view)| self.chat_drawn(view.rect))
+            .and_then(|layout| layout.hit(pos));
+        matches!(
+            hit,
+            Some(ChatHit::Composer | ChatHit::Card(chrome::CardHit::Other))
+        )
+    }
+
     /// The tooltip of a chat's part under `pos`: its button to the end's.
     pub(crate) fn chat_tip(&self, pos: Point<f64, Logical>) -> Option<crate::ui::tooltip::Tooltip> {
         let (_, _, view) = self.chat_place_at(pos)?;
