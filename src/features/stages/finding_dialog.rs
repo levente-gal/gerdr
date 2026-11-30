@@ -828,8 +828,8 @@ impl Gerdr {
                 if let Some(at) = chrome::finding_field_at(&view, i, &layout, pos)
                     && let Some(field) = dialog.fields.get_mut(i)
                 {
-                    field.click(at, shift, self.mouse.press_count);
-                    self.mouse.field_drag = self.mouse.press_count == 1;
+                    field.click(at, shift, self.ui.mouse.press_count);
+                    self.ui.mouse.field_drag = self.ui.mouse.press_count == 1;
                 }
                 None
             }
@@ -850,7 +850,7 @@ impl Gerdr {
             self.features.finding_dialog_view(),
             self.finding_dialog_drawn().cloned(),
         ) else {
-            self.mouse.field_drag = false;
+            self.ui.mouse.field_drag = false;
             return;
         };
         let i = view.focus;
@@ -882,7 +882,7 @@ impl Gerdr {
         ) else {
             return;
         };
-        let at = chrome::finding_field_past(&view, view.focus, layout, by, self.mouse.pos.x);
+        let at = chrome::finding_field_past(&view, view.focus, layout, by, self.ui.mouse.pos.x);
         if let (Some(at), Some(field)) = (at, self.features.finding_dialog_field_mut()) {
             field.drag_to(at);
         }
@@ -1005,7 +1005,7 @@ impl crate::overlay::OwnField for FindingField {
         let Some(layout) = g.finding_dialog_drawn().cloned() else {
             return false;
         };
-        let pos = g.mouse.pos;
+        let pos = g.ui.mouse.pos;
         let by = g.motion_rows(motion, chrome::field_line() as f64);
         let Some((i, (first, caret))) = chrome::finding_field_wheel(&view, &layout, pos, by) else {
             return false;
@@ -1016,7 +1016,7 @@ impl crate::overlay::OwnField for FindingField {
             field.move_to(caret, extend);
             field.set_scroll(first);
         }
-        g.mouse.field_scroll_due = true;
+        g.ui.mouse.field_scroll_due = true;
         true
     }
 

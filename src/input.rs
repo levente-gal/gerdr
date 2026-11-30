@@ -38,7 +38,7 @@ use smithay::{
     },
     input::{
         keyboard::{FilterResult, Keycode, Keysym, ModifiersState},
-        pointer::{AxisFrame, ButtonEvent, CursorIcon, MotionEvent},
+        pointer::{AxisFrame, ButtonEvent, MotionEvent},
     },
     reexports::{
         calloop::timer::{TimeoutAction, Timer},
@@ -48,14 +48,13 @@ use smithay::{
 };
 
 use crate::{
-    Drag, Gerdr, REORDER_START, REPEAT_DELAY, REPEAT_RATE, Reorder, Reorderable,
+    Gerdr, REORDER_START, REPEAT_DELAY, REPEAT_RATE, Reorder, Reorderable,
     chrome::{self, BarHit, FieldSpot},
     overlay,
-    panes::layout::Dir,
-    ui::keys,
     ui::menu::MenuAction,
     ui::rename::RenameTarget,
     ui::text_field::{self, TextField},
+    ui::{keys, pointer},
 };
 
 /// What a press or the pointer lands on in gerdr's own chrome, as far as
@@ -69,8 +68,9 @@ pub struct Regions {
     pub strip: Option<chrome::TabStripView>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum RegionHit {
+    #[default]
     Nothing,
     /// A button, a card, a menu item: the pointer is a hand over it.
     Control,
@@ -90,18 +90,6 @@ pub(crate) const BTN_EXTRA: u32 = 0x114;
 /// double (or triple) click.
 pub(crate) const MULTI_CLICK: Duration = Duration::from_millis(400);
 pub(crate) const MULTI_CLICK_SLOP: f64 = 4.0;
-
-fn drag_cursor(drag: &Drag) -> CursorIcon {
-    match drag {
-        Drag::Sidebar
-        | Drag::ReposSplit
-        | Drag::DocSplit
-        | Drag::Split {
-            dir: Dir::Right, ..
-        } => CursorIcon::ColResize,
-        Drag::Split { dir: Dir::Down, .. } => CursorIcon::RowResize,
-    }
-}
 
 impl Gerdr {
     /// The seat's keyboard: added at startup, never taken away.
@@ -135,138 +123,10 @@ impl Gerdr {
                 self.pointer_moved(pos, event.time_msec());
             }
             InputEvent::PointerButton { event, .. } => {
-                let pointer = self.pointer();
-                let serial = SERIAL_COUNTER.next_serial();
-                let state = event.state();
-                let location = pointer.current_location();
-
-                if state == ButtonState::Released {
-                    self.mouse.field_drag = false;
-                    self.mouse.repos_rows_drag = false;
-                    self.mouse.repos_editor_drag = false;
-                    self.overlays.scrollback_release();
-                    self.release_page_text();
-                    self.chat_text_release();
-                    if self.release_reload()
-                        || self.mouse.thumb_drag.take().is_some()
-                        || self.chats.bar_drag.take().is_some()
-                    {
-                        return;
-                    }
-                }
-                if state == ButtonState::Released && self.mouse.drag.take().is_some() {
-                    // The final size, without Resizing, so every client applies it.
-                    self.arrange();
-                    // Hand the pointer back to the client under it.
-                    self.refresh_pointer_focus();
-                    return;
-                }
-                if state == ButtonState::Released
-                    && let Some(reorder) = self.mouse.reorder.take()
-                {
-                    // A pane let go without moving was a click on its bar.
-                    if reorder.moving {
-                        match reorder.what {
-                            Reorderable::Pane(id) => self.drop_pane(id),
-                            what => self.reorder_herdr(what),
-                        }
-                    }
-                    self.refresh_pointer_focus();
-                    return;
-                }
-                // An overlay takes every release too, but one ending a press a
-                // client got before the overlay opened: that client is still
-                // grabbing the pointer until it sees the release.
-                if state == ButtonState::Released && self.grabbing_overlay().is_some() {
-                    if pointer.is_grabbed() {
-                        pointer.button(
-                            self,
-                            &ButtonEvent {
-                                button: event.button_code(),
-                                state,
-                                serial,
-                                time: event.time_msec(),
-                            },
-                        );
-                        pointer.frame(self);
-                        self.refresh_pointer_focus();
-                    }
-                    return;
-                }
-                // A left press on a scrollbar holds its thumb, flung or not.
-                if state == ButtonState::Pressed
-                    && !pointer.is_grabbed()
-                    && event.button_code() == BTN_LEFT
-                    && self.press_thumb(location)
-                {
-                    self.hover.tooltip.hide();
-                    self.chrome.drop_tooltip();
-                    self.close_passed(None);
-                    return;
-                }
-                // A press while a list is flung stops it where it is, and
-                // does nothing else: what is under the pointer was moving.
-                if state == ButtonState::Pressed && !pointer.is_grabbed() && self.stop_flings() {
-                    return;
-                }
-                if state == ButtonState::Pressed && !pointer.is_grabbed() {
-                    let button = event.button_code();
-                    self.mouse.press_count = self.mouse.count_press(location, button);
-                    self.mouse.field_scroll_due = true;
-                    let taken = self.press(location, button);
-                    self.mouse.last_press = Some((Instant::now(), location, button));
-                    if taken {
-                        return;
-                    }
-                }
-
-                pointer.button(
-                    self,
-                    &ButtonEvent {
-                        button: event.button_code(),
-                        state,
-                        serial,
-                        time: event.time_msec(),
-                    },
-                );
-                pointer.frame(self);
+                self.button_event(event.button_code(), event.state(), event.time_msec());
             }
             InputEvent::PointerAxis { event, .. } => {
                 let motion = self.scroll_motion::<I>(&event);
-                let at = self.overlay_at(self.mouse.pos);
-                // The wheel over the menu goes to it (off it, it closes
-                // the menu, as a press outside would, and scrolls nothing).
-                if let Some(menu) = at.filter(|o| o.facts().class == overlay::Class::Menu) {
-                    return self.overlay_scroll(menu, motion);
-                }
-                // Over a field holding more rows than it shows, its rows
-                // move, not the page it is on.
-                if motion.is_some_and(|motion| self.field_wheel(motion)) {
-                    return;
-                }
-                // Nothing scrolls behind an overlay; what the one on top
-                // lists moves instead, if it lists anything: the one that
-                // grabs, else the one at the pointer (the feature panel's
-                // tab moves its repositories, a file's tab its review; a
-                // toast or the help, nothing).
-                if let Some(top) = self.grabbing_overlay().or(at) {
-                    return self.overlay_scroll(top, motion);
-                }
-                // Over the footer, nothing moves.
-                if self.on_footer(self.mouse.pos) {
-                    return;
-                }
-                // Over a chat, its items move.
-                if self.chat_scroll(self.mouse.pos, motion) {
-                    return;
-                }
-                // Over the sidebar, its rows scroll.
-                if self.mouse.pos.x < self.sidebar_width as f64 {
-                    if let Some(motion) = motion {
-                        self.sidebar_scroll(motion);
-                    }
-                    return;
-                }
                 let source = event.source();
                 let mut frame = AxisFrame::new(event.time_msec()).source(source);
                 for axis in [Axis::Horizontal, Axis::Vertical] {
@@ -284,9 +144,7 @@ impl Gerdr {
                         frame = frame.stop(axis);
                     }
                 }
-                let pointer = self.pointer();
-                pointer.axis(self, frame);
-                pointer.frame(self);
+                self.wheel_event(motion, frame);
             }
             _ => {}
         }
@@ -297,7 +155,7 @@ impl Gerdr {
     /// what routing asked for.
     pub(crate) fn key_event(&mut self, code: Keycode, key_state: KeyState, time: u32) {
         // A key may move a field's caret: its view follows.
-        self.mouse.field_scroll_due = true;
+        self.ui.mouse.field_scroll_due = true;
         let serial = SERIAL_COUNTER.next_serial();
         let mut effects = Vec::new();
         self.keyboard().input::<(), _>(
@@ -396,157 +254,200 @@ impl Gerdr {
         }
     }
 
-    /// `button` went down at `location` with no client grabbing the
-    /// pointer: an overlay or a menu takes it, else the region under it
-    /// (the sidebar, the tab strip, a pane bar: a right press asks the
-    /// region for its menu). Whether gerdr took the press; else it goes on
-    /// to the client under it.
-    fn press(&mut self, location: Point<f64, Logical>, button: u32) -> bool {
-        self.hover.tooltip.hide();
-        self.chrome.drop_tooltip();
-        // A press stops the wait for the strip of agents, as for the
-        // tooltip: a click on the AI button opens the agent picker, and
-        // the strip must not open beside it.
-        self.hover.strip_due = None;
-        // A field typed into in place takes only the left button: another
-        // one goes to what is under it.
-        let hit = self.overlay_at(location).filter(|o| {
-            let facts = o.facts();
-            button == BTN_LEFT || facts.all_buttons || facts.class != overlay::Class::Inline
-        });
-        // A press off what closes and passes it on (the name being typed
-        // keeps it, the pinned help goes), on what is under it, closes it
-        // and goes on.
-        self.close_passed(hit);
-        if let Some(hit) = hit {
-            self.overlay_press(hit, location, button);
-            return true;
-        }
-        // A press on the app or gerdr's chrome takes the keys from the
-        // criteria strip: they go where the press went.
-        self.drop_criteria_keys();
-        // The mouse's back and forward buttons over gerdr's own parts go
-        // back and forward through the tabs shown; a window under the
-        // pointer (a browser, Zed) gets them itself.
-        let (x, y) = (location.x as i32, location.y as i32);
-        if matches!(button, BTN_SIDE | BTN_EXTRA)
-            && (x < self.sidebar_width
-                || y < self.settings.tab_strip_height()
-                || self.on_footer(location)
-                || self.pane_bar_at(location).is_some())
-        {
-            if button == BTN_SIDE {
-                self.go_back();
-            } else {
-                self.go_forward();
-            }
-            return true;
-        }
-        // The button floating over a zoomed pane unzooms it.
-        if let Some(id) = self.unzoom_button_at(location) {
-            if button == BTN_LEFT {
-                self.zoom_pane(id);
-            }
-            return true;
-        }
-        // The footer: a task opens the tasks panel.
-        if self.on_footer(location) {
-            if button == BTN_LEFT {
-                self.footer_press(location);
-            }
-            return true;
-        }
-        if button == BTN_LEFT
-            && let Some(drag) = self.divider_at(location)
-        {
-            self.mouse.drag = Some(drag);
-            return true;
-        }
-        // A second click on a workspace row or a tab renames it.
-        if button == BTN_LEFT && self.mouse.is_double(location) {
-            let regions = self.regions_at(location);
-            let target = match self.region_hit(location, &regions) {
-                RegionHit::Workspace(w) => Some(RenameTarget::Workspace(w)),
-                RegionHit::Tab(t) => Some(RenameTarget::Tab(self.active_workspace, t)),
-                RegionHit::Control | RegionHit::Nothing => None,
+    /// A button went down or came up: pointer routing decides who gets
+    /// it (see `ui::pointer`), then what it asked for is done, in order.
+    pub(crate) fn button_event(&mut self, button: u32, state: ButtonState, time: u32) {
+        let at = self.pointer().current_location();
+        let effects = if state == ButtonState::Released {
+            let input = pointer::ReleaseInput {
+                chat_bar_drag: self.chats.bar_drag.is_some(),
+                grabbing: self.grabbing_overlay().is_some(),
+                client_grabbed: self.pointer().is_grabbed(),
             };
-            if let Some(target) = target {
-                self.mouse.reorder = None;
-                self.mouse.pane_drop = None;
-                self.start_rename(target);
-                return true;
-            }
+            pointer::release(&mut self.ui, &input)
+        } else {
+            let input = self.press_input(at, button);
+            pointer::press(&mut self.ui, &input)
+        };
+        self.run_pointer_effects(effects, at, button, state, time);
+    }
+
+    /// What pointer routing reads of the shell as `button` goes down at
+    /// `at` (see `ui::pointer::PressInput`). A press with no client
+    /// holding the pointer, and off a scrollbar, stops the lists flung.
+    fn press_input(&mut self, at: Point<f64, Logical>, button: u32) -> pointer::PressInput {
+        let client_grabbed = self.pointer().is_grabbed();
+        let on_bar = self.on_bar(at);
+        let flung = !client_grabbed && !(button == BTN_LEFT && on_bar) && self.stop_flings();
+        let regions = self.regions_at(at);
+        pointer::PressInput {
+            at,
+            button,
+            client_grabbed,
+            on_bar,
+            flung,
+            overlay_at: self.overlay_at(at),
+            zone: self.zone_at(at),
+            unzoom: self.unzoom_button_at(at),
+            divider: self.divider_at(at),
+            region: self.region_hit(at, &regions),
+            pane_bar: self.pane_bar_at(at),
+            placeholder: self.placeholder_drawn_at(at),
+            over_chat: self.chat_at(at),
         }
-        if x < self.sidebar_width {
-            match button {
-                BTN_RIGHT => {
-                    if let Some(spec) = self.sidebar_menu(location) {
+    }
+
+    /// Which part of the window `pos` is in, as pointer routing cares.
+    fn zone_at(&self, pos: Point<f64, Logical>) -> pointer::Zone {
+        if self.on_footer(pos) {
+            pointer::Zone::Footer
+        } else if pos.x < self.sidebar_width as f64 {
+            pointer::Zone::Sidebar
+        } else if pos.y < self.settings.tab_strip_height() as f64 {
+            pointer::Zone::TabStrip
+        } else {
+            pointer::Zone::Apps
+        }
+    }
+
+    /// Do what pointer routing asked for `button` at `at`, in order.
+    fn run_pointer_effects(
+        &mut self,
+        effects: Vec<pointer::Effect>,
+        at: Point<f64, Logical>,
+        button: u32,
+        state: ButtonState,
+        time: u32,
+    ) {
+        use pointer::Effect as E;
+        let (x, y) = (at.x as i32, at.y as i32);
+        for effect in effects {
+            match effect {
+                E::HideTips => {
+                    self.hover.tooltip.hide();
+                    self.chrome.drop_tooltip();
+                }
+                E::StopStripWait => self.hover.strip_due = None,
+                E::HoldThumb => {
+                    self.press_thumb(at);
+                }
+                E::ClosePassed(hit) => self.close_passed(hit),
+                E::OverlayPress(overlay) => self.overlay_press(overlay, at, button),
+                E::DropCriteriaKeys => self.drop_criteria_keys(),
+                E::GoBack => self.go_back(),
+                E::GoForward => self.go_forward(),
+                E::ToggleZoom(id) => self.zoom_pane(id),
+                E::FooterPress => self.footer_press(at),
+                E::RenameWorkspace(w) => self.start_rename(RenameTarget::Workspace(w)),
+                E::RenameTab(t) => self.start_rename(RenameTarget::Tab(self.active_workspace, t)),
+                E::SidebarMenu => {
+                    if let Some(spec) = self.sidebar_menu(at) {
                         self.open_menu(spec);
                     }
                 }
-                _ => self.sidebar_press(x, y, button),
-            }
-            // What the press opened over the sidebar closes its strip.
-            if self.overlays.sidebar_covered() {
-                self.hover.drop_agent_strip();
-            }
-            return true;
-        }
-        if y < self.settings.tab_strip_height() {
-            match button {
-                BTN_RIGHT => {
-                    if let Some(spec) = self.tab_strip_menu(location) {
+                E::SidebarPress => self.sidebar_press(x, y, button),
+                E::SidebarCovered => {
+                    if self.overlays.sidebar_covered() {
+                        self.hover.drop_agent_strip();
+                    }
+                }
+                E::TabStripMenu => {
+                    if let Some(spec) = self.tab_strip_menu(at) {
                         self.open_menu(spec);
                     }
                 }
-                _ => self.tab_strip_press(x - self.sidebar_width, y, button),
-            }
-            return true;
-        }
-        if let Some((id, hit)) = self.pane_bar_at(location) {
-            match button {
-                // A second click on its label zooms the pane, or unzooms it.
-                BTN_LEFT if hit == BarHit::Label && self.mouse.is_double(location) => {
-                    self.zoom_pane(id);
-                }
-                BTN_LEFT => {
-                    self.pane_bar_click(id, hit);
-                    // Held by its label, the pane can be dragged elsewhere
-                    // (see `pane_drag`); let go where it was, it was a click.
-                    if hit == BarHit::Label {
-                        self.hold(Reorderable::Pane(id));
-                    }
-                }
-                BTN_RIGHT => {
-                    if let Some(spec) = self.pane_bar_menu(location) {
+                E::TabStripPress => self.tab_strip_press(x - self.sidebar_width, y, button),
+                E::PaneBarClick(id, hit) => self.pane_bar_click(id, hit),
+                E::PaneBarMenu => {
+                    if let Some(spec) = self.pane_bar_menu(at) {
                         self.open_menu(spec);
                     }
                 }
-                _ => {}
+                E::Placeholder(pane, hit) => self.menu_action(match hit {
+                    chrome::PlaceholderButton::Retry => MenuAction::RetryExpected(pane),
+                    chrome::PlaceholderButton::Close => MenuAction::CloseExpected(pane),
+                }),
+                E::ChatPress => {
+                    self.chat_press(at, button, |state| state.press_field(at));
+                }
+                E::FocusUnder => {
+                    let clicked = self.space.element_under(at).map(|(w, _)| w.clone());
+                    if clicked.is_some() {
+                        self.focus(clicked);
+                    }
+                }
+                E::NotePress => self.ui.mouse.last_press = Some((Instant::now(), at, button)),
+                E::ToClient => {
+                    let pointer = self.pointer();
+                    let event = ButtonEvent {
+                        button,
+                        state,
+                        serial: SERIAL_COUNTER.next_serial(),
+                        time,
+                    };
+                    pointer.button(self, &event);
+                    pointer.frame(self);
+                }
+                E::ReleaseTexts => {
+                    self.overlays.scrollback_release();
+                    self.release_page_text();
+                    self.chat_text_release();
+                }
+                E::Reload(id) => self.reload_released(id),
+                E::EndChatBarDrag => self.chats.bar_drag = None,
+                E::EndDrag => {
+                    // The final size, without Resizing, so every client applies it.
+                    self.arrange();
+                    self.refresh_pointer_focus();
+                }
+                E::Drop(Reorderable::Pane(id)) => self.drop_pane(id),
+                E::Drop(what) => self.reorder_herdr(what),
+                E::RefreshFocus => self.refresh_pointer_focus(),
             }
-            return true;
         }
-        // The Retry and Close buttons of a placeholder whose window never
-        // came, or went.
-        if button == BTN_LEFT
-            && let Some((pane, hit)) = self.placeholder_drawn_at(location)
-        {
-            self.menu_action(match hit {
-                chrome::PlaceholderButton::Retry => MenuAction::RetryExpected(pane),
-                chrome::PlaceholderButton::Close => MenuAction::CloseExpected(pane),
-            });
-            return true;
+    }
+
+    /// The wheel or the touchpad moved: pointer routing says where it goes
+    /// (see `ui::pointer::wheel`), tried in order. `frame` is what a client
+    /// gets.
+    pub(crate) fn wheel_event(
+        &mut self,
+        motion: Option<crate::ui::scroll::Motion>,
+        frame: AxisFrame,
+    ) {
+        let pos = self.ui.mouse.pos;
+        let input = pointer::WheelInput {
+            overlay_at: self.overlay_at(pos),
+            grabbing: self.grabbing_overlay(),
+            zone: self.zone_at(pos),
+        };
+        for to in pointer::wheel(&input) {
+            match to {
+                pointer::WheelTo::Field => {
+                    if motion.is_some_and(|motion| self.field_wheel(motion)) {
+                        return;
+                    }
+                }
+                pointer::WheelTo::Overlay(overlay) => return self.overlay_scroll(overlay, motion),
+                pointer::WheelTo::Chat => {
+                    if self.chat_scroll(pos, motion) {
+                        return;
+                    }
+                }
+                pointer::WheelTo::Sidebar => {
+                    if let Some(motion) = motion {
+                        self.sidebar_scroll(motion);
+                    }
+                    return;
+                }
+                pointer::WheelTo::Client => {
+                    let pointer = self.pointer();
+                    pointer.axis(self, frame);
+                    pointer.frame(self);
+                    return;
+                }
+            }
         }
-        // A pane shown as a chat: the chat has the press.
-        if self.chat_press(location, button, |state| state.press_field(location)) {
-            return true;
-        }
-        // Click to focus a pane.
-        let clicked = self.space.element_under(location).map(|(w, _)| w.clone());
-        if clicked.is_some() {
-            self.focus(clicked);
-        }
-        false
     }
 
     /// `button` went down at `pos` on open `overlay`, the one on top
@@ -670,14 +571,14 @@ impl Gerdr {
 
     /// See `Mouse::is_double` (here for `repo_batches`).
     pub fn is_double(&self, pos: Point<f64, Logical>) -> bool {
-        self.mouse.is_double(pos)
+        self.ui.mouse.is_double(pos)
     }
 
     /// Start holding the active workspace's row, the active tab or a pane,
     /// where the pointer is.
     pub(crate) fn hold(&mut self, what: Reorderable) {
         let from = self.pointer().current_location();
-        self.mouse.reorder = Some(Reorder {
+        self.ui.mouse.reorder = Some(Reorder {
             what,
             from,
             moving: false,
@@ -689,13 +590,13 @@ impl Gerdr {
     /// client it is over are found. Also run in place when what is under
     /// it changed without it moving.
     pub fn pointer_moved(&mut self, pos: Point<f64, Logical>, time: u32) {
-        self.mouse.pos = pos;
+        self.ui.mouse.pos = pos;
         let serial = SERIAL_COUNTER.next_serial();
         let pointer = self.pointer();
-        if let Some(drag) = self.mouse.drag.clone() {
+        if let Some(drag) = self.ui.mouse.drag.clone() {
             self.drag_to(&drag, pos);
         }
-        if let Some(reorder) = self.mouse.reorder.as_mut() {
+        if let Some(reorder) = self.ui.mouse.reorder.as_mut() {
             let moved = pos - reorder.from;
             reorder.moving |= moved.x.hypot(moved.y) > REORDER_START;
             if reorder.moving {
@@ -703,10 +604,10 @@ impl Gerdr {
                 self.reorder_to(what, pos);
             }
         }
-        if self.mouse.field_drag {
+        if self.ui.mouse.field_drag {
             self.drag_field(pos);
         }
-        if self.mouse.repos_rows_drag || self.mouse.repos_editor_drag {
+        if self.ui.mouse.repos_rows_drag || self.ui.mouse.repos_editor_drag {
             self.repos_drag_rows(pos);
         }
         if self.overlays.scrollback_dragging() {
@@ -715,7 +616,7 @@ impl Gerdr {
         if self.picking_page_text() {
             self.drag_page_text(pos);
         }
-        if self.mouse.thumb_drag.is_some() {
+        if self.ui.mouse.thumb_drag.is_some() {
             self.drag_thumb(pos);
         }
         if self.chats.bar_drag.is_some() {
@@ -736,33 +637,20 @@ impl Gerdr {
                     .is_some_and(|field| field.area.to_f64().contains(pos))
                 || at.is_some_and(|o| o.glue().text_cursor(self, pos))
                 || at.is_none() && self.chat_field_at(pos);
-            let hit = self.region_hit(pos, &regions);
-            // What can be held and dragged: a workspace row, a tab, a
-            // pane by its bar's label, a scrollbar's thumb.
-            let draggable = || {
-                matches!(hit, RegionHit::Workspace(_) | RegionHit::Tab(_))
+            let region = self.region_hit(pos, &regions);
+            let input = pointer::CursorInput {
+                over_field,
+                divider: self.divider_at(pos),
+                draggable: matches!(region, RegionHit::Workspace(_) | RegionHit::Tab(_))
                     || !covered && matches!(self.pane_bar_at(pos), Some((_, BarHit::Label)))
-                    || self.on_thumb(pos)
+                    || self.on_thumb(pos),
+                region,
             };
-            let icon = if over_field {
-                CursorIcon::Text
-            } else if self.mouse.reorder.is_some_and(|r| r.moving)
-                || self.mouse.thumb_drag.is_some()
-            {
-                CursorIcon::Grabbing
-            } else if let Some(drag) = self.mouse.drag.clone().or_else(|| self.divider_at(pos)) {
-                drag_cursor(&drag)
-            } else if draggable() {
-                CursorIcon::Grab
-            } else if hit != RegionHit::Nothing {
-                CursorIcon::Pointer
-            } else {
-                CursorIcon::Default
-            };
-            if pointer.current_focus().is_some() || icon != self.mouse.chrome_cursor {
+            let icon = pointer::cursor(&self.ui, &input);
+            if pointer.current_focus().is_some() || icon != self.ui.mouse.chrome_cursor {
                 self.backend.window().set_cursor_visible(true);
                 self.backend.window().set_cursor(icon);
-                self.mouse.chrome_cursor = icon;
+                self.ui.mouse.chrome_cursor = icon;
             }
         }
         pointer.motion(
@@ -816,7 +704,7 @@ impl Gerdr {
             self.pane_bar_motion(pos).or_else(|| self.chat_tip(pos))
         };
         // So do the buttons of a terminal pane's bar.
-        let free = !covered && self.mouse.drag.is_none() && self.mouse.reorder.is_none();
+        let free = !covered && self.ui.mouse.drag.is_none() && self.ui.mouse.reorder.is_none();
         self.pane_bar_hover(free.then_some(pos));
         let offered = free || covered;
         self.offer_tooltip(tip.filter(|_| offered), Instant::now());
@@ -827,7 +715,7 @@ impl Gerdr {
     /// the still pointer is over is found again, with its tooltip, as a
     /// move there would.
     pub fn rehover(&mut self) {
-        self.hover_at(self.mouse.pos);
+        self.hover_at(self.ui.mouse.pos);
     }
 
     /// Re-run pointer focus after the windows under the cursor changed.
@@ -886,7 +774,7 @@ impl Gerdr {
         if self.keyed() != Some(into) {
             return;
         }
-        self.mouse.field_scroll_due = true;
+        self.ui.mouse.field_scroll_due = true;
         let mods = ModifiersState::default();
         let out = text_field::pasting(text, |key| self.popup_key(&mods, key, key));
         if let Some(later) = out {
@@ -943,7 +831,7 @@ impl Gerdr {
         if let Some(own) = self.own_field() {
             return own.wheel(self, motion);
         }
-        let pos = self.mouse.pos;
+        let pos = self.ui.mouse.pos;
         let Some(spot) = self.field_spot().filter(|_| self.field_wraps()) else {
             return false;
         };
@@ -959,7 +847,7 @@ impl Gerdr {
             field.move_to(caret, extend);
             field.set_scroll(first);
         }
-        self.mouse.field_scroll_due = true;
+        self.ui.mouse.field_scroll_due = true;
         true
     }
 
@@ -983,7 +871,7 @@ impl Gerdr {
             return false;
         };
         field.move_to(at, mods.shift);
-        self.mouse.field_scroll_due = true;
+        self.ui.mouse.field_scroll_due = true;
         true
     }
 
@@ -1005,24 +893,24 @@ impl Gerdr {
             return;
         };
         let at = base + self.chrome.caret_at(&field, pos.x, self.scale());
-        let count = self.mouse.press_count;
+        let count = self.ui.mouse.press_count;
         let extend = self.keyboard().modifier_state().shift;
         if let Some(field) = self.field_mut() {
             field.click(at, extend, count);
         }
-        self.mouse.field_drag = count == 1;
+        self.ui.mouse.field_drag = count == 1;
     }
 
     /// The pointer moved to `pos` holding a press in a text field: the
     /// selection reaches the character there, of the text in view (held
     /// past it, `field_edge_tick` scrolls).
     fn drag_field(&mut self, pos: Point<f64, Logical>) {
-        self.mouse.field_scroll_due = true;
+        self.ui.mouse.field_scroll_due = true;
         if let Some(own) = self.own_field() {
             return own.drag(self, pos);
         }
         let Some((field, base)) = self.field_line_at(pos, true) else {
-            self.mouse.field_drag = false;
+            self.ui.mouse.field_drag = false;
             return;
         };
         let scale = self.scale();
@@ -1064,22 +952,22 @@ impl Gerdr {
     /// step along the line there, or a row a step in a field of rows.
     /// Whether it scrolls.
     pub(crate) fn field_edge_tick(&mut self, now: Instant) -> bool {
-        let edge = match self.mouse.field_drag {
-            true => self.field_edge(self.mouse.pos),
+        let edge = match self.ui.mouse.field_drag {
+            true => self.field_edge(self.ui.mouse.pos),
             false => 0.0,
         };
-        let by = crate::ui::scrolling::edge_steps(&mut self.mouse.field_edge, now, edge);
+        let by = crate::ui::scrolling::edge_steps(&mut self.ui.mouse.field_edge, now, edge);
         if by != 0 {
-            self.mouse.field_scroll_due = true;
+            self.ui.mouse.field_scroll_due = true;
             if let Some(own) = self.own_field() {
                 own.past(self, by);
             } else if self.field_wraps() {
-                let x = self.mouse.pos.x;
+                let x = self.ui.mouse.pos.x;
                 let at = (self.field_spot()).and_then(|spot| chrome::wrap_field_past(&spot, by, x));
                 if let (Some(at), Some(field)) = (at, self.field_mut()) {
                     field.drag_to(at);
                 }
-            } else if let Some((field, base)) = self.field_line_at(self.mouse.pos, true) {
+            } else if let Some((field, base)) = self.field_line_at(self.ui.mouse.pos, true) {
                 let line = &field.line;
                 let at = base + text_field::chars_from(line, line.caret.min(line.len()), by);
                 if let Some(field) = self.field_mut() {
@@ -1095,7 +983,7 @@ impl Gerdr {
     /// or a press may have moved its caret (`field_scroll_due`), not every
     /// frame, as the views it takes are not cheap.
     pub(crate) fn keep_field_scroll(&mut self) {
-        if !std::mem::take(&mut self.mouse.field_scroll_due) {
+        if !std::mem::take(&mut self.ui.mouse.field_scroll_due) {
             return;
         }
         if let Some(own) = self.own_field() {
@@ -1144,7 +1032,7 @@ impl Gerdr {
         let interval = Duration::from_millis(1000 / u64::from(REPEAT_RATE));
         let timer = Timer::from_duration(Duration::from_millis(REPEAT_DELAY.into()));
         let repeat = self.loop_handle.insert_source(timer, move |_, _, state| {
-            state.mouse.field_scroll_due = true;
+            state.ui.mouse.field_scroll_due = true;
             if state.keyed() != Some(keyed) {
                 state.key_repeat = None;
                 return TimeoutAction::Drop;
@@ -1204,56 +1092,5 @@ impl Gerdr {
             );
         }
         self.ui.keys.suppressed_keys.clear();
-    }
-}
-
-impl crate::state::Mouse {
-    /// Whether a press at `pos` now, after the last one, makes a double
-    /// click: soon after it, close to it, and with the left button.
-    pub fn is_double(&self, pos: Point<f64, Logical>) -> bool {
-        self.last_press.is_some_and(|(when, from, button)| {
-            button == BTN_LEFT
-                && when.elapsed() < MULTI_CLICK
-                && (from.x - pos.x).abs() < MULTI_CLICK_SLOP
-                && (from.y - pos.y).abs() < MULTI_CLICK_SLOP
-        })
-    }
-    /// How many left presses in a row the one at `pos` is, a moment apart
-    /// and in about one place: the second selects a word in a text field,
-    /// the third all of it.
-    fn count_press(&self, pos: Point<f64, Logical>, button: u32) -> u32 {
-        match self.last_press {
-            Some((when, from, b))
-                if b == button
-                    && when.elapsed() < MULTI_CLICK
-                    && (from.x - pos.x).abs() < MULTI_CLICK_SLOP
-                    && (from.y - pos.y).abs() < MULTI_CLICK_SLOP =>
-            {
-                self.press_count + 1
-            }
-            _ => 1,
-        }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn presses_count_on_while_close_and_soon_with_one_button() {
-        let mut mouse = crate::state::Mouse::default();
-        let at: Point<f64, Logical> = (10.0, 10.0).into();
-        assert!(!mouse.is_double(at));
-        assert_eq!(mouse.count_press(at, BTN_LEFT), 1);
-        mouse.last_press = Some((Instant::now(), at, BTN_LEFT));
-        mouse.press_count = 2;
-        assert!(mouse.is_double(at));
-        assert_eq!(mouse.count_press(at, BTN_LEFT), 3);
-        // Another button, or far off, starts again.
-        assert_eq!(mouse.count_press(at, BTN_LEFT + 1), 1);
-        let far: Point<f64, Logical> = (10.0 + MULTI_CLICK_SLOP + 1.0, 10.0).into();
-        assert!(!mouse.is_double(far));
-        assert_eq!(mouse.count_press(far, BTN_LEFT), 1);
     }
 }

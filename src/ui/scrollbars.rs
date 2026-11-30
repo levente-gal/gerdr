@@ -112,6 +112,12 @@ impl Gerdr {
             .is_some_and(|(_, thumb)| thumb.on_thumb(pos.y).is_some())
     }
 
+    /// Whether a scrollbar nothing covers is at `pos`: a left press there
+    /// holds its thumb (see `press_thumb`).
+    pub(crate) fn on_bar(&self, pos: Point<f64, Logical>) -> bool {
+        self.bar_at(pos).is_some()
+    }
+
     /// Whether the sidebar's scrollbar takes `pos`, before its edge does.
     pub(crate) fn on_sidebar_bar(&self, pos: Point<f64, Logical>) -> bool {
         self.bar_at(pos).is_some_and(|(bar, _)| bar == Bar::Sidebar)
@@ -124,7 +130,7 @@ impl Gerdr {
             return false;
         };
         let grab = thumb.on_thumb(pos.y).unwrap_or(thumb.h / 2.0);
-        self.mouse.thumb_drag = Some(ThumbDrag { bar, grab });
+        self.ui.mouse.thumb_drag = Some(ThumbDrag { bar, grab });
         self.drag_thumb(pos);
         true
     }
@@ -132,12 +138,12 @@ impl Gerdr {
     /// The pointer moved to `pos` with a thumb held: its list stands
     /// where the thumb is then.
     pub(crate) fn drag_thumb(&mut self, pos: Point<f64, Logical>) {
-        let Some(drag) = self.mouse.thumb_drag else {
+        let Some(drag) = self.ui.mouse.thumb_drag else {
             return;
         };
         let Some(thumb) = self.thumb(drag.bar) else {
             // The list all shows now, or something covers it.
-            self.mouse.thumb_drag = None;
+            self.ui.mouse.thumb_drag = None;
             return;
         };
         let at = thumb.pos_at(pos.y - drag.grab);

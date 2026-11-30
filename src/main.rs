@@ -1604,14 +1604,13 @@ pub struct Gerdr {
     pub seat: Seat<Gerdr>,
     pub launcher: state::Launcher,
     pub settings: state::Settings,
-    /// The UI model (see `ui::keys`).
-    pub ui: ui::keys::Ui,
+    /// The UI model (see `ui::Ui`).
+    pub ui: ui::Ui,
     /// The key held over an overlay, and the timer repeating it.
     pub key_repeat: Option<(
         smithay::input::keyboard::Keycode,
         smithay::reexports::calloop::RegistrationToken,
     )>,
-    pub mouse: state::Mouse,
     pub hover: state::Hover,
     pub overlays: state::Overlays,
     pub ci: state::CiWatch,
@@ -1770,7 +1769,7 @@ impl Gerdr {
                 }
             }
             // A pane only lands when dropped; meanwhile, where it would.
-            Reorderable::Pane(id) => self.mouse.pane_drop = self.pane_drop_at(id, pos),
+            Reorderable::Pane(id) => self.ui.mouse.pane_drop = self.pane_drop_at(id, pos),
         }
     }
 
@@ -5501,7 +5500,7 @@ impl Gerdr {
         let area = self.content_rect();
         // While a divider moves, clients may skip sizes between frames (Zed
         // otherwise rebuilds its swapchain for every one and falls far behind).
-        let resizing = self.mouse.drag.is_some();
+        let resizing = self.ui.mouse.drag.is_some();
         let mut panes = Vec::new();
         for (w, ws) in self.workspaces.iter().enumerate() {
             for (t, tab) in ws.tabs.iter().enumerate() {
@@ -5757,7 +5756,7 @@ impl Gerdr {
         pos: Point<f64, Logical>,
     ) -> Option<(WlSurface, Point<f64, Logical>)> {
         let over_menu = (self.menu_drawn()).is_some_and(|(panel, _)| panel.to_f64().contains(pos));
-        let reordering = self.mouse.reorder.is_some_and(|r| r.moving);
+        let reordering = self.ui.mouse.reorder.is_some_and(|r| r.moving);
         // These take every click.
         if self.grabbing_overlay().is_some() {
             return None;
@@ -5769,7 +5768,7 @@ impl Gerdr {
         if self.on_footer(pos) {
             return None;
         }
-        if over_menu || self.mouse.drag.is_some() || reordering || self.divider_at(pos).is_some() {
+        if over_menu || self.ui.mouse.drag.is_some() || reordering || self.divider_at(pos).is_some() {
             return None;
         }
         // The help panel and the unzoom button take the clicks on them.
@@ -6255,9 +6254,9 @@ impl Gerdr {
         self.git.read_at.clear();
         self.hover.pane_bar = None;
         self.active_workspace = 0;
-        self.mouse.drag = None;
-        self.mouse.reorder = None;
-        self.mouse.pane_drop = None;
+        self.ui.mouse.drag = None;
+        self.ui.mouse.reorder = None;
+        self.ui.mouse.pane_drop = None;
         self.overlays.context_menu = None;
         self.hover.tooltip.hide();
         self.overlays.rename = None;
@@ -6947,7 +6946,7 @@ impl Gerdr {
         let tasks = self.tasks();
         ChromeView {
             now,
-            pointer: self.mouse.pos,
+            pointer: self.ui.mouse.pos,
             help_pinned: self.hover.help_pinned,
             help_hover: self
                 .hover
@@ -7676,31 +7675,14 @@ fn new_gerdr(
             agent_config,
             skills,
         },
-        ui: ui::keys::Ui {
+        ui: ui::Ui {
             keys: state::KeyState {
                 keymap,
                 ..Default::default()
             },
+            mouse: state::Mouse::default(),
         },
         key_repeat: None,
-        mouse: state::Mouse {
-            drag: None,
-            reorder: None,
-            reload_hold: None,
-            pane_drop: None,
-            chrome_cursor: CursorIcon::Default,
-            pos: (0.0, 0.0).into(),
-            last_press: None,
-            scrolling: false,
-            press_count: 0,
-            field_edge: None,
-            field_scroll_due: false,
-            field_drag: false,
-            repos_rows_drag: false,
-            repos_editor_drag: false,
-            repos_drag_edge: None,
-            thumb_drag: None,
-        },
         hover: state::Hover {
             footer: None,
             help_pinned: false,

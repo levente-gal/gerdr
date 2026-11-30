@@ -358,7 +358,7 @@ impl Gerdr {
             return None;
         }
         // Nothing lights up while a scrollbar's thumb is held.
-        if self.mouse.thumb_drag.is_some() {
+        if self.ui.mouse.thumb_drag.is_some() {
             return None;
         }
         // Rows passing under a still pointer don't light up.
@@ -424,7 +424,7 @@ impl Gerdr {
         }
         let (scroll, over) = (self.sidebar_scroll.pos(), self.sidebar_scroll.overscroll());
         let layout = layout.scrolled_over(scroll, over, height);
-        let hit = self.sidebar_hit(&layout, self.mouse.pos);
+        let hit = self.sidebar_hit(&layout, self.ui.mouse.pos);
         self.hover.sidebar.track(hit.map(SidebarHit::pill), now);
         let hover = &self.hover.sidebar;
         let rows = (0..layout.rows.len())
