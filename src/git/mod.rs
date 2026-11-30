@@ -5,6 +5,7 @@
 //! repository, so it runs off the event loop.
 
 pub(crate) mod diff;
+pub(crate) mod diff_read;
 pub(crate) mod diff_view;
 pub(crate) mod identity;
 pub(crate) mod repos;

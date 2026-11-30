@@ -112,14 +112,14 @@ enum Reach {
 }
 
 /// Where the caret goes once a file is read again after a cut: its line
-/// in file `path` of the repository at `root`, the diff read for a Git
-/// status read after `generation`. Cut `at`.
+/// in file `path` of the repository at `root`, once its diff is shown
+/// again (a read from before the cut is read again, not shown: see
+/// `crate::git::diff_read`). Cut `at`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct CaretAfter {
     root: PathBuf,
     path: String,
     spot: Spot,
-    generation: u64,
     at: Instant,
 }
 
@@ -763,7 +763,6 @@ impl DiffView {
             root,
             path,
             spot,
-            generation: self.reads,
             at: Instant::now(),
         });
     }
@@ -819,13 +818,10 @@ impl DiffView {
         }
     }
 
-    /// The caret put where it was to go, when this diff read of the
-    /// repository at `root` for Git status read `generation` is the one.
-    pub(super) fn caret_placed(&mut self, root: &std::path::Path, generation: u64, ctx: &Ctx) {
-        let Some(after) = self
-            .caret_after
-            .take_if(|after| after.root == root && generation > after.generation)
-        else {
+    /// The caret put where it was to go, now that the diff of the
+    /// repository at `root` is read again.
+    pub(super) fn caret_placed(&mut self, root: &std::path::Path, ctx: &Ctx) {
+        let Some(after) = self.caret_after.take_if(|after| after.root == root) else {
             return;
         };
         let Some(head) = self.header_row(&after.root, Some(&after.path)) else {

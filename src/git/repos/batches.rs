@@ -29,6 +29,7 @@ use crate::{
         Tone, TreeLine, TreeTool,
     },
     feature::hook,
+    git::diff_read::{self as diff_read, Arrived, Got, Seen},
     git::diff_view::Position,
     git::repos::diff_edit::{self, Cut, Done, FileEdit, Put, Register},
     git::repos::review,
@@ -1183,27 +1184,30 @@ impl Gerdr {
             sheet_rows,
             background: &self.repos.background,
         };
-        let diffs = panel.diffs_wanted(&ctx);
+        let wanted = panel.diffs_wanted(&ctx);
         let key = panel
             .detail_wanted(&ctx)
             .filter(|key| self.repos.reading.as_ref() != Some(key));
         let Some(tx) = self.repos_sender() else {
             return;
         };
-        for (root, changes, generation) in diffs {
-            // One read at a time per repository: the next once it is in.
-            if self.repos.reading_diffs.contains_key(&root) {
-                continue;
+        for (root, changes, head, last) in wanted {
+            if let Some(panel) = self.repos.panel.as_mut() {
+                panel.diff.asked(&root);
             }
-            self.repos.reading_diffs.insert(root.clone(), generation);
-            let tx = tx.clone();
-            std::thread::spawn(move || {
-                let files = runner::repo_diff(&root, &changes);
-                let _ = tx.send(RepoEvent::Diffs {
-                    root,
-                    generation,
-                    files,
-                });
+            // One read at a time per repository: the next once it is in.
+            let Some(ticket) = self.repos.diff_reads.want(&root) else {
+                continue;
+            };
+            diff_read::spawn(tx.clone(), move || {
+                // Taken before the diff is read: a change during it reads
+                // again next.
+                let seen = Seen::of(&root, &changes, head.into_iter().collect());
+                let got = match Seen::same(seen.as_ref(), last.as_ref()) {
+                    true => Got::Same,
+                    false => Got::Fresh(seen, runner::repo_diff(&root, &changes)),
+                };
+                RepoEvent::Diffs { root, ticket, got }
             });
         }
         let Some(key) = key else {
@@ -2172,8 +2176,7 @@ impl Gerdr {
     /// diff read again straight away, not after Git status is (still read
     /// again, for the tree and the rest).
     fn repos_reread(&mut self, root: &Path) {
-        if let Some(wd) = self.wd_mut() {
-            wd.again |= wd.reading;
+        if self.wd().is_some() {
             self.worktree_diff_read();
         } else if let Some(panel) = self.repos.panel.as_mut() {
             panel.diff.reread(root);
@@ -2626,12 +2629,23 @@ impl Gerdr {
                 // The selection may have moved on while it was read.
                 self.repos_detail();
             }
-            RepoEvent::Diffs {
-                root,
-                generation,
-                files,
-            } => {
-                self.repos.reading_diffs.remove(&root);
+            RepoEvent::Diffs { root, ticket, got } => {
+                let (seen, files) = match self.repos.diff_reads.arrived(&root, ticket, got) {
+                    Arrived::Show(seen, files) => (seen, files),
+                    Arrived::ReadAgain => {
+                        if let Some(panel) = self.repos.panel.as_mut() {
+                            panel.diff.reread(&root);
+                        }
+                        self.repos_detail();
+                        return self.repos_replay();
+                    }
+                    Arrived::Unchanged => {
+                        // Read again if the status moved on meanwhile.
+                        self.repos_detail();
+                        return self.repos_replay();
+                    }
+                    Arrived::Stale => return,
+                };
                 let page = self.repos_page();
                 let (density, tree_share, cols, sheet_rows) = self.repos_env();
                 let Repos {
@@ -2659,7 +2673,7 @@ impl Gerdr {
                     background,
                 };
                 if let Some(panel) = panel.as_mut() {
-                    panel.set_diffs(root, generation, files, &ctx);
+                    panel.set_diffs(root, seen, files, &ctx);
                 }
                 // Read again if the status moved on meanwhile.
                 self.repos_detail();
@@ -2669,7 +2683,11 @@ impl Gerdr {
                 self.repos.fetches = self.repos.fetches.saturating_sub(1);
                 self.refresh_git();
             }
-            RepoEvent::WorktreeDiff { root, read } => self.worktree_diff_event(root, read),
+            RepoEvent::WorktreeDiff {
+                target,
+                ticket,
+                got,
+            } => self.worktree_diff_event(target, ticket, got),
             RepoEvent::FeatureDiff(read) => self.feature_diff_event(*read),
             RepoEvent::MarkCommits {
                 root,
