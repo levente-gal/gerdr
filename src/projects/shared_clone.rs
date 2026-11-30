@@ -5,6 +5,7 @@
 //! once all are done, the workspaces in the cloned folders open.
 
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use super::shared::{self, Repo, SharedTab};
@@ -25,6 +26,16 @@ pub struct Cloning {
     /// script writes its exit status to once done.
     repos: Vec<(PathBuf, PathBuf)>,
     since: Instant,
+}
+
+/// A new project's home repository being cloned (see
+/// `Gerdr::clone_project`).
+pub struct HomeClone {
+    name: String,
+    url: String,
+    folder: PathBuf,
+    /// How the clone ended, once it has.
+    done: Arc<Mutex<Option<Result<(), String>>>>,
 }
 
 /// `repos` whose folder isn't under `home`.
@@ -75,9 +86,69 @@ impl Gerdr {
         self.missing_repos().map_or(0, |(_, m)| m.len())
     }
 
+    /// Clone repository `url` into `folder`, off the UI thread (shown in
+    /// the tasks panel as git runs), then start project `name` on it and
+    /// clone the repositories its shared file lists.
+    pub(crate) fn clone_project(&mut self, name: &str, url: &str, folder: PathBuf) {
+        if let Some(c) = &self.life.home_clone {
+            return self.show_warning(format!("{} is still being cloned", c.url));
+        }
+        let (Some(parent), Some(leaf)) = (folder.parent(), folder.file_name()) else {
+            return self.show_error(format!("Can't clone into {}", folder.display()));
+        };
+        let (parent, leaf) = (parent.to_path_buf(), leaf.to_string_lossy().into_owned());
+        let done = Arc::new(Mutex::new(None));
+        let (out, from) = (done.clone(), url.to_owned());
+        std::thread::spawn(move || {
+            // shortcut: git's network time limit (120 s) holds for the home
+            // clone; raise it if big homes time out.
+            let args = ["clone", "--", from.as_str(), leaf.as_str()];
+            let end = crate::git::runner::run(&parent, &args, crate::git::runner::Reach::Network);
+            *out.lock().unwrap_or_else(|e| e.into_inner()) =
+                Some(end.map(|_| ()).map_err(String::from));
+        });
+        let place = crate::sys::paths::tilde(&folder, crate::home_dir().as_deref());
+        tracing::info!("cloning {url} into {}", folder.display());
+        self.show_notice(format!("Cloning {url} into {place}"));
+        self.life.home_clone = Some(HomeClone {
+            name: name.to_owned(),
+            url: url.to_owned(),
+            folder,
+            done,
+        });
+    }
+
+    /// Once the home repository is cloned: start its project, which clones
+    /// the rest as it opens (see `open_pending_shared`).
+    pub(crate) fn watch_home_clone(&mut self) {
+        let end = (self.life.home_clone.as_ref())
+            .and_then(|c| c.done.lock().unwrap_or_else(|e| e.into_inner()).take());
+        let Some(end) = end else {
+            return;
+        };
+        let Some(c) = self.life.home_clone.take() else {
+            return;
+        };
+        if let Err(why) = end {
+            tracing::warn!("cloning {}: {why}", c.url);
+            return self.show_error(format!("Couldn't clone {}: {why}", c.url));
+        }
+        self.life.clone_all = Some(c.folder.clone());
+        self.create_project_with(&c.name, Some(c.folder), WorkspaceKind::Project);
+    }
+
     /// Clone the shown project's missing repositories, each in a terminal
     /// of a Clone tab of the home's workspace.
     pub(crate) fn clone_missing_repos(&mut self) {
+        let Some(home) = self.sides_home() else {
+            return self.show_warning("This project has no shared file now".into());
+        };
+        self.clone_missing_in(home);
+    }
+
+    /// Clone the missing repositories of the shared file in `home`, the
+    /// shown project's.
+    pub(crate) fn clone_missing_in(&mut self, home: PathBuf) {
         let Some(id) = self.project.clone() else {
             return;
         };
@@ -86,8 +157,10 @@ impl Gerdr {
         {
             return self.show_notice("Cloning still runs in its Clone tab".into());
         }
-        let Some((home, missing)) = self.missing_repos() else {
-            return self.show_warning("This project has no shared file now".into());
+        let missing: Vec<Repo> = match shared::read(&home) {
+            Ok(Some(file)) => missing(&home, &file.repos).into_iter().cloned().collect(),
+            Ok(None) => return self.show_warning("This project has no shared file now".into()),
+            Err(err) => return self.show_error(err),
         };
         if missing.is_empty() {
             return self.show_notice("Every repository of the shared file is here".into());

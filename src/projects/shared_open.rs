@@ -102,6 +102,10 @@ impl Gerdr {
         if let Some(first) = (self.workspaces.iter()).position(|ws| ws.dir.starts_with(&home)) {
             self.switch_workspace(first);
         }
+        // Added from its repository: the rest is cloned as well, unasked.
+        if self.life.clone_all.take_if(|h| *h == home).is_some() {
+            return self.clone_missing_in(home);
+        }
         if missing.is_empty() {
             return;
         }

@@ -79,6 +79,9 @@ pub struct FormView {
     pub name: Line,
     /// The folder as typed; empty for none.
     pub folder: Line,
+    /// Where the repository the folder field names is cloned, as typed;
+    /// `None` when it names a folder. Shown in place of what it opens as.
+    pub into: Option<Line>,
     /// What the folder opens as.
     pub kind: WorkspaceKind,
     pub focus: FormField,
@@ -98,6 +101,8 @@ pub enum FormField {
     Folder,
     Browse,
     Kind,
+    /// Where a repository is cloned, in `Kind`'s place.
+    Into,
     Cancel,
     Create,
 }
@@ -217,6 +222,9 @@ pub struct FormLayout {
     pub folder: Rect,
     pub browse: Rect,
     pub kinds: [(WorkspaceKind, Rect); 2],
+    /// The field for where a repository is cloned, on the kinds' row; of
+    /// no width while they show.
+    pub into: Rect,
     pub suggestions: Vec<Rect>,
     /// The line saying why the project can't be created, under the field at
     /// fault; of no height without an error.
@@ -531,15 +539,26 @@ pub(super) fn form_layout(form: &FormView, x: i32, w: i32, y: &mut i32) -> FormL
     if let Some(under) = error_under(y, FormField::Folder) {
         error = Some(under);
     }
-    let error = error.unwrap_or_else(|| rect(field_x, *y, field_w, 0));
     let mut kind_x = field_x;
+    let cloning = form.into.is_some();
     let kinds = KIND_CHOICES.map(|(kind, _, kind_w)| {
-        let kind_w = kind_w.min((right - kind_x).max(0));
+        let kind_w = if cloning {
+            0
+        } else {
+            kind_w.min((right - kind_x).max(0))
+        };
         let r = rect(kind_x, in_row(*y, kind_height()), kind_w, kind_height());
         kind_x += kind_w + FORM_GAP;
         (kind, r)
     });
-    *y += form_row() + FORM_GAP;
+    let into_w = if cloning { field_w } else { 0 };
+    let into = rect(field_x, in_row(*y, form_field()), into_w, form_field());
+    *y += form_row();
+    if let Some(under) = error_under(y, FormField::Into) {
+        error = Some(under);
+    }
+    let error = error.unwrap_or_else(|| rect(field_x, *y, field_w, 0));
+    *y += FORM_GAP;
     let [(_, cancel_w), (_, create_w)] = FORM_BUTTONS;
     let create = rect(right - create_w, *y, create_w, quit_button());
     let cancel = rect(
@@ -554,6 +573,7 @@ pub(super) fn form_layout(form: &FormView, x: i32, w: i32, y: &mut i32) -> FormL
         folder,
         browse,
         kinds,
+        into,
         suggestions,
         error,
         cancel,
@@ -637,7 +657,7 @@ impl ProjectMenuLayout {
     pub fn controls(&self) -> Vec<Rect> {
         let mut out: Vec<Rect> = self.hints.iter().map(|(_, rect)| *rect).collect();
         if let Some(f) = &self.form {
-            out.extend([f.name, f.folder, f.browse, f.cancel, f.create]);
+            out.extend([f.name, f.folder, f.browse, f.cancel, f.create, f.into]);
             out.extend(f.kinds.iter().map(|(_, rect)| *rect));
             out.extend(f.suggestions.iter().copied());
         } else if let Some(s) = &self.settings {
@@ -665,7 +685,7 @@ pub fn project_menu_control(
         MenuHit::Entry(i) => !matches!(view.entries.get(i), None | Some(MenuEntry::Section(_))),
         MenuHit::Panel
         | MenuHit::Query
-        | MenuHit::Field(FormField::Name | FormField::Folder)
+        | MenuHit::Field(FormField::Name | FormField::Folder | FormField::Into)
         | MenuHit::Setting(SettingsField::Before | SettingsField::After) => false,
         _ => true,
     })
@@ -688,6 +708,7 @@ pub fn project_menu_hit(
             (form.name, FormField::Name),
             (form.folder, FormField::Folder),
             (form.browse, FormField::Browse),
+            (form.into, FormField::Into),
             (form.cancel, FormField::Cancel),
             (form.create, FormField::Create),
         ];
@@ -767,6 +788,7 @@ pub fn project_menu_field(
         return match form.focus {
             FormField::Name => Some(boxed(rects.name, &form.name)),
             FormField::Folder => Some(boxed(rects.folder, &form.folder)),
+            FormField::Into => form.into.as_ref().map(|line| boxed(rects.into, line)),
             _ => None,
         };
     }
@@ -1356,7 +1378,7 @@ impl Painter {
         if folder_focus {
             focus_ring(c, folder_rect, BUTTON_RADIUS, p.elevated, scale, p.accent);
         }
-        let placeholder = "None — add later";
+        let placeholder = "A folder or owner/repo, or none";
         self.field(
             c,
             &form.folder,
@@ -1419,53 +1441,64 @@ impl Painter {
 
         // What the folder opens as: a pair of round choices, dimmed without
         // a folder.
-        label(c, "Opens", kinds[0].1);
-        let enabled = !form.folder.trim().is_empty();
-        for ((kind, rect), (_, text, _)) in kinds.iter().zip(KIND_CHOICES) {
-            let (x, y, w, h) = rect_px(*rect, scale);
-            let chosen = form.kind == *kind;
-            if focused(FormField::Kind) && chosen {
-                focus_ring(c, *rect, BUTTON_RADIUS, p.elevated, scale, p.accent);
+        // A repository to clone: where to, in place of what it opens as.
+        if let Some(into) = &form.into {
+            let rect = shift(layout.into);
+            label(c, "Clone to", rect);
+            let focus = focused(FormField::Into);
+            if focus {
+                focus_ring(c, rect, BUTTON_RADIUS, p.elevated, scale, p.accent);
             }
-            if enabled && hovered(MenuHit::Kind(*kind)) {
-                c.rounded(
-                    x,
-                    y,
-                    w,
-                    h,
-                    BUTTON_RADIUS * s,
-                    mix(p.elevated, p.selected, 0.5),
+            self.field(c, into, "~", rect, focus, scale, p);
+        } else {
+            label(c, "Opens", kinds[0].1);
+            let enabled = !form.folder.trim().is_empty();
+            for ((kind, rect), (_, text, _)) in kinds.iter().zip(KIND_CHOICES) {
+                let (x, y, w, h) = rect_px(*rect, scale);
+                let chosen = form.kind == *kind;
+                if focused(FormField::Kind) && chosen {
+                    focus_ring(c, *rect, BUTTON_RADIUS, p.elevated, scale, p.accent);
+                }
+                if enabled && hovered(MenuHit::Kind(*kind)) {
+                    c.rounded(
+                        x,
+                        y,
+                        w,
+                        h,
+                        BUTTON_RADIUS * s,
+                        mix(p.elevated, p.selected, 0.5),
+                    );
+                }
+                let side = px(RADIO_SIZE) as f32;
+                let (bx, by) = (x + px(6) as f32, (y + (h - side) / 2.0).round());
+                let b = px(1).max(1) as f32;
+                let accent = if enabled {
+                    p.accent
+                } else {
+                    mix(p.accent, p.elevated, 0.5)
+                };
+                if chosen {
+                    c.rounded(bx, by, side, side, side / 2.0, accent);
+                    let dot = (6.0 * s).round();
+                    let (dx, dy) = (bx + (side - dot) / 2.0, by + (side - dot) / 2.0);
+                    c.rounded(dx, dy, dot, dot, dot / 2.0, p.on_accent);
+                } else {
+                    let edge = if enabled { p.border } else { p.border_variant };
+                    c.rounded(bx, by, side, side, side / 2.0, edge);
+                    let inner = side - 2.0 * b;
+                    c.rounded(bx + b, by + b, inner, inner, inner / 2.0, p.element);
+                }
+                self.text(
+                    c,
+                    text,
+                    font_size(),
+                    bx + side + (FORM_GAP as f32 * s).round(),
+                    x + w,
+                    band(*rect, scale),
+                    scale,
+                    if enabled { p.text } else { p.placeholder },
                 );
             }
-            let side = px(RADIO_SIZE) as f32;
-            let (bx, by) = (x + px(6) as f32, (y + (h - side) / 2.0).round());
-            let b = px(1).max(1) as f32;
-            let accent = if enabled {
-                p.accent
-            } else {
-                mix(p.accent, p.elevated, 0.5)
-            };
-            if chosen {
-                c.rounded(bx, by, side, side, side / 2.0, accent);
-                let dot = (6.0 * s).round();
-                let (dx, dy) = (bx + (side - dot) / 2.0, by + (side - dot) / 2.0);
-                c.rounded(dx, dy, dot, dot, dot / 2.0, p.on_accent);
-            } else {
-                let edge = if enabled { p.border } else { p.border_variant };
-                c.rounded(bx, by, side, side, side / 2.0, edge);
-                let inner = side - 2.0 * b;
-                c.rounded(bx + b, by + b, inner, inner, inner / 2.0, p.element);
-            }
-            self.text(
-                c,
-                text,
-                font_size(),
-                bx + side + (FORM_GAP as f32 * s).round(),
-                x + w,
-                band(*rect, scale),
-                scale,
-                if enabled { p.text } else { p.placeholder },
-            );
         }
 
         if let (Some((_, error)), true) = (&form.error, layout.error.size.h > 0) {
@@ -1484,6 +1517,11 @@ impl Painter {
         }
 
         let [(cancel_label, _), (create_label, _)] = FORM_BUTTONS;
+        let create_label = if form.into.is_some() {
+            "Clone & switch"
+        } else {
+            create_label
+        };
         for (label, rect, field, primary) in [
             (cancel_label, layout.cancel, FormField::Cancel, false),
             (create_label, layout.create, FormField::Create, true),
@@ -1711,6 +1749,7 @@ mod tests {
             form: Some(FormView {
                 name: "blog-v2".into(),
                 folder: "~/Sites/blog".into(),
+                into: None,
                 kind: WorkspaceKind::Project,
                 focus: FormField::Folder,
                 suggestions: (0..suggestions)
