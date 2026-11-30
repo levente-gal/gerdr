@@ -70,33 +70,27 @@ impl Gerdr {
             ),
             Bar::ProjectMenu => {
                 let view = self.project_menu_view()?;
-                let layout = chrome::project_menu_layout(&view, size);
-                chrome::project_menu_thumb(&view, &layout)
+                chrome::project_menu_thumb(&view, self.project_menu_drawn()?)
             }
             Bar::Switcher => {
                 let view = self.overlays.switcher_view()?;
-                let layout = chrome::switcher_geometry(&view, self.content_rect());
-                chrome::switcher_thumb(&view, &layout)
+                chrome::switcher_thumb(&view, self.switcher_drawn()?)
             }
             Bar::Worktrees => {
                 let view = self.worktrees_view()?;
-                let layout = chrome::worktrees_layout(&view, size);
-                chrome::worktrees_thumb(&view, &layout)
+                chrome::worktrees_thumb(&view, self.worktrees_drawn()?)
             }
             Bar::Inbox => {
                 let view = self.inbox_view()?;
-                let layout = chrome::inbox_layout(&view, size);
-                chrome::inbox_thumb(&view, &layout, size)
+                chrome::inbox_thumb(&view, self.inbox_drawn()?, size)
             }
             Bar::AiStats => {
                 let view = self.ai_stats_view()?;
-                let layout = chrome::stats_layout(&view, size);
-                chrome::stats_thumb(&view, &layout)
+                chrome::stats_thumb(&view, self.ai_stats_drawn()?)
             }
             Bar::Scrollback => {
                 let view = self.scrollback_view()?;
-                let layout = chrome::scrollback_layout(view.panel, &view.hints);
-                chrome::scrollback_thumb(&view, &layout)
+                chrome::scrollback_thumb(&view, self.scrollback_drawn()?)
             }
             Bar::ReposTree | Bar::ReposDetail => {
                 let view = self.repos_view()?;
@@ -105,7 +99,7 @@ impl Gerdr {
                 if layout.sheet.is_some() || layout.branch_menu.is_some() {
                     return None;
                 }
-                let [tree, detail] = chrome::repos_thumbs(&view, &layout);
+                let [tree, detail] = chrome::repos_thumbs(&view, layout);
                 if bar == Bar::ReposTree { tree } else { detail }
             }
         }

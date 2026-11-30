@@ -1835,7 +1835,10 @@ impl Gerdr {
         let Some((content, view)) = self.machines_panel_parts() else {
             return;
         };
-        let hit = chrome::machines_layout(&view, self.output_size()).hit(pos);
+        let Some(layout) = self.machines_panel_drawn() else {
+            return;
+        };
+        let hit = layout.hit(pos);
         let outcome = match hit {
             None => Some(Outcome::Close),
             Some(MachinesHit::Panel | MachinesHit::Run(_)) => None,
@@ -1914,8 +1917,9 @@ impl Gerdr {
 
     /// The pointer moved while the machines panel is open.
     pub fn machines_panel_hover(&mut self, pos: Point<f64, Logical>) {
-        let hit = (self.machines_panel_view())
-            .and_then(|view| chrome::machines_layout(&view, self.output_size()).hit(pos));
+        let hit = self
+            .machines_panel_drawn()
+            .and_then(|layout| layout.hit(pos));
         if let Some(panel) = self.overlays.machines_panel.as_mut() {
             panel.hover = hit;
         }
@@ -1942,12 +1946,10 @@ impl Gerdr {
         }
     }
 
-    /// The list rows of the machines panel, as laid out now: for how far a
-    /// notch of the wheel goes.
-    pub fn machines_panel_rows(&self) -> Vec<chrome::Rect> {
-        (self.machines_panel_view()).map_or_else(Vec::new, |v| {
-            chrome::machines_layout(&v, self.output_size()).rows
-        })
+    /// The machines panel as the last frame drew it, while it is open.
+    pub(crate) fn machines_panel_drawn(&self) -> Option<&chrome::MachinesLayout> {
+        let drawn = self.chrome.drawn().machines.as_ref();
+        drawn.filter(|_| self.overlays.machines_panel.is_some())
     }
 
     /// The edit form's focused field, for the pointer and pastes; none while
@@ -1966,13 +1968,6 @@ impl Gerdr {
             _ => None,
         }
     }
-
-    /// What the pointer can press in the machines panel, while it is open.
-    pub fn machines_panel_controls(&self) -> Vec<chrome::Rect> {
-        (self.machines_panel_view()).map_or_else(Vec::new, |v| {
-            chrome::machines_layout(&v, self.output_size()).controls()
-        })
-    }
 }
 
 /// Its glue to the popup router (see `crate::overlay::Popup`).
@@ -1988,8 +1983,7 @@ impl crate::overlay::Popup for MachinesPopup {
     }
 
     fn panel(&self, g: &crate::Gerdr) -> Option<chrome::Rect> {
-        let view = g.machines_panel_view()?;
-        Some(chrome::machines_layout(&view, g.output_size()).panel)
+        Some(g.machines_panel_drawn()?.panel)
     }
 
     fn press(&self, g: &mut crate::Gerdr, pos: Point<f64, Logical>, _button: u32) {
@@ -1997,9 +1991,8 @@ impl crate::overlay::Popup for MachinesPopup {
     }
 
     fn control_at(&self, g: &crate::Gerdr, pos: Point<f64, Logical>) -> bool {
-        g.machines_panel_controls()
-            .iter()
-            .any(|r| r.to_f64().contains(pos))
+        g.machines_panel_drawn()
+            .is_some_and(|layout| layout.controls().iter().any(|r| r.to_f64().contains(pos)))
     }
 
     fn hover(
@@ -2015,7 +2008,10 @@ impl crate::overlay::Popup for MachinesPopup {
         let Some(motion) = motion else {
             return;
         };
-        let rows = g.motion_rows(motion, crate::overlay::row_pitch(&g.machines_panel_rows()));
+        let rows = g
+            .machines_panel_drawn()
+            .map_or(&[][..], |layout| &layout.rows);
+        let rows = g.motion_rows(motion, crate::overlay::row_pitch(rows));
         if rows != 0 {
             g.machines_panel_scroll(rows as i32);
         }
@@ -2047,7 +2043,11 @@ impl crate::overlay::Popup for MachinesPopup {
 
     // Its fields hold lines: it places their carets itself.
     fn field_spot(&self, g: &crate::Gerdr) -> Option<chrome::FieldSpot> {
-        chrome::machines_panel_field(&g.machines_panel_view()?, g.output_size(), g.scale())
+        chrome::machines_panel_field(
+            &g.machines_panel_view()?,
+            g.machines_panel_drawn()?,
+            g.scale(),
+        )
     }
 
     fn field_mut<'g>(&self, g: &'g mut crate::Gerdr) -> Option<&'g mut TextField> {

@@ -557,17 +557,26 @@ impl Gerdr {
         Some(inset(room, INSET))
     }
 
+    /// How the text fits in a viewer over pane `id`, worked out before
+    /// the frame draws it.
     pub(crate) fn scrollback_fit_for(&self, id: u32) -> Option<Fit> {
         self.scrollback_panel_for(id).map(chrome::scrollback_fit)
     }
 
-    /// Where the open viewer goes, and how its text fits there.
+    /// Where the open viewer goes, and how its text fits there: for the
+    /// next frame, so worked out before it.
     fn scrollback_place(&self) -> Option<(Rect, Fit)> {
         let panel = match self.overlays.scrollback.as_ref()?.pane() {
             Some(pane) => self.scrollback_panel_for(pane)?,
             None => inset(self.content_rect(), INSET),
         };
         Some((panel, chrome::scrollback_fit(panel)))
+    }
+
+    /// The viewer as the last frame drew it, while it is open.
+    pub(crate) fn scrollback_drawn(&self) -> Option<&chrome::ScrollbackLayout> {
+        let drawn = self.chrome.drawn().scrollback.as_ref();
+        drawn.filter(|_| self.overlays.scrollback.is_some())
     }
 
     /// What the viewer shows, while it is open over a pane that shows.
@@ -706,7 +715,9 @@ impl Gerdr {
         let Some(view) = self.scrollback_view() else {
             return;
         };
-        let layout = chrome::scrollback_layout(view.panel, &view.hints);
+        let Some(layout) = self.scrollback_drawn().cloned() else {
+            return;
+        };
         let hit = chrome::scrollback_hit(&view, &layout, pos);
         // The keys listed, a click on the viewer but on a hint puts the
         // text back.
@@ -777,7 +788,9 @@ impl Gerdr {
         let Some(view) = self.scrollback_view() else {
             return;
         };
-        let layout = chrome::scrollback_layout(view.panel, &view.hints);
+        let Some(layout) = self.scrollback_drawn().cloned() else {
+            return;
+        };
         let text = layout.text;
         let (top, bottom) = (text.loc.y as f64, (text.loc.y + text.size.h) as f64 - 1.0);
         let at = Point::from((pos.x, pos.y.clamp(top, bottom)));
@@ -791,7 +804,7 @@ impl Gerdr {
     /// search's buttons light up, the buttons with a tooltip.
     pub fn scrollback_hover(&mut self, pos: Point<f64, Logical>) -> Option<Tooltip> {
         let view = self.scrollback_view()?;
-        let layout = chrome::scrollback_layout(view.panel, &view.hints);
+        let layout = self.scrollback_drawn()?.clone();
         let hit = chrome::scrollback_hit(&view, &layout, pos);
         self.overlays.scrollback.as_mut()?.hover =
             hit.filter(|hit| matches!(hit, ScrollbackHit::Hint(_) | ScrollbackHit::Search(_)));
@@ -813,12 +826,12 @@ impl Gerdr {
     /// Whether `pos` is on the viewer's text, where the pointer is a text
     /// cursor.
     pub fn on_scrollback_text(&self, pos: Point<f64, Logical>) -> bool {
+        let Some(layout) = self.scrollback_drawn() else {
+            return false;
+        };
         self.scrollback_view().is_some_and(|view| {
-            if !view.keys.is_empty() {
-                return false;
-            }
-            let layout = chrome::scrollback_layout(view.panel, &view.hints);
-            chrome::scrollback_hit(&view, &layout, pos) == Some(ScrollbackHit::Text)
+            view.keys.is_empty()
+                && chrome::scrollback_hit(&view, layout, pos) == Some(ScrollbackHit::Text)
         })
     }
 
@@ -852,14 +865,15 @@ impl Gerdr {
         if self.overlays.scrollback.is_none() {
             return false;
         }
-        let Some((panel, fit)) = self.scrollback_place() else {
+        let Some((_, fit)) = self.scrollback_place() else {
             self.close_scrollback();
             return false;
         };
-        let edge = if self.overlays.scrollback_dragging() {
-            chrome::scrollback_edge(&chrome::scrollback_layout(panel, &[]), self.mouse.pos)
-        } else {
-            0.0
+        let edge = match self.overlays.scrollback_dragging() {
+            true => (self.scrollback_drawn()).map_or(0.0, |layout| {
+                chrome::scrollback_edge(layout, self.mouse.pos)
+            }),
+            false => 0.0,
         };
         let Some(viewer) = self.overlays.scrollback.as_mut() else {
             return false;
@@ -901,8 +915,7 @@ impl crate::overlay::Popup for ScrollbackPopup {
     }
 
     fn panel(&self, g: &crate::Gerdr) -> Option<Rect> {
-        let view = g.scrollback_view()?;
-        Some(chrome::scrollback_layout(view.panel, &view.hints).panel)
+        Some(g.scrollback_drawn()?.panel)
     }
 
     fn press(&self, g: &mut crate::Gerdr, pos: Point<f64, Logical>, _button: u32) {
@@ -944,7 +957,7 @@ impl crate::overlay::Popup for ScrollbackPopup {
     }
 
     fn field_spot(&self, g: &crate::Gerdr) -> Option<chrome::FieldSpot> {
-        chrome::scrollback_field(&g.scrollback_view()?, g.scale())
+        chrome::scrollback_field(&g.scrollback_view()?, g.scrollback_drawn()?, g.scale())
     }
 
     fn field_mut<'g>(

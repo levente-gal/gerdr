@@ -475,9 +475,14 @@ impl Gerdr {
             return None;
         }
         let rect = self.footer_rect();
-        let view = self.footer_view(&self.tasks())?;
         let local = Point::from((pos.x, pos.y - rect.loc.y as f64));
-        chrome::footer_layout(&view, rect.size).hit(local)
+        self.footer_drawn()?.hit(local)
+    }
+
+    /// The footer as the last frame drew it, in footer coordinates.
+    fn footer_drawn(&self) -> Option<&chrome::FooterLayout> {
+        let drawn = self.chrome.drawn().footer.as_ref();
+        drawn.filter(|_| self.settings.show_footer)
     }
 
     /// A press on the footer: a task or the count opens the tasks panel; a
@@ -512,8 +517,7 @@ impl Gerdr {
         let hit = hit?;
         let rect = self.footer_rect();
         let tasks = self.tasks();
-        let view = self.footer_view(&tasks)?;
-        let layout = chrome::footer_layout(&view, rect.size);
+        let layout = self.footer_drawn()?;
         let shift = |r: chrome::Rect| Rectangle::new(r.loc + Point::from((0, rect.loc.y)), r.size);
         match hit {
             FooterHit::Task(chip) => {
@@ -596,11 +600,10 @@ impl Gerdr {
         }
     }
 
-    fn tasks_layout(&self) -> Option<(Vec<Task>, TasksView, chrome::TasksLayout)> {
-        let tasks = self.panel_tasks();
-        let view = self.overlays.tasks_panel.as_ref()?.view(&tasks);
-        let layout = chrome::tasks_layout(&view, self.output_size(), self.footer_height());
-        Some((tasks, view, layout))
+    /// The tasks panel as the last frame drew it, while it is open.
+    fn tasks_drawn(&self) -> Option<&chrome::TasksLayout> {
+        let drawn = self.chrome.drawn().tasks.as_ref();
+        drawn.filter(|_| self.overlays.tasks_panel.is_some())
     }
 
     /// How many tasks the panel shows at once.
@@ -630,10 +633,14 @@ impl Gerdr {
     /// row selects it, on a button presses it, on a key hint presses its
     /// key.
     pub fn tasks_click(&mut self, pos: Point<f64, Logical>) {
-        let Some((tasks, view, layout)) = self.tasks_layout() else {
+        let Some(hit) = self.tasks_drawn().map(|layout| layout.hit(pos)) else {
             return;
         };
-        let outcome = match layout.hit(pos) {
+        let tasks = self.panel_tasks();
+        let Some(view) = self.overlays.tasks_panel.as_ref().map(|p| p.view(&tasks)) else {
+            return;
+        };
+        let outcome = match hit {
             None => Some(Outcome::Close),
             Some(TasksHit::Panel) => None,
             Some(TasksHit::Hint(i)) => {
@@ -670,25 +677,10 @@ impl Gerdr {
 
     /// The pointer moved while the tasks panel is open.
     pub fn tasks_hover(&mut self, pos: Point<f64, Logical>) {
-        let hit = self
-            .tasks_layout()
-            .and_then(|(_, _, layout)| layout.hit(pos));
+        let hit = self.tasks_drawn().and_then(|layout| layout.hit(pos));
         if let Some(panel) = self.overlays.tasks_panel.as_mut() {
             panel.hover = hit;
         }
-    }
-
-    /// The rows of the tasks panel, as laid out now: for how far a notch
-    /// of the wheel goes.
-    pub fn tasks_rows(&self) -> Vec<chrome::Rect> {
-        self.tasks_layout()
-            .map_or_else(Vec::new, |(_, _, layout)| layout.rows)
-    }
-
-    /// The buttons of the tasks panel, while it is open.
-    pub fn tasks_controls(&self) -> Vec<chrome::Rect> {
-        self.tasks_layout()
-            .map_or_else(Vec::new, |(_, _, layout)| layout.controls())
     }
 }
 
@@ -705,7 +697,7 @@ impl crate::overlay::Popup for TasksPopup {
     }
 
     fn panel(&self, g: &crate::Gerdr) -> Option<chrome::Rect> {
-        g.tasks_layout().map(|(_, _, layout)| layout.panel)
+        Some(g.tasks_drawn()?.panel)
     }
 
     fn press(&self, g: &mut crate::Gerdr, pos: Point<f64, Logical>, _button: u32) {
@@ -713,7 +705,8 @@ impl crate::overlay::Popup for TasksPopup {
     }
 
     fn control_at(&self, g: &crate::Gerdr, pos: Point<f64, Logical>) -> bool {
-        g.tasks_controls().iter().any(|r| r.to_f64().contains(pos))
+        g.tasks_drawn()
+            .is_some_and(|layout| layout.controls().iter().any(|r| r.to_f64().contains(pos)))
     }
 
     fn hover(&self, g: &mut crate::Gerdr, pos: Point<f64, Logical>) -> Option<Tooltip> {
@@ -725,7 +718,8 @@ impl crate::overlay::Popup for TasksPopup {
         let Some(motion) = motion else {
             return;
         };
-        let rows = g.motion_rows(motion, crate::overlay::row_pitch(&g.tasks_rows()));
+        let rows = g.tasks_drawn().map_or(&[][..], |layout| &layout.rows);
+        let rows = g.motion_rows(motion, crate::overlay::row_pitch(rows));
         if rows != 0 {
             g.tasks_scroll(rows as i32);
         }

@@ -621,14 +621,13 @@ fn project_menu_fits(size: Size<i32, Logical>) -> i32 {
         - footer_height(usize::MAX)
 }
 
-/// What `pos` is over in the project menu showing `view` on an output of
-/// `size`; `None` outside its panel.
+/// What `pos` is over in the project menu showing `view`, laid out as
+/// `layout`; `None` outside its panel.
 pub fn project_menu_hit(
     view: &ProjectMenuView,
-    size: Size<i32, Logical>,
+    layout: &ProjectMenuLayout,
     pos: Point<f64, Logical>,
 ) -> Option<MenuHit> {
-    let layout = project_menu_layout(view, size);
     let over = |rect: Rect| rect.to_f64().contains(pos);
     if !over(layout.panel) {
         return None;
@@ -704,13 +703,12 @@ pub(super) fn rename_field(rect: Rect, buttons: &[(RowButton, Rect)]) -> Rect {
     )
 }
 
-/// The project menu's text field with the keyboard, on an output of `size`.
+/// The project menu's text field with the keyboard, laid out as `layout`.
 pub fn project_menu_field(
     view: &ProjectMenuView,
-    size: Size<i32, Logical>,
+    layout: &ProjectMenuLayout,
     scale: f64,
 ) -> Option<FieldSpot> {
-    let layout = project_menu_layout(view, size);
     let boxed = |area: Rect, line: &Line| FieldSpot {
         size: font_size(),
         area,
@@ -1474,6 +1472,8 @@ pub(super) struct ProjectMenuLayers {
     divider: super::Cached<(i32, super::Theme, f64)>,
     /// The scrollbar's thumb, by its size.
     thumb: super::Cached<(Size<i32, Logical>, super::Theme, f64)>,
+    /// Where the last `parts` laid the menu out, while it showed.
+    pub(super) drawn: Option<ProjectMenuLayout>,
     /// How many frames were drawn.
     #[cfg(test)]
     frames: std::cell::Cell<usize>,
@@ -1494,6 +1494,7 @@ impl ProjectMenuLayers {
             let layout = project_menu_layout(&view, output);
             (view, layout)
         });
+        self.drawn = shown.as_ref().map(|(_, layout)| layout.clone());
         let placed = shown.as_ref().map(|(view, layout)| {
             let listed = layout.form.is_none() && layout.settings.is_none();
             let still = ProjectMenuView {
@@ -1888,7 +1889,7 @@ mod tests {
         assert!(b.entries[last + 1..].iter().all(cut));
         // Above the list, the first entry is not hit.
         let above = (b.list.loc.x as f64 + 40.0, b.list.loc.y as f64 - 2.0);
-        let hit = project_menu_hit(&long_view(30.0), size, above.into());
+        let hit = project_menu_hit(&long_view(30.0), &b, above.into());
         assert_ne!(hit, Some(MenuHit::Entry(0)));
         // Pulled down past the start, the entries come down.
         let c = project_menu_layout(&long_view(-20.0), size);
@@ -1955,7 +1956,9 @@ mod tests {
         let size: Size<i32, Logical> = (1280, 800).into();
         let mut view = list_view();
         let l = project_menu_layout(&view, size);
-        let hit = |view: &ProjectMenuView, pos| project_menu_hit(view, size, pos);
+        let hit = |view: &ProjectMenuView, pos| {
+            project_menu_hit(view, &project_menu_layout(view, size), pos)
+        };
         // Only the selected project has its buttons, unhovered.
         for (i, (_, buttons)) in l.entries.iter().enumerate() {
             assert_eq!(buttons.is_empty(), view.selected != Some(i), "entry {i}");
@@ -2138,7 +2141,9 @@ mod tests {
     #[test]
     fn the_focused_field_is_found_where_it_is_drawn() {
         let size = Size::from((1280, 800));
-        let field = |view: &ProjectMenuView| project_menu_field(view, size, 1.0).unwrap();
+        let field = |view: &ProjectMenuView| {
+            project_menu_field(view, &project_menu_layout(view, size), 1.0).unwrap()
+        };
         let list = list_view();
         let l = project_menu_layout(&list, size);
         assert_eq!(field(&list).area, l.query);
@@ -2165,7 +2170,10 @@ mod tests {
         form.form.as_mut().unwrap().focus = FormField::Folder;
         assert_eq!(field(&form).area, f.folder);
         form.form.as_mut().unwrap().focus = FormField::Create;
-        assert_eq!(project_menu_field(&form, size, 1.0), None);
+        assert_eq!(
+            project_menu_field(&form, &project_menu_layout(&form, size), 1.0),
+            None
+        );
 
         let mut settings = settings_view("make up");
         let st = project_menu_layout(&settings, size).settings.unwrap();

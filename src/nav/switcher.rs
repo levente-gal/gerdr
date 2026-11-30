@@ -1672,7 +1672,7 @@ impl Gerdr {
     /// it lights up.
     pub fn switcher_motion(&mut self, pos: Point<f64, Logical>) -> Option<Tooltip> {
         let view = self.overlays.switcher_view()?;
-        let layout = chrome::switcher_geometry(&view, self.content_rect());
+        let layout = self.switcher_drawn()?.clone();
         let hover = chrome::switcher_row_at(&layout, pos);
         let chip = layout
             .chips
@@ -1790,21 +1790,18 @@ impl Gerdr {
     /// outside the panel it closes the switcher, but on a toast presses
     /// that.
     pub fn switcher_click(&mut self, pos: Point<f64, Logical>) {
+        let Some(layout) = self.switcher_drawn().cloned() else {
+            return;
+        };
         // A key hint: its key, pressed.
-        if let Some(view) = self.overlays.switcher_view() {
-            let layout = chrome::switcher_geometry(&view, self.content_rect());
-            if let (Some(i), Some(_)) = (
-                chrome::switcher_hint(&view, &layout, pos),
-                &self.overlays.switcher,
-            ) {
-                let into = Overlay::Switcher;
-                return self.press_hint(into, &view.hints[i].0, pos);
-            }
+        if let Some(view) = self.overlays.switcher_view()
+            && let Some(i) = chrome::switcher_hint(&view, &layout, pos)
+        {
+            return self.press_hint(Overlay::Switcher, &view.hints[i].0, pos);
         }
         let Some(mut switcher) = self.overlays.switcher.take() else {
             return;
         };
-        let layout = chrome::switcher_geometry(&switcher.view(), self.content_rect());
         if let Some(chip) = layout
             .chips
             .iter()
@@ -2013,6 +2010,12 @@ impl Gerdr {
             self.toast(format!("Zed didn't open {what}"), Level::Error);
         }
         true
+    }
+
+    /// The switcher as the last frame drew it, while it is open.
+    pub(crate) fn switcher_drawn(&self) -> Option<&chrome::SwitcherLayout> {
+        let drawn = self.chrome.drawn().switcher.as_ref();
+        drawn.filter(|_| self.overlays.switcher.is_some())
     }
 
     /// How high the switcher's list may be.
@@ -2300,8 +2303,7 @@ impl crate::overlay::Popup for SwitcherPopup {
     }
 
     fn panel(&self, g: &crate::Gerdr) -> Option<chrome::Rect> {
-        let view = g.overlays.switcher_view()?;
-        Some(chrome::switcher_geometry(&view, g.content_rect()).panel)
+        Some(g.switcher_drawn()?.panel)
     }
 
     fn press(&self, g: &mut crate::Gerdr, pos: Point<f64, Logical>, _button: u32) {
@@ -2309,8 +2311,7 @@ impl crate::overlay::Popup for SwitcherPopup {
     }
 
     fn control_at(&self, g: &crate::Gerdr, pos: Point<f64, Logical>) -> bool {
-        g.overlays.switcher_view().is_some_and(|view| {
-            let layout = chrome::switcher_geometry(&view, g.content_rect());
+        g.switcher_drawn().is_some_and(|layout| {
             (layout.rows.iter().chain(&layout.chips)).any(|r| r.to_f64().contains(pos))
         })
     }
@@ -2352,7 +2353,11 @@ impl crate::overlay::Popup for SwitcherPopup {
 
     fn field_spot(&self, g: &crate::Gerdr) -> Option<chrome::FieldSpot> {
         let view = g.overlays.switcher_view()?;
-        Some(chrome::switcher_field(&view, g.content_rect(), g.scale()))
+        Some(chrome::switcher_field(
+            &view,
+            g.switcher_drawn()?,
+            g.scale(),
+        ))
     }
 
     fn field_mut<'g>(&self, g: &'g mut crate::Gerdr) -> Option<&'g mut TextField> {

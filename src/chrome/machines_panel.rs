@@ -945,6 +945,7 @@ impl Painter {
 
     /// The machines panel on an output of `output`, inside a margin of
     /// `SHADOW` holding its shadow.
+    #[cfg(test)]
     pub(super) fn machines_panel(
         &self,
         view: &MachinesPanelView,
@@ -952,7 +953,17 @@ impl Painter {
         scale: f64,
         p: &Palette,
     ) -> MemoryRenderBuffer {
-        let layout = machines_layout(view, output);
+        self.machines_panel_in(view, &machines_layout(view, output), scale, p)
+    }
+
+    /// The machines panel showing `view`, laid out as `layout`.
+    pub(super) fn machines_panel_in(
+        &self,
+        view: &MachinesPanelView,
+        layout: &MachinesLayout,
+        scale: f64,
+        p: &Palette,
+    ) -> MemoryRenderBuffer {
         let panel = layout.panel;
         let mut c = self.popup(panel.size, POPUP_RADIUS, scale, p);
         let by = Point::from((SHADOW - panel.loc.x, SHADOW - panel.loc.y));
@@ -1019,9 +1030,9 @@ impl Painter {
             p,
         );
 
-        self.machines_list(&mut c, view, &layout, &shift, scale, p);
+        self.machines_list(&mut c, view, layout, &shift, scale, p);
         match &view.detail {
-            Some(d) => self.machine_detail(&mut c, view, d, &layout, &shift, scale, p),
+            Some(d) => self.machine_detail(&mut c, view, d, layout, &shift, scale, p),
             None => self.line_in(
                 &mut c,
                 ADD_NOTE,
@@ -1389,11 +1400,10 @@ impl Painter {
 /// one of its buttons.
 pub fn machines_panel_field(
     view: &MachinesPanelView,
-    size: Size<i32, Logical>,
+    layout: &MachinesLayout,
     scale: f64,
 ) -> Option<super::FieldSpot> {
     let edit = view.detail.as_ref()?.edit.as_ref().filter(|e| !e.busy)?;
-    let layout = machines_layout(view, size);
     let (area, line) = match view.focus {
         MachinesFocus::EditName => (layout.edit_name?, &edit.name),
         MachinesFocus::EditAddress(i) => (*layout.edit_addresses.get(i)?, edit.addresses.get(i)?),
@@ -1793,24 +1803,24 @@ mod tests {
         let output: Size<i32, Logical> = (870, 600).into();
         let mut v = editing(1, false, false);
         let l = machines_layout(&v, output);
-        let spot = machines_panel_field(&v, output, 2.0).unwrap();
+        let spot = machines_panel_field(&v, &machines_layout(&v, output), 2.0).unwrap();
         assert_eq!(spot.area, l.edit_addresses[0]);
         assert_eq!(spot.line, "ana@box-0");
         assert_eq!(spot.text, super::super::field_text(spot.area, 2.0));
         v.focus = MachinesFocus::EditName;
-        let spot = machines_panel_field(&v, output, 1.0).unwrap();
+        let spot = machines_panel_field(&v, &machines_layout(&v, output), 1.0).unwrap();
         assert_eq!(spot.area, l.edit_name.unwrap());
         assert_eq!(spot.line, "box-0");
         v.focus = MachinesFocus::EditButton(0);
-        assert!(machines_panel_field(&v, output, 1.0).is_none());
+        assert!(machines_panel_field(&v, &machines_layout(&v, output), 1.0).is_none());
         let mut v = editing(1, true, false);
-        assert!(machines_panel_field(&v, output, 1.0).is_none());
+        assert!(machines_panel_field(&v, &machines_layout(&v, output), 1.0).is_none());
         v.focus = MachinesFocus::EditName;
-        assert!(machines_panel_field(&v, output, 1.0).is_none());
+        assert!(machines_panel_field(&v, &machines_layout(&v, output), 1.0).is_none());
         // Shut: none.
         let mut v = view(1, 1);
         v.focus = MachinesFocus::EditName;
-        assert!(machines_panel_field(&v, output, 1.0).is_none());
+        assert!(machines_panel_field(&v, &machines_layout(&v, output), 1.0).is_none());
     }
 
     #[test]
@@ -1927,7 +1937,7 @@ mod tests {
         v.focus = MachinesFocus::EditAddress(2);
         let l = machines_layout(&v, output);
         for scale in [1.0, 2.0] {
-            let spot = machines_panel_field(&v, output, scale).unwrap();
+            let spot = machines_panel_field(&v, &machines_layout(&v, output), scale).unwrap();
             assert_eq!(spot.area, l.edit_addresses[2]);
             assert_eq!(spot.line, "ana@box-0-2");
             assert_eq!(spot.text, super::super::field_text(spot.area, scale));
@@ -1936,7 +1946,7 @@ mod tests {
             assert!(spot.text.1 <= (x.loc.x as f64 * scale) as f32);
         }
         v.focus = MachinesFocus::EditAddress(3);
-        assert!(machines_panel_field(&v, output, 1.0).is_none());
+        assert!(machines_panel_field(&v, &machines_layout(&v, output), 1.0).is_none());
     }
 
     #[test]

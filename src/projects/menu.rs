@@ -1704,7 +1704,10 @@ impl Gerdr {
         let Some(view) = self.project_menu_view() else {
             return;
         };
-        let outcome = match chrome::project_menu_hit(&view, self.output_size(), pos) {
+        let Some(layout) = self.project_menu_drawn() else {
+            return;
+        };
+        let outcome = match chrome::project_menu_hit(&view, layout, pos) {
             // A key hint: its key, pressed.
             Some(MenuHit::Hint(i)) => {
                 return self.press_hint(Overlay::ProjectMenu, &view.hints[i].0, pos);
@@ -1732,15 +1735,14 @@ impl Gerdr {
     /// lights up. The Browse button's tooltip, when the pointer is on it.
     pub fn project_menu_hover(&mut self, pos: Point<f64, Logical>) -> Option<Tooltip> {
         let view = self.project_menu_view()?;
-        let size = self.output_size();
+        let layout = self.project_menu_drawn()?.clone();
         let now = Instant::now();
         let menu = self.overlays.project_menu.as_mut()?;
         // Entries passing under the pointer don't light up.
         let moving = menu.scroll.moving(now);
-        let hit = chrome::project_menu_hit(&view, size, pos)
+        let hit = chrome::project_menu_hit(&view, &layout, pos)
             .filter(|hit| !moving || !matches!(hit, MenuHit::Entry(_) | MenuHit::Button(..)));
         menu.set_hover(hit, now);
-        let layout = chrome::project_menu_layout(&view, size);
         match hit? {
             MenuHit::Field(FormField::Browse) => {
                 Some(Tooltip::new("Pick a folder", layout.form?.browse).key("Ctrl+O"))
@@ -1809,6 +1811,12 @@ impl Gerdr {
         menu.tick(now)
     }
 
+    /// The project menu as the last frame drew it, while it is open.
+    pub(crate) fn project_menu_drawn(&self) -> Option<&chrome::ProjectMenuLayout> {
+        let drawn = self.chrome.drawn().project_menu.as_ref();
+        drawn.filter(|_| self.overlays.project_menu.is_some())
+    }
+
     /// What the project menu shows, while it is open.
     pub fn project_menu_view(&self) -> Option<ProjectMenuView> {
         let menu = self.overlays.project_menu.as_ref()?;
@@ -1861,8 +1869,7 @@ impl crate::overlay::Popup for ProjectMenuPopup {
     }
 
     fn panel(&self, g: &crate::Gerdr) -> Option<chrome::Rect> {
-        let view = g.project_menu_view()?;
-        Some(chrome::project_menu_layout(&view, g.output_size()).panel)
+        Some(g.project_menu_drawn()?.panel)
     }
 
     fn press(&self, g: &mut crate::Gerdr, pos: Point<f64, Logical>, _button: u32) {
@@ -1897,7 +1904,7 @@ impl crate::overlay::Popup for ProjectMenuPopup {
     }
 
     fn field_spot(&self, g: &crate::Gerdr) -> Option<chrome::FieldSpot> {
-        chrome::project_menu_field(&g.project_menu_view()?, g.output_size(), g.scale())
+        chrome::project_menu_field(&g.project_menu_view()?, g.project_menu_drawn()?, g.scale())
     }
 
     fn field_mut<'g>(
