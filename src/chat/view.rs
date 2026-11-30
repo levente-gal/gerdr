@@ -2050,7 +2050,8 @@ impl Gerdr {
         chrome::chat_field_spot(&view, self.scale())
     }
 
-    /// A key for the focused chat (see `chat_key`).
+    /// A key for the focused chat (see `chat_key`). Lays a chat out for
+    /// a page key's scroll bounds.
     pub(crate) fn chat_key(&mut self, mods: &ModifiersState, sym: Keysym, typed: Keysym) {
         let Some((pane_id, _)) = self.focused_chat_mut() else {
             return;
@@ -3166,6 +3167,8 @@ impl Gerdr {
         Some((chat_label(agent, chat), standing, since))
     }
 
+    /// The chats of the active tab, each by its pane: view building, so
+    /// it lays each out for the hover it draws.
     fn chat_places(&self) -> Vec<(u32, String, ChatView)> {
         let Some(tab) = self.tab() else {
             return Vec::new();
@@ -3261,6 +3264,15 @@ impl Gerdr {
             .collect()
     }
 
+    /// The layout of the chat in the window at `rect`, as the last frame
+    /// drew it.
+    fn chat_drawn(&self, rect: chrome::Rect) -> Option<chrome::ChatLayout> {
+        let mut drawn = self.chrome.drawn().chats.iter();
+        drawn
+            .find(|(at, _)| *at == rect)
+            .map(|(_, layout)| layout.clone())
+    }
+
     /// What the chats of the active tab are painted from.
     pub(crate) fn chat_views(&self) -> Vec<ChatView> {
         (self.chat_places().into_iter())
@@ -3330,7 +3342,7 @@ impl Gerdr {
             self.press_hint(crate::overlay::Overlay::Chat, &keys, pos);
             return true;
         }
-        let Some(hit) = chrome::chat_layout(&view).hit(&view, pos) else {
+        let Some(hit) = self.chat_drawn(view.rect).and_then(|l| l.hit(&view, pos)) else {
             return true;
         };
         let Some(chat) = chat_mut(&mut self.workspaces, &pane_id) else {
@@ -3509,7 +3521,9 @@ impl Gerdr {
             self.chats.text_drag = None;
             return;
         };
-        let list = chrome::chat_layout(&view).list;
+        let Some(list) = self.chat_drawn(view.rect).map(|l| l.list) else {
+            return;
+        };
         let mut at = pos;
         at.y = at.y.clamp(
             f64::from(list.loc.y),
@@ -3544,7 +3558,8 @@ impl Gerdr {
 
     /// Every frame: a press selecting a chat's words held past its list's
     /// top or bottom scrolls it on that way, faster the further past, and
-    /// the selection with it. Whether it is past.
+    /// the selection with it. Whether it is past. Lays out: it runs
+    /// before a frame, for scroll bounds.
     pub(crate) fn chat_text_edge_tick(&mut self, now: Instant) -> bool {
         let Some(pane_id) = self.chats.text_drag.clone() else {
             return false;
@@ -3621,7 +3636,9 @@ impl Gerdr {
             self.chats.bar_drag = None;
             return;
         };
-        let layout = chrome::chat_layout(&view);
+        let Some(layout) = self.chat_drawn(view.rect) else {
+            return;
+        };
         let b = chat_bounds(&layout);
         let list = layout.list;
         let along = (pos.y - f64::from(list.loc.y)) / f64::from(list.size.h.max(1));
@@ -3630,7 +3647,8 @@ impl Gerdr {
     }
 
     /// The list of pane `pane_id`'s chat scrolled for its picked item to
-    /// show, when the keys moved it from `was`.
+    /// show, when the keys moved it from `was`. Lays out: scrolling into
+    /// view after a key.
     fn chat_show_picked(&mut self, pane_id: &str, was: Option<usize>) {
         let Some((_, _, view)) = (self.chat_places().into_iter()).find(|(_, p, _)| p == pane_id)
         else {
@@ -3659,6 +3677,7 @@ impl Gerdr {
 
     /// The wheel or fingers moved over a chat at `pos`: its list moves, and
     /// stops following new items once moved up. Whether a chat was there.
+    /// Lays out for its scroll bounds.
     pub(crate) fn chat_scroll(&mut self, pos: Point<f64, Logical>, motion: Option<Motion>) -> bool {
         let Some((_, pane_id, view)) = self.chat_place_at(pos) else {
             return false;
@@ -3683,6 +3702,7 @@ impl Gerdr {
 
     /// Move each chat shown on to `now`: one following new items stands at
     /// its bottom; one scrolled back to its bottom follows them again.
+    /// Lays out: it runs before a frame, for scroll bounds.
     pub(crate) fn chat_scroll_tick(&mut self, now: Instant) {
         let mut at_top = Vec::new();
         for (_, pane_id, view) in self.chat_places() {

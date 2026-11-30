@@ -9,7 +9,7 @@ use std::time::Instant;
 
 use crate::{
     Action, Gerdr, Reorderable, Tab,
-    chrome::{self, AgentView, TabHit, TabLayout, TabStripView, TabView, ThemeMode, WorkspaceView},
+    chrome::{self, AgentView, TabHit, TabStripView, TabView, ThemeMode, WorkspaceView},
     input::{BTN_LEFT, BTN_MIDDLE},
     nav::history::Visit,
     panes::layout::Dir,
@@ -420,7 +420,8 @@ impl Gerdr {
 
     /// Move the strip's hover on, once a frame: what the pointer is over
     /// fades in, what it left fades out and is forgotten once gone. The
-    /// strip's view as it then is, for the frame to draw.
+    /// strip's view as it then is, for the frame to draw. View building,
+    /// so it lays the strip out (`tab_strip_hit_at`).
     pub(crate) fn tab_hover_tick(
         &mut self,
         now: Instant,
@@ -440,32 +441,30 @@ impl Gerdr {
         view
     }
 
-    /// The tab a drag at window x `x` would put the held tab at: the
-    /// strip's layout as it shows now.
+    /// The tab a drag at window x `x` would put the held tab at, in the
+    /// strip as drawn; the active tab before the strip is.
     pub(crate) fn tab_slot_at(&self, x: f64) -> usize {
-        let view = self.tab_strip_view();
-        chrome::tab_slot(&self.tab_strip_layout(&view), x - self.sidebar_width as f64)
+        match self.tab_strip_drawn() {
+            Some(drawn) => chrome::tab_slot(&drawn.layout, x - drawn.rect.loc.x as f64),
+            None => self.workspace().map_or(0, |ws| ws.active_tab),
+        }
     }
 
-    /// What `pos` (window coordinates) is over in the strip drawn from
-    /// `view`, if it is over the strip at all.
+    /// What `pos` (window coordinates) is over in the strip laid out anew
+    /// from `view`, if it is over the strip at all. Lays out: for the
+    /// hover of the frame to come (`tab_hover_tick`); a pointer reads
+    /// `tab_strip_drawn`.
     pub(crate) fn tab_strip_hit_at(
         &self,
         view: &TabStripView,
         pos: Point<f64, Logical>,
     ) -> Option<TabHit> {
-        let strip = self.tab_strip_rect();
-        if !strip.to_f64().contains(pos) {
-            return None;
-        }
-        let at: Point<i32, Logical> =
-            (pos.x as i32 - strip.loc.x, pos.y as i32 - strip.loc.y).into();
-        chrome::tab_strip_hit(view, strip.size, at)
+        chrome::TabStripDrawn::of(view, self.tab_strip_rect()).hit(pos)
     }
 
-    /// The strip's layout, for presses: from what it shows now.
-    pub(crate) fn tab_strip_layout(&self, view: &TabStripView) -> TabLayout {
-        view.layout(self.tab_strip_rect().size)
+    /// The strip as the last frame drew it.
+    pub(crate) fn tab_strip_drawn(&self) -> Option<&chrome::TabStripDrawn> {
+        self.chrome.drawn().tab_strip.as_ref()
     }
 
     /// The back (`back`) or forward button's menu, at `anchor` (window
@@ -557,9 +556,11 @@ impl Gerdr {
     /// the inbox button opens the inbox, the problems button lists them,
     /// and the switch at the right end cycles the theme mode.
     pub(crate) fn tab_strip_press(&mut self, x: i32, y: i32, button: u32) {
+        let Some(drawn) = self.tab_strip_drawn().cloned() else {
+            return;
+        };
         let view = self.tab_strip_view();
-        let size = self.tab_strip_rect().size;
-        let hit = chrome::tab_strip_hit(&view, size, (x, y).into());
+        let hit = drawn.hit_at((x, y).into());
         match (button, hit) {
             (BTN_LEFT, Some(TabHit::Back)) => self.go_back(),
             (BTN_LEFT, Some(TabHit::Forward)) => self.go_forward(),
@@ -577,7 +578,7 @@ impl Gerdr {
                 }
             }
             (BTN_LEFT, Some(TabHit::More)) => {
-                let hidden = self.tab_strip_layout(&view).hidden();
+                let hidden = drawn.layout.hidden();
                 if let Some(t) = next_after(&hidden, view.active) {
                     self.switch_tab(t);
                 }
@@ -599,10 +600,8 @@ impl Gerdr {
             (BTN_LEFT, Some(TabHit::Watch)) => self.toggle_watch(),
             (BTN_LEFT, Some(TabHit::Inbox)) => self.open_inbox(None),
             (BTN_LEFT, Some(TabHit::Problems)) => {
-                let strip = self.tab_strip_rect();
-                if let Some(mut anchor) = self.tab_strip_layout(&view).problems {
-                    anchor.loc += strip.loc;
-                    self.open_menu(self.problems_menu(anchor));
+                if let Some(anchor) = drawn.layout.problems {
+                    self.open_menu(self.problems_menu(drawn.anchor(anchor)));
                 }
             }
             _ => {}
@@ -618,13 +617,10 @@ impl Gerdr {
         view: &TabStripView,
         pos: Point<f64, Logical>,
     ) -> Option<Tooltip> {
-        let hit = self.tab_strip_hit_at(view, pos)?;
-        let layout = self.tab_strip_layout(view);
-        let strip = self.tab_strip_rect();
-        let anchor = |mut rect: Rectangle<i32, Logical>| {
-            rect.loc += strip.loc;
-            rect
-        };
+        let drawn = self.tab_strip_drawn()?;
+        let hit = drawn.hit(pos)?;
+        let layout = &drawn.layout;
+        let anchor = |rect| drawn.anchor(rect);
         let hints = self.key_state.tab_key_hints();
         let keyed = |tip: Tooltip, key: &Option<String>| match key {
             Some(key) => tip.key(key),
@@ -656,10 +652,7 @@ impl Gerdr {
                 &hints.close_tab,
             ),
             TabHit::Unzoom(i) => keyed(
-                Tooltip::new(
-                    "Unzoom pane",
-                    anchor(chrome::tab_zoom_rect(view, &layout, i, strip.size.h)?),
-                ),
+                Tooltip::new("Unzoom pane", anchor((*drawn.zooms.get(i)?)?)),
                 &hints.zoom_pane,
             ),
             TabHit::Plus => keyed(
@@ -708,13 +701,10 @@ impl Gerdr {
     /// button's (as a left press opens it).
     pub(crate) fn tab_strip_menu(&self, pos: Point<f64, Logical>) -> Option<MenuSpec> {
         let view = self.tab_strip_view();
-        let hit = self.tab_strip_hit_at(&view, pos)?;
-        let layout = self.tab_strip_layout(&view);
-        let strip = self.tab_strip_rect();
-        let anchor = |mut rect: Rectangle<i32, Logical>| {
-            rect.loc += strip.loc;
-            rect
-        };
+        let drawn = self.tab_strip_drawn()?;
+        let hit = drawn.hit(pos)?;
+        let layout = &drawn.layout;
+        let anchor = |rect| drawn.anchor(rect);
         let hints = self.key_state.tab_key_hints();
         let w = self.active_workspace;
         match hit {

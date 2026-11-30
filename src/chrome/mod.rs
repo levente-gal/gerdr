@@ -287,9 +287,6 @@ pub struct Chrome {
     /// turned, and the clocks.
     chat_spinner: [Cached<(Theme, f64)>; SPINNER_STEPS as usize],
     chat_clocks: Vec<Cached<ClockKey>>,
-    /// Where the toasts stacked up in the last frame that had any: what a
-    /// pointer over them hits (see `Gerdr::toast_rect`).
-    toast_area: Option<Rect>,
     /// What the last frame drew where, for input (see `Drawn`), and
     /// whether it differs from the frame before.
     drawn: Drawn,
@@ -378,7 +375,6 @@ impl Chrome {
             spinner: Default::default(),
             chat_spinner: Default::default(),
             chat_clocks: Vec::new(),
-            toast_area: None,
             drawn: Drawn::default(),
             drawn_changed: false,
             blink_dot: Cached::default(),
@@ -402,13 +398,9 @@ impl Chrome {
         std::mem::take(&mut self.drawn_changed)
     }
 
-    /// Where the toasts stacked up in the last frame, if it had any.
-    pub fn toast_area(&self) -> Option<Rect> {
-        self.toast_area
-    }
-
     /// What `pos` is over in the help panel listing `help` in the app
-    /// `area`, `pinned` open or up for the prefix; `None` off it.
+    /// `area`, `pinned` open or up for the prefix; `None` off it. Laid out
+    /// anew: only for `Gerdr::help_hit`, until it reads `Drawn::help`.
     pub fn help_hit(
         &self,
         help: &Help,
@@ -486,7 +478,7 @@ impl Chrome {
         );
         // Taken from the view before the feature tab is painted, while
         // toasts show: it lays the feature tab out.
-        self.toast_area =
+        let toasts_area =
             (!view.toasts.is_empty()).then(|| toast_area(area, toast_floor(&view, area)));
         let pointer = view.pointer;
         let painter = &self.painter;
@@ -656,12 +648,15 @@ impl Chrome {
                 // may open on.
                 Kind::ContextMenu => {
                     let menu = view.context_menu.take().map(|menu| {
-                        let (panel, _) = menu_layout(menu.anchor, &menu.rows, output);
-                        let (loc, size) = shadowed(panel);
+                        let layout = menu_layout(menu.anchor, &menu.rows, output);
+                        let (loc, size) = shadowed(layout.0);
+                        drawn.menu = Some(layout);
                         ((menu, theme, scale), loc, size)
                     });
+                    let layout = drawn.menu.as_ref();
                     parts.extend(self.menu.part(menu, now, true, |(menu, ..)| {
-                        painter.menu(menu, scale, theme.palette())
+                        let layout = layout.expect("laid out with its view");
+                        painter.menu_in(menu, layout, scale, theme.palette())
                     }));
                 }
                 // The toasts, stacked at the bottom right of the app area,
@@ -669,7 +664,13 @@ impl Chrome {
                 // the dialogs (the plan review's sheet is under them). One leaving fades where the stack has it,
                 // which holds its place until it is gone.
                 Kind::Toasts => {
-                    let layouts = toast_layout(&view.toasts, self.toast_area.unwrap_or(area));
+                    let layouts = toast_layout(&view.toasts, toasts_area.unwrap_or(area));
+                    drawn.toasts = toasts_area.map(|_| {
+                        (view.toasts.iter().zip(&layouts))
+                            .filter(|(toast, _)| !toast.leaving)
+                            .map(|(toast, layout)| (toast.id, layout.clone()))
+                            .collect()
+                    });
                     for toast in view.toasts.iter().filter(|toast| !toast.leaving) {
                         if !self.toasts.iter().any(|(id, _)| *id == toast.id) {
                             self.toasts.push((toast.id, Overlay::default()));
@@ -733,7 +734,10 @@ impl Chrome {
                     let help = view.prefix.as_deref().map(|help| {
                         let max = (area.size.w - 2 * HELP_MARGIN, area.size.h - 2 * HELP_MARGIN);
                         let layout = painter.help_layout_within(help, max.into(), pinned, scale);
-                        let (loc, size) = shadowed(help_rect(&layout, area));
+                        let panel = help_rect(&layout, area);
+                        let spots = painter.help_spots(help, &layout, panel.loc, scale);
+                        drawn.help = Some(HelpDrawn { panel, spots });
+                        let (loc, size) = shadowed(panel);
                         ((layout, view.help_hover, theme, scale), loc, size)
                     });
                     parts.extend(self.help.part(help, now, true, |(layout, hover, ..)| {
@@ -875,11 +879,15 @@ impl Chrome {
                 // The criteria strip, at the bottom of the sandbox's app.
                 Kind::Criteria => {
                     let strip = view.criteria_strip.take().map(|view| {
-                        let (loc, size) = shadowed(criteria_strip_layout(&view).panel);
+                        let layout = criteria_strip_layout(&view);
+                        let (loc, size) = shadowed(layout.panel);
+                        drawn.criteria_strip = Some(layout);
                         ((view, theme, scale), loc, size)
                     });
+                    let layout = drawn.criteria_strip.as_ref();
                     parts.extend(self.criteria_strip.part(strip, now, false, |(view, ..)| {
-                        painter.criteria_strip(view, scale, theme.palette())
+                        let layout = layout.expect("laid out with its view");
+                        painter.criteria_strip_in(view, layout, scale, theme.palette())
                     }));
                 }
                 // A name being typed is drawn where it is, by the sidebar or
@@ -902,6 +910,7 @@ impl Chrome {
         // toasts: see-through until the pointer comes.
         let hovered = view.unzoom.is_some_and(|b| b.to_f64().contains(pointer));
         self.unzoom_lit.track(hovered.then_some(()), now);
+        drawn.unzoom = view.unzoom;
         if let Some(button) = view.unzoom {
             let buffer = self.unzoom.get((hovered, theme, scale), |(hovered, ..)| {
                 painter.unzoom_button(*hovered, scale, theme.palette())
@@ -929,6 +938,7 @@ impl Chrome {
                 parts.push(Part::new(spinner, spot.loc, spot.size, 1.0));
             }
             let hovered = layout.button_at(pointer);
+            drawn.placeholders.push((rect, layout));
             let buffer = cached.get(
                 (placeholder, hovered, theme, scale),
                 |(placeholder, hovered, ..)| {
@@ -952,6 +962,7 @@ impl Chrome {
             if rect.size.w <= 0 || rect.size.h <= 0 {
                 continue;
             }
+            drawn.chats.push((rect, chat_layout(&chat)));
             push_dots(&mut parts, dot, chat_blinkers(&chat), blink);
             for spot in chat_spinners(&chat) {
                 parts.push(Part::new(spin, spot.loc, spot.size, 1.0));
@@ -990,6 +1001,7 @@ impl Chrome {
         for (cached, bar) in self.pane_bars.iter_mut().zip(view.pane_bars) {
             let Rectangle { loc, size } = bar.rect;
             if size.w > 0 && size.h > 0 {
+                drawn.pane_bars.push(PaneBarDrawn::of(&bar));
                 push_dots(&mut parts, dot, bar.blinker(), blink);
                 // A chat's turn: its clock over the bar, which keeps still.
                 if let Some((text, spot, font)) = bar.clock(now_ms) {
@@ -1023,10 +1035,17 @@ impl Chrome {
             .into_iter()
             .map(|dot| Rectangle::new(dot.loc + Point::from((sidebar_w, 0)), dot.size))
             .collect();
+        let strip_drawn = TabStripDrawn::of(
+            &view.tab_strip,
+            Rectangle::new((sidebar_w, 0).into(), strip_size),
+        );
         let strip = self.tabs.get(
             (view.tab_strip, theme, strip_size.w, scale),
-            |(strip, ..)| painter.tab_strip_view(strip, theme, strip_size, scale),
+            |(strip, ..)| {
+                painter.tab_strip_in(strip, &strip_drawn.layout, theme, strip_size, scale)
+            },
         );
+        drawn.tab_strip = Some(strip_drawn);
         if let Some(footer) = view.footer {
             let size: Size<i32, Logical> = (output.w, footer_h).into();
             let top = output.h - footer_h;

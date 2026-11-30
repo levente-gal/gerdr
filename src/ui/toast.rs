@@ -23,7 +23,7 @@ use smithay::{
 
 use crate::{
     Gerdr,
-    chrome::{self, Chrome, Rect, ToastView},
+    chrome::{self, Chrome, ToastView},
     ui::anim::FAST,
     ui::menu::MenuAction,
 };
@@ -268,14 +268,9 @@ impl Gerdr {
     /// it waits there, the others go on with what they had left.
     pub fn toast_hover(&mut self, pos: Option<Point<f64, Logical>>) {
         let now = Instant::now();
-        let views: Vec<ToastView> = self.toasts.iter().map(|toast| toast.view(now)).collect();
-        let layouts = chrome::toast_layout(&views, self.toast_rect());
-        let over = pos.and_then(|pos| {
-            layouts
-                .iter()
-                .zip(&views)
-                .position(|(layout, view)| !view.leaving && layout.panel.to_f64().contains(pos))
-        });
+        let over = pos
+            .and_then(|pos| self.toast_drawn_at(pos, now))
+            .map(|(i, _)| i);
         let mut longest = None;
         for (i, toast) in self.toasts.iter_mut().enumerate() {
             if Some(i) == over {
@@ -339,19 +334,24 @@ impl Gerdr {
             .retain(|toast| toast.paused.is_some() || now < toast.until + LEAVE_TIME);
     }
 
-    /// Where the toasts stack up: over the app area, above the button
-    /// unzooming a zoomed pane, or the feature tab's footer (as
-    /// `chrome::toast_floor` has it). Where the last frame had them, as
-    /// the pointer sees them, unless none showed since.
-    pub fn toast_rect(&self) -> Rect {
-        if let Some(area) = self.chrome.toast_area() {
-            return area;
-        }
-        let area = self.content_rect();
-        let footer =
-            || (self.feature_tab_view()).map(|view| chrome::feature_toast_floor(&view, area));
-        let floor = self.unzoom_button().map(|(_, rect)| rect).or_else(footer);
-        chrome::toast_area(area, floor)
+    /// The toasts staying as the last frame drew them, each by its id,
+    /// while any shows.
+    pub fn toasts_drawn(&self) -> Option<&[(u64, chrome::ToastLayout)]> {
+        let drawn = self.chrome.drawn().toasts.as_deref();
+        drawn.filter(|_| !self.toasts.is_empty())
+    }
+
+    /// The toast staying at `pos` at `now`, as drawn: where it is in the
+    /// queue, and its layout.
+    fn toast_drawn_at(
+        &self,
+        pos: Point<f64, Logical>,
+        now: Instant,
+    ) -> Option<(usize, chrome::ToastLayout)> {
+        let drawn = self.toasts_drawn()?;
+        let (id, layout) = drawn.iter().find(|(_, l)| l.panel.to_f64().contains(pos))?;
+        let i = (self.toasts.iter()).position(|toast| toast.id == *id && !toast.leaving(now))?;
+        Some((i, layout.clone()))
     }
 
     /// The toasts in the stack, oldest first, the ones going too.
@@ -366,13 +366,8 @@ impl Gerdr {
     pub fn toast_press(&mut self, pos: Point<f64, Logical>) -> Option<ToastHit> {
         let now = Instant::now();
         self.expire_toasts(now);
-        let views: Vec<ToastView> = self.toasts.iter().map(|toast| toast.view(now)).collect();
-        let layouts = chrome::toast_layout(&views, self.toast_rect());
-        let i = layouts
-            .iter()
-            .zip(&views)
-            .position(|(layout, view)| !view.leaving && layout.panel.to_f64().contains(pos))?;
-        let on_button = layouts[i]
+        let (i, layout) = self.toast_drawn_at(pos, now)?;
+        let on_button = layout
             .button
             .is_some_and(|button| button.to_f64().contains(pos));
         let toast = &mut self.toasts[i];
@@ -483,12 +478,7 @@ mod tests {
 impl Gerdr {
     /// Whether a toast staying is at `pos`.
     pub fn toast_at(&self, pos: Point<f64, Logical>) -> bool {
-        let views = self.toast_views();
-        let layouts = chrome::toast_layout(&views, self.toast_rect());
-        layouts
-            .iter()
-            .zip(&views)
-            .any(|(layout, view)| !view.leaving && layout.panel.to_f64().contains(pos))
+        self.toast_drawn_at(pos, Instant::now()).is_some()
     }
 }
 

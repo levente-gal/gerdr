@@ -163,6 +163,25 @@ pub fn help_rect(layout: &HelpLayout, area: Rect) -> Rect {
     )
 }
 
+/// The help panel as a frame drew it: where it is, and where it takes
+/// clicks (see `Painter::help_spots`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HelpDrawn {
+    pub panel: Rect,
+    pub spots: Vec<(HelpHit, Rect)>,
+}
+
+impl HelpDrawn {
+    /// What `pos` is over in the panel; `None` off it.
+    pub fn hit(&self, pos: Point<f64, Logical>) -> Option<HelpHit> {
+        if !self.panel.to_f64().contains(pos) {
+            return None;
+        }
+        let hit = (self.spots.iter()).find(|(_, rect)| rect.to_f64().contains(pos));
+        Some(hit.map_or(HelpHit::Panel, |(hit, _)| *hit))
+    }
+}
+
 /// Help panel geometry, in logical pixels.
 #[derive(Clone, Debug, PartialEq)]
 pub struct HelpLayout {

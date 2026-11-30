@@ -725,14 +725,15 @@ impl Gerdr {
         (self.criteria_strip.select.as_ref()).is_some_and(|w| w.feature == target.key())
     }
 
-    /// The strip's layout, if it shows.
-    fn strip_layout(&self) -> Option<chrome::StripLayout> {
-        Some(chrome::criteria_strip_layout(&self.criteria_strip_view()?))
+    /// The strip as the last frame drew it, while it shows.
+    fn criteria_strip_drawn(&self) -> Option<&chrome::StripLayout> {
+        let drawn = self.chrome.drawn().criteria_strip.as_ref();
+        drawn.filter(|_| self.criteria_strip_view().is_some())
     }
 
     /// What of the strip is at `pos`, if it is there.
     pub(crate) fn criteria_strip_hit(&self, pos: Point<f64, Logical>) -> Option<StripHit> {
-        self.strip_layout()?.hit(pos)
+        self.criteria_strip_drawn()?.hit(pos)
     }
 
     /// Whether the strip has the keys: given them, over the pane it was
@@ -785,7 +786,7 @@ impl Gerdr {
     /// The pointer moved to `pos` over the strip: what is under it lights up,
     /// with its tooltip.
     pub(crate) fn criteria_strip_hover(&mut self, pos: Point<f64, Logical>) -> Option<Tooltip> {
-        let layout = self.strip_layout()?;
+        let layout = self.criteria_strip_drawn()?.clone();
         let hit = layout.hit(pos);
         self.criteria_strip.hover = hit;
         let hit = hit?;
@@ -1542,7 +1543,11 @@ impl crate::overlay::Popup for CriteriaPopup {
     }
 
     fn field_spot(&self, g: &Gerdr) -> Option<chrome::FieldSpot> {
-        chrome::criteria_strip_field(&g.criteria_strip_view()?, g.scale())
+        chrome::criteria_strip_field(
+            &g.criteria_strip_view()?,
+            g.criteria_strip_drawn()?,
+            g.scale(),
+        )
     }
 
     fn field_mut<'g>(&self, g: &'g mut Gerdr) -> Option<&'g mut TextField> {
