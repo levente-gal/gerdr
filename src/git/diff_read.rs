@@ -4,8 +4,10 @@
 //! The repos panel, the worktree and commit diffs and a feature's code
 //! review read their diffs this way. One read runs at a time per key (a
 //! checkout, a worktree against its target, a feature); one wanted while
-//! it runs is read once it is in. A read whose checkout stands as the last
-//! one shown (`Seen`) reads no diff: it comes back `Got::Same`.
+//! it runs is read once it is in: the one under way still shows, unless a
+//! file was edited from the diff meanwhile (`Reads::edited`). A read whose
+//! checkout stands as the last one shown (`Seen`) reads no diff: it comes
+//! back `Got::Same`.
 
 use std::collections::HashMap;
 use std::hash::Hash;
@@ -34,12 +36,14 @@ pub struct Reads<K> {
     under_way: HashMap<K, Reading>,
 }
 
-/// A read under way: its ticket, and whether another is wanted once it is
-/// in (the checkout changed meanwhile).
+/// A read under way: its ticket, whether another is wanted once it is in
+/// (Git status was read again meanwhile), and whether a file was edited
+/// from the diff meanwhile, so that what it read is not to be shown.
 #[derive(Debug)]
 struct Reading {
     ticket: Ticket,
     again: bool,
+    edited: bool,
 }
 
 /// What a read thread brings back: what it read, with what it was read
@@ -53,11 +57,12 @@ pub enum Got<T> {
 /// What to do with a read come back (`Reads::arrived`).
 #[derive(Debug, PartialEq)]
 pub enum Arrived<T> {
-    /// Show it, and keep what it was read from with it.
-    Show(Option<Seen>, T),
-    /// What shows still stands.
-    Unchanged,
-    /// Read from before a change: read again, show the next.
+    /// Show it, and keep what it was read from with it; with `again`,
+    /// read again after.
+    Show(Option<Seen>, T, bool),
+    /// What shows still stands; with `again`, read again.
+    Unchanged(bool),
+    /// Read from before an edit: read again, show the next.
     ReadAgain,
     /// Not the read under way: dropped.
     Stale,
@@ -74,7 +79,7 @@ impl<K> Default for Reads<K> {
 
 impl<K: Eq + Hash + Clone> Reads<K> {
     /// A read of `key` is wanted: its ticket to start it with, or none
-    /// while one is under way (that one is read again once in).
+    /// while one is under way (that one shows, then is read again).
     pub fn want(&mut self, key: &K) -> Option<Ticket> {
         if let Some(reading) = self.under_way.get_mut(key) {
             reading.again = true;
@@ -84,9 +89,18 @@ impl<K: Eq + Hash + Clone> Reads<K> {
         let reading = Reading {
             ticket: self.last,
             again: false,
+            edited: false,
         };
         self.under_way.insert(key.clone(), reading);
         Some(self.last)
+    }
+
+    /// A file of `key` was edited from the diff: the read under way, if
+    /// one is, read from before it, so it is not shown but read again.
+    pub fn edited(&mut self, key: &K) {
+        if let Some(reading) = self.under_way.get_mut(key) {
+            (reading.again, reading.edited) = (true, true);
+        }
     }
 
     /// Whether a read of `key` is under way.
@@ -99,11 +113,13 @@ impl<K: Eq + Hash + Clone> Reads<K> {
         if self.under_way.get(key).is_none_or(|r| r.ticket != ticket) {
             return Arrived::Stale;
         }
-        let again = self.under_way.remove(key).is_some_and(|r| r.again);
+        let Some(Reading { again, edited, .. }) = self.under_way.remove(key) else {
+            return Arrived::Stale;
+        };
         match got {
-            _ if again => Arrived::ReadAgain,
-            Got::Same => Arrived::Unchanged,
-            Got::Fresh(seen, read) => Arrived::Show(seen, read),
+            _ if edited => Arrived::ReadAgain,
+            Got::Same => Arrived::Unchanged(again),
+            Got::Fresh(seen, read) => Arrived::Show(seen, read, again),
         }
     }
 }
@@ -207,11 +223,12 @@ mod tests {
     }
 
     #[test]
-    fn one_read_at_a_time_and_a_change_meanwhile_reads_again() {
+    fn one_read_at_a_time_and_an_edit_meanwhile_reads_again() {
         let mut reads = Reads::default();
         let first = reads.want(&"a").unwrap();
         assert!(reads.busy(&"a"));
-        // Wanted again while under way: no second read, one after.
+        // Edited while under way: no second read, one after, not shown.
+        reads.edited(&"a");
         assert_eq!(reads.want(&"a"), None);
         let got = reads.arrived(&"a", first, Got::Fresh(None, 1));
         assert_eq!(got, Arrived::ReadAgain);
@@ -219,9 +236,31 @@ mod tests {
         let second = reads.want(&"a").unwrap();
         assert!(second > first);
         let got = reads.arrived(&"a", second, Got::Fresh(None, 2));
-        assert_eq!(got, Arrived::Show(None, 2));
+        assert_eq!(got, Arrived::Show(None, 2, false));
+        // Edited with none under way: nothing to drop.
+        reads.edited(&"a");
+        assert!(!reads.busy(&"a"));
         // Other keys go their own way.
         assert!(reads.want(&"b").is_some());
+    }
+
+    #[test]
+    fn a_read_slower_than_status_rounds_still_shows() {
+        let mut reads = Reads::default();
+        let mut ticket = reads.want(&"a").unwrap();
+        // Git status read again, rounds over, while each read runs: each
+        // shows, and the next is read.
+        for n in 0..3 {
+            assert_eq!(reads.want(&"a"), None);
+            assert_eq!(reads.want(&"a"), None);
+            let got = reads.arrived(&"a", ticket, Got::Fresh(None, n));
+            assert_eq!(got, Arrived::Show(None, n, true));
+            ticket = reads.want(&"a").unwrap();
+        }
+        assert_eq!(reads.want(&"a"), None);
+        let got = reads.arrived(&"a", ticket, Got::Same::<()>);
+        assert_eq!(got, Arrived::Unchanged(true));
+        assert!(!reads.busy(&"a"));
     }
 
     #[test]
@@ -237,7 +276,7 @@ mod tests {
         assert_eq!(reads.arrived(&"b", first, Got::Same::<()>), Arrived::Stale);
         assert_eq!(
             reads.arrived(&"a", first, Got::Same::<()>),
-            Arrived::Unchanged
+            Arrived::Unchanged(false)
         );
         assert_eq!(reads.arrived(&"a", first, Got::Same::<()>), Arrived::Stale);
     }

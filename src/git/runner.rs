@@ -1732,12 +1732,18 @@ fn cap(text: String, lines: usize) -> String {
 /// change in their order, for the detail pane: the tracked ones from one
 /// `git diff`, an untracked file as all added, an untracked folder as
 /// its files.
+#[cfg(test)]
 pub fn repo_diff(dir: &Path, changes: &[Change]) -> Vec<FileDiff> {
     repo_diff_from(dir, changes, None)
 }
 
 /// `repo_diff` against commit `from` (HEAD for none).
 pub fn repo_diff_from(dir: &Path, changes: &[Change], from: Option<&str>) -> Vec<FileDiff> {
+    repo_diff_read(dir, changes, from).0
+}
+
+/// `repo_diff_from`, and whether `git diff` failed (its files then say why).
+pub fn repo_diff_read(dir: &Path, changes: &[Change], from: Option<&str>) -> (Vec<FileDiff>, bool) {
     let top = top(dir);
     let mut tracked = Vec::new();
     let mut failed = None;
@@ -1761,13 +1767,14 @@ pub fn repo_diff_from(dir: &Path, changes: &[Change], from: Option<&str>) -> Vec
             _ => failed = Some(why(&out.stderr, &out.stdout)),
         }
     }
-    changes
+    let files = changes
         .iter()
         .map(|change| match change.code {
             '?' => untracked(&top, change),
             _ => match_file(&mut tracked, change, failed.as_deref()),
         })
-        .collect()
+        .collect();
+    (files, failed.is_some())
 }
 
 /// What file `path` changed from blob `from` to blob `to` of the repository
@@ -3804,6 +3811,11 @@ pub(crate) mod tests {
         assert_eq!(d[4].notes, ["Binary file"]);
         // Not changed after all: said so.
         assert_eq!(d[5].notes, ["No changes to show"]);
+        // A read that worked isn't failed; one git can't do is.
+        assert!(!repo_diff_read(dir, &changes, None).1);
+        let (d, failed) = repo_diff_read(dir, &changes, Some("no-such-commit"));
+        assert!(failed);
+        assert_eq!(d[1].code, '?');
 
         let big: String = (0..6000).map(|n| format!("{n}\n")).collect();
         write(dir, "big", &big);

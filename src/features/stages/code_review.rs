@@ -1661,16 +1661,16 @@ impl Gerdr {
         let target = Target::Feature(read.project.clone(), read.slug.clone());
         // A repository standing as last read comes back without its read:
         // the read as a whole is always fresh.
-        match self
+        let again = match self
             .repos
             .wd_reads
             .arrived(&target, read.ticket, Got::Fresh(None, ()))
         {
-            Arrived::Show(..) => {}
-            // Read from before a change: the read after it is the one to show.
+            Arrived::Show(_, _, again) => again,
+            // Read from before an edit: the read after it is the one to show.
             Arrived::ReadAgain => return self.worktree_diff_read(),
-            Arrived::Unchanged | Arrived::Stale => return,
-        }
+            Arrived::Unchanged(_) | Arrived::Stale => return,
+        };
         let Some(wd) = self.wd_mut() else {
             return;
         };
@@ -1681,6 +1681,10 @@ impl Gerdr {
         wd.set_feature(read.repos, env);
         self.code_review_counted();
         self.worktree_replay();
+        // Git status was read again, or the record changed, meanwhile.
+        if again {
+            self.worktree_diff_read();
+        }
     }
 
     /// Keep the open code review's counts for the feature panel.

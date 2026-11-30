@@ -1205,7 +1205,11 @@ impl Gerdr {
                 let seen = Seen::of(&root, &changes, head.into_iter().collect());
                 let got = match Seen::same(seen.as_ref(), last.as_ref()) {
                     true => Got::Same,
-                    false => Got::Fresh(seen, runner::repo_diff(&root, &changes)),
+                    false => {
+                        let (files, failed) = runner::repo_diff_read(&root, &changes, None);
+                        // A failed read doesn't stand: the next reads again.
+                        Got::Fresh(seen.filter(|_| !failed), files)
+                    }
                 };
                 RepoEvent::Diffs { root, ticket, got }
             });
@@ -2176,9 +2180,14 @@ impl Gerdr {
     /// diff read again straight away, not after Git status is (still read
     /// again, for the tree and the rest).
     fn repos_reread(&mut self, root: &Path) {
+        if let Some(target) = self.wd().and_then(|wd| wd.target()) {
+            // What the read under way brings back is from before the edit.
+            self.repos.wd_reads.edited(&target);
+        }
         if self.wd().is_some() {
             self.worktree_diff_read();
         } else if let Some(panel) = self.repos.panel.as_mut() {
+            self.repos.diff_reads.edited(&root.to_path_buf());
             panel.diff.reread(root);
             self.repos_detail();
         }
@@ -2630,17 +2639,16 @@ impl Gerdr {
                 self.repos_detail();
             }
             RepoEvent::Diffs { root, ticket, got } => {
-                let (seen, files) = match self.repos.diff_reads.arrived(&root, ticket, got) {
-                    Arrived::Show(seen, files) => (seen, files),
-                    Arrived::ReadAgain => {
+                let (seen, files, again) = match self.repos.diff_reads.arrived(&root, ticket, got) {
+                    Arrived::Show(seen, files, again) => (seen, files, again),
+                    Arrived::ReadAgain | Arrived::Unchanged(true) => {
                         if let Some(panel) = self.repos.panel.as_mut() {
                             panel.diff.reread(&root);
                         }
                         self.repos_detail();
                         return self.repos_replay();
                     }
-                    Arrived::Unchanged => {
-                        // Read again if the status moved on meanwhile.
+                    Arrived::Unchanged(false) => {
                         self.repos_detail();
                         return self.repos_replay();
                     }
@@ -2673,9 +2681,12 @@ impl Gerdr {
                     background,
                 };
                 if let Some(panel) = panel.as_mut() {
-                    panel.set_diffs(root, seen, files, &ctx);
+                    panel.set_diffs(root.clone(), seen, files, &ctx);
+                    // Git status was read again meanwhile: read it again.
+                    if again {
+                        panel.diff.reread(&root);
+                    }
                 }
-                // Read again if the status moved on meanwhile.
                 self.repos_detail();
                 self.repos_replay();
             }

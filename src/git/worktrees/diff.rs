@@ -701,8 +701,10 @@ fn worktree_read(
     if Seen::same(seen.as_ref(), last.as_ref()) {
         return Got::Same;
     }
-    let files = crate::git::runner::repo_diff_from(root, &since.changes, Some(&since.base));
-    Got::Fresh(seen, Ok((since, files)))
+    let (files, failed) =
+        crate::git::runner::repo_diff_read(root, &since.changes, Some(&since.base));
+    // A failed read doesn't stand: the next reads again.
+    Got::Fresh(seen.filter(|_| !failed), Ok((since, files)))
 }
 
 /// Read commit `oid`'s diff of the repository at `root`; slow, run it off
@@ -2613,15 +2615,19 @@ impl crate::Gerdr {
         got: Got<Result<(Since, Vec<FileDiff>), String>>,
     ) {
         let env = self.worktree_env();
-        let (seen, read) = match self.repos.wd_reads.arrived(&target, ticket, got) {
-            Arrived::Show(seen, read) => (seen, read),
+        let (seen, read, again) = match self.repos.wd_reads.arrived(&target, ticket, got) {
+            Arrived::Show(seen, read, again) => (seen, read, again),
             // Read from before an edit: the read after it is the one to show.
             Arrived::ReadAgain => return self.worktree_diff_read(),
-            Arrived::Unchanged => {
+            Arrived::Unchanged(again) => {
                 if let Some(wd) = self.wd_mut().filter(|wd| wd.target() == Some(target)) {
                     wd.error = None;
                 }
-                return self.worktree_replay();
+                self.worktree_replay();
+                if again {
+                    self.worktree_diff_read();
+                }
+                return;
             }
             Arrived::Stale => return,
         };
@@ -2630,6 +2636,10 @@ impl crate::Gerdr {
         };
         wd.set_read(read, seen, env);
         self.worktree_replay();
+        // Git status was read again meanwhile.
+        if again {
+            self.worktree_diff_read();
+        }
     }
 
     /// The keys typed in the diff on show while it was read again after
