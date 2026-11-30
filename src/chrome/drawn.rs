@@ -13,4 +13,17 @@ pub struct Drawn {
     pub doc: Option<ReposLayout>,
     /// The sidebar, scrolled as the pointer meets it.
     pub sidebar: Option<SidebarLayout>,
+
+    // ---- A: the dialogs
+
+    // ---- end A
+
+    // ---- B: the panels, the footer and the tasks
+
+    // ---- end B
+
+    // ---- C: the menu, help, tooltip, toasts, criteria strip, tab strip,
+    // pane bars, placeholders, unzoom button, chats
+
+    // ---- end C
 }
