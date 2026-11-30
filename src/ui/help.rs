@@ -40,12 +40,6 @@ impl crate::overlay::Popup for HelpPopup {
         }
     }
 
-    /// Its keys and its way out.
-    fn control_at(&self, g: &Gerdr, pos: Point<f64, Logical>) -> bool {
-        g.help_hit(pos)
-            .is_some_and(|hit| hit != crate::chrome::HelpHit::Panel)
-    }
-
     /// The keys of the help light up under the pointer.
     fn hover(&self, g: &mut Gerdr, pos: Point<f64, Logical>) -> Option<Tooltip> {
         g.hover.help = g.help_hit(pos);

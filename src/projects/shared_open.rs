@@ -102,16 +102,28 @@ impl Gerdr {
         if let Some(first) = (self.workspaces.iter()).position(|ws| ws.dir.starts_with(&home)) {
             self.switch_workspace(first);
         }
-        if !missing.is_empty() {
-            let text = format!(
-                "{} not there yet: clone {} into {}",
-                missing.join(", "),
-                if missing.len() == 1 { "it" } else { "them" },
-                crate::sys::paths::tilde(&home, crate::home_dir().as_deref()),
-            );
-            tracing::warn!("{text}");
-            self.show_warning(text);
+        if missing.is_empty() {
+            return;
         }
+        tracing::warn!("{} not there yet", missing.join(", "));
+        let repos = super::shared_clone::missing(&home, &shared.repos).len();
+        if repos > 0 {
+            let text = format!(
+                "{} not there yet: clone the repos they're in",
+                missing.join(", ")
+            );
+            let clone = (
+                "Clone".to_owned(),
+                crate::ui::menu::MenuAction::CloneMissing,
+            );
+            return self.toast_with(text, crate::ui::toast::Level::Warning, Some(clone));
+        }
+        self.show_warning(format!(
+            "{} not there yet: clone {} into {}",
+            missing.join(", "),
+            if missing.len() == 1 { "it" } else { "them" },
+            crate::sys::paths::tilde(&home, crate::home_dir().as_deref()),
+        ));
     }
 
     /// Open workspace `ws` of a shared file on `dir`, with its tabs, unless
@@ -138,7 +150,7 @@ impl Gerdr {
         let w = self.workspaces.len() - 1;
         let mut zed = false;
         for tab in &ws.tabs {
-            zed |= self.open_shared_tab(w, &dir, tab);
+            zed |= self.open_shared_tab(w, &dir, tab, true);
         }
         if zed {
             self.launch_next_zed();
@@ -148,8 +160,15 @@ impl Gerdr {
     }
 
     /// Add `tab` of a shared file to workspace `w` on `dir`: its leaves laid
-    /// out, then each started. Whether it holds a Zed to launch.
-    pub(super) fn open_shared_tab(&mut self, w: usize, dir: &Path, tab: &SharedTab) -> bool {
+    /// out, then each started, its terminals pinned to their leaves if
+    /// `pin`. Whether it holds a Zed to launch.
+    pub(super) fn open_shared_tab(
+        &mut self,
+        w: usize,
+        dir: &Path,
+        tab: &SharedTab,
+        pin: bool,
+    ) -> bool {
         let rows: Vec<&Vec<String>> = tab.rows.iter().filter(|r| !r.is_empty()).collect();
         let texts: Vec<&String> = rows.iter().flat_map(|r| r.iter()).collect();
         let leaves: Vec<Leaf> = texts.iter().map(|l| leaf(l)).collect();
@@ -189,7 +208,7 @@ impl Gerdr {
                     let run = Some((dir.to_path_buf(), command.map(str::to_owned)));
                     match self.start_terminal_running(w, Some(t), Dir::Right, run) {
                         Some((pid, herdr)) => {
-                            if let Some(pane) = &herdr {
+                            if let Some(pane) = herdr.as_ref().filter(|_| pin) {
                                 pins.push((pane.pane_id.clone(), text.trim().to_owned()));
                             }
                             (self.workspaces[w].tabs[t].expected)

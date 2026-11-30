@@ -724,7 +724,8 @@ impl Chrome {
                 // there, nothing under it is drawn.
                 Kind::Welcome => {
                     let welcome = view.welcome.take().map(|welcome| {
-                        drawn.welcome = Some(welcome::welcome_drawn(&welcome, output));
+                        let layout = welcome_layout(output, WelcomeParts::of(&welcome));
+                        drawn.welcome = Some(layout);
                         ((welcome, output, theme, scale), Point::from((0, 0)), output)
                     });
                     let layout = drawn.welcome.as_ref();
@@ -1465,7 +1466,8 @@ fn hit_rects(drawn: &Drawn, output: Size<i32, Logical>, footer_h: i32) -> (Vec<R
         base.extend(layout.retry.into_iter().chain(layout.close));
     }
     for (_, layout) in &drawn.chats {
-        base.extend(layout.controls());
+        base.extend([layout.list, layout.composer, layout.send]);
+        base.extend(layout.waiting);
     }
     // A scrolled list's rows, as far as the list shows them.
     let within = |list: Rect| move |rect: Rect| rect.intersection(list);
@@ -1523,26 +1525,6 @@ fn hit_rects(drawn: &Drawn, output: Size<i32, Logical>, footer_h: i32) -> (Vec<R
     if let Some(layout) = &drawn.scrollback {
         rects.push(layout.list);
         rects.extend(layout.hints.iter().map(|(_, rect)| *rect));
-        rects.extend(layout.search.iter().copied());
-    }
-    if let Some(layout) = &drawn.welcome {
-        rects.extend(
-            layout
-                .rows
-                .iter()
-                .chain([&layout.button])
-                .chain(&layout.spots),
-        );
-    }
-    if let Some(layout) = &drawn.project_menu {
-        rects.extend(layout.controls());
-    }
-    if let Some(help) = &drawn.help {
-        rects.extend(
-            (help.spots.iter())
-                .filter(|(hit, _)| *hit != HelpHit::Panel)
-                .map(|(_, r)| *r),
-        );
     }
     if let Some(layout) = &drawn.restart {
         rects.extend(layout.rows.iter().copied());
@@ -1561,35 +1543,6 @@ fn hit_rects(drawn: &Drawn, output: Size<i32, Logical>, footer_h: i32) -> (Vec<R
     if let Some(layout) = &drawn.stats {
         rects.extend(stats_hit_rects(layout));
     }
-    if let Some((view, layout)) = &drawn.features {
-        base.extend(layout.controls(view));
-    }
-    // The dialogs: what their pointer is a hand over (`control_at`).
-    rects.extend(drawn.identity.iter().flat_map(IdentityLayout::controls));
-    rects.extend(
-        drawn
-            .finding_dialog
-            .iter()
-            .flat_map(FindingDialogLayout::controls),
-    );
-    rects.extend(drawn.commands.iter().flat_map(CommandsLayout::controls));
-    rects.extend(
-        drawn
-            .new_feature
-            .iter()
-            .flat_map(NewFeatureLayout::controls),
-    );
-    rects.extend(drawn.machine.iter().flat_map(|l| l.buttons.iter().copied()));
-    rects.extend(
-        drawn
-            .shot_viewer
-            .iter()
-            .flat_map(|l| l.buttons.iter().map(|(_, r)| *r)),
-    );
-    // A part not shown (a splitter with no tree) is laid out empty.
-    let shown = |r: &Rect| r.size.w > 0 && r.size.h > 0;
-    rects.retain(shown);
-    base.retain(shown);
     (rects, base)
 }
 

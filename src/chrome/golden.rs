@@ -10734,6 +10734,3 @@ fn dump_chats() {
         }
     }
 }
-
-#[cfg(test)]
-mod drawn_check;

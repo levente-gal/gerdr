@@ -47,7 +47,6 @@ pub mod remote;
 pub mod review_import;
 pub mod review_items;
 pub mod run;
-pub mod watch;
 pub mod sandbox;
 pub mod sandbox_pages;
 pub mod sandbox_run;
@@ -60,6 +59,7 @@ pub mod suggest;
 pub mod verify;
 pub mod view;
 pub mod viewed;
+pub mod watch;
 
 use std::{
     collections::BTreeMap,

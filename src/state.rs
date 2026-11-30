@@ -385,6 +385,8 @@ pub struct Life {
     pub shared_marks: Vec<projects::shared_sync::SharedMark>,
     /// The items already marked, so a toast tells only new ones.
     pub shared_told: std::collections::BTreeSet<String>,
+    /// The Clone tab at work (see `Gerdr::clone_missing_repos`).
+    pub shared_clones: Option<projects::shared_clone::Cloning>,
     /// The projects whose sessions are being stopped, by id: not shown
     /// until they have.
     pub stopping: HashSet<String>,

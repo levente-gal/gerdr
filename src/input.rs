@@ -52,7 +52,7 @@ use smithay::{
 
 use crate::{
     Action, Drag, Gerdr, REORDER_START, REPEAT_DELAY, REPEAT_RATE, Reorder, Reorderable,
-    chrome::{self, BarHit, FieldSpot},
+    chrome::{self, BarHit, FieldSpot, HelpHit},
     overlay,
     panes::layout::Dir,
     ui::menu::MenuAction,
@@ -804,11 +804,10 @@ impl Gerdr {
             };
         }
         // Over the apps: the pane bars' buttons, a placeholder's, the one
-        // unzooming a zoomed pane, a chat's.
+        // unzooming a zoomed pane.
         if matches!(self.pane_bar_at(pos), Some((_, BarHit::Button(_))))
             || self.placeholder_drawn_at(pos).is_some()
             || self.unzoom_button_at(pos).is_some()
-            || self.chat_control_at(pos)
         {
             return RegionHit::Control;
         }
@@ -900,7 +899,9 @@ impl Gerdr {
                 drag_cursor(&drag)
             } else if draggable() {
                 CursorIcon::Grab
-            } else if hit != RegionHit::Nothing {
+            } else if hit != RegionHit::Nothing
+                || self.hover.help.is_some_and(|hit| hit != HelpHit::Panel)
+            {
                 CursorIcon::Pointer
             } else {
                 CursorIcon::Default

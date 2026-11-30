@@ -190,7 +190,6 @@ impl Gerdr {
     }
 }
 
-
 /// Its glue to the popup router (see `crate::overlay::Popup`).
 pub(crate) struct TooltipPopup;
 

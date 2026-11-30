@@ -15,7 +15,6 @@ use smithay::{
 
 use crate::{
     Action, Gerdr, Reorderable, WorkspaceKind,
-    projects::shared_sync::Mark,
     agents::AgentKey,
     agents::cli::CliAgent,
     chrome::{
@@ -32,6 +31,7 @@ use crate::{
     input::{BTN_LEFT, BTN_MIDDLE},
     panes::launch,
     projects::VenvSetting,
+    projects::shared_sync::Mark,
     sys::paths,
     ui::anim::quantize,
     ui::menu::{MenuAction, MenuItem, MenuSpec},
@@ -1003,7 +1003,12 @@ impl Gerdr {
             }
             SidebarHit::Name(i) => {
                 let (ws, row) = (workspaces.get(i)?, layout.rows.get(i)?);
-                Some(workspace_tooltip(&ws.0, row.title, self.workspace_venv(i), self.workspace_shared(i)))
+                Some(workspace_tooltip(
+                    &ws.0,
+                    row.title,
+                    self.workspace_venv(i),
+                    self.workspace_shared(i),
+                ))
             }
             SidebarHit::Fold(i) => {
                 let (ws, row) = (workspaces.get(i)?, layout.rows.get(i)?);
@@ -1161,7 +1166,12 @@ impl Gerdr {
             }
             SidebarHit::Row(i) => {
                 let (ws, row) = (workspaces.get(i)?, layout.rows.get(i)?);
-                Some(workspace_tooltip(&ws.0, row.title, self.workspace_venv(i), self.workspace_shared(i)))
+                Some(workspace_tooltip(
+                    &ws.0,
+                    row.title,
+                    self.workspace_venv(i),
+                    self.workspace_shared(i),
+                ))
             }
             SidebarHit::Header => {
                 self.project.as_ref()?;

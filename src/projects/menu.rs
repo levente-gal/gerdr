@@ -1900,13 +1900,6 @@ impl crate::overlay::Popup for ProjectMenuPopup {
         g.project_menu_click(pos);
     }
 
-    fn control_at(&self, g: &crate::Gerdr, pos: Point<f64, Logical>) -> bool {
-        let (Some(view), Some(layout)) = (g.project_menu_view(), g.project_menu_drawn()) else {
-            return false;
-        };
-        chrome::project_menu_hit(&view, layout, pos).is_some_and(MenuHit::is_control)
-    }
-
     fn hover(&self, g: &mut crate::Gerdr, pos: Point<f64, Logical>) -> Option<Tooltip> {
         g.project_menu_hover(pos)
     }

@@ -1655,8 +1655,7 @@ impl Gerdr {
         let Some(wd) = self.wd_mut() else {
             return;
         };
-        let open =
-            (wd.feature()).is_some_and(|f| f.project == read.project && f.slug == read.slug);
+        let open = (wd.feature()).is_some_and(|f| f.project == read.project && f.slug == read.slug);
         if !open {
             return;
         }
@@ -1685,9 +1684,9 @@ impl Gerdr {
         back: Vec<review::Comment>,
         own: usize,
     ) {
-        let open = self.wd_mut().filter(|wd| {
-            (wd.feature()).is_some_and(|fe| fe.project == project && fe.slug == slug)
-        });
+        let open = self
+            .wd_mut()
+            .filter(|wd| (wd.feature()).is_some_and(|fe| fe.project == project && fe.slug == slug));
         if let Some(wd) = open {
             wd.diff.review.comments.extend(back);
         }
@@ -1877,9 +1876,9 @@ impl Gerdr {
             flag: None,
         };
         let env = self.worktree_env();
-        let open = self.wd_mut().filter(|wd| {
-            (wd.feature()).is_some_and(|fe| fe.project == project && fe.slug == slug)
-        });
+        let open = self
+            .wd_mut()
+            .filter(|wd| (wd.feature()).is_some_and(|fe| fe.project == project && fe.slug == slug));
         if let Some(wd) = open {
             wd.diff.review.comments.push(comment);
             wd.diff.review_dirty = true;
@@ -2851,8 +2850,7 @@ mod tests {
             ["api Off", "src/ Off", "a.rs Off", "b.rs Off", "top.rs Off"]
         );
         let root = PathBuf::from("/w/api");
-        let header =
-            |wd: &WorktreeDiff, path: &str| wd.feature().unwrap().check(&root, path);
+        let header = |wd: &WorktreeDiff, path: &str| wd.feature().unwrap().check(&root, path);
         let record = |wd: &mut WorktreeDiff, path: &str| {
             let fe = wd.feature_mut().unwrap();
             let key = viewed::key("api", path);

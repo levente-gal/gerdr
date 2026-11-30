@@ -792,6 +792,24 @@ mod tests {
     use super::*;
     use crate::chrome::sub_lines;
 
+    /// What the pointer is shown it can press (`controls`, the debug
+    /// outlines and the hand cursor) is what a press there hits (ADR 0007).
+    fn presses(controls: Vec<Rect>, hits: impl Fn(Point<f64, Logical>) -> bool) {
+        assert!(!controls.is_empty());
+        for rect in controls {
+            let r = rect.to_f64();
+            let centre = (r.loc.x + r.size.w / 2.0, r.loc.y + r.size.h / 2.0).into();
+            assert!(hits(centre), "{rect:?} takes no press");
+        }
+    }
+
+    #[test]
+    fn every_control_takes_a_press() {
+        let v = view(vec![row("Build", "cargo build"), row("Test", "cargo test")]);
+        let layout = commands_layout(&v, BIG.into());
+        presses(layout.controls(), |pos| layout.hit(pos).is_some());
+    }
+
     fn row(label: &str, text: &str) -> CommandsRow {
         CommandsRow {
             heading: None,
