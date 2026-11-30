@@ -30,8 +30,7 @@
 
 use std::{
     path::{Path, PathBuf},
-    sync::{Arc, Mutex, PoisonError},
-    time::{Instant, SystemTime},
+    time::Instant,
 };
 
 use smithay::input::keyboard::{Keysym, ModifiersState};
@@ -47,6 +46,7 @@ use crate::{
     features::stages::doc_review::DocFile,
     git::Change,
     git::diff::FileDiff,
+    git::diff_read::{self, Arrived, Got, Seen, Target, Ticket},
     git::diff_view::{self, CheckOf, DiffView, Keys, NoteOf, Outcome, Permits, Section},
     git::repos::file_tree::{self, Asked, FileTree, ListKey},
     git::repos::review::Review,
@@ -55,9 +55,6 @@ use crate::{
     ui::key_table::{self, Binding},
     ui::scroll::Motion,
 };
-
-/// A read's stamp and the diff it read.
-pub type Kept = (Stamp, Vec<FileDiff>);
 
 /// The worktree's diff while open.
 #[derive(Debug, Default)]
@@ -80,13 +77,6 @@ pub struct WorktreeDiff {
     /// Read once at least; and why the last read failed.
     pub read: bool,
     pub error: Option<String>,
-    /// A read is under way; and another is wanted once it is in, as a
-    /// file was edited from the diff meanwhile.
-    pub reading: bool,
-    pub again: bool,
-    /// What the last read saw of its files and the diff it read then: a
-    /// read seeing the same takes that diff again (see `stamp`).
-    pub kept: Arc<Mutex<Option<Kept>>>,
     pub diff: DiffView,
     pub hover: Option<ReposHit>,
     /// The sheet asking whether to delete the review, while open: the
@@ -693,65 +683,59 @@ pub enum Done {
     },
 }
 
-/// What a worktree's diff is read from: its changes since its base and
-/// each changed file's size and time; `None` when its files can't be told
-/// apart from its top (`root` isn't one).
-pub type Stamp = Option<(Since, Vec<Option<(u64, SystemTime)>>)>;
-
-/// The `Stamp` of the worktree at `root` with changes `since`. An
-/// untracked folder counts all it holds; `None` (read again) past
-/// `WALK_MAX` entries in one.
-pub(crate) fn stamp(root: &Path, since: &Since) -> Stamp {
-    if !root.join(".git").exists() {
-        return None;
+/// Read the changes of the worktree at `root` since it forked from
+/// `against` and their diff; slow, run it off the event loop. `Got::Same`
+/// when it stands as `last`, what the diff shown was read from.
+fn worktree_read(
+    root: &Path,
+    against: &Option<String>,
+    last: Option<Seen>,
+) -> Got<Result<(Since, Vec<FileDiff>), String>> {
+    let since = match crate::git::runner::changes_since(root, against.as_deref()) {
+        Ok(since) => since,
+        Err(why) => return Got::Fresh(None, Err(why)),
+    };
+    // Taken before the diff is read: a change during it reads again next.
+    let of = vec![since.base.clone(), since.commits.to_string()];
+    let seen = Seen::of(root, &since.changes, of);
+    if Seen::same(seen.as_ref(), last.as_ref()) {
+        return Got::Same;
     }
-    let mut files = Vec::with_capacity(since.changes.len());
-    for change in &since.changes {
-        let path = root.join(&change.path);
-        let meta = std::fs::symlink_metadata(&path).ok();
-        files.push(match meta {
-            Some(meta) if meta.is_dir() => Some(walk_meta(&path)?),
-            Some(meta) => meta.modified().ok().map(|at| (meta.len(), at)),
-            None => None,
-        });
-    }
-    Some((since.clone(), files))
+    let files = crate::git::runner::repo_diff_from(root, &since.changes, Some(&since.base));
+    Got::Fresh(seen, Ok((since, files)))
 }
 
-/// Most entries `walk_meta` looks at in one folder before giving up.
-const WALK_MAX: usize = 20_000;
-
-/// The size of all under folder `dir` and its newest time, its folders'
-/// times too: a file added deep inside changes its own folder's. `None`
-/// past `WALK_MAX` entries.
-fn walk_meta(dir: &Path) -> Option<(u64, SystemTime)> {
-    let at = |meta: &std::fs::Metadata| meta.modified().unwrap_or(SystemTime::UNIX_EPOCH);
-    let mut newest = at(&std::fs::symlink_metadata(dir).ok()?);
-    let (mut size, mut seen, mut todo) = (0, 0, vec![dir.to_path_buf()]);
-    while let Some(folder) = todo.pop() {
-        let Ok(entries) = std::fs::read_dir(&folder) else {
-            continue;
+/// Read commit `oid`'s diff of the repository at `root`; slow, run it off
+/// the event loop.
+fn commit_read(root: &Path, oid: &str) -> Result<(Since, Vec<FileDiff>), String> {
+    let read = crate::git::runner::commit_diff(root, oid).map(|(changes, files)| {
+        let since = Since {
+            base: format!("{oid}^"),
+            commits: 1,
+            changes,
         };
-        for entry in entries.flatten() {
-            seen += 1;
-            if seen > WALK_MAX {
-                return None;
-            }
-            // Not followed: a link counts as itself.
-            let Ok(meta) = entry.metadata() else {
-                continue;
-            };
-            if meta.is_dir() {
-                todo.push(entry.path());
-            }
-            size += meta.len();
-            newest = newest.max(at(&meta));
-        }
+        (since, files)
+    });
+    if let Err(why) = &read {
+        tracing::warn!("reading commit {oid} in {}: {why}", root.display());
     }
-    Some((size, newest))
+    read
 }
 
 impl WorktreeDiff {
+    /// What its reads are of (`diff_read::Reads`): none for a file under
+    /// review, read here and now.
+    pub fn target(&self) -> Option<Target> {
+        if let Some(fe) = self.feature() {
+            return Some(Target::Feature(fe.project.clone(), fe.slug.clone()));
+        }
+        if let Some(commit) = self.commit() {
+            return Some(Target::Commit(self.root.clone(), commit.oid.clone()));
+        }
+        let worktree = Target::Worktree(self.root.clone(), self.target.clone());
+        self.doc().is_none().then_some(worktree)
+    }
+
     /// The commit it shows, if it is a commit's diff.
     pub fn commit(&self) -> Option<&CommitOf> {
         self.kind.commit()
@@ -1051,7 +1035,7 @@ impl WorktreeDiff {
             Ok(text) => text,
             Err(why) => {
                 doc.text = None;
-                return self.set_read(Err(why), env);
+                return self.set_read(Err(why), None, env);
             }
         };
         if doc.text.as_ref() == Some(&text) && self.error.is_none() {
@@ -1073,7 +1057,7 @@ impl WorktreeDiff {
                 code: file.code,
             }],
         };
-        self.set_read(Ok((since, vec![file])), env);
+        self.set_read(Ok((since, vec![file])), None, env);
         // Where the suggestions go follows the text.
         if flagged {
             self.place_suggestions(env);
@@ -1770,10 +1754,14 @@ impl WorktreeDiff {
             .collect()
     }
 
-    /// Its changes read again (`runner::changes_since`), with their diff:
-    /// shown where it stood.
-    pub fn set_read(&mut self, read: Result<(Since, Vec<FileDiff>), String>, env: Env) {
-        self.reading = false;
+    /// Its changes read again (`runner::changes_since`), with their diff,
+    /// read from `seen`: shown where it stood.
+    pub fn set_read(
+        &mut self,
+        read: Result<(Since, Vec<FileDiff>), String>,
+        seen: Option<Seen>,
+        env: Env,
+    ) {
         let (since, files) = match read {
             Ok(read) => read,
             Err(why) => {
@@ -1787,8 +1775,7 @@ impl WorktreeDiff {
         let root = self.root.clone();
         self.with_diff(env, |diff, ctx| {
             diff.refresh(ctx);
-            let reads = diff.reads;
-            diff.set_diffs(root, reads, files, ctx);
+            diff.set_diffs(root, seen, files, ctx);
         });
     }
 
@@ -2044,9 +2031,9 @@ impl WorktreeDiff {
             }
         }
         self.with_diff(env, |diff, ctx| {
-            let reads = diff.reads;
             for (root, files) in shown {
-                diff.set_diffs(root, reads, files, ctx);
+                let seen = diff.seen(&root).cloned();
+                diff.set_diffs(root, seen, files, ctx);
             }
         });
         self.place_findings(env);
@@ -2577,10 +2564,10 @@ impl crate::Gerdr {
         self.refresh_pointer_focus();
     }
 
-    /// Read the worktree's changes and their diff again, off the event
-    /// loop, unless a read is under way.
+    /// Read the diff on show again, off the event loop; once the read
+    /// under way is in, if one is (`diff_read::Reads`).
     pub(crate) fn worktree_diff_read(&mut self) {
-        let Some(wd) = self.wd().filter(|wd| !wd.reading) else {
+        let Some(wd) = self.wd() else {
             return;
         };
         if wd.doc().is_some() {
@@ -2589,92 +2576,67 @@ impl crate::Gerdr {
         if wd.feature().is_some() {
             return self.feature_diff_read();
         }
-        if let Some(commit) = wd.commit() {
-            // A commit doesn't change: read once.
-            if wd.read {
-                return;
-            }
-            return self.commit_diff_read(wd.root.clone(), commit.oid.clone());
+        let Some(target) = wd.target() else {
+            return;
+        };
+        // A commit doesn't change: read once.
+        if wd.commit().is_some() && (wd.read || self.repos.wd_reads.busy(&target)) {
+            return;
         }
-        let (root, target, kept) = (wd.root.clone(), wd.target.clone(), wd.kept.clone());
+        let last = wd.diff.seen(&wd.root).cloned();
         let Some(tx) = self.repos_sender() else {
             return;
         };
-        if let Some(wd) = self.wd_mut() {
-            wd.reading = true;
-        }
-        std::thread::spawn(move || {
-            let read = crate::git::runner::changes_since(&root, target.as_deref()).map(|since| {
-                let stamp = stamp(&root, &since);
-                let mut kept = kept.lock().unwrap_or_else(PoisonError::into_inner);
-                let files = match kept.as_ref() {
-                    Some((was, files)) if stamp.is_some() && *was == stamp => files.clone(),
-                    _ => {
-                        let files = crate::git::runner::repo_diff_from(
-                            &root,
-                            &since.changes,
-                            Some(&since.base),
-                        );
-                        *kept = Some((stamp, files.clone()));
-                        files
-                    }
-                };
-                (since, files)
-            });
-            let _ = tx.send(crate::git::repos::RepoEvent::WorktreeDiff { root, read });
-        });
-    }
-
-    /// Read commit `oid`'s diff of the repository at `root`, off the
-    /// event loop.
-    fn commit_diff_read(&mut self, root: PathBuf, oid: String) {
-        let Some(tx) = self.repos_sender() else {
+        let Some(ticket) = self.repos.wd_reads.want(&target) else {
             return;
         };
-        if let Some(wd) = self.wd_mut() {
-            wd.reading = true;
-        }
-        std::thread::spawn(move || {
-            let read = crate::git::runner::commit_diff(&root, &oid).map(|(changes, files)| {
-                let since = Since {
-                    base: format!("{oid}^"),
-                    commits: 1,
-                    changes,
-                };
-                (since, files)
-            });
-            if let Err(why) = &read {
-                tracing::warn!("reading commit {oid} in {}: {why}", root.display());
+        diff_read::spawn(tx, move || {
+            let got = match &target {
+                Target::Commit(root, oid) => Got::Fresh(None, commit_read(root, oid)),
+                Target::Worktree(root, against) => worktree_read(root, against, last),
+                Target::Feature(..) => unreachable!("read by feature_diff_read"),
+            };
+            crate::git::repos::RepoEvent::WorktreeDiff {
+                target,
+                ticket,
+                got,
             }
-            let _ = tx.send(crate::git::repos::RepoEvent::WorktreeDiff { root, read });
         });
     }
 
-    /// A read of a worktree's diff came back: shown if it is still the
-    /// one open, the keys typed meanwhile after a cut done now.
+    /// A read of the diff on show came back: shown if it is still the one
+    /// on show, the keys typed meanwhile after a cut done now.
     pub(crate) fn worktree_diff_event(
         &mut self,
-        root: PathBuf,
-        read: Result<(Since, Vec<FileDiff>), String>,
+        target: Target,
+        ticket: Ticket,
+        got: Got<Result<(Since, Vec<FileDiff>), String>>,
     ) {
         let env = self.worktree_env();
-        let Some(wd) = self.wd_mut().filter(|wd| wd.is(&root)) else {
+        let (seen, read) = match self.repos.wd_reads.arrived(&target, ticket, got) {
+            Arrived::Show(seen, read) => (seen, read),
+            // Read from before an edit: the read after it is the one to show.
+            Arrived::ReadAgain => return self.worktree_diff_read(),
+            Arrived::Unchanged => {
+                if let Some(wd) = self.wd_mut().filter(|wd| wd.target() == Some(target)) {
+                    wd.error = None;
+                }
+                return self.worktree_replay();
+            }
+            Arrived::Stale => return,
+        };
+        let Some(wd) = self.wd_mut().filter(|wd| wd.target() == Some(target)) else {
             return;
         };
-        // Another commit's, opened before this one: not what is shown.
-        if let (Some(commit), Ok((since, _))) = (wd.commit(), &read)
-            && since.base != format!("{}^", commit.oid)
-        {
-            return;
-        }
-        // Read from before the edit: the read after it is the one to show.
-        if std::mem::take(&mut wd.again) {
-            wd.reading = false;
-            return self.worktree_diff_read();
-        }
-        wd.set_read(read, env);
-        let held = wd.diff.take_held();
-        for (mods, sym, typed) in held {
+        wd.set_read(read, seen, env);
+        self.worktree_replay();
+    }
+
+    /// The keys typed in the diff on show while it was read again after
+    /// a cut, now that it is.
+    pub(crate) fn worktree_replay(&mut self) {
+        let held = self.wd_mut().map(|wd| wd.diff.take_held());
+        for (mods, sym, typed) in held.unwrap_or_default() {
             if let Some(outcome) = self.repos_key(&mods, sym, typed) {
                 self.apply_repos(outcome);
             }
@@ -3048,47 +3010,6 @@ pub(crate) mod tests {
         git::repos::diff_edit::Register,
     };
 
-    #[test]
-    fn a_stamp_changes_with_a_changed_file() {
-        let dir = std::env::temp_dir().join(format!("gerdr-stamp-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        let since = Since {
-            changes: vec![Change {
-                path: "a.txt".into(),
-                orig: None,
-                code: 'M',
-            }],
-            ..Since::default()
-        };
-        // Not a worktree's top: never taken as the same.
-        assert_eq!(stamp(&dir, &since), None);
-        std::fs::create_dir(dir.join(".git")).unwrap();
-        std::fs::write(dir.join("a.txt"), "one").unwrap();
-        let first = stamp(&dir, &since);
-        assert!(first.is_some());
-        assert_eq!(stamp(&dir, &since), first);
-        std::fs::write(dir.join("a.txt"), "two!").unwrap();
-        assert_ne!(stamp(&dir, &since), first);
-        // An untracked folder: a file added deep inside counts.
-        let since = Since {
-            changes: vec![Change {
-                path: "new/".into(),
-                orig: None,
-                code: '?',
-            }],
-            ..Since::default()
-        };
-        std::fs::create_dir_all(dir.join("new/deep")).unwrap();
-        std::fs::write(dir.join("new/deep/a"), "a").unwrap();
-        let first = stamp(&dir, &since);
-        assert!(first.is_some());
-        assert_eq!(stamp(&dir, &since), first);
-        std::fs::write(dir.join("new/deep/b"), "b").unwrap();
-        assert_ne!(stamp(&dir, &since), first);
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
     pub(crate) const ENV: Env = Env {
         sheet_rows: 10,
         page: 20,
@@ -3144,7 +3065,7 @@ pub(crate) mod tests {
             added("a.rs", 'M', &["a", "b"]),
             added("new.rs", '?', &["n"]),
         ];
-        wd.set_read(Ok((since, files)), ENV);
+        wd.set_read(Ok((since, files)), None, ENV);
         wd
     }
 
@@ -3174,7 +3095,11 @@ pub(crate) mod tests {
             Review::default(),
         );
         assert_eq!(texts(&wd), ["Reading…"]);
-        wd.set_read(Err("It has no commit in common with main".into()), ENV);
+        wd.set_read(
+            Err("It has no commit in common with main".into()),
+            None,
+            ENV,
+        );
         assert_eq!(wd.summary(), "It has no commit in common with main");
         let wd = read();
         assert_eq!(wd.heading(), "Worktree · feat/x");
@@ -3196,7 +3121,7 @@ pub(crate) mod tests {
         assert_eq!(wd.view(ENV).title, "Since main · 2 files · +3 −0");
         // Nothing left to show, it says so.
         let mut wd = wd;
-        wd.set_read(Ok((Since::default(), Vec::new())), ENV);
+        wd.set_read(Ok((Since::default(), Vec::new())), None, ENV);
         assert_eq!(texts(&wd), ["No changes since it forked"]);
     }
 
@@ -3349,7 +3274,7 @@ pub(crate) mod tests {
             changes: vec![change("a.rs", 'M')],
             ..Since::default()
         };
-        wd.set_read(Ok((since, vec![file])), ENV);
+        wd.set_read(Ok((since, vec![file])), None, ENV);
         assert_eq!(texts(&wd)[3], "gone");
         let (_, place) = opened(wd.goto_row(3, ENV));
         assert_eq!(place.map(|at| at.col), Some(None));
@@ -3373,7 +3298,7 @@ pub(crate) mod tests {
             commits: 1,
             changes: vec![change("a.go", 'M'), change("b.go", 'M')],
         };
-        wd.set_read(Ok((since, files)), ENV);
+        wd.set_read(Ok((since, files)), None, ENV);
         wd
     }
 
@@ -3506,7 +3431,11 @@ pub(crate) mod tests {
             commits: 1,
             changes: vec![change("a.rs", 'M')],
         };
-        wd.set_read(Ok((since, vec![added("a.rs", 'M', &["a", "b"])])), ENV);
+        wd.set_read(
+            Ok((since, vec![added("a.rs", 'M', &["a", "b"])])),
+            None,
+            ENV,
+        );
         assert_eq!(wd.summary(), "c1 Read the log · lgal, 2 hours ago");
         assert_eq!((wd.workspace, wd.home), (3, Some(3)));
         assert_eq!(texts(&wd)[1], "file a.rs None");

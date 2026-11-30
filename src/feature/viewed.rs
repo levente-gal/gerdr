@@ -24,6 +24,7 @@ use std::{
 use serde::{Deserialize, Serialize};
 
 use super::{Repo, layout::base_ref};
+use crate::git::diff_read::Seen;
 use crate::git::runner::{self, Reach};
 use crate::{git::diff::FileDiff, git::runner::Since};
 
@@ -139,14 +140,6 @@ pub struct Read {
     pub seen: Option<Seen>,
 }
 
-/// What a `Read` came from: the worktree's changes and its files' sizes and
-/// times, the commit checked out, and the blobs its files were viewed on.
-pub type Seen = (
-    crate::git::worktrees::diff::Stamp,
-    Option<String>,
-    BTreeMap<String, String>,
-);
-
 /// Read `repo`'s worktree against its base (see `Read`), `kept` the blobs
 /// its files were viewed on, by path; slow, run it off the UI thread. None
 /// when it stands as `seen`, the last read's, had it: only its changed
@@ -162,15 +155,16 @@ pub fn read(
         Err(why) => return Some(Err(why)),
     };
     // Taken before the diff is read: a change during it reads again next.
-    let stamp = crate::git::worktrees::diff::stamp(dir, &since);
-    let now = (stamp, crate::git::runner::head_oid(dir), kept.clone());
-    if now.0.is_some() && seen == Some(&now) {
+    // Read against its base, the commit checked out and the blobs its
+    // files were viewed on.
+    let head = crate::git::runner::head_oid(dir).unwrap_or_default();
+    let mut of = vec![since.base.clone(), since.commits.to_string(), head];
+    of.extend(kept.iter().map(|(path, blob)| format!("{path}\0{blob}")));
+    let now = Seen::of(dir, &since.changes, of);
+    if Seen::same(now.as_ref(), seen) {
         return None;
     }
-    Some(read_since(repo, kept, since).map(|read| Read {
-        seen: now.0.is_some().then_some(now),
-        ..read
-    }))
+    Some(read_since(repo, kept, since).map(|read| Read { seen: now, ..read }))
 }
 
 /// `read`, of the changes `since` its base.

@@ -30,6 +30,7 @@ use crate::{
     feature::review_items::{self, ItemOf},
     git::Change,
     git::diff::{FILE_LINES, FileDiff, LineKind},
+    git::diff_read::Seen,
     git::repos::diff_edit::{FileEdit, Put, Register},
     git::repos::review::{self, Comment, Quoted, Review},
     git::repos::{key, unpad},
@@ -427,12 +428,12 @@ pub enum Place<'a> {
 pub struct DiffView {
     /// Where it stands, in rows.
     pub(crate) scroll: Scroll,
-    /// Each checkout's diff read, by root: the read of its changes it was
-    /// for (`reads`), and its files.
-    pub(crate) diffs: HashMap<PathBuf, (u64, Vec<FileDiff>)>,
-    /// Counts the reads of the changes: a diff read for an earlier one is
-    /// read again, still shown meanwhile.
-    pub(crate) reads: u64,
+    /// Each checkout's diff read, by root: what it was read from (a read
+    /// seeing the same reads no diff), and its files.
+    pub(crate) diffs: HashMap<PathBuf, (Option<Seen>, Vec<FileDiff>)>,
+    /// The checkouts whose diff wants reading again, still shown
+    /// meanwhile: their changes were read again, or a file edited.
+    pub(crate) wanted: HashSet<PathBuf>,
     /// Files folded, by (root, path).
     pub(crate) folded: HashSet<(PathBuf, String)>,
     /// Long files shown whole, past `diff::FILE_LINES`, by (root, path).
@@ -3945,54 +3946,58 @@ impl DiffView {
         Some(None)
     }
 
-    /// The checkouts whose diff wants reading, with the read of their
-    /// changes it is for: those not read since it.
-    pub fn diffs_wanted(&self, ctx: &Ctx) -> Vec<(PathBuf, u64)> {
+    /// The checkouts whose diff wants reading: those with changes not
+    /// read yet, or read again since.
+    pub fn diffs_wanted(&self, ctx: &Ctx) -> Vec<PathBuf> {
         ctx.sections
             .iter()
             .filter(|i| !i.changes.is_empty())
-            .filter(|i| {
-                self.diffs
-                    .get(i.root)
-                    .is_none_or(|(generation, _)| *generation < self.reads)
-            })
-            .map(|i| (i.root.to_path_buf(), self.reads))
+            .filter(|i| self.wanted.contains(i.root) || !self.diffs.contains_key(i.root))
+            .map(|i| i.root.to_path_buf())
             .collect()
+    }
+
+    /// The read of the checkout at `root` is asked for (or will be, once
+    /// the one under way is in): no longer wanted.
+    pub fn asked(&mut self, root: &Path) {
+        self.wanted.remove(root);
+    }
+
+    /// What the diff shown of the checkout at `root` was read from.
+    pub fn seen(&self, root: &Path) -> Option<&Seen> {
+        self.diffs.get(root)?.0.as_ref()
     }
 
     /// A file of the checkout at `root` was edited from the diff: its diff
     /// wants reading again now, the other checkouts' not, without waiting
     /// for Git status to be read again.
     pub fn reread(&mut self, root: &Path) {
-        let read = self.reads;
-        self.reads += 1;
-        // Those read for the last read of the changes still are up to date
-        // (none of them is being read: that would be for a later read).
-        for (other, (generation, _)) in &mut self.diffs {
-            if other != root && *generation == read {
-                *generation = self.reads;
-            }
-        }
+        self.wanted.insert(root.to_path_buf());
     }
 
     /// A checkout's diff came back, its files in the order to show them,
-    /// read for read `generation` of its changes: kept unless one read
-    /// later is, or the checkout is gone or clean; the diff stays on what
-    /// it showed.
-    pub fn set_diffs(&mut self, root: PathBuf, generation: u64, files: Vec<FileDiff>, ctx: &Ctx) {
+    /// read from `seen`: kept unless the checkout is gone or clean; the
+    /// diff stays on what it showed.
+    pub fn set_diffs(
+        &mut self,
+        root: PathBuf,
+        seen: Option<Seen>,
+        files: Vec<FileDiff>,
+        ctx: &Ctx,
+    ) {
         let items = ctx.sections;
         let wanted = items
             .iter()
             .any(|i| i.root == root && !i.changes.is_empty());
-        let newer = self.diffs.get(&root).is_some_and(|(g, _)| *g > generation);
-        if !wanted || newer {
+        if !wanted {
             return;
         }
         let anchor = self.diff_anchor();
-        self.diffs.insert(root.clone(), (generation, files));
+        self.wanted.remove(&root);
+        self.diffs.insert(root.clone(), (seen, files));
         self.cols = ctx.cols;
         self.build_rows(items, anchor);
-        self.caret_placed(&root, generation, ctx);
+        self.caret_placed(&root, ctx);
     }
 
     /// The checkouts' changes were read again: diffs of those gone or
@@ -4017,7 +4022,10 @@ impl DiffView {
         self.folded.retain(|(root, path)| changed(root, path));
         self.whole.retain(|(root, path)| changed(root, path));
         self.forget_caret(|root| !dirty(root));
-        self.reads += 1;
+        self.wanted = (items.iter())
+            .filter(|i| !i.changes.is_empty())
+            .map(|i| i.root.to_path_buf())
+            .collect();
         self.build_rows(items, anchor);
     }
 

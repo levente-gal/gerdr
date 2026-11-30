@@ -47,6 +47,7 @@ use crate::{
     features::plural,
     features::stages::doc_review::DocFile,
     git::diff::{FileDiff, LineKind},
+    git::diff_read::{self, Arrived, Got, Seen, Target, Ticket},
     git::diff_view::Section,
     git::repos::file_tree::FileTree,
     git::repos::review::{self, Comment, Flag, Quoted, Review},
@@ -162,7 +163,7 @@ pub struct RepoOf {
     pub error: Option<String>,
     /// What its last read came from (`viewed::Read::seen`): the same again
     /// isn't read again.
-    pub seen: Option<viewed::Seen>,
+    pub seen: Option<Seen>,
 }
 
 impl RepoOf {
@@ -243,6 +244,8 @@ pub type Lines = HashMap<(String, String), Counts>;
 pub struct Read {
     pub project: String,
     pub slug: String,
+    /// Which read it is (`diff_read::Reads`).
+    pub ticket: Ticket,
     /// Per touched repository: its name, worktree and what was read.
     pub repos: Vec<(String, PathBuf, Result<viewed::Read, String>)>,
 }
@@ -749,7 +752,10 @@ impl FeatureOf {
     }
 
     /// The findings as comments, placed in the diff read (`diffs`).
-    pub fn finding_comments(&self, diffs: &HashMap<PathBuf, (u64, Vec<FileDiff>)>) -> Vec<Comment> {
+    pub fn finding_comments(
+        &self,
+        diffs: &HashMap<PathBuf, (Option<Seen>, Vec<FileDiff>)>,
+    ) -> Vec<Comment> {
         let single = (self.repos.len() == 1).then(|| &self.repos[0]);
         (self.findings.iter().enumerate())
             // Those an older gerdr dropped: gone from here, on the page until
@@ -1114,7 +1120,6 @@ impl WorktreeDiff {
         repos: Vec<(String, PathBuf, Result<viewed::Read, String>)>,
         env: Env,
     ) {
-        self.reading = false;
         let (Some(fe), Some(tree)) = (self.kind.feature_mut(), self.tree.as_mut()) else {
             return;
         };
@@ -1171,9 +1176,8 @@ impl WorktreeDiff {
             .collect();
         self.with_diff(env, |diff, ctx| {
             diff.refresh(ctx);
-            let reads = diff.reads;
             for (root, files) in shown {
-                diff.set_diffs(root, reads, files, ctx);
+                diff.set_diffs(root, None, files, ctx);
             }
         });
         self.place_findings(env);
@@ -1486,8 +1490,6 @@ impl Gerdr {
         wd.set_grouping(grouping, env);
         wd.with_diff(env, |diff, ctx| diff.rewrap(ctx));
         if fresh && !open {
-            // A read that came back to nothing, as this one wasn't on show.
-            (wd.reading, wd.again) = (false, false);
             // What was left on its code from elsewhere meanwhile.
             if !wd.diff.review_dirty {
                 let path = wd.feature().map(|fe| fe.comments.clone());
@@ -1550,7 +1552,6 @@ impl Gerdr {
         if !(wd.feature()).is_some_and(|fe| fe.project == project && fe.slug == slug) {
             return;
         }
-        wd.again |= wd.reading;
         self.worktree_diff_read();
     }
 
@@ -1608,25 +1609,29 @@ impl Gerdr {
         let Some(tx) = self.repos_sender() else {
             return;
         };
+        // One read at a time: the next once it is in.
+        let target = Target::Feature(project.clone(), slug.clone());
+        let Some(ticket) = self.repos.wd_reads.want(&target) else {
+            return;
+        };
         let env = self.worktree_env();
         // What each repository's last read came from, by `Repo::key`.
-        let mut seen: BTreeMap<String, viewed::Seen> = BTreeMap::new();
-        if let Some(wd) = self.wd_mut() {
-            wd.reading = true;
-            if let Some(fe) = wd.feature_mut() {
-                seen = (fe.repos.iter())
-                    .filter_map(|r| Some((r.name.clone(), r.seen.clone()?)))
-                    .collect();
-                let changed = fe.findings != findings;
-                fe.stands(standing);
-                (fe.viewed, fe.findings) = (viewed, findings);
-                wd.diff.notes_open = fe.role() == Role::Deciding;
-                if changed {
-                    wd.place_findings(env);
-                }
+        let mut seen: BTreeMap<String, Seen> = BTreeMap::new();
+        if let Some(wd) = self.wd_mut()
+            && let Some(fe) = wd.feature_mut()
+        {
+            seen = (fe.repos.iter())
+                .filter_map(|r| Some((r.name.clone(), r.seen.clone()?)))
+                .collect();
+            let changed = fe.findings != findings;
+            fe.stands(standing);
+            (fe.viewed, fe.findings) = (viewed, findings);
+            wd.diff.notes_open = fe.role() == Role::Deciding;
+            if changed {
+                wd.place_findings(env);
             }
         }
-        std::thread::spawn(move || {
+        diff_read::spawn(tx, move || {
             let read = |r: &Repo| match span.as_ref().and_then(|ends| ends.get(&r.key())) {
                 Some((from, to)) => Some(viewed::read_span(&r.worktree, from, to.as_deref())),
                 None => viewed::read(
@@ -1642,9 +1647,10 @@ impl Gerdr {
             let read = Read {
                 project,
                 slug,
+                ticket,
                 repos,
             };
-            let _ = tx.send(crate::git::repos::RepoEvent::FeatureDiff(Box::new(read)));
+            crate::git::repos::RepoEvent::FeatureDiff(Box::new(read))
         });
     }
 
@@ -1652,6 +1658,19 @@ impl Gerdr {
     /// review is still the one open.
     pub(crate) fn feature_diff_event(&mut self, read: Read) {
         let env = self.worktree_env();
+        let target = Target::Feature(read.project.clone(), read.slug.clone());
+        // A repository standing as last read comes back without its read:
+        // the read as a whole is always fresh.
+        match self
+            .repos
+            .wd_reads
+            .arrived(&target, read.ticket, Got::Fresh(None, ()))
+        {
+            Arrived::Show(..) => {}
+            // Read from before a change: the read after it is the one to show.
+            Arrived::ReadAgain => return self.worktree_diff_read(),
+            Arrived::Unchanged | Arrived::Stale => return,
+        }
         let Some(wd) = self.wd_mut() else {
             return;
         };
@@ -1659,18 +1678,9 @@ impl Gerdr {
         if !open {
             return;
         }
-        if std::mem::take(&mut wd.again) {
-            wd.reading = false;
-            return self.worktree_diff_read();
-        }
         wd.set_feature(read.repos, env);
         self.code_review_counted();
-        let held = self.wd_mut().map(|wd| wd.diff.take_held());
-        for (mods, sym, typed) in held.unwrap_or_default() {
-            if let Some(outcome) = self.repos_key(&mods, sym, typed) {
-                self.apply_repos(outcome);
-            }
-        }
+        self.worktree_replay();
     }
 
     /// Keep the open code review's counts for the feature panel.
@@ -1967,7 +1977,8 @@ impl Gerdr {
             return;
         };
         // A press waits out a read under way: its files may have changed.
-        gate.read &= !wd.reading;
+        let target = Target::Feature(fe.project.clone(), fe.slug.clone());
+        gate.read &= !self.repos.wd_reads.busy(&target);
         if let Some(why) = approve_refusal(&gate) {
             return self.show_warning(why);
         }
@@ -3385,10 +3396,6 @@ mod tests {
             why
         );
         assert_eq!(approve(wd.hints()).unwrap().disabled, why);
-        // A read again behind it changes nothing of what shows.
-        wd.reading = true;
-        assert_eq!(approve(wd.hints()).unwrap().disabled, why);
-        wd.reading = false;
         // Laid into its page, they leave the title row for the page's line;
         // the footer keeps their keys.
         wd.feature_mut().unwrap().inline = true;

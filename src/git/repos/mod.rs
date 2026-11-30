@@ -86,6 +86,7 @@ use crate::{
         SearchBar, SearchPart, SheetView, Tone, TreeLine, TreeTool,
     },
     git::diff::FileDiff,
+    git::diff_read::{Got, Reads, Seen, Target, Ticket},
     git::diff_view::{
         self, DiffView, Keys, Moved, NO_REVIEW, Place, Section, bounds, detail_line, in_dir,
         move_to, showing,
@@ -135,9 +136,10 @@ pub struct Repos {
     pub(crate) kept: Option<(Option<String>, Panel)>,
     /// The log or stashes being read.
     pub(crate) reading: Option<DetailKey>,
-    /// The diffs being read, by root, with the Git status read each is
-    /// for.
-    pub(crate) reading_diffs: HashMap<PathBuf, u64>,
+    /// The panel's diff reads, by root.
+    pub(crate) diff_reads: Reads<PathBuf>,
+    /// The worktree diff's reads (a worktree's, a commit's or a feature's).
+    pub(crate) wd_reads: Reads<Target>,
     /// The check under way, by id: an older one's answer is stale.
     pub(crate) checking: Option<u64>,
     /// How many of the panel's own fetches run (on opening it, before a
@@ -183,6 +185,15 @@ pub struct MarkCommits {
     pub at: MarkAt,
     pub commits: Option<Vec<(String, String)>>,
 }
+
+/// A repository whose diff wants reading (`Panel::diffs_wanted`): its
+/// root, changes in the tree's order, the commit checked out and what the
+/// diff shown was read from.
+pub type DiffWanted = (PathBuf, Vec<Change>, Option<String>, Option<Seen>);
+
+/// What a worktree diff's read brings back: its changes since its base
+/// and their diff; or why they couldn't be read.
+pub type WorktreeRead = Result<(crate::git::runner::Since, Vec<FileDiff>), String>;
 
 /// What a repository's commits to push or pull are read at: its HEAD and
 /// its counts to push and to pull.
@@ -1123,17 +1134,18 @@ pub enum RepoEvent {
         /// The Log or Stashes tab's commit of each line (`Panel::log_oids`).
         oids: Vec<Option<String>>,
     },
-    /// A repository's diff, read for Git status read `generation`.
+    /// A repository's diff, read `ticket` of it (`diff_read::Reads`).
     Diffs {
         root: PathBuf,
-        generation: u64,
-        files: Vec<FileDiff>,
+        ticket: Ticket,
+        got: Got<Vec<FileDiff>>,
     },
     /// A worktree's changes since it forked, and their diff, read for its
     /// diff (`WorktreeDiff`); or why they couldn't be.
     WorktreeDiff {
-        root: PathBuf,
-        read: Result<(crate::git::runner::Since, Vec<FileDiff>), String>,
+        target: Target,
+        ticket: Ticket,
+        got: Got<WorktreeRead>,
     },
     /// A feature's touched repositories read for its code review
     /// (`feature_diff`).
@@ -4918,10 +4930,10 @@ impl Panel {
         self.diff_done(outcome, ctx)
     }
 
-    /// The repositories whose diff wants reading, with their changes in
-    /// the tree's order and the Git status read it is for, while the diff
-    /// shows.
-    pub fn diffs_wanted(&self, ctx: &Ctx) -> Vec<(PathBuf, Vec<Change>, u64)> {
+    /// The repositories whose diff wants reading, while the diff shows:
+    /// each with its changes in the tree's order, the commit checked out
+    /// and what the diff shown was read from (`diff_read::Seen`).
+    pub fn diffs_wanted(&self, ctx: &Ctx) -> Vec<DiffWanted> {
         if self.tab() != DetailTab::Diff {
             return Vec::new();
         }
@@ -4929,23 +4941,23 @@ impl Panel {
         let wanted = self.diff.diffs_wanted(&dctx);
         wanted
             .into_iter()
-            .filter_map(|(root, generation)| {
+            .filter_map(|root| {
                 let item = ctx.items.iter().find(|i| i.root == root)?;
                 let changes = &item.status.changes;
                 let order = tree_order(changes, self.grouping);
                 let changes = order.into_iter().map(|c| changes[c].clone()).collect();
-                Some((root, changes, generation))
+                let last = self.diff.seen(&root).cloned();
+                Some((root, changes, item.status.head.clone(), last))
             })
             .collect()
     }
 
-    /// A repository's diff came back, read for Git status read
-    /// `generation`: put in the tree's order (listed another way since,
-    /// maybe) and shown.
+    /// A repository's diff came back, read from `seen`: put in the tree's
+    /// order (listed another way since, maybe) and shown.
     pub fn set_diffs(
         &mut self,
         root: PathBuf,
-        generation: u64,
+        seen: Option<Seen>,
         mut files: Vec<FileDiff>,
         ctx: &Ctx,
     ) {
@@ -4954,7 +4966,7 @@ impl Panel {
             files.sort_by_key(|f| rank.get(f.path.as_str()).copied().unwrap_or(usize::MAX));
         }
         diff_ctx!(self, ctx, dctx);
-        self.diff.set_diffs(root, generation, files, &dctx);
+        self.diff.set_diffs(root, seen, files, &dctx);
         self.follow_diff(ctx);
     }
 
@@ -6405,15 +6417,14 @@ mod tests {
     /// notes.md adding n, new.rs renamed from old.rs. The diff's rows:
     /// gerdr, src/git.rs, a, b, c, notes.md, n, a gap, zed, new.rs.
     fn read_diffs(panel: &mut Panel, ctx: &Ctx) {
-        let g = panel.diff.reads;
         let gerdr = vec![
             added("src/git.rs", 'M', &["a", "b", "c"]),
             added("notes.md", '?', &["n"]),
         ];
-        panel.set_diffs(root("gerdr"), g, gerdr, ctx);
+        panel.set_diffs(root("gerdr"), None, gerdr, ctx);
         let mut renamed = added("new.rs", 'R', &[]);
         renamed.orig = Some("old.rs".into());
-        panel.set_diffs(root("zed"), g, vec![renamed], ctx);
+        panel.set_diffs(root("zed"), None, vec![renamed], ctx);
     }
 
     /// The detail's rows in short: `# repo`, `= file`, `+line`, `@ hunk`,
@@ -8563,10 +8574,13 @@ mod tests {
         let ctx = ctx(&items, Some(&b));
         let mut panel = Panel::new(&items);
         // Every repository with changes, read one by one.
-        let wanted: Vec<(PathBuf, Vec<String>, u64)> = panel
+        let wanted: Vec<(PathBuf, Vec<String>, bool)> = panel
             .diffs_wanted(&ctx)
             .into_iter()
-            .map(|(root, changes, g)| (root, changes.into_iter().map(|c| c.path).collect(), g))
+            .map(|(root, changes, _, last)| {
+                let paths = changes.into_iter().map(|c| c.path).collect();
+                (root, paths, last.is_some())
+            })
             .collect();
         assert_eq!(
             wanted,
@@ -8574,9 +8588,9 @@ mod tests {
                 (
                     root("gerdr"),
                     vec!["src/git.rs".into(), "notes.md".into()],
-                    0
+                    false
                 ),
-                (root("zed"), vec!["new.rs".into()], 0),
+                (root("zed"), vec!["new.rs".into()], false),
             ]
         );
         assert_eq!(panel.detail_wanted(&ctx), None);
@@ -8591,7 +8605,7 @@ mod tests {
             ["# gerdr", "~ Reading…", "", "# zed", "~ Reading…"]
         );
         // A clean repository's is dropped.
-        panel.set_diffs(root("herdr"), 0, vec![added("x", 'M', &["x"])], &ctx);
+        panel.set_diffs(root("herdr"), None, vec![added("x", 'M', &["x"])], &ctx);
         assert!(!panel.diff.diffs.contains_key(&root("herdr")));
         read_diffs(&mut panel, &ctx);
         assert!(panel.diffs_wanted(&ctx).is_empty());
@@ -8650,25 +8664,25 @@ mod tests {
         assert_eq!(panel.view("p", &ctx).detail.total, 12);
         panel.set_diffs(
             root("gerdr"),
-            1,
+            None,
             vec![added("src/git.rs", 'M', &["a", "c"])],
             &ctx,
         );
         assert_eq!(panel.diff.scroll.pos(), 4.0);
         assert_eq!(detail_rows(&panel.view("p", &paged))[1], "+c");
-        // A read for an earlier status read, coming late, is dropped.
-        panel.set_diffs(root("gerdr"), 0, vec![], &ctx);
-        assert_eq!(panel.diff.diffs[&root("gerdr")].1.len(), 1);
+        // Once asked for, a read isn't wanted again (one coming late is
+        // `diff_read::Reads`' to drop).
+        panel.diff.asked(&root("zed"));
+        assert!(panel.diffs_wanted(&ctx).is_empty());
         // A file edited from the diff has its repository's read again, not
-        // the others', and a read from before the edit doesn't do.
+        // the others'.
         read_diffs(&mut panel, &ctx);
-        let before = panel.diff.reads;
         panel.diff.reread(&root("gerdr"));
         let wanted = panel.diffs_wanted(&ctx);
         assert_eq!(wanted.len(), 1);
         assert_eq!(wanted[0].0, root("gerdr"));
-        panel.set_diffs(root("gerdr"), before, vec![], &ctx);
-        assert_eq!(panel.diffs_wanted(&ctx).len(), 1);
+        panel.diff.asked(&root("gerdr"));
+        assert!(panel.diffs_wanted(&ctx).is_empty());
         // Selecting a line in the tree scrolls the diff to it.
         read_diffs(&mut panel, &ctx);
         panel.focus = Focus::Tree;
@@ -9019,10 +9033,8 @@ mod tests {
         );
 
         // A line added above, it stays under b.
-        let g = panel.diff.reads + 1;
-        panel.diff.reads = g;
         let moved = vec![added("src/git.rs", 'M', &["x", "a", "b", "c"])];
-        panel.set_diffs(root("gerdr"), g, moved, &ctx);
+        panel.set_diffs(root("gerdr"), None, moved, &ctx);
         let rows = detail_rows(&panel.view("p", &ctx));
         assert_eq!(rows[3..9], ["+x", "+a", "+b", "> why", "> and b", "+c"]);
 
@@ -9056,10 +9068,8 @@ mod tests {
         panel.diff.rebuild(&sections(&items));
 
         // b gone, it is listed with those whose lines are gone.
-        let g = g + 1;
-        panel.diff.reads = g;
         let gone = vec![added("src/git.rs", 'M', &["a", "c"])];
-        panel.set_diffs(root("gerdr"), g, gone, &ctx);
+        panel.set_diffs(root("gerdr"), None, gone, &ctx);
         let rows = detail_rows(&panel.view("p", &ctx));
         let n = rows.len();
         assert_eq!(
@@ -9299,9 +9309,8 @@ mod tests {
         let mut panel = Panel::new(&items);
         let many: Vec<String> = (0..FILE_LINES + 5).map(|n| n.to_string()).collect();
         let many: Vec<&str> = many.iter().map(String::as_str).collect();
-        let g = panel.diff.reads;
         let files = vec![added("src/git.rs", 'M', &many)];
-        panel.set_diffs(root("gerdr"), g, files, &ctx);
+        panel.set_diffs(root("gerdr"), None, files, &ctx);
         let more = |panel: &Panel| {
             (0..panel.diff.rows.len())
                 .find(|&r| matches!(panel.diff.rows[r], crate::git::diff_view::DiffRow::More(..)))
@@ -10500,7 +10509,7 @@ mod tests {
             .iter()
             .map(|c| added(&c.path, 'M', &["x"]))
             .collect();
-        panel.set_diffs(root("app"), wanted[0].2, files, &ctx);
+        panel.set_diffs(root("app"), None, files, &ctx);
         panel.set_grouping(Grouping::Folders, &ctx);
         let order: Vec<_> = panel.diff.diffs[&root("app")]
             .1
@@ -10533,7 +10542,7 @@ mod tests {
             .iter()
             .map(|c| added(&c.path, 'M', &["x"]))
             .collect();
-        panel.set_diffs(root("app"), wanted[0].2, files, &ctx);
+        panel.set_diffs(root("app"), None, files, &ctx);
         panel.folded_dirs.set_open(&root("app"), "src", false);
         let r = panel
             .diff
@@ -10634,8 +10643,12 @@ mod tests {
         let ctx = ctx(&items, None);
         let mut panel = Panel::new(&items);
         let lines = ["let id = 1;", "let idle = id;", "id(id_x)"];
-        let g = panel.diff.reads;
-        panel.set_diffs(root("gerdr"), g, vec![added("src/a.rs", 'M', &lines)], &ctx);
+        panel.set_diffs(
+            root("gerdr"),
+            None,
+            vec![added("src/a.rs", 'M', &lines)],
+            &ctx,
+        );
         let line_row = |panel: &Panel, n: usize| {
             let at = |r: &DiffRow| matches!(r, DiffRow::Line(_, _, _, l) if *l == n);
             panel.diff.rows.iter().position(at).unwrap()
@@ -10875,8 +10888,12 @@ mod tests {
         let ctx = ctx(&items, None);
         let mut panel = Panel::new(&items);
         let lines = ["let id = 1;", "  foo(bar)"];
-        let g = panel.diff.reads;
-        panel.set_diffs(root("gerdr"), g, vec![added("src/a.rs", 'M', &lines)], &ctx);
+        panel.set_diffs(
+            root("gerdr"),
+            None,
+            vec![added("src/a.rs", 'M', &lines)],
+            &ctx,
+        );
         let (r0, r1) = {
             let at = |n: usize| {
                 let on = |r: &DiffRow| matches!(r, DiffRow::Line(_, _, _, l) if *l == n);
@@ -10939,8 +10956,7 @@ mod tests {
         let mut file = crate::git::diff::parse(text).pop().unwrap();
         file.path = "src/a.rs".into();
         file.code = 'M';
-        let g = panel.diff.reads;
-        panel.set_diffs(root("gerdr"), g, vec![file], &ctx);
+        panel.set_diffs(root("gerdr"), None, vec![file], &ctx);
         let at = |panel: &Panel, n: usize| {
             let on = |r: &DiffRow| matches!(r, DiffRow::Line(_, _, _, l) if *l == n);
             panel.diff.rows.iter().position(on).unwrap()
@@ -11029,9 +11045,8 @@ mod tests {
         let ctx = ctx(&items, None);
         let mut panel = Panel::new(&items);
         let long = "x".repeat(300);
-        let g = panel.diff.reads;
         let files = vec![added("src/git.rs", 'M', &["a", &long])];
-        panel.set_diffs(root("gerdr"), g, files, &ctx);
+        panel.set_diffs(root("gerdr"), None, files, &ctx);
         let view = panel.view("p", &ctx);
         assert_eq!(view.detail.gutter, 2);
         assert_eq!(view.detail.skipped, None);
@@ -11098,8 +11113,7 @@ mod tests {
         let mut file = crate::git::diff::parse(text).pop().unwrap();
         file.path = "src/a.rs".into();
         file.code = 'M';
-        let g = panel.diff.reads;
-        panel.set_diffs(root("gerdr"), g, vec![file], &ctx);
+        panel.set_diffs(root("gerdr"), None, vec![file], &ctx);
         let at = |panel: &Panel, n: usize| {
             let on = |r: &DiffRow| matches!(r, DiffRow::Line(_, _, _, l) if *l == n);
             panel.diff.rows.iter().position(on).unwrap()
@@ -11261,25 +11275,76 @@ mod tests {
     }
 
     #[test]
+    fn a_diff_read_from_before_an_edit_comes_late_and_is_read_again() {
+        use crate::git::diff_read::{Arrived, Got};
+        let items = items();
+        let ctx = ctx(&items, None);
+        let mut panel = Panel::new(&items);
+        let mut repos = Repos::default();
+        let lines = ["one", "two"];
+        panel.set_diffs(
+            root("gerdr"),
+            None,
+            vec![added("src/a.rs", 'M', &lines)],
+            &ctx,
+        );
+        // A status read has it read; a file edited from the diff meanwhile.
+        panel.refresh(&ctx);
+        panel.diff.asked(&root("gerdr"));
+        let first = repos.diff_reads.want(&root("gerdr")).unwrap();
+        panel.diff.reread(&root("gerdr"));
+        panel.diff.asked(&root("gerdr"));
+        assert_eq!(repos.diff_reads.want(&root("gerdr")), None);
+        // The read from before the edit comes in: not shown, read again.
+        let late = Got::Fresh(None, vec![added("src/a.rs", 'M', &["stale"])]);
+        let got = repos.diff_reads.arrived(&root("gerdr"), first, late);
+        assert_eq!(got, Arrived::ReadAgain);
+        assert_eq!(
+            panel.diff.diffs[&root("gerdr")].1[0].hunks[0].lines.len(),
+            2
+        );
+        let second = repos.diff_reads.want(&root("gerdr")).unwrap();
+        let fresh = Got::Fresh(None, vec![added("src/a.rs", 'M', &["one"])]);
+        let Arrived::Show(seen, files) = repos.diff_reads.arrived(&root("gerdr"), second, fresh)
+        else {
+            panic!("the read after the edit shows");
+        };
+        panel.set_diffs(root("gerdr"), seen, files, &ctx);
+        assert_eq!(
+            panel.diff.diffs[&root("gerdr")].1[0].hunks[0].lines.len(),
+            1
+        );
+        // The first, sent again, is dropped.
+        let again = Got::Fresh(None, Vec::<FileDiff>::new());
+        assert_eq!(
+            repos.diff_reads.arrived(&root("gerdr"), first, again),
+            Arrived::Stale
+        );
+    }
+
+    #[test]
     fn after_a_cut_the_caret_goes_back_to_its_line() {
         use crate::git::repos::diff_edit::Spot;
         let items = items();
         let ctx = ctx(&items, None);
         let mut panel = Panel::new(&items);
-        let g = panel.diff.reads;
         let lines = ["one", "two", "three"];
-        panel.set_diffs(root("gerdr"), g, vec![added("src/a.rs", 'M', &lines)], &ctx);
+        panel.set_diffs(
+            root("gerdr"),
+            None,
+            vec![added("src/a.rs", 'M', &lines)],
+            &ctx,
+        );
         panel.focus = Focus::Detail;
         panel
             .diff
             .place_caret(root("gerdr"), "src/a.rs".into(), Spot { line: 3, col: 2 });
-        // A read for the Git status read before stays where it was.
-        panel.set_diffs(root("gerdr"), g, vec![added("src/a.rs", 'M', &lines)], &ctx);
-        assert!(panel.diff.caret().is_none());
+        // A read from before the cut is read again, not shown (see
+        // `diff_read::Reads`): the next shown places the caret.
         let lines = ["one", "three"];
         panel.set_diffs(
             root("gerdr"),
-            g + 1,
+            None,
             vec![added("src/a.rs", 'M', &lines)],
             &ctx,
         );
@@ -11293,7 +11358,7 @@ mod tests {
         assert!(panel.diff.take_held().is_empty());
         panel.set_diffs(
             root("gerdr"),
-            g + 2,
+            None,
             vec![added("src/a.rs", 'M', &lines)],
             &ctx,
         );
@@ -11512,8 +11577,7 @@ mod tests {
         let mut file = crate::git::diff::parse(text).pop().unwrap();
         file.path = "src/git.rs".into();
         file.code = 'M';
-        let g = panel.diff.reads;
-        panel.set_diffs(root("gerdr"), g, vec![file.clone()], &ctx);
+        panel.set_diffs(root("gerdr"), None, vec![file.clone()], &ctx);
         // gerdr, src/git.rs, fn alpha(), x, y, z, fn beta(), alpha, gamma.
         press(&mut panel, ctrl_shift(), Keysym::F, &ctx);
         type_text(&mut panel, "alpha", &ctx);
@@ -11523,7 +11587,7 @@ mod tests {
         press(&mut panel, none(), Keysym::Return, &ctx);
         assert_eq!(cursor_row(&panel), Some(7));
         // Read again, it stays on the same place.
-        panel.set_diffs(root("gerdr"), g, vec![file], &ctx);
+        panel.set_diffs(root("gerdr"), None, vec![file], &ctx);
         assert_eq!(search_count(&panel, &ctx), "2 of 2");
         assert_eq!(panel.diff.found_on(7), vec![(0..5, true)]);
         // The buttons go back and on; a click on the diff takes the keys
