@@ -24,6 +24,9 @@ _Avoid_: state, status (an agent's status is what herdr says of its pane).
 **Next**: what a stage's button offers for its run, and what pressing it does, from the run's phase, whether its agent is there, the stage's lock and whether its chat resumes: send the prompt, continue, open the file, show the agent, resume its chat or start one. The page and the press both ask it. See ADR 0004.
 _Avoid_: action (a row's action is any outcome, of any row).
 
+**Outcome facts**: what gerdr knows of a panel outcome (`PanelOutcome`, what a feature page's button or key does) beside what it does: its key hint's words, whether Verify's page offers it while the checks go, and how the phone may press it (not at all, after a confirm, at once, or after asking for text). One match in `features::outcome_facts` names every outcome, so a new one does not build until its facts are written.
+_Avoid_: action table, outcome flags.
+
 **Code check**: gerdr reading a feature's code once a Plan, Build, AI review or Plan review agent rests with its file written, to take the file or refuse it: Plan and the reviews may only read the code, and Build must have committed every milestone. A refusal is said once until its reason changes, and the code is read again every 10 s. Owned by `features::stages::code_check`.
 _Avoid_: file check, verify (Verify runs the project's checks).
 

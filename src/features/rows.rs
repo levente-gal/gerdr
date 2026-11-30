@@ -554,7 +554,7 @@ pub(super) fn agent_key(
                 .then(|| agent_button(feature, Stage::Build, ctx))
                 .flatten()
         })
-        .filter(|(_, o)| !verify_going(feature, stage, ctx) || works_during_checks(o))
+        .filter(|(_, o)| !verify_going(feature, stage, ctx) || o.facts().during_checks)
 }
 
 /// What an agent stage's row does: start its agent, show it while its
@@ -842,32 +842,9 @@ pub(super) fn checks_going(feature: &Feature, ctx: RowCtx) -> bool {
 }
 
 /// Whether `stage` is the Verify `feature` is at, its checks going: its page
-/// then offers only what `works_during_checks` lets through.
+/// then offers only what `OutcomeFacts::during_checks` lets through.
 pub(super) fn verify_going(feature: &Feature, stage: Stage, ctx: RowCtx) -> bool {
     stage == Stage::Verify && feature.current() == Some(stage) && checks_going(feature, ctx)
-}
-
-/// Whether Verify's page offers `outcome` while its checks go: what stops
-/// them, what only reads, and what leaves the code they run on be. Anything
-/// else either refuses now or changes the code under them, and a new button
-/// is left out until someone decides otherwise.
-pub(super) fn works_during_checks(outcome: &PanelOutcome) -> bool {
-    matches!(
-        outcome,
-        PanelOutcome::StopChecks
-            | PanelOutcome::StopCheck(_)
-            | PanelOutcome::ShowCheck(_)
-            | PanelOutcome::Evidence
-            | PanelOutcome::Decisions
-            | PanelOutcome::SetupLog
-            | PanelOutcome::EditCommands(_)
-            | PanelOutcome::ReviewFixPlan
-            | PanelOutcome::DropFixPlan
-            | PanelOutcome::ShowAgent(_)
-            | PanelOutcome::ShowOwnAgent(_)
-            | PanelOutcome::ShowResolvingAgent
-            | PanelOutcome::GoToCurrent
-    )
 }
 
 /// What skipping check `entry` of `feature` reads as, and does; nothing for
@@ -1782,108 +1759,7 @@ pub(super) fn row_page(feature: &Feature, row: PanelRow) -> Option<PanelOutcome>
 
 /// What Enter does on `row`, in words for its hint.
 pub(super) fn row_hint(feature: &Feature, row: PanelRow, ctx: RowCtx) -> &'static str {
-    row_action(feature, row, ctx).map_or("", |action| action_hint(&action))
-}
-
-/// What a key doing `action` is called in the hints.
-pub(super) fn action_hint(action: &PanelOutcome) -> &'static str {
-    match action {
-        PanelOutcome::StartAgent(..) => "start agent",
-        PanelOutcome::SendPrompt(_) => "send prompt",
-        PanelOutcome::ShowAgent(_)
-        | PanelOutcome::ShowOwnAgent(_)
-        | PanelOutcome::ShowResearch(_)
-        | PanelOutcome::ShowResolvingAgent => "show agent",
-        PanelOutcome::ResumeAgent(_) => "resume agent",
-        PanelOutcome::OpenDoc(Stage::Discover) => "review brief",
-        PanelOutcome::OpenDoc(_) => "review plan",
-        PanelOutcome::OpenBlocked => "read why",
-        PanelOutcome::ApproveDoc(_) => "approve",
-        PanelOutcome::Continue(_) => "continue",
-        PanelOutcome::RunChecks => "run checks",
-        PanelOutcome::SetUp => "set up",
-        PanelOutcome::SetupLog => "show setup log",
-        PanelOutcome::StartSandbox => "start sandbox\u{2026}",
-        PanelOutcome::OpenSandbox => "open app",
-        PanelOutcome::OpenSandboxPage(_) | PanelOutcome::NextSandboxPage => "open page",
-        PanelOutcome::SandboxLan => "network",
-        PanelOutcome::ShowSandbox => "show terminals",
-        PanelOutcome::RestartSandbox => "restart sandbox",
-        PanelOutcome::ResetSandbox => "reset data\u{2026}",
-        PanelOutcome::StopSandbox => "stop sandbox\u{2026}",
-        PanelOutcome::RemoveSandbox => "remove sandbox\u{2026}",
-        PanelOutcome::FixSandbox => "fix with agent",
-        PanelOutcome::SandboxLog => "show log",
-        PanelOutcome::Findings => "review in diff",
-        PanelOutcome::FindingsDoc => "open the findings as a page",
-        PanelOutcome::SendFixes | PanelOutcome::PlanFixes => "plan fixes",
-        PanelOutcome::MakeFindingFixes => "make fixes",
-        PanelOutcome::FixAllFindings => "fix all open",
-        PanelOutcome::ReviewFixPlan => "review fix plan",
-        PanelOutcome::MakeFixes => "make fixes",
-        PanelOutcome::ResendFixes => "send the fixes again",
-        PanelOutcome::OpenRoundPlan(_) => "open the round's plan",
-        PanelOutcome::PlanChanges => "show what the final plan changed",
-        PanelOutcome::DraftChanges(..) => "show what the draft changed",
-        PanelOutcome::RoundDiff(_) => "show what the fixes changed",
-        PanelOutcome::MakeVerifyFixes => "make fixes",
-        PanelOutcome::AskFixPlan => "ask again",
-        PanelOutcome::EditCommands(_) => "edit commands",
-        PanelOutcome::CodeReview => "review code",
-        PanelOutcome::ManualTest => "try the criteria",
-        PanelOutcome::Manual(crate::features::stages::manual_test::Outcome::MarkPassed) => {
-            "mark passed"
-        }
-        PanelOutcome::Manual(crate::features::stages::manual_test::Outcome::SendFailures) => {
-            "plan fixes"
-        }
-        PanelOutcome::Manual(crate::features::stages::manual_test::Outcome::MakeFixes) => {
-            "make fixes"
-        }
-        PanelOutcome::ReviewInPlan => "review in plan",
-        PanelOutcome::AcceptAllSuggestions => "accept all open",
-        PanelOutcome::AskReviewer => "ask reviewer",
-        PanelOutcome::WriteFinalPlan => "go on",
-        PanelOutcome::Tick => "mark done",
-        PanelOutcome::Ship => "ship\u{2026}",
-        PanelOutcome::WriteSummary => "write the summary again",
-        PanelOutcome::CheckShip => "check again",
-        PanelOutcome::UndoShip(..) => "undo\u{2026}",
-        PanelOutcome::UndoAfter(step) => after_undo_words(*step),
-        PanelOutcome::UpdateBase(..) => "update from the base\u{2026}",
-        PanelOutcome::PullBase(_) => "pull the base",
-        PanelOutcome::CloseShipped => "close the workspace",
-        PanelOutcome::ResolveConflicts(_, true) => "plan the resolution",
-        PanelOutcome::ResolveConflicts(_, false) => "resolve with an agent",
-        PanelOutcome::ResolveAllConflicts(true) => "plan the resolution of all",
-        PanelOutcome::ResolveAllConflicts(false) => "resolve all with an agent",
-        PanelOutcome::UpdateAllBases => "merge the base into all\u{2026}",
-        PanelOutcome::ReviewConflictPlan(_) => "review the plan",
-        PanelOutcome::StopResolving(_) => "stop\u{2026}",
-        PanelOutcome::EditSummary => "edit the summary",
-        PanelOutcome::Finish => "finish\u{2026}",
-        PanelOutcome::UpdatePrHead => "update to new head",
-        PanelOutcome::RerunCi => "rerun on GitHub",
-        PanelOutcome::SubmitReview(feature::pr_submit::Event::Comment) => "comment\u{2026}",
-        PanelOutcome::SubmitReview(feature::pr_submit::Event::Approve) => "approve\u{2026}",
-        PanelOutcome::SubmitReview(feature::pr_submit::Event::RequestChanges) => {
-            "request changes\u{2026}"
-        }
-        PanelOutcome::PushPr(_) => "push\u{2026}",
-        PanelOutcome::FixHere => "fix here or comment",
-        PanelOutcome::EditPulls => "change pull requests",
-        PanelOutcome::OpenPr(_) => "open on GitHub",
-        PanelOutcome::FinishReview => "finish\u{2026}",
-        PanelOutcome::Untick(_) => "reopen",
-        PanelOutcome::GoToCurrent => "go to the current stage",
-        PanelOutcome::SkipPlanReview => "skip review",
-        PanelOutcome::ChangeDecisions => "change decisions",
-        PanelOutcome::DropFixPlan => "drop plan\u{2026}",
-        PanelOutcome::StartOver(_) => "start over\u{2026}",
-        PanelOutcome::Touch(_) => "add to feature",
-        PanelOutcome::Open(_) => "open tab",
-        _ => "",
-    }
+    row_action(feature, row, ctx).map_or("", |action| action.facts().hint)
 }
 
 /// The label of `stage`'s button in `feature`: none for a later one.
