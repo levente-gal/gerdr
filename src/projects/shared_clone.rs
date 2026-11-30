@@ -59,7 +59,10 @@ fn script(repo: &Repo, setup: &[String], status: &Path) -> String {
         setup
             .iter()
             .map(|s| s.trim().to_owned())
-            .filter(|s| !s.is_empty()),
+            .filter(|s| !s.is_empty())
+            // A subshell each: `test -d venv || make it` must not run
+            // when the clone failed.
+            .map(|s| format!("(\n{s}\n)")),
     );
     format!(
         "set -x\n{}\n{{ status=$?; set +x; }} 2>/dev/null\necho \"$status\" > {}\n",
@@ -426,7 +429,7 @@ mod tests {
         assert_eq!(
             text,
             "set -x\ngit clone -- git@github.com:o/api.git services/api &&\ncd services/api &&\n\
-             uv sync &&\nnpm ci\n{ status=$?; set +x; } 2>/dev/null\necho \"$status\" > /d/s\n"
+             (\nuv sync\n) &&\n(\nnpm ci\n)\n{ status=$?; set +x; } 2>/dev/null\necho \"$status\" > /d/s\n"
         );
     }
 
@@ -437,7 +440,8 @@ mod tests {
         // No such url: git fails, and the status says so.
         let r = repo("x", &t.path().join("none").to_string_lossy());
         let path = t.path().join("c.sh");
-        std::fs::write(&path, script(&r, &[], &status)).unwrap();
+        let setup = ["test -d nope || touch made".to_owned()];
+        std::fs::write(&path, script(&r, &setup, &status)).unwrap();
         let ok = std::process::Command::new("sh")
             .arg(&path)
             .current_dir(t.path())
@@ -445,6 +449,7 @@ mod tests {
             .unwrap();
         assert!(ok.status.success());
         assert_eq!(went_through(&status), Some(false));
+        assert!(!t.path().join("made").exists());
         std::fs::write(&status, "0\n").unwrap();
         assert_eq!(went_through(&status), Some(true));
         assert_eq!(went_through(&t.path().join("no")), None);
