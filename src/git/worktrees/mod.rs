@@ -1760,10 +1760,14 @@ impl crate::overlay::Popup for WorktreesPopup {
     }
 
     fn control_at(&self, g: &crate::Gerdr, pos: Point<f64, Logical>) -> bool {
-        g.worktrees_drawn().is_some_and(|layout| {
-            let mut rects = (layout.entries.iter().map(|(rect, _)| rect))
-                .chain(layout.scope.iter().map(|(_, rect)| rect));
-            rects.any(|rect| rect.to_f64().contains(pos))
+        let Some(layout) = g.worktrees_drawn() else {
+            return false;
+        };
+        g.worktrees_view().is_some_and(|view| {
+            !matches!(
+                chrome::worktrees_hit(&view, layout, pos),
+                None | Some(WorktreesHit::Panel | WorktreesHit::Query)
+            )
         })
     }
 
