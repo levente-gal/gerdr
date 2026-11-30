@@ -231,7 +231,11 @@ pub fn route(ui: &mut Ui, input: &KeyInput, key: Key) -> Routed {
     // Esc takes down the tooltip and the pinned help, and still goes on
     // to the app: it may be what leaves a mode there.
     if sym == Keysym::Escape {
-        out.extend([Effect::HideTooltip, Effect::DropAgentStrip, Effect::UnpinHelp]);
+        out.extend([
+            Effect::HideTooltip,
+            Effect::DropAgentStrip,
+            Effect::UnpinHelp,
+        ]);
     }
     // What it interrupts stopped on purpose.
     if mods.ctrl && matches!(sym, Keysym::c | Keysym::C | Keysym::backslash) {
@@ -396,7 +400,10 @@ mod tests {
     fn a_plain_key_goes_to_the_app_and_its_release_too() {
         let mut ui = Ui::default();
         let input = KeyInput::default();
-        assert_eq!(route(&mut ui, &input, plain(Keysym::a)), Routed::pass(vec![]));
+        assert_eq!(
+            route(&mut ui, &input, plain(Keysym::a)),
+            Routed::pass(vec![])
+        );
         assert_eq!(route(&mut ui, &input, release()), Routed::pass(vec![]));
     }
 
@@ -433,7 +440,9 @@ mod tests {
         route(&mut ui, &input, prefix());
         let routed = route(&mut ui, &input, plain(unbound()));
         assert!(!routed.pass);
-        assert!(matches!(&routed.effects[..], [Effect::Warn(w)] if w.starts_with("No shortcut on Ctrl+B ")));
+        assert!(
+            matches!(&routed.effects[..], [Effect::Warn(w)] if w.starts_with("No shortcut on Ctrl+B "))
+        );
         route(&mut ui, &input, prefix());
         assert_eq!(
             route(&mut ui, &input, plain(Keysym::Escape)),

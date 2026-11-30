@@ -52,9 +52,9 @@ use crate::{
     chrome::{self, BarHit, FieldSpot},
     overlay,
     panes::layout::Dir,
+    ui::keys,
     ui::menu::MenuAction,
     ui::rename::RenameTarget,
-    ui::keys,
     ui::text_field::{self, TextField},
 };
 
@@ -126,48 +126,7 @@ impl Gerdr {
         }
         match event {
             InputEvent::Keyboard { event, .. } => {
-                // A key may move a field's caret: its view follows.
-                self.mouse.field_scroll_due = true;
-                let serial = SERIAL_COUNTER.next_serial();
-                let time = Event::time_msec(&event);
-                let code = event.key_code();
-                let key_state = event.state();
-                let mut effects = Vec::new();
-                self.keyboard().input::<(), _>(
-                    self,
-                    code,
-                    key_state,
-                    serial,
-                    time,
-                    |state, mods, handle| {
-                        let pressed = key_state == KeyState::Pressed;
-                        if !pressed
-                            && state.key_repeat.is_some_and(|(held, _)| held == code)
-                        {
-                            state.stop_key_repeat();
-                        }
-                        let sym = handle
-                            .raw_latin_sym_or_raw_current_sym()
-                            .unwrap_or(handle.modified_sym());
-                        let key = keys::Key {
-                            code,
-                            mods: *mods,
-                            sym,
-                            typed: handle.modified_sym(),
-                            pressed,
-                        };
-                        let input = state.key_input(&key);
-                        let routed = keys::route(&mut state.ui, &input, key);
-                        effects = routed.effects;
-                        if routed.pass {
-                            FilterResult::Forward
-                        } else {
-                            FilterResult::Intercept(())
-                        }
-                    },
-                );
-                self.run_effects(effects);
-                self.copy_from_field();
+                self.key_event(event.key_code(), event.state(), Event::time_msec(&event));
             }
             InputEvent::PointerMotionAbsolute { event, .. } => {
                 let output_geo = (self.space.output_geometry(&self.output))
@@ -331,6 +290,49 @@ impl Gerdr {
             }
             _ => {}
         }
+    }
+
+    /// A key went down or up on the host keyboard: through the seat's
+    /// filter, where key routing decides whether the app gets it, then
+    /// what routing asked for.
+    pub(crate) fn key_event(&mut self, code: Keycode, key_state: KeyState, time: u32) {
+        // A key may move a field's caret: its view follows.
+        self.mouse.field_scroll_due = true;
+        let serial = SERIAL_COUNTER.next_serial();
+        let mut effects = Vec::new();
+        self.keyboard().input::<(), _>(
+            self,
+            code,
+            key_state,
+            serial,
+            time,
+            |state, mods, handle| {
+                let pressed = key_state == KeyState::Pressed;
+                if !pressed && state.key_repeat.is_some_and(|(held, _)| held == code) {
+                    state.stop_key_repeat();
+                }
+                let sym = handle
+                    .raw_latin_sym_or_raw_current_sym()
+                    .unwrap_or(handle.modified_sym());
+                let key = keys::Key {
+                    code,
+                    mods: *mods,
+                    sym,
+                    typed: handle.modified_sym(),
+                    pressed,
+                };
+                let input = state.key_input(&key);
+                let routed = keys::route(&mut state.ui, &input, key);
+                effects = routed.effects;
+                if routed.pass {
+                    FilterResult::Forward
+                } else {
+                    FilterResult::Intercept(())
+                }
+            },
+        );
+        self.run_effects(effects);
+        self.copy_from_field();
     }
 
     /// What key routing reads of the shell as `key` comes (see
@@ -1188,7 +1190,8 @@ impl Gerdr {
                 |state, _, _| {
                     // A key gerdr kept from the apps has no press to undo there.
                     if let Some(i) = state
-                        .ui.keys
+                        .ui
+                        .keys
                         .suppressed_keys
                         .iter()
                         .position(|k| *k == code)
