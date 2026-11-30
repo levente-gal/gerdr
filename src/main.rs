@@ -6770,7 +6770,10 @@ impl Gerdr {
         if line.is_empty() || (hook == Hook::BeforeStart && self.life.starting.contains(id)) {
             return false;
         }
-        let dir = projects::hooks::project_dir(project);
+        // One just made from a shared file has no workspace yet: its home.
+        let dir = (self.life.open_shared.as_ref())
+            .filter(|(of, _)| of == id)
+            .map_or_else(|| projects::hooks::project_dir(project), |(_, home)| home.clone());
         if self.life.hook_status.is_none() {
             let (tx, rx) = channel::channel::<projects::hooks::Done>();
             let inserted = self.loop_handle.insert_source(rx, |event, _, state| {
