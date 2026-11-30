@@ -724,8 +724,7 @@ impl Chrome {
                 // there, nothing under it is drawn.
                 Kind::Welcome => {
                     let welcome = view.welcome.take().map(|welcome| {
-                        let layout = welcome_layout(output, WelcomeParts::of(&welcome));
-                        drawn.welcome = Some(layout);
+                        drawn.welcome = Some(welcome::welcome_drawn(&welcome, output));
                         ((welcome, output, theme, scale), Point::from((0, 0)), output)
                     });
                     let layout = drawn.welcome.as_ref();
@@ -1524,6 +1523,26 @@ fn hit_rects(drawn: &Drawn, output: Size<i32, Logical>, footer_h: i32) -> (Vec<R
     if let Some(layout) = &drawn.scrollback {
         rects.push(layout.list);
         rects.extend(layout.hints.iter().map(|(_, rect)| *rect));
+        rects.extend(layout.search.iter().copied());
+    }
+    if let Some(layout) = &drawn.welcome {
+        rects.extend(
+            layout
+                .rows
+                .iter()
+                .chain([&layout.button])
+                .chain(&layout.spots),
+        );
+    }
+    if let Some(layout) = &drawn.project_menu {
+        rects.extend(layout.controls());
+    }
+    if let Some(help) = &drawn.help {
+        rects.extend(
+            (help.spots.iter())
+                .filter(|(hit, _)| *hit != HelpHit::Panel)
+                .map(|(_, r)| *r),
+        );
     }
     if let Some(layout) = &drawn.restart {
         rects.extend(layout.rows.iter().copied());

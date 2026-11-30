@@ -490,6 +490,96 @@ fn cases() -> Vec<Case> {
         ));
     }
 
+    // The welcome screen, its project menu, the key help, the scrollback.
+    for naming in [false, true] {
+        let mut v = welcome();
+        if naming {
+            v.naming = Some(crate::ui::text_field::TextField::from("aft").line());
+        }
+        let layout = welcome::welcome_drawn(&v, size);
+        let drawn = Drawn {
+            welcome: Some(layout.clone()),
+            ..Drawn::default()
+        };
+        let hit = move |p: Point<f64, Logical>| {
+            welcome_hint(&v, &layout, p).is_some()
+                || crate::projects::welcome::welcome_hit(&layout, p).is_some()
+        };
+        out.push(case(format!("welcome {naming}"), drawn, hit.clone(), hit));
+    }
+
+    for (name, v) in [("project menu", project_menu()), ("project form", form())] {
+        let layout = project_menu_layout(&v, size);
+        let (a, b, va, vb) = (layout.clone(), layout.clone(), v.clone(), v);
+        out.push(case(
+            name,
+            Drawn {
+                project_menu: Some(layout),
+                ..Drawn::default()
+            },
+            move |p| project_menu_hit(&va, &a, p).is_some_and(|h| h != MenuHit::Panel),
+            move |p| project_menu_hit(&vb, &b, p).is_some_and(MenuHit::is_control),
+        ));
+    }
+
+    for pinned in [false, true] {
+        let painter = Painter::new();
+        let help = help();
+        let layout = painter.help_layout_within(&help, (1500, 900).into(), pinned, 1.0);
+        let panel = help_rect(&layout, Rectangle::new((0, 0).into(), size));
+        let spots = painter.help_spots(&help, &layout, panel.loc, 1.0);
+        let drawn = HelpDrawn { panel, spots };
+        let (a, b) = (drawn.clone(), drawn.clone());
+        out.push(case(
+            format!("help {pinned}"),
+            Drawn {
+                help: Some(drawn),
+                ..Drawn::default()
+            },
+            move |p| a.hit(p).is_some_and(|h| h != HelpHit::Panel),
+            move |p| b.hit(p).is_some_and(|h| h != HelpHit::Panel),
+        ));
+    }
+
+    for open in [false, true] {
+        let v = ScrollbackView {
+            panel: Rectangle::new((100, 50).into(), (600, 400).into()),
+            title: "Scrollback · zsh".into(),
+            note: "500 lines".into(),
+            rows: Vec::new(),
+            first: 40,
+            part: 0.0,
+            overscroll: 0.0,
+            total: 500,
+            hints: vec![
+                ("Ctrl+C".into(), "copy".into()),
+                ("Esc".into(), "close".into()),
+            ],
+            hover: None,
+            search: open.then(|| SearchBar {
+                query: crate::ui::text_field::TextField::from("err").line(),
+                placeholder: "Find".into(),
+                count: "2 of 9".into(),
+                found: true,
+                focused: true,
+                whole: false,
+            }),
+            ticks: Vec::new(),
+            keys: Vec::new(),
+        };
+        let layout = scrollback::scrollback_drawn(&v);
+        let (a, b, va, vb) = (layout.clone(), layout.clone(), v.clone(), v);
+        out.push(case(
+            format!("scrollback {open}"),
+            Drawn {
+                scrollback: Some(layout),
+                ..Drawn::default()
+            },
+            move |p| scrollback_hit(&va, &a, p).is_some_and(|h| h != ScrollbackHit::Panel),
+            move |p| scrollback_hit(&vb, &b, p).is_some_and(ScrollbackHit::is_control),
+        ));
+    }
+
     out
 }
 

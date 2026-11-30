@@ -922,6 +922,14 @@ impl crate::overlay::Popup for ScrollbackPopup {
         g.scrollback_click(pos);
     }
 
+    /// Its key hints and its search's buttons.
+    fn control_at(&self, g: &crate::Gerdr, pos: Point<f64, Logical>) -> bool {
+        let (Some(view), Some(layout)) = (g.scrollback_view(), g.scrollback_drawn()) else {
+            return false;
+        };
+        chrome::scrollback_hit(&view, layout, pos).is_some_and(ScrollbackHit::is_control)
+    }
+
     fn text_cursor(&self, g: &crate::Gerdr, pos: Point<f64, Logical>) -> bool {
         g.on_scrollback_text(pos)
     }

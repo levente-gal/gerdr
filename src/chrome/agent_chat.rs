@@ -305,6 +305,20 @@ pub enum ChatHit {
     Hint(usize),
 }
 
+impl ChatHit {
+    /// Whether the pointer is a hand over it: not over the words, the reply
+    /// box, the card's field or the scrollbar.
+    pub fn is_control(self) -> bool {
+        !matches!(
+            self,
+            ChatHit::Item(_)
+                | ChatHit::Composer
+                | ChatHit::Scrollbar
+                | ChatHit::Card(CardHit::Other)
+        )
+    }
+}
+
 /// What is under the pointer on the card of an ask's questions.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CardHit {
