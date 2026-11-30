@@ -181,6 +181,9 @@ pub struct PaneChat {
     pub picked: Option<usize>,
     /// How far down the list is scrolled, in logical pixels.
     pub top: f64,
+    /// How far the bar of the user's words has slid up out of sight
+    /// (`chrome::ChatView::pin_hid`).
+    pub pin_hid: i32,
     /// The list follows new items while it is at the bottom.
     pub stick: bool,
     /// Its transcript holds more before what was read.

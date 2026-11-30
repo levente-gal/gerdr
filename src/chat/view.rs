@@ -1355,6 +1355,18 @@ fn follow_plan<'a>(
     (follow, stop)
 }
 
+/// How far the bar of the user's words has slid out of sight, from `hid`,
+/// once the list scrolled `moved` down: down slides it away, up brings it
+/// back from all of it shown (`full`), so it starts coming back at once.
+fn pin_slid(hid: i32, moved: f64, full: impl FnOnce() -> i32) -> i32 {
+    let moved = moved.round() as i32;
+    match moved {
+        0 => hid,
+        m if m > 0 => hid.saturating_add(m).min(1 << 20),
+        m => (hid.min(full()) + m).max(0),
+    }
+}
+
 /// Where a chat stands: its first item, that item's row's top in its list,
 /// and how far the list is scrolled.
 struct Place {
@@ -3209,6 +3221,7 @@ impl Gerdr {
                     unfolded: chat.unfolded.clone(),
                     picked: chat.picked,
                     top: chat.top,
+                    pin_hid: chat.pin_hid,
                     focus: chat.focus,
                     focused: focused == Some(id),
                     draft: chat.draft.line(),
@@ -3699,7 +3712,11 @@ impl Gerdr {
             if !moving && b.max > 0.0 && scroll.pos() >= b.max - 0.5 {
                 chat.stick = true;
             }
+            let was = chat.top;
             chat.top = scroll.pos().clamp(0.0, b.max);
+            chat.pin_hid = pin_slid(chat.pin_hid, chat.top - was, || {
+                chrome::chat_pin_full(&view)
+            });
             // Scrolled up to the first message read: read the ones before.
             if !chat.stick && chat.top < 1.0 && chat.earlier && !chat.reading_earlier {
                 at_top.push(pane_id);
@@ -3810,6 +3827,16 @@ impl crate::overlay::Popup for ChatPopup {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_bar_of_the_users_words_slides_away_down_and_back_up() {
+        let full = || 40;
+        assert_eq!(pin_slid(0, 15.0, full), 15);
+        assert_eq!(pin_slid(15, 0.0, full), 15);
+        // Far down, then up: it starts coming back at once.
+        assert_eq!(pin_slid(900, -10.0, full), 30);
+        assert_eq!(pin_slid(30, -100.0, full), 0);
+    }
 
     #[test]
     fn a_panel_over_a_chat_hides_it_but_toasts_and_help_dont() {

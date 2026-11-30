@@ -1511,6 +1511,11 @@ function endButton() {
 let saids = [];
 let saidKey = "";
 const saidEl = document.getElementById("said");
+const saidWords = saidEl.querySelector("span");
+// How far #said has slid up under the head, and where the page was last:
+// scrolling down slides it away, scrolling up brings it back.
+let saidHid = 0;
+let saidY = window.scrollY;
 const headEl = document.querySelector("header");
 
 // Each of `said` (what the transcript says the user wrote) is found by its
@@ -1553,13 +1558,23 @@ function saidBar(below) {
     }
   }
   saidEl.said = last;
+  const moved = window.scrollY - saidY;
+  saidY = window.scrollY;
   if (last) {
     saidEl.style.top = `${head}px`;
-    if (saidEl.textContent !== last.text) saidEl.textContent = last.text;
+    if (saidWords.textContent !== last.text) saidWords.textContent = last.text;
     saidEl.hidden = false;
   }
-  // Not over the user's next words, starting under it.
-  saidEl.hidden = !last || (next !== null && next < saidEl.getBoundingClientRect().bottom);
+  // Up, it comes back from all of it shown, so at once.
+  const full = last ? saidEl.offsetHeight : 0;
+  saidHid = moved > 0 ? Math.min(1e6, saidHid + moved) : Math.max(0, Math.min(full, saidHid) + moved);
+  if (last) {
+    saidEl.style.transform = `translateY(${-saidHid}px)`;
+    saidEl.style.clipPath = `inset(${saidHid}px 0 0 0)`;
+  }
+  // Not over the user's next words, starting under it; nor slid all away.
+  const bottom = saidEl.getBoundingClientRect().bottom;
+  saidEl.hidden = !last || (next !== null && next < bottom) || bottom <= head;
 }
 saidEl.addEventListener("click", () => {
   const s = saidEl.said;
