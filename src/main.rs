@@ -1667,8 +1667,7 @@ impl Gerdr {
     pub fn divider_at(&self, pos: Point<f64, Logical>) -> Option<Drag> {
         // Over the repositories panel only its own line between the tree
         // and the detail, and the gap beside its preview.
-        if let Some(view) = self.repos_view().filter(|_| self.repos.is_open()) {
-            let layout = chrome::repos_layout(&view, self.repos_rect());
+        if let Some(layout) = self.repos_drawn().filter(|_| self.repos.is_open()) {
             let on = layout.splitter.to_f64().contains(pos)
                 && layout.sheet.is_none()
                 && layout.branch_menu.is_none()
@@ -1745,7 +1744,9 @@ impl Gerdr {
     pub fn reorder_to(&mut self, what: Reorderable, pos: Point<f64, Logical>) {
         match what {
             Reorderable::Workspace => {
-                let layout = self.sidebar_layout();
+                let Some(layout) = self.sidebar_drawn() else {
+                    return;
+                };
                 let to = chrome::workspace_slot(&layout.blocks, self.active_workspace, pos.y);
                 let to = self.kept_slot(self.active_workspace, to);
                 move_item(&mut self.workspaces, &mut self.active_workspace, to);
@@ -7880,6 +7881,10 @@ fn register_sources(
                     bench.frame(frame, Instant::now());
                 }
 
+                // Under a still pointer, what it is over may have moved.
+                if state.chrome.take_drawn_changed() {
+                    state.rehover();
+                }
                 let elapsed = state.start_time.elapsed();
                 for window in state.space.elements() {
                     window.send_frame(&output, elapsed, Some(Duration::ZERO), |_, _| {

@@ -681,8 +681,7 @@ impl Gerdr {
         if self.overlays.context_menu.is_some() || self.grabbing_overlay().is_some() {
             return None;
         }
-        let view = self.doc_tab_view()?;
-        let layout = chrome::repos_layout(&view, self.review_area());
+        let layout = self.chrome.drawn().doc.as_ref()?;
         if layout.sheet.is_some() {
             return None;
         }
@@ -968,7 +967,6 @@ impl Gerdr {
     }
 }
 
-
 /// Its glue to the popup router (see `crate::overlay::Popup`).
 pub(crate) struct DocPopup;
 
@@ -1035,8 +1033,11 @@ impl crate::overlay::Popup for DocPopup {
     }
 
     fn field_spot(&self, g: &crate::Gerdr) -> Option<crate::chrome::FieldSpot> {
-        let view = g.repos_view()?;
-        Some(crate::chrome::repos_field(&view, g.repos_rect(), g.scale()))
+        Some(crate::chrome::repos_field(
+            &g.repos_view()?,
+            g.repos_drawn()?,
+            g.scale(),
+        ))
     }
 
     /// The tab holds its own search.

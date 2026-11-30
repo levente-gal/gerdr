@@ -1199,10 +1199,16 @@ impl WorktreeDiff {
                     None => Ok(()),
                 };
                 if self.only_read() {
-                    return Permits { open, ..only(self.read_only_notice()) };
+                    return Permits {
+                        open,
+                        ..only(self.read_only_notice())
+                    };
                 }
                 if doc.closed() {
-                    return Permits { open, ..only(doc.why_closed()) };
+                    return Permits {
+                        open,
+                        ..only(doc.why_closed())
+                    };
                 }
                 // A file under review shows as all added: nothing to
                 // restore. It is edited while its agent isn't writing it.
@@ -1399,8 +1405,8 @@ impl WorktreeDiff {
             false => &[],
         };
         // A file with a Preview: its page's own keys there (`doc_tab::page_key`).
-        let preview = (self.doc())
-            .is_some_and(|d| DocMode::choices(d.file).contains(&DocMode::Preview));
+        let preview =
+            (self.doc()).is_some_and(|d| DocMode::choices(d.file).contains(&DocMode::Preview));
         let page: &[(&str, &str)] = match preview {
             true => &[
                 (
@@ -1488,13 +1494,7 @@ impl WorktreeDiff {
     /// The diff's sections: the worktree, or a feature's repositories.
     fn sections(&self) -> Vec<Section<'_>> {
         let branch = self.branch.as_deref();
-        sections(
-            &self.root,
-            &self.label,
-            branch,
-            &self.since,
-            self.feature(),
-        )
+        sections(&self.root, &self.label, branch, &self.since, self.feature())
     }
 
     /// Over the diff, before its counts: what it is against.
@@ -2294,8 +2294,7 @@ impl WorktreeDiff {
     /// feature's repositories, each in a worktree of its own.
     pub fn shows(&self, path: &Path) -> bool {
         self.is(path)
-            || (self.feature())
-                .is_some_and(|fe| fe.repos.iter().any(|repo| repo.root == path))
+            || (self.feature()).is_some_and(|fe| fe.repos.iter().any(|repo| repo.root == path))
     }
 }
 
@@ -2999,8 +2998,7 @@ impl crate::Gerdr {
     pub(crate) fn worktree_diff_scroll(&mut self, motion: Motion) {
         let now = Instant::now();
         let env = self.worktree_env();
-        let over_tree = (self.repos_view())
-            .map(|view| crate::chrome::repos_layout(&view, self.repos_rect()))
+        let over_tree = (self.repos_drawn())
             .is_some_and(|layout| layout.tree.to_f64().contains(self.mouse.pos));
         if let Some(wd) = self.wd_mut() {
             match over_tree {
@@ -4657,10 +4655,12 @@ pub(crate) mod tests {
         let lines = wd.help_lines();
         assert_eq!(lines[0].1, "back to the feature");
         assert!(
-            lines.iter().all(|(key, what, _)| !what.contains("comment on")
-                && !what.contains("in a comment")
-                && key != APPROVE_KEY
-                && key != SEND_BACK_KEY),
+            lines
+                .iter()
+                .all(|(key, what, _)| !what.contains("comment on")
+                    && !what.contains("in a comment")
+                    && key != APPROVE_KEY
+                    && key != SEND_BACK_KEY),
             "{lines:?}"
         );
         assert_eq!(key(&mut wd, Keysym::Escape), Some(Done::Close));
@@ -4747,7 +4747,11 @@ pub(crate) mod tests {
                     open: ok,
                 },
             ),
-            ("approved file", closed_doc(Standing::Approved), only(APPROVED_FILE)),
+            (
+                "approved file",
+                closed_doc(Standing::Approved),
+                only(APPROVED_FILE),
+            ),
             ("evidence", evidence(), only(EVIDENCE_READ_ONLY)),
             (
                 "chat's plan",

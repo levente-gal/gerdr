@@ -25,6 +25,7 @@ mod consts;
 mod criteria_strip;
 mod doc_layout;
 mod doc_page;
+mod drawn;
 mod drop;
 mod features;
 mod finding_dialog;
@@ -86,6 +87,7 @@ pub use confirm::*;
 pub use consts::*;
 pub use criteria_strip::*;
 pub use doc_page::*;
+pub use drawn::Drawn;
 pub use drop::*;
 pub use features::*;
 pub use finding_dialog::*;
@@ -288,6 +290,10 @@ pub struct Chrome {
     /// Where the toasts stacked up in the last frame that had any: what a
     /// pointer over them hits (see `Gerdr::toast_rect`).
     toast_area: Option<Rect>,
+    /// What the last frame drew where, for input (see `Drawn`), and
+    /// whether it differs from the frame before.
+    drawn: Drawn,
+    drawn_changed: bool,
     /// The blinking dot of what runs, composed over every surface showing
     /// one (see `badge`).
     blink_dot: Cached<(Theme, f64)>,
@@ -373,6 +379,8 @@ impl Chrome {
             chat_spinner: Default::default(),
             chat_clocks: Vec::new(),
             toast_area: None,
+            drawn: Drawn::default(),
+            drawn_changed: false,
             blink_dot: Cached::default(),
             pane_bars: Vec::new(),
             unzoom: Cached::default(),
@@ -381,6 +389,17 @@ impl Chrome {
             pane_drop: Cached::default(),
             hits: Cached::default(),
         }
+    }
+
+    /// What the last frame drew where.
+    pub fn drawn(&self) -> &Drawn {
+        &self.drawn
+    }
+
+    /// Whether the last frame drew anything somewhere else than the one
+    /// before; asked once, after each frame.
+    pub fn take_drawn_changed(&mut self) -> bool {
+        std::mem::take(&mut self.drawn_changed)
     }
 
     /// Where the toasts stacked up in the last frame, if it had any.
@@ -430,10 +449,21 @@ impl Chrome {
         (phase(self.epoch, SPINNER_PERIOD, now) * SPINNER_STEPS as f32) as u32 % SPINNER_STEPS
     }
 
-    pub fn elements(
+    /// The frame's elements for `view`, keeping what it drew where (see
+    /// `drawn`).
+    pub fn elements(&mut self, renderer: &mut GlesRenderer, view: ChromeView) -> Vec<ChromeElement> {
+        let mut drawn = Drawn::default();
+        let elements = self.elements_into(renderer, view, &mut drawn);
+        self.drawn_changed |= drawn != self.drawn;
+        self.drawn = drawn;
+        elements
+    }
+
+    fn elements_into(
         &mut self,
         renderer: &mut GlesRenderer,
         mut view: ChromeView,
+        drawn: &mut Drawn,
     ) -> Vec<ChromeElement> {
         let now = view.now;
         let scale = view.scale;
@@ -675,15 +705,19 @@ impl Chrome {
                 // there, nothing under it is drawn.
                 Kind::Welcome => {
                     let welcome = view.welcome.take().map(|welcome| {
+                        let layout = welcome_layout(output, WelcomeParts::of(&welcome));
+                        drawn.welcome = Some(layout);
                         ((welcome, output, theme, scale), Point::from((0, 0)), output)
                     });
+                    let layout = drawn.welcome.as_ref();
                     let welcome_part = self.welcome.part_over(
                         welcome,
                         now,
                         SLOW,
                         false,
                         |(welcome, output, ..)| {
-                            painter.welcome(welcome, *output, scale, theme.palette())
+                            let layout = layout.expect("laid out with its view");
+                            painter.welcome_in(welcome, *output, layout, scale, theme.palette())
                         },
                     );
                     let covered = welcome_part.as_ref().is_some_and(|part| part.alpha >= 1.0);
@@ -767,6 +801,7 @@ impl Chrome {
                         now,
                         painter,
                     ));
+                    drawn.doc = self.doc.drawn.clone();
                     if let Some(page) = page.filter(|v| v.rect.size.w > 0 && v.rect.size.h > 0) {
                         let rect = page.rect;
                         let buffer = (self.doc_page).get((page, theme, scale), |(v, ..)| {
@@ -789,6 +824,7 @@ impl Chrome {
                         now,
                         painter,
                     );
+                    drawn.repos = self.repos.drawn.clone();
                     let alpha = shown.iter().map(|part| part.alpha).fold(0.0, f32::max);
                     parts.extend(shown);
                     if popup && alpha > 0.0 {
@@ -1016,6 +1052,7 @@ impl Chrome {
             painter,
             Some((dot, blink)),
         ));
+        drawn.sidebar = self.sidebar.drawn.clone();
         push_dots(&mut parts, dot, strip_dots, blink);
         parts.push(Part::new(
             strip,

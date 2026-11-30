@@ -1312,7 +1312,9 @@ impl crate::overlay::Popup for FeaturesPopup {
         typed: smithay::input::keyboard::Keysym,
     ) -> Option<crate::overlay::Later> {
         let outcome = g.feature_panel_key(mods, sym, typed)?;
-        Some(crate::overlay::later(move |g| g.apply_feature_panel(outcome)))
+        Some(crate::overlay::later(move |g| {
+            g.apply_feature_panel(outcome)
+        }))
     }
 
     /// Code review's diff, its search while it has the keys; else a
@@ -1322,7 +1324,7 @@ impl crate::overlay::Popup for FeaturesPopup {
         let scale = g.scale();
         if (g.inline_wd()).is_some_and(|wd| wd.diff.search_focused()) {
             let view = g.repos_view()?;
-            return Some(crate::chrome::repos_field(&view, g.repos_rect(), scale));
+            return Some(crate::chrome::repos_field(&view, g.repos_drawn()?, scale));
         }
         let panel = g.features.panel.as_ref()?;
         let typing = (panel.search.as_ref()).is_some_and(|s| s.typing);

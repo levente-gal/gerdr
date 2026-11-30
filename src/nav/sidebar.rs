@@ -181,7 +181,14 @@ fn workspace_tooltip(ws: &WorkspaceView, anchor: Rect, venv: Option<&VenvSetting
 }
 
 impl Gerdr {
-    /// Where the sidebar's parts sit, at the configured density.
+    /// The sidebar as the last frame drew it, scrolled as the pointer
+    /// meets it: what a press or the pointer is on.
+    pub(crate) fn sidebar_drawn(&self) -> Option<&SidebarLayout> {
+        self.chrome.drawn().sidebar.as_ref()
+    }
+
+    /// Where the sidebar's parts sit, at the configured density, as the
+    /// next frame will draw them: for scrolling, before it is drawn.
     pub(crate) fn sidebar_layout(&self) -> SidebarLayout {
         let agents = self.agent_views();
         let workspaces: Vec<_> = self
@@ -555,9 +562,11 @@ impl Gerdr {
         if self.overlay_at(pos).is_some() || self.on_footer(pos) {
             return (None, None);
         }
-        let layout = self.sidebar_layout();
-        let hit = self.sidebar_hit(&layout, pos);
-        (hit, self.strip_bridge(&layout, pos))
+        let Some(layout) = self.sidebar_drawn() else {
+            return (None, None);
+        };
+        let hit = self.sidebar_hit(layout, pos);
+        (hit, self.strip_bridge(layout, pos))
     }
 
     /// The workspace whose open strip of agents `pos` is on the way to
@@ -637,7 +646,9 @@ impl Gerdr {
     /// is shown at once).
     pub(crate) fn sidebar_press(&mut self, x: i32, y: i32, button: u32) {
         let pos = Point::from((x as f64 + 0.5, y as f64 + 0.5));
-        let layout = self.sidebar_layout();
+        let Some(layout) = self.sidebar_drawn().cloned() else {
+            return;
+        };
         let Some(hit) = layout.hit(pos) else {
             return;
         };
@@ -1179,10 +1190,10 @@ impl Gerdr {
     /// the "+", what to add; for a workspace row, what to do with the
     /// workspace; for an agent card, with the agent.
     pub(crate) fn sidebar_menu(&self, pos: Point<f64, Logical>) -> Option<MenuSpec> {
-        let layout = self.sidebar_layout();
+        let layout = self.sidebar_drawn()?;
         let at = Rect::new((pos.x as i32, pos.y as i32).into(), (0, 0).into());
         match layout.hit(pos)? {
-            SidebarHit::Plus => Some(self.key_state.sidebar_plus_menu(&layout)),
+            SidebarHit::Plus => Some(self.key_state.sidebar_plus_menu(layout)),
             SidebarHit::Header => Some(MenuSpec {
                 anchor: at,
                 items: vec![

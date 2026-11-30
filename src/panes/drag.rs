@@ -96,7 +96,7 @@ impl Gerdr {
             if pos.y < chrome::BAR_HEIGHT as f64 {
                 return None;
             }
-            let layout = self.sidebar_layout();
+            let layout = self.sidebar_drawn()?;
             let w = layout
                 .blocks
                 .iter()
@@ -155,7 +155,7 @@ impl Gerdr {
             PaneDrop::Swap(t) => target(t),
             PaneDrop::Tab(t) => in_strip(|layout, t| layout.tabs.get(t).copied(), t),
             PaneDrop::NewTab => in_strip(|layout, _| Some(layout.plus), 0),
-            PaneDrop::Workspace(w) => self.sidebar_layout().rows.get(w).map(|row| row.rect),
+            PaneDrop::Workspace(w) => self.sidebar_drawn()?.rows.get(w).map(|row| row.rect),
         }
     }
 

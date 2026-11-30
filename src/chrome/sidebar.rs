@@ -1398,6 +1398,7 @@ impl RowLayout {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SidebarLayout {
     /// The project's name, opening the project menu: the pill at the left
     /// of the header, exactly as it lights up.
@@ -4176,6 +4177,9 @@ pub(super) struct SidebarLayers {
     stage_dot: super::Cached<(super::Theme, f64)>,
     /// The band (one size fits all the cards).
     pulse: super::Cached<(Size<i32, Logical>, super::Theme, f64)>,
+    /// Where the last `parts` put the sidebar's parts, scrolled as the
+    /// pointer meets them (see `SidebarLayout::scrolled_over`).
+    pub(super) drawn: Option<SidebarLayout>,
     /// How many times the frame was drawn, for tests.
     #[cfg(test)]
     frames: usize,
@@ -4206,6 +4210,7 @@ impl SidebarLayers {
                 features_waiting(&sidebar.workspaces, &sidebar.features),
                 width,
             );
+        self.drawn = Some(layout.clone().scrolled_over(state.scroll, state.over, output.h));
         let max = layout.max_scroll(output.h);
         let scroll = state.scroll.clamp(0.0, max as f64);
         // How far the rows go down from where the layout has them.

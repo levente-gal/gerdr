@@ -1291,7 +1291,9 @@ impl Gerdr {
         if self.doc_page_click(pos) {
             return;
         }
-        let layout = chrome::repos_layout(&view, self.repos_rect());
+        let Some(layout) = self.repos_drawn().cloned() else {
+            return;
+        };
         let Some(hit) = chrome::repos_hit(&layout, pos) else {
             return self.close_repos();
         };
@@ -1319,7 +1321,7 @@ impl Gerdr {
             _ => {}
         }
         // A press on a line puts the caret on the char there.
-        let at = chrome::repos_diff_char(&view, self.repos_rect(), pos);
+        let at = chrome::repos_diff_char(&view, &layout, pos);
         if let Some(panel) = self.repos.panel.as_mut() {
             panel.diff.pointer_char = at;
         }
@@ -1419,8 +1421,9 @@ impl Gerdr {
         let Some(view) = self.repos_view() else {
             return;
         };
-        let output = self.repos_rect();
-        let layout = chrome::repos_layout(&view, output);
+        let Some(layout) = self.repos_drawn().cloned() else {
+            return;
+        };
         let Some(hit) = chrome::repos_hit(&layout, pos) else {
             return;
         };
@@ -1446,10 +1449,6 @@ impl Gerdr {
             self.repos_hit(ReposHit::Line(i), false);
         }
         // The actions for what is selected now.
-        let Some(view) = self.repos_view() else {
-            return;
-        };
-        let layout = chrome::repos_layout(&view, output);
         let anchor = line.and_then(|i| layout.lines.get(i)).map_or_else(
             || chrome::Rect::new((pos.x as i32, pos.y as i32).into(), (1, 1).into()),
             |(rect, ..)| *rect,
@@ -1544,8 +1543,8 @@ impl Gerdr {
     /// with them. Whether it scrolls.
     pub fn repos_drag_edge_tick(&mut self, now: std::time::Instant) -> bool {
         let edge = match self.mouse.repos_rows_drag || self.mouse.repos_editor_drag {
-            true => self.repos_view().map_or(0.0, |view| {
-                let list = chrome::repos_layout(&view, self.repos_rect()).detail_list;
+            true => self.repos_drawn().map_or(0.0, |layout| {
+                let list = layout.detail_list;
                 let (top, bottom) = (list.loc.y as f64, (list.loc.y + list.size.h) as f64);
                 match self.mouse.pos.y {
                     y if y < top => y - top,
@@ -1574,14 +1573,16 @@ impl Gerdr {
             self.mouse.repos_editor_drag = false;
             return;
         };
+        let Some(layout) = self.repos_drawn().cloned() else {
+            return;
+        };
         let editor = match self.mouse.repos_editor_drag {
-            true => match chrome::repos_editor_char(&view, self.repos_rect(), pos) {
+            true => match chrome::repos_editor_char(&view, &layout, pos) {
                 Some(at) => Some(at),
                 None => return,
             },
             false => None,
         };
-        let layout = chrome::repos_layout(&view, self.repos_rect());
         // The row under the pointer, within the rows' list only.
         let list = layout.detail_list;
         let inside = (list.loc.y as f64..(list.loc.y + list.size.h) as f64).contains(&pos.y);
@@ -1699,7 +1700,7 @@ impl Gerdr {
             return tip;
         }
         let view = self.repos_view()?;
-        let size = self.repos_rect();
+        let layout = self.repos_drawn()?.clone();
         if self.on_inline_review()
             && let Some(panel) = self.features.panel.as_mut()
         {
@@ -1710,7 +1711,6 @@ impl Gerdr {
                 wd.hover = None;
                 return None;
             }
-            let layout = chrome::repos_layout(&view, size);
             let hit = chrome::repos_hit(&layout, pos);
             wd.hover = hit;
             return match hit? {
@@ -1727,7 +1727,6 @@ impl Gerdr {
             panel.hover = None;
             return None;
         }
-        let layout = chrome::repos_layout(&view, self.repos_rect());
         let hit = chrome::repos_hit(&layout, pos);
         if let Some(panel) = self.repos.panel.as_mut() {
             panel.hover = hit;
@@ -1847,10 +1846,9 @@ impl Gerdr {
             return self.worktree_diff_scroll(motion);
         }
         let now = std::time::Instant::now();
-        let Some(view) = self.repos_view() else {
+        let Some(layout) = self.repos_drawn().cloned() else {
             return;
         };
-        let layout = chrome::repos_layout(&view, self.repos_rect());
         let pos = self.pointer().current_location();
         let over_detail = layout.detail.to_f64().contains(pos);
         let over_menu = layout
@@ -1976,6 +1974,16 @@ impl Gerdr {
             panel.hover = None;
         }
         moving
+    }
+
+    /// The panel as the last frame drew it: open, else the review laid
+    /// flat into its tab (see `repos_rect`).
+    pub(crate) fn repos_drawn(&self) -> Option<&chrome::ReposLayout> {
+        let drawn = self.chrome.drawn();
+        match self.repos.is_open() {
+            true => drawn.repos.as_ref(),
+            false => drawn.doc.as_ref().filter(|_| self.wd().is_some()),
+        }
     }
 
     /// What the panel shows, while it is open.
@@ -3358,8 +3366,7 @@ impl Gerdr {
     /// or a file's tab, which shows it laid flat).
     pub(crate) fn repos_control_at(&self, pos: Point<f64, Logical>) -> bool {
         let on = |rect: &chrome::Rect| rect.to_f64().contains(pos);
-        self.repos_view().is_some_and(|view| {
-            let layout = chrome::repos_layout(&view, self.repos_rect());
+        self.repos_drawn().is_some_and(|layout| {
             let mut controls = layout
                 .lines
                 .iter()
@@ -3408,7 +3415,11 @@ impl crate::overlay::Popup for ReposPopup {
         g.repos_control_at(pos)
     }
 
-    fn hover(&self, g: &mut Gerdr, pos: Point<f64, Logical>) -> Option<crate::ui::tooltip::Tooltip> {
+    fn hover(
+        &self,
+        g: &mut Gerdr,
+        pos: Point<f64, Logical>,
+    ) -> Option<crate::ui::tooltip::Tooltip> {
         g.repos_hover(pos)
     }
 
@@ -3434,7 +3445,11 @@ impl crate::overlay::Popup for ReposPopup {
     }
 
     fn field_spot(&self, g: &Gerdr) -> Option<chrome::FieldSpot> {
-        Some(chrome::repos_field(&g.repos_view()?, g.repos_rect(), g.scale()))
+        Some(chrome::repos_field(
+            &g.repos_view()?,
+            g.repos_drawn()?,
+            g.scale(),
+        ))
     }
 
     fn field_mut<'g>(&self, g: &'g mut Gerdr) -> Option<&'g mut crate::ui::text_field::TextField> {

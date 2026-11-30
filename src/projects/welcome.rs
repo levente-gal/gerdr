@@ -522,7 +522,7 @@ impl Gerdr {
     /// A left click while the welcome screen is shown; `false` if it isn't.
     pub fn welcome_click(&mut self, pos: Point<f64, Logical>) -> bool {
         let page = self.welcome_page();
-        let size = self.output_size();
+        let layout = self.welcome_drawn().cloned();
         // A key hint: its key, pressed.
         match self.welcome_hint(pos) {
             Some((WelcomeHit::Hint(i), view)) => {
@@ -547,7 +547,7 @@ impl Gerdr {
             return false;
         };
         welcome.confirm_forget = None;
-        let outcome = match welcome_hit(welcome, size, page, pos) {
+        let outcome = match layout.and_then(|layout| welcome_hit(&layout, pos)) {
             Some(WelcomeHit::Row(row)) => {
                 welcome.select_row(row, page);
                 welcome
@@ -574,17 +574,16 @@ impl Gerdr {
     /// view it is in.
     fn welcome_hint(&self, pos: Point<f64, Logical>) -> Option<(WelcomeHit, WelcomeView)> {
         let view = self.welcome_view()?;
-        let hit = chrome::welcome_hint(&view, self.output_size(), pos)?;
+        let hit = chrome::welcome_hint(&view, self.welcome_drawn()?, pos)?;
         Some((hit, view))
     }
 
     /// The pointer moved while the welcome screen is shown.
     pub fn welcome_hover(&mut self, pos: Point<f64, Logical>) -> Option<Tooltip> {
-        let page = self.welcome_page();
-        let size = self.output_size();
+        let layout = self.welcome_drawn()?.clone();
         let hint = self.welcome_hint(pos).map(|(hit, _)| hit);
         let welcome = self.overlays.welcome.as_mut()?;
-        let hit = hint.or_else(|| welcome_hit(welcome, size, page, pos));
+        let hit = hint.or_else(|| welcome_hit(&layout, pos));
         welcome.set_hover(hit, Instant::now());
         // A project's mark says whether it runs.
         let Some(WelcomeHit::Row(i)) = hit else {
@@ -594,7 +593,6 @@ impl Gerdr {
         if view.confirm_forget == Some(i) {
             return None;
         }
-        let layout = chrome::welcome_layout(size, chrome::WelcomeParts::of(&view));
         let mark = chrome::welcome_mark(*layout.rows.get(i)?);
         let running = view.rows.get(i)?.running;
         mark.to_f64()
@@ -646,8 +644,7 @@ impl Gerdr {
     /// The welcome screen's scrollbar, while not all its projects show.
     pub(crate) fn welcome_thumb(&self) -> Option<chrome::Thumb> {
         let view = self.welcome_view()?;
-        let layout = chrome::welcome_layout(self.output_size(), chrome::WelcomeParts::of(&view));
-        chrome::welcome_thumb(&view, &layout)
+        chrome::welcome_thumb(&view, self.welcome_drawn()?)
     }
 
     /// Scroll the welcome screen's projects so the first shown is `at`
@@ -660,24 +657,20 @@ impl Gerdr {
         }
     }
 
+    /// The welcome screen as the last frame drew it, while it shows.
+    fn welcome_drawn(&self) -> Option<&chrome::WelcomeLayout> {
+        let drawn = self.chrome.drawn().welcome.as_ref();
+        drawn.filter(|_| self.overlays.welcome.is_some())
+    }
+
     fn welcome_page(&self) -> usize {
         chrome::welcome_page(self.output_size())
     }
 }
 
-/// What `pos` (output coordinates) is over on the welcome screen.
-fn welcome_hit(
-    welcome: &Welcome,
-    size: smithay::utils::Size<i32, Logical>,
-    page: usize,
-    pos: Point<f64, Logical>,
-) -> Option<WelcomeHit> {
-    let parts = chrome::WelcomeParts {
-        rows: welcome.shown(page).len(),
-        naming: welcome.naming.is_some(),
-        note: welcome.herdr_missing,
-    };
-    let layout = chrome::welcome_layout(size, parts);
+/// What `pos` (output coordinates) is over on the welcome screen, as
+/// `layout` drew it.
+fn welcome_hit(layout: &chrome::WelcomeLayout, pos: Point<f64, Logical>) -> Option<WelcomeHit> {
     if let Some(row) = layout.rows.iter().position(|r| r.to_f64().contains(pos)) {
         return Some(WelcomeHit::Row(row));
     }
@@ -723,12 +716,7 @@ impl crate::overlay::Popup for WelcomePopup {
         let Some(motion) = motion else {
             return;
         };
-        let parts = chrome::WelcomeParts {
-            rows: 2,
-            ..chrome::WelcomeParts::default()
-        };
-        let layout = chrome::welcome_layout(g.output_size(), parts);
-        let rows = g.motion_rows(motion, crate::overlay::row_pitch(&layout.rows));
+        let rows = g.motion_rows(motion, chrome::welcome_row_pitch());
         if rows != 0 {
             g.welcome_scroll(rows);
         }
@@ -746,7 +734,7 @@ impl crate::overlay::Popup for WelcomePopup {
     }
 
     fn field_spot(&self, g: &Gerdr) -> Option<chrome::FieldSpot> {
-        chrome::welcome_field(&g.welcome_view()?, g.output_size(), g.scale())
+        chrome::welcome_field(&g.welcome_view()?, g.welcome_drawn()?, g.scale())
     }
 
     fn field_mut<'g>(&self, g: &'g mut Gerdr) -> Option<&'g mut TextField> {

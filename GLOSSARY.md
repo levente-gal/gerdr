@@ -72,5 +72,7 @@ _Avoid_: kind, mode.
 **Diff kind**: what a diff shows: a worktree's changes, a commit, a stage's file under review, or a feature's code review (`git::worktrees::diff::Kind`). Each kind says once what the diff permits: edits, restores, comments and opening in Zed, each allowed or refused with the words why (`diff_view::Permits`). Its keys, clicks, footer and F1 all read that answer.
 _Avoid_: diff mode (Preview, Review and Split are a file's modes), read-only diff.
 
+**Drawn**: what the last frame laid out where, per surface (`chrome::Drawn`). Input answers hits, hover, controls and fields from it, never from a layout of its own. See ADR 0007.
+
 **Popup**: anything gerdr stacks over the apps or in a tab, in `Overlay::ORDER`: the dialogs, the panels, the menu, the toasts, the help, the welcome screen, the feature panel and a file's tab, the criteria strip, a name being typed, a chat's reply box. Each is one module: its `Facts` and its glue to the router (`overlay::Popup`). See ADR 0005.
 _Avoid_: overlay for the idea (`Overlay` is only the enum), modal (a dialog is one class of popup).

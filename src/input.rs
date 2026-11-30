@@ -767,7 +767,7 @@ impl Gerdr {
             return regions;
         }
         if pos.x < self.sidebar_width as f64 {
-            regions.sidebar = Some(self.sidebar_layout());
+            regions.sidebar = self.sidebar_drawn().cloned();
         } else if pos.y < self.settings.tab_strip_height() as f64 {
             regions.strip = Some(self.tab_strip_view());
         }
@@ -799,7 +799,7 @@ impl Gerdr {
         if pos.x < self.sidebar_width as f64 {
             let hit = match &regions.sidebar {
                 Some(layout) => layout.hit(pos),
-                None => self.sidebar_layout().hit(pos),
+                None => self.sidebar_drawn().and_then(|layout| layout.hit(pos)),
             };
             return match hit {
                 Some(chrome::SidebarHit::Row(w) | chrome::SidebarHit::Name(w)) => {
@@ -888,45 +888,8 @@ impl Gerdr {
         if self.chats.text_drag.is_some() {
             self.chat_text_drag(pos);
         }
-        // The overlay on top at the pointer takes the hover from
-        // everything under it; its icons have tooltips of their own.
-        let at = self.overlay_at(pos);
-        let overlay_tip = at.and_then(|overlay| self.overlay_hover(overlay, pos));
-        // Nothing of the others stays lit (the toasts under the pointer
-        // wait there, the others go on).
-        self.unhover_others(at);
-        // The region under the pointer lights up, with nothing open
-        // over it, and may offer a tooltip. Its layout is worked
-        // out once for the event.
+        let (at, regions) = self.hover_at(pos);
         let covered = at.is_some();
-        self.hover.header = false;
-        let regions = self.regions_at(pos);
-        // The strip of agents closes off the sidebar (see
-        // `track_agent_strip`).
-        if covered || regions.sidebar.is_none() {
-            self.hover.strip = None;
-            self.hover.strip_due = None;
-        }
-        let on_footer = !covered && self.on_footer(pos);
-        if !on_footer {
-            self.footer_motion(None);
-        }
-        let tip = if covered {
-            overlay_tip
-        } else if on_footer {
-            self.footer_motion(Some(pos))
-        } else if let Some(layout) = &regions.sidebar {
-            self.sidebar_motion(layout, pos)
-        } else if let Some(view) = &regions.strip {
-            self.tab_strip_motion(view, pos)
-        } else {
-            self.pane_bar_motion(pos).or_else(|| self.chat_tip(pos))
-        };
-        // So do the buttons of a terminal pane's bar.
-        let free = !covered && self.mouse.drag.is_none() && self.mouse.reorder.is_none();
-        self.pane_bar_hover(free.then_some(pos));
-        let offered = free || covered;
-        self.offer_tooltip(tip.filter(|_| offered), Instant::now());
         let under = self.pointer_client(pos);
         // Over gerdr's chrome or a divider: gerdr's cursor shape, not a client's.
         if under.is_none() {
@@ -977,6 +940,59 @@ impl Gerdr {
             },
         );
         pointer.frame(self);
+    }
+
+    /// What is under a pointer at `pos` lights up, and offers its tooltip:
+    /// the overlay on top there, else the region. What it is over, for the
+    /// cursor.
+    fn hover_at(&mut self, pos: Point<f64, Logical>) -> (Option<crate::overlay::Overlay>, Regions) {
+        // The overlay on top at the pointer takes the hover from
+        // everything under it; its icons have tooltips of their own.
+        let at = self.overlay_at(pos);
+        let overlay_tip = at.and_then(|overlay| self.overlay_hover(overlay, pos));
+        // Nothing of the others stays lit (the toasts under the pointer
+        // wait there, the others go on).
+        self.unhover_others(at);
+        // The region under the pointer lights up, with nothing open
+        // over it, and may offer a tooltip. Its layout is worked
+        // out once for the event.
+        let covered = at.is_some();
+        self.hover.header = false;
+        let regions = self.regions_at(pos);
+        // The strip of agents closes off the sidebar (see
+        // `track_agent_strip`).
+        if covered || regions.sidebar.is_none() {
+            self.hover.strip = None;
+            self.hover.strip_due = None;
+        }
+        let on_footer = !covered && self.on_footer(pos);
+        if !on_footer {
+            self.footer_motion(None);
+        }
+        let tip = if covered {
+            overlay_tip
+        } else if on_footer {
+            self.footer_motion(Some(pos))
+        } else if let Some(layout) = &regions.sidebar {
+            self.sidebar_motion(layout, pos)
+        } else if let Some(view) = &regions.strip {
+            self.tab_strip_motion(view, pos)
+        } else {
+            self.pane_bar_motion(pos).or_else(|| self.chat_tip(pos))
+        };
+        // So do the buttons of a terminal pane's bar.
+        let free = !covered && self.mouse.drag.is_none() && self.mouse.reorder.is_none();
+        self.pane_bar_hover(free.then_some(pos));
+        let offered = free || covered;
+        self.offer_tooltip(tip.filter(|_| offered), Instant::now());
+        (at, regions)
+    }
+
+    /// A frame drew something somewhere else (see `Chrome::drawn`): what
+    /// the still pointer is over is found again, with its tooltip, as a
+    /// move there would.
+    pub fn rehover(&mut self) {
+        self.hover_at(self.mouse.pos);
     }
 
     /// Re-run pointer focus after the windows under the cursor changed.

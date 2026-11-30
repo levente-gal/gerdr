@@ -63,7 +63,7 @@ impl Gerdr {
         match bar {
             Bar::Welcome => self.welcome_thumb(),
             Bar::Sidebar => chrome::sidebar_thumb(
-                &self.sidebar_layout(),
+                self.sidebar_drawn()?,
                 self.sidebar_width,
                 size,
                 self.sidebar_scroll.pos(),
@@ -100,7 +100,7 @@ impl Gerdr {
             }
             Bar::ReposTree | Bar::ReposDetail => {
                 let view = self.repos_view()?;
-                let layout = chrome::repos_layout(&view, self.repos_rect());
+                let layout = self.repos_drawn()?;
                 // The sheet and the branch menu are over them.
                 if layout.sheet.is_some() || layout.branch_menu.is_some() {
                     return None;

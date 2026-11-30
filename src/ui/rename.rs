@@ -103,7 +103,7 @@ impl Gerdr {
             }
             RenameTarget::Tab(..) => None,
             RenameTarget::Workspace(w) => {
-                let area = self.sidebar_layout().rows.get(w)?.rename_field();
+                let area = self.sidebar_drawn()?.rows.get(w)?.rename_field();
                 Some(chrome::sidebar_rename_field(
                     area,
                     &rename.field.line(),

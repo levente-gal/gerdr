@@ -2924,18 +2924,17 @@ pub fn repos_hit(layout: &ReposLayout, pos: Point<f64, Logical>) -> Option<Repos
 /// its text at `pos`, in `panel`, if `pos` is on one.
 pub fn repos_diff_char(
     view: &ReposView,
-    panel: Rect,
+    layout: &ReposLayout,
     pos: Point<f64, Logical>,
 ) -> Option<(usize, usize)> {
-    let layout = repos_layout(view, panel);
-    let Some(ReposHit::DiffRow(i)) = repos_hit(&layout, pos) else {
+    let Some(ReposHit::DiffRow(i)) = repos_hit(layout, pos) else {
         return None;
     };
     let x0 = layout.detail_rows.get(i)?.loc.x + DIFF_INSET;
     let advance = measure_mono("0", code_font_size()).filter(|a| *a > 0.0)? as f64;
     let start = match view.detail.rows.get(i)? {
         DetailRow::Line(_) => x0 + gutter_width(view.detail.gutter, view.detail.plain),
-        DetailRow::Editor { .. } => return editor_char(view, &layout, i, pos.x),
+        DetailRow::Editor { .. } => return editor_char(view, layout, i, pos.x),
         _ => return None,
     };
     let x = pos.x - start as f64;
@@ -2954,10 +2953,9 @@ pub fn repos_diff_char(
 /// outside a finding's card.
 pub fn repos_editor_char(
     view: &ReposView,
-    panel: Rect,
+    layout: &ReposLayout,
     pos: Point<f64, Logical>,
 ) -> Option<(Option<usize>, usize)> {
-    let layout = repos_layout(view, panel);
     let rows = (layout.detail_rows.iter().enumerate())
         .filter(|&(i, _)| matches!(view.detail.rows.get(i), Some(DetailRow::Editor { .. })));
     let mut nearest = None;
@@ -2994,8 +2992,7 @@ fn editor_char(view: &ReposView, layout: &ReposLayout, i: usize, x: f64) -> Opti
 }
 
 /// The panel's field, for the caret and selection, in `panel`.
-pub fn repos_field(view: &ReposView, panel: Rect, scale: f64) -> FieldSpot {
-    let layout = repos_layout(view, panel);
+pub fn repos_field(view: &ReposView, layout: &ReposLayout, scale: f64) -> FieldSpot {
     // The open branch menu's search has the keyboard, else the diff's
     // while it has.
     let diff_search = layout
@@ -5876,6 +5873,8 @@ pub(super) struct ReposLayers {
     menu: super::Cached<MenuKey>,
     menu_lines: super::RowCache<MenuLineKey>,
     sheet: super::Cached<SheetKey>,
+    /// Where the last `parts` laid the panel out, while it showed.
+    pub(super) drawn: Option<ReposLayout>,
     /// How many times the frame and the branch menu's card were drawn,
     /// for tests.
     #[cfg(test)]
@@ -5910,12 +5909,15 @@ impl ReposLayers {
             menu,
             menu_lines,
             sheet,
+            drawn,
             #[cfg(test)]
             frames,
             #[cfg(test)]
             cards,
         } = self;
         let p = view.as_ref().map_or(theme.palette(), |v| look(v, theme));
+        let laid_out = view.as_ref().map(|view| parts(view, panel));
+        *drawn = laid_out.as_ref().map(|laid| laid.layout.clone());
         let draw = |(view, panel, ..): &FrameKey| {
             #[cfg(test)]
             {
@@ -5927,10 +5929,9 @@ impl ReposLayers {
                 .into_buffer(false)
         };
         let over = |_: &FrameKey| {
-            let Some(view) = &view else {
+            let (Some(view), Some(laid)) = (&view, &laid_out) else {
                 return Vec::new();
             };
-            let laid = parts(view, panel);
             let layout = &laid.layout;
             let mut over = Vec::new();
             if let Some(s) = &view.sheet {
@@ -5939,7 +5940,7 @@ impl ReposLayers {
                 let buffer = sheet.get(key, |_| {
                     let mut c = Canvas::new(physical(size, scale));
                     let by = buffer_origin(layout.panel);
-                    painter.sheet(&mut c, view, s, &laid, |r| moved(r, by), scale, p);
+                    painter.sheet(&mut c, view, s, laid, |r| moved(r, by), scale, p);
                     c.into_buffer(false)
                 });
                 over.push(super::Part::new(buffer, loc, size, 1.0));
@@ -7397,16 +7398,16 @@ mod tests {
             let search = l.branch_search.expect("a search");
             assert!(within(menu, search) && search.loc.y + search.size.h <= rows[0].loc.y);
             assert_eq!(repos_hit(&l, centre(search)), Some(ReposHit::BranchMenu));
-            assert_eq!(repos_field(&view, repos_panel_rect(size), 1.0).area, search);
+            assert_eq!(repos_field(&view, &repos_layout(&view, repos_panel_rect(size)), 1.0).area, search);
             // Its text starts after the magnifier, as painted.
-            let text = repos_field(&view, repos_panel_rect(size), 1.0).text;
+            let text = repos_field(&view, &repos_layout(&view, repos_panel_rect(size)), 1.0).text;
             assert_eq!(text, search_field_text(search, 1.0));
             let closed = ReposView {
                 branch: full().branch,
                 ..view.clone()
             };
             assert_eq!(
-                repos_field(&closed, repos_panel_rect(size), 1.0).area,
+                repos_field(&closed, &repos_layout(&closed, repos_panel_rect(size)), 1.0).area,
                 l.field
             );
             let pad = (menu.loc.x as f64 + 1.0, menu.loc.y as f64 + 1.0);
@@ -7633,7 +7634,7 @@ mod tests {
     fn the_field_spot_is_the_field() {
         let view = full();
         let size = (1280, 800).into();
-        let spot = repos_field(&view, repos_panel_rect(size), 2.0);
+        let spot = repos_field(&view, &repos_layout(&view, repos_panel_rect(size)), 2.0);
         assert_eq!(spot.area, repos_layout(&view, repos_panel_rect(size)).field);
         assert_eq!(spot.line, view.field);
         assert!(spot.text.0 < spot.text.1);
@@ -7655,7 +7656,7 @@ mod tests {
         // Its text starts after the line numbers.
         let x0 = (rect.loc.x + DIFF_INSET + gutter_width(view.detail.gutter, false)) as f64;
         let y = rect.loc.y as f64 + rect.size.h as f64 / 2.0;
-        let at = |x: f64| repos_diff_char(&view, repos_panel_rect(size), (x, y).into());
+        let at = |x: f64| repos_diff_char(&view, &repos_layout(&view, repos_panel_rect(size)), (x, y).into());
         assert_eq!(at(x0 + 0.5 * advance), Some((i, 0)));
         assert_eq!(at(x0 + 3.5 * advance), Some((i, 3)));
         // Left of its text, or on a row that is no line: none.
@@ -7670,7 +7671,7 @@ mod tests {
         };
         let pos = (x0 + 0.5 * advance, y);
         assert_eq!(
-            repos_diff_char(&skipped, repos_panel_rect(size), pos.into()),
+            repos_diff_char(&skipped, &repos_layout(&skipped, repos_panel_rect(size)), pos.into()),
             Some((i, 10))
         );
         let head = view
@@ -7682,7 +7683,7 @@ mod tests {
             let r = layout.detail_rows[h];
             let pos = (x0 + advance, r.loc.y as f64 + r.size.h as f64 / 2.0);
             assert_eq!(
-                repos_diff_char(&view, repos_panel_rect(size), pos.into()),
+                repos_diff_char(&view, &repos_layout(&view, repos_panel_rect(size)), pos.into()),
                 None
             );
         }
@@ -7717,18 +7718,18 @@ mod tests {
         let x0 = (top.loc.x + DIFF_INSET + 1 + COMMENT_INDENT) as f64;
         let mid = |r: Rect| r.loc.y as f64 + r.size.h as f64 / 2.0;
         // A press: the char boundary nearest, none left of the text.
-        let at = |x: f64, y: f64| repos_diff_char(&view, panel, (x, y).into());
+        let at = |x: f64, y: f64| repos_diff_char(&view, &repos_layout(&view, panel), (x, y).into());
         assert_eq!(at(x0 + 2.4 * advance, mid(top)), Some((2, 2)));
         assert_eq!(at(x0 + 2.6 * advance, mid(top)), Some((2, 3)));
         assert_eq!(at(x0 - 20.0, mid(bottom)), Some((3, 0)));
         // Dragged on: its row there, above its rows the first, below the
         // last.
-        let drag = |x: f64, y: f64| repos_editor_char(&view, panel, (x, y).into());
+        let drag = |x: f64, y: f64| repos_editor_char(&view, &repos_layout(&view, panel), (x, y).into());
         assert_eq!(drag(x0 + advance, mid(bottom)), Some((Some(3), 1)));
         assert_eq!(drag(x0, top.loc.y as f64 - 100.0), Some((Some(2), 0)));
         assert_eq!(drag(x0, mid(bottom) + 300.0), Some((Some(3), 0)));
         // None of its rows in view: the place all the same.
-        let off = repos_editor_char(&none, panel, (x0 + 2.0 * advance, mid(top)).into());
+        let off = repos_editor_char(&none, &repos_layout(&none, panel), (x0 + 2.0 * advance, mid(top)).into());
         assert_eq!(off, Some((None, 2)));
     }
 
@@ -7779,14 +7780,14 @@ mod tests {
             let (_, close) = l.detail_search[3];
             assert!(close.loc.x + close.size.w <= tabs.loc.x);
             assert!(within(l.detail, field));
-            let spot = repos_field(&view, repos_panel_rect(size), 1.0);
+            let spot = repos_field(&view, &repos_layout(&view, repos_panel_rect(size)), 1.0);
             assert_eq!(spot.area, field);
             assert_eq!(spot.line.text, "git");
             // Without the keys, the commit field has the spot.
             let mut away = with_search();
             away.detail.search.as_mut().unwrap().focused = false;
             assert_eq!(
-                repos_field(&away, repos_panel_rect(size), 1.0).area,
+                repos_field(&away, &repos_layout(&away, repos_panel_rect(size)), 1.0).area,
                 l.field
             );
         }

@@ -218,15 +218,14 @@ fn hint_layout(view: &WelcomeView, layout: &WelcomeLayout) -> (Vec<(usize, Rect)
     (hints, quit)
 }
 
-/// The key hint of the welcome screen showing `view` on an output of
-/// `size` under `pos`, if any.
+/// The key hint of the welcome screen showing `view`, laid out as
+/// `layout`, under `pos`, if any.
 pub fn welcome_hint(
     view: &WelcomeView,
-    size: Size<i32, Logical>,
+    layout: &WelcomeLayout,
     pos: Point<f64, Logical>,
 ) -> Option<WelcomeHit> {
-    let layout = welcome_layout(size, WelcomeParts::of(view));
-    let (hints, quit) = hint_layout(view, &layout);
+    let (hints, quit) = hint_layout(view, layout);
     if let Some(i) = hint_at(&hint_strs(&welcome_hints(view)), &hints, pos) {
         return Some(WelcomeHit::Hint(i));
     }
@@ -261,6 +260,11 @@ pub fn welcome_thumb(view: &WelcomeView, layout: &WelcomeLayout) -> Option<Thumb
     Thumb::of(track, view.rows.len() as f64, view.scroll?)
 }
 
+/// How far one project card is below the one before it: a wheel's row.
+pub fn welcome_row_pitch() -> f64 {
+    (welcome_card() + WELCOME_CARD_GAP) as f64
+}
+
 /// How high the list of `rows` cards is.
 fn list_height(rows: usize) -> i32 {
     let rows = rows as i32;
@@ -289,16 +293,12 @@ pub fn welcome_page(size: Size<i32, Logical>) -> usize {
         as usize
 }
 
-/// The welcome screen's text field with the keyboard, on an output of
-/// `size`: the new project's name, while asked for. (The filter, typed
+/// The welcome screen's text field with the keyboard, laid out as
+/// `layout`: the new project's name, while asked for. (The filter, typed
 /// over the list, is no field to click in.)
-pub fn welcome_field(
-    view: &WelcomeView,
-    size: Size<i32, Logical>,
-    scale: f64,
-) -> Option<FieldSpot> {
+pub fn welcome_field(view: &WelcomeView, layout: &WelcomeLayout, scale: f64) -> Option<FieldSpot> {
     let line = view.naming.clone()?;
-    let area = welcome_layout(size, WelcomeParts::of(view)).button;
+    let area = layout.button;
     Some(FieldSpot {
         size: font_size(),
         area,
@@ -322,6 +322,7 @@ impl Painter {
     /// editor's background: the greeting, the projects as cards, the button
     /// (or the name field while naming), a note, the key hints under them
     /// and the quit bar at the bottom.
+    #[cfg(test)]
     pub(super) fn welcome(
         &self,
         view: &WelcomeView,
@@ -329,11 +330,23 @@ impl Painter {
         scale: f64,
         p: &Palette,
     ) -> MemoryRenderBuffer {
+        let layout = welcome_layout(size, WelcomeParts::of(view));
+        self.welcome_in(view, size, &layout, scale, p)
+    }
+
+    /// The welcome screen showing `view`, laid out as `layout`.
+    pub(super) fn welcome_in(
+        &self,
+        view: &WelcomeView,
+        size: Size<i32, Logical>,
+        layout: &WelcomeLayout,
+        scale: f64,
+        p: &Palette,
+    ) -> MemoryRenderBuffer {
         let mut c = Canvas::new(physical(size, scale));
         let px = |v: i32| (v as f64 * scale).round() as i32;
         let s = scale as f32;
         c.fill(0, 0, c.w, c.h, p.tab_active);
-        let layout = welcome_layout(size, WelcomeParts::of(view));
 
         self.centered(
             &mut c,
@@ -392,7 +405,7 @@ impl Painter {
             let hits = view.hits.get(i).map_or(&[][..], Vec::as_slice);
             self.project_row(&mut c, view, i, row, hits, *rect, scale, p);
         }
-        if let Some(thumb) = welcome_thumb(view, &layout) {
+        if let Some(thumb) = welcome_thumb(view, layout) {
             self.thumb_in(&mut c, &thumb, scale, p);
         }
 
@@ -449,7 +462,7 @@ impl Painter {
             );
         }
 
-        let (spots, quit) = hint_layout(view, &layout);
+        let (spots, quit) = hint_layout(view, layout);
         let hover = match view.hover {
             Some(WelcomeHit::Hint(i)) => Some(i),
             _ => None,
