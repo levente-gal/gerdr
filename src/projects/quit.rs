@@ -416,7 +416,7 @@ impl Gerdr {
         };
         // Where asking comes back, once it isn't asked on closing the window.
         let ask_again = self
-            .key_state
+            .ui.keys
             .action_keys(crate::Action::Quit)
             .map_or_else(String::new, |keys| format!("{keys} asks again"));
         let rows = dialog

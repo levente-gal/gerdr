@@ -1517,7 +1517,7 @@ impl Gerdr {
     pub fn apply_settings(&mut self) -> Vec<String> {
         self.settings.settings_modified = modified();
         let settings = load();
-        self.key_state.keymap = settings.keymap;
+        self.ui.keys.keymap = settings.keymap;
         self.launcher.apps = settings.apps;
         self.settings.density = settings.ui.density;
         self.set_zoom(settings.ui.zoom);

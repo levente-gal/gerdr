@@ -1604,7 +1604,13 @@ pub struct Gerdr {
     pub seat: Seat<Gerdr>,
     pub launcher: state::Launcher,
     pub settings: state::Settings,
-    pub key_state: state::KeyState,
+    /// The UI model (see `ui::keys`).
+    pub ui: ui::keys::Ui,
+    /// The key held over an overlay, and the timer repeating it.
+    pub key_repeat: Option<(
+        smithay::input::keyboard::Keycode,
+        smithay::reexports::calloop::RegistrationToken,
+    )>,
     pub mouse: state::Mouse,
     pub hover: state::Hover,
     pub overlays: state::Overlays,
@@ -4426,9 +4432,9 @@ impl Gerdr {
             )
         });
         let Some(over) = over else {
-            return self.key_state.keymap.help();
+            return self.ui.keys.keymap.help();
         };
-        Arc::new(self.key_state.keymap.help_at(keys::Reach {
+        Arc::new(self.ui.keys.keymap.help_at(keys::Reach {
             works: &|action| prefix_works(over, action),
             to_app: false,
         }))
@@ -4436,7 +4442,7 @@ impl Gerdr {
 
     /// What `pos` is over in the help panel, while it shows.
     pub fn help_hit(&self, pos: Point<f64, Logical>) -> Option<HelpHit> {
-        if !(self.key_state.prefix_armed || self.hover.help_pinned) {
+        if !(self.ui.keys.prefix_armed || self.hover.help_pinned) {
             return None;
         }
         self.chrome.drawn().help.as_ref()?.hit(pos)
@@ -4447,7 +4453,7 @@ impl Gerdr {
     /// is under the pointer is found again, as the panel may be gone or
     /// covered.
     pub fn help_press(&mut self, press: HelpPress, pos: Point<f64, Logical>) {
-        self.key_state.prefix_armed = false;
+        self.ui.keys.prefix_armed = false;
         match press {
             HelpPress::Action(action) => self.run_action(action),
             HelpPress::Close => self.hover.help_pinned = false,
@@ -6946,7 +6952,7 @@ impl Gerdr {
             help_hover: self
                 .hover
                 .help
-                .filter(|_| self.key_state.prefix_armed || self.hover.help_pinned),
+                .filter(|_| self.ui.keys.prefix_armed || self.hover.help_pinned),
             sidebar: chrome::SidebarView {
                 workspaces,
                 agents,
@@ -6968,7 +6974,7 @@ impl Gerdr {
             context_menu: self.overlays.context_menu.as_ref().map(ContextMenu::view),
             tooltip: self.hover.tooltip.view(),
             switcher: self.overlays.switcher_view(),
-            prefix: (self.key_state.prefix_armed || self.hover.help_pinned)
+            prefix: (self.ui.keys.prefix_armed || self.hover.help_pinned)
                 .then(|| self.shown_help()),
             welcome: self.welcome_view(),
             quit: self.quit_view(),
@@ -7670,12 +7676,13 @@ fn new_gerdr(
             agent_config,
             skills,
         },
-        key_state: state::KeyState {
-            suppressed_keys: Vec::new(),
-            prefix_armed: false,
-            keymap,
-            key_repeat: None,
+        ui: ui::keys::Ui {
+            keys: state::KeyState {
+                keymap,
+                ..Default::default()
+            },
         },
+        key_repeat: None,
         mouse: state::Mouse {
             drag: None,
             reorder: None,
