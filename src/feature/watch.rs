@@ -193,6 +193,12 @@ impl AgentWatch {
         self.worked = true;
     }
 
+    /// Whether, as last looked at, its pane was gone for `STABLE` by `now`.
+    pub fn gone(&self, now: Instant) -> bool {
+        self.gone
+            .is_some_and(|since| now.duration_since(since) >= STABLE)
+    }
+
     /// It was told again at `now`: its start and its rest are timed anew.
     pub fn tell(&mut self, now: Instant) {
         self.told = now;
@@ -309,6 +315,7 @@ mod tests {
         assert_eq!(w.look(GONE, at(t0, 11)).presence, Presence::Leaving);
         assert_eq!(w.look(GONE, at(t0, 21)).presence, Presence::Gone);
         assert!(!w.look(GONE, at(t0, 21)).alive());
+        assert!(w.gone(at(t0, 21)) && !w.gone(at(t0, 20)));
     }
 
     #[test]

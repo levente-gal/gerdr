@@ -578,6 +578,9 @@ impl Gerdr {
         let Some(feature) = self.feature_mut(project, slug) else {
             return;
         };
+        // A round's own fixes change the code: Build goes again, as it must,
+        // but nobody is told the code changed behind their back.
+        let own = (feature.fix_round.as_ref()).is_some_and(|r| !r.before_fixing());
         let Some(stage) = feature.invalidate(patch, feature::now()) else {
             // Checks held while an agent fixed a review run once it is done.
             return self.due_checks_read(project, slug, false);
@@ -586,7 +589,9 @@ impl Gerdr {
         let title = feature.title.clone();
         self.save_feature(project, slug);
         self.feature_cursor_to_current_of(project, slug);
-        self.show_warning(changed_text(&title, stage));
+        if !own {
+            self.show_warning(changed_text(&title, stage));
+        }
         // No Build agent marks a review's Build done, which starts the checks.
         self.due_checks_read(project, slug, pr && stage == Stage::Verify);
     }

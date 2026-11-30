@@ -479,6 +479,26 @@ impl Gerdr {
             return;
         };
         let now = Instant::now();
+        self.fix_round_phase_tick(feature, round, run, seen, now);
+        // Its pane gone for good, the run forgets it, so Build's card and its
+        // buttons see it gone too: the stage watch leaves it to the round.
+        let key = build_key(project, slug);
+        let gone = (self.features.agents.get(&key))
+            .is_some_and(|w| w.agent.work() != Work::Stage && w.agent.gone(now));
+        if gone && run.is_some_and(|r| r.live()) {
+            self.forget_pane(project, slug, Stage::Build);
+        }
+    }
+
+    fn fix_round_phase_tick(
+        &mut self,
+        feature: &Feature,
+        round: &FixRound,
+        run: Option<&feature::agents::StageRun>,
+        seen: Seen,
+        now: Instant,
+    ) {
+        let (project, slug) = (feature.project.as_str(), feature.slug.as_str());
         match round.phase {
             FixPhase::Ready => {}
             FixPhase::Fixing => self.fixes_tick(feature, round, seen),
