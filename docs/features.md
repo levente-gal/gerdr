@@ -291,7 +291,8 @@ Send back, Retro again. Approved, they become a new feature "Retro:
 
 A project is a team's when its home repository holds `.gerdr/team.toml`.
 Each member runs their own gerdr. What they share lives on the team's
-tracker and in the repository; everyone's workflow settings stay their own.
+tracker and in the repository; everyone's workflow settings stay their own,
+but for the portable keys a shared project file holds (see below).
 
 ```toml
 tracker = "github:owner/repo"     # or "linear:ENG"
@@ -366,6 +367,48 @@ brief, and send them back with comments if you like. Approved:
 
 A run that finds nothing to propose writes only `No proposals.`. Approving
 it files the umbrella alone, so the next run starts after it.
+
+## Shared project file
+
+A project's home folder may hold `.gerdr/project.toml`, in git, so a
+teammate starts the project as the team means it (ADR 0008). Share (Ctrl+U
+in the project menu, or the current project's arrow button) writes it once
+from the project: its workspaces in the home folder, their tabs, start and
+stop commands, tickets, repositories and the portable workflow keys, with
+commands as typed. What it left out (sides, agents, a feature's workspace,
+a command that holds only on this machine) is listed at its end: read it,
+delete that list, and commit the file.
+
+A new project made on a folder holding the file takes it: its commands,
+tickets and keys, then its workspaces open with their tabs. A workspace
+whose folder isn't there yet is named in a warning. What you change in
+gerdr afterwards stays yours.
+
+```toml
+name = "shop"
+before_start = "docker compose up -d"
+
+[workflow.verify]
+api = ["pytest"]
+
+[[repo]]
+folder = "api"
+url = "git@github.com:o/api.git"
+
+[[workspace]]
+label = "api"
+dir = "api"
+kind = "project"          # Zed and terminals; or "terminal"
+
+[[workspace.tab]]         # rows top to bottom, leaves left to right
+rows = [
+    ["zed"],
+    ["./runlocal.sh", "shell"],
+]
+
+[[workspace.tab]]
+rows = [["https://github.com/o/api/actions"]]
+```
 
 ## Settings
 

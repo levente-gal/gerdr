@@ -5990,6 +5990,7 @@ impl Gerdr {
         if !self.show_project(id, pick) {
             return;
         }
+        self.open_pending_shared(id);
         for folder in folders {
             self.open_project(folder);
         }
@@ -6386,6 +6387,20 @@ impl Gerdr {
         kind: WorkspaceKind,
     ) {
         let id = self.add_project(name);
+        // A folder with a shared file starts the project as the file says.
+        let folder = match folder.as_deref().map(projects::shared::read) {
+            Some(Ok(Some(shared))) => {
+                let home = folder.unwrap_or_default();
+                self.take_shared(&id, home, &shared);
+                None
+            }
+            Some(Err(err)) => {
+                tracing::warn!("{err}");
+                self.show_error(err);
+                folder
+            }
+            _ => folder,
+        };
         self.ask_switch(projects::quit::Switch {
             id,
             then: projects::quit::Then::Open { folder, kind },
@@ -7716,6 +7731,7 @@ fn new_gerdr(
             hook_status: None,
             starting: HashSet::new(),
             pending_enter: None,
+            open_shared: None,
             stopping: HashSet::new(),
             forget_after_stop: HashSet::new(),
             id_after_stop: HashMap::new(),

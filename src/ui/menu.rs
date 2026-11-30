@@ -153,6 +153,8 @@ pub enum MenuAction {
     /// Close the agent, asking first if it runs (see `Gerdr::close_agent`).
     CloseAgent(crate::agents::AgentKey),
     CopyPath(PathBuf),
+    /// A project's shared file, opened (see `Gerdr::share_project`).
+    OpenSharedFile(PathBuf),
     Theme(ThemeMode),
     /// Start again what pane `id` of the active tab waits for, after it
     /// failed to show a window (or its window went away).
@@ -651,6 +653,9 @@ impl Gerdr {
             MenuAction::FocusAgent(key) => self.focus_agent(&key),
             MenuAction::CloseAgent(key) => self.close_agent(&key),
             MenuAction::CopyPath(path) => self.copy_text(path.display().to_string()),
+            MenuAction::OpenSharedFile(path) => {
+                self.open_in_zed(&path, crate::panes::launch::Place::Tab, "the shared file")
+            }
             MenuAction::AttachProject(id) => self.attach_project(&id),
             MenuAction::OpenSettings => self.open_settings(crate::panes::launch::Place::Tab),
             MenuAction::OpenLog => self.open_log(crate::panes::launch::Place::Tab),

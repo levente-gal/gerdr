@@ -8,8 +8,8 @@ use super::{
     MENU_MARK_WIDTH, PADDING, POPUP_RADIUS, PROJECT_MENU_MAX_ROWS, PROJECT_MENU_MIN_ROWS,
     PROJECT_MENU_PADDING, PROJECT_MENU_TOP, PROJECT_MENU_WIDTH, Painter, Palette, ProjectRow,
     QUIT_BUTTON_GAP, RADIO_SIZE, RENAME_INSET, ROW_BUTTON_GAP, ROW_BUTTON_INSET,
-    ROW_HIGHLIGHT_RADIUS, ROW_INSET, Rect, SETTINGS_BUTTONS, SHADOW, band, commands_prompt, cross,
-    detail_font_size, error_height, field_text, file, focus_ring, folder, font_size,
+    ROW_HIGHLIGHT_RADIUS, ROW_INSET, Rect, SETTINGS_BUTTONS, SHADOW, arrow, band, commands_prompt,
+    cross, detail_font_size, error_height, field_text, file, focus_ring, folder, font_size,
     footer_hint_spots, form_field, form_row, hash_mark, hint_at, hint_strs, icon_sdf, kind_height,
     label_font_size, mix, pencil, phys, plus, project_menu_footer, project_menu_input,
     project_menu_row, project_menu_section, quit_button, rect_px, rename_field_px, row_button,
@@ -134,6 +134,8 @@ pub enum RowButton {
     Settings,
     /// Its file, to edit.
     ProjectFile,
+    /// Its shared file in its home folder: written once, then opened.
+    Share,
     Rename,
     /// Its id, changed (see `project_rename`).
     ChangeId,
@@ -147,6 +149,7 @@ impl RowButton {
         match self {
             RowButton::Settings => ("Start and stop commands", "Ctrl+E"),
             RowButton::ProjectFile => ("Edit the project file", "Ctrl+O"),
+            RowButton::Share => ("Write or open its shared file", "Ctrl+U"),
             RowButton::Rename => ("Rename", "F2"),
             RowButton::ChangeId => ("Change the id", "Shift+F2"),
             RowButton::Stop => ("Stop its session", "Ctrl+Q"),
@@ -438,14 +441,15 @@ impl EntryLook {
 
 /// The buttons a project row shows, selected or under the pointer, left
 /// to right:
-/// settings, its file and rename always; unless it is the current project,
+/// settings, its file and rename always; its shared file on the current
+/// one (more buttons would reach over its name); unless it is the current project,
 /// change its id, stop while its session may run, and forget.
 pub(super) fn row_buttons(row: &ProjectRow) -> Vec<RowButton> {
-    let mut buttons = vec![
-        RowButton::Settings,
-        RowButton::ProjectFile,
-        RowButton::Rename,
-    ];
+    let mut buttons = vec![RowButton::Settings, RowButton::ProjectFile];
+    if row.current {
+        buttons.push(RowButton::Share);
+    }
+    buttons.push(RowButton::Rename);
     if !row.current {
         buttons.push(RowButton::ChangeId);
     }
@@ -1181,6 +1185,7 @@ impl Painter {
             icon_sdf(c, rect, scale, color, |x, y| match button {
                 RowButton::Settings => commands_prompt(x, y, s),
                 RowButton::ProjectFile => file(x, y, s),
+                RowButton::Share => arrow(true, x, y, s),
                 RowButton::Rename => pencil(x, y, s),
                 RowButton::ChangeId => hash_mark(x, y, s),
                 RowButton::Stop => stop(x, y, s),
@@ -1974,10 +1979,10 @@ mod tests {
 
         // Row buttons: on the hovered project row (and the selected one),
         // and which depend on whether it is current and runs.
-        use RowButton::{ChangeId, Forget, ProjectFile, Rename, Settings, Stop};
+        use RowButton::{ChangeId, Forget, ProjectFile, Rename, Settings, Share, Stop};
         let expected: [&[RowButton]; 8] = [
             &[],
-            &[Settings, ProjectFile, Rename],
+            &[Settings, ProjectFile, Share, Rename],
             &[],
             &[Settings, ProjectFile, Rename, ChangeId, Stop, Forget],
             &[Settings, ProjectFile, Rename, ChangeId, Forget],
