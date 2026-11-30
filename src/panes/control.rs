@@ -1045,15 +1045,15 @@ impl Gerdr {
     }
 
     /// The left button went down on pane `id`'s Reload: let go before
-    /// `RELOAD_HOLD`, the page reloads (see `release_reload`); held on,
+    /// `RELOAD_HOLD`, the page reloads (see `ui::pointer::release`); held on,
     /// a menu offers reloading past the browser's cache too.
     fn hold_reload(&mut self, id: u32) {
         let since = Instant::now();
-        self.mouse.reload_hold = Some((id, since));
+        self.ui.mouse.reload_hold = Some((id, since));
         let open = move |_, _: &mut (), state: &mut Gerdr| {
             // Let go already, or held again since: not this hold's menu.
-            if state.mouse.reload_hold == Some((id, since)) {
-                state.mouse.reload_hold = None;
+            if state.ui.mouse.reload_hold == Some((id, since)) {
+                state.ui.mouse.reload_hold = None;
                 state.open_reload_menu(id);
             }
             TimeoutAction::Drop
@@ -1066,14 +1066,9 @@ impl Gerdr {
         }
     }
 
-    /// The left button came up: a Reload pressed and let go soon reloads
-    /// its page; whether one was held.
-    pub(crate) fn release_reload(&mut self) -> bool {
-        let Some((id, _)) = self.mouse.reload_hold.take() else {
-            return false;
-        };
+    /// The button came up soon on pane `id`'s Reload: its page reloads.
+    pub(crate) fn reload_released(&mut self, id: u32) {
         self.web_pane_step(id, WebStep::Reload);
-        true
     }
 
     /// The menu under pane `id`'s Reload, held down.

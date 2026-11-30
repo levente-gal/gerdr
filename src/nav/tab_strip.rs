@@ -414,8 +414,8 @@ impl Gerdr {
             || self.overlays.project_menu.is_some()
             || self.overlays.switcher.is_some()
             || self.overlays.context_menu.is_some()
-            || self.mouse.drag.is_some()
-            || self.mouse.reorder.is_some_and(|r| r.moving)
+            || self.ui.mouse.drag.is_some()
+            || self.ui.mouse.reorder.is_some_and(|r| r.moving)
     }
 
     /// Move the strip's hover on, once a frame: what the pointer is over
@@ -433,7 +433,7 @@ impl Gerdr {
         let hit = if self.tab_strip_covered() {
             None
         } else {
-            self.tab_strip_hit_at(&view, self.mouse.pos)
+            self.tab_strip_hit_at(&view, self.ui.mouse.pos)
         };
         self.hover.tab.track(hit, now);
         view.hover = self.hover.tab.over();

@@ -17,15 +17,8 @@ use crate::{
     Action,
     overlay::{Keys, Overlay},
     state::KeyState,
-    ui::text_field,
+    ui::{Ui, text_field},
 };
-
-/// The UI model: what gerdr shows and how it takes input, apart from the
-/// shell (the compositor, windows and backend). Only the keyboard so far.
-#[derive(Default)]
-pub struct Ui {
-    pub keys: KeyState,
-}
 
 /// A key as the keyboard's filter sees it: `sym` as its layout's unshifted
 /// key, `typed` as typed.

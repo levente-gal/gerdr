@@ -2911,7 +2911,7 @@ impl crate::Gerdr {
             ctrl,
         } = click;
         let env = self.worktree_env();
-        let count = self.mouse.press_count.max(1);
+        let count = self.ui.mouse.press_count.max(1);
         let Some(wd) = self.wd_mut() else {
             return;
         };
@@ -2944,8 +2944,8 @@ impl crate::Gerdr {
                 done
             }
         };
-        self.mouse.repos_rows_drag = drags;
-        self.mouse.repos_editor_drag = editor_drag;
+        self.ui.mouse.repos_rows_drag = drags;
+        self.ui.mouse.repos_editor_drag = editor_drag;
         if let Some(outcome) = self.worktree_done(done) {
             self.apply_repos(outcome);
         }
@@ -2971,7 +2971,7 @@ impl crate::Gerdr {
         let now = Instant::now();
         let env = self.worktree_env();
         let over_tree = (self.repos_drawn())
-            .is_some_and(|layout| layout.tree.to_f64().contains(self.mouse.pos));
+            .is_some_and(|layout| layout.tree.to_f64().contains(self.ui.mouse.pos));
         if let Some(wd) = self.wd_mut() {
             match over_tree {
                 true => wd.scroll_tree(motion, now, env),

@@ -871,7 +871,7 @@ impl Gerdr {
         };
         let edge = match self.overlays.scrollback_dragging() {
             true => (self.scrollback_drawn()).map_or(0.0, |layout| {
-                chrome::scrollback_edge(layout, self.mouse.pos)
+                chrome::scrollback_edge(layout, self.ui.mouse.pos)
             }),
             false => 0.0,
         };
@@ -883,7 +883,7 @@ impl Gerdr {
         let moving = viewer.tick(now, fit, edge);
         // Moved at all, the last step of a glide too.
         if viewer.dragging() && (viewer.first(), viewer.part()) != before {
-            self.scrollback_drag(self.mouse.pos);
+            self.scrollback_drag(self.ui.mouse.pos);
         }
         moving
     }

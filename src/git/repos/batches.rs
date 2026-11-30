@@ -1293,7 +1293,7 @@ impl Gerdr {
         }
         // The gap beside the file's preview drags their split.
         if let Some(drag) = self.doc_gap_at(pos) {
-            self.mouse.drag = Some(drag);
+            self.ui.mouse.drag = Some(drag);
             return;
         }
         if self.doc_page_click(pos) {
@@ -1323,7 +1323,7 @@ impl Gerdr {
                 return;
             }
             ReposHit::Splitter => {
-                self.mouse.drag = Some(Drag::ReposSplit);
+                self.ui.mouse.drag = Some(Drag::ReposSplit);
                 return;
             }
             _ => {}
@@ -1356,7 +1356,7 @@ impl Gerdr {
             };
             return self.worktree_diff_hit(hit, click);
         }
-        let count = self.mouse.press_count.max(1);
+        let count = self.ui.mouse.press_count.max(1);
         let page = self.repos_page();
         let (density, tree_share, cols, sheet_rows) = self.repos_env();
         let Repos {
@@ -1412,8 +1412,8 @@ impl Gerdr {
         });
         // Held, the press drags the cursor's range on, or the selection of
         // the comment being written.
-        self.mouse.repos_rows_drag = drags;
-        self.mouse.repos_editor_drag = editor_drag;
+        self.ui.mouse.repos_rows_drag = drags;
+        self.ui.mouse.repos_editor_drag = editor_drag;
         self.repos_detail();
         self.repos_save_review();
         self.repos_save_folds();
@@ -1550,11 +1550,11 @@ impl Gerdr {
     /// range, or the selection of the comment being written, going on
     /// with them. Whether it scrolls.
     pub fn repos_drag_edge_tick(&mut self, now: std::time::Instant) -> bool {
-        let edge = match self.mouse.repos_rows_drag || self.mouse.repos_editor_drag {
+        let edge = match self.ui.mouse.repos_rows_drag || self.ui.mouse.repos_editor_drag {
             true => self.repos_drawn().map_or(0.0, |layout| {
                 let list = layout.detail_list;
                 let (top, bottom) = (list.loc.y as f64, (list.loc.y + list.size.h) as f64);
-                match self.mouse.pos.y {
+                match self.ui.mouse.pos.y {
                     y if y < top => y - top,
                     y if y >= bottom => y - bottom + 1.0,
                     _ => 0.0,
@@ -1563,11 +1563,11 @@ impl Gerdr {
             false => 0.0,
         };
         // The whole rows, as many as a page at most.
-        let steps = crate::ui::scrolling::edge_steps(&mut self.mouse.repos_drag_edge, now, edge);
+        let steps = crate::ui::scrolling::edge_steps(&mut self.ui.mouse.repos_drag_edge, now, edge);
         let (list, diff) = self.repos_page();
         let page = list.max(diff).max(1) as i64;
         if steps != 0 {
-            self.repos_diff_drag(self.mouse.pos, steps.clamp(-page, page));
+            self.repos_diff_drag(self.ui.mouse.pos, steps.clamp(-page, page));
         }
         edge != 0.0
     }
@@ -1577,14 +1577,14 @@ impl Gerdr {
     /// cursor's range or the comment's selection going on with them.
     fn repos_diff_drag(&mut self, pos: Point<f64, Logical>, step: i64) {
         let Some(view) = self.repos_view() else {
-            self.mouse.repos_rows_drag = false;
-            self.mouse.repos_editor_drag = false;
+            self.ui.mouse.repos_rows_drag = false;
+            self.ui.mouse.repos_editor_drag = false;
             return;
         };
         let Some(layout) = self.repos_drawn().cloned() else {
             return;
         };
-        let editor = match self.mouse.repos_editor_drag {
+        let editor = match self.ui.mouse.repos_editor_drag {
             true => match chrome::repos_editor_char(&view, &layout, pos) {
                 Some(at) => Some(at),
                 None => return,
@@ -2713,7 +2713,7 @@ impl Gerdr {
                 self.repos.mark_commits.insert((root, ahead), read);
                 // The tooltip waiting or up on the mark gets them.
                 if self.hover.tooltip.is_up()
-                    && let Some(tip) = self.repos_hover(self.mouse.pos)
+                    && let Some(tip) = self.repos_hover(self.ui.mouse.pos)
                 {
                     self.hover.tooltip.refresh(tip);
                 }

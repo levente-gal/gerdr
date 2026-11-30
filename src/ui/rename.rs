@@ -86,9 +86,9 @@ impl Gerdr {
         let at = self.chrome.caret_at(&field, pos.x, scale);
         let extend = self.keyboard().modifier_state().shift;
         if let Some(rename) = self.overlays.rename.as_mut() {
-            rename.field.click(at, extend, self.mouse.press_count);
+            rename.field.click(at, extend, self.ui.mouse.press_count);
         }
-        self.mouse.field_drag = self.mouse.press_count == 1;
+        self.ui.mouse.field_drag = self.ui.mouse.press_count == 1;
         true
     }
 

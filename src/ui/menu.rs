@@ -882,7 +882,7 @@ impl crate::overlay::Popup for MenuPopup {
     /// The wheel over the menu leaves it be; off it, the wheel closes it,
     /// as a press outside would, and scrolls nothing.
     fn scroll(&self, g: &mut Gerdr, _motion: Option<crate::ui::scroll::Motion>) {
-        let pos = g.mouse.pos;
+        let pos = g.ui.mouse.pos;
         let over_menu = (g.menu_drawn()).is_some_and(|(panel, _)| panel.to_f64().contains(pos));
         if !over_menu {
             g.close_menu();

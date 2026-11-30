@@ -24,4 +24,11 @@ Inside the keyboard filter only "pass or keep" is decided. The shell runs the ef
 
 - A new routing rule is a change in `ui::keys` with a test, and maybe a new `Effect` that the shell runs.
 - Popups still take `&mut Gerdr` (ADR 0005). Moving their state into `Ui` is later work, one surface at a time; a panel's sender stays on the shell.
-- Pointer input is not part of the model yet.
+- Pointer input joined the model later (see Pointer below).
+
+## Pointer (added with increment 2)
+
+Pointer routing follows the same shape: `ui::pointer::{press, release}` take `&mut Ui` and a `PressInput`/`ReleaseInput` of hit facts, and return `Effect`s; `Ui::mouse` holds what is held and dragged and the counted presses. The cursor's shape over the chrome is `ui::pointer::cursor`.
+
+- Two steps only show whether they took the input by doing it: a text field's wheel and stopping flung lists. The wheel returns an ordered list of `WheelTo` targets the shell tries in turn (a field or a chat not under the pointer passes it on). A press reads `flung` after the shell tried stopping the flung lists.
+- Hover and tooltips on motion stay in the shell: each region lights its own.

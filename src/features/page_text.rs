@@ -243,7 +243,7 @@ impl Gerdr {
             .seat
             .get_keyboard()
             .is_some_and(|k| k.modifier_state().shift);
-        let count = self.mouse.press_count.max(1);
+        let count = self.ui.mouse.press_count.max(1);
         let Some(panel) = self.features.panel.as_mut() else {
             return;
         };
@@ -308,7 +308,7 @@ impl Gerdr {
         };
         let col = TabColumn::Page as usize;
         let room = f64::from(layout.scroll_room(TabColumn::Page));
-        let y: f64 = self.mouse.pos.y;
+        let y: f64 = self.ui.mouse.pos.y;
         let edge = layout.columns[col].map_or(0.0, |place| {
             let (top, bottom) = (
                 f64::from(place.loc.y),
@@ -329,7 +329,7 @@ impl Gerdr {
             let to = (scroll.pos() + (by * i64::from(chrome::body_line())) as f64).clamp(0.0, room);
             if to != scroll.pos() {
                 scroll.jump(to);
-                self.drag_page_text(self.mouse.pos);
+                self.drag_page_text(self.ui.mouse.pos);
             }
         }
         edge != 0.0

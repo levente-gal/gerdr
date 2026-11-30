@@ -3189,7 +3189,7 @@ impl Gerdr {
             return Vec::new();
         }
         let focused = tab.focused_id().filter(|_| self.chat_has_keys());
-        let pointer = Some(self.mouse.pos).filter(|pos| self.overlay_at(*pos).is_none());
+        let pointer = Some(self.ui.mouse.pos).filter(|pos| self.overlay_at(*pos).is_none());
         (tab.shown_rects(self.content_rect()).into_iter())
             .filter_map(|(id, rect)| {
                 let pane = (tab.panes.iter()).find(|p| p.id == id && self.chat_shown(p))?;
@@ -3291,6 +3291,11 @@ impl Gerdr {
         (self.chat_places().into_iter())
             .map(|(_, _, view)| view)
             .collect()
+    }
+
+    /// Whether a pane shown as a chat is at `pos`.
+    pub(crate) fn chat_at(&self, pos: Point<f64, Logical>) -> bool {
+        self.chat_place_at(pos).is_some()
     }
 
     /// The chat at `pos`, if one is painted there.
@@ -3539,7 +3544,7 @@ impl Gerdr {
         let spot =
             (layout.text_at(pos, false)).and_then(|at| Some((at, layout.line_text(at.line)?)));
         let shift = (self.seat.get_keyboard()).is_some_and(|k| k.modifier_state().shift);
-        let count = self.mouse.press_count;
+        let count = self.ui.mouse.press_count;
         let Some(chat) = chat_mut(&mut self.workspaces, pane_id) else {
             return;
         };
@@ -3619,7 +3624,7 @@ impl Gerdr {
             f64::from(layout.list.loc.y),
             f64::from(layout.list.loc.y + layout.list.size.h),
         );
-        let edge = match self.mouse.pos.y {
+        let edge = match self.ui.mouse.pos.y {
             y if y < top => y - top,
             y if y > bottom => y - bottom,
             _ => 0.0,
@@ -3630,7 +3635,7 @@ impl Gerdr {
             let to = (view.top + (by * i64::from(chrome::body_line())) as f64).clamp(0.0, max);
             if to != view.top {
                 self.chat_scroll_to(&pane_id, Some(to));
-                self.chat_text_drag(self.mouse.pos);
+                self.chat_text_drag(self.ui.mouse.pos);
             }
         }
         edge != 0.0

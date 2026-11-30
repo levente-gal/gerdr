@@ -937,23 +937,23 @@ impl Gerdr {
     /// found again once the column stops (see `tick_scrolls`).
     pub fn feature_panel_scroll(&mut self, motion: Motion) {
         self.sync_feature_page();
-        let pos = self.mouse.pos.to_i32_round();
+        let pos = self.ui.mouse.pos.to_i32_round();
         let on_strip = (self.feature_tab_drawn()).is_some_and(|(_, l)| {
             l.columns[TabColumn::Repos as usize].is_none() && l.strip.contains(pos)
         });
         if on_strip {
             return self.feature_strip_scroll(motion);
         }
-        if let Some((col, bounds)) = self.feature_tab_column(self.mouse.pos)
+        if let Some((col, bounds)) = self.feature_tab_column(self.ui.mouse.pos)
             && let Some(panel) = self.features.panel.as_mut()
         {
             panel.scroll[col as usize].apply(motion, Instant::now(), bounds);
         }
         // What is under the pointer is found again now, and once the
         // column stops (see `tick_scrolls`): a tooltip left goes.
-        self.mouse.scrolling = true;
+        self.ui.mouse.scrolling = true;
         let time = self.start_time.elapsed().as_millis() as u32;
-        self.pointer_moved(self.mouse.pos, time);
+        self.pointer_moved(self.ui.mouse.pos, time);
     }
 
     /// The wheel over the narrow tab's repository chips: the next one down
@@ -975,7 +975,7 @@ impl Gerdr {
             panel.select_row(strip_step(panel.repo, rows, repos));
         }
         let time = self.start_time.elapsed().as_millis() as u32;
-        self.pointer_moved(self.mouse.pos, time);
+        self.pointer_moved(self.ui.mouse.pos, time);
     }
 
     /// Move the feature tab's columns on to `now` if they move on their

@@ -139,11 +139,11 @@ impl Gerdr {
         ]
         .contains(&true);
         self.keep_field_scroll();
-        if self.mouse.scrolling && !moving {
+        if self.ui.mouse.scrolling && !moving {
             let time = self.start_time.elapsed().as_millis() as u32;
-            self.pointer_moved(self.mouse.pos, time);
+            self.pointer_moved(self.ui.mouse.pos, time);
         }
-        self.mouse.scrolling = moving;
+        self.ui.mouse.scrolling = moving;
     }
 }
 
