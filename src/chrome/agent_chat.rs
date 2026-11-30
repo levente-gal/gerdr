@@ -305,6 +305,20 @@ pub enum ChatHit {
     Hint(usize),
 }
 
+impl ChatHit {
+    /// Whether the pointer is a hand over it: not over the words, the reply
+    /// box, the card's field or the scrollbar.
+    pub fn is_control(self) -> bool {
+        !matches!(
+            self,
+            ChatHit::Item(_)
+                | ChatHit::Composer
+                | ChatHit::Scrollbar
+                | ChatHit::Card(CardHit::Other)
+        )
+    }
+}
+
 /// What is under the pointer on the card of an ask's questions.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CardHit {
@@ -613,6 +627,79 @@ impl ChatLayout {
     /// Where the button to the list's end is, while it shows.
     pub fn bottom_button(&self) -> Option<Rect> {
         self.bottom
+    }
+
+    /// What takes a press, for the debug outlines (ADR 0007): the buttons,
+    /// the fields, the list's rows and what in them presses, as far as the
+    /// list shows them.
+    pub fn controls(&self) -> Vec<Rect> {
+        let parts = &*self.parts;
+        let at = |at: Point<i32, Logical>, r: &Rect| Rectangle::new(r.loc + at, r.size);
+        let mut out: Vec<Rect> = (self.hint_spots.iter())
+            .filter(|(i, _)| {
+                self.hints
+                    .get(*i)
+                    .is_some_and(|(keys, _)| !keys.contains(" / "))
+            })
+            .map(|(_, r)| *r)
+            .collect();
+        out.extend(parts.slash.iter().copied());
+        out.extend([self.send, parts.attach, self.composer, parts.reply]);
+        out.extend(parts.chips.iter().copied());
+        out.extend(parts.modes.iter().map(|(_, r)| *r));
+        out.extend(
+            [parts.model, parts.effort, parts.compact, parts.sides]
+                .into_iter()
+                .flatten(),
+        );
+        out.extend(parts.keys.iter().map(|(_, r)| *r));
+        out.extend(parts.answers.iter().map(|(_, r)| *r));
+        if let Some((from, laid)) = &parts.card {
+            out.extend(laid.spots.iter().map(|(r, _)| at(*from, r)));
+        }
+        if let Some((menu, laid)) = &parts.menu {
+            let keys = laid
+                .spots
+                .iter()
+                .filter(|(_, spot)| matches!(spot, Spot::Key(_)));
+            out.extend(
+                keys.map(|(r, _)| at(menu.loc, r))
+                    .filter_map(|r| r.intersection(*menu)),
+            );
+        }
+        out.extend(parts.side_rows.iter().map(|(_, r)| *r));
+        if let Some(screen) = self.message {
+            out.extend(screen);
+            return out;
+        }
+        out.extend([self.bottom, self.pinned()].into_iter().flatten());
+        out.extend(thumb_of(parts, self.content, self.top).map(|thumb| thumb.track));
+        // The rows and their spots, moved up by the scroll.
+        let list = self.list;
+        let shown = |r: Rect| r.intersection(list);
+        let down = |y: i32| Point::from((parts.column.0, list.loc.y - self.top + y));
+        if self.earlier {
+            out.extend(shown(rect(
+                parts.column.0,
+                list.loc.y - self.top + PART_GAP,
+                parts.column.1,
+                card_row(),
+            )));
+        }
+        for (y, laid) in &self.items[..self.transcript.min(self.items.len())] {
+            // A row takes a press across the whole list.
+            let row = (list.loc.x, list.loc.y - self.top + y);
+            out.extend(shown(Rectangle::new(
+                row.into(),
+                (list.size.w, laid.h).into(),
+            )));
+            out.extend(
+                laid.spots
+                    .iter()
+                    .filter_map(|(r, _)| shown(at(down(*y), r))),
+            );
+        }
+        out
     }
 }
 
@@ -4219,6 +4306,101 @@ pub(super) mod tests {
         };
         let model = parts(&alone).model.expect("its button");
         assert_eq!(model.loc.x, parts(&alone).reply.loc.x + PART_GAP / 2);
+    }
+
+    /// The chats to check what the pointer is shown against what a press
+    /// hits: each part they can show.
+    fn every_chat() -> Vec<ChatView> {
+        let mut out = vec![view()];
+        let mut v = view();
+        v.waiting = Some(screen());
+        out.push(v.clone());
+        v.waiting = Some(question());
+        out.push(v);
+        let mut v = view();
+        v.waiting = Some(screen());
+        v.ask = Some(question_ask());
+        v.card = Some(CardView {
+            answered: vec![false; 3],
+            ..CardView::default()
+        });
+        out.push(v);
+        for ask in [ask(), plan_ask()] {
+            let mut v = view();
+            v.ask = Some(ask);
+            out.push(v);
+        }
+        out.push(ChatView {
+            focus: ChatFocus::Composer,
+            slash: Some(SlashView {
+                rows: (0..3).map(|i| (format!("/c{i}"), String::new())).collect(),
+                first: 5,
+                picked: 0,
+            }),
+            attached: vec!["src/a.rs".into(), "b.txt".into()],
+            ..view()
+        });
+        out.push(ChatView {
+            rect: Rectangle::new((200, 60).into(), (1800, 760).into()),
+            modes: ["Auto", "Manual", "Edits", "Plan"].map(String::from).into(),
+            model: Some("Opus 5.5".into()),
+            effort: Some("High".into()),
+            compact: true,
+            context: Some("84k / 1M".into()),
+            sides: vec!["Why?".into(), "And then?".into()],
+            earlier: Some(false),
+            ..view()
+        });
+        out.push(ChatView {
+            rect: Rectangle::new((200, 60).into(), (640, 760).into()),
+            sides: vec!["Why?".into()],
+            ..view()
+        });
+        // Scrolled to the middle, and stuck to the end, of a short pane.
+        for top in [400.0, 1e9] {
+            out.push(ChatView {
+                rect: Rectangle::new((200, 60).into(), (640, 360).into()),
+                top,
+                ..view()
+            });
+        }
+        let mut lost = view();
+        lost.reading = Reading::Failed("gone".into());
+        out.push(lost);
+        out
+    }
+
+    /// What the debug outlines show can be pressed (`ChatLayout::controls`)
+    /// takes a press at its centre (ADR 0007).
+    #[test]
+    fn every_chat_control_takes_a_press() {
+        for v in every_chat() {
+            let layout = chat_layout(&v);
+            let controls = layout.controls();
+            assert!(!controls.is_empty());
+            for rect in &controls {
+                assert!(
+                    layout.hit(middle(*rect)).is_some(),
+                    "{rect:?} takes no press in {:?}",
+                    v.rect
+                );
+            }
+            // And what takes a press is outlined (the scrollbar reaches
+            // past its track).
+            let r = v.rect;
+            for y in (r.loc.y..r.loc.y + r.size.h).step_by(3) {
+                for x in (r.loc.x..r.loc.x + r.size.w).step_by(3) {
+                    let pos = Point::from((x as f64, y as f64));
+                    let Some(hit) = layout.hit(pos) else { continue };
+                    let outlined = controls.iter().any(|c| c.to_f64().contains(pos));
+                    assert!(
+                        outlined || hit == ChatHit::Scrollbar,
+                        "{hit:?} at {x},{y} isn't outlined in {:?}",
+                        v.rect
+                    );
+                }
+            }
+        }
     }
 
     #[test]

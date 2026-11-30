@@ -126,6 +126,9 @@ pub struct ScrollbackLayout {
     pub footer: Rect,
     /// Where each of the hints that fit goes, by index.
     pub hints: Vec<(usize, Rect)>,
+    /// The search's parts, as a frame drew them (see `scrollback_search`);
+    /// none from `scrollback_layout`.
+    pub search: Vec<Rect>,
 }
 
 /// What the pointer is over in the viewer.
@@ -136,6 +139,18 @@ pub enum ScrollbackHit {
     Search(SearchPart),
     /// Anywhere else on it.
     Panel,
+}
+
+impl ScrollbackHit {
+    /// Whether the pointer is a hand over it: a key hint or a search
+    /// button.
+    pub fn is_control(self) -> bool {
+        match self {
+            ScrollbackHit::Hint(_) => true,
+            ScrollbackHit::Search(part) => part != SearchPart::Field,
+            ScrollbackHit::Text | ScrollbackHit::Panel => false,
+        }
+    }
 }
 
 /// The width of a character of the text, in logical pixels.
@@ -176,7 +191,18 @@ pub fn scrollback_layout(panel: Rect, hints: &[(String, String)]) -> ScrollbackL
         text,
         footer,
         hints,
+        search: Vec::new(),
     }
+}
+
+/// Where the viewer showing `view` goes, as a frame draws it: with its
+/// search's parts.
+pub(super) fn scrollback_drawn(view: &ScrollbackView) -> ScrollbackLayout {
+    let mut layout = scrollback_layout(view.panel, &view.hints);
+    layout.search = (scrollback_search(view, &layout).0.into_iter())
+        .map(|(_, rect)| rect)
+        .collect();
+    layout
 }
 
 /// Where `hints` go in the footer's one row: all that fit; else, the
@@ -782,7 +808,7 @@ impl ScrollbackLayers {
         now: std::time::Instant,
         painter: &Painter,
     ) -> Vec<Part> {
-        let laid = (view.as_ref()).map(|view| scrollback_layout(view.panel, &view.hints));
+        let laid = view.as_ref().map(scrollback_drawn);
         self.drawn = laid.clone();
         let placed = view.as_ref().map(|view| {
             let (loc, size) = super::shadowed(view.panel);

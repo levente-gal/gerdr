@@ -630,6 +630,43 @@ fn project_menu_fits(size: Size<i32, Logical>) -> i32 {
 
 /// What `pos` is over in the project menu showing `view`, laid out as
 /// `layout`; `None` outside its panel.
+impl ProjectMenuLayout {
+    /// What takes a press, for the debug outlines: its hints, then the
+    /// form's or the settings' parts, else the query and the entries with
+    /// their buttons, as far as the list shows them.
+    pub fn controls(&self) -> Vec<Rect> {
+        let mut out: Vec<Rect> = self.hints.iter().map(|(_, rect)| *rect).collect();
+        if let Some(f) = &self.form {
+            out.extend([f.name, f.folder, f.browse, f.cancel, f.create]);
+            out.extend(f.kinds.iter().map(|(_, rect)| *rect));
+            out.extend(f.suggestions.iter().copied());
+        } else if let Some(s) = &self.settings {
+            out.extend([s.before, s.after, s.cancel, s.run, s.save]);
+        } else {
+            out.push(self.query);
+            for (rect, buttons) in &self.entries {
+                out.extend(rect.intersection(self.list));
+                out.extend((buttons.iter()).filter_map(|(_, r)| r.intersection(self.list)));
+            }
+        }
+        out
+    }
+}
+
+impl MenuHit {
+    /// Whether the pointer is a hand over it: not over the panel's ground
+    /// nor a text field.
+    pub fn is_control(self) -> bool {
+        !matches!(
+            self,
+            MenuHit::Panel
+                | MenuHit::Query
+                | MenuHit::Field(FormField::Name | FormField::Folder)
+                | MenuHit::Setting(SettingsField::Before | SettingsField::After)
+        )
+    }
+}
+
 pub fn project_menu_hit(
     view: &ProjectMenuView,
     layout: &ProjectMenuLayout,
