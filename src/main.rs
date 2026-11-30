@@ -5990,6 +5990,7 @@ impl Gerdr {
         if !self.show_project(id, pick) {
             return;
         }
+        self.open_pending_shared(id);
         for folder in folders {
             self.open_project(folder);
         }
@@ -6386,6 +6387,20 @@ impl Gerdr {
         kind: WorkspaceKind,
     ) {
         let id = self.add_project(name);
+        // A folder with a shared file starts the project as the file says.
+        let folder = match folder.as_deref().map(projects::shared::read) {
+            Some(Ok(Some(shared))) => {
+                let home = folder.unwrap_or_default();
+                self.take_shared(&id, home, &shared);
+                None
+            }
+            Some(Err(err)) => {
+                tracing::warn!("{err}");
+                self.show_error(err);
+                folder
+            }
+            _ => folder,
+        };
         self.ask_switch(projects::quit::Switch {
             id,
             then: projects::quit::Then::Open { folder, kind },
@@ -6755,7 +6770,10 @@ impl Gerdr {
         if line.is_empty() || (hook == Hook::BeforeStart && self.life.starting.contains(id)) {
             return false;
         }
-        let dir = projects::hooks::project_dir(project);
+        // One just made from a shared file has no workspace yet: its home.
+        let dir = (self.life.open_shared.as_ref())
+            .filter(|(of, _)| of == id)
+            .map_or_else(|| projects::hooks::project_dir(project), |(_, home)| home.clone());
         if self.life.hook_status.is_none() {
             let (tx, rx) = channel::channel::<projects::hooks::Done>();
             let inserted = self.loop_handle.insert_source(rx, |event, _, state| {
@@ -7716,6 +7734,7 @@ fn new_gerdr(
             hook_status: None,
             starting: HashSet::new(),
             pending_enter: None,
+            open_shared: None,
             stopping: HashSet::new(),
             forget_after_stop: HashSet::new(),
             id_after_stop: HashMap::new(),

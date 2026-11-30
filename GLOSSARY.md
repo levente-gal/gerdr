@@ -43,7 +43,19 @@ _Avoid_: suggestion (that is Plan review's), finding (that is AI review's).
 _Avoid_: feature log, history (that is `history.jsonl`, kept by each gerdr).
 
 **Team settings**: `.gerdr/team.toml` in a project's home repository: its tracker, the ready and taken labels, feature records, the architecture review's period and owner. Its presence makes a project a team's.
-_Avoid_: team config, workflow settings (those stay each user's own).
+_Avoid_: team config, workflow settings (those are each user's, but for the portable keys the shared project file holds).
+
+**Shared project file**: `.gerdr/project.toml` in a project's home folder, in git: its workspaces and tabs, start and stop commands, tickets, repositories and portable workflow keys. A starting base: a teammate's project starts from it, and what gerdr changes stays in the user's own project file. See ADR 0008.
+_Avoid_: team project, project config.
+
+**Side**: a workspace a user opens beside a project that isn't the project's: gerdr's own repository, `~`, the Cursor app. Never in the shared project file.
+_Avoid_: extra workspace, scratch workspace.
+
+**Port to shared**: writing one of the user's own changes (a workspace, a pane's command, a workflow key) into the shared project file, for the user to commit.
+_Avoid_: push, sync.
+
+**Take shared**: replacing the user's own value of an item with the shared project file's, where both changed.
+_Avoid_: pull, reset.
 
 **Retro**: an optional look back at a shipped feature. Its own agent reads what gerdr kept of the feature and writes proposals shaped as a brief (`retro.md`). Approved, the retro becomes a new feature that starts at Plan. See ADR 0001.
 _Avoid_: retrospective stage, post-mortem.

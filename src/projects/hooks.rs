@@ -68,9 +68,14 @@ impl Hook {
 /// A finished run: the project's id, which commands, and why they failed.
 pub type Done = (String, Hook, Result<(), String>);
 
-/// Where `project`'s commands run: the folder holding all its workspaces,
-/// else its first workspace's, else the home folder.
+/// Where `project`'s commands run, its home folder: the repository or
+/// shared file's folder holding the most of its workspaces (see
+/// `shared::marked_home`), else the folder holding all its workspaces,
+/// else its first workspace's, else the user's home.
 pub fn project_dir(project: &Project) -> PathBuf {
+    if let Some(home) = super::shared::marked_home(project) {
+        return home;
+    }
     let dirs: Vec<&Path> = project
         .workspaces
         .iter()
@@ -294,6 +299,12 @@ mod tests {
         // Nothing in common but the root: the first workspace's.
         let elsewhere = Path::new("/");
         assert_eq!(project_dir(&project(&[&api, elsewhere])), api);
+        // A repository holding most of them wins over the folder all share.
+        std::fs::create_dir_all(tmp.0.join("app/.git")).unwrap();
+        let (one, two) = (tmp.0.join("app/one"), tmp.0.join("app/two"));
+        let side = tmp.0.join("side");
+        let all = [&side, &one, &two].map(|p| p.as_path());
+        assert_eq!(project_dir(&project(&all)), tmp.0.join("app"));
     }
 
     #[test]

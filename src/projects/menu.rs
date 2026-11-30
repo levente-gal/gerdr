@@ -181,6 +181,8 @@ pub enum Outcome {
     Settings(String),
     /// Open project `id`'s file, to edit.
     ProjectFile(String),
+    /// Write project `id`'s shared file, or open it once there is one.
+    Share(String),
     /// Keep project `id`'s start and stop commands, and run the start ones
     /// now if `run`.
     SaveSettings {
@@ -399,6 +401,7 @@ impl ProjectMenu {
             Some(Key::Stop) => return self.stop(self.selected),
             Some(Key::Commands) => return self.edit_settings(self.selected),
             Some(Key::ProjectFile) => return self.project_file(self.selected),
+            Some(Key::Share) => return self.share(self.selected),
             Some(Key::Forget) => return self.forget(self.selected, armed),
             Some(_) => {}
             None => return self.move_key(mods, sym, page),
@@ -581,6 +584,14 @@ impl ProjectMenu {
             return None;
         };
         Some(Outcome::ProjectFile(self.projects[p].0.clone()))
+    }
+
+    /// Ask for entry `i`'s project's shared file, if it is a project.
+    fn share(&self, i: usize) -> Option<Outcome> {
+        let Item::Project(p) = *self.items.get(i)? else {
+            return None;
+        };
+        Some(Outcome::Share(self.projects[p].0.clone()))
     }
 
     /// Show the form for project `id`'s start and stop commands: `before`
@@ -877,6 +888,7 @@ impl ProjectMenu {
                 match button {
                     RowButton::Settings => self.edit_settings(i),
                     RowButton::ProjectFile => self.project_file(i),
+                    RowButton::Share => self.share(i),
                     RowButton::Rename => {
                         self.start_renaming(i, Renamed::Name);
                         None
@@ -1178,6 +1190,7 @@ impl ProjectMenu {
                 Key::Rename => "rename",
                 Key::Commands => "commands",
                 Key::ProjectFile => "project file",
+                Key::Share => "share",
                 Key::Stop => "stop",
                 Key::Forget => del,
                 _ => esc,
@@ -1382,6 +1395,7 @@ enum Key {
     ChangeId,
     Commands,
     ProjectFile,
+    Share,
     Stop,
     Forget,
     Refresh,
@@ -1438,6 +1452,12 @@ const MENU_KEYS: &[Binding<(), Key>] = &[
         does: |_| Some(Key::ProjectFile),
         footer: true,
         f1: "Open its project file",
+    },
+    Binding {
+        chord: "Ctrl+U",
+        does: |_| Some(Key::Share),
+        footer: false,
+        f1: "Write or open its shared file, for the team",
     },
     Binding {
         chord: "Ctrl+Q",
@@ -1669,6 +1689,10 @@ impl Gerdr {
             Outcome::ProjectFile(id) => {
                 self.overlays.project_menu = None;
                 self.open_project_file(&id);
+            }
+            Outcome::Share(id) => {
+                self.overlays.project_menu = None;
+                self.share_project(&id);
             }
             Outcome::SaveSettings {
                 id,

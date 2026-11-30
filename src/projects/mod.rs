@@ -19,6 +19,8 @@ pub(crate) mod reload;
 pub(crate) mod rename;
 pub(crate) mod restart;
 pub(crate) mod services;
+pub(crate) mod shared;
+mod shared_open;
 pub(crate) mod team;
 pub(crate) mod welcome;
 
