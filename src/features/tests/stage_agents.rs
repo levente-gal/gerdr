@@ -300,6 +300,16 @@ fn work_sent_back_to_build_shows_on_the_page_of_the_stage_at_hand() {
         page_enter(&f, stage, running),
         Some(PanelOutcome::SendPrompt(Stage::Build))
     );
+    // Its tab closed while it runs again: the card says so, not Done.
+    let mut closed = f.clone();
+    closed.runs.get_mut(&Stage::Build).unwrap().pane = None;
+    let (shown, _) = card(&closed, running);
+    let (status, dot, _) = shown.unwrap();
+    assert!(
+        status.starts_with("Build agent \u{b7} closed \u{b7} "),
+        "{status}"
+    );
+    assert_eq!(dot, Dot::Unknown);
     // Waiting for its prompt: sending it is what Enter does.
     f.runs.insert(Stage::Build, held_run(Some("p1")));
     let (shown, node) = card(&f, at_rest);

@@ -375,12 +375,23 @@ pub(super) fn rework_card(
         let mut card = agent_card_at(feature, Stage::Build, state, line, actions, now)?;
         if let PageSection::Agent {
             status,
+            dot,
             picks,
             model,
             effort,
             ..
         } = &mut card
         {
+            // Its tab closed while the round is open: Build's mark says
+            // nothing of that, and the round waits on it.
+            if !run.live() && !run.waits_to_send() {
+                let started = format!("started {}", crate::sys::clock::ago(now, run.started));
+                *status = match run.resumes() {
+                    true => "closed \u{b7} can be resumed".to_owned(),
+                    false => format!("closed \u{b7} {started}"),
+                };
+                *dot = Dot::Unknown;
+            }
             *status = named(status);
             *picks = state.fix_picks.clone();
             *model = state.fix_model.clone();
