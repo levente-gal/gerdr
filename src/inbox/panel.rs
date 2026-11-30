@@ -432,7 +432,9 @@ impl Gerdr {
         let Some(view) = self.inbox_view() else {
             return;
         };
-        let layout = chrome::inbox_layout(&view, self.output_size());
+        let Some(layout) = self.inbox_drawn().cloned() else {
+            return;
+        };
         let outcome = match chrome::inbox_hit(&view, &layout, pos) {
             // A key hint: its key, pressed.
             Some(InboxHit::Hint(i)) => {
@@ -466,7 +468,7 @@ impl Gerdr {
     /// it does and its key.
     pub fn inbox_hover(&mut self, pos: Point<f64, Logical>) -> Option<Tooltip> {
         let view = self.inbox_view()?;
-        let layout = chrome::inbox_layout(&view, self.output_size());
+        let layout = self.inbox_drawn()?.clone();
         let hit = chrome::inbox_hit(&view, &layout, pos);
         // What the panel keeps of it: no row while the list moves.
         let hit = self.inbox.panel.as_mut()?.hover(hit, Instant::now());
@@ -508,6 +510,12 @@ impl Gerdr {
         if let Some(panel) = self.inbox.panel.as_mut() {
             panel.scroll_to(pos, &parts.listing());
         }
+    }
+
+    /// The panel as the last frame drew it, while it is open.
+    pub(crate) fn inbox_drawn(&self) -> Option<&chrome::InboxLayout> {
+        let drawn = self.chrome.drawn().inbox.as_ref();
+        drawn.filter(|_| self.inbox.is_open())
     }
 
     /// What the inbox panel shows, while it is open.
@@ -1187,8 +1195,7 @@ impl crate::overlay::Popup for InboxPopup {
     }
 
     fn panel(&self, g: &crate::Gerdr) -> Option<chrome::Rect> {
-        let view = g.inbox_view()?;
-        Some(chrome::inbox_layout(&view, g.output_size()).panel)
+        Some(g.inbox_drawn()?.panel)
     }
 
     fn press(&self, g: &mut crate::Gerdr, pos: Point<f64, Logical>, _button: u32) {
@@ -1196,10 +1203,12 @@ impl crate::overlay::Popup for InboxPopup {
     }
 
     fn control_at(&self, g: &crate::Gerdr, pos: Point<f64, Logical>) -> bool {
+        let Some(layout) = g.inbox_drawn() else {
+            return false;
+        };
         g.inbox_view().is_some_and(|view| {
-            let layout = chrome::inbox_layout(&view, g.output_size());
             !matches!(
-                chrome::inbox_hit(&view, &layout, pos),
+                chrome::inbox_hit(&view, layout, pos),
                 None | Some(InboxHit::Panel | InboxHit::Query)
             )
         })
@@ -1233,7 +1242,7 @@ impl crate::overlay::Popup for InboxPopup {
     fn field_spot(&self, g: &crate::Gerdr) -> Option<chrome::FieldSpot> {
         Some(chrome::inbox_field(
             &g.inbox_view()?,
-            g.output_size(),
+            g.inbox_drawn()?,
             g.scale(),
         ))
     }

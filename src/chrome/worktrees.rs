@@ -442,10 +442,10 @@ pub fn worktrees_hit(
     Some(WorktreesHit::Panel)
 }
 
-/// The worktrees popup's filter field, which has the keyboard, on an output
-/// of `size`.
-pub fn worktrees_field(view: &WorktreesView, size: Size<i32, Logical>, scale: f64) -> FieldSpot {
-    let area = worktrees_layout(view, size).query;
+/// The worktrees popup's filter field, which has the keyboard, laid out
+/// as `layout`.
+pub fn worktrees_field(view: &WorktreesView, layout: &WorktreesLayout, scale: f64) -> FieldSpot {
+    let area = layout.query;
     FieldSpot {
         size: font_size(),
         area,
@@ -737,6 +737,8 @@ pub(super) struct WorktreesLayers {
     rows: RowCache<RowKey>,
     /// The scrollbar's thumb, by its size.
     thumb: super::Cached<(Size<i32, Logical>, super::Theme, f64)>,
+    /// Where the last `parts` laid the popup out, while it showed.
+    pub(super) drawn: Option<WorktreesLayout>,
     /// How many frames were drawn, for tests.
     #[cfg(test)]
     frames: usize,
@@ -753,8 +755,10 @@ impl WorktreesLayers {
         now: std::time::Instant,
         painter: &Painter,
     ) -> Vec<Part> {
-        let placed = view.as_ref().map(|view| {
-            let (loc, size) = super::shadowed(worktrees_layout(view, output).panel);
+        let laid = view.as_ref().map(|view| worktrees_layout(view, output));
+        self.drawn = laid.clone();
+        let placed = view.as_ref().zip(laid.as_ref()).map(|(view, layout)| {
+            let (loc, size) = super::shadowed(layout.panel);
             ((frame_view(view), output, theme, scale), loc, size)
         });
         let (rows, thumb) = (&mut self.rows, &mut self.thumb);
@@ -772,12 +776,11 @@ impl WorktreesLayers {
                 painter.worktrees_frame(frame, *output, scale, theme.palette())
             },
             |_| {
-                let Some(view) = &view else {
+                let (Some(view), Some(layout)) = (&view, &laid) else {
                     return Vec::new();
                 };
                 let mut parts = Vec::new();
-                let layout = worktrees_layout(view, output);
-                if let Some(bar) = worktrees_thumb(view, &layout) {
+                if let Some(bar) = worktrees_thumb(view, layout) {
                     let size = Size::from((bar.track.size.w, bar.h as i32));
                     let buffer = thumb.get((size, theme, scale), |_| {
                         painter.bar_thumb(size, scale, theme.palette())
@@ -785,7 +788,7 @@ impl WorktreesLayers {
                     let part = Part::new(buffer, bar.track.loc, size, 1.0);
                     parts.push(part.at((bar.track.loc.x as f64, bar.top).into()));
                 }
-                parts.extend(row_parts(rows, view, output, theme, scale, painter));
+                parts.extend(row_parts(rows, view, layout, theme, scale, painter));
                 parts
             },
         );
@@ -802,12 +805,11 @@ impl WorktreesLayers {
 fn row_parts(
     rows: &mut RowCache<RowKey>,
     view: &WorktreesView,
-    output: Size<i32, Logical>,
+    layout: &WorktreesLayout,
     theme: super::Theme,
     scale: f64,
     painter: &Painter,
 ) -> Vec<Part> {
-    let layout = worktrees_layout(view, output);
     let list = layout.list;
     let tops = entry_tops(view, list.loc.y);
     let mut parts = Vec::new();

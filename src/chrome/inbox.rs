@@ -791,9 +791,9 @@ pub fn inbox_hit(
 }
 
 /// The inbox panel's field with the keyboard (the filter, or the todo
-/// being composed), on an output of `size`.
-pub fn inbox_field(view: &InboxView, size: Size<i32, Logical>, scale: f64) -> FieldSpot {
-    let area = inbox_layout(view, size).query;
+/// being composed), laid out as `layout`.
+pub fn inbox_field(view: &InboxView, layout: &InboxLayout, scale: f64) -> FieldSpot {
+    let area = layout.query;
     let line = match &view.compose {
         Some(compose) => compose.text.clone(),
         None => view.query.clone(),
@@ -1990,6 +1990,8 @@ pub(super) struct InboxLayers {
     rows: super::layers::RowCache<(RowKey, super::Theme, f64)>,
     /// The thumb, by its size.
     thumb: super::Cached<(Size<i32, Logical>, super::Theme, f64)>,
+    /// Where the last `parts` laid the panel out, while it showed.
+    pub(super) drawn: Option<InboxLayout>,
 }
 
 impl InboxLayers {
@@ -2006,23 +2008,24 @@ impl InboxLayers {
         blink: super::layers::Blink,
     ) -> Vec<super::layers::Part> {
         use super::layers::{Part, dot_parts};
-        let placed = view.as_ref().map(|view| {
-            let (loc, size) = super::shadowed(inbox_layout(view, output).panel);
+        let laid = view.as_ref().map(|view| inbox_layout(view, output));
+        self.drawn = laid.clone();
+        let placed = view.as_ref().zip(laid.as_ref()).map(|(view, layout)| {
+            let (loc, size) = super::shadowed(layout.panel);
             ((frame_view(view), output, theme, scale), loc, size)
         });
         let (rows, thumb) = (&mut self.rows, &mut self.thumb);
         let p = theme.palette();
         let more = |_: &FrameKey| {
-            let Some(view) = &view else {
+            let (Some(view), Some(layout)) = (&view, &laid) else {
                 return Vec::new();
             };
-            let layout = inbox_layout(view, output);
             // The dots of the agents at work, in front of their rows.
             let at: Vec<_> = (layout.rows.iter())
                 .zip(row_tops(view, layout.window))
                 .map(|((rect, _), top)| (*rect, Point::from((rect.loc.x as f64, top))))
                 .collect();
-            let dots = inbox_blinkers(view, &layout);
+            let dots = inbox_blinkers(view, layout);
             let mut parts = dot_parts(blink, dots, &at, layout.window);
             let track = scroll_track(layout.list);
             if let Some((loc, size)) = thumb_place(view, track, inbox_page(output)) {
@@ -2031,7 +2034,7 @@ impl InboxLayers {
                 });
                 parts.push(Part::new(buffer, track.loc, size, 1.0).at(loc));
             }
-            for (key, loc) in row_keys(view, &layout) {
+            for (key, loc) in row_keys(view, layout) {
                 let size = Size::from((key.w, row_height(&key.row)));
                 let buffer = rows.get((key, theme, scale), size, scale, |(key, ..)| {
                     painter.inbox_row_canvas(key, scale, p).into_buffer(true)
@@ -2969,14 +2972,14 @@ mod tests {
             query: Line::from("git"),
             ..view()
         };
-        let spot = inbox_field(&v, size, 1.0);
+        let spot = inbox_field(&v, &inbox_layout(&v, size), 1.0);
         let l = inbox_layout(&v, size);
         assert_eq!(spot.area, l.query);
         assert_eq!(spot.line, Line::from("git"));
         assert_eq!(spot.text, query_text(l.query, 1.0));
         // While composing, the todo's text, ending before the chip.
         let c = compose(Some("backend"), false);
-        let spot = inbox_field(&c, size, 2.0);
+        let spot = inbox_field(&c, &inbox_layout(&c, size), 2.0);
         assert_eq!(spot.line, Line::from("Ask about the deploy window"));
         let chip = compose_chip(c.compose.as_ref().unwrap(), spot.area);
         assert!(inside(spot.area, chip));

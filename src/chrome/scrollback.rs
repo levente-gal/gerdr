@@ -281,11 +281,14 @@ pub fn scrollback_search(
 }
 
 /// The search's field, for the caret and selection, while it has the
-/// keyboard.
-pub fn scrollback_field(view: &ScrollbackView, scale: f64) -> Option<FieldSpot> {
+/// keyboard, in the viewer laid out as `layout`.
+pub fn scrollback_field(
+    view: &ScrollbackView,
+    layout: &ScrollbackLayout,
+    scale: f64,
+) -> Option<FieldSpot> {
     let bar = view.search.as_ref().filter(|bar| bar.focused)?;
-    let layout = scrollback_layout(view.panel, &view.hints);
-    let (parts, _) = scrollback_search(view, &layout);
+    let (parts, _) = scrollback_search(view, layout);
     let &(_, area) = parts.iter().find(|(part, _)| *part == SearchPart::Field)?;
     Some(FieldSpot {
         size: font_size(),
@@ -765,6 +768,8 @@ pub(super) struct ScrollbackLayers {
     rows: super::layers::RowCache<(ScrollbackRow, i32, super::Theme, f64)>,
     thumb: super::Cached<(Size<i32, Logical>, super::Theme, f64)>,
     ticks: super::Cached<TicksKey>,
+    /// Where the last `parts` laid the viewer out, while it showed.
+    pub(super) drawn: Option<ScrollbackLayout>,
 }
 
 impl ScrollbackLayers {
@@ -777,6 +782,8 @@ impl ScrollbackLayers {
         now: std::time::Instant,
         painter: &Painter,
     ) -> Vec<Part> {
+        let laid = (view.as_ref()).map(|view| scrollback_layout(view.panel, &view.hints));
+        self.drawn = laid.clone();
         let placed = view.as_ref().map(|view| {
             let (loc, size) = super::shadowed(view.panel);
             ((frame_view(view), theme, scale), loc, size)
@@ -784,13 +791,12 @@ impl ScrollbackLayers {
         let (rows, thumb, ticks) = (&mut self.rows, &mut self.thumb, &mut self.ticks);
         let p = theme.palette();
         let more = |_: &FrameKey| {
-            let Some(view) = &view else {
+            let (Some(view), Some(layout)) = (&view, &laid) else {
                 return Vec::new();
             };
-            let layout = scrollback_layout(view.panel, &view.hints);
             let mut parts = Vec::new();
             if !view.ticks.is_empty() {
-                let track = track(&layout);
+                let track = track(layout);
                 let key = (view.ticks.clone(), track.size, theme, scale);
                 let buffer = ticks.get(key, |(t, size, ..)| {
                     let ground = p.terminal_background;
@@ -798,7 +804,7 @@ impl ScrollbackLayers {
                 });
                 parts.push(Part::new(buffer, track.loc, track.size, 1.0));
             }
-            if let Some(t) = scrollback_thumb(view, &layout) {
+            if let Some(t) = scrollback_thumb(view, layout) {
                 let size = Size::from((t.track.size.w, t.h as i32));
                 let buffer = thumb.get((size, theme, scale), |(size, ..)| {
                     painter.scrollback_thumb(*size, scale, p).into_buffer(false)
@@ -991,7 +997,7 @@ mod tests {
             scrollback_hit(&closed, &layout, centre(open)),
             Some(ScrollbackHit::Search(SearchPart::Open))
         );
-        assert!(scrollback_field(&closed, 1.0).is_none());
+        assert!(scrollback_field(&closed, &layout, 1.0).is_none());
         let bar = SearchBar {
             focused: true,
             ..Default::default()
@@ -1009,14 +1015,14 @@ mod tests {
             let hit = scrollback_hit(&searching, &layout, centre(*rect));
             assert_eq!(hit, Some(ScrollbackHit::Search(*part)));
         }
-        let field = scrollback_field(&searching, 1.0).unwrap();
+        let field = scrollback_field(&searching, &layout, 1.0).unwrap();
         assert_eq!(field.area, parts[0].1);
         // Its text starts after the magnifier, as `search_bar` paints it.
         assert_eq!(field.text, search_field_text(field.area, 1.0));
         // Clicked away, the field leaves the keyboard and the caret.
         let mut blurred = searching.clone();
         blurred.search.as_mut().unwrap().focused = false;
-        assert!(scrollback_field(&blurred, 1.0).is_none());
+        assert!(scrollback_field(&blurred, &layout, 1.0).is_none());
     }
 
     /// With `GERDR_DUMP_DIR` set, write the viewer there as images to look

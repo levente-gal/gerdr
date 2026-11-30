@@ -744,17 +744,16 @@ impl Chrome {
                 // The background tasks, over the footer.
                 Kind::Tasks => {
                     let tasks = view.tasks.take().map(|tasks| {
-                        let (loc, size) = shadowed(tasks_layout(&tasks, output, footer_h).panel);
+                        let layout = tasks_layout(&tasks, output, footer_h);
+                        let (loc, size) = shadowed(layout.panel);
+                        drawn.tasks = Some(layout);
                         ((tasks, output, footer_h, theme, scale), loc, size)
                     });
-                    parts.extend(self.tasks.part(
-                        tasks,
-                        now,
-                        true,
-                        |(tasks, output, footer, ..)| {
-                            painter.tasks_panel(tasks, *output, *footer, scale, theme.palette())
-                        },
-                    ));
+                    let layout = drawn.tasks.as_ref();
+                    parts.extend(self.tasks.part(tasks, now, true, |(tasks, ..)| {
+                        let layout = layout.expect("laid out with its view");
+                        painter.tasks_panel_in(tasks, layout, scale, theme.palette())
+                    }));
                 }
                 // The feature tab, filling its tab's area: a part per
                 // slice so a hover or a scroll draws only its own again,
@@ -771,23 +770,29 @@ impl Chrome {
                     Some((dot, blink)),
                 )),
                 // The project menu reaches over the sidebar and the apps.
-                Kind::ProjectMenu => parts.extend(self.project_menu.parts(
-                    view.project_menu.take(),
-                    output,
-                    theme,
-                    scale,
-                    now,
-                    painter,
-                )),
+                Kind::ProjectMenu => {
+                    parts.extend(self.project_menu.parts(
+                        view.project_menu.take(),
+                        output,
+                        theme,
+                        scale,
+                        now,
+                        painter,
+                    ));
+                    drawn.project_menu = self.project_menu.drawn.clone();
+                }
                 // The worktrees popup, over the sidebar and the apps.
-                Kind::Worktrees => parts.extend(self.worktrees.parts(
-                    view.worktrees.take(),
-                    output,
-                    theme,
-                    scale,
-                    now,
-                    painter,
-                )),
+                Kind::Worktrees => {
+                    parts.extend(self.worktrees.parts(
+                        view.worktrees.take(),
+                        output,
+                        theme,
+                        scale,
+                        now,
+                        painter,
+                    ));
+                    drawn.worktrees = self.worktrees.drawn.clone();
+                }
                 // A file's tab, flat in the tab's place, under every popup;
                 // its page under it, in the place it leaves.
                 Kind::Doc => {
@@ -832,46 +837,57 @@ impl Chrome {
                     }
                 }
                 // The inbox panel, as high.
-                Kind::Inbox => parts.extend(self.inbox.parts(
-                    view.inbox.take(),
-                    output,
-                    theme,
-                    scale,
-                    now,
-                    painter,
-                    Some((dot, blink)),
-                )),
+                Kind::Inbox => {
+                    parts.extend(self.inbox.parts(
+                        view.inbox.take(),
+                        output,
+                        theme,
+                        scale,
+                        now,
+                        painter,
+                        Some((dot, blink)),
+                    ));
+                    drawn.inbox = self.inbox.drawn.clone();
+                }
                 // The machines panel, centred on the output.
                 Kind::Machines => {
                     let machines = view.machines.take().map(|view| {
-                        let (loc, size) = shadowed(machines_layout(&view, output).panel);
+                        let layout = machines_layout(&view, output);
+                        let (loc, size) = shadowed(layout.panel);
+                        drawn.machines = Some(layout);
                         ((view, output, theme, scale), loc, size)
                     });
-                    parts.extend(
-                        self.machines
-                            .part(machines, now, true, |(view, output, ..)| {
-                                painter.machines_panel(view, *output, scale, theme.palette())
-                            }),
-                    );
+                    let layout = drawn.machines.as_ref();
+                    parts.extend(self.machines.part(machines, now, true, |(view, ..)| {
+                        let layout = layout.expect("laid out with its view");
+                        painter.machines_panel_in(view, layout, scale, theme.palette())
+                    }));
                 }
                 // The stats panel on the AI work, centred on the output.
                 Kind::AiStats => {
                     let stats = view.stats.take().map(|view| {
-                        let (loc, size) = shadowed(stats_layout(&view, output).panel);
+                        let layout = stats_layout(&view, output);
+                        let (loc, size) = shadowed(layout.panel);
+                        drawn.stats = Some(layout);
                         ((view, output, theme, scale), loc, size)
                     });
-                    parts.extend(self.stats.part(stats, now, true, |(view, output, ..)| {
-                        painter.stats_panel(view, *output, scale, theme.palette())
+                    let layout = drawn.stats.as_ref();
+                    parts.extend(self.stats.part(stats, now, true, |(view, ..)| {
+                        let layout = layout.expect("laid out with its view");
+                        painter.stats_panel_in(view, layout, scale, theme.palette())
                     }));
                 }
                 // The scrollback viewer, over its pane.
-                Kind::Scrollback => parts.extend(self.scrollback.parts(
-                    view.scrollback.take(),
-                    theme,
-                    scale,
-                    now,
-                    painter,
-                )),
+                Kind::Scrollback => {
+                    parts.extend(self.scrollback.parts(
+                        view.scrollback.take(),
+                        theme,
+                        scale,
+                        now,
+                        painter,
+                    ));
+                    drawn.scrollback = self.scrollback.drawn.clone();
+                }
                 // The criteria strip, at the bottom of the sandbox's app.
                 Kind::Criteria => {
                     let strip = view.criteria_strip.take().map(|view| {
@@ -886,15 +902,18 @@ impl Chrome {
                 // the tab strip; a chat by its pane.
                 Kind::Rename | Kind::Chat => {}
                 // The switcher at the top of the app area.
-                Kind::Switcher => parts.extend(self.switcher.parts(
-                    view.switcher.take(),
-                    area,
-                    theme,
-                    scale,
-                    now,
-                    painter,
-                    Some((dot, blink)),
-                )),
+                Kind::Switcher => {
+                    parts.extend(self.switcher.parts(
+                        view.switcher.take(),
+                        area,
+                        theme,
+                        scale,
+                        now,
+                        painter,
+                        Some((dot, blink)),
+                    ));
+                    drawn.switcher = self.switcher.drawn.clone();
+                }
             }
         }
 
@@ -1030,15 +1049,17 @@ impl Chrome {
         if let Some(footer) = view.footer {
             let size: Size<i32, Logical> = (output.w, footer_h).into();
             let top = output.h - footer_h;
-            let dots = footer_blinkers(&footer, size)
+            let layout = footer_layout(&footer, size);
+            let dots = footer_blinkers(&footer, &layout)
                 .into_iter()
                 .map(|dot| Rectangle::new(dot.loc + Point::from((0, top)), dot.size));
             push_dots(&mut parts, dot, dots, blink);
             let buffer = self
                 .footer
                 .get((footer, theme, output.w, scale), |(footer, ..)| {
-                    painter.footer(footer, size, scale, theme.palette())
+                    painter.footer_in(footer, size, &layout, scale, theme.palette())
                 });
+            drawn.footer = Some(layout);
             parts.push(Part::new(buffer, Point::from((0, top)), size, 1.0));
         }
         parts.extend(self.sidebar.parts(

@@ -127,9 +127,9 @@ fn chip_dot(chip: Rect) -> Rect {
     )
 }
 
-/// The dots that blink, in footer coordinates: the busy tasks'.
-pub fn footer_blinkers(view: &FooterView, size: Size<i32, Logical>) -> Vec<Rect> {
-    let layout = footer_layout(view, size);
+/// The dots that blink, in footer coordinates: the busy tasks', in the
+/// footer laid out as `layout`.
+pub fn footer_blinkers(view: &FooterView, layout: &FooterLayout) -> Vec<Rect> {
     layout
         .chips
         .iter()
@@ -147,10 +147,23 @@ fn paint_dot(c: &mut super::Canvas, spot: Rect, dot: Dot, scale: f64, p: &Palett
 
 impl Painter {
     /// The footer, `size` big: a line on top, the chips, the count.
+    #[cfg(test)]
     pub(super) fn footer(
         &self,
         view: &FooterView,
         size: Size<i32, Logical>,
+        scale: f64,
+        p: &Palette,
+    ) -> MemoryRenderBuffer {
+        self.footer_in(view, size, &footer_layout(view, size), scale, p)
+    }
+
+    /// The footer showing `view`, `size` big, laid out as `layout`.
+    pub(super) fn footer_in(
+        &self,
+        view: &FooterView,
+        size: Size<i32, Logical>,
+        layout: &FooterLayout,
         scale: f64,
         p: &Palette,
     ) -> MemoryRenderBuffer {
@@ -161,7 +174,6 @@ impl Painter {
         );
         c.fill(0, 0, w, h, p.tab_bar);
         c.fill(0, 0, w, (scale.round() as i32).max(1), p.border);
-        let layout = footer_layout(view, size);
         let s = scale as f32;
         let pill = |c: &mut super::Canvas, rect: Rect, color| {
             let inner = Rectangle::new(
@@ -415,6 +427,7 @@ impl TasksLayout {
 impl Painter {
     /// The tasks panel on an output of `output` over a footer `footer`
     /// high, inside a margin of `SHADOW` holding its shadow.
+    #[cfg(test)]
     pub(super) fn tasks_panel(
         &self,
         view: &TasksView,
@@ -423,7 +436,17 @@ impl Painter {
         scale: f64,
         p: &Palette,
     ) -> MemoryRenderBuffer {
-        let layout = tasks_layout(view, output, footer);
+        self.tasks_panel_in(view, &tasks_layout(view, output, footer), scale, p)
+    }
+
+    /// The tasks panel showing `view`, laid out as `layout`.
+    pub(super) fn tasks_panel_in(
+        &self,
+        view: &TasksView,
+        layout: &TasksLayout,
+        scale: f64,
+        p: &Palette,
+    ) -> MemoryRenderBuffer {
         let panel = layout.panel;
         let mut c = self.popup(panel.size, POPUP_RADIUS, scale, p);
         let shift = |r: Rect| {

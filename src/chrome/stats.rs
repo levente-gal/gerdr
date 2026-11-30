@@ -401,12 +401,13 @@ pub fn stats_hit(
     Some(StatsHit::Panel)
 }
 
-/// The query's field, for the caret and selection, while it has the keys.
-pub fn stats_field(view: &StatsView, size: Size<i32, Logical>, scale: f64) -> Option<FieldSpot> {
+/// The query's field, for the caret and selection, while it has the keys,
+/// in the panel laid out as `layout`.
+pub fn stats_field(view: &StatsView, layout: &StatsLayout, scale: f64) -> Option<FieldSpot> {
     if !view.searching {
         return None;
     }
-    let area = stats_layout(view, size).query;
+    let area = layout.query;
     Some(FieldSpot {
         size: font_size(),
         area,
@@ -457,6 +458,7 @@ impl Painter {
 
     /// The stats panel for an output of `size`, inside a margin of
     /// `SHADOW` holding its drop shadow.
+    #[cfg(test)]
     pub(super) fn stats_panel(
         &self,
         view: &StatsView,
@@ -464,7 +466,17 @@ impl Painter {
         scale: f64,
         p: &Palette,
     ) -> MemoryRenderBuffer {
-        let layout = stats_layout(view, size);
+        self.stats_panel_in(view, &stats_layout(view, size), scale, p)
+    }
+
+    /// The stats panel showing `view`, laid out as `layout`.
+    pub(super) fn stats_panel_in(
+        &self,
+        view: &StatsView,
+        layout: &StatsLayout,
+        scale: f64,
+        p: &Palette,
+    ) -> MemoryRenderBuffer {
         let panel = layout.panel;
         let mut c = self.popup(panel.size, POPUP_RADIUS, scale, p);
         let by = Point::from((SHADOW - panel.loc.x, SHADOW - panel.loc.y));
@@ -605,7 +617,7 @@ impl Painter {
                 );
             }
         } else {
-            self.stats_rows(&mut c, view, &layout, by, scale, p);
+            self.stats_rows(&mut c, view, layout, by, scale, p);
         }
 
         let hints = hint_strs(&view.hints);
@@ -849,9 +861,9 @@ mod tests {
     #[test]
     fn the_field_shows_only_while_searching() {
         let mut v = view(1);
-        assert!(stats_field(&v, (1200, 800).into(), 1.0).is_none());
+        assert!(stats_field(&v, &stats_layout(&v, (1200, 800).into()), 1.0).is_none());
         v.searching = true;
-        let spot = stats_field(&v, (1200, 800).into(), 1.0).unwrap();
+        let spot = stats_field(&v, &stats_layout(&v, (1200, 800).into()), 1.0).unwrap();
         assert_eq!(spot.area, stats_layout(&v, (1200, 800).into()).query);
     }
 }

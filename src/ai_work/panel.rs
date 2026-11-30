@@ -16,7 +16,7 @@ use serde_json::Value;
 use smithay::{
     input::keyboard::{Keysym, ModifiersState},
     reexports::calloop::channel,
-    utils::{Logical, Point, Rectangle, Size},
+    utils::{Logical, Point, Rectangle},
 };
 
 use crate::{
@@ -640,17 +640,17 @@ impl StatsPanel {
         self.scroll_by(by, page, now);
     }
 
-    /// The pointer moved to `pos`, on an output of `size`: what it is over
-    /// lights up, and the Back and delete buttons say their keys.
+    /// The pointer moved to `pos`, over the panel laid out as `layout`:
+    /// what it is over lights up, and the Back and delete buttons say
+    /// their keys.
     pub fn hover_at(
         &mut self,
         pos: Point<f64, Logical>,
-        size: Size<i32, Logical>,
+        layout: &chrome::StatsLayout,
         now: u64,
     ) -> Option<Tooltip> {
         let view = self.view(now);
-        let layout = chrome::stats_layout(&view, size);
-        let hit = chrome::stats_hit(&view, &layout, pos);
+        let hit = chrome::stats_hit(&view, layout, pos);
         self.hover = hit;
         match hit? {
             StatsHit::Back => Some(Tooltip::new("Back to the list", layout.back?).key("Esc")),
@@ -662,12 +662,16 @@ impl StatsPanel {
         }
     }
 
-    /// Whether a control of the panel is at `pos`, on an output of `size`.
-    pub fn control_at(&self, pos: Point<f64, Logical>, size: Size<i32, Logical>, now: u64) -> bool {
+    /// Whether a control of the panel laid out as `layout` is at `pos`.
+    pub fn control_at(
+        &self,
+        pos: Point<f64, Logical>,
+        layout: &chrome::StatsLayout,
+        now: u64,
+    ) -> bool {
         let view = self.view(now);
-        let layout = chrome::stats_layout(&view, size);
         !matches!(
-            chrome::stats_hit(&view, &layout, pos),
+            chrome::stats_hit(&view, layout, pos),
             None | Some(StatsHit::Panel | StatsHit::Query)
         )
     }
@@ -1705,6 +1709,12 @@ impl Gerdr {
         chrome::stats_page(self.output_size())
     }
 
+    /// The panel as the last frame drew it, while it is open.
+    pub(crate) fn ai_stats_drawn(&self) -> Option<&chrome::StatsLayout> {
+        let drawn = self.chrome.drawn().stats.as_ref();
+        drawn.filter(|_| self.overlays.ai_stats.is_some())
+    }
+
     /// What the panel shows, while it is open.
     pub(crate) fn ai_stats_view(&self) -> Option<StatsView> {
         Some(
@@ -1888,7 +1898,9 @@ impl Gerdr {
         let Some(view) = self.ai_stats_view() else {
             return;
         };
-        let layout = chrome::stats_layout(&view, self.output_size());
+        let Some(layout) = self.ai_stats_drawn().cloned() else {
+            return;
+        };
         let outcome = match chrome::stats_hit(&view, &layout, pos) {
             Some(StatsHit::Hint(i)) => {
                 if let Some((keys, _)) = view.hints.get(i) {
@@ -1918,17 +1930,19 @@ impl Gerdr {
     /// The pointer moved while the panel is open: what it is over lights
     /// up, and the Back button says its key.
     pub(crate) fn ai_stats_hover(&mut self, pos: Point<f64, Logical>) -> Option<Tooltip> {
-        let size = self.output_size();
+        let layout = self.ai_stats_drawn()?.clone();
         let panel = self.overlays.ai_stats.as_mut()?;
-        panel.hover_at(pos, size, crate::sys::clock::now_secs())
+        panel.hover_at(pos, &layout, crate::sys::clock::now_secs())
     }
 
     /// Whether a control of the panel is at `pos`: the pointer is a hand
     /// over it.
     pub(crate) fn ai_stats_control_at(&self, pos: Point<f64, Logical>) -> bool {
-        let size = self.output_size();
+        let Some(layout) = self.ai_stats_drawn() else {
+            return false;
+        };
         (self.overlays.ai_stats.as_ref())
-            .is_some_and(|panel| panel.control_at(pos, size, crate::sys::clock::now_secs()))
+            .is_some_and(|panel| panel.control_at(pos, layout, crate::sys::clock::now_secs()))
     }
 
     /// The wheel or the touchpad moved the panel's list.
@@ -2116,8 +2130,7 @@ impl crate::overlay::Popup for AiStatsPopup {
     }
 
     fn panel(&self, g: &crate::Gerdr) -> Option<chrome::Rect> {
-        let view = g.ai_stats_view()?;
-        Some(chrome::stats_layout(&view, g.output_size()).panel)
+        Some(g.ai_stats_drawn()?.panel)
     }
 
     fn press(&self, g: &mut crate::Gerdr, pos: Point<f64, Logical>, _button: u32) {
@@ -2154,7 +2167,7 @@ impl crate::overlay::Popup for AiStatsPopup {
     }
 
     fn field_spot(&self, g: &crate::Gerdr) -> Option<chrome::FieldSpot> {
-        chrome::stats_field(&g.ai_stats_view()?, g.output_size(), g.scale())
+        chrome::stats_field(&g.ai_stats_view()?, g.ai_stats_drawn()?, g.scale())
     }
 
     fn field_mut<'g>(&self, g: &'g mut crate::Gerdr) -> Option<&'g mut TextField> {
@@ -2829,9 +2842,9 @@ mod tests {
     #[test]
     fn hovering_off_the_panel_lights_nothing() {
         let mut panel = loaded();
-        let size = Size::from((1600, 1000));
-        assert!(panel.hover_at((0.0, 0.0).into(), size, NOW).is_none());
+        let layout = chrome::stats_layout(&panel.view(NOW), (1600, 1000).into());
+        assert!(panel.hover_at((0.0, 0.0).into(), &layout, NOW).is_none());
         assert_eq!(panel.hover, None);
-        assert!(!panel.control_at((0.0, 0.0).into(), size, NOW));
+        assert!(!panel.control_at((0.0, 0.0).into(), &layout, NOW));
     }
 }

@@ -1121,6 +1121,8 @@ impl Gerdr {
         self.worktrees_refilter();
     }
 
+    /// How many entries the popup shows at once, for scrolling before a
+    /// frame.
     fn worktrees_page(&self) -> usize {
         chrome::worktrees_page(self.output_size())
     }
@@ -1211,7 +1213,9 @@ impl Gerdr {
         let Some(view) = self.worktrees_view() else {
             return;
         };
-        let layout = chrome::worktrees_layout(&view, self.output_size());
+        let Some(layout) = self.worktrees_drawn().cloned() else {
+            return;
+        };
         let (_, items) = self.popup_items();
         let page = self.worktrees_page();
         let outcome = match chrome::worktrees_hit(&view, &layout, pos) {
@@ -1245,7 +1249,7 @@ impl Gerdr {
     /// The pointer moved while the worktrees popup is open.
     pub fn worktrees_hover(&mut self, pos: Point<f64, Logical>) -> Option<Tooltip> {
         let view = self.worktrees_view()?;
-        let layout = chrome::worktrees_layout(&view, self.output_size());
+        let layout = self.worktrees_drawn()?.clone();
         let mut hit = chrome::worktrees_hit(&view, &layout, pos);
         if let Some(popup) = self.worktrees.popup.as_mut() {
             popup.hover = hit;
@@ -1317,6 +1321,12 @@ impl Gerdr {
             .popup
             .as_mut()
             .is_some_and(|popup| popup.tick(now, &items, page))
+    }
+
+    /// The popup as the last frame drew it, while it is open.
+    pub(crate) fn worktrees_drawn(&self) -> Option<&chrome::WorktreesLayout> {
+        let drawn = self.chrome.drawn().worktrees.as_ref();
+        drawn.filter(|_| self.worktrees.is_open())
     }
 
     /// What the worktrees popup shows, while it is open.
@@ -1742,8 +1752,7 @@ impl crate::overlay::Popup for WorktreesPopup {
     }
 
     fn panel(&self, g: &crate::Gerdr) -> Option<chrome::Rect> {
-        let view = g.worktrees_view()?;
-        Some(chrome::worktrees_layout(&view, g.output_size()).panel)
+        Some(g.worktrees_drawn()?.panel)
     }
 
     fn press(&self, g: &mut crate::Gerdr, pos: Point<f64, Logical>, _button: u32) {
@@ -1751,12 +1760,8 @@ impl crate::overlay::Popup for WorktreesPopup {
     }
 
     fn control_at(&self, g: &crate::Gerdr, pos: Point<f64, Logical>) -> bool {
-        g.worktrees_view().is_some_and(|view| {
-            let layout = chrome::worktrees_layout(&view, g.output_size());
-            layout
-                .entries
-                .iter()
-                .any(|(rect, _)| rect.to_f64().contains(pos))
+        g.worktrees_drawn().is_some_and(|layout| {
+            (layout.entries.iter()).any(|(rect, _)| rect.to_f64().contains(pos))
         })
     }
 
@@ -1788,7 +1793,7 @@ impl crate::overlay::Popup for WorktreesPopup {
     fn field_spot(&self, g: &crate::Gerdr) -> Option<chrome::FieldSpot> {
         Some(chrome::worktrees_field(
             &g.worktrees_view()?,
-            g.output_size(),
+            g.worktrees_drawn()?,
             g.scale(),
         ))
     }

@@ -19,7 +19,17 @@ pub struct Drawn {
     // ---- end A
 
     // ---- B: the panels, the footer and the tasks
-
+    pub worktrees: Option<WorktreesLayout>,
+    pub inbox: Option<InboxLayout>,
+    pub scrollback: Option<ScrollbackLayout>,
+    pub stats: Option<StatsLayout>,
+    pub machines: Option<MachinesLayout>,
+    /// The footer, in footer coordinates (its top at the output's
+    /// bottom less its height).
+    pub footer: Option<FooterLayout>,
+    pub tasks: Option<TasksLayout>,
+    pub project_menu: Option<ProjectMenuLayout>,
+    pub switcher: Option<SwitcherLayout>,
     // ---- end B
 
     // ---- C: the menu, help, tooltip, toasts, criteria strip, tab strip,

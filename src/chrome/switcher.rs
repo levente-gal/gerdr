@@ -460,9 +460,9 @@ fn parts(
     }
 }
 
-/// The switcher's query field, in the app `area`.
-pub fn switcher_field(view: &SwitcherView, area: Rect, scale: f64) -> FieldSpot {
-    let input = switcher_geometry(view, area).input;
+/// The switcher's query field, laid out as `layout`.
+pub fn switcher_field(view: &SwitcherView, layout: &SwitcherLayout, scale: f64) -> FieldSpot {
+    let input = layout.input;
     FieldSpot {
         size: font_size(),
         area: input,
@@ -762,6 +762,8 @@ pub(super) struct SwitcherLayers {
     headings: RowCache<(&'static str, i32, super::Theme, f64)>,
     /// The scrollbar's thumb, by its size.
     thumb: super::Cached<(Size<i32, Logical>, super::Theme, f64)>,
+    /// Where the last `parts` laid the switcher out, while it showed.
+    pub(super) drawn: Option<SwitcherLayout>,
     /// How many frames were drawn.
     #[cfg(test)]
     frames: std::cell::Cell<usize>,
@@ -785,6 +787,7 @@ impl SwitcherLayers {
             let layout = switcher_geometry(&view, area);
             (view, layout)
         });
+        self.drawn = shown.as_ref().map(|(_, layout)| layout.clone());
         let placed = shown.as_ref().map(|(view, layout)| {
             let w = layout.panel.size.w;
             let room = Some(switcher_room(area));
