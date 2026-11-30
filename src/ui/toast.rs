@@ -492,8 +492,9 @@ impl crate::overlay::Popup for ToastsPopup {
     }
 
     fn is_open(&self, g: &Gerdr) -> bool {
+        // A toast waiting under the pointer is open past its time.
         let now = Instant::now();
-        g.toasts.iter().any(|toast| now < toast.until)
+        g.toasts.iter().any(|toast| !toast.leaving(now))
     }
 
     fn covers(&self, g: &Gerdr, pos: Point<f64, Logical>) -> bool {
@@ -513,7 +514,11 @@ impl crate::overlay::Popup for ToastsPopup {
     }
 
     /// The toast under the pointer waits there; the others go on.
-    fn hover(&self, g: &mut Gerdr, pos: Point<f64, Logical>) -> Option<crate::ui::tooltip::Tooltip> {
+    fn hover(
+        &self,
+        g: &mut Gerdr,
+        pos: Point<f64, Logical>,
+    ) -> Option<crate::ui::tooltip::Tooltip> {
         g.toast_hover(Some(pos));
         None
     }

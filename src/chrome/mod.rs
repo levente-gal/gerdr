@@ -307,6 +307,8 @@ pub struct Chrome {
     pane_drop: Cached<(Size<i32, Logical>, Theme, f64)>,
     /// The red outlines of every hit rect, while `debug_hits`.
     hits: Cached<(Vec<Rect>, Size<i32, Logical>, f64)>,
+    /// The same, of what is under the popups: behind them, as it is.
+    base_hits: Cached<(Vec<Rect>, Size<i32, Logical>, f64)>,
 }
 
 impl Chrome {
@@ -384,6 +386,7 @@ impl Chrome {
             focus_strip: Cached::default(),
             pane_drop: Cached::default(),
             hits: Cached::default(),
+            base_hits: Cached::default(),
         }
     }
 
@@ -472,11 +475,15 @@ impl Chrome {
         // in and out through `Overlay`.
         let mut parts: Vec<Part> = Vec::new();
 
-        // The hit rects, outlined for checking them against the drawing.
+        // The hit rects, outlined for checking them against the drawing:
+        // the last frame's, as this one is drawn below. The popups' in
+        // front; what is under them goes under them (see `base_hits`).
+        let (popup_rects, base_rects) = match self.debug_hits {
+            true => hit_rects(&self.drawn, output, footer_h),
+            false => Default::default(),
+        };
         if self.debug_hits {
-            // The last frame's: this one is drawn below.
-            let rects = hit_rects(&self.drawn, output, footer_h);
-            let buffer = self.hits.get((rects, output, scale), |(rects, output, _)| {
+            let buffer = (self.hits).get((popup_rects, output, scale), |(rects, output, _)| {
                 hit_outlines(rects, *output, scale)
             });
             parts.push(Part::new(buffer, Point::from((0, 0)), output, 1.0));
@@ -946,6 +953,12 @@ impl Chrome {
                 }
             }
         }
+        if self.debug_hits {
+            let buffer = (self.base_hits).get((base_rects, output, scale), |(rects, output, _)| {
+                hit_outlines(rects, *output, scale)
+            });
+            parts.push(Part::new(buffer, Point::from((0, 0)), output, 1.0));
+        }
 
         // The button unzooming the zoomed pane, over it and under the
         // toasts: see-through until the pointer comes.
@@ -1370,11 +1383,12 @@ pub fn toast_floor(view: &ChromeView, area: Rect) -> Option<Rect> {
     view.unzoom.or_else(footer)
 }
 
-fn hit_rects(drawn: &Drawn, output: Size<i32, Logical>, footer_h: i32) -> Vec<Rect> {
+fn hit_rects(drawn: &Drawn, output: Size<i32, Logical>, footer_h: i32) -> (Vec<Rect>, Vec<Rect>) {
     let mut rects = Vec::new();
+    let mut base = Vec::new();
     if let Some(layout) = &drawn.footer {
         let top = output.h - footer_h;
-        rects.extend(
+        base.extend(
             layout
                 .chips
                 .iter()
@@ -1393,49 +1407,51 @@ fn hit_rects(drawn: &Drawn, output: Size<i32, Logical>, footer_h: i32) -> Vec<Re
         rects.extend(layout.controls());
     }
     if let Some(sidebar) = &drawn.sidebar {
-        rects.extend([sidebar.header, sidebar.plus, sidebar.repos]);
+        base.extend([sidebar.header, sidebar.plus, sidebar.repos]);
         for row in &sidebar.rows {
-            rects.extend([row.rect, row.close]);
-            rects.extend(
+            base.extend([row.rect, row.close]);
+            base.extend(
                 [row.chip, row.errors, row.fold, row.ci, row.worktrees]
                     .into_iter()
                     .flatten(),
             );
         }
-        rects.extend(sidebar.cards.iter().flatten().map(|(_, rect)| *rect));
-        rects.extend(sidebar.inbox_title);
-        rects.extend(sidebar.inbox.iter().map(|(_, _, rect)| *rect));
-        rects.extend(sidebar.features_title);
-        rects.extend(sidebar.features_plus);
-        rects.extend(sidebar.features_waiting);
-        rects.extend(sidebar.features.iter().copied());
+        base.extend(sidebar.cards.iter().flatten().map(|(_, rect)| *rect));
+        base.extend(sidebar.inbox_title);
+        base.extend(sidebar.inbox.iter().map(|(_, _, rect)| *rect));
+        base.extend(sidebar.features_title);
+        base.extend(sidebar.features_plus);
+        base.extend(sidebar.features_waiting);
+        base.extend(sidebar.features.iter().copied());
     }
     if let Some(strip) = &drawn.tab_strip {
         let layout = &strip.layout;
-        rects.extend(
+        base.extend(
             (layout.tabs.iter().chain(&layout.closes))
                 .filter(|r| r.size.w > 0)
                 .map(|r| strip.anchor(*r)),
         );
         if layout.plus.size.w > 0 {
-            rects.push(strip.anchor(layout.plus));
+            base.push(strip.anchor(layout.plus));
         }
-        rects.extend(
+        base.extend(
             (layout.more.into_iter())
                 .chain(layout.overflow)
                 .chain(layout.prefix)
                 .chain(layout.watch)
                 .chain(layout.inbox)
                 .chain(layout.problems)
-                .chain([layout.toggle])
+                .chain([layout.toggle, layout.back, layout.forward])
+                .chain(strip.zooms.iter().flatten().copied())
+                .filter(|r| r.size.w > 0)
                 .map(|r| strip.anchor(r)),
         );
     }
     for bar in &drawn.pane_bars {
-        rects.push(bar.bar);
-        rects.extend(bar.buttons.iter().map(|(_, rect)| *rect));
+        base.push(bar.bar);
+        base.extend(bar.buttons.iter().map(|(_, rect)| *rect));
     }
-    rects.extend(drawn.unzoom);
+    base.extend(drawn.unzoom);
     if let Some(strip) = &drawn.criteria_strip {
         rects.extend(strip.controls());
     }
@@ -1447,11 +1463,11 @@ fn hit_rects(drawn: &Drawn, output: Size<i32, Logical>, footer_h: i32) -> Vec<Re
         rects.extend(layout.button);
     }
     for (_, layout) in &drawn.placeholders {
-        rects.extend(layout.retry.into_iter().chain(layout.close));
+        base.extend(layout.retry.into_iter().chain(layout.close));
     }
     for (_, layout) in &drawn.chats {
-        rects.extend([layout.list, layout.composer, layout.send]);
-        rects.extend(layout.waiting);
+        base.extend([layout.list, layout.composer, layout.send]);
+        base.extend(layout.waiting);
     }
     // A scrolled list's rows, as far as the list shows them.
     let within = |list: Rect| move |rect: Rect| rect.intersection(list);
@@ -1525,7 +1541,7 @@ fn hit_rects(drawn: &Drawn, output: Size<i32, Logical>, footer_h: i32) -> Vec<Re
     if let Some(layout) = &drawn.stats {
         rects.extend(stats_hit_rects(layout));
     }
-    rects
+    (rects, base)
 }
 
 /// `rects` outlined in red, a pixel thick, on a clear buffer of `output`.
