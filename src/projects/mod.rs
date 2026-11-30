@@ -509,6 +509,11 @@ pub struct WorkspaceRecord {
     /// leaves it to fold while quiet.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub folded: Option<bool>,
+    /// Whether it shows among the sides (`Some(true)`) or the project's
+    /// own workspaces, as the user moved it; `None` leaves it to its folder
+    /// (see `shared::default_side`). The user's alone: never shared.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub side: Option<bool>,
     /// Whether restarting the workspace runs each command again, as the
     /// user chose: asked again only once a new command comes (see
     /// `restart::plan`).
@@ -1962,6 +1967,7 @@ fn record(herdr_id: String, label: String, kind: Kind, dir: PathBuf) -> Workspac
         tabs: Vec::new(),
         panes: Vec::new(),
         folded: None,
+        side: None,
         restart_choices: Vec::new(),
     }
 }
@@ -2209,6 +2215,7 @@ mod tests {
                         skip: vec!["rm -rf build".into()],
                     }],
                     folded: None,
+                    side: None,
                     restart_choices: Vec::new(),
                 }],
                 before_start: "docker compose up -d".into(),

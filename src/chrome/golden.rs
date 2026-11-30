@@ -63,6 +63,7 @@ fn workspaces() -> Vec<WorkspaceView> {
             picks: Vec::new(),
             errors: 0,
             feature: None,
+            side: false,
         },
         WorkspaceView {
             name: "~".into(),
@@ -80,6 +81,7 @@ fn workspaces() -> Vec<WorkspaceView> {
             picks: Vec::new(),
             errors: 0,
             feature: None,
+            side: false,
         },
     ]
 }

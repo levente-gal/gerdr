@@ -3063,6 +3063,7 @@ mod tests {
             tabs: Vec::new(),
             panes: Vec::new(),
             folded: None,
+            side: None,
             restart_choices: Vec::new(),
         };
         Project {

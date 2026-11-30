@@ -1269,6 +1269,8 @@ pub struct Workspace {
     /// Whether it was folded (`Some(true)`) or unfolded by hand in the
     /// sidebar this run; else its record says, else it folds while quiet.
     pub folded: Option<bool>,
+    /// Whether it shows among the project's sides (see `groups_in_order`).
+    pub side: bool,
 }
 
 impl Workspace {
@@ -1297,6 +1299,7 @@ impl Workspace {
             active_tab: 0,
             record: String::new(),
             folded: None,
+            side: false,
         }
     }
 }
@@ -2061,6 +2064,7 @@ impl Gerdr {
             tabs: Vec::new(),
             panes: Vec::new(),
             folded: None,
+            side: None,
             restart_choices: Vec::new(),
         });
         self.projects.save();
@@ -4831,7 +4835,7 @@ impl Gerdr {
     fn prune(&mut self) {
         let mut changed = self.pin_feature_tabs();
         self.link_feature_docs();
-        changed |= self.features_last();
+        changed |= self.groups_in_order();
         for ws in &mut self.workspaces {
             changed |= retain_active(&mut ws.tabs, &mut ws.active_tab, |t| {
                 let kept = !t.takes_panes() && t.review().is_none_or(|r| !r.closing);
@@ -5869,6 +5873,7 @@ impl Gerdr {
                     WorkspaceKind::Project | WorkspaceKind::Terminal => {}
                 }
                 view.ci = self.ci_view(ws);
+                view.side = ws.side;
                 view.restart = self.has_restarts(w);
                 view.errors = self
                     .workspace_service_errors(w)
@@ -6773,7 +6778,10 @@ impl Gerdr {
         // One just made from a shared file has no workspace yet: its home.
         let dir = (self.life.open_shared.as_ref())
             .filter(|(of, _)| of == id)
-            .map_or_else(|| projects::hooks::project_dir(project), |(_, home)| home.clone());
+            .map_or_else(
+                || projects::hooks::project_dir(project),
+                |(_, home)| home.clone(),
+            );
         if self.life.hook_status.is_none() {
             let (tx, rx) = channel::channel::<projects::hooks::Done>();
             let inserted = self.loop_handle.insert_source(rx, |event, _, state| {
@@ -7735,6 +7743,7 @@ fn new_gerdr(
             starting: HashSet::new(),
             pending_enter: None,
             open_shared: None,
+            sides_home: None,
             stopping: HashSet::new(),
             forget_after_stop: HashSet::new(),
             id_after_stop: HashMap::new(),

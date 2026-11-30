@@ -216,6 +216,21 @@ impl Gerdr {
         )
     }
 
+    /// Show workspace `w` among the project's sides (`side`) or its own
+    /// workspaces, from now on: kept in its record, the user's alone.
+    pub(crate) fn move_to_sides(&mut self, w: usize, side: bool) {
+        let Some(record) = self.workspaces.get(w).map(|ws| ws.record.clone()) else {
+            return;
+        };
+        let project = self.project.clone().unwrap_or_default();
+        let Some(r) = self.projects.record_mut(&project, &record) else {
+            return self.show_warning("Only a project's workspace moves to its sides".into());
+        };
+        r.side = Some(side);
+        self.projects.save();
+        self.prune();
+    }
+
     /// Whether workspace `w` was folded or unfolded by hand: this run, else
     /// as its record keeps it. `None` leaves it to fold while quiet.
     pub(crate) fn workspace_folded(&self, w: usize) -> Option<bool> {
@@ -1328,6 +1343,21 @@ impl Gerdr {
                     MenuItem::new("Copy path", MenuAction::CopyPath(dir.clone())),
                     MenuItem::new("New feature\u{2026}", MenuAction::NewFeature(Some(i))),
                 ];
+                // A side is the user's own, apart from what the project
+                // shares; a feature's workspace stays with its feature.
+                let recorded = (self.project.as_deref()).is_some_and(|p| {
+                    self.projects
+                        .record(p, &self.workspaces[i].record)
+                        .is_some()
+                });
+                if recorded && self.workspace_feature(i).is_none() {
+                    let side = self.workspaces[i].side;
+                    let item = match side {
+                        true => MenuItem::new("Move to project", MenuAction::MoveToSides(i, false)),
+                        false => MenuItem::new("Move to sides", MenuAction::MoveToSides(i, true)),
+                    };
+                    items.push(item);
+                }
                 // A feature's own workspace opens its feature's panel.
                 if let Some(f) = self.workspace_feature(i) {
                     let open = MenuAction::OpenFeature(f.project.clone(), f.slug.clone());

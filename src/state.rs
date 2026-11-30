@@ -376,6 +376,9 @@ pub struct Life {
     /// A project just made from a shared file, by id, and the home folder
     /// holding the file: its workspaces open once it is shown.
     pub open_shared: Option<(String, std::path::PathBuf)>,
+    /// The shown project's workspace folders and its home when that holds
+    /// a shared file, as last asked (see `Gerdr::sides_home`).
+    pub sides_home: Option<(Vec<std::path::PathBuf>, Option<std::path::PathBuf>)>,
     /// The projects whose sessions are being stopped, by id: not shown
     /// until they have.
     pub stopping: HashSet<String>,

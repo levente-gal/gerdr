@@ -108,6 +108,9 @@ pub enum MenuAction {
     NewProject,
     CloseWorkspace(usize),
     RenameWorkspace(usize),
+    /// Show workspace `w` among the project's sides (`true`) or its own
+    /// workspaces.
+    MoveToSides(usize, bool),
     /// Restart workspace `w`'s commands, agents aside (see
     /// `Gerdr::workspace_restarts`).
     RestartWorkspace(usize),
@@ -589,6 +592,7 @@ impl Gerdr {
             MenuAction::NewProject => self.run_action(Action::NewProject),
             MenuAction::CloseWorkspace(w) => self.close_workspace(w),
             MenuAction::RenameWorkspace(w) => self.start_rename(RenameTarget::Workspace(w)),
+            MenuAction::MoveToSides(w, side) => self.move_to_sides(w, side),
             MenuAction::RestartWorkspace(w) => self.restart_workspace(w),
             MenuAction::ChooseRestarts(w) => self.choose_restarts(w),
             MenuAction::CloseOldAgentTabs(w) => self.close_old_agent_tabs(w),

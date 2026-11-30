@@ -185,6 +185,7 @@ fn section_title() -> i32 {
     line(small_font_size(), 13)
 }
 const FEATURES_LABEL: &str = "Features";
+const SIDES_LABEL: &str = "Sides";
 /// How big the "+" on the rule is, the room the rule leaves it each side,
 /// and how far past it each way a click still lands on it.
 const FEATURES_PLUS: i32 = 16;
@@ -793,6 +794,8 @@ pub struct WorkspaceView {
     /// The card of the feature it is the workspace of: its stage marks
     /// on the line under its name, and how its stage stands on one more.
     pub feature: Option<super::FeatureCard>,
+    /// Whether it is one of the project's sides: under the Sides heading.
+    pub side: bool,
 }
 
 /// What a GitHub section shows: a chip per branch or pull request, a line
@@ -963,6 +966,7 @@ impl WorkspaceView {
             picks: Vec::new(),
             errors: 0,
             feature: None,
+            side: false,
         }
     }
 
@@ -1416,6 +1420,10 @@ pub struct SidebarLayout {
     /// open features, and a row per feature (see `with_features`).
     pub features_title: Option<Rect>,
     pub features: Vec<Rect>,
+    /// The "Sides" heading over the project's sides, when it has any, and
+    /// how many there are.
+    pub sides_title: Option<Rect>,
+    pub sides: usize,
     /// Which stage dot of each of those rows is the big one.
     pub feature_big: Vec<Option<usize>>,
     /// The "+" on the rule over the heading, starting a feature; and the
@@ -1823,6 +1831,7 @@ impl SidebarLayout {
         let up = |r: &mut Rect| r.loc.y -= by;
         self.inbox_title.iter_mut().for_each(up);
         self.features_title.iter_mut().for_each(up);
+        self.sides_title.iter_mut().for_each(up);
         self.features_plus.iter_mut().for_each(up);
         self.features_waiting.iter_mut().for_each(up);
         self.features.iter_mut().for_each(up);
@@ -2131,8 +2140,15 @@ pub fn sidebar_layout_at(
     let (mut card_closes, mut more, mut ci) = (Vec::new(), Vec::new(), Vec::new());
     let mut subagents = Vec::new();
     let first_feature = features_from(workspaces);
-    let mut features_title = None;
+    let first_side = workspaces.iter().position(|ws| ws.side);
+    let (mut features_title, mut sides_title) = (None, None);
     for (i, ws) in workspaces.iter().enumerate() {
+        // The sides go under the Sides heading, after the project's own.
+        if first_side == Some(i) {
+            let title = features_title_rect(y, width);
+            y = title.loc.y + title.size.h;
+            sides_title = Some(title);
+        }
         // The features' workspaces go under the Features heading.
         if first_feature == Some(i) {
             let title = features_title_rect(y, width);
@@ -2349,6 +2365,8 @@ pub fn sidebar_layout_at(
         inbox,
         features_title,
         features: Vec::new(),
+        sides_title,
+        sides: workspaces.iter().filter(|ws| ws.side).count(),
         feature_big: Vec::new(),
         features_plus: None,
         features_waiting: None,
@@ -2501,6 +2519,9 @@ impl Painter {
                 .map(|(n, (row, rect))| (row, state.feature(n), state.dot_of(n), *rect))
                 .collect();
             self.feature_rows(&mut c, &rows, density, scale, p);
+        }
+        if let Some(title) = layout.sides_title {
+            self.sides_heading(&mut c, title, layout.sides, scale, p);
         }
         for i in 0..layout.rows.len().min(view.workspaces.len()) {
             self.workspace_block(&mut c, view, &layout, i, scale, p);
@@ -2750,6 +2771,28 @@ impl Painter {
         if let Some(pill) = pill {
             self.header_pill(c, heading.waiting, pill, p.warning, scale, p);
         }
+    }
+
+    /// The Sides heading in `title`, under its rule, counting `count`.
+    fn sides_heading(&self, c: &mut Canvas, title: Rect, count: usize, scale: f64, p: &Palette) {
+        let px = |v: i32| (v as f64 * scale).round() as i32;
+        let rule_x = px(ROW_INSET);
+        let rule_end = px(title.loc.x + title.size.w - ROW_INSET);
+        let rule_y = px(title.loc.y - SECTION_TOP / 2);
+        c.fill(rule_x, rule_y, rule_end - rule_x, px(GAP).max(1), p.border);
+        self.section_heading(c, title, folder, SIDES_LABEL, Some(count), scale, p);
+    }
+
+    /// The Sides heading `key` has, from the rule over it.
+    fn sidebar_sides_part(&self, key: &SidesKey) -> MemoryRenderBuffer {
+        let (count, width, theme, scale) = *key;
+        let p = theme.palette();
+        let title = features_title_rect(0, width);
+        let mut c = Canvas::new(physical((width, title.loc.y + title.size.h).into(), scale));
+        c.fill(0, 0, c.w, c.h, p.panel);
+        sidebar_edge(&mut c, scale, p);
+        self.sides_heading(&mut c, title, count, scale, p);
+        c.into_buffer(true)
     }
 
     /// The features section's rows of features with no workspace: each a
@@ -4077,6 +4120,10 @@ struct FeaturesKey {
     scale: f64,
 }
 
+/// What the Sides heading is drawn from: its count, the sidebar's width,
+/// the theme and the scale.
+type SidesKey = (usize, i32, super::Theme, f64);
+
 /// What the sidebar's frame is drawn from: its header, its size, the theme
 /// and the scale.
 type FrameKey = (SidebarHead, Size<i32, Logical>, super::Theme, f64);
@@ -4169,6 +4216,7 @@ pub(super) struct SidebarLayers {
     frame: super::Cached<FrameKey>,
     inbox: RowCache<InboxKey>,
     features: RowCache<FeaturesKey>,
+    sides: super::Cached<SidesKey>,
     blocks: RowCache<BlockKey>,
     /// The open strip of agents, in front of the rows.
     strip: super::Cached<StripKey>,
@@ -4370,6 +4418,17 @@ impl SidebarLayers {
             }
         }
 
+        if let Some(title) = layout.sides_title {
+            let top = title.loc.y - SECTION_TOP;
+            let h = SECTION_TOP + title.size.h;
+            if shows(top, h) {
+                let buffer = self.sides.get((layout.sides, width, theme, scale), |key| {
+                    painter.sidebar_sides_part(key)
+                });
+                parts.push(moved(buffer, (0, top), (width, h).into()));
+            }
+        }
+
         if let Some(title) = layout.inbox_title {
             let (.., end) = inbox_rects(layout.inbox.len(), title.loc.y, width, density);
             let h = end - title.loc.y;
@@ -4546,6 +4605,7 @@ mod tests {
             picks: Vec::new(),
             errors: 0,
             feature: None,
+            side: false,
         }
     }
 

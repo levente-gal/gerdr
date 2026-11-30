@@ -289,9 +289,13 @@ pub fn export(project: &Project, home: &Path, look: &Look) -> Export {
         } else {
             ws.label.clone()
         };
+        if is_side(ws, Some(home)) {
+            out.left_out.push(format!("{name}: a side"));
+            continue;
+        }
         let Some(rel) = relative(&ws.dir, home) else {
             out.left_out
-                .push(format!("{name}: outside the home folder (a side)"));
+                .push(format!("{name}: outside the home folder"));
             continue;
         };
         if ws.dir.starts_with(&features) {
@@ -556,6 +560,18 @@ pub fn home(project: &Project) -> Option<PathBuf> {
     (!project.workspaces.is_empty()).then(|| super::hooks::project_dir(project))
 }
 
+/// `project`'s home when it holds a shared file: workspaces outside it
+/// are sides unless moved (see `is_side`). Without one, none is.
+pub fn sides_home(project: &Project) -> Option<PathBuf> {
+    home(project).filter(|home| home.join(FILE).is_file())
+}
+
+/// Whether workspace `ws` is a side: as the user moved it, else whether
+/// its folder is outside `home` (see `sides_home`).
+pub fn is_side(ws: &WorkspaceRecord, home: Option<&Path>) -> bool {
+    (ws.side).unwrap_or_else(|| home.is_some_and(|home| !ws.dir.starts_with(home)))
+}
+
 /// The folder that holds the most of `project`'s workspaces among those
 /// holding a shared file, team settings or a git repository, from each
 /// workspace's folder up; `None` without one. Not the folder all share: a
@@ -721,6 +737,9 @@ impl crate::Gerdr {
                     ),
                 };
                 tracing::info!("{text}");
+                // Workspaces outside the home are sides now.
+                self.forget_sides_home();
+                self.prune();
                 self.toast_with(
                     text,
                     crate::ui::toast::Level::Success,
@@ -840,6 +859,7 @@ mod tests {
                 .collect(),
             panes,
             folded: Some(true),
+            side: None,
             restart_choices: Vec::new(),
         }
     }
@@ -969,7 +989,7 @@ mod tests {
         );
         let said = out.left_out.join("\n");
         for part in [
-            "gerdr: outside",
+            "gerdr: a side",
             "f: a feature's",
             "an agent (claude)",
             "/opt/odd/tool",
@@ -1018,5 +1038,18 @@ mod tests {
         assert_eq!(home_among(&dirs, |_| false), None);
         // One repo of its own: that one.
         assert_eq!(home_among(&dirs[1..2], marked), Some("/h/me/gerdr".into()));
+    }
+
+    #[test]
+    fn a_side_is_outside_the_home_unless_moved() {
+        let mut gerdr = ws("gerdr", "/u/gerdr", Kind::Project, vec![], vec![]);
+        let mut api = ws("api", "/w/app/api", Kind::Project, vec![], vec![]);
+        let home = Some(Path::new("/w/app"));
+        assert!(is_side(&gerdr, home) && !is_side(&api, home));
+        // No shared file, no home: no side but those moved there.
+        assert!(!is_side(&gerdr, None));
+        gerdr.side = Some(false);
+        api.side = Some(true);
+        assert!(!is_side(&gerdr, home) && is_side(&api, home) && is_side(&api, None));
     }
 }
