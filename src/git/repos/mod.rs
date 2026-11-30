@@ -11292,6 +11292,7 @@ mod tests {
         panel.refresh(&ctx);
         panel.diff.asked(&root("gerdr"));
         let first = repos.diff_reads.want(&root("gerdr")).unwrap();
+        repos.diff_reads.edited(&root("gerdr"));
         panel.diff.reread(&root("gerdr"));
         panel.diff.asked(&root("gerdr"));
         assert_eq!(repos.diff_reads.want(&root("gerdr")), None);
@@ -11305,7 +11306,7 @@ mod tests {
         );
         let second = repos.diff_reads.want(&root("gerdr")).unwrap();
         let fresh = Got::Fresh(None, vec![added("src/a.rs", 'M', &["one"])]);
-        let Arrived::Show(seen, files) = repos.diff_reads.arrived(&root("gerdr"), second, fresh)
+        let Arrived::Show(seen, files, _) = repos.diff_reads.arrived(&root("gerdr"), second, fresh)
         else {
             panic!("the read after the edit shows");
         };
