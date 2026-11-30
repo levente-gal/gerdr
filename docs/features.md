@@ -393,9 +393,11 @@ A teammate can start from the home's repository alone: in the project
 chooser's new project form, the Folder field also takes a git url
 (`git@…`, `ssh://`, `https://`, `file://`) or GitHub's `owner/repo`. The
 row under it then asks where to clone it (**Clone to**, `~` unless
-changed), and **Clone & switch** clones it there in the background (the
-tasks panel shows it), then adds the project from its file and clones the
-repos it lists, unasked. A url pasted in the chooser's search opens the
+changed), and **Clone & switch** switches to the new project and clones
+it there in a Clone tab of a terminal workspace on that folder, where ssh
+can ask for a passphrase and a big clone takes as long as it needs. Once
+it is cloned, that workspace closes, the project takes its file and
+clones the repos it lists, unasked. A url pasted in the chooser's search opens the
 form filled in.
 
 Once the home holds the file, the sidebar shows workspaces outside it
