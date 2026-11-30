@@ -486,6 +486,7 @@ fn form() -> ProjectMenuView {
         form: Some(FormView {
             name: "blog-v2".into(),
             folder: "~/Sites/blog".into(),
+            into: None,
             kind: WorkspaceKind::Project,
             focus: FormField::Folder,
             suggestions: vec!["~/Sites/blog".into(), "~/Sites/blog-old".into()],
@@ -2412,6 +2413,17 @@ fn dump_project_menu() {
         ("Enter".into(), "change id".into()),
         ("Esc".into(), "cancel".into()),
     ];
+    // A repository in the folder field: where to clone it, not what it
+    // opens as.
+    let mut cloning = form();
+    if let Some(f) = cloning.form.as_mut() {
+        f.folder = "o/dev-setup".into();
+        f.into = Some("~/Work".into());
+        f.focus = FormField::Into;
+        f.suggestions.clear();
+        f.suggestion = None;
+        f.error = Some((FormField::Into, "~/Work/dev-setup is there already.".into()));
+    }
     for (theme, scale) in CASES {
         let p = theme.palette();
         let px = |v: i32| (v as f64 * scale).round() as usize;
@@ -2419,6 +2431,7 @@ fn dump_project_menu() {
         for (name, view) in [
             ("project_menu", project_menu()),
             ("project_menu_id", changing.clone()),
+            ("project_menu_clone", cloning.clone()),
         ] {
             let width = super::project_menu_layout(&view, size).panel.size.w + 2 * super::SHADOW;
             dump(

@@ -132,8 +132,13 @@ enum Renamed {
 #[derive(Clone, Debug)]
 struct Form {
     name: TextField,
-    /// The folder as typed; empty for none.
+    /// The folder as typed; empty for none. Or a repository to clone.
     folder: TextField,
+    /// The repository's url when the folder field names one (see
+    /// `repo_url`).
+    repo: Option<String>,
+    /// The folder a repository is cloned under, as typed.
+    into: TextField,
     kind: WorkspaceKind,
     focus: FormField,
     /// The name is the folder's: the user hasn't typed one.
@@ -170,6 +175,13 @@ pub enum Outcome {
         name: String,
         folder: Option<PathBuf>,
         kind: WorkspaceKind,
+    },
+    /// Clone repository `url` into `folder`, then start project `name` on
+    /// it (see `Gerdr::clone_project`).
+    Clone {
+        name: String,
+        url: String,
+        folder: PathBuf,
     },
     /// Rename project `id` (the first) to the second.
     Rename(String, String),
@@ -516,6 +528,7 @@ impl ProjectMenu {
             return match form.focus {
                 FormField::Name => Some(&mut form.name),
                 FormField::Folder => Some(&mut form.folder),
+                FormField::Into => Some(&mut form.into),
                 _ => None,
             };
         }
@@ -536,6 +549,16 @@ impl ProjectMenu {
     fn open_form(&mut self) {
         let name = self.query.trim().to_owned();
         self.hover = Hover::default();
+        // A repository pasted in the query is the one to clone.
+        if repo_url(&name, self.home.as_deref()).is_some() {
+            let mut form = Form {
+                folder: name.as_str().into(),
+                ..Form::new(FormField::Name)
+            };
+            form.folder_changed(self.home.as_deref());
+            self.form = Some(form);
+            return;
+        }
         self.form = Some(Form {
             name_follows: name.is_empty(),
             name: name.into(),
@@ -971,7 +994,14 @@ impl ProjectMenu {
                 }
                 FormField::Folder if form.folder.key(mods, sym, typed).changed() => {
                     form.folder_changed(self.home.as_deref());
-                    form.suggest(&self.recent, self.home.as_deref());
+                    if form.repo.is_none() {
+                        form.suggest(&self.recent, self.home.as_deref());
+                    } else {
+                        form.close_suggestions();
+                    }
+                }
+                FormField::Into if form.into.key(mods, sym, typed).changed() => {
+                    form.error = None;
                 }
                 _ => {}
             },
@@ -1042,6 +1072,37 @@ impl ProjectMenu {
             .any(|(_, row)| row.name.trim().to_lowercase() == name.to_lowercase())
         {
             (format!("A project named {name} exists."), FormField::Name)
+        } else if let Some(url) = form.repo.clone() {
+            let into = form.into.trim();
+            let into = if into.is_empty() { "~" } else { into };
+            let repo = repo_url(folder, self.home.as_deref()).map(|(_, r)| r);
+            match (expand(into, self.home.as_deref()), repo) {
+                (Some(dir), _) if !dir.is_dir() => {
+                    (format!("No folder at {into}."), FormField::Into)
+                }
+                (Some(dir), Some(repo)) => {
+                    let folder = dir.join(&repo);
+                    if folder.join(".git").exists() {
+                        // Cloned already: the project starts on it.
+                        return Some(Outcome::Create {
+                            name: name.to_owned(),
+                            folder: Some(folder),
+                            kind: WorkspaceKind::Project,
+                        });
+                    }
+                    if folder.exists() {
+                        let at = format!("{}/{repo}", into.trim_end_matches('/'));
+                        (format!("{at} is there already."), FormField::Into)
+                    } else {
+                        return Some(Outcome::Clone {
+                            name: name.to_owned(),
+                            url,
+                            folder,
+                        });
+                    }
+                }
+                _ => ("Name a folder to clone into.".to_owned(), FormField::Into),
+            }
         } else {
             match expand(folder, self.home.as_deref()) {
                 Some(dir) if !dir.is_dir() => {
@@ -1233,6 +1294,8 @@ impl Form {
         Self {
             name: TextField::default(),
             folder: TextField::default(),
+            repo: None,
+            into: "~".into(),
             kind: WorkspaceKind::Project,
             focus,
             name_follows: true,
@@ -1259,6 +1322,11 @@ impl Form {
         if ORDER[to] == FormField::Kind && self.folder.trim().is_empty() {
             to = (to + step) % ORDER.len();
         }
+        // A repository opens as a project: its row asks where to clone it.
+        if ORDER[to] == FormField::Kind && self.repo.is_some() {
+            self.focus = FormField::Into;
+            return self.close_suggestions();
+        }
         self.focus = ORDER[to];
         self.close_suggestions();
     }
@@ -1273,8 +1341,13 @@ impl Form {
 
     /// The folder changed: the name follows it, if it still does.
     fn folder_changed(&mut self, home: Option<&Path>) {
+        self.repo = repo_url(self.folder.trim(), home).map(|(url, _)| url);
         if self.name_follows {
-            self.name.set(&basename(&self.folder, home));
+            let name = match repo_url(self.folder.trim(), home) {
+                Some((_, name)) => name,
+                None => basename(&self.folder, home),
+            };
+            self.name.set(&name);
         }
         self.error = None;
     }
@@ -1326,6 +1399,7 @@ impl Form {
         FormView {
             name: self.name.line(),
             folder: self.folder.line(),
+            into: self.repo.is_some().then(|| self.into.line()),
             kind: self.kind,
             focus: self.focus,
             suggestions: self.suggestions.clone(),
@@ -1356,6 +1430,34 @@ fn expand(typed: &str, home: Option<&Path>) -> Option<PathBuf> {
         Some(rest) if rest.starts_with('/') => home.join(rest.trim_start_matches('/')),
         _ => home.join(typed),
     })
+}
+
+/// The repository `typed` names, and its folder's name: a git url
+/// (`git@host:o/r.git`, `ssh://`, `https://`, `git://`, `file://`), or GitHub's
+/// `owner/repo` unless its first part is a folder under `home`.
+pub(crate) fn repo_url(typed: &str, home: Option<&Path>) -> Option<(String, String)> {
+    let typed = typed.trim();
+    let url = if ["git@", "ssh://", "https://", "http://", "git://", "file://"]
+        .iter()
+        .any(|p| typed.starts_with(p))
+    {
+        typed.to_owned()
+    } else {
+        let (owner, repo) = typed.split_once('/')?;
+        let word = |w: &str| {
+            !w.is_empty()
+                && !w.starts_with('.')
+                && w.chars()
+                    .all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c))
+        };
+        if !word(owner) || !word(repo) || home.is_some_and(|h| h.join(owner).exists()) {
+            return None;
+        }
+        format!("git@github.com:{owner}/{repo}.git")
+    };
+    let last = url.trim_end_matches('/').rsplit(['/', ':']).next()?;
+    let name = last.strip_suffix(".git").unwrap_or(last);
+    (!name.is_empty()).then(|| (url.clone(), name.to_owned()))
 }
 
 /// The last part of the folder `typed`, for a project's name.
@@ -1669,6 +1771,10 @@ impl Gerdr {
             Outcome::Create { name, folder, kind } => {
                 self.overlays.project_menu = None;
                 self.create_project_with(&name, folder, kind);
+            }
+            Outcome::Clone { name, url, folder } => {
+                self.overlays.project_menu = None;
+                self.clone_project(&name, &url, folder);
             }
             // Each lists the projects again once done: a rename at once,
             // a stop or forget once it is (after its question, if asked).
@@ -2778,6 +2884,59 @@ mod tests {
         });
         assert_eq!(press(&mut m, Keysym::Return), create);
         assert_eq!(m.click(MenuHit::Field(FormField::Create)), create);
+    }
+
+    #[test]
+    fn a_repository_in_the_folder_field_is_cloned() {
+        let h = home();
+        let gh = |r: &str| Some((format!("git@github.com:{r}.git"), r[2..].to_owned()));
+        assert_eq!(repo_url("o/app", Some(&h)), gh("o/app"));
+        assert_eq!(
+            repo_url("https://github.com/o/app.git/", Some(&h)),
+            Some(("https://github.com/o/app.git/".into(), "app".into()))
+        );
+        assert_eq!(
+            repo_url("git@host:team/dev-setup", None),
+            Some(("git@host:team/dev-setup".into(), "dev-setup".into()))
+        );
+        // A folder under the home, or a path, is no repository.
+        assert_eq!(repo_url("src/x", Some(&h)), None);
+        assert_eq!(repo_url("~/a/b", Some(&h)), None);
+        assert_eq!(repo_url("../a", Some(&h)), None);
+
+        let mut m = menu(&[]);
+        chord(&mut m, ctrl(), Keysym::n);
+        press(&mut m, Keysym::Tab);
+        type_text(&mut m, "o/app");
+        let f = form(&m);
+        assert_eq!(f.name.text, "app");
+        assert_eq!(f.into.map(|l| l.text).as_deref(), Some("~"));
+        // Tab goes past Browse to where it is cloned, not what it opens as.
+        press(&mut m, Keysym::Tab);
+        press(&mut m, Keysym::Tab);
+        assert_eq!(form(&m).focus, FormField::Into);
+        let clone = Some(Outcome::Clone {
+            name: "app".into(),
+            url: "git@github.com:o/app.git".into(),
+            folder: h.join("app"),
+        });
+        assert_eq!(press(&mut m, Keysym::Return), clone);
+        // A folder there already, not that repository's clone, is in the way.
+        m.form.as_mut().unwrap().into.set("~/src/..");
+        m.form.as_mut().unwrap().folder.set("git@h:o/docs.git");
+        m.form.as_mut().unwrap().folder_changed(Some(&h));
+        assert_eq!(press(&mut m, Keysym::Return), None);
+        let error = form(&m).error.map(|(f, e)| (f, e));
+        assert_eq!(
+            error,
+            Some((FormField::Into, "~/src/../docs is there already.".into()))
+        );
+        // Pasted in the query, it opens the form filled.
+        let mut m = menu(&[]);
+        type_text(&mut m, "o/app");
+        m.open_form();
+        assert_eq!(form(&m).folder.text, "o/app");
+        assert_eq!(form(&m).name.text, "app");
     }
 
     #[test]

@@ -389,6 +389,15 @@ failure stays in its terminal while the others go on; once all are done,
 the workspaces in the cloned folders open, and the tab closes if every one
 went through. What you change in gerdr afterwards stays yours.
 
+A teammate can start from the home's repository alone: in the project
+chooser's new project form, the Folder field also takes a git url
+(`git@…`, `ssh://`, `https://`, `file://`) or GitHub's `owner/repo`. The
+row under it then asks where to clone it (**Clone to**, `~` unless
+changed), and **Clone & switch** clones it there in the background (the
+tasks panel shows it), then adds the project from its file and clones the
+repos it lists, unasked. A url pasted in the chooser's search opens the
+form filled in.
+
 Once the home holds the file, the sidebar shows workspaces outside it
 under **Sides**, after the project's own and before the features: gerdr's
 repository, `~`, anything of yours beside the project. "Move to sides" or

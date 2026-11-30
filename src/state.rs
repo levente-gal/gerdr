@@ -387,6 +387,11 @@ pub struct Life {
     pub shared_told: std::collections::BTreeSet<String>,
     /// The Clone tab at work (see `Gerdr::clone_missing_repos`).
     pub shared_clones: Option<projects::shared_clone::Cloning>,
+    /// A new project's home repository being cloned.
+    pub home_clone: Option<projects::shared_clone::HomeClone>,
+    /// The home of a project added from its repository: once shown, its
+    /// shared file's repositories are cloned unasked.
+    pub clone_all: Option<std::path::PathBuf>,
     /// The projects whose sessions are being stopped, by id: not shown
     /// until they have.
     pub stopping: HashSet<String>,

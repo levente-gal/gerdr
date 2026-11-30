@@ -2735,6 +2735,7 @@ impl Gerdr {
         }
         self.watch_shared_file();
         self.watch_clones();
+        self.watch_home_clone();
     }
 
     /// The tab layouts of the shown project's workspaces that differ from
@@ -7780,6 +7781,8 @@ fn new_gerdr(
             shared_marks: Vec::new(),
             shared_told: std::collections::BTreeSet::new(),
             shared_clones: None,
+            home_clone: None,
+            clone_all: None,
             stopping: HashSet::new(),
             forget_after_stop: HashSet::new(),
             id_after_stop: HashMap::new(),
