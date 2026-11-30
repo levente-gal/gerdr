@@ -455,12 +455,6 @@ impl ContextMenu {
         }
     }
 
-    /// The panel and one rect per item (window coordinates), laid out
-    /// anew: only for `Gerdr::pointer_target`, until it reads `menu_drawn`.
-    pub fn layout(&self) -> (Rect, Vec<Rect>) {
-        chrome::menu_layout(self.spec.anchor, &self.rows(), self.output)
-    }
-
     /// Move the pick by `delta` rows (down for positive), over the enabled
     /// items, wrapping around; from the first or last with none picked.
     pub fn step(&mut self, delta: i32) {
@@ -889,12 +883,17 @@ impl crate::overlay::Popup for MenuPopup {
 
 #[cfg(test)]
 mod tests {
+    /// Where `m`'s panel and items go, as paint lays them out.
+    fn laid(m: &super::ContextMenu) -> (crate::chrome::Rect, Vec<crate::chrome::Rect>) {
+        crate::chrome::menu_layout(m.spec.anchor, &m.view().rows, m.output)
+    }
+
     use super::{ContextMenu, MenuAction, MenuItem, MenuSpec, item_at};
     use crate::chrome::Rect;
 
     #[test]
     fn a_menu_lights_nothing_off_its_items() {
-        let (_, items) = menu().layout();
+        let (_, items) = laid(&menu());
         assert_eq!(item_at(&items, (-100.0, -100.0).into()), None);
     }
 
@@ -947,7 +946,7 @@ mod tests {
             .find(|&h| crate::chrome::menu_rows_fitting(h) == 2)
             .unwrap();
         let mut short = ContextMenu::new(menu().spec, (800, two).into());
-        assert_eq!(short.layout().1.len(), 2);
+        assert_eq!(laid(&short).1.len(), 2);
         assert_eq!(short.view().rows.len(), 2);
         short.step(-1);
         assert_eq!(short.hover, Some(0));
@@ -966,7 +965,7 @@ mod tests {
         );
         menu.step(1);
         assert_eq!(menu.hover, None);
-        let (panel, items) = menu.layout();
+        let (panel, items) = laid(&menu);
         assert_eq!(items.len(), 1);
         let on_item = (panel.loc.x as f64 + 5.0, panel.loc.y as f64 + 10.0).into();
         assert!(item_at(&items, on_item).is_some());

@@ -398,32 +398,6 @@ impl Chrome {
         std::mem::take(&mut self.drawn_changed)
     }
 
-    /// What `pos` is over in the help panel listing `help` in the app
-    /// `area`, `pinned` open or up for the prefix; `None` off it. Laid out
-    /// anew: only for `Gerdr::help_hit`, until it reads `Drawn::help`.
-    pub fn help_hit(
-        &self,
-        help: &Help,
-        pinned: bool,
-        area: Rect,
-        scale: f64,
-        pos: Point<f64, Logical>,
-    ) -> Option<HelpHit> {
-        let max = (area.size.w - 2 * HELP_MARGIN, area.size.h - 2 * HELP_MARGIN);
-        let layout = self
-            .painter
-            .help_layout_within(help, max.into(), pinned, scale);
-        let panel = help_rect(&layout, area);
-        if !panel.to_f64().contains(pos) {
-            return None;
-        }
-        let spots = self.painter.help_spots(help, &layout, panel.loc, scale);
-        let hit = spots
-            .into_iter()
-            .find(|(_, rect)| rect.to_f64().contains(pos));
-        Some(hit.map_or(HelpHit::Panel, |(hit, _)| hit))
-    }
-
     /// How wide a toast's button labelled `label` is (see
     /// `Painter::toast_button_width`).
     pub fn toast_button_width(&self, label: &str) -> i32 {
@@ -443,7 +417,11 @@ impl Chrome {
 
     /// The frame's elements for `view`, keeping what it drew where (see
     /// `drawn`).
-    pub fn elements(&mut self, renderer: &mut GlesRenderer, view: ChromeView) -> Vec<ChromeElement> {
+    pub fn elements(
+        &mut self,
+        renderer: &mut GlesRenderer,
+        view: ChromeView,
+    ) -> Vec<ChromeElement> {
         let mut drawn = Drawn::default();
         let elements = self.elements_into(renderer, view, &mut drawn);
         self.drawn_changed |= drawn != self.drawn;
@@ -496,10 +474,8 @@ impl Chrome {
 
         // The hit rects, outlined for checking them against the drawing.
         if self.debug_hits {
-            let mut rects = hit_rects(&view, output, area, footer_h);
-            if let Some(stats) = &view.stats {
-                rects.extend(stats_hit_rects(stats, output));
-            }
+            // The last frame's: this one is drawn below.
+            let rects = hit_rects(&self.drawn, output, footer_h);
             let buffer = self.hits.get((rects, output, scale), |(rects, output, _)| {
                 hit_outlines(rects, *output, scale)
             });
@@ -1394,16 +1370,10 @@ pub fn toast_floor(view: &ChromeView, area: Rect) -> Option<Rect> {
     view.unzoom.or_else(footer)
 }
 
-fn hit_rects(
-    view: &ChromeView,
-    output: Size<i32, Logical>,
-    area: Rect,
-    footer_h: i32,
-) -> Vec<Rect> {
+fn hit_rects(drawn: &Drawn, output: Size<i32, Logical>, footer_h: i32) -> Vec<Rect> {
     let mut rects = Vec::new();
-    if let Some(footer) = &view.footer {
+    if let Some(layout) = &drawn.footer {
         let top = output.h - footer_h;
-        let layout = footer_layout(footer, (output.w, footer_h).into());
         rects.extend(
             layout
                 .chips
@@ -1412,196 +1382,148 @@ fn hit_rects(
                 .map(|r| Rectangle::new(r.loc + Point::from((0, top)), r.size)),
         );
     }
-    if let Some(tasks) = &view.tasks {
-        let layout = tasks_layout(tasks, output, footer_h);
+    if let Some(layout) = &drawn.tasks {
         rects.push(layout.panel);
         rects.extend(layout.rows.iter().copied());
         rects.extend(layout.controls());
     }
-    if let Some(machines) = &view.machines {
-        let layout = machines_layout(machines, output);
+    if let Some(layout) = &drawn.machines {
         rects.push(layout.panel);
         rects.extend(layout.runs.iter().copied());
         rects.extend(layout.controls());
     }
-
-    let sidebar = sidebar_layout_at(
-        &view.sidebar.workspaces,
-        &view.sidebar.agents,
-        view.sidebar_width,
-        view.density,
-    )
-    .with_features(&view.sidebar.features, view.sidebar_width, view.density)
-    .with_feature_head(
-        !view.sidebar.workspaces.is_empty(),
-        features_waiting(&view.sidebar.workspaces, &view.sidebar.features),
-        view.sidebar_width,
-    )
-    .scrolled_over(
-        view.sidebar.state.scroll,
-        view.sidebar.state.over,
-        output.h - footer_h,
-    );
-    rects.extend([sidebar.header, sidebar.plus, sidebar.repos]);
-    for row in &sidebar.rows {
-        rects.extend([row.rect, row.close]);
+    if let Some(sidebar) = &drawn.sidebar {
+        rects.extend([sidebar.header, sidebar.plus, sidebar.repos]);
+        for row in &sidebar.rows {
+            rects.extend([row.rect, row.close]);
+            rects.extend(
+                [row.chip, row.errors, row.fold, row.ci, row.worktrees]
+                    .into_iter()
+                    .flatten(),
+            );
+        }
+        rects.extend(sidebar.cards.iter().flatten().map(|(_, rect)| *rect));
+        rects.extend(sidebar.inbox_title);
+        rects.extend(sidebar.inbox.iter().map(|(_, _, rect)| *rect));
+        rects.extend(sidebar.features_title);
+        rects.extend(sidebar.features_plus);
+        rects.extend(sidebar.features_waiting);
+        rects.extend(sidebar.features.iter().copied());
+    }
+    if let Some(strip) = &drawn.tab_strip {
+        let layout = &strip.layout;
         rects.extend(
-            [row.chip, row.errors, row.fold, row.ci, row.worktrees]
-                .into_iter()
-                .flatten(),
+            (layout.tabs.iter().chain(&layout.closes))
+                .filter(|r| r.size.w > 0)
+                .map(|r| strip.anchor(*r)),
+        );
+        if layout.plus.size.w > 0 {
+            rects.push(strip.anchor(layout.plus));
+        }
+        rects.extend(
+            (layout.more.into_iter())
+                .chain(layout.overflow)
+                .chain(layout.prefix)
+                .chain(layout.watch)
+                .chain(layout.inbox)
+                .chain(layout.problems)
+                .chain([layout.toggle])
+                .map(|r| strip.anchor(r)),
         );
     }
-    rects.extend(sidebar.cards.iter().flatten().map(|(_, rect)| *rect));
-    rects.extend(sidebar.inbox_title);
-    rects.extend(sidebar.inbox.iter().map(|(_, _, rect)| *rect));
-    rects.extend(sidebar.features_title);
-    rects.extend(sidebar.features_plus);
-    rects.extend(sidebar.features_waiting);
-    rects.extend(sidebar.features.iter().copied());
-    let strip_w = output.w - view.sidebar_width;
-    let shift = |rect: Rect| {
-        Rectangle::new(
-            (rect.loc.x + view.sidebar_width, rect.loc.y).into(),
-            rect.size,
-        )
-    };
-    let strip = &view.tab_strip;
-    let strip_size = (strip_w, tab_strip_height(view.density)).into();
-    let layout = strip.layout(strip_size);
-    rects.extend(
-        layout
-            .tabs
-            .iter()
-            .chain(&layout.closes)
-            .filter(|r| r.size.w > 0)
-            .map(|r| shift(*r)),
-    );
-    if layout.plus.size.w > 0 {
-        rects.push(shift(layout.plus));
+    for bar in &drawn.pane_bars {
+        rects.push(bar.bar);
+        rects.extend(bar.buttons.iter().map(|(_, rect)| *rect));
     }
-    rects.extend(
-        layout
-            .more
-            .into_iter()
-            .chain(layout.overflow)
-            .chain(layout.prefix)
-            .chain(layout.watch)
-            .chain(layout.inbox)
-            .chain(layout.problems)
-            .map(shift),
-    );
-    rects.push(shift(layout.toggle));
-    for bar in &view.pane_bars {
-        rects.push(bar.rect);
-        rects.extend(
-            pane_bar_buttons(bar.rect, bar.buttons, bar.zoom)
-                .into_iter()
-                .map(|(_, rect)| rect),
-        );
+    rects.extend(drawn.unzoom);
+    if let Some(strip) = &drawn.criteria_strip {
+        rects.extend(strip.controls());
     }
-    rects.extend(view.unzoom);
-    if let Some(strip) = &view.criteria_strip {
-        rects.extend(criteria_strip_layout(strip).controls());
+    if let Some((_, items)) = &drawn.menu {
+        rects.extend(items.iter().copied());
     }
-    if let Some(menu) = &view.context_menu {
-        rects.extend(menu_layout(menu.anchor, &menu.rows, output).1);
-    }
-    let toasts = toast_layout(&view.toasts, toast_area(area, toast_floor(view, area)));
-    for (layout, _) in toasts.iter().zip(&view.toasts).filter(|(_, t)| !t.leaving) {
+    for (_, layout) in drawn.toasts.iter().flatten() {
         rects.push(layout.panel);
         rects.extend(layout.button);
     }
-    for placeholder in &view.placeholders {
-        let layout = placeholder_layout(placeholder.rect, placeholder.timed_out);
+    for (_, layout) in &drawn.placeholders {
         rects.extend(layout.retry.into_iter().chain(layout.close));
     }
-    for chat in &view.chats {
-        let layout = chat_layout(chat);
+    for (_, layout) in &drawn.chats {
         rects.extend([layout.list, layout.composer, layout.send]);
         rects.extend(layout.waiting);
     }
     // A scrolled list's rows, as far as the list shows them.
     let within = |list: Rect| move |rect: Rect| rect.intersection(list);
-    if let Some(switcher) = &view.switcher {
-        let layout = switcher_geometry(switcher, area);
-        rects.extend(layout.rows.into_iter().filter_map(within(layout.list)));
-        rects.extend(layout.chips);
+    if let Some(layout) = &drawn.switcher {
+        rects.extend(layout.rows.iter().copied().filter_map(within(layout.list)));
+        rects.extend(layout.chips.iter().copied());
     }
-    if let Some(popup) = &view.worktrees {
-        let layout = worktrees_layout(popup, output);
-        for (rect, buttons) in layout.entries {
-            rects.extend(within(layout.list)(rect));
-            rects.extend(
-                buttons
-                    .into_iter()
-                    .filter_map(|(_, rect)| within(layout.list)(rect)),
-            );
+    if let Some(layout) = &drawn.worktrees {
+        for (rect, buttons) in &layout.entries {
+            rects.extend(within(layout.list)(*rect));
+            rects.extend((buttons.iter()).filter_map(|(_, rect)| within(layout.list)(*rect)));
         }
     }
-    let panels = [
-        (&view.repos, view.repos_rect),
-        (&view.doc_tab, view.doc_tab_rect),
-    ];
-    for (panel, rect) in panels {
-        let Some(panel) = panel else { continue };
-        let layout = repos_layout(panel, rect);
-        rects.extend(layout.modes.into_iter().flat_map(|(_, segments)| segments));
-        for (line, check, expander) in layout.lines {
+    for layout in [&drawn.repos, &drawn.doc].into_iter().flatten() {
+        rects.extend(
+            layout
+                .modes
+                .iter()
+                .flat_map(|(_, segments)| segments.iter().copied()),
+        );
+        for (line, check, expander) in &layout.lines {
             rects.extend(
-                [line, check]
+                [*line, *check]
                     .into_iter()
                     .filter_map(within(layout.tree_list)),
             );
             rects.extend(expander.and_then(within(layout.tree_list)));
         }
-        rects.extend(layout.buttons.into_iter().map(|(_, rect)| rect));
-        rects.extend(layout.detail_tabs.into_iter().map(|(_, rect)| rect));
-        rects.extend(layout.tree_tools.into_iter().map(|(_, rect)| rect));
-        rects.extend(layout.chips.into_iter().map(|(_, rect)| rect));
+        rects.extend(layout.buttons.iter().map(|(_, rect)| *rect));
+        rects.extend(layout.detail_tabs.iter().map(|(_, rect)| *rect));
+        rects.extend(layout.tree_tools.iter().map(|(_, rect)| *rect));
+        rects.extend(layout.chips.iter().map(|(_, rect)| *rect));
         rects.extend(layout.more);
-        rects.push(layout.splitter);
-        rects.push(layout.field);
-        rects.push(layout.branch);
-        if let Some((menu, rows)) = layout.branch_menu {
-            rects.push(menu);
+        rects.extend([layout.splitter, layout.field, layout.branch]);
+        if let Some((menu, rows)) = &layout.branch_menu {
+            rects.push(*menu);
             match layout.branch_list {
-                Some(list) => rects.extend(rows.into_iter().filter_map(within(list))),
-                None => rects.extend(rows),
+                Some(list) => rects.extend(rows.iter().copied().filter_map(within(list))),
+                None => rects.extend(rows.iter().copied()),
             }
         }
     }
-    if let Some(panel) = &view.inbox {
-        let layout = inbox_layout(panel, output);
-        for (rect, buttons) in layout.rows {
-            rects.extend(within(layout.window)(rect));
-            rects.extend(buttons.into_iter().filter_map(within(layout.window)));
+    if let Some(layout) = &drawn.inbox {
+        for (rect, buttons) in &layout.rows {
+            rects.extend(within(layout.window)(*rect));
+            rects.extend(buttons.iter().copied().filter_map(within(layout.window)));
         }
-        rects.extend(layout.scope.into_iter().map(|(_, rect)| rect));
-        rects.extend(layout.detail_buttons);
+        rects.extend(layout.scope.iter().map(|(_, rect)| *rect));
+        rects.extend(layout.detail_buttons.iter().copied());
         rects.push(layout.query);
-        rects.extend(layout.hints.into_iter().map(|(_, rect)| rect));
+        rects.extend(layout.hints.iter().map(|(_, rect)| *rect));
     }
-    if let Some(panel) = &view.scrollback {
-        let layout = scrollback_layout(panel.panel, &panel.hints);
+    if let Some(layout) = &drawn.scrollback {
         rects.push(layout.list);
-        rects.extend(layout.hints.into_iter().map(|(_, rect)| rect));
+        rects.extend(layout.hints.iter().map(|(_, rect)| *rect));
     }
-    if let Some(restart) = &view.restart {
-        let layout = restart_layout(output, restart.rows.len(), restart.action);
-        rects.extend(layout.rows);
-        rects.extend(layout.buttons);
+    if let Some(layout) = &drawn.restart {
+        rects.extend(layout.rows.iter().copied());
+        rects.extend(layout.buttons.iter().copied());
     }
-    if let Some(checkout) = &view.checkout {
-        rects.extend(checkout_layout(output, checkout.rows.len()).buttons);
+    if let Some(layout) = &drawn.checkout {
+        rects.extend(layout.buttons.iter().copied());
     }
-    if let Some(confirm) = &view.confirm {
-        let lines = confirm_body_lines(&confirm.body, output);
-        rects.extend(confirm_lines_layout(output, &confirm.labels(), lines).buttons);
+    if let Some(layout) = &drawn.confirm {
+        rects.extend(layout.buttons.iter().copied());
     }
-    if let Some(quit) = &view.quit {
-        let quit = quit_layout(output, quit.rows.len(), quit.switch_to.is_some());
-        rects.extend(quit.rows);
-        rects.extend(quit.buttons);
+    if let Some(layout) = &drawn.quit {
+        rects.extend(layout.rows.iter().copied());
+        rects.extend(layout.buttons.iter().copied());
+    }
+    if let Some(layout) = &drawn.stats {
+        rects.extend(stats_hit_rects(layout));
     }
     rects
 }

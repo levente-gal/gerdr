@@ -7398,7 +7398,10 @@ mod tests {
             let search = l.branch_search.expect("a search");
             assert!(within(menu, search) && search.loc.y + search.size.h <= rows[0].loc.y);
             assert_eq!(repos_hit(&l, centre(search)), Some(ReposHit::BranchMenu));
-            assert_eq!(repos_field(&view, &repos_layout(&view, repos_panel_rect(size)), 1.0).area, search);
+            assert_eq!(
+                repos_field(&view, &repos_layout(&view, repos_panel_rect(size)), 1.0).area,
+                search
+            );
             // Its text starts after the magnifier, as painted.
             let text = repos_field(&view, &repos_layout(&view, repos_panel_rect(size)), 1.0).text;
             assert_eq!(text, search_field_text(search, 1.0));
@@ -7656,7 +7659,13 @@ mod tests {
         // Its text starts after the line numbers.
         let x0 = (rect.loc.x + DIFF_INSET + gutter_width(view.detail.gutter, false)) as f64;
         let y = rect.loc.y as f64 + rect.size.h as f64 / 2.0;
-        let at = |x: f64| repos_diff_char(&view, &repos_layout(&view, repos_panel_rect(size)), (x, y).into());
+        let at = |x: f64| {
+            repos_diff_char(
+                &view,
+                &repos_layout(&view, repos_panel_rect(size)),
+                (x, y).into(),
+            )
+        };
         assert_eq!(at(x0 + 0.5 * advance), Some((i, 0)));
         assert_eq!(at(x0 + 3.5 * advance), Some((i, 3)));
         // Left of its text, or on a row that is no line: none.
@@ -7671,7 +7680,11 @@ mod tests {
         };
         let pos = (x0 + 0.5 * advance, y);
         assert_eq!(
-            repos_diff_char(&skipped, &repos_layout(&skipped, repos_panel_rect(size)), pos.into()),
+            repos_diff_char(
+                &skipped,
+                &repos_layout(&skipped, repos_panel_rect(size)),
+                pos.into()
+            ),
             Some((i, 10))
         );
         let head = view
@@ -7683,7 +7696,11 @@ mod tests {
             let r = layout.detail_rows[h];
             let pos = (x0 + advance, r.loc.y as f64 + r.size.h as f64 / 2.0);
             assert_eq!(
-                repos_diff_char(&view, &repos_layout(&view, repos_panel_rect(size)), pos.into()),
+                repos_diff_char(
+                    &view,
+                    &repos_layout(&view, repos_panel_rect(size)),
+                    pos.into()
+                ),
                 None
             );
         }
@@ -7718,18 +7735,24 @@ mod tests {
         let x0 = (top.loc.x + DIFF_INSET + 1 + COMMENT_INDENT) as f64;
         let mid = |r: Rect| r.loc.y as f64 + r.size.h as f64 / 2.0;
         // A press: the char boundary nearest, none left of the text.
-        let at = |x: f64, y: f64| repos_diff_char(&view, &repos_layout(&view, panel), (x, y).into());
+        let at =
+            |x: f64, y: f64| repos_diff_char(&view, &repos_layout(&view, panel), (x, y).into());
         assert_eq!(at(x0 + 2.4 * advance, mid(top)), Some((2, 2)));
         assert_eq!(at(x0 + 2.6 * advance, mid(top)), Some((2, 3)));
         assert_eq!(at(x0 - 20.0, mid(bottom)), Some((3, 0)));
         // Dragged on: its row there, above its rows the first, below the
         // last.
-        let drag = |x: f64, y: f64| repos_editor_char(&view, &repos_layout(&view, panel), (x, y).into());
+        let drag =
+            |x: f64, y: f64| repos_editor_char(&view, &repos_layout(&view, panel), (x, y).into());
         assert_eq!(drag(x0 + advance, mid(bottom)), Some((Some(3), 1)));
         assert_eq!(drag(x0, top.loc.y as f64 - 100.0), Some((Some(2), 0)));
         assert_eq!(drag(x0, mid(bottom) + 300.0), Some((Some(3), 0)));
         // None of its rows in view: the place all the same.
-        let off = repos_editor_char(&none, &repos_layout(&none, panel), (x0 + 2.0 * advance, mid(top)).into());
+        let off = repos_editor_char(
+            &none,
+            &repos_layout(&none, panel),
+            (x0 + 2.0 * advance, mid(top)).into(),
+        );
         assert_eq!(off, Some((None, 2)));
     }
 

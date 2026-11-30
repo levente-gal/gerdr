@@ -417,8 +417,7 @@ pub fn stats_field(view: &StatsView, layout: &StatsLayout, scale: f64) -> Option
 }
 
 /// The panel's rects a press can land on, for outlining them.
-pub(super) fn stats_hit_rects(view: &StatsView, size: Size<i32, Logical>) -> Vec<Rect> {
-    let layout = stats_layout(view, size);
+pub(super) fn stats_hit_rects(layout: &StatsLayout) -> Vec<Rect> {
     let mut rects: Vec<Rect> = layout.tabs.1.to_vec();
     rects.extend(layout.scope.iter().flat_map(|(_, segs)| *segs));
     rects.extend(layout.back);

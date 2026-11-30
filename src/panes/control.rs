@@ -924,7 +924,6 @@ impl Gerdr {
 
     /// The pane whose placeholder's button is at `pos`, as drawn, and
     /// which button, if one is.
-    #[expect(dead_code, reason = "input.rs's placeholder_button_at is to call it")]
     pub(crate) fn placeholder_drawn_at(
         &self,
         pos: Point<f64, Logical>,

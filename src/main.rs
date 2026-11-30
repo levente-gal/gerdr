@@ -4408,9 +4408,12 @@ impl Gerdr {
     /// what has the keys (a panel, the welcome screen, a dialog) greyed
     /// out. A menu open closes on the key, so what is under it decides.
     fn shown_help(&self) -> Arc<Help> {
-        let over = self
-            .open_overlays()
-            .find(|o| matches!(o.facts().keys, overlay::Keys::All | overlay::Keys::WithPrefix));
+        let over = self.open_overlays().find(|o| {
+            matches!(
+                o.facts().keys,
+                overlay::Keys::All | overlay::Keys::WithPrefix
+            )
+        });
         let Some(over) = over else {
             return self.key_state.keymap.help();
         };
@@ -4425,10 +4428,7 @@ impl Gerdr {
         if !(self.key_state.prefix_armed || self.hover.help_pinned) {
             return None;
         }
-        let help = self.shown_help();
-        let (area, scale) = (self.content_rect(), self.scale());
-        self.chrome
-            .help_hit(&help, self.hover.help_pinned, area, scale, pos)
+        self.chrome.drawn().help.as_ref()?.hit(pos)
     }
 
     /// A click at `pos` on what `press` says in the help panel: as its
@@ -5739,11 +5739,7 @@ impl Gerdr {
         &self,
         pos: Point<f64, Logical>,
     ) -> Option<(WlSurface, Point<f64, Logical>)> {
-        let over_menu = self
-            .overlays
-            .context_menu
-            .as_ref()
-            .is_some_and(|menu| menu.layout().0.to_f64().contains(pos));
+        let over_menu = (self.menu_drawn()).is_some_and(|(panel, _)| panel.to_f64().contains(pos));
         let reordering = self.mouse.reorder.is_some_and(|r| r.moving);
         // These take every click.
         if self.grabbing_overlay().is_some() {

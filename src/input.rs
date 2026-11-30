@@ -636,7 +636,7 @@ impl Gerdr {
         // The Retry and Close buttons of a placeholder whose window never
         // came, or went.
         if button == BTN_LEFT
-            && let Some((pane, hit)) = self.placeholder_button_at(location)
+            && let Some((pane, hit)) = self.placeholder_drawn_at(location)
         {
             self.menu_action(match hit {
                 chrome::PlaceholderButton::Retry => MenuAction::RetryExpected(pane),
@@ -743,21 +743,6 @@ impl Gerdr {
         Some(overlay::later(move |g| g.run_action(action)))
     }
 
-    /// The pane whose placeholder's button is at `pos`, and which button,
-    /// if one is.
-    fn placeholder_button_at(
-        &self,
-        pos: Point<f64, Logical>,
-    ) -> Option<(u32, chrome::PlaceholderButton)> {
-        let tab = self.tab()?;
-        tab.expected_rects(self.content_rect())
-            .into_iter()
-            .find_map(|(expected, rect)| {
-                let hit = chrome::placeholder_layout(rect, expected.timed_out).button_at(pos)?;
-                Some((expected.pane, hit))
-            })
-    }
-
     /// The layout of the region under `pos` (the sidebar's or the tab
     /// strip's, whichever it is in), worked out once so a motion event's
     /// hover, tooltip and cursor shape share it.
@@ -811,10 +796,7 @@ impl Gerdr {
         }
         // The tab strip: the tabs, the "+", the chips and the theme switch.
         if pos.y < self.settings.tab_strip_height() as f64 {
-            let hit = match &regions.strip {
-                Some(view) => self.tab_strip_hit_at(view, pos),
-                None => self.tab_strip_hit_at(&self.tab_strip_view(), pos),
-            };
+            let hit = self.tab_strip_drawn().and_then(|strip| strip.hit(pos));
             return match hit {
                 Some(chrome::TabHit::Tab(t)) => RegionHit::Tab(t),
                 Some(_) => RegionHit::Control,
@@ -824,7 +806,7 @@ impl Gerdr {
         // Over the apps: the pane bars' buttons, a placeholder's, the one
         // unzooming a zoomed pane.
         if matches!(self.pane_bar_at(pos), Some((_, BarHit::Button(_))))
-            || self.placeholder_button_at(pos).is_some()
+            || self.placeholder_drawn_at(pos).is_some()
             || self.unzoom_button_at(pos).is_some()
         {
             return RegionHit::Control;

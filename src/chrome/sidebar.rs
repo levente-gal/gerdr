@@ -4210,7 +4210,11 @@ impl SidebarLayers {
                 features_waiting(&sidebar.workspaces, &sidebar.features),
                 width,
             );
-        self.drawn = Some(layout.clone().scrolled_over(state.scroll, state.over, output.h));
+        self.drawn = Some(
+            layout
+                .clone()
+                .scrolled_over(state.scroll, state.over, output.h),
+        );
         let max = layout.max_scroll(output.h);
         let scroll = state.scroll.clamp(0.0, max as f64);
         // How far the rows go down from where the layout has them.

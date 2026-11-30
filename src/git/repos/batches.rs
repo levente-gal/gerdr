@@ -18,7 +18,7 @@ use std::{
 use smithay::{
     input::keyboard::{Keysym, ModifiersState},
     reexports::calloop::channel,
-    utils::{Logical, Point, Size},
+    utils::{Logical, Point},
 };
 
 use crate::ui::menu::{MenuAction, MenuItem, MenuSpec};
@@ -1309,7 +1309,7 @@ impl Gerdr {
                     let hints: Vec<&Hint> =
                         layout.overflow.iter().map(|&i| &view.hints[i]).collect();
                     let mut spec = repos_menu_spec(&hints, None, more);
-                    spec.anchor = above(more, &spec, self.output_size());
+                    spec.anchor = above(more, &spec);
                     self.open_menu(spec);
                 }
                 return;
@@ -3042,7 +3042,7 @@ fn sentence(label: &str) -> String {
 /// An anchor that opens `spec`'s menu above `button`, its bottom a gap over
 /// the button's top, on an output of `output`: a button at the bottom of
 /// the panel has its menu go up, inside the panel.
-fn above(button: chrome::Rect, spec: &MenuSpec, output: Size<i32, Logical>) -> chrome::Rect {
+fn above(button: chrome::Rect, spec: &MenuSpec) -> chrome::Rect {
     let rows: Vec<chrome::MenuRow> = spec
         .items
         .iter()
@@ -3054,11 +3054,7 @@ fn above(button: chrome::Rect, spec: &MenuSpec, output: Size<i32, Logical>) -> c
             danger: item.danger,
         })
         .collect();
-    // Under a one-pixel anchor at the top: the gap it keeps, and its height.
-    let probe = chrome::Rect::new((button.loc.x, 0).into(), (button.size.w, 1).into());
-    let (panel, _) = chrome::menu_layout(probe, &rows, output);
-    let gap = panel.loc.y - 1;
-    let y = button.loc.y - panel.size.h - 2 * gap - 1;
+    let y = button.loc.y - chrome::menu_height(&rows) - 2 * chrome::MENU_GAP - 1;
     if y < 0 {
         return button;
     }

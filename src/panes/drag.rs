@@ -105,7 +105,7 @@ impl Gerdr {
         }
         if pos.y < self.settings.tab_strip_height() as f64 {
             let view = self.tab_strip_view();
-            return match self.tab_strip_hit_at(&view, pos)? {
+            return match self.tab_strip_drawn()?.hit(pos)? {
                 TabHit::Tab(t) | TabHit::Close(t) | TabHit::Unzoom(t) => {
                     // The feature panel's tab takes no panes.
                     let takes = self.workspace()?.tabs.get(t)?.takes_panes();
@@ -143,12 +143,8 @@ impl Gerdr {
                 .find_map(|(pane, rect)| (pane == id).then_some(rect))
         };
         let in_strip = |pick: fn(&chrome::TabLayout, usize) -> Option<Rect>, t: usize| {
-            let view = self.tab_strip_view();
-            let strip = self.tab_strip_rect();
-            let layout = view.layout(strip.size);
-            let mut rect = pick(&layout, t)?;
-            rect.loc += strip.loc;
-            Some(rect)
+            let drawn = self.tab_strip_drawn()?;
+            Some(drawn.anchor(pick(&drawn.layout, t)?))
         };
         match self.mouse.pane_drop? {
             PaneDrop::Beside { target: t, side } => Some(near_half(target(t)?, side)),
