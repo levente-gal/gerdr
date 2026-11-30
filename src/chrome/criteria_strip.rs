@@ -473,11 +473,15 @@ pub fn criteria_strip_layout(view: &CriteriaStripView) -> StripLayout {
     }
 }
 
-/// Where the note's text goes in the strip showing `view`, while one is
-/// written: for the caret a click puts.
-pub fn criteria_strip_field(view: &CriteriaStripView, scale: f64) -> Option<FieldSpot> {
+/// Where the note's text goes in the strip showing `view`, laid out as
+/// `layout`, while one is written: for the caret a click puts.
+pub fn criteria_strip_field(
+    view: &CriteriaStripView,
+    layout: &StripLayout,
+    scale: f64,
+) -> Option<FieldSpot> {
     let line = view.field.clone()?;
-    let area = criteria_strip_layout(view).field?;
+    let area = layout.field?;
     Some(FieldSpot {
         area,
         text: field_text(area, scale),
@@ -496,13 +500,24 @@ fn dot(ring: bool, x: f32, y: f32, d: f32) -> f32 {
 impl Painter {
     /// The strip showing `view`, laid out as `layout`, in a margin of
     /// `SHADOW` holding its drop shadow.
+    #[cfg(test)]
     pub(super) fn criteria_strip(
         &self,
         view: &CriteriaStripView,
         scale: f64,
         p: &Palette,
     ) -> MemoryRenderBuffer {
-        let layout = criteria_strip_layout(view);
+        self.criteria_strip_in(view, &criteria_strip_layout(view), scale, p)
+    }
+
+    /// The strip showing `view`, laid out as `layout`.
+    pub(super) fn criteria_strip_in(
+        &self,
+        view: &CriteriaStripView,
+        layout: &StripLayout,
+        scale: f64,
+        p: &Palette,
+    ) -> MemoryRenderBuffer {
         let size = layout.panel.size;
         let radius = match strip_folded(view) {
             true => chip_px() as f32 / 2.0,
@@ -860,7 +875,7 @@ mod tests {
         let done = layout.rect_of(StripHit::Done).unwrap();
         assert!(field.loc.x + field.size.w < layout.shots.unwrap().loc.x);
         assert!(layout.shots.unwrap().loc.x < shot.loc.x && shot.loc.x < done.loc.x);
-        assert!(criteria_strip_field(&v, 1.0).is_some());
+        assert!(criteria_strip_field(&v, &criteria_strip_layout(&v), 1.0).is_some());
     }
 
     #[test]

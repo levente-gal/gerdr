@@ -99,7 +99,7 @@ impl Gerdr {
         match rename.target {
             RenameTarget::Tab(w, _) if w == self.active_workspace => {
                 let view = self.tab_strip_view();
-                chrome::tab_rename_field(&view, self.tab_strip_rect(), self.scale())
+                chrome::tab_rename_field(&view, self.tab_strip_drawn()?, self.scale())
             }
             RenameTarget::Tab(..) => None,
             RenameTarget::Workspace(w) => {

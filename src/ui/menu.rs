@@ -419,12 +419,6 @@ pub struct ContextMenu {
 }
 
 impl ContextMenu {
-    /// The pointer moved to `pos` while the menu is open: light the item
-    /// under it, or none off the items, so Enter picks nothing it left.
-    pub fn motion(&mut self, pos: Point<f64, Logical>) {
-        self.hover = self.item_at(pos);
-    }
-
     pub fn new(spec: MenuSpec, output: Size<i32, Logical>) -> Self {
         Self {
             spec,
@@ -461,15 +455,10 @@ impl ContextMenu {
         }
     }
 
-    /// The panel and one rect per item (window coordinates).
+    /// The panel and one rect per item (window coordinates), laid out
+    /// anew: only for `Gerdr::pointer_target`, until it reads `menu_drawn`.
     pub fn layout(&self) -> (Rect, Vec<Rect>) {
         chrome::menu_layout(self.spec.anchor, &self.rows(), self.output)
-    }
-
-    /// The item at `pos`, if any.
-    pub fn item_at(&self, pos: Point<f64, Logical>) -> Option<usize> {
-        let (_, items) = self.layout();
-        items.iter().position(|item| item.to_f64().contains(pos))
     }
 
     /// Move the pick by `delta` rows (down for positive), over the enabled
@@ -516,6 +505,18 @@ impl Gerdr {
         self.refresh_pointer_focus();
     }
 
+    /// The menu as the last frame drew it (its panel and one rect per
+    /// item), while it is open.
+    pub fn menu_drawn(&self) -> Option<&(Rect, Vec<Rect>)> {
+        let drawn = self.chrome.drawn().menu.as_ref();
+        drawn.filter(|_| self.overlays.context_menu.is_some())
+    }
+
+    /// The item of the menu at `pos`, as drawn, if any.
+    fn menu_item_at(&self, pos: Point<f64, Logical>) -> Option<usize> {
+        item_at(&self.menu_drawn()?.1, pos)
+    }
+
     pub fn close_menu(&mut self) {
         if self.overlays.context_menu.take().is_some() {
             self.refresh_pointer_focus();
@@ -525,8 +526,9 @@ impl Gerdr {
     /// Any press at `pos` while the menu is open: an enabled item runs,
     /// anything else just closes the menu. The press goes no further.
     pub fn menu_press(&mut self, pos: Point<f64, Logical>) {
+        let at = self.menu_item_at(pos);
         let picked = self.overlays.context_menu.as_ref().and_then(|menu| {
-            let item = menu.items().get(menu.item_at(pos)?)?;
+            let item = menu.items().get(at?)?;
             item.enabled.then(|| item.action.clone())
         });
         self.close_menu();
@@ -805,6 +807,11 @@ impl Gerdr {
     }
 }
 
+/// Which of the menu's `items` is at `pos`, if any.
+fn item_at(items: &[Rect], pos: Point<f64, Logical>) -> Option<usize> {
+    items.iter().position(|item| item.to_f64().contains(pos))
+}
+
 /// Its glue to the popup router (see `crate::overlay::Popup`).
 pub(crate) struct MenuPopup;
 
@@ -838,7 +845,7 @@ impl crate::overlay::Popup for MenuPopup {
     }
 
     fn control_at(&self, g: &Gerdr, pos: Point<f64, Logical>) -> bool {
-        (g.overlays.context_menu.as_ref()).is_some_and(|menu| menu.item_at(pos).is_some())
+        g.menu_item_at(pos).is_some()
     }
 
     fn hover(
@@ -846,8 +853,10 @@ impl crate::overlay::Popup for MenuPopup {
         g: &mut Gerdr,
         pos: Point<f64, Logical>,
     ) -> Option<crate::ui::tooltip::Tooltip> {
+        // Off the items, none is lit, so Enter picks nothing it left.
+        let at = g.menu_item_at(pos);
         if let Some(menu) = g.overlays.context_menu.as_mut() {
-            menu.motion(pos);
+            menu.hover = at;
         }
         None
     }
@@ -856,8 +865,7 @@ impl crate::overlay::Popup for MenuPopup {
     /// as a press outside would, and scrolls nothing.
     fn scroll(&self, g: &mut Gerdr, _motion: Option<crate::ui::scroll::Motion>) {
         let pos = g.mouse.pos;
-        let over_menu = (g.overlays.context_menu.as_ref())
-            .is_some_and(|menu| menu.layout().0.to_f64().contains(pos));
+        let over_menu = (g.menu_drawn()).is_some_and(|(panel, _)| panel.to_f64().contains(pos));
         if !over_menu {
             g.close_menu();
         }
@@ -881,15 +889,13 @@ impl crate::overlay::Popup for MenuPopup {
 
 #[cfg(test)]
 mod tests {
-    use super::{ContextMenu, MenuAction, MenuItem, MenuSpec};
+    use super::{ContextMenu, MenuAction, MenuItem, MenuSpec, item_at};
     use crate::chrome::Rect;
 
     #[test]
     fn a_menu_lights_nothing_off_its_items() {
-        let mut menu = menu();
-        menu.hover = Some(0);
-        menu.motion((-100.0, -100.0).into());
-        assert_eq!(menu.hover, None);
+        let (_, items) = menu().layout();
+        assert_eq!(item_at(&items, (-100.0, -100.0).into()), None);
     }
 
     fn menu() -> ContextMenu {
@@ -963,7 +969,7 @@ mod tests {
         let (panel, items) = menu.layout();
         assert_eq!(items.len(), 1);
         let on_item = (panel.loc.x as f64 + 5.0, panel.loc.y as f64 + 10.0).into();
-        assert!(menu.item_at(on_item).is_some());
-        assert!(menu.item_at((0.0, 0.0).into()).is_none());
+        assert!(item_at(&items, on_item).is_some());
+        assert!(item_at(&items, (0.0, 0.0).into()).is_none());
     }
 }

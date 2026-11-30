@@ -875,23 +875,29 @@ impl Gerdr {
             .collect()
     }
 
-    /// The pane of the active tab whose bar is at `pos`, and what of it:
-    /// one of its buttons, or its label, which is the rest of it.
+    /// The pane of the active tab whose bar is at `pos`, as drawn, and
+    /// what of it: one of its buttons, or its label, which is the rest of
+    /// it.
     pub fn pane_bar_at(&self, pos: Point<f64, Logical>) -> Option<(u32, BarHit)> {
+        let mut drawn = self.chrome.drawn().pane_bars.iter();
+        let (bar, hit) = drawn.find_map(|bar| Some((bar.bar, bar.hit(pos)?)))?;
         let tab = self.tab()?;
-        tab.shown_rects(self.content_rect())
-            .into_iter()
-            .find_map(|(id, rect)| {
-                let pane = tab.panes.iter().find(|p| p.id == id)?;
-                let kind = self.pane_bar_of(pane).buttons;
-                let bar = chrome::pane_bar_rects(rect).0;
-                let hit = chrome::pane_bar_hit(bar, kind, tab.bar_zoom(id), pos)?;
-                Some((id, hit))
-            })
+        let (id, _) = (tab.shown_rects(self.content_rect()).into_iter())
+            .find(|(_, rect)| chrome::pane_bar_rects(*rect).0 == bar)?;
+        Some((id, hit))
+    }
+
+    /// Pane `id`'s bar in the active tab, as drawn.
+    fn pane_bar_drawn(&self, id: u32) -> Option<&chrome::PaneBarDrawn> {
+        let (_, rect) = (self.tab()?.shown_rects(self.content_rect()).into_iter())
+            .find(|(pane, _)| *pane == id)?;
+        let bar = chrome::pane_bar_rects(rect).0;
+        (self.chrome.drawn().pane_bars.iter()).find(|drawn| drawn.bar == bar)
     }
 
     /// The zoomed pane of the active tab, and where the button floating
-    /// over it to unzoom it is, if one is.
+    /// over it to unzoom it is, if one is. Lays out: for the view (see
+    /// `unzoom_drawn` for the pointer).
     pub fn unzoom_button(&self) -> Option<(u32, Rect)> {
         let tab = self.tab()?;
         let id = tab.zoomed()?;
@@ -902,11 +908,33 @@ impl Gerdr {
         Some((id, chrome::unzoom_button_rect(rect)?))
     }
 
+    /// The zoomed pane of the active tab, and where the last frame drew
+    /// the button unzooming it, if it did.
+    fn unzoom_drawn(&self) -> Option<(u32, Rect)> {
+        let rect = self.chrome.drawn().unzoom?;
+        Some((self.tab()?.zoomed()?, rect))
+    }
+
     /// The zoomed pane whose unzoom button is at `pos`, if it is.
     pub fn unzoom_button_at(&self, pos: Point<f64, Logical>) -> Option<u32> {
-        self.unzoom_button()
+        self.unzoom_drawn()
             .filter(|(_, rect)| rect.to_f64().contains(pos))
             .map(|(id, _)| id)
+    }
+
+    /// The pane whose placeholder's button is at `pos`, as drawn, and
+    /// which button, if one is.
+    #[expect(dead_code, reason = "input.rs's placeholder_button_at is to call it")]
+    pub(crate) fn placeholder_drawn_at(
+        &self,
+        pos: Point<f64, Logical>,
+    ) -> Option<(u32, chrome::PlaceholderButton)> {
+        let mut drawn = self.chrome.drawn().placeholders.iter();
+        let (rect, hit) = drawn.find_map(|(rect, layout)| Some((*rect, layout.button_at(pos)?)))?;
+        let tab = self.tab()?;
+        (tab.expected_rects(self.content_rect()).into_iter())
+            .find(|(_, at)| *at == rect)
+            .map(|(expected, _)| (expected.pane, hit))
     }
 
     /// The pointer moved to `pos` over the app area with nothing open
@@ -914,7 +942,7 @@ impl Gerdr {
     /// it, if one is.
     pub(crate) fn pane_bar_motion(&mut self, pos: Point<f64, Logical>) -> Option<Tooltip> {
         if let Some((_, rect)) = self
-            .unzoom_button()
+            .unzoom_drawn()
             .filter(|(_, rect)| rect.to_f64().contains(pos))
         {
             return Some(button_tooltip(
@@ -927,11 +955,7 @@ impl Gerdr {
         let tab = self.tab()?;
         let pane = tab.panes.iter().find(|p| p.id == id)?;
         let content = self.pane_bar_of(pane);
-        let (_, rect) = tab
-            .shown_rects(self.content_rect())
-            .into_iter()
-            .find(|(pane, _)| *pane == id)?;
-        let bar = chrome::pane_bar_rects(rect).0;
+        let bar = self.pane_bar_drawn(id)?.bar;
         let BarHit::Button(button) = hit else {
             // Whether its command runs again after a reboot: what the
             // toggle's toast said, kept in sight.
@@ -1014,20 +1038,11 @@ impl Gerdr {
         self.web_pane_step(id, step);
     }
 
-    /// Where `button` is on pane `id`'s bar in the active tab.
+    /// Where `button` is on pane `id`'s bar in the active tab, as drawn.
     fn bar_button_rect(&self, id: u32, button: BarButton) -> Option<Rect> {
-        let tab = self.tab()?;
-        let pane = tab.panes.iter().find(|p| p.id == id)?;
-        let (_, rect) = tab
-            .shown_rects(self.content_rect())
-            .into_iter()
-            .find(|(pane, _)| *pane == id)?;
-        let bar = chrome::pane_bar_rects(rect).0;
-        let kind = self.pane_bar_of(pane).buttons;
-        chrome::pane_bar_buttons(bar, kind, tab.bar_zoom(id))
-            .into_iter()
+        (self.pane_bar_drawn(id)?.buttons.iter())
             .find(|(b, _)| *b == button)
-            .map(|(_, rect)| rect)
+            .map(|(_, rect)| *rect)
     }
 
     /// The left button went down on pane `id`'s Reload: let go before

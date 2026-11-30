@@ -842,13 +842,71 @@ pub fn tab_slot(layout: &TabLayout, x: f64) -> usize {
         .unwrap_or(0)
 }
 
-/// The field renaming a tab, for clicks into it: `strip` is where the
-/// strip sits in the window.
-pub fn tab_rename_field(view: &TabStripView, strip: Rect, scale: f64) -> Option<FieldSpot> {
+/// The tab strip as a frame drew it: where it sits in the window, its
+/// layout (strip coordinates) and each tab's zoom mark, if it has one.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TabStripDrawn {
+    pub rect: Rect,
+    pub layout: TabLayout,
+    pub zooms: Vec<Option<Rect>>,
+}
+
+impl TabStripDrawn {
+    /// The strip showing `view`, sitting at `rect` in the window.
+    pub fn of(view: &TabStripView, rect: Rect) -> Self {
+        let layout = view.layout(rect.size);
+        let zooms = (0..view.tabs.len())
+            .map(|i| tab_zoom_rect(view, &layout, i, rect.size.h))
+            .collect();
+        Self {
+            rect,
+            layout,
+            zooms,
+        }
+    }
+
+    /// What `pos` (window coordinates) is over in the strip, if it is over
+    /// the strip at all: a tab's zoom mark too.
+    pub fn hit(&self, pos: Point<f64, Logical>) -> Option<TabHit> {
+        if !self.rect.to_f64().contains(pos) {
+            return None;
+        }
+        let at = (
+            pos.x as i32 - self.rect.loc.x,
+            pos.y as i32 - self.rect.loc.y,
+        )
+            .into();
+        self.hit_at(at)
+    }
+
+    /// What `pos` (strip coordinates) is over in the strip.
+    pub fn hit_at(&self, pos: Point<i32, Logical>) -> Option<TabHit> {
+        let hit = self.layout.hit(pos.x, pos.y)?;
+        if let TabHit::Tab(i) = hit
+            && let Some(Some(mark)) = self.zooms.get(i)
+            && mark.contains(pos)
+        {
+            return Some(TabHit::Unzoom(i));
+        }
+        Some(hit)
+    }
+
+    /// `rect` (strip coordinates) in the window.
+    pub fn anchor(&self, mut rect: Rect) -> Rect {
+        rect.loc += self.rect.loc;
+        rect
+    }
+}
+
+/// The field renaming a tab in the strip showing `view`, drawn as
+/// `drawn`, for clicks into it.
+pub fn tab_rename_field(
+    view: &TabStripView,
+    drawn: &TabStripDrawn,
+    scale: f64,
+) -> Option<FieldSpot> {
     let (t, line) = view.renaming.as_ref()?;
-    let layout = view.layout(strip.size);
-    let mut area = layout.rename_field(*t)?;
-    area.loc += strip.loc;
+    let area = drawn.anchor(drawn.layout.rename_field(*t)?);
     Some(FieldSpot {
         size: font_size(),
         area,
@@ -901,9 +959,22 @@ impl Painter {
     /// at the right end the watch button, the overflow chip, the PREFIX
     /// badge, the inbox button with its count and the theme switch. A strip
     /// lower than the comfortable height is compact.
+    #[cfg(test)]
     pub(super) fn tab_strip_view(
         &self,
         view: &TabStripView,
+        theme: Theme,
+        size: Size<i32, Logical>,
+        scale: f64,
+    ) -> MemoryRenderBuffer {
+        self.tab_strip_in(view, &view.layout(size), theme, size, scale)
+    }
+
+    /// The tab strip showing `view`, laid out as `layout`.
+    pub(super) fn tab_strip_in(
+        &self,
+        view: &TabStripView,
+        layout: &TabLayout,
         theme: Theme,
         size: Size<i32, Logical>,
         scale: f64,
@@ -925,7 +996,6 @@ impl Painter {
         c.fill(0, 0, c.w, c.h, p.tab_bar);
         c.fill(0, c.h - line, c.w, line, p.border);
 
-        let layout = view.layout(size);
         // Back and forward at the left end, greyed with nowhere to go,
         // and the line between them and the first tab.
         for (button, hit, can, left) in [
@@ -1409,24 +1479,6 @@ pub fn tab_blinkers(view: &TabStripView, size: Size<i32, Logical>) -> Vec<Rect> 
         .collect()
 }
 
-/// What `pos` (strip coordinates) is over in the strip drawn from `view`,
-/// `size` big: a tab's zoom mark too.
-pub fn tab_strip_hit(
-    view: &TabStripView,
-    size: Size<i32, Logical>,
-    pos: Point<i32, Logical>,
-) -> Option<TabHit> {
-    let layout = view.layout(size);
-    let hit = layout.hit(pos.x, pos.y)?;
-    if let TabHit::Tab(i) = hit
-        && let Some(mark) = tab_zoom_rect(view, &layout, i, size.h)
-        && mark.contains(pos)
-    {
-        return Some(TabHit::Unzoom(i));
-    }
-    Some(hit)
-}
-
 /// Where the zoom mark of tab `i` of `view`, laid out as `layout` on a
 /// strip `h` high, goes, if it has one.
 pub fn tab_zoom_rect(view: &TabStripView, layout: &TabLayout, i: usize, h: i32) -> Option<Rect> {
@@ -1442,8 +1494,8 @@ pub fn tab_zoom_rect(view: &TabStripView, layout: &TabLayout, i: usize, h: i32) 
 mod tests {
     use super::{
         CHIP_GAP, CLOSE, EDGE, NAV_WIDTH, PILL, PINNED_TAB_WIDTH, PINNED_TINT, PLUS_GAP,
-        StripParts, TAB_MAX_WIDTH, TAB_MIN_WIDTH, TabHit, TabStripView, TabView, WATCH_WIDTH,
-        tab_blinkers, tab_layout, tab_layout_at, tab_rename_field, tab_slot, tab_strip_hit,
+        StripParts, TAB_MAX_WIDTH, TAB_MIN_WIDTH, TabHit, TabStripDrawn, TabStripView, TabView,
+        WATCH_WIDTH, tab_blinkers, tab_layout, tab_layout_at, tab_rename_field, tab_slot,
         tab_zoom_rect,
     };
     use crate::agents::icons::AgentIcon;
@@ -1718,17 +1770,12 @@ mod tests {
         let mid = |r: Rect| -> Point<i32, Logical> {
             (r.loc.x + r.size.w / 2, r.loc.y + r.size.h / 2).into()
         };
-        assert_eq!(
-            tab_strip_hit(&view, size, mid(mark)),
-            Some(TabHit::Unzoom(1))
-        );
-        assert_eq!(
-            tab_strip_hit(&view, size, mid(l.closes[1])),
-            Some(TabHit::Close(1))
-        );
+        let drawn = TabStripDrawn::of(&view, Rect::new((0, 0).into(), size));
+        assert_eq!(drawn.hit_at(mid(mark)), Some(TabHit::Unzoom(1)));
+        assert_eq!(drawn.hit_at(mid(l.closes[1])), Some(TabHit::Close(1)));
         // The same place on a tab not zoomed is the tab.
         let shifted = mid(mark) - Point::from((l.tabs[1].loc.x - l.tabs[0].loc.x, 0));
-        assert_eq!(tab_strip_hit(&view, size, shifted), Some(TabHit::Tab(0)));
+        assert_eq!(drawn.hit_at(shifted), Some(TabHit::Tab(0)));
         // A tab too narrow for a "×" has no mark either.
         let narrow = tab_layout(20, (400, 36).into(), false, false, false, false);
         let many = TabStripView::plain(vec![view.tabs[1].clone(); 20], 0, false, ThemeMode::System);
@@ -1947,7 +1994,8 @@ mod tests {
         // Renaming tab 2 draws a field inside it, and clicks find it.
         view.renaming = Some((2, Line::from("docs")));
         let strip_rect = Rect::new((200, 0).into(), size);
-        let field = tab_rename_field(&view, strip_rect, 1.0).unwrap();
+        let drawn = TabStripDrawn::of(&view, strip_rect);
+        let field = tab_rename_field(&view, &drawn, 1.0).unwrap();
         let mut inside_tab = l.tabs[2];
         inside_tab.loc.x += 200;
         assert!(inside(inside_tab, field.area));
@@ -1959,7 +2007,7 @@ mod tests {
         assert_eq!(
             tab_rename_field(
                 &TabStripView::plain(Vec::new(), 0, false, ThemeMode::Dark),
-                strip_rect,
+                &drawn,
                 1.0
             ),
             None

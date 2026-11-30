@@ -182,21 +182,43 @@ fn zoom_button(zoom: Option<bool>) -> Option<BarButton> {
     })
 }
 
+/// A pane's bar as a frame drew it: where it is, and its buttons.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PaneBarDrawn {
+    pub bar: Rect,
+    pub buttons: Vec<(BarButton, Rect)>,
+}
+
+impl PaneBarDrawn {
+    /// The bar showing `view`.
+    pub fn of(view: &PaneBarView) -> Self {
+        Self {
+            bar: view.rect,
+            buttons: pane_bar_buttons(view.rect, view.buttons, view.zoom),
+        }
+    }
+
+    /// What of the bar is at `pos`, if the bar is.
+    pub fn hit(&self, pos: Point<f64, Logical>) -> Option<BarHit> {
+        if !self.bar.to_f64().contains(pos) {
+            return None;
+        }
+        let button = (self.buttons.iter()).find(|(_, rect)| rect.to_f64().contains(pos));
+        Some(button.map_or(BarHit::Label, |(button, _)| BarHit::Button(*button)))
+    }
+}
+
 /// What of a pane's bar, with `kind`'s buttons and the zoom button if
 /// `zoom`, is at `pos`, if the bar is.
+#[cfg(test)]
 pub fn pane_bar_hit(
     bar: Rect,
     kind: BarButtons,
     zoom: Option<bool>,
     pos: Point<f64, Logical>,
 ) -> Option<BarHit> {
-    if !bar.to_f64().contains(pos) {
-        return None;
-    }
-    let button = pane_bar_buttons(bar, kind, zoom)
-        .into_iter()
-        .find(|(_, rect)| rect.to_f64().contains(pos));
-    Some(button.map_or(BarHit::Label, |(button, _)| BarHit::Button(button)))
+    let buttons = pane_bar_buttons(bar, kind, zoom);
+    PaneBarDrawn { bar, buttons }.hit(pos)
 }
 
 /// A button in a pane's bar.

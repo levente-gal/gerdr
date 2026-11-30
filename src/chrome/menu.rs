@@ -15,7 +15,7 @@ const MENU_HINT_ROOM: i32 = 80;
 /// lines hold `crate::nav::tab_strip`'s `PROBLEM_LINE` characters.
 const MENU_NOTE_WIDTH: i32 = 460;
 /// The gap between the menu and its anchor.
-const MENU_GAP: i32 = 2;
+pub const MENU_GAP: i32 = 2;
 /// The gap between a row's label and its key hint.
 const MENU_HINT_GAP: i32 = 16;
 /// How tall a row of a message is: its lines close, as a paragraph's.
@@ -69,6 +69,12 @@ pub fn menu_width(rows: &[MenuRow]) -> i32 {
     }
 }
 
+/// How high a menu of `rows` is: what it takes above a button to open
+/// upward (see `menu_layout`, which keeps it `MENU_GAP` off its anchor).
+pub fn menu_height(rows: &[MenuRow]) -> i32 {
+    2 * MENU_PADDING + rows.iter().map(row_height).sum::<i32>()
+}
+
 /// How many rows a menu has room for on an output `height` high: a menu
 /// with more shows only these (see `crate::ui::menu::ContextMenu`).
 pub fn menu_rows_fitting(height: i32) -> usize {
@@ -87,7 +93,7 @@ pub fn menu_layout(
     output: Size<i32, Logical>,
 ) -> (Rect, Vec<Rect>) {
     let w = menu_width(rows);
-    let h = 2 * MENU_PADDING + rows.iter().map(row_height).sum::<i32>();
+    let h = menu_height(rows);
     let below = anchor.loc.y + anchor.size.h + MENU_GAP;
     let above = anchor.loc.y - MENU_GAP - h;
     let room_below = output.h - below;
@@ -120,11 +126,23 @@ impl Painter {
     /// The menu inside a margin of `SHADOW` holding its drop shadow, the
     /// `hover` row highlighted, each row's key hint at its right and the
     /// disabled rows muted.
+    #[cfg(test)]
     pub(super) fn menu(&self, view: &MenuView, scale: f64, p: &Palette) -> MemoryRenderBuffer {
         // The panel at the origin: an anchor whose bottom edge is a gap above
         // it, on an output tall enough that it hangs below.
         let anchor = Rectangle::new((0, -MENU_GAP).into(), (0, 0).into());
-        let (panel, items) = menu_layout(anchor, &view.rows, (i32::MAX / 2, i32::MAX / 2).into());
+        let layout = menu_layout(anchor, &view.rows, (i32::MAX / 2, i32::MAX / 2).into());
+        self.menu_in(view, &layout, scale, p)
+    }
+
+    /// The menu showing `view`, laid out as `(panel, items)`.
+    pub(super) fn menu_in(
+        &self,
+        view: &MenuView,
+        (panel, items): &(Rect, Vec<Rect>),
+        scale: f64,
+        p: &Palette,
+    ) -> MemoryRenderBuffer {
         let mut c = self.popup(panel.size, POPUP_RADIUS, scale, p);
         let px = |v: i32| (v as f64 * scale).round() as i32;
         let s = scale as f32;

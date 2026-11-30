@@ -46,6 +46,20 @@ pub struct Drawn {
 
     // ---- C: the menu, help, tooltip, toasts, criteria strip, tab strip,
     // pane bars, placeholders, unzoom button, chats
-
+    /// The context menu: its panel and one rect per item.
+    pub menu: Option<(Rect, Vec<Rect>)>,
+    /// The key help: its panel and where it takes clicks.
+    pub help: Option<HelpDrawn>,
+    /// The toasts staying (not leaving), each by its id.
+    pub toasts: Option<Vec<(u64, ToastLayout)>>,
+    pub criteria_strip: Option<StripLayout>,
+    pub tab_strip: Option<TabStripDrawn>,
+    /// The pane bars, the button unzooming the zoomed pane, and the
+    /// placeholders, each with its pane's rect. None drawn is empty.
+    pub pane_bars: Vec<PaneBarDrawn>,
+    pub unzoom: Option<Rect>,
+    pub placeholders: Vec<(Rect, PlaceholderLayout)>,
+    /// The chats, each with its pane's window rect.
+    pub chats: Vec<(Rect, ChatLayout)>,
     // ---- end C
 }
