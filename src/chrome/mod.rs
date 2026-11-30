@@ -1476,6 +1476,7 @@ fn hit_rects(drawn: &Drawn, output: Size<i32, Logical>, footer_h: i32) -> (Vec<R
         rects.extend(layout.chips.iter().copied());
     }
     if let Some(layout) = &drawn.worktrees {
+        rects.extend(layout.scope.iter().map(|(_, rect)| *rect));
         for (rect, buttons) in &layout.entries {
             rects.extend(within(layout.list)(*rect));
             rects.extend((buttons.iter()).filter_map(|(_, rect)| within(layout.list)(*rect)));

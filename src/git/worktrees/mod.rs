@@ -1761,7 +1761,9 @@ impl crate::overlay::Popup for WorktreesPopup {
 
     fn control_at(&self, g: &crate::Gerdr, pos: Point<f64, Logical>) -> bool {
         g.worktrees_drawn().is_some_and(|layout| {
-            (layout.entries.iter()).any(|(rect, _)| rect.to_f64().contains(pos))
+            let mut rects = (layout.entries.iter().map(|(rect, _)| rect))
+                .chain(layout.scope.iter().map(|(_, rect)| rect));
+            rects.any(|rect| rect.to_f64().contains(pos))
         })
     }
 

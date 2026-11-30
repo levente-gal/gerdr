@@ -403,8 +403,8 @@ pub(super) fn has_glyph(face: Face, ch: char) -> bool {
 
 /// Draw `text` in `face` at `px` pixels from `x` on the line `baseline`
 /// (physical pixels), in `color`; with `clip`, only the glyphs wholly
-/// between its edges, stopping at the first past its right. Returns where
-/// the text ends.
+/// between its edges (a pixel's leeway at the left), stopping at the
+/// first past its right. Returns where the text ends.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn draw(
     c: &mut Canvas,
@@ -428,7 +428,9 @@ pub(super) fn draw(
                 if at + glyph.w > max_x {
                     break;
                 }
-                if at < min_x {
+                // Within a pixel is in: a scrolled field's first glyph sits
+                // a hair left of its edge (kerning, float sums).
+                if at < min_x - 1.0 {
                     continue;
                 }
             }
@@ -482,5 +484,38 @@ mod tests {
         assert!(!super::colr_v1_only(&plain, 0));
         assert!(!super::colr_v1_only(&[], 0));
         assert!(!super::colr_v1_only(b"ttcf", 3));
+    }
+
+    #[test]
+    fn a_line_scrolled_to_any_glyph_still_draws_that_glyph_at_the_left_edge() {
+        use super::super::canvas::Canvas;
+        let text = "my-workspace-renamed-to-something-much-longer";
+        for px in [14.0f32, 19.5, 26.0] {
+            let shaped = super::shaped(text, super::Face::Ui, px);
+            for pair in shaped.glyphs.windows(2) {
+                let edge = 10.0;
+                // Scrolled as `edit_line` scrolls: by the width of what is left out.
+                let x = edge - super::width(&text[..pair[0].start], super::Face::Ui, px);
+                let mut c = Canvas::new((600, 60).into());
+                super::draw(
+                    &mut c,
+                    text,
+                    super::Face::Ui,
+                    px,
+                    x,
+                    40.0,
+                    Some((edge, 600.0)),
+                    [255; 3],
+                );
+                let next = (x + pair[1].x).floor() as i32;
+                let ink = (9..next)
+                    .any(|col| (0..60).any(|row| c.px[((row * 600 + col) * 4 + 3) as usize] > 0));
+                assert!(
+                    ink,
+                    "{px} px, scrolled to byte {}: no ink before {next}",
+                    pair[0].start
+                );
+            }
+        }
     }
 }
