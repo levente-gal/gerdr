@@ -24,7 +24,7 @@ impl crate::overlay::Popup for HelpPopup {
     }
 
     fn is_open(&self, g: &Gerdr) -> bool {
-        g.key_state.prefix_armed || g.hover.help_pinned
+        g.ui.keys.prefix_armed || g.hover.help_pinned
     }
 
     fn covers(&self, g: &Gerdr, pos: Point<f64, Logical>) -> bool {
@@ -34,7 +34,7 @@ impl crate::overlay::Popup for HelpPopup {
     /// A click on a key of the help does what the key does after the
     /// prefix.
     fn press(&self, g: &mut Gerdr, pos: Point<f64, Logical>, _button: u32) {
-        let press = (g.help_hit(pos)).and_then(|hit| g.key_state.keymap.help().press(hit));
+        let press = (g.help_hit(pos)).and_then(|hit| g.ui.keys.keymap.help().press(hit));
         if let Some(press) = press {
             g.help_press(press, pos);
         }

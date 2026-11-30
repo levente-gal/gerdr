@@ -71,8 +71,10 @@ pub struct KeyState {
     pub prefix_armed: bool,
     /// The prefix and the keys after it, from the config file.
     pub keymap: keys::Keymap,
-    /// The key held over an overlay, and the timer repeating it.
-    pub key_repeat: Option<(Keycode, RegistrationToken)>,
+    /// Whether Ctrl, held down as the prefix was armed, may be held from
+    /// it still: it is, until Ctrl goes down again (see
+    /// `ui::keys::after_prefix`).
+    pub ctrl_from_prefix: bool,
 }
 
 /// The pointer: where it is, what it presses and what it drags.

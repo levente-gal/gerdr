@@ -387,7 +387,7 @@ impl Gerdr {
         let mut view = TabStripView {
             tabs,
             active: self.workspace().map_or(0, |ws| ws.active_tab),
-            prefix: self.key_state.prefix_armed || self.hover.help_pinned,
+            prefix: self.ui.keys.prefix_armed || self.hover.help_pinned,
             mode: self.settings.theme_mode,
             hover: None,
             hover_alpha: 0,
@@ -621,7 +621,7 @@ impl Gerdr {
         let hit = drawn.hit(pos)?;
         let layout = &drawn.layout;
         let anchor = |rect| drawn.anchor(rect);
-        let hints = self.key_state.tab_key_hints();
+        let hints = self.ui.keys.tab_key_hints();
         let keyed = |tip: Tooltip, key: &Option<String>| match key {
             Some(key) => tip.key(key),
             None => tip,
@@ -629,15 +629,15 @@ impl Gerdr {
         Some(match hit {
             TabHit::Back => keyed(
                 Tooltip::new(&visited_tooltip(true, view.nav.0), anchor(layout.back)),
-                &self.key_state.keymap.help().key_of(Action::GoBack, 0),
+                &self.ui.keys.keymap.help().key_of(Action::GoBack, 0),
             ),
             TabHit::Forward => keyed(
                 Tooltip::new(&visited_tooltip(false, view.nav.1), anchor(layout.forward)),
-                &self.key_state.keymap.help().key_of(Action::GoForward, 0),
+                &self.ui.keys.keymap.help().key_of(Action::GoForward, 0),
             ),
             TabHit::Tab(i) => keyed(
                 Tooltip::new(&view.tabs.get(i)?.tooltip(), anchor(layout.tabs[i])),
-                &tab_key(&self.key_state.keymap.help(), i),
+                &tab_key(&self.ui.keys.keymap.help(), i),
             ),
             TabHit::More => {
                 let hidden: Vec<(usize, &str)> = layout
@@ -689,7 +689,7 @@ impl Gerdr {
             }
             TabHit::Inbox => {
                 let tip = Tooltip::new(&inbox_tooltip(view.inbox?), anchor(layout.inbox?));
-                let key = self.key_state.keymap.help().key_of(Action::Inbox, 0);
+                let key = self.ui.keys.keymap.help().key_of(Action::Inbox, 0);
                 keyed(tip, &key)
             }
         })
@@ -705,7 +705,7 @@ impl Gerdr {
         let hit = drawn.hit(pos)?;
         let layout = &drawn.layout;
         let anchor = |rect| drawn.anchor(rect);
-        let hints = self.key_state.tab_key_hints();
+        let hints = self.ui.keys.tab_key_hints();
         let w = self.active_workspace;
         match hit {
             TabHit::Back => self.visited_menu(anchor(layout.back), true),

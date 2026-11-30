@@ -29,10 +29,7 @@
 //! too. The pointer is a hand over whatever can be clicked, and an open
 //! hand over what can be dragged.
 
-use std::{
-    cell::Cell,
-    time::{Duration, Instant},
-};
+use std::time::{Duration, Instant};
 
 use smithay::{
     backend::input::{
@@ -51,12 +48,13 @@ use smithay::{
 };
 
 use crate::{
-    Action, Drag, Gerdr, REORDER_START, REPEAT_DELAY, REPEAT_RATE, Reorder, Reorderable,
+    Drag, Gerdr, REORDER_START, REPEAT_DELAY, REPEAT_RATE, Reorder, Reorderable,
     chrome::{self, BarHit, FieldSpot},
     overlay,
     panes::layout::Dir,
     ui::menu::MenuAction,
     ui::rename::RenameTarget,
+    ui::keys,
     ui::text_field::{self, TextField},
 };
 
@@ -92,48 +90,6 @@ pub(crate) const BTN_EXTRA: u32 = 0x114;
 /// double (or triple) click.
 pub(crate) const MULTI_CLICK: Duration = Duration::from_millis(400);
 pub(crate) const MULTI_CLICK_SLOP: f64 = 4.0;
-
-thread_local! {
-    /// Whether Ctrl, held down as the prefix was armed, may be held from
-    /// it still: it is, until Ctrl goes down again (see `after_prefix`).
-    static CTRL_FROM_PREFIX: Cell<bool> = const { Cell::new(false) };
-}
-
-/// The prefix was armed with `mods` held: Ctrl among them may stay held
-/// for the key after it.
-fn arm_prefix(mods: &ModifiersState) {
-    CTRL_FROM_PREFIX.set(mods.ctrl);
-}
-
-/// The action the key `sym` pressed after the prefix with `mods` held
-/// picks in `keymap`, and the modifiers it is taken with. Ctrl that may
-/// be held from the prefix (`carried`) picks the key alone where that
-/// has an action, and Ctrl with the key only where it alone has none;
-/// Ctrl pressed again after the prefix picks Ctrl with the key first.
-fn after_prefix(
-    keymap: &crate::keys::Keymap,
-    mods: &ModifiersState,
-    sym: Keysym,
-    carried: bool,
-) -> (ModifiersState, Option<Action>) {
-    if carried && mods.ctrl {
-        let alone = ModifiersState {
-            ctrl: false,
-            ..*mods
-        };
-        if let Some(action) = keymap.action(&alone, sym) {
-            return (alone, Some(action));
-        }
-        return (alone, keymap.action(mods, sym));
-    }
-    (*mods, keymap.action(mods, sym))
-}
-
-/// How a notice names the key pressed with `mods` held, like "Shift+Q"
-/// (the help panel's way).
-fn key_name(mods: &ModifiersState, sym: Keysym) -> String {
-    crate::keys::chord_label(mods, sym)
-}
 
 fn drag_cursor(drag: &Drag) -> CursorIcon {
     match drag {
@@ -176,50 +132,41 @@ impl Gerdr {
                 let time = Event::time_msec(&event);
                 let code = event.key_code();
                 let key_state = event.state();
-                let action = self.keyboard().input(
+                let mut effects = Vec::new();
+                self.keyboard().input::<(), _>(
                     self,
                     code,
                     key_state,
                     serial,
                     time,
                     |state, mods, handle| {
-                        if key_state == KeyState::Released {
-                            if state
-                                .key_state
-                                .key_repeat
-                                .is_some_and(|(held, _)| held == code)
-                            {
-                                state.stop_key_repeat();
-                            }
-                            if let Some(i) = state
-                                .key_state
-                                .suppressed_keys
-                                .iter()
-                                .position(|k| *k == code)
-                            {
-                                state.key_state.suppressed_keys.remove(i);
-                                return FilterResult::Intercept(None);
-                            }
-                            return FilterResult::Forward;
+                        let pressed = key_state == KeyState::Pressed;
+                        if !pressed
+                            && state.key_repeat.is_some_and(|(held, _)| held == code)
+                        {
+                            state.stop_key_repeat();
                         }
                         let sym = handle
                             .raw_latin_sym_or_raw_current_sym()
                             .unwrap_or(handle.modified_sym());
-                        // Modifiers pass through so Shift can be held for the key after the prefix.
-                        // Ctrl pressed again after the prefix is meant for the key after it.
-                        if sym.is_modifier_key() {
-                            if matches!(sym, Keysym::Control_L | Keysym::Control_R) {
-                                CTRL_FROM_PREFIX.set(false);
-                            }
-                            return FilterResult::Forward;
+                        let key = keys::Key {
+                            code,
+                            mods: *mods,
+                            sym,
+                            typed: handle.modified_sym(),
+                            pressed,
+                        };
+                        let input = state.key_input(&key);
+                        let routed = keys::route(&mut state.ui, &input, key);
+                        effects = routed.effects;
+                        if routed.pass {
+                            FilterResult::Forward
+                        } else {
+                            FilterResult::Intercept(())
                         }
-                        let typed = handle.modified_sym();
-                        state.key_pressed(code, mods, sym, typed)
                     },
                 );
-                if let Some(Some(later)) = action {
-                    later(self);
-                }
+                self.run_effects(effects);
                 self.copy_from_field();
             }
             InputEvent::PointerMotionAbsolute { event, .. } => {
@@ -386,121 +333,65 @@ impl Gerdr {
         }
     }
 
-    /// A key `code` went down (`sym` as its layout's unshifted key, `typed`
-    /// as typed), not a modifier: the popup with the keys takes it, else the
-    /// prefix, else the app. What gerdr took asks for `Later`.
-    pub(crate) fn key_pressed(
-        &mut self,
-        code: Keycode,
-        mods: &ModifiersState,
-        sym: Keysym,
-        typed: Keysym,
-    ) -> FilterResult<Option<overlay::Later>> {
-        let top = self.key_overlay();
-        let keys = top.map(|o| o.facts().keys);
-        // A key moves what an overlay shows from under
-        // its tooltip.
-        if self.grabbing_overlay().is_some() {
-            self.hover.tooltip.hide();
-            self.hover.drop_agent_strip();
+    /// What key routing reads of the shell as `key` comes (see
+    /// `ui::keys::KeyInput`).
+    fn key_input(&self, key: &keys::Key) -> keys::KeyInput {
+        if !key.pressed || key.sym.is_modifier_key() {
+            return keys::KeyInput::default();
         }
-        // The popup with every key (a dialog, a name being
-        // typed) takes the prefix too, and a paste if it
-        // has a field.
-        if let Some(o) = top.filter(|_| keys == Some(overlay::Keys::All)) {
-            self.key_state.suppressed_keys.push(code);
-            self.key_state.prefix_armed = false;
-            if text_field::is_paste(mods, sym) && o.glue().takes_paste(self) {
-                self.paste_clipboard();
-                return FilterResult::Intercept(None);
+        let top = |overlay: overlay::Overlay| keys::Top {
+            overlay,
+            takes_paste: overlay.glue().takes_paste(self),
+        };
+        let below_menu = self
+            .open_overlays()
+            .filter(|o| o.facts().keys != overlay::Keys::Menu)
+            .find(|o| o.facts().keys != overlay::Keys::None && o.glue().has_keys(self));
+        keys::KeyInput {
+            top: self.key_overlay().map(top),
+            below_menu: below_menu.map(top),
+            grabbing: self.grabbing_overlay().is_some(),
+            doc_cycles: self.doc_cycles(&key.mods, key.sym),
+        }
+    }
+
+    /// Do what key routing asked, in order, once the keyboard is free.
+    fn run_effects(&mut self, effects: Vec<keys::Effect>) {
+        use keys::Effect as E;
+        for effect in effects {
+            match effect {
+                E::PopupKey {
+                    overlay,
+                    code,
+                    mods,
+                    sym,
+                    typed,
+                    held,
+                } => {
+                    // An effect before it may have closed the popup.
+                    if self.key_overlay() != Some(overlay) {
+                        continue;
+                    }
+                    let later = if held {
+                        self.held_key(code, &mods, sym, typed)
+                    } else {
+                        self.popup_key(&mods, sym, typed)
+                    };
+                    if let Some(later) = later {
+                        later(self);
+                    }
+                }
+                E::Paste => self.paste_clipboard(),
+                E::Close(overlay) => overlay.glue().close(self),
+                E::MakesWay(overlay, action) => overlay.glue().makes_way(self, &action),
+                E::Run(action) => self.run_action(action),
+                E::Warn(text) => self.show_warning(text),
+                E::HideTooltip => self.hover.tooltip.hide(),
+                E::DropAgentStrip => self.hover.drop_agent_strip(),
+                E::UnpinHelp => self.hover.help_pinned = false,
+                E::NoteInterrupt => self.note_interrupt(),
             }
-            return FilterResult::Intercept(self.held_key(code, mods, sym, typed));
         }
-        // The menu takes every key (see `menu_key`): what
-        // isn't one of its own closes it and goes nowhere
-        // else, neither to a panel under it nor to an app.
-        // Only the prefix, or the key after it, closes it and
-        // goes on, to be armed or to pick an action.
-        if let Some(o) = top.filter(|_| keys == Some(overlay::Keys::Menu)) {
-            if self.key_state.prefix_armed || self.key_state.keymap.is_prefix(mods, sym) {
-                o.glue().close(self);
-            } else {
-                self.key_state.suppressed_keys.push(code);
-                return FilterResult::Intercept(self.popup_key(mods, sym, typed));
-            }
-        }
-        // A paste into a popup's text field: the
-        // clipboard's text comes back as a key for it.
-        if !self.key_state.prefix_armed
-            && text_field::is_paste(mods, sym)
-            && !self.doc_cycles(mods, sym)
-            && let Some(o) = self.key_overlay()
-            && o.glue().takes_paste(self)
-        {
-            self.key_state.suppressed_keys.push(code);
-            self.paste_clipboard();
-            return FilterResult::Intercept(None);
-        }
-        // The welcome screen, the panels and the tabs take
-        // every key, repeating what their fields take while
-        // held. The prefix works there too, for what the
-        // popup lets it (see `Facts::works_over`), and the
-        // key that opened a panel closes it.
-        if let Some(top) = self.key_overlay()
-            && top.facts().keys == overlay::Keys::WithPrefix
-        {
-            self.key_state.suppressed_keys.push(code);
-            if self.key_state.prefix_armed {
-                self.key_state.prefix_armed = false;
-                let out = self.prefix_key(Some(top), mods, sym);
-                return FilterResult::Intercept(out);
-            }
-            if self.key_state.keymap.is_prefix(mods, sym) {
-                self.key_state.prefix_armed = true;
-                arm_prefix(mods);
-                return FilterResult::Intercept(None);
-            }
-            return FilterResult::Intercept(self.held_key(code, mods, sym, typed));
-        }
-        if self.key_state.prefix_armed {
-            self.key_state.prefix_armed = false;
-            // The prefix twice sends it to the app.
-            if self.key_state.keymap.is_prefix(mods, sym) {
-                return FilterResult::Forward;
-            }
-            self.key_state.suppressed_keys.push(code);
-            return FilterResult::Intercept(self.prefix_key(None, mods, sym));
-        }
-        if self.key_state.keymap.is_prefix(mods, sym) {
-            self.key_state.prefix_armed = true;
-            arm_prefix(mods);
-            self.key_state.suppressed_keys.push(code);
-            return FilterResult::Intercept(None);
-        }
-        // What takes the keys after the prefix (a pane shown
-        // as a chat) has them, not its window, repeating what
-        // its field takes.
-        if self
-            .key_overlay()
-            .is_some_and(|o| o.facts().keys == overlay::Keys::AfterPrefix)
-        {
-            self.key_state.suppressed_keys.push(code);
-            self.hover.tooltip.hide();
-            return FilterResult::Intercept(self.held_key(code, mods, sym, typed));
-        }
-        // Esc takes down the tooltip and the pinned help,
-        // and still goes on to the app: it may be what
-        // leaves a mode there.
-        if sym == Keysym::Escape {
-            self.hover.tooltip.hide();
-            self.hover.drop_agent_strip();
-            self.hover.help_pinned = false;
-        }
-        // What it interrupts stopped on purpose.
-        if mods.ctrl && matches!(sym, Keysym::c | Keysym::C | Keysym::backslash) {
-            self.note_interrupt();
-        }
-        FilterResult::Forward
     }
 
     /// `button` went down at `location` with no client grabbing the
@@ -701,46 +592,6 @@ impl Gerdr {
             Some(o) if o.facts().class != overlay::Class::Menu => None,
             _ => self.pointer_target(pos),
         }
-    }
-
-    /// The key pressed after the prefix, over open `over` (or over the
-    /// apps): what it asks for, if it works there (see `after_prefix`).
-    /// Esc, and the prefix again over an overlay, cancel; the key that
-    /// opened `over` closes it; any other key says why it does nothing.
-    fn prefix_key(
-        &mut self,
-        over: Option<overlay::Overlay>,
-        mods: &ModifiersState,
-        sym: Keysym,
-    ) -> Option<overlay::Later> {
-        let carried = CTRL_FROM_PREFIX.replace(false);
-        if sym == Keysym::Escape || self.key_state.keymap.is_prefix(mods, sym) {
-            return None;
-        }
-        let (mods, action) = after_prefix(&self.key_state.keymap, mods, sym, carried);
-        let keys = format!(
-            "{} {}",
-            self.key_state.keymap.help().prefix,
-            key_name(&mods, sym)
-        );
-        let Some(action) = action else {
-            self.show_warning(format!("No shortcut on {keys}"));
-            return None;
-        };
-        let Some(over) = over else {
-            return Some(overlay::later(move |g| g.run_action(action)));
-        };
-        let (glue, facts) = (over.glue(), over.facts());
-        if facts.toggled_by == Some(action) {
-            return Some(overlay::later(move |g| glue.close(g)));
-        }
-        if !facts.works_over(&action) {
-            self.show_warning(format!("{keys} doesn't work over {}", facts.name));
-            return None;
-        }
-        // A panel over the others may make way for the one asked.
-        glue.makes_way(self, &action);
-        Some(overlay::later(move |g| g.run_action(action)))
     }
 
     /// The layout of the region under `pos` (the sidebar's or the tab
@@ -1293,7 +1144,7 @@ impl Gerdr {
         let repeat = self.loop_handle.insert_source(timer, move |_, _, state| {
             state.mouse.field_scroll_due = true;
             if state.keyed() != Some(keyed) {
-                state.key_state.key_repeat = None;
+                state.key_repeat = None;
                 return TimeoutAction::Drop;
             }
             text_field::took_key();
@@ -1304,17 +1155,17 @@ impl Gerdr {
             }
             state.copy_from_field();
             if !glue.repeats(sym, took) {
-                state.key_state.key_repeat = None;
+                state.key_repeat = None;
                 return TimeoutAction::Drop;
             }
             TimeoutAction::ToDuration(interval)
         });
-        self.key_state.key_repeat = repeat.ok().map(|token| (code, token));
+        self.key_repeat = repeat.ok().map(|token| (code, token));
     }
 
     /// Stop repeating the key held over an overlay.
     pub fn stop_key_repeat(&mut self) {
-        if let Some((_, token)) = self.key_state.key_repeat.take() {
+        if let Some((_, token)) = self.key_repeat.take() {
             self.loop_handle.remove(token);
         }
     }
@@ -1337,19 +1188,19 @@ impl Gerdr {
                 |state, _, _| {
                     // A key gerdr kept from the apps has no press to undo there.
                     if let Some(i) = state
-                        .key_state
+                        .ui.keys
                         .suppressed_keys
                         .iter()
                         .position(|k| *k == code)
                     {
-                        state.key_state.suppressed_keys.remove(i);
+                        state.ui.keys.suppressed_keys.remove(i);
                         return FilterResult::Intercept(());
                     }
                     FilterResult::Forward
                 },
             );
         }
-        self.key_state.suppressed_keys.clear();
+        self.ui.keys.suppressed_keys.clear();
     }
 }
 
@@ -1401,49 +1252,5 @@ mod tests {
         let far: Point<f64, Logical> = (10.0 + MULTI_CLICK_SLOP + 1.0, 10.0).into();
         assert!(!mouse.is_double(far));
         assert_eq!(mouse.count_press(far, BTN_LEFT), 1);
-    }
-
-    #[test]
-    fn ctrl_held_from_the_prefix_picks_the_key_alone_and_pressed_again_with_ctrl() {
-        // After Ctrl+B, X and Ctrl+X do different things.
-        let (keymap, ..) = crate::config::from_text("[keys]\nnew-tab = \"Ctrl+X\"\n");
-        let none = ModifiersState::default();
-        let ctrl = ModifiersState {
-            ctrl: true,
-            ..Default::default()
-        };
-        let alone = keymap.action(&none, Keysym::x);
-        assert!(alone.is_some() && alone != Some(Action::NewTab));
-        // Ctrl still down from the prefix: the key alone.
-        assert_eq!(after_prefix(&keymap, &ctrl, Keysym::x, true), (none, alone));
-        // Ctrl pressed again after the prefix: Ctrl+X.
-        assert_eq!(
-            after_prefix(&keymap, &ctrl, Keysym::x, false),
-            (ctrl, Some(Action::NewTab))
-        );
-        // Ctrl let go of: the key alone, either way.
-        assert_eq!(after_prefix(&keymap, &none, Keysym::x, true).1, alone);
-        // A key with an action only with Ctrl takes it, Ctrl held from the
-        // prefix or not.
-        let config = "[keys]\nnew-tab = \"Ctrl+X\"\nclose-pane = []\n";
-        let (keymap, ..) = crate::config::from_text(config);
-        assert_eq!(keymap.action(&none, Keysym::x), None);
-        assert_eq!(
-            after_prefix(&keymap, &ctrl, Keysym::x, true).1,
-            Some(Action::NewTab)
-        );
-    }
-
-    #[test]
-    fn notices_name_keys_as_the_help_does() {
-        let none = ModifiersState::default();
-        let shift = ModifiersState {
-            shift: true,
-            ..Default::default()
-        };
-        assert_eq!(key_name(&none, Keysym::q), "Q");
-        assert_eq!(key_name(&shift, Keysym::q), "Shift+Q");
-        assert_eq!(key_name(&none, Keysym::Escape), "Esc");
-        assert_eq!(key_name(&none, Keysym::F5), "F5");
     }
 }

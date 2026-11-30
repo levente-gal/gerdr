@@ -682,7 +682,7 @@ impl Gerdr {
         };
         match (hit, button) {
             (SidebarHit::Plus, BTN_LEFT) => {
-                self.open_menu(self.key_state.sidebar_plus_menu(&layout))
+                self.open_menu(self.ui.keys.sidebar_plus_menu(&layout))
             }
             (SidebarHit::Repos, BTN_LEFT) => self.open_repos(),
             (SidebarHit::Header, BTN_LEFT) => {
@@ -857,7 +857,7 @@ impl Gerdr {
                     "Add a workspace (a terminal, or a folder in Zed or Cursor), start a feature, or open the inbox",
                     layout.plus,
                 );
-                let help = self.key_state.keymap.help();
+                let help = self.ui.keys.keymap.help();
                 let keys: Vec<_> = [Action::NewTerminal, Action::NewProject]
                     .into_iter()
                     .filter_map(|action| help.key_of(action, 0))
@@ -871,7 +871,7 @@ impl Gerdr {
             SidebarHit::Repos => {
                 let tip = Tooltip::new(&repos_tip(&self.repos_changed()), layout.repos);
                 Some(
-                    match self.key_state.keymap.help().key_of(Action::Repos, 0) {
+                    match self.ui.keys.keymap.help().key_of(Action::Repos, 0) {
                         Some(key) => tip.key(&key),
                         None => tip,
                     },
@@ -881,7 +881,7 @@ impl Gerdr {
                 let tip = Tooltip::new("Close workspace", layout.rows[i].close);
                 Some(
                     match self
-                        .key_state
+                        .ui.keys
                         .keymap
                         .help()
                         .key_of(Action::CloseWorkspace, 0)
@@ -899,7 +899,7 @@ impl Gerdr {
                 let text = "No agent CLI found on PATH · add yours under [agents] in Settings";
                 let tip = Tooltip::new(text, layout.rows[i].agent);
                 Some(
-                    match self.key_state.keymap.help().key_of(Action::NewAgent, 0) {
+                    match self.ui.keys.keymap.help().key_of(Action::NewAgent, 0) {
                         Some(key) => tip.key(&key),
                         None => tip,
                     },
@@ -919,7 +919,7 @@ impl Gerdr {
                     None => {
                         let tip = Tooltip::new("More agents…", rect);
                         let key = (i == self.active_workspace)
-                            .then(|| self.key_state.keymap.help().key_of(Action::NewAgent, 0))
+                            .then(|| self.ui.keys.keymap.help().key_of(Action::NewAgent, 0))
                             .flatten();
                         match key {
                             Some(key) => tip.key(&key),
@@ -1046,7 +1046,7 @@ impl Gerdr {
                     layout.inbox_title?,
                 );
                 Some(
-                    match self.key_state.keymap.help().key_of(Action::Inbox, 0) {
+                    match self.ui.keys.keymap.help().key_of(Action::Inbox, 0) {
                         Some(key) => tip.key(&key),
                         None => tip,
                     },
@@ -1064,7 +1064,7 @@ impl Gerdr {
                 };
                 let tip = Tooltip::new(&text, layout.features_title?);
                 Some(
-                    match self.key_state.keymap.help().key_of(Action::Features, 0) {
+                    match self.ui.keys.keymap.help().key_of(Action::Features, 0) {
                         Some(key) => tip.key(&key),
                         None => tip,
                     },
@@ -1158,7 +1158,7 @@ impl Gerdr {
                 let lines = layout.rows.get(i)?.attention?;
                 let tip = Tooltip::new("Review, merge or delete", lines);
                 Some(
-                    match self.key_state.keymap.help().key_of(Action::Worktrees, 0) {
+                    match self.ui.keys.keymap.help().key_of(Action::Worktrees, 0) {
                         Some(key) => tip.key(&key),
                         None => tip,
                     },
@@ -1177,7 +1177,7 @@ impl Gerdr {
                 self.project.as_ref()?;
                 let tip = Tooltip::new("Project menu: switch, add or stop projects", layout.header);
                 Some(
-                    match self.key_state.keymap.help().key_of(Action::Projects, 0) {
+                    match self.ui.keys.keymap.help().key_of(Action::Projects, 0) {
                         Some(key) => tip.key(&key),
                         None => tip,
                     },
@@ -1231,7 +1231,7 @@ impl Gerdr {
         let layout = self.sidebar_drawn()?;
         let at = Rect::new((pos.x as i32, pos.y as i32).into(), (0, 0).into());
         match layout.hit(pos)? {
-            SidebarHit::Plus => Some(self.key_state.sidebar_plus_menu(layout)),
+            SidebarHit::Plus => Some(self.ui.keys.sidebar_plus_menu(layout)),
             SidebarHit::Header => Some(MenuSpec {
                 anchor: at,
                 items: vec![
@@ -1348,7 +1348,7 @@ impl Gerdr {
             hit => {
                 let i = hit.row()?;
                 let dir = self.workspaces.get(i)?.dir.clone();
-                let help = self.key_state.keymap.help();
+                let help = self.ui.keys.keymap.help();
                 let hinted = |item: MenuItem, action: Action| match help.key_of(action, 0) {
                     Some(key) => item.hint(&key),
                     None => item,

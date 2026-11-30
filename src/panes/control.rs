@@ -947,7 +947,7 @@ impl Gerdr {
             return Some(button_tooltip(
                 BarButton::Unzoom,
                 rect,
-                &self.key_state.keymap.help(),
+                &self.ui.keys.keymap.help(),
             ));
         }
         let (id, hit) = self.pane_bar_at(pos)?;
@@ -966,7 +966,7 @@ impl Gerdr {
             return Some(label_tooltip(&content.label, bar, restart));
         };
         let rect = self.bar_button_rect(id, button)?;
-        let tip = button_tooltip(button, rect, &self.key_state.keymap.help());
+        let tip = button_tooltip(button, rect, &self.ui.keys.keymap.help());
         Some(match button_unavailable(button, &content) {
             Some(why) => tip.fields(vec![("Unavailable".into(), why.into())]),
             None => tip,
@@ -991,7 +991,7 @@ impl Gerdr {
             .collect();
         content.pane_count = tab.layout.as_ref().map_or(0, |l| l.leaves().len());
         content.zoomed = tab.zoomed() == Some(id);
-        Some(bar_menu(pos, id, &content, &self.key_state.keymap.help()))
+        Some(bar_menu(pos, id, &content, &self.ui.keys.keymap.help()))
     }
 
     /// Light up the bar button under the pointer at `pos`, if any.
@@ -1088,7 +1088,7 @@ impl Gerdr {
             return;
         };
         let enabled = self.pane_bar_of(pane).can_restart;
-        let items = reload_rows(id, enabled, &self.key_state.keymap.help()).into();
+        let items = reload_rows(id, enabled, &self.ui.keys.keymap.help()).into();
         self.open_menu(MenuSpec { anchor, items });
     }
 

@@ -5,6 +5,7 @@ pub(crate) mod anim;
 pub(crate) mod confirm;
 pub(crate) mod help;
 pub(crate) mod key_table;
+pub(crate) mod keys;
 pub(crate) mod menu;
 pub(crate) mod rename;
 pub(crate) mod scroll;
