@@ -71,6 +71,9 @@ pub struct ChatView {
     pub picked: Option<usize>,
     /// How far down the list is scrolled, in logical pixels.
     pub top: f64,
+    /// How far the bar of the user's words has slid up out of sight:
+    /// scrolling down slides it away, scrolling up brings it back.
+    pub pin_hid: i32,
     pub focus: ChatFocus,
     /// This pane has the keys.
     pub focused: bool,
@@ -183,6 +186,7 @@ impl PartialEq for ChatView {
             && self.unfolded == other.unfolded
             && self.picked == other.picked
             && self.top == other.top
+            && self.pin_hid == other.pin_hid
             && self.focus == other.focus
             && self.focused == other.focused
             && self.draft == other.draft
@@ -2049,6 +2053,18 @@ fn pinned(
     items: &[(i32, Rc<Laid>)],
     content: i32,
 ) -> Option<(usize, Rect, Laid)> {
+    pinned_by(view, parts, items, content, view.pin_hid)
+}
+
+/// As `pinned`, the bar slid `hid` up out of the list's top: gone once it
+/// has slid all the way.
+fn pinned_by(
+    view: &ChatView,
+    parts: &Parts,
+    items: &[(i32, Rc<Laid>)],
+    content: i32,
+    hid: i32,
+) -> Option<(usize, Rect, Laid)> {
     let list = parts.list;
     let top = top_of(view, content, list.size.h);
     if content - list.size.h - top <= card_row() {
@@ -2073,16 +2089,29 @@ fn pinned(
     });
     let (i, text) = last?;
     let laid = lay_pinned(text, parts.column.1);
+    let hid = hid.clamp(0, laid.h + PART_GAP);
     let bar = rect(
         parts.column.0,
-        list.loc.y + PART_GAP / 2,
+        list.loc.y + PART_GAP / 2 - hid,
         parts.column.1,
         laid.h,
     );
     // Over half the list, it would hide what it is there to help read; and
     // it would hide the user's next words starting under it.
-    let under = next.is_some_and(|(n, _)| items[n].0 < top + bar.size.h + PART_GAP);
-    (bar.size.h + PART_GAP <= list.size.h / 2 && !under).then_some((i, bar, laid))
+    let under = next.is_some_and(|(n, _)| items[n].0 < top + bar.size.h + PART_GAP - hid);
+    let gone = hid >= laid.h + PART_GAP;
+    (bar.size.h + PART_GAP <= list.size.h / 2 && !under && !gone).then_some((i, bar, laid))
+}
+
+/// How much of the list's top `view`'s bar of the user's words would take
+/// shown whole: what it can slide away by. Nothing while no bar shows.
+pub fn chat_pin_full(view: &ChatView) -> i32 {
+    if message(view).is_some() {
+        return 0;
+    }
+    let parts = parts(view);
+    let (items, content) = stacked(view, parts.column.1);
+    pinned_by(view, &parts, &items, content, 0).map_or(0, |(_, bar, _)| bar.size.h + PART_GAP)
 }
 
 /// Where `view`'s bar of the user's words at the list's top is, while it
@@ -3040,22 +3069,26 @@ impl Painter {
                 }
             });
             if let Some((_, bar, laid)) = pinned(view, &parts, &items, content) {
-                // A ground across the list, so no item shows beside it.
-                let at = parts.list.loc;
-                let strip = rect(at.x, at.y, parts.list.size.w, bar.size.h + PART_GAP);
-                let (x, y, w, h) = rect_px(here(strip), scale);
-                c.fill(x as i32, y as i32, w as i32, h as i32, p.elevated);
-                rule(&mut c, strip.loc.y + strip.size.h - 1);
-                let lit = matches!(view.hover, Some(ChatHit::Pinned(_)));
-                for (rect, bit) in &laid.bits {
-                    let rect = here(Rectangle::new(rect.loc + bar.loc, rect.size));
-                    match bit {
-                        Bit::Bubble if lit => {
-                            cards::your_words(&mut c, rect, cards::comment_lit(p), scale, p);
+                // Slid up, it goes under the list's top edge.
+                c.clipped(lx as i32, ly as i32, lw as i32, lh as i32, |c| {
+                    // A ground across the list, so no item shows beside it.
+                    let at = parts.list.loc;
+                    let y = bar.loc.y - PART_GAP / 2;
+                    let strip = rect(at.x, y, parts.list.size.w, bar.size.h + PART_GAP);
+                    let (x, y, w, h) = rect_px(here(strip), scale);
+                    c.fill(x as i32, y as i32, w as i32, h as i32, p.elevated);
+                    rule(c, strip.loc.y + strip.size.h - 1);
+                    let lit = matches!(view.hover, Some(ChatHit::Pinned(_)));
+                    for (rect, bit) in &laid.bits {
+                        let rect = here(Rectangle::new(rect.loc + bar.loc, rect.size));
+                        match bit {
+                            Bit::Bubble if lit => {
+                                cards::your_words(c, rect, cards::comment_lit(p), scale, p);
+                            }
+                            bit => self.chat_bit(c, rect, bit, scale, p),
                         }
-                        bit => self.chat_bit(&mut c, rect, bit, scale, p),
                     }
-                }
+                });
             }
             if let Some(thumb) = thumb_of(&parts, content, top) {
                 let thumb = Thumb {
@@ -3622,6 +3655,7 @@ pub(super) mod tests {
             unfolded: ["t2", "e1"].into_iter().map(String::from).collect(),
             picked: None,
             top: 0.0,
+            pin_hid: 0,
             focus: ChatFocus::List,
             focused: true,
             draft: Line::default(),
@@ -4839,6 +4873,18 @@ pub(super) mod tests {
             Some(ChatHit::Pinned(0))
         );
         assert_eq!(chat_pinned(&v), Some(bar), "its tooltip's place");
+        // Slid up partway by scrolling down, it shows its rest; all the way, none.
+        let full = chat_pin_full(&v);
+        assert_eq!(full, bar.size.h + PART_GAP);
+        v.pin_hid = 10;
+        let slid = pinned(&v, &p, &items, content)
+            .expect("a bar slid partway")
+            .1;
+        assert_eq!(slid.loc.y, bar.loc.y - 10);
+        v.pin_hid = full;
+        assert!(pinned(&v, &p, &items, content).is_none());
+        assert_eq!(chat_pin_full(&v), full, "what it can come back by");
+        v.pin_hid = 0;
         // Past the last words, those.
         v.top = f64::from(items[82].0);
         assert_eq!(pinned(&v, &p, &items, content).map(|(i, ..)| i), Some(81));
