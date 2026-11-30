@@ -230,7 +230,7 @@ pub struct PaneChat {
     pub list: Option<pick::List>,
     /// How full its agent's context is, as its chat last said.
     pub context: Option<crate::ai_work::context::Context>,
-    /// Its words selected with the pointer (`chrome::chat_text_at`), and
+    /// Its words selected with the pointer (`chrome::ChatLayout::text_at`), and
     /// what the press selected by, kept for a drag or Shift+click.
     pub(crate) pick: Option<crate::chrome::TextPick>,
     pub(crate) pick_by: Option<crate::features::page_text::PickBy>,

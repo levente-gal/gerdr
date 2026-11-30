@@ -2059,7 +2059,7 @@ impl Gerdr {
     /// Where the focused chat's field with the keys is (`chat_field_mut`).
     pub(crate) fn chat_field_spot(&self) -> Option<FieldSpot> {
         let (_, _, view) = self.chat_places().into_iter().find(|(_, _, v)| v.focused)?;
-        chrome::chat_field_spot(&view, self.scale())
+        self.chat_drawn(view.rect)?.field_spot(&view, self.scale())
     }
 
     /// A key for the focused chat (see `chat_key`). Lays a chat out for
@@ -3271,7 +3271,7 @@ impl Gerdr {
                 };
                 view.hover = pointer
                     .filter(|pos| view.rect.to_f64().contains(*pos))
-                    .and_then(|pos| chrome::chat_layout(&view).hit(&view, pos));
+                    .and_then(|pos| chrome::chat_layout(&view).hit(pos));
                 Some((id, pane_id.clone(), view))
             })
             .collect()
@@ -3301,33 +3301,34 @@ impl Gerdr {
     /// The tooltip of a chat's part under `pos`: its button to the end's.
     pub(crate) fn chat_tip(&self, pos: Point<f64, Logical>) -> Option<crate::ui::tooltip::Tooltip> {
         let (_, _, view) = self.chat_place_at(pos)?;
-        if let Some((i, rect)) = chrome::chat_mode_at(&view, pos) {
+        let layout = self.chat_drawn(view.rect)?;
+        if let Some((i, rect)) = layout.mode_at(pos) {
             let tip = format!(
                 "Switch the agent to {}, or to its next mode with",
                 view.modes[i]
             );
             return Some(crate::ui::tooltip::Tooltip::new(&tip, rect).key(MODE_KEYS[0].chord));
         }
-        if let Some(bar) = chrome::chat_pinned(&view).filter(|bar| bar.to_f64().contains(pos)) {
+        if let Some(bar) = layout.pinned().filter(|bar| bar.to_f64().contains(pos)) {
             return Some(crate::ui::tooltip::Tooltip::new("Go to your message", bar));
         }
-        if let Some(rect) = chrome::chat_model_at(&view, pos) {
+        if let Some(rect) = layout.model_at(pos) {
             let tip = "Pick the model the agent runs on";
             return Some(crate::ui::tooltip::Tooltip::new(tip, rect).key(MODEL_KEYS[0].chord));
         }
-        if let Some(rect) = chrome::chat_effort_at(&view, pos) {
+        if let Some(rect) = layout.effort_at(pos) {
             let tip = "Pick the effort the agent reasons with";
             return Some(crate::ui::tooltip::Tooltip::new(tip, rect).key(EFFORT_KEYS[0].chord));
         }
-        if let Some(rect) = chrome::chat_compact_at(&view, pos) {
+        if let Some(rect) = layout.compact_at(pos) {
             let tip = "Have the agent compact its context, keeping a summary";
             return Some(crate::ui::tooltip::Tooltip::new(tip, rect).key(COMPACT_KEYS[0].chord));
         }
-        if let Some(rect) = chrome::chat_sides_at(&view, pos) {
+        if let Some(rect) = layout.sides_at(pos) {
             let tip = "List the side questions asked in this session";
             return Some(crate::ui::tooltip::Tooltip::new(tip, rect).key(SIDES_KEYS[0].chord));
         }
-        let button = chrome::chat_bottom_button(&view)?;
+        let button = layout.bottom_button()?;
         (button.to_f64().contains(pos))
             .then(|| crate::ui::tooltip::Tooltip::new("Go to the end", button).key("Shift+G"))
     }
@@ -3349,13 +3350,16 @@ impl Gerdr {
         if button != crate::input::BTN_LEFT {
             return true;
         }
+        let Some(layout) = self.chat_drawn(view.rect) else {
+            return true;
+        };
         // A key hint does what its key does (checklist K3).
-        if let Some(i) = chrome::chat_hint_at(&view, pos) {
+        if let Some(i) = layout.hint_at(pos) {
             let keys = view.hints[i].0.clone();
             self.press_hint(crate::overlay::Overlay::Chat, &keys, pos);
             return true;
         }
-        let Some(hit) = self.chat_drawn(view.rect).and_then(|l| l.hit(&view, pos)) else {
+        let Some(hit) = layout.hit(pos) else {
             return true;
         };
         let Some(chat) = chat_mut(&mut self.workspaces, &pane_id) else {
@@ -3364,7 +3368,7 @@ impl Gerdr {
         // A press on the words selects from there; anywhere else, what was
         // selected goes.
         if matches!(hit, ChatHit::Item(_)) {
-            self.chat_press_text(&pane_id, &view, pos);
+            self.chat_press_text(&pane_id, &layout, pos);
         } else {
             (chat.pick, chat.pick_by) = (None, None);
         }
@@ -3395,14 +3399,14 @@ impl Gerdr {
             }
             ChatHit::Path(i) => self.chat_open_path(&pane_id, i),
             ChatHit::CopyCode(item, k) => {
-                if let Some(text) = chrome::chat_code(&view, item, k) {
+                if let Some(text) = layout.code(item, k) {
                     let note = crate::features::page_text::copied_note(&text);
                     self.copy_text(text);
                     self.show_success(note);
                 }
             }
             ChatHit::Link(item, k) => {
-                if let Some(url) = chrome::chat_link(&view, item, k) {
+                if let Some(url) = layout.link(item, k) {
                     self.chat_open_link(&pane_id, url);
                 }
             }
@@ -3498,14 +3502,19 @@ impl Gerdr {
         true
     }
 
-    /// A press at `pos` on pane `pane_id`'s chat `view`, on an item: on its
-    /// words, it starts selecting there, by chars; a second in a row by
-    /// words and a third by lines; with Shift, what was selected reaches
-    /// there instead (`page_text::press_pick`). Off them, what was
-    /// selected goes.
-    fn chat_press_text(&mut self, pane_id: &str, view: &ChatView, pos: Point<f64, Logical>) {
-        let spot = chrome::chat_text_at(view, pos, false)
-            .and_then(|at| Some((at, chrome::chat_line_text(view, at.line)?)));
+    /// A press at `pos` on pane `pane_id`'s chat laid out as `layout`, on
+    /// an item: on its words, it starts selecting there, by chars; a second
+    /// in a row by words and a third by lines; with Shift, what was
+    /// selected reaches there instead (`page_text::press_pick`). Off them,
+    /// what was selected goes.
+    fn chat_press_text(
+        &mut self,
+        pane_id: &str,
+        layout: &chrome::ChatLayout,
+        pos: Point<f64, Logical>,
+    ) {
+        let spot =
+            (layout.text_at(pos, false)).and_then(|at| Some((at, layout.line_text(at.line)?)));
         let shift = (self.seat.get_keyboard()).is_some_and(|k| k.modifier_state().shift);
         let count = self.mouse.press_count;
         let Some(chat) = chat_mut(&mut self.workspaces, pane_id) else {
@@ -3534,18 +3543,19 @@ impl Gerdr {
             self.chats.text_drag = None;
             return;
         };
-        let Some(list) = self.chat_drawn(view.rect).map(|l| l.list) else {
+        let Some(layout) = self.chat_drawn(view.rect) else {
             return;
         };
+        let list = layout.list;
         let mut at = pos;
         at.y = at.y.clamp(
             f64::from(list.loc.y),
             f64::from(list.loc.y + list.size.h - 1),
         );
-        let Some(spot) = chrome::chat_text_at(&view, at, true) else {
+        let Some(spot) = layout.text_at(at, true) else {
             return;
         };
-        let Some(said) = chrome::chat_line_text(&view, spot.line) else {
+        let Some(said) = layout.line_text(spot.line) else {
             return;
         };
         if let Some(chat) = chat_mut(&mut self.workspaces, &pane_id)
@@ -3614,7 +3624,7 @@ impl Gerdr {
         if view.pick.is_none() || view.focus != ChatFocus::List {
             return false;
         }
-        let picked = chrome::chat_picked_text(&view);
+        let picked = (self.chat_drawn(view.rect)).and_then(|l| l.picked_text(view.pick.as_ref()));
         let ctx = crate::features::page_text::PickCtx {
             picked: picked.is_some(),
             criteria: false,

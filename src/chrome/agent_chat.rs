@@ -133,7 +133,7 @@ pub struct ChatView {
     /// (`chat::model_menu`): in the waiting panel's place, its rows picked
     /// with the arrows.
     pub picker: Option<Arc<Menu>>,
-    /// Its words selected with the pointer: lines as `chat_line_text`
+    /// Its words selected with the pointer: lines as `ChatLayout::line_text`
     /// counts them.
     pub pick: Option<TextPick>,
 }
@@ -301,7 +301,7 @@ pub enum ChatHit {
     /// its file.
     Link(Option<usize>, usize),
     /// Footer hint `n`: lights under the pointer, and a press does what its
-    /// key does (`chat_hint_at`).
+    /// key does (`ChatLayout::hint_at`).
     Hint(usize),
 }
 
@@ -318,7 +318,8 @@ pub enum CardHit {
     Go,
 }
 
-/// Where a chat's parts go, in output coordinates.
+/// Where a chat's parts go, in output coordinates, as a frame drew them:
+/// input answers from it (ADR 0007).
 #[derive(Clone, Debug, PartialEq)]
 pub struct ChatLayout {
     /// How high all items are, laid out for the list's width.
@@ -328,20 +329,38 @@ pub struct ChatLayout {
     pub waiting: Option<Rect>,
     pub composer: Rect,
     pub send: Rect,
+    parts: Rc<Parts>,
+    /// The items down the list (`stacked`); none while a message shows.
+    items: Rc<Vec<(i32, Rc<Laid>)>>,
+    /// How far down the list is scrolled.
+    top: i32,
+    /// A message in the list's place, and its button showing the screen.
+    message: Option<Option<Rect>>,
+    /// The first of the items that aren't the transcript's: the running
+    /// rows and the working row.
+    transcript: usize,
+    earlier: bool,
+    /// The first command of the `/` menu's rows, while it is open.
+    slash_first: Option<usize>,
+    hints: Vec<(String, String)>,
+    hint_spots: Vec<(usize, Rect)>,
+    /// The bar of the user's words, by its item, and the button to the end.
+    pinned: Option<(usize, Rect)>,
+    bottom: Option<Rect>,
 }
 
 impl ChatLayout {
     /// What is at `pos`, if anything.
-    pub fn hit(&self, view: &ChatView, pos: Point<f64, Logical>) -> Option<ChatHit> {
+    pub fn hit(&self, pos: Point<f64, Logical>) -> Option<ChatHit> {
         let on = |rect: Rect| rect.to_f64().contains(pos);
-        let parts = parts(view);
-        let hints = chat_hints(view);
-        if let Some(i) = hint_at(&hints, &hint_spots(&hints, parts.hints), pos) {
+        let parts = &*self.parts;
+        if let Some(i) = self.hint_at(pos) {
             return Some(ChatHit::Hint(i));
         }
         // The menu lies over the list and the waiting panel.
-        if let (Some(slash), Some(i)) = (&view.slash, parts.slash.iter().position(|r| on(*r))) {
-            return Some(ChatHit::Command(slash.first + parts.slash_skip + i));
+        if let (Some(first), Some(i)) = (self.slash_first, parts.slash.iter().position(|r| on(*r)))
+        {
+            return Some(ChatHit::Command(first + parts.slash_skip + i));
         }
         if on(self.send) {
             return Some(ChatHit::Send);
@@ -355,19 +374,19 @@ impl ChatLayout {
         if on(self.composer) {
             return Some(ChatHit::Composer);
         }
-        if let Some((i, _)) = parts.modes.iter().find(|(_, rect)| on(*rect)) {
-            return Some(ChatHit::Mode(*i));
+        if let Some((i, _)) = self.mode_at(pos) {
+            return Some(ChatHit::Mode(i));
         }
-        if parts.model.is_some_and(on) {
+        if self.model_at(pos).is_some() {
             return Some(ChatHit::Model);
         }
-        if parts.effort.is_some_and(on) {
+        if self.effort_at(pos).is_some() {
             return Some(ChatHit::Effort);
         }
-        if parts.compact.is_some_and(on) {
+        if self.compact_at(pos).is_some() {
             return Some(ChatHit::Compact);
         }
-        if parts.sides.is_some_and(on) {
+        if self.sides_at(pos).is_some() {
             return Some(ChatHit::Sides);
         }
         // Elsewhere on the reply's card: its words.
@@ -411,36 +430,30 @@ impl ChatLayout {
         if !on(self.list) {
             return None;
         }
-        if let Some(message) = message_layout(view, self.list) {
-            return message
-                .screen
-                .filter(|b| on(*b))
-                .map(|_| ChatHit::ShowScreen);
+        if let Some(screen) = self.message {
+            return screen.filter(|b| on(*b)).map(|_| ChatHit::ShowScreen);
         }
-        let (items, content) = stacked(view, parts.column.1);
-        if bottom_button(view, &parts, content).is_some_and(on) {
+        if self.bottom.is_some_and(on) {
             return Some(ChatHit::Bottom);
         }
-        if let Some((i, ..)) = pinned(view, &parts, &items, content).filter(|(_, bar, _)| on(*bar))
-        {
+        if let Some((i, _)) = self.pinned.filter(|(_, bar)| on(*bar)) {
             return Some(ChatHit::Pinned(i));
         }
-        let top = top_of(view, content, self.list.size.h);
-        if thumb_of(&parts, content, top).is_some_and(|thumb| thumb.takes(pos)) {
+        if thumb_of(parts, self.content, self.top).is_some_and(|thumb| thumb.takes(pos)) {
             return Some(ChatHit::Scrollbar);
         }
-        let y = (pos.y - self.list.loc.y as f64).floor() as i32 + top;
+        let y = (pos.y - self.list.loc.y as f64).floor() as i32 + self.top;
         let x = (pos.x - parts.column.0 as f64).floor() as i32;
-        if view.earlier.is_some() && (PART_GAP..PART_GAP + card_row()).contains(&y) {
+        if self.earlier && (PART_GAP..PART_GAP + card_row()).contains(&y) {
             return (0..parts.column.1).contains(&x).then_some(ChatHit::Earlier);
         }
-        let i = items.partition_point(|(t, laid)| t + laid.h <= y);
+        let i = self.items.partition_point(|(t, laid)| t + laid.h <= y);
         // The running rows and the working row at the end aren't the
         // transcript's: nothing to pick or fold there.
-        if i >= items.len() - view.running.len() - usize::from(works(view)) {
+        if i >= self.transcript {
             return None;
         }
-        let (t, laid) = items.get(i).filter(|(t, _)| *t <= y)?;
+        let (t, laid) = self.items.get(i).filter(|(t, _)| *t <= y)?;
         let at = Point::from((x, y - t));
         let spot = laid.spots.iter().find(|(rect, _)| rect.contains(at));
         Some(match spot.map(|(_, spot)| *spot) {
@@ -455,6 +468,151 @@ impl ChatLayout {
             Some(Spot::Link(k)) => ChatHit::Link(Some(i), k),
             None => ChatHit::Item(i),
         })
+    }
+
+    /// The footer hint (`ChatView::hints`) under `pos`, to press as its key.
+    pub fn hint_at(&self, pos: Point<f64, Logical>) -> Option<usize> {
+        hint_at(&super::hint_strs(&self.hints), &self.hint_spots, pos)
+    }
+
+    /// The line of the list's words at `pos`, and the char in it nearest
+    /// the pointer: on the line under it, nearest it across. With `near`,
+    /// also off the words or the list: the line nearest, as a drag goes on
+    /// past the list's edge.
+    pub fn text_at(&self, pos: Point<f64, Logical>, near: bool) -> Option<TextSpot> {
+        let (list, column) = (self.parts.list, self.parts.column);
+        if self.message.is_some() || (!near && !list.to_f64().contains(pos)) {
+            return None;
+        }
+        let at: Point<i32, Logical> = Point::from((
+            (pos.x - f64::from(column.0)).floor() as i32,
+            (pos.y - f64::from(list.loc.y)).floor() as i32 + self.top,
+        ));
+        let lines = text_lines(&self.items);
+        let apart = |(r, (text, font, bold, runs, code), _): &(Rect, LineText, bool)| {
+            let dy = (r.loc.y - at.y).max(at.y - (r.loc.y + r.size.h - 1)).max(0);
+            let end = r.loc.x
+                + inset(*code)
+                + text_width_of(text, *font, *bold, runs, *code).ceil() as i32;
+            let dx = (r.loc.x - at.x).max(at.x - end).max(0);
+            (dy, dx)
+        };
+        let (line, found) = lines.iter().enumerate().min_by_key(|(_, l)| apart(l))?;
+        if !near && apart(found) != (0, 0) {
+            return None;
+        }
+        let (r, (text, font, bold, runs, code), _) = found;
+        let x = (at.x - r.loc.x - inset(*code)) as f32;
+        let ch = char_at_x(text, *font, *bold, runs, *code, x);
+        Some(TextSpot { line, ch })
+    }
+
+    /// What line `line` of the list's words says (see `text_at`).
+    pub fn line_text(&self, line: usize) -> Option<String> {
+        text_lines(&self.items)
+            .get(line)
+            .map(|(_, (text, ..), _)| (*text).to_owned())
+    }
+
+    /// The words `pick` selects, as they go on the clipboard: lines side by
+    /// side or wrapped joined by a space, others by a new line. `None` with
+    /// none, or once the chat changed under it.
+    pub fn picked_text(&self, pick: Option<&TextPick>) -> Option<String> {
+        let lines = text_lines(&self.items);
+        let (from, to) = pick_ends(pick, &lines)?;
+        let mut out = String::new();
+        for line in from.line..=to.line {
+            let (r, (text, ..), joins) = &lines[line];
+            let n = text.chars().count();
+            let start = if line == from.line { from.ch } else { 0 };
+            let end = if line == to.line { to.ch } else { n };
+            if line > from.line {
+                let beside = lines[line - 1].0.loc.y == r.loc.y;
+                out.push(if beside || *joins { ' ' } else { '\n' });
+            }
+            out.extend(text.chars().skip(start).take(end.saturating_sub(start)));
+        }
+        (!out.is_empty()).then_some(out)
+    }
+
+    /// What "Copy" on code block `k` copies (`ChatHit::CopyCode`): of item
+    /// `item`, or of the ask's card with none.
+    pub fn code(&self, item: Option<usize>, k: usize) -> Option<String> {
+        self.laid_of(item)?.codes.get(k).cloned()
+    }
+
+    /// Where link `k` of item `item` goes (`ChatHit::Link`), or of the ask's
+    /// card's with none: as the words have it, a path maybe relative.
+    pub fn link(&self, item: Option<usize>, k: usize) -> Option<String> {
+        self.laid_of(item)?.links.get(k).cloned()
+    }
+
+    /// Item `item` laid out, or the ask's card with none.
+    fn laid_of(&self, item: Option<usize>) -> Option<&Laid> {
+        match item {
+            None => self.parts.card.as_ref().map(|(_, laid)| laid),
+            Some(i) => self.items.get(i).map(|(_, laid)| &**laid),
+        }
+    }
+
+    /// The field with the keys, for the pointer and the caret (checklist
+    /// O6): the reply box, or the Other field of the questions' card while
+    /// the card's keys are on it. Its words are `view`'s.
+    pub fn field_spot(&self, view: &ChatView, scale: f64) -> Option<FieldSpot> {
+        let (area, line) = match &view.card {
+            _ if view.focus == ChatFocus::Composer => (self.composer, view.draft.clone()),
+            Some(card) if on_other(view, card) => {
+                let (at, laid) = self.parts.card.as_ref()?;
+                let (r, _) = (laid.spots.iter()).find(|(_, s)| *s == Spot::Card(CardHit::Other))?;
+                (Rectangle::new(r.loc + *at, r.size), card.other.clone())
+            }
+            _ => return None,
+        };
+        (area.size.w > 0 && area.size.h > 0).then(|| FieldSpot {
+            area,
+            text: field_text(area, scale),
+            size: font_size(),
+            line,
+        })
+    }
+
+    /// The agent's mode under `pos`, by its place in `ChatView::modes`,
+    /// and where its segment is.
+    pub fn mode_at(&self, pos: Point<f64, Logical>) -> Option<(usize, Rect)> {
+        (self.parts.modes.iter().copied()).find(|(_, rect)| rect.to_f64().contains(pos))
+    }
+
+    /// The model's button, if `pos` is on it.
+    pub fn model_at(&self, pos: Point<f64, Logical>) -> Option<Rect> {
+        self.parts.model.filter(|rect| rect.to_f64().contains(pos))
+    }
+
+    /// The effort's button, if `pos` is on it.
+    pub fn effort_at(&self, pos: Point<f64, Logical>) -> Option<Rect> {
+        self.parts.effort.filter(|rect| rect.to_f64().contains(pos))
+    }
+
+    /// Compact, if `pos` is on it.
+    pub fn compact_at(&self, pos: Point<f64, Logical>) -> Option<Rect> {
+        self.parts
+            .compact
+            .filter(|rect| rect.to_f64().contains(pos))
+    }
+
+    /// "Side questions", if `pos` is on it.
+    pub fn sides_at(&self, pos: Point<f64, Logical>) -> Option<Rect> {
+        self.parts.sides.filter(|rect| rect.to_f64().contains(pos))
+    }
+
+    /// Where the bar of the user's words at the list's top is, while it
+    /// shows.
+    pub fn pinned(&self) -> Option<Rect> {
+        self.pinned.map(|(_, bar)| bar)
+    }
+
+    /// Where the button to the list's end is, while it shows.
+    pub fn bottom_button(&self) -> Option<Rect> {
+        self.bottom
     }
 }
 
@@ -477,47 +635,6 @@ fn text_lines(items: &[(i32, Rc<Laid>)]) -> Vec<(Rect, LineText<'_>, bool)> {
     out
 }
 
-/// The line of the list's words at `pos`, and the char in it nearest the
-/// pointer: on the line under it, nearest it across. With `near`, also off
-/// the words or the list: the line nearest, as a drag goes on past the
-/// list's edge.
-pub fn chat_text_at(view: &ChatView, pos: Point<f64, Logical>, near: bool) -> Option<TextSpot> {
-    let parts = parts(view);
-    if message(view).is_some() || (!near && !parts.list.to_f64().contains(pos)) {
-        return None;
-    }
-    let (items, content) = stacked(view, parts.column.1);
-    let top = top_of(view, content, parts.list.size.h);
-    let at: Point<i32, Logical> = Point::from((
-        (pos.x - f64::from(parts.column.0)).floor() as i32,
-        (pos.y - f64::from(parts.list.loc.y)).floor() as i32 + top,
-    ));
-    let lines = text_lines(&items);
-    let apart = |(r, (text, font, bold, runs, code), _): &(Rect, LineText, bool)| {
-        let dy = (r.loc.y - at.y).max(at.y - (r.loc.y + r.size.h - 1)).max(0);
-        let end =
-            r.loc.x + inset(*code) + text_width_of(text, *font, *bold, runs, *code).ceil() as i32;
-        let dx = (r.loc.x - at.x).max(at.x - end).max(0);
-        (dy, dx)
-    };
-    let (line, found) = lines.iter().enumerate().min_by_key(|(_, l)| apart(l))?;
-    if !near && apart(found) != (0, 0) {
-        return None;
-    }
-    let (r, (text, font, bold, runs, code), _) = found;
-    let x = (at.x - r.loc.x - inset(*code)) as f32;
-    let ch = char_at_x(text, *font, *bold, runs, *code, x);
-    Some(TextSpot { line, ch })
-}
-
-/// What line `line` of the list's words says (see `chat_text_at`).
-pub fn chat_line_text(view: &ChatView, line: usize) -> Option<String> {
-    let (items, _) = stacked(view, parts(view).column.1);
-    text_lines(&items)
-        .get(line)
-        .map(|(_, (text, ..), _)| (*text).to_owned())
-}
-
 /// `pick`'s ends, first to last, while the lines it was made on say what
 /// they did then and it holds a char.
 fn pick_ends(
@@ -531,90 +648,43 @@ fn pick_ends(
         .filter(|(from, to)| from != to)
 }
 
-/// The words `view` has selected, as they go on the clipboard: lines
-/// side by side or wrapped joined by a space, others by a new line. `None`
-/// with none, or once the chat changed under it.
-pub fn chat_picked_text(view: &ChatView) -> Option<String> {
-    let (items, _) = stacked(view, parts(view).column.1);
-    let lines = text_lines(&items);
-    let (from, to) = pick_ends(view.pick.as_ref(), &lines)?;
-    let mut out = String::new();
-    for line in from.line..=to.line {
-        let (r, (text, ..), joins) = &lines[line];
-        let n = text.chars().count();
-        let start = if line == from.line { from.ch } else { 0 };
-        let end = if line == to.line { to.ch } else { n };
-        if line > from.line {
-            let beside = lines[line - 1].0.loc.y == r.loc.y;
-            out.push(if beside || *joins { ' ' } else { '\n' });
-        }
-        out.extend(text.chars().skip(start).take(end.saturating_sub(start)));
-    }
-    (!out.is_empty()).then_some(out)
-}
-
-/// What "Copy" on code block `k` copies (`ChatHit::CopyCode`): of item
-/// `item`, or of the ask's card with none.
-pub fn chat_code(view: &ChatView, item: Option<usize>, k: usize) -> Option<String> {
-    laid_of(view, item, |laid| laid.codes.get(k).cloned())
-}
-
-/// Where link `k` of item `item` goes (`ChatHit::Link`), or of the ask's
-/// card's with none: as the words have it, a path maybe relative.
-pub fn chat_link(view: &ChatView, item: Option<usize>, k: usize) -> Option<String> {
-    laid_of(view, item, |laid| laid.links.get(k).cloned())
-}
-
-/// `of` item `item` laid out, or the ask's card with none.
-fn laid_of<T>(view: &ChatView, item: Option<usize>, of: impl Fn(&Laid) -> Option<T>) -> Option<T> {
-    let parts = parts(view);
-    match item {
-        None => of(&parts.card?.1),
-        Some(i) => {
-            let (items, _) = stacked(view, parts.column.1);
-            of(&items.get(i)?.1)
-        }
-    }
-}
-
 /// Where `view`'s parts go.
 pub fn chat_layout(view: &ChatView) -> ChatLayout {
     let parts = parts(view);
-    let content = match message(view) {
-        Some(_) => 0,
-        None => stacked(view, parts.column.1).1,
+    let message = message_layout(view, parts.list).map(|m| m.screen);
+    let (items, content) = match message {
+        Some(_) => (Vec::new(), 0),
+        None => stacked(view, parts.column.1),
     };
+    let (pinned, bottom) = match message {
+        Some(_) => (None, None),
+        None => (
+            pinned(view, &parts, &items, content).map(|(i, bar, _)| (i, bar)),
+            bottom_button(view, &parts, content),
+        ),
+    };
+    let hint_spots = hint_spots(&chat_hints(view), parts.hints);
     ChatLayout {
         content,
         list: parts.list,
         waiting: parts.waiting,
         composer: parts.composer,
         send: parts.send,
+        top: top_of(view, content, parts.list.size.h),
+        message,
+        transcript: items
+            .len()
+            .saturating_sub(view.running.len() + usize::from(works(view))),
+        earlier: view.earlier.is_some(),
+        slash_first: view.slash.as_ref().map(|slash| slash.first),
+        hints: view.hints.clone(),
+        hint_spots,
+        pinned,
+        bottom,
+        items: Rc::new(items),
+        parts: Rc::new(parts),
     }
 }
-
-/// The field with the keys, for the pointer and the caret (checklist O6):
-/// the reply box, or the Other field of the questions' card while the
-/// card's keys are on it.
-pub fn chat_field_spot(view: &ChatView, scale: f64) -> Option<FieldSpot> {
-    let parts = parts(view);
-    let (area, line) = match &view.card {
-        _ if view.focus == ChatFocus::Composer => (parts.composer, view.draft.clone()),
-        Some(card) if on_other(view, card) => {
-            let (at, laid) = parts.card.as_ref()?;
-            let (r, _) = (laid.spots.iter()).find(|(_, s)| *s == Spot::Card(CardHit::Other))?;
-            (Rectangle::new(r.loc + *at, r.size), card.other.clone())
-        }
-        _ => return None,
-    };
-    (area.size.w > 0 && area.size.h > 0).then(|| FieldSpot {
-        area,
-        text: field_text(area, scale),
-        size: font_size(),
-        line,
-    })
-}
-
 /// The questions' card has the keys, on its Other row: what they type is
 /// its words.
 fn on_other(view: &ChatView, card: &CardView) -> bool {
@@ -667,12 +737,6 @@ pub fn chat_pin_room(view: &ChatView, i: usize) -> i32 {
 /// The footer's key hints (K3), as the chat's key tables say them.
 pub fn chat_hints(view: &ChatView) -> Vec<(&str, &str)> {
     super::hint_strs(&view.hints)
-}
-
-/// The hint of `chat_hints` under `pos`, to press as its key.
-pub fn chat_hint_at(view: &ChatView, pos: Point<f64, Logical>) -> Option<usize> {
-    let hints = chat_hints(view);
-    hint_at(&hints, &hint_spots(&hints, parts(view).hints), pos)
 }
 
 /// Where the dots of what works in `view` blink (output coordinates): its
@@ -910,6 +974,7 @@ fn key_label(key: WaitKey) -> String {
 }
 
 /// All of a chat's parts, in output coordinates.
+#[derive(Debug, PartialEq)]
 struct Parts {
     list: Rect,
     /// Where the items go across the list: from x, so wide.
@@ -2112,57 +2177,6 @@ pub fn chat_pin_full(view: &ChatView) -> i32 {
     let parts = parts(view);
     let (items, content) = stacked(view, parts.column.1);
     pinned_by(view, &parts, &items, content, 0).map_or(0, |(_, bar, _)| bar.size.h + PART_GAP)
-}
-
-/// Where `view`'s bar of the user's words at the list's top is, while it
-/// shows.
-pub fn chat_pinned(view: &ChatView) -> Option<Rect> {
-    if message(view).is_some() {
-        return None;
-    }
-    let parts = parts(view);
-    let (items, content) = stacked(view, parts.column.1);
-    pinned(view, &parts, &items, content).map(|(_, bar, _)| bar)
-}
-
-/// Where `view`'s button to the list's end is, while it shows.
-pub fn chat_bottom_button(view: &ChatView) -> Option<Rect> {
-    if message(view).is_some() {
-        return None;
-    }
-    let parts = parts(view);
-    let (_, content) = stacked(view, parts.column.1);
-    bottom_button(view, &parts, content)
-}
-
-/// The agent's mode under `pos`, by its place in `ChatView::modes`, and
-/// where its segment is.
-pub fn chat_mode_at(view: &ChatView, pos: Point<f64, Logical>) -> Option<(usize, Rect)> {
-    (parts(view).modes.into_iter()).find(|(_, rect)| rect.to_f64().contains(pos))
-}
-
-/// The model's button, if `pos` is on it.
-pub fn chat_model_at(view: &ChatView, pos: Point<f64, Logical>) -> Option<Rect> {
-    parts(view).model.filter(|rect| rect.to_f64().contains(pos))
-}
-
-/// Compact, if `pos` is on it.
-pub fn chat_compact_at(view: &ChatView, pos: Point<f64, Logical>) -> Option<Rect> {
-    parts(view)
-        .compact
-        .filter(|rect| rect.to_f64().contains(pos))
-}
-
-/// "Side questions", if `pos` is on it.
-pub fn chat_sides_at(view: &ChatView, pos: Point<f64, Logical>) -> Option<Rect> {
-    parts(view).sides.filter(|rect| rect.to_f64().contains(pos))
-}
-
-/// The effort's button, if `pos` is on it.
-pub fn chat_effort_at(view: &ChatView, pos: Point<f64, Logical>) -> Option<Rect> {
-    parts(view)
-        .effort
-        .filter(|rect| rect.to_f64().contains(pos))
 }
 
 /// The list's scrollbar in the room right of its items, while they don't
@@ -3819,7 +3833,7 @@ pub(super) mod tests {
             (p.attach.loc.x + p.attach.size.w + 2) as f64,
             middle(p.send).y,
         ));
-        assert_eq!(chat_layout(&v).hit(&v, gap), Some(ChatHit::Composer));
+        assert_eq!(chat_layout(&v).hit(gap), Some(ChatHit::Composer));
         assert!(p.waiting.is_none() && p.keys.is_empty());
         // Lines written make it taller, the list shorter.
         let mut long = v.clone();
@@ -3856,16 +3870,13 @@ pub(super) mod tests {
         }
         let layout = chat_layout(&v);
         let (esc, enter) = (p.keys[0].1, p.keys[6].1);
+        assert_eq!(layout.hit(middle(esc)), Some(ChatHit::Key(WaitKey::Esc)));
         assert_eq!(
-            layout.hit(&v, middle(esc)),
-            Some(ChatHit::Key(WaitKey::Esc))
-        );
-        assert_eq!(
-            layout.hit(&v, middle(enter)),
+            layout.hit(middle(enter)),
             Some(ChatHit::Key(WaitKey::Enter))
         );
         assert_eq!(
-            layout.hit(&v, middle(p.keys[2].1)),
+            layout.hit(middle(p.keys[2].1)),
             Some(ChatHit::Key(WaitKey::Digit(2)))
         );
         // A short pane keeps its list three card rows: the rows give way.
@@ -3918,7 +3929,7 @@ pub(super) mod tests {
         let layout = chat_layout(&v);
         let second = Rectangle::new(laid.spots[1].0.loc + at.loc, laid.spots[1].0.size);
         assert_eq!(
-            layout.hit(&v, middle(second)),
+            layout.hit(middle(second)),
             Some(ChatHit::Key(WaitKey::Row(2)))
         );
         // Its effort moves with Left and Right.
@@ -3972,7 +3983,7 @@ pub(super) mod tests {
         let layout = chat_layout(&v);
         for (n, choice) in (1..).zip(&choices) {
             assert_eq!(
-                layout.hit(&v, middle(*choice)),
+                layout.hit(middle(*choice)),
                 Some(ChatHit::Key(WaitKey::Digit(n)))
             );
         }
@@ -3980,7 +3991,7 @@ pub(super) mod tests {
         let x = (p.column.0 + 20) as f64;
         assert!(
             (layout.list.loc.y..panel.loc.y)
-                .any(|y| layout.hit(&v, Point::from((x, y as f64))).is_some())
+                .any(|y| layout.hit(Point::from((x, y as f64))).is_some())
         );
         // The one under the arrow is lit, its words bold.
         assert!(
@@ -4046,8 +4057,8 @@ pub(super) mod tests {
         assert!([a, long, b, p.attach].iter().all(|r| inside(p.reply, *r)));
         assert!(p.attach.loc.x + p.attach.size.w < p.send.loc.x);
         let layout = chat_layout(&v);
-        assert_eq!(layout.hit(&v, middle(p.attach)), Some(ChatHit::Attach));
-        assert_eq!(layout.hit(&v, middle(b)), Some(ChatHit::Attached(2)));
+        assert_eq!(layout.hit(middle(p.attach)), Some(ChatHit::Attach));
+        assert_eq!(layout.hit(middle(b)), Some(ChatHit::Attached(2)));
         // None attached: no row, the list reaches down to the reply box.
         let none = parts(&view());
         assert!(none.chips.is_empty());
@@ -4071,12 +4082,9 @@ pub(super) mod tests {
         let last = p.slash[2];
         assert!(last.loc.y + last.size.h <= p.composer.loc.y);
         let layout = chat_layout(&v);
-        assert_eq!(
-            layout.hit(&v, middle(p.slash[0])),
-            Some(ChatHit::Command(5))
-        );
-        assert_eq!(layout.hit(&v, middle(last)), Some(ChatHit::Command(7)));
-        assert_eq!(layout.hit(&v, middle(p.composer)), Some(ChatHit::Composer));
+        assert_eq!(layout.hit(middle(p.slash[0])), Some(ChatHit::Command(5)));
+        assert_eq!(layout.hit(middle(last)), Some(ChatHit::Command(7)));
+        assert_eq!(layout.hit(middle(p.composer)), Some(ChatHit::Composer));
         // A pane too short for its rows shows those that fit.
         let short = ChatView {
             rect: Rect::new(v.rect.loc, (v.rect.size.w, 150).into()),
@@ -4096,7 +4104,7 @@ pub(super) mod tests {
         assert_eq!(p.slash_skip + p.slash.len(), 3, "the picked last row shows");
         let last = *p.slash.last().unwrap();
         assert_eq!(
-            chat_layout(&short).hit(&short, middle(last)),
+            chat_layout(&short).hit(middle(last)),
             Some(ChatHit::Command(7))
         );
         assert!(p.slash.iter().all(|r| r.loc.y >= v.rect.loc.y));
@@ -4115,8 +4123,11 @@ pub(super) mod tests {
         assert!(track.loc.y >= layout.composer.loc.y + layout.composer.size.h);
         assert!(track.loc.y + track.size.h <= p.hints.loc.y);
         for (i, rect) in &p.modes {
-            assert_eq!(layout.hit(&v, middle(*rect)), Some(ChatHit::Mode(*i)));
-            assert_eq!(chat_mode_at(&v, middle(*rect)).map(|(m, _)| m), Some(*i));
+            assert_eq!(layout.hit(middle(*rect)), Some(ChatHit::Mode(*i)));
+            assert_eq!(
+                chat_layout(&v).mode_at(middle(*rect)).map(|(m, _)| m),
+                Some(*i)
+            );
         }
         // No modes, no track; the card's row holds the rest.
         let plain = parts(&view());
@@ -4148,7 +4159,7 @@ pub(super) mod tests {
         let (_, first) = p.side_rows[0];
         assert!(first.loc.x >= p.column.0 + p.column.1);
         assert!(first.loc.x + first.size.w <= p.bar_x);
-        assert_eq!(layout.hit(&wide, middle(first)), Some(ChatHit::Side(1)));
+        assert_eq!(layout.hit(middle(first)), Some(ChatHit::Side(1)));
         // Tables reach out no further than the list.
         assert!(p.column.0 + p.column.1 + reach(&wide, p.column.1) <= first.loc.x);
         // A narrow one: its button under the reply box.
@@ -4156,8 +4167,8 @@ pub(super) mod tests {
         let (layout, p) = (chat_layout(&narrow), parts(&narrow));
         assert!(p.side_rows.is_empty());
         let button = p.sides.expect("its button");
-        assert_eq!(layout.hit(&narrow, middle(button)), Some(ChatHit::Sides));
-        assert_eq!(chat_sides_at(&narrow, middle(button)), Some(button));
+        assert_eq!(layout.hit(middle(button)), Some(ChatHit::Sides));
+        assert_eq!(chat_layout(&narrow).sides_at(middle(button)), Some(button));
         // None asked: neither.
         let none = parts(&view());
         assert!(none.sides.is_none() && none.side_rows.is_empty());
@@ -4195,8 +4206,8 @@ pub(super) mod tests {
         };
         let (layout, p) = (chat_layout(&v), parts(&v));
         let model = p.model.expect("its button");
-        assert_eq!(layout.hit(&v, middle(model)), Some(ChatHit::Model));
-        assert_eq!(chat_model_at(&v, middle(model)), Some(model));
+        assert_eq!(layout.hit(middle(model)), Some(ChatHit::Model));
+        assert_eq!(chat_layout(&v).model_at(middle(model)), Some(model));
         let track = p.mode_track.unwrap();
         assert!(track.loc.x + track.size.w <= model.loc.x);
         assert_eq!(model.loc.y, track.loc.y);
@@ -4214,32 +4225,26 @@ pub(super) mod tests {
     fn presses_find_the_part_they_are_on() {
         let v = view();
         let layout = chat_layout(&v);
-        assert_eq!(layout.hit(&v, middle(layout.send)), Some(ChatHit::Send));
-        assert_eq!(
-            layout.hit(&v, middle(layout.composer)),
-            Some(ChatHit::Composer)
-        );
+        assert_eq!(layout.hit(middle(layout.send)), Some(ChatHit::Send));
+        assert_eq!(layout.hit(middle(layout.composer)), Some(ChatHit::Composer));
         // The user's words: the item. A steps row: its fold.
-        assert_eq!(
-            layout.hit(&v, middle(item_rect(&v, 0))),
-            Some(ChatHit::Item(0))
-        );
+        assert_eq!(layout.hit(middle(item_rect(&v, 0))), Some(ChatHit::Item(0)));
         let steps = item_rect(&v, 2);
         let row = |r: Rect, x: i32| {
             Point::from(((r.loc.x + x) as f64, (r.loc.y + card_row() / 2) as f64))
         };
-        assert_eq!(layout.hit(&v, row(steps, 4)), Some(ChatHit::Fold(2)));
+        assert_eq!(layout.hit(row(steps, 4)), Some(ChatHit::Fold(2)));
         // An edit's path, right of its name, opens the file.
         let edit = item_rect(&v, 3);
         let name = width_in("Edit", Face::Bold, font_size()).ceil() as i32;
         let on_path = CHEVRON_WIDTH + name + CARD_GAP + 4;
-        assert_eq!(layout.hit(&v, row(edit, on_path)), Some(ChatHit::Path(3)));
+        assert_eq!(layout.hit(row(edit, on_path)), Some(ChatHit::Path(3)));
         // Its unfolded change is the item, not its fold.
         let low = Point::from((middle(edit).x, (edit.loc.y + edit.size.h - 4) as f64));
-        assert_eq!(layout.hit(&v, low), Some(ChatHit::Item(3)));
+        assert_eq!(layout.hit(low), Some(ChatHit::Item(3)));
         // Between two items: nothing.
         let gap = Point::from((middle(edit).x, (edit.loc.y + edit.size.h + 2) as f64));
-        assert_eq!(layout.hit(&v, gap), None);
+        assert_eq!(layout.hit(gap), None);
     }
 
     #[test]
@@ -4292,7 +4297,7 @@ pub(super) mod tests {
             (p.column.0 + spot.loc.x + 4) as f64,
             (list.loc.y + list.size.h - PART_GAP - 4) as f64,
         ));
-        assert_eq!(layout.hit(&parts_v, at), Some(ChatHit::ShowAll(1)));
+        assert_eq!(layout.hit(at), Some(ChatHit::ShowAll(1)));
     }
 
     /// A code block in the agent's words has "Copy" on its head, which
@@ -4322,9 +4327,9 @@ pub(super) mod tests {
             (p.column.0 + spot.loc.x + spot.size.w / 2) as f64,
             (layout.list.loc.y + top + spot.loc.y + spot.size.h / 2 - scrolled) as f64,
         ));
-        let hit = layout.hit(&v, at);
+        let hit = layout.hit(at);
         assert_eq!(hit, Some(ChatHit::CopyCode(Some(0), 1)));
-        assert_eq!(chat_code(&v, Some(0), 1).as_deref(), Some("ls"));
+        assert_eq!(chat_layout(&v).code(Some(0), 1).as_deref(), Some("ls"));
 
         let tool = Item::Tool {
             id: "t".into(),
@@ -4374,21 +4379,23 @@ pub(super) mod tests {
             f64::from(layout.list.loc.y + shown[0].0 + r.loc.y + r.size.h / 2),
         ));
         assert_eq!(
-            chat_text_at(&v, at, false),
+            chat_layout(&v).text_at(at, false),
             Some(TextSpot { line: 0, ch: 0 })
         );
-        let said = |s: TextSpot| chat_line_text(&v, s.line).expect("a line");
+        let said = |s: TextSpot| chat_layout(&v).line_text(s.line).expect("a line");
         let (from, to) = (TextSpot { line: 0, ch: 0 }, TextSpot { line: last, ch: 2 });
         v.pick = Some(TextPick {
             anchor: to,
             cursor: from,
             said: [said(to), said(from)],
         });
-        let text = chat_picked_text(&v).expect("text selected");
+        let text = chat_layout(&v)
+            .picked_text(v.pick.as_ref())
+            .expect("text selected");
         assert_eq!(text, format!("{}\nNext one.\nls", long.trim_end()));
         // A line saying something else now: nothing selected.
         v.pick.as_mut().expect("a pick").said[0] = "gone".into();
-        assert_eq!(chat_picked_text(&v), None);
+        assert_eq!(chat_layout(&v).picked_text(v.pick.as_ref()), None);
     }
 
     /// A link in the agent's words is pressed where it is drawn: its
@@ -4419,10 +4426,13 @@ pub(super) mod tests {
         let (spot, _) = (said.spots.iter())
             .find(|(_, s)| *s == Spot::Link(0))
             .expect("the first link");
-        assert_eq!(layout.hit(&v, at(spot, 2)), Some(ChatHit::Link(Some(0), 0)));
+        assert_eq!(layout.hit(at(spot, 2)), Some(ChatHit::Link(Some(0), 0)));
         // Off it, the words pick their item.
-        assert_eq!(layout.hit(&v, at(spot, -4)), Some(ChatHit::Item(0)));
-        assert_eq!(chat_link(&v, Some(0), 1).as_deref(), Some("https://x.y"));
+        assert_eq!(layout.hit(at(spot, -4)), Some(ChatHit::Item(0)));
+        assert_eq!(
+            chat_layout(&v).link(Some(0), 1).as_deref(),
+            Some("https://x.y")
+        );
     }
 
     #[test]
@@ -4664,8 +4674,8 @@ pub(super) mod tests {
             (p.column.0 + p.column.1 / 2) as f64,
             (layout.list.loc.y + PART_GAP + card_row() / 2) as f64,
         ));
-        assert_eq!(layout.hit(&v, row), Some(ChatHit::Earlier));
-        assert_eq!(layout.hit(&v, middle(first)), Some(ChatHit::Item(0)));
+        assert_eq!(layout.hit(row), Some(ChatHit::Earlier));
+        assert_eq!(layout.hit(middle(first)), Some(ChatHit::Item(0)));
         assert_eq!(earlier_words(true).0, "Reading earlier messages…");
     }
 
@@ -4703,7 +4713,7 @@ pub(super) mod tests {
                 (steps.loc.y + card_row() / 2) as f64,
             ))
         };
-        assert_eq!(layout.hit(&v, at(NEST + 4)), Some(ChatHit::Fold(2)));
+        assert_eq!(layout.hit(at(NEST + 4)), Some(ChatHit::Fold(2)));
         let (shown, _) = stacked(&v, parts(&v).column.1);
         assert_eq!(shown.len(), 3);
         let node = (shown[2].1.bits.iter())
@@ -4813,7 +4823,7 @@ pub(super) mod tests {
             (thumb.track.loc.y + thumb.track.size.h) as f64
         );
         assert_eq!(
-            chat_layout(&v).hit(&v, middle(thumb.track)),
+            chat_layout(&v).hit(middle(thumb.track)),
             Some(ChatHit::Scrollbar)
         );
         // At the end, no button to go there; scrolled up, one at the foot.
@@ -4824,11 +4834,12 @@ pub(super) mod tests {
             button.loc.y + button.size.h + PART_GAP,
             p.list.loc.y + p.list.size.h
         );
+        assert_eq!(chat_layout(&v).hit(middle(button)), Some(ChatHit::Bottom));
         assert_eq!(
-            chat_layout(&v).hit(&v, middle(button)),
-            Some(ChatHit::Bottom)
+            chat_layout(&v).bottom_button(),
+            Some(button),
+            "its tooltip's place"
         );
-        assert_eq!(chat_bottom_button(&v), Some(button), "its tooltip's place");
     }
 
     #[test]
@@ -4868,11 +4879,8 @@ pub(super) mod tests {
             })
             .collect();
         assert_eq!(texts, ["line 0", "line 1", "line 2…"]);
-        assert_eq!(
-            chat_layout(&v).hit(&v, middle(bar)),
-            Some(ChatHit::Pinned(0))
-        );
-        assert_eq!(chat_pinned(&v), Some(bar), "its tooltip's place");
+        assert_eq!(chat_layout(&v).hit(middle(bar)), Some(ChatHit::Pinned(0)));
+        assert_eq!(chat_layout(&v).pinned(), Some(bar), "its tooltip's place");
         // Slid up partway by scrolling down, it shows its rest; all the way, none.
         let full = chat_pin_full(&v);
         assert_eq!(full, bar.size.h + PART_GAP);
@@ -4918,10 +4926,7 @@ pub(super) mod tests {
         assert_eq!(m.lines[1].0, START_NOTE);
         let link = m.screen.expect("Show screen");
         assert!(link.loc.y < list.loc.y + list.size.h / 3);
-        assert_eq!(
-            chat_layout(&v).hit(&v, middle(link)),
-            Some(ChatHit::ShowScreen)
-        );
+        assert_eq!(chat_layout(&v).hit(middle(link)), Some(ChatHit::ShowScreen));
         let why = "Couldn't find this agent's chat. Its screen still works.";
         v.reading = Reading::Missing(why.into());
         assert_eq!(message(&v), Some(Say::Problem(why)));
@@ -4931,7 +4936,7 @@ pub(super) mod tests {
         assert_eq!(m.lines[0].0, why);
         let button = m.screen.expect("Show screen");
         assert_eq!(
-            chat_layout(&v).hit(&v, middle(button)),
+            chat_layout(&v).hit(middle(button)),
             Some(ChatHit::ShowScreen)
         );
         // A narrow pane wraps it.
@@ -4980,13 +4985,10 @@ pub(super) mod tests {
         );
         let spots = hint_spots(&chat_hints(&v), parts(&v).hints);
         let (i, spot) = spots[0];
-        assert_eq!(chat_hint_at(&v, middle(spot)), Some(i));
+        assert_eq!(chat_layout(&v).hint_at(middle(spot)), Some(i));
         // The pointer lights it, as every footer's hints.
-        assert_eq!(
-            chat_layout(&v).hit(&v, middle(spot)),
-            Some(ChatHit::Hint(i))
-        );
-        let field = chat_field_spot(&v, 1.0).unwrap();
+        assert_eq!(chat_layout(&v).hit(middle(spot)), Some(ChatHit::Hint(i)));
+        let field = chat_layout(&v).field_spot(&v, 1.0).unwrap();
         assert_eq!(field.area, chat_layout(&v).composer);
         assert_eq!(field.line.text, "half a reply");
     }
@@ -5032,7 +5034,7 @@ pub(super) mod tests {
         assert!(rows[ran].1.bits.iter().any(|(_, b)| *b == running));
         // Its dot blinks while the agent works; a press there picks nothing.
         assert!(chat_blinkers(&v).iter().any(|dot| inside(last, *dot)));
-        assert_eq!(chat_layout(&v).hit(&v, middle(last)), None);
+        assert_eq!(chat_layout(&v).hit(middle(last)), None);
         // An empty chat shows it, not "Nothing said yet".
         v.items = Arc::new(Vec::new());
         assert!(message(&v).is_none());
@@ -5058,7 +5060,7 @@ pub(super) mod tests {
         assert!(clocks.iter().all(|(text, ..)| text == "1m 12s"));
         assert!(inside(row, clocks[0].1));
         // A press on the row picks nothing.
-        assert_eq!(chat_layout(&v).hit(&v, middle(row)), None);
+        assert_eq!(chat_layout(&v).hit(middle(row)), None);
         // In a short pane scrolled up, the row is out of view: no clock.
         let up = ChatView {
             rect: Rectangle::new(v.rect.loc, (v.rect.size.w, 360).into()),
@@ -5167,14 +5169,14 @@ pub(super) mod tests {
         let (at, _) = p.card.as_ref().unwrap();
         let (r, _) = (laid.spots.iter()).find(|(_, s)| *s == Spot::Plan).unwrap();
         let on = Point::from(((at.x + r.loc.x + 2) as f64, (at.y + r.loc.y + 2) as f64));
-        assert_eq!(chat_layout(&v).hit(&v, on), Some(ChatHit::AskPlan));
+        assert_eq!(chat_layout(&v).hit(on), Some(ChatHit::AskPlan));
         // "Review" beside it opens the plan's review.
         assert!(labels(laid).contains(&REVIEW_PLAN.to_owned()));
         let (r, _) = (laid.spots.iter())
             .find(|(_, s)| *s == Spot::Review)
             .unwrap();
         let on = Point::from(((at.x + r.loc.x + 2) as f64, (at.y + r.loc.y + 2) as f64));
-        assert_eq!(chat_layout(&v).hit(&v, on), Some(ChatHit::AskReview));
+        assert_eq!(chat_layout(&v).hit(on), Some(ChatHit::AskReview));
         // Folded, as other input shows unfolded.
         v.unfolded.insert(ask_key("p1"));
         let q = parts(&v);
@@ -5194,7 +5196,7 @@ pub(super) mod tests {
         assert!(panel.loc.y + panel.size.h < p.composer.loc.y);
         let layout = chat_layout(&v);
         let hits: Vec<_> = (p.answers.iter())
-            .map(|(_, b)| layout.hit(&v, middle(*b)))
+            .map(|(_, b)| layout.hit(middle(*b)))
             .collect();
         assert_eq!(
             hits,
@@ -5212,7 +5214,7 @@ pub(super) mod tests {
         assert_eq!(ends[0], right(&panel) - PART_GAP);
         let (at, laid) = p.card.as_ref().unwrap();
         let head = Point::from(((at.x + 4) as f64, (at.y + card_row() / 2) as f64));
-        assert_eq!(layout.hit(&v, head), Some(ChatHit::AskFold));
+        assert_eq!(layout.hit(head), Some(ChatHit::AskFold));
         // Folded: the tool and its gist, not what it would run.
         let said = labels(laid);
         assert!(said.contains(&"Bash".to_owned()) && said.contains(&"rm -rf target".to_owned()));
@@ -5286,11 +5288,11 @@ pub(super) mod tests {
             CardHit::Row(3),
             CardHit::Other,
         ] {
-            assert_eq!(layout.hit(&v, spot(hit)), Some(ChatHit::Card(hit)));
+            assert_eq!(layout.hit(spot(hit)), Some(ChatHit::Card(hit)));
         }
         // Next, and the way back to the agent's own menu.
         let hits: Vec<_> = (p.answers.iter())
-            .map(|(_, b)| layout.hit(&v, middle(*b)))
+            .map(|(_, b)| layout.hit(middle(*b)))
             .collect();
         let pass = ChatHit::Answer(AskReply::Pass);
         assert_eq!(hits, [Some(ChatHit::Card(CardHit::Go)), Some(pass)]);
@@ -5321,11 +5323,11 @@ pub(super) mod tests {
             2
         );
         // The keys on Other: its field takes the pointer and the caret (O6).
-        let field = chat_field_spot(&v, 1.0).expect("Other's field");
+        let field = chat_layout(&v).field_spot(&v, 1.0).expect("Other's field");
         assert_eq!(field.line.text, "Kiwi");
         assert!(inside(p.waiting.unwrap(), field.area));
         v.card.as_mut().unwrap().row = 0;
-        assert!(chat_field_spot(&v, 1.0).is_none());
+        assert!(chat_layout(&v).field_spot(&v, 1.0).is_none());
         // A short pane keeps its list: the descriptions go.
         v.card.as_mut().unwrap().at = 0;
         let tall = parts(&v).waiting.unwrap().size.h;
