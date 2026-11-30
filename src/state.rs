@@ -379,6 +379,12 @@ pub struct Life {
     /// The shown project's workspace folders and its home when that holds
     /// a shared file, as last asked (see `Gerdr::sides_home`).
     pub sides_home: Option<(Vec<std::path::PathBuf>, Option<std::path::PathBuf>)>,
+    /// When the shown project's shared file was last set against it.
+    pub shared_watch: Option<projects::shared_sync::Watch>,
+    /// What of the shown project differs from its shared file.
+    pub shared_marks: Vec<projects::shared_sync::SharedMark>,
+    /// The items already marked, so a toast tells only new ones.
+    pub shared_told: std::collections::BTreeSet<String>,
     /// The projects whose sessions are being stopped, by id: not shown
     /// until they have.
     pub stopping: HashSet<String>,

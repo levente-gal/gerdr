@@ -488,6 +488,7 @@ mod tests {
             after_stop: String::new(),
             tickets: Vec::new(),
             workflow: Default::default(),
+            shared_base: None,
         }
     }
 

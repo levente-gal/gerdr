@@ -2728,7 +2728,12 @@ impl Gerdr {
         }
         if changed {
             self.projects.save();
+            // Its tabs or workspaces changed, and so may its marks.
+            if self.sides_home().is_some() {
+                self.refresh_shared_marks();
+            }
         }
+        self.watch_shared_file();
     }
 
     /// The tab layouts of the shown project's workspaces that differ from
@@ -6378,6 +6383,7 @@ impl Gerdr {
             after_stop: String::new(),
             tickets: Vec::new(),
             workflow: projects::Workflow::default(),
+            shared_base: None,
         });
         self.projects.save();
         id
@@ -6391,6 +6397,16 @@ impl Gerdr {
         folder: Option<PathBuf>,
         kind: WorkspaceKind,
     ) {
+        // A project already on a folder with a shared file is the one it
+        // sets up: shown, the file its base from then on (see `shared_sync`).
+        let sharing = folder.as_deref().and_then(|f| Some((f, self.project_sharing(f)?)));
+        if let Some((folder, (id, project))) = sharing {
+            let place = crate::sys::paths::tilde(folder, home_dir().as_deref());
+            self.show_notice(format!(
+                "{project} is on {place} already: showing it. What you set up differently stays yours"
+            ));
+            return self.switch_project(&id);
+        }
         let id = self.add_project(name);
         // A folder with a shared file starts the project as the file says.
         let folder = match folder.as_deref().map(projects::shared::read) {
@@ -6411,6 +6427,19 @@ impl Gerdr {
             then: projects::quit::Then::Open { folder, kind },
             created: true,
         });
+    }
+
+    /// The project (id and name) whose home is `folder`, when `folder`
+    /// holds a shared file.
+    fn project_sharing(&self, folder: &Path) -> Option<(String, String)> {
+        if !folder.join(projects::shared::FILE).is_file() {
+            return None;
+        }
+        let canon = |dir: PathBuf| dir.canonicalize().unwrap_or(dir);
+        let folder = canon(folder.to_path_buf());
+        let project = (self.projects.projects.iter())
+            .find(|p| projects::shared::home(p).is_some_and(|home| canon(home) == folder))?;
+        Some((project.id.clone(), project.name.clone()))
     }
 
     /// Show project `id`, just made, opening `folder` in it as a workspace
@@ -7744,6 +7773,9 @@ fn new_gerdr(
             pending_enter: None,
             open_shared: None,
             sides_home: None,
+            shared_watch: None,
+            shared_marks: Vec::new(),
+            shared_told: std::collections::BTreeSet::new(),
             stopping: HashSet::new(),
             forget_after_stop: HashSet::new(),
             id_after_stop: HashMap::new(),

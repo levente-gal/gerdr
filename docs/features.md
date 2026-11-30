@@ -391,6 +391,22 @@ repository, `~`, anything of yours beside the project. "Move to sides" or
 that choice is yours alone, never in the file. Without a shared file no
 workspace is a side but those you moved there.
 
+gerdr sets the shown project against its file when the project shows and
+each time the file changes (a pull, a teammate's edit). Each item (a
+workflow key, the start or stop commands, the ticket repositories, a
+workspace) is compared with the file as you last took it: what only the
+team changed is taken at once and a notice names it (a new workspace or
+tab opens; a tab the team dropped closes unless something runs in it);
+what you changed stays yours. Where both changed, yours stays and a toast
+offers **Review**. Share then lists what differs: **Take shared** for an
+item the team changed, **Take all shared**, and **Port to shared** for an
+item marked Changed or Only yours, which shows the lines it changes in the
+file and writes only that item, its comments kept, for you to commit. A
+workspace's right-click menu and tooltip say the same of it. A pane opened
+from the file stays its line there whatever runs in it later. Adding a
+project on a folder another project already has as its home shows that
+project instead, its file the base from then on.
+
 ```toml
 name = "shop"
 before_start = "docker compose up -d"

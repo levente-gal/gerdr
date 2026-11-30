@@ -394,7 +394,7 @@ impl Gerdr {
     /// The shown project's home when it holds a shared file (see
     /// `shared::sides_home`), asked again only once its workspaces'
     /// folders change, or `forget_sides_home` was called.
-    fn sides_home(&mut self) -> Option<PathBuf> {
+    pub(crate) fn sides_home(&mut self) -> Option<PathBuf> {
         let project = self.projects.project(self.project.as_deref()?)?;
         let dirs: Vec<PathBuf> = project.workspaces.iter().map(|w| w.dir.clone()).collect();
         if let Some((of, home)) = &self.life.sides_home

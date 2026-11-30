@@ -21,6 +21,7 @@ pub(crate) mod restart;
 pub(crate) mod services;
 pub(crate) mod shared;
 mod shared_open;
+pub(crate) mod shared_sync;
 pub(crate) mod team;
 pub(crate) mod welcome;
 
@@ -342,6 +343,11 @@ pub struct Project {
     /// How features are made in it (see `feature`).
     #[serde(default, skip_serializing_if = "Workflow::is_empty")]
     pub workflow: Workflow,
+    /// Its shared file (see `shared`) as last taken from or ported to: an
+    /// item that differs from it is the user's, or the team's, change (see
+    /// `shared_sync`). `None` until the project meets a shared file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shared_base: Option<Box<shared::Shared>>,
 }
 
 /// A project's feature settings, in its store file under `"workflow"`.
@@ -593,6 +599,11 @@ pub struct PaneRecord {
     /// Commands the user said not to run again in this pane.
     #[serde(default)]
     pub skip: Vec<String>,
+    /// The leaf of the shared file it was started from, or matched to
+    /// (see `shared::pin`): what it is in the file, whatever runs in it
+    /// now, as that changes when a script execs or ends.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shared: Option<String>,
 }
 
 /// A pane's foreground command, as read from herdr and `/proc`.
@@ -1953,6 +1964,7 @@ pub fn migrate(
         after_stop: String::new(),
         tickets: Vec::new(),
         workflow: Workflow::default(),
+        shared_base: None,
     })
 }
 
@@ -2213,6 +2225,7 @@ mod tests {
                         cwd: Some("/work/services-api/web".into()),
                         env: vec![("VIRTUAL_ENV".into(), "/v".into())],
                         skip: vec!["rm -rf build".into()],
+                        shared: None,
                     }],
                     folded: None,
                     side: None,
@@ -2222,6 +2235,7 @@ mod tests {
                 after_stop: "docker compose down".into(),
                 tickets: Vec::new(),
                 workflow: Default::default(),
+                shared_base: None,
             }],
         }
     }

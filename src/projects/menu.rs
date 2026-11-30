@@ -1457,7 +1457,7 @@ const MENU_KEYS: &[Binding<(), Key>] = &[
         chord: "Ctrl+U",
         does: |_| Some(Key::Share),
         footer: false,
-        f1: "Write or open its shared file, for the team",
+        f1: "Share: write its shared file, or set yours against it",
     },
     Binding {
         chord: "Ctrl+Q",

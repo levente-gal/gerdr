@@ -331,17 +331,8 @@ pub fn export(project: &Project, home: &Path, look: &Look) -> Export {
             },
             venv => venv.clone(),
         };
-        let tabs = ws
-            .tabs
-            .iter()
-            .filter(|tab| tab.doc.is_none())
-            .filter_map(|tab| {
-                let rows = rows_of(&tab.layout, ws, home, look, &name, &mut out.left_out)?;
-                Some(SharedTab {
-                    label: tab.label.clone(),
-                    rows,
-                })
-            })
+        let tabs = (ws.tabs.iter())
+            .filter_map(|tab| shared_tab(tab, ws, home, look, &mut out.left_out))
             .collect();
         out.shared.workspaces.push(SharedWorkspace {
             label: ws.label.clone(),
@@ -354,8 +345,81 @@ pub fn export(project: &Project, home: &Path, look: &Look) -> Export {
     out
 }
 
+/// Tab `tab` of workspace `ws` as the shared file holds it; `None` for a
+/// page of gerdr's or a tab with nothing shared in it.
+pub(crate) fn shared_tab(
+    tab: &super::TabRecord,
+    ws: &WorkspaceRecord,
+    home: &Path,
+    look: &Look,
+    left_out: &mut Vec<String>,
+) -> Option<SharedTab> {
+    if tab.doc.is_some() {
+        return None;
+    }
+    let name = if ws.label.is_empty() {
+        ws.dir.display().to_string()
+    } else {
+        ws.label.clone()
+    };
+    let rows = rows_of(&tab.layout, ws, home, look, &name, left_out)?;
+    let rows = rows
+        .into_iter()
+        .map(|row| row.into_iter().map(|(leaf, _)| leaf).collect());
+    Some(SharedTab {
+        label: tab.label.clone(),
+        rows: rows.collect(),
+    })
+}
+
+/// Pin to the file's leaves the herdr panes of `ws`'s tabs that are one
+/// of `shared`'s tabs as they stand: from then on each is its leaf in the
+/// file, whatever runs in it (see `PaneRecord::shared`). Whether any pin
+/// changed.
+pub(crate) fn pin(
+    ws: &mut WorkspaceRecord,
+    shared: &SharedWorkspace,
+    home: &Path,
+    look: &Look,
+) -> bool {
+    let mut pins = Vec::new();
+    let mut free: Vec<&SharedTab> = shared.tabs.iter().collect();
+    for tab in ws.tabs.iter().filter(|t| t.doc.is_none()) {
+        let Some(rows) = rows_of(&tab.layout, ws, home, look, "", &mut Vec::new()) else {
+            continue;
+        };
+        let form: Vec<Vec<&str>> = (rows.iter())
+            .map(|row| row.iter().map(|(leaf, _)| leaf.as_str()).collect())
+            .collect();
+        let Some(at) = free.iter().position(|t| t.rows == form) else {
+            continue;
+        };
+        free.remove(at);
+        let leaves = rows.into_iter().flatten();
+        pins.extend(leaves.filter_map(|(leaf, pane)| Some((pane?, leaf))));
+    }
+    let mut changed = false;
+    for (pane, leaf) in pins {
+        let record = match ws.panes.iter_mut().find(|p| p.pane_id == pane) {
+            Some(record) => record,
+            None => {
+                ws.panes.push(super::PaneRecord {
+                    pane_id: pane,
+                    ..Default::default()
+                });
+                ws.panes.last_mut().expect("just pushed")
+            }
+        };
+        if record.shared.as_ref() != Some(&leaf) {
+            record.shared = Some(leaf);
+            changed = true;
+        }
+    }
+    changed
+}
+
 /// `path` relative to `base`, when it is under it (`.` for `base` itself).
-fn relative(path: &Path, base: &Path) -> Option<PathBuf> {
+pub(crate) fn relative(path: &Path, base: &Path) -> Option<PathBuf> {
     let rel = path.strip_prefix(base).ok()?;
     Some(if rel.as_os_str().is_empty() {
         PathBuf::from(".")
@@ -367,6 +431,10 @@ fn relative(path: &Path, base: &Path) -> Option<PathBuf> {
 /// The rows of a saved tab: its down splits one under the other, the rest
 /// of each side by side; `None` when nothing in it is shared (a tab of
 /// agents, say).
+/// A leaf of a tab, with its herdr pane for a terminal.
+type PaneLeaf = (String, Option<String>);
+
+/// Each leaf comes with its herdr pane, for a terminal.
 fn rows_of(
     layout: &SavedNode,
     ws: &WorkspaceRecord,
@@ -374,16 +442,20 @@ fn rows_of(
     look: &Look,
     name: &str,
     left_out: &mut Vec<String>,
-) -> Option<Vec<Vec<String>>> {
+) -> Option<Vec<Vec<PaneLeaf>>> {
     let mut rows = Vec::new();
     let mut shared = false;
     for row in split_rows(layout) {
-        let leaves: Vec<String> = row
+        let leaves: Vec<PaneLeaf> = row
             .into_iter()
             .filter_map(|leaf| {
                 let said = leaf_of(leaf, ws, home, look, name, left_out)?;
                 shared |= said.1;
-                Some(said.0)
+                let pane = match leaf {
+                    SavedLeaf::Herdr { pane_id, .. } => Some(pane_id.clone()),
+                    _ => None,
+                };
+                Some((said.0, pane))
             })
             .collect();
         if !leaves.is_empty() {
@@ -434,7 +506,14 @@ fn leaf_of(
 ) -> Option<(String, bool)> {
     match leaf {
         SavedLeaf::Zed => Some((ZED.into(), true)),
-        SavedLeaf::App { command } if program_name(command) == ZED => Some((ZED.into(), true)),
+        // Zed saved as an app: one that hadn't shown its window yet.
+        SavedLeaf::App { command }
+            if split_command(command)
+                .first()
+                .is_some_and(|p| program_name(p) == ZED) =>
+        {
+            Some((ZED.into(), true))
+        }
         SavedLeaf::App { command }
             if command.starts_with("https://") || command.starts_with("http://") =>
         {
@@ -445,8 +524,12 @@ fn leaf_of(
             None
         }
         SavedLeaf::Herdr { pane_id, .. } => {
-            let command = (ws.panes.iter())
-                .find(|p| &p.pane_id == pane_id)
+            let record = ws.panes.iter().find(|p| &p.pane_id == pane_id);
+            // Started from the file, or matched to it: its leaf there.
+            if let Some(leaf) = record.and_then(|p| p.shared.as_ref()) {
+                return Some((leaf.clone(), true));
+            }
+            let command = record
                 .and_then(|p| p.command.as_deref())
                 .filter(|c| !c.trim().is_empty());
             let Some(command) = command else {
@@ -640,13 +723,13 @@ fn write_export(
     })
 }
 
-/// `project`'s shared file as written in `home`, what it left out listed
-/// at its end, and how many that is.
-fn export_text(
-    project: &Project,
-    home: &Path,
+/// Run `f` with this machine's `Look`; without `git`, no repository is
+/// one, so git isn't asked (as `mine` needs only workspaces' tabs).
+pub(crate) fn with_look<R>(
     agents: &BTreeMap<String, String>,
-) -> Result<(String, usize), String> {
+    git: bool,
+    f: impl FnOnce(&Look) -> R,
+) -> R {
     let executable = |path: &Path| {
         use std::os::unix::fs::PermissionsExt;
         path.metadata()
@@ -671,11 +754,28 @@ fn export_text(
     let look = Look {
         agent: &|command| crate::agents::cli::runs_agent(command, agents),
         on_path: &on_path,
-        repo: &|dir| dir.join(".git").exists(),
+        repo: &|dir| git && dir.join(".git").exists(),
         origin: &origin,
         executable: &executable,
     };
-    let out = export(project, home, &look);
+    f(&look)
+}
+
+/// What of `project` its shared file in `home` would hold, as it stands
+/// now: to set against the file (see `shared_sync`). Its repositories
+/// aren't asked for.
+pub fn mine(project: &Project, home: &Path, agents: &BTreeMap<String, String>) -> Shared {
+    with_look(agents, false, |look| export(project, home, look).shared)
+}
+
+/// `project`'s shared file as written in `home`, what it left out listed
+/// at its end, and how many that is.
+fn export_text(
+    project: &Project,
+    home: &Path,
+    agents: &BTreeMap<String, String>,
+) -> Result<(String, usize), String> {
+    let out = with_look(agents, true, |look| export(project, home, look));
     let mut text = to_text(&out.shared)?;
     if !out.left_out.is_empty() {
         text.push_str("\n# Left out, as it holds only for whoever wrote this file:\n");
@@ -687,8 +787,9 @@ fn export_text(
 }
 
 impl crate::Gerdr {
-    /// Write project `id`'s shared file in its home folder (see `home`), or
-    /// open it in Zed once there is one.
+    /// Write project `id`'s shared file in its home folder (see `home`);
+    /// once there is one, list what differs from it (the project shown) or
+    /// open it in Zed.
     pub fn share_project(&mut self, id: &str) {
         use smithay::reexports::calloop::channel;
         if self.project.as_deref() == Some(id) && self.record_tabs() {
@@ -701,6 +802,9 @@ impl crate::Gerdr {
             return self.show_warning(format!("{} has no workspace to share", project.name));
         };
         let path = home.join(FILE);
+        if path.is_file() && self.project.as_deref() == Some(id) {
+            return self.open_shared_review();
+        }
         if path.is_file() {
             return self.open_in_zed(&path, crate::panes::launch::Place::Tab, "the shared file");
         }
@@ -776,6 +880,50 @@ mod tests {
     }
 
     const HOME: &str = "/w/app";
+
+    #[test]
+    fn a_pinned_pane_is_its_leaf_whatever_runs_in_it() {
+        let l = look(&|_| false, &|_| None);
+        let home = Path::new(HOME);
+        let tab = split(Dir::Right, leaf("a:1"), leaf("a:2"));
+        let mut api = ws(
+            "api",
+            "/w/app/api",
+            Kind::Project,
+            vec![tab],
+            vec![pane("a:1", "/bin/bash ./runlocal.sh")],
+        );
+        let shared = SharedWorkspace {
+            label: "api".into(),
+            dir: "api".into(),
+            kind: Kind::Project,
+            venv: VenvSetting::Auto,
+            tabs: vec![SharedTab {
+                label: None,
+                rows: vec![vec!["./runlocal.sh".into(), SHELL.into()]],
+            }],
+        };
+        let rows = |api: &WorkspaceRecord| {
+            shared_tab(&api.tabs[0], api, home, &l, &mut Vec::new())
+                .unwrap()
+                .rows
+        };
+        assert!(pin(&mut api, &shared, home, &l));
+        assert!(!pin(&mut api, &shared, home, &l), "pinned already");
+        // The script exec'd, and the shell ran something: still the file's.
+        api.panes[0].command = Some("sleep 100000".into());
+        api.panes[1].command = Some("ls".into());
+        assert_eq!(rows(&api), shared.tabs[0].rows);
+        // A tab that isn't the file's isn't pinned.
+        let mut web = ws(
+            "web",
+            "/w/app/web",
+            Kind::Project,
+            vec![*leaf("w:1")],
+            vec![pane("w:1", "make")],
+        );
+        assert!(!pin(&mut web, &shared, home, &l));
+    }
 
     #[test]
     fn commands_come_back_as_typed() {
@@ -866,7 +1014,7 @@ mod tests {
 
     fn project() -> Project {
         let zed = Box::new(SavedNode::Leaf(SavedLeaf::App {
-            command: "/u/.local/zed.app/bin/zed".into(),
+            command: "/u/.local/zed.app/bin/zed -n /w/app/api".into(),
         }));
         let api = ws(
             "api",
@@ -943,6 +1091,7 @@ mod tests {
                 )]),
                 ..Default::default()
             },
+            shared_base: None,
         }
     }
 
