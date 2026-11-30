@@ -119,6 +119,9 @@ pub enum MenuAction {
     TakeShared(Option<String>),
     /// Ask to write the user's item into the shown project's shared file.
     PortShared(String),
+    /// Clone the shown project's missing repositories (see
+    /// `Gerdr::clone_missing_repos`).
+    CloneMissing,
     /// Restart workspace `w`'s commands, agents aside (see
     /// `Gerdr::workspace_restarts`).
     RestartWorkspace(usize),
@@ -604,6 +607,7 @@ impl Gerdr {
             MenuAction::SharedReview => self.open_shared_review(),
             MenuAction::TakeShared(key) => self.take_shared_item(key),
             MenuAction::PortShared(key) => self.ask_port_shared(key),
+            MenuAction::CloneMissing => self.clone_missing_repos(),
             MenuAction::RestartWorkspace(w) => self.restart_workspace(w),
             MenuAction::ChooseRestarts(w) => self.choose_restarts(w),
             MenuAction::CloseOldAgentTabs(w) => self.close_old_agent_tabs(w),

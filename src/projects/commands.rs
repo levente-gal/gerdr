@@ -2465,7 +2465,11 @@ impl crate::overlay::Popup for CommandsPopup {
         (g.commands_drawn()).is_some_and(|l| l.controls().iter().any(|r| r.to_f64().contains(pos)))
     }
 
-    fn hover(&self, g: &mut Gerdr, pos: Point<f64, Logical>) -> Option<crate::ui::tooltip::Tooltip> {
+    fn hover(
+        &self,
+        g: &mut Gerdr,
+        pos: Point<f64, Logical>,
+    ) -> Option<crate::ui::tooltip::Tooltip> {
         g.commands_hover(pos);
         None
     }

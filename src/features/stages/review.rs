@@ -695,9 +695,9 @@ impl Gerdr {
     ) -> Option<R> {
         let selected = self.selected_review_card();
         let env = self.worktree_env();
-        let open = self.wd_mut().filter(|wd| {
-            (wd.feature()).is_some_and(|fe| fe.project == project && fe.slug == slug)
-        });
+        let open = self
+            .wd_mut()
+            .filter(|wd| (wd.feature()).is_some_and(|fe| fe.project == project && fe.slug == slug));
         let (done, own) = if let Some(wd) = open {
             let mut own = wd.diff.review.without_findings().comments;
             let done = change(&mut own)?;

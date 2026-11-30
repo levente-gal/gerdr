@@ -111,9 +111,6 @@ pub struct WelcomeLayout {
     pub hints: Rect,
     /// The bar at the bottom with the keys that quit.
     pub bar: Rect,
-    /// The key hints' spots and the quit keys', as a frame drew them (see
-    /// `welcome_spots`); none from `welcome_layout`.
-    pub spots: Vec<Rect>,
 }
 
 /// What the welcome screen makes room for.
@@ -200,29 +197,7 @@ pub fn welcome_layout(size: Size<i32, Logical>, parts: WelcomeParts) -> WelcomeL
         note,
         hints,
         bar,
-        spots: Vec::new(),
     }
-}
-
-/// Where the welcome screen showing `view` on `size` goes, as a frame
-/// draws it: with its key hints' spots.
-pub(super) fn welcome_drawn(view: &WelcomeView, size: Size<i32, Logical>) -> WelcomeLayout {
-    let mut layout = welcome_layout(size, WelcomeParts::of(view));
-    layout.spots = welcome_spots(view, &layout);
-    layout
-}
-
-/// Where the key hints that take a press (not `Up / Down`) and the quit
-/// keys of the welcome screen showing `view`, laid out as `layout`, go.
-pub fn welcome_spots(view: &WelcomeView, layout: &WelcomeLayout) -> Vec<Rect> {
-    let (spots, quit) = hint_layout(view, layout);
-    let hints = welcome_hints(view);
-    let pressed = |i: usize| !hints[i].0.contains(" / ");
-    (spots.into_iter())
-        .filter(|(i, _)| pressed(*i))
-        .map(|(_, r)| r)
-        .chain(quit)
-        .collect()
 }
 
 /// The key hints under the welcome screen's button for `view`.

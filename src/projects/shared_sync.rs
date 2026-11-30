@@ -695,7 +695,7 @@ impl crate::Gerdr {
         let mut zed = false;
         for tab in &shared.tabs {
             if !forms.iter().flatten().any(|f| f == tab) {
-                zed |= self.open_shared_tab(w, &dir, tab);
+                zed |= self.open_shared_tab(w, &dir, tab, true);
             }
         }
         if zed {
@@ -860,6 +860,11 @@ impl crate::Gerdr {
                 let text = format!("Port {} to shared ({})", m.label, m.mark.word());
                 items.push(MenuItem::new(&text, port));
             }
+        }
+        let missing = self.missing_repo_count();
+        if missing > 0 {
+            let text = format!("Clone missing repos ({missing})");
+            items.push(MenuItem::new(&text, MenuAction::CloneMissing));
         }
         items.push(MenuItem::new(
             "Open the shared file",

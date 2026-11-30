@@ -20,6 +20,7 @@ pub(crate) mod rename;
 pub(crate) mod restart;
 pub(crate) mod services;
 pub(crate) mod shared;
+pub(crate) mod shared_clone;
 mod shared_open;
 pub(crate) mod shared_sync;
 pub(crate) mod team;

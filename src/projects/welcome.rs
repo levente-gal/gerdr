@@ -670,10 +670,7 @@ impl Gerdr {
 
 /// What `pos` (output coordinates) is over on the welcome screen, as
 /// `layout` drew it.
-pub(crate) fn welcome_hit(
-    layout: &chrome::WelcomeLayout,
-    pos: Point<f64, Logical>,
-) -> Option<WelcomeHit> {
+fn welcome_hit(layout: &chrome::WelcomeLayout, pos: Point<f64, Logical>) -> Option<WelcomeHit> {
     if let Some(row) = layout.rows.iter().position(|r| r.to_f64().contains(pos)) {
         return Some(WelcomeHit::Row(row));
     }
@@ -708,14 +705,6 @@ impl crate::overlay::Popup for WelcomePopup {
 
     fn press(&self, g: &mut Gerdr, pos: Point<f64, Logical>, _button: u32) {
         g.welcome_click(pos);
-    }
-
-    /// Its rows, its button and its key hints.
-    fn control_at(&self, g: &Gerdr, pos: Point<f64, Logical>) -> bool {
-        g.welcome_hint(pos).is_some()
-            || g.welcome_drawn()
-                .and_then(|l| welcome_hit(l, pos))
-                .is_some()
     }
 
     fn hover(&self, g: &mut Gerdr, pos: Point<f64, Logical>) -> Option<Tooltip> {

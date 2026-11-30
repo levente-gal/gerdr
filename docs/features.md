@@ -381,8 +381,13 @@ delete that list, and commit the file.
 
 A new project made on a folder holding the file takes it: its commands,
 tickets and keys, then its workspaces open with their tabs. A workspace
-whose folder isn't there yet is named in a warning. What you change in
-gerdr afterwards stays yours.
+whose folder isn't there yet is named in a warning, with **Clone** when a
+`[[repo]]` of the file is missing (Share lists "Clone missing repos" too).
+That opens a Clone tab in the home's workspace: a terminal per missing
+repo clones it and runs the project's `setup` commands for its folder. A
+failure stays in its terminal while the others go on; once all are done,
+the workspaces in the cloned folders open, and the tab closes if every one
+went through. What you change in gerdr afterwards stays yours.
 
 Once the home holds the file, the sidebar shows workspaces outside it
 under **Sides**, after the project's own and before the features: gerdr's

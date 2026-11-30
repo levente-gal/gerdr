@@ -3298,17 +3298,6 @@ impl Gerdr {
         (self.chat_places().into_iter()).find(|(_, _, view)| view.rect.to_f64().contains(pos))
     }
 
-    /// Whether a chat's control is under `pos`: the pointer is a hand over
-    /// it (see `ChatHit::is_control`).
-    pub(crate) fn chat_control_at(&self, pos: Point<f64, Logical>) -> bool {
-        let Some(layout) =
-            (self.chat_place_at(pos)).and_then(|(_, _, view)| self.chat_drawn(view.rect))
-        else {
-            return false;
-        };
-        layout.hint_at(pos).is_some() || layout.hit(pos).is_some_and(chrome::ChatHit::is_control)
-    }
-
     /// The tooltip of a chat's part under `pos`: its button to the end's.
     pub(crate) fn chat_tip(&self, pos: Point<f64, Logical>) -> Option<crate::ui::tooltip::Tooltip> {
         let (_, _, view) = self.chat_place_at(pos)?;

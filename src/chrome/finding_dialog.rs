@@ -483,6 +483,25 @@ impl Painter {
 mod tests {
     use super::*;
 
+    /// What the pointer is shown it can press (`controls`, the debug
+    /// outlines and the hand cursor) is what a press there hits (ADR 0007).
+    fn presses(controls: Vec<Rect>, hits: impl Fn(Point<f64, Logical>) -> bool) {
+        assert!(!controls.is_empty());
+        for rect in controls {
+            let r = rect.to_f64();
+            let centre = (r.loc.x + r.size.w / 2.0, r.loc.y + r.size.h / 2.0).into();
+            assert!(hits(centre), "{rect:?} takes no press");
+        }
+    }
+
+    #[test]
+    fn every_control_takes_a_press() {
+        for (rows, error) in [(&[6][..], false), (&[3, 2], true)] {
+            let layout = finding_dialog_layout(&view(rows, error), (1920, 1080).into());
+            presses(layout.controls(), |pos| layout.hit(pos).is_some());
+        }
+    }
+
     fn view(rows: &[i32], error: bool) -> FindingDialogView {
         FindingDialogView {
             title: "Edit r1-2".into(),

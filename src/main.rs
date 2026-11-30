@@ -2734,6 +2734,7 @@ impl Gerdr {
             }
         }
         self.watch_shared_file();
+        self.watch_clones();
     }
 
     /// The tab layouts of the shown project's workspaces that differ from
@@ -6399,7 +6400,9 @@ impl Gerdr {
     ) {
         // A project already on a folder with a shared file is the one it
         // sets up: shown, the file its base from then on (see `shared_sync`).
-        let sharing = folder.as_deref().and_then(|f| Some((f, self.project_sharing(f)?)));
+        let sharing = folder
+            .as_deref()
+            .and_then(|f| Some((f, self.project_sharing(f)?)));
         if let Some((folder, (id, project))) = sharing {
             let place = crate::sys::paths::tilde(folder, home_dir().as_deref());
             self.show_notice(format!(
@@ -7776,6 +7779,7 @@ fn new_gerdr(
             shared_watch: None,
             shared_marks: Vec::new(),
             shared_told: std::collections::BTreeSet::new(),
+            shared_clones: None,
             stopping: HashSet::new(),
             forget_after_stop: HashSet::new(),
             id_after_stop: HashMap::new(),

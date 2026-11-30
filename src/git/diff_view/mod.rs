@@ -943,7 +943,13 @@ pub(crate) fn help_rows(permits: &Permits) -> Vec<(&'static str, &'static str)> 
     let rows = |table: &[Binding<(), DiffKey>]| -> Vec<(&'static str, &'static str, Needs)> {
         (table.iter())
             .filter(|b| !b.f1.is_empty())
-            .map(|b| (b.chord, b.f1, (b.does)(&()).map_or(Needs::Nothing, DiffKey::needs)))
+            .map(|b| {
+                (
+                    b.chord,
+                    b.f1,
+                    (b.does)(&()).map_or(Needs::Nothing, DiffKey::needs),
+                )
+            })
             .collect()
     };
     let find = key_table::f1_rows(FIND_KEYS).into_iter();
