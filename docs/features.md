@@ -396,8 +396,8 @@ row under it then asks where to clone it (**Clone to**, `~` unless
 changed), and **Clone & switch** switches to the new project and clones
 it there in a Clone tab of a terminal workspace on that folder, where ssh
 can ask for a passphrase and a big clone takes as long as it needs. Once
-it is cloned, that workspace closes, the project takes its file and
-clones the repos it lists, unasked. A url pasted in the chooser's search opens the
+it is cloned, that workspace closes, the project takes its file (and its
+`name`, unless you typed one) and clones the repos it lists, unasked. A url pasted in the chooser's search opens the
 form filled in.
 
 Once the home holds the file, the sidebar shows workspaces outside it

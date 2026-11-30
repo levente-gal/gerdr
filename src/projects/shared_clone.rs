@@ -178,6 +178,7 @@ impl Gerdr {
         }
         match shared::read(&c.folder) {
             Ok(Some(file)) => {
+                self.name_from_file(&c.project, &c.folder, &file.name);
                 self.life.clone_all = Some(c.folder.clone());
                 self.take_shared(&c.project, c.folder, &file);
                 self.open_pending_shared(&c.project);
@@ -189,6 +190,27 @@ impl Gerdr {
                 self.open_project(c.folder);
             }
         }
+    }
+
+    /// Name project `id`, cloned into `folder`, as its shared file does
+    /// (`name`), unless the user named it (it isn't the folder's name) or
+    /// another project has that name. Its id stays: changing it would stop
+    /// what runs.
+    fn name_from_file(&mut self, id: &str, folder: &Path, name: &str) {
+        let name = name.trim();
+        let auto = folder.file_name().map(|f| f.to_string_lossy().into_owned());
+        let Some(project) = self.projects.project(id) else {
+            return;
+        };
+        if name.is_empty() || name == project.name || Some(&project.name) != auto.as_ref() {
+            return;
+        }
+        let taken = (self.projects.projects.iter())
+            .any(|p| p.id != id && p.name.trim().eq_ignore_ascii_case(name));
+        if taken {
+            return tracing::info!("project {id} keeps its name: another is named {name}");
+        }
+        self.rename_project(id, name);
     }
 
     /// Open the home clone's Clone tab in the workspace on the folder it
