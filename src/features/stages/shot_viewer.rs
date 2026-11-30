@@ -73,21 +73,15 @@ impl Gerdr {
         })
     }
 
-    fn shot_viewer_layout(&self) -> Option<chrome::ShotViewerLayout> {
-        let view = self.shot_viewer_view()?;
-        Some(chrome::shot_viewer_layout(&view, self.output_size()))
-    }
-
-    /// Its buttons: the pointer is a hand over them.
-    pub(crate) fn shot_viewer_controls(&self) -> Vec<chrome::Rect> {
-        (self.shot_viewer_layout().into_iter())
-            .flat_map(|l| l.buttons.into_iter().map(|(_, r)| r))
-            .collect()
+    /// The viewer as the last frame drew it, while it is open.
+    fn shot_viewer_drawn(&self) -> Option<&chrome::ShotViewerLayout> {
+        let drawn = self.chrome.drawn().shot_viewer.as_ref();
+        drawn.filter(|_| self.overlays.shot_viewer.is_some())
     }
 
     /// The pointer moved to `pos`: the button under it lights up.
     pub(crate) fn shot_viewer_hover(&mut self, pos: Point<f64, Logical>) {
-        let hit = (self.shot_viewer_layout()).and_then(|l| chrome::shot_viewer_hit(&l, pos));
+        let hit = (self.shot_viewer_drawn()).and_then(|l| chrome::shot_viewer_hit(l, pos));
         if let Some(viewer) = self.overlays.shot_viewer.as_mut() {
             viewer.hover = hit;
         }
@@ -95,7 +89,11 @@ impl Gerdr {
 
     /// A press at `pos`: what its button says, else it closes.
     pub(crate) fn shot_viewer_click(&mut self, pos: Point<f64, Logical>) {
-        match (self.shot_viewer_layout()).and_then(|l| chrome::shot_viewer_hit(&l, pos)) {
+        // Not drawn yet: nothing to press.
+        let Some(layout) = self.shot_viewer_drawn() else {
+            return;
+        };
+        match chrome::shot_viewer_hit(layout, pos) {
             Some(ShotViewerHit::Prev) => self.shot_step(-1),
             Some(ShotViewerHit::Next) => self.shot_step(1),
             Some(ShotViewerHit::Delete) => self.ask_delete_shot(),
@@ -220,7 +218,7 @@ impl crate::overlay::Popup for ShotViewerPopup {
     }
 
     fn panel(&self, g: &Gerdr) -> Option<chrome::Rect> {
-        Some(g.shot_viewer_layout()?.panel)
+        Some(g.shot_viewer_drawn()?.panel)
     }
 
     fn press(&self, g: &mut Gerdr, pos: Point<f64, Logical>, _button: u32) {
@@ -228,9 +226,7 @@ impl crate::overlay::Popup for ShotViewerPopup {
     }
 
     fn control_at(&self, g: &Gerdr, pos: Point<f64, Logical>) -> bool {
-        g.shot_viewer_controls()
-            .iter()
-            .any(|r| r.to_f64().contains(pos))
+        (g.shot_viewer_drawn()).is_some_and(|l| chrome::shot_viewer_hit(l, pos).is_some())
     }
 
     fn hover(

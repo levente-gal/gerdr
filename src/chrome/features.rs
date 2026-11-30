@@ -338,10 +338,20 @@ impl NewFeatureLayout {
     }
 }
 
-/// The new feature dialog's title field, as the caret and the pointer
-/// care.
-pub fn new_feature_field(view: &NewFeatureView, size: Size<i32, Logical>, scale: f64) -> FieldSpot {
-    let area = new_feature_layout(size, view.slots, view.error.is_some(), &view.reviewers).field;
+/// How far one repository row of the new feature dialog is below the one
+/// before it: a wheel's row.
+pub fn new_feature_row_pitch() -> f64 {
+    (checkbox_row() + ROW_GAP) as f64
+}
+
+/// The new feature dialog's title field, laid out as `layout`, as the
+/// caret and the pointer care.
+pub fn new_feature_field(
+    view: &NewFeatureView,
+    layout: &NewFeatureLayout,
+    scale: f64,
+) -> FieldSpot {
+    let area = layout.field;
     FieldSpot {
         area,
         text: field_text(area, scale),
@@ -6741,6 +6751,7 @@ impl Painter {
     /// The new feature dialog for an output of `size`, inside a margin of
     /// `SHADOW` holding its drop shadow: the title field, the root, a
     /// checkbox row per repository shown (from `top`), Cancel and Create.
+    #[cfg(test)]
     pub(super) fn new_feature_dialog(
         &self,
         view: &NewFeatureView,
@@ -6749,6 +6760,17 @@ impl Painter {
         p: &Palette,
     ) -> MemoryRenderBuffer {
         let layout = new_feature_layout(size, view.slots, view.error.is_some(), &view.reviewers);
+        self.new_feature_dialog_in(view, &layout, scale, p)
+    }
+
+    /// The same, laid out as `layout`.
+    pub(super) fn new_feature_dialog_in(
+        &self,
+        view: &NewFeatureView,
+        layout: &NewFeatureLayout,
+        scale: f64,
+        p: &Palette,
+    ) -> MemoryRenderBuffer {
         let panel = layout.panel;
         let mut c = self.popup(panel.size, POPUP_RADIUS, scale, p);
         let s = scale as f32;

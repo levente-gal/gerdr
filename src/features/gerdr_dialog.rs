@@ -398,7 +398,8 @@ impl Gerdr {
         }
     }
 
-    /// How many repositories the dialog shows at once.
+    /// How many repositories the dialog shows at once (laid out: keys and
+    /// the wheel decide the next frame's rows with it).
     fn new_feature_fit(&self) -> usize {
         let Some(dialog) = &self.features.dialog else {
             return 1;
@@ -703,11 +704,12 @@ impl Gerdr {
 
     /// A left click while the new feature dialog is open.
     pub fn new_feature_click(&mut self, pos: Point<f64, Logical>) {
-        let size = self.output_size();
+        let Some(layout) = self.new_feature_drawn().cloned() else {
+            return;
+        };
         let Some(dialog) = self.features.dialog.as_mut() else {
             return;
         };
-        let layout = dialog.layout(size);
         let mut picked = false;
         let outcome = match dialog.hit(&layout, pos) {
             // The picker over the form leaves its buttons off.
@@ -773,9 +775,8 @@ impl Gerdr {
     /// The pointer moved while the new feature dialog is open: a reviewer
     /// chip offers its agent's name.
     pub fn new_feature_hover(&mut self, pos: Point<f64, Logical>) -> Option<Tooltip> {
-        let size = self.output_size();
+        let layout = self.new_feature_drawn()?.clone();
         let dialog = self.features.dialog.as_mut()?;
-        let layout = dialog.layout(size);
         dialog.hover = dialog.hit(&layout, pos);
         let (Some(NewFeatureHit::Reviewer(i)), None) = (dialog.hover, &dialog.choosing) else {
             return None;
@@ -794,20 +795,10 @@ impl Gerdr {
         }
     }
 
-    /// The dialog's repository rows shown, for the wheel's pitch.
-    pub fn new_feature_rows(&self) -> Vec<chrome::Rect> {
-        let Some(dialog) = &self.features.dialog else {
-            return Vec::new();
-        };
-        dialog.layout(self.output_size()).rows
-    }
-
-    /// What the pointer can press in the new feature dialog.
-    pub fn new_feature_controls(&self) -> Vec<chrome::Rect> {
-        let Some(dialog) = &self.features.dialog else {
-            return Vec::new();
-        };
-        dialog.layout(self.output_size()).controls()
+    /// The new feature dialog as the last frame drew it, while it is open.
+    fn new_feature_drawn(&self) -> Option<&chrome::NewFeatureLayout> {
+        let drawn = self.chrome.drawn().new_feature.as_ref();
+        drawn.filter(|_| self.features.dialog.is_some())
     }
 
     pub fn new_feature_view(&self) -> Option<NewFeatureView> {
@@ -828,7 +819,7 @@ impl crate::overlay::Popup for NewFeaturePopup {
     }
 
     fn panel(&self, g: &Gerdr) -> Option<chrome::Rect> {
-        Some(g.features.dialog.as_ref()?.layout(g.output_size()).panel)
+        Some(g.new_feature_drawn()?.panel)
     }
 
     fn press(&self, g: &mut Gerdr, pos: Point<f64, Logical>, _button: u32) {
@@ -836,9 +827,8 @@ impl crate::overlay::Popup for NewFeaturePopup {
     }
 
     fn control_at(&self, g: &Gerdr, pos: Point<f64, Logical>) -> bool {
-        g.new_feature_controls()
-            .iter()
-            .any(|r| r.to_f64().contains(pos))
+        (g.new_feature_drawn())
+            .is_some_and(|l| l.controls().iter().any(|r| r.to_f64().contains(pos)))
     }
 
     fn hover(&self, g: &mut Gerdr, pos: Point<f64, Logical>) -> Option<Tooltip> {
@@ -850,7 +840,7 @@ impl crate::overlay::Popup for NewFeaturePopup {
         let Some(motion) = motion else {
             return;
         };
-        let rows = g.motion_rows(motion, crate::overlay::row_pitch(&g.new_feature_rows()));
+        let rows = g.motion_rows(motion, chrome::new_feature_row_pitch());
         if rows != 0 {
             g.new_feature_scroll(rows);
         }
@@ -873,7 +863,11 @@ impl crate::overlay::Popup for NewFeaturePopup {
 
     fn field_spot(&self, g: &Gerdr) -> Option<chrome::FieldSpot> {
         let view = g.new_feature_view()?;
-        Some(chrome::new_feature_field(&view, g.output_size(), g.scale()))
+        Some(chrome::new_feature_field(
+            &view,
+            g.new_feature_drawn()?,
+            g.scale(),
+        ))
     }
 
     fn field_mut<'g>(&self, g: &'g mut Gerdr) -> Option<&'g mut TextField> {

@@ -131,6 +131,7 @@ impl Painter {
     /// `SHADOW` holding its drop shadow: the question, a row per untracked
     /// file, name first and its folder after, and Cancel, Leave behind and
     /// Bring along.
+    #[cfg(test)]
     pub(super) fn checkout_dialog(
         &self,
         view: &CheckoutView,
@@ -139,6 +140,17 @@ impl Painter {
         p: &Palette,
     ) -> MemoryRenderBuffer {
         let layout = checkout_layout(size, view.rows.len());
+        self.checkout_dialog_in(view, &layout, scale, p)
+    }
+
+    /// The same, laid out as `layout`.
+    pub(super) fn checkout_dialog_in(
+        &self,
+        view: &CheckoutView,
+        layout: &CheckoutLayout,
+        scale: f64,
+        p: &Palette,
+    ) -> MemoryRenderBuffer {
         let panel = layout.panel;
         let mut c = self.popup(panel.size, POPUP_RADIUS, scale, p);
         let s = scale as f32;

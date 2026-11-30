@@ -185,6 +185,12 @@ fn text_width(size: Size<i32, Logical>) -> f32 {
     (DIALOG_WIDTH.min(size.w) - 2 * QUIT_PADDING - 2 * PADDING as i32 - CARET_ROOM).max(1) as f32
 }
 
+/// How wide the text of field `rect` may run: as `text_width` of the
+/// output it was laid out on.
+fn field_text_width(rect: Rect) -> f32 {
+    (rect.size.w - 2 * PADDING as i32 - CARET_ROOM).max(1) as f32
+}
+
 /// Where Up (`up`) or Down moves the caret of `line`, in a field on an
 /// output of `size`; none on the first or the last line shown.
 pub fn finding_field_step(line: &Line, up: bool, size: Size<i32, Logical>) -> Option<usize> {
@@ -192,7 +198,7 @@ pub fn finding_field_step(line: &Line, up: bool, size: Size<i32, Logical>) -> Op
 }
 
 /// The byte field `i`'s view starts at as it is drawn (see `Line::scroll`):
-/// the field keeps it for the next frame.
+/// the field keeps it for the next frame, so this runs before one, by size.
 pub fn finding_field_first(
     view: &FindingDialogView,
     i: usize,
@@ -205,33 +211,31 @@ pub fn finding_field_first(
 
 /// The field of the dialog the pointer at `pos` is over, and what the
 /// wheel turned `by` rows does to it (see `wheel_rows`): none off its
-/// fields, or over one showing all its rows.
+/// fields, or over one showing all its rows. Laid out as `layout`.
 pub fn finding_field_wheel(
     view: &FindingDialogView,
-    size: Size<i32, Logical>,
+    layout: &FindingDialogLayout,
     pos: Point<f64, Logical>,
     by: isize,
 ) -> Option<(usize, (usize, usize))> {
-    let layout = finding_dialog_layout(view, size);
     let i = (layout.fields.iter()).position(|rect| rect.to_f64().contains(pos))?;
     let field = view.fields.get(i)?;
-    let rows = soft_rows(&field.line, text_width(size));
+    let rows = soft_rows(&field.line, field_text_width(layout.fields[i]));
     Some((i, wheel_rows(&field.line, &rows, field.rows, by)?))
 }
 
 /// A press in field `i` held `by` rows past its shown ones (up negative),
 /// the pointer at output x `x`: the byte the selection reaches, on the row
-/// `by` from the caret's, as far as there are.
+/// `by` from the caret's, as far as there are. Laid out as `layout`.
 pub fn finding_field_past(
     view: &FindingDialogView,
     i: usize,
-    size: Size<i32, Logical>,
+    layout: &FindingDialogLayout,
     by: i64,
     x: f64,
 ) -> Option<usize> {
-    let layout = finding_dialog_layout(view, size);
     let (field, rect) = (view.fields.get(i)?, *layout.fields.get(i)?);
-    let rows = soft_rows(&field.line, text_width(size));
+    let rows = soft_rows(&field.line, field_text_width(rect));
     let at = row_of(&rows, field.line.caret) as i64;
     let to = (at + by).clamp(0, rows.len() as i64 - 1) as usize;
     let x = x as f32 - (rect.loc.x as f32 + PADDING);
@@ -239,14 +243,13 @@ pub fn finding_field_past(
 }
 
 /// How far `pos` is past field `i`'s shown rows, in logical pixels: above
-/// them negative, below positive, none within.
+/// them negative, below positive, none within. Laid out as `layout`.
 pub fn finding_field_edge(
     view: &FindingDialogView,
     i: usize,
-    size: Size<i32, Logical>,
+    layout: &FindingDialogLayout,
     pos: Point<f64, Logical>,
 ) -> f64 {
-    let layout = finding_dialog_layout(view, size);
     let (Some(field), Some(rect)) = (view.fields.get(i), layout.fields.get(i)) else {
         return 0.0;
     };
@@ -259,16 +262,16 @@ pub fn finding_field_edge(
     }
 }
 
-/// The byte a click at `pos` falls on in field `i` of the dialog.
+/// The byte a click at `pos` falls on in field `i` of the dialog, laid
+/// out as `layout`.
 pub fn finding_field_at(
     view: &FindingDialogView,
     i: usize,
-    size: Size<i32, Logical>,
+    layout: &FindingDialogLayout,
     pos: Point<f64, Logical>,
 ) -> Option<usize> {
-    let layout = finding_dialog_layout(view, size);
     let (field, rect) = (view.fields.get(i)?, *layout.fields.get(i)?);
-    let rows = soft_rows(&field.line, text_width(size));
+    let rows = soft_rows(&field.line, field_text_width(rect));
     let first = first_shown(&rows, &field.line, field.rows);
     // Off its shown rows, the nearest: a press held past them scrolls by
     // `finding_field_past`.
@@ -367,6 +370,7 @@ impl Painter {
 
     /// The dialog for an output of `size`, inside a margin of `SHADOW`
     /// holding its drop shadow.
+    #[cfg(test)]
     pub(super) fn finding_dialog(
         &self,
         view: &FindingDialogView,
@@ -375,6 +379,18 @@ impl Painter {
         p: &Palette,
     ) -> MemoryRenderBuffer {
         let layout = finding_dialog_layout(view, size);
+        self.finding_dialog_in(view, size, &layout, scale, p)
+    }
+
+    /// The same, laid out as `layout`.
+    pub(super) fn finding_dialog_in(
+        &self,
+        view: &FindingDialogView,
+        size: Size<i32, Logical>,
+        layout: &FindingDialogLayout,
+        scale: f64,
+        p: &Palette,
+    ) -> MemoryRenderBuffer {
         let panel = layout.panel;
         let mut c = self.popup(panel.size, POPUP_RADIUS, scale, p);
         let shift = |r: Rect| {
@@ -537,21 +553,22 @@ mod tests {
             }],
             ..view(&[2], false)
         };
-        let rect = finding_dialog_layout(&with(0), size).fields[0];
+        let layout = finding_dialog_layout(&with(0), size);
+        let rect = layout.fields[0];
         let x = rect.loc.x as f64 + 200.0;
         // From "a", two rows down, then far past the end: "c", then "e".
-        assert_eq!(finding_field_past(&with(0), 0, size, 2, x), Some(5));
-        assert_eq!(finding_field_past(&with(4), 0, size, 99, x), Some(9));
-        assert_eq!(finding_field_past(&with(4), 0, size, -99, x), Some(1));
+        assert_eq!(finding_field_past(&with(0), 0, &layout, 2, x), Some(5));
+        assert_eq!(finding_field_past(&with(4), 0, &layout, 99, x), Some(9));
+        assert_eq!(finding_field_past(&with(4), 0, &layout, -99, x), Some(1));
         // Past its shown rows, by how far.
         let y = (rect.loc.y + FIELD_PAD) as f64;
-        let edge = |dy: f64| finding_field_edge(&with(0), 0, size, (x, y + dy).into());
+        let edge = |dy: f64| finding_field_edge(&with(0), 0, &layout, (x, y + dy).into());
         assert_eq!(edge(-10.0), -10.0);
         assert_eq!(edge(5.0), 0.0);
         assert!(edge((2 * row_px()) as f64 + 4.0) > 0.0);
         // A press below its rows lands on the last shown, not past it.
         let below = (x, y + (5 * row_px()) as f64).into();
-        assert_eq!(finding_field_at(&with(0), 0, size, below), Some(3));
+        assert_eq!(finding_field_at(&with(0), 0, &layout, below), Some(3));
     }
 
     #[test]

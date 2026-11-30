@@ -504,7 +504,8 @@ impl NewFeatureDialog {
         self.review.as_ref().map_or(&[], |r| &r.reviewers)
     }
 
-    /// Where its parts go on an output of `size`.
+    /// Where its parts go on an output of `size`: for how many rows fit,
+    /// which keys and the wheel decide before a frame.
     pub(super) fn layout(
         &self,
         size: smithay::utils::Size<i32, Logical>,

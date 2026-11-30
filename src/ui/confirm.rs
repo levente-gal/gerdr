@@ -322,12 +322,6 @@ impl ConfirmDialog {
         }
     }
 
-    /// Where its parts go on an output of `size`.
-    fn layout(&self, size: smithay::utils::Size<i32, Logical>) -> chrome::ConfirmLayout {
-        let lines = chrome::confirm_body_lines(&self.body, size);
-        chrome::confirm_lines_layout(size, &self.view().labels(), lines)
-    }
-
     /// How many buttons it has: Cancel, `other`, the one doing it.
     fn buttons(&self) -> usize {
         2 + usize::from(self.other.is_some())
@@ -1055,11 +1049,14 @@ impl Gerdr {
 
     /// A left click while the confirm dialog is open; `false` if it isn't.
     pub fn confirm_click(&mut self, pos: Point<f64, Logical>) -> bool {
-        let size = self.output_size();
+        let layout = self.confirm_drawn().cloned();
         let Some(dialog) = self.overlays.confirm.as_mut() else {
             return false;
         };
-        let layout = dialog.layout(size);
+        // Not drawn yet: nothing to press.
+        let Some(layout) = layout else {
+            return true;
+        };
         let outcome = match button_at(&layout, pos) {
             Some(button) => Some(dialog.press(button)),
             None if layout.panel.to_f64().contains(pos) => None,
@@ -1073,19 +1070,18 @@ impl Gerdr {
 
     /// The pointer moved while the confirm dialog is open.
     pub fn confirm_hover(&mut self, pos: Point<f64, Logical>) {
-        let size = self.output_size();
+        let hit = self
+            .confirm_drawn()
+            .and_then(|layout| button_at(layout, pos));
         if let Some(dialog) = self.overlays.confirm.as_mut() {
-            dialog.hover = button_at(&dialog.layout(size), pos);
+            dialog.hover = hit;
         }
     }
 
-    /// The buttons of the confirm dialog, while it is open: what the
-    /// pointer can press.
-    pub fn confirm_controls(&self) -> Vec<chrome::Rect> {
-        match &self.overlays.confirm {
-            Some(dialog) => dialog.layout(self.output_size()).buttons.to_vec(),
-            None => Vec::new(),
-        }
+    /// The confirm dialog as the last frame drew it, while it is open.
+    fn confirm_drawn(&self) -> Option<&chrome::ConfirmLayout> {
+        let drawn = self.chrome.drawn().confirm.as_ref();
+        drawn.filter(|_| self.overlays.confirm.is_some())
     }
 }
 
@@ -1126,7 +1122,7 @@ impl crate::overlay::Popup for ConfirmPopup {
     }
 
     fn panel(&self, g: &Gerdr) -> Option<chrome::Rect> {
-        Some(g.overlays.confirm.as_ref()?.layout(g.output_size()).panel)
+        Some(g.confirm_drawn()?.panel)
     }
 
     fn press(&self, g: &mut Gerdr, pos: Point<f64, Logical>, _button: u32) {
@@ -1134,9 +1130,8 @@ impl crate::overlay::Popup for ConfirmPopup {
     }
 
     fn control_at(&self, g: &Gerdr, pos: Point<f64, Logical>) -> bool {
-        g.confirm_controls()
-            .iter()
-            .any(|r| r.to_f64().contains(pos))
+        g.confirm_drawn()
+            .is_some_and(|layout| button_at(layout, pos).is_some())
     }
 
     fn hover(

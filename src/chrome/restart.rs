@@ -116,11 +116,18 @@ pub fn restart_layout(size: Size<i32, Logical>, rows: usize, action: &str) -> Re
     }
 }
 
+/// How far one row of the restart dialog is below the one before it: a
+/// wheel's row.
+pub fn restart_row_pitch() -> f64 {
+    (checkbox_row() + ROW_GAP) as f64
+}
+
 impl Painter {
     /// The restart dialog for an output of `size`, inside a margin of
     /// `SHADOW` holding its drop shadow: a checkbox row per command shown
     /// (from `top`), its place after it, how many more there are, and
     /// Cancel and the button going on.
+    #[cfg(test)]
     pub(super) fn restart_dialog(
         &self,
         view: &RestartView,
@@ -129,6 +136,17 @@ impl Painter {
         p: &Palette,
     ) -> MemoryRenderBuffer {
         let layout = restart_layout(size, view.rows.len(), view.action);
+        self.restart_dialog_in(view, &layout, scale, p)
+    }
+
+    /// The same, laid out as `layout`.
+    pub(super) fn restart_dialog_in(
+        &self,
+        view: &RestartView,
+        layout: &RestartLayout,
+        scale: f64,
+        p: &Palette,
+    ) -> MemoryRenderBuffer {
         let panel = layout.panel;
         let mut c = self.popup(panel.size, POPUP_RADIUS, scale, p);
         let s = scale as f32;

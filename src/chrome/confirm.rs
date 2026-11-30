@@ -179,6 +179,7 @@ impl Painter {
     /// The confirm dialog for an output of `size`, inside a margin of
     /// `SHADOW` holding its drop shadow: its title, what it does, and
     /// Cancel and the button doing it, in the error colour.
+    #[cfg(test)]
     pub(super) fn confirm_dialog(
         &self,
         view: &ConfirmView,
@@ -189,6 +190,20 @@ impl Painter {
         let rows = confirm_body_rows(&view.body, size);
         let labels = view.labels();
         let layout = confirm_lines_layout(size, &labels, rows.len());
+        self.confirm_dialog_in(view, size, &layout, scale, p)
+    }
+
+    /// The same, laid out as `layout`.
+    pub(super) fn confirm_dialog_in(
+        &self,
+        view: &ConfirmView,
+        size: Size<i32, Logical>,
+        layout: &ConfirmLayout,
+        scale: f64,
+        p: &Palette,
+    ) -> MemoryRenderBuffer {
+        let rows = confirm_body_rows(&view.body, size);
+        let labels = view.labels();
         let panel = layout.panel;
         let mut c = self.popup(panel.size, POPUP_RADIUS, scale, p);
         // Rects relative to the buffer, which starts `SHADOW` before the panel.
