@@ -366,21 +366,64 @@ impl Gerdr {
         }
     }
 
-    /// Put the features' workspaces after all the others, each kind in the
-    /// order it had, the active one kept shown: the sidebar's Features
-    /// section holds them, under its heading. herdr is told, so the order
-    /// holds when gerdr starts again. Whether any moved.
-    pub(crate) fn features_last(&mut self) -> bool {
-        let n = self.workspaces.len();
-        let feature: Vec<bool> = (0..n)
-            .map(|w| self.workspace_feature(w).is_some())
-            .collect();
-        if feature.windows(2).all(|pair| !pair[0] || pair[1]) {
+    /// Each workspace's group in the sidebar, in the order they show: 0
+    /// the project's own, 1 a side, 2 a feature's. Each workspace's `side`
+    /// is set to match.
+    fn groups(&mut self) -> Vec<u8> {
+        let home = self.sides_home();
+        let project = self.project.clone();
+        (0..self.workspaces.len())
+            .map(|w| {
+                let record = (project.as_deref())
+                    .and_then(|p| self.projects.record(p, &self.workspaces[w].record));
+                let group = if self.workspace_feature(w).is_some() {
+                    2
+                } else if record
+                    .is_some_and(|r| crate::projects::shared::is_side(r, home.as_deref()))
+                {
+                    1
+                } else {
+                    0
+                };
+                self.workspaces[w].side = group == 1;
+                group
+            })
+            .collect()
+    }
+
+    /// The shown project's home when it holds a shared file (see
+    /// `shared::sides_home`), asked again only once its workspaces'
+    /// folders change, or `forget_sides_home` was called.
+    fn sides_home(&mut self) -> Option<PathBuf> {
+        let project = self.projects.project(self.project.as_deref()?)?;
+        let dirs: Vec<PathBuf> = project.workspaces.iter().map(|w| w.dir.clone()).collect();
+        if let Some((of, home)) = &self.life.sides_home
+            && *of == dirs
+        {
+            return home.clone();
+        }
+        let home = crate::projects::shared::sides_home(project);
+        self.life.sides_home = Some((dirs, home.clone()));
+        home
+    }
+
+    /// Ask again whether the shown project's home holds a shared file.
+    pub(crate) fn forget_sides_home(&mut self) {
+        self.life.sides_home = None;
+    }
+
+    /// Put the workspaces in their groups' order (see `groups`), each in
+    /// the order it had, the active one kept shown: the sidebar shows each
+    /// group under its heading. herdr is told, so the order holds when
+    /// gerdr starts again. Whether any moved.
+    pub(crate) fn groups_in_order(&mut self) -> bool {
+        let groups = self.groups();
+        if groups.is_sorted() {
             return false;
         }
-        let order: Vec<usize> = ((0..n).filter(|&w| !feature[w]))
-            .chain((0..n).filter(|&w| feature[w]))
-            .collect();
+        let n = groups.len();
+        let mut order: Vec<usize> = (0..n).collect();
+        order.sort_by_key(|&w| groups[w]);
         let mut old: Vec<Option<Workspace>> = std::mem::take(&mut self.workspaces)
             .into_iter()
             .map(Some)
@@ -389,8 +432,9 @@ impl Gerdr {
         if let Some(active) = order.iter().position(|&w| w == self.active_workspace) {
             self.active_workspace = active;
         }
-        // Each feature's moved to the end in turn keeps them in order.
-        let first = n - feature.iter().filter(|f| **f).count();
+        // Each side's and feature's moved to the end in turn keeps them in
+        // order.
+        let first = groups.iter().filter(|g| **g == 0).count();
         if let Some(herdr) = self.session.herdr.as_mut() {
             for id in self.workspaces[first..]
                 .iter()
@@ -404,19 +448,16 @@ impl Gerdr {
         true
     }
 
-    /// Slot `to` held to the slots of workspace `w`'s kind, for a drag of
-    /// it: a feature's among the features' workspaces, any other before
-    /// them (see `features_last`).
-    pub(crate) fn kept_slot(&self, w: usize, to: usize) -> usize {
-        let n = self.workspaces.len();
-        let first = (0..n)
-            .find(|&w| self.workspace_feature(w).is_some())
-            .unwrap_or(n);
-        if self.workspace_feature(w).is_some() {
-            to.max(first)
-        } else {
-            to.min(first.saturating_sub(1))
-        }
+    /// Slot `to` held to the slots of workspace `w`'s group, for a drag of
+    /// it (see `groups_in_order`).
+    pub(crate) fn kept_slot(&mut self, w: usize, to: usize) -> usize {
+        let groups = self.groups();
+        let Some(&group) = groups.get(w) else {
+            return to;
+        };
+        let first = groups.iter().position(|g| *g == group).unwrap_or(0);
+        let last = groups.iter().rposition(|g| *g == group).unwrap_or(0);
+        to.clamp(first, last)
     }
 
     /// Say why a feature's panel tab doesn't close.

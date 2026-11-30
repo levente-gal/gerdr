@@ -470,6 +470,7 @@ mod tests {
             tabs,
             panes: Vec::new(),
             folded: None,
+            side: None,
             restart_choices: Vec::new(),
         }
     }

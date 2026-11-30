@@ -48,7 +48,7 @@ _Avoid_: team config, workflow settings (those are each user's, but for the port
 **Shared project file**: `.gerdr/project.toml` in a project's home folder, in git: its workspaces and tabs, start and stop commands, tickets, repositories and portable workflow keys. A starting base: a teammate's project starts from it, and what gerdr changes stays in the user's own project file. See ADR 0008.
 _Avoid_: team project, project config.
 
-**Side**: a workspace a user opens beside a project that isn't the project's: gerdr's own repository, `~`, the Cursor app. Never in the shared project file.
+**Side**: a workspace a user opens beside a project that isn't the project's: gerdr's own repository, `~`, the Cursor app. Shown under the sidebar's Sides heading: by default a workspace outside the home of a project with a shared file, else one the user moved there. Never in the shared project file.
 _Avoid_: extra workspace, scratch workspace.
 
 **Port to shared**: writing one of the user's own changes (a workspace, a pane's command, a workflow key) into the shared project file, for the user to commit.

@@ -384,6 +384,13 @@ tickets and keys, then its workspaces open with their tabs. A workspace
 whose folder isn't there yet is named in a warning. What you change in
 gerdr afterwards stays yours.
 
+Once the home holds the file, the sidebar shows workspaces outside it
+under **Sides**, after the project's own and before the features: gerdr's
+repository, `~`, anything of yours beside the project. "Move to sides" or
+"Move to project" in a workspace's right-click menu moves one either way;
+that choice is yours alone, never in the file. Without a shared file no
+workspace is a side but those you moved there.
+
 ```toml
 name = "shop"
 before_start = "docker compose up -d"

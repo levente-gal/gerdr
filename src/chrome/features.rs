@@ -9170,6 +9170,35 @@ mod tests {
     }
 
     #[test]
+    fn sides_sit_under_their_heading_before_the_features() {
+        use crate::WorkspaceKind;
+        use crate::chrome::{Density, WorkspaceView, sidebar_layout_at};
+        let ws = |name: &str, side: bool, feature: bool| {
+            let mut ws = WorkspaceView::new(name.into(), WorkspaceKind::Terminal, &[]);
+            ws.side = side;
+            ws.feature = feature.then(FeatureCard::default);
+            ws
+        };
+        let d = Density::Comfortable;
+        let workspaces = [
+            ws("api", false, false),
+            ws("gerdr", true, false),
+            ws("~", true, false),
+            ws("f", false, true),
+        ];
+        let layout = sidebar_layout_at(&workspaces, &[], 260, d);
+        let (sides, features) = (layout.sides_title.expect("sides"), layout.features_title);
+        let blocks = &layout.blocks;
+        assert_eq!(layout.sides, 2);
+        assert!(sides.loc.y >= blocks[0].loc.y + blocks[0].size.h);
+        assert!(blocks[1].loc.y >= sides.loc.y + sides.size.h);
+        assert!(features.expect("features").loc.y >= blocks[2].loc.y + blocks[2].size.h);
+        // No side, no heading.
+        let layout = sidebar_layout_at(&workspaces[..1], &[], 260, d);
+        assert!(layout.sides_title.is_none() && layout.sides == 0);
+    }
+
+    #[test]
     fn a_feature_card_keeps_its_dots_where_its_name_starts() {
         use crate::WorkspaceKind;
         use crate::chrome::{Density, SIDEBAR_MIN_WIDTH, WorkspaceView, sidebar_layout_at};
