@@ -5,7 +5,6 @@
 //! once all are done, the workspaces in the cloned folders open.
 
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use super::shared::{self, Repo, SharedTab};
@@ -28,14 +27,18 @@ pub struct Cloning {
     since: Instant,
 }
 
-/// A new project's home repository being cloned (see
-/// `Gerdr::clone_project`).
+/// A new project's home repository being cloned, in a Clone tab of a
+/// terminal workspace on the folder it goes into (see
+/// `Gerdr::clone_project`), so ssh can ask for a passphrase.
 pub struct HomeClone {
-    name: String,
+    /// The project it is cloned for.
+    project: String,
     url: String,
     folder: PathBuf,
-    /// How the clone ended, once it has.
-    done: Arc<Mutex<Option<Result<(), String>>>>,
+    /// The file its script writes its exit status to.
+    status: PathBuf,
+    /// The Clone tab (`Tab::id`), once open.
+    tab: Option<u64>,
 }
 
 /// `repos` whose folder isn't under `home`.
@@ -86,55 +89,135 @@ impl Gerdr {
         self.missing_repos().map_or(0, |(_, m)| m.len())
     }
 
-    /// Clone repository `url` into `folder`, off the UI thread (shown in
-    /// the tasks panel as git runs), then start project `name` on it and
-    /// clone the repositories its shared file lists.
+    /// Start project `name` for repository `url`, cloned into `folder` in
+    /// a terminal (see `HomeClone`); once cloned, the project takes its
+    /// shared file and clones the repositories it lists.
     pub(crate) fn clone_project(&mut self, name: &str, url: &str, folder: PathBuf) {
-        if let Some(c) = &self.life.home_clone {
+        // One whose switch was cancelled, or whose tab was closed, gives way.
+        if let Some(c) = &self.life.home_clone
+            && c.tab.is_some_and(|t| self.tab_by_id(t).is_some())
+        {
             return self.show_warning(format!("{} is still being cloned", c.url));
         }
         let (Some(parent), Some(leaf)) = (folder.parent(), folder.file_name()) else {
             return self.show_error(format!("Can't clone into {}", folder.display()));
         };
-        let (parent, leaf) = (parent.to_path_buf(), leaf.to_string_lossy().into_owned());
-        let done = Arc::new(Mutex::new(None));
-        let (out, from) = (done.clone(), url.to_owned());
-        std::thread::spawn(move || {
-            // shortcut: git's network time limit (120 s) holds for the home
-            // clone; raise it if big homes time out.
-            let args = ["clone", "--", from.as_str(), leaf.as_str()];
-            let end = crate::git::runner::run(&parent, &args, crate::git::runner::Reach::Network);
-            *out.lock().unwrap_or_else(|e| e.into_inner()) =
-                Some(end.map(|_| ()).map_err(String::from));
-        });
-        let place = crate::sys::paths::tilde(&folder, crate::home_dir().as_deref());
-        tracing::info!("cloning {url} into {}", folder.display());
-        self.show_notice(format!("Cloning {url} into {place}"));
+        let parent = parent.to_path_buf();
+        let dir = crate::projects::data_dir().join("clone");
+        if let Err(err) = std::fs::create_dir_all(&dir) {
+            return self.show_error(format!("Couldn't make {}: {err}", dir.display()));
+        }
+        let id = self.add_project(name);
+        let status = dir.join(format!("{id}-home.status"));
+        let _ = std::fs::remove_file(&status);
+        let repo = Repo {
+            folder: leaf.into(),
+            url: url.to_owned(),
+        };
+        let path = status.with_extension("sh");
+        if let Err(err) = std::fs::write(&path, script(&repo, &[], &status)) {
+            return self.show_error(format!("Couldn't write {}: {err}", path.display()));
+        }
+        tracing::info!("cloning {url} into {} for project {id}", folder.display());
         self.life.home_clone = Some(HomeClone {
-            name: name.to_owned(),
+            project: id.clone(),
             url: url.to_owned(),
             folder,
-            done,
+            status,
+            tab: None,
+        });
+        self.ask_switch(crate::projects::quit::Switch {
+            id,
+            then: crate::projects::quit::Then::Open {
+                folder: Some(parent),
+                kind: WorkspaceKind::Terminal,
+            },
+            created: true,
         });
     }
 
-    /// Once the home repository is cloned: start its project, which clones
-    /// the rest as it opens (see `open_pending_shared`).
+    /// The home clone's project shown: open its Clone tab, then once the
+    /// clone is done, close the workspace it ran in and start the project
+    /// from the clone (see `open_pending_shared`).
     pub(crate) fn watch_home_clone(&mut self) {
-        let end = (self.life.home_clone.as_ref())
-            .and_then(|c| c.done.lock().unwrap_or_else(|e| e.into_inner()).take());
-        let Some(end) = end else {
+        let Some(c) = &self.life.home_clone else {
             return;
         };
+        if self.project.as_deref() != Some(c.project.as_str()) {
+            return;
+        }
+        let Some(tab) = c.tab else {
+            return self.open_home_clone_tab();
+        };
+        let gone = self.tab_by_id(tab).is_none();
+        let end = went_through(&c.status);
+        if end.is_none() && !gone {
+            return;
+        }
         let Some(c) = self.life.home_clone.take() else {
             return;
         };
-        if let Err(why) = end {
-            tracing::warn!("cloning {}: {why}", c.url);
-            return self.show_error(format!("Couldn't clone {}: {why}", c.url));
+        let _ = std::fs::remove_file(&c.status);
+        let _ = std::fs::remove_file(c.status.with_extension("sh"));
+        if end != Some(true) {
+            let text = if gone {
+                format!("Not cloned: {}", c.url)
+            } else {
+                format!("Couldn't clone {}: see its Clone tab", c.url)
+            };
+            tracing::warn!("{text}");
+            return self.show_error(text);
         }
-        self.life.clone_all = Some(c.folder.clone());
-        self.create_project_with(&c.name, Some(c.folder), WorkspaceKind::Project);
+        // Opened only to clone in: it goes, unless the user runs something
+        // there now.
+        if let Some((w, _)) = self.tab_by_id(tab) {
+            let panes = self.workspaces[w].tabs.iter().flat_map(|t| &t.panes);
+            if panes.into_iter().all(|p| self.running_in(p).is_none()) {
+                self.close_workspace_now(w);
+            }
+        }
+        match shared::read(&c.folder) {
+            Ok(Some(file)) => {
+                self.life.clone_all = Some(c.folder.clone());
+                self.take_shared(&c.project, c.folder, &file);
+                self.open_pending_shared(&c.project);
+            }
+            Ok(None) => self.open_project(c.folder),
+            Err(err) => {
+                tracing::warn!("{err}");
+                self.show_error(err);
+                self.open_project(c.folder);
+            }
+        }
+    }
+
+    /// Open the home clone's Clone tab in the workspace on the folder it
+    /// goes into, once that is open.
+    fn open_home_clone_tab(&mut self) {
+        let Some(c) = &self.life.home_clone else {
+            return;
+        };
+        let parent = c.folder.parent().map(Path::to_path_buf).unwrap_or_default();
+        let canon = parent.canonicalize().unwrap_or(parent.clone());
+        let Some(w) = (self.workspaces.iter()).position(|ws| ws.dir == parent || ws.dir == canon)
+        else {
+            return;
+        };
+        let rows = vec![vec![format!(
+            "sh {}",
+            shell_quote(&c.status.with_extension("sh").to_string_lossy())
+        )]];
+        let label = Some(TAB.into());
+        let before = self.workspaces[w].tabs.len();
+        self.open_shared_tab(w, &parent, &SharedTab { label, rows }, false);
+        let Some(tab) = self.workspaces[w].tabs.get(before).map(|t| t.id) else {
+            return self.show_error("The Clone tab didn't open".into());
+        };
+        self.switch_workspace(w);
+        self.switch_tab(before);
+        if let Some(c) = &mut self.life.home_clone {
+            c.tab = Some(tab);
+        }
     }
 
     /// Clone the shown project's missing repositories, each in a terminal
