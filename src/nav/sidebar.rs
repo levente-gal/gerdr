@@ -15,6 +15,7 @@ use smithay::{
 
 use crate::{
     Action, Gerdr, Reorderable, WorkspaceKind,
+    projects::shared_sync::Mark,
     agents::AgentKey,
     agents::cli::CliAgent,
     chrome::{
@@ -167,8 +168,14 @@ fn git_marks_tip(git: &GitStatus) -> String {
     }
 }
 
-fn workspace_tooltip(ws: &WorkspaceView, anchor: Rect, venv: Option<&VenvSetting>) -> Tooltip {
+fn workspace_tooltip(
+    ws: &WorkspaceView,
+    anchor: Rect,
+    venv: Option<&VenvSetting>,
+    shared: Option<Mark>,
+) -> Tooltip {
     let fields = [
+        ("Shared file", shared.map(|m| m.word().to_owned())),
         ("Branch", ws.branch.clone()),
         ("Folder", Some(ws.place.clone())),
         ("Tabs", Some(ws.activity.clone())),
@@ -181,6 +188,12 @@ fn workspace_tooltip(ws: &WorkspaceView, anchor: Rect, venv: Option<&VenvSetting
 }
 
 impl Gerdr {
+    /// How workspace `i` stands against the shared file, if it differs.
+    fn workspace_shared(&self, i: usize) -> Option<Mark> {
+        let ws = self.workspaces.get(i)?;
+        self.shared_mark(&ws.record).map(|m| m.mark)
+    }
+
     /// The sidebar as the last frame drew it, scrolled as the pointer
     /// meets it: what a press or the pointer is on.
     pub(crate) fn sidebar_drawn(&self) -> Option<&SidebarLayout> {
@@ -990,7 +1003,7 @@ impl Gerdr {
             }
             SidebarHit::Name(i) => {
                 let (ws, row) = (workspaces.get(i)?, layout.rows.get(i)?);
-                Some(workspace_tooltip(&ws.0, row.title, self.workspace_venv(i)))
+                Some(workspace_tooltip(&ws.0, row.title, self.workspace_venv(i), self.workspace_shared(i)))
             }
             SidebarHit::Fold(i) => {
                 let (ws, row) = (workspaces.get(i)?, layout.rows.get(i)?);
@@ -1148,7 +1161,7 @@ impl Gerdr {
             }
             SidebarHit::Row(i) => {
                 let (ws, row) = (workspaces.get(i)?, layout.rows.get(i)?);
-                Some(workspace_tooltip(&ws.0, row.title, self.workspace_venv(i)))
+                Some(workspace_tooltip(&ws.0, row.title, self.workspace_venv(i), self.workspace_shared(i)))
             }
             SidebarHit::Header => {
                 self.project.as_ref()?;
@@ -1357,6 +1370,18 @@ impl Gerdr {
                         false => MenuItem::new("Move to sides", MenuAction::MoveToSides(i, true)),
                     };
                     items.push(item);
+                }
+                // What differs from the shared file, to take or port.
+                let record = self.workspaces[i].record.clone();
+                if let Some(m) = self.shared_mark(&record).cloned() {
+                    items.push(match m.mark {
+                        Mark::SharedChanged => {
+                            MenuItem::new("Take shared", MenuAction::TakeShared(Some(m.key)))
+                        }
+                        Mark::Changed | Mark::OnlyYours => {
+                            MenuItem::new("Port to shared", MenuAction::PortShared(m.key))
+                        }
+                    });
                 }
                 // A feature's own workspace opens its feature's panel.
                 if let Some(f) = self.workspace_feature(i) {
@@ -1572,7 +1597,7 @@ mod tests {
     fn a_workspace_tooltip_says_which_venv_its_shells_activate() {
         let ws = WorkspaceView::new("api".into(), WorkspaceKind::Terminal, &[]);
         let venv = |setting: Option<&VenvSetting>| {
-            let tip = workspace_tooltip(&ws, Rect::default(), setting);
+            let tip = workspace_tooltip(&ws, Rect::default(), setting, None);
             tip.fields
                 .into_iter()
                 .find(|(label, _)| label == "Python venv")

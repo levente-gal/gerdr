@@ -111,6 +111,14 @@ pub enum MenuAction {
     /// Show workspace `w` among the project's sides (`true`) or its own
     /// workspaces.
     MoveToSides(usize, bool),
+    /// What of the shown project differs from its shared file, to take or
+    /// port (see `Gerdr::open_shared_review`).
+    SharedReview,
+    /// Take this item of the shown project's shared file over the user's;
+    /// `None`, each one marked Shared changed.
+    TakeShared(Option<String>),
+    /// Ask to write the user's item into the shown project's shared file.
+    PortShared(String),
     /// Restart workspace `w`'s commands, agents aside (see
     /// `Gerdr::workspace_restarts`).
     RestartWorkspace(usize),
@@ -593,6 +601,9 @@ impl Gerdr {
             MenuAction::CloseWorkspace(w) => self.close_workspace(w),
             MenuAction::RenameWorkspace(w) => self.start_rename(RenameTarget::Workspace(w)),
             MenuAction::MoveToSides(w, side) => self.move_to_sides(w, side),
+            MenuAction::SharedReview => self.open_shared_review(),
+            MenuAction::TakeShared(key) => self.take_shared_item(key),
+            MenuAction::PortShared(key) => self.ask_port_shared(key),
             MenuAction::RestartWorkspace(w) => self.restart_workspace(w),
             MenuAction::ChooseRestarts(w) => self.choose_restarts(w),
             MenuAction::CloseOldAgentTabs(w) => self.close_old_agent_tabs(w),

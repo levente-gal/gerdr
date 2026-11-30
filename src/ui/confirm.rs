@@ -66,6 +66,9 @@ pub enum Then {
     /// Stop this project's session and apps, then give it the second id
     /// (see `Gerdr::change_project_id`).
     ChangeProjectId(String, String),
+    /// Write the user's item into this project's shared file (see
+    /// `Gerdr::port_shared`).
+    PortShared { project: String, key: String },
     /// Raise the inotify limit (see `Gerdr::raise_inotify_limit`).
     RaiseInotifyLimit,
     /// Stop the apps this project keeps running (see `Gerdr::stop_kept`).
@@ -270,6 +273,7 @@ impl Then {
         !matches!(
             self,
             Then::TakeOver(..)
+                | Then::PortShared { .. }
                 | Then::ChangeProjectId(..)
                 | Then::ImportProfile(..)
                 | Then::ShipFeature { .. }
@@ -884,6 +888,7 @@ impl Gerdr {
                 self.start_stage_agent_now(&project, &slug, stage, true);
             }
             Then::RaiseInotifyLimit => self.raise_inotify_limit(),
+            Then::PortShared { project, key } => self.port_shared(&project, &key),
             Then::StopKept(id) => {
                 let apps = keep::app_names(&id).join(", ");
                 let name = self.projects.project(&id).map(|p| p.name.clone());

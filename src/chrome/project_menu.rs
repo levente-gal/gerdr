@@ -149,7 +149,7 @@ impl RowButton {
         match self {
             RowButton::Settings => ("Start and stop commands", "Ctrl+E"),
             RowButton::ProjectFile => ("Edit the project file", "Ctrl+O"),
-            RowButton::Share => ("Write or open its shared file", "Ctrl+U"),
+            RowButton::Share => ("Share: write its shared file, or set yours against it", "Ctrl+U"),
             RowButton::Rename => ("Rename", "F2"),
             RowButton::ChangeId => ("Change the id", "Shift+F2"),
             RowButton::Stop => ("Stop its session", "Ctrl+Q"),

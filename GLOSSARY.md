@@ -54,10 +54,10 @@ _Avoid_: team project, project config.
 **Side**: a workspace a user opens beside a project that isn't the project's: gerdr's own repository, `~`, the Cursor app. Shown under the sidebar's Sides heading: by default a workspace outside the home of a project with a shared file, else one the user moved there. Never in the shared project file.
 _Avoid_: extra workspace, scratch workspace.
 
-**Port to shared**: writing one of the user's own changes (a workspace, a pane's command, a workflow key) into the shared project file, for the user to commit.
+**Port to shared**: writing one of the user's own changes (a workspace, a workflow key, the start commands) into the shared project file, for the user to commit. Offered for an item marked Changed (differs from the file as last taken) or Only yours (never in the file).
 _Avoid_: push, sync.
 
-**Take shared**: replacing the user's own value of an item with the shared project file's, where both changed.
+**Take shared**: replacing the user's own value of an item with the shared project file's, where both changed (marked Shared changed). Where only the team changed it, gerdr takes it unasked.
 _Avoid_: pull, reset.
 
 **Retro**: an optional look back at a shipped feature. Its own agent reads what gerdr kept of the feature and writes proposals shaped as a brief (`retro.md`). Approved, the retro becomes a new feature that starts at Plan. See ADR 0001.

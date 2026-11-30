@@ -70,6 +70,7 @@ impl Gerdr {
         project.after_stop = shared.after_stop.clone();
         project.tickets = shared.tickets.clone();
         shared.workflow.apply(&mut project.workflow);
+        project.shared_base = Some(Box::new(shared.clone()));
         self.projects.save();
         self.life.open_shared = Some((id.to_owned(), home));
     }
@@ -115,7 +116,7 @@ impl Gerdr {
 
     /// Open workspace `ws` of a shared file on `dir`, with its tabs, unless
     /// one is open there already.
-    fn open_shared_workspace(&mut self, dir: PathBuf, ws: &SharedWorkspace) {
+    pub(super) fn open_shared_workspace(&mut self, dir: PathBuf, ws: &SharedWorkspace) {
         let dir = dir.canonicalize().unwrap_or(dir);
         let kind = WorkspaceKind::from_record(ws.kind);
         if (self.workspaces.iter()).any(|open| open.dir == dir && open.kind == kind) {
@@ -148,13 +149,10 @@ impl Gerdr {
 
     /// Add `tab` of a shared file to workspace `w` on `dir`: its leaves laid
     /// out, then each started. Whether it holds a Zed to launch.
-    fn open_shared_tab(&mut self, w: usize, dir: &Path, tab: &SharedTab) -> bool {
+    pub(super) fn open_shared_tab(&mut self, w: usize, dir: &Path, tab: &SharedTab) -> bool {
         let rows: Vec<&Vec<String>> = tab.rows.iter().filter(|r| !r.is_empty()).collect();
-        let leaves: Vec<Leaf> = rows
-            .iter()
-            .flat_map(|r| r.iter())
-            .map(|l| leaf(l))
-            .collect();
+        let texts: Vec<&String> = rows.iter().flat_map(|r| r.iter()).collect();
+        let leaves: Vec<Leaf> = texts.iter().map(|l| leaf(l)).collect();
         if leaves.is_empty() {
             return false;
         }
@@ -173,7 +171,8 @@ impl Gerdr {
         });
         let t = ws.tabs.len() - 1;
         let mut zed = false;
-        for (leaf, &id) in leaves.iter().zip(&ids) {
+        let mut pins = Vec::new();
+        for ((leaf, &id), text) in leaves.iter().zip(&ids).zip(&texts) {
             match leaf {
                 Leaf::Zed => {
                     let mut expected =
@@ -189,8 +188,13 @@ impl Gerdr {
                 Leaf::Terminal(command) => {
                     let run = Some((dir.to_path_buf(), command.map(str::to_owned)));
                     match self.start_terminal_running(w, Some(t), Dir::Right, run) {
-                        Some((pid, herdr)) => (self.workspaces[w].tabs[t].expected)
-                            .push(Expected::terminal(pid, id, false, herdr)),
+                        Some((pid, herdr)) => {
+                            if let Some(pane) = &herdr {
+                                pins.push((pane.pane_id.clone(), text.trim().to_owned()));
+                            }
+                            (self.workspaces[w].tabs[t].expected)
+                                .push(Expected::terminal(pid, id, false, herdr))
+                        }
                         None => {
                             tracing::warn!("a terminal of {} didn't start", dir.display());
                             crate::panes::layout::remove(
@@ -202,7 +206,28 @@ impl Gerdr {
                 }
             }
         }
+        self.pin_panes(w, pins);
         zed
+    }
+
+    /// Pin workspace `w`'s herdr panes to the shared file's leaves they
+    /// were started from (see `PaneRecord::shared`).
+    fn pin_panes(&mut self, w: usize, pins: Vec<(String, String)>) {
+        let id = self.workspaces[w].record.clone();
+        let Some(record) = (self.project.clone()).and_then(|p| self.projects.record_mut(&p, &id))
+        else {
+            return;
+        };
+        for (pane, leaf) in pins {
+            match record.panes.iter_mut().find(|p| p.pane_id == pane) {
+                Some(p) => p.shared = Some(leaf),
+                None => record.panes.push(super::PaneRecord {
+                    pane_id: pane,
+                    shared: Some(leaf),
+                    ..Default::default()
+                }),
+            }
+        }
     }
 }
 
