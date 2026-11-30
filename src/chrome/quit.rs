@@ -144,6 +144,7 @@ impl Painter {
     /// holding its drop shadow: the question, a checkbox row per thing to
     /// stop and "Don't ask again", and Cancel and Quit; or, switching,
     /// Cancel, Switch and Open in new gerdr.
+    #[cfg(test)]
     pub(super) fn quit_dialog(
         &self,
         view: &QuitView,
@@ -151,8 +152,19 @@ impl Painter {
         scale: f64,
         p: &Palette,
     ) -> MemoryRenderBuffer {
+        let layout = quit_layout(size, view.rows.len(), view.switch_to.is_some());
+        self.quit_dialog_in(view, &layout, scale, p)
+    }
+
+    /// The quit dialog showing `view`, laid out as `layout`.
+    pub(super) fn quit_dialog_in(
+        &self,
+        view: &QuitView,
+        layout: &QuitLayout,
+        scale: f64,
+        p: &Palette,
+    ) -> MemoryRenderBuffer {
         let switching = view.switch_to.is_some();
-        let layout = quit_layout(size, view.rows.len(), switching);
         let panel = layout.panel;
         let mut c = self.popup(panel.size, POPUP_RADIUS, scale, p);
         let s = scale as f32;

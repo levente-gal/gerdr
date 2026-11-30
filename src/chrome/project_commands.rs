@@ -493,15 +493,15 @@ fn clip(rect: Rect, within: Rect) -> Option<Rect> {
 /// The dialog's field and line at `pos`, and the byte its text starts at,
 /// for the pointer: only the field with the keyboard is there. Above or
 /// below its lines, the nearest. None past the field while `pos` isn't on
-/// it, unless `held`: a selection being dragged reaches out of it.
+/// it, unless `held`: a selection being dragged reaches out of it. Laid
+/// out as `layout`.
 pub fn commands_field_at(
     view: &CommandsView,
-    size: Size<i32, Logical>,
+    layout: &CommandsLayout,
     scale: f64,
     pos: Point<f64, Logical>,
     held: bool,
 ) -> Option<(FieldSpot, usize)> {
-    let layout = commands_layout(view, size);
     let (area, line) = match view.focus {
         CommandsFocus::Row(i) => (layout.rows.get(i)?.field, &view.rows.get(i)?.line),
         CommandsFocus::Limit => (layout.limit?[1], view.limit.as_ref()?),
@@ -514,13 +514,13 @@ pub fn commands_field_at(
     Some(field_line_spot(area, shown, line, pos, scale))
 }
 
-/// The dialog's field with the keyboard, as the pointer's shape cares.
+/// The dialog's field with the keyboard, laid out as `layout`, as the
+/// pointer's shape cares.
 pub fn commands_field(
     view: &CommandsView,
-    size: Size<i32, Logical>,
+    layout: &CommandsLayout,
     scale: f64,
 ) -> Option<FieldSpot> {
-    let layout = commands_layout(view, size);
     let (area, line) = match view.focus {
         CommandsFocus::Row(i) => (layout.rows.get(i)?.field, &view.rows.get(i)?.line),
         CommandsFocus::Limit => (layout.limit?[1], view.limit.as_ref()?),
@@ -537,6 +537,7 @@ pub fn commands_field(
 impl Painter {
     /// The project commands dialog for an output of `size`, inside a
     /// margin of `SHADOW` holding its drop shadow.
+    #[cfg(test)]
     pub(super) fn commands_dialog(
         &self,
         view: &CommandsView,
@@ -545,6 +546,17 @@ impl Painter {
         p: &Palette,
     ) -> MemoryRenderBuffer {
         let layout = commands_layout(view, size);
+        self.commands_dialog_in(view, &layout, scale, p)
+    }
+
+    /// The same, laid out as `layout`.
+    pub(super) fn commands_dialog_in(
+        &self,
+        view: &CommandsView,
+        layout: &CommandsLayout,
+        scale: f64,
+        p: &Palette,
+    ) -> MemoryRenderBuffer {
         let panel = layout.panel;
         let mut c = self.popup(panel.size, POPUP_RADIUS, scale, p);
         let shift = |r: Rect| {
@@ -921,7 +933,7 @@ mod tests {
         let (top, height) = layout.focus_span(&v).unwrap();
         assert_eq!(top, rows.borrowed[1].loc.y - layout.list.loc.y);
         assert_eq!(height, borrowed_h());
-        assert!(commands_field(&v, BIG.into(), 1.0).is_none());
+        assert!(commands_field(&v, &commands_layout(&v, BIG.into()), 1.0).is_none());
     }
 
     #[test]
@@ -955,16 +967,26 @@ mod tests {
         let layout = commands_layout(&v, BIG.into());
         let field = layout.rows[0].field;
         let at = |y: i32| Point::from((field.loc.x as f64 + 5.0, (field.loc.y + y) as f64));
-        let (first, base) = commands_field_at(&v, BIG.into(), 1.0, at(5), false).unwrap();
+        let (first, base) =
+            commands_field_at(&v, &commands_layout(&v, BIG.into()), 1.0, at(5), false).unwrap();
         assert_eq!((first.line.as_str(), base), ("abc", 0));
-        let (second, base) =
-            commands_field_at(&v, BIG.into(), 1.0, at(line_h() + 5), false).unwrap();
+        let (second, base) = commands_field_at(
+            &v,
+            &commands_layout(&v, BIG.into()),
+            1.0,
+            at(line_h() + 5),
+            false,
+        )
+        .unwrap();
         assert_eq!((second.line.as_str(), base), ("def", 4));
         // Off the field it counts only when dragging from it, then on the
         // nearest line.
         let below = at(field.size.h + 40);
-        assert!(commands_field_at(&v, BIG.into(), 1.0, below, false).is_none());
-        let (held, base) = commands_field_at(&v, BIG.into(), 1.0, below, true).unwrap();
+        assert!(
+            commands_field_at(&v, &commands_layout(&v, BIG.into()), 1.0, below, false).is_none()
+        );
+        let (held, base) =
+            commands_field_at(&v, &commands_layout(&v, BIG.into()), 1.0, below, true).unwrap();
         assert_eq!((held.line.as_str(), base), ("def", 4));
     }
 

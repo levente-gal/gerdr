@@ -537,39 +537,43 @@ impl Chrome {
                     let quit = view.quit.take().map(|quit| {
                         let layout = quit_layout(output, quit.rows.len(), quit.switch_to.is_some());
                         let (loc, size) = shadowed(layout.panel);
+                        drawn.quit = Some(layout);
                         ((quit, output, theme, scale), loc, size)
                     });
-                    let part = self.quit.part(quit, now, true, |(quit, output, ..)| {
-                        painter.quit_dialog(quit, *output, scale, theme.palette())
+                    let layout = drawn.quit.as_ref();
+                    let part = self.quit.part(quit, now, true, |(quit, ..)| {
+                        let layout = layout.expect("laid out with its view");
+                        painter.quit_dialog_in(quit, layout, scale, theme.palette())
                     });
                     parts.extend(scrimmed(part, output, theme.palette()));
                 }
                 // The other dialogs cover all but the quit dialog.
                 Kind::Restart => {
                     let restart = view.restart.take().map(|restart| {
-                        let (loc, size) = shadowed(
-                            restart_layout(output, restart.rows.len(), restart.action).panel,
-                        );
+                        let layout = restart_layout(output, restart.rows.len(), restart.action);
+                        let (loc, size) = shadowed(layout.panel);
+                        drawn.restart = Some(layout);
                         ((restart, output, theme, scale), loc, size)
                     });
-                    let part = self
-                        .restart
-                        .part(restart, now, true, |(restart, output, ..)| {
-                            painter.restart_dialog(restart, *output, scale, theme.palette())
-                        });
+                    let layout = drawn.restart.as_ref();
+                    let part = self.restart.part(restart, now, true, |(restart, ..)| {
+                        let layout = layout.expect("laid out with its view");
+                        painter.restart_dialog_in(restart, layout, scale, theme.palette())
+                    });
                     parts.extend(scrimmed(part, output, theme.palette()));
                 }
                 Kind::Checkout => {
                     let checkout = view.checkout.take().map(|checkout| {
-                        let (loc, size) =
-                            shadowed(checkout_layout(output, checkout.rows.len()).panel);
+                        let layout = checkout_layout(output, checkout.rows.len());
+                        let (loc, size) = shadowed(layout.panel);
+                        drawn.checkout = Some(layout);
                         ((checkout, output, theme, scale), loc, size)
                     });
-                    let part = self
-                        .checkout
-                        .part(checkout, now, true, |(checkout, output, ..)| {
-                            painter.checkout_dialog(checkout, *output, scale, theme.palette())
-                        });
+                    let layout = drawn.checkout.as_ref();
+                    let part = self.checkout.part(checkout, now, true, |(checkout, ..)| {
+                        let layout = layout.expect("laid out with its view");
+                        painter.checkout_dialog_in(checkout, layout, scale, theme.palette())
+                    });
                     parts.extend(scrimmed(part, output, theme.palette()));
                 }
                 Kind::NewFeature => {
@@ -577,53 +581,71 @@ impl Chrome {
                         let layout =
                             new_feature_layout(output, v.slots, v.error.is_some(), &v.reviewers);
                         let (loc, size) = shadowed(layout.panel);
+                        drawn.new_feature = Some(layout);
                         ((v, output, theme, scale), loc, size)
                     });
-                    let part = self.new_feature.part(dialog, now, true, |(v, output, ..)| {
-                        painter.new_feature_dialog(v, *output, scale, theme.palette())
+                    let layout = drawn.new_feature.as_ref();
+                    let part = self.new_feature.part(dialog, now, true, |(v, ..)| {
+                        let layout = layout.expect("laid out with its view");
+                        painter.new_feature_dialog_in(v, layout, scale, theme.palette())
                     });
                     parts.extend(scrimmed(part, output, theme.palette()));
                 }
                 Kind::FindingDialog => {
                     let dialog = view.finding_dialog.take().map(|v| {
-                        let (loc, size) = shadowed(finding_dialog_layout(&v, output).panel);
+                        let layout = finding_dialog_layout(&v, output);
+                        let (loc, size) = shadowed(layout.panel);
+                        drawn.finding_dialog = Some(layout);
                         ((v, output, theme, scale), loc, size)
                     });
+                    let layout = drawn.finding_dialog.as_ref();
                     let part = self
                         .finding_dialog
                         .part(dialog, now, true, |(v, output, ..)| {
-                            painter.finding_dialog(v, *output, scale, theme.palette())
+                            let layout = layout.expect("laid out with its view");
+                            painter.finding_dialog_in(v, *output, layout, scale, theme.palette())
                         });
                     parts.extend(scrimmed(part, output, theme.palette()));
                 }
                 Kind::GitIdentity => {
                     let dialog = view.identity.take().map(|v| {
-                        let (loc, size) =
-                            shadowed(identity_layout(output, v.error.is_some()).panel);
+                        let layout = identity_layout(output, v.error.is_some());
+                        let (loc, size) = shadowed(layout.panel);
+                        drawn.identity = Some(layout);
                         ((v, output, theme, scale), loc, size)
                     });
-                    let part = self.identity.part(dialog, now, true, |(v, output, ..)| {
-                        painter.identity_dialog(v, *output, scale, theme.palette())
+                    let layout = drawn.identity.as_ref();
+                    let part = self.identity.part(dialog, now, true, |(v, ..)| {
+                        let layout = layout.expect("laid out with its view");
+                        painter.identity_dialog_in(v, layout, scale, theme.palette())
                     });
                     parts.extend(scrimmed(part, output, theme.palette()));
                 }
                 Kind::ConnectMachine => {
                     let dialog = view.machine.take().map(|v| {
-                        let (loc, size) = shadowed(machine_layout(&v, output).panel);
+                        let layout = machine_layout(&v, output);
+                        let (loc, size) = shadowed(layout.panel);
+                        drawn.machine = Some(layout);
                         ((v, output, theme, scale), loc, size)
                     });
-                    let part = self.machine.part(dialog, now, true, |(v, output, ..)| {
-                        painter.machine_dialog(v, *output, scale, theme.palette())
+                    let layout = drawn.machine.as_ref();
+                    let part = self.machine.part(dialog, now, true, |(v, ..)| {
+                        let layout = layout.expect("laid out with its view");
+                        painter.machine_dialog_in(v, layout, scale, theme.palette())
                     });
                     parts.extend(scrimmed(part, output, theme.palette()));
                 }
                 Kind::ProjectCommands => {
                     let dialog = view.commands.take().map(|v| {
-                        let (loc, size) = shadowed(commands_layout(&v, output).panel);
+                        let layout = commands_layout(&v, output);
+                        let (loc, size) = shadowed(layout.panel);
+                        drawn.commands = Some(layout);
                         ((v, output, theme, scale), loc, size)
                     });
-                    let part = self.commands.part(dialog, now, true, |(v, output, ..)| {
-                        painter.commands_dialog(v, *output, scale, theme.palette())
+                    let layout = drawn.commands.as_ref();
+                    let part = self.commands.part(dialog, now, true, |(v, ..)| {
+                        let layout = layout.expect("laid out with its view");
+                        painter.commands_dialog_in(v, layout, scale, theme.palette())
                     });
                     parts.extend(scrimmed(part, output, theme.palette()));
                 }
@@ -631,24 +653,37 @@ impl Chrome {
                     let confirm = view.confirm.take().map(|confirm| {
                         let lines = confirm_body_lines(&confirm.body, output);
                         let labels = confirm.labels();
-                        let (loc, size) =
-                            shadowed(confirm_lines_layout(output, &labels, lines).panel);
+                        let layout = confirm_lines_layout(output, &labels, lines);
+                        let (loc, size) = shadowed(layout.panel);
+                        drawn.confirm = Some(layout);
                         ((confirm, output, theme, scale), loc, size)
                     });
+                    let layout = drawn.confirm.as_ref();
                     let part = self
                         .confirm
                         .part(confirm, now, true, |(confirm, output, ..)| {
-                            painter.confirm_dialog(confirm, *output, scale, theme.palette())
+                            let layout = layout.expect("laid out with its view");
+                            painter.confirm_dialog_in(
+                                confirm,
+                                *output,
+                                layout,
+                                scale,
+                                theme.palette(),
+                            )
                         });
                     parts.extend(scrimmed(part, output, theme.palette()));
                 }
                 Kind::ShotViewer => {
                     let viewer = view.shot_viewer.take().map(|v| {
-                        let (loc, size) = shadowed(shot_viewer_layout(&v, output).panel);
+                        let layout = shot_viewer_layout(&v, output);
+                        let (loc, size) = shadowed(layout.panel);
+                        drawn.shot_viewer = Some(layout);
                         ((v, output, theme, scale), loc, size)
                     });
-                    let part = self.shot_viewer.part(viewer, now, true, |(v, output, ..)| {
-                        painter.shot_viewer(v, *output, scale, theme.palette())
+                    let layout = drawn.shot_viewer.as_ref();
+                    let part = self.shot_viewer.part(viewer, now, true, |(v, ..)| {
+                        let layout = layout.expect("laid out with its view");
+                        painter.shot_viewer_in(v, layout, scale, theme.palette())
                     });
                     parts.extend(scrimmed(part, output, theme.palette()));
                 }

@@ -218,21 +218,27 @@ impl RestartDialog {
         self.cursor = self.cursor.clamp(self.top, self.top + fit.max(1) - 1);
     }
 
-    /// The dialog laid out on an output of `size`.
+    /// The dialog laid out on an output of `size`: for how many rows fit,
+    /// which keys and the wheel decide before a frame.
     fn layout(&self, size: Size<i32, Logical>) -> chrome::RestartLayout {
         chrome::restart_layout(size, self.rows.len(), self.asks.action())
     }
 
-    /// How many rows the dialog shows at once on an output of `size`.
+    /// How many rows the dialog shows at once on an output of `size`
+    /// (laid out: it decides the next frame's rows).
     fn fit(&self, size: Size<i32, Logical>) -> usize {
         self.layout(size).rows.len()
     }
 
-    /// A left click at `pos` on an output of `size`: off the dialog it
-    /// cancels, on a button presses it, on a row checks or unchecks it.
-    fn click(&mut self, size: Size<i32, Logical>, pos: Point<f64, Logical>) -> Option<Outcome> {
-        let layout = self.layout(size);
-        match restart_hit(&layout, self.top, pos) {
+    /// A left click at `pos` on the dialog drawn as `layout`: off the
+    /// dialog it cancels, on a button presses it, on a row checks or
+    /// unchecks it.
+    fn click(
+        &mut self,
+        layout: &chrome::RestartLayout,
+        pos: Point<f64, Logical>,
+    ) -> Option<Outcome> {
+        match restart_hit(layout, self.top, pos) {
             Some(RestartHit::Button(button)) => Some(self.press(button)),
             Some(RestartHit::Row(row)) => {
                 self.cursor = row;
@@ -244,15 +250,9 @@ impl RestartDialog {
         }
     }
 
-    /// The pointer moved to `pos`, on an output of `size`.
-    fn hover_at(&mut self, size: Size<i32, Logical>, pos: Point<f64, Logical>) {
-        self.hover = restart_hit(&self.layout(size), self.top, pos);
-    }
-
-    /// What the pointer can press, on an output of `size`.
-    fn controls(&self, size: Size<i32, Logical>) -> Vec<chrome::Rect> {
-        let layout = self.layout(size);
-        layout.rows.into_iter().chain(layout.buttons).collect()
+    /// The pointer moved to `pos`, on the dialog drawn as `layout`.
+    fn hover_at(&mut self, layout: &chrome::RestartLayout, pos: Point<f64, Logical>) {
+        self.hover = restart_hit(layout, self.top, pos);
     }
 }
 
@@ -446,11 +446,15 @@ impl Gerdr {
 
     /// A left click while the restart dialog is open; `false` if it isn't.
     pub fn restart_click(&mut self, pos: Point<f64, Logical>) -> bool {
-        let size = self.output_size();
+        let layout = self.restart_drawn().cloned();
         let Some(dialog) = self.overlays.restart.as_mut() else {
             return false;
         };
-        if let Some(outcome) = dialog.click(size, pos) {
+        // Not drawn yet: nothing to press.
+        let Some(layout) = layout else {
+            return true;
+        };
+        if let Some(outcome) = dialog.click(&layout, pos) {
             self.apply_restart(outcome);
         }
         true
@@ -458,19 +462,18 @@ impl Gerdr {
 
     /// The pointer moved while the restart dialog is open.
     pub fn restart_hover(&mut self, pos: Point<f64, Logical>) {
-        let size = self.output_size();
+        let Some(layout) = self.restart_drawn().cloned() else {
+            return;
+        };
         if let Some(dialog) = self.overlays.restart.as_mut() {
-            dialog.hover_at(size, pos);
+            dialog.hover_at(&layout, pos);
         }
     }
 
-    /// The controls of the restart dialog, while it is open: what the
-    /// pointer can press.
-    pub fn restart_controls(&self) -> Vec<chrome::Rect> {
-        let Some(dialog) = &self.overlays.restart else {
-            return Vec::new();
-        };
-        dialog.controls(self.output_size())
+    /// The restart dialog as the last frame drew it, while it is open.
+    fn restart_drawn(&self) -> Option<&chrome::RestartLayout> {
+        let drawn = self.chrome.drawn().restart.as_ref();
+        drawn.filter(|_| self.overlays.restart.is_some())
     }
 
     pub fn restart_view(&self) -> Option<RestartView> {
@@ -556,7 +559,7 @@ impl crate::overlay::Popup for RestartPopup {
     }
 
     fn panel(&self, g: &Gerdr) -> Option<chrome::Rect> {
-        Some(g.overlays.restart.as_ref()?.layout(g.output_size()).panel)
+        Some(g.restart_drawn()?.panel)
     }
 
     fn press(&self, g: &mut Gerdr, pos: Point<f64, Logical>, _button: u32) {
@@ -564,9 +567,10 @@ impl crate::overlay::Popup for RestartPopup {
     }
 
     fn control_at(&self, g: &Gerdr, pos: Point<f64, Logical>) -> bool {
-        g.restart_controls()
-            .iter()
-            .any(|r| r.to_f64().contains(pos))
+        let Some(layout) = g.restart_drawn() else {
+            return false;
+        };
+        (layout.rows.iter().chain(&layout.buttons)).any(|r| r.to_f64().contains(pos))
     }
 
     fn hover(
@@ -580,12 +584,10 @@ impl crate::overlay::Popup for RestartPopup {
 
     /// Its commands move by whole rows.
     fn scroll(&self, g: &mut Gerdr, motion: Option<crate::ui::scroll::Motion>) {
-        let (Some(motion), Some(dialog)) = (motion, &g.overlays.restart) else {
+        let Some(motion) = motion else {
             return;
         };
-        let layout =
-            chrome::restart_layout(g.output_size(), dialog.rows.len(), dialog.asks.action());
-        let rows = g.motion_rows(motion, crate::overlay::row_pitch(&layout.rows));
+        let rows = g.motion_rows(motion, chrome::restart_row_pitch());
         if rows != 0 {
             g.restart_scroll(rows);
         }
@@ -737,15 +739,15 @@ mod tests {
         let size = Size::from((1600, 1000));
         let mut d = dialog(3);
         assert_eq!(d.fit(size), 3);
-        assert_eq!(d.click(size, (1.0, 1.0).into()), Some(Outcome::Cancel));
-        let controls = d.controls(size);
-        assert_eq!(controls.len(), 3 + 2);
-        let row = controls[1].to_f64();
+        let layout = d.layout(size);
+        assert_eq!(d.click(&layout, (1.0, 1.0).into()), Some(Outcome::Cancel));
+        assert_eq!((layout.rows.len(), layout.buttons.len()), (3, 2));
+        let row = layout.rows[1].to_f64();
         let pos = row.loc + row.size.downscale(2.0).to_point();
-        assert_eq!(d.click(size, pos), None);
+        assert_eq!(d.click(&layout, pos), None);
         assert!(!d.rows[1].checked);
         assert_eq!(d.cursor, 1);
-        d.hover_at(size, pos);
+        d.hover_at(&layout, pos);
         assert_eq!(d.hover, Some(RestartHit::Row(1)));
     }
 }

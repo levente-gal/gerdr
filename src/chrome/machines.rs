@@ -154,17 +154,12 @@ impl MachineLayout {
     }
 }
 
-/// The dialog's field with the keyboard, as the caret and the pointer care;
-/// none while it connects.
-pub fn machine_field(
-    view: &MachineView,
-    size: Size<i32, Logical>,
-    scale: f64,
-) -> Option<FieldSpot> {
+/// The dialog's field with the keyboard, laid out as `layout`, as the
+/// caret and the pointer care; none while it connects.
+pub fn machine_field(view: &MachineView, layout: &MachineLayout, scale: f64) -> Option<FieldSpot> {
     if view.busy {
         return None;
     }
-    let layout = machine_layout(view, size);
     let (area, line) = match view.focus {
         MachineFocus::Target => (layout.target, &view.target),
         MachineFocus::Name => (layout.name, &view.name),
@@ -180,6 +175,7 @@ pub fn machine_field(
 impl Painter {
     /// The dialog for an output of `size`, inside a margin of `SHADOW`
     /// holding its drop shadow.
+    #[cfg(test)]
     pub(super) fn machine_dialog(
         &self,
         view: &MachineView,
@@ -188,6 +184,17 @@ impl Painter {
         p: &Palette,
     ) -> MemoryRenderBuffer {
         let layout = machine_layout(view, size);
+        self.machine_dialog_in(view, &layout, scale, p)
+    }
+
+    /// The same, laid out as `layout`.
+    pub(super) fn machine_dialog_in(
+        &self,
+        view: &MachineView,
+        layout: &MachineLayout,
+        scale: f64,
+        p: &Palette,
+    ) -> MemoryRenderBuffer {
         let panel = layout.panel;
         let mut c = self.popup(panel.size, POPUP_RADIUS, scale, p);
         let shift = |r: Rect| {

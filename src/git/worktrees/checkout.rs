@@ -226,21 +226,22 @@ impl Gerdr {
         self.checkout_worktree_at(&dialog.worktree, dialog.main_name, files);
     }
 
-    /// Where the checkout dialog's parts go, as it asks now.
-    fn checkout_layout(&self) -> Option<chrome::CheckoutLayout> {
-        let rows = self.overlays.checkout.as_ref()?.files.len();
-        Some(chrome::checkout_layout(self.output_size(), rows))
+    /// The checkout dialog as the last frame drew it, while it is open.
+    fn checkout_drawn(&self) -> Option<&chrome::CheckoutLayout> {
+        let drawn = self.chrome.drawn().checkout.as_ref();
+        drawn.filter(|_| self.overlays.checkout.is_some())
     }
 
     /// A left click while the checkout dialog is open; `false` if it isn't.
     pub fn checkout_click(&mut self, pos: Point<f64, Logical>) -> bool {
-        let Some(layout) = self.checkout_layout() else {
-            return false;
-        };
         let Some(dialog) = self.overlays.checkout.as_ref() else {
             return false;
         };
-        if let Some(outcome) = dialog.click(&layout, pos) {
+        // Not drawn yet: nothing to press.
+        let Some(layout) = self.checkout_drawn() else {
+            return true;
+        };
+        if let Some(outcome) = dialog.click(layout, pos) {
             self.apply_checkout(outcome);
         }
         true
@@ -248,19 +249,12 @@ impl Gerdr {
 
     /// The pointer moved while the checkout dialog is open.
     pub fn checkout_hover(&mut self, pos: Point<f64, Logical>) {
-        let Some(layout) = self.checkout_layout() else {
-            return;
-        };
+        let hit = self
+            .checkout_drawn()
+            .and_then(|layout| checkout_hit(layout, pos));
         if let Some(dialog) = self.overlays.checkout.as_mut() {
-            dialog.hover = checkout_hit(&layout, pos);
+            dialog.hover = hit;
         }
-    }
-
-    /// The controls of the checkout dialog, while it is open: what the
-    /// pointer can press.
-    pub fn checkout_controls(&self) -> Vec<chrome::Rect> {
-        self.checkout_layout()
-            .map_or_else(Vec::new, |layout| layout.buttons)
     }
 
     pub fn checkout_view(&self) -> Option<CheckoutView> {
@@ -287,7 +281,7 @@ impl crate::overlay::Popup for CheckoutPopup {
     }
 
     fn panel(&self, g: &Gerdr) -> Option<chrome::Rect> {
-        Some(g.checkout_layout()?.panel)
+        Some(g.checkout_drawn()?.panel)
     }
 
     fn press(&self, g: &mut Gerdr, pos: Point<f64, Logical>, _button: u32) {
@@ -295,9 +289,8 @@ impl crate::overlay::Popup for CheckoutPopup {
     }
 
     fn control_at(&self, g: &Gerdr, pos: Point<f64, Logical>) -> bool {
-        g.checkout_controls()
-            .iter()
-            .any(|r| r.to_f64().contains(pos))
+        g.checkout_drawn()
+            .is_some_and(|layout| checkout_hit(layout, pos).is_some())
     }
 
     fn hover(

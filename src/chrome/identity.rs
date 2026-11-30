@@ -196,14 +196,13 @@ impl IdentityLayout {
     }
 }
 
-/// The dialog's field with the keyboard, as the caret and the pointer
-/// care; none while the scope has it.
+/// The dialog's field with the keyboard, laid out as `layout`, as the
+/// caret and the pointer care; none while the scope has it.
 pub fn identity_field(
     view: &IdentityView,
-    size: Size<i32, Logical>,
+    layout: &IdentityLayout,
     scale: f64,
 ) -> Option<FieldSpot> {
-    let layout = identity_layout(size, view.error.is_some());
     let (area, line) = match view.focus {
         IdentityFocus::Name => (layout.name, &view.name),
         IdentityFocus::Email => (layout.email, &view.email),
@@ -221,6 +220,7 @@ impl Painter {
     /// The git identity dialog for an output of `size`, inside a margin
     /// of `SHADOW` holding its drop shadow: what it is for, the name and
     /// email fields, the scope, Cancel and Save and retry.
+    #[cfg(test)]
     pub(super) fn identity_dialog(
         &self,
         view: &IdentityView,
@@ -229,6 +229,17 @@ impl Painter {
         p: &Palette,
     ) -> MemoryRenderBuffer {
         let layout = identity_layout(size, view.error.is_some());
+        self.identity_dialog_in(view, &layout, scale, p)
+    }
+
+    /// The same, laid out as `layout`.
+    pub(super) fn identity_dialog_in(
+        &self,
+        view: &IdentityView,
+        layout: &IdentityLayout,
+        scale: f64,
+        p: &Palette,
+    ) -> MemoryRenderBuffer {
         let panel = layout.panel;
         let mut c = self.popup(panel.size, POPUP_RADIUS, scale, p);
         let shift = |r: Rect| {

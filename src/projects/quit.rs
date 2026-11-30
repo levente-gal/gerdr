@@ -366,9 +366,13 @@ impl Gerdr {
 
     /// A left click while the quit dialog is open; `false` if it isn't.
     pub fn quit_click(&mut self, pos: Point<f64, Logical>) -> bool {
-        let layout = self.quit_layout();
+        let layout = self.quit_drawn().cloned();
         let Some(dialog) = self.overlays.quit.as_mut() else {
             return false;
+        };
+        // Not drawn yet: nothing to press.
+        let Some(layout) = layout else {
+            return true;
         };
         let outcome = match quit_hit(&layout, pos) {
             Some(QuitHit::Button(button)) => Some(dialog.press(button)),
@@ -389,21 +393,17 @@ impl Gerdr {
         true
     }
 
-    /// Where the quit dialog's parts go, as it asks now.
-    pub fn quit_layout(&self) -> chrome::QuitLayout {
-        let (rows, switching) = self
-            .overlays
-            .quit
-            .as_ref()
-            .map_or((0, false), |d| (d.rows().len(), d.switch.is_some()));
-        chrome::quit_layout(self.output_size(), rows, switching)
+    /// The quit dialog as the last frame drew it, while it is open.
+    fn quit_drawn(&self) -> Option<&chrome::QuitLayout> {
+        let drawn = self.chrome.drawn().quit.as_ref();
+        drawn.filter(|_| self.overlays.quit.is_some())
     }
 
     /// The pointer moved while the quit dialog is open.
     pub fn quit_hover(&mut self, pos: Point<f64, Logical>) {
-        let layout = self.quit_layout();
+        let hit = self.quit_drawn().and_then(|layout| quit_hit(layout, pos));
         if let Some(dialog) = self.overlays.quit.as_mut() {
-            dialog.hover = quit_hit(&layout, pos);
+            dialog.hover = hit;
         }
     }
 
@@ -480,7 +480,7 @@ impl crate::overlay::Popup for QuitPopup {
         if dialog.switch.as_ref().is_some_and(|s| s.created) {
             return None;
         }
-        Some(g.quit_layout().panel)
+        Some(g.quit_drawn()?.panel)
     }
 
     fn press(&self, g: &mut crate::Gerdr, pos: Point<f64, Logical>, _button: u32) {
@@ -488,7 +488,9 @@ impl crate::overlay::Popup for QuitPopup {
     }
 
     fn control_at(&self, g: &crate::Gerdr, pos: Point<f64, Logical>) -> bool {
-        let quit = g.quit_layout();
+        let Some(quit) = g.quit_drawn() else {
+            return false;
+        };
         (quit.buttons.iter().chain(&quit.rows)).any(|r| r.to_f64().contains(pos))
     }
 

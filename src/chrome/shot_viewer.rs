@@ -149,6 +149,7 @@ pub fn shot_viewer_hit(
 impl Painter {
     /// The screenshot viewer for an output of `size`, inside a margin of
     /// `SHADOW` holding its drop shadow.
+    #[cfg(test)]
     pub(super) fn shot_viewer(
         &self,
         view: &ShotViewerView,
@@ -157,6 +158,17 @@ impl Painter {
         p: &Palette,
     ) -> MemoryRenderBuffer {
         let layout = shot_viewer_layout(view, size);
+        self.shot_viewer_in(view, &layout, scale, p)
+    }
+
+    /// The same, laid out as `layout`.
+    pub(super) fn shot_viewer_in(
+        &self,
+        view: &ShotViewerView,
+        layout: &ShotViewerLayout,
+        scale: f64,
+        p: &Palette,
+    ) -> MemoryRenderBuffer {
         let panel = layout.panel;
         let mut c = self.popup(panel.size, POPUP_RADIUS, scale, p);
         // Rects relative to the buffer, which starts `SHADOW` before the panel.

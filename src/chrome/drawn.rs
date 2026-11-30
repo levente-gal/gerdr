@@ -17,7 +17,17 @@ pub struct Drawn {
     /// need it), and its layout in the tab's area.
     pub features: Option<(FeatureTabView, FeatureTabLayout)>,
     // ---- A: the dialogs
-
+    pub quit: Option<QuitLayout>,
+    pub restart: Option<RestartLayout>,
+    pub checkout: Option<CheckoutLayout>,
+    pub confirm: Option<ConfirmLayout>,
+    pub new_feature: Option<NewFeatureLayout>,
+    pub finding_dialog: Option<FindingDialogLayout>,
+    pub identity: Option<IdentityLayout>,
+    /// The one-machine dialog.
+    pub machine: Option<MachineLayout>,
+    pub commands: Option<CommandsLayout>,
+    pub shot_viewer: Option<ShotViewerLayout>,
     // ---- end A
 
     // ---- B: the panels, the footer and the tasks

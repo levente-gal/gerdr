@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 
 use smithay::{
     input::keyboard::{Keysym, ModifiersState},
-    utils::{Logical, Point, Size},
+    utils::{Logical, Point},
 };
 
 use crate::{
@@ -158,17 +158,16 @@ impl IdentityDialog {
         None
     }
 
-    /// What a left click at `pos` asks, on an output of `size`: nothing
-    /// while it is being saved.
+    /// What a left click at `pos` asks, on the dialog drawn as `layout`:
+    /// nothing while it is being saved.
     fn click(
         &mut self,
-        size: Size<i32, Logical>,
+        layout: &chrome::IdentityLayout,
         pos: Point<f64, Logical>,
     ) -> Option<IdentityOutcome> {
         if self.saving {
             return None;
         }
-        let layout = chrome::identity_layout(size, self.error.is_some());
         match layout.hit(pos) {
             Some(IdentityHit::Button(IDENTITY_SAVE)) => self.save(),
             Some(IdentityHit::Button(_)) => Some(IdentityOutcome::Cancel),
@@ -386,30 +385,29 @@ impl Gerdr {
 
     /// A left click while the dialog is open.
     pub fn identity_click(&mut self, pos: Point<f64, Logical>) {
-        let size = self.output_size();
+        let Some(layout) = self.identity_drawn().cloned() else {
+            return;
+        };
         let Some(dialog) = self.repos.identity.as_mut() else {
             return;
         };
-        if let Some(outcome) = dialog.click(size, pos) {
+        if let Some(outcome) = dialog.click(&layout, pos) {
             self.apply_identity(outcome);
         }
     }
 
     /// The pointer moved while the dialog is open.
     pub fn identity_hover(&mut self, pos: Point<f64, Logical>) {
-        let size = self.output_size();
+        let hit = self.identity_drawn().and_then(|layout| layout.hit(pos));
         if let Some(dialog) = self.repos.identity.as_mut() {
-            let layout = chrome::identity_layout(size, dialog.error.is_some());
-            dialog.hover = layout.hit(pos);
+            dialog.hover = hit;
         }
     }
 
-    /// What the pointer can press in the dialog.
-    pub fn identity_controls(&self) -> Vec<chrome::Rect> {
-        let Some(dialog) = &self.repos.identity else {
-            return Vec::new();
-        };
-        chrome::identity_layout(self.output_size(), dialog.error.is_some()).controls()
+    /// The dialog as the last frame drew it, while it is open.
+    fn identity_drawn(&self) -> Option<&chrome::IdentityLayout> {
+        let drawn = self.chrome.drawn().identity.as_ref();
+        drawn.filter(|_| self.repos.identity.is_some())
     }
 
     /// The dialog's focused field, for the pointer and pastes.
@@ -435,8 +433,7 @@ impl crate::overlay::Popup for IdentityPopup {
     }
 
     fn panel(&self, g: &Gerdr) -> Option<chrome::Rect> {
-        let dialog = g.repos.identity.as_ref()?;
-        Some(chrome::identity_layout(g.output_size(), dialog.error.is_some()).panel)
+        Some(g.identity_drawn()?.panel)
     }
 
     fn press(&self, g: &mut Gerdr, pos: Point<f64, Logical>, _button: u32) {
@@ -444,9 +441,7 @@ impl crate::overlay::Popup for IdentityPopup {
     }
 
     fn control_at(&self, g: &Gerdr, pos: Point<f64, Logical>) -> bool {
-        g.identity_controls()
-            .iter()
-            .any(|r| r.to_f64().contains(pos))
+        (g.identity_drawn()).is_some_and(|l| l.controls().iter().any(|r| r.to_f64().contains(pos)))
     }
 
     fn hover(
@@ -474,7 +469,7 @@ impl crate::overlay::Popup for IdentityPopup {
     }
 
     fn field_spot(&self, g: &Gerdr) -> Option<chrome::FieldSpot> {
-        chrome::identity_field(&g.identity_view()?, g.output_size(), g.scale())
+        chrome::identity_field(&g.identity_view()?, g.identity_drawn()?, g.scale())
     }
 
     fn field_mut<'g>(&self, g: &'g mut Gerdr) -> Option<&'g mut TextField> {
@@ -565,19 +560,19 @@ mod tests {
 
     #[test]
     fn a_click_focuses_a_field_switches_the_scope_or_presses_a_button() {
-        let size = Size::from((1600, 1000));
+        let size = smithay::utils::Size::from((1600, 1000));
         let layout = chrome::identity_layout(size, false);
         let at = |r: chrome::Rect| Point::from(((r.loc.x + 1) as f64, (r.loc.y + 1) as f64));
         let mut d = dialog();
-        assert_eq!(d.click(size, at(layout.email)), None);
+        assert_eq!(d.click(&layout, at(layout.email)), None);
         assert_eq!(d.focus, IdentityFocus::Email);
-        assert_eq!(d.click(size, at(layout.scope[1])), None);
+        assert_eq!(d.click(&layout, at(layout.scope[1])), None);
         assert_eq!((d.focus, d.global), (IdentityFocus::Scope, false));
-        assert_eq!(d.click(size, Point::from((0.0, 0.0))), None);
+        assert_eq!(d.click(&layout, Point::from((0.0, 0.0))), None);
         let cancel = layout.buttons[1 - IDENTITY_SAVE];
-        assert_eq!(d.click(size, at(cancel)), Some(IdentityOutcome::Cancel));
+        assert_eq!(d.click(&layout, at(cancel)), Some(IdentityOutcome::Cancel));
         d.saving = true;
-        assert_eq!(d.click(size, at(cancel)), None);
+        assert_eq!(d.click(&layout, at(cancel)), None);
     }
 
     #[test]

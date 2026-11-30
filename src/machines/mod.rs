@@ -1764,11 +1764,12 @@ impl Gerdr {
 
     /// A left click while the dialog is open.
     pub fn machine_click(&mut self, pos: Point<f64, Logical>) {
-        let size = self.output_size();
+        let Some(layout) = self.machine_drawn().cloned() else {
+            return;
+        };
         let Some(dialog) = self.machines.dialog.as_mut() else {
             return;
         };
-        let layout = chrome::machine_layout(&dialog.view(), size);
         let busy = dialog.attempt.is_some();
         let outcome = match layout.hit(pos) {
             Some(MachineHit::Button(i)) => match dialog.buttons().get(i) {
@@ -1795,20 +1796,16 @@ impl Gerdr {
     }
 
     pub fn machine_hover(&mut self, pos: Point<f64, Logical>) {
-        let size = self.output_size();
+        let hit = self.machine_drawn().and_then(|layout| layout.hit(pos));
         if let Some(dialog) = self.machines.dialog.as_mut() {
-            dialog.hover = chrome::machine_layout(&dialog.view(), size).hit(pos);
+            dialog.hover = hit;
         }
     }
 
-    /// What the pointer can press in the dialog.
-    pub fn machine_controls(&self) -> Vec<chrome::Rect> {
-        self.machines
-            .dialog
-            .as_ref()
-            .map_or_else(Vec::new, |dialog| {
-                chrome::machine_layout(&dialog.view(), self.output_size()).buttons
-            })
+    /// The one-machine dialog as the last frame drew it, while it is open.
+    fn machine_drawn(&self) -> Option<&chrome::MachineLayout> {
+        let drawn = self.chrome.drawn().machine.as_ref();
+        drawn.filter(|_| self.machines.dialog.is_some())
     }
 
     /// The dialog's focused field, for the pointer and pastes; none while it
@@ -2034,7 +2031,7 @@ impl crate::overlay::Popup for ConnectPopup {
     }
 
     fn panel(&self, g: &Gerdr) -> Option<chrome::Rect> {
-        Some(chrome::machine_layout(&g.machine_view()?, g.output_size()).panel)
+        Some(g.machine_drawn()?.panel)
     }
 
     fn press(&self, g: &mut Gerdr, pos: Point<f64, Logical>, _button: u32) {
@@ -2042,9 +2039,7 @@ impl crate::overlay::Popup for ConnectPopup {
     }
 
     fn control_at(&self, g: &Gerdr, pos: Point<f64, Logical>) -> bool {
-        g.machine_controls()
-            .iter()
-            .any(|r| r.to_f64().contains(pos))
+        (g.machine_drawn()).is_some_and(|l| l.buttons.iter().any(|r| r.to_f64().contains(pos)))
     }
 
     fn hover(
@@ -2072,7 +2067,7 @@ impl crate::overlay::Popup for ConnectPopup {
     }
 
     fn field_spot(&self, g: &Gerdr) -> Option<chrome::FieldSpot> {
-        chrome::machine_field(&g.machine_view()?, g.output_size(), g.scale())
+        chrome::machine_field(&g.machine_view()?, g.machine_drawn()?, g.scale())
     }
 
     fn field_mut<'g>(&self, g: &'g mut Gerdr) -> Option<&'g mut TextField> {

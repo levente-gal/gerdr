@@ -679,7 +679,8 @@ impl CommandsDialog {
         None
     }
 
-    /// Bring what has the keyboard into the list's view.
+    /// Bring what has the keyboard into the list's view (laid out: it
+    /// decides the next frame's scroll).
     fn follow(&mut self, size: Size<i32, Logical>) {
         let view = self.view();
         let layout = chrome::commands_layout(&view, size);
@@ -694,7 +695,8 @@ impl CommandsDialog {
         self.down = self.down.clamp(0, layout.most_down());
     }
 
-    /// Move the list `by`, in logical pixels.
+    /// Move the list `by`, in logical pixels (laid out: for the next
+    /// frame's scroll bounds).
     fn scroll(&mut self, by: i32, size: Size<i32, Logical>) {
         let layout = chrome::commands_layout(&self.view(), size);
         self.down = (self.down + by).clamp(0, layout.most_down());
@@ -1261,6 +1263,7 @@ impl Gerdr {
         let size = self.output_size();
         let dialog = self.features.commands.as_mut()?;
         let bare = !(mods.ctrl || mods.alt || mods.logo || mods.shift);
+        // Laid out: a page decides the next frame's scroll.
         let page = chrome::commands_layout(&dialog.view(), size).list.size.h;
         match sym {
             Keysym::Page_Up | Keysym::KP_Page_Up if bare => dialog.scroll(-page, size),
@@ -1586,12 +1589,12 @@ impl Gerdr {
 
     /// A left click while the dialog is open.
     pub fn commands_click(&mut self, pos: Point<f64, Logical>) {
-        let size = self.output_size();
+        let Some(layout) = self.commands_drawn().cloned() else {
+            return;
+        };
         let Some(dialog) = self.features.commands.as_mut() else {
             return;
         };
-        let view = dialog.view();
-        let layout = chrome::commands_layout(&view, size);
         let shown = dialog.shown();
         match layout.hit(pos) {
             Some(CommandsHit::Button(COMMANDS_GO)) => self.apply_commands(CommandsOutcome::Go),
@@ -1621,10 +1624,9 @@ impl Gerdr {
 
     /// The pointer moved while the dialog is open.
     pub fn commands_hover(&mut self, pos: Point<f64, Logical>) {
-        let size = self.output_size();
+        let hit = self.commands_drawn().and_then(|layout| layout.hit(pos));
         if let Some(dialog) = self.features.commands.as_mut() {
-            let layout = chrome::commands_layout(&dialog.view(), size);
-            dialog.hover = layout.hit(pos);
+            dialog.hover = hit;
         }
     }
 
@@ -1637,12 +1639,11 @@ impl Gerdr {
         }
     }
 
-    /// What the pointer can press in the dialog.
-    pub fn commands_controls(&self) -> Vec<chrome::Rect> {
-        let Some(dialog) = &self.features.commands else {
-            return Vec::new();
-        };
-        chrome::commands_layout(&dialog.view(), self.output_size()).controls()
+    /// The project commands dialog as the last frame drew it, while it is
+    /// open.
+    fn commands_drawn(&self) -> Option<&chrome::CommandsLayout> {
+        let drawn = self.chrome.drawn().commands.as_ref();
+        drawn.filter(|_| self.features.commands.is_some())
     }
 
     /// The dialog's focused field, for the pointer and pastes.
@@ -2453,8 +2454,7 @@ impl crate::overlay::Popup for CommandsPopup {
     }
 
     fn panel(&self, g: &Gerdr) -> Option<chrome::Rect> {
-        let dialog = g.features.commands.as_ref()?;
-        Some(chrome::commands_layout(&dialog.view(), g.output_size()).panel)
+        Some(g.commands_drawn()?.panel)
     }
 
     fn press(&self, g: &mut Gerdr, pos: Point<f64, Logical>, _button: u32) {
@@ -2462,7 +2462,7 @@ impl crate::overlay::Popup for CommandsPopup {
     }
 
     fn control_at(&self, g: &Gerdr, pos: Point<f64, Logical>) -> bool {
-        g.commands_controls().iter().any(|r| r.to_f64().contains(pos))
+        (g.commands_drawn()).is_some_and(|l| l.controls().iter().any(|r| r.to_f64().contains(pos)))
     }
 
     fn hover(&self, g: &mut Gerdr, pos: Point<f64, Logical>) -> Option<crate::ui::tooltip::Tooltip> {
@@ -2492,7 +2492,7 @@ impl crate::overlay::Popup for CommandsPopup {
     }
 
     fn field_spot(&self, g: &Gerdr) -> Option<chrome::FieldSpot> {
-        chrome::commands_field(&g.commands_view()?, g.output_size(), g.scale())
+        chrome::commands_field(&g.commands_view()?, g.commands_drawn()?, g.scale())
     }
 
     fn field_mut<'g>(&self, g: &'g mut Gerdr) -> Option<&'g mut TextField> {
@@ -2505,7 +2505,12 @@ impl crate::overlay::Popup for CommandsPopup {
         pos: Point<f64, Logical>,
         held: bool,
     ) -> Option<(chrome::FieldSpot, usize)> {
-        let (size, scale) = (g.output_size(), g.scale());
-        chrome::commands_field_at(&g.commands_view()?, size, scale, pos, held)
+        chrome::commands_field_at(
+            &g.commands_view()?,
+            g.commands_drawn()?,
+            g.scale(),
+            pos,
+            held,
+        )
     }
 }

@@ -803,11 +803,12 @@ impl Gerdr {
 
     /// A left click while the dialog is open.
     pub fn finding_dialog_click(&mut self, pos: Point<f64, Logical>) {
-        let size = self.output_size();
+        let Some(layout) = self.finding_dialog_drawn().cloned() else {
+            return;
+        };
         let Some(view) = self.features.finding_dialog_view() else {
             return;
         };
-        let layout = chrome::finding_dialog_layout(&view, size);
         let shift = self.keyboard().modifier_state().shift;
         let Some(dialog) = self.features.finding_dialog.as_mut() else {
             return;
@@ -824,7 +825,7 @@ impl Gerdr {
             }
             Some(FindingDialogHit::Field(i)) => {
                 dialog.focus = i;
-                if let Some(at) = chrome::finding_field_at(&view, i, size, pos)
+                if let Some(at) = chrome::finding_field_at(&view, i, &layout, pos)
                     && let Some(field) = dialog.fields.get_mut(i)
                 {
                     field.click(at, shift, self.mouse.press_count);
@@ -845,13 +846,15 @@ impl Gerdr {
     /// keyboard: the selection reaches the char there, on its nearest row
     /// shown (held past them, `finding_dialog_past` scrolls).
     pub fn finding_dialog_drag(&mut self, pos: Point<f64, Logical>) {
-        let size = self.output_size();
-        let Some(view) = self.features.finding_dialog_view() else {
+        let (Some(view), Some(layout)) = (
+            self.features.finding_dialog_view(),
+            self.finding_dialog_drawn().cloned(),
+        ) else {
             self.mouse.field_drag = false;
             return;
         };
         let i = view.focus;
-        if let Some(at) = chrome::finding_field_at(&view, i, size, pos)
+        if let Some(at) = chrome::finding_field_at(&view, i, &layout, pos)
             && let Some(field) = self.features.finding_dialog_field_mut()
         {
             field.drag_to(at);
@@ -861,19 +864,25 @@ impl Gerdr {
     /// How far the pointer at `pos` is past the shown rows of the field
     /// with the keyboard, in logical pixels: above them negative.
     pub fn finding_dialog_edge(&self, pos: Point<f64, Logical>) -> f64 {
-        self.features.finding_dialog_view().map_or(0.0, |view| {
-            chrome::finding_field_edge(&view, view.focus, self.output_size(), pos)
-        })
+        let (Some(view), Some(layout)) = (
+            self.features.finding_dialog_view(),
+            self.finding_dialog_drawn(),
+        ) else {
+            return 0.0;
+        };
+        chrome::finding_field_edge(&view, view.focus, layout, pos)
     }
 
     /// A press in the field with the keyboard held past its shown rows:
     /// the selection goes `by` rows on (up negative), at the pointer's x.
     pub fn finding_dialog_past(&mut self, by: i64) {
-        let Some(view) = self.features.finding_dialog_view() else {
+        let (Some(view), Some(layout)) = (
+            self.features.finding_dialog_view(),
+            self.finding_dialog_drawn(),
+        ) else {
             return;
         };
-        let size = self.output_size();
-        let at = chrome::finding_field_past(&view, view.focus, size, by, self.mouse.pos.x);
+        let at = chrome::finding_field_past(&view, view.focus, layout, by, self.mouse.pos.x);
         if let (Some(at), Some(field)) = (at, self.features.finding_dialog_field_mut()) {
             field.drag_to(at);
         }
@@ -898,23 +907,18 @@ impl Gerdr {
 
     /// The pointer moved while the dialog is open.
     pub fn finding_dialog_hover(&mut self, pos: Point<f64, Logical>) {
-        let size = self.output_size();
-        let Some(view) = self.features.finding_dialog_view() else {
-            return;
-        };
-        let hit = chrome::finding_dialog_layout(&view, size).hit(pos);
+        let hit = self
+            .finding_dialog_drawn()
+            .and_then(|layout| layout.hit(pos));
         if let Some(dialog) = self.features.finding_dialog.as_mut() {
             dialog.hover = hit;
         }
     }
 
-    /// What the pointer can press in the dialog.
-    pub fn finding_dialog_controls(&self) -> Vec<chrome::Rect> {
-        self.features
-            .finding_dialog_view()
-            .map_or(Vec::new(), |view| {
-                chrome::finding_dialog_layout(&view, self.output_size()).controls()
-            })
+    /// The finding dialog as the last frame drew it, while it is open.
+    fn finding_dialog_drawn(&self) -> Option<&chrome::FindingDialogLayout> {
+        let drawn = self.chrome.drawn().finding_dialog.as_ref();
+        drawn.filter(|_| self.features.finding_dialog.is_some())
     }
 
     /// See `Features::finding_dialog_field_mut`.
@@ -941,8 +945,7 @@ impl crate::overlay::Popup for FindingPopup {
     }
 
     fn panel(&self, g: &Gerdr) -> Option<chrome::Rect> {
-        let view = g.finding_dialog_view()?;
-        Some(chrome::finding_dialog_layout(&view, g.output_size()).panel)
+        Some(g.finding_dialog_drawn()?.panel)
     }
 
     /// It places the caret in its fields itself (see `own_field`).
@@ -951,7 +954,8 @@ impl crate::overlay::Popup for FindingPopup {
     }
 
     fn control_at(&self, g: &Gerdr, pos: Point<f64, Logical>) -> bool {
-        (g.finding_dialog_controls().iter()).any(|r| r.to_f64().contains(pos))
+        (g.finding_dialog_drawn())
+            .is_some_and(|l| l.controls().iter().any(|r| r.to_f64().contains(pos)))
     }
 
     fn hover(
@@ -998,9 +1002,12 @@ impl crate::overlay::OwnField for FindingField {
         let Some(view) = g.finding_dialog_view() else {
             return false;
         };
-        let (size, pos) = (g.output_size(), g.mouse.pos);
+        let Some(layout) = g.finding_dialog_drawn().cloned() else {
+            return false;
+        };
+        let pos = g.mouse.pos;
         let by = g.motion_rows(motion, chrome::field_line() as f64);
-        let Some((i, (first, caret))) = chrome::finding_field_wheel(&view, size, pos, by) else {
+        let Some((i, (first, caret))) = chrome::finding_field_wheel(&view, &layout, pos, by) else {
             return false;
         };
         let dialog = g.features.finding_dialog.as_mut();
