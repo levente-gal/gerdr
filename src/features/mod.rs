@@ -1199,8 +1199,6 @@ pub struct FeaturePanel {
     /// Every key of the tab is listed in place of the page (F1).
     pub keys: bool,
     pub tab_hover: Option<FeatureTabHit>,
-    /// The tab as last drawn, with no hover (`tab_changed`).
-    pub drawn_view: Option<FeatureTabView>,
     /// Where the expanded repositories look (home first): the feature's
     /// project, which they offer the rest of, and those it already links,
     /// for what it holds or held of them. Read off the thread when it opens

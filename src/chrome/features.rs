@@ -1589,10 +1589,14 @@ pub struct FeatureTabLayout {
     pub matches: Vec<PageMatch>,
 }
 
-/// The note being written on a card of the tab in `frame`, where it shows,
-/// as the pointer and the selection care: `None` while it is scrolled away.
-pub fn feature_tab_field(view: &FeatureTabView, frame: Rect, scale: f64) -> Option<FieldSpot> {
-    let layout = feature_tab_layout(view, frame);
+/// The note being written on a card of the tab laid out as `layout`,
+/// where it shows, as the pointer and the selection care: `None` while it
+/// is scrolled away.
+pub fn feature_tab_field(
+    view: &FeatureTabView,
+    layout: &FeatureTabLayout,
+    scale: f64,
+) -> Option<FieldSpot> {
     // The criteria's search, while it has the keys.
     let search = (view.test_strip.as_ref()).and_then(|s| s.search.as_ref());
     if let Some(bar) = search.filter(|b| b.focused) {

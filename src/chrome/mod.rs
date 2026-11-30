@@ -760,16 +760,27 @@ impl Chrome {
                 // slice so a hover or a scroll draws only its own again,
                 // and the current stage's glow and the dots at work over
                 // them, so their motion draws none.
-                Kind::Features => parts.extend(self.features.parts(
-                    view.features.take(),
-                    area,
-                    theme,
-                    scale,
-                    now,
-                    painter,
-                    view.pulse,
-                    Some((dot, blink)),
-                )),
+                Kind::Features => {
+                    let tab = view.features.take();
+                    drawn.features = tab.as_ref().map(|tab| {
+                        let tab = FeatureTabView {
+                            hover: None,
+                            ..tab.clone()
+                        };
+                        let layout = feature_tab_layout(&tab, area);
+                        (tab, layout)
+                    });
+                    parts.extend(self.features.parts(
+                        tab,
+                        area,
+                        theme,
+                        scale,
+                        now,
+                        painter,
+                        view.pulse,
+                        Some((dot, blink)),
+                    ));
+                }
                 // The project menu reaches over the sidebar and the apps.
                 Kind::ProjectMenu => parts.extend(self.project_menu.parts(
                     view.project_menu.take(),

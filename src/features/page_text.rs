@@ -208,14 +208,14 @@ impl Gerdr {
     /// says what it did when selected.
     pub(crate) fn picked_page_text(&self) -> Option<String> {
         self.features.panel.as_ref()?.pick.as_ref()?;
-        let (view, layout) = self.feature_tab_parts()?;
+        let (view, layout) = self.feature_tab_drawn()?;
         layout.picked_text(&view)
     }
 
     /// Whether `pos` is over text on the feature tab's page that a press
     /// selects from: not over something that acts.
     pub(crate) fn on_page_text(&self, pos: Point<f64, Logical>) -> bool {
-        let Some((view, layout)) = self.feature_tab_parts() else {
+        let Some((view, layout)) = self.feature_tab_drawn() else {
             return false;
         };
         let hit = layout.hit(&view, pos.to_i32_round());
@@ -233,7 +233,7 @@ impl Gerdr {
     pub(crate) fn press_page_text(&mut self, pos: Point<f64, Logical>) {
         let spot = self
             .on_page_text(pos)
-            .then(|| self.feature_tab_parts())
+            .then(|| self.feature_tab_drawn())
             .flatten();
         let spot = spot.and_then(|(view, layout)| {
             let at = layout.text_at(&view, pos.to_i32_round(), false)?;
@@ -272,7 +272,7 @@ impl Gerdr {
     /// selected by (see `press_page_text`). Past the page's top or bottom
     /// the page scrolls on (`page_text_edge_tick`), not the selection.
     pub(crate) fn drag_page_text(&mut self, pos: Point<f64, Logical>) {
-        let Some((view, layout)) = self.feature_tab_parts() else {
+        let Some((view, layout)) = self.feature_tab_drawn() else {
             return;
         };
         let mut at: Point<i32, Logical> = pos.to_i32_round();
@@ -303,7 +303,7 @@ impl Gerdr {
         if !self.features.picking_page_text() {
             return false;
         }
-        let Some((_, layout)) = self.feature_tab_parts() else {
+        let Some((_, layout)) = self.feature_tab_drawn() else {
             return false;
         };
         let col = TabColumn::Page as usize;
@@ -347,7 +347,7 @@ impl Gerdr {
             return;
         };
         let pos = self.pointer().current_location().to_i32_round();
-        let url = (self.feature_tab_parts())
+        let url = (self.feature_tab_drawn())
             .and_then(|(view, layout)| layout.link_at(&view, pos).map(str::to_owned));
         match url {
             Some(url) if crate::is_web_link(&url) => self.open_feature_page(&project, &slug, url),

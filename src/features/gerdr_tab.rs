@@ -3,7 +3,18 @@
 use super::*;
 
 impl Gerdr {
-    /// The feature tab's view and its layout in the tab's area.
+    /// The feature tab as the last frame drew it, while it shows: its
+    /// view (no hover) and layout, what a press or the pointer is on.
+    pub(crate) fn feature_tab_drawn(
+        &self,
+    ) -> Option<(chrome::FeatureTabView, chrome::FeatureTabLayout)> {
+        self.features.panel.as_ref()?;
+        self.chrome.drawn().features.clone()
+    }
+
+    /// The feature tab's view and its layout in the tab's area, as the
+    /// next frame will lay it out: for keys and scrolling, before it is
+    /// drawn.
     pub(crate) fn feature_tab_parts(
         &self,
     ) -> Option<(chrome::FeatureTabView, chrome::FeatureTabLayout)> {
@@ -14,7 +25,7 @@ impl Gerdr {
 
     /// What is at `pos` on the feature tab.
     fn feature_tab_hit(&self, pos: Point<f64, Logical>) -> Option<FeatureTabHit> {
-        let (view, layout) = self.feature_tab_parts()?;
+        let (view, layout) = self.feature_tab_drawn()?;
         layout.hit(&view, pos.to_i32_round())
     }
 
@@ -24,7 +35,7 @@ impl Gerdr {
     /// that one was not aimed at. Any other press of the bar is kept as the
     /// last one.
     fn bar_press_again(&mut self, hit: FeatureTabHit, pos: Point<f64, Logical>) -> bool {
-        let label = self.feature_tab_parts().and_then(|(view, layout)| {
+        let label = self.feature_tab_drawn().and_then(|(view, layout)| {
             let at = pos.to_i32_round();
             match hit {
                 FeatureTabHit::PageButton(i) => (layout.bar_buttons.iter())
@@ -84,7 +95,7 @@ impl Gerdr {
             FeatureTabHit::Shot(i, n) => Some(PanelOutcome::ShowShot(i, n)),
             FeatureTabHit::ShotDelete(i, n) => Some(PanelOutcome::DeleteShot(i, n)),
             FeatureTabHit::Fold(i) => {
-                let card = (self.feature_tab_parts()).and_then(|(view, _)| {
+                let card = (self.feature_tab_drawn()).and_then(|(view, _)| {
                     (view.page.sections.into_iter())
                         .filter_map(|s| match s {
                             PageSection::Finding(card) => Some(card),
@@ -116,7 +127,7 @@ impl Gerdr {
             }
             // The review's own: pressed as on its title row in the popup.
             FeatureTabHit::ReviewButton(i) => {
-                let button = (self.feature_tab_parts())
+                let button = (self.feature_tab_drawn())
                     .and_then(|(view, _)| Some(view.review_switch?.buttons.get(i)?.button));
                 if let Some(button) = button {
                     let hit = chrome::ReposHit::Button(button);
@@ -146,7 +157,7 @@ impl Gerdr {
                     })
             }
             FeatureTabHit::CopyCode(k) => {
-                let text = (self.feature_tab_parts())
+                let text = (self.feature_tab_drawn())
                     .and_then(|(_, layout)| layout.code_text(k).map(str::to_owned));
                 if let Some(text) = text {
                     let note = crate::features::page_text::copied_note(&text);
@@ -307,7 +318,7 @@ impl Gerdr {
             FeatureTabHit::PageButton(i) => {
                 // A button on a card selects that card first: the keys and
                 // the footer then aim at what was pressed.
-                let card = (self.feature_tab_parts()).and_then(|(view, _)| {
+                let card = (self.feature_tab_drawn()).and_then(|(view, _)| {
                     (view.page.sections.into_iter())
                         .filter_map(|s| match s {
                             PageSection::Finding(card) => Some(card),
@@ -341,9 +352,11 @@ impl Gerdr {
             if let Some(o @ (PanelOutcome::NoteSave | PanelOutcome::NoteDiscard)) = &outcome {
                 return self.apply_feature_panel(o.clone());
             }
-            let spot = self.feature_tab_view().and_then(|view| {
-                chrome::feature_tab_field(&view, self.content_rect(), self.scale())
-            });
+            let spot = (self.feature_tab_view())
+                .zip(self.feature_tab_drawn())
+                .and_then(|(view, (_, layout))| {
+                    chrome::feature_tab_field(&view, &layout, self.scale())
+                });
             let in_it = spot.is_some_and(|field| field.area.to_f64().contains(pos));
             let at = (self.features.panel.as_ref()).and_then(|p| p.note.as_ref().map(|n| &n.0));
             let own = match (&outcome, at) {
@@ -627,7 +640,7 @@ impl Gerdr {
         if let Some(wd) = self.inline_wd_mut() {
             wd.hover = None;
         }
-        let (view, layout) = self.feature_tab_parts()?;
+        let (view, layout) = self.feature_tab_drawn()?;
         let hit = layout.hit(&view, pos.to_i32_round());
         if let Some(panel) = self.features.panel.as_mut() {
             panel.tab_hover = hit;
@@ -912,7 +925,7 @@ impl Gerdr {
     /// The column of the feature tab at `pos`, as laid out now, and what
     /// it scrolls within.
     fn feature_tab_column(&self, pos: Point<f64, Logical>) -> Option<(TabColumn, Bounds)> {
-        let (_, layout) = self.feature_tab_parts()?;
+        let (_, layout) = self.feature_tab_drawn()?;
         let col = layout.column_at(pos.to_i32_round())?;
         Some((col, tab_bounds(&layout, col)))
     }
@@ -925,7 +938,7 @@ impl Gerdr {
     pub fn feature_panel_scroll(&mut self, motion: Motion) {
         self.sync_feature_page();
         let pos = self.mouse.pos.to_i32_round();
-        let on_strip = (self.feature_tab_parts()).is_some_and(|(_, l)| {
+        let on_strip = (self.feature_tab_drawn()).is_some_and(|(_, l)| {
             l.columns[TabColumn::Repos as usize].is_none() && l.strip.contains(pos)
         });
         if on_strip {
@@ -997,24 +1010,6 @@ impl Gerdr {
     }
 
     /// The feature tab's view, while a feature's tab shows.
-    /// The feature tab as it is drawn now: `feature_tab_view`. Once it
-    /// changed under a pointer that stayed (buttons numbered anew, rows
-    /// added, a scroll), what the pointer is over is found again, with its
-    /// tooltip, as a move there would: kept by number, the hover would
-    /// light whatever took that number.
-    pub(crate) fn feature_tab_drawn(&mut self) -> Option<chrome::FeatureTabView> {
-        let mut view = self.feature_tab_view()?;
-        view.hover = None;
-        let changed = self.features.panel.as_mut()?.tab_changed(&view);
-        let pos = self.mouse.pos;
-        if changed && self.overlay_at(pos) == Some(crate::overlay::Overlay::Features) {
-            let tip = self.feature_panel_hover(pos);
-            self.offer_tooltip(tip, std::time::Instant::now());
-        }
-        view.hover = self.features.panel.as_ref()?.tab_hover;
-        Some(view)
-    }
-
     pub fn feature_tab_view(&self) -> Option<chrome::FeatureTabView> {
         self.feature_tab_view_of(self.features.panel.as_ref()?)
     }
@@ -1331,7 +1326,8 @@ impl crate::overlay::Popup for FeaturesPopup {
         if panel.note.is_none() && !typing {
             return None;
         }
-        crate::chrome::feature_tab_field(&g.feature_tab_view()?, g.content_rect(), scale)
+        let (_, layout) = g.feature_tab_drawn()?;
+        crate::chrome::feature_tab_field(&g.feature_tab_view()?, &layout, scale)
     }
 
     fn field_mut<'g>(

@@ -3,17 +3,6 @@
 use super::*;
 
 impl FeaturePanel {
-    /// Whether the tab shows something else than when last drawn: `view`,
-    /// its hover left out, kept for the next time.
-    pub fn tab_changed(&mut self, view: &FeatureTabView) -> bool {
-        debug_assert!(view.hover.is_none());
-        let changed = self.drawn_view.as_ref() != Some(view);
-        if changed {
-            self.drawn_view = Some(view.clone());
-        }
-        changed
-    }
-
     /// Write the note on `on`, starting from `field`, or from the draft Esc
     /// left there.
     pub fn open_note(&mut self, on: CardNote, field: TextField) {

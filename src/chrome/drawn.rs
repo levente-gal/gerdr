@@ -13,7 +13,9 @@ pub struct Drawn {
     pub doc: Option<ReposLayout>,
     /// The sidebar, scrolled as the pointer meets it.
     pub sidebar: Option<SidebarLayout>,
-
+    /// The feature tab: the view it showed, its hover left out (its hits
+    /// need it), and its layout in the tab's area.
+    pub features: Option<(FeatureTabView, FeatureTabLayout)>,
     // ---- A: the dialogs
 
     // ---- end A

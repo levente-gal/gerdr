@@ -2016,19 +2016,3 @@ fn bases_are_fetched_from_manual_test_on() {
     f.status = Status::Done;
     assert!(!fetches_bases(&f), "a feature closed at Manual test");
 }
-
-#[test]
-fn the_tab_says_when_it_changed_since_last_drawn() {
-    let f = feature("s", vec![repo("api", true)], 8);
-    let slugs = vec!["s".to_owned()];
-    let state = PanelState::default();
-    let mut view = tab_view(&FeaturePanel::default(), &f, &slugs, &state, 2_060);
-    view.hover = None;
-    let mut panel = FeaturePanel::default();
-    assert!(panel.tab_changed(&view));
-    assert!(!panel.tab_changed(&view));
-    // A button comes before the others: what the pointer is over moved.
-    view.page.buttons.insert(0, view.page.buttons[0].clone());
-    assert!(panel.tab_changed(&view));
-    assert!(!panel.tab_changed(&view));
-}
