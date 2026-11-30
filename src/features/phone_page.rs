@@ -14,115 +14,11 @@
 
 use serde_json::{Value, json};
 
-use super::*;
+use super::{outcome_facts::Phone, *};
 use crate::{
     features::stages::doc_review::DocFile, features::stages::manual_test::Outcome as Manual,
     features::stages::review_cards::ItemAct, ui::confirm::Outcome, ui::toast::Level,
 };
-
-/// Whether the phone may press a button doing `outcome`.
-fn phone_may(outcome: &PanelOutcome) -> bool {
-    use PanelOutcome as O;
-    matches!(
-        outcome,
-        O::Tick
-            | O::StartAgent(..)
-            | O::SendPrompt(_)
-            | O::ResumeAgent(_)
-            | O::ApproveDoc(_)
-            | O::Continue(_)
-            | O::RunChecks
-            | O::RunFailed
-            | O::RerunCheck(_)
-            | O::StopCheck(_)
-            | O::StopChecks
-            | O::SetUp
-            | O::FixSandbox
-            | O::SendFixes
-            | O::MakeFindingFixes
-            | O::FixAllFindings
-            | O::PlanFixes
-            | O::MakeFixes
-            | O::ResendFixes
-            | O::MakeVerifyFixes
-            | O::AskFixPlan
-            | O::DropFixPlan
-            | O::AcceptAllSuggestions
-            | O::AskReviewer
-            | O::WriteFinalPlan
-            | O::SkipPlanReview
-            | O::RerunResearch(_)
-            | O::RerunCi
-            | O::RerunShipCi(_)
-            | O::FixCi(..)
-            | O::FixShipProblem(_)
-            | O::PushBase(_)
-            | O::ResolveConflicts(..)
-            | O::ResolveAllConflicts(_)
-            | O::UpdateAllBases
-            | O::StopResolving(_)
-            | O::FreshMilestones(_)
-            | O::FreshFixes(_)
-            | O::StartOver(_)
-            | O::NotYet(_)
-            | O::DecideFinding(..)
-            | O::DeleteFindingComment(_)
-            | O::DeleteOwnFinding(_)
-            | O::OnSuggestion(
-                _,
-                ItemAct::Decide(_) | ItemAct::DeleteComment | ItemAct::DeleteOwn
-            )
-            | O::ChangeDecisions
-            | O::SkipCheck { .. }
-            | O::PickAgent(..)
-            | O::CycleMachine(_)
-            | O::StopOnMachine(_)
-            | O::Manual(
-                Manual::Toggle(_)
-                    | Manual::Clear(_)
-                    | Manual::Fail(..)
-                    | Manual::DeleteComment(_)
-                    | Manual::MarkPassed
-                    | Manual::SendFailures
-                    | Manual::MakeFixes
-            )
-    )
-}
-
-/// Whether a button doing `outcome` is pressed without a confirm on the
-/// phone: marking a criterion and picking an agent or model, undone as
-/// easily, and Start over, which gerdr confirms itself (its confirm is put
-/// to the phone), so it isn't asked twice.
-fn phone_quick(outcome: &PanelOutcome) -> bool {
-    use PanelOutcome as O;
-    matches!(
-        outcome,
-        O::Manual(Manual::Toggle(_) | Manual::Clear(_) | Manual::Fail(..))
-            | O::PickAgent(..)
-            | O::PickModel(_)
-            | O::PickEffort(_)
-            | O::FreshMilestones(_)
-            | O::FreshFixes(_)
-            | O::StartOver(_)
-    )
-}
-
-/// What the phone asks the user before it presses a button whose desktop
-/// opens a field: the field's question. None for one that acts at once.
-fn phone_asks(outcome: &PanelOutcome) -> Option<&'static str> {
-    use PanelOutcome as O;
-    Some(match outcome {
-        O::OnSuggestion(_, ItemAct::AskRefuse) => "Why reject it?",
-        O::OnSuggestion(_, ItemAct::Answer) => "Your answer",
-        O::OnSuggestion(_, ItemAct::Comment) | O::CommentFinding(_) => "Your comment",
-        O::AskDismiss(_) => "Why dismiss it?",
-        O::AddComment => "What should change?",
-        O::PickModel(_) => "The model to start it on (none: the agent's own default)",
-        O::PickEffort(_) => "The effort to start it on (none: the agent's own default)",
-        O::Manual(Manual::Write(_)) => "What went wrong?",
-        _ => return None,
-    })
-}
 
 /// A button as the phone has it: what it says and does, how it stands, and
 /// what it asks first, if anything, with the text to start from.
@@ -145,7 +41,7 @@ impl PhoneButton {
     fn new(label: &str, outcome: PanelOutcome, primary: bool) -> Self {
         Self {
             label: label.to_owned(),
-            asks: phone_asks(&outcome),
+            asks: outcome.facts().phone.asks(),
             outcome,
             primary,
             off: false,
@@ -169,7 +65,7 @@ impl PhoneButton {
             "off": self.off,
             "why": self.why,
             "tone": self.tone,
-            "quick": phone_quick(&self.outcome),
+            "quick": self.outcome.facts().phone.quick(),
             "asks": self.asks,
             "value": self.value,
         })
@@ -792,7 +688,7 @@ impl Gerdr {
                 {
                     button.asks = Some("Your answer");
                 }
-                (phone_may(&button.outcome) || button.asks.is_some()).then_some(button)
+                (button.outcome.facts().phone != Phone::Hidden).then_some(button)
             })
             .collect();
         let mut extra = Vec::new();
@@ -1170,6 +1066,18 @@ impl Gerdr {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn phone_may(outcome: &PanelOutcome) -> bool {
+        outcome.facts().phone != Phone::Hidden && outcome.facts().phone.asks().is_none()
+    }
+
+    fn phone_quick(outcome: &PanelOutcome) -> bool {
+        outcome.facts().phone.quick()
+    }
+
+    fn phone_asks(outcome: &PanelOutcome) -> Option<&'static str> {
+        outcome.facts().phone.asks()
+    }
 
     #[test]
     fn a_linked_project_of_one_repository_names_it() {

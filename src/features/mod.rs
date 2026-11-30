@@ -86,6 +86,7 @@ mod gerdr_state;
 pub(crate) mod gerdr_tab;
 mod gerdr_watch;
 mod keys;
+mod outcome_facts;
 mod page_actions;
 mod page_view;
 mod panel;

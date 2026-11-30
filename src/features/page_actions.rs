@@ -805,7 +805,7 @@ fn writers_page_actions(
         out.extend(check_buttons(i, row, feature, current));
     }
     if verify_going(feature, stage, ctx) {
-        out.retain(|(_, outcome)| works_during_checks(outcome));
+        out.retain(|(_, outcome)| outcome.facts().during_checks);
     }
     // The recap's: its summary, written again or by hand, while there is a
     // worktree to write it from.

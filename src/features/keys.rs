@@ -221,7 +221,7 @@ pub(super) const SUBMIT_KEYS: &[Binding<Feature, PanelOutcome>] = &[
 pub(super) fn submit_said(outcome: &PanelOutcome) -> String {
     match outcome {
         PanelOutcome::EditSummary => "edit text".to_owned(),
-        o => action_hint(o).to_owned(),
+        o => o.facts().hint.to_owned(),
     }
 }
 
@@ -1735,12 +1735,12 @@ struct Footer<'t, 'a> {
 }
 
 impl Footer<'_, '_> {
-    /// What the button asking `outcome` says, else `action_hint`'s words.
+    /// What the button asking `outcome` says, else its hint's words.
     fn said(&self, outcome: &PanelOutcome) -> String {
         (self.offered.iter())
             .find(|(_, o)| o == outcome)
             .map_or_else(
-                || action_hint(outcome).to_owned(),
+                || outcome.facts().hint.to_owned(),
                 |(b, _)| lower_first(&b.label),
             )
     }
@@ -2054,7 +2054,7 @@ fn page_hints(f: &Footer, choices: AgentChoices) -> Vec<(String, String)> {
             h.extend(f.says("Space", &space, |k| matches!(k, TabKey::Out(_))));
             h.extend(f.key("Enter", |k| match k {
                 TabKey::Out(O::NotYet(_)) => String::new(),
-                TabKey::Out(o) => action_hint(o).to_owned(),
+                TabKey::Out(o) => o.facts().hint.to_owned(),
                 _ => String::new(),
             }));
             h.extend(f.tab());
