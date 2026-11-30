@@ -844,7 +844,7 @@ fn row_parts(
 }
 
 #[cfg(test)]
-mod tests {
+pub(in crate::chrome) mod tests {
     use super::*;
     use crate::chrome::inside;
 
@@ -859,7 +859,7 @@ mod tests {
         })
     }
 
-    fn view() -> WorktreesView {
+    pub(in crate::chrome) fn view() -> WorktreesView {
         use WorktreeButton::*;
         WorktreesView {
             entries: vec![
@@ -1123,7 +1123,7 @@ mod tests {
 
     /// A list of two repositories' worktrees, longer than it is high, at
     /// rest.
-    fn long() -> WorktreesView {
+    pub(in crate::chrome) fn long() -> WorktreesView {
         let label = |name: &str| WorktreeEntry::Repo(name.into());
         WorktreesView {
             entries: vec![
