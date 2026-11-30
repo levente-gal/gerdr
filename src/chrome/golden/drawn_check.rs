@@ -518,7 +518,7 @@ fn cases() -> Vec<Case> {
                 ..Drawn::default()
             },
             move |p| project_menu_hit(&va, &a, p).is_some_and(|h| h != MenuHit::Panel),
-            move |p| project_menu_hit(&vb, &b, p).is_some_and(MenuHit::is_control),
+            move |p| project_menu_control(&vb, &b, p),
         ));
     }
 

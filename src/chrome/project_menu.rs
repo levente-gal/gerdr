@@ -653,18 +653,22 @@ impl ProjectMenuLayout {
     }
 }
 
-impl MenuHit {
-    /// Whether the pointer is a hand over it: not over the panel's ground
-    /// nor a text field.
-    pub fn is_control(self) -> bool {
-        !matches!(
-            self,
-            MenuHit::Panel
-                | MenuHit::Query
-                | MenuHit::Field(FormField::Name | FormField::Folder)
-                | MenuHit::Setting(SettingsField::Before | SettingsField::After)
-        )
-    }
+/// Whether the pointer at `pos` is a hand over the project menu showing
+/// `view`: on what a press does something with, but its text fields and
+/// its section heads.
+pub fn project_menu_control(
+    view: &ProjectMenuView,
+    layout: &ProjectMenuLayout,
+    pos: Point<f64, Logical>,
+) -> bool {
+    project_menu_hit(view, layout, pos).is_some_and(|hit| match hit {
+        MenuHit::Entry(i) => !matches!(view.entries.get(i), None | Some(MenuEntry::Section(_))),
+        MenuHit::Panel
+        | MenuHit::Query
+        | MenuHit::Field(FormField::Name | FormField::Folder)
+        | MenuHit::Setting(SettingsField::Before | SettingsField::After) => false,
+        _ => true,
+    })
 }
 
 pub fn project_menu_hit(
