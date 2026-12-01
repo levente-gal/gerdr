@@ -140,3 +140,41 @@ fn what_changes_a_feature_written_elsewhere_takes_it_over_first() {
     assert_eq!(O::CopyPath.guard(true), Guarded::Run(O::CopyPath));
     assert_eq!(O::StopSandbox.guard(true), Guarded::Run(O::StopSandbox));
 }
+
+fn home_source(names: &[&str]) -> RepoSource {
+    RepoSource {
+        project: None,
+        name: "acme".into(),
+        finding: Finding::Found(root(names)),
+    }
+}
+
+#[test]
+fn found_repos_keep_the_selected_row() {
+    let f = feature("f", vec![repo("api", true)], 0);
+    let mut panel = FeaturePanel {
+        expanded: true,
+        sources: vec![home_source(&["api", "web"])],
+        ..FeaturePanel::default()
+    };
+    panel.select_repo(&f, "web");
+    assert_eq!(panel.repo, 1);
+    panel.repo_pick = Some(0);
+    let focus = panel.focus;
+    // docs comes before web: web stays selected, its button picked.
+    panel.found_repos(&f, &None, Finding::Found(root(&["api", "docs", "web"])));
+    assert_eq!(panel.repo, 2);
+    assert_eq!((panel.repo_pick, panel.focus), (Some(0), focus));
+}
+
+#[test]
+fn found_repos_of_an_unknown_source_are_dropped() {
+    let f = feature("f", vec![repo("api", true)], 0);
+    let mut panel = FeaturePanel {
+        sources: vec![home_source(&["api"])],
+        ..FeaturePanel::default()
+    };
+    let before = panel.sources.clone();
+    panel.found_repos(&f, &Some("ops".into()), Finding::Failed("gone".into()));
+    assert_eq!(panel.sources, before);
+}

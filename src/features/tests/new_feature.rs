@@ -1949,3 +1949,68 @@ fn a_failed_prepare_step_offers_an_agent_and_its_log() {
         Some(PanelOutcome::StartSandbox)
     );
 }
+
+#[test]
+fn the_pickers_rows_take_clicks_its_buttons_dont() {
+    let mut d = with_branches(&["api", "web"], &["main", "dev"]);
+    type_into(&mut d, "Bulk");
+    assert_eq!(d.click(Some(NewFeatureHit::Base(0))), (None, false));
+    assert_eq!(d.choosing.as_ref().unwrap().repo.1, "api");
+    // Over the picker, Create, the Projects button and reviewers are off.
+    for hit in [
+        NewFeatureHit::Button(chrome::CREATE),
+        NewFeatureHit::Button(0),
+        NewFeatureHit::Link,
+        NewFeatureHit::Reviewer(0),
+    ] {
+        assert_eq!(d.click(Some(hit)), (None, false), "{hit:?}");
+        assert!(d.choosing.is_some() && d.error.is_none() && !d.picking);
+    }
+    assert_eq!(d.click(Some(NewFeatureHit::Repo(1))), (None, false));
+    assert!(d.choosing.is_none());
+    assert_eq!(base_of(&d, "api"), "dev");
+    // A click off the parts keeps the dialog and its title.
+    assert_eq!(d.click(None), (None, false));
+    assert_eq!(&*d.title, "Bulk");
+    assert_eq!(d.click(Some(NewFeatureHit::Link)), (None, true));
+    assert!(d.picking);
+}
+
+#[test]
+fn create_with_nothing_ticked_says_why() {
+    let mut d = with_branches(&["api", "web"], &["main"]);
+    type_into(&mut d, "Bulk");
+    assert_eq!(d.touched, [true, false]);
+    d.click(Some(NewFeatureHit::Repo(0)));
+    let create = Some(NewFeatureHit::Button(chrome::CREATE));
+    assert_eq!(d.click(create), (None, false));
+    assert_eq!(
+        d.error.as_deref(),
+        Some("Tick at least one repository the feature changes.")
+    );
+    d.click(Some(NewFeatureHit::Repo(1)));
+    assert!(matches!(
+        d.click(create),
+        (Some(DialogOutcome::Create { .. }), false)
+    ));
+    let cancel = Some(NewFeatureHit::Button(0));
+    assert_eq!(d.click(cancel), (Some(DialogOutcome::Cancel), false));
+}
+
+#[test]
+fn a_repo_click_toggles_only_when_there_are_several() {
+    let mut d = with_branches(&["api", "web"], &["main"]);
+    d.click(Some(NewFeatureHit::Repo(1)));
+    assert_eq!(
+        (d.touched.as_slice(), d.focus),
+        ([true, true].as_slice(), Some(1))
+    );
+    d.click(Some(NewFeatureHit::Field));
+    assert_eq!(d.focus, None);
+    let mut one = with_branches(&["api"], &["main"]);
+    one.click(Some(NewFeatureHit::Repo(0)));
+    assert_eq!(
+        (one.touched.as_slice(), one.focus),
+        ([true].as_slice(), None)
+    );
+}

@@ -7,6 +7,7 @@ use crate::feature::{
 
 mod ai_review;
 mod manual_tests;
+mod link_model;
 mod new_feature;
 mod panel_model;
 mod removal_model;

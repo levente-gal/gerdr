@@ -785,6 +785,64 @@ impl NewFeatureDialog {
         self.error = None;
     }
 
+    /// A left click on `hit` (`None`: off the parts, on the panel or off
+    /// it, where it stays: a click away never throws the title away).
+    /// Returns what the dialog asks of the shell, and whether the project
+    /// picker opened, for the shell to find the other projects.
+    pub(super) fn click(&mut self, hit: Option<NewFeatureHit>) -> (Option<DialogOutcome>, bool) {
+        let choosing = self.choosing.is_some();
+        let outcome =
+            match hit {
+                // The picker over the form leaves its buttons off.
+                Some(
+                    NewFeatureHit::Button(_) | NewFeatureHit::Link | NewFeatureHit::Reviewer(_),
+                ) if choosing => None,
+                Some(NewFeatureHit::Button(chrome::CREATE)) => match self.create() {
+                    Ok(outcome) => Some(outcome),
+                    Err(why) => {
+                        self.error = Some(why);
+                        None
+                    }
+                },
+                Some(NewFeatureHit::Button(_)) => Some(DialogOutcome::Cancel),
+                Some(NewFeatureHit::Base(i)) => {
+                    self.open_bases(i);
+                    None
+                }
+                Some(NewFeatureHit::Repo(i)) if choosing => {
+                    match self.review {
+                        Some(_) => self.pick_pull(i),
+                        None => self.pick_base(i),
+                    }
+                    None
+                }
+                Some(NewFeatureHit::Repo(i)) => {
+                    if self.multi() {
+                        self.focus = Some(i);
+                        self.toggle(i);
+                    }
+                    None
+                }
+                // Its filter has the keys all along.
+                Some(NewFeatureHit::Field) if choosing => None,
+                Some(NewFeatureHit::Field) => {
+                    self.focus = None;
+                    None
+                }
+                Some(NewFeatureHit::Reviewer(i)) => {
+                    self.focus = Some(REVIEWER);
+                    self.pick_reviewer(i);
+                    None
+                }
+                Some(NewFeatureHit::Link) => {
+                    self.pick();
+                    return (None, true);
+                }
+                None => None,
+            };
+        (outcome, false)
+    }
+
     /// Move the keyboard between the title, the rows and the Reviewer row.
     fn step(&mut self, back: bool) {
         let n = if self.multi() { self.repos() } else { 0 };
