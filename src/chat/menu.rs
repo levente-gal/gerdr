@@ -1,7 +1,8 @@
 //! A menu an agent shows while it waits on the user (Claude Code's
-//! questions, its approvals), read from the pane's screen rows so the
-//! waiting panel can show it as gerdr's own: Claude writes a question to
-//! its transcript only once it is answered.
+//! questions and approvals, Cursor's questions and plans, the like in any
+//! agent's pane), read from the pane's screen rows so the waiting panel
+//! can show it as gerdr's own: Claude writes a question to its transcript
+//! only once it is answered, and herdr doesn't see Cursor's at all.
 
 use crate::panes::scrollback::Styled;
 

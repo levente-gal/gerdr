@@ -11,9 +11,9 @@
 //! - `sessions/<agent>-<id>/`: each chat's transcript, copied from the
 //!   agent CLI's own store (see `locate`) and compressed (see `zst`).
 //!
-//! The files are what counts. `index.sqlite` beside the projects is drawn
-//! from them (see `index`) for the stats panel (see `stats`), and is drawn
-//! again when it is gone.
+//! The files are what counts. `index.sqlite`, in `<data>/ai-work/` beside
+//! the projects' folders, is drawn from them (see `index`) for the stats
+//! panel (see `stats`), and is drawn again when it is gone.
 //!
 //! What happens to the record shows as the difference between one save of
 //! it and the next (see `observe`). What the record never holds comes in

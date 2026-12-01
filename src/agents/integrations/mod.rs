@@ -362,7 +362,7 @@ pub trait Integration: Sync {
         Vec::new()
     }
 
-    // Starting it (`feature::agents`, `cli_agents`).
+    // Starting it (`feature::agents`, `agents::cli`).
 
     /// The version of its CLI that gerdr's reading of its screen was
     /// checked on (`check_screens`); none for one gerdr doesn't read.
@@ -542,7 +542,7 @@ pub trait DbChat: Send {
     }
 }
 
-/// Every agent, in the order the launcher offers them (`cli_agents`).
+/// Every agent, in the order the launcher offers them (`agents::cli`).
 pub const ALL: [&dyn Integration; 8] = [
     &claude::Claude,
     &codex::Codex,
@@ -758,7 +758,8 @@ mod tests {
         );
     }
 
-    /// The agents of the doc's launch table: those of a chat.
+    /// The agents of the doc's launch table: those of a chat but Cursor over
+    /// ACP, whose few differences from Cursor the doc says in words.
     const STARTS: [(AgentKind, &str); 6] = [
         (AgentKind::Claude, "Claude"),
         (AgentKind::Codex, "Codex"),
@@ -851,9 +852,9 @@ mod tests {
             "src/chrome/agent_chat.rs",
             include_str!("../../chrome/agent_chat.rs"),
         ),
-        ("src/phone.rs", include_str!("../../phone/mod.rs")),
+        ("src/phone/mod.rs", include_str!("../../phone/mod.rs")),
         (
-            "src/phone_control.rs",
+            "src/phone/control.rs",
             include_str!("../../phone/control.rs"),
         ),
         (

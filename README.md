@@ -179,8 +179,8 @@ Ctrl+R in it draws it again).
   secrets. Nothing of it is sent to worker machines. When you take a
   feature over from another machine, its AI work comes from there to this
   one.
-- It grows. Chats are compressed, and a busy feature takes about 10 to
-  20 MB.
+- It grows. Chats are compressed. Most features take a few MB, a busy one
+  tens of MB.
 - Claude Code deletes its chats after 30 days unless `cleanupPeriodDays` is
   set in `~/.claude/settings.json`. gerdr copies them while it runs, so a
   chat is kept once gerdr has seen it.

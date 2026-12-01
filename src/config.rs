@@ -18,7 +18,9 @@
 //! needs_you = false     # hide the sidebar's "Needs you" list; shown by default
 //! motion = "reduced"    # or "off": no blinking dots or pulses; "full", the default
 //! footer = false        # hide the footer with the background tasks; shown by default
-//! agent_hooks = false   # don't add gerdr's hooks to Claude, Cursor, OpenCode, pi and Antigravity; added by default
+//! agent_hooks = false   # don't add gerdr's hooks to Claude, Codex, Cursor, OpenCode, pi and Antigravity; added by default
+//! zoom = 1.25           # draw everything bigger, panes too; Prefix Alt+= / Alt+- / Alt+0
+//! text_size = 19        # gerdr's own text, 12 to 24, 17 by default; Prefix Alt+Shift+= / - / 0
 //!
 //! [git]
 //! # Branch names that are one branch across repositories, in the
@@ -1271,7 +1273,7 @@ const TEMPLATE: &str = "\
 # theme = \"light\"       # or \"dark\" or \"system\"; else the last choice
 # needs_you = false     # hide the sidebar's \"Needs you\" list; shown by default
 # footer = false        # hide the footer with the background tasks; shown by default
-# agent_hooks = false   # don't add gerdr's hooks to Claude, Cursor, OpenCode, pi and Antigravity; added by default
+# agent_hooks = false   # don't add gerdr's hooks to Claude, Codex, Cursor, OpenCode, pi and Antigravity; added by default
 # motion = \"reduced\"    # or \"off\": no blinking dots or pulses; \"full\", the default
 # zoom = 1.25           # draw everything bigger, panes too; Prefix Alt+= / Alt+- / Alt+0
 # text_size = 19        # gerdr's own text, 12 to 24, 17 by default; Prefix Alt+Shift+= / - / 0
@@ -1366,6 +1368,28 @@ const TEMPLATE: &str = "\
 # # Files to play instead (Ogg, WAV or FLAC; ~ is your home folder).
 # sound-blocked = \"~/sounds/knock.oga\"
 # sound-done = \"~/sounds/ding.oga\"
+#
+# [skills]
+# # The skills a feature stage's agent is told to work by, by name, where
+# # gerdr's own folder of them holds them (a project's file names its own
+# # under \"skills\"); [] names none. A stage left out keeps gerdr's: discover
+# # grilling and domain-modeling, plan and ai-review codebase-design,
+# # build tdd and diagnosing-bugs.
+# discover = [\"grilling\", \"domain-modeling\"]
+# build = [\"tdd\"]
+# # The git repository \"Install skills\" clones into gerdr's folder of
+# # them (~/.local/share/gerdr/skills): a GitHub owner/repo, a URL or a
+# # path. By default mattpocock/skills. Gerdr reads no other skills.
+# source = \"mattpocock/skills\"
+#
+# [effort]
+# # The effort a new feature's stage starts its agent on (Claude Code's
+# # low, medium, high, xhigh or max) while none is picked on its page;
+# # \"\" leaves it to the agent. By default plan-review and ai-review high,
+# # fix (Build in a fix round) high, every other stage medium.
+# default = \"medium\"
+# ai-review = \"xhigh\"
+# fix = \"high\"
 ";
 
 /// Make the config file at `path` from `TEMPLATE`, with its folder, unless
@@ -1701,6 +1725,10 @@ mod tests {
         let (services, problems) = super::services_from_text(&examples);
         assert!(problems.is_empty(), "{problems:?}");
         assert!(!services.notify && !services.stopped);
+        let mut problems = Vec::new();
+        super::skills_from_text(&examples, &mut problems);
+        super::effort_from_text(&examples, &mut problems);
+        assert!(problems.is_empty(), "{problems:?}");
         assert!(services.patterns.is_error("x level=error"));
         assert!(services.patterns.is_error("an ERROR"));
         assert!(!services.patterns.is_error("ERROR DeprecationWarning"));

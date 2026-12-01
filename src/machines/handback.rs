@@ -1,7 +1,7 @@
 //! Handing a feature back to the machine it was taken over from.
 //!
 //! A feature moves to a machine when something is pressed on it there
-//! (`machine_lease`). The way back is the same take, started by the machine it
+//! (`machines::lease`). The way back is the same take, started by the machine it
 //! came from: the machine writing it now leaves `lease::HAND_BACK` in that one's
 //! folder of the feature, and the gerdr open there takes it, as if pressed, with
 //! nothing more to do once it has it. Its sandbox, still running there, is its

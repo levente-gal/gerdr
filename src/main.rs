@@ -1151,6 +1151,7 @@ fn project_detail(dirs: &[&Path], home: Option<&Path>) -> String {
 
 const USAGE: &str = "\
 usage: gerdr [--project <name>] [--attach] [--] [folder…]
+       gerdr --phone [port]
   --project <name>  show this project (created if new)
   --attach          join a project even if another gerdr has it open
   --phone [port]    serve the phone view on localhost (default 8390)
@@ -1159,7 +1160,8 @@ usage: gerdr [--project <name>] [--attach] [--] [folder…]
 
 files:
   settings  $XDG_CONFIG_HOME/gerdr/config.toml (~/.config/gerdr/config.toml)
-  projects  ~/.local/share/gerdr/projects/<id>.json and state.json
+  projects  ~/.local/share/gerdr/projects/<id>.json
+  state     ~/.local/share/gerdr/state.json
   log       $XDG_STATE_HOME/gerdr/gerdr.log (~/.local/state/gerdr/gerdr.log)
 ";
 

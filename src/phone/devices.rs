@@ -7,7 +7,7 @@
 //! `devices.json`, next to `push.json`, by its tailnet address: `tailscale
 //! serve` passes it as `X-Forwarded-For`. A blocked one gets 403. gerdr
 //! blocks, unblocks and forgets them in the same file; both lock it for
-//! each change. The page polls every 2 to 5 s while it shows, so a phone
+//! each change. The page polls every 2 to 10 s while it shows, so a phone
 //! that asked in the last `CONNECTED` seconds counts as connected.
 //!
 //! The server says it runs in `phone-server.json` in gerdr's runtime

@@ -282,8 +282,9 @@ How to use it:
   only after you look at the dump: `GERDR_DUMP_DIR=<dir> cargo test --bin
   gerdr dump_`.
 - **G3** What tests can't see (pointer focus, popup stacking, notifications,
-  real settings files) is tried in a nested niri on `wayland-1`, or listed as
-  not tried live.
+  real settings files) is tried in a gerdr inside a nested niri, started
+  from the host niri's `wayland-1` and never in the live gerdr, or listed
+  as not tried live.
 - **G4** When a rule changes, `docs/ux-conventions.md` changes with it.
   `graphify update .` runs after the code changes.
 - **G5** What a key, a click or a probe coming back decides is worked out on
