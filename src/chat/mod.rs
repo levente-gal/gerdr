@@ -234,6 +234,9 @@ pub struct PaneChat {
     /// what the press selected by, kept for a drag or Shift+click.
     pub(crate) pick: Option<crate::chrome::TextPick>,
     pub(crate) pick_by: Option<crate::features::page_text::PickBy>,
+    /// How its list moves (`view::PaneChat::wheel`): `top` follows it.
+    /// None till the list first moves.
+    pub(crate) scroll: Option<crate::ui::scroll::Scroll>,
 }
 
 /// When an agent's turn began, as herdr's rounds saw its status.

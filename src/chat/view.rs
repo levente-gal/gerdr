@@ -997,6 +997,147 @@ enum ChatDo {
     /// type these letters into its search.
     MenuKey(&'static str),
     MenuText(String),
+    /// Give the clipboard this code, said as copied code.
+    CopyCode(String),
+    /// Stand the list this many pixels down.
+    ScrollTo(f64),
+    /// Switch the agent to this mode.
+    PickMode(String),
+    /// Show side question `.0`'s answer.
+    ShowSide(usize),
+    /// Open the file of item `.0`, or this link.
+    OpenPath(usize),
+    OpenLink(String),
+    /// Read the messages before those read.
+    Earlier,
+    /// Press this key on the agent's screen, for what it waits on.
+    WaitKey(WaitKey),
+    /// Warn of this.
+    Warn(&'static str),
+    /// A press's own: the field pressed takes the caret, the pane shows
+    /// its screen, or the list's scrollbar is held (`Gerdr::chat_press`).
+    Field,
+    ShowScreen,
+    BarDrag,
+}
+
+/// A left press on `hit` of `chat`, shown as `view` and laid out as
+/// `layout`: what changes in the chat, and what it asks of gerdr. Off the
+/// words, what was selected goes.
+fn press_hit(
+    chat: &mut PaneChat,
+    hit: ChatHit,
+    view: &ChatView,
+    layout: &ChatLayout,
+) -> Option<ChatDo> {
+    if !matches!(hit, ChatHit::Item(_)) {
+        (chat.pick, chat.pick_by) = (None, None);
+    }
+    match hit {
+        ChatHit::Item(i) => {
+            chat.picked = Some(i);
+            chat.focus = ChatFocus::List;
+        }
+        ChatHit::Fold(i) => {
+            chat.picked = Some(i);
+            let row = rows(&chat.items, &chat.unfolded).get(i).cloned();
+            if let Some(id) = row.and_then(|row| row.fold_key(&chat.items))
+                && !chat.unfolded.remove(&id)
+            {
+                chat.unfolded.insert(id);
+            }
+        }
+        ChatHit::ShowAll(i) => {
+            chat.picked = Some(i);
+            let shown = rows(&chat.items, &chat.unfolded);
+            if let Some(id) = shown.get(i).and_then(|row| row.fold_key(&chat.items)) {
+                chat.unfolded.insert(chrome::whole_key(&id));
+                chat.unfolded.insert(id);
+            }
+        }
+        ChatHit::Path(i) => return Some(ChatDo::OpenPath(i)),
+        ChatHit::CopyCode(item, k) => return layout.code(item, k).map(ChatDo::CopyCode),
+        ChatHit::Link(item, k) => return layout.link(item, k).map(ChatDo::OpenLink),
+        ChatHit::Earlier => return Some(ChatDo::Earlier),
+        ChatHit::Key(key) => return Some(ChatDo::WaitKey(key)),
+        ChatHit::Composer => {
+            chat.focus = ChatFocus::Composer;
+            return Some(ChatDo::Field);
+        }
+        ChatHit::Command(i) if chat.slash.as_ref().is_some_and(|s| s.files.is_some()) => {
+            attach_from_menu(chat, i);
+        }
+        ChatHit::Attach => return Some(ChatDo::PickFiles),
+        ChatHit::Attached(i) => {
+            if i < chat.attached.len() {
+                chat.attached.remove(i);
+            }
+        }
+        ChatHit::Command(i) => {
+            let line = (chat.slash.as_ref())
+                .and_then(|slash| slash.shown.get(i).map(|c| slash.all[*c].line()));
+            if let Some(line) = line {
+                chat.draft.set(&format!("{line} "));
+                chat.focus = ChatFocus::Composer;
+                chat.slash = None;
+            }
+        }
+        ChatHit::Send => return Some(ChatDo::Send),
+        ChatHit::Bottom => return Some(ChatDo::Bottom),
+        ChatHit::Pinned(i) => {
+            chat.picked = Some(i);
+            chat.focus = ChatFocus::List;
+            let to = chrome::chat_item_span(view, i).map_or(0, |(y, _)| y);
+            return Some(ChatDo::ScrollTo(f64::from(to)));
+        }
+        ChatHit::Mode(i) => return view.modes.get(i).cloned().map(ChatDo::PickMode),
+        ChatHit::Model => return Some(ChatDo::PickModel),
+        ChatHit::Effort => return Some(ChatDo::PickEffort),
+        ChatHit::Compact => return Some(ChatDo::Compact),
+        ChatHit::Sides => return Some(ChatDo::Sides),
+        ChatHit::Side(n) => return Some(ChatDo::ShowSide(n)),
+        ChatHit::Answer(reply) => return Some(ChatDo::Answer(reply)),
+        ChatHit::Card(hit) => {
+            let answers = card_press(chat, hit);
+            if hit == CardHit::Other {
+                return Some(ChatDo::Field);
+            }
+            return answers.filter(|act| matches!(act, ChatDo::Answers(_)));
+        }
+        ChatHit::AskFold => {
+            if let Some(ask) = &chat.live.ask {
+                let key = chrome::ask_key(&ask.ask);
+                if !chat.unfolded.remove(&key) {
+                    chat.unfolded.insert(key);
+                }
+            }
+        }
+        ChatHit::AskPlan => {
+            let i = show_plan(chat)?;
+            let to = chrome::chat_item_span(view, i).map_or(0, |(y, _)| y)
+                - chrome::chat_pin_room(view, i);
+            return Some(ChatDo::ScrollTo(f64::from(to)));
+        }
+        ChatHit::AskReview => {
+            return Some(match crate::chat::plan_review::asked_plan(chat) {
+                Some(item_id) => ChatDo::Review(item_id.to_owned()),
+                None => ChatDo::Warn("The plan isn't in the chat yet"),
+            });
+        }
+        ChatHit::ReviewPlan(i) => {
+            chat.picked = Some(i);
+            let shown = rows(&chat.items, &chat.unfolded);
+            if let Some(Item::Plan { id, .. }) = shown.get(i).and_then(|row| row.item(&chat.items))
+            {
+                return Some(ChatDo::Review(id.clone()));
+            }
+        }
+        ChatHit::ShowScreen => return Some(ChatDo::ShowScreen),
+        // Pressed before, as its key.
+        ChatHit::Hint(_) => {}
+        ChatHit::Scrollbar => return Some(ChatDo::BarDrag),
+    }
+    None
 }
 
 /// A key of the reply box, while it has the keys.
@@ -1634,7 +1775,7 @@ impl Gerdr {
             .filter(|p| self.chat_shown(p))
             .filter_map(|p| Some(p.herdr.as_ref()?.pane_id.clone()))
             .collect();
-        if shown == self.chats.shown {
+        if shown == self.chat_jobs.shown {
             return self.chats_sync();
         }
         // `arrange` syncs them.
@@ -1669,19 +1810,19 @@ impl Gerdr {
         if !shown.is_empty() {
             self.install_live_hooks();
         }
-        self.chats.shown = shown;
-        let (follow, stop) = follow_plan(&self.chats.followed, &wanted);
+        self.chat_jobs.shown = shown;
+        let (follow, stop) = follow_plan(&self.chat_jobs.followed, &wanted);
         let follow: Vec<AgentInfo> = follow.into_iter().cloned().collect();
         if !(follow.is_empty() && stop.is_empty())
             && self.start_chat_tail()
-            && let Some(tail) = self.chats.tail.as_ref()
+            && let Some(tail) = self.chat_jobs.tail.as_ref()
         {
             for pane_id in stop {
                 tail.stop(&pane_id);
-                self.chats.followed.remove(&pane_id);
+                self.chat_jobs.followed.remove(&pane_id);
             }
             for agent in follow {
-                (self.chats.followed).insert(agent.pane_id.clone(), agent.agent_session.clone());
+                (self.chat_jobs.followed).insert(agent.pane_id.clone(), agent.agent_session.clone());
                 tail.follow(agent);
             }
         }
@@ -1732,8 +1873,7 @@ impl Gerdr {
         let kept: HashSet<String> = chats_mut(&mut self.workspaces)
             .map(|(id, _)| id.to_owned())
             .collect();
-        self.chats.scrolls.retain(|id, _| kept.contains(id));
-        self.chats.read_at.retain(|id, _| kept.contains(id));
+        self.chat_jobs.read_at.retain(|id, _| kept.contains(id));
         let agents = &self.session.agents;
         (self.chats.modes).retain(|id, _| agents.iter().any(|a| a.pane_id == *id));
         self.chats_read_rows(&wanted);
@@ -1744,7 +1884,7 @@ impl Gerdr {
     /// Start the thread following the chats, the first time one shows;
     /// whether it runs.
     fn start_chat_tail(&mut self) -> bool {
-        if self.chats.tail.is_none() {
+        if self.chat_jobs.tail.is_none() {
             let (tx, rx) = channel::channel::<Event>();
             let inserted = self.loop_handle.insert_source(rx, |event, _, state| {
                 if let channel::Event::Msg(event) = event {
@@ -1757,7 +1897,7 @@ impl Gerdr {
                 return false;
             }
             let socket = (self.session.herdr.as_ref()).map(|h| h.socket().to_path_buf());
-            self.chats.tail = Some(Tail::spawn(tx, socket));
+            self.chat_jobs.tail = Some(Tail::spawn(tx, socket));
         }
         true
     }
@@ -1833,7 +1973,7 @@ impl Gerdr {
         if !chat.earlier || chat.reading_earlier {
             return;
         }
-        if let Some(tail) = self.chats.tail.as_ref() {
+        if let Some(tail) = self.chat_jobs.tail.as_ref() {
             chat.reading_earlier = true;
             tail.earlier(pane_id);
         }
@@ -1878,7 +2018,7 @@ impl Gerdr {
         // Those that pick their model in a menu of their own, for the model
         // they are on; often while the menu shows or was just asked for.
         let asked =
-            |id: &str| (self.chats.model_asked.get(id)).is_some_and(|at| at.elapsed() < MENU_TAKES);
+            |id: &str| (self.chat_jobs.model_asked.get(id)).is_some_and(|at| at.elapsed() < MENU_TAKES);
         let menus = (wanted.iter())
             .filter(|a| {
                 super::source::kind(a).is_some_and(|k| caps(k).model == ModelSwitch::OwnMenu)
@@ -1893,7 +2033,7 @@ impl Gerdr {
             .chain(moded)
             .chain(menus)
             .filter(|(id, every)| {
-                (self.chats.read_at.get(*id)).is_none_or(|at| at.elapsed() >= *every)
+                (self.chat_jobs.read_at.get(*id)).is_none_or(|at| at.elapsed() >= *every)
             })
             .map(|(id, _)| id.to_owned())
             .collect();
@@ -1905,7 +2045,7 @@ impl Gerdr {
     /// Read pane `pane_id`'s screen rows on a thread of its own, `after`
     /// from now; not while they are being read already.
     fn read_rows(&mut self, pane_id: String, after: Duration) {
-        if self.chats.reading.contains(&pane_id) {
+        if self.chat_jobs.reading.contains(&pane_id) {
             return;
         }
         let Some(socket) = (self.session.herdr.as_ref()).map(|h| h.socket().to_path_buf()) else {
@@ -1914,8 +2054,8 @@ impl Gerdr {
         let Some(tx) = self.rows_sender() else {
             return;
         };
-        self.chats.reading.insert(pane_id.clone());
-        self.chats.read_at.insert(pane_id.clone(), Instant::now());
+        self.chat_jobs.reading.insert(pane_id.clone());
+        self.chat_jobs.read_at.insert(pane_id.clone(), Instant::now());
         let id = pane_id.clone();
         let spawned = std::thread::Builder::new()
             .name("chat rows".into())
@@ -1927,13 +2067,13 @@ impl Gerdr {
             });
         if let Err(err) = spawned {
             tracing::warn!("reading the screen of pane {pane_id}: {err}");
-            self.chats.reading.remove(&pane_id);
+            self.chat_jobs.reading.remove(&pane_id);
         }
     }
 
     /// Where the reads of screen rows come back; set up the first time.
     fn rows_sender(&mut self) -> Option<channel::Sender<(String, Result<ChatRows, String>)>> {
-        if self.chats.rows_tx.is_none() {
+        if self.chat_jobs.rows_tx.is_none() {
             let (tx, rx) = channel::channel();
             let inserted = self.loop_handle.insert_source(rx, |event, _, state| {
                 if let channel::Event::Msg((pane_id, rows)) = event {
@@ -1944,16 +2084,16 @@ impl Gerdr {
                 tracing::warn!("agent chats' screens: {err}");
                 return None;
             }
-            self.chats.rows_tx = Some(tx);
+            self.chat_jobs.rows_tx = Some(tx);
         }
-        self.chats.rows_tx.clone()
+        self.chat_jobs.rows_tx.clone()
     }
 
     /// Pane `pane_id`'s screen rows as read, for its waiting panel, for
     /// the suggestion of its idle agent, and for its agent's mode while it
     /// doesn't wait (a menu then covers it).
     fn take_rows(&mut self, pane_id: String, rows: Result<ChatRows, String>) {
-        self.chats.reading.remove(&pane_id);
+        self.chat_jobs.reading.remove(&pane_id);
         let Some(agent) = self.chat_agent(&pane_id) else {
             return;
         };
@@ -2077,44 +2217,62 @@ impl Gerdr {
         let picked = chat.picked;
         match chat_key(chat, mods, sym, typed) {
             None => self.chat_show_picked(&pane_id, picked),
-            Some(ChatDo::Send) => self.chat_send(&pane_id),
-            Some(ChatDo::Answer(reply)) => self.chat_answer(&pane_id, reply, None),
-            Some(ChatDo::Answers(answers)) => {
-                self.chat_answer(&pane_id, AskReply::Allow, Some(answers))
-            }
-            Some(ChatDo::Copy(text)) => {
+            Some(act) => self.chat_do(&pane_id, act),
+        }
+        self.chat_slash_sync(&pane_id);
+    }
+
+    /// Do what pane `pane_id`'s chat asks of gerdr (`ChatDo`), after a key
+    /// or a press. Lays the chat out for a page's scroll bounds.
+    fn chat_do(&mut self, pane_id: &str, act: ChatDo) {
+        match act {
+            ChatDo::Send => self.chat_send(pane_id),
+            ChatDo::Answer(reply) => self.chat_answer(pane_id, reply, None),
+            ChatDo::Answers(answers) => self.chat_answer(pane_id, AskReply::Allow, Some(answers)),
+            ChatDo::Copy(text) => {
                 let lines = text.lines().count().max(1);
                 let s = if lines == 1 { "" } else { "s" };
                 self.copy_text(text);
                 self.show_success(format!("Copied {lines} line{s}"));
             }
-            Some(ChatDo::NextMode) => self.chat_next_mode(&pane_id),
-            Some(ChatDo::PickModel) => self.chat_open_model_picker(&pane_id),
-            Some(ChatDo::PickEffort) => self.chat_open_effort_picker(&pane_id),
-            Some(ChatDo::Compact) => self.chat_compact(&pane_id),
-            Some(ChatDo::Sides) => self.chat_open_side_list(&pane_id),
-            Some(ChatDo::Review(item_id)) => self.open_chat_plan(&pane_id, &item_id),
-            Some(ChatDo::PickFiles) => self.chat_pick_files(&pane_id),
-            Some(ChatDo::MenuKey(key)) => self.chat_menu_press(&pane_id, Press::Key(key)),
-            Some(ChatDo::MenuText(text)) => self.chat_menu_press(&pane_id, Press::Text(&text)),
-            Some(ChatDo::Top) => self.chat_scroll_to(&pane_id, Some(0.0)),
-            Some(ChatDo::Bottom) => self.chat_scroll_to(&pane_id, None),
-            Some(ChatDo::Page(by)) => {
+            ChatDo::CopyCode(text) => {
+                let note = crate::features::page_text::copied_note(&text);
+                self.copy_text(text);
+                self.show_success(note);
+            }
+            ChatDo::NextMode => self.chat_next_mode(pane_id),
+            ChatDo::PickMode(want) => self.chat_pick_mode(pane_id, &want),
+            ChatDo::PickModel => self.chat_open_model_picker(pane_id),
+            ChatDo::PickEffort => self.chat_open_effort_picker(pane_id),
+            ChatDo::Compact => self.chat_compact(pane_id),
+            ChatDo::Sides => self.chat_open_side_list(pane_id),
+            ChatDo::ShowSide(n) => self.chat_show_side(pane_id, n),
+            ChatDo::Review(item_id) => self.open_chat_plan(pane_id, &item_id),
+            ChatDo::PickFiles => self.chat_pick_files(pane_id),
+            ChatDo::MenuKey(key) => self.chat_menu_press(pane_id, Press::Key(key)),
+            ChatDo::MenuText(text) => self.chat_menu_press(pane_id, Press::Text(&text)),
+            ChatDo::Top => self.chat_scroll_to(pane_id, Some(0.0)),
+            ChatDo::Bottom => self.chat_scroll_to(pane_id, None),
+            ChatDo::ScrollTo(top) => self.chat_scroll_to(pane_id, Some(top)),
+            ChatDo::Page(by) => {
                 let page = (self.chat_places().into_iter())
-                    .find(|(_, p, _)| *p == pane_id)
+                    .find(|(_, p, _)| p == pane_id)
                     .map(|(_, _, view)| chrome::chat_layout(&view));
-                if let Some(layout) = page {
-                    let b = chat_bounds(&layout);
-                    let scroll = (self.chats.scrolls.entry(pane_id.clone())).or_default();
-                    let to = scroll.pos() + f64::from(by) * b.view;
-                    scroll.glide_to(to, Instant::now(), b);
-                    if let Some(chat) = chat_mut(&mut self.workspaces, &pane_id) {
-                        chat.stick = false;
-                    }
+                if let Some(layout) = page
+                    && let Some(chat) = chat_mut(&mut self.workspaces, pane_id)
+                {
+                    chat.page(by, chat_bounds(&layout), Instant::now());
                 }
             }
+            ChatDo::OpenPath(i) => self.chat_open_path(pane_id, i),
+            ChatDo::OpenLink(url) => self.chat_open_link(pane_id, url),
+            ChatDo::Earlier => self.chat_earlier(pane_id),
+            ChatDo::WaitKey(key) => self.chat_wait_key(pane_id, key),
+            ChatDo::Warn(text) => self.show_warning(text.into()),
+            // The press's own, done where it knows the pane and the field
+            // (`chat_press`).
+            ChatDo::Field | ChatDo::ShowScreen | ChatDo::BarDrag => {}
         }
-        self.chat_slash_sync(&pane_id);
     }
 
     /// Open, filter or close pane `pane_id`'s `/` menu for its reply.
@@ -2137,13 +2295,8 @@ impl Gerdr {
     /// Stand pane `pane_id`'s chat at `top` pixels down, or at its bottom
     /// following new items (`None`).
     fn chat_scroll_to(&mut self, pane_id: &str, top: Option<f64>) {
-        let Some(chat) = chat_mut(&mut self.workspaces, pane_id) else {
-            return;
-        };
-        chat.stick = top.is_none();
-        if let Some(top) = top {
-            chat.top = top;
-            (self.chats.scrolls.entry(pane_id.to_owned()).or_default()).jump(top);
+        if let Some(chat) = chat_mut(&mut self.workspaces, pane_id) {
+            chat.scroll_to(top);
         }
     }
 
@@ -2288,7 +2441,7 @@ impl Gerdr {
 
     /// Where followed side questions come back; set up the first time.
     fn sides_sender(&mut self) -> Option<channel::Sender<(String, usize, Side)>> {
-        if self.chats.sides_tx.is_none() {
+        if self.chat_jobs.sides_tx.is_none() {
             let (tx, rx) = channel::channel();
             let inserted = self.loop_handle.insert_source(rx, |event, _, state| {
                 if let channel::Event::Msg((pane_id, n, side)) = event {
@@ -2299,9 +2452,9 @@ impl Gerdr {
                 tracing::warn!("agent side questions: {err}");
                 return None;
             }
-            self.chats.sides_tx = Some(tx);
+            self.chat_jobs.sides_tx = Some(tx);
         }
-        self.chats.sides_tx.clone()
+        self.chat_jobs.sides_tx.clone()
     }
 
     /// Side question `n` of pane `pane_id` as followed now.
@@ -2395,7 +2548,7 @@ impl Gerdr {
     /// up the compositor (`Herdr::send_agent_line`). One thread for every
     /// pane keeps the lines to each in order.
     fn lines_sender(&mut self) -> Option<std::sync::mpsc::Sender<LineJob>> {
-        if self.chats.lines_tx.is_none() {
+        if self.chat_jobs.lines_tx.is_none() {
             let (done_tx, done_rx) = channel::channel();
             let inserted = self.loop_handle.insert_source(done_rx, |event, _, state| {
                 if let channel::Event::Msg((pane_id, line, then, sent)) = event {
@@ -2421,9 +2574,9 @@ impl Gerdr {
                 tracing::warn!("typing to agents: {err}");
                 return None;
             }
-            self.chats.lines_tx = Some(tx);
+            self.chat_jobs.lines_tx = Some(tx);
         }
-        self.chats.lines_tx.clone()
+        self.chat_jobs.lines_tx.clone()
     }
 
     /// Line `line`, typed to pane `pane_id`'s agent off this thread, as it
@@ -2513,14 +2666,14 @@ impl Gerdr {
             model_menu::effort_now(kind, &texts),
         );
         if picker.is_some() {
-            self.chats.model_asked.remove(pane_id);
+            self.chat_jobs.model_asked.remove(pane_id);
         }
         // Its efforts asked for in its model menu: Enter on the model it is
         // on there shows them.
         let asked =
-            (self.chats.effort_asked.get(pane_id)).is_some_and(|at| at.elapsed() < MENU_TAKES);
+            (self.chat_jobs.effort_asked.get(pane_id)).is_some_and(|at| at.elapsed() < MENU_TAKES);
         if let Some(m) = picker.as_ref().filter(|_| asked) {
-            self.chats.effort_asked.remove(pane_id);
+            self.chat_jobs.effort_asked.remove(pane_id);
             let current = (m.choices.iter()).find(|c| c.label.ends_with("(current)"));
             let keys = current.and_then(|c| model_menu::keys_to(m, &c.label));
             let sent = match (keys, self.session.herdr.as_mut()) {
@@ -2572,7 +2725,7 @@ impl Gerdr {
         let Some(kind) = self.chat_agent(pane_id).and_then(super::source::kind) else {
             return;
         };
-        if self.chats.switching.contains(pane_id)
+        if self.chat_jobs.switching.contains(pane_id)
             || self.chats.modes.get(pane_id).is_some_and(|now| now == want)
         {
             return;
@@ -2603,14 +2756,14 @@ impl Gerdr {
                 let _ = tx.send((pane, wanted, went));
             });
         match spawned {
-            Ok(_) => _ = self.chats.switching.insert(pane_id.to_owned()),
+            Ok(_) => _ = self.chat_jobs.switching.insert(pane_id.to_owned()),
             Err(err) => self.chat_mode_failed(pane_id, want, &err.to_string()),
         }
     }
 
     /// Where the mode switches come back; set up the first time.
     fn mode_sender(&mut self) -> Option<channel::Sender<crate::ModeSwitched>> {
-        if self.chats.mode_tx.is_none() {
+        if self.chat_jobs.mode_tx.is_none() {
             let (tx, rx) = channel::channel();
             let inserted = self.loop_handle.insert_source(rx, |event, _, state| {
                 if let channel::Event::Msg((pane_id, want, went)) = event {
@@ -2621,14 +2774,14 @@ impl Gerdr {
                 tracing::warn!("agent chats' mode switches: {err}");
                 return None;
             }
-            self.chats.mode_tx = Some(tx);
+            self.chat_jobs.mode_tx = Some(tx);
         }
-        self.chats.mode_tx.clone()
+        self.chat_jobs.mode_tx.clone()
     }
 
     /// Pane `pane_id`'s agent was switched to `want`, or `went` says why not.
     fn mode_switched(&mut self, pane_id: String, want: String, went: Result<(), String>) {
-        self.chats.switching.remove(&pane_id);
+        self.chat_jobs.switching.remove(&pane_id);
         match went {
             Ok(()) => _ = self.chats.modes.insert(pane_id, want),
             Err(why) => {
@@ -2644,7 +2797,7 @@ impl Gerdr {
     /// thing (pi's thinking level), or while one is being switched.
     fn chat_next_mode(&mut self, pane_id: &str) {
         let kind = self.chat_agent(pane_id).and_then(super::source::kind);
-        if kind.is_none_or(|kind| !caps(kind).modes) || self.chats.switching.contains(pane_id) {
+        if kind.is_none_or(|kind| !caps(kind).modes) || self.chat_jobs.switching.contains(pane_id) {
             return;
         }
         let pressed = self.mode_key_goes(pane_id).and_then(|()| {
@@ -2847,9 +3000,9 @@ impl Gerdr {
             tracing::warn!("opening the menu of the agent in pane {pane_id}: {why}");
             return self.show_error(format!("Couldn't open the agent's menu: {why}"));
         }
-        (self.chats.model_asked).insert(pane_id.to_owned(), Instant::now());
+        (self.chat_jobs.model_asked).insert(pane_id.to_owned(), Instant::now());
         if in_model {
-            (self.chats.effort_asked).insert(pane_id.to_owned(), Instant::now());
+            (self.chat_jobs.effort_asked).insert(pane_id.to_owned(), Instant::now());
         }
         self.read_rows(pane_id.to_owned(), MENU_SHOWS);
     }
@@ -3390,142 +3543,22 @@ impl Gerdr {
         let Some(hit) = layout.hit(pos) else {
             return true;
         };
-        let Some(chat) = chat_mut(&mut self.workspaces, &pane_id) else {
-            return true;
-        };
-        // A press on the words selects from there; anywhere else, what was
-        // selected goes.
+        // A press on the words selects from there.
         if matches!(hit, ChatHit::Item(_)) {
             self.chat_press_text(&pane_id, &layout, pos);
-        } else {
-            (chat.pick, chat.pick_by) = (None, None);
         }
         let Some(chat) = chat_mut(&mut self.workspaces, &pane_id) else {
             return true;
         };
-        match hit {
-            ChatHit::Item(i) => {
-                chat.picked = Some(i);
-                chat.focus = ChatFocus::List;
-            }
-            ChatHit::Fold(i) => {
-                chat.picked = Some(i);
-                let row = rows(&chat.items, &chat.unfolded).get(i).cloned();
-                if let Some(id) = row.and_then(|row| row.fold_key(&chat.items))
-                    && !chat.unfolded.remove(&id)
-                {
-                    chat.unfolded.insert(id);
-                }
-            }
-            ChatHit::ShowAll(i) => {
-                chat.picked = Some(i);
-                let shown = rows(&chat.items, &chat.unfolded);
-                if let Some(id) = shown.get(i).and_then(|row| row.fold_key(&chat.items)) {
-                    chat.unfolded.insert(chrome::whole_key(&id));
-                    chat.unfolded.insert(id);
-                }
-            }
-            ChatHit::Path(i) => self.chat_open_path(&pane_id, i),
-            ChatHit::CopyCode(item, k) => {
-                if let Some(text) = layout.code(item, k) {
-                    let note = crate::features::page_text::copied_note(&text);
-                    self.copy_text(text);
-                    self.show_success(note);
-                }
-            }
-            ChatHit::Link(item, k) => {
-                if let Some(url) = layout.link(item, k) {
-                    self.chat_open_link(&pane_id, url);
-                }
-            }
-            ChatHit::Earlier => self.chat_earlier(&pane_id),
-            ChatHit::Key(key) => self.chat_wait_key(&pane_id, key),
-            ChatHit::Composer => {
-                chat.focus = ChatFocus::Composer;
-                field(self);
-            }
-            ChatHit::Command(i) if chat.slash.as_ref().is_some_and(|s| s.files.is_some()) => {
-                attach_from_menu(chat, i);
-            }
-            ChatHit::Attach => self.chat_pick_files(&pane_id),
-            ChatHit::Attached(i) => {
-                if i < chat.attached.len() {
-                    chat.attached.remove(i);
-                }
-            }
-            ChatHit::Command(i) => {
-                let line = (chat.slash.as_ref())
-                    .and_then(|slash| slash.shown.get(i).map(|c| slash.all[*c].line()));
-                if let Some(line) = line {
-                    chat.draft.set(&format!("{line} "));
-                    chat.focus = ChatFocus::Composer;
-                    chat.slash = None;
-                }
-            }
-            ChatHit::Send => self.chat_send(&pane_id),
-            ChatHit::Bottom => self.chat_scroll_to(&pane_id, None),
-            ChatHit::Pinned(i) => {
-                chat.picked = Some(i);
-                chat.focus = ChatFocus::List;
-                let to = chrome::chat_item_span(&view, i).map_or(0, |(y, _)| y);
-                self.chat_scroll_to(&pane_id, Some(f64::from(to)));
-            }
-            ChatHit::Mode(i) => {
-                if let Some(want) = view.modes.get(i) {
-                    self.chat_pick_mode(&pane_id, want);
-                }
-            }
-            ChatHit::Model => self.chat_open_model_picker(&pane_id),
-            ChatHit::Effort => self.chat_open_effort_picker(&pane_id),
-            ChatHit::Compact => self.chat_compact(&pane_id),
-            ChatHit::Sides => self.chat_open_side_list(&pane_id),
-            ChatHit::Side(n) => self.chat_show_side(&pane_id, n),
-            ChatHit::Answer(reply) => self.chat_answer(&pane_id, reply, None),
-            ChatHit::Card(hit) => {
-                let answers = card_press(chat, hit);
-                if hit == CardHit::Other {
-                    field(self);
-                } else if let Some(ChatDo::Answers(answers)) = answers {
-                    self.chat_answer(&pane_id, AskReply::Allow, Some(answers));
-                }
-            }
-            ChatHit::AskFold => {
-                if let Some(ask) = &chat.live.ask {
-                    let key = chrome::ask_key(&ask.ask);
-                    if !chat.unfolded.remove(&key) {
-                        chat.unfolded.insert(key);
-                    }
-                }
-            }
-            ChatHit::AskPlan => {
-                if let Some(i) = show_plan(chat) {
-                    let to = chrome::chat_item_span(&view, i).map_or(0, |(y, _)| y)
-                        - chrome::chat_pin_room(&view, i);
-                    self.chat_scroll_to(&pane_id, Some(f64::from(to)));
-                }
-            }
-            ChatHit::AskReview => {
-                match crate::chat::plan_review::asked_plan(chat).map(str::to_owned) {
-                    Some(item_id) => self.open_chat_plan(&pane_id, &item_id),
-                    None => self.show_warning("The plan isn't in the chat yet".into()),
-                }
-            }
-            ChatHit::ReviewPlan(i) => {
-                chat.picked = Some(i);
-                let shown = rows(&chat.items, &chat.unfolded);
-                let item = shown.get(i).and_then(|row| row.item(&chat.items));
-                if let Some(Item::Plan { id, .. }) = item {
-                    let item_id = id.clone();
-                    self.open_chat_plan(&pane_id, &item_id);
-                }
-            }
-            ChatHit::ShowScreen => self.toggle_pane_chat(id),
-            // Pressed above, as its key.
-            ChatHit::Hint(_) => {}
-            ChatHit::Scrollbar => {
+        match press_hit(chat, hit, &view, &layout) {
+            None => {}
+            Some(ChatDo::Field) => field(self),
+            Some(ChatDo::ShowScreen) => self.toggle_pane_chat(id),
+            Some(ChatDo::BarDrag) => {
                 self.chats.bar_drag = Some(pane_id);
                 self.chat_drag(pos);
             }
+            Some(act) => self.chat_do(&pane_id, act),
         }
         true
     }
@@ -3548,15 +3581,9 @@ impl Gerdr {
         let Some(chat) = chat_mut(&mut self.workspaces, pane_id) else {
             return;
         };
-        let had = chat.pick.take();
-        let Some(spot) = spot else {
-            chat.pick_by = None;
-            return;
-        };
-        let (pick, by) =
-            crate::features::page_text::press_pick(had, chat.pick_by, spot, shift, count);
-        (chat.pick, chat.pick_by) = (Some(pick), Some(by));
-        (self.chats.text_drag, self.chats.text_edge) = (Some(pane_id.to_owned()), None);
+        if chat.press_text(spot, shift, count) {
+            (self.chats.text_drag, self.chats.text_edge) = (Some(pane_id.to_owned()), None);
+        }
     }
 
     /// The pointer moved to `pos` holding a press on a chat's words: the
@@ -3737,16 +3764,8 @@ impl Gerdr {
             return true;
         };
         let b = chat_bounds(&chrome::chat_layout(&view));
-        let scroll =
-            (self.chats.scrolls.entry(pane_id.clone())).or_insert_with(|| Scroll::at(view.top));
-        scroll.apply(motion, Instant::now(), b);
-        let up = match motion {
-            Motion::Wheel(n) | Motion::Notches(n) => n < 0.0,
-            Motion::Finger { px, .. } => px < 0.0,
-            Motion::Lift { .. } => false,
-        };
-        if up && let Some(chat) = chat_mut(&mut self.workspaces, &pane_id) {
-            chat.stick = false;
+        if let Some(chat) = chat_mut(&mut self.workspaces, &pane_id) {
+            chat.wheel(motion, Instant::now(), b);
         }
         true
     }
@@ -3758,31 +3777,94 @@ impl Gerdr {
         let mut at_top = Vec::new();
         for (_, pane_id, view) in self.chat_places() {
             let b = chat_bounds(&chrome::chat_layout(&view));
-            let scroll =
-                (self.chats.scrolls.entry(pane_id.clone())).or_insert_with(|| Scroll::at(view.top));
             let Some(chat) = chat_mut(&mut self.workspaces, &pane_id) else {
                 continue;
             };
-            if chat.stick && !scroll.moving(now) {
-                scroll.jump(b.max);
-            }
-            let moving = scroll.tick(now, b);
-            if !moving && b.max > 0.0 && scroll.pos() >= b.max - 0.5 {
-                chat.stick = true;
-            }
-            let was = chat.top;
-            chat.top = scroll.pos().clamp(0.0, b.max);
-            chat.pin_hid = pin_slid(chat.pin_hid, chat.top - was, || {
-                chrome::chat_pin_full(&view)
-            });
-            // Scrolled up to the first message read: read the ones before.
-            if !chat.stick && chat.top < 1.0 && chat.earlier && !chat.reading_earlier {
+            if chat.scroll_tick(now, b, || chrome::chat_pin_full(&view)) {
                 at_top.push(pane_id);
             }
         }
         for pane_id in at_top {
             self.chat_earlier(&pane_id);
         }
+    }
+}
+
+impl PaneChat {
+    /// A press on its words at `spot` (where, and that line's text), with
+    /// Shift or not, the `count`th in a row: it selects from there by
+    /// chars, words or lines, or reaches what was selected there
+    /// (`page_text::press_pick`). Whether a selection began; off the words
+    /// what was selected goes.
+    fn press_text(
+        &mut self,
+        spot: Option<(crate::chrome::TextSpot, String)>,
+        shift: bool,
+        count: u32,
+    ) -> bool {
+        let had = self.pick.take();
+        let Some(spot) = spot else {
+            self.pick_by = None;
+            return false;
+        };
+        let (pick, by) =
+            crate::features::page_text::press_pick(had, self.pick_by, spot, shift, count);
+        (self.pick, self.pick_by) = (Some(pick), Some(by));
+        true
+    }
+
+    /// The list moved by the wheel or fingers within `b`: moved up, it
+    /// stops following new items.
+    pub(crate) fn wheel(&mut self, motion: Motion, now: Instant, b: Bounds) {
+        let top = self.top;
+        (self.scroll.get_or_insert_with(|| Scroll::at(top))).apply(motion, now, b);
+        let up = match motion {
+            Motion::Wheel(n) | Motion::Notches(n) => n < 0.0,
+            Motion::Finger { px, .. } => px < 0.0,
+            Motion::Lift { .. } => false,
+        };
+        if up {
+            self.stick = false;
+        }
+    }
+
+    /// The list glides `by` pages down (up when negative) and stops
+    /// following new items.
+    fn page(&mut self, by: i8, b: Bounds, now: Instant) {
+        let scroll = self.scroll.get_or_insert_with(Scroll::default);
+        let to = scroll.pos() + f64::from(by) * b.view;
+        scroll.glide_to(to, now, b);
+        self.stick = false;
+    }
+
+    /// The list stands at `top` pixels down, or at its bottom following
+    /// new items (`None`).
+    fn scroll_to(&mut self, top: Option<f64>) {
+        self.stick = top.is_none();
+        if let Some(top) = top {
+            self.top = top;
+            self.scroll.get_or_insert_with(Scroll::default).jump(top);
+        }
+    }
+
+    /// The list moved on to `now` within `b`: following new items it
+    /// stands at its bottom, and back at its bottom it follows them again.
+    /// The bar of the user's words slides by what it moved (`pin_full`
+    /// is its height). Whether it stands at the first message read with
+    /// earlier ones to read.
+    fn scroll_tick(&mut self, now: Instant, b: Bounds, pin_full: impl FnOnce() -> i32) -> bool {
+        let top = self.top;
+        let scroll = self.scroll.get_or_insert_with(|| Scroll::at(top));
+        if self.stick && !scroll.moving(now) {
+            scroll.jump(b.max);
+        }
+        let moving = scroll.tick(now, b);
+        if !moving && b.max > 0.0 && scroll.pos() >= b.max - 0.5 {
+            self.stick = true;
+        }
+        self.top = scroll.pos().clamp(0.0, b.max);
+        self.pin_hid = pin_slid(self.pin_hid, self.top - top, pin_full);
+        !self.stick && self.top < 1.0 && self.earlier && !self.reading_earlier
     }
 }
 
@@ -4812,5 +4894,79 @@ mod tests {
         // That row itself: its words go in the reply box.
         assert_eq!(choice_keys(Some(&m(false)), 3), None);
         assert_eq!(choice_keys(None, 1), Some(vec![WaitKey::Digit(1)]));
+    }
+
+    #[test]
+    fn a_press_changes_the_chat_or_says_what_gerdr_does() {
+        let mut view = crate::chrome::test_chat_view();
+        view.modes = vec!["Plan".into()];
+        let layout = chrome::chat_layout(&view);
+        let mut chat = with_items(vec![user("u1", "one"), user("u2", "two")]);
+        chat.attached = vec!["a.txt".into()];
+        let press = |chat: &mut PaneChat, hit| press_hit(chat, hit, &view, &layout);
+        // In the chat itself: a fold opens and closes, a chip goes.
+        assert_eq!(press(&mut chat, ChatHit::Fold(0)), None);
+        assert!(chat.unfolded.contains("u1"));
+        assert_eq!(chat.picked, Some(0));
+        assert_eq!(press(&mut chat, ChatHit::Fold(0)), None);
+        assert!(!chat.unfolded.contains("u1"));
+        assert_eq!(press(&mut chat, ChatHit::Attached(0)), None);
+        assert!(chat.attached.is_empty());
+        // Asked of gerdr.
+        assert_eq!(press(&mut chat, ChatHit::Composer), Some(ChatDo::Field));
+        assert_eq!(chat.focus, ChatFocus::Composer);
+        assert_eq!(press(&mut chat, ChatHit::Send), Some(ChatDo::Send));
+        assert_eq!(press(&mut chat, ChatHit::Scrollbar), Some(ChatDo::BarDrag));
+        assert_eq!(press(&mut chat, ChatHit::ShowScreen), Some(ChatDo::ShowScreen));
+        assert_eq!(press(&mut chat, ChatHit::Mode(0)), Some(ChatDo::PickMode("Plan".into())));
+        assert_eq!(press(&mut chat, ChatHit::Mode(1)), None);
+        assert_eq!(press(&mut chat, ChatHit::Side(2)), Some(ChatDo::ShowSide(2)));
+        assert_eq!(
+            press(&mut chat, ChatHit::AskReview),
+            Some(ChatDo::Warn("The plan isn't in the chat yet"))
+        );
+        // The bar of the user's words picks its item and scrolls to it.
+        assert!(matches!(press(&mut chat, ChatHit::Pinned(1)), Some(ChatDo::ScrollTo(_))));
+        assert_eq!((chat.picked, chat.focus), (Some(1), ChatFocus::List));
+    }
+
+    #[test]
+    fn a_press_off_the_words_selects_nothing() {
+        let mut chat = with_items(vec![user("u1", "one")]);
+        assert!(!chat.press_text(None, false, 1));
+        assert_eq!((chat.pick.is_none(), chat.pick_by), (true, None));
+    }
+
+    #[test]
+    fn the_list_scrolls_in_its_chat_and_follows_new_items_at_its_bottom() {
+        let b = Bounds {
+            max: 500.0,
+            notch: NOTCH_PX,
+            unit: 1.0,
+            next: 1.0,
+            prev: 1.0,
+            view: 200.0,
+        };
+        let now = Instant::now();
+        let mut chat = with_items(vec![user("u1", "one")]);
+        chat.stick = true;
+        // Following new items, it stands at its bottom.
+        assert!(!chat.scroll_tick(now, b, || 0));
+        assert_eq!(chat.top, 500.0);
+        // The wheel up stops following; down does not.
+        chat.wheel(Motion::Wheel(1.0), now, b);
+        assert!(chat.stick);
+        chat.wheel(Motion::Wheel(-1.0), now, b);
+        assert!(!chat.stick);
+        // At the top with earlier messages to read, the tick says so.
+        chat.scroll_to(Some(0.0));
+        chat.earlier = true;
+        assert!(chat.scroll_tick(now + Duration::from_secs(1), b, || 0));
+        assert_eq!(chat.top, 0.0);
+        // To its bottom, it follows again; a page stops that.
+        chat.scroll_to(None);
+        assert!(chat.stick);
+        chat.page(1, b, now);
+        assert!(!chat.stick);
     }
 }

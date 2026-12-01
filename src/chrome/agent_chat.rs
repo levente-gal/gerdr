@@ -3743,7 +3743,7 @@ pub(super) mod tests {
         ])
     }
 
-    pub(in crate::chrome) fn view() -> ChatView {
+    pub(crate) fn view() -> ChatView {
         ChatView {
             rect: Rectangle::new((200, 60).into(), (640, 760).into()),
             label: "claude · api".into(),
