@@ -441,7 +441,7 @@ impl Gerdr {
                 "Couldn't check \u{201c}{title}\u{201d}; try again in a moment"
             )),
             ShipAsk::Checking => {
-                self.features.ship_waits.insert(key);
+                self.feature_jobs.ship_waits.insert(key);
                 self.show_notice(format!(
                     "Checking \u{201c}{title}\u{201d}: Ship asks once that is done"
                 ));
@@ -663,7 +663,7 @@ impl Gerdr {
     /// Finish feature `slug` with nothing shipped, once asked: Ship is done,
     /// its branch and worktrees stay.
     pub fn finish_unshipped(&mut self, project: &str, slug: &str) {
-        if !self.features.ship_plan_open(&mut ui!(self), project, slug) {
+        if !self.features.ship_plan_open(&mut ui!(self), &self.feature_jobs, project, slug) {
             return;
         }
         self.finish_ship(project, slug, true);
@@ -671,7 +671,7 @@ impl Gerdr {
 
     /// Send repository `repo` of feature `slug` the way `route` says.
     pub(super) fn set_ship_route(&mut self, project: &str, slug: &str, repo: &str, route: Route) {
-        if !self.features.ship_plan_open(&mut ui!(self), project, slug) {
+        if !self.features.ship_plan_open(&mut ui!(self), &self.feature_jobs, project, slug) {
             return;
         }
         if let Some(plan) = self.features.ship_repo_plan(project, slug, repo) {
@@ -694,7 +694,7 @@ impl Gerdr {
 
     /// Flip tick `step` of repository `repo` of feature `slug`.
     pub(super) fn tick_ship_step(&mut self, project: &str, slug: &str, repo: &str, step: ShipStep) {
-        if !self.features.ship_plan_open(&mut ui!(self), project, slug) {
+        if !self.features.ship_plan_open(&mut ui!(self), &self.feature_jobs, project, slug) {
             return;
         }
         if let Some(plan) = self.features.ship_repo_plan(project, slug, repo) {
@@ -705,7 +705,7 @@ impl Gerdr {
 
     /// Flip a tick of what follows shipping feature `slug`.
     pub(super) fn tick_ship_after(&mut self, project: &str, slug: &str, after: ShipAfter) {
-        if !self.features.ship_plan_open(&mut ui!(self), project, slug) {
+        if !self.features.ship_plan_open(&mut ui!(self), &self.feature_jobs, project, slug) {
             return;
         }
         let key = (project.to_owned(), slug.to_owned());

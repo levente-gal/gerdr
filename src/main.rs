@@ -1514,6 +1514,8 @@ pub struct Gerdr {
     pub machines: machines::Machines,
     /// The features of every project, and the dialog and panel on them.
     pub features: features::Features,
+    /// The features' work off the thread, and its timers.
+    pub feature_jobs: features::FeatureJobs,
     /// Each feature's code review counts, once read (see `feature_diff`).
     pub code_reviews: features::stages::code_review::Lines,
     pub sidebar_width: i32,
@@ -7616,6 +7618,7 @@ fn new_gerdr(
             .clamp(at_text(SIDEBAR_MIN_WIDTH), at_text(SIDEBAR_MAX_WIDTH)),
         machines: machines::Machines::default(),
         features: features::Features::default(),
+        feature_jobs: features::FeatureJobs::default(),
         code_reviews: Default::default(),
         next_pane: 0,
         sidebar_scroll: ui::scroll::Scroll::default(),

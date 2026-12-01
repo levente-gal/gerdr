@@ -190,7 +190,7 @@ impl Gerdr {
     /// worktree from its base. Taken
     /// out before, it gets a new branch.
     pub(super) fn add_repo_to_feature(&mut self, project: &str, slug: &str, key: &str) {
-        if self.features.repos_locked(&mut ui!(self), project, slug) {
+        if self.features.repos_locked(&mut ui!(self), &self.feature_jobs, project, slug) {
             return;
         }
         let Some((source, found)) = self.features.offered_repo(key) else {
@@ -214,7 +214,7 @@ impl Gerdr {
     /// no git, no worktree. An agent running keeps what it started with,
     /// which the toast says.
     pub(super) fn add_context_repo(&mut self, project: &str, slug: &str, key: &str) {
-        if self.features.repos_locked(&mut ui!(self), project, slug) {
+        if self.features.repos_locked(&mut ui!(self), &self.feature_jobs, project, slug) {
             return;
         }
         let Some((source, found)) = self.features.offered_repo(key) else {
@@ -240,7 +240,7 @@ impl Gerdr {
     /// Stop offering repository `key` to agents of feature `slug`: nothing
     /// is lost, and the toast can undo it (checklist C4).
     pub(super) fn drop_context_repo(&mut self, project: &str, slug: &str, key: &str) {
-        if self.features.repos_locked(&mut ui!(self), project, slug) {
+        if self.features.repos_locked(&mut ui!(self), &self.feature_jobs, project, slug) {
             return;
         }
         let named = self.repo_name(project, slug, key);

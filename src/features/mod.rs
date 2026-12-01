@@ -253,22 +253,8 @@ pub struct Features {
     /// The panels of the feature tabs not shown, by project and slug: a
     /// feature's tab shows again as it was left.
     parked: BTreeMap<(String, String), FeaturePanel>,
-    /// What runs off the thread now, for the tasks panel.
-    busy: Vec<Busy>,
-    /// When each of `busy`'s kinds of work on a feature started, for the
-    /// feature tab's strip of what runs.
-    since: HashMap<(String, String, Job), Instant>,
-    /// What each of `busy`'s kinds of work waits for, while it waits: a
-    /// repository's turn ("waiting for a fetch").
-    waiting: HashMap<(String, String, Job), String>,
     /// The latest probe of each feature, by project and slug.
     probes: BTreeMap<(String, String), Probed>,
-    /// The features whose summary was started on its own this run: once,
-    /// whatever came of it.
-    pub(crate) summary_tried: BTreeSet<(String, String)>,
-    /// Features whose Ship was pressed before their code was read: it asks once
-    /// the read is back.
-    ship_waits: BTreeSet<(String, String)>,
     /// The feature whose workspace (or tabs) shipping closed just now, and
     /// which, for the toast saying it shipped to offer it back (see
     /// `Gerdr::show_shipped`).
@@ -281,25 +267,15 @@ pub struct Features {
     pub(crate) phone_new: BTreeMap<(String, String), phone_page::PhoneNew>,
     /// The project roots `layout::free_for_cursor` went over this run.
     pub(crate) cursor_freed: BTreeSet<PathBuf>,
-    /// The code graph builds running, by project and slug, to stop.
-    pub(crate) graphs: BTreeMap<(String, String), Arc<graph::Run>>,
-    /// The features whose repositories changed under a code graph build:
-    /// another follows it.
-    pub(crate) graphs_again: BTreeSet<(String, String)>,
-    /// Whether the user was told graphify is missing, this run.
-    pub(crate) graphify_told: bool,
     /// What the Ship sheet open or last open asked to do, by project and
     /// slug: what shipping does once confirmed.
     asked: BTreeMap<(String, String), Asked>,
-    /// Whether the patch watch's timer runs.
-    watching: bool,
     /// The serial of the last dialog opened: a root found for an older one
     /// is dropped.
     pub(crate) serial: u64,
     /// A feature of another project to show in the panel once that
     /// project is entered, by project and slug (see `open_linked_feature`).
     pending: Option<(String, String)>,
-    done: Option<channel::Sender<Done>>,
     /// The stage agents being watched (see `feature_agents`).
     pub(crate) agents:
         BTreeMap<crate::features::stages::agents::WatchKey, crate::features::stages::agents::Watch>,
@@ -312,19 +288,51 @@ pub struct Features {
     /// The acceptance criteria of each open feature's brief, by project
     /// and slug, as last read: none kept for a brief without.
     pub(crate) criteria: BTreeMap<(String, String), Vec<feature::manual::Criterion>>,
+}
+
+/// The features' work off the thread: its sender, what runs and since
+/// when, the tails being read and the timers that run (see ADR 0009,
+/// "Panel jobs").
+#[derive(Default)]
+pub struct FeatureJobs {
+    /// What runs off the thread now, for the tasks panel.
+    pub(crate) busy: Vec<Busy>,
+    /// When each of `busy`'s kinds of work on a feature started, for the
+    /// feature tab's strip of what runs.
+    pub(crate) since: HashMap<(String, String, Job), Instant>,
+    /// What each of `busy`'s kinds of work waits for, while it waits: a
+    /// repository's turn ("waiting for a fetch").
+    pub(crate) waiting: HashMap<(String, String, Job), String>,
+    /// The features whose summary was started on its own this run: once,
+    /// whatever came of it.
+    pub(crate) summary_tried: BTreeSet<(String, String)>,
+    /// Features whose Ship was pressed before their code was read: it asks once
+    /// the read is back.
+    pub(crate) ship_waits: BTreeSet<(String, String)>,
+    /// The code graph builds running, by project and slug, to stop.
+    pub(crate) graphs: BTreeMap<(String, String), Arc<graph::Run>>,
+    /// The features whose repositories changed under a code graph build:
+    /// another follows it.
+    pub(crate) graphs_again: BTreeSet<(String, String)>,
+    /// Whether the user was told graphify is missing, this run.
+    pub(crate) graphify_told: bool,
+    /// Whether the patch watch's timer runs.
+    pub(crate) watching: bool,
+    /// Where the features' work off the thread sends what came of it.
+    pub(crate) done: Option<channel::Sender<Done>>,
     /// The last lines of the shown feature's current stage agent's pane,
     /// while its tab shows and the pane is there.
-    tail: Option<AgentTail>,
+    pub(crate) tail: Option<AgentTail>,
     /// The last lines of the panes of the Verify checks running on the page
     /// shown, by pane.
-    check_tails: HashMap<String, AgentTail>,
+    pub(crate) check_tails: HashMap<String, AgentTail>,
     /// Whether the tail's timer runs: only while a feature's tab shows.
-    tailing: bool,
+    pub(crate) tailing: bool,
 }
 
 /// The last lines of a stage agent's pane (see `page::tail`).
 #[derive(Debug, Default)]
-struct AgentTail {
+pub(crate) struct AgentTail {
     pane: String,
     lines: Vec<String>,
     /// A read runs now: only one at a time.

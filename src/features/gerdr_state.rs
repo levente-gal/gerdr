@@ -312,7 +312,7 @@ impl Gerdr {
 
     /// Where the threads send what they came to; set up the first time.
     pub(crate) fn feature_sender(&mut self) -> Option<channel::Sender<Done>> {
-        if self.features.done.is_none() {
+        if self.feature_jobs.done.is_none() {
             let (tx, rx) = channel::channel::<Done>();
             let inserted = self
                 .loop_handle
@@ -321,7 +321,7 @@ impl Gerdr {
                     channel::Event::Closed => {}
                 });
             match inserted {
-                Ok(_) => self.features.done = Some(tx),
+                Ok(_) => self.feature_jobs.done = Some(tx),
                 Err(err) => {
                     tracing::warn!("working on features: {err}");
                     self.show_error(format!("Couldn't start the work on features: {err}"));
@@ -329,7 +329,7 @@ impl Gerdr {
                 }
             }
         }
-        self.features.done.clone()
+        self.feature_jobs.done.clone()
     }
 
     /// Run `work` off the thread, its result sent back as a `Done`; `busy`
@@ -344,10 +344,10 @@ impl Gerdr {
         };
         if let Some(b) = &busy {
             let key = (b.project.clone(), b.slug.clone(), b.job);
-            self.features.since.entry(key).or_insert_with(Instant::now);
+            self.feature_jobs.since.entry(key).or_insert_with(Instant::now);
         }
         let waits = (busy.as_ref()).map(|b| (b.project.clone(), b.slug.clone(), b.job));
-        self.features.busy.extend(busy);
+        self.feature_jobs.busy.extend(busy);
         std::thread::spawn(move || {
             // A repository's turn it waits for shows on its row.
             if let Some((project, slug, job)) = waits {
@@ -690,10 +690,10 @@ impl Gerdr {
                 repo,
                 result,
             } => {
-                self.features.busy.retain(|b| {
+                self.feature_jobs.busy.retain(|b| {
                     !(b.project == project && b.slug == slug && b.repo.as_ref() == Some(&repo))
                 });
-                self.features.forget_ended();
+                self.feature_jobs.forget_ended();
                 self.feature_touched(&project, &slug, &repo, result);
             }
             Done::Losses {
@@ -748,9 +748,9 @@ impl Gerdr {
                 slug,
                 probe,
             } => self.feature_probed(&project, &slug, *probe),
-            Done::Tail { pane, lines } => self.features.feature_tail_read(&pane, lines),
+            Done::Tail { pane, lines } => self.feature_jobs.feature_tail_read(&pane, lines),
             Done::CheckTail { pane, lines } => {
-                if let Some(tail) = self.features.check_tails.get_mut(&pane) {
+                if let Some(tail) = self.feature_jobs.check_tails.get_mut(&pane) {
                     tail.read(&pane, lines);
                 }
             }
@@ -888,7 +888,7 @@ impl Gerdr {
                 slug,
                 job,
                 what,
-            } => self.features.waits(project, slug, job, what),
+            } => self.feature_jobs.waits(project, slug, job, what),
             Done::Progress {
                 project,
                 slug,
@@ -896,7 +896,7 @@ impl Gerdr {
                 what,
             } => {
                 if let Some(busy) = self
-                    .features
+                    .feature_jobs
                     .busy
                     .iter_mut()
                     .find(|b| b.project == project && b.slug == slug && b.job == job)
@@ -992,7 +992,7 @@ impl Gerdr {
     }
 
     pub(crate) fn unbusy(&mut self, project: &str, slug: &str, job: Job) {
-        self.features.unbusy(project, slug, job);
+        self.feature_jobs.unbusy(project, slug, job);
         // Ship merges, squashes and pushes bases in the project's own
         // checkouts, which no agent works in: their marks wait otherwise.
         if job == Job::Ship {
@@ -1001,11 +1001,11 @@ impl Gerdr {
     }
 
     pub(crate) fn feature_busy(&self, project: &str, slug: &str) -> bool {
-        self.features.feature_busy(project, slug)
+        self.feature_jobs.feature_busy(project, slug)
     }
 
     pub(crate) fn busy_with(&self, project: &str, slug: &str, job: Job) -> Option<&Busy> {
-        self.features.busy_with(project, slug, job)
+        self.feature_jobs.busy_with(project, slug, job)
     }
 
     pub(crate) fn feature_reading(&self, project: &str, slug: &str) -> Option<&Reading> {

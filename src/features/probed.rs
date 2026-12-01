@@ -54,6 +54,7 @@ impl Features {
         key: &(String, String),
         mut probe: Probe,
         open: bool,
+        jobs: &mut FeatureJobs,
     ) -> Vec<ProbeEffect> {
         let probed = self.probes.entry(key.clone()).or_default();
         probed.running = false;
@@ -79,7 +80,7 @@ impl Features {
         if !open {
             probed.again = false;
             probed.last = Some(probe);
-            let ask = self.ship_waits.remove(key);
+            let ask = jobs.ship_waits.remove(key);
             effects.push(ProbeEffect::ClearBaseProblem);
             effects.extend(resolution);
             effects.push(ProbeEffect::ReselectCard);
@@ -116,7 +117,7 @@ impl Features {
         effects.push(ProbeEffect::Summary);
         if again {
             effects.push(ProbeEffect::ProbeAgain);
-        } else if self.ship_waits.remove(key) {
+        } else if jobs.ship_waits.remove(key) {
             effects.push(ProbeEffect::AskShip);
         }
         effects
