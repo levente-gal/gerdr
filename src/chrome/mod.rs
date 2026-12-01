@@ -80,6 +80,9 @@ use crate::{
 // One surface per module; the rest of gerdr reaches all of it as
 // `chrome::X`. The canvas and the shapes stay inside.
 pub use agent_chat::*;
+/// A chat view for tests out of `chrome`.
+#[cfg(test)]
+pub(crate) use agent_chat::tests::view as test_chat_view;
 pub use badge::*;
 use canvas::*;
 pub use checkout::*;

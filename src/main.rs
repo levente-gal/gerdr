@@ -237,13 +237,6 @@ pub type ModeSwitched = (String, String, Result<(), String>);
 /// pane. Their items, scroll and draft are each pane's own (`Pane::chat`).
 #[derive(Default)]
 pub struct Chats {
-    /// The thread reading transcripts, started the first time a chat shows.
-    pub tail: Option<chat::tail::Tail>,
-    /// The panes it follows, with the agent session herdr said each holds
-    /// when it was asked to: another one is followed afresh.
-    pub followed: HashMap<String, Option<panes::herdr::AgentSession>>,
-    /// How each chat's list moves (see `scroll`): its `top` follows it.
-    pub scrolls: HashMap<String, ui::scroll::Scroll>,
     /// The screen rows each chat shows while its agent waits on the user,
     /// as handed to the painter (see `chat::PaneChat::waiting`).
     pub waiting: HashMap<String, Arc<ChatRows>>,
@@ -251,20 +244,12 @@ pub struct Chats {
     /// takes for idle (Cursor's questions, its plan's and its trust's
     /// menus): they count as waiting (`mark_agent_statuses`).
     pub screen_waits: HashSet<String>,
-    /// Where the reads of those rows come back; set up the first time.
-    pub rows_tx: Option<channel::Sender<(String, Result<ChatRows, String>)>>,
-    /// The panes whose rows are being read, and when each was last asked.
-    pub reading: HashSet<String>,
-    pub read_at: HashMap<String, Instant>,
     /// The pane whose list's scrollbar is held.
     pub bar_drag: Option<String>,
     /// The pane whose words a held press selects, and since when it is
     /// held past the list's top or bottom (`ui::scrolling::edge_steps`).
     pub text_drag: Option<String>,
     pub text_edge: Option<(Instant, f64)>,
-    /// The panes showing their chat as last arranged: an agent coming or
-    /// going changes that.
-    pub shown: HashSet<String>,
     /// What the agents say live, and the asks waiting (`chat::live`).
     pub live: chat::live::Hub,
     /// When each agent's turn began, by pane: for the chats' and the
@@ -273,14 +258,37 @@ pub struct Chats {
     /// The side questions asked of each pane's agent this run, as followed
     /// (`chat::btw`): kept for the chat's rows and the phone's card.
     pub sides: HashMap<String, Vec<chat::btw::Side>>,
-    /// Where those followed come back; set up the first time.
+    /// The mode each agent's screen last said it is in (`chat::mode`), by
+    /// pane.
+    pub modes: HashMap<String, String>,
+}
+
+/// The chats' threads and what is in flight with them: the readers, the
+/// typing of lines, the mode switches, and the panes whose chat shows as
+/// last arranged (panel jobs, ADR 0009).
+#[derive(Default)]
+pub struct ChatJobs {
+    /// The thread reading transcripts, started the first time a chat shows.
+    pub tail: Option<chat::tail::Tail>,
+    /// The panes it follows, with the agent session herdr said each holds
+    /// when it was asked to: another one is followed afresh.
+    pub followed: HashMap<String, Option<panes::herdr::AgentSession>>,
+    /// Where the reads of the screen rows of chats waiting on the user
+    /// (`Chats::waiting`) come back; set up the first time.
+    pub rows_tx: Option<channel::Sender<(String, Result<ChatRows, String>)>>,
+    /// The panes whose rows are being read, and when each was last asked.
+    pub reading: HashSet<String>,
+    pub read_at: HashMap<String, Instant>,
+    /// The panes showing their chat as last arranged: an agent coming or
+    /// going changes that.
+    pub shown: HashSet<String>,
+    /// Where the side questions followed (`Chats::sides`) come back; set
+    /// up the first time.
     pub sides_tx: Option<channel::Sender<(String, usize, chat::btw::Side)>>,
     /// Where lines for agents go to be typed, off the compositor's thread
     /// (`chat::view`).
     pub(crate) lines_tx: Option<std::sync::mpsc::Sender<chat::LineJob>>,
-    /// The mode each agent's screen last said it is in (`chat::mode`), by
-    /// pane, and the panes whose agent is being switched to another.
-    pub modes: HashMap<String, String>,
+    /// The panes whose agent is being switched to another mode.
     pub switching: HashSet<String>,
     /// The panes whose agent's own model menu was asked for (`/model`
     /// sent), when: their screen is read often till it shows.
@@ -1550,6 +1558,8 @@ pub struct Gerdr {
     pub criteria_strip: features::stages::criteria_strip::CriteriaStrip,
     /// What reads the chats panes show in their place (see `chat`).
     pub chats: Chats,
+    /// The chats' threads and reads in flight.
+    pub chat_jobs: ChatJobs,
     /// What each agent is doing, and since when it has been, for the
     /// inbox's ages.
     pub agent_since: HashMap<agents::AgentKey, (panes::herdr::AgentStatus, Instant)>,
@@ -7635,6 +7645,7 @@ fn new_gerdr(
         doc_share: chrome::DOCK_SHARE,
         criteria_strip: Default::default(),
         chats: Default::default(),
+        chat_jobs: Default::default(),
         shared_generation: 0,
         order_pending: HashSet::new(),
         service_errors: projects::services::ServiceErrors::new(service_settings),

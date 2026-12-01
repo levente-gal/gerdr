@@ -230,8 +230,8 @@ impl Gerdr {
             }
         }
         // The transcript has news: read it now, not on the next poll.
-        if self.chats.followed.contains_key(&pane)
-            && let Some(tail) = self.chats.tail.as_ref()
+        if self.chat_jobs.followed.contains_key(&pane)
+            && let Some(tail) = self.chat_jobs.tail.as_ref()
         {
             tail.read(&pane);
         }
