@@ -386,7 +386,7 @@ impl Gerdr {
     }
 
     /// A probe of feature `slug` of `project` is back: its code changed
-    /// sends it back, its squash merged makes it done.
+    /// sends it back, its squash merged makes it done (`Features::probed`).
     pub(super) fn feature_probed(&mut self, project: &str, slug: &str, mut probe: Probe) {
         self.feature_models_are(project, slug, std::mem::take(&mut probe.models));
         let milestones = probe.docs.milestones.get(&Stage::Build);
@@ -400,101 +400,60 @@ impl Gerdr {
         // The diff's comments may be others now: the keyboard stays on its card.
         let on_tab =
             (self.features.panel.as_ref()).is_some_and(|p| p.project == project && p.slug == slug);
-        let notes_changed = on_tab
-            && (self.features.probes.get(&key))
-                .and_then(|p| p.last.as_ref())
-                .is_none_or(|last| last.docs.notes != probe.docs.notes);
-        let selected = notes_changed.then(|| self.selected_review_card()).flatten();
+        let notes_changed = on_tab && self.features.notes_changed(&key, &probe);
+        let mut selected = notes_changed.then(|| self.selected_review_card()).flatten();
         // Written elsewhere, what its code says is for its writer to act on.
         let open = (self.feature(project, slug))
             .is_some_and(|f| f.status == Status::Open && f.writer.is_none());
-        let probed = self.features.probes.entry(key.clone()).or_default();
-        probed.running = false;
-        let docs = std::mem::take(&mut probe.docs);
-        probe.docs = docs.keeping(probed.last.as_ref().map(|last| &last.docs));
-        // Not read this time: as last read.
-        if probe.prs.is_none() {
-            probe.prs = probed.last.as_ref().and_then(|last| last.prs.clone());
-        }
-        if probe.base_ci.is_none() {
-            probe.base_ci = probed.last.as_ref().and_then(|last| last.base_ci.clone());
-        }
-        // A finished feature's read is for its tab only, and what it ships
-        // more.
-        let resolution = probe.resolution.clone();
-        if !open {
-            crate::problems::clear_at(BASE_PROBLEM, &format!("{project}/{slug}"));
-            probed.again = false;
-            let merged = probe.merged;
-            let patch = probe.reading.as_ref().ok().map(|r| r.patch.clone());
-            probed.last = Some(probe);
-            if let Some(found) = &resolution {
-                self.resolution_read(project, slug, found, patch.as_deref());
+        for effect in self.features.probed(&key, probe, open) {
+            match effect {
+                ProbeEffect::ClearBaseProblem => {
+                    crate::problems::clear_at(BASE_PROBLEM, &format!("{project}/{slug}"));
+                }
+                ProbeEffect::BasesRead { was, sits } => {
+                    self.features
+                        .feature_bases_read(&mut ui!(self), project, slug, &was, &sits);
+                }
+                ProbeEffect::ResolutionRead { found, patch } => {
+                    self.resolution_read(project, slug, &found, patch.as_deref());
+                }
+                ProbeEffect::ReselectCard => self.reselect_review_card(selected.take()),
+                ProbeEffect::RoundsRead { heads, at } => {
+                    if (self.feature_mut(project, slug)).is_some_and(|f| f.rounds_read(&heads, at))
+                    {
+                        self.save_feature(project, slug);
+                    }
+                }
+                ProbeEffect::CodeIs(patch) => {
+                    self.feature_code_is(project, slug, &patch);
+                    self.feature_criteria_are(project, slug);
+                }
+                ProbeEffect::Merged(patch) => self.feature_merged(project, slug, patch.as_deref()),
+                ProbeEffect::Summary => {
+                    let data = store::dir(None, project, slug);
+                    if !self.features.summary_tried.contains(&key)
+                        && (self.feature(project, slug)).is_some_and(|f| {
+                            crate::features::shipping::summary::wants_summary(f, &data)
+                        })
+                    {
+                        self.features.summary_tried.insert(key.clone());
+                        self.write_ship_summary(project, slug, false);
+                    }
+                }
+                ProbeEffect::ProbeAgain => self.probe_feature(project, slug),
+                ProbeEffect::AskShip => self.ask_ship_checked(project, slug, true),
+                ProbeEffect::ShipsMore { merged, patch, ask } => {
+                    if !(self.feature(project, slug)).is_some_and(Feature::ships_more) {
+                        continue;
+                    }
+                    if merged {
+                        self.feature_merged(project, slug, patch.as_deref());
+                    }
+                    if ask {
+                        self.ask_ship_checked(project, slug, true);
+                    }
+                }
             }
-            let waited = self.features.ship_waits.remove(&key);
-            self.reselect_review_card(selected);
-            let more = (self.feature(project, slug)).is_some_and(Feature::ships_more);
-            if more && merged {
-                self.feature_merged(project, slug, patch.as_deref());
-            }
-            if more && waited {
-                self.ask_ship_checked(project, slug, true);
-            }
-            return;
-        }
-        let again = std::mem::take(&mut probed.again);
-        match &probe.reading {
-            Err(why) if probed.logged.as_ref() != Some(why) => {
-                tracing::warn!("reading the code of feature {project}/{slug}: {why}");
-                probed.logged = Some(why.clone());
-            }
-            Err(_) => {}
-            Ok(_) => probed.logged = None,
-        }
-        let patch = probe.reading.as_ref().ok().map(|r| r.patch.clone());
-        let heads = (probe.reading.as_ref().ok()).map(|r| (r.heads.clone(), r.at));
-        let merged = probe.merged;
-        let bases =
-            |p: &Probe| (p.reading.as_ref().ok()).map(|r| (r.sits_on.clone(), r.odd_base.clone()));
-        let was = (probed.last.as_ref()).and_then(bases).unwrap_or_default();
-        let sits = bases(&probe);
-        probed.last = Some(probe);
-        self.reselect_review_card(selected);
-        if let Some(sits) = &sits {
-            self.features
-                .feature_bases_read(&mut ui!(self), project, slug, &was, sits);
-        }
-        // The conflicts resolved, the code is the update's: its marks hold.
-        if let Some(found) = &resolution {
-            self.resolution_read(project, slug, found, patch.as_deref());
-        }
-        // The fix rounds' diffs take where the code stands.
-        if let Some((heads, at)) = heads
-            && (self.feature_mut(project, slug)).is_some_and(|f| f.rounds_read(&heads, at))
-        {
-            self.save_feature(project, slug);
-        }
-        if let Some(patch) = &patch {
-            self.feature_code_is(project, slug, patch);
-            self.feature_criteria_are(project, slug);
-        }
-        if merged {
-            self.feature_merged(project, slug, patch.as_deref());
-        }
-        // At Ship: its summary is written, once.
-        let data = store::dir(None, project, slug);
-        let key = (project.to_owned(), slug.to_owned());
-        if !self.features.summary_tried.contains(&key)
-            && (self.feature(project, slug))
-                .is_some_and(|f| crate::features::shipping::summary::wants_summary(f, &data))
-        {
-            self.features.summary_tried.insert(key.clone());
-            self.write_ship_summary(project, slug, false);
-        }
-        if again {
-            self.probe_feature(project, slug);
-        } else if self.features.ship_waits.remove(&key) {
-            self.ask_ship_checked(project, slug, true);
         }
     }
 
@@ -524,20 +483,14 @@ impl Gerdr {
     }
 
     /// The criteria of feature `slug` are as last read from its brief:
-    /// Manual test, passed on its page, is to do
-    /// again when one of them was added or reworded since, and the toast
-    /// says so. A Manual test ticked plainly (no results kept) stays.
+    /// Manual test is to do again when they changed (`Feature::criteria_read`),
+    /// and the toast says so.
     fn feature_criteria_are(&mut self, project: &str, slug: &str) {
         let criteria = self.criteria(project, slug).to_vec();
         let Some(feature) = self.feature_mut(project, slug) else {
             return;
         };
-        let reopen = feature.status == Status::Open
-            && feature.marks.contains_key(&Stage::ManualTest)
-            && feature.manual.is_some()
-            && !criteria.is_empty()
-            && !feature::manual::all_passed(feature.manual.as_ref(), &criteria);
-        if !reopen || !feature.untick(Stage::ManualTest, feature::now()) {
+        if !feature.criteria_read(&criteria, feature::now()) {
             return;
         }
         let title = feature.title.clone();
@@ -550,8 +503,8 @@ impl Gerdr {
     }
 
     /// The code of feature `slug` is `patch`'s now: the marks that no
-    /// longer hold go, and the toast says so. The fixes Manual test asked
-    /// for leave them, and Verify runs on them (see `Feature::keep_marks`).
+    /// longer hold go, and the toast says so (`Feature::code_read`). The
+    /// fixes Manual test asked for leave them, and Verify runs on them.
     pub(crate) fn feature_code_is(&mut self, project: &str, slug: &str, patch: &str) {
         // Shipping: its own renames are its to mark (`feature_shipped`),
         // and it reads the code again once through.
@@ -561,84 +514,44 @@ impl Gerdr {
         let Some(feature) = self.feature_mut(project, slug) else {
             return;
         };
-        // An agent's merges under way: a commit in one repository while
-        // another still merges is theirs, and `resolution_read` marks the
-        // code once all are through.
-        if (feature.shipping.resolving.as_ref()).is_some_and(|r| !r.planning) {
-            return;
-        }
-        if feature.keep_marks(patch, feature::now()) {
-            return self.fixes_landed(project, slug, patch);
-        }
-        // The code is read after its round is over: its last commit counted.
-        if feature.carry.is_some() && feature.fix_round.as_ref().map(|r| r.n) != feature.carry {
-            feature.carry = None;
-            self.save_feature(project, slug);
-        }
-        let Some(feature) = self.feature_mut(project, slug) else {
-            return;
-        };
-        // A round's own fixes change the code: Build goes again, as it must,
-        // but nobody is told the code changed behind their back.
-        let own = (feature.fix_round.as_ref()).is_some_and(|r| !r.before_fixing());
-        let Some(stage) = feature.invalidate(patch, feature::now()) else {
-            // Checks held while an agent fixed a review run once it is done.
-            return self.due_checks_read(project, slug, false);
-        };
-        let pr = feature.pull().is_some();
         let title = feature.title.clone();
-        self.save_feature(project, slug);
-        self.feature_cursor_to_current_of(project, slug);
-        if !own {
-            self.show_warning(changed_text(&title, stage));
+        match feature.code_read(patch, feature::now()) {
+            CodeIs::Merging => {}
+            CodeIs::FixesLanded => self.fixes_landed(project, slug, patch),
+            CodeIs::Holds { saved } => {
+                if saved {
+                    self.save_feature(project, slug);
+                }
+                // Checks held while an agent fixed a review run once it is done.
+                self.due_checks_read(project, slug, false);
+            }
+            CodeIs::Changed { stage, own, pr } => {
+                self.save_feature(project, slug);
+                self.feature_cursor_to_current_of(project, slug);
+                if !own {
+                    self.show_warning(changed_text(&title, stage));
+                }
+                // No Build agent marks a review's Build done, which starts the checks.
+                self.due_checks_read(project, slug, pr && stage == Stage::Verify);
+            }
         }
-        // No Build agent marks a review's Build done, which starts the checks.
-        self.due_checks_read(project, slug, pr && stage == Stage::Verify);
     }
 
-    /// The squash of feature `slug` is merged: Ship is done.
+    /// The squash of feature `slug` is merged: Ship is done
+    /// (`Feature::squash_merged`).
     fn feature_merged(&mut self, project: &str, slug: &str, patch: Option<&str>) {
         let Some(feature) = self.feature_mut(project, slug) else {
             return;
         };
-        // Shipped already, a later squash finishes nothing.
-        let finishing = feature.status == Status::Open && feature.current() == Some(Stage::Ship);
-        let later = feature.status == Status::Done;
-        if !feature.squash_going() || !(finishing || later) {
+        let Some(Merged {
+            finishing,
+            title,
+            bases,
+            local,
+        }) = feature.squash_merged(feature::now(), patch)
+        else {
             return;
-        }
-        let now = feature::now();
-        let mut shas = std::mem::take(&mut feature.shipping.squash_shas);
-        for key in feature.shipping.squash_repos.clone() {
-            feature.ship_ran(feature::ShipDone {
-                at: now,
-                sha: shas.remove(&key),
-                repo: key,
-                step: ShipStep::Merge,
-                url: None,
-                undone: None,
-            });
-        }
-        feature.shipping.squash_at = None;
-        if finishing {
-            feature.tick(now, "gerdr", patch);
-        } else {
-            feature.log(now, "Squash merged");
-        }
-        let title = feature.title.clone();
-        let bases: Vec<feature::Repo> = (feature.shipping.push_base.iter())
-            .filter_map(|key| feature.repo(key).cloned())
-            .collect();
-        // Squashed with its push unticked: only here, which "done" hides.
-        let local = (feature.shipping.squash_repos.iter())
-            .filter(|key| !feature.shipping.push_base.contains(key))
-            .filter_map(|key| Some(format!("{} of {key}", feature.repo(key)?.base)))
-            .collect::<Vec<String>>();
-        let local = (!local.is_empty()).then(|| {
-            let text = format!("Only here, not on origin: {}", local.join(", "));
-            feature.log(now, text.clone());
-            format!("\u{201c}{title}\u{201d}: {text}; Push on Ship's page sends it")
-        });
+        };
         self.save_feature(project, slug);
         if let Some(local) = local {
             self.show_warning(local);
