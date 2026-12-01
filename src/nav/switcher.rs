@@ -47,7 +47,7 @@ use crate::{
     agents::integrations::{self, PickedFor},
     chrome::{self, ItemIcon, SwitcherRow, SwitcherView, status_label},
     feature::Stage,
-    features::stages::agents::ModelSlot,
+    features::stages::agents::{ModelSlot, PickKind},
     features::stages::models::{Offer, Reading},
     git, home_dir,
     overlay::Overlay,
@@ -1313,7 +1313,7 @@ impl Gerdr {
                 project,
                 slug,
                 stage,
-            } => self.model_slot_of(project, slug, *stage),
+            } => self.slot_of(project, slug, *stage, PickKind::Model),
             ModelFor::Free { command, .. } => Some(ModelSlot {
                 agent: p.agent.clone(),
                 base: command.clone(),
@@ -1323,7 +1323,7 @@ impl Gerdr {
                 project,
                 slug,
                 stage,
-            } => self.effort_slot_of(project, slug, *stage),
+            } => self.slot_of(project, slug, *stage, PickKind::Effort),
         });
         if let (Some(slot), Some(of)) = (slot, switcher.model_slot.as_ref().map(|p| p.of.clone())) {
             switcher.model_hint = self.model_hint(&slot, &of);
@@ -1891,7 +1891,14 @@ impl Gerdr {
                     project,
                     slug,
                     stage,
-                } => self.set_stage_model(&project, &slug, stage, &pick.agent, pick.model),
+                } => self.set_stage_pick(
+                    &project,
+                    &slug,
+                    stage,
+                    &pick.agent,
+                    PickKind::Model,
+                    pick.model,
+                ),
                 ModelFor::Free { workspace, command } => self.new_agent(
                     workspace,
                     &crate::feature::agents::with_model(&command, pick.model.as_deref()),
@@ -1900,7 +1907,14 @@ impl Gerdr {
                     project,
                     slug,
                     stage,
-                } => self.set_stage_effort(&project, &slug, stage, &pick.agent, pick.model),
+                } => self.set_stage_pick(
+                    &project,
+                    &slug,
+                    stage,
+                    &pick.agent,
+                    PickKind::Effort,
+                    pick.model,
+                ),
             },
             Target::Settings => self.open_settings(place),
             Target::ProjectFile(id) => self.open_project_file(&id),

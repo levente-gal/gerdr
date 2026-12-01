@@ -929,7 +929,7 @@ pub struct Feature {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub stage_efforts: BTreeMap<Stage, BTreeMap<String, String>>,
     /// A stage with no effort picked starts on gerdr's default for it
-    /// (`feature_agents::default_effort`), not its agent's own; an empty
+    /// (`agents::effort_defaults`), not its agent's own; an empty
     /// pick in `stage_efforts` is the agent's own. New features have it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub effort_defaults: bool,

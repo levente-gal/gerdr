@@ -15,6 +15,9 @@ _Avoid_: spec, PRD, requirements.
 **Decision log**: `decisions.md`, Discover's record of what was decided (`D1`…), why, and what the user said. The brief cites it as `(D1)`.
 _Avoid_: ADR (that is the project's own, in `docs/adr/`).
 
+**Stage pick**: the agent, model, effort or machine a stage runs with, picked on its page and saved on the feature. A model or effort is kept per agent (`PickKind`).
+_Avoid_: stage setting (settings are gerdr's own).
+
 **Stage run**: one run of a stage's agent, kept in the feature record: its agent, model, pane, prompt and phase. A fresh agent makes run 2.
 _Avoid_: job, session (a session is an agent's chat).
 
