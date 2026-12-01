@@ -80,15 +80,9 @@ pub struct KeyState {
 /// The pointer: where it is, what it presses and what it drags.
 #[derive(Default)]
 pub struct Mouse {
-    /// The divider being dragged, while the left button holds it.
-    pub drag: Option<Drag>,
-    /// Where the held pane (see `reorder`) would land if dropped now.
-    pub pane_drop: Option<panes::drag::PaneDrop>,
-    /// The workspace row or tab held, while the left button holds it.
-    pub reorder: Option<Reorder>,
-    /// The web pane whose bar's Reload is held, and since when: let go
-    /// soon, it reloads; held on, it opens a menu (see `pane_bar_click`).
-    pub reload_hold: Option<(u32, Instant)>,
+    /// What the left button holds and drags, from its press to its
+    /// release: at most one thing (see `ui::pointer::Grab`).
+    pub grab: Option<ui::pointer::Grab>,
     /// The cursor shape gerdr last set over its chrome.
     pub chrome_cursor: CursorIcon,
     /// Where the pointer is, in window coordinates.
@@ -102,26 +96,9 @@ pub struct Mouse {
     /// How many left presses in a row the last was, a moment apart and in
     /// about one place (see `count_press`).
     pub press_count: u32,
-    /// While a press in a text field is held past its text: when it last
-    /// went on for it, and the part of a step carried to the next frame.
-    pub field_edge: Option<(std::time::Instant, f64)>,
     /// A key, a paste or a press may have moved a text field's caret since
     /// the last frame: `keep_field_scroll` keeps where its view starts.
     pub field_scroll_due: bool,
-    /// A press in an overlay's text field is held: moving selects.
-    pub field_drag: bool,
-    /// The left button went down on the repositories panel's diff and is
-    /// held: moving drags the diff cursor's range on.
-    pub repos_rows_drag: bool,
-    /// The left button went down on the comment being written in the
-    /// diff and is held: moving selects its text.
-    pub repos_editor_drag: bool,
-    /// While a press on the diff (either of those) is held past its rows:
-    /// when they last scrolled for it, and the part of a row carried to
-    /// the next frame.
-    pub repos_drag_edge: Option<(std::time::Instant, f64)>,
-    /// A scrollbar's thumb held with the left button: moving drags it.
-    pub thumb_drag: Option<ui::scrollbars::ThumbDrag>,
 }
 
 /// What the pointer is over in the chrome, and what that shows.

@@ -105,6 +105,9 @@ _Avoid_: overlay for the idea (`Overlay` is only the enum), modal (a dialog is o
 
 **Panel jobs**: what a panel has under way off the event loop and the sender that hands it back (`WorktreeJobs`, `RepoJobs`, `InboxJobs`), kept on `Gerdr` apart from the panel's data in the UI model. See ADR 0009.
 
+**Grab**: what the left button holds and drags from its press to its release (`ui::pointer::Grab`): a divider, a workspace row, tab or pane moved, a scrollbar's thumb, a selection in a text field or on the diff on show, a Reload held. The pointer holds at most one: a new press replaces it, and the release ends it (`Effect::End`). Motion, the release and the cursor read it, and only its edge scrolls past what it selects. See ADR 0009.
+_Avoid_: drag (a `Drag` is a divider), hold; not a client's grab of the pointer (smithay's `is_grabbed`).
+
 **Shell**: the compositor side of gerdr: smithay, the windows, the backend, the seat. It feeds the UI model and runs its effects.
 
 **Effect**: what the UI model asks the shell to do, as data (`ui::keys::Effect`, `ui::pointer::Effect`): give a popup the key, paste, run an action, open a menu, drop what was dragged. Run in order: a key's once the keyboard's filter is done. The feature glue's decisions on `Features` and `Feature` return effects the same way (`ProbeEffect`, `KeyEffect`, `TabEffect`), and so do the repositories panel's steps (`RepoEffect`: read diffs or a log, save, replay held keys, run the panel's outcome), though they are not part of the UI model.

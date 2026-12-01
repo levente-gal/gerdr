@@ -27,6 +27,7 @@ use crate::git::repos::steps::{Env, RepoEffect};
 use crate::git::repos::{DetailKey, DiffWanted};
 use crate::git::worktrees::diff::Shown;
 use crate::ui::menu::{MenuAction, MenuItem, MenuSpec};
+use crate::ui::pointer::Grab;
 use crate::{
     Drag, Gerdr,
     chrome::{
@@ -1118,10 +1119,7 @@ impl Gerdr {
                 RepoEffect::ReadDetail(key) => self.repos_read_detail(key),
                 RepoEffect::SaveReview => self.repos_save_review(),
                 RepoEffect::SaveFolds => self.repos_save_folds(),
-                RepoEffect::Drags { rows, editor } => {
-                    self.ui.mouse.repos_rows_drag = rows;
-                    self.ui.mouse.repos_editor_drag = editor;
-                }
+                RepoEffect::Drags { rows, editor } => self.ui.mouse.hold_diff(rows, editor),
                 RepoEffect::Do(asked) => outcome = Some(asked),
                 RepoEffect::Replay(keys) => {
                     for (mods, sym, typed) in keys {
@@ -1220,7 +1218,7 @@ impl Gerdr {
         }
         // The gap beside the file's preview drags their split.
         if let Some(drag) = self.doc_gap_at(pos) {
-            self.ui.mouse.drag = Some(drag);
+            self.ui.mouse.grab = Some(Grab::Divider(drag));
             return;
         }
         if self.doc_page_click(pos) {
@@ -1250,7 +1248,7 @@ impl Gerdr {
                 return;
             }
             ReposHit::Splitter => {
-                self.ui.mouse.drag = Some(Drag::ReposSplit);
+                self.ui.mouse.grab = Some(Grab::Divider(Drag::ReposSplit));
                 return;
             }
             _ => {}
@@ -1405,20 +1403,20 @@ impl Gerdr {
     /// range, or the selection of the comment being written, going on
     /// with them. Whether it scrolls.
     pub fn repos_drag_edge_tick(&mut self, now: std::time::Instant) -> bool {
-        let edge = match self.ui.mouse.repos_rows_drag || self.ui.mouse.repos_editor_drag {
-            true => self.repos_drawn().map_or(0.0, |layout| {
-                let list = layout.detail_list;
-                let (top, bottom) = (list.loc.y as f64, (list.loc.y + list.size.h) as f64);
-                match self.ui.mouse.pos.y {
-                    y if y < top => y - top,
-                    y if y >= bottom => y - bottom + 1.0,
-                    _ => 0.0,
-                }
-            }),
-            false => 0.0,
+        let edge = self.repos_drawn().map_or(0.0, |layout| {
+            let list = layout.detail_list;
+            let (top, bottom) = (list.loc.y as f64, (list.loc.y + list.size.h) as f64);
+            match self.ui.mouse.pos.y {
+                y if y < top => y - top,
+                y if y >= bottom => y - bottom + 1.0,
+                _ => 0.0,
+            }
+        });
+        let Some(held) = self.ui.mouse.grab.as_mut().and_then(Grab::edge) else {
+            return false;
         };
         // The whole rows, as many as a page at most.
-        let steps = crate::ui::scrolling::edge_steps(&mut self.ui.mouse.repos_drag_edge, now, edge);
+        let steps = crate::ui::scrolling::edge_steps(held, now, edge);
         let (list, diff) = self.repos_page();
         let page = list.max(diff).max(1) as i64;
         if steps != 0 {
@@ -1432,14 +1430,13 @@ impl Gerdr {
     /// cursor's range or the comment's selection going on with them.
     fn repos_diff_drag(&mut self, pos: Point<f64, Logical>, step: i64) {
         let Some(view) = self.repos_view() else {
-            self.ui.mouse.repos_rows_drag = false;
-            self.ui.mouse.repos_editor_drag = false;
+            self.ui.mouse.end(Grab::is_diff);
             return;
         };
         let Some(layout) = self.repos_drawn().cloned() else {
             return;
         };
-        let editor = match self.ui.mouse.repos_editor_drag {
+        let editor = match matches!(self.ui.mouse.grab, Some(Grab::DiffEditor(_))) {
             true => match chrome::repos_editor_char(&view, &layout, pos) {
                 Some(at) => Some(at),
                 None => return,

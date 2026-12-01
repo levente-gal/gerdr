@@ -829,7 +829,7 @@ impl Gerdr {
                     && let Some(field) = dialog.fields.get_mut(i)
                 {
                     field.click(at, shift, self.ui.mouse.press_count);
-                    self.ui.mouse.field_drag = self.ui.mouse.press_count == 1;
+                    self.hold_field(self.ui.mouse.press_count);
                 }
                 None
             }
@@ -850,7 +850,7 @@ impl Gerdr {
             self.features.finding_dialog_view(),
             self.finding_dialog_drawn().cloned(),
         ) else {
-            self.ui.mouse.field_drag = false;
+            self.ui.mouse.end(crate::ui::pointer::Grab::is_field);
             return;
         };
         let i = view.focus;

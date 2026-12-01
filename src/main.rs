@@ -1461,13 +1461,15 @@ pub enum Drag {
 
 /// The active workspace's row, the active tab or a pane, held with the
 /// left button to drag it to another place.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Reorder {
     pub what: Reorderable,
     /// Where the button went down.
     pub from: Point<f64, Logical>,
     /// The pointer moved far enough from `from` to drag.
     pub moving: bool,
+    /// Where a held pane would land if dropped now.
+    pub drop: Option<panes::drag::PaneDrop>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1771,7 +1773,12 @@ impl Gerdr {
                 }
             }
             // A pane only lands when dropped; meanwhile, where it would.
-            Reorderable::Pane(id) => self.ui.mouse.pane_drop = self.pane_drop_at(id, pos),
+            Reorderable::Pane(id) => {
+                let drop = self.pane_drop_at(id, pos);
+                if let Some(ui::pointer::Grab::Reorder(held)) = &mut self.ui.mouse.grab {
+                    held.drop = drop;
+                }
+            }
         }
     }
 
@@ -5502,7 +5509,7 @@ impl Gerdr {
         let area = self.content_rect();
         // While a divider moves, clients may skip sizes between frames (Zed
         // otherwise rebuilds its swapchain for every one and falls far behind).
-        let resizing = self.ui.mouse.drag.is_some();
+        let resizing = (self.ui.mouse.grab.as_ref()).is_some_and(|g| g.divider().is_some());
         let mut panes = Vec::new();
         for (w, ws) in self.workspaces.iter().enumerate() {
             for (t, tab) in ws.tabs.iter().enumerate() {
@@ -5758,7 +5765,6 @@ impl Gerdr {
         pos: Point<f64, Logical>,
     ) -> Option<(WlSurface, Point<f64, Logical>)> {
         let over_menu = (self.menu_drawn()).is_some_and(|(panel, _)| panel.to_f64().contains(pos));
-        let reordering = self.ui.mouse.reorder.is_some_and(|r| r.moving);
         // These take every click.
         if self.grabbing_overlay().is_some() {
             return None;
@@ -5770,7 +5776,9 @@ impl Gerdr {
         if self.on_footer(pos) {
             return None;
         }
-        if over_menu || self.ui.mouse.drag.is_some() || reordering || self.divider_at(pos).is_some() {
+        let moves_layout =
+            (self.ui.mouse.grab.as_ref()).is_some_and(ui::pointer::Grab::moves_layout);
+        if over_menu || moves_layout || self.divider_at(pos).is_some() {
             return None;
         }
         // The help panel and the unzoom button take the clicks on them.
@@ -6256,9 +6264,7 @@ impl Gerdr {
         self.git.read_at.clear();
         self.ui.hover.pane_bar = None;
         self.active_workspace = 0;
-        self.ui.mouse.drag = None;
-        self.ui.mouse.reorder = None;
-        self.ui.mouse.pane_drop = None;
+        self.ui.mouse.end(ui::pointer::Grab::holds_layout);
         self.ui.overlays.context_menu = None;
         self.ui.hover.tooltip.hide();
         self.ui.overlays.rename = None;
