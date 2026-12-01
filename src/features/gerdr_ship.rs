@@ -16,42 +16,31 @@ impl Gerdr {
             self.show_warning("That feature is gone".into());
             return false;
         };
-        let title = &feature.title;
         let named = keys
             .iter()
             .map(|k| self.repo_label(feature, k))
             .collect::<Vec<_>>()
             .join(", ");
-        let why = if self.feature_busy(project, slug) {
-            Some(format!(
-                "\u{201c}{title}\u{201d} is busy; try again once it is done"
-            ))
-        } else if !linkable(feature) {
-            Some(format!(
-                "\u{201c}{title}\u{201d} has shipped; its repositories can't change now"
-            ))
-        } else if let Some(why) = layout::removal_refusal(feature, keys) {
-            Some(match to_context {
-                true => format!("Can't make {named} context only: {why}"),
-                false => format!("Can't remove {named}: {why}"),
-            })
-        } else {
-            let goes = |r: &feature::Repo| keys.contains(&r.key());
-            // A link left with none takes its folder along.
-            let folders = (feature.links.iter())
-                .filter(|l| feature.repos_of(Some(&l.project)).all(goes))
-                .map(|l| l.dir.as_path());
-            let worktrees = (feature.repos.iter())
-                .filter(|r| goes(r))
-                .map(|r| r.worktree.as_path());
-            folders.chain(worktrees).find_map(|dir| {
-                let user = self.folder_in_use(dir)?;
-                Some(format!(
-                    "{} has {user} in it; close it first",
-                    short_folder(dir)
-                ))
-            })
-        };
+        let busy = self.feature_busy(project, slug);
+        let why = feature
+            .repos_refusal(keys, busy, to_context, &named)
+            .or_else(|| {
+                let goes = |r: &feature::Repo| keys.contains(&r.key());
+                // A link left with none takes its folder along.
+                let folders = (feature.links.iter())
+                    .filter(|l| feature.repos_of(Some(&l.project)).all(goes))
+                    .map(|l| l.dir.as_path());
+                let worktrees = (feature.repos.iter())
+                    .filter(|r| goes(r))
+                    .map(|r| r.worktree.as_path());
+                folders.chain(worktrees).find_map(|dir| {
+                    let user = self.folder_in_use(dir)?;
+                    Some(format!(
+                        "{} has {user} in it; close it first",
+                        short_folder(dir)
+                    ))
+                })
+            });
         match why {
             Some(why) => {
                 self.show_warning(why);
@@ -194,45 +183,27 @@ impl Gerdr {
         let Some(feature) = self.feature(project, slug) else {
             return;
         };
-        let mut gone = Vec::new();
-        let mut named = Vec::new();
-        let mut failed = Vec::new();
-        for (key, result) in results {
-            let label = self.repo_label(feature, &key);
-            match result {
-                Ok(()) => {
-                    gone.push(key);
-                    named.push(label);
-                }
-                Err(why) => {
-                    tracing::warn!("removing {key} from feature {project}/{slug}: {why}");
-                    failed.push(format!("{label}: {why}"));
-                }
-            }
-        }
+        let labels: HashMap<String, String> = (results.iter())
+            .map(|(key, _)| (key.clone(), self.repo_label(feature, key)))
+            .collect();
         let Some(feature) = self.feature_mut(project, slug) else {
             return;
         };
         let auto = feature.auto_title();
-        let now = feature::now();
         let title = feature.title.clone();
-        let mut left_out = Vec::new();
-        for key in &gone {
-            let held = feature.repo(key).cloned().filter(|_| to_context);
-            left_out.extend(feature.pull_of(key).map(|p| p.url.clone()));
-            drop_repo(feature, key, now);
-            match held {
-                Some(repo) => {
-                    feature.add_context(feature::ContextRepo {
-                        name: repo.name,
-                        main: repo.main,
-                        project: repo.project,
-                    });
-                    feature.log(now, format!("made {key} context only"));
-                }
-                None => feature.log(now, format!("removed {key}")),
-            }
-        }
+        let Removed {
+            gone,
+            failed,
+            left_out,
+        } = feature.repos_removed(feature::now(), to_context, results);
+        let label = |key: &String| labels.get(key).cloned().unwrap_or_else(|| key.clone());
+        let named: Vec<String> = gone.iter().map(label).collect();
+        let failed: Vec<String> = (failed.iter())
+            .map(|(key, why)| {
+                tracing::warn!("removing {key} from feature {project}/{slug}: {why}");
+                format!("{}: {why}", label(key))
+            })
+            .collect();
         if !gone.is_empty() {
             self.save_feature(project, slug);
             crate::features::pr::review::brief_drops(project, slug, &left_out);
@@ -761,23 +732,12 @@ impl Gerdr {
         let Some(feature) = self.feature(&project, &slug) else {
             return;
         };
-        let title = feature.title.clone();
-        let abandon = feature.status != Status::Done;
-        let what = worktrees_words(feature);
-        let (question, go) = if abandon {
-            (format!("Abandon \u{201c}{title}\u{201d}?"), "Abandon")
-        } else {
-            (
-                format!("Remove the {what} of \u{201c}{title}\u{201d}?"),
-                "Remove",
-            )
-        };
-        // Each on a line of its own: the dialog cuts a line to its width.
-        // Abandoned, what they have is kept to come back with it.
-        let mut lines = match abandon {
-            true => vec![format!("Its {what} go; commits and changes are kept")],
-            false => vec![removal_body(what, &losses)],
-        };
+        let RemovalQuestion {
+            question,
+            go,
+            mut lines,
+            abandon,
+        } = feature.removal_question(&losses);
         if let Some(w) = self.feature_workspace(&project, &slug) {
             let running = self.workspace_running(w);
             lines.push(crate::features::workspace::closing_text(&running));
