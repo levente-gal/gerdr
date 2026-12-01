@@ -113,7 +113,7 @@ pub(crate) use self::{
 use self::{
     panel_model::{Guarded, KeyEffect, Synced, TickStep},
     probed::{CodeIs, Merged, ProbeEffect},
-    ship_model::{Shipped, SquashEnd, split_ship},
+    ship_model::{Shipped, SquashEnd, ship_steps, split_ship},
     ship_page::*,
     status_lines::*,
     tab_model::{ClickFacts, TabEffect, note_owns},

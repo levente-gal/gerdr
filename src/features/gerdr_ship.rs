@@ -355,23 +355,16 @@ impl Gerdr {
         });
     }
 
-    /// Every step ticked of feature `slug` ran already, Ship not done yet:
-    /// it is now, with nothing more to run.
-    fn ship_all_ran(&mut self, project: &str, slug: &str) {
+    /// Finish feature `slug` at Ship (`unshipped`: with nothing shipped,
+    /// its branch and worktrees stay), every step ticked having run.
+    fn finish_ship(&mut self, project: &str, slug: &str, unshipped: bool) {
         self.settle_ship_plan(project, slug);
         let Some(feature) = self.feature_mut(project, slug) else {
             return;
         };
-        if feature.status != Status::Open || feature.current() != Some(Stage::Ship) {
+        let Some(text) = feature.finish_ship(feature::now(), unshipped) else {
             return;
-        }
-        let now = feature::now();
-        feature.tick(now, "you", None);
-        let text = format!(
-            "\u{201c}{}\u{201d} is shipped: every step ticked ran",
-            feature.title
-        );
-        feature.log(now, "Shipped: every step ticked ran");
+        };
         self.save_feature(project, slug);
         self.feature_cursor_to_current_of(project, slug);
         self.after_ship(project, slug);
@@ -512,26 +505,12 @@ impl Gerdr {
             ShipAsk::AllRan if feature.status == Status::Done => self.show_notice(format!(
                 "Every step ticked of \u{201c}{title}\u{201d} ran already"
             )),
-            ShipAsk::AllRan => self.ship_all_ran(project, slug),
+            ShipAsk::AllRan => self.finish_ship(project, slug, false),
             ShipAsk::Ready(asked) => {
-                let mut repos: Vec<&str> = (asked.actions.iter())
-                    .map(ship::action_repo)
-                    .filter(|r| !r.is_empty())
-                    .collect();
-                repos.dedup();
-                let one = repos.len() <= 1;
-                let mut steps: Vec<String> = (asked.actions.iter())
-                    .map(|a| a.label(&branch, one))
-                    .collect();
                 let check = probe.and_then(|p| p.ship.as_ref());
-                let removing = check.is_some_and(|c| ship::removable(&feature, c));
                 let running = self.ending_running(project, slug);
-                steps.extend(ship_after_line(&feature, removing, &running));
-                let no_retro = removing
-                    && feature.ship_plan.remove_worktrees
-                    && self.retro_setting(&feature) != crate::projects::Retro::Off;
-                steps.extend(no_retro.then(|| super::ship_page::NO_RETRO.to_owned()));
-                let squashes = (asked.actions.iter()).any(|a| matches!(a, Action::Squash { .. }));
+                let retro_on = self.retro_setting(&feature) != crate::projects::Retro::Off;
+                let (steps, squashes) = ship_steps(&feature, &asked, check, &running, retro_on);
                 self.features.asked.insert(key, asked);
                 if !squashes {
                     return self.ask_ship(
@@ -674,11 +653,8 @@ impl Gerdr {
         let Some(check) = check else {
             return;
         };
-        let Some(feature) = self.feature_mut(project, slug) else {
-            return;
-        };
-        if feature.ship_plan.remove_worktrees && !ship::removable(feature, &check) {
-            feature.ship_plan.remove_worktrees = false;
+        let settled = (self.feature_mut(project, slug)).is_some_and(|f| f.settle_ship_plan(&check));
+        if settled {
             self.save_feature(project, slug);
         }
     }
@@ -719,28 +695,7 @@ impl Gerdr {
         if !self.features.ship_plan_open(&mut ui!(self), project, slug) {
             return;
         }
-        self.settle_ship_plan(project, slug);
-        let Some(feature) = self.feature_mut(project, slug) else {
-            return;
-        };
-        if feature.status != Status::Open || feature.current() != Some(Stage::Ship) {
-            return;
-        }
-        let now = feature::now();
-        feature.tick(now, "you", None);
-        if let Some(mark) = feature.marks.get_mut(&Stage::Ship) {
-            mark.note = FINISHED_UNSHIPPED.to_owned();
-        }
-        feature.log(now, FINISHED_UNSHIPPED);
-        let text = format!(
-            "\u{201c}{}\u{201d} finished without shipping",
-            feature.title
-        );
-        self.save_feature(project, slug);
-        self.feature_cursor_to_current_of(project, slug);
-        self.after_ship(project, slug);
-        self.show_shipped(project, slug, text);
-        self.probe_feature(project, slug);
+        self.finish_ship(project, slug, true);
     }
 
     /// Send repository `repo` of feature `slug` the way `route` says.
@@ -786,28 +741,13 @@ impl Gerdr {
         let check = (self.features.probes.get(&key))
             .and_then(|p| p.last.as_ref())
             .and_then(|p| p.ship.clone());
-        let Some(feature) = self.feature(project, slug) else {
-            return;
-        };
-        let removable = check.is_some_and(|c| ship::removable(feature, &c));
-        let removing = removable && feature.ship_plan.remove_worktrees;
-        match after {
-            ShipAfter::Close if removing => {
-                return self.show_warning(REMOVING_CLOSES.into());
-            }
-            ShipAfter::Remove if !removable => {
-                return self.show_warning(ONLY_ONCE_MERGING.into());
-            }
-            _ => {}
-        }
         let Some(feature) = self.feature_mut(project, slug) else {
             return;
         };
-        match after {
-            ShipAfter::Close => feature.ship_plan.keep_workspace ^= true,
-            ShipAfter::Remove => feature.ship_plan.remove_worktrees = !removing,
+        match feature.tick_ship_after(after, check.as_ref()) {
+            Ok(()) => self.save_feature(project, slug),
+            Err(why) => self.show_warning(why.into()),
         }
-        self.save_feature(project, slug);
     }
 
     /// Ask before removing feature `slug`'s worktrees, naming what goes
