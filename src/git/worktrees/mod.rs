@@ -4,7 +4,7 @@
 //! squash into the main worktree and delete, as agents leave them behind.
 //!
 //! Typing filters them by name, path and repository. Up/Down (or Ctrl+J
-//! and Ctrl+K) select, Enter (or Ctrl+D) shows its diff against the main
+//! and Ctrl+K) select, Enter shows its diff against the main
 //! worktree's branch in place of the popup, in the repositories panel's
 //! diff view (see `worktree_diff`); Esc there comes back. Ctrl+S checks
 //! its branch out in the main worktree (switches main to it), Ctrl+Shift+S
@@ -135,12 +135,6 @@ const KEYS: &[Binding<KeyCtx, Key>] = &[
         f1: "Its diff",
     },
     Binding {
-        chord: "Ctrl+D",
-        does: |_| Some(Key::Diff),
-        footer: false,
-        f1: "Its diff",
-    },
-    Binding {
         chord: "Ctrl+S",
         does: |_| Some(Key::Checkout),
         footer: true,
@@ -216,7 +210,6 @@ const KEYS: &[Binding<KeyCtx, Key>] = &[
     alias("Alt+Esc", |c| c.query.then_some(Key::Clear)),
     alias("Shift+Enter", |_| Some(Key::Diff)),
     alias("Ctrl+Enter", |_| Some(Key::Diff)),
-    alias("Ctrl+Shift+D", |_| Some(Key::Diff)),
     alias("Ctrl+Shift+O", |_| Some(Key::Open)),
     alias("Ctrl+Shift+C", |_| Some(Key::Copy)),
     alias("Ctrl+Shift+R", |_| Some(Key::Refresh)),
@@ -2006,7 +1999,8 @@ mod tests {
             press(&mut popup, Keysym::Return, &items),
             Some(Outcome::Diff("/src/r".into()))
         );
-        assert_eq!(
+        // Ctrl+D is half a page down, as in a diff: Enter opens it.
+        assert_ne!(
             popup.key(&ctrl(), Keysym::d, &items, 10),
             Some(Outcome::Diff("/src/r".into()))
         );

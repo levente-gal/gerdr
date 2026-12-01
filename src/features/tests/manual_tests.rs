@@ -414,11 +414,16 @@ fn left_and_right_fold_a_criterion_and_alt_folds_them_all() {
     let fold = PanelOutcome::FoldCriteria;
     assert_eq!(hit(alt, Keysym::Left), Some(fold(FoldScope::All, false)));
     assert_eq!(hit(alt, Keysym::Right), Some(fold(FoldScope::All, true)));
-    // Shift+D comes as `d`, Shift held (K8).
-    assert_eq!(hit(alt, Keysym::d), Some(fold(FoldScope::Done, false)));
-    assert_eq!(hit(alt_shift, Keysym::d), Some(fold(FoldScope::Done, true)));
-    assert_eq!(hit(alt, Keysym::s), Some(fold(FoldScope::Seen, false)));
-    assert_eq!(hit(alt_shift, Keysym::s), Some(fold(FoldScope::Seen, true)));
+    // Shift+P comes as `p`, Shift held (K8).
+    assert_eq!(hit(alt, Keysym::p), Some(fold(FoldScope::Done, false)));
+    assert_eq!(hit(alt_shift, Keysym::p), Some(fold(FoldScope::Done, true)));
+    assert_eq!(hit(alt, Keysym::o), Some(fold(FoldScope::Seen, false)));
+    assert_eq!(hit(alt_shift, Keysym::o), Some(fold(FoldScope::Seen, true)));
+    // The repos panel's keys, not these: resolved, stash and pop.
+    for sym in [Keysym::d, Keysym::s] {
+        assert_ne!(hit(alt, sym), Some(fold(FoldScope::Done, false)));
+        assert_ne!(hit(alt, sym), Some(fold(FoldScope::Seen, false)));
+    }
     // Up and Down still go through them.
     assert_eq!(hit(none, Keysym::Up), None);
     assert_eq!(panel.finding, 1);

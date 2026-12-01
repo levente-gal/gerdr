@@ -199,7 +199,7 @@ repository folder name, or `_feature` for the feature folder as a whole.
 Each check may run `workflow.verify_timeout` seconds, an hour by default.
 What they show goes into `evidence.md`. The checks run at once, each in a
 terminal of the feature's workspace. Run checks runs them all; Run failed
-(Shift+R) runs those that failed and those of repositories whose code
+(Alt+R) runs those that failed and those of repositories whose code
 moved; Stop all (Shift+S) stops them. On a check, `r` runs it again, `s`
 stops it and Space skips it for this feature. Commands… (Ctrl+E) edits the
 checks; its **This feature** tab adds some for this feature alone.
@@ -210,7 +210,7 @@ the code. A failure stops the feature at Verify. **Plan fixes** sends the
 failures to [fixes](#fixes).
 
 A pull request under review uses GitHub's checks as its Verify instead:
-marked done "by GitHub CI" once they all pass. Run checks here (Shift+R)
+marked done "by GitHub CI" once they all pass. Run checks here (Alt+R)
 runs the project's checks here too.
 
 ## AI review
@@ -469,12 +469,13 @@ running nothing), a page (`https://…`) or a command a terminal runs.
 A new project made on a folder holding the file takes it: its commands,
 tickets and keys, then its workspaces open with their tabs. A workspace
 whose folder isn't there yet is named in a warning, with **Clone** when a
-`[[repo]]` of the file is missing (Share lists "Clone missing repos" too).
-That opens a Clone tab in the home's workspace: a terminal per missing
-repo clones it and runs the project's `workflow.setup` commands for its
-folder. A failure stays in its terminal while the others go on; once all
-are done, the workspaces in the cloned folders open, and the tab closes if
-every one went through. What you change in gerdr afterwards stays yours.
+`[[repo]]` of the file is missing (the review list, Alt+Shift+U, has
+"Clone missing repos" too). That opens a Clone tab in the home's
+workspace: a terminal per missing repo clones it and runs the project's
+`workflow.setup` commands for its folder. A failure stays in its terminal
+while the others go on; once all are done, the workspaces in the cloned
+folders open, and the tab closes if every one went through. What you
+change in gerdr afterwards stays yours.
 
 A teammate can start from the home's repository alone: in the project
 menu's new project form, the Folder field also takes a git url (`git@…`,
@@ -491,9 +492,10 @@ a plain project. A repository cloned there already isn't cloned again: the
 project starts on it. A url pasted in the menu's search opens the form
 filled in.
 
-Once the home holds the file, the sidebar shows workspaces outside it
-under **Sides**, after the project's own and before the features: gerdr's
-repository, `~`, anything of yours beside the project. "Move to sides" or
+Once the home holds the file (written here or brought by a pull), the
+sidebar shows workspaces outside it under **Sides**, after the project's
+own and before the features: gerdr's repository, `~`, the Cursor app (in
+the home too), anything of yours beside the project. "Move to sides" or
 "Move to project" in a workspace's right-click menu moves one either way;
 that choice is yours alone, never in the file. Without a shared file no
 workspace is a side but those you moved there.
@@ -511,8 +513,9 @@ file never had it). A shared workspace you closed stays closed, unmarked.
 Where both changed, yours stays, marked Shared changed, and a toast offers
 **Review**.
 
-On the shown project Share then lists what differs (on another project it
-opens the file): **Take shared** for each item marked Shared changed,
+Share opens the file once there is one. What differs from it is listed by
+Alt+Shift+U in the project menu (the project shown) and by the toast's
+**Review**: **Take shared** for each item marked Shared changed,
 **Take all shared** when there are several, **Port to shared** for each
 marked Changed or Only yours, **Clone missing repos** when some are, and
 **Open the shared file**. Take shared closes a workspace the team dropped,

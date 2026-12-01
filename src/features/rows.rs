@@ -958,7 +958,7 @@ pub(super) fn editing_actions(writing: bool) -> Vec<(PageButton, PanelOutcome)> 
 pub(crate) fn fold_actions() -> Vec<(PageButton, PanelOutcome)> {
     use crate::feature::manual::FoldScope;
     // Folding goes by scope; opening only all at once: opening those passed
-    // or read is rare, and has its keys (Alt+Shift+D, Alt+Shift+S).
+    // or read is rare, and has its keys (Alt+Shift+P, Alt+Shift+O).
     let button = |label: &str| PageButton {
         label: label.to_owned(),
         style: ButtonStyle::Plain,

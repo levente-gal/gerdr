@@ -53,7 +53,7 @@ _Avoid_: team config, workflow settings (those are each user's, but for the port
 **Shared project file**: `.gerdr/project.toml` in a project's home folder, in git: its name, workspaces and tabs, start and stop commands, tickets, repositories (`[[repo]]`) and portable workflow keys. A base, not the project: a teammate's project starts from it, what the team changes in it later is taken where the user didn't change it too, and what the user changes stays in their own project file until Port to shared. See ADR 0008.
 _Avoid_: team project, project config.
 
-**Side**: a workspace a user opens beside a project that isn't the project's: gerdr's own repository, `~`, anything else of the user's. Shown under the sidebar's Sides heading: one the user moved there (Move to sides), else, when the home holds a shared file, one whose folder is outside the home; Move to project keeps one out. Never in the shared project file.
+**Side**: a workspace a user opens beside a project that isn't the project's: gerdr's own repository, `~`, the Cursor app, anything else of the user's. Shown under the sidebar's Sides heading: one the user moved there (Move to sides), else, when the home holds a shared file, the Cursor app or one whose folder is outside the home; Move to project keeps one out. Never in the shared project file.
 _Avoid_: extra workspace, scratch workspace.
 
 **Clone missing repos**: cloning the shared project file's `[[repo]]` entries not yet under the home, each in a terminal of a Clone tab, then running the project's `workflow.setup` commands for that folder; once all are done, the workspaces in the cloned folders open. Offered by Share and by the warning naming a workspace whose folder is missing; done unasked for a project cloned from its home's url.

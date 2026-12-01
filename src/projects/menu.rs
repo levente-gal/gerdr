@@ -195,6 +195,9 @@ pub enum Outcome {
     ProjectFile(String),
     /// Write project `id`'s shared file, or open it once there is one.
     Share(String),
+    /// List what of project `id`, the one shown, differs from its shared
+    /// file, each to take or port.
+    ReviewShared(String),
     /// Keep project `id`'s start and stop commands, and run the start ones
     /// now if `run`.
     SaveSettings {
@@ -414,6 +417,7 @@ impl ProjectMenu {
             Some(Key::Commands) => return self.edit_settings(self.selected),
             Some(Key::ProjectFile) => return self.project_file(self.selected),
             Some(Key::Share) => return self.share(self.selected),
+            Some(Key::ReviewShared) => return self.review_shared(self.selected),
             Some(Key::Forget) => return self.forget(self.selected, armed),
             Some(_) => {}
             None => return self.move_key(mods, sym, page),
@@ -615,6 +619,14 @@ impl ProjectMenu {
             return None;
         };
         Some(Outcome::Share(self.projects[p].0.clone()))
+    }
+
+    /// Ask for what of entry `i`'s project differs from its shared file.
+    fn review_shared(&self, i: usize) -> Option<Outcome> {
+        let Item::Project(p) = *self.items.get(i)? else {
+            return None;
+        };
+        Some(Outcome::ReviewShared(self.projects[p].0.clone()))
     }
 
     /// Show the form for project `id`'s start and stop commands: `before`
@@ -1498,6 +1510,7 @@ enum Key {
     Commands,
     ProjectFile,
     Share,
+    ReviewShared,
     Stop,
     Forget,
     Refresh,
@@ -1559,7 +1572,13 @@ const MENU_KEYS: &[Binding<(), Key>] = &[
         chord: "Ctrl+U",
         does: |_| Some(Key::Share),
         footer: false,
-        f1: "Share: write its shared file, or set yours against it",
+        f1: "Share: write its shared file, or open it once there is one",
+    },
+    Binding {
+        chord: "Alt+Shift+U",
+        does: |_| Some(Key::ReviewShared),
+        footer: false,
+        f1: "What of the project shown differs from its shared file, to take or port",
     },
     Binding {
         chord: "Ctrl+Q",
@@ -1799,6 +1818,18 @@ impl Gerdr {
             Outcome::Share(id) => {
                 self.ui.overlays.project_menu = None;
                 self.share_project(&id);
+            }
+            Outcome::ReviewShared(id) => {
+                self.ui.overlays.project_menu = None;
+                if self.project.as_deref() == Some(id.as_str()) {
+                    self.open_shared_review();
+                } else {
+                    let name = self.projects.project(&id).map(|p| p.name.clone());
+                    let name = name.unwrap_or(id);
+                    self.show_warning(format!(
+                        "Switch to {name} first: its review is of the project shown"
+                    ));
+                }
             }
             Outcome::SaveSettings {
                 id,

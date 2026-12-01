@@ -4,20 +4,26 @@ use super::*;
 
 #[test]
 fn verifys_checks_are_cards_with_their_own_keys() {
-    let shift = |sym| {
+    let with = |shift, alt, sym| {
         let mods = ModifiersState {
-            shift: true,
+            shift,
+            alt,
             ..ModifiersState::default()
         };
         (mods, sym)
     };
+    let shift = |sym| with(true, false, sym);
+    let alt = |sym| with(false, true, sym);
     let f = verified(false);
     let mut panel = FeaturePanel::default();
-    // The page's own keys, from the stages already.
+    // The page's own keys, from the stages already: Alt+R runs again
+    // what failed, as on Ship and in the repos panel; Shift+R is the
+    // diff's restore.
     assert_eq!(
-        press(&mut panel, &f, shift(Keysym::R)),
+        press(&mut panel, &f, alt(Keysym::r)),
         Some(PanelOutcome::RunFailed)
     );
+    assert_eq!(press(&mut panel, &f, shift(Keysym::R)), None);
     assert_eq!(press(&mut panel, &f, key(Keysym::r)), None);
     // Tab goes to the cards, Up and Down through them.
     assert_eq!(press(&mut panel, &f, key(Keysym::Tab)), None);
@@ -41,7 +47,7 @@ fn verifys_checks_are_cards_with_their_own_keys() {
         press(&mut panel, &running, shift(Keysym::S)),
         Some(PanelOutcome::StopChecks)
     );
-    assert_eq!(press(&mut panel, &running, shift(Keysym::R)), None);
+    assert_eq!(press(&mut panel, &running, alt(Keysym::r)), None);
     // A key of the findings does nothing here.
     assert_eq!(press(&mut panel, &f, key(Keysym::f)), None);
 }

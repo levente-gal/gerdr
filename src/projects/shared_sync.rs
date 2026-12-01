@@ -478,8 +478,15 @@ impl crate::Gerdr {
         let Some(id) = self.project.clone() else {
             return;
         };
-        let stamp =
-            (self.sides_home()).and_then(|home| home.join(FILE).metadata().ok()?.modified().ok());
+        let home = self.shown_home();
+        let file = (home.as_ref()).and_then(|(home, _)| home.join(FILE).metadata().ok());
+        let file = file.filter(|m| m.is_file());
+        // A file a pull brought, or took away: the sides change with it.
+        if home.is_some_and(|(_, had)| had != file.is_some()) {
+            self.forget_sides_home();
+            self.prune();
+        }
+        let stamp = file.and_then(|m| m.modified().ok());
         let watch = match &mut self.life.shared_watch {
             Some(watch) if watch.project == id => watch,
             watch => watch.insert(Watch {

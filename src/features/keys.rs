@@ -841,14 +841,14 @@ pub(super) fn chain<'a>() -> &'a [Link<'a>] {
                     FoldScope::All,
                     true
                 )))),
-                row!("Alt+D", "fold those passed, or open them", |t| (t.shown
+                row!("Alt+P", "fold those passed, or open them", |t| (t.shown
                     > 0
                     && t.page())
                 .then_some(TabKey::Out(PanelOutcome::FoldCriteria(
                     FoldScope::Done,
                     false
                 )))),
-                row!("Alt+Shift+D", "fold those passed, or open them", |t| (t
+                row!("Alt+Shift+P", "fold those passed, or open them", |t| (t
                     .shown
                     > 0
                     && t.page())
@@ -856,13 +856,13 @@ pub(super) fn chain<'a>() -> &'a [Link<'a>] {
                     FoldScope::Done,
                     true
                 )))),
-                row!("Alt+S", "fold those seen, or open them", |t| (t.shown > 0
+                row!("Alt+O", "fold those seen, or open them", |t| (t.shown > 0
                     && t.page())
                 .then_some(TabKey::Out(PanelOutcome::FoldCriteria(
                     FoldScope::Seen,
                     false
                 )))),
-                row!("Alt+Shift+S", "fold those seen, or open them", |t| (t
+                row!("Alt+Shift+O", "fold those seen, or open them", |t| (t
                     .shown
                     > 0
                     && t.page())
@@ -1077,7 +1077,7 @@ pub(super) fn chain<'a>() -> &'a [Link<'a>] {
                 }),
                 // All of them, from anywhere on the page.
                 row!(
-                    "Shift+R",
+                    "Alt+R",
                     "Verify: run the failed checks; reviewing a pull request at its head, run the checks here",
                     |t| {
                         (t.page() && has_failed_checks(t.feature, t.stage))
@@ -1086,7 +1086,7 @@ pub(super) fn chain<'a>() -> &'a [Link<'a>] {
                 ),
                 // A review at its head: the project's checks, here.
                 row!(
-                    "Shift+R",
+                    "Alt+R",
                     "Verify: run the failed checks; reviewing a pull request at its head, run the checks here",
                     |t| {
                         let here = t.stage == Stage::Verify
@@ -2125,7 +2125,7 @@ fn page_hints(f: &Footer, choices: AgentChoices) -> Vec<(String, String)> {
                 _ => String::new(),
             }));
             let idle = !checks_going(feature, ctx);
-            h.extend(f.says("Shift+R", "run failed", |k| {
+            h.extend(f.says("Alt+R", "run failed", |k| {
                 idle && *k == TabKey::Out(O::RunFailed)
             }));
             h.extend(f.says("Shift+S", "stop all", is(TabKey::Out(O::StopChecks))));
@@ -2220,7 +2220,7 @@ fn page_hints(f: &Footer, choices: AgentChoices) -> Vec<(String, String)> {
                 h.extend(f.says("c", &own, is(TabKey::Out(O::AddComment))));
             }
             let current = feature.current() == Some(stage);
-            h.extend(f.key("Shift+R", |k| match k {
+            h.extend(f.key("Alt+R", |k| match k {
                 TabKey::Out(O::RunFailed) if current && !going => "run failed".to_owned(),
                 TabKey::Out(O::RunChecks) if !going => "run here".to_owned(),
                 _ => String::new(),
