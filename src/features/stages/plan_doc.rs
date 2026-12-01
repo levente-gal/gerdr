@@ -344,8 +344,10 @@ impl Gerdr {
         let next = (!matches!(decision, Decision::Reopen))
             .then(|| self.wd()?.diff.next_undecided(id))
             .flatten();
+        let before = self.suggestion_of(&project, &slug, id).cloned();
         self.apply_suggestion(&project, &slug, id, ItemAct::Decide(decision));
-        if next.is_some() {
+        // Refused, or a question's answer field opened: the cursor stays.
+        if next.is_some() && self.suggestion_of(&project, &slug, id) != before.as_ref() {
             self.suggestions_follow(Some((&project, &slug)), next);
         }
     }
