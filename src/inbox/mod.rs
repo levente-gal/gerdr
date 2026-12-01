@@ -1442,17 +1442,6 @@ impl Panel {
         }
     }
 
-    /// Whether the hidden items are listed (Alt+H).
-    pub fn show_hidden(&self) -> bool {
-        self.show_hidden
-    }
-
-    /// Whether every workspace's items are listed, not just the active
-    /// one's.
-    pub fn all(&self) -> bool {
-        self.all
-    }
-
     /// The selected item, as last settled (see `settle_on`).
     pub fn selected(&self) -> Option<&ItemId> {
         self.selected.as_ref()
@@ -2608,7 +2597,7 @@ mod tests {
         let mut panel = Panel::new(None);
         assert_eq!(ids(&panel.view(&list)), ["a"]);
         assert_eq!(alt(&mut panel, Keysym::h, &list), None);
-        assert!(panel.show_hidden());
+        assert!(panel.show_hidden);
         let view = panel.view(&list);
         assert!(view.show_hidden);
         assert_eq!(ids(&view), ["b"]);
@@ -2629,7 +2618,7 @@ mod tests {
         assert!(fields.contains(&("Hidden".into(), "dismissed until it changes".into())));
         // Esc goes back to the list first.
         assert_eq!(press(&mut panel, Keysym::Escape, &list), None);
-        assert!(!panel.show_hidden());
+        assert!(!panel.show_hidden);
         assert_eq!(
             press(&mut panel, Keysym::Escape, &list),
             Some(Outcome::Close)
@@ -3041,7 +3030,7 @@ mod tests {
         assert_eq!(panel.click(InboxHit::DetailButton(9), &list), None);
         assert_eq!(panel.view(&list).all, Some(true));
         panel.click(InboxHit::Scope(false), &list);
-        assert!(!panel.all());
+        assert!(!panel.all);
     }
 
     #[test]
@@ -3057,7 +3046,7 @@ mod tests {
         let mut panel = Panel::new(None);
         assert_eq!(ids(&panel.view(&list)), ["a", "b", "todo:t1"]);
         press(&mut panel, Keysym::Tab, &list);
-        assert!(!panel.all());
+        assert!(!panel.all);
         let view = panel.view(&list);
         assert_eq!(view.all, Some(false));
         assert_eq!(ids(&view), ["a", "todo:t1"]);
