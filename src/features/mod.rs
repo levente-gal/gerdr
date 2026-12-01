@@ -96,6 +96,7 @@ mod phone_page;
 mod pr_page_tests;
 mod probed;
 pub(crate) mod project_run;
+mod removal_model;
 pub(crate) mod retro;
 mod review_page;
 mod rows;
@@ -113,6 +114,7 @@ pub(crate) use self::{
 use self::{
     panel_model::{Guarded, KeyEffect, Synced, TickStep},
     probed::{CodeIs, Merged, ProbeEffect},
+    removal_model::{RemovalQuestion, Removed},
     ship_model::{Shipped, SquashEnd, ship_steps, split_ship},
     ship_page::*,
     status_lines::*,

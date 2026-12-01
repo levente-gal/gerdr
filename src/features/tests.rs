@@ -9,6 +9,7 @@ mod ai_review;
 mod manual_tests;
 mod new_feature;
 mod panel_model;
+mod removal_model;
 mod shipping;
 mod stage_agents;
 mod stage_pages;
