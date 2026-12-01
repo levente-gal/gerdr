@@ -293,8 +293,8 @@ impl Gerdr {
             .map(|i| i.root.clone())
             .filter(|r| !roots.contains(r))
             .collect();
-        self.repos.next_id += 1;
-        let serial = self.repos.next_id;
+        self.repo_jobs.next_id += 1;
+        let serial = self.repo_jobs.next_id;
         let mut dialog = IdentityDialog::new(serial, Some(id), roots.clone(), retry);
         if let Some((draft, global)) = self.repos.identity_draft.take() {
             dialog.guessed(draft);

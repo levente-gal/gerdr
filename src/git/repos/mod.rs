@@ -123,12 +123,6 @@ pub struct Repos {
     /// Batches still running that a later one over other repositories
     /// took the panel's result bar from: told in a toast once done.
     pub(crate) background: Vec<Batch>,
-    /// The flags that stop each batch running, by id.
-    pub(crate) stops: HashMap<u64, std::sync::Arc<std::sync::atomic::AtomicBool>>,
-    /// Hands the batches' and checks' results to the event loop.
-    pub(crate) done: Option<channel::Sender<RepoEvent>>,
-    /// The id the next batch, check or detail read gets.
-    pub(crate) next_id: u64,
     /// What the panel lists, as of the last Git status read.
     pub(crate) items: Vec<RepoItem>,
     /// The panel as closed, with the project it was for: opened again for
@@ -140,11 +134,6 @@ pub struct Repos {
     pub(crate) diff_reads: Reads<PathBuf>,
     /// The worktree diff's reads (a worktree's, a commit's or a feature's).
     pub(crate) wd_reads: Reads<Target>,
-    /// The check under way, by id: an older one's answer is stale.
-    pub(crate) checking: Option<u64>,
-    /// How many of the panel's own fetches run (on opening it, before a
-    /// check): its summary says it is fetching meanwhile.
-    pub(crate) fetches: usize,
     /// Groups of branch names that are one branch (`main`, `master`), from
     /// the config.
     pub(crate) same_branches: Vec<Vec<String>>,
@@ -176,6 +165,24 @@ pub struct Repos {
     /// What was typed in it and where to keep it (every repository or
     /// not) when last closed unsaved, for the next opening.
     pub(crate) identity_draft: Option<(crate::git::runner::Identity, bool)>,
+}
+
+/// The shell's side of the panel's jobs: the channel their results come
+/// back on, their stop flags and ids. Kept on `Gerdr`, apart from the
+/// panel's own data in `Repos`.
+#[derive(Default)]
+pub struct RepoJobs {
+    /// The flags that stop each batch running, by id.
+    pub(crate) stops: HashMap<u64, std::sync::Arc<std::sync::atomic::AtomicBool>>,
+    /// Hands the batches' and checks' results to the event loop.
+    pub(crate) done: Option<channel::Sender<RepoEvent>>,
+    /// The id the next batch, check or detail read gets.
+    pub(crate) next_id: u64,
+    /// The check under way, by id: an older one's answer is stale.
+    pub(crate) checking: Option<u64>,
+    /// How many of the panel's own fetches run (on opening it, before a
+    /// check): its summary says it is fetching meanwhile.
+    pub(crate) fetches: usize,
 }
 
 /// A repository's first commits to push or pull (`Repos::mark_commits`),
