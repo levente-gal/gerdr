@@ -22,6 +22,7 @@ use smithay::{
 };
 
 use crate::git::worktrees::diff::Shown;
+use crate::git::repos::RepoJobs;
 use crate::ui::menu::{MenuAction, MenuItem, MenuSpec};
 use crate::{
     Drag, Gerdr,
@@ -733,13 +734,13 @@ impl crate::git::repos::Repos {
     }
 
     /// Stop every batch running: their commands killed, the rest not run.
-    fn stop_batches(&mut self) {
+    fn stop_batches(&mut self, jobs: &RepoJobs) {
         let running = (self.batch.iter_mut())
             .chain(&mut self.background)
             .filter(|b| !b.finished());
         for batch in running {
             batch.stopping = true;
-            if let Some(stop) = self.stops.get(&batch.id) {
+            if let Some(stop) = jobs.stops.get(&batch.id) {
                 stop.store(true, AtomicOrdering::Relaxed);
             }
         }
@@ -747,12 +748,17 @@ impl crate::git::repos::Repos {
 
     /// A batch running in the background is done: told in a toast, as
     /// the result bar shows another.
-    fn background_finished(&mut self, ui: &mut crate::ui::toast::Ui, id: u64) {
+    fn background_finished(
+        &mut self,
+        ui: &mut crate::ui::toast::Ui,
+        jobs: &mut RepoJobs,
+        id: u64,
+    ) {
         let Some(at) = (self.background.iter()).position(|b| b.id == id && b.finished()) else {
             return;
         };
         let batch = self.background.remove(at);
-        self.stops.remove(&id);
+        jobs.stops.remove(&id);
         let (summary, tone) = batch.summary();
         ui.toast(summary, level(tone));
     }
@@ -881,7 +887,6 @@ impl Gerdr {
             items,
             same_branches,
             top_branches,
-            fetches,
             background,
             ..
         } = &mut self.repos;
@@ -893,7 +898,7 @@ impl Gerdr {
             batch: batch.as_ref(),
             page,
             now: SystemTime::now(),
-            fetching: *fetches > 0,
+            fetching: self.repo_jobs.fetches > 0,
             same: same_branches,
             top: top_branches,
             density,
@@ -1062,13 +1067,13 @@ impl Gerdr {
                 .collect(),
         );
         // One round at a time: opened again meanwhile, the panel waits for it.
-        if roots.is_empty() || self.repos.fetches > 0 {
+        if roots.is_empty() || self.repo_jobs.fetches > 0 {
             return;
         }
         let Some(tx) = self.repos_sender() else {
             return;
         };
-        self.repos.fetches += 1;
+        self.repo_jobs.fetches += 1;
         std::thread::spawn(move || {
             std::thread::scope(|scope| {
                 for (root, key) in &roots {
@@ -1081,7 +1086,7 @@ impl Gerdr {
 
     /// Where the threads send what they came to; set up the first time.
     pub(crate) fn repos_sender(&mut self) -> Option<channel::Sender<RepoEvent>> {
-        if self.repos.done.is_none() {
+        if self.repo_jobs.done.is_none() {
             let (tx, rx) = channel::channel::<RepoEvent>();
             let inserted = self.loop_handle.insert_source(rx, |event, _, state| {
                 if let channel::Event::Msg(event) = event {
@@ -1089,14 +1094,14 @@ impl Gerdr {
                 }
             });
             match inserted {
-                Ok(_) => self.repos.done = Some(tx),
+                Ok(_) => self.repo_jobs.done = Some(tx),
                 Err(err) => {
                     tracing::warn!("repositories panel: {err}");
                     return None;
                 }
             }
         }
-        self.repos.done.clone()
+        self.repo_jobs.done.clone()
     }
 
     /// The panel's state brought in line with the last Git status read,
@@ -1114,7 +1119,6 @@ impl Gerdr {
             items,
             same_branches,
             top_branches,
-            fetches,
             background,
             ..
         } = &mut self.repos;
@@ -1124,7 +1128,7 @@ impl Gerdr {
                 batch: batch.as_ref(),
                 page,
                 now: SystemTime::now(),
-                fetching: *fetches > 0,
+                fetching: self.repo_jobs.fetches > 0,
                 same: same_branches,
                 top: top_branches,
                 density,
@@ -1176,7 +1180,7 @@ impl Gerdr {
             batch: self.repos.batch.as_ref(),
             page,
             now: SystemTime::now(),
-            fetching: self.repos.fetches > 0,
+            fetching: self.repo_jobs.fetches > 0,
             same: &self.repos.same_branches,
             top: &self.repos.top_branches,
             density,
@@ -1255,7 +1259,6 @@ impl Gerdr {
             items,
             same_branches,
             top_branches,
-            fetches,
             background,
             ..
         } = &mut self.repos;
@@ -1264,7 +1267,7 @@ impl Gerdr {
             batch: batch.as_ref(),
             page,
             now: SystemTime::now(),
-            fetching: *fetches > 0,
+            fetching: self.repo_jobs.fetches > 0,
             same: same_branches,
             top: top_branches,
             density,
@@ -1372,7 +1375,6 @@ impl Gerdr {
             items,
             same_branches,
             top_branches,
-            fetches,
             background,
             ..
         } = &mut self.repos;
@@ -1381,7 +1383,7 @@ impl Gerdr {
             batch: batch.as_ref(),
             page,
             now: SystemTime::now(),
-            fetching: *fetches > 0,
+            fetching: self.repo_jobs.fetches > 0,
             same: same_branches,
             top: top_branches,
             density,
@@ -1503,7 +1505,6 @@ impl Gerdr {
             items,
             same_branches,
             top_branches,
-            fetches,
             background,
             ..
         } = &mut self.repos;
@@ -1512,7 +1513,7 @@ impl Gerdr {
             batch: batch.as_ref(),
             page,
             now: SystemTime::now(),
-            fetching: *fetches > 0,
+            fetching: self.repo_jobs.fetches > 0,
             same: same_branches,
             top: top_branches,
             density,
@@ -1638,7 +1639,6 @@ impl Gerdr {
             items,
             same_branches,
             top_branches,
-            fetches,
             background,
             ..
         } = &mut self.repos;
@@ -1647,7 +1647,7 @@ impl Gerdr {
             batch: batch.as_ref(),
             page,
             now: SystemTime::now(),
-            fetching: *fetches > 0,
+            fetching: self.repo_jobs.fetches > 0,
             same: same_branches,
             top: top_branches,
             density,
@@ -1888,7 +1888,6 @@ impl Gerdr {
             items,
             same_branches,
             top_branches,
-            fetches,
             background,
             ..
         } = &mut self.repos;
@@ -1897,7 +1896,7 @@ impl Gerdr {
             batch: batch.as_ref(),
             page,
             now: SystemTime::now(),
-            fetching: *fetches > 0,
+            fetching: self.repo_jobs.fetches > 0,
             same: same_branches,
             top: top_branches,
             density,
@@ -1935,7 +1934,6 @@ impl Gerdr {
             items,
             same_branches,
             top_branches,
-            fetches,
             background,
             ..
         } = &mut self.repos;
@@ -1944,7 +1942,7 @@ impl Gerdr {
             batch: batch.as_ref(),
             page,
             now: SystemTime::now(),
-            fetching: *fetches > 0,
+            fetching: self.repo_jobs.fetches > 0,
             same: same_branches,
             top: top_branches,
             density,
@@ -1977,7 +1975,6 @@ impl Gerdr {
             items,
             same_branches,
             top_branches,
-            fetches,
             background,
             ..
         } = &mut self.repos;
@@ -1986,7 +1983,7 @@ impl Gerdr {
             batch: batch.as_ref(),
             page,
             now: SystemTime::now(),
-            fetching: *fetches > 0,
+            fetching: self.repo_jobs.fetches > 0,
             same: same_branches,
             top: top_branches,
             density,
@@ -2030,7 +2027,7 @@ impl Gerdr {
             batch: self.repos.batch.as_ref(),
             page: self.repos_page(),
             now: SystemTime::now(),
-            fetching: self.repos.fetches > 0,
+            fetching: self.repo_jobs.fetches > 0,
             same: &self.repos.same_branches,
             top: &self.repos.top_branches,
             density,
@@ -2060,7 +2057,7 @@ impl Gerdr {
             Outcome::Cut(edit) => self.repos_cut(edit),
             Outcome::Yank(edit) => self.repos_yank(edit),
             Outcome::Paste(put) => self.repos_paste(put),
-            Outcome::Stop => self.repos.stop_batches(),
+            Outcome::Stop => self.repos.stop_batches(&self.repo_jobs),
             Outcome::OpenCommit { root, oid, line } => self.open_commit_diff(root, oid, line),
             Outcome::Refresh => {
                 self.refresh_git();
@@ -2072,7 +2069,7 @@ impl Gerdr {
             | Outcome::Confirmed { .. }
             | Outcome::CreateBranch { .. }
             | Outcome::RetryFailed
-                if self.repos.checking.is_some() =>
+                if self.repo_jobs.checking.is_some() =>
             {
                 self.repos
                     .refuse(&mut ui!(self), "Wait for the check to finish")
@@ -2305,11 +2302,11 @@ impl Gerdr {
         let Some(tx) = self.repos_sender() else {
             return;
         };
-        let id = self.repos.next_id;
-        self.repos.next_id += 1;
-        self.repos.checking = Some(id);
+        let id = self.repo_jobs.next_id;
+        self.repo_jobs.next_id += 1;
+        self.repo_jobs.checking = Some(id);
         if !fetches.is_empty() {
-            self.repos.fetches += 1;
+            self.repo_jobs.fetches += 1;
         }
         if let Some(panel) = self.repos.panel.as_mut() {
             panel.error = Some(format!("Checking {}…", kind.label().to_lowercase()));
@@ -2373,11 +2370,11 @@ impl Gerdr {
         let Some(tx) = self.repos_sender() else {
             return;
         };
-        let id = self.repos.next_id;
-        self.repos.next_id += 1;
-        self.repos.checking = Some(id);
+        let id = self.repo_jobs.next_id;
+        self.repo_jobs.next_id += 1;
+        self.repo_jobs.checking = Some(id);
         if !fetches.is_empty() {
-            self.repos.fetches += 1;
+            self.repo_jobs.fetches += 1;
         }
         if let Some(panel) = self.repos.panel.as_mut() {
             panel.error = Some(format!("Fetching to look for {name}…"));
@@ -2436,8 +2433,8 @@ impl Gerdr {
         let Some(tx) = self.repos_sender() else {
             return;
         };
-        let id = self.repos.next_id;
-        self.repos.next_id += 1;
+        let id = self.repo_jobs.next_id;
+        self.repo_jobs.next_id += 1;
         let previous = self.repos.batch.take();
         let mut tasks = VecDeque::new();
         let mut runs = Vec::new();
@@ -2487,7 +2484,7 @@ impl Gerdr {
             self.repos.background.push(previous);
         }
         let stop = Arc::new(AtomicBool::new(false));
-        self.repos.stops.insert(id, stop.clone());
+        self.repo_jobs.stops.insert(id, stop.clone());
         self.repos.batch = Some(Batch {
             id,
             kind,
@@ -2605,10 +2602,11 @@ impl Gerdr {
                     .as_ref()
                     .is_some_and(|b| b.id == batch && b.finished())
                 {
-                    self.repos.stops.remove(&batch);
+                    self.repo_jobs.stops.remove(&batch);
                     self.batch_finished();
                 }
-                self.repos.background_finished(&mut ui!(self), batch);
+                self.repos
+                    .background_finished(&mut ui!(self), &mut self.repo_jobs, batch);
                 self.refresh_git();
             }
             RepoEvent::Checked {
@@ -2617,10 +2615,10 @@ impl Gerdr {
                 jobs,
                 verdicts,
             } => {
-                if self.repos.checking != Some(id) {
+                if self.repo_jobs.checking != Some(id) {
                     return;
                 }
-                self.repos.checking = None;
+                self.repo_jobs.checking = None;
                 if let Some(panel) = self.repos.panel.as_mut() {
                     panel.error = None;
                 }
@@ -2636,10 +2634,10 @@ impl Gerdr {
                 jobs,
                 have,
             } => {
-                if self.repos.checking != Some(id) {
+                if self.repo_jobs.checking != Some(id) {
                     return;
                 }
-                self.repos.checking = None;
+                self.repo_jobs.checking = None;
                 if let Some(panel) = self.repos.panel.as_mut() {
                     panel.error = None;
                 }
@@ -2686,7 +2684,6 @@ impl Gerdr {
                     items,
                     same_branches,
                     top_branches,
-                    fetches,
                     background,
                     ..
                 } = &mut self.repos;
@@ -2695,7 +2692,7 @@ impl Gerdr {
                     batch: batch.as_ref(),
                     page,
                     now: SystemTime::now(),
-                    fetching: *fetches > 0,
+                    fetching: self.repo_jobs.fetches > 0,
                     same: same_branches,
                     top: top_branches,
                     density,
@@ -2715,7 +2712,7 @@ impl Gerdr {
                 self.repos_replay();
             }
             RepoEvent::Fetched => {
-                self.repos.fetches = self.repos.fetches.saturating_sub(1);
+                self.repo_jobs.fetches = self.repo_jobs.fetches.saturating_sub(1);
                 self.refresh_git();
             }
             RepoEvent::WorktreeDiff {
@@ -3183,8 +3180,9 @@ mod tests {
             BatchKind::Fetch,
             vec![run("/b", RunState::Queued)],
         ));
-        repos.stops.insert(2, stop.clone());
-        repos.stop_batches();
+        let mut jobs = RepoJobs::default();
+        jobs.stops.insert(2, stop.clone());
+        repos.stop_batches(&jobs);
         assert!(!repos.batch.as_ref().is_some_and(|b| b.stopping));
         assert!(repos.background[0].stopping);
         assert!(stop.load(AtomicOrdering::Relaxed));

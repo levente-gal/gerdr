@@ -1536,6 +1536,8 @@ pub struct Gerdr {
     pub worktrees: git::worktrees::Worktrees,
     /// The repositories panel and its batches.
     pub repos: git::repos::Repos,
+    /// The repositories panel's jobs: their channel, stop flags and ids.
+    pub repo_jobs: git::repos::RepoJobs,
     /// The inbox panel and what it reads for itself (see `inbox`).
     pub inbox: inbox::Inbox,
     /// The criteria strip over a sandbox's app, and what it holds.
@@ -7609,6 +7611,7 @@ fn new_gerdr(
             top_branches: git_config.top_branches,
             ..Default::default()
         },
+        repo_jobs: Default::default(),
         inbox: inbox::Inbox {
             linear,
             ..Default::default()
