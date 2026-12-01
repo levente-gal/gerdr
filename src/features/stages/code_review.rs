@@ -46,7 +46,7 @@ use crate::{
     },
     features::plural,
     features::stages::doc_review::DocFile,
-    git::diff::{FileDiff, LineKind},
+    git::diff::FileDiff,
     git::diff_read::{self, Arrived, Got, Seen, Target, Ticket},
     git::diff_view::Section,
     git::repos::file_tree::FileTree,
@@ -820,12 +820,7 @@ pub(crate) fn since_review(fe: &FeatureOf) -> Vec<(PathBuf, String)> {
 /// Finding `f` as a comment on the repository at `root`: on its line
 /// when `file` (its diff) shows it, else on the whole file.
 pub fn finding_comment(f: &Finding, root: PathBuf, file: Option<&FileDiff>) -> Comment {
-    let on = f.line.and_then(|n| {
-        let lines = file?.hunks.iter().flat_map(|h| &h.lines);
-        lines
-            .into_iter()
-            .find(|l| l.number == n && l.kind != LineKind::Removed)
-    });
+    let on = f.line.and_then(|n| review::line_at(file?, n));
     // Its severity and where it stands are on the card's heading.
     let mut text = f.title.clone();
     if f.state == FindingState::Dismissed && !f.reason.is_empty() {
@@ -2149,7 +2144,7 @@ mod tests {
         chrome::{Hint, ReposHit},
         feature::review_import::Severity,
         git::Change,
-        git::diff::{Hunk, Line},
+        git::diff::{Hunk, Line, LineKind},
         git::worktrees::diff::Done,
     };
     use smithay::input::keyboard::Keysym;
@@ -3731,6 +3726,7 @@ mod tests {
                     line(4, LineKind::Removed, "old"),
                     line(4, LineKind::Added, "new"),
                 ],
+                ..Hunk::default()
             }],
             ..FileDiff::default()
         };

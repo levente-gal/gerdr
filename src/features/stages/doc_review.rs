@@ -458,6 +458,7 @@ pub fn added_file(name: &str, text: &str) -> FileDiff {
         false => vec![Hunk {
             context: String::new(),
             lines,
+            ..Hunk::default()
         }],
     };
     let mut file = FileDiff {

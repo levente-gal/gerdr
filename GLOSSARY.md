@@ -92,6 +92,15 @@ _Avoid_: kind, mode.
 **Diff kind**: what a diff shows: a worktree's changes, a commit, a stage's file under review, or a feature's code review (`git::worktrees::diff::Kind`). Each kind says once what the diff permits: edits, restores, comments and opening in Zed, each allowed or refused with the words why (`git::diff_view::Permits`). Its keys, clicks, footer and F1 all read that answer.
 _Avoid_: diff mode (Preview, Review and Split are a file's modes), read-only diff.
 
+**Finding**: what AI review flags on a line of the feature's diff, with a severity, a fix and where it stands (undecided, to fix, dismissed, sent, fixed). The diff shows it as a comment with a `review::Flag` (`ItemOf::Finding`), decided with `f` and Del.
+_Avoid_: issue, problem, review comment (that is the user's).
+
+**Suggestion**: what Plan review flags on a line of the plan: a change to make or a question to answer. The plan's page shows it as a comment with a `review::Flag` (`ItemOf::Suggestion`), decided with the same keys as a finding.
+_Avoid_: finding (that is AI review's), proposal (that is a retro's).
+
+**Review comment**: what the user writes on a line or a file of a diff, or on the change as a whole (`review::Comment` with no flag). It is saved, copied for an agent and sent to Build; findings and suggestions are not.
+_Avoid_: note (a note is the user's comment on a finding, kept in its card), annotation.
+
 **Diff read**: one read of a checkout's diff, off the event loop, which `Reads` starts, skips when unchanged, or reads again (`git::diff_read`). One runs at a time per checkout (the repos panel's), worktree or commit (the worktree diff's) or feature (its code review's); one wanted meanwhile runs once it is in, and the one in still shows, unless a file was edited from the diff meanwhile (`Reads::edited`). A read whose files, commit and base stand as the diff shown had them (`Seen`) reads no diff.
 
 **Diff on show**: the one diff that input goes to when several are open: the worktree diff, then the repositories panel, then a feature's code review tab, then the inline review (`Shown::of`). See ADR 0009.
