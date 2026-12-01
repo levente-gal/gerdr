@@ -776,10 +776,15 @@ impl FeatureOf {
                         FixPhase::Compacting | FixPhase::Planning | FixPhase::Ready
                     )
                 });
+                // Decided at AI review alone: past it, each key on one says so
+                // before it asks anything.
+                let settled = (self.closed || self.stage != Some(Stage::AiReview))
+                    .then_some(crate::git::diff_view::NOTES_CLOSED);
                 for c in std::iter::once(&mut comment).chain(note.as_mut()) {
                     if let Some(flag) = c.flag.as_mut() {
                         flag.pr = self.posts;
                         flag.planning = planning;
+                        flag.frozen = settled;
                     }
                 }
                 std::iter::once(comment).chain(note)
@@ -3672,6 +3677,27 @@ mod tests {
         assert!(decides(Stage::AiReview));
         assert!(!decides(Stage::CodeReview));
         assert!(!decides(Stage::Verify));
+    }
+
+    #[test]
+    fn past_ai_review_del_asks_no_reason() {
+        let mut wd = popup(
+            Stage::CodeReview,
+            vec![finding("r1-1", FindingState::Open)],
+            Review::default(),
+        );
+        let none = mods(false, false);
+        let (right, del) = (Keysym::bracketright, Keysym::Delete);
+        wd.key(&none, right, right, POPUP_ENV);
+        assert!(wd.diff.on_finding());
+        wd.key(&none, del, del, POPUP_ENV);
+        assert!(wd.diff.editing.is_none());
+        let taken = wd.take_error();
+        assert_eq!(
+            taken.error.as_deref(),
+            Some(crate::git::diff_view::NOTES_CLOSED)
+        );
+        assert_eq!(taken.decided, None);
     }
 
     #[test]

@@ -61,8 +61,8 @@ pub const NO_FIX_COMMIT: &str = "Move the cursor to a comment whose fix is made 
 pub const YOUR_COMMENT: &str = "This is your comment: c edits it, Del deletes it";
 /// Why a dismissal did nothing.
 pub const NO_REASON: &str = "Not dismissed: say why first";
-/// Why a finding can't be commented on or reworded now.
-const NOTES_CLOSED: &str = "A finding changes only while AI review decides";
+/// Why a finding can't be decided, commented on or reworded now.
+pub(crate) const NOTES_CLOSED: &str = "A finding changes only while AI review decides";
 /// The same of a suggestion shown in the plan.
 const SUGGESTION_NOTES_CLOSED: &str = "A suggestion changes only while Plan review decides";
 /// Why `f` does nothing on a suggestion of the user's own.
