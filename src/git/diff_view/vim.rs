@@ -9,8 +9,8 @@
 //! selection) and copies it too; `p` puts what was yanked or deleted
 //! last after the caret (whole lines under its line), `P` before. `u`
 //! undoes the last cut, paste or restore in the file at the caret (see
-//! `restore`), `U` does it again (not Ctrl+R: that is the panel's
-//! refresh). `gg` and `G` go to the top and the end, `{` and `}` to the
+//! `restore`), `U` does it again (not Ctrl+R: in the repos panel that
+//! is its refresh). `gg` and `G` go to the top and the end, `{` and `}` to the
 //! hunk before and after, Ctrl+U and Ctrl+D half a page up and down.
 
 use std::{

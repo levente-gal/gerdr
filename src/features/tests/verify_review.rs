@@ -188,6 +188,20 @@ fn code_review_opens_on_its_code_then_on_its_fixes_for_good() {
 }
 
 #[test]
+fn ctrl_r_does_nothing_on_code_review() {
+    let code_review = stage_index(Stage::CodeReview);
+    let f = feature("f", vec![repo("api", true)], code_review);
+    let mut panel = FeaturePanel::default();
+    assert_eq!(press(&mut panel, &f, ctrl(Keysym::r)), None);
+    // Its fixes being made: the Build agent making them isn't started afresh.
+    let mut fixing = comment_round(f, FixPhase::Fixing);
+    fixing.marks.remove(&Stage::Build);
+    fixing.runs.insert(Stage::Build, agent_run(Some("p1"), None));
+    assert_eq!(panel.page_stage(&fixing), Stage::CodeReview);
+    assert_eq!(press(&mut panel, &fixing, ctrl(Keysym::r)), None);
+}
+
+#[test]
 fn alt_digits_go_between_code_review_and_its_fixes_only_there() {
     use crate::chrome::ReviewView::*;
     let code_review = stage_index(Stage::CodeReview);
