@@ -3204,6 +3204,12 @@ pub(crate) mod tests {
         // Space checks nothing: there is nothing to check here.
         assert_eq!(key(&mut wd, none(), Keysym::Down), None);
         assert_eq!(key(&mut wd, none(), Keysym::space), None);
+        // Ctrl+R neither redoes (that is `U`) nor reaches the tab under it.
+        let ctrl = ModifiersState {
+            ctrl: true,
+            ..none()
+        };
+        assert_eq!(key(&mut wd, ctrl, Keysym::r), None);
         // A comment on a line, then copied for an agent.
         key(&mut wd, none(), Keysym::Down);
         key(&mut wd, none(), Keysym::Down);
