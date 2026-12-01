@@ -31,6 +31,58 @@ pub struct ShotViewer {
     hover: Option<ShotViewerHit>,
 }
 
+/// What a key or a press asked of the viewer, beyond stepping.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Outcome {
+    /// Ask to delete this screenshot, the one showing.
+    AskDelete(PathBuf),
+    Close,
+}
+
+impl ShotViewer {
+    /// A key: Left / Right (`h` / `l`) step through the screenshots, going
+    /// round; Del asks to delete the one showing; Esc and Alt+I close it.
+    pub fn key(&mut self, mods: &ModifiersState, sym: Keysym) -> Option<Outcome> {
+        let bare = !(mods.ctrl || mods.alt || mods.shift || mods.logo);
+        let hit = match sym {
+            Keysym::Left | Keysym::h if bare => ShotViewerHit::Prev,
+            Keysym::Right | Keysym::l if bare => ShotViewerHit::Next,
+            Keysym::Delete if bare => ShotViewerHit::Delete,
+            Keysym::Escape => ShotViewerHit::Close,
+            Keysym::i | Keysym::I if mods.alt => ShotViewerHit::Close,
+            _ => return None,
+        };
+        self.press(Some(hit))
+    }
+
+    /// A press on `hit` (`None`: off its buttons, which closes it).
+    pub fn press(&mut self, hit: Option<ShotViewerHit>) -> Option<Outcome> {
+        match hit {
+            Some(ShotViewerHit::Prev) => self.step(-1),
+            Some(ShotViewerHit::Next) => self.step(1),
+            Some(ShotViewerHit::Delete) => {
+                return self.shots.get(self.at).cloned().map(Outcome::AskDelete);
+            }
+            Some(ShotViewerHit::Close) | None => return Some(Outcome::Close),
+        }
+        None
+    }
+
+    /// Show the screenshot `by` from the one showing, going round.
+    fn step(&mut self, by: isize) {
+        let n = self.shots.len() as isize;
+        self.at = (self.at as isize + by).rem_euclid(n.max(1)) as usize;
+    }
+
+    /// Screenshot `path` was deleted: the viewer goes on with the others.
+    /// Whether none is left.
+    pub fn dropped(&mut self, path: &Path) -> bool {
+        self.shots.retain(|p| p != path);
+        self.at = self.at.min(self.shots.len().saturating_sub(1));
+        self.shots.is_empty()
+    }
+}
+
 impl Gerdr {
     /// Open the viewer on screenshot `n` of criterion `i` of the feature on
     /// the tab.
@@ -93,49 +145,32 @@ impl Gerdr {
         let Some(layout) = self.shot_viewer_drawn() else {
             return;
         };
-        match chrome::shot_viewer_hit(layout, pos) {
-            Some(ShotViewerHit::Prev) => self.shot_step(-1),
-            Some(ShotViewerHit::Next) => self.shot_step(1),
-            Some(ShotViewerHit::Delete) => self.ask_delete_shot(),
-            Some(ShotViewerHit::Close) | None => self.close_shot_viewer(),
-        }
+        let hit = chrome::shot_viewer_hit(layout, pos);
+        let outcome = (self.ui.overlays.shot_viewer.as_mut()).and_then(|v| v.press(hit));
+        self.apply_shot(outcome);
     }
 
-    /// A key while it is open: Left / Right (`h` / `l`) step through the
-    /// screenshots, going round; Del asks to delete the one showing; Esc
-    /// and Alt+I close it.
+    /// A key while it is open (see `ShotViewer::key`).
     pub(crate) fn shot_viewer_key(&mut self, mods: &ModifiersState, sym: Keysym) {
-        let bare = !(mods.ctrl || mods.alt || mods.shift || mods.logo);
-        match sym {
-            Keysym::Left | Keysym::h if bare => self.shot_step(-1),
-            Keysym::Right | Keysym::l if bare => self.shot_step(1),
-            Keysym::Delete if bare => self.ask_delete_shot(),
-            Keysym::Escape => self.close_shot_viewer(),
-            Keysym::i | Keysym::I if mods.alt => self.close_shot_viewer(),
-            _ => {}
-        }
+        let outcome = (self.ui.overlays.shot_viewer.as_mut()).and_then(|v| v.key(mods, sym));
+        self.apply_shot(outcome);
     }
 
-    /// Show the screenshot `by` from the one showing, going round.
-    fn shot_step(&mut self, by: isize) {
-        if let Some(viewer) = self.ui.overlays.shot_viewer.as_mut() {
-            let n = viewer.shots.len() as isize;
-            viewer.at = (viewer.at as isize + by).rem_euclid(n.max(1)) as usize;
+    /// Do what the viewer asked: deleting a screenshot asks first; its file
+    /// goes, and it goes from its criterion's failure.
+    fn apply_shot(&mut self, outcome: Option<Outcome>) {
+        match outcome {
+            Some(Outcome::AskDelete(path)) => {
+                let Some(viewer) = self.ui.overlays.shot_viewer.as_ref() else {
+                    return;
+                };
+                let (project, slug) = viewer.feature.clone();
+                let id = viewer.id.clone();
+                self.ask_delete_shot_of(project, slug, id, &path);
+            }
+            Some(Outcome::Close) => self.close_shot_viewer(),
+            None => {}
         }
-    }
-
-    /// Ask to delete the screenshot showing: its file goes, and it goes
-    /// from its criterion's failure.
-    fn ask_delete_shot(&mut self) {
-        let Some(viewer) = self.ui.overlays.shot_viewer.as_ref() else {
-            return;
-        };
-        let Some(path) = viewer.shots.get(viewer.at).cloned() else {
-            return;
-        };
-        let (project, slug) = viewer.feature.clone();
-        let id = viewer.id.clone();
-        self.ask_delete_shot_of(project, slug, id, &path);
     }
 
     /// Ask to delete screenshot `n` of criterion row `i` of the feature on
@@ -195,12 +230,8 @@ impl Gerdr {
             }
             _ => self.show_success(format!("Screenshot {name} deleted")),
         }
-        if let Some(viewer) = self.ui.overlays.shot_viewer.as_mut() {
-            viewer.shots.retain(|p| p != &path);
-            viewer.at = viewer.at.min(viewer.shots.len().saturating_sub(1));
-            if viewer.shots.is_empty() {
-                self.close_shot_viewer();
-            }
+        if (self.ui.overlays.shot_viewer.as_mut()).is_some_and(|v| v.dropped(&path)) {
+            self.close_shot_viewer();
         }
     }
 }
@@ -257,5 +288,84 @@ impl crate::overlay::Popup for ShotViewerPopup {
     /// A dialog without a field never repeated a held key.
     fn repeats(&self, _sym: Keysym, _took: bool) -> bool {
         false
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn viewer(n: usize) -> ShotViewer {
+        ShotViewer {
+            shots: (0..n)
+                .map(|i| PathBuf::from(format!("/s/{i}.png")))
+                .collect(),
+            at: 0,
+            feature: ("shop".into(), "csv".into()),
+            id: "C1".into(),
+            title: "C1 · Exports".into(),
+            hover: None,
+        }
+    }
+
+    fn mods(alt: bool, shift: bool) -> ModifiersState {
+        ModifiersState {
+            alt,
+            shift,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn left_and_right_step_round_and_only_bare() {
+        let mut v = viewer(3);
+        let bare = mods(false, false);
+        assert_eq!(v.key(&bare, Keysym::Left), None);
+        assert_eq!(v.at, 2);
+        assert_eq!(v.key(&bare, Keysym::l), None);
+        assert_eq!(v.key(&bare, Keysym::Right), None);
+        assert_eq!(v.at, 1);
+        assert_eq!(v.key(&bare, Keysym::h), None);
+        assert_eq!(v.at, 0);
+        // With Shift they do nothing.
+        assert_eq!(v.key(&mods(false, true), Keysym::Right), None);
+        assert_eq!(v.at, 0);
+        assert_eq!(v.press(Some(ShotViewerHit::Next)), None);
+        assert_eq!(v.at, 1);
+    }
+
+    #[test]
+    fn delete_asks_for_the_one_showing_and_leaves_it_there() {
+        let mut v = viewer(2);
+        v.at = 1;
+        let bare = mods(false, false);
+        let asked = Some(Outcome::AskDelete("/s/1.png".into()));
+        assert_eq!(v.key(&bare, Keysym::Delete), asked);
+        assert_eq!(v.press(Some(ShotViewerHit::Delete)), asked);
+        assert_eq!(v.shots.len(), 2);
+        assert_eq!(v.key(&mods(true, false), Keysym::Delete), None);
+    }
+
+    #[test]
+    fn esc_alt_i_close_and_a_press_off_the_buttons_too() {
+        let mut v = viewer(1);
+        let close = Some(Outcome::Close);
+        assert_eq!(v.key(&mods(false, false), Keysym::Escape), close);
+        assert_eq!(v.key(&mods(true, false), Keysym::i), close);
+        assert_eq!(v.key(&mods(false, false), Keysym::i), None);
+        assert_eq!(v.press(Some(ShotViewerHit::Close)), close);
+        assert_eq!(v.press(None), close);
+    }
+
+    #[test]
+    fn a_deleted_shot_leaves_the_others_and_the_last_one_closes_it() {
+        let mut v = viewer(3);
+        v.at = 2;
+        assert!(!v.dropped(Path::new("/s/2.png")));
+        assert_eq!((v.shots.len(), v.at), (2, 1));
+        assert!(!v.dropped(Path::new("/s/9.png")));
+        assert!(!v.dropped(Path::new("/s/0.png")));
+        assert_eq!(v.at, 0);
+        assert!(v.dropped(Path::new("/s/1.png")));
     }
 }

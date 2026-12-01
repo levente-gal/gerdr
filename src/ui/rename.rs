@@ -28,6 +28,50 @@ pub struct Rename {
     pub field: TextField,
 }
 
+/// What a key asked of a rename.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Outcome {
+    /// Keep the name typed (Enter).
+    Keep,
+    /// Drop it: the name stays as it was (Esc).
+    Drop,
+}
+
+/// Where a kept name goes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Kept {
+    Workspace(usize, String),
+    /// Tab `t` of workspace `w`; empty: back to its derived title.
+    Tab(usize, usize, String),
+    /// A workspace left without a name keeps its old one.
+    Unnamed(usize),
+}
+
+impl Rename {
+    /// A key while renaming: Enter keeps the name, Esc drops it, the rest
+    /// edits it.
+    pub fn key(&mut self, mods: &ModifiersState, sym: Keysym, typed: Keysym) -> Option<Outcome> {
+        match sym {
+            Keysym::Return | Keysym::KP_Enter => Some(Outcome::Keep),
+            Keysym::Escape => Some(Outcome::Drop),
+            _ => {
+                self.field.key(mods, sym, typed);
+                None
+            }
+        }
+    }
+
+    /// Where the name typed goes, kept now: trimmed.
+    pub fn kept(&self) -> Kept {
+        let name = self.field.trim().to_owned();
+        match self.target {
+            RenameTarget::Workspace(w) if name.is_empty() => Kept::Unnamed(w),
+            RenameTarget::Workspace(w) => Kept::Workspace(w, name),
+            RenameTarget::Tab(w, t) => Kept::Tab(w, t, name),
+        }
+    }
+}
+
 impl Gerdr {
     /// Start renaming `target`, its name in the field to edit.
     pub fn start_rename(&mut self, target: RenameTarget) {
@@ -52,17 +96,13 @@ impl Gerdr {
     /// A key while renaming: Enter keeps the name, Esc drops it, the rest
     /// edits it. Whether a rename took the key (every key while one runs).
     pub fn rename_key(&mut self, mods: &ModifiersState, sym: Keysym, typed: Keysym) -> bool {
-        if self.ui.overlays.rename.is_none() {
+        let Some(rename) = self.ui.overlays.rename.as_mut() else {
             return false;
-        }
-        match sym {
-            Keysym::Return | Keysym::KP_Enter => self.commit_rename(),
-            Keysym::Escape => self.ui.overlays.rename = None,
-            _ => {
-                if let Some(rename) = self.ui.overlays.rename.as_mut() {
-                    rename.field.key(mods, sym, typed);
-                }
-            }
+        };
+        match rename.key(mods, sym, typed) {
+            Some(Outcome::Keep) => self.commit_rename(),
+            Some(Outcome::Drop) => self.ui.overlays.rename = None,
+            None => {}
         }
         true
     }
@@ -118,11 +158,10 @@ impl Gerdr {
         let Some(rename) = self.ui.overlays.rename.take() else {
             return;
         };
-        let name = rename.field.trim().to_owned();
-        match rename.target {
-            RenameTarget::Workspace(w) if !name.is_empty() => self.rename_workspace(w, name),
-            RenameTarget::Tab(w, t) => self.rename_tab(w, t, name),
-            RenameTarget::Workspace(w) => {
+        match rename.kept() {
+            Kept::Workspace(w, name) => self.rename_workspace(w, name),
+            Kept::Tab(w, t, name) => self.rename_tab(w, t, name),
+            Kept::Unnamed(w) => {
                 if let Some(old) = self.workspaces.get(w).map(|ws| ws.name.clone()) {
                     self.show_notice(format!("A workspace needs a name: it stays {old}"));
                 }
@@ -226,5 +265,44 @@ impl crate::overlay::Popup for RenamePopup {
             .rename
             .as_mut()
             .map(|rename| &mut rename.field)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn renaming(target: RenameTarget, name: &str) -> Rename {
+        let mut field = TextField::from(name.to_owned());
+        field.select_all();
+        Rename { target, field }
+    }
+
+    fn plain(rename: &mut Rename, sym: Keysym) -> Option<Outcome> {
+        rename.key(&ModifiersState::default(), sym, sym)
+    }
+
+    #[test]
+    fn typing_replaces_the_name_enter_keeps_it_and_esc_drops_it() {
+        let mut rename = renaming(RenameTarget::Workspace(2), "shop");
+        assert_eq!(plain(&mut rename, Keysym::x), None);
+        assert_eq!(plain(&mut rename, Keysym::y), None);
+        assert_eq!(rename.field.trim(), "xy");
+        assert_eq!(plain(&mut rename, Keysym::Return), Some(Outcome::Keep));
+        assert_eq!(plain(&mut rename, Keysym::KP_Enter), Some(Outcome::Keep));
+        assert_eq!(plain(&mut rename, Keysym::Escape), Some(Outcome::Drop));
+        // Neither touches the name.
+        assert_eq!(rename.kept(), Kept::Workspace(2, "xy".into()));
+    }
+
+    #[test]
+    fn a_kept_name_is_trimmed_and_a_workspace_needs_one_but_a_tab_not() {
+        let rename = renaming(RenameTarget::Workspace(1), "  web  ");
+        assert_eq!(rename.kept(), Kept::Workspace(1, "web".into()));
+        let rename = renaming(RenameTarget::Workspace(1), "   ");
+        assert_eq!(rename.kept(), Kept::Unnamed(1));
+        // An empty tab name goes back to the tab's own title.
+        let rename = renaming(RenameTarget::Tab(0, 3), " ");
+        assert_eq!(rename.kept(), Kept::Tab(0, 3, String::new()));
     }
 }
