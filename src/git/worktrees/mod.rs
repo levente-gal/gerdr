@@ -1155,7 +1155,7 @@ impl Gerdr {
     pub fn open_worktrees(&mut self, dir: Option<PathBuf>) {
         self.ui.overlays.switcher = None;
         self.repos.close();
-        self.inbox.close();
+        self.ui.overlays.inbox.close();
         self.ui.overlays.scrollback = None;
         self.ui.overlays.project_menu = None;
         self.stop_key_repeat();

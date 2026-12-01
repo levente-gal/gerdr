@@ -110,15 +110,6 @@ impl crate::inbox::Inbox {
         }
     }
 
-    /// Move the inbox panel's list on to `now` if it moves on its own;
-    /// whether it still moves (see `Scroll::moving`).
-    pub fn scroll_tick(&mut self, now: Instant) -> bool {
-        match self.panel.as_mut() {
-            Some(panel) => panel.tick(now),
-            None => false,
-        }
-    }
-
     /// The toast's "Undo" after a dismiss or snooze: list items `ids` of
     /// project `project` (by id) again. After a todo was marked done, it
     /// isn't any more. The project needn't be the shown one any more: the
@@ -161,10 +152,21 @@ impl crate::inbox::Inbox {
     }
 }
 
+impl crate::inbox::InboxPanel {
+    /// Move the inbox panel's list on to `now` if it moves on its own;
+    /// whether it still moves (see `Scroll::moving`).
+    pub fn scroll_tick(&mut self, now: Instant) -> bool {
+        match self.panel.as_mut() {
+            Some(panel) => panel.tick(now),
+            None => false,
+        }
+    }
+}
+
 impl Gerdr {
-    /// Move the inbox panel's list on to `now` (see `Inbox::scroll_tick`).
+    /// Move the inbox panel's list on to `now` (see `InboxPanel::scroll_tick`).
     pub fn inbox_scroll_tick(&mut self, now: Instant) -> bool {
-        self.inbox.scroll_tick(now)
+        self.ui.overlays.inbox.scroll_tick(now)
     }
 
     /// Restore triage of `ids` in project `project` (see
@@ -196,7 +198,7 @@ impl Gerdr {
         self.ui.hover.tooltip.hide();
         self.chrome.drop_tooltip();
         self.ui.overlays.scrollback = None;
-        self.inbox.open(focus, item);
+        self.ui.overlays.inbox.open(focus, item);
         self.inbox_mark_seen();
         if self.issues_due(ISSUES_OPEN) {
             self.refresh_issues();
@@ -208,7 +210,7 @@ impl Gerdr {
 
     /// Close the inbox panel.
     pub fn close_inbox(&mut self) {
-        self.inbox.close();
+        self.ui.overlays.inbox.close();
         // Gone, what is under the pointer gets it back.
         self.refresh_pointer_focus();
     }
@@ -417,10 +419,7 @@ impl Gerdr {
         typed: Keysym,
     ) -> Option<Outcome> {
         let parts = self.inbox_parts();
-        let outcome = self
-            .inbox
-            .panel
-            .as_mut()?
+        let outcome = (self.ui.overlays.inbox.panel.as_mut())?
             .key(mods, sym, typed, &parts.listing());
         self.inbox_follow_selection();
         outcome
@@ -442,7 +441,7 @@ impl Gerdr {
             }
             Some(hit) => {
                 let parts = self.inbox_parts();
-                let outcome = match self.inbox.panel.as_mut() {
+                let outcome = match self.ui.overlays.inbox.panel.as_mut() {
                     Some(panel) => panel.click(hit, &parts.listing()),
                     None => None,
                 };
@@ -471,7 +470,7 @@ impl Gerdr {
         let layout = self.inbox_drawn()?.clone();
         let hit = chrome::inbox_hit(&view, &layout, pos);
         // What the panel keeps of it: no row while the list moves.
-        let hit = self.inbox.panel.as_mut()?.hover(hit, Instant::now());
+        let hit = self.ui.overlays.inbox.panel.as_mut()?.hover(hit, Instant::now());
         let (button, rect) = match hit? {
             InboxHit::Button(i, k) => {
                 let buttons = match view.rows.get(i)? {
@@ -491,11 +490,11 @@ impl Gerdr {
 
     /// The wheel or the touchpad moved the panel's list.
     pub fn inbox_scroll(&mut self, motion: crate::ui::scroll::Motion) {
-        if self.inbox.panel.is_none() {
+        if self.ui.overlays.inbox.panel.is_none() {
             return;
         }
         let parts = self.inbox_parts();
-        if let Some(panel) = self.inbox.panel.as_mut() {
+        if let Some(panel) = self.ui.overlays.inbox.panel.as_mut() {
             panel.scroll(motion, Instant::now(), &parts.listing());
         }
     }
@@ -503,11 +502,11 @@ impl Gerdr {
     /// Stand the panel's list at row `pos`, as its scrollbar's thumb held
     /// there puts it.
     pub fn inbox_scroll_to(&mut self, pos: f64) {
-        if self.inbox.panel.is_none() {
+        if self.ui.overlays.inbox.panel.is_none() {
             return;
         }
         let parts = self.inbox_parts();
-        if let Some(panel) = self.inbox.panel.as_mut() {
+        if let Some(panel) = self.ui.overlays.inbox.panel.as_mut() {
             panel.scroll_to(pos, &parts.listing());
         }
     }
@@ -515,12 +514,12 @@ impl Gerdr {
     /// The panel as the last frame drew it, while it is open.
     pub(crate) fn inbox_drawn(&self) -> Option<&chrome::InboxLayout> {
         let drawn = self.chrome.drawn().inbox.as_ref();
-        drawn.filter(|_| self.inbox.is_open())
+        drawn.filter(|_| self.ui.overlays.inbox.is_open())
     }
 
     /// What the inbox panel shows, while it is open.
     pub fn inbox_view(&self) -> Option<InboxView> {
-        self.inbox.panel.as_ref()?;
+        self.ui.overlays.inbox.panel.as_ref()?;
         let workspaces: Vec<_> = self
             .workspace_views()
             .into_iter()
@@ -537,7 +536,7 @@ impl Gerdr {
         workspaces: &[WorkspaceView],
         agents: &[Vec<AgentView>],
     ) -> Option<InboxView> {
-        let panel = self.inbox.panel.as_ref()?;
+        let panel = self.ui.overlays.inbox.panel.as_ref()?;
         let parts = self.inbox_parts_with(workspaces, agents);
         Some(panel.view(&parts.listing()))
     }
@@ -912,7 +911,7 @@ impl Gerdr {
                 issues.pending = false;
             }
         });
-        self.inbox.issues_tx = Some(tx);
+        self.inbox_jobs.issues_tx = Some(tx);
         let timer = self
             .loop_handle
             .insert_source(Timer::immediate(), |_, _, state| {
@@ -934,7 +933,7 @@ impl Gerdr {
         // The tab strip's count leaves out what the shown project's file
         // hides: have it loaded.
         self.inbox.file_mut(self.project.as_deref());
-        let open = self.inbox.is_open();
+        let open = self.ui.overlays.inbox.is_open();
         if self.issues_due(if open { ISSUES_OPEN } else { ISSUES_CLOSED }) {
             self.refresh_issues();
         }
@@ -985,7 +984,7 @@ impl Gerdr {
     /// since, a project with other ticket repositories is shown).
     fn issues_due(&self, every: Duration) -> bool {
         let issues = &self.inbox.issues;
-        if issues.pending || self.inbox.issues_tx.is_none() {
+        if issues.pending || self.inbox_jobs.issues_tx.is_none() {
             return false;
         }
         let stale = issues.at.is_none_or(|at| at.elapsed() >= every);
@@ -1003,7 +1002,7 @@ impl Gerdr {
     /// Read the issues now, off the event loop, unless a round is under
     /// way.
     fn refresh_issues(&mut self) {
-        let Some(tx) = self.inbox.issues_tx.clone() else {
+        let Some(tx) = self.inbox_jobs.issues_tx.clone() else {
             return;
         };
         if self.inbox.issues.pending {
@@ -1045,14 +1044,14 @@ impl Gerdr {
     /// one the view shows selected, settled first (just opened, or the one
     /// selected gone).
     fn inbox_follow_selection(&mut self) {
-        if self.inbox.panel.is_none() {
+        if self.ui.overlays.inbox.panel.is_none() {
             return;
         }
         let parts = self.inbox_parts();
-        if let Some(panel) = self.inbox.panel.as_mut() {
+        if let Some(panel) = self.ui.overlays.inbox.panel.as_mut() {
             panel.settle_on(&parts.listing());
         }
-        let selected = self.inbox.panel.as_ref().and_then(Panel::selected);
+        let selected = self.ui.overlays.inbox.panel.as_ref().and_then(Panel::selected);
         let key = selected
             .and_then(|id| id.0.strip_prefix("agent:"))
             .map(AgentKey::parse);
@@ -1067,7 +1066,7 @@ impl Gerdr {
     /// is read then.
     pub fn request_pane_text(&mut self, pane_id: &str) {
         let fresh = |p: &PaneText| p.at.elapsed() < PANE_FRESH;
-        if self.inbox.pending.contains(pane_id)
+        if self.inbox_jobs.pending.contains(pane_id)
             || self.inbox.pane_text.get(pane_id).is_some_and(fresh)
         {
             return;
@@ -1084,7 +1083,7 @@ impl Gerdr {
             return;
         };
         let id = pane_id.to_owned();
-        self.inbox.pending.insert(id.clone());
+        self.inbox_jobs.pending.insert(id.clone());
         let spawned = thread::Builder::new()
             .name("pane text".into())
             .spawn(move || {
@@ -1099,14 +1098,14 @@ impl Gerdr {
                 let _ = tx.send((id, text));
             });
         if let Err(err) = spawned {
-            self.inbox.pending.remove(pane_id);
+            self.inbox_jobs.pending.remove(pane_id);
             tracing::warn!("pane text: {err}");
         }
     }
 
     /// What hands a pane's text to the event loop, set up the first time.
     fn pane_sender(&mut self) -> Option<Sender<(String, Result<String, String>)>> {
-        if let Some(tx) = &self.inbox.pane_tx {
+        if let Some(tx) = &self.inbox_jobs.pane_tx {
             return Some(tx.clone());
         }
         let (tx, rx): (_, Channel<(String, Result<String, String>)>) = channel::channel();
@@ -1114,7 +1113,7 @@ impl Gerdr {
             let channel::Event::Msg((id, read)) = event else {
                 return;
             };
-            state.inbox.pending.remove(&id);
+            state.inbox_jobs.pending.remove(&id);
             let at = Instant::now();
             match read {
                 Ok(text) => {
@@ -1131,7 +1130,7 @@ impl Gerdr {
         });
         match inserted {
             Ok(_) => {
-                self.inbox.pane_tx = Some(tx.clone());
+                self.inbox_jobs.pane_tx = Some(tx.clone());
                 Some(tx)
             }
             Err(err) => {
@@ -1189,8 +1188,8 @@ impl crate::overlay::Popup for InboxPopup {
         crate::overlay::Facts::panel("the inbox", crate::Action::Inbox, true)
     }
 
-    fn is_open(&self, g: &crate::Gerdr) -> bool {
-        g.inbox.is_open()
+    fn open_in(&self, ui: &crate::ui::Ui) -> Option<bool> {
+        Some(ui.overlays.inbox.is_open())
     }
 
     fn panel(&self, g: &crate::Gerdr) -> Option<chrome::Rect> {
@@ -1250,7 +1249,7 @@ impl crate::overlay::Popup for InboxPopup {
         &self,
         g: &'g mut crate::Gerdr,
     ) -> Option<&'g mut crate::ui::text_field::TextField> {
-        g.inbox.field_mut()
+        g.ui.overlays.inbox.field_mut()
     }
 }
 
@@ -1298,7 +1297,21 @@ mod tests {
         assert!(inbox.file(None).is_none());
         assert!(inbox.file_mut(Some("p1")).is_some());
         // Closed, the list doesn't move.
-        assert!(!inbox.scroll_tick(Instant::now()));
+        assert!(!crate::inbox::InboxPanel::default().scroll_tick(Instant::now()));
+    }
+
+    /// The inbox is open as `Ui` says.
+    #[test]
+    fn the_inbox_is_open_as_the_ui_says() {
+        use crate::overlay::Popup as _;
+        let mut ui = crate::ui::Ui::default();
+        assert_eq!(InboxPopup.open_in(&ui), Some(false));
+        ui.overlays.inbox.open(None, None);
+        assert_eq!(InboxPopup.open_in(&ui), Some(true));
+        assert!(ui.overlays.inbox.field_mut().is_some());
+        ui.overlays.inbox.close();
+        assert_eq!(InboxPopup.open_in(&ui), Some(false));
+        assert!(ui.overlays.inbox.field_mut().is_none());
     }
 
     #[test]
