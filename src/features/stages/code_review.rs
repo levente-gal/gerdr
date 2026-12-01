@@ -1197,7 +1197,6 @@ impl WorktreeDiff {
         comments.extend(fe.sent_notes.iter().cloned());
         let focus = fe.focus.clone();
         let focus_note = fe.focus_note.clone();
-        self.diff.notes_open = fe.role() == Role::Deciding;
         if self.lay_flags(comments, focus.as_deref(), focus_note.as_ref(), env)
             && let Some(fe) = self.kind.feature_mut()
         {
@@ -1638,7 +1637,6 @@ impl Gerdr {
             let changed = fe.findings != findings;
             fe.stands(standing);
             (fe.viewed, fe.findings) = (viewed, findings);
-            wd.diff.notes_open = fe.role() == Role::Deciding;
             if changed {
                 wd.place_findings(env);
             }

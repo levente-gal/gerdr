@@ -243,9 +243,7 @@ impl WorktreeDiff {
         let file = self.diff.diffs.get(&self.root).and_then(|(_, f)| f.first());
         let name = doc.name();
         let comments = suggestion_comments(&of.list, text, &self.root, &name, file, of.frozen);
-        let (focus, frozen) = (of.focus.clone(), of.frozen);
-        self.diff.notes_open = frozen.is_none();
-        self.diff.flags_only = Some(FLAGS_ONLY);
+        let focus = of.focus.clone();
         // Not shown yet (the plan not read): it waits for the next lay.
         if self.lay_flags(comments, focus.as_deref(), None, env)
             && let Some(of) = self.doc_mut().and_then(|d| d.suggestions.as_mut())
