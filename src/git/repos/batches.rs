@@ -30,17 +30,17 @@ use crate::ui::menu::{MenuAction, MenuItem, MenuSpec};
 use crate::{
     Drag, Gerdr,
     chrome::{
-        self, Density, DetailTab, Hint, RepoMark, ReposButton, ReposHit, ReposView, SearchPart,
+        self, DetailTab, Hint, RepoMark, ReposButton, ReposHit, ReposView, SearchPart,
         Tone, TreeLine, TreeTool,
     },
     feature::hook,
-    git::diff_read::{self as diff_read, Arrived, Got, Seen},
+    git::diff_read::{self as diff_read, Got, Seen},
     git::diff_view::Position,
     git::repos::diff_edit::{self, Cut, Done, FileEdit, Put, Register},
     git::repos::review,
     git::repos::{
-        Batch, BatchKind, Ctx, Found, Job, MarkAt, MarkCommits, Outcome, Panel, RepoDir, RepoEvent,
-        RepoItem, RepoRun, Repos, RunState,
+        Batch, BatchKind, Found, Job, MarkAt, MarkCommits, Outcome, Panel, RepoDir, RepoEvent,
+        RepoItem, RepoRun, RunState,
     },
     git::runner::{self, Failed, Failure, Head, Integrate, OpResult, Pull, Ran, Turn, Verdict},
     git::{self, Change, GitStatus, InProgress},
@@ -805,14 +805,20 @@ impl Gerdr {
         chrome::repos_page(self.repos_rect(), self.settings.density)
     }
 
-    /// What the panel's views and keys need of the chrome: the density,
-    /// the tree's share of the panel, how many characters a review
-    /// comment's row of the diff holds, and how many lines a sheet shows.
-    fn repos_env(&self) -> (Density, f64, usize, usize) {
-        let share = self.repos.tree_share.unwrap_or(chrome::REPOS_TREE_SHARE);
-        let cols = chrome::repos_detail_cols(self.repos_rect(), share);
-        let sheet = chrome::repos_sheet_rows(self.repos_rect(), false);
-        (self.settings.density, share, cols, sheet)
+    /// What the panel's view and steps need of the shell, now; no reads
+    /// start (`repos_step_env`).
+    fn repos_env(&self) -> Env {
+        let tree_share = self.repos.tree_share.unwrap_or(chrome::REPOS_TREE_SHARE);
+        Env {
+            page: self.repos_page(),
+            density: self.settings.density,
+            tree_share,
+            cols: chrome::repos_detail_cols(self.repos_rect(), tree_share),
+            sheet_rows: chrome::repos_sheet_rows(self.repos_rect(), false),
+            now: SystemTime::now(),
+            fetching: self.repo_jobs.fetches > 0,
+            reads: false,
+        }
     }
 
     /// Open the repositories panel: as it was left, for the same project.
@@ -882,37 +888,9 @@ impl Gerdr {
 
     /// Select the open panel's line of the repository at `root`.
     fn select_repo_line(&mut self, root: &Path) {
-        let page = self.repos_page();
-        let (density, tree_share, cols, sheet_rows) = self.repos_env();
-        let Repos {
-            panel,
-            batch,
-            items,
-            same_branches,
-            top_branches,
-            background,
-            ..
-        } = &mut self.repos;
-        let Some(panel) = panel.as_mut() else {
-            return;
-        };
-        let ctx = Ctx {
-            items,
-            batch: batch.as_ref(),
-            page,
-            now: SystemTime::now(),
-            fetching: self.repo_jobs.fetches > 0,
-            same: same_branches,
-            top: top_branches,
-            density,
-            tree_share,
-            cols,
-            sheet_rows,
-            background,
-        };
-        panel.select_repo(root, &ctx);
-        self.repos_detail();
-        self.repos_save_folds();
+        let env = self.repos_step_env();
+        let effects = self.repos.select_line(&env, root);
+        self.run_repo_effects(effects);
     }
 
     /// The agent the review goes to, by its pane and what it is called:
@@ -1107,52 +1085,9 @@ impl Gerdr {
     /// and the detail it wants read.
     fn repos_refresh(&mut self) {
         let agent = self.review_agent().map(|(_, label)| label);
-        if let Some(panel) = self.repos.panel.as_mut() {
-            panel.agent = agent;
-        }
-        let page = self.repos_page();
-        let (density, tree_share, cols, sheet_rows) = self.repos_env();
-        let Repos {
-            panel,
-            batch,
-            items,
-            same_branches,
-            top_branches,
-            background,
-            ..
-        } = &mut self.repos;
-        if let Some(panel) = panel.as_mut() {
-            let ctx = Ctx {
-                items,
-                batch: batch.as_ref(),
-                page,
-                now: SystemTime::now(),
-                fetching: self.repo_jobs.fetches > 0,
-                same: same_branches,
-                top: top_branches,
-                density,
-                tree_share,
-                cols,
-                sheet_rows,
-                background,
-            };
-            panel.refresh(&ctx);
-        }
-        self.repos_detail();
-        self.repos_replay();
-    }
-
-    /// The keys typed in the diff while it was read again after a cut,
-    /// now that it is (or it no longer will be).
-    fn repos_replay(&mut self) {
-        let Some(panel) = self.repos.panel.as_mut() else {
-            return;
-        };
-        for (mods, sym, typed) in panel.diff.take_held() {
-            if let Some(outcome) = self.repos_key(&mods, sym, typed) {
-                self.apply_repos(outcome);
-            }
-        }
+        let env = self.repos_step_env();
+        let effects = self.repos.refresh(&env, agent);
+        self.run_repo_effects(effects);
     }
 
     /// A Git status read came in.
@@ -1167,16 +1102,9 @@ impl Gerdr {
 
     /// What the panel's steps need of the shell, now.
     fn repos_step_env(&mut self) -> Env {
-        let (density, tree_share, cols, sheet_rows) = self.repos_env();
         Env {
-            page: self.repos_page(),
-            density,
-            tree_share,
-            cols,
-            sheet_rows,
-            now: SystemTime::now(),
-            fetching: self.repo_jobs.fetches > 0,
             reads: self.repos_sender().is_some(),
+            ..self.repos_env()
         }
     }
 
@@ -1195,6 +1123,13 @@ impl Gerdr {
                     self.ui.mouse.repos_editor_drag = editor;
                 }
                 RepoEffect::Do(asked) => outcome = Some(asked),
+                RepoEffect::Replay(keys) => {
+                    for (mods, sym, typed) in keys {
+                        if let Some(outcome) = self.repos_key(&mods, sym, typed) {
+                            self.apply_repos(outcome);
+                        }
+                    }
+                }
             }
         }
         outcome
@@ -1538,43 +1473,9 @@ impl Gerdr {
             Shown::None => return,
             _ => return self.worktree_diff_drag(step, row),
         }
-        let page = self.repos_page();
-        let (density, tree_share, cols, sheet_rows) = self.repos_env();
-        let Repos {
-            panel,
-            batch,
-            items,
-            same_branches,
-            top_branches,
-            background,
-            ..
-        } = &mut self.repos;
-        let ctx = Ctx {
-            items,
-            batch: batch.as_ref(),
-            page,
-            now: SystemTime::now(),
-            fetching: self.repo_jobs.fetches > 0,
-            same: same_branches,
-            top: top_branches,
-            density,
-            tree_share,
-            cols,
-            sheet_rows,
-            background,
-        };
-        let Some(p) = panel.as_mut() else {
-            return;
-        };
-        match (editor, step, row) {
-            (Some((_, col)), step, _) if step != 0 => p.drag_editor_past(step, col, &ctx),
-            (Some((Some(i), col)), ..) => p.drag_editor(i, col, &ctx),
-            (Some((None, _)), ..) => {}
-            (None, 0, Some(i)) => p.extend_detail_row(i, &ctx),
-            (None, 0, None) => {}
-            (None, step, _) => p.drag_past_rows(step, &ctx),
-        }
-        self.repos_detail();
+        let env = self.repos_step_env();
+        let effects = self.repos.drag(&env, editor, step, row);
+        self.run_repo_effects(effects);
     }
 
     /// The first commits to push (`ahead`) or pull of repository `k`, as
@@ -1787,42 +1688,8 @@ impl Gerdr {
             .branch_menu
             .as_ref()
             .is_some_and(|(menu, _)| menu.to_f64().contains(pos));
-        let page = self.repos_page();
-        let (density, tree_share, cols, sheet_rows) = self.repos_env();
-        let Repos {
-            panel,
-            batch,
-            items,
-            same_branches,
-            top_branches,
-            background,
-            ..
-        } = &mut self.repos;
-        let ctx = Ctx {
-            items,
-            batch: batch.as_ref(),
-            page,
-            now: SystemTime::now(),
-            fetching: self.repo_jobs.fetches > 0,
-            same: same_branches,
-            top: top_branches,
-            density,
-            tree_share,
-            cols,
-            sheet_rows,
-            background,
-        };
-        let Some(panel) = panel.as_mut() else {
-            return;
-        };
-        if over_menu {
-            panel.scroll_branches(motion, now, &ctx);
-        } else {
-            panel.scroll(motion, now, over_detail, &ctx);
-        }
-        if panel.scrolling(now) {
-            panel.hover = None;
-        }
+        let env = self.repos_env();
+        self.repos.scroll(&env, motion, now, over_detail, over_menu);
     }
 
     /// Stand the detail, or else the tree, at line `pos`, as its
@@ -1833,34 +1700,8 @@ impl Gerdr {
             Shown::None => return,
             _ => return self.worktree_diff_scroll_to(pos, detail),
         }
-        let page = self.repos_page();
-        let (density, tree_share, cols, sheet_rows) = self.repos_env();
-        let Repos {
-            panel,
-            batch,
-            items,
-            same_branches,
-            top_branches,
-            background,
-            ..
-        } = &mut self.repos;
-        let ctx = Ctx {
-            items,
-            batch: batch.as_ref(),
-            page,
-            now: SystemTime::now(),
-            fetching: self.repo_jobs.fetches > 0,
-            same: same_branches,
-            top: top_branches,
-            density,
-            tree_share,
-            cols,
-            sheet_rows,
-            background,
-        };
-        if let Some(panel) = panel.as_mut() {
-            panel.stand_at(pos, detail, &ctx);
-        }
+        let env = self.repos_env();
+        self.repos.stand_at(&env, pos, detail);
     }
 
     /// Move the repositories panel's lists on to `now` if they move on
@@ -1871,42 +1712,8 @@ impl Gerdr {
             Shown::None => return false,
             _ => return self.worktree_diff_tick(now),
         }
-        if !self.repos.panel.as_ref().is_some_and(|p| p.scrolling(now)) {
-            return false;
-        }
-        let page = self.repos_page();
-        let (density, tree_share, cols, sheet_rows) = self.repos_env();
-        let Repos {
-            panel,
-            batch,
-            items,
-            same_branches,
-            top_branches,
-            background,
-            ..
-        } = &mut self.repos;
-        let ctx = Ctx {
-            items,
-            batch: batch.as_ref(),
-            page,
-            now: SystemTime::now(),
-            fetching: self.repo_jobs.fetches > 0,
-            same: same_branches,
-            top: top_branches,
-            density,
-            tree_share,
-            cols,
-            sheet_rows,
-            background,
-        };
-        let Some(panel) = panel.as_mut() else {
-            return false;
-        };
-        let moving = panel.scroll_tick(now, &ctx);
-        if moving {
-            panel.hover = None;
-        }
-        moving
+        let env = self.repos_env();
+        self.repos.scroll_tick(&env, now)
     }
 
     /// The panel as the last frame drew it: open, else the review laid
@@ -1927,28 +1734,12 @@ impl Gerdr {
             Shown::None => return None,
             _ => return self.worktree_diff_view(),
         }
-        let panel = self.repos.panel.as_ref()?;
-        let (density, tree_share, cols, sheet_rows) = self.repos_env();
-        let ctx = Ctx {
-            items: &self.repos.items,
-            batch: self.repos.batch.as_ref(),
-            page: self.repos_page(),
-            now: SystemTime::now(),
-            fetching: self.repo_jobs.fetches > 0,
-            same: &self.repos.same_branches,
-            top: &self.repos.top_branches,
-            density,
-            tree_share,
-            cols,
-            sheet_rows,
-            background: &self.repos.background,
-        };
         let title = self
             .project
             .as_deref()
             .and_then(|id| self.projects.project(id))
             .map_or("this project", |p| p.name.as_str());
-        Some(panel.view(title, &ctx))
+        self.repos.view(&self.repos_env(), title)
     }
 
     /// Do what the panel asked.
@@ -2114,10 +1905,10 @@ impl Gerdr {
         }
         if self.diff_shown().is_wd() {
             self.worktree_diff_read();
-        } else if let Some(panel) = self.repos.panel.as_mut() {
-            self.repos.diff_reads.edited(&root.to_path_buf());
-            panel.diff.reread(root);
-            self.repos_detail();
+        } else {
+            let env = self.repos_step_env();
+            let effects = self.repos.edited(&env, root);
+            self.run_repo_effects(effects);
         }
         self.refresh_git();
     }
@@ -2571,55 +2362,9 @@ impl Gerdr {
                 self.repos_detail();
             }
             RepoEvent::Diffs { root, ticket, got } => {
-                let (seen, files, again) = match self.repos.diff_reads.arrived(&root, ticket, got) {
-                    Arrived::Show(seen, files, again) => (seen, files, again),
-                    Arrived::ReadAgain | Arrived::Unchanged(true) => {
-                        if let Some(panel) = self.repos.panel.as_mut() {
-                            panel.diff.reread(&root);
-                        }
-                        self.repos_detail();
-                        return self.repos_replay();
-                    }
-                    Arrived::Unchanged(false) => {
-                        self.repos_detail();
-                        return self.repos_replay();
-                    }
-                    Arrived::Stale => return,
-                };
-                let page = self.repos_page();
-                let (density, tree_share, cols, sheet_rows) = self.repos_env();
-                let Repos {
-                    panel,
-                    batch,
-                    items,
-                    same_branches,
-                    top_branches,
-                    background,
-                    ..
-                } = &mut self.repos;
-                let ctx = Ctx {
-                    items,
-                    batch: batch.as_ref(),
-                    page,
-                    now: SystemTime::now(),
-                    fetching: self.repo_jobs.fetches > 0,
-                    same: same_branches,
-                    top: top_branches,
-                    density,
-                    tree_share,
-                    cols,
-                    sheet_rows,
-                    background,
-                };
-                if let Some(panel) = panel.as_mut() {
-                    panel.set_diffs(root.clone(), seen, files, &ctx);
-                    // Git status was read again meanwhile: read it again.
-                    if again {
-                        panel.diff.reread(&root);
-                    }
-                }
-                self.repos_detail();
-                self.repos_replay();
+                let env = self.repos_step_env();
+                let effects = self.repos.diffs_read(&env, root, ticket, got);
+                self.run_repo_effects(effects);
             }
             RepoEvent::Fetched => {
                 self.repo_jobs.fetches = self.repo_jobs.fetches.saturating_sub(1);
@@ -3024,6 +2769,7 @@ fn above(button: chrome::Rect, spec: &MenuSpec) -> chrome::Rect {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::git::repos::Repos;
 
     fn run(root: &str, state: RunState) -> RepoRun {
         RepoRun {

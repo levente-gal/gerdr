@@ -11723,4 +11723,75 @@ mod tests {
         assert_eq!(repos.reading.as_ref(), Some(&key));
         assert_eq!(repos.reads(&env()), []);
     }
+
+    #[test]
+    fn a_diff_read_from_before_an_edit_is_read_again_and_a_stale_one_dropped() {
+        use crate::git::diff_read::Got;
+        use steps::RepoEffect;
+        let mut repos = open_repos();
+        let effects = repos.reads(&env());
+        let [RepoEffect::ReadDiffs(diffs)] = &effects[..] else {
+            panic!("{effects:?}");
+        };
+        let ticket = diffs[0].1;
+        let gerdr = root("gerdr");
+        // Edited while it was read: what comes back is from before, so it
+        // is read again, with a new ticket.
+        assert_eq!(repos.edited(&env(), &gerdr), []);
+        let got = Got::Fresh(None, Vec::new());
+        let effects = repos.diffs_read(&env(), gerdr.clone(), ticket, got);
+        let [RepoEffect::ReadDiffs(again)] = &effects[..] else {
+            panic!("{effects:?}");
+        };
+        assert_eq!(again[0].0.0, gerdr);
+        assert_ne!(again[0].1, ticket);
+        // The old ticket again: dropped, nothing asked.
+        let stale = Got::Fresh(None, Vec::new());
+        assert_eq!(repos.diffs_read(&env(), gerdr, ticket, stale), []);
+    }
+
+    #[test]
+    fn an_edit_reads_the_diff_again_once_the_read_under_way_is_in() {
+        use crate::git::diff_read::Got;
+        use steps::RepoEffect;
+        let mut repos = open_repos();
+        let effects = repos.reads(&env());
+        let [RepoEffect::ReadDiffs(diffs)] = &effects[..] else {
+            panic!("{effects:?}");
+        };
+        let ticket = diffs[0].1;
+        let gerdr = root("gerdr");
+        // Shown, nothing more to read.
+        let got = Got::Fresh(None, Vec::new());
+        assert_eq!(repos.diffs_read(&env(), gerdr.clone(), ticket, got), []);
+        // Edited: read again straight away.
+        let effects = repos.edited(&env(), &gerdr);
+        let [RepoEffect::ReadDiffs(diffs)] = &effects[..] else {
+            panic!("{effects:?}");
+        };
+        assert_eq!(diffs.len(), 1);
+        assert_eq!(diffs[0].0.0, gerdr);
+    }
+
+    #[test]
+    fn a_refresh_names_the_reviews_agent_and_reads_what_the_panel_wants() {
+        use steps::RepoEffect;
+        assert_eq!(Repos::default().refresh(&env(), Some("claude".into())), []);
+        let mut repos = open_repos();
+        let effects = repos.refresh(&env(), Some("claude".into()));
+        assert!(matches!(effects[..], [RepoEffect::ReadDiffs(_)]), "{effects:?}");
+        assert_eq!(repos.panel.as_ref().unwrap().agent.as_deref(), Some("claude"));
+    }
+
+    #[test]
+    fn selecting_a_repositorys_line_reads_then_keeps_the_folds() {
+        use steps::RepoEffect;
+        assert_eq!(Repos::default().select_line(&env(), &root("zed")), []);
+        let mut repos = open_repos();
+        repos.reads(&env());
+        let effects = repos.select_line(&env(), &root("zed"));
+        assert_eq!(effects.last(), Some(&RepoEffect::SaveFolds), "{effects:?}");
+        // Still still: nothing moves on its own.
+        assert!(!repos.scroll_tick(&env(), std::time::Instant::now()));
+    }
 }
