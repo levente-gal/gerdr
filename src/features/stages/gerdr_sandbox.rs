@@ -40,7 +40,10 @@ use crate::{
         sandbox_run::{self, Host, SandboxRun},
         store,
     },
-    features::{Busy, Done, Job},
+    features::{
+        Busy, Done, Job,
+        stages::sandbox_model::{StartRefusal, sandbox_start_refusal},
+    },
     machines::work::Placed,
     panes::prepare::{Prep, Tools, background_command, spawn_prepare},
     ui::menu::MenuAction,
@@ -334,30 +337,27 @@ impl Gerdr {
     /// With no run commands the dialog for them opens: nothing would run.
     fn can_start_sandbox(&mut self, feature: &Feature) -> bool {
         let key = (feature.project.clone(), feature.slug.clone());
-        if self.features.build.sandbox_stops.contains_key(&key) {
-            self.show_warning(format!(
+        let stopping = self.features.build.sandbox_stops.contains_key(&key);
+        let runs = self.projects.workflows(feature, |w| w.run.clone());
+        match sandbox_start_refusal(feature, stopping, has_commands(&runs)) {
+            None => return true,
+            Some(StartRefusal::Busy) => self.show_warning(format!(
                 "The sandbox of \u{201c}{}\u{201d} is being started or stopped",
                 feature.title
-            ));
-            return false;
-        }
-        if feature.sandbox.as_ref().is_some_and(SandboxRun::alive) {
-            self.show_warning(format!(
+            )),
+            Some(StartRefusal::Running) => self.show_warning(format!(
                 "The sandbox of \u{201c}{}\u{201d} is already running",
                 feature.title
-            ));
-            return false;
-        }
-        let runs = self.projects.workflows(feature, |w| w.run.clone());
-        if !has_commands(&runs) {
-            self.show_warning("Say what the sandbox runs: it starts once you save".into());
-            self.open_project_commands(&key.0, Some(&key.1), CommandsTab::Run);
-            if let Some(dialog) = self.features.commands.as_mut() {
-                dialog.then_sandbox = true;
+            )),
+            Some(StartRefusal::NoCommands) => {
+                self.show_warning("Say what the sandbox runs: it starts once you save".into());
+                self.open_project_commands(&key.0, Some(&key.1), CommandsTab::Run);
+                if let Some(dialog) = self.features.commands.as_mut() {
+                    dialog.then_sandbox = true;
+                }
             }
-            return false;
         }
-        true
+        false
     }
 
     /// Start feature `slug`'s sandbox, asking for its commands, once what it
@@ -1127,22 +1127,7 @@ impl Gerdr {
             forget_out_of_reach(feature);
         }
         if let Some(f) = self.feature_mut(project, slug) {
-            if what.starts_again() && what.removes() {
-                // It starts again where it was: only its data goes.
-                let machine = f.sandbox.take().and_then(|run| run.machine);
-                f.sandbox = Some(SandboxRun {
-                    machine,
-                    stopped: true,
-                    ..SandboxRun::default()
-                });
-            } else if what.removes() {
-                f.sandbox = None;
-            } else if let Some(run) = f.sandbox.as_mut() {
-                run.stopped = true;
-                run.panes.clear();
-                run.holder = None;
-                run.pasta = None;
-            }
+            f.sandbox_stopped(what);
             self.save_feature(project, slug);
         }
         if what.starts_again() {

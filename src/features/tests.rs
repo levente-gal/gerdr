@@ -6,15 +6,16 @@ use crate::feature::{
 };
 
 mod ai_review;
-mod manual_tests;
 mod link_model;
+mod manual_tests;
 mod new_feature;
 mod panel_model;
 mod removal_model;
+mod sandbox_model;
+mod ship_model;
 mod shipping;
 mod stage_agents;
 mod stage_pages;
-mod ship_model;
 mod tab_model;
 mod verify_review;
 mod watch;
