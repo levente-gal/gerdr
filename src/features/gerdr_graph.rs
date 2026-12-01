@@ -79,7 +79,7 @@ impl Gerdr {
         let log = store::dir(None, project, slug).join("graph.log");
         let run = Arc::new(graph::Run::default());
         let key = (project.to_owned(), slug.to_owned());
-        self.features.graphs.insert(key, run.clone());
+        self.feature_jobs.graphs.insert(key, run.clone());
         let (project, slug) = (project.to_owned(), slug.to_owned());
         self.feature_work(Some(busy), move |_| {
             let built = graph::build(&folders, &slug, &log, &run);
@@ -99,7 +99,7 @@ impl Gerdr {
     pub(crate) fn rebuild_feature_graphs(&mut self, project: &str, slug: &str) {
         if self.busy_with(project, slug, Job::Graph).is_some() {
             let key = (project.to_owned(), slug.to_owned());
-            self.features.graphs_again.insert(key);
+            self.feature_jobs.graphs_again.insert(key);
             return;
         }
         self.refresh_feature_graphs(project, slug, false);
@@ -112,7 +112,7 @@ impl Gerdr {
         slug: &str,
     ) -> Option<Arc<graph::Run>> {
         let key = (project.to_owned(), slug.to_owned());
-        self.features.graphs.get(&key).cloned()
+        self.feature_jobs.graphs.get(&key).cloned()
     }
 
     /// A build of feature `slug`'s code graphs ended: what it changed and
@@ -126,8 +126,8 @@ impl Gerdr {
     ) {
         self.unbusy(project, slug, Job::Graph);
         let key = (project.to_owned(), slug.to_owned());
-        self.features.graphs.remove(&key);
-        let again = self.features.graphs_again.remove(&key);
+        self.feature_jobs.graphs.remove(&key);
+        let again = self.feature_jobs.graphs_again.remove(&key);
         if let Some(text) = excluded_text(&built.excludes) {
             self.show_success(text);
         }
@@ -138,7 +138,7 @@ impl Gerdr {
             let text = "graphify isn't on PATH, so features get no code graph";
             crate::problems::report(PROBLEM, text);
             // Each stage would say it again.
-            if !std::mem::replace(&mut self.features.graphify_told, true) {
+            if !std::mem::replace(&mut self.feature_jobs.graphify_told, true) {
                 self.show_warning(text.into());
             }
             return;

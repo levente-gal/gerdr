@@ -1,10 +1,10 @@
-//! Reading and changing `Features`: the features, their busy work, probes and panel.
+//! Reading and changing `Features` and `FeatureJobs`: the features, their busy work, probes and panel.
 
 use super::*;
 
-impl Features {
+impl FeatureJobs {
     /// Let go of the start times of work no longer running.
-    pub(super) fn forget_ended(&mut self) {
+    pub(crate) fn forget_ended(&mut self) {
         let busy = &self.busy;
         let runs = |(project, slug, job): &(String, String, Job)| {
             (busy.iter()).any(|b| &b.project == project && &b.slug == slug && b.job == *job)
@@ -26,7 +26,7 @@ impl Features {
 
     /// `b` as the tasks panel and the feature tab show it: with what it
     /// waits for, while it waits.
-    fn shown(&self, b: &Busy) -> Busy {
+    pub(crate) fn shown(&self, b: &Busy) -> Busy {
         let key = (b.project.clone(), b.slug.clone(), b.job);
         let mut b = b.clone();
         if let Some(what) = self.waiting.get(&key) {
@@ -35,6 +35,61 @@ impl Features {
         b
     }
 
+    /// `job` on feature `slug` of `project` is over.
+    pub(crate) fn unbusy(&mut self, project: &str, slug: &str, job: Job) {
+        self.busy
+            .retain(|b| !(b.project == project && b.slug == slug && b.job == job));
+        self.forget_ended();
+    }
+
+    /// Whether feature `slug` of `project` has work running off the thread
+    /// that other work on it must wait for.
+    pub(crate) fn feature_busy(&self, project: &str, slug: &str) -> bool {
+        self.busy
+            .iter()
+            .any(|b| b.project == project && b.slug == slug && b.job != Job::Graph)
+    }
+
+    /// Feature `slug`'s work of kind `job` running off the thread.
+    pub(crate) fn busy_with(&self, project: &str, slug: &str, job: Job) -> Option<&Busy> {
+        self.busy
+            .iter()
+            .find(|b| b.project == project && b.slug == slug && b.job == job)
+    }
+
+    /// A read of pane `pane`'s tail is back. One for a pane no longer the
+    /// tail's (the agent or the tab changed meanwhile) is dropped: the
+    /// tail of the new one is read on its own.
+    pub(crate) fn feature_tail_read(&mut self, pane: &str, lines: Result<Vec<String>, String>) {
+        let Some(tail) = self.tail.as_mut().filter(|t| t.pane == pane) else {
+            return;
+        };
+        tail.read(pane, lines);
+    }
+
+    /// The feature tab's strip of what runs on feature `slug` of
+    /// `project`, called `title`, each row with its job (see
+    /// `running_rows`).
+    pub(crate) fn running_of(
+        &self,
+        project: &str,
+        slug: &str,
+        title: &str,
+    ) -> (Vec<(chrome::RunningRow, Job)>, usize) {
+        let since = |b: &Busy| {
+            let key = (b.project.clone(), b.slug.clone(), b.job);
+            self.since.get(&key).copied()
+        };
+        let shown: Vec<_> = (self.busy.iter())
+            .filter(|b| b.project == project && b.slug == slug)
+            .filter_map(|b| Some((self.shown(b), since(b)?)))
+            .collect();
+        let busy: Vec<_> = shown.iter().map(|(b, at)| (b, *at)).collect();
+        running_rows(&busy, title, Instant::now())
+    }
+}
+
+impl Features {
     /// Feature `slug` of project `project`, whichever machine writes it.
     pub(crate) fn feature(&self, project: &str, slug: &str) -> Option<&Feature> {
         let own = self.all.get(project).into_iter().flatten();
@@ -125,28 +180,6 @@ impl Features {
         chats
     }
 
-    /// `job` on feature `slug` of `project` is over.
-    pub(crate) fn unbusy(&mut self, project: &str, slug: &str, job: Job) {
-        self.busy
-            .retain(|b| !(b.project == project && b.slug == slug && b.job == job));
-        self.forget_ended();
-    }
-
-    /// Whether feature `slug` of `project` has work running off the thread
-    /// that other work on it must wait for.
-    pub(crate) fn feature_busy(&self, project: &str, slug: &str) -> bool {
-        self.busy
-            .iter()
-            .any(|b| b.project == project && b.slug == slug && b.job != Job::Graph)
-    }
-
-    /// Feature `slug`'s work of kind `job` running off the thread.
-    pub(crate) fn busy_with(&self, project: &str, slug: &str, job: Job) -> Option<&Busy> {
-        self.busy
-            .iter()
-            .find(|b| b.project == project && b.slug == slug && b.job == job)
-    }
-
     /// What the latest probe of feature `slug` of `project` read of its
     /// code, if it could.
     pub(crate) fn feature_reading(&self, project: &str, slug: &str) -> Option<&Reading> {
@@ -162,26 +195,20 @@ impl Features {
         Some(&self.probes.get(&key)?.last.as_ref()?.docs)
     }
 
-    /// A read of pane `pane`'s tail is back. One for a pane no longer the
-    /// tail's (the agent or the tab changed meanwhile) is dropped: the
-    /// tail of the new one is read on its own.
-    pub(crate) fn feature_tail_read(&mut self, pane: &str, lines: Result<Vec<String>, String>) {
-        let Some(tail) = self.tail.as_mut().filter(|t| t.pane == pane) else {
-            return;
-        };
-        tail.read(pane, lines);
-    }
-
     /// The tasks running on features, for the tasks panel.
-    pub(crate) fn feature_tasks(&self, projects: &projects::Store) -> Vec<Task> {
-        self.busy
+    pub(crate) fn feature_tasks(
+        &self,
+        jobs: &FeatureJobs,
+        projects: &projects::Store,
+    ) -> Vec<Task> {
+        jobs.busy
             .iter()
             .map(|b| {
                 let project = projects
                     .project(&b.project)
                     .map_or(b.project.as_str(), |p| p.name.as_str());
                 let title = self.feature(&b.project, &b.slug).map(|f| f.title.as_str());
-                task_of(&self.shown(b), title, project)
+                task_of(&jobs.shown(b), title, project)
             })
             .collect()
     }
@@ -205,6 +232,7 @@ impl Features {
     pub(crate) fn repos_locked(
         &mut self,
         ui: &mut crate::ui::toast::Ui,
+        jobs: &FeatureJobs,
         project: &str,
         slug: &str,
     ) -> bool {
@@ -219,7 +247,7 @@ impl Features {
             ));
             return true;
         }
-        if self.feature_busy(project, slug) {
+        if jobs.feature_busy(project, slug) {
             ui.show_warning(format!(
                 "\u{201c}{title}\u{201d} is busy; try again once it is done"
             ));
@@ -289,10 +317,11 @@ impl Features {
     pub(crate) fn ship_plan_open(
         &mut self,
         ui: &mut crate::ui::toast::Ui,
+        jobs: &FeatureJobs,
         project: &str,
         slug: &str,
     ) -> bool {
-        if !self.feature_busy(project, slug) {
+        if !jobs.feature_busy(project, slug) {
             return true;
         }
         let title = (self.feature(project, slug)).map_or(String::new(), |f| f.title.clone());
@@ -414,27 +443,6 @@ impl Features {
                 .fold(false, |any, s| s.stop_fling() | any)
         })
     }
-
-    /// The feature tab's strip of what runs on feature `slug` of
-    /// `project`, called `title`, each row with its job (see
-    /// `running_rows`).
-    pub(crate) fn running_of(
-        &self,
-        project: &str,
-        slug: &str,
-        title: &str,
-    ) -> (Vec<(chrome::RunningRow, Job)>, usize) {
-        let since = |b: &Busy| {
-            let key = (b.project.clone(), b.slug.clone(), b.job);
-            self.since.get(&key).copied()
-        };
-        let shown: Vec<_> = (self.busy.iter())
-            .filter(|b| b.project == project && b.slug == slug)
-            .filter_map(|b| Some((self.shown(b), since(b)?)))
-            .collect();
-        let busy: Vec<_> = shown.iter().map(|(b, at)| (b, *at)).collect();
-        running_rows(&busy, title, Instant::now())
-    }
 }
 
 #[cfg(test)]
@@ -456,18 +464,18 @@ mod access_tests {
 
     #[test]
     fn work_waiting_for_a_turn_says_so_till_it_goes_on() {
-        let mut features = Features::default();
-        features.busy.push(busy("f", Job::Create));
-        let shown = |features: &Features| features.shown(&features.busy[0]).what;
+        let mut jobs = FeatureJobs::default();
+        jobs.busy.push(busy("f", Job::Create));
+        let shown = |jobs: &FeatureJobs| jobs.shown(&jobs.busy[0]).what;
         let (acme, f) = (|| "acme".to_owned(), || "f".to_owned());
-        features.waits(acme(), f(), Job::Create, "waiting for a fetch".into());
-        assert_eq!(shown(&features), "Working on f \u{b7} waiting for a fetch");
-        features.waits(acme(), f(), Job::Create, String::new());
-        assert_eq!(shown(&features), "Working on f");
+        jobs.waits(acme(), f(), Job::Create, "waiting for a fetch".into());
+        assert_eq!(shown(&jobs), "Working on f \u{b7} waiting for a fetch");
+        jobs.waits(acme(), f(), Job::Create, String::new());
+        assert_eq!(shown(&jobs), "Working on f");
         // Said after the work ended, it is dropped.
-        features.unbusy("acme", "f", Job::Create);
-        features.waits(acme(), f(), Job::Create, "waiting for a fetch".into());
-        assert!(features.waiting.is_empty());
+        jobs.unbusy("acme", "f", Job::Create);
+        jobs.waits(acme(), f(), Job::Create, "waiting for a fetch".into());
+        assert!(jobs.waiting.is_empty());
     }
 
     fn with(own: Vec<Feature>, viewed: Vec<Feature>) -> Features {
@@ -495,28 +503,29 @@ mod access_tests {
 
     #[test]
     fn busy_work_counts_until_it_is_over_and_a_graph_holds_nothing_up() {
-        let mut features = Features::default();
-        features.busy.push(busy("f", Job::Graph));
-        assert!(!features.feature_busy("acme", "f"));
-        assert!(features.busy_with("acme", "f", Job::Graph).is_some());
-        features.busy.push(busy("f", Job::Verify));
-        features
+        let mut jobs = FeatureJobs::default();
+        jobs.busy.push(busy("f", Job::Graph));
+        assert!(!jobs.feature_busy("acme", "f"));
+        assert!(jobs.busy_with("acme", "f", Job::Graph).is_some());
+        jobs.busy.push(busy("f", Job::Verify));
+        jobs
             .since
             .insert(("acme".into(), "f".into(), Job::Verify), Instant::now());
-        assert!(features.feature_busy("acme", "f"));
-        assert!(!features.feature_busy("acme", "g"));
-        features.unbusy("acme", "f", Job::Verify);
-        assert!(!features.feature_busy("acme", "f"));
-        assert!(features.busy_with("acme", "f", Job::Verify).is_none());
-        assert!(features.since.is_empty(), "the start time goes with it");
-        assert_eq!(features.busy.len(), 1);
+        assert!(jobs.feature_busy("acme", "f"));
+        assert!(!jobs.feature_busy("acme", "g"));
+        jobs.unbusy("acme", "f", Job::Verify);
+        assert!(!jobs.feature_busy("acme", "f"));
+        assert!(jobs.busy_with("acme", "f", Job::Verify).is_none());
+        assert!(jobs.since.is_empty(), "the start time goes with it");
+        assert_eq!(jobs.busy.len(), 1);
     }
 
     #[test]
     fn the_tasks_panel_lists_busy_work_by_its_feature() {
-        let mut features = with(vec![feature("f", Vec::new(), 1)], Vec::new());
-        features.busy.push(busy("f", Job::Setup));
-        let tasks = features.feature_tasks(&projects::Store::default());
+        let features = with(vec![feature("f", Vec::new(), 1)], Vec::new());
+        let mut jobs = FeatureJobs::default();
+        jobs.busy.push(busy("f", Job::Setup));
+        let tasks = features.feature_tasks(&jobs, &projects::Store::default());
         assert_eq!(tasks.len(), 1);
         assert_eq!(tasks[0].chip, "setup");
         assert_eq!(tasks[0].detail, "\u{201c}Feature f\u{201d} \u{b7} acme");
@@ -565,16 +574,16 @@ mod access_tests {
 
     #[test]
     fn the_strip_shows_only_the_features_work() {
-        let mut features = Features::default();
-        features.busy.push(busy("f", Job::Verify));
-        features.busy.push(busy("g", Job::Verify));
+        let mut jobs = FeatureJobs::default();
+        jobs.busy.push(busy("f", Job::Verify));
+        jobs.busy.push(busy("g", Job::Verify));
         let long_ago = Instant::now() - Duration::from_secs(60);
         for slug in ["f", "g"] {
-            features
+            jobs
                 .since
                 .insert(("acme".into(), slug.into(), Job::Verify), long_ago);
         }
-        let (rows, more) = features.running_of("acme", "f", "Feature f");
+        let (rows, more) = jobs.running_of("acme", "f", "Feature f");
         assert_eq!((rows.len(), more), (1, 0));
         assert_eq!(rows[0].1, Job::Verify);
     }

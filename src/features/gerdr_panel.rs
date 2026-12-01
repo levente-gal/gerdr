@@ -748,7 +748,7 @@ impl Gerdr {
             return;
         };
         let doing = self
-            .features
+            .feature_jobs
             .busy
             .iter()
             .any(|b| b.project == project && b.slug == slug && b.repo.as_ref() == Some(&repo));

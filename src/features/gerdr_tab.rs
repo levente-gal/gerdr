@@ -91,7 +91,7 @@ impl Gerdr {
             }
             FeatureTabHit::Running(_) | FeatureTabHit::RunningButton(..) => {
                 let (rows, _) =
-                    self.features
+                    self.feature_jobs
                         .running_of(&feature.project, &feature.slug, &feature.title);
                 facts.running = rows.into_iter().map(|(row, job)| (row.node, job)).collect();
             }
@@ -604,7 +604,7 @@ impl Gerdr {
         let feature = self.feature(&panel.project, &panel.slug)?;
         let slugs = self.listed_slugs(&panel.project);
         let mine = || {
-            self.features
+            self.feature_jobs
                 .busy
                 .iter()
                 .filter(|b| b.project == panel.project && b.slug == panel.slug)
@@ -628,7 +628,7 @@ impl Gerdr {
         });
         let manual_counts = self.manual_counts(feature);
         let pane = run.and_then(|(_, run)| run.pane.as_deref());
-        let tail = (self.features.tail.as_ref())
+        let tail = (self.feature_jobs.tail.as_ref())
             .filter(|t| Some(t.pane.as_str()) == pane)
             .map_or(&[][..], |t| t.lines.as_slice());
         let state = PanelState {
@@ -664,7 +664,7 @@ impl Gerdr {
             sandbox: doing(Job::Sandbox),
             verify: doing(Job::Verify),
             plan: self.planned_checks(feature),
-            check_tails: Some(&self.features.check_tails),
+            check_tails: Some(&self.feature_jobs.check_tails),
             code_review: self.code_review_line(&panel.project, &panel.slug),
             code_counts: self
                 .code_reviews
@@ -705,7 +705,7 @@ impl Gerdr {
         };
         let mut view = tab_view(panel, feature, &slugs, &state, now);
         let (running, more) = self
-            .features
+            .feature_jobs
             .running_of(&panel.project, &panel.slug, &feature.title);
         view.running = running.into_iter().map(|(row, _)| row).collect();
         view.running_more = more;
@@ -742,7 +742,7 @@ impl Gerdr {
     /// What `f`'s card says, on its row or its workspace's header.
     pub(crate) fn feature_card(&self, f: &Feature) -> chrome::FeatureCard {
         let mine = || {
-            let busy = self.features.busy.iter();
+            let busy = self.feature_jobs.busy.iter();
             busy.filter(|b| b.project == f.project && b.slug == f.slug)
         };
         let doing = |job: Job| mine().find(|b| b.job == job).map(|b| b.what.as_str());

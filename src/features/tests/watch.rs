@@ -140,7 +140,8 @@ fn a_squash_merged_finishes_ship_or_is_logged_once_shipped() {
 #[test]
 fn an_open_features_probe_reads_its_code_then_asks_what_waited() {
     let mut features = Features::default();
-    let effects = features.probed(&key(), probe(None), true);
+    let mut jobs = FeatureJobs::default();
+    let effects = features.probed(&key(), probe(None), true, &mut jobs);
     assert_eq!(
         effects,
         [
@@ -158,12 +159,12 @@ fn an_open_features_probe_reads_its_code_then_asks_what_waited() {
         ]
     );
     // Ship waited for it: asked once.
-    features.ship_waits.insert(key());
+    jobs.ship_waits.insert(key());
     let merged = Probe {
         merged: true,
         ..probe(None)
     };
-    let effects = features.probed(&key(), merged, true);
+    let effects = features.probed(&key(), merged, true, &mut jobs);
     assert_eq!(
         effects[effects.len() - 3..],
         [
@@ -172,19 +173,19 @@ fn an_open_features_probe_reads_its_code_then_asks_what_waited() {
             ProbeEffect::AskShip
         ]
     );
-    assert!(features.ship_waits.is_empty());
+    assert!(jobs.ship_waits.is_empty());
     // Probed again first: what waits waits for that one.
-    features.ship_waits.insert(key());
+    jobs.ship_waits.insert(key());
     features.probes.get_mut(&key()).unwrap().again = true;
-    let effects = features.probed(&key(), probe(None), true);
+    let effects = features.probed(&key(), probe(None), true, &mut jobs);
     assert_eq!(effects.last(), Some(&ProbeEffect::ProbeAgain));
-    assert!(features.ship_waits.contains(&key()));
+    assert!(jobs.ship_waits.contains(&key()));
     // The code not read: nothing of it to go by.
     let unread = Probe {
         reading: Err("no git".into()),
         ..probe(None)
     };
-    let effects = features.probed(&key(), unread, true);
+    let effects = features.probed(&key(), unread, true, &mut jobs);
     assert_eq!(
         effects[..2],
         [ProbeEffect::ReselectCard, ProbeEffect::Summary]
@@ -195,13 +196,14 @@ fn an_open_features_probe_reads_its_code_then_asks_what_waited() {
 #[test]
 fn a_probe_keeps_what_it_did_not_read_this_time() {
     let mut features = Features::default();
+    let mut jobs = FeatureJobs::default();
     let read = Probe {
         prs: Some(BTreeMap::new()),
         ..probe(None)
     };
     features.probes.entry(key()).or_default().running = true;
-    features.probed(&key(), read, true);
-    features.probed(&key(), probe(None), true);
+    features.probed(&key(), read, true, &mut jobs);
+    features.probed(&key(), probe(None), true, &mut jobs);
     let probed = &features.probes[&key()];
     assert!(!probed.running);
     assert_eq!(probed.last.as_ref().unwrap().prs, Some(BTreeMap::new()));
@@ -210,24 +212,25 @@ fn a_probe_keeps_what_it_did_not_read_this_time() {
 #[test]
 fn a_finished_features_probe_is_for_its_tab_and_what_it_ships_more() {
     let mut features = Features::default();
+    let mut jobs = FeatureJobs::default();
     features.probes.entry(key()).or_default().again = true;
     assert_eq!(
-        features.probed(&key(), probe(None), false),
+        features.probed(&key(), probe(None), false, &mut jobs),
         [ProbeEffect::ClearBaseProblem, ProbeEffect::ReselectCard]
     );
     assert!(!features.probes[&key()].again);
-    features.ship_waits.insert(key());
+    jobs.ship_waits.insert(key());
     let merged = Probe {
         merged: true,
         ..probe(None)
     };
     assert_eq!(
-        features.probed(&key(), merged, false)[2],
+        features.probed(&key(), merged, false, &mut jobs)[2],
         ProbeEffect::ShipsMore {
             merged: true,
             patch: Some("p1".into()),
             ask: true
         }
     );
-    assert!(features.ship_waits.is_empty());
+    assert!(jobs.ship_waits.is_empty());
 }
