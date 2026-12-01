@@ -1551,17 +1551,8 @@ impl Gerdr {
                 _ => None,
             };
         }
-        // Nothing while a list moves under the pointer: it is found again
-        // once they stop.
-        let panel = self.repos.panel.as_mut()?;
-        if panel.scrolling(std::time::Instant::now()) {
-            panel.hover = None;
-            return None;
-        }
         let hit = chrome::repos_hit(&layout, pos);
-        if let Some(panel) = self.repos.panel.as_mut() {
-            panel.hover = hit;
-        }
+        let hit = self.repos.hover(std::time::Instant::now(), hit);
         // Icons say what they are; not over a question or an open menu.
         if view.sheet.is_some() {
             return None;

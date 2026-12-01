@@ -394,6 +394,14 @@ impl Repos {
         moving
     }
 
+    /// The pointer is over `hit`; what the panel takes as hovered. Nothing
+    /// while a list moves under the pointer: it is found again once they stop.
+    pub(crate) fn hover(&mut self, now: Instant, hit: Option<ReposHit>) -> Option<ReposHit> {
+        let panel = self.panel.as_mut()?;
+        panel.hover = if panel.scrolling(now) { None } else { hit };
+        panel.hover
+    }
+
     /// The diff of the repository at `root` came back with `ticket`.
     pub(crate) fn diffs_read(
         &mut self,
