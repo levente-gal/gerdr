@@ -941,8 +941,8 @@ pub(super) fn fold_tip(page: &chrome::StagePage, i: usize) -> Option<String> {
             "every criterion",
             if open { "Alt+Right" } else { "Alt+Left" },
         ),
-        FOLD_PASSED => ("the criteria passed", "Alt+D"),
-        _ => ("the criteria read: opened or marked", "Alt+S"),
+        FOLD_PASSED => ("the criteria passed", "Alt+P"),
+        _ => ("the criteria read: opened or marked", "Alt+O"),
     };
     let verb = if open { "Open" } else { "Fold" };
     Some(format!("{verb} {what} ({key})"))

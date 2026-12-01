@@ -2430,7 +2430,10 @@ impl Gerdr {
             let what = batch.kind.label().to_lowercase();
             return self.repos.refuse(
                 &mut ui!(self),
-                &format!("Wait for the {what} running there (Alt+C stops it)"),
+                &format!(
+                    "Wait for the {what} running there ({} stops it)",
+                    super::key_name(crate::chrome::ReposButton::Stop)
+                ),
             );
         }
         let Some(tx) = self.repos_sender() else {

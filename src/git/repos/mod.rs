@@ -1002,7 +1002,8 @@ pub fn busy<'a>(roots: impl IntoIterator<Item = &'a Path>, ctx: &Ctx) -> Option<
             .map_or_else(|| root.display().to_string(), |i| i.label.clone());
         let what = batch.kind.label().to_lowercase();
         Some(format!(
-            "Wait for the {what} running in {label} (Alt+C stops it)"
+            "Wait for the {what} running in {label} ({} stops it)",
+            key_name(ReposButton::Stop)
         ))
     })
 }
@@ -1504,13 +1505,14 @@ const ACTIONS: &[Key<ReposButton>] = &[
         DeleteBranchMenu,
         "delete a local branch picked in the menu (asked first)"
     ),
+    // Shift+S stops all, as on Verify's page; not while writing.
     button!(
-        "Alt+C",
+        "Shift+S",
         Stop,
         "stop the batches running: their git commands are killed"
     ),
     button!(
-        "Ctrl+Shift+C",
+        "Ctrl+Alt+C",
         CopyReview,
         "copy the review comments for an AI agent"
     ),
@@ -1592,24 +1594,17 @@ const PANEL_KEYS: &[Key<PanelKey>] = &[
     key!(
         "Alt+1",
         PanelKey::Tab(DetailTab::Diff),
-        "the diff, the log, the stashes; Ctrl+D the diff (in it, half a page)"
+        "the diff, the log, the stashes"
     ),
     key!(
         "Alt+2",
         PanelKey::Tab(DetailTab::Log),
-        "the diff, the log, the stashes; Ctrl+D the diff (in it, half a page)"
+        "the diff, the log, the stashes"
     ),
     key!(
         "Alt+3",
         PanelKey::Tab(DetailTab::Stashes),
-        "the diff, the log, the stashes; Ctrl+D the diff (in it, half a page)"
-    ),
-    // As it does in the other popups; with the diff's keys it goes half a
-    // page down (vim's), taken before.
-    key!(
-        "Ctrl+D",
-        PanelKey::Tab(DetailTab::Diff),
-        "the diff, the log, the stashes; Ctrl+D the diff (in it, half a page)"
+        "the diff, the log, the stashes"
     ),
     key!(
         "Ctrl+S",
@@ -4325,11 +4320,13 @@ impl Panel {
             return self.panel_key(key, ctx);
         }
         if let Some(button) = key_table::press(ACTIONS, &(), mods, sym)
-            // Not while writing: there Ctrl+Del deletes a word.
+            // Not while writing: there Ctrl+Del deletes a word, and
+            // Shift+S types an S.
             && (button != ReposButton::ClearReview
                 || (self.focus != Focus::Field
                     && self.diff.editing.is_none()
                     && !self.diff.review.is_empty()))
+            && (button != ReposButton::Stop || self.focus != Focus::Field)
         {
             return self.act(button, ctx);
         }
@@ -6370,6 +6367,10 @@ mod tests {
         mods(false, false, true)
     }
 
+    fn ctrl_alt() -> ModifiersState {
+        mods(true, false, true)
+    }
+
     fn press(panel: &mut Panel, m: ModifiersState, sym: Keysym, ctx: &Ctx) -> Option<Outcome> {
         panel.key(&m, sym, sym, ctx)
     }
@@ -6948,7 +6949,7 @@ mod tests {
         let ctx = ctx(&items, Some(&b));
         let mut panel = Panel::new(&items);
         // Where it runs, a batch waits; elsewhere, it goes ahead.
-        let waits = "Wait for the fetch running in herdr (Alt+C stops it)";
+        let waits = "Wait for the fetch running in herdr (Shift+S stops it)";
         select(&mut panel, "herdr");
         for (m, sym) in [
             (ctrl(), Keysym::p),
@@ -6974,11 +6975,14 @@ mod tests {
                 jobs: jobs(&["gerdr"])
             })
         );
-        // Alt+C stops it.
-        assert_eq!(
-            press(&mut panel, alt(), Keysym::c, &ctx),
-            Some(Outcome::Stop)
-        );
+        // Shift+S stops it, as Verify's stop all does; not while writing
+        // the commit message, where it types an S.
+        let shift = mods(false, true, false);
+        panel.focus = Focus::Field;
+        assert_ne!(press(&mut panel, shift, Keysym::S, &ctx), Some(Outcome::Stop));
+        panel.focus = Focus::Tree;
+        assert_eq!(press(&mut panel, shift, Keysym::S, &ctx), Some(Outcome::Stop));
+        assert_ne!(press(&mut panel, alt(), Keysym::c, &ctx), Some(Outcome::Stop));
         let view = panel.view("p", &ctx);
         let lines = repo_lines(&view);
         // herdr, with nothing to do, is under the heading, last.
@@ -8543,7 +8547,7 @@ mod tests {
         assert_eq!(panel.click(ReposHit::Mark(6, RepoMark::Ahead), &ctx), None);
         assert_eq!(
             panel.error.as_deref(),
-            Some("Wait for the fetch running in herdr (Alt+C stops it)")
+            Some("Wait for the fetch running in herdr (Shift+S stops it)")
         );
     }
 
@@ -8988,8 +8992,8 @@ mod tests {
         );
         assert!(view.detail.marks[3].noted && view.detail.marks[4].noted);
         assert!(!view.detail.marks[7].noted);
-        // Copied for an agent, with Ctrl+Shift+C.
-        let Some(Outcome::Copy { text, count }) = press(&mut panel, ctrl_shift(), Keysym::C, &ctx)
+        // Copied for an agent, with Ctrl+Alt+C.
+        let Some(Outcome::Copy { text, count }) = press(&mut panel, ctrl_alt(), Keysym::c, &ctx)
         else {
             panic!("not copied");
         };
@@ -9116,7 +9120,7 @@ mod tests {
                 .iter()
                 .any(|r| r.starts_with('>'))
         );
-        assert_eq!(press(&mut panel, ctrl_shift(), Keysym::C, &ctx), None);
+        assert_eq!(press(&mut panel, ctrl_alt(), Keysym::c, &ctx), None);
         assert_eq!(panel.error.as_deref(), Some(NO_REVIEW));
     }
 
@@ -9146,7 +9150,7 @@ mod tests {
         let rows = detail_rows(&panel.view("p", &ctx));
         assert_eq!(rows[header + 1], "> split it");
         assert_eq!(panel.diff.outdated_count(), 0);
-        let Some(Outcome::Copy { text, .. }) = press(&mut panel, ctrl_shift(), Keysym::C, &ctx)
+        let Some(Outcome::Copy { text, .. }) = press(&mut panel, ctrl_alt(), Keysym::c, &ctx)
         else {
             panic!("not copied");
         };
@@ -10036,7 +10040,7 @@ mod tests {
         assert!(panel.branch_menu.is_none());
         assert_eq!(
             panel.error.as_deref(),
-            Some("Wait for the fetch running in gerdr (Alt+C stops it)")
+            Some("Wait for the fetch running in gerdr (Shift+S stops it)")
         );
         // With nothing selected, there is nothing to switch.
         let mut none_selected = Panel::new(&items);

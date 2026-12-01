@@ -1,4 +1,4 @@
-//! A worktree's diff, from the worktrees popup (Enter, or Ctrl+D): every
+//! A worktree's diff, from the worktrees popup (Enter): every
 //! change of the worktree since it forked from what its branch merges
 //! into, its commits and what isn't committed yet, in the repositories
 //! panel's diff view (`diff_view`), alone across the panel. A main
@@ -514,7 +514,7 @@ const KEYS: &[Binding<WorktreeDiff, WtKey>] = &[
     },
     // The diff's copy, of what this diff's comments are.
     Binding {
-        chord: "Ctrl+Shift+C",
+        chord: "Ctrl+Alt+C",
         does: |w| (!(w.closed() || w.only_read())).then_some(WtKey::Diff),
         footer: true,
         f1: "copy the review comments for an AI agent",
@@ -3216,10 +3216,10 @@ pub(crate) mod tests {
         assert_eq!(wd.diff.review.comments.len(), 1);
         let copy = ModifiersState {
             ctrl: true,
-            shift: true,
+            alt: true,
             ..none()
         };
-        let copied = key(&mut wd, copy, Keysym::C);
+        let copied = key(&mut wd, copy, Keysym::c);
         assert!(
             matches!(copied, Some(Done::Diff(Outcome::Copy { count: 1, .. }))),
             "{copied:?}"

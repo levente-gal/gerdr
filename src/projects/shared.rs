@@ -643,16 +643,12 @@ pub fn home(project: &Project) -> Option<PathBuf> {
     (!project.workspaces.is_empty()).then(|| super::hooks::project_dir(project))
 }
 
-/// `project`'s home when it holds a shared file: workspaces outside it
-/// are sides unless moved (see `is_side`). Without one, none is.
-pub fn sides_home(project: &Project) -> Option<PathBuf> {
-    home(project).filter(|home| home.join(FILE).is_file())
-}
-
 /// Whether workspace `ws` is a side: as the user moved it, else whether
-/// its folder is outside `home` (see `sides_home`).
+/// it is the Cursor app or its folder is outside `home`, the project's
+/// home when that holds a shared file (`Gerdr::sides_home`).
 pub fn is_side(ws: &WorkspaceRecord, home: Option<&Path>) -> bool {
-    (ws.side).unwrap_or_else(|| home.is_some_and(|home| !ws.dir.starts_with(home)))
+    let beside = |home: &Path| ws.kind == Kind::Cursor || !ws.dir.starts_with(home);
+    (ws.side).unwrap_or_else(|| home.is_some_and(beside))
 }
 
 /// The folder that holds the most of `project`'s workspaces among those
@@ -788,8 +784,8 @@ fn export_text(
 
 impl crate::Gerdr {
     /// Write project `id`'s shared file in its home folder (see `home`);
-    /// once there is one, list what differs from it (the project shown) or
-    /// open it in Zed.
+    /// once there is one, open it in Zed (ADR 0008). What differs from it
+    /// is listed apart (`open_shared_review`).
     pub fn share_project(&mut self, id: &str) {
         use smithay::reexports::calloop::channel;
         if self.project.as_deref() == Some(id) && self.record_tabs() {
@@ -802,9 +798,6 @@ impl crate::Gerdr {
             return self.show_warning(format!("{} has no workspace to share", project.name));
         };
         let path = home.join(FILE);
-        if path.is_file() && self.project.as_deref() == Some(id) {
-            return self.open_shared_review();
-        }
         if path.is_file() {
             return self.open_in_zed(&path, crate::panes::launch::Place::Tab, "the shared file");
         }
@@ -1200,5 +1193,10 @@ mod tests {
         gerdr.side = Some(false);
         api.side = Some(true);
         assert!(!is_side(&gerdr, home) && is_side(&api, home) && is_side(&api, None));
+        // The Cursor app is one, in the home too (ADR 0008), unless moved.
+        let mut cursor = ws("Cursor", "/w/app", Kind::Cursor, vec![], vec![]);
+        assert!(is_side(&cursor, home) && !is_side(&cursor, None));
+        cursor.side = Some(false);
+        assert!(!is_side(&cursor, home));
     }
 }

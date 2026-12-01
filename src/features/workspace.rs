@@ -391,10 +391,18 @@ impl Gerdr {
             .collect()
     }
 
-    /// The shown project's home when it holds a shared file (see
-    /// `shared::sides_home`), asked again only once its workspaces'
-    /// folders change, or `forget_sides_home` was called.
+    /// The shown project's home when it holds a shared file: workspaces
+    /// outside it are sides unless moved (see `shared::is_side`). Without
+    /// one, none is.
     pub(crate) fn sides_home(&mut self) -> Option<PathBuf> {
+        let (home, file) = self.shown_home()?;
+        file.then_some(home)
+    }
+
+    /// The shown project's home and whether it holds a shared file, asked
+    /// again only once its workspaces' folders change, the file comes or
+    /// goes (`watch_shared_file`), or `forget_sides_home` was called.
+    pub(crate) fn shown_home(&mut self) -> Option<(PathBuf, bool)> {
         let project = self.projects.project(self.project.as_deref()?)?;
         let dirs: Vec<PathBuf> = project.workspaces.iter().map(|w| w.dir.clone()).collect();
         if let Some((of, home)) = &self.life.sides_home
@@ -402,7 +410,10 @@ impl Gerdr {
         {
             return home.clone();
         }
-        let home = crate::projects::shared::sides_home(project);
+        let home = crate::projects::shared::home(project).map(|home| {
+            let file = home.join(crate::projects::shared::FILE).is_file();
+            (home, file)
+        });
         self.life.sides_home = Some((dirs, home.clone()));
         home
     }

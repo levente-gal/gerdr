@@ -875,7 +875,7 @@ pub(super) fn submit_sections(
 /// are there already (`row_action`), and the card holds them.
 ///
 /// At Verify, at the head reviewed, the project's checks run here only
-/// when asked: "Run checks here" (Shift+R), as GitHub's are its Verify.
+/// when asked: "Run checks here" (Alt+R), as GitHub's are its Verify.
 ///
 /// At Ship, with more than one pull request, each card with commits to push
 /// (`Feature::unpushed`, as `probe` read them) pushes its own: the bar's
