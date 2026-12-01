@@ -120,10 +120,12 @@ impl Gerdr {
     /// While the grab is held past what it selects, scroll on to `now`:
     /// only its own edge runs. Whether it scrolls.
     fn grab_edge_tick(&mut self, now: Instant) -> bool {
-        use crate::ui::pointer::Grab;
+        use crate::ui::pointer::{Grab, Owner};
         match self.ui.mouse.grab {
             Some(Grab::Field(_)) => self.field_edge_tick(now),
             Some(Grab::DiffRows(_) | Grab::DiffEditor(_)) => self.repos_drag_edge_tick(now),
+            Some(Grab::Text(Owner::PageText(_))) => self.page_text_edge_tick(now),
+            Some(Grab::Text(Owner::Chat(..))) => self.chat_text_edge_tick(now),
             _ => false,
         }
     }
@@ -139,8 +141,6 @@ impl Gerdr {
             self.worktrees_scroll_tick(now),
             self.repos_scroll_tick(now),
             self.grab_edge_tick(now),
-            self.page_text_edge_tick(now),
-            self.chat_text_edge_tick(now),
             self.inbox_scroll_tick(now),
             self.scrollback_scroll_tick(now),
             self.feature_tab_scroll_tick(now),

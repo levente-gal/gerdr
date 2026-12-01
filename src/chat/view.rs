@@ -45,6 +45,7 @@ use crate::{
     panes::prepare::{self, Step},
     text::markdown::{DocBlock, ItemMark, Styled},
     ui::key_table::{self, Binding},
+    ui::pointer::{Grab, Owner},
     ui::scroll::{Bounds, Motion, NOTCH_PX, Scroll},
     ui::text_field::{self, TextField},
 };
@@ -3555,7 +3556,7 @@ impl Gerdr {
             Some(ChatDo::Field) => field(self),
             Some(ChatDo::ShowScreen) => self.toggle_pane_chat(id),
             Some(ChatDo::BarDrag) => {
-                self.chats.bar_drag = Some(pane_id);
+                self.ui.mouse.grab = Some(Grab::ChatBar(pane_id));
                 self.chat_drag(pos);
             }
             Some(act) => self.chat_do(&pane_id, act),
@@ -3582,7 +3583,7 @@ impl Gerdr {
             return;
         };
         if chat.press_text(spot, shift, count) {
-            (self.chats.text_drag, self.chats.text_edge) = (Some(pane_id.to_owned()), None);
+            self.ui.mouse.grab = Some(Grab::Text(Owner::Chat(pane_id.to_owned(), None)));
         }
     }
 
@@ -3590,12 +3591,12 @@ impl Gerdr {
     /// selection reaches the char nearest it in view. Past the list's top
     /// or bottom the list scrolls on (`chat_text_edge_tick`).
     pub(crate) fn chat_text_drag(&mut self, pos: Point<f64, Logical>) {
-        let Some(pane_id) = self.chats.text_drag.clone() else {
+        let Some(Grab::Text(Owner::Chat(pane_id, _))) = self.ui.mouse.grab.clone() else {
             return;
         };
         let Some((_, _, view)) = (self.chat_places().into_iter()).find(|(_, p, _)| *p == pane_id)
         else {
-            self.chats.text_drag = None;
+            self.ui.mouse.grab = None;
             return;
         };
         let Some(layout) = self.chat_drawn(view.rect) else {
@@ -3620,14 +3621,10 @@ impl Gerdr {
         }
     }
 
-    /// The press selecting a chat's words is let go: a click that went
-    /// nowhere selects nothing.
-    pub(crate) fn chat_text_release(&mut self) {
-        self.chats.text_edge = None;
-        let Some(pane_id) = self.chats.text_drag.take() else {
-            return;
-        };
-        if let Some(chat) = chat_mut(&mut self.workspaces, &pane_id)
+    /// The press selecting pane `pane_id`'s chat's words is let go: a
+    /// click that went nowhere selects nothing.
+    pub(crate) fn chat_text_release(&mut self, pane_id: &str) {
+        if let Some(chat) = chat_mut(&mut self.workspaces, pane_id)
             && chat.pick.as_ref().is_some_and(|p| p.anchor == p.cursor)
         {
             (chat.pick, chat.pick_by) = (None, None);
@@ -3639,7 +3636,7 @@ impl Gerdr {
     /// the selection with it. Whether it is past. Lays out: it runs
     /// before a frame, for scroll bounds.
     pub(crate) fn chat_text_edge_tick(&mut self, now: Instant) -> bool {
-        let Some(pane_id) = self.chats.text_drag.clone() else {
+        let Some(Grab::Text(Owner::Chat(pane_id, _))) = self.ui.mouse.grab.clone() else {
             return false;
         };
         let Some((_, _, view)) = (self.chat_places().into_iter()).find(|(_, p, _)| *p == pane_id)
@@ -3656,7 +3653,10 @@ impl Gerdr {
             y if y > bottom => y - bottom,
             _ => 0.0,
         };
-        let by = crate::ui::scrolling::edge_steps(&mut self.chats.text_edge, now, edge);
+        let Some(held) = self.ui.mouse.grab.as_mut().and_then(Grab::edge) else {
+            return false;
+        };
+        let by = crate::ui::scrolling::edge_steps(held, now, edge);
         if by != 0 {
             let max = chat_bounds(&layout).max;
             let to = (view.top + (by * i64::from(chrome::body_line())) as f64).clamp(0.0, max);
@@ -3706,12 +3706,12 @@ impl Gerdr {
     /// The pointer moved to `pos` holding a chat's scrollbar: its list
     /// stands where the pointer is along it.
     pub(crate) fn chat_drag(&mut self, pos: Point<f64, Logical>) {
-        let Some(pane_id) = self.chats.bar_drag.clone() else {
+        let Some(Grab::ChatBar(pane_id)) = self.ui.mouse.grab.clone() else {
             return;
         };
         let Some((_, _, view)) = (self.chat_places().into_iter()).find(|(_, p, _)| *p == pane_id)
         else {
-            self.chats.bar_drag = None;
+            self.ui.mouse.grab = None;
             return;
         };
         let Some(layout) = self.chat_drawn(view.rect) else {

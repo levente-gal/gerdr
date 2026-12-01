@@ -46,6 +46,23 @@ pub enum Grab {
     /// Pane `id`'s Reload on its bar, since then: let go soon, it reloads;
     /// held on, it opens a menu (see `Gerdr::hold_reload`).
     ReloadHold(u32, Instant),
+    /// A press on text: moving selects it. The selection stays with its
+    /// owner; the grab says whose it is.
+    Text(Owner),
+    /// Pane `.0`'s chat's scrollbar: moving stands its list there.
+    ChatBar(String),
+}
+
+/// Whose text a held press selects (see `Grab::Text`).
+#[derive(Clone, Debug, PartialEq)]
+pub enum Owner {
+    /// The scrollback viewer's. It keeps its own edge timer: its list
+    /// scrolls by rows a second, not by lines (`Scrollback::tick`).
+    Scrollback,
+    /// The feature tab's page.
+    PageText(Edge),
+    /// Pane `.0`'s chat.
+    Chat(String, Edge),
 }
 
 /// While a grab is held past the text or rows it selects: when they last
@@ -75,7 +92,7 @@ impl Grab {
     pub fn grabbing(&self) -> bool {
         match self {
             Grab::Reorder(r) => r.moving,
-            Grab::Thumb(_) => true,
+            Grab::Thumb(_) | Grab::ChatBar(_) => true,
             _ => false,
         }
     }
@@ -109,6 +126,15 @@ impl Grab {
         matches!(self, Grab::Field(_))
     }
 
+    /// Whether it selects text, and the release goes on to the client: a
+    /// field's, the diff's, or text of a viewer, the page or a chat.
+    pub fn selects(&self) -> bool {
+        matches!(
+            self,
+            Grab::Field(_) | Grab::DiffRows(_) | Grab::DiffEditor(_) | Grab::Text(_)
+        )
+    }
+
     /// Whether it drags on the diff on show: its rows or the comment's text.
     pub fn is_diff(&self) -> bool {
         matches!(self, Grab::DiffRows(_) | Grab::DiffEditor(_))
@@ -117,7 +143,10 @@ impl Grab {
     /// The edge timer of one held past what it selects.
     pub fn edge(&mut self) -> Option<&mut Edge> {
         match self {
-            Grab::Field(edge) | Grab::DiffRows(edge) | Grab::DiffEditor(edge) => Some(edge),
+            Grab::Field(edge)
+            | Grab::DiffRows(edge)
+            | Grab::DiffEditor(edge)
+            | Grab::Text(Owner::PageText(edge) | Owner::Chat(_, edge)) => Some(edge),
             _ => None,
         }
     }
@@ -167,8 +196,6 @@ pub struct PressInput {
 /// What routing reads of the shell as a button comes up.
 #[derive(Clone, Debug, Default)]
 pub struct ReleaseInput {
-    /// A chat's scrollbar is held (see `Chats::bar_drag`).
-    pub chat_bar_drag: bool,
     /// An overlay that grabs every press is open.
     pub grabbing: bool,
     /// A client holds the pointer.
@@ -226,13 +253,9 @@ pub enum Effect {
     NotePress,
     /// The client under the pointer gets the button.
     ToClient,
-    /// What a held press selects in text stops there.
-    ReleaseTexts,
     /// The grab is let go: a Reload held soon reloads its page; a divider
     /// lays out for the last time; what was dragged lands where it is.
     End(Grab),
-    /// The chat's scrollbar is let go.
-    EndChatBarDrag,
     /// The client under the pointer gets it back.
     RefreshFocus,
 }
@@ -383,16 +406,11 @@ fn taken(mut out: Vec<Effect>, effects: impl IntoIterator<Item = Effect>) -> Vec
 /// Route a button coming up.
 pub fn release(ui: &mut Ui, input: &ReleaseInput) -> Vec<Effect> {
     use Effect as E;
-    let mut out = vec![E::ReleaseTexts];
+    let mut out = Vec::new();
     let grab = ui.mouse.grab.take();
-    // A text selected ends with the texts; the release goes on.
-    let goes_on = grab.as_ref().is_none_or(|g| g.is_field() || g.is_diff());
+    // A text selected ends there; the release goes on.
+    let goes_on = grab.as_ref().is_none_or(Grab::selects);
     out.extend(grab.map(E::End));
-    // A chat's scrollbar is let go too, whatever else was held.
-    if input.chat_bar_drag {
-        out.push(E::EndChatBarDrag);
-        return out;
-    }
     if !goes_on {
         return out;
     }
@@ -448,8 +466,6 @@ pub struct CursorInput {
     pub draggable: bool,
     /// What of the chrome is at the pointer.
     pub region: RegionHit,
-    /// A chat's scrollbar is held (see `Chats::bar_drag`).
-    pub chat_bar_drag: bool,
 }
 
 /// The cursor's shape over gerdr's chrome: a hand over what can be
@@ -459,7 +475,7 @@ pub fn cursor(ui: &Ui, input: &CursorInput) -> CursorIcon {
     let mouse = &ui.mouse;
     if input.over_field {
         CursorIcon::Text
-    } else if mouse.grab.as_ref().is_some_and(Grab::grabbing) || input.chat_bar_drag {
+    } else if mouse.grab.as_ref().is_some_and(Grab::grabbing) {
         CursorIcon::Grabbing
     } else if let Some(drag) = (mouse.grab.as_ref())
         .and_then(Grab::divider)
@@ -703,7 +719,7 @@ mod tests {
         assert_eq!(ui.mouse.grab, Some(Grab::Divider(Drag::Sidebar)));
         assert_eq!(cursor(&ui, &CursorInput::default()), CursorIcon::ColResize);
         let up = release(&mut ui, &ReleaseInput::default());
-        assert_eq!(up, [E::ReleaseTexts, E::End(Grab::Divider(Drag::Sidebar))]);
+        assert_eq!(up, [E::End(Grab::Divider(Drag::Sidebar))]);
         assert_eq!(ui.mouse.grab, None);
     }
 
@@ -773,7 +789,7 @@ mod tests {
         assert_eq!(cursor(&ui, &CursorInput::default()), CursorIcon::Default);
         // Let go where it was: it ends unmoved (the shell drops nothing).
         let up = release(&mut ui, &ReleaseInput::default());
-        assert_eq!(up, [E::ReleaseTexts, E::End(Grab::Reorder(held))]);
+        assert_eq!(up, [E::End(Grab::Reorder(held))]);
         // Moved far enough (see `Gerdr::pointer_moved`): it ends moving.
         assert_eq!(press(&mut ui, &label).last(), Some(&E::NotePress));
         let moved = Reorder {
@@ -784,7 +800,7 @@ mod tests {
         ui.mouse.grab = Some(Grab::Reorder(moved));
         assert_eq!(cursor(&ui, &CursorInput::default()), CursorIcon::Grabbing);
         let up = release(&mut ui, &ReleaseInput::default());
-        assert_eq!(up, [E::ReleaseTexts, E::End(Grab::Reorder(moved))]);
+        assert_eq!(up, [E::End(Grab::Reorder(moved))]);
         // A second click on the label zooms; a button only clicks.
         ui.mouse.last_press = Some((Instant::now(), label.at, BTN_LEFT));
         assert_eq!(
@@ -840,45 +856,38 @@ mod tests {
         press(&mut ui, &divider);
         assert_eq!(ui.mouse.grab, Some(Grab::Divider(Drag::ReposSplit)));
         let up = release(&mut ui, &ReleaseInput::default());
-        assert_eq!(
-            up,
-            [E::ReleaseTexts, E::End(Grab::Divider(Drag::ReposSplit))]
-        );
+        assert_eq!(up, [E::End(Grab::Divider(Drag::ReposSplit))]);
         assert_eq!(ui.mouse.grab, None, "one release, one grab");
         // A Reload let go soon ends there, as a thumb held does.
         let reload = Grab::ReloadHold(5, Instant::now());
         ui.mouse.grab = Some(reload.clone());
         let up = release(&mut ui, &ReleaseInput::default());
-        assert_eq!(up, [E::ReleaseTexts, E::End(reload)]);
+        assert_eq!(up, [E::End(reload)]);
         // A text selected ends, and the release goes on: to the client.
         ui.mouse.grab = Some(Grab::Field(None));
         assert_eq!(
             release(&mut ui, &ReleaseInput::default()),
-            [E::ReleaseTexts, E::End(Grab::Field(None)), E::ToClient]
+            [E::End(Grab::Field(None)), E::ToClient]
         );
-        // With no grab, a chat's scrollbar held is let go.
-        let chat_bar = ReleaseInput {
-            chat_bar_drag: true,
-            ..ReleaseInput::default()
-        };
+        // So does text selected in a viewer, on the page or in a chat.
+        for owner in [
+            Owner::Scrollback,
+            Owner::PageText(None),
+            Owner::Chat("p1".into(), None),
+        ] {
+            ui.mouse.grab = Some(Grab::Text(owner.clone()));
+            assert_eq!(
+                release(&mut ui, &ReleaseInput::default()),
+                [E::End(Grab::Text(owner)), E::ToClient]
+            );
+        }
+        // A chat's scrollbar ends there: no client gets the release.
+        ui.mouse.grab = Some(Grab::ChatBar("p1".into()));
         assert_eq!(
-            release(&mut ui, &chat_bar),
-            [E::ReleaseTexts, E::EndChatBarDrag]
+            release(&mut ui, &ReleaseInput::default()),
+            [E::End(Grab::ChatBar("p1".into()))]
         );
-        // Held with a grab, both are let go.
-        let thumb = ThumbDrag {
-            bar: crate::ui::scrollbars::Bar::Sidebar,
-            grab: 3.0,
-        };
-        ui.mouse.grab = Some(Grab::Thumb(thumb));
-        assert_eq!(
-            release(&mut ui, &chat_bar),
-            [
-                E::ReleaseTexts,
-                E::End(Grab::Thumb(thumb)),
-                E::EndChatBarDrag
-            ]
-        );
+        assert_eq!(ui.mouse.grab, None);
     }
 
     #[test]
@@ -924,6 +933,10 @@ mod tests {
             Grab::DiffRows(None),
             Grab::DiffEditor(None),
             Grab::ReloadHold(1, Instant::now()),
+            Grab::Text(Owner::Scrollback),
+            Grab::Text(Owner::PageText(None)),
+            Grab::Text(Owner::Chat("p1".into(), None)),
+            Grab::ChatBar("p1".into()),
         ]
     }
 
@@ -934,39 +947,62 @@ mod tests {
 
     #[test]
     fn the_layout_moves_under_a_divider_and_a_moving_reorder() {
-        let want = [true, false, true, false, false, false, false, false];
+        let want = [
+            true, false, true, false, false, false, false, false, false, false, false, false,
+        ];
         assert_eq!(each(|g| g.moves_layout()), want);
     }
 
     #[test]
     fn a_divider_or_a_reorder_moved_or_not_holds_the_layout() {
-        let want = [true, true, true, false, false, false, false, false];
+        let want = [
+            true, true, true, false, false, false, false, false, false, false, false, false,
+        ];
         assert_eq!(each(|g| g.holds_layout()), want);
     }
 
     #[test]
-    fn a_moving_reorder_and_a_thumb_show_a_closed_hand() {
-        let want = [false, false, true, true, false, false, false, false];
+    fn a_moving_reorder_a_thumb_and_a_chat_bar_show_a_closed_hand() {
+        let want = [
+            false, false, true, true, false, false, false, false, false, false, false, true,
+        ];
         assert_eq!(each(|g| g.grabbing()), want);
     }
 
     #[test]
     fn only_a_divider_a_thumb_and_a_reorder_say_what_they_hold() {
-        let want = [true, false, false, false, false, false, false, false];
+        let want = [
+            true, false, false, false, false, false, false, false, false, false, false, false,
+        ];
         assert_eq!(each(|g| g.divider().is_some()), want);
-        let want = [false, false, false, true, false, false, false, false];
+        let want = [
+            false, false, false, true, false, false, false, false, false, false, false, false,
+        ];
         assert_eq!(each(|g| g.thumb().is_some()), want);
-        let want = [false, true, true, false, false, false, false, false];
+        let want = [
+            false, true, true, false, false, false, false, false, false, false, false, false,
+        ];
         assert_eq!(each(|g| g.pane_drop() == Some(PaneDrop::Swap(2))), want);
     }
 
     #[test]
-    fn a_field_and_the_diff_select_text_and_keep_an_edge() {
-        let want = [false, false, false, false, true, false, false, false];
+    fn a_field_the_diff_and_text_select_and_keep_an_edge() {
+        let want = [
+            false, false, false, false, true, false, false, false, false, false, false, false,
+        ];
         assert_eq!(each(|g| g.is_field()), want);
-        let want = [false, false, false, false, false, true, true, false];
+        let want = [
+            false, false, false, false, false, true, true, false, false, false, false, false,
+        ];
         assert_eq!(each(|g| g.is_diff()), want);
-        let want = [false, false, false, false, true, true, true, false];
+        let want = [
+            false, false, false, false, true, true, true, false, true, true, true, false,
+        ];
+        assert_eq!(each(|g| g.selects()), want);
+        // The viewer keeps its own (see `Owner::Scrollback`).
+        let want = [
+            false, false, false, false, true, true, true, false, false, true, true, false,
+        ];
         assert_eq!(each(|g| g.edge().is_some()), want);
     }
 
@@ -977,19 +1013,13 @@ mod tests {
             grabbing: true,
             ..ReleaseInput::default()
         };
-        assert_eq!(release(&mut ui, &grabbing), [E::ReleaseTexts]);
+        assert_eq!(release(&mut ui, &grabbing), []);
         let client = ReleaseInput {
             client_grabbed: true,
             ..grabbing
         };
-        assert_eq!(
-            release(&mut ui, &client),
-            [E::ReleaseTexts, E::ToClient, E::RefreshFocus]
-        );
-        assert_eq!(
-            release(&mut ui, &ReleaseInput::default()),
-            [E::ReleaseTexts, E::ToClient]
-        );
+        assert_eq!(release(&mut ui, &client), [E::ToClient, E::RefreshFocus]);
+        assert_eq!(release(&mut ui, &ReleaseInput::default()), [E::ToClient]);
     }
 
     #[test]
@@ -1055,12 +1085,8 @@ mod tests {
         }));
         assert_eq!(cursor(&ui, &split), CursorIcon::Grabbing);
         // A chat's scrollbar held shows a closed hand too.
-        ui.mouse.grab = None;
-        let chat_bar = CursorInput {
-            chat_bar_drag: true,
-            ..CursorInput::default()
-        };
-        assert_eq!(cursor(&ui, &chat_bar), CursorIcon::Grabbing);
+        ui.mouse.grab = Some(Grab::ChatBar("p1".into()));
+        assert_eq!(cursor(&ui, &split), CursorIcon::Grabbing);
         let field = over(|i| {
             i.over_field = true;
             i.draggable = true;

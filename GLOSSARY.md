@@ -114,7 +114,7 @@ _Avoid_: overlay for the idea (`Overlay` is only the enum), modal (a dialog is o
 
 **Panel jobs**: what a panel has under way off the event loop and the sender that hands it back (`WorktreeJobs`, `RepoJobs`, `InboxJobs`, `MachineJobs`, `ChatJobs`, `FeatureJobs`), kept on `Gerdr` apart from the panel's data in the UI model. See ADR 0009.
 
-**Grab**: what the left button holds and drags from its press to its release (`ui::pointer::Grab`): a divider, a workspace row, tab or pane moved, a scrollbar's thumb, a selection in a text field or on the diff on show, a Reload held. The pointer holds at most one: a new press replaces it, and the release ends it (`Effect::End`). Motion, the release and the cursor read it, and only its edge scrolls past what it selects. See ADR 0009.
+**Grab**: what the left button holds and drags from its press to its release (`ui::pointer::Grab`): a divider, a workspace row, tab or pane moved, a scrollbar's thumb or a chat's scrollbar, a selection in a text field, on the diff on show, in the scrollback viewer, on the feature page or in a chat, a Reload held. The pointer holds at most one: a new press replaces it, and the release ends it (`Effect::End`). Motion, the release and the cursor read it, and only its edge scrolls past what it selects. See ADR 0009.
 _Avoid_: drag (a `Drag` is a divider), hold; not a client's grab of the pointer (smithay's `is_grabbed`).
 
 **Shell**: the compositor side of gerdr: smithay, the windows, the backend, the seat. It feeds the UI model and runs its effects.
