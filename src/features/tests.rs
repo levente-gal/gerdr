@@ -12,6 +12,7 @@ mod shipping;
 mod stage_agents;
 mod stage_pages;
 mod verify_review;
+mod watch;
 
 pub(crate) fn repo(name: &str, touched: bool) -> Repo {
     Repo {
