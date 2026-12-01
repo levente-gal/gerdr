@@ -9,8 +9,9 @@
 //! selection) and copies it too; `p` puts what was yanked or deleted
 //! last after the caret (whole lines under its line), `P` before. `u`
 //! undoes the last cut, paste or restore in the file at the caret (see
-//! `restore`), `U` or Ctrl+R does it again. `gg` and `G` go to the top and the end, `{` and `}` to
-//! the hunk before and after, Ctrl+U and Ctrl+D half a page up and down.
+//! `restore`), `U` does it again (not Ctrl+R: that is the panel's
+//! refresh). `gg` and `G` go to the top and the end, `{` and `}` to the
+//! hunk before and after, Ctrl+U and Ctrl+D half a page up and down.
 
 use std::{
     ops::Range,
@@ -53,11 +54,6 @@ pub(super) const VIM_KEYS: &[Binding<(), DiffKey>] = &[
         "Shift+R",
         DiffKey::Button(ReposButton::Restore),
         "in the diff, restore the change at the caret or the lines selected"
-    ),
-    key!(
-        "Ctrl+R",
-        DiffKey::Redo,
-        "in the diff, do the edit undone again"
     ),
 ];
 
@@ -141,8 +137,7 @@ impl DiffView {
         typed: Keysym,
         ctx: &Ctx,
     ) -> Option<Option<Outcome>> {
-        // Ctrl+R does again, as vim's does; Ctrl+D and Ctrl+U go half a
-        // page down and up.
+        // Ctrl+D and Ctrl+U go half a page down and up, as vim's do.
         let only_ctrl = mods.ctrl && !(mods.shift || mods.alt || mods.logo);
         if only_ctrl {
             if let Some(key) = vim_row(mods, sym, typed) {
@@ -287,7 +282,6 @@ impl DiffView {
             }
             DiffKey::Button(B::Restore) => self.restore_here(),
             DiffKey::Button(B::CopyLines) => Some(self.copy_here()),
-            DiffKey::Redo => Some(Outcome::RedoCut(self.cursor_file())),
             _ => None,
         }
     }

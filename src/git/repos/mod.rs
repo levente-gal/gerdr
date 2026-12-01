@@ -52,8 +52,8 @@
 //! it to delete one. The actions' chords (`ACTIONS`, which F1 lists with
 //! the rest) work with either focus: Ctrl+Enter commits, Ctrl+P pushes,
 //! Alt+Shift+F fetches, Ctrl+M merges the default branch
-//! in, Alt+D marks a file resolved, Ctrl+R reads them all again (in the
-//! diff, redoes), and so on.
+//! in, Alt+D marks a file resolved, Ctrl+R reads them all again, and so
+//! on.
 //! What can't be taken back (a force push, an abort, an undo, a branch or
 //! stash deleted) asks first, on a sheet. On a repository's line, a click
 //! on the arrow up pushes it, on the arrow down pulls it (their tooltips
@@ -1523,11 +1523,7 @@ const ACTIONS: &[Key<ReposButton>] = &[
         CopyReview,
         "copy the review comments for an AI agent"
     ),
-    button!(
-        "Ctrl+R",
-        Refresh,
-        "read the repositories again; in the diff, redo as vim's"
-    ),
+    button!("Ctrl+R", Refresh, "read the repositories again"),
     // Not while writing: there it deletes a word (`Panel::key`).
     button!(
         "Ctrl+Del",
@@ -6986,10 +6982,11 @@ mod tests {
         // the commit message, where it types an S.
         let shift = mods(false, true, false);
         panel.focus = Focus::Field;
-        assert_ne!(press(&mut panel, shift, Keysym::S, &ctx), Some(Outcome::Stop));
+        let stop = Some(Outcome::Stop);
+        assert_ne!(press(&mut panel, shift, Keysym::S, &ctx), stop);
         panel.focus = Focus::Tree;
-        assert_eq!(press(&mut panel, shift, Keysym::S, &ctx), Some(Outcome::Stop));
-        assert_ne!(press(&mut panel, alt(), Keysym::c, &ctx), Some(Outcome::Stop));
+        assert_eq!(press(&mut panel, shift, Keysym::S, &ctx), stop);
+        assert_ne!(press(&mut panel, alt(), Keysym::c, &ctx), stop);
         let view = panel.view("p", &ctx);
         let lines = repo_lines(&view);
         // herdr, with nothing to do, is under the heading, last.

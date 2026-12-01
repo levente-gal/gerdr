@@ -1569,7 +1569,8 @@ const MENU_KEYS: &[Binding<(), Key>] = &[
         f1: "Open its project file",
     },
     Binding {
-        chord: "Ctrl+U",
+        // Not Ctrl+U: in the query it clears the line, as in every field.
+        chord: "Ctrl+Alt+U",
         does: |_| Some(Key::Share),
         footer: false,
         f1: "Share: write its shared file, or open it once there is one",
@@ -2203,6 +2204,26 @@ mod tests {
 
     fn form(m: &ProjectMenu) -> FormView {
         view(m).form.expect("the form is shown")
+    }
+
+    #[test]
+    fn ctrl_u_clears_the_query_and_ctrl_alt_u_shares() {
+        let mut m = menu(&["gerdr"]);
+        type_text(&mut m, "ger");
+        assert_eq!(chord(&mut m, ctrl(), Keysym::u), None);
+        assert_eq!(
+            labels(&m),
+            ["# Current", "aft", "# Recent", "gerdr", "New project…"]
+        );
+        // With the query empty, it still shares nothing.
+        assert_eq!(chord(&mut m, ctrl(), Keysym::u), None);
+        let ctrl_alt = ModifiersState {
+            ctrl: true,
+            alt: true,
+            ..Default::default()
+        };
+        let shared = chord(&mut m, ctrl_alt, Keysym::u);
+        assert!(matches!(shared, Some(Outcome::Share(_))), "{shared:?}");
     }
 
     #[test]

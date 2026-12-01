@@ -156,7 +156,7 @@ impl RowButton {
             RowButton::ProjectFile => ("Edit the project file", "Ctrl+O"),
             RowButton::Share => (
                 "Share: write its shared file, or open it once there is one",
-                "Ctrl+U",
+                "Ctrl+Alt+U",
             ),
             RowButton::Rename => ("Rename", "F2"),
             RowButton::ChangeId => ("Change the id", "Shift+F2"),
