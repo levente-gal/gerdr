@@ -91,17 +91,18 @@ mod page_actions;
 mod page_view;
 mod panel;
 mod panel_model;
-mod tab_model;
 mod phone_page;
-mod probed;
 #[cfg(test)]
 mod pr_page_tests;
+mod probed;
 pub(crate) mod project_run;
 pub(crate) mod retro;
 mod review_page;
 mod rows;
+mod ship_model;
 mod ship_page;
 mod status_lines;
+mod tab_model;
 #[cfg(test)]
 pub(crate) mod tests;
 mod texts;
@@ -111,10 +112,11 @@ pub(crate) use self::{
 };
 use self::{
     panel_model::{Guarded, KeyEffect, Synced, TickStep},
-    tab_model::{ClickFacts, TabEffect, note_owns},
     probed::{CodeIs, Merged, ProbeEffect},
+    ship_model::{Shipped, SquashEnd, split_ship},
     ship_page::*,
     status_lines::*,
+    tab_model::{ClickFacts, TabEffect, note_owns},
 };
 
 use keys::{AgentChoices, keys_page, ship_keys, submit_key, tab_hints};
