@@ -21,8 +21,11 @@ use smithay::{
     utils::{Logical, Point},
 };
 
-use crate::git::worktrees::diff::Shown;
+use crate::git::diff_read::Ticket;
 use crate::git::repos::RepoJobs;
+use crate::git::repos::steps::{Env, RepoEffect};
+use crate::git::repos::{DetailKey, DiffWanted};
+use crate::git::worktrees::diff::Shown;
 use crate::ui::menu::{MenuAction, MenuItem, MenuSpec};
 use crate::{
     Drag, Gerdr,
@@ -1001,11 +1004,7 @@ impl Gerdr {
     }
 
     fn repos_save_review(&mut self) {
-        let Some(panel) = self.repos.panel.as_mut().filter(|p| p.diff.review_dirty) else {
-            return;
-        };
-        panel.diff.review_dirty = false;
-        let Some(id) = self.project.as_deref() else {
+        let (Some(panel), Some(id)) = (self.repos.panel.as_ref(), self.project.as_deref()) else {
             return;
         };
         if let Err(err) = review::save(None, id, &panel.diff.review) {
@@ -1166,44 +1165,55 @@ impl Gerdr {
         self.repos_refresh();
     }
 
-    /// Read the diffs, log or stashes the panel wants, off the event loop,
-    /// unless they are being read: each repository's diff on its own
-    /// thread.
-    fn repos_detail(&mut self) {
-        let page = self.repos_page();
+    /// What the panel's steps need of the shell, now.
+    fn repos_step_env(&mut self) -> Env {
         let (density, tree_share, cols, sheet_rows) = self.repos_env();
-        let Some(panel) = self.repos.panel.as_ref() else {
-            return;
-        };
-        let ctx = Ctx {
-            items: &self.repos.items,
-            batch: self.repos.batch.as_ref(),
-            page,
-            now: SystemTime::now(),
-            fetching: self.repo_jobs.fetches > 0,
-            same: &self.repos.same_branches,
-            top: &self.repos.top_branches,
+        Env {
+            page: self.repos_page(),
             density,
             tree_share,
             cols,
             sheet_rows,
-            background: &self.repos.background,
-        };
-        let wanted = panel.diffs_wanted(&ctx);
-        let key = panel
-            .detail_wanted(&ctx)
-            .filter(|key| self.repos.reading.as_ref() != Some(key));
+            now: SystemTime::now(),
+            fetching: self.repo_jobs.fetches > 0,
+            reads: self.repos_sender().is_some(),
+        }
+    }
+
+    /// Run what a step of the panel asked for, in order; what the panel
+    /// asked to be done last is handed back.
+    fn run_repo_effects(&mut self, effects: Vec<RepoEffect>) -> Option<Outcome> {
+        let mut outcome = None;
+        for effect in effects {
+            match effect {
+                RepoEffect::ReadDiffs(wanted) => self.repos_read_diffs(wanted),
+                RepoEffect::ReadDetail(key) => self.repos_read_detail(key),
+                RepoEffect::SaveReview => self.repos_save_review(),
+                RepoEffect::SaveFolds => self.repos_save_folds(),
+                RepoEffect::Drags { rows, editor } => {
+                    self.ui.mouse.repos_rows_drag = rows;
+                    self.ui.mouse.repos_editor_drag = editor;
+                }
+                RepoEffect::Do(asked) => outcome = Some(asked),
+            }
+        }
+        outcome
+    }
+
+    /// Read the diffs, log or stashes the panel wants, off the event loop,
+    /// unless they are being read.
+    fn repos_detail(&mut self) {
+        let env = self.repos_step_env();
+        let effects = self.repos.reads(&env);
+        self.run_repo_effects(effects);
+    }
+
+    /// Read `wanted`, each repository's diff on its own thread.
+    fn repos_read_diffs(&mut self, wanted: Vec<(DiffWanted, Ticket)>) {
         let Some(tx) = self.repos_sender() else {
             return;
         };
-        for (root, changes, head, last) in wanted {
-            if let Some(panel) = self.repos.panel.as_mut() {
-                panel.diff.asked(&root);
-            }
-            // One read at a time per repository: the next once it is in.
-            let Some(ticket) = self.repos.diff_reads.want(&root) else {
-                continue;
-            };
+        for ((root, changes, head, last), ticket) in wanted {
             diff_read::spawn(tx.clone(), move || {
                 // Taken before the diff is read: a change during it reads
                 // again next.
@@ -1219,10 +1229,13 @@ impl Gerdr {
                 RepoEvent::Diffs { root, ticket, got }
             });
         }
-        let Some(key) = key else {
+    }
+
+    /// Read the log or stashes `key` is for, on its own thread.
+    fn repos_read_detail(&mut self, key: DetailKey) {
+        let Some(tx) = self.repos_sender() else {
             return;
         };
-        self.repos.reading = Some(key.clone());
         std::thread::spawn(move || {
             let (text, oids) = match key.tab {
                 DetailTab::Diff => (String::new(), Vec::new()),
@@ -1251,36 +1264,9 @@ impl Gerdr {
             Shown::None => return None,
             _ => return self.worktree_diff_key(mods, sym, typed),
         }
-        let page = self.repos_page();
-        let (density, tree_share, cols, sheet_rows) = self.repos_env();
-        let Repos {
-            panel,
-            batch,
-            items,
-            same_branches,
-            top_branches,
-            background,
-            ..
-        } = &mut self.repos;
-        let ctx = Ctx {
-            items,
-            batch: batch.as_ref(),
-            page,
-            now: SystemTime::now(),
-            fetching: self.repo_jobs.fetches > 0,
-            same: same_branches,
-            top: top_branches,
-            density,
-            tree_share,
-            cols,
-            sheet_rows,
-            background,
-        };
-        let outcome = panel.as_mut()?.key(mods, sym, typed, &ctx);
-        self.repos_detail();
-        self.repos_save_review();
-        self.repos_save_folds();
-        outcome
+        let env = self.repos_step_env();
+        let effects = self.repos.key(&env, mods, sym, typed);
+        self.run_repo_effects(effects)
     }
 
     /// A left click while the panel is open: outside it closes it. On the
@@ -1367,66 +1353,14 @@ impl Gerdr {
             }
         }
         let count = self.ui.mouse.press_count.max(1);
-        let page = self.repos_page();
-        let (density, tree_share, cols, sheet_rows) = self.repos_env();
-        let Repos {
-            panel,
-            batch,
-            items,
-            same_branches,
-            top_branches,
-            background,
-            ..
-        } = &mut self.repos;
-        let ctx = Ctx {
-            items,
-            batch: batch.as_ref(),
-            page,
-            now: SystemTime::now(),
-            fetching: self.repo_jobs.fetches > 0,
-            same: same_branches,
-            top: top_branches,
-            density,
-            tree_share,
-            cols,
-            sheet_rows,
-            background,
+        let env = self.repos_step_env();
+        let click = crate::git::worktrees::diff::DiffClick {
+            double,
+            shift,
+            ctrl,
         };
-        let (mut drags, mut editor_drag) = (false, false);
-        let outcome = panel.as_mut().and_then(|p| {
-            if let (ReposHit::DiffRow(i), true) = (hit, ctrl) {
-                return p.goto_detail_row(i, &ctx);
-            }
-            // On the comment being written, the caret goes there.
-            if let ReposHit::DiffRow(i) = hit
-                && p.press_editor(i, shift, count, &ctx)
-            {
-                editor_drag = count == 1;
-                return None;
-            }
-            if let (ReposHit::DiffRow(i), true, false) = (hit, shift, double) {
-                p.extend_detail_row(i, &ctx);
-                drags = p.drags_rows(&ctx);
-                return None;
-            }
-            let outcome = p.click(hit, &ctx);
-            drags = matches!(hit, ReposHit::DiffRow(_)) && !double && p.drags_rows(&ctx);
-            match hit {
-                ReposHit::Line(i) if double && p.is_file_line(i, &ctx) => {
-                    p.press(ReposButton::OpenInZed, &ctx)
-                }
-                ReposHit::DiffRow(i) if double => p.open_detail_row(i, &ctx),
-                _ => outcome,
-            }
-        });
-        // Held, the press drags the cursor's range on, or the selection of
-        // the comment being written.
-        self.ui.mouse.repos_rows_drag = drags;
-        self.ui.mouse.repos_editor_drag = editor_drag;
-        self.repos_detail();
-        self.repos_save_review();
-        self.repos_save_folds();
-        if let Some(outcome) = outcome {
+        let effects = self.repos.hit(&env, hit, click, count);
+        if let Some(outcome) = self.run_repo_effects(effects) {
             self.apply_repos(outcome);
         }
     }
@@ -1497,36 +1431,9 @@ impl Gerdr {
             Shown::None => return,
             _ => return self.worktree_diff_press(button),
         }
-        let page = self.repos_page();
-        let (density, tree_share, cols, sheet_rows) = self.repos_env();
-        let Repos {
-            panel,
-            batch,
-            items,
-            same_branches,
-            top_branches,
-            background,
-            ..
-        } = &mut self.repos;
-        let ctx = Ctx {
-            items,
-            batch: batch.as_ref(),
-            page,
-            now: SystemTime::now(),
-            fetching: self.repo_jobs.fetches > 0,
-            same: same_branches,
-            top: top_branches,
-            density,
-            tree_share,
-            cols,
-            sheet_rows,
-            background,
-        };
-        let outcome = panel.as_mut().and_then(|p| p.press(button, &ctx));
-        self.repos_detail();
-        self.repos_save_review();
-        self.repos_save_folds();
-        if let Some(outcome) = outcome {
+        let env = self.repos_step_env();
+        let effects = self.repos.press(&env, button);
+        if let Some(outcome) = self.run_repo_effects(effects) {
             self.apply_repos(outcome);
         }
     }
