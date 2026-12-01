@@ -342,18 +342,6 @@ impl Gerdr {
         }
     }
 
-    /// Unfold the feature tab's repositories or fold them, reading again
-    /// what they can offer when they unfold.
-    pub(super) fn toggle_feature_repos(&mut self) {
-        let Some(panel) = self.features.panel.as_mut() else {
-            return;
-        };
-        panel.toggle_repos();
-        if panel.expanded {
-            self.find_repo_sources();
-        }
-    }
-
     /// Mark feature `slug`'s current stage done, as its page's Ctrl+Enter
     /// does: a file approved, a stage bound to its output read first.
     pub(crate) fn tick_current(&mut self, project: &str, slug: &str) {

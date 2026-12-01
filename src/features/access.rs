@@ -321,19 +321,6 @@ impl Features {
         Some(plans.entry(repo.to_owned()).or_insert(default))
     }
 
-    /// Row `row` of the Ship page takes the keyboard, and is what a click
-    /// on it acts on.
-    pub(crate) fn ship_row_at(&mut self, feature: &Feature, row: usize) -> Option<ShipRow> {
-        let key = (feature.project.clone(), feature.slug.clone());
-        let probe = (self.probes.get(&key)).and_then(|p| p.last.as_ref());
-        let at = ship_rows(feature, probe).get(row).cloned()?;
-        if let Some(panel) = self.panel.as_mut() {
-            panel.focus = TabArea::Findings;
-            panel.finding = row;
-        }
-        Some(at)
-    }
-
     /// The cards of the review stage's page in the panel (AI review's, Plan
     /// review's), with what `visit` makes of them and the panel's selection.
     pub(crate) fn with_review_cards<R>(
