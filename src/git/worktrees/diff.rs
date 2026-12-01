@@ -2390,34 +2390,66 @@ fn save_worktree_reviews(
     }
 }
 
+/// The diff on show, which the repositories panel's keys, clicks and
+/// views act on: a worktree's diff over the panel, else the panel, else a
+/// file's tab's review, else a feature's code review on its page.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Shown {
+    Worktree,
+    Panel,
+    ReviewTab,
+    Inline,
+    None,
+}
+
+impl Shown {
+    /// Which of those open shows: the first of them in that order.
+    pub(crate) fn of(worktree: bool, panel: bool, review_tab: bool, inline: bool) -> Shown {
+        match (worktree, panel, review_tab, inline) {
+            (true, ..) => Shown::Worktree,
+            (_, true, ..) => Shown::Panel,
+            (_, _, true, _) => Shown::ReviewTab,
+            (.., true) => Shown::Inline,
+            _ => Shown::None,
+        }
+    }
+
+    /// Whether it is a `WorktreeDiff` (see `Gerdr::wd`).
+    pub(crate) fn is_wd(self) -> bool {
+        matches!(self, Shown::Worktree | Shown::ReviewTab | Shown::Inline)
+    }
+}
+
 impl crate::Gerdr {
-    /// The diff on show: the keys, clicks and views of the panel act on
-    /// it.
+    /// Which diff is on show (see `Shown`).
+    pub(crate) fn diff_shown(&self) -> Shown {
+        Shown::of(
+            self.repos.worktree.is_some(),
+            self.repos.panel.is_some(),
+            self.review_tab().is_some(),
+            self.inline_wd().is_some(),
+        )
+    }
+
+    /// The diff on show, when it is a worktree's diff, a file's tab's
+    /// review or a feature's code review.
     pub(crate) fn wd(&self) -> Option<&WorktreeDiff> {
-        if let Some(wd) = &self.repos.worktree {
-            return Some(wd);
-        }
-        if self.repos.panel.is_some() {
-            return None;
-        }
-        match self.review_tab() {
-            Some(tab) => Some(&tab.wd),
-            None => self.inline_wd(),
+        match self.diff_shown() {
+            Shown::Worktree => self.repos.worktree.as_ref(),
+            Shown::ReviewTab => Some(&self.review_tab()?.wd),
+            Shown::Inline => self.inline_wd(),
+            Shown::Panel | Shown::None => None,
         }
     }
 
     /// `wd`, to change.
     pub(crate) fn wd_mut(&mut self) -> Option<&mut WorktreeDiff> {
-        if self.repos.worktree.is_some() {
-            return self.repos.worktree.as_mut();
+        match self.diff_shown() {
+            Shown::Worktree => self.repos.worktree.as_mut(),
+            Shown::ReviewTab => Some(&mut self.review_tab_mut()?.wd),
+            Shown::Inline => self.inline_wd_mut(),
+            Shown::Panel | Shown::None => None,
         }
-        if self.repos.panel.is_some() {
-            return None;
-        }
-        if self.review_tab().is_some() {
-            return Some(&mut self.review_tab_mut()?.wd);
-        }
-        self.inline_wd_mut()
     }
 
     /// What the worktree diff's views and keys need of the chrome.
@@ -2656,10 +2688,11 @@ impl crate::Gerdr {
     /// What the worktree's diff shows, while open: the panel with the
     /// diff alone across it.
     pub(crate) fn worktree_diff_view(&self) -> Option<crate::chrome::ReposView> {
-        if let Some(wd) = &self.repos.worktree {
-            return Some(wd.repos_view(self.worktree_env()));
+        match self.diff_shown() {
+            Shown::Worktree => Some(self.repos.worktree.as_ref()?.repos_view(self.worktree_env())),
+            Shown::Panel => None,
+            Shown::ReviewTab | Shown::Inline | Shown::None => self.doc_tab_view(),
         }
-        self.repos.panel.is_none().then(|| self.doc_tab_view())?
     }
 
     /// What a key or click on the worktree's diff asked for, as the
@@ -3013,6 +3046,18 @@ impl crate::Gerdr {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+
+    /// A worktree's diff shows over the panel, the panel over a file's tab
+    /// or a feature's page, and a file's tab's review before the page's.
+    #[test]
+    fn shown_takes_the_first_open_in_order() {
+        assert_eq!(Shown::of(true, true, true, true), Shown::Worktree);
+        assert_eq!(Shown::of(false, true, true, true), Shown::Panel);
+        assert_eq!(Shown::of(false, false, true, true), Shown::ReviewTab);
+        assert_eq!(Shown::of(false, false, false, true), Shown::Inline);
+        assert_eq!(Shown::of(false, false, false, false), Shown::None);
+        assert!(Shown::Inline.is_wd() && !Shown::Panel.is_wd() && !Shown::None.is_wd());
+    }
     use crate::{
         chrome::{DetailRow, ReposButton},
         git::Change,
