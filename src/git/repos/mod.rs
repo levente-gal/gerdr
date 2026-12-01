@@ -64,6 +64,7 @@ pub(crate) mod batches;
 pub(crate) mod diff_edit;
 pub(crate) mod file_tree;
 pub(crate) mod review;
+pub(crate) mod steps;
 
 use std::{
     cmp::Reverse,
@@ -6345,6 +6346,30 @@ mod tests {
         }
     }
 
+    /// What the steps get of the shell: as `ctx()` has it, with reads.
+    fn env() -> steps::Env {
+        steps::Env {
+            page: (20, 20),
+            density: Density::Comfortable,
+            tree_share: crate::chrome::REPOS_TREE_SHARE,
+            cols: 40,
+            sheet_rows: 12,
+            now: UNIX_EPOCH + Duration::from_secs(NOW),
+            fetching: false,
+            reads: true,
+        }
+    }
+
+    /// The panel open on `items()`.
+    fn open_repos() -> Repos {
+        let items = items();
+        Repos {
+            panel: Some(Panel::new(&items)),
+            items,
+            ..Repos::default()
+        }
+    }
+
     fn mods(ctrl: bool, shift: bool, alt: bool) -> ModifiersState {
         ModifiersState {
             ctrl,
@@ -11602,5 +11627,100 @@ mod tests {
         assert!(panel.diff.search.is_none());
         panel.click(ReposHit::Search(SearchPart::Open), &ctx);
         assert!(panel.search_has_keys());
+    }
+
+    #[test]
+    fn a_step_without_the_panel_asks_for_nothing() {
+        use crate::git::worktrees::diff::DiffClick;
+        use steps::RepoEffect;
+        let mut repos = Repos::default();
+        let esc = Keysym::Escape;
+        assert_eq!(repos.key(&env(), &none(), esc, esc), []);
+        assert_eq!(repos.press(&env(), ReposButton::Close), []);
+        // A press lets go of any drag it held.
+        let no_drag = RepoEffect::Drags {
+            rows: false,
+            editor: false,
+        };
+        let hit = repos.hit(&env(), ReposHit::Line(0), DiffClick::default(), 1);
+        assert_eq!(hit, [no_drag]);
+    }
+
+    #[test]
+    fn a_step_reads_what_the_panel_wants_once_then_saves_then_hands_back_the_outcome() {
+        use steps::RepoEffect;
+        let mut repos = open_repos();
+        let esc = Keysym::Escape;
+        let effects = repos.key(&env(), &none(), esc, esc);
+        // Every repository with changes is read, each with its ticket.
+        let [RepoEffect::ReadDiffs(diffs), RepoEffect::SaveFolds, RepoEffect::Do(Outcome::Close)] =
+            &effects[..]
+        else {
+            panic!("{effects:?}");
+        };
+        let roots: Vec<&PathBuf> = diffs.iter().map(|((root, ..), _)| root).collect();
+        assert_eq!(roots, [&root("gerdr"), &root("zed")]);
+        // Asked once: while they are read, the next step reads none again.
+        let effects = repos.press(&env(), ReposButton::Close);
+        assert_eq!(
+            effects,
+            [RepoEffect::SaveFolds, RepoEffect::Do(Outcome::Close)]
+        );
+    }
+
+    #[test]
+    fn a_step_reads_nothing_without_the_shells_channel() {
+        use steps::RepoEffect;
+        let mut repos = open_repos();
+        let env = steps::Env {
+            reads: false,
+            ..env()
+        };
+        let effects = repos.press(&env, ReposButton::Close);
+        assert_eq!(
+            effects,
+            [RepoEffect::SaveFolds, RepoEffect::Do(Outcome::Close)]
+        );
+        // Not marked read: with the channel, they are read.
+        let effects = repos.reads(&self::env());
+        assert!(matches!(effects[..], [RepoEffect::ReadDiffs(_)]), "{effects:?}");
+    }
+
+    #[test]
+    fn a_changed_review_is_saved_once() {
+        use steps::RepoEffect;
+        let mut repos = open_repos();
+        repos.reads(&env());
+        repos.panel.as_mut().unwrap().diff.review_dirty = true;
+        let effects = repos.press(&env(), ReposButton::Close);
+        assert_eq!(
+            effects,
+            [
+                RepoEffect::SaveReview,
+                RepoEffect::SaveFolds,
+                RepoEffect::Do(Outcome::Close)
+            ]
+        );
+        assert!(!repos.panel.as_ref().unwrap().diff.review_dirty);
+        let effects = repos.press(&env(), ReposButton::Close);
+        assert!(!effects.contains(&RepoEffect::SaveReview));
+    }
+
+    #[test]
+    fn a_log_being_read_is_not_read_again() {
+        use steps::RepoEffect;
+        let mut repos = open_repos();
+        repos.reads(&env());
+        let tab = ReposHit::DetailTab(DetailTab::Log);
+        let click = crate::git::worktrees::diff::DiffClick::default();
+        let effects = repos.hit(&env(), tab, click, 1);
+        let key = effects.iter().find_map(|e| match e {
+            RepoEffect::ReadDetail(key) => Some(key.clone()),
+            _ => None,
+        });
+        let key = key.unwrap_or_else(|| panic!("{effects:?}"));
+        assert_eq!(key.tab, DetailTab::Log);
+        assert_eq!(repos.reading.as_ref(), Some(&key));
+        assert_eq!(repos.reads(&env()), []);
     }
 }
