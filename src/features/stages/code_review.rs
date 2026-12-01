@@ -1806,12 +1806,23 @@ impl Gerdr {
             return;
         };
         let (project, slug) = (fe.project.clone(), fe.slug.clone());
-        // Decided, the cursor goes on to what is left to decide.
+        // Decided, the cursor goes on to what is left to decide; refused,
+        // it stays.
         let next = (!matches!(decision, Decision::Reopen))
             .then(|| self.wd()?.diff.next_undecided(&id))
             .flatten();
+        let finding = |g: &Self| {
+            g.feature(&project, &slug)?
+                .review
+                .as_ref()?
+                .finding(&id)
+                .cloned()
+        };
+        let before = finding(self);
         self.decide_finding(&project, &slug, &id, decision);
-        if let Some(fe) = self.wd_mut().and_then(|wd| wd.feature_mut()) {
+        if finding(self) != before
+            && let Some(fe) = self.wd_mut().and_then(|wd| wd.feature_mut())
+        {
             fe.focus = next;
         }
         self.feature_findings_changed(&project, &slug);
