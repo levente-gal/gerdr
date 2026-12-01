@@ -44,14 +44,14 @@ impl Gerdr {
         if self.project.as_deref() == Some(home) {
             return self.open_feature(home, slug);
         }
-        self.ui.overlays.feature_tab.pending = Some((home.to_owned(), slug.to_owned()));
+        self.ui.overlays.feature_tab.wait_for_project(home, slug);
         self.switch_project(home);
     }
 
     /// Once project `id` was entered: the feature a linked project's row
     /// asked for, if it is that project's.
     pub fn open_pending_feature(&mut self, id: &str) {
-        if let Some((home, slug)) = self.ui.overlays.feature_tab.pending.take()
+        if let Some((home, slug)) = self.ui.overlays.feature_tab.take_pending()
             && home == id
         {
             self.open_feature(&home, &slug);
@@ -116,7 +116,7 @@ impl Gerdr {
                 .filter(|p| same(p))
         {
             panel.unpick();
-            panel.keys = false;
+            panel.hide_keys();
         }
         self.sync_feature_page();
         // Showing its tab read the feature again, unless it showed already.
@@ -192,11 +192,8 @@ impl Gerdr {
         else {
             return;
         };
-        let on_it = |p: &&mut FeaturePanel| p.project == project && p.slug == slug;
-        if let Some(panel) = self.ui.overlays.feature_tab.panel.as_mut().filter(on_it) {
-            panel.focus = TabArea::Stages;
-            panel.keys = false;
-            panel.pick(&feature, stage);
+        if let Some(panel) = self.ui.overlays.feature_tab.on_mut(project, slug) {
+            panel.show_stage(&feature, stage);
         }
         self.sync_feature_page();
         if testing {
@@ -258,7 +255,7 @@ impl Gerdr {
             }
             Some(keys::PreKey::Rail) => {
                 if let Some(panel) = self.ui.overlays.feature_tab.panel.as_mut() {
-                    panel.rail_keys = false;
+                    panel.keys_to_review();
                 }
                 return None;
             }
@@ -328,7 +325,7 @@ impl Gerdr {
         };
         let col = TabColumn::Page;
         if let Some(panel) = self.ui.overlays.feature_tab.panel.as_mut() {
-            panel.scroll[col as usize].apply(motion, Instant::now(), tab_bounds(&layout, col));
+            panel.scroll_by(col, motion, tab_bounds(&layout, col));
         }
     }
 
@@ -347,9 +344,7 @@ impl Gerdr {
             return;
         };
         let by = (place.size.h - PAGE_KEEP).max(place.size.h / 2) as f64;
-        let scroll = &mut panel.scroll[col as usize];
-        let to = scroll.pos() + sign * by;
-        scroll.glide_to(to, Instant::now(), tab_bounds(&layout, col));
+        panel.glide_by(col, sign * by, tab_bounds(&layout, col));
     }
 
     /// Scroll the feature tab's repositories' column to show the one with
@@ -361,12 +356,7 @@ impl Gerdr {
         let Some(panel) = self.ui.overlays.feature_tab.panel.as_mut() else {
             return;
         };
-        let scroll = &mut panel.scroll[TabColumn::Repos as usize];
-        if let Some(to) = layout.reveal_repo(view.repo, scroll.pos())
-            && to != scroll.pos()
-        {
-            scroll.jump(to);
-        }
+        panel.reveal(TabColumn::Repos, |pos| layout.reveal_repo(view.repo, pos));
     }
 
     /// Scroll the feature tab's page to show the finding with the keyboard,
@@ -378,12 +368,8 @@ impl Gerdr {
         let Some(panel) = self.ui.overlays.feature_tab.panel.as_mut() else {
             return;
         };
-        let scroll = &mut panel.scroll[TabColumn::Page as usize];
-        if let Some(to) = layout.reveal_finding(panel.finding, scroll.pos())
-            && to != scroll.pos()
-        {
-            scroll.jump(to);
-        }
+        let at = panel.finding;
+        panel.reveal(TabColumn::Page, |pos| layout.reveal_finding(at, pos));
     }
 
     /// Mark feature `slug`'s current stage done, as its page's Ctrl+Enter
@@ -601,7 +587,7 @@ impl Gerdr {
             }
             PanelOutcome::NoteDiscard => {
                 if let Some(panel) = self.ui.overlays.feature_tab.panel.as_mut() {
-                    panel.note = None;
+                    panel.drop_note();
                 }
             }
             PanelOutcome::ReviewInPlan => self.review_in_plan(&project, &slug),

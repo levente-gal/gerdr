@@ -12,7 +12,7 @@ use std::time::Instant;
 
 use crate::{
     Gerdr, chrome,
-    chrome::{FeatureTabHit, TabArea, TabColumn, TextPick, TextSpot},
+    chrome::{FeatureTabHit, TabColumn, TextPick, TextSpot},
     panes::scrollback::Grain,
     ui::key_table::{self, Binding},
     ui::pointer::{Grab, Owner},
@@ -240,16 +240,14 @@ impl Gerdr {
         let Some(panel) = self.ui.overlays.feature_tab.panel.as_mut() else {
             return;
         };
-        let had = panel.pick.take();
-        let Some((at, text)) = spot else {
-            panel.pick_by = None;
-            if had.is_some() {
+        let on_text = spot.is_some();
+        let had = panel.press_text(spot, shift, count);
+        if !on_text {
+            if had {
                 self.sync_feature_page();
             }
             return;
-        };
-        let (pick, by) = press_pick(had, panel.pick_by, (at, text), shift, count);
-        (panel.pick, panel.pick_by) = (Some(pick), Some(by));
+        }
         self.ui.mouse.grab = Some(Grab::Text(Owner::PageText(None)));
         self.sync_feature_page();
     }
@@ -275,11 +273,7 @@ impl Gerdr {
         let Some(panel) = self.ui.overlays.feature_tab.panel.as_mut() else {
             return;
         };
-        if let Some(pick) = panel.pick.as_mut()
-            && let Some(by) = panel.pick_by
-        {
-            drag_pick(pick, by, spot, said);
-        }
+        panel.drag_text(spot, said);
         self.sync_feature_page();
     }
 
@@ -312,10 +306,8 @@ impl Gerdr {
             return false;
         };
         if by != 0 {
-            let scroll = &mut panel.scroll[col];
-            let to = (scroll.pos() + (by * i64::from(chrome::body_line())) as f64).clamp(0.0, room);
-            if to != scroll.pos() {
-                scroll.jump(to);
+            let px = (by * i64::from(chrome::body_line())) as f64;
+            if panel.reveal(TabColumn::Page, |pos| Some((pos + px).clamp(0.0, room))) {
                 self.drag_page_text(self.ui.mouse.pos);
             }
         }
@@ -370,7 +362,7 @@ impl Gerdr {
             && let Some(panel) = self.ui.overlays.feature_tab.panel.as_mut()
         {
             // Its page changed under it.
-            panel.pick = None;
+            panel.unpick_text();
         }
         let ctx = PickCtx {
             picked: picked.is_some(),
@@ -387,7 +379,7 @@ impl Gerdr {
             }
             Some(PickKey::Unselect) => {
                 if let Some(panel) = self.ui.overlays.feature_tab.panel.as_mut() {
-                    panel.pick = None;
+                    panel.unpick_text();
                 }
                 self.sync_feature_page();
                 return true;
@@ -445,14 +437,7 @@ impl Gerdr {
         let Some(panel) = self.ui.overlays.feature_tab.panel.as_mut() else {
             return true;
         };
-        let search = panel.search.get_or_insert_with(Default::default);
-        search.query.set(&query);
-        (search.typing, search.whole, search.at) = (false, whole, None);
-        panel.pick = None;
-        panel.focus = TabArea::Findings;
-        if let Some(card) = card {
-            panel.finding = card;
-        }
+        panel.search_for(&query, whole, card);
         self.settle_criteria(false);
         self.sync_feature_page();
         // Where it is now that the search shows it: the place it was
@@ -465,10 +450,8 @@ impl Gerdr {
                 && m.range.start == spot.ch
                 && layout.line_text(m.line).map(str::to_owned) == said
         });
-        if let Some(panel) = self.ui.overlays.feature_tab.panel.as_mut()
-            && let Some(search) = panel.search.as_mut()
-        {
-            search.at = here;
+        if let Some(panel) = self.ui.overlays.feature_tab.panel.as_mut() {
+            panel.search_at(here);
         }
         let from = match here {
             Some(_) => crate::features::stages::manual_test::MatchFrom::Here,

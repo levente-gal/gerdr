@@ -638,7 +638,7 @@ impl Gerdr {
             self.after_ship(project, slug);
         }
         if let Some(text) = failed {
-            self.ui.overlays.feature_tab.just_closed = None;
+            self.ui.overlays.feature_tab.forget_just_closed();
             return self.ship_failed(project, slug, format!("\u{201c}{title}\u{201d}: {text}"));
         }
         let text = format!("Pushed {} for \u{201c}{title}\u{201d}", went.join(", "));

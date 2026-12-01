@@ -985,11 +985,8 @@ impl Gerdr {
     fn strip_keys_page(&mut self, target: &Target) {
         self.drop_criteria_keys();
         self.open_feature_at(&target.project, &target.slug, Stage::ManualTest);
-        if let Some(panel) = self.ui.overlays.feature_tab.panel.as_mut()
-            && panel.project == target.project
-            && panel.slug == target.slug
-        {
-            panel.keys = true;
+        if let Some(panel) = (self.ui.overlays.feature_tab).on_mut(&target.project, &target.slug) {
+            panel.show_keys();
         }
     }
 

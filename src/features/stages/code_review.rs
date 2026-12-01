@@ -1333,18 +1333,14 @@ impl Gerdr {
         let Some(feature) = self.feature(project, slug).cloned() else {
             return false;
         };
-        let Some(panel) = (self.ui.overlays.feature_tab.panel.as_mut())
-            .filter(|panel| panel.project == project && panel.slug == slug)
-        else {
+        let Some(panel) = self.ui.overlays.feature_tab.on_mut(project, slug) else {
             return false;
         };
         match feature.current() == Some(Stage::CodeReview) {
             true => panel.unpick(),
             false => panel.pick(&feature, Stage::CodeReview),
         }
-        panel.keys = false;
-        panel.rail_keys = false;
-        panel.review_view = Some(crate::chrome::ReviewView::Code);
+        panel.show_review_view(crate::chrome::ReviewView::Code);
         self.sync_inline_review();
         let env = self.worktree_env();
         let Some(wd) = self.inline_wd_mut() else {
@@ -1429,13 +1425,7 @@ impl Gerdr {
     /// `inline_wd`, to change.
     pub(crate) fn inline_wd_mut(&mut self) -> Option<&mut WorktreeDiff> {
         self.inline_wd()?;
-        self.ui
-            .overlays
-            .feature_tab
-            .panel
-            .as_mut()?
-            .review
-            .as_deref_mut()
+        self.ui.overlays.feature_tab.panel.as_mut()?.review_mut()
     }
 
     /// Whether the diff the keys and clicks go to is the one on the page.
@@ -1455,12 +1445,13 @@ impl Gerdr {
         let wanted = review_page(panel, feature) && self.tab().is_some_and(crate::Tab::is_feature);
         let made = panel.review.is_some();
         if !wanted {
-            let panel = self.ui.overlays.feature_tab.panel.as_mut()?;
-            panel.review_shown = false;
             // The feature moved on: it starts anew if it comes back.
-            if !at_it {
-                panel.review = None;
-            }
+            self.ui
+                .overlays
+                .feature_tab
+                .panel
+                .as_mut()?
+                .review_hidden(at_it);
             return None;
         }
         if !made {
@@ -1469,7 +1460,7 @@ impl Gerdr {
             if let Some(fe) = wd.feature_mut() {
                 fe.inline = true;
             }
-            self.ui.overlays.feature_tab.panel.as_mut()?.review = Some(Box::new(wd));
+            self.ui.overlays.feature_tab.panel.as_mut()?.hold_review(wd);
         }
         // Laid out anew only as it comes to show, the tab's size changes or
         // the repositories unfold or fold: this runs every frame, and the
@@ -1479,13 +1470,16 @@ impl Gerdr {
         if !panel.review_shown || panel.review_area != Some(area) {
             let (_, layout) = self.feature_tab_parts()?;
             let panel = self.ui.overlays.feature_tab.panel.as_mut()?;
-            panel.review_rect = layout.review;
-            panel.review_area = Some(area);
+            panel.review_laid_out(layout.review, area);
         }
         let open = self.repos.is_open();
-        let panel = self.ui.overlays.feature_tab.panel.as_mut()?;
-        panel.focus = crate::chrome::TabArea::Stages;
-        let fresh = !std::mem::replace(&mut panel.review_shown, !open);
+        let fresh = self
+            .ui
+            .overlays
+            .feature_tab
+            .panel
+            .as_mut()?
+            .review_shows(open);
         let grouping = self.projects.repo_grouping;
         let workspace = self.active_workspace;
         let env = self.inline_env();
@@ -1517,9 +1511,7 @@ impl Gerdr {
     /// it.
     pub(crate) fn show_review_view(&mut self, view: crate::chrome::ReviewView) {
         if let Some(panel) = self.ui.overlays.feature_tab.panel.as_mut() {
-            panel.review_view = Some(view);
-            panel.keys = false;
-            panel.rail_keys = false;
+            panel.show_review_view(view);
         }
         self.refresh_pointer_focus();
     }
@@ -2064,8 +2056,7 @@ impl Gerdr {
             (wd.feature()).is_some_and(|fe| fe.project == project && fe.slug == slug)
         };
         let popup = self.repos.worktree.as_mut();
-        let page = (self.ui.overlays.feature_tab.panel.as_mut())
-            .and_then(|panel| panel.review.as_deref_mut());
+        let page = (self.ui.overlays.feature_tab.panel.as_mut()).and_then(|p| p.review_mut());
         let open = (popup.into_iter().chain(page)).filter_map(|wd| of(wd).then_some(wd));
         for wd in open {
             wd.diff.review.comments.retain(|c| c.flag.is_some());
@@ -2099,10 +2090,8 @@ impl Gerdr {
             });
             self.save_feature(project, slug);
         }
-        if let Some(panel) = (self.ui.overlays.feature_tab.panel.as_mut())
-            .filter(|panel| panel.project == project && panel.slug == slug)
-        {
-            panel.review_view = None;
+        if let Some(panel) = self.ui.overlays.feature_tab.on_mut(project, slug) {
+            panel.review_view_by_stand();
         }
         self.probe_feature(project, slug);
     }
