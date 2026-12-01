@@ -295,6 +295,8 @@ enum WtKey {
     Mode,
     /// The next file not viewed, or the one before.
     Unviewed(bool),
+    /// Read the worktree and Git status again.
+    Refresh,
     /// The diff's, said here as it is on this page: passed on to it.
     Diff,
 }
@@ -519,6 +521,14 @@ const KEYS: &[Binding<WorktreeDiff, WtKey>] = &[
         footer: true,
         f1: "copy the review comments for an AI agent",
     },
+    // As in the repositories panel. A commit doesn't change; a feature's
+    // review and a file under review leave it to the page under them.
+    Binding {
+        chord: "Ctrl+R",
+        does: |w| matches!(w.target(), Some(Target::Worktree(..))).then_some(WtKey::Refresh),
+        footer: false,
+        f1: "read the worktree's changes again",
+    },
 ];
 
 /// Esc, once the diff didn't take it (`WorktreeDiff::key`).
@@ -681,6 +691,8 @@ pub enum Done {
         root: PathBuf,
         paths: Vec<String>,
     },
+    /// A worktree's diff: read it and Git status again.
+    Refresh,
 }
 
 /// Read the changes of the worktree at `root` since it forked from
@@ -1825,6 +1837,7 @@ impl WorktreeDiff {
             }
             Some(WtKey::Mode) => return Some(Done::CycleMode),
             Some(WtKey::Unviewed(next)) => return self.jump_unviewed(next, env),
+            Some(WtKey::Refresh) => return Some(Done::Refresh),
             Some(WtKey::Diff) | None => {}
         }
         if !typing && let Some(done) = self.tree_key(mods, sym, env) {
@@ -2832,6 +2845,7 @@ impl crate::Gerdr {
                 None
             }
             Done::Close => Some(crate::git::repos::Outcome::Close),
+            Done::Refresh => Some(crate::git::repos::Outcome::Refresh),
             Done::Diff(outcome) => Some(crate::git::repos::from_diff(outcome)),
             Done::Approve => {
                 self.doc_approve();
@@ -3204,12 +3218,18 @@ pub(crate) mod tests {
         // Space checks nothing: there is nothing to check here.
         assert_eq!(key(&mut wd, none(), Keysym::Down), None);
         assert_eq!(key(&mut wd, none(), Keysym::space), None);
-        // Ctrl+R neither redoes (that is `U`) nor reaches the tab under it.
+        // Ctrl+R reads the worktree again (`U` redoes); a commit's diff, a
+        // file under review and a feature's review leave it be.
         let ctrl = ModifiersState {
             ctrl: true,
             ..none()
         };
-        assert_eq!(key(&mut wd, ctrl, Keysym::r), None);
+        assert_eq!(key(&mut wd, ctrl, Keysym::r), Some(Done::Refresh));
+        let fe = crate::features::stages::code_review::FeatureOf::default();
+        let feature = WorktreeDiff::of_feature(fe, PathBuf::from("/w"), 0, Review::default());
+        for mut other in [commit_of_two(), doc(), feature] {
+            assert_eq!(key(&mut other, ctrl, Keysym::r), None);
+        }
         // A comment on a line, then copied for an agent.
         key(&mut wd, none(), Keysym::Down);
         key(&mut wd, none(), Keysym::Down);
