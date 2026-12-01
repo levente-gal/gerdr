@@ -1,0 +1,231 @@
+//! What a ship run and a squash coming back decide, apart from `Gerdr`:
+//! the shell (`gerdr_ship`) saves, says and probes as the outcomes say.
+
+use super::*;
+
+/// The steps of a ship split as they run: the squash (its Squash steps,
+/// and the bases that wait for one), the rest through origin, and the
+/// repositories whose branch is pushed. A base merged already goes with
+/// the rest.
+pub(super) fn split_ship(actions: Vec<Action>) -> (Vec<Action>, Vec<Action>, Vec<String>) {
+    let squashing: Vec<String> = (actions.iter())
+        .filter_map(|a| match a {
+            Action::Squash { repo, .. } => Some(repo.clone()),
+            _ => None,
+        })
+        .collect();
+    let (squash, prs): (Vec<Action>, Vec<Action>) = actions.into_iter().partition(|a| match a {
+        Action::Squash { .. } => true,
+        Action::PushBase { repo, .. } => squashing.contains(repo),
+        _ => false,
+    });
+    let pushed = (prs.iter())
+        .filter_map(|a| match a {
+            Action::Push { repo } => Some(repo.clone()),
+            _ => None,
+        })
+        .collect();
+    (squash, prs, pushed)
+}
+
+/// What `Gerdr` says once a ship's steps through origin ran
+/// (`Feature::shipped`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Shipped {
+    /// It stopped: `why` is logged and kept as its problem.
+    Failed { why: String },
+    /// Only a base merged already went.
+    BasePushed { text: String },
+    /// Only a squash: it says so itself, once merged.
+    SquashOnly,
+    /// Pull requests opened or branches pushed; `done` when Ship ticked.
+    Opened { text: String, done: bool },
+}
+
+/// What `Gerdr` says once a squash ran (`Feature::squashed`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct SquashEnd {
+    /// What a commit hook changed, as toasts: a notice when only layout.
+    pub hooked: Vec<(String, bool)>,
+    /// Why it stopped, as logged.
+    pub failed: Option<String>,
+}
+
+impl Feature {
+    /// The steps of a ship through origin ran (`ran`, on the code whose
+    /// patch-id was `patch`), ending as `result`: what ran and the pull
+    /// requests are kept however it ended, and once all are open Ship is
+    /// done, unless a squash goes on (`squashing`).
+    pub(crate) fn shipped(
+        &mut self,
+        now: u64,
+        patch: Option<&str>,
+        squashing: bool,
+        pushed: Vec<String>,
+        ran: ship::Ran,
+        result: Result<Vec<Pr>, (String, Vec<Pr>)>,
+    ) -> Shipped {
+        // gerdr's own commits (renames, the team's record): the marks on the
+        // code before hold after.
+        let mut patch = patch.map(str::to_owned);
+        for (key, from, to) in &ran.renumbered {
+            self.log(
+                now,
+                format!("Renumbered {from} to {to} in {key}: the base has its number since"),
+            );
+        }
+        if ran.patch.is_some() || !ran.renumbered.is_empty() {
+            if let Some(key) = &ran.recorded {
+                self.log(
+                    now,
+                    format!("Its record for the team went on its branch in {key}"),
+                );
+            }
+            if let (Some(from), Some(to)) = (&patch, &ran.patch) {
+                self.move_marks(from, to);
+                patch = Some(to.clone());
+            }
+        }
+        // What ran is kept, however it ended.
+        let bases: Vec<String> = (ran.done.iter())
+            .filter(|d| d.step == ShipStep::PushBase)
+            .map(|d| d.repo.clone())
+            .collect();
+        for done in ran.done {
+            self.ship_ran(done);
+        }
+        let title = self.title.clone();
+        let (prs, failed) = match result {
+            Ok(prs) => (prs, None),
+            Err((why, prs)) => (prs, Some(why)),
+        };
+        let n = prs.len();
+        // Those it had open already, the push updated.
+        let updated = (prs.iter())
+            .filter(|pr| self.shipping.prs.contains(pr))
+            .count();
+        for pr in prs {
+            match self.shipping.prs.iter_mut().find(|p| p.repo == pr.repo) {
+                Some(old) => *old = pr,
+                None => self.shipping.prs.push(pr),
+            }
+        }
+        if let Some(why) = failed {
+            self.log(now, format!("Shipping stopped: {why}"));
+            self.shipping.problem = Some(feature::ShipProblem {
+                at: now,
+                why: why.clone(),
+            });
+            return Shipped::Failed { why };
+        }
+        if n == 0 && pushed.is_empty() && !bases.is_empty() {
+            let text = format!(
+                "Pushed the base of {} for \u{201c}{title}\u{201d}",
+                bases.join(", ")
+            );
+            self.log(now, text.clone());
+            return Shipped::BasePushed { text };
+        }
+        if n == 0 && pushed.is_empty() {
+            return Shipped::SquashOnly;
+        }
+        let text = match n {
+            0 => format!("Pushed {} for \u{201c}{title}\u{201d}", pushed.join(", ")),
+            _ => opened_text(&title, n - updated, updated),
+        };
+        // Those pushed before stay pushed.
+        for key in pushed {
+            if !self.shipping.pushed.contains(&key) {
+                self.shipping.pushed.push(key);
+            }
+        }
+        self.log(now, text.clone());
+        let done = !squashing && self.status == Status::Open && self.current() == Some(Stage::Ship);
+        if done {
+            self.tick(now, "gerdr", patch.as_deref());
+        }
+        Shipped::Opened { text, done }
+    }
+
+    /// The squash of its `squash` steps ran as `done`: all of it, done once
+    /// its branches read as merged, its bases to push marked; or it stopped
+    /// at a repository, those squashed before kept as merged.
+    pub(crate) fn squashed(
+        &mut self,
+        now: u64,
+        squash: &[Action],
+        done: ship::Squashed,
+    ) -> SquashEnd {
+        for (key, _) in &done.went {
+            self.log(now, format!("Squashed into the base of {key}"));
+        }
+        for (key, from, to) in &done.renumbered {
+            self.log(
+                now,
+                format!("Renumbered {from} to {to} in {key}: the base has its number since"),
+            );
+        }
+        // A commit hook changed what went in: said, as the squash then
+        // isn't what Verify and the reviews saw.
+        let title = self.title.clone();
+        let mut hooked = Vec::new();
+        for (key, h) in &done.hooked {
+            let text = hooked_text(key, h);
+            self.log(now, text.clone());
+            hooked.push((format!("\u{201c}{title}\u{201d}: {text}"), h.layout));
+        }
+        let Some((key, why)) = done.failed else {
+            self.shipping.squash_at = Some(now);
+            self.shipping.squash_repos = done.went.iter().map(|(key, _)| key.clone()).collect();
+            self.shipping.squash_shas = done.went.into_iter().collect();
+            self.shipping.push_base = (squash.iter())
+                .filter_map(|a| match a {
+                    Action::PushBase { repo, .. } => Some(repo.clone()),
+                    _ => None,
+                })
+                .collect();
+            return SquashEnd {
+                hooked,
+                failed: None,
+            };
+        };
+        // Those squashed stay so: shipping again pushes their bases, if
+        // ticked, and squashes the rest.
+        for (repo, sha) in done.went {
+            self.ship_ran(feature::ShipDone {
+                at: now,
+                repo,
+                step: ShipStep::Merge,
+                sha: Some(sha),
+                url: None,
+                undone: None,
+            });
+        }
+        let text = format!("Couldn't squash \u{201c}{title}\u{201d} into the base of {key}: {why}");
+        self.log(now, text.clone());
+        self.shipping.problem = Some(feature::ShipProblem {
+            at: now,
+            why: format!("Couldn't squash into the base of {key}: {why}"),
+        });
+        SquashEnd {
+            hooked,
+            failed: Some(text),
+        }
+    }
+}
+
+pub(super) fn hooked_text(key: &str, hooked: &ship::Hooked) -> String {
+    let n = match hooked.files.len() {
+        1 => "1 file".to_owned(),
+        n => format!("{n} files"),
+    };
+    match hooked.layout {
+        true => format!(
+            "A commit hook reformatted {n} of the squash into {key}: only spacing, line breaks, commas and semicolons"
+        ),
+        false => format!(
+            "A commit hook changed {n} of the squash into {key} beyond layout: what went in isn't what was checked; look at {}",
+            hooked.files.first().map_or("", String::as_str)
+        ),
+    }
+}

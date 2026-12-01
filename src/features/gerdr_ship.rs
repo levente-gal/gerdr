@@ -318,25 +318,7 @@ impl Gerdr {
                 "\u{201c}{title}\u{201d} is busy; try again once it is done"
             ));
         }
-        // A base waits for its squash; one merged already goes with the rest.
-        let squashing: Vec<String> = (actions.iter())
-            .filter_map(|a| match a {
-                Action::Squash { repo, .. } => Some(repo.clone()),
-                _ => None,
-            })
-            .collect();
-        let (squash, prs): (Vec<Action>, Vec<Action>) =
-            actions.into_iter().partition(|a| match a {
-                Action::Squash { .. } => true,
-                Action::PushBase { repo, .. } => squashing.contains(repo),
-                _ => false,
-            });
-        let pushed: Vec<String> = (prs.iter())
-            .filter_map(|a| match a {
-                Action::Push { repo } => Some(repo.clone()),
-                _ => None,
-            })
-            .collect();
+        let (squash, prs, pushed) = split_ship(actions);
         self.settle_ship_plan(project, slug);
         // Shipping again: what stopped it last time is past.
         self.set_ship_problem(project, slug, None);
@@ -450,68 +432,19 @@ impl Gerdr {
         let Some(feature) = self.feature_mut(project, slug) else {
             return;
         };
-        let title = feature.title.clone();
-        let now = feature::now();
-        for (key, _) in &done.went {
-            feature.log(now, format!("Squashed into the base of {key}"));
-        }
-        for (key, from, to) in &done.renumbered {
-            let text = format!("Renumbered {from} to {to} in {key}: the base has its number since");
-            feature.log(now, text);
-        }
-        // A commit hook changed what went in: said, as the squash then
-        // isn't what Verify and the reviews saw.
-        let hooked: Vec<(String, bool)> = (done.hooked.iter())
-            .map(|(key, h)| (hooked_text(key, h), h.layout))
-            .collect();
-        for (text, _) in &hooked {
-            feature.log(now, text.clone());
-        }
+        let SquashEnd { hooked, failed } = feature.squashed(feature::now(), squash, done);
         for (text, layout) in hooked {
-            let text = format!("\u{201c}{title}\u{201d}: {text}");
             match layout {
                 true => self.show_notice(text),
                 false => self.show_warning(text),
             }
         }
-        let Some(feature) = self.feature_mut(project, slug) else {
-            return;
-        };
-        let Some((key, why)) = done.failed else {
-            feature.shipping.squash_at = Some(now);
-            feature.shipping.squash_repos = done.went.iter().map(|(key, _)| key.clone()).collect();
-            feature.shipping.squash_shas = done.went.into_iter().collect();
-            feature.shipping.push_base = (squash.iter())
-                .filter_map(|a| match a {
-                    Action::PushBase { repo, .. } => Some(repo.clone()),
-                    _ => None,
-                })
-                .collect();
-            self.save_feature(project, slug);
-            return self.probe_feature(project, slug);
-        };
-        // Those squashed stay so: shipping again pushes their bases, if
-        // ticked, and squashes the rest.
-        for (repo, sha) in done.went {
-            feature.ship_ran(feature::ShipDone {
-                at: now,
-                repo,
-                step: ShipStep::Merge,
-                sha: Some(sha),
-                url: None,
-                undone: None,
-            });
-        }
-        let text = format!("Couldn't squash \u{201c}{title}\u{201d} into the base of {key}: {why}");
-        feature.log(now, text.clone());
-        feature.shipping.problem = Some(feature::ShipProblem {
-            at: now,
-            why: format!("Couldn't squash into the base of {key}: {why}"),
-        });
         self.save_feature(project, slug);
-        self.keep_squash_draft(project, slug, "", message);
-        tracing::warn!("shipping feature {project}/{slug}: {text}");
-        self.ship_failed(project, slug, text);
+        if let Some(text) = failed {
+            self.keep_squash_draft(project, slug, "", message);
+            tracing::warn!("shipping feature {project}/{slug}: {text}");
+            self.ship_failed(project, slug, text);
+        }
         self.probe_feature(project, slug);
     }
 
@@ -632,119 +565,33 @@ impl Gerdr {
         ran: ship::Ran,
         result: Result<Vec<Pr>, (String, Vec<Pr>)>,
     ) {
-        // gerdr's own commits (renames, the team's record): the marks on the
-        // code before hold after.
-        let mut patch = patch.map(str::to_owned);
-        if let Some(feature) = self.feature_mut(project, slug)
-            && (ran.patch.is_some() || !ran.renumbered.is_empty())
-        {
-            let now = feature::now();
-            for (key, from, to) in &ran.renumbered {
-                let text =
-                    format!("Renumbered {from} to {to} in {key}: the base has its number since");
-                feature.log(now, text);
-            }
-            if let Some(key) = &ran.recorded {
-                feature.log(
-                    now,
-                    format!("Its record for the team went on its branch in {key}"),
-                );
-            }
-            if let (Some(from), Some(to)) = (&patch, &ran.patch) {
-                feature.move_marks(from, to);
-                patch = Some(to.clone());
-            }
-            self.save_feature(project, slug);
-        }
-        let patch = patch.as_deref();
-        let ran = ran.done;
-        // What ran is kept, however it ended.
-        if let Some(feature) = self.feature_mut(project, slug)
-            && !ran.is_empty()
-        {
-            for done in &ran {
-                feature.ship_ran(done.clone());
-            }
-            self.save_feature(project, slug);
-        }
-        let bases: Vec<String> = (ran.iter())
-            .filter(|d| d.step == ShipStep::PushBase)
-            .map(|d| d.repo.clone())
-            .collect();
-        if result.is_ok() && !squash.0.is_empty() {
-            self.start_squash(project, slug, squash);
-        }
+        let ok = result.is_ok();
         let Some(feature) = self.feature_mut(project, slug) else {
             return;
         };
         let title = feature.title.clone();
-        let now = feature::now();
-        let (prs, failed) = match result {
-            Ok(prs) => (prs, None),
-            Err((why, prs)) => (prs, Some(why)),
-        };
-        let n = prs.len();
-        // Those it had open already, the push updated.
-        let updated = prs
-            .iter()
-            .filter(|pr| feature.shipping.prs.contains(pr))
-            .count();
-        for pr in prs {
-            match feature.shipping.prs.iter_mut().find(|p| p.repo == pr.repo) {
-                Some(old) => *old = pr,
-                None => feature.shipping.prs.push(pr),
-            }
-        }
-        if let Some(why) = failed {
-            feature.log(now, format!("Shipping stopped: {why}"));
-            feature.shipping.problem = Some(feature::ShipProblem {
-                at: now,
-                why: why.clone(),
-            });
-            self.save_feature(project, slug);
-            tracing::warn!("shipping feature {project}/{slug}: {why}");
-            let text = format!("Couldn't ship \u{201c}{title}\u{201d}: {why}");
-            self.ship_failed(project, slug, text);
-            return self.probe_feature(project, slug);
-        }
-        // Only a base merged already: it went.
-        if n == 0 && pushed.is_empty() && !bases.is_empty() {
-            let text = format!(
-                "Pushed the base of {} for \u{201c}{title}\u{201d}",
-                bases.join(", ")
-            );
-            feature.log(now, text.clone());
-            self.save_feature(project, slug);
-            self.show_success(text);
-            return self.probe_feature(project, slug);
-        }
-        // Only a squash: it says so itself, once merged.
-        if n == 0 && pushed.is_empty() {
-            return self.probe_feature(project, slug);
-        }
-        let text = match n {
-            0 => format!("Pushed {} for \u{201c}{title}\u{201d}", pushed.join(", ")),
-            _ => opened_text(&title, n - updated, updated),
-        };
-        // Those pushed before stay pushed.
-        for key in pushed {
-            if !feature.shipping.pushed.contains(&key) {
-                feature.shipping.pushed.push(key);
-            }
-        }
-        feature.log(now, text.clone());
-        let done = squash.0.is_empty()
-            && feature.status == Status::Open
-            && feature.current() == Some(Stage::Ship);
-        if done {
-            feature.tick(now, "gerdr", patch);
-        }
+        let squashing = !squash.0.is_empty();
+        let shipped = feature.shipped(feature::now(), patch, squashing, pushed, ran, result);
         self.save_feature(project, slug);
-        self.feature_cursor_to_current_of(project, slug);
-        if done {
-            self.after_ship(project, slug);
+        if ok && squashing {
+            self.start_squash(project, slug, squash);
         }
-        self.show_shipped(project, slug, text);
+        match shipped {
+            Shipped::Failed { why } => {
+                tracing::warn!("shipping feature {project}/{slug}: {why}");
+                let text = format!("Couldn't ship \u{201c}{title}\u{201d}: {why}");
+                self.ship_failed(project, slug, text);
+            }
+            Shipped::BasePushed { text } => self.show_success(text),
+            Shipped::SquashOnly => {}
+            Shipped::Opened { text, done } => {
+                self.feature_cursor_to_current_of(project, slug);
+                if done {
+                    self.after_ship(project, slug);
+                }
+                self.show_shipped(project, slug, text);
+            }
+        }
         self.probe_feature(project, slug);
     }
 
@@ -1165,22 +1012,6 @@ impl Gerdr {
 
 /// What the feature's log and a toast say of a commit hook changing the
 /// squash into repository `key`'s base, as `hooked` found.
-fn hooked_text(key: &str, hooked: &ship::Hooked) -> String {
-    let n = match hooked.files.len() {
-        1 => "1 file".to_owned(),
-        n => format!("{n} files"),
-    };
-    match hooked.layout {
-        true => format!(
-            "A commit hook reformatted {n} of the squash into {key}: only spacing, line breaks, commas and semicolons"
-        ),
-        false => format!(
-            "A commit hook changed {n} of the squash into {key} beyond layout: what went in isn't what was checked; look at {}",
-            hooked.files.first().map_or("", String::as_str)
-        ),
-    }
-}
-
 /// What goes once a feature ships: its worktrees, the tabs of its workspace
 /// or the workspace.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

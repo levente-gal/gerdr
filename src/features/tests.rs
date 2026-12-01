@@ -12,6 +12,7 @@ mod panel_model;
 mod shipping;
 mod stage_agents;
 mod stage_pages;
+mod ship_model;
 mod tab_model;
 mod verify_review;
 mod watch;
