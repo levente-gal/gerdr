@@ -199,19 +199,12 @@ impl Gerdr {
         if !key.pressed || key.sym.is_modifier_key() {
             return keys::KeyInput::default();
         }
-        let top = |overlay: overlay::Overlay| keys::Top {
-            overlay,
-            takes_paste: overlay.glue().takes_paste(self),
-        };
-        let below_menu = self
-            .open_overlays()
-            .filter(|o| o.facts().keys != overlay::Keys::Menu)
-            .find(|o| o.facts().keys != overlay::Keys::None && o.glue().has_keys(self));
+        let open: Vec<_> = (self.open_overlays())
+            .map(|o| (o, o.glue().has_keys(self)))
+            .collect();
         keys::KeyInput {
-            top: self.key_overlay().map(top),
-            below_menu: below_menu.map(top),
-            grabbing: self.grabbing_overlay().is_some(),
             doc_cycles: self.doc_cycles(&key.mods, key.sym),
+            ..keys::KeyInput::of(&self.ui, &open)
         }
     }
 
@@ -246,9 +239,9 @@ impl Gerdr {
                 E::MakesWay(overlay, action) => overlay.glue().makes_way(self, &action),
                 E::Run(action) => self.run_action(action),
                 E::Warn(text) => self.show_warning(text),
-                E::HideTooltip => self.hover.tooltip.hide(),
-                E::DropAgentStrip => self.hover.drop_agent_strip(),
-                E::UnpinHelp => self.hover.help_pinned = false,
+                E::HideTooltip => self.ui.hover.tooltip.hide(),
+                E::DropAgentStrip => self.ui.hover.drop_agent_strip(),
+                E::UnpinHelp => self.ui.hover.help_pinned = false,
                 E::NoteInterrupt => self.note_interrupt(),
             }
         }
@@ -324,10 +317,10 @@ impl Gerdr {
         for effect in effects {
             match effect {
                 E::HideTips => {
-                    self.hover.tooltip.hide();
+                    self.ui.hover.tooltip.hide();
                     self.chrome.drop_tooltip();
                 }
-                E::StopStripWait => self.hover.strip_due = None,
+                E::StopStripWait => self.ui.hover.strip_due = None,
                 E::HoldThumb => {
                     self.press_thumb(at);
                 }
@@ -347,8 +340,8 @@ impl Gerdr {
                 }
                 E::SidebarPress => self.sidebar_press(x, y, button),
                 E::SidebarCovered => {
-                    if self.overlays.sidebar_covered() {
-                        self.hover.drop_agent_strip();
+                    if self.ui.overlays.sidebar_covered() {
+                        self.ui.hover.drop_agent_strip();
                     }
                 }
                 E::TabStripMenu => {
@@ -389,7 +382,7 @@ impl Gerdr {
                     pointer.frame(self);
                 }
                 E::ReleaseTexts => {
-                    self.overlays.scrollback_release();
+                    self.ui.overlays.scrollback_release();
                     self.release_page_text();
                     self.chat_text_release();
                 }
@@ -610,7 +603,7 @@ impl Gerdr {
         if self.ui.mouse.repos_rows_drag || self.ui.mouse.repos_editor_drag {
             self.repos_drag_rows(pos);
         }
-        if self.overlays.scrollback_dragging() {
+        if self.ui.overlays.scrollback_dragging() {
             self.scrollback_drag(pos);
         }
         if self.picking_page_text() {
@@ -680,13 +673,13 @@ impl Gerdr {
         // over it, and may offer a tooltip. Its layout is worked
         // out once for the event.
         let covered = at.is_some();
-        self.hover.header = false;
+        self.ui.hover.header = false;
         let regions = self.regions_at(pos);
         // The strip of agents closes off the sidebar (see
         // `track_agent_strip`).
         if covered || regions.sidebar.is_none() {
-            self.hover.strip = None;
-            self.hover.strip_due = None;
+            self.ui.hover.strip = None;
+            self.ui.hover.strip_due = None;
         }
         let on_footer = !covered && self.on_footer(pos);
         if !on_footer {

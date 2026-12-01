@@ -1284,25 +1284,25 @@ impl Gerdr {
     /// Open the machines panel, on the machine of name `on` if given.
     /// The other panels close: it would cover them.
     pub fn open_machines(&mut self, on: Option<&str>) {
-        self.overlays.switcher = None;
+        self.ui.overlays.switcher = None;
         self.repos.close();
         self.worktrees.close();
-        self.overlays.project_menu = None;
-        self.overlays.scrollback = None;
-        self.overlays.tasks_panel = None;
+        self.ui.overlays.project_menu = None;
+        self.ui.overlays.scrollback = None;
+        self.ui.overlays.tasks_panel = None;
         if self.inbox.is_open() {
             self.close_inbox();
         }
         self.stop_key_repeat();
         self.close_menu();
-        self.hover.tooltip.hide();
+        self.ui.hover.tooltip.hide();
         self.chrome.drop_tooltip();
         let selected = on
             .and_then(|name| self.machines.saved.keys().position(|n| n == name))
             .unwrap_or(0);
         let count = self.machines.saved.len() + 1;
         let page = chrome::machines_shown(count, self.output_size());
-        self.overlays.machines_panel = Some(MachinesPanel {
+        self.ui.overlays.machines_panel = Some(MachinesPanel {
             selected,
             first: reveal(0, selected, page, count),
             ..MachinesPanel::default()
@@ -1315,7 +1315,7 @@ impl Gerdr {
     /// being tried.
     pub fn close_machines(&mut self) {
         self.stop_edit_try();
-        self.overlays.machines_panel = None;
+        self.ui.overlays.machines_panel = None;
         self.refresh_pointer_focus();
     }
 
@@ -1507,7 +1507,7 @@ impl Gerdr {
 
     /// The panel's content, and the view of it for its state now.
     fn machines_panel_parts(&self) -> Option<(Content, MachinesPanelView)> {
-        let panel = self.overlays.machines_panel.as_ref()?;
+        let panel = self.ui.overlays.machines_panel.as_ref()?;
         if panel.tab == MachinesTab::Placement {
             let content = self.placement_content();
             // Always on a stage: the page has no list to be on.
@@ -1583,7 +1583,7 @@ impl Gerdr {
     ) -> Option<Outcome> {
         let (content, view) = self.machines_panel_parts()?;
         let pages = self.machines_pages(&view);
-        let panel = self.overlays.machines_panel.as_mut()?;
+        let panel = self.ui.overlays.machines_panel.as_mut()?;
         match view.tab {
             MachinesTab::Placement => placement_key(&content, view.focus, panel, mods, sym),
             MachinesTab::Machines => panel.key(&content, mods, (sym, typed), pages),
@@ -1671,7 +1671,7 @@ impl Gerdr {
         let Some(address) = self.machines.saved.get(name).cloned() else {
             return;
         };
-        if let Some(panel) = self.overlays.machines_panel.as_mut() {
+        if let Some(panel) = self.ui.overlays.machines_panel.as_mut() {
             panel.open_edit(name, &address.0, on_name);
         }
     }
@@ -1682,7 +1682,7 @@ impl Gerdr {
         let row = name.and_then(|name| self.machines.saved.keys().position(|n| n == name));
         let count = self.machines.saved.len() + 1;
         let page = chrome::machines_shown(count, self.output_size());
-        let Some(panel) = self.overlays.machines_panel.as_mut() else {
+        let Some(panel) = self.ui.overlays.machines_panel.as_mut() else {
             return;
         };
         if let Some(form) = panel.edit.take() {
@@ -1761,7 +1761,7 @@ impl Gerdr {
             }
             Press::Edit(name) => {
                 // F2 put the keyboard on the name already.
-                let on_name = (self.overlays.machines_panel.as_ref())
+                let on_name = (self.ui.overlays.machines_panel.as_ref())
                     .is_some_and(|p| p.focus == MachinesFocus::EditName);
                 self.open_edit(&name, on_name);
             }
@@ -1770,12 +1770,13 @@ impl Gerdr {
             Press::StopTrying => self.stop_edit_try(),
             Press::CancelEdit => {
                 self.stop_edit_try();
-                if let Some(panel) = self.overlays.machines_panel.as_mut() {
+                if let Some(panel) = self.ui.overlays.machines_panel.as_mut() {
                     panel.close_edit();
                 }
             }
             Press::EditFix => {
                 let form = self
+                    .ui
                     .overlays
                     .machines_panel
                     .as_ref()
@@ -1791,12 +1792,12 @@ impl Gerdr {
             // The list waits while it is tried, as the fields do.
             Press::AddAddress | Press::RemoveAddress(_) if self.machines.edit_try().is_some() => {}
             Press::AddAddress => {
-                if let Some(panel) = self.overlays.machines_panel.as_mut() {
+                if let Some(panel) = self.ui.overlays.machines_panel.as_mut() {
                     panel.add_address();
                 }
             }
             Press::RemoveAddress(i) => {
-                if let Some(panel) = self.overlays.machines_panel.as_mut() {
+                if let Some(panel) = self.ui.overlays.machines_panel.as_mut() {
                     panel.remove_address(i);
                 }
             }
@@ -1844,7 +1845,7 @@ impl Gerdr {
             Some(MachinesHit::Panel | MachinesHit::Run(_)) => None,
             Some(MachinesHit::Tab(i)) => {
                 if let (Some(panel), Some(tab)) = (
-                    self.overlays.machines_panel.as_mut(),
+                    self.ui.overlays.machines_panel.as_mut(),
                     MachinesTab::ALL.get(i),
                 ) {
                     panel.show_tab(*tab);
@@ -1863,21 +1864,21 @@ impl Gerdr {
                 if row != view.selected {
                     self.stop_edit_try();
                 }
-                if let Some(panel) = self.overlays.machines_panel.as_mut() {
+                if let Some(panel) = self.ui.overlays.machines_panel.as_mut() {
                     panel.select(row);
                 }
                 (i >= content.add_row()).then_some(Outcome::Press(Press::Add))
             }
             Some(MachinesHit::RunButton(r, b)) => {
                 let focus = MachinesFocus::Run(r, b);
-                if let Some(panel) = self.overlays.machines_panel.as_mut() {
+                if let Some(panel) = self.ui.overlays.machines_panel.as_mut() {
                     panel.focus = focus;
                 }
                 content.press(view.selected, focus).map(Outcome::Press)
             }
             Some(MachinesHit::Button(b)) => {
                 let focus = MachinesFocus::Button(b);
-                if let Some(panel) = self.overlays.machines_panel.as_mut() {
+                if let Some(panel) = self.ui.overlays.machines_panel.as_mut() {
                     panel.focus = focus;
                 }
                 content.press(view.selected, focus).map(Outcome::Press)
@@ -1894,7 +1895,7 @@ impl Gerdr {
             // A field takes the keyboard; `press_field` puts the caret.
             Some(hit @ (MachinesHit::EditName | MachinesHit::EditAddress(_))) => {
                 let busy = content.edit.as_ref().is_none_or(|e| e.busy);
-                if let Some(panel) = self.overlays.machines_panel.as_mut().filter(|_| !busy) {
+                if let Some(panel) = self.ui.overlays.machines_panel.as_mut().filter(|_| !busy) {
                     panel.focus = match hit {
                         MachinesHit::EditAddress(i) => MachinesFocus::EditAddress(i),
                         _ => MachinesFocus::EditName,
@@ -1904,7 +1905,7 @@ impl Gerdr {
             }
             Some(MachinesHit::EditButton(b)) => {
                 let focus = MachinesFocus::EditButton(b);
-                if let Some(panel) = self.overlays.machines_panel.as_mut() {
+                if let Some(panel) = self.ui.overlays.machines_panel.as_mut() {
                     panel.focus = focus;
                 }
                 content.press(view.selected, focus).map(Outcome::Press)
@@ -1920,7 +1921,7 @@ impl Gerdr {
         let hit = self
             .machines_panel_drawn()
             .and_then(|layout| layout.hit(pos));
-        if let Some(panel) = self.overlays.machines_panel.as_mut() {
+        if let Some(panel) = self.ui.overlays.machines_panel.as_mut() {
             panel.hover = hit;
         }
     }
@@ -1941,7 +1942,7 @@ impl Gerdr {
             true => (view.detail.as_ref().map_or(0, |d| d.runs.len()), runs_page),
             false => (view.rows.len() + 1, list_page),
         };
-        if let Some(panel) = self.overlays.machines_panel.as_mut() {
+        if let Some(panel) = self.ui.overlays.machines_panel.as_mut() {
             panel.scroll(rows, on_runs, count, page);
         }
     }
@@ -1949,7 +1950,7 @@ impl Gerdr {
     /// The machines panel as the last frame drew it, while it is open.
     pub(crate) fn machines_panel_drawn(&self) -> Option<&chrome::MachinesLayout> {
         let drawn = self.chrome.drawn().machines.as_ref();
-        drawn.filter(|_| self.overlays.machines_panel.is_some())
+        drawn.filter(|_| self.ui.overlays.machines_panel.is_some())
     }
 
     /// The edit form's focused field, for the pointer and pastes; none while
@@ -1960,7 +1961,7 @@ impl Gerdr {
         if self.machines.edit_try().is_some() {
             return None;
         }
-        let panel = self.overlays.machines_panel.as_mut()?;
+        let panel = self.ui.overlays.machines_panel.as_mut()?;
         let form = panel.edit.as_mut()?;
         match panel.focus {
             MachinesFocus::EditName => Some(&mut form.name),
@@ -1978,8 +1979,8 @@ impl crate::overlay::Popup for MachinesPopup {
         crate::overlay::Facts::panel("the machines panel", crate::Action::Machines, true)
     }
 
-    fn is_open(&self, g: &crate::Gerdr) -> bool {
-        g.overlays.machines_panel.is_some()
+    fn open_in(&self, ui: &crate::ui::Ui) -> Option<bool> {
+        Some(ui.overlays.machines_panel.is_some())
     }
 
     fn panel(&self, g: &crate::Gerdr) -> Option<chrome::Rect> {

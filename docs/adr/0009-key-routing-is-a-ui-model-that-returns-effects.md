@@ -23,7 +23,7 @@ Inside the keyboard filter only "pass or keep" is decided. The shell runs the ef
 ## Consequences
 
 - A new routing rule is a change in `ui::keys` with a test, and maybe a new `Effect` that the shell runs.
-- Popups still take `&mut Gerdr` (ADR 0005). Moving their state into `Ui` is later work, one surface at a time; a panel's sender stays on the shell.
+- Popups still take `&mut Gerdr` for what they do (ADR 0005). Their state moved into `Ui` where it holds no sender (see Popup state below); a panel's sender stays on the shell.
 - Pointer input joined the model later (see Pointer below).
 
 ## Pointer (added with increment 2)
@@ -32,3 +32,11 @@ Pointer routing follows the same shape: `ui::pointer::{press, release}` take `&m
 
 - Two steps only show whether they took the input by doing it: a text field's wheel and stopping flung lists. The wheel returns an ordered list of `WheelTo` targets the shell tries in turn (a field or a chat not under the pointer passes it on). A press reads `flung` after the shell tried stopping the flung lists.
 - Hover and tooltips on motion stay in the shell: each region lights its own.
+
+## Popup state (added with increment 3)
+
+The popups and panels over the apps (`Ui::overlays`), what the pointer is over in the chrome (`Ui::hover`) and the toasts (`Ui::toasts`) are part of `Ui`.
+
+- A popup says whether it shows from the UI model alone (`Popup::open_in(&Ui)`). One whose state still shares a struct with a sender, or has its own field on `Gerdr`, answers `None` there and says in `Popup::is_open(&Gerdr)`: the new feature, finding, identity and connect-machine dialogs, the project commands, the worktrees, repositories and inbox panels, the criteria strip, the file's tab, the feature panel and the chat. A test lists them, so moving one is a seen change.
+- `serial` and `takes_paste` read `&Ui`; `has_keys` keeps `&Gerdr`, as only the file's tab and the criteria strip, both on `Gerdr`, answer it.
+- `KeyInput::of(&Ui, open)` builds what key routing reads from the popups open, so a test opens real dialogs in a `Ui` and routes keys to them.

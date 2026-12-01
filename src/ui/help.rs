@@ -23,8 +23,8 @@ impl crate::overlay::Popup for HelpPopup {
         }
     }
 
-    fn is_open(&self, g: &Gerdr) -> bool {
-        g.ui.keys.prefix_armed || g.hover.help_pinned
+    fn open_in(&self, ui: &crate::ui::Ui) -> Option<bool> {
+        Some(ui.keys.prefix_armed || ui.hover.help_pinned)
     }
 
     fn covers(&self, g: &Gerdr, pos: Point<f64, Logical>) -> bool {
@@ -48,16 +48,16 @@ impl crate::overlay::Popup for HelpPopup {
 
     /// The keys of the help light up under the pointer.
     fn hover(&self, g: &mut Gerdr, pos: Point<f64, Logical>) -> Option<Tooltip> {
-        g.hover.help = g.help_hit(pos);
+        g.ui.hover.help = g.help_hit(pos);
         None
     }
 
     fn unhover(&self, g: &mut Gerdr) {
-        g.hover.help = None;
+        g.ui.hover.help = None;
     }
 
     /// A press off the pinned help, on what is under it, closes it.
     fn close(&self, g: &mut Gerdr) {
-        g.hover.help_pinned = false;
+        g.ui.hover.help_pinned = false;
     }
 }

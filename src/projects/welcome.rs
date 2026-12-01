@@ -475,8 +475,8 @@ impl Welcome {
 impl Gerdr {
     /// Show the welcome screen, and find out which projects' sessions run.
     pub fn open_welcome(&mut self, in_app: bool) {
-        self.overlays.project_menu = None;
-        self.overlays.welcome = Some(Welcome {
+        self.ui.overlays.project_menu = None;
+        self.ui.overlays.welcome = Some(Welcome {
             herdr_missing: !herdr::is_installed(),
             ..Welcome::new(self.project_rows(), in_app)
         });
@@ -494,26 +494,30 @@ impl Gerdr {
         typed: Keysym,
     ) -> Option<Outcome> {
         let page = self.welcome_page();
-        self.overlays.welcome.as_mut()?.key(mods, sym, typed, page)
+        self.ui
+            .overlays
+            .welcome
+            .as_mut()?
+            .key(mods, sym, typed, page)
     }
 
     /// Do what the welcome screen asked.
     pub fn apply_welcome(&mut self, outcome: Outcome) {
         match outcome {
             Outcome::Pick(id) => {
-                self.overlays.welcome = None;
+                self.ui.overlays.welcome = None;
                 // The project behind is already shown.
                 if self.project.as_deref() != Some(id.as_str()) {
                     self.switch_project(&id);
                 }
             }
             Outcome::Create(name) => {
-                self.overlays.welcome = None;
+                self.ui.overlays.welcome = None;
                 self.create_project(&name);
             }
             // Asked first while it runs; the rows follow once it is gone.
             Outcome::Forget(id) => self.forget_project(&id),
-            Outcome::Closed => self.overlays.welcome = None,
+            Outcome::Closed => self.ui.overlays.welcome = None,
         }
         // Gone, the client under the pointer gets it back.
         self.refresh_pointer_focus();
@@ -543,7 +547,7 @@ impl Gerdr {
             }
             return true;
         }
-        let Some(welcome) = self.overlays.welcome.as_mut() else {
+        let Some(welcome) = self.ui.overlays.welcome.as_mut() else {
             return false;
         };
         welcome.confirm_forget = None;
@@ -582,7 +586,7 @@ impl Gerdr {
     pub fn welcome_hover(&mut self, pos: Point<f64, Logical>) -> Option<Tooltip> {
         let layout = self.welcome_drawn()?.clone();
         let hint = self.welcome_hint(pos).map(|(hit, _)| hit);
-        let welcome = self.overlays.welcome.as_mut()?;
+        let welcome = self.ui.overlays.welcome.as_mut()?;
         let hit = hint.or_else(|| welcome_hit(&layout, pos));
         welcome.set_hover(hit, Instant::now());
         // A project's mark says whether it runs.
@@ -601,7 +605,7 @@ impl Gerdr {
     }
 
     pub fn welcome_view(&self) -> Option<WelcomeView> {
-        let welcome = self.overlays.welcome.as_ref()?;
+        let welcome = self.ui.overlays.welcome.as_ref()?;
         let hello = projects::greeting(projects::local_hour());
         let greeting = match std::env::var("USER").ok().filter(|u| !u.is_empty()) {
             Some(user) => format!("{hello}, {user}"),
@@ -636,7 +640,7 @@ impl Gerdr {
     /// positive), as the wheel over them does.
     pub fn welcome_scroll(&mut self, by: isize) {
         let page = self.welcome_page();
-        if let Some(welcome) = self.overlays.welcome.as_mut() {
+        if let Some(welcome) = self.ui.overlays.welcome.as_mut() {
             welcome.scroll_by(by, page);
         }
     }
@@ -651,7 +655,7 @@ impl Gerdr {
     /// (a row, to the fraction), as its scrollbar's thumb dragged says.
     pub(crate) fn welcome_scroll_to(&mut self, at: f64) {
         let page = self.welcome_page();
-        if let Some(welcome) = self.overlays.welcome.as_mut() {
+        if let Some(welcome) = self.ui.overlays.welcome.as_mut() {
             let first = welcome.first_shown(page) as isize;
             welcome.scroll_by(at.round() as isize - first, page);
         }
@@ -660,7 +664,7 @@ impl Gerdr {
     /// The welcome screen as the last frame drew it, while it shows.
     fn welcome_drawn(&self) -> Option<&chrome::WelcomeLayout> {
         let drawn = self.chrome.drawn().welcome.as_ref();
-        drawn.filter(|_| self.overlays.welcome.is_some())
+        drawn.filter(|_| self.ui.overlays.welcome.is_some())
     }
 
     fn welcome_page(&self) -> usize {
@@ -702,8 +706,8 @@ impl crate::overlay::Popup for WelcomePopup {
         }
     }
 
-    fn is_open(&self, g: &Gerdr) -> bool {
-        g.overlays.welcome.is_some()
+    fn open_in(&self, ui: &crate::ui::Ui) -> Option<bool> {
+        Some(ui.overlays.welcome.is_some())
     }
 
     fn press(&self, g: &mut Gerdr, pos: Point<f64, Logical>, _button: u32) {
@@ -749,7 +753,7 @@ impl crate::overlay::Popup for WelcomePopup {
     }
 
     fn field_mut<'g>(&self, g: &'g mut Gerdr) -> Option<&'g mut TextField> {
-        g.overlays.welcome.as_mut()?.field_mut()
+        g.ui.overlays.welcome.as_mut()?.field_mut()
     }
 }
 

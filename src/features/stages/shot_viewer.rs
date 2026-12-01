@@ -45,7 +45,7 @@ impl Gerdr {
             return self.show_warning(format!("{} has no screenshots", row.id));
         }
         self.select_criterion(i);
-        self.overlays.shot_viewer = Some(ShotViewer {
+        self.ui.overlays.shot_viewer = Some(ShotViewer {
             at: n.min(row.shots.len() - 1),
             shots: row.shots,
             title: format!("{} \u{b7} {}", row.id, row.title),
@@ -56,12 +56,12 @@ impl Gerdr {
     }
 
     pub(crate) fn close_shot_viewer(&mut self) {
-        self.overlays.shot_viewer = None;
+        self.ui.overlays.shot_viewer = None;
     }
 
     /// What the viewer shows, while it is open.
     pub(crate) fn shot_viewer_view(&self) -> Option<chrome::ShotViewerView> {
-        let viewer = self.overlays.shot_viewer.as_ref()?;
+        let viewer = self.ui.overlays.shot_viewer.as_ref()?;
         let path = viewer.shots.get(viewer.at)?.clone();
         Some(chrome::ShotViewerView {
             size: crate::features::stages::shot_images::size(&path),
@@ -76,13 +76,13 @@ impl Gerdr {
     /// The viewer as the last frame drew it, while it is open.
     fn shot_viewer_drawn(&self) -> Option<&chrome::ShotViewerLayout> {
         let drawn = self.chrome.drawn().shot_viewer.as_ref();
-        drawn.filter(|_| self.overlays.shot_viewer.is_some())
+        drawn.filter(|_| self.ui.overlays.shot_viewer.is_some())
     }
 
     /// The pointer moved to `pos`: the button under it lights up.
     pub(crate) fn shot_viewer_hover(&mut self, pos: Point<f64, Logical>) {
         let hit = (self.shot_viewer_drawn()).and_then(|l| chrome::shot_viewer_hit(l, pos));
-        if let Some(viewer) = self.overlays.shot_viewer.as_mut() {
+        if let Some(viewer) = self.ui.overlays.shot_viewer.as_mut() {
             viewer.hover = hit;
         }
     }
@@ -118,7 +118,7 @@ impl Gerdr {
 
     /// Show the screenshot `by` from the one showing, going round.
     fn shot_step(&mut self, by: isize) {
-        if let Some(viewer) = self.overlays.shot_viewer.as_mut() {
+        if let Some(viewer) = self.ui.overlays.shot_viewer.as_mut() {
             let n = viewer.shots.len() as isize;
             viewer.at = (viewer.at as isize + by).rem_euclid(n.max(1)) as usize;
         }
@@ -127,7 +127,7 @@ impl Gerdr {
     /// Ask to delete the screenshot showing: its file goes, and it goes
     /// from its criterion's failure.
     fn ask_delete_shot(&mut self) {
-        let Some(viewer) = self.overlays.shot_viewer.as_ref() else {
+        let Some(viewer) = self.ui.overlays.shot_viewer.as_ref() else {
             return;
         };
         let Some(path) = viewer.shots.get(viewer.at).cloned() else {
@@ -195,7 +195,7 @@ impl Gerdr {
             }
             _ => self.show_success(format!("Screenshot {name} deleted")),
         }
-        if let Some(viewer) = self.overlays.shot_viewer.as_mut() {
+        if let Some(viewer) = self.ui.overlays.shot_viewer.as_mut() {
             viewer.shots.retain(|p| p != &path);
             viewer.at = viewer.at.min(viewer.shots.len().saturating_sub(1));
             if viewer.shots.is_empty() {
@@ -213,8 +213,8 @@ impl crate::overlay::Popup for ShotViewerPopup {
         crate::overlay::Facts::dialog("the screenshot viewer", false)
     }
 
-    fn is_open(&self, g: &crate::Gerdr) -> bool {
-        g.overlays.shot_viewer.is_some()
+    fn open_in(&self, ui: &crate::ui::Ui) -> Option<bool> {
+        Some(ui.overlays.shot_viewer.is_some())
     }
 
     fn panel(&self, g: &Gerdr) -> Option<chrome::Rect> {

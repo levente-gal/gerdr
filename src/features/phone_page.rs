@@ -884,7 +884,7 @@ impl Gerdr {
             return json!({ "error": why });
         }
         // Its answer would be taken for the one this asks.
-        if self.overlays.confirm.is_some() {
+        if self.ui.overlays.confirm.is_some() {
             return json!({ "error": "A dialog is open on the desktop: answer it there first" });
         }
         let (project, slug) = (project.to_owned(), slug.to_owned());
@@ -1027,12 +1027,12 @@ impl Gerdr {
     /// the confirm it asked, answered `confirm` if given, else cancelled and
     /// put to the phone.
     fn phone_said(&mut self, confirm: Option<Outcome>, act: impl FnOnce(&mut Self)) -> Value {
-        let last = self.toasts.iter().map(|t| t.id).max().unwrap_or(0);
-        let asking = self.overlays.confirm.is_some();
+        let last = self.ui.toasts.iter().map(|t| t.id).max().unwrap_or(0);
+        let asking = self.ui.overlays.confirm.is_some();
         act(self);
         let mut asks = Value::Null;
         // One open before was the desk's own, not this act's.
-        let asked = (self.overlays.confirm.as_ref())
+        let asked = (self.ui.overlays.confirm.as_ref())
             .filter(|_| !asking)
             .map(|d| {
                 let other = d.other.as_ref().map(|(label, _)| *label);
@@ -1047,7 +1047,7 @@ impl Gerdr {
                 }
             }
         }
-        let said: Vec<Value> = (self.toasts.iter())
+        let said: Vec<Value> = (self.ui.toasts.iter())
             .filter(|t| t.id > last)
             .map(|t| {
                 let level = match t.level {

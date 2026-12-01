@@ -97,7 +97,7 @@ _Avoid_: diff mode (Preview, Review and Split are a file's modes), read-only dif
 **Popup**: anything gerdr stacks over the apps or in a tab, in `Overlay::ORDER`: the dialogs, the panels, the menu, the toasts, the help, the welcome screen, the feature panel and a file's tab, the criteria strip, a name being typed, a chat's reply box. Each is one module: its `Facts` and its glue to the router (`overlay::Popup`). See ADR 0005.
 _Avoid_: overlay for the idea (`Overlay` is only the enum), modal (a dialog is one class of popup).
 
-**UI model**: what gerdr shows and how it takes input, apart from the shell (`ui::Ui`). It reads plain facts the shell gathers and answers with effects; tests drive it with no compositor. So far key routing (`ui::keys`) and pointer routing (`ui::pointer`). See ADR 0009.
+**UI model**: what gerdr shows and how it takes input, apart from the shell (`ui::Ui`). It reads plain facts the shell gathers and answers with effects; tests drive it with no compositor. So far key routing (`ui::keys`), pointer routing (`ui::pointer`), and the state of the popups without a sender, the chrome's hover and the toasts. See ADR 0009.
 
 **Shell**: the compositor side of gerdr: smithay, the windows, the backend, the seat. It feeds the UI model and runs its effects.
 

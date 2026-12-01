@@ -469,7 +469,7 @@ impl Switcher {
         self.scroll.stop_fling()
     }
 
-    fn new(items: Vec<Item>, run: bool, place: Place) -> Self {
+    pub(crate) fn new(items: Vec<Item>, run: bool, place: Place) -> Self {
         static OPENED: AtomicU64 = AtomicU64::new(0);
         let mut switcher = Self {
             serial: OPENED.fetch_add(1, Ordering::Relaxed),
@@ -1194,21 +1194,21 @@ fn project_file_items(current: Option<&str>, home: Option<&Path>) -> Vec<Item> {
 impl Gerdr {
     /// See `Overlays::model_picker_open` (here for `stage_models`).
     pub(crate) fn model_picker_open(&self) -> bool {
-        self.overlays.model_picker_open()
+        self.ui.overlays.model_picker_open()
     }
 
     /// Close what the switcher opens in place of, as the other popups do
     /// when they open: one popup at a time, no key repeating into it, no
     /// menu or tooltip left over it.
     fn make_room_for_switcher(&mut self) {
-        self.overlays.project_menu = None;
+        self.ui.overlays.project_menu = None;
         self.inbox.close();
-        self.overlays.scrollback = None;
+        self.ui.overlays.scrollback = None;
         self.worktrees.close();
         self.repos.close();
         self.stop_key_repeat();
         self.close_menu();
-        self.hover.tooltip.hide();
+        self.ui.hover.tooltip.hide();
         self.chrome.drop_tooltip();
     }
 
@@ -1217,7 +1217,7 @@ impl Gerdr {
         self.make_room_for_switcher();
         let mut switcher = Switcher::new(self.switcher_items(), false, Place::Split);
         switcher.set_room(self.switcher_room());
-        self.overlays.switcher = Some(switcher);
+        self.ui.overlays.switcher = Some(switcher);
         self.launcher.query_zoxide();
     }
 
@@ -1234,7 +1234,7 @@ impl Gerdr {
         self.make_room_for_switcher();
         let mut switcher = Switcher::new(self.weighed(items), false, Place::Tab);
         switcher.set_room(self.switcher_room());
-        self.overlays.switcher = Some(switcher);
+        self.ui.overlays.switcher = Some(switcher);
         true
     }
 
@@ -1267,7 +1267,7 @@ impl Gerdr {
         self.make_room_for_switcher();
         let mut switcher = Switcher::new(self.weighed(items), false, Place::Tab);
         switcher.set_room(self.switcher_room());
-        self.overlays.switcher = Some(switcher);
+        self.ui.overlays.switcher = Some(switcher);
     }
 
     /// Open the switcher as the picker of a model for what `of` says, for
@@ -1294,13 +1294,18 @@ impl Gerdr {
         switcher.set_items(self.model_items(&slot, switcher.model_slot.as_ref()));
         switcher.select(&now);
         switcher.set_room(self.switcher_room());
-        self.overlays.switcher = Some(switcher);
+        self.ui.overlays.switcher = Some(switcher);
     }
 
     /// Bring the open picker of a model up to date, after a read of the
     /// models it offers.
     pub(crate) fn refresh_model_picker(&mut self) {
-        let Some(mut switcher) = self.overlays.switcher.take_if(|s| s.model_slot.is_some()) else {
+        let Some(mut switcher) = self
+            .ui
+            .overlays
+            .switcher
+            .take_if(|s| s.model_slot.is_some())
+        else {
             return;
         };
         let slot = (switcher.model_slot.as_ref()).and_then(|p| match &p.of {
@@ -1324,7 +1329,7 @@ impl Gerdr {
             switcher.model_hint = self.model_hint(&slot, &of);
             switcher.set_items(self.model_items(&slot, switcher.model_slot.as_ref()));
         }
-        self.overlays.switcher = Some(switcher);
+        self.ui.overlays.switcher = Some(switcher);
     }
 
     /// What the picker of `slot`'s model says over its list, for what `of`
@@ -1390,16 +1395,16 @@ impl Gerdr {
         switcher.icons = self.launcher.program_icons();
         switcher.set_items(self.run_items());
         switcher.set_room(self.switcher_room());
-        self.overlays.switcher = Some(switcher);
+        self.ui.overlays.switcher = Some(switcher);
         self.launcher.scan_installed_apps();
     }
 
     /// Bring the open run prompt's items up to date.
     pub fn refresh_run_prompt(&mut self) {
-        if let Some(mut switcher) = self.overlays.switcher.take_if(|s| s.run) {
+        if let Some(mut switcher) = self.ui.overlays.switcher.take_if(|s| s.run) {
             switcher.icons = self.launcher.program_icons();
             switcher.set_items(self.run_items());
-            self.overlays.switcher = Some(switcher);
+            self.ui.overlays.switcher = Some(switcher);
         }
     }
 
@@ -1671,7 +1676,7 @@ impl Gerdr {
     /// The pointer moved to `pos` while the switcher is open: the row under
     /// it lights up.
     pub fn switcher_motion(&mut self, pos: Point<f64, Logical>) -> Option<Tooltip> {
-        let view = self.overlays.switcher_view()?;
+        let view = self.ui.overlays.switcher_view()?;
         let layout = self.switcher_drawn()?.clone();
         let hover = chrome::switcher_row_at(&layout, pos);
         let chip = layout
@@ -1679,7 +1684,7 @@ impl Gerdr {
             .iter()
             .position(|chip| chip.to_f64().contains(pos));
         let hint = chrome::switcher_hint(&view, &layout, pos);
-        if let Some(switcher) = self.overlays.switcher.as_mut() {
+        if let Some(switcher) = self.ui.overlays.switcher.as_mut() {
             // Rows passing under the pointer don't light up.
             let moving = switcher.scroll.moving(Instant::now());
             let hover = hover.filter(|_| !moving);
@@ -1717,13 +1722,14 @@ impl Gerdr {
     pub fn refresh_switcher(&mut self) {
         // What the run prompt and the picker of a model list is their own.
         if let Some(mut switcher) = self
+            .ui
             .overlays
             .switcher
             .take_if(|s| !s.run && s.model_slot.is_none())
         {
             let items = self.switcher_items();
             switcher.set_items(items);
-            self.overlays.switcher = Some(switcher);
+            self.ui.overlays.switcher = Some(switcher);
         }
     }
 
@@ -1736,16 +1742,16 @@ impl Gerdr {
         typed: Keysym,
     ) -> Option<(Target, Place)> {
         let room = self.switcher_room();
-        let switcher = self.overlays.switcher.as_mut()?;
+        let switcher = self.ui.overlays.switcher.as_mut()?;
         switcher.set_room(room);
         match switcher.key(mods, sym, typed) {
             Outcome::Open => None,
             Outcome::Closed => {
-                self.overlays.switcher = None;
+                self.ui.overlays.switcher = None;
                 None
             }
             Outcome::Picked(target, place) => {
-                self.overlays.switcher = None;
+                self.ui.overlays.switcher = None;
                 Some((target, place))
             }
         }
@@ -1754,7 +1760,7 @@ impl Gerdr {
     /// The wheel or the touchpad moved the switcher's list.
     pub fn switcher_scroll(&mut self, motion: Motion) {
         let room = self.switcher_room();
-        if let Some(switcher) = self.overlays.switcher.as_mut() {
+        if let Some(switcher) = self.ui.overlays.switcher.as_mut() {
             switcher.set_room(room);
             switcher.scroll(motion, Instant::now());
         }
@@ -1764,7 +1770,7 @@ impl Gerdr {
     /// thumb held there puts it.
     pub fn switcher_scroll_to(&mut self, px: f64) {
         let room = self.switcher_room();
-        if let Some(switcher) = self.overlays.switcher.as_mut() {
+        if let Some(switcher) = self.ui.overlays.switcher.as_mut() {
             switcher.set_room(room);
             switcher.stand_at(px);
         }
@@ -1774,11 +1780,11 @@ impl Gerdr {
     /// still moves (see `Scroll::moving`). Run before every frame, it also
     /// fits the list to the output as it is now, resized or not.
     pub fn switcher_scroll_tick(&mut self, now: Instant) -> bool {
-        if self.overlays.switcher.is_none() {
+        if self.ui.overlays.switcher.is_none() {
             return false;
         }
         let room = self.switcher_room();
-        let Some(switcher) = self.overlays.switcher.as_mut() else {
+        let Some(switcher) = self.ui.overlays.switcher.as_mut() else {
             return false;
         };
         switcher.set_room(room);
@@ -1794,12 +1800,12 @@ impl Gerdr {
             return;
         };
         // A key hint: its key, pressed.
-        if let Some(view) = self.overlays.switcher_view()
+        if let Some(view) = self.ui.overlays.switcher_view()
             && let Some(i) = chrome::switcher_hint(&view, &layout, pos)
         {
             return self.press_hint(Overlay::Switcher, &view.hints[i].0, pos);
         }
-        let Some(mut switcher) = self.overlays.switcher.take() else {
+        let Some(mut switcher) = self.ui.overlays.switcher.take() else {
             return;
         };
         if let Some(chip) = layout
@@ -1808,7 +1814,7 @@ impl Gerdr {
             .position(|chip| chip.to_f64().contains(pos))
         {
             switcher.set_category(chip);
-            self.overlays.switcher = Some(switcher);
+            self.ui.overlays.switcher = Some(switcher);
             return;
         }
         match chrome::switcher_row_at(&layout, pos) {
@@ -1817,11 +1823,13 @@ impl Gerdr {
                     self.switch_to(target, switcher.place);
                 }
             }
-            None if layout.panel.to_f64().contains(pos) => self.overlays.switcher = Some(switcher),
+            None if layout.panel.to_f64().contains(pos) => {
+                self.ui.overlays.switcher = Some(switcher)
+            }
             // A toast takes the click, and the switcher stays.
             None => {
                 if let Some(hit) = self.toast_press(pos) {
-                    self.overlays.switcher = Some(switcher);
+                    self.ui.overlays.switcher = Some(switcher);
                     if let ToastHit::Action(action) = hit {
                         self.menu_action(action);
                     }
@@ -1853,7 +1861,7 @@ impl Gerdr {
             // shown, else the welcome screen.
             Target::Welcome if self.project.is_some() => self.open_project_menu(),
             Target::Welcome => self.open_welcome(true),
-            Target::Shortcuts => self.hover.help_pinned = true,
+            Target::Shortcuts => self.ui.hover.help_pinned = true,
             Target::Inbox => self.open_inbox(None),
             Target::Machines => self.open_machines(None),
             Target::ConnectMachine => self.open_machine_dialog(),
@@ -2015,7 +2023,7 @@ impl Gerdr {
     /// The switcher as the last frame drew it, while it is open.
     pub(crate) fn switcher_drawn(&self) -> Option<&chrome::SwitcherLayout> {
         let drawn = self.chrome.drawn().switcher.as_ref();
-        drawn.filter(|_| self.overlays.switcher.is_some())
+        drawn.filter(|_| self.ui.overlays.switcher.is_some())
     }
 
     /// How high the switcher's list may be.
@@ -2298,8 +2306,8 @@ impl crate::overlay::Popup for SwitcherPopup {
         crate::overlay::Facts::panel("the switcher", crate::Action::Switcher, true)
     }
 
-    fn is_open(&self, g: &crate::Gerdr) -> bool {
-        g.overlays.switcher.is_some()
+    fn open_in(&self, ui: &crate::ui::Ui) -> Option<bool> {
+        Some(ui.overlays.switcher.is_some())
     }
 
     fn panel(&self, g: &crate::Gerdr) -> Option<chrome::Rect> {
@@ -2338,12 +2346,12 @@ impl crate::overlay::Popup for SwitcherPopup {
     }
 
     fn close(&self, g: &mut crate::Gerdr) {
-        g.overlays.switcher = None;
+        g.ui.overlays.switcher = None;
         g.refresh_pointer_focus();
     }
 
-    fn serial(&self, g: &crate::Gerdr) -> u64 {
-        g.overlays.switcher.as_ref().map_or(0, |s| s.serial)
+    fn serial(&self, ui: &crate::ui::Ui) -> u64 {
+        ui.overlays.switcher.as_ref().map_or(0, |s| s.serial)
     }
 
     // Held, any key but Esc and Enter repeats.
@@ -2352,7 +2360,7 @@ impl crate::overlay::Popup for SwitcherPopup {
     }
 
     fn field_spot(&self, g: &crate::Gerdr) -> Option<chrome::FieldSpot> {
-        let view = g.overlays.switcher_view()?;
+        let view = g.ui.overlays.switcher_view()?;
         Some(chrome::switcher_field(
             &view,
             g.switcher_drawn()?,
@@ -2361,7 +2369,7 @@ impl crate::overlay::Popup for SwitcherPopup {
     }
 
     fn field_mut<'g>(&self, g: &'g mut crate::Gerdr) -> Option<&'g mut TextField> {
-        Some(g.overlays.switcher.as_mut()?.field_mut())
+        Some(g.ui.overlays.switcher.as_mut()?.field_mut())
     }
 }
 

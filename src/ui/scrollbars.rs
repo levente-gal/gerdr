@@ -73,7 +73,7 @@ impl Gerdr {
                 chrome::project_menu_thumb(&view, self.project_menu_drawn()?)
             }
             Bar::Switcher => {
-                let view = self.overlays.switcher_view()?;
+                let view = self.ui.overlays.switcher_view()?;
                 chrome::switcher_thumb(&view, self.switcher_drawn()?)
             }
             Bar::Worktrees => {

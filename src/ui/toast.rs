@@ -272,7 +272,7 @@ impl Gerdr {
             .and_then(|pos| self.toast_drawn_at(pos, now))
             .map(|(i, _)| i);
         let mut longest = None;
-        for (i, toast) in self.toasts.iter_mut().enumerate() {
+        for (i, toast) in self.ui.toasts.iter_mut().enumerate() {
             if Some(i) == over {
                 toast.pause(now);
             } else if let Some(left) = toast.resume(now) {
@@ -309,7 +309,7 @@ impl Gerdr {
     /// do it again.
     pub fn drop_toast_actions(&mut self, used: impl Fn(&MenuAction) -> bool) {
         let now = Instant::now();
-        for toast in self.toasts.iter_mut() {
+        for toast in self.ui.toasts.iter_mut() {
             if toast.action.as_ref().is_some_and(|(_, a)| used(a)) && !toast.leaving(now) {
                 toast.paused = None;
                 toast.until = now;
@@ -330,7 +330,8 @@ impl Gerdr {
 
     /// Let go of the toasts that went and had `LEAVE_TIME` to fade by `now`.
     pub fn expire_toasts(&mut self, now: Instant) {
-        self.toasts
+        self.ui
+            .toasts
             .retain(|toast| toast.paused.is_some() || now < toast.until + LEAVE_TIME);
     }
 
@@ -338,7 +339,7 @@ impl Gerdr {
     /// while any shows.
     pub fn toasts_drawn(&self) -> Option<&[(u64, chrome::ToastLayout)]> {
         let drawn = self.chrome.drawn().toasts.as_deref();
-        drawn.filter(|_| !self.toasts.is_empty())
+        drawn.filter(|_| !self.ui.toasts.is_empty())
     }
 
     /// The toast staying at `pos` at `now`, as drawn: where it is in the
@@ -350,14 +351,14 @@ impl Gerdr {
     ) -> Option<(usize, chrome::ToastLayout)> {
         let drawn = self.toasts_drawn()?;
         let (id, layout) = drawn.iter().find(|(_, l)| l.panel.to_f64().contains(pos))?;
-        let i = (self.toasts.iter()).position(|toast| toast.id == *id && !toast.leaving(now))?;
+        let i = (self.ui.toasts.iter()).position(|toast| toast.id == *id && !toast.leaving(now))?;
         Some((i, layout.clone()))
     }
 
     /// The toasts in the stack, oldest first, the ones going too.
     pub fn toast_views(&self) -> Vec<ToastView> {
         let now = Instant::now();
-        self.toasts.iter().map(|toast| toast.view(now)).collect()
+        self.ui.toasts.iter().map(|toast| toast.view(now)).collect()
     }
 
     /// What a press at `pos` lands on among the toasts staying, if any:
@@ -370,7 +371,7 @@ impl Gerdr {
         let on_button = layout
             .button
             .is_some_and(|button| button.to_f64().contains(pos));
-        let toast = &mut self.toasts[i];
+        let toast = &mut self.ui.toasts[i];
         toast.paused = None;
         toast.until = now;
         Some(match &toast.action {
@@ -491,10 +492,10 @@ impl crate::overlay::Popup for ToastsPopup {
         crate::overlay::Facts::passive("the notices")
     }
 
-    fn is_open(&self, g: &Gerdr) -> bool {
+    fn open_in(&self, ui: &crate::ui::Ui) -> Option<bool> {
         // A toast waiting under the pointer is open past its time.
         let now = Instant::now();
-        g.toasts.iter().any(|toast| !toast.leaving(now))
+        Some(ui.toasts.iter().any(|toast| !toast.leaving(now)))
     }
 
     fn covers(&self, g: &Gerdr, pos: Point<f64, Logical>) -> bool {
@@ -524,7 +525,7 @@ impl crate::overlay::Popup for ToastsPopup {
     }
 
     fn unhover(&self, g: &mut Gerdr) {
-        if !g.toasts.is_empty() {
+        if !g.ui.toasts.is_empty() {
             g.toast_hover(None);
         }
     }

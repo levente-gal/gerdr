@@ -419,7 +419,7 @@ impl Gerdr {
     /// What the tasks panel lists: the tasks, or in the Phone connections
     /// dialog the phone view and its phones.
     fn panel_tasks(&self) -> Vec<Task> {
-        match &self.overlays.tasks_panel {
+        match &self.ui.overlays.tasks_panel {
             Some(panel) if panel.phones => self.keep.phone.rows(crate::sys::clock::now_secs()),
             _ => self.tasks(),
         }
@@ -455,7 +455,7 @@ impl Gerdr {
     pub fn footer_view(&self, tasks: &[Task]) -> Option<FooterView> {
         self.settings.show_footer.then(|| FooterView {
             tasks: tasks.iter().filter(|t| t.runs()).map(Task::view).collect(),
-            hover: self.hover.footer,
+            hover: self.ui.hover.footer,
         })
     }
 
@@ -513,7 +513,7 @@ impl Gerdr {
     /// what a chip is for.
     pub fn footer_motion(&mut self, pos: Option<Point<f64, Logical>>) -> Option<Tooltip> {
         let hit = pos.and_then(|pos| self.footer_hit(pos));
-        self.hover.footer = hit;
+        self.ui.hover.footer = hit;
         let hit = hit?;
         let rect = self.footer_rect();
         let tasks = self.tasks();
@@ -537,19 +537,19 @@ impl Gerdr {
     /// Open the tasks panel, or with `phones` the Phone connections dialog,
     /// at row `selected`. The other panels close: it would cover them.
     pub fn open_tasks_of(&mut self, selected: usize, phones: bool) {
-        self.overlays.switcher = None;
+        self.ui.overlays.switcher = None;
         self.repos.close();
         self.worktrees.close();
-        self.overlays.project_menu = None;
-        self.overlays.scrollback = None;
+        self.ui.overlays.project_menu = None;
+        self.ui.overlays.scrollback = None;
         if self.inbox.is_open() {
             self.close_inbox();
         }
         self.stop_key_repeat();
         self.close_menu();
-        self.hover.tooltip.hide();
+        self.ui.hover.tooltip.hide();
         self.chrome.drop_tooltip();
-        self.overlays.tasks_panel = Some(TasksPanel {
+        self.ui.overlays.tasks_panel = Some(TasksPanel {
             selected,
             phones,
             ..TasksPanel::default()
@@ -561,13 +561,14 @@ impl Gerdr {
 
     /// Close the tasks panel.
     pub fn close_tasks(&mut self) {
-        self.overlays.tasks_panel = None;
+        self.ui.overlays.tasks_panel = None;
         self.refresh_pointer_focus();
     }
 
     pub fn tasks_view(&self) -> Option<TasksView> {
         Some(
-            self.overlays
+            self.ui
+                .overlays
                 .tasks_panel
                 .as_ref()?
                 .view(&self.panel_tasks()),
@@ -578,7 +579,7 @@ impl Gerdr {
     fn reveal_task(&mut self) {
         let count = self.panel_tasks().len();
         let page = self.tasks_page(count);
-        if let Some(panel) = self.overlays.tasks_panel.as_mut() {
+        if let Some(panel) = self.ui.overlays.tasks_panel.as_mut() {
             panel.reveal(count, page);
         }
     }
@@ -587,7 +588,7 @@ impl Gerdr {
     pub fn tasks_key(&mut self, mods: &ModifiersState, sym: Keysym) -> Option<Outcome> {
         let tasks = self.panel_tasks();
         let page = self.tasks_page(tasks.len());
-        let panel = self.overlays.tasks_panel.as_mut()?;
+        let panel = self.ui.overlays.tasks_panel.as_mut()?;
         panel.key(mods, sym, &tasks, page)
     }
 
@@ -595,7 +596,7 @@ impl Gerdr {
     pub fn tasks_scroll(&mut self, rows: i32) {
         let count = self.panel_tasks().len();
         let page = self.tasks_page(count);
-        if let Some(panel) = self.overlays.tasks_panel.as_mut() {
+        if let Some(panel) = self.ui.overlays.tasks_panel.as_mut() {
             panel.scroll(rows, count, page);
         }
     }
@@ -603,7 +604,7 @@ impl Gerdr {
     /// The tasks panel as the last frame drew it, while it is open.
     fn tasks_drawn(&self) -> Option<&chrome::TasksLayout> {
         let drawn = self.chrome.drawn().tasks.as_ref();
-        drawn.filter(|_| self.overlays.tasks_panel.is_some())
+        drawn.filter(|_| self.ui.overlays.tasks_panel.is_some())
     }
 
     /// How many tasks the panel shows at once.
@@ -637,7 +638,13 @@ impl Gerdr {
             return;
         };
         let tasks = self.panel_tasks();
-        let Some(view) = self.overlays.tasks_panel.as_ref().map(|p| p.view(&tasks)) else {
+        let Some(view) = self
+            .ui
+            .overlays
+            .tasks_panel
+            .as_ref()
+            .map(|p| p.view(&tasks))
+        else {
             return;
         };
         let outcome = match hit {
@@ -651,7 +658,7 @@ impl Gerdr {
                 None
             }
             Some(TasksHit::Row(i)) => {
-                if let Some(panel) = self.overlays.tasks_panel.as_mut()
+                if let Some(panel) = self.ui.overlays.tasks_panel.as_mut()
                     && panel.selected != i
                 {
                     panel.selected = i;
@@ -660,7 +667,7 @@ impl Gerdr {
                 None
             }
             Some(TasksHit::Button(i, b)) => {
-                if let Some(panel) = self.overlays.tasks_panel.as_mut() {
+                if let Some(panel) = self.ui.overlays.tasks_panel.as_mut() {
                     panel.selected = i;
                     panel.button = b;
                 }
@@ -678,7 +685,7 @@ impl Gerdr {
     /// The pointer moved while the tasks panel is open.
     pub fn tasks_hover(&mut self, pos: Point<f64, Logical>) {
         let hit = self.tasks_drawn().and_then(|layout| layout.hit(pos));
-        if let Some(panel) = self.overlays.tasks_panel.as_mut() {
+        if let Some(panel) = self.ui.overlays.tasks_panel.as_mut() {
             panel.hover = hit;
         }
     }
@@ -692,8 +699,8 @@ impl crate::overlay::Popup for TasksPopup {
         crate::overlay::Facts::panel("the background tasks", crate::Action::Tasks, false)
     }
 
-    fn is_open(&self, g: &crate::Gerdr) -> bool {
-        g.overlays.tasks_panel.is_some()
+    fn open_in(&self, ui: &crate::ui::Ui) -> Option<bool> {
+        Some(ui.overlays.tasks_panel.is_some())
     }
 
     fn panel(&self, g: &crate::Gerdr) -> Option<chrome::Rect> {

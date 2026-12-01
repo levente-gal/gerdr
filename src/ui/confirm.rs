@@ -826,8 +826,8 @@ impl Gerdr {
         go: &'static str,
         then: Then,
     ) {
-        self.overlays.context_menu = None;
-        self.overlays.confirm = Some(ConfirmDialog {
+        self.ui.overlays.context_menu = None;
+        self.ui.overlays.confirm = Some(ConfirmDialog {
             title,
             body,
             go,
@@ -860,7 +860,7 @@ impl Gerdr {
 
     /// Do what the confirm dialog asked.
     pub fn apply_confirm(&mut self, outcome: Outcome) {
-        let Some(dialog) = self.overlays.confirm.take() else {
+        let Some(dialog) = self.ui.overlays.confirm.take() else {
             return;
         };
         // Gone, what is under the pointer gets it back.
@@ -1055,7 +1055,7 @@ impl Gerdr {
     /// A left click while the confirm dialog is open; `false` if it isn't.
     pub fn confirm_click(&mut self, pos: Point<f64, Logical>) -> bool {
         let layout = self.confirm_drawn().cloned();
-        let Some(dialog) = self.overlays.confirm.as_mut() else {
+        let Some(dialog) = self.ui.overlays.confirm.as_mut() else {
             return false;
         };
         // Not drawn yet: nothing to press.
@@ -1078,7 +1078,7 @@ impl Gerdr {
         let hit = self
             .confirm_drawn()
             .and_then(|layout| button_at(layout, pos));
-        if let Some(dialog) = self.overlays.confirm.as_mut() {
+        if let Some(dialog) = self.ui.overlays.confirm.as_mut() {
             dialog.hover = hit;
         }
     }
@@ -1086,7 +1086,7 @@ impl Gerdr {
     /// The confirm dialog as the last frame drew it, while it is open.
     fn confirm_drawn(&self) -> Option<&chrome::ConfirmLayout> {
         let drawn = self.chrome.drawn().confirm.as_ref();
-        drawn.filter(|_| self.overlays.confirm.is_some())
+        drawn.filter(|_| self.ui.overlays.confirm.is_some())
     }
 }
 
@@ -1122,8 +1122,8 @@ impl crate::overlay::Popup for ConfirmPopup {
         crate::overlay::Facts::dialog("the dialog", false)
     }
 
-    fn is_open(&self, g: &crate::Gerdr) -> bool {
-        g.overlays.confirm.is_some()
+    fn open_in(&self, ui: &crate::ui::Ui) -> Option<bool> {
+        Some(ui.overlays.confirm.is_some())
     }
 
     fn panel(&self, g: &Gerdr) -> Option<chrome::Rect> {
@@ -1155,7 +1155,7 @@ impl crate::overlay::Popup for ConfirmPopup {
         sym: Keysym,
         _typed: Keysym,
     ) -> Option<crate::overlay::Later> {
-        let outcome = g.overlays.confirm.as_mut()?.key(sym)?;
+        let outcome = g.ui.overlays.confirm.as_mut()?.key(sym)?;
         Some(crate::overlay::later(move |g| g.apply_confirm(outcome)))
     }
 

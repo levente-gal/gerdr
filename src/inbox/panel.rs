@@ -187,15 +187,15 @@ impl Gerdr {
     /// Open the inbox panel with item `item` selected while it is listed,
     /// else the first item of section `focus`, else the first item.
     pub fn open_inbox_on(&mut self, focus: Option<Section>, item: Option<ItemId>) {
-        self.overlays.switcher = None;
+        self.ui.overlays.switcher = None;
         self.repos.close();
         self.worktrees.close();
-        self.overlays.project_menu = None;
+        self.ui.overlays.project_menu = None;
         self.stop_key_repeat();
         self.close_menu();
-        self.hover.tooltip.hide();
+        self.ui.hover.tooltip.hide();
         self.chrome.drop_tooltip();
-        self.overlays.scrollback = None;
+        self.ui.overlays.scrollback = None;
         self.inbox.open(focus, item);
         self.inbox_mark_seen();
         if self.issues_due(ISSUES_OPEN) {

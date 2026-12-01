@@ -1718,16 +1718,16 @@ impl Gerdr {
     /// Open the project menu, and find out which projects' sessions run.
     pub fn open_project_menu(&mut self) {
         // One popup at a time: it doesn't open over another.
-        self.overlays.switcher = None;
+        self.ui.overlays.switcher = None;
         self.inbox.close();
-        self.overlays.scrollback = None;
+        self.ui.overlays.scrollback = None;
         self.worktrees.close();
         self.repos.close();
         self.stop_key_repeat();
         self.close_menu();
-        self.hover.tooltip.hide();
+        self.ui.hover.tooltip.hide();
         self.chrome.drop_tooltip();
-        self.overlays.project_menu = Some(ProjectMenu::new(home_dir()));
+        self.ui.overlays.project_menu = Some(ProjectMenu::new(home_dir()));
         self.refresh_project_menu();
         self.check_running();
         self.launcher.query_zoxide();
@@ -1737,7 +1737,7 @@ impl Gerdr {
 
     /// Open the project menu, or close it if it is open.
     pub fn toggle_project_menu(&mut self) {
-        if self.overlays.project_menu.is_some() {
+        if self.ui.overlays.project_menu.is_some() {
             self.apply_project_menu(Outcome::Closed);
         } else {
             self.open_project_menu();
@@ -1753,7 +1753,7 @@ impl Gerdr {
         typed: Keysym,
     ) -> Option<Outcome> {
         let room = self.project_menu_room();
-        let menu = self.overlays.project_menu.as_mut()?;
+        let menu = self.ui.overlays.project_menu.as_mut()?;
         menu.set_room(room);
         menu.key(mods, sym, typed)
     }
@@ -1762,18 +1762,18 @@ impl Gerdr {
     pub fn apply_project_menu(&mut self, outcome: Outcome) {
         match outcome {
             Outcome::Switch(id) => {
-                self.overlays.project_menu = None;
+                self.ui.overlays.project_menu = None;
                 // The project shown is already shown.
                 if self.project.as_deref() != Some(id.as_str()) {
                     self.switch_project(&id);
                 }
             }
             Outcome::Create { name, folder, kind } => {
-                self.overlays.project_menu = None;
+                self.ui.overlays.project_menu = None;
                 self.create_project_with(&name, folder, kind);
             }
             Outcome::Clone { name, url, folder } => {
-                self.overlays.project_menu = None;
+                self.ui.overlays.project_menu = None;
                 self.clone_project(&name, &url, folder);
             }
             // Each lists the projects again once done: a rename at once,
@@ -1787,17 +1787,17 @@ impl Gerdr {
                     (p.before_start.clone(), p.after_stop.clone(), dir)
                 });
                 if let (Some((before, after, dir)), Some(menu)) =
-                    (found, self.overlays.project_menu.as_mut())
+                    (found, self.ui.overlays.project_menu.as_mut())
                 {
                     menu.open_settings(&id, &before, &after, &dir);
                 }
             }
             Outcome::ProjectFile(id) => {
-                self.overlays.project_menu = None;
+                self.ui.overlays.project_menu = None;
                 self.open_project_file(&id);
             }
             Outcome::Share(id) => {
-                self.overlays.project_menu = None;
+                self.ui.overlays.project_menu = None;
                 self.share_project(&id);
             }
             Outcome::SaveSettings {
@@ -1820,10 +1820,10 @@ impl Gerdr {
             Outcome::Browse(start) => self.pick_folder_for_menu(start),
             // A refusal: the field stays open to try another.
             Outcome::Notice(text) => self.show_warning(text),
-            Outcome::Closed => self.overlays.project_menu = None,
+            Outcome::Closed => self.ui.overlays.project_menu = None,
         }
         // Gone, the client under the pointer gets it back.
-        if self.overlays.project_menu.is_none() {
+        if self.ui.overlays.project_menu.is_none() {
             self.refresh_pointer_focus();
         }
     }
@@ -1842,7 +1842,7 @@ impl Gerdr {
             Some(MenuHit::Hint(i)) => {
                 return self.press_hint(Overlay::ProjectMenu, &view.hints[i].0, pos);
             }
-            Some(hit) => match self.overlays.project_menu.as_mut() {
+            Some(hit) => match self.ui.overlays.project_menu.as_mut() {
                 Some(menu) => menu.click(hit),
                 None => None,
             },
@@ -1867,7 +1867,7 @@ impl Gerdr {
         let view = self.project_menu_view()?;
         let layout = self.project_menu_drawn()?.clone();
         let now = Instant::now();
-        let menu = self.overlays.project_menu.as_mut()?;
+        let menu = self.ui.overlays.project_menu.as_mut()?;
         // Entries passing under the pointer don't light up.
         let moving = menu.scroll.moving(now);
         let hit = chrome::project_menu_hit(&view, &layout, pos)
@@ -1910,7 +1910,7 @@ impl Gerdr {
     /// The wheel or the touchpad moved the project menu's list.
     pub fn project_menu_scroll(&mut self, motion: Motion) {
         let room = self.project_menu_room();
-        if let Some(menu) = self.overlays.project_menu.as_mut() {
+        if let Some(menu) = self.ui.overlays.project_menu.as_mut() {
             menu.set_room(room);
             menu.scroll(motion, Instant::now());
         }
@@ -1920,7 +1920,7 @@ impl Gerdr {
     /// thumb held there puts it.
     pub fn project_menu_scroll_to(&mut self, px: f64) {
         let room = self.project_menu_room();
-        if let Some(menu) = self.overlays.project_menu.as_mut() {
+        if let Some(menu) = self.ui.overlays.project_menu.as_mut() {
             menu.set_room(room);
             menu.stand_at(px);
         }
@@ -1930,11 +1930,11 @@ impl Gerdr {
     /// still moves (see `Scroll::moving`). Run before every frame, it also
     /// fits the list to the output as it is now, resized or not.
     pub fn project_menu_scroll_tick(&mut self, now: Instant) -> bool {
-        if self.overlays.project_menu.is_none() {
+        if self.ui.overlays.project_menu.is_none() {
             return false;
         }
         let room = self.project_menu_room();
-        let Some(menu) = self.overlays.project_menu.as_mut() else {
+        let Some(menu) = self.ui.overlays.project_menu.as_mut() else {
             return false;
         };
         menu.set_room(room);
@@ -1944,18 +1944,18 @@ impl Gerdr {
     /// The project menu as the last frame drew it, while it is open.
     pub(crate) fn project_menu_drawn(&self) -> Option<&chrome::ProjectMenuLayout> {
         let drawn = self.chrome.drawn().project_menu.as_ref();
-        drawn.filter(|_| self.overlays.project_menu.is_some())
+        drawn.filter(|_| self.ui.overlays.project_menu.is_some())
     }
 
     /// What the project menu shows, while it is open.
     pub fn project_menu_view(&self) -> Option<ProjectMenuView> {
-        let menu = self.overlays.project_menu.as_ref()?;
+        let menu = self.ui.overlays.project_menu.as_ref()?;
         Some(menu.view(&self.life.running, Instant::now()))
     }
 
     /// The projects, or which of them run, changed: show them again.
     pub fn refresh_project_menu(&mut self) {
-        if self.overlays.project_menu.is_none() {
+        if self.ui.overlays.project_menu.is_none() {
             return;
         }
         let rows = self
@@ -1974,7 +1974,7 @@ impl Gerdr {
             .collect();
         let recent = self.launcher.recent_dirs.clone();
         let room = self.project_menu_room();
-        if let Some(menu) = self.overlays.project_menu.as_mut() {
+        if let Some(menu) = self.ui.overlays.project_menu.as_mut() {
             menu.set_room(room);
             menu.set_lists(rows, recent, taken);
         }
@@ -1994,8 +1994,8 @@ impl crate::overlay::Popup for ProjectMenuPopup {
         crate::overlay::Facts::panel("the project menu", crate::Action::Projects, true)
     }
 
-    fn is_open(&self, g: &crate::Gerdr) -> bool {
-        g.overlays.project_menu.is_some()
+    fn open_in(&self, ui: &crate::ui::Ui) -> Option<bool> {
+        Some(ui.overlays.project_menu.is_some())
     }
 
     fn panel(&self, g: &crate::Gerdr) -> Option<chrome::Rect> {
@@ -2048,7 +2048,7 @@ impl crate::overlay::Popup for ProjectMenuPopup {
         &self,
         g: &'g mut crate::Gerdr,
     ) -> Option<&'g mut crate::ui::text_field::TextField> {
-        g.overlays.project_menu.as_mut()?.field_mut()
+        g.ui.overlays.project_menu.as_mut()?.field_mut()
     }
 }
 

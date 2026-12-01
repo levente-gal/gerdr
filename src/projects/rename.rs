@@ -631,7 +631,7 @@ impl Gerdr {
         self.load_features();
         self.refresh_project_menu();
         let rows = self.project_rows();
-        if let Some(welcome) = self.overlays.welcome.as_mut() {
+        if let Some(welcome) = self.ui.overlays.welcome.as_mut() {
             welcome.set_projects(rows);
         }
         let undo = MenuAction::ChangeProjectId(new.to_owned(), id.to_owned());

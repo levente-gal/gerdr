@@ -109,6 +109,28 @@ impl Routed {
     }
 }
 
+impl KeyInput {
+    /// What routing reads of the popups `open`, top first, each with
+    /// whether it has the keys now (see `Popup::has_keys`). The shell adds
+    /// `doc_cycles`.
+    pub fn of(ui: &Ui, open: &[(Overlay, bool)]) -> Self {
+        let keyed = |(o, has): &&(Overlay, bool)| o.facts().keys != Keys::None && *has;
+        let top = |&(overlay, _): &(Overlay, bool)| Top {
+            overlay,
+            takes_paste: overlay.glue().takes_paste(ui),
+        };
+        Self {
+            top: open.iter().find(keyed).map(top),
+            below_menu: (open.iter())
+                .filter(|(o, _)| o.facts().keys != Keys::Menu)
+                .find(keyed)
+                .map(top),
+            grabbing: open.iter().any(|(o, _)| o.facts().grabs),
+            doc_cycles: false,
+        }
+    }
+}
+
 /// Route `key` given what the shell knows (`input`).
 pub fn route(ui: &mut Ui, input: &KeyInput, key: Key) -> Routed {
     let k = &mut ui.keys;
@@ -698,5 +720,174 @@ mod tests {
         assert_eq!(crate::keys::chord_label(&shift, Keysym::q), "Shift+Q");
         assert_eq!(crate::keys::chord_label(&none, Keysym::Escape), "Esc");
         assert_eq!(crate::keys::chord_label(&none, Keysym::F5), "F5");
+    }
+
+    /// The popups open in `ui`, top first, as the shell lists them for
+    /// `KeyInput::of`: one whose state is in the UI model has the keys.
+    fn open_in(ui: &Ui) -> Vec<(Overlay, bool)> {
+        (Overlay::ORDER.into_iter())
+            .filter(|o| o.glue().open_in(ui) == Some(true))
+            .map(|o| (o, true))
+            .collect()
+    }
+
+    fn menu() -> crate::ui::menu::ContextMenu {
+        let spec = crate::ui::menu::MenuSpec {
+            anchor: crate::chrome::Rect::new((0, 0).into(), (10, 10).into()),
+            items: Vec::new(),
+        };
+        crate::ui::menu::ContextMenu::new(spec, (800, 600).into())
+    }
+
+    fn rename() -> crate::ui::rename::Rename {
+        crate::ui::rename::Rename {
+            target: crate::ui::rename::RenameTarget::Workspace(0),
+            field: text_field::TextField::default(),
+        }
+    }
+
+    fn confirm() -> crate::ui::confirm::ConfirmDialog {
+        crate::ui::confirm::ConfirmDialog {
+            title: "Take it over?".into(),
+            body: String::new(),
+            go: "Take over",
+            then: crate::ui::confirm::Then::TakeOver("p".into(), "f".into()),
+            other: None,
+            selected: 0,
+            hover: None,
+        }
+    }
+
+    fn switcher() -> crate::nav::switcher::Switcher {
+        crate::nav::switcher::Switcher::new(Vec::new(), false, crate::panes::launch::Place::Tab)
+    }
+
+    fn quit() -> crate::projects::quit::QuitDialog {
+        crate::projects::quit::QuitDialog::quitting(Default::default(), Vec::new(), false)
+    }
+
+    /// Each popup tells from the UI model whether it shows, but those
+    /// whose state is still on `Gerdr`: a panel beside what sends to it.
+    #[test]
+    fn only_the_popups_beside_a_sender_leave_their_state_on_gerdr() {
+        let ui = Ui::default();
+        let on_gerdr: Vec<Overlay> = (Overlay::ORDER.into_iter())
+            .filter(|o| o.glue().open_in(&ui).is_none())
+            .collect();
+        use Overlay as O;
+        assert_eq!(
+            on_gerdr,
+            [
+                O::NewFeature,
+                O::FindingDialog,
+                O::GitIdentity,
+                O::ConnectMachine,
+                O::ProjectCommands,
+                O::Worktrees,
+                O::Repos,
+                O::Inbox,
+                O::Criteria,
+                O::Doc,
+                O::Features,
+                O::Chat,
+            ]
+        );
+        assert!(open_in(&ui).is_empty());
+    }
+
+    /// Real popups open in a `Ui` stack as `Overlay::ORDER` says, and the
+    /// one on top takes the keys.
+    #[test]
+    fn real_popups_open_in_the_ui_stack_and_the_top_one_takes_the_keys() {
+        let mut ui = Ui::default();
+        // While one grabs, the tooltip and agent strip go first.
+        let grabbed = |effects: Vec<Effect>| {
+            Routed::keep([vec![Effect::HideTooltip, Effect::DropAgentStrip], effects].concat())
+        };
+        let none = KeyInput::of(&ui, &open_in(&ui));
+        assert_eq!((none.top, none.grabbing), (None, false));
+        let a = plain(Keysym::a);
+        assert_eq!(route(&mut ui, &none, a), Routed::pass(Vec::new()));
+
+        // The switcher takes every key but the prefix, and a paste.
+        ui.overlays.switcher = Some(switcher());
+        let input = KeyInput::of(&ui, &open_in(&ui));
+        assert_eq!(
+            input.top,
+            Some(Top {
+                overlay: Overlay::Switcher,
+                takes_paste: true
+            })
+        );
+        assert!(input.grabbing);
+        assert_eq!(
+            route(&mut ui, &input, a),
+            grabbed(vec![key_of(Overlay::Switcher, true, a)])
+        );
+
+        // The menu over it has the keys; the prefix closes it, and the
+        // switcher is what is under.
+        ui.overlays.context_menu = Some(menu());
+        let input = KeyInput::of(&ui, &open_in(&ui));
+        assert_eq!(input.top.map(|t| t.overlay), Some(Overlay::ContextMenu));
+        assert_eq!(input.below_menu.map(|t| t.overlay), Some(Overlay::Switcher));
+        assert_eq!(
+            route(&mut ui, &input, prefix()),
+            grabbed(vec![Effect::Close(Overlay::ContextMenu)])
+        );
+        ui.keys.prefix_armed = false;
+
+        // A name being typed is over the menu, and takes no paste.
+        ui.overlays.rename = Some(rename());
+        let input = KeyInput::of(&ui, &open_in(&ui));
+        assert_eq!(
+            input.top,
+            Some(Top {
+                overlay: Overlay::Rename,
+                takes_paste: false
+            })
+        );
+
+        // A dialog over it takes the prefix too; the quit dialog is over
+        // the confirm dialog.
+        ui.overlays.confirm = Some(confirm());
+        let input = KeyInput::of(&ui, &open_in(&ui));
+        assert_eq!(input.top.map(|t| t.overlay), Some(Overlay::Confirm));
+        assert_eq!(
+            route(&mut ui, &input, prefix()),
+            grabbed(vec![key_of(Overlay::Confirm, true, prefix())])
+        );
+        ui.overlays.quit = Some(quit());
+        let input = KeyInput::of(&ui, &open_in(&ui));
+        assert_eq!(input.top.map(|t| t.overlay), Some(Overlay::Quit));
+    }
+
+    /// The stacking order holds over popups open in a `Ui`: dialogs over a
+    /// name being typed, over the menu, over the help, over the panels.
+    #[test]
+    fn popups_open_in_the_ui_stack_in_order() {
+        let mut ui = Ui::default();
+        ui.overlays.switcher = Some(switcher());
+        ui.keys.prefix_armed = true;
+        ui.overlays.context_menu = Some(menu());
+        ui.overlays.rename = Some(rename());
+        ui.overlays.confirm = Some(confirm());
+        ui.overlays.quit = Some(quit());
+        let open: Vec<Overlay> = open_in(&ui).into_iter().map(|(o, _)| o).collect();
+        use Overlay as O;
+        assert_eq!(
+            open,
+            [
+                O::Quit,
+                O::Confirm,
+                O::Rename,
+                O::ContextMenu,
+                O::Help,
+                O::Switcher
+            ]
+        );
+        for pair in open.windows(2) {
+            assert!(pair[0].is_above(pair[1]), "{pair:?}");
+        }
     }
 }

@@ -354,7 +354,7 @@ impl Gerdr {
 
     /// What is under the pointer in the sidebar, if it is free and there.
     fn sidebar_hit(&self, layout: &SidebarLayout, pos: Point<f64, Logical>) -> Option<SidebarHit> {
-        if self.overlays.sidebar_covered() || pos.x >= self.sidebar_width as f64 {
+        if self.ui.overlays.sidebar_covered() || pos.x >= self.sidebar_width as f64 {
             return None;
         }
         // Nothing lights up while a scrollbar's thumb is held.
@@ -425,8 +425,8 @@ impl Gerdr {
         let (scroll, over) = (self.sidebar_scroll.pos(), self.sidebar_scroll.overscroll());
         let layout = layout.scrolled_over(scroll, over, height);
         let hit = self.sidebar_hit(&layout, self.ui.mouse.pos);
-        self.hover.sidebar.track(hit.map(SidebarHit::pill), now);
-        let hover = &self.hover.sidebar;
+        self.ui.hover.sidebar.track(hit.map(SidebarHit::pill), now);
+        let hover = &self.ui.hover.sidebar;
         let rows = (0..layout.rows.len())
             .map(|i| RowState {
                 hover: quantize(hover.alpha(SidebarHit::Row(i), now)),
@@ -497,6 +497,7 @@ impl Gerdr {
         let features_plus = quantize(hover.alpha(SidebarHit::NewFeature, now));
         let plus = quantize(hover.alpha(SidebarHit::Plus, now));
         let plus_open = self
+            .ui
             .overlays
             .context_menu
             .as_ref()
@@ -504,10 +505,15 @@ impl Gerdr {
         let repos = quantize(hover.alpha(SidebarHit::Repos, now));
         let repos_open = self.repos.panel.is_some();
         let counts = self.repos_changed();
-        let rename = self.overlays.rename.as_ref().and_then(|r| match r.target {
-            RenameTarget::Workspace(w) => Some((w, r.field.line())),
-            RenameTarget::Tab(..) => None,
-        });
+        let rename = self
+            .ui
+            .overlays
+            .rename
+            .as_ref()
+            .and_then(|r| match r.target {
+                RenameTarget::Workspace(w) => Some((w, r.field.line())),
+                RenameTarget::Tab(..) => None,
+            });
         SidebarState {
             density: self.settings.density,
             rows,
@@ -540,14 +546,14 @@ impl Gerdr {
         self.apply_agent_strip(strip_after(
             hit,
             bridge,
-            self.hover.strip,
-            self.hover.strip_due,
+            self.ui.hover.strip,
+            self.ui.hover.strip_due,
             now,
         ));
-        let Some((_, at)) = self.hover.strip_due else {
+        let Some((_, at)) = self.ui.hover.strip_due else {
             return;
         };
-        if self.hover.strip_timed {
+        if self.ui.hover.strip_timed {
             return;
         }
         // Open it when due, if the pointer still rests on that button:
@@ -556,25 +562,25 @@ impl Gerdr {
         // may have moved or closed.
         let show = move |_, _: &mut (), state: &mut Gerdr| {
             let now = Instant::now();
-            if let Some((_, at)) = state.hover.strip_due {
+            if let Some((_, at)) = state.ui.hover.strip_due {
                 if now < at {
                     return TimeoutAction::ToInstant(at);
                 }
                 let (hit, bridge) = state.strip_pointer();
-                let (open, due) = (state.hover.strip, state.hover.strip_due);
+                let (open, due) = (state.ui.hover.strip, state.ui.hover.strip_due);
                 state.apply_agent_strip(strip_after(hit, bridge, open, due, now));
-                if let Some((_, at)) = state.hover.strip_due {
+                if let Some((_, at)) = state.ui.hover.strip_due {
                     return TimeoutAction::ToInstant(at);
                 }
             }
-            state.hover.strip_timed = false;
+            state.ui.hover.strip_timed = false;
             TimeoutAction::Drop
         };
         match self
             .loop_handle
             .insert_source(Timer::from_deadline(at), show)
         {
-            Ok(_) => self.hover.strip_timed = true,
+            Ok(_) => self.ui.hover.strip_timed = true,
             Err(err) => tracing::warn!("timing the strip of agents: {err}"),
         }
     }
@@ -601,7 +607,7 @@ impl Gerdr {
     /// from its AI button, in the sidebar laid out as `layout`, unless
     /// something covers the sidebar.
     fn strip_bridge(&self, layout: &SidebarLayout, pos: Point<f64, Logical>) -> Option<usize> {
-        if self.overlays.sidebar_covered() || pos.x >= self.sidebar_width as f64 {
+        if self.ui.overlays.sidebar_covered() || pos.x >= self.sidebar_width as f64 {
             return None;
         }
         layout.strip_bridge_at(pos)
@@ -611,22 +617,22 @@ impl Gerdr {
     /// has them: the AI button's tooltip, due or shown, steps aside for
     /// a strip opening under it.
     fn apply_agent_strip(&mut self, (open, due): (Option<usize>, Option<(usize, Instant)>)) {
-        self.hover.strip_due = due;
-        let opens = open.is_some() && open != self.hover.strip;
+        self.ui.hover.strip_due = due;
+        let opens = open.is_some() && open != self.ui.hover.strip;
         self.set_agent_strip(open);
         if opens {
-            self.hover.tooltip.offer(None, Instant::now());
+            self.ui.hover.tooltip.offer(None, Instant::now());
         }
     }
 
     /// Show the strip of agents on workspace `open`'s header (none when
     /// `None`), looking for the installed agents again as it opens.
     fn set_agent_strip(&mut self, open: Option<usize>) {
-        if open.is_some() && open != self.hover.strip {
+        if open.is_some() && open != self.ui.hover.strip {
             self.refresh_cli_agents();
         }
-        self.hover.strip = open;
-        self.hover.strip_record = open
+        self.ui.hover.strip = open;
+        self.ui.hover.strip_record = open
             .and_then(|i| self.workspaces.get(i))
             .map(|ws| ws.record.clone());
     }
@@ -681,9 +687,7 @@ impl Gerdr {
             return;
         };
         match (hit, button) {
-            (SidebarHit::Plus, BTN_LEFT) => {
-                self.open_menu(self.ui.keys.sidebar_plus_menu(&layout))
-            }
+            (SidebarHit::Plus, BTN_LEFT) => self.open_menu(self.ui.keys.sidebar_plus_menu(&layout)),
             (SidebarHit::Repos, BTN_LEFT) => self.open_repos(),
             (SidebarHit::Header, BTN_LEFT) => {
                 if self.project.is_some() {
@@ -843,10 +847,11 @@ impl Gerdr {
         pos: Point<f64, Logical>,
     ) -> Option<Tooltip> {
         let hit = self.sidebar_hit(layout, pos);
-        self.hover.header = self.project.is_some() && hit == Some(SidebarHit::Header);
+        self.ui.hover.header = self.project.is_some() && hit == Some(SidebarHit::Header);
         let bridge = self.strip_bridge(layout, pos);
         self.track_agent_strip(hit, bridge);
-        self.hover
+        self.ui
+            .hover
             .sidebar
             .track(hit.map(SidebarHit::pill), Instant::now());
         let workspaces = self.workspace_views();
@@ -870,22 +875,15 @@ impl Gerdr {
             }
             SidebarHit::Repos => {
                 let tip = Tooltip::new(&repos_tip(&self.repos_changed()), layout.repos);
-                Some(
-                    match self.ui.keys.keymap.help().key_of(Action::Repos, 0) {
-                        Some(key) => tip.key(&key),
-                        None => tip,
-                    },
-                )
+                Some(match self.ui.keys.keymap.help().key_of(Action::Repos, 0) {
+                    Some(key) => tip.key(&key),
+                    None => tip,
+                })
             }
             SidebarHit::Close(i) => {
                 let tip = Tooltip::new("Close workspace", layout.rows[i].close);
                 Some(
-                    match self
-                        .ui.keys
-                        .keymap
-                        .help()
-                        .key_of(Action::CloseWorkspace, 0)
-                    {
+                    match self.ui.keys.keymap.help().key_of(Action::CloseWorkspace, 0) {
                         Some(key) => tip.key(&key),
                         None => tip,
                     },
@@ -1045,12 +1043,10 @@ impl Gerdr {
                      which lists repos, pull requests and tickets too",
                     layout.inbox_title?,
                 );
-                Some(
-                    match self.ui.keys.keymap.help().key_of(Action::Inbox, 0) {
-                        Some(key) => tip.key(&key),
-                        None => tip,
-                    },
-                )
+                Some(match self.ui.keys.keymap.help().key_of(Action::Inbox, 0) {
+                    Some(key) => tip.key(&key),
+                    None => tip,
+                })
             }
             SidebarHit::FeaturesTitle => {
                 // Shipped and abandoned features leave the list: say where.

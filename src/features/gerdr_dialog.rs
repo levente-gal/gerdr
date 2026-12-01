@@ -73,7 +73,7 @@ impl Gerdr {
         };
         self.features.serial += 1;
         let serial = self.features.serial;
-        self.overlays.context_menu = None;
+        self.ui.overlays.context_menu = None;
         self.stop_key_repeat();
         let mut dialog = NewFeatureDialog::new(id.clone(), serial, from.clone());
         let workflow = self.projects.project(&id).map(|p| &p.workflow);

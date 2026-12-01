@@ -105,12 +105,12 @@ impl Gerdr {
         // Every one of them, not just up to the first flung.
         [
             self.sidebar_scroll.stop_fling(),
-            (self.overlays.project_menu.as_mut()).is_some_and(|menu| menu.stop_fling()),
-            (self.overlays.switcher.as_mut()).is_some_and(|switcher| switcher.stop_fling()),
+            (self.ui.overlays.project_menu.as_mut()).is_some_and(|menu| menu.stop_fling()),
+            (self.ui.overlays.switcher.as_mut()).is_some_and(|switcher| switcher.stop_fling()),
             self.worktrees.stop_fling(),
             self.repos.stop_fling(),
             (self.inbox.panel.as_mut()).is_some_and(|panel| panel.stop_fling()),
-            (self.overlays.scrollback.as_mut()).is_some_and(|viewer| viewer.stop_fling()),
+            (self.ui.overlays.scrollback.as_mut()).is_some_and(|viewer| viewer.stop_fling()),
             self.feature_tab_stop_fling(),
             (self.review_tab_mut()).is_some_and(|tab| tab.wd.diff.scroll.stop_fling()),
         ]

@@ -380,14 +380,19 @@ impl Gerdr {
             (n + 1, blocked + usize::from(is_blocked))
         });
         let inbox = self.inbox_count(workspaces, agents);
-        let renaming = self.overlays.rename.as_ref().and_then(|r| match r.target {
-            RenameTarget::Tab(w, t) if w == self.active_workspace => Some((t, r.field.line())),
-            _ => None,
-        });
+        let renaming = self
+            .ui
+            .overlays
+            .rename
+            .as_ref()
+            .and_then(|r| match r.target {
+                RenameTarget::Tab(w, t) if w == self.active_workspace => Some((t, r.field.line())),
+                _ => None,
+            });
         let mut view = TabStripView {
             tabs,
             active: self.workspace().map_or(0, |ws| ws.active_tab),
-            prefix: self.ui.keys.prefix_armed || self.hover.help_pinned,
+            prefix: self.ui.keys.prefix_armed || self.ui.hover.help_pinned,
             mode: self.settings.theme_mode,
             hover: None,
             hover_alpha: 0,
@@ -399,21 +404,21 @@ impl Gerdr {
             plus: self.workspace().is_some(),
             nav: self.can_go(),
         };
-        view.hover = self.hover.tab.over();
-        view.hover_alpha = self.hover.tab.alpha_over(Instant::now());
+        view.hover = self.ui.hover.tab.over();
+        view.hover_alpha = self.ui.hover.tab.alpha_over(Instant::now());
         view
     }
 
     /// Whether something covers the strip, so nothing in it lights up.
     fn tab_strip_covered(&self) -> bool {
-        self.overlays.quit.is_some()
-            || self.overlays.restart.is_some()
-            || self.overlays.checkout.is_some()
-            || self.overlays.confirm.is_some()
-            || self.overlays.welcome.is_some()
-            || self.overlays.project_menu.is_some()
-            || self.overlays.switcher.is_some()
-            || self.overlays.context_menu.is_some()
+        self.ui.overlays.quit.is_some()
+            || self.ui.overlays.restart.is_some()
+            || self.ui.overlays.checkout.is_some()
+            || self.ui.overlays.confirm.is_some()
+            || self.ui.overlays.welcome.is_some()
+            || self.ui.overlays.project_menu.is_some()
+            || self.ui.overlays.switcher.is_some()
+            || self.ui.overlays.context_menu.is_some()
             || self.ui.mouse.drag.is_some()
             || self.ui.mouse.reorder.is_some_and(|r| r.moving)
     }
@@ -435,9 +440,9 @@ impl Gerdr {
         } else {
             self.tab_strip_hit_at(&view, self.ui.mouse.pos)
         };
-        self.hover.tab.track(hit, now);
-        view.hover = self.hover.tab.over();
-        view.hover_alpha = self.hover.tab.alpha_over(now);
+        self.ui.hover.tab.track(hit, now);
+        view.hover = self.ui.hover.tab.over();
+        view.hover_alpha = self.ui.hover.tab.alpha_over(now);
         view
     }
 

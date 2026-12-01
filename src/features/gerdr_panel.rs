@@ -66,18 +66,18 @@ impl Gerdr {
         if self.feature(project, slug).is_none() {
             return self.show_warning("That feature is gone".into());
         }
-        self.overlays.switcher = None;
+        self.ui.overlays.switcher = None;
         self.repos.close();
         self.worktrees.close();
-        self.overlays.project_menu = None;
-        self.overlays.scrollback = None;
-        self.overlays.tasks_panel = None;
+        self.ui.overlays.project_menu = None;
+        self.ui.overlays.scrollback = None;
+        self.ui.overlays.tasks_panel = None;
         if self.inbox.is_open() {
             self.close_inbox();
         }
         self.stop_key_repeat();
         self.close_menu();
-        self.hover.tooltip.hide();
+        self.ui.hover.tooltip.hide();
         self.chrome.drop_tooltip();
         // It shows as it was left (its parked panel), on the picked
         // stage while the feature didn't move on.
@@ -221,7 +221,7 @@ impl Gerdr {
                 let feature = self.features.panel_feature().cloned()?;
                 let ctx = self.row_ctx(&feature);
                 self.open_feature_menu(&feature, ctx);
-                if let Some(menu) = self.overlays.context_menu.as_mut() {
+                if let Some(menu) = self.ui.overlays.context_menu.as_mut() {
                     menu.step_to_end(false);
                 }
                 return None;

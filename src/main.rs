@@ -13,7 +13,7 @@
 macro_rules! ui {
     ($gerdr:expr) => {
         $crate::ui::toast::Ui {
-            toasts: &mut $gerdr.toasts,
+            toasts: &mut $gerdr.ui.toasts,
             loop_handle: &$gerdr.loop_handle,
             chrome: &$gerdr.chrome,
         }
@@ -46,7 +46,7 @@ mod text;
 mod ui;
 
 use std::{
-    collections::{HashMap, HashSet, VecDeque},
+    collections::{HashMap, HashSet},
     ffi::{OsStr, OsString},
     io::Read,
     os::unix::process::CommandExt,
@@ -117,7 +117,7 @@ use smithay::{
 use sys::paths::tilde;
 use ui::menu::{ContextMenu, MenuAction, MenuSpec};
 use ui::rename::{Rename, RenameTarget};
-use ui::toast::{Level, Toast};
+use ui::toast::Level;
 use ui::tooltip::TooltipState;
 
 /// Share of the content height given to Zed in the first tab, at start.
@@ -1553,8 +1553,6 @@ pub struct Gerdr {
     pub doc_tab_shown: Option<u64>,
     /// The review's share of a file's tab's width beside its page.
     pub doc_share: f64,
-    /// The notes shown over the apps, oldest first (see `toast`).
-    pub toasts: VecDeque<Toast>,
     /// Counts the times gerdr's processes were ended, to name the Ghostty
     /// and Alacritty gerdr starts next apart from those on their way out
     /// (see `launch`).
@@ -1611,8 +1609,6 @@ pub struct Gerdr {
         smithay::input::keyboard::Keycode,
         smithay::reexports::calloop::RegistrationToken,
     )>,
-    pub hover: state::Hover,
-    pub overlays: state::Overlays,
     pub ci: state::CiWatch,
     pub git: state::GitWatch,
     pub nav: state::Nav,
@@ -1679,7 +1675,7 @@ impl Gerdr {
             let on = layout.splitter.to_f64().contains(pos)
                 && layout.sheet.is_none()
                 && layout.branch_menu.is_none()
-                && self.overlays.context_menu.is_none();
+                && self.ui.overlays.context_menu.is_none();
             return on.then_some(Drag::ReposSplit);
         }
         if let Some(drag) = self.doc_gap_at(pos) {
@@ -3981,8 +3977,8 @@ impl Gerdr {
 
     /// Ask zenity for a folder, or for files (`folder` false).
     fn pick(&mut self, title: &str, start: Option<PathBuf>, purpose: PickFor, folder: bool) {
-        match self.overlays.picker.take() {
-            Some(open) if open.1 == purpose => return self.overlays.picker = Some(open),
+        match self.ui.overlays.picker.take() {
+            Some(open) if open.1 == purpose => return self.ui.overlays.picker = Some(open),
             Some((mut other, _)) => {
                 let _ = other.kill();
                 let _ = other.wait();
@@ -4004,7 +4000,7 @@ impl Gerdr {
         match cmd.spawn() {
             Ok(child) => {
                 problems::clear("zenity");
-                self.overlays.picker = Some((child, purpose));
+                self.ui.overlays.picker = Some((child, purpose));
             }
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => self.report_problem(
                 "zenity",
@@ -4025,20 +4021,20 @@ impl Gerdr {
     }
 
     fn poll_picker(&mut self) {
-        let Some((picker, _)) = &mut self.overlays.picker else {
+        let Some((picker, _)) = &mut self.ui.overlays.picker else {
             return;
         };
         let status = match picker.try_wait() {
             Ok(None) => return,
             Ok(Some(status)) => status,
             Err(_) => {
-                self.overlays.picker = None;
+                self.ui.overlays.picker = None;
                 return;
             }
         };
         // Already reaped by `try_wait` above.
         #[allow(clippy::zombie_processes)]
-        let (mut picker, kind) = self.overlays.picker.take().expect("looked at above");
+        let (mut picker, kind) = self.ui.overlays.picker.take().expect("looked at above");
         let mut out = String::new();
         if let Some(stdout) = picker.stdout.as_mut() {
             let _ = stdout.read_to_string(&mut out);
@@ -4055,7 +4051,7 @@ impl Gerdr {
                 PickFor::Workspace(WorkspaceKind::Cursor) => self.open_cursor(None),
                 PickFor::MenuFolder => {
                     // zenity gave back the folder for the form.
-                    if let Some(menu) = self.overlays.project_menu.as_mut() {
+                    if let Some(menu) = self.ui.overlays.project_menu.as_mut() {
                         menu.browsed(Path::new(&path));
                     }
                 }
@@ -4441,7 +4437,7 @@ impl Gerdr {
 
     /// What `pos` is over in the help panel, while it shows.
     pub fn help_hit(&self, pos: Point<f64, Logical>) -> Option<HelpHit> {
-        if !(self.ui.keys.prefix_armed || self.hover.help_pinned) {
+        if !(self.ui.keys.prefix_armed || self.ui.hover.help_pinned) {
             return None;
         }
         self.chrome.drawn().help.as_ref()?.hit(pos)
@@ -4455,7 +4451,7 @@ impl Gerdr {
         self.ui.keys.prefix_armed = false;
         match press {
             HelpPress::Action(action) => self.run_action(action),
-            HelpPress::Close => self.hover.help_pinned = false,
+            HelpPress::Close => self.ui.hover.help_pinned = false,
             HelpPress::NotHere => {}
         }
         let time = self.start_time.elapsed().as_millis() as u32;
@@ -4510,7 +4506,7 @@ impl Gerdr {
             }
             Action::ToggleTheme => self.toggle_theme(),
             Action::ReloadProjects => self.reload_projects(),
-            Action::Shortcuts => self.hover.help_pinned = !self.hover.help_pinned,
+            Action::Shortcuts => self.ui.hover.help_pinned = !self.ui.hover.help_pinned,
             Action::Switcher => self.open_switcher(),
             Action::Run => self.open_run_prompt(panes::launch::Place::Split),
             Action::RunTab => self.open_run_prompt(panes::launch::Place::Tab),
@@ -4639,7 +4635,7 @@ impl Gerdr {
     /// arrow keys and Enter to go on from.
     fn open_menu_by_key(&mut self, spec: MenuSpec) {
         self.open_menu(spec);
-        if let Some(menu) = self.overlays.context_menu.as_mut() {
+        if let Some(menu) = self.ui.overlays.context_menu.as_mut() {
             menu.step_to_end(false);
         }
     }
@@ -4770,7 +4766,7 @@ impl Gerdr {
     pub fn toggle_theme(&mut self) {
         let was_system = self.settings.theme_mode == ThemeMode::System;
         self.set_theme_mode(self.settings.theme().toggled().into());
-        if was_system && let Some(toast) = self.toasts.back_mut() {
+        if was_system && let Some(toast) = self.ui.toasts.back_mut() {
             toast
                 .text
                 .push_str(" \u{b7} no longer following the system");
@@ -5894,9 +5890,9 @@ impl Gerdr {
                     .count();
                 // Not under what covers the sidebar, where it cannot be
                 // clicked.
-                let strip_here = self.hover.strip == Some(w)
-                    && self.hover.strip_record.as_deref() == Some(ws.record.as_str());
-                if strip_here && !self.overlays.sidebar_covered() {
+                let strip_here = self.ui.hover.strip == Some(w)
+                    && self.ui.hover.strip_record.as_deref() == Some(ws.record.as_str());
+                if strip_here && !self.ui.overlays.sidebar_covered() {
                     view.picks = self
                         .launcher
                         .cli_agents
@@ -6017,7 +6013,7 @@ impl Gerdr {
     /// folder to open in it. Whether it is shown now.
     fn show_project(&mut self, id: &str, pick: bool) -> bool {
         if self.project.as_deref() == Some(id) {
-            self.overlays.welcome = None;
+            self.ui.overlays.welcome = None;
             return true;
         }
         let Some((session, name)) = self
@@ -6068,13 +6064,13 @@ impl Gerdr {
         self.life.lease_lock = projects::lock::ProjectLock::take(&lease_dir, id)
             .inspect_err(|err| tracing::warn!("saying project {id} is open: {err}"))
             .ok();
-        self.overlays.welcome = None;
-        self.overlays.quit = None;
-        self.overlays.restart = None;
-        self.overlays.checkout = None;
-        self.overlays.confirm = None;
-        self.overlays.tasks_panel = None;
-        self.overlays.machines_panel = None;
+        self.ui.overlays.welcome = None;
+        self.ui.overlays.quit = None;
+        self.ui.overlays.restart = None;
+        self.ui.overlays.checkout = None;
+        self.ui.overlays.confirm = None;
+        self.ui.overlays.tasks_panel = None;
+        self.ui.overlays.machines_panel = None;
         self.features.dialog = None;
         self.features.panel = None;
         self.project = Some(id.to_owned());
@@ -6174,10 +6170,10 @@ impl Gerdr {
             let text = format!("{name} is open in another gerdr");
             return self.toast_with(text, Level::Warning, Some(join));
         }
-        if self.overlays.welcome.is_none() {
+        if self.ui.overlays.welcome.is_none() {
             self.open_welcome(false);
         }
-        if let Some(welcome) = self.overlays.welcome.as_mut() {
+        if let Some(welcome) = self.ui.overlays.welcome.as_mut() {
             welcome.refused = Some(why);
         }
     }
@@ -6194,10 +6190,10 @@ impl Gerdr {
         }
         // Nothing shown keeps no lock, as one kept over a reload would.
         self.life.project_lock = None;
-        if self.overlays.welcome.is_none() {
+        if self.ui.overlays.welcome.is_none() {
             self.open_welcome(false);
         }
-        if let Some(welcome) = self.overlays.welcome.as_mut() {
+        if let Some(welcome) = self.ui.overlays.welcome.as_mut() {
             welcome.refused = Some(text);
         }
     }
@@ -6240,7 +6236,7 @@ impl Gerdr {
         // Its apps kept running stay on their server (see `keep`).
         self.detach_keeper();
         self.retire_children();
-        if let Some((mut picker, _)) = self.overlays.picker.take() {
+        if let Some((mut picker, _)) = self.ui.overlays.picker.take() {
             let _ = picker.kill();
             let _ = picker.wait();
         }
@@ -6252,22 +6248,22 @@ impl Gerdr {
         self.session = state::Session::default();
         self.git.status.clear();
         self.git.read_at.clear();
-        self.hover.pane_bar = None;
+        self.ui.hover.pane_bar = None;
         self.active_workspace = 0;
         self.ui.mouse.drag = None;
         self.ui.mouse.reorder = None;
         self.ui.mouse.pane_drop = None;
-        self.overlays.context_menu = None;
-        self.hover.tooltip.hide();
-        self.overlays.rename = None;
+        self.ui.overlays.context_menu = None;
+        self.ui.hover.tooltip.hide();
+        self.ui.overlays.rename = None;
         self.stop_key_repeat();
-        self.overlays.switcher = None;
-        self.overlays.project_menu = None;
+        self.ui.overlays.switcher = None;
+        self.ui.overlays.project_menu = None;
         self.worktrees.close();
         self.repos.close();
         self.inbox.close();
-        self.overlays.scrollback = None;
-        self.hover.header = false;
+        self.ui.overlays.scrollback = None;
+        self.ui.hover.header = false;
         self.project = None;
         self.focus(None);
     }
@@ -6627,7 +6623,7 @@ impl Gerdr {
         self.projects.save();
         self.refresh_project_menu();
         let rows = self.project_rows();
-        if let Some(welcome) = self.overlays.welcome.as_mut() {
+        if let Some(welcome) = self.ui.overlays.welcome.as_mut() {
             welcome.set_projects(rows);
         }
     }
@@ -6894,7 +6890,7 @@ impl Gerdr {
         let now = Instant::now();
         self.tick_scrolls(now);
         self.chat_scroll_tick(now);
-        self.hover.tooltip.tick(now);
+        self.ui.hover.tooltip.tick(now);
         self.expire_toasts(now);
         let mut doc_tab = self.sync_doc_tab();
         let doc_page = self.doc_page_view();
@@ -6947,17 +6943,17 @@ impl Gerdr {
         ChromeView {
             now,
             pointer: self.ui.mouse.pos,
-            help_pinned: self.hover.help_pinned,
+            help_pinned: self.ui.hover.help_pinned,
             help_hover: self
-                .hover
+                .ui.hover
                 .help
-                .filter(|_| self.ui.keys.prefix_armed || self.hover.help_pinned),
+                .filter(|_| self.ui.keys.prefix_armed || self.ui.hover.help_pinned),
             sidebar: chrome::SidebarView {
                 workspaces,
                 agents,
                 active,
                 project,
-                header_lit: self.hover.header || self.overlays.project_menu.is_some(),
+                header_lit: self.ui.hover.header || self.ui.overlays.project_menu.is_some(),
                 features: self.feature_rows(),
                 state: sidebar_state,
             },
@@ -6970,10 +6966,10 @@ impl Gerdr {
                 true => Vec::new(),
                 false => self.chat_views(),
             },
-            context_menu: self.overlays.context_menu.as_ref().map(ContextMenu::view),
-            tooltip: self.hover.tooltip.view(),
-            switcher: self.overlays.switcher_view(),
-            prefix: (self.ui.keys.prefix_armed || self.hover.help_pinned)
+            context_menu: self.ui.overlays.context_menu.as_ref().map(ContextMenu::view),
+            tooltip: self.ui.hover.tooltip.view(),
+            switcher: self.ui.overlays.switcher_view(),
+            prefix: (self.ui.keys.prefix_armed || self.ui.hover.help_pinned)
                 .then(|| self.shown_help()),
             welcome: self.welcome_view(),
             quit: self.quit_view(),
@@ -6981,7 +6977,7 @@ impl Gerdr {
             restart: self.restart_view(),
             checkout: self.checkout_view(),
             confirm: self
-                .overlays
+                .ui.overlays
                 .confirm
                 .as_ref()
                 .map(ui::confirm::ConfirmDialog::view),
@@ -7622,7 +7618,6 @@ fn new_gerdr(
         doc_share: chrome::DOCK_SHARE,
         criteria_strip: Default::default(),
         chats: Default::default(),
-        toasts: VecDeque::new(),
         shared_generation: 0,
         order_pending: HashSet::new(),
         service_errors: projects::services::ServiceErrors::new(service_settings),
@@ -7681,41 +7676,9 @@ fn new_gerdr(
                 ..Default::default()
             },
             mouse: state::Mouse::default(),
+            ..Default::default()
         },
         key_repeat: None,
-        hover: state::Hover {
-            footer: None,
-            help_pinned: false,
-            help: None,
-            tab: ui::anim::Hover::default(),
-            sidebar: ui::anim::Hover::default(),
-            tooltip: TooltipState::default(),
-            strip: None,
-            strip_record: None,
-            strip_due: None,
-            strip_timed: false,
-            header: false,
-            pane_bar: None,
-        },
-        overlays: state::Overlays {
-            shot_viewer: None,
-            tasks_panel: None,
-            machines_panel: None,
-            rename: None,
-            picker: None,
-            context_menu: None,
-            switcher: None,
-            welcome: None,
-            scrollback: None,
-            scrollback_reading: None,
-            project_menu: None,
-            quit: None,
-            restart: None,
-            checkout: None,
-            confirm: None,
-            ai_stats: None,
-            ai_stats_behind: None,
-        },
         ci: state::CiWatch {
             repos: HashMap::new(),
             asked: Vec::new(),
@@ -8064,7 +8027,7 @@ fn shut_down(mut state: Gerdr, event_loop: &mut EventLoop<'static, Gerdr>) {
     state.detach_keeper();
     state.kill_children();
     state.x11.stop();
-    if let Some((mut picker, _)) = state.overlays.picker.take() {
+    if let Some((mut picker, _)) = state.ui.overlays.picker.take() {
         let _ = picker.kill();
     }
 }

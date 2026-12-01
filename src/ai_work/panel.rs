@@ -1590,7 +1590,7 @@ fn first_line(text: &str) -> Option<String> {
 impl Gerdr {
     /// Open the stats panel, or close it again.
     pub(crate) fn toggle_ai_stats(&mut self) {
-        match self.overlays.ai_stats.is_some() {
+        match self.ui.overlays.ai_stats.is_some() {
             true => self.close_ai_stats(),
             false => self.open_ai_stats(),
         }
@@ -1598,15 +1598,15 @@ impl Gerdr {
 
     /// Open the stats panel on the open project's features, and read them.
     pub(crate) fn open_ai_stats(&mut self) {
-        self.overlays.switcher = None;
+        self.ui.overlays.switcher = None;
         self.repos.close();
         self.worktrees.close();
-        self.overlays.project_menu = None;
+        self.ui.overlays.project_menu = None;
         self.inbox.close();
-        self.overlays.scrollback = None;
+        self.ui.overlays.scrollback = None;
         self.stop_key_repeat();
         self.close_menu();
-        self.hover.tooltip.hide();
+        self.ui.hover.tooltip.hide();
         self.chrome.drop_tooltip();
         let project = self.project.clone().map(|id| {
             let name = self
@@ -1617,8 +1617,8 @@ impl Gerdr {
         });
         // Over a feature's tab, on that feature, by the title its record has.
         let feature = (self.features.panel.as_ref()).map(|p| (p.project.clone(), p.slug.clone()));
-        self.overlays.ai_stats_behind = None;
-        self.overlays.ai_stats = Some(match feature {
+        self.ui.overlays.ai_stats_behind = None;
+        self.ui.overlays.ai_stats = Some(match feature {
             Some((p, slug)) => {
                 let title = self.feature(&p, &slug).map(|f| f.title.clone());
                 StatsPanel::on_feature(project, (p, slug), title)
@@ -1632,7 +1632,7 @@ impl Gerdr {
 
     /// Close the stats panel.
     pub(crate) fn close_ai_stats(&mut self) {
-        self.overlays.ai_stats = None;
+        self.ui.overlays.ai_stats = None;
         // Gone, what is under the pointer gets it back.
         self.refresh_pointer_focus();
     }
@@ -1640,14 +1640,20 @@ impl Gerdr {
     /// Read the index again for the panel, if it is open: the AI work's
     /// thread took new lines in.
     pub(crate) fn ai_stats_refresh(&mut self) {
-        if self.overlays.ai_stats.as_ref().is_some_and(|p| !p.reading) {
+        if self
+            .ui
+            .overlays
+            .ai_stats
+            .as_ref()
+            .is_some_and(|p| !p.reading)
+        {
             self.ai_stats_request();
         }
     }
 
     /// Ask for the panel's scope off the loop; `ai_stats_read` takes it.
     fn ai_stats_request(&mut self) {
-        let Some(panel) = self.overlays.ai_stats.as_mut() else {
+        let Some(panel) = self.ui.overlays.ai_stats.as_mut() else {
             return;
         };
         panel.reading = true;
@@ -1683,7 +1689,7 @@ impl Gerdr {
         let filling = self.ai_work.busy.is_some();
         // Closed since, or moved on to another scope: what was read is of
         // no use, and a newer read is under way for the scope shown.
-        let Some(panel) = self.overlays.ai_stats.as_mut() else {
+        let Some(panel) = self.ui.overlays.ai_stats.as_mut() else {
             return;
         };
         if panel.scope != scope {
@@ -1712,13 +1718,14 @@ impl Gerdr {
     /// The panel as the last frame drew it, while it is open.
     pub(crate) fn ai_stats_drawn(&self) -> Option<&chrome::StatsLayout> {
         let drawn = self.chrome.drawn().stats.as_ref();
-        drawn.filter(|_| self.overlays.ai_stats.is_some())
+        drawn.filter(|_| self.ui.overlays.ai_stats.is_some())
     }
 
     /// What the panel shows, while it is open.
     pub(crate) fn ai_stats_view(&self) -> Option<StatsView> {
         Some(
-            self.overlays
+            self.ui
+                .overlays
                 .ai_stats
                 .as_ref()?
                 .view(crate::sys::clock::now_secs()),
@@ -1734,7 +1741,7 @@ impl Gerdr {
         typed: Keysym,
     ) -> Option<Outcome> {
         let page = self.ai_stats_page();
-        let panel = self.overlays.ai_stats.as_mut()?;
+        let panel = self.ui.overlays.ai_stats.as_mut()?;
         panel.key(mods, sym, typed, page, crate::sys::clock::now_secs())
     }
 
@@ -1854,7 +1861,7 @@ impl Gerdr {
     /// The text of `what` came, to show in the viewer in the panel's place.
     /// With the panel closed meanwhile it isn't shown: the user moved on.
     fn ai_stats_opened(&mut self, what: &str, title: &str, result: Result<String, String>) {
-        if self.overlays.ai_stats.is_none() {
+        if self.ui.overlays.ai_stats.is_none() {
             return;
         }
         let text = match result {
@@ -1865,12 +1872,12 @@ impl Gerdr {
             }
         };
         // Esc from the viewer comes back to the panel as it was.
-        self.overlays.ai_stats_behind = self.overlays.ai_stats.take().map(|mut panel| {
+        self.ui.overlays.ai_stats_behind = self.ui.overlays.ai_stats.take().map(|mut panel| {
             panel.hover = None;
             panel
         });
         self.stop_key_repeat();
-        self.hover.tooltip.hide();
+        self.ui.hover.tooltip.hide();
         self.chrome.drop_tooltip();
         let source = Source::File {
             what: what.to_owned(),
@@ -1888,7 +1895,7 @@ impl Gerdr {
                 .into(),
         );
         viewer.fit(chrome::scrollback_fit(panel));
-        self.overlays.scrollback = Some(viewer);
+        self.ui.overlays.scrollback = Some(viewer);
         self.refresh_pointer_focus();
     }
 
@@ -1910,7 +1917,7 @@ impl Gerdr {
             }
             Some(hit) => {
                 let page = self.ai_stats_page();
-                let panel = self.overlays.ai_stats.as_mut();
+                let panel = self.ui.overlays.ai_stats.as_mut();
                 panel.and_then(|panel| panel.click(hit, page, crate::sys::clock::now_secs()))
             }
             None => match self.toast_press(pos) {
@@ -1931,7 +1938,7 @@ impl Gerdr {
     /// up, and the Back button says its key.
     pub(crate) fn ai_stats_hover(&mut self, pos: Point<f64, Logical>) -> Option<Tooltip> {
         let layout = self.ai_stats_drawn()?.clone();
-        let panel = self.overlays.ai_stats.as_mut()?;
+        let panel = self.ui.overlays.ai_stats.as_mut()?;
         panel.hover_at(pos, &layout, crate::sys::clock::now_secs())
     }
 
@@ -1941,18 +1948,18 @@ impl Gerdr {
         let Some(layout) = self.ai_stats_drawn() else {
             return false;
         };
-        (self.overlays.ai_stats.as_ref())
+        (self.ui.overlays.ai_stats.as_ref())
             .is_some_and(|panel| panel.control_at(pos, layout, crate::sys::clock::now_secs()))
     }
 
     /// The wheel or the touchpad moved the panel's list.
     pub(crate) fn ai_stats_scroll(&mut self, motion: crate::ui::scroll::Motion) {
-        if self.overlays.ai_stats.is_none() {
+        if self.ui.overlays.ai_stats.is_none() {
             return;
         }
         let rows = self.motion_rows(motion, chrome::stats_row() as f64);
         let page = self.ai_stats_page();
-        if let Some(panel) = self.overlays.ai_stats.as_mut() {
+        if let Some(panel) = self.ui.overlays.ai_stats.as_mut() {
             panel.scroll_by(rows, page, crate::sys::clock::now_secs());
         }
     }
@@ -1961,14 +1968,14 @@ impl Gerdr {
     /// (in pixels) down.
     pub(crate) fn ai_stats_scroll_to(&mut self, pos: f64) {
         let page = self.ai_stats_page();
-        if let Some(panel) = self.overlays.ai_stats.as_mut() {
+        if let Some(panel) = self.ui.overlays.ai_stats.as_mut() {
             panel.scroll_to(pos, page, crate::sys::clock::now_secs());
         }
     }
 
     /// The query's field, for a press or a drag in it.
     pub(crate) fn ai_stats_field_mut(&mut self) -> Option<&mut TextField> {
-        Some(&mut self.overlays.ai_stats.as_mut()?.query)
+        Some(&mut self.ui.overlays.ai_stats.as_mut()?.query)
     }
 }
 
@@ -2125,8 +2132,8 @@ impl crate::overlay::Popup for AiStatsPopup {
         crate::overlay::Facts::panel("the AI work stats", crate::Action::AiStats, true)
     }
 
-    fn is_open(&self, g: &crate::Gerdr) -> bool {
-        g.overlays.ai_stats.is_some()
+    fn open_in(&self, ui: &crate::ui::Ui) -> Option<bool> {
+        Some(ui.overlays.ai_stats.is_some())
     }
 
     fn panel(&self, g: &crate::Gerdr) -> Option<chrome::Rect> {
