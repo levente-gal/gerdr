@@ -1214,7 +1214,7 @@ impl Gerdr {
         if self.on_inline_review()
             && let Some(panel) = self.ui.overlays.feature_tab.panel.as_mut()
         {
-            panel.rail_keys = false;
+            panel.keys_to_review();
         }
         // The gap beside the file's preview drags their split.
         if let Some(drag) = self.doc_gap_at(pos) {
@@ -1532,7 +1532,7 @@ impl Gerdr {
         if self.on_inline_review()
             && let Some(panel) = self.ui.overlays.feature_tab.panel.as_mut()
         {
-            panel.tab_hover = None;
+            panel.hover(None);
         }
         if let Some(wd) = self.wd_mut() {
             if wd.scrolling(std::time::Instant::now()) {

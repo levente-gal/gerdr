@@ -68,11 +68,7 @@ impl Gerdr {
             })
         };
         self.features.probes.retain(|key, _| kept(key));
-        self.ui
-            .overlays
-            .feature_tab
-            .asked
-            .retain(|key, _| kept(key));
+        self.ui.overlays.feature_tab.keep_asked_of(kept);
         self.watch_features();
         // The workspaces on features get their tab, those on features gone
         // lose it, and the panel follows.
@@ -503,13 +499,9 @@ impl Gerdr {
                     Ok(root) => Finding::Found(root),
                     Err(why) => Finding::Failed(why),
                 };
-                let key = (project.clone(), slug.clone());
-                let open = (self.ui.overlays.feature_tab.panel.as_mut())
-                    .filter(|p| p.project == project && p.slug == slug);
                 let feature = (self.features.all.get(&project))
                     .and_then(|list| list.iter().find(|f| f.slug == slug));
-                if let Some(panel) =
-                    open.or_else(|| self.ui.overlays.feature_tab.parked.get_mut(&key))
+                if let Some(panel) = self.ui.overlays.feature_tab.panel_of_mut(&project, &slug)
                     && let Some(feature) = feature
                 {
                     panel.found_repos(feature, &source, found);

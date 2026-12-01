@@ -105,6 +105,7 @@ mod ship_model;
 mod ship_page;
 mod status_lines;
 mod tab_model;
+mod tab_steps;
 #[cfg(test)]
 pub(crate) mod tests;
 mod texts;

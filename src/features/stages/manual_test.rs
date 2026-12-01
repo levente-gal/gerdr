@@ -154,6 +154,40 @@ impl Search {
     pub fn needle(&self) -> String {
         self.query.trim().to_owned()
     }
+
+    /// Esc with something typed: nothing is, the field with the keys.
+    pub(crate) fn clear(&mut self) {
+        self.query.clear();
+        (self.typing, self.whole, self.at) = (true, false, None);
+    }
+
+    /// Its field has the keys.
+    pub(crate) fn type_in(&mut self) {
+        self.typing = true;
+    }
+
+    /// A key while its field has the keys: `to_list` gives them to the
+    /// criteria, else the field takes it. What it did to the field.
+    pub(crate) fn key(
+        &mut self,
+        mods: &ModifiersState,
+        sym: Keysym,
+        typed: Keysym,
+        to_list: bool,
+    ) -> Edit {
+        let edit = match to_list {
+            true => Edit::Moved,
+            false => self.query.key(mods, sym, typed),
+        };
+        if to_list {
+            self.typing = false;
+        }
+        if edit == Edit::Changed {
+            // What is typed is found anywhere, not as a word of its own.
+            (self.whole, self.at) = (false, None);
+        }
+        edit
+    }
 }
 
 /// Which of `rows` show while searching for `needle` (see `Row::says`):
@@ -875,7 +909,7 @@ impl Gerdr {
             return;
         }
         if let Some(panel) = self.ui.overlays.feature_tab.panel.as_mut() {
-            panel.search.get_or_insert_with(Search::default).typing = true;
+            panel.open_search();
         }
         self.stop_key_repeat();
         // Its field heads the list: it shows, however far down the page was.
@@ -883,19 +917,14 @@ impl Gerdr {
             return;
         };
         if let Some(panel) = self.ui.overlays.feature_tab.panel.as_mut() {
-            let scroll = &mut panel.scroll[TabColumn::Page as usize];
-            if let Some(to) = layout.reveal_search(scroll.pos())
-                && to != scroll.pos()
-            {
-                scroll.jump(to);
-            }
+            panel.reveal(TabColumn::Page, |pos| layout.reveal_search(pos));
         }
     }
 
     /// Close the criteria's search: they all show again.
     pub(crate) fn close_criteria_search(&mut self) {
         if let Some(panel) = self.ui.overlays.feature_tab.panel.as_mut() {
-            panel.search = None;
+            panel.close_search();
         }
         self.sync_feature_page();
         self.reveal_feature_finding();
@@ -920,7 +949,7 @@ impl Gerdr {
         if let Some(panel) = self.ui.overlays.feature_tab.panel.as_mut()
             && let Some(at) = settle(panel.finding, back, &shown)
         {
-            panel.finding = at;
+            panel.keep_card(at);
         }
     }
 
@@ -937,10 +966,8 @@ impl Gerdr {
     ) -> bool {
         if !self.criteria_search_shows() {
             // Away from the criteria, the keys are the page's.
-            if let Some(search) =
-                (self.ui.overlays.feature_tab.panel.as_mut()).and_then(|p| p.search.as_mut())
-            {
-                search.typing = false;
+            if let Some(panel) = self.ui.overlays.feature_tab.panel.as_mut() {
+                panel.stop_search_typing();
             }
             return false;
         }
@@ -949,7 +976,7 @@ impl Gerdr {
         };
         let ctx = SearchCtx::of(panel.search.as_ref(), panel.note.is_some());
         let pressed = key_table::press(SEARCH_KEYS, &ctx, mods, sym);
-        let Some(search) = panel.search.as_mut() else {
+        let Some(search) = panel.search_mut() else {
             if pressed == Some(SearchKey::Open) {
                 self.open_criteria_search();
                 return true;
@@ -962,13 +989,12 @@ impl Gerdr {
                 return true;
             }
             Some(SearchKey::Clear) => {
-                search.query.clear();
-                (search.typing, search.whole, search.at) = (true, false, None);
+                search.clear();
                 self.sync_feature_page();
                 return true;
             }
             Some(SearchKey::Type) => {
-                search.typing = true;
+                search.type_in();
                 self.stop_key_repeat();
                 return true;
             }
@@ -989,23 +1015,13 @@ impl Gerdr {
                 sym,
                 Keysym::Return | Keysym::KP_Enter | Keysym::Down | Keysym::KP_Down | Keysym::Tab
             ) && !(mods.ctrl || mods.alt || mods.logo));
-        let edit = match to_list {
-            true => Edit::Moved,
-            false => search.query.key(mods, sym, typed),
-        };
-        if to_list {
-            search.typing = false;
-        }
-        if edit == Edit::Changed {
-            // What is typed is found anywhere, not as a word of its own.
-            (search.whole, search.at) = (false, None);
-        }
+        let edit = search.key(mods, sym, typed, to_list);
         // Chords not the field's are the tab's: Ctrl+Enter marks passed.
         if edit == Edit::Ignored && (mods.ctrl || mods.alt || mods.logo) {
             return false;
         }
         if to_list || edit == Edit::Changed {
-            panel.focus = TabArea::Findings;
+            panel.focus_findings();
             self.settle_criteria(false);
             self.sync_feature_page();
             self.reveal_feature_finding();
@@ -1028,22 +1044,9 @@ impl Gerdr {
         let Some(panel) = self.ui.overlays.feature_tab.panel.as_mut() else {
             return;
         };
-        let selected = panel.finding;
-        let Some(search) = panel.search.as_mut() else {
+        let Some(at) = panel.next_match(&cards, from == MatchFrom::Here, back) else {
             return;
         };
-        let from = match from {
-            MatchFrom::Here => search.at,
-            MatchFrom::Fresh => None,
-        };
-        search.at = next_match(&cards, from, selected, back);
-        let Some(at) = search.at else {
-            return;
-        };
-        if let Some(card) = cards[at] {
-            panel.finding = card;
-            panel.focus = TabArea::Findings;
-        }
         self.sync_feature_page();
         self.reveal_page_line(layout.matches[at].line);
     }
@@ -1056,12 +1059,7 @@ impl Gerdr {
         let Some(panel) = self.ui.overlays.feature_tab.panel.as_mut() else {
             return;
         };
-        let scroll = &mut panel.scroll[TabColumn::Page as usize];
-        if let Some(to) = layout.reveal_line(line, scroll.pos())
-            && to != scroll.pos()
-        {
-            scroll.jump(to);
-        }
+        panel.reveal(TabColumn::Page, |pos| layout.reveal_line(line, pos));
     }
 
     /// Give the keyboard to the criteria of the feature on the tab, at the
@@ -1087,8 +1085,7 @@ impl Gerdr {
     /// Card `i` has the keyboard, and shows.
     pub(crate) fn select_criterion(&mut self, i: usize) {
         if let Some(panel) = self.ui.overlays.feature_tab.panel.as_mut() {
-            panel.focus = TabArea::Findings;
-            panel.finding = i;
+            panel.select_card(i);
         }
         self.sync_feature_page();
         self.reveal_feature_finding();
@@ -1142,7 +1139,7 @@ impl Gerdr {
             return false;
         }
         let Some((on, field)) =
-            (self.ui.overlays.feature_tab.panel.as_mut()).and_then(|p| p.note.as_mut())
+            (self.ui.overlays.feature_tab.panel.as_mut()).and_then(|p| p.note_mut())
         else {
             return false;
         };
@@ -1158,7 +1155,7 @@ impl Gerdr {
                 Some((of, id)) => {
                     let panel = self.ui.overlays.feature_tab.panel.as_mut();
                     let Some((project, slug)) = panel.map(|p| {
-                        p.note = None;
+                        p.drop_note();
                         (p.project.clone(), p.slug.clone())
                     }) else {
                         return true;
@@ -1173,7 +1170,7 @@ impl Gerdr {
                 None => match self.note_on_comment() {
                     Some(i) => {
                         if let Some(panel) = self.ui.overlays.feature_tab.panel.as_mut() {
-                            panel.note = None;
+                            panel.drop_note();
                         }
                         self.apply_manual_test(Outcome::Fail(i, String::new()));
                     }
@@ -1223,7 +1220,7 @@ impl Gerdr {
     /// being written.
     pub(crate) fn keep_criterion_note(&mut self) -> bool {
         let Some((on, field)) =
-            (self.ui.overlays.feature_tab.panel.as_mut()).and_then(|p| p.note.take())
+            (self.ui.overlays.feature_tab.panel.as_mut()).and_then(|p| p.take_note())
         else {
             return true;
         };
@@ -1660,9 +1657,7 @@ impl Gerdr {
         if let Some(panel) = self.ui.overlays.feature_tab.panel.as_mut() {
             panel.open_note(CardNote::Criterion(i), field);
             // The note has the keys, not the search.
-            if let Some(search) = panel.search.as_mut() {
-                search.typing = false;
-            }
+            panel.stop_search_typing();
         }
         self.stop_key_repeat();
         self.select_criterion(i);

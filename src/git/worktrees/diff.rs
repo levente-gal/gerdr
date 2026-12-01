@@ -2786,7 +2786,7 @@ impl crate::Gerdr {
             // the keys, to go to another page.
             Done::Close if feature && self.on_inline_review() => {
                 if let Some(panel) = self.ui.overlays.feature_tab.panel.as_mut() {
-                    panel.rail_keys = true;
+                    panel.keys_to_rail();
                 }
                 None
             }

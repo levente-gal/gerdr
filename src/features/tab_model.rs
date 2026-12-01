@@ -240,7 +240,7 @@ impl FeaturePanel {
     }
 
     /// `stage`'s page shows, the rail having the keyboard.
-    fn show_stage(&mut self, feature: &Feature, stage: Stage) {
+    pub(crate) fn show_stage(&mut self, feature: &Feature, stage: Stage) {
         self.focus = TabArea::Stages;
         self.keys = false;
         self.pick(feature, stage);

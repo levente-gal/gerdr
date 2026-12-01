@@ -164,7 +164,7 @@ impl Gerdr {
             finds.push((source, from, search, self.other_projects_dirs(&p.id)));
         }
         if let Some(panel) = self.ui.overlays.feature_tab.panel.as_mut() {
-            panel.sources = sources;
+            panel.found_sources(sources);
         }
         for (source, from, (dirs, ignore, bases), others) in finds {
             let (project, slug) = (project.clone(), slug.clone());

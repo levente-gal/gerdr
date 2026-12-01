@@ -52,12 +52,7 @@ impl Gerdr {
         else {
             return false;
         };
-        let again = (panel.bar_press.as_ref())
-            .is_some_and(|last| other_button_again(last, Instant::now(), pos, &label));
-        if !again {
-            panel.bar_press = Some((Instant::now(), pos, label));
-        }
-        again
+        panel.press_bar(pos, label)
     }
 
     /// What a click on `hit` of `feature`'s tab needs to know that the
@@ -128,7 +123,7 @@ impl Gerdr {
         // A press on the header or the rail: the page it leaves on has the
         // keys, the review if that is what shows.
         if let Some(panel) = self.ui.overlays.feature_tab.panel.as_mut() {
-            panel.rail_keys = false;
+            panel.keys_to_review();
         }
         let ctx = self.row_ctx(&feature);
         let Some(hit) = self.feature_tab_hit(pos) else {
@@ -227,8 +222,9 @@ impl Gerdr {
             // Keeping it selects its card: the click was for another.
             if let Some(panel) = self.ui.overlays.feature_tab.panel.as_mut()
                 && matches!(hit, FeatureTabHit::Finding(_))
+                && let Some(picked) = picked
             {
-                panel.finding = picked.unwrap_or(panel.finding);
+                panel.keep_card(picked);
             }
         }
         if let Some(outcome) = outcome {
@@ -334,9 +330,7 @@ impl Gerdr {
         let Some(panel) = self.ui.overlays.feature_tab.panel.as_mut() else {
             return;
         };
-        let scroll = &mut panel.scroll[TabColumn::Page as usize];
-        let to = (scroll.pos() + by).clamp(0.0, room);
-        scroll.jump(to);
+        panel.jump_by(TabColumn::Page, by, room);
     }
 
     /// The header's `⋯` menu: the page's rare buttons (`StagePage::menu`), then
@@ -493,7 +487,7 @@ impl Gerdr {
         let (view, layout) = self.feature_tab_drawn()?;
         let hit = layout.hit(&view, pos.to_i32_round());
         if let Some(panel) = self.ui.overlays.feature_tab.panel.as_mut() {
-            panel.tab_hover = hit;
+            panel.hover(hit);
         }
         let hit = hit?;
         let spot = tip_spot(hit, &view, &layout, pos.to_i32_round())?;
@@ -550,7 +544,7 @@ impl Gerdr {
         if let Some((col, bounds)) = self.feature_tab_column(self.ui.mouse.pos)
             && let Some(panel) = self.ui.overlays.feature_tab.panel.as_mut()
         {
-            panel.scroll[col as usize].apply(motion, Instant::now(), bounds);
+            panel.scroll_by(col, motion, bounds);
         }
         // What is under the pointer is found again now, and once the
         // column stops (see `tick_scrolls`): a tooltip left goes.
@@ -604,11 +598,7 @@ impl Gerdr {
         let Some(panel) = self.ui.overlays.feature_tab.panel.as_mut() else {
             return false;
         };
-        let mut still = false;
-        for col in TabColumn::ALL {
-            still |= panel.scroll[col as usize].tick(now, tab_bounds(&layout, col));
-        }
-        still
+        panel.tick_scrolls(now, |col| tab_bounds(&layout, col))
     }
 
     pub fn feature_tab_stop_fling(&mut self) -> bool {
@@ -991,7 +981,7 @@ impl crate::overlay::Popup for FeaturesPopup {
 
     fn unhover(&self, g: &mut crate::Gerdr) {
         if let Some(panel) = g.ui.overlays.feature_tab.panel.as_mut() {
-            panel.tab_hover = None;
+            panel.hover(None);
         }
     }
 
@@ -1040,13 +1030,7 @@ impl crate::overlay::Popup for FeaturesPopup {
         if (g.inline_wd()).is_some_and(|wd| wd.diff.search_focused()) {
             return g.inline_wd_mut()?.diff.search_field_mut();
         }
-        let panel = g.ui.overlays.feature_tab.panel.as_mut()?;
-        match &mut panel.note {
-            Some((_, field)) => Some(field),
-            None => (panel.search.as_mut())
-                .filter(|s| s.typing)
-                .map(|s| &mut s.query),
-        }
+        g.ui.overlays.feature_tab.panel.as_mut()?.typed_field_mut()
     }
 
     /// A card's note holds lines wrapped to it; Code review's search is one

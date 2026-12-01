@@ -277,7 +277,7 @@ impl Gerdr {
         let title = feature.title.clone();
         let message = message.map_or_else(|| ship::squash_message(&feature), str::to_owned);
         let key = (project.to_owned(), slug.to_owned());
-        let asked = self.ui.overlays.feature_tab.asked.remove(&key).or_else(|| {
+        let asked = self.ui.overlays.feature_tab.take_asked(&key).or_else(|| {
             let probe = self.features.probes.get(&key)?.last.as_ref();
             match ship_ask(&feature, probe) {
                 ShipAsk::Ready(asked) => Some(asked),
@@ -485,7 +485,7 @@ impl Gerdr {
                 let running = self.ending_running(project, slug);
                 let retro_on = self.retro_setting(&feature) != crate::projects::Retro::Off;
                 let (steps, squashes) = ship_steps(&feature, &asked, check, &running, retro_on);
-                self.ui.overlays.feature_tab.asked.insert(key, asked);
+                self.ui.overlays.feature_tab.keep_asked(key, asked);
                 if !squashes {
                     return self.ask_ship(
                         project.to_owned(),
