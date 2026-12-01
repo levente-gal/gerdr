@@ -153,7 +153,7 @@ impl Gerdr {
         let Some(mut pending) = self.nav.pending.take() else {
             return false;
         };
-        if self.overlays.quit.is_some() {
+        if self.ui.overlays.quit.is_some() {
             pending.since = Instant::now();
         }
         let waited = pending.since.elapsed() > PENDING_WAIT;

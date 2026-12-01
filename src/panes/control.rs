@@ -864,6 +864,7 @@ impl Gerdr {
                     zoom: tab.bar_zoom(id),
                     focused: focused == Some(id),
                     hover: self
+                        .ui
                         .hover
                         .pane_bar
                         .filter(|(hovered, _)| *hovered == id)
@@ -996,7 +997,7 @@ impl Gerdr {
 
     /// Light up the bar button under the pointer at `pos`, if any.
     pub fn pane_bar_hover(&mut self, pos: Option<Point<f64, Logical>>) {
-        self.hover.pane_bar = pos
+        self.ui.hover.pane_bar = pos
             .and_then(|pos| self.pane_bar_at(pos))
             .and_then(|(id, hit)| match hit {
                 BarHit::Button(button) => Some((id, button)),

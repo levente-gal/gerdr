@@ -997,7 +997,7 @@ impl Gerdr {
             (0, 0).into(),
         );
         self.open_menu(MenuSpec { anchor, items });
-        if let Some(menu) = self.overlays.context_menu.as_mut() {
+        if let Some(menu) = self.ui.overlays.context_menu.as_mut() {
             menu.step_to_end(false);
         }
     }

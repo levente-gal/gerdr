@@ -1640,7 +1640,7 @@ impl Gerdr {
             dialog.target.set(&target);
             dialog.name.set(&name);
         }
-        self.overlays.context_menu = None;
+        self.ui.overlays.context_menu = None;
         self.stop_key_repeat();
         self.machines.dialog = Some(dialog);
         self.refresh_pointer_focus();

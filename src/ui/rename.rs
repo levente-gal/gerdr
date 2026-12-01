@@ -46,20 +46,20 @@ impl Gerdr {
         };
         let mut field = TextField::from(current);
         field.select_all();
-        self.overlays.rename = Some(Rename { target, field });
+        self.ui.overlays.rename = Some(Rename { target, field });
     }
 
     /// A key while renaming: Enter keeps the name, Esc drops it, the rest
     /// edits it. Whether a rename took the key (every key while one runs).
     pub fn rename_key(&mut self, mods: &ModifiersState, sym: Keysym, typed: Keysym) -> bool {
-        if self.overlays.rename.is_none() {
+        if self.ui.overlays.rename.is_none() {
             return false;
         }
         match sym {
             Keysym::Return | Keysym::KP_Enter => self.commit_rename(),
-            Keysym::Escape => self.overlays.rename = None,
+            Keysym::Escape => self.ui.overlays.rename = None,
             _ => {
-                if let Some(rename) = self.overlays.rename.as_mut() {
+                if let Some(rename) = self.ui.overlays.rename.as_mut() {
                     rename.field.key(mods, sym, typed);
                 }
             }
@@ -85,7 +85,7 @@ impl Gerdr {
         let scale = self.scale();
         let at = self.chrome.caret_at(&field, pos.x, scale);
         let extend = self.keyboard().modifier_state().shift;
-        if let Some(rename) = self.overlays.rename.as_mut() {
+        if let Some(rename) = self.ui.overlays.rename.as_mut() {
             rename.field.click(at, extend, self.ui.mouse.press_count);
         }
         self.ui.mouse.field_drag = self.ui.mouse.press_count == 1;
@@ -95,7 +95,7 @@ impl Gerdr {
     /// Where the name being typed is drawn and what it shows, while the
     /// rename is on screen (a tab's only while its workspace is shown).
     pub fn rename_field_spot(&self) -> Option<FieldSpot> {
-        let rename = self.overlays.rename.as_ref()?;
+        let rename = self.ui.overlays.rename.as_ref()?;
         match rename.target {
             RenameTarget::Tab(w, _) if w == self.active_workspace => {
                 let view = self.tab_strip_view();
@@ -115,7 +115,7 @@ impl Gerdr {
 
     /// Write the name typed into the rename target, and stop renaming.
     pub fn commit_rename(&mut self) {
-        let Some(rename) = self.overlays.rename.take() else {
+        let Some(rename) = self.ui.overlays.rename.take() else {
             return;
         };
         let name = rename.field.trim().to_owned();
@@ -177,8 +177,8 @@ impl crate::overlay::Popup for RenamePopup {
         }
     }
 
-    fn is_open(&self, g: &Gerdr) -> bool {
-        g.overlays.rename.is_some()
+    fn open_in(&self, ui: &crate::ui::Ui) -> Option<bool> {
+        Some(ui.overlays.rename.is_some())
     }
 
     /// Only its field: a press anywhere else keeps the name and goes on.
@@ -208,7 +208,7 @@ impl crate::overlay::Popup for RenamePopup {
 
     /// Ctrl+V never pasted into a name being typed: it goes to the field
     /// as a key, which ignores it.
-    fn takes_paste(&self, _g: &Gerdr) -> bool {
+    fn takes_paste(&self, _ui: &crate::ui::Ui) -> bool {
         false
     }
 
@@ -222,6 +222,9 @@ impl crate::overlay::Popup for RenamePopup {
     }
 
     fn field_mut<'g>(&self, g: &'g mut Gerdr) -> Option<&'g mut TextField> {
-        g.overlays.rename.as_mut().map(|rename| &mut rename.field)
+        g.ui.overlays
+            .rename
+            .as_mut()
+            .map(|rename| &mut rename.field)
     }
 }

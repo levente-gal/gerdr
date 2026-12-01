@@ -348,12 +348,12 @@ impl crate::machines::Machines {
 impl Gerdr {
     /// The edit form, if it is open on machine `machine`.
     fn edit_form_mut(&mut self, machine: &str) -> Option<&mut EditForm> {
-        (self.overlays.machines_panel.as_mut()?.edit.as_mut()).filter(|f| f.machine == machine)
+        (self.ui.overlays.machines_panel.as_mut()?.edit.as_mut()).filter(|f| f.machine == machine)
     }
 
     /// Say what is wrong in the form, the keyboard on the field at fault.
     fn edit_error(&mut self, why: String, field: MachinesFocus) {
-        if let Some(panel) = self.overlays.machines_panel.as_mut() {
+        if let Some(panel) = self.ui.overlays.machines_panel.as_mut() {
             if let Some(form) = panel.edit.as_mut() {
                 form.error = Some(why);
             }
@@ -370,6 +370,7 @@ impl Gerdr {
             return;
         }
         let Some(form) = self
+            .ui
             .overlays
             .machines_panel
             .as_ref()
@@ -442,7 +443,7 @@ impl Gerdr {
             known,
             progress: "connecting\u{2026}".into(),
         });
-        if let Some(panel) = self.overlays.machines_panel.as_mut() {
+        if let Some(panel) = self.ui.overlays.machines_panel.as_mut() {
             if let Some(form) = panel.edit.as_mut() {
                 form.failed = None;
             }
@@ -511,7 +512,7 @@ impl Gerdr {
         }
         // The keyboard goes back to the address, as after a failed try:
         // the only button it was on is gone.
-        if let Some(panel) = self.overlays.machines_panel.as_mut()
+        if let Some(panel) = self.ui.overlays.machines_panel.as_mut()
             && panel.edit.is_some()
         {
             panel.focus = MachinesFocus::EditAddress(0);
@@ -577,7 +578,7 @@ impl Gerdr {
             Some(form) => {
                 let field = form.field_of(&at);
                 form.failed = Some((at, failure));
-                if let Some(panel) = self.overlays.machines_panel.as_mut() {
+                if let Some(panel) = self.ui.overlays.machines_panel.as_mut() {
                     panel.focus = MachinesFocus::EditAddress(field);
                 }
             }
@@ -627,7 +628,7 @@ impl Gerdr {
     pub(crate) fn rename_machine_back(&mut self, from: &str, to: &str) {
         match self.rename_machine(from, to) {
             Ok(()) => {
-                if let Some(panel) = self.overlays.machines_panel.as_mut()
+                if let Some(panel) = self.ui.overlays.machines_panel.as_mut()
                     && let Some(row) = self.machines.saved.keys().position(|n| n == to)
                 {
                     panel.selected = row;
@@ -685,7 +686,7 @@ impl Gerdr {
                 trouble = true;
             }
         }
-        if let Some(panel) = self.overlays.machines_panel.as_mut() {
+        if let Some(panel) = self.ui.overlays.machines_panel.as_mut() {
             panel.renamed(old, new);
         }
         if trouble {
@@ -803,7 +804,7 @@ impl Gerdr {
         let row = self.machines.saved.keys().position(|n| n == keep);
         let count = self.machines.saved.len() + 1;
         let page = crate::chrome::machines_shown(count, self.output_size());
-        if let (Some(panel), Some(row)) = (self.overlays.machines_panel.as_mut(), row) {
+        if let (Some(panel), Some(row)) = (self.ui.overlays.machines_panel.as_mut(), row) {
             panel.merged(drop, row, (page, count));
         }
         self.starts_lost();

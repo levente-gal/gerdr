@@ -27,7 +27,7 @@ use smithay::utils::{Logical, Point};
 use crate::{
     Action, Gerdr,
     chrome::{self, FieldSpot},
-    ui::{scroll::Motion, text_field::TextField, tooltip::Tooltip},
+    ui::{Ui, scroll::Motion, text_field::TextField, tooltip::Tooltip},
 };
 
 /// A popup, panel or dialog over the apps.
@@ -273,15 +273,24 @@ pub fn later(f: impl FnOnce(&mut Gerdr) + 'static) -> Later {
 }
 
 /// A popup: one per `Overlay`, a unit type in the popup's own module.
-/// Its state stays where it is on `Gerdr`; these are its glue to the
-/// router. What isn't said does nothing.
+/// Its state is in the UI model (`Ui`), or, for a panel that shares a
+/// struct with what sends to it, still on `Gerdr`; these are its glue to
+/// the router. What isn't said does nothing.
 pub trait Popup: Sync {
     /// What it is.
     fn facts(&self) -> Facts;
 
-    /// Whether it shows: a tooltip about to show counts, a toast going out
-    /// does not.
-    fn is_open(&self, g: &Gerdr) -> bool;
+    /// Whether it shows, as the UI model alone tells: a tooltip about to
+    /// show counts, a toast going out does not. `None`: its state is on
+    /// `Gerdr` (see `is_open`).
+    fn open_in(&self, _ui: &Ui) -> Option<bool> {
+        None
+    }
+
+    /// Whether it shows: one whose state is on `Gerdr` says here.
+    fn is_open(&self, g: &Gerdr) -> bool {
+        self.open_in(&g.ui) == Some(true)
+    }
 
     /// Whether, open, it has the keys now (a file's tab only while it
     /// has them, the criteria strip only once given them).
@@ -351,12 +360,12 @@ pub trait Popup: Sync {
 
     /// Which opening of it this is: a paste or a held key meant for one
     /// opening never reaches the next.
-    fn serial(&self, _g: &Gerdr) -> u64 {
+    fn serial(&self, _ui: &Ui) -> u64 {
         0
     }
 
     /// Whether it takes a paste now (see `Facts::field`).
-    fn takes_paste(&self, _g: &Gerdr) -> bool {
+    fn takes_paste(&self, _ui: &Ui) -> bool {
         self.facts().field
     }
 
@@ -558,7 +567,7 @@ impl Gerdr {
         let overlay = self.key_overlay()?;
         Some(Keyed {
             overlay,
-            serial: overlay.glue().serial(self),
+            serial: overlay.glue().serial(&self.ui),
         })
     }
 

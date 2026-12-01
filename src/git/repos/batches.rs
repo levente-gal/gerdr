@@ -807,15 +807,15 @@ impl Gerdr {
 
     /// Open the repositories panel: as it was left, for the same project.
     pub fn open_repos(&mut self) {
-        self.overlays.switcher = None;
-        self.overlays.project_menu = None;
+        self.ui.overlays.switcher = None;
+        self.ui.overlays.project_menu = None;
         self.worktrees.close();
         self.repos.close_worktree();
         self.inbox.close();
-        self.overlays.scrollback = None;
+        self.ui.overlays.scrollback = None;
         self.stop_key_repeat();
         self.close_menu();
-        self.hover.tooltip.hide();
+        self.ui.hover.tooltip.hide();
         self.chrome.drop_tooltip();
         self.repos.items = self.git.repo_items(&self.panel_dirs());
         let panel = match self.repos.kept.take() {
@@ -2712,10 +2712,10 @@ impl Gerdr {
                 };
                 self.repos.mark_commits.insert((root, ahead), read);
                 // The tooltip waiting or up on the mark gets them.
-                if self.hover.tooltip.is_up()
+                if self.ui.hover.tooltip.is_up()
                     && let Some(tip) = self.repos_hover(self.ui.mouse.pos)
                 {
-                    self.hover.tooltip.refresh(tip);
+                    self.ui.hover.tooltip.refresh(tip);
                 }
             }
         }

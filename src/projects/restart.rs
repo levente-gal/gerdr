@@ -350,8 +350,8 @@ impl Gerdr {
     }
 
     fn open_picks(&mut self, asks: Asks, rows: Vec<Row>) {
-        self.overlays.context_menu = None;
-        self.overlays.restart = Some(RestartDialog {
+        self.ui.overlays.context_menu = None;
+        self.ui.overlays.restart = Some(RestartDialog {
             asks,
             rows,
             cursor: 0,
@@ -366,21 +366,21 @@ impl Gerdr {
     /// A key while the restart dialog has the keyboard.
     pub fn restart_key(&mut self, mods: &ModifiersState, sym: Keysym) -> Option<Outcome> {
         let fit = self.restart_fit();
-        self.overlays.restart.as_mut()?.key(mods, sym, fit)
+        self.ui.overlays.restart.as_mut()?.key(mods, sym, fit)
     }
 
     /// Scroll the restart dialog's rows `by` rows (down when positive),
     /// as the wheel over it does.
     pub fn restart_scroll(&mut self, by: isize) {
         let fit = self.restart_fit();
-        if let Some(dialog) = self.overlays.restart.as_mut() {
+        if let Some(dialog) = self.ui.overlays.restart.as_mut() {
             dialog.scroll(by, fit);
         }
     }
 
     /// How many rows the restart dialog shows at once.
     fn restart_fit(&self) -> usize {
-        let Some(dialog) = &self.overlays.restart else {
+        let Some(dialog) = &self.ui.overlays.restart else {
             return 0;
         };
         dialog.fit(self.output_size())
@@ -389,7 +389,7 @@ impl Gerdr {
     /// Do what the restart dialog asked: keep the choices and go on with
     /// the checked commands.
     pub fn apply_restart(&mut self, outcome: Outcome) {
-        let Some(dialog) = self.overlays.restart.take() else {
+        let Some(dialog) = self.ui.overlays.restart.take() else {
             return;
         };
         // Gone, what is under the pointer gets it back.
@@ -447,7 +447,7 @@ impl Gerdr {
     /// A left click while the restart dialog is open; `false` if it isn't.
     pub fn restart_click(&mut self, pos: Point<f64, Logical>) -> bool {
         let layout = self.restart_drawn().cloned();
-        let Some(dialog) = self.overlays.restart.as_mut() else {
+        let Some(dialog) = self.ui.overlays.restart.as_mut() else {
             return false;
         };
         // Not drawn yet: nothing to press.
@@ -465,7 +465,7 @@ impl Gerdr {
         let Some(layout) = self.restart_drawn().cloned() else {
             return;
         };
-        if let Some(dialog) = self.overlays.restart.as_mut() {
+        if let Some(dialog) = self.ui.overlays.restart.as_mut() {
             dialog.hover_at(&layout, pos);
         }
     }
@@ -473,11 +473,11 @@ impl Gerdr {
     /// The restart dialog as the last frame drew it, while it is open.
     fn restart_drawn(&self) -> Option<&chrome::RestartLayout> {
         let drawn = self.chrome.drawn().restart.as_ref();
-        drawn.filter(|_| self.overlays.restart.is_some())
+        drawn.filter(|_| self.ui.overlays.restart.is_some())
     }
 
     pub fn restart_view(&self) -> Option<RestartView> {
-        let dialog = self.overlays.restart.as_ref()?;
+        let dialog = self.ui.overlays.restart.as_ref()?;
         let (title, body) = match &dialog.asks {
             Asks::Workspace(w) => {
                 let name = self.workspaces.get(*w).map_or("", |ws| ws.name.as_str());
@@ -554,8 +554,8 @@ impl crate::overlay::Popup for RestartPopup {
         crate::overlay::Facts::dialog("the restart dialog", false)
     }
 
-    fn is_open(&self, g: &crate::Gerdr) -> bool {
-        g.overlays.restart.is_some()
+    fn open_in(&self, ui: &crate::ui::Ui) -> Option<bool> {
+        Some(ui.overlays.restart.is_some())
     }
 
     fn panel(&self, g: &Gerdr) -> Option<chrome::Rect> {

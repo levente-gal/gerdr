@@ -1131,15 +1131,15 @@ impl Gerdr {
     /// (else the active one's) first, with worktree `dir` selected when it
     /// is one.
     pub fn open_worktrees(&mut self, dir: Option<PathBuf>) {
-        self.overlays.switcher = None;
+        self.ui.overlays.switcher = None;
         self.repos.close();
         self.inbox.close();
-        self.overlays.scrollback = None;
-        self.overlays.project_menu = None;
+        self.ui.overlays.scrollback = None;
+        self.ui.overlays.project_menu = None;
         self.stop_key_repeat();
         self.close_menu();
         // The count's list would linger beside it, and go stale.
-        self.hover.tooltip.hide();
+        self.ui.hover.tooltip.hide();
         self.chrome.drop_tooltip();
         let ws_dir = dir
             .clone()

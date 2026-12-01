@@ -1532,8 +1532,8 @@ impl Gerdr {
         // The panes take the footer's room, or give it back (`arrange`).
         self.settings.show_footer = settings.ui.footer;
         if !self.settings.show_footer {
-            self.hover.footer = None;
-            self.overlays.tasks_panel = None;
+            self.ui.hover.footer = None;
+            self.ui.overlays.tasks_panel = None;
         }
         crate::ui::anim::set_motion(settings.ui.motion);
         if let Some(mode) = settings

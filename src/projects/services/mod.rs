@@ -717,7 +717,7 @@ impl Gerdr {
         self.open_scrollback(id);
         let fit = self.scrollback_fit_for(id);
         if let (Some(viewer), Some(fit), Some(first)) =
-            (self.overlays.scrollback.as_mut(), fit, first)
+            (self.ui.overlays.scrollback.as_mut(), fit, first)
         {
             viewer.reveal_last(&first, fit);
         }

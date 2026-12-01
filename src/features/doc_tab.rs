@@ -514,17 +514,17 @@ impl Gerdr {
     /// The panels a tab coming to show would sit under close, the
     /// repositories panel kept as it was.
     pub(crate) fn close_panels_for_tab(&mut self) {
-        self.overlays.switcher = None;
-        self.overlays.project_menu = None;
-        self.overlays.tasks_panel = None;
+        self.ui.overlays.switcher = None;
+        self.ui.overlays.project_menu = None;
+        self.ui.overlays.tasks_panel = None;
         if self.inbox.is_open() {
             self.close_inbox();
         }
-        self.overlays.scrollback = None;
+        self.ui.overlays.scrollback = None;
         self.worktrees.close();
         self.stop_key_repeat();
         self.close_menu();
-        self.hover.tooltip.hide();
+        self.ui.hover.tooltip.hide();
         self.chrome.drop_tooltip();
         if self.repos.worktree.is_some() {
             self.worktree_save_review();
@@ -678,7 +678,7 @@ impl Gerdr {
 
     /// The gap between the review and its page, if it is at `pos`.
     pub(crate) fn doc_gap_at(&self, pos: Point<f64, Logical>) -> Option<Drag> {
-        if self.overlays.context_menu.is_some() || self.grabbing_overlay().is_some() {
+        if self.ui.overlays.context_menu.is_some() || self.grabbing_overlay().is_some() {
             return None;
         }
         let layout = self.chrome.drawn().doc.as_ref()?;

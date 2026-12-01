@@ -161,21 +161,21 @@ impl Gerdr {
     /// Offer `tip` for what is under the pointer at `now` (see
     /// `TooltipState::offer`), and have a timer show it when it is due.
     pub fn offer_tooltip(&mut self, tip: Option<Tooltip>, now: Instant) {
-        self.hover.tooltip.offer(tip, now);
-        let Some(due) = self.hover.tooltip.due() else {
+        self.ui.hover.tooltip.offer(tip, now);
+        let Some(due) = self.ui.hover.tooltip.due() else {
             return;
         };
-        if self.hover.tooltip.timed {
+        if self.ui.hover.tooltip.timed {
             return;
         }
         let show = move |_, _: &mut (), state: &mut Gerdr| {
             let now = Instant::now();
-            state.hover.tooltip.tick(now);
-            match state.hover.tooltip.due() {
+            state.ui.hover.tooltip.tick(now);
+            match state.ui.hover.tooltip.due() {
                 // Another tooltip took the wait over: wait for it.
                 Some(due) if due > now => TimeoutAction::ToInstant(due),
                 _ => {
-                    state.hover.tooltip.timed = false;
+                    state.ui.hover.tooltip.timed = false;
                     TimeoutAction::Drop
                 }
             }
@@ -184,7 +184,7 @@ impl Gerdr {
             .loop_handle
             .insert_source(Timer::from_deadline(due), show)
         {
-            Ok(_) => self.hover.tooltip.timed = true,
+            Ok(_) => self.ui.hover.tooltip.timed = true,
             Err(err) => tracing::warn!("timing the tooltip: {err}"),
         }
     }
@@ -198,8 +198,8 @@ impl crate::overlay::Popup for TooltipPopup {
         crate::overlay::Facts::passive("the tooltip")
     }
 
-    fn is_open(&self, g: &crate::Gerdr) -> bool {
-        g.hover.tooltip.is_up()
+    fn open_in(&self, ui: &crate::ui::Ui) -> Option<bool> {
+        Some(ui.hover.tooltip.is_up())
     }
 }
 

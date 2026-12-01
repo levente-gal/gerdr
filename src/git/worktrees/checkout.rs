@@ -200,20 +200,20 @@ impl Gerdr {
         main_name: String,
         files: Vec<Untracked>,
     ) {
-        self.overlays.context_menu = None;
-        self.overlays.checkout = Some(CheckoutDialog::new(wt, main, main_name, files));
+        self.ui.overlays.context_menu = None;
+        self.ui.overlays.checkout = Some(CheckoutDialog::new(wt, main, main_name, files));
         // It takes the pointer from the client under it.
         self.refresh_pointer_focus();
     }
 
     /// A key while the checkout dialog has the keyboard.
     pub fn checkout_key(&mut self, mods: &ModifiersState, sym: Keysym) -> Option<Outcome> {
-        self.overlays.checkout.as_mut()?.key(mods, sym)
+        self.ui.overlays.checkout.as_mut()?.key(mods, sym)
     }
 
     /// Do what the checkout dialog asked.
     pub fn apply_checkout(&mut self, outcome: Outcome) {
-        let Some(dialog) = self.overlays.checkout.take() else {
+        let Some(dialog) = self.ui.overlays.checkout.take() else {
             return;
         };
         // Gone, what is under the pointer gets it back.
@@ -229,12 +229,12 @@ impl Gerdr {
     /// The checkout dialog as the last frame drew it, while it is open.
     fn checkout_drawn(&self) -> Option<&chrome::CheckoutLayout> {
         let drawn = self.chrome.drawn().checkout.as_ref();
-        drawn.filter(|_| self.overlays.checkout.is_some())
+        drawn.filter(|_| self.ui.overlays.checkout.is_some())
     }
 
     /// A left click while the checkout dialog is open; `false` if it isn't.
     pub fn checkout_click(&mut self, pos: Point<f64, Logical>) -> bool {
-        let Some(dialog) = self.overlays.checkout.as_ref() else {
+        let Some(dialog) = self.ui.overlays.checkout.as_ref() else {
             return false;
         };
         // Not drawn yet: nothing to press.
@@ -252,13 +252,13 @@ impl Gerdr {
         let hit = self
             .checkout_drawn()
             .and_then(|layout| checkout_hit(layout, pos));
-        if let Some(dialog) = self.overlays.checkout.as_mut() {
+        if let Some(dialog) = self.ui.overlays.checkout.as_mut() {
             dialog.hover = hit;
         }
     }
 
     pub fn checkout_view(&self) -> Option<CheckoutView> {
-        self.overlays.checkout.as_ref().map(CheckoutDialog::view)
+        self.ui.overlays.checkout.as_ref().map(CheckoutDialog::view)
     }
 }
 
@@ -276,8 +276,8 @@ impl crate::overlay::Popup for CheckoutPopup {
         crate::overlay::Facts::dialog("the checkout dialog", false)
     }
 
-    fn is_open(&self, g: &crate::Gerdr) -> bool {
-        g.overlays.checkout.is_some()
+    fn open_in(&self, ui: &crate::ui::Ui) -> Option<bool> {
+        Some(ui.overlays.checkout.is_some())
     }
 
     fn panel(&self, g: &Gerdr) -> Option<chrome::Rect> {

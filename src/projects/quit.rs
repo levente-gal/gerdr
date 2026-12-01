@@ -73,7 +73,7 @@ pub struct QuitDialog {
 impl QuitDialog {
     /// Asking to quit, with `stops` checked: Quit selected unless it
     /// stops something, Cancel then.
-    fn quitting(stops: Stops, apps: Vec<String>, dont_ask: bool) -> Self {
+    pub(crate) fn quitting(stops: Stops, apps: Vec<String>, dont_ask: bool) -> Self {
         Self {
             selected: if stops.any() { CANCEL } else { GO },
             stops,
@@ -233,8 +233,8 @@ impl Gerdr {
 
     /// Ask, even if a choice was remembered.
     pub fn open_quit(&mut self) {
-        self.overlays.project_menu = None;
-        self.overlays.quit = Some(QuitDialog::quitting(
+        self.ui.overlays.project_menu = None;
+        self.ui.overlays.quit = Some(QuitDialog::quitting(
             self.stop_picks(),
             self.shown_apps(),
             self.projects.quit_choice.is_some(),
@@ -264,8 +264,8 @@ impl Gerdr {
         if let Outcome::Go { stops, .. } = outcome {
             self.projects.stop_picks = Some(stops);
         }
-        if let Some(switch) = self.overlays.quit.as_mut().and_then(|d| d.switch.take()) {
-            self.overlays.quit = None;
+        if let Some(switch) = self.ui.overlays.quit.as_mut().and_then(|d| d.switch.take()) {
+            self.ui.overlays.quit = None;
             self.refresh_pointer_focus();
             return match outcome {
                 Outcome::Go { stops, .. } => {
@@ -278,14 +278,14 @@ impl Gerdr {
             };
         }
         let Outcome::Go { stops, remember } = outcome else {
-            self.overlays.quit = None;
+            self.ui.overlays.quit = None;
             // Gone, what is under the pointer gets it back.
             self.refresh_pointer_focus();
             return;
         };
         self.projects.quit_choice = remember.then_some(QuitChoice::Stops(stops));
         self.projects.save();
-        self.overlays.quit = None;
+        self.ui.overlays.quit = None;
         self.quit_app(stops);
     }
 
@@ -301,8 +301,8 @@ impl Gerdr {
         if self.open_elsewhere(&switch.id) {
             return self.refuse_open(&switch.id);
         }
-        self.overlays.project_menu = None;
-        self.overlays.quit = Some(QuitDialog::switching(
+        self.ui.overlays.project_menu = None;
+        self.ui.overlays.quit = Some(QuitDialog::switching(
             self.stop_picks(),
             self.shown_apps(),
             switch,
@@ -367,7 +367,7 @@ impl Gerdr {
     /// A left click while the quit dialog is open; `false` if it isn't.
     pub fn quit_click(&mut self, pos: Point<f64, Logical>) -> bool {
         let layout = self.quit_drawn().cloned();
-        let Some(dialog) = self.overlays.quit.as_mut() else {
+        let Some(dialog) = self.ui.overlays.quit.as_mut() else {
             return false;
         };
         // Not drawn yet: nothing to press.
@@ -396,19 +396,19 @@ impl Gerdr {
     /// The quit dialog as the last frame drew it, while it is open.
     fn quit_drawn(&self) -> Option<&chrome::QuitLayout> {
         let drawn = self.chrome.drawn().quit.as_ref();
-        drawn.filter(|_| self.overlays.quit.is_some())
+        drawn.filter(|_| self.ui.overlays.quit.is_some())
     }
 
     /// The pointer moved while the quit dialog is open.
     pub fn quit_hover(&mut self, pos: Point<f64, Logical>) {
         let hit = self.quit_drawn().and_then(|layout| quit_hit(layout, pos));
-        if let Some(dialog) = self.overlays.quit.as_mut() {
+        if let Some(dialog) = self.ui.overlays.quit.as_mut() {
             dialog.hover = hit;
         }
     }
 
     pub fn quit_view(&self) -> Option<QuitView> {
-        let dialog = self.overlays.quit.as_ref()?;
+        let dialog = self.ui.overlays.quit.as_ref()?;
         let name = |id: &str| {
             self.projects
                 .project(id)
@@ -416,7 +416,8 @@ impl Gerdr {
         };
         // Where asking comes back, once it isn't asked on closing the window.
         let ask_again = self
-            .ui.keys
+            .ui
+            .keys
             .action_keys(crate::Action::Quit)
             .map_or_else(String::new, |keys| format!("{keys} asks again"));
         let rows = dialog
@@ -469,14 +470,14 @@ impl crate::overlay::Popup for QuitPopup {
         crate::overlay::Facts::dialog("the quit dialog", false)
     }
 
-    fn is_open(&self, g: &crate::Gerdr) -> bool {
-        g.overlays.quit.is_some()
+    fn open_in(&self, ui: &crate::ui::Ui) -> Option<bool> {
+        Some(ui.overlays.quit.is_some())
     }
 
     /// None while a project made for the switch waits: a stray press off
     /// the dialog doesn't lose it (only Cancel or Esc lets it go).
     fn panel(&self, g: &crate::Gerdr) -> Option<chrome::Rect> {
-        let dialog = g.overlays.quit.as_ref()?;
+        let dialog = g.ui.overlays.quit.as_ref()?;
         if dialog.switch.as_ref().is_some_and(|s| s.created) {
             return None;
         }
@@ -510,7 +511,7 @@ impl crate::overlay::Popup for QuitPopup {
         sym: Keysym,
         _typed: Keysym,
     ) -> Option<crate::overlay::Later> {
-        let outcome = g.overlays.quit.as_mut()?.key(mods, sym)?;
+        let outcome = g.ui.overlays.quit.as_mut()?.key(mods, sym)?;
         Some(crate::overlay::later(move |g| g.apply_quit(outcome)))
     }
 

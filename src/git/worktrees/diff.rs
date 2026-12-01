@@ -2460,13 +2460,13 @@ impl crate::Gerdr {
         target: Option<String>,
         (workspace, home): (usize, Option<usize>),
     ) {
-        self.overlays.switcher = None;
-        self.overlays.project_menu = None;
+        self.ui.overlays.switcher = None;
+        self.ui.overlays.project_menu = None;
         self.inbox.close();
-        self.overlays.scrollback = None;
+        self.ui.overlays.scrollback = None;
         self.stop_key_repeat();
         self.close_menu();
-        self.hover.tooltip.hide();
+        self.ui.hover.tooltip.hide();
         self.chrome.drop_tooltip();
         self.worktrees.park();
         if let Some(panel) = self.repos.panel.take() {
@@ -2490,7 +2490,7 @@ impl crate::Gerdr {
             return;
         };
         let (label, workspace) = (item.label.clone(), item.workspace);
-        self.hover.tooltip.hide();
+        self.ui.hover.tooltip.hide();
         self.chrome.drop_tooltip();
         let commit = CommitOf { oid, line };
         let wd = WorktreeDiff::of_commit(root, label, commit, workspace);
@@ -2509,7 +2509,7 @@ impl crate::Gerdr {
         if self.repos.worktree.is_some() {
             self.close_worktree_diff();
         }
-        self.hover.tooltip.hide();
+        self.ui.hover.tooltip.hide();
         self.chrome.drop_tooltip();
         let line = format!("{oid} \u{b7} where the fix was made");
         let commit = CommitOf { oid, line };

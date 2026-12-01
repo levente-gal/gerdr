@@ -510,8 +510,8 @@ impl ContextMenu {
 impl Gerdr {
     /// Show `spec`; it takes every press and key until it closes.
     pub fn open_menu(&mut self, spec: MenuSpec) {
-        self.hover.tooltip.hide();
-        self.overlays.context_menu = Some(ContextMenu::new(spec, self.output_size()));
+        self.ui.hover.tooltip.hide();
+        self.ui.overlays.context_menu = Some(ContextMenu::new(spec, self.output_size()));
         self.refresh_pointer_focus();
     }
 
@@ -519,7 +519,7 @@ impl Gerdr {
     /// item), while it is open.
     pub fn menu_drawn(&self) -> Option<&(Rect, Vec<Rect>)> {
         let drawn = self.chrome.drawn().menu.as_ref();
-        drawn.filter(|_| self.overlays.context_menu.is_some())
+        drawn.filter(|_| self.ui.overlays.context_menu.is_some())
     }
 
     /// The item of the menu at `pos`, as drawn, if any.
@@ -528,7 +528,7 @@ impl Gerdr {
     }
 
     pub fn close_menu(&mut self) {
-        if self.overlays.context_menu.take().is_some() {
+        if self.ui.overlays.context_menu.take().is_some() {
             self.refresh_pointer_focus();
         }
     }
@@ -537,7 +537,7 @@ impl Gerdr {
     /// anything else just closes the menu. The press goes no further.
     pub fn menu_press(&mut self, pos: Point<f64, Logical>) {
         let at = self.menu_item_at(pos);
-        let picked = self.overlays.context_menu.as_ref().and_then(|menu| {
+        let picked = self.ui.overlays.context_menu.as_ref().and_then(|menu| {
             let item = menu.items().get(at?)?;
             item.enabled.then(|| item.action.clone())
         });
@@ -552,7 +552,7 @@ impl Gerdr {
     /// open every key is, and any other only closes it, so a key meant
     /// for the menu never reaches the app under it.
     pub fn menu_key(&mut self, sym: Keysym) -> bool {
-        let Some(menu) = self.overlays.context_menu.as_mut() else {
+        let Some(menu) = self.ui.overlays.context_menu.as_mut() else {
             return false;
         };
         match sym {
@@ -848,8 +848,8 @@ impl crate::overlay::Popup for MenuPopup {
         }
     }
 
-    fn is_open(&self, g: &Gerdr) -> bool {
-        g.overlays.context_menu.is_some()
+    fn open_in(&self, ui: &crate::ui::Ui) -> Option<bool> {
+        Some(ui.overlays.context_menu.is_some())
     }
 
     /// A press anywhere while the menu is open goes to it: off it, it
@@ -873,7 +873,7 @@ impl crate::overlay::Popup for MenuPopup {
     ) -> Option<crate::ui::tooltip::Tooltip> {
         // Off the items, none is lit, so Enter picks nothing it left.
         let at = g.menu_item_at(pos);
-        if let Some(menu) = g.overlays.context_menu.as_mut() {
+        if let Some(menu) = g.ui.overlays.context_menu.as_mut() {
             menu.hover = at;
         }
         None

@@ -392,7 +392,7 @@ impl Gerdr {
             .iter()
             .map(|text| TextField::multiline(text))
             .collect();
-        self.overlays.context_menu = None;
+        self.ui.overlays.context_menu = None;
         self.stop_key_repeat();
         self.features.finding_dialog = Some(FindingDialog {
             project: project.to_owned(),
