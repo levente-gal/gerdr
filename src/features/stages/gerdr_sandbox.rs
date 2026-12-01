@@ -352,7 +352,7 @@ impl Gerdr {
             Some(StartRefusal::NoCommands) => {
                 self.show_warning("Say what the sandbox runs: it starts once you save".into());
                 self.open_project_commands(&key.0, Some(&key.1), CommandsTab::Run);
-                if let Some(dialog) = self.features.commands.as_mut() {
+                if let Some(dialog) = self.ui.overlays.commands.as_mut() {
                     dialog.then_sandbox = true;
                 }
             }

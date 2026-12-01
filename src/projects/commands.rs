@@ -1129,8 +1129,8 @@ impl Gerdr {
         let Some(projects) = self.commands_projects(&scope) else {
             return self.show_warning("That project is gone".into());
         };
-        self.features.serial += 1;
-        let serial = self.features.serial;
+        self.ui.overlays.dialog_serial += 1;
+        let serial = self.ui.overlays.dialog_serial;
         let mut dialog = CommandsDialog::new(serial, scope.clone(), &projects, tab);
         // Rows of a feature's repositories show at once.
         if let Some(feature) = slug.and_then(|slug| self.feature(project, slug)) {
@@ -1154,7 +1154,7 @@ impl Gerdr {
             }
             dialog.sort();
         }
-        if let Some(draft) = self.features.commands_drafts.remove(&scope) {
+        if let Some(draft) = self.ui.overlays.commands_drafts.remove(&scope) {
             dialog.restore(draft, &projects);
         }
         dialog.focus_first();
@@ -1187,7 +1187,7 @@ impl Gerdr {
         dialog.looking = looks.len();
         self.ui.overlays.context_menu = None;
         self.stop_key_repeat();
-        self.features.commands = Some(dialog);
+        self.ui.overlays.commands = Some(dialog);
         for (id, from, (dirs, ignore, bases), others, seen) in looks {
             // Only the home project's pages are its sandbox's.
             let run = (id == project)
@@ -1236,7 +1236,7 @@ impl Gerdr {
         let workflow = self.projects.project(project).map(|p| p.workflow.clone());
         let size = self.output_size();
         let Some(dialog) = self
-            .features
+            .ui.overlays
             .commands
             .as_mut()
             .filter(|d| d.serial == serial)
@@ -1261,7 +1261,7 @@ impl Gerdr {
         typed: Keysym,
     ) -> Option<CommandsOutcome> {
         let size = self.output_size();
-        let dialog = self.features.commands.as_mut()?;
+        let dialog = self.ui.overlays.commands.as_mut()?;
         let bare = !(mods.ctrl || mods.alt || mods.logo || mods.shift);
         // Laid out: a page decides the next frame's scroll.
         let page = chrome::commands_layout(&dialog.view(), size).list.size.h;
@@ -1281,7 +1281,7 @@ impl Gerdr {
     pub fn apply_commands(&mut self, outcome: CommandsOutcome) {
         match outcome {
             CommandsOutcome::Close => self.close_commands(),
-            CommandsOutcome::Go if self.features.commands.as_ref().is_some_and(|d| d.stale) => {
+            CommandsOutcome::Go if self.ui.overlays.commands.as_ref().is_some_and(|d| d.stale) => {
                 self.reload_projects();
             }
             CommandsOutcome::Go => self.save_commands(),
@@ -1290,10 +1290,10 @@ impl Gerdr {
 
     /// Close the dialog, keeping what was typed for the next opening.
     fn close_commands(&mut self) {
-        if let Some(dialog) = self.features.commands.take() {
+        if let Some(dialog) = self.ui.overlays.commands.take() {
             let draft = dialog.draft();
             if draft != CommandsDraft::default() {
-                self.features.commands_drafts.insert(dialog.scope, draft);
+                self.ui.overlays.commands_drafts.insert(dialog.scope, draft);
             }
         }
         self.refresh_pointer_focus();
@@ -1304,7 +1304,7 @@ impl Gerdr {
     /// saying so.
     fn save_commands(&mut self) {
         let size = self.output_size();
-        let Some(dialog) = self.features.commands.as_mut() else {
+        let Some(dialog) = self.ui.overlays.commands.as_mut() else {
             return;
         };
         let limit = match parse_limit(&dialog.limit) {
@@ -1343,13 +1343,13 @@ impl Gerdr {
             return self.close_commands();
         }
         if ids.iter().any(|id| self.projects.file_changed(id)) {
-            if let Some(dialog) = self.features.commands.as_mut() {
+            if let Some(dialog) = self.ui.overlays.commands.as_mut() {
                 dialog.stale = true;
                 dialog.error = Some(STALE.into());
             }
             return;
         }
-        let Some(mut dialog) = self.features.commands.take() else {
+        let Some(mut dialog) = self.ui.overlays.commands.take() else {
             return;
         };
         let feature_before = match own {
@@ -1357,7 +1357,7 @@ impl Gerdr {
                 Ok(before) => before,
                 Err(why) => {
                     dialog.error = Some(why);
-                    self.features.commands = Some(dialog);
+                    self.ui.overlays.commands = Some(dialog);
                     return;
                 }
             },
@@ -1380,10 +1380,10 @@ impl Gerdr {
                 self.show_error(why);
             }
             dialog.error = Some("gerdr couldn't write the project file. See its log.".into());
-            self.features.commands = Some(dialog);
+            self.ui.overlays.commands = Some(dialog);
             return;
         }
-        self.features.commands_drafts.remove(&dialog.scope);
+        self.ui.overlays.commands_drafts.remove(&dialog.scope);
         if let Some(project) = &pages_of {
             self.sandbox_pages_set(project);
         }
@@ -1565,7 +1565,7 @@ impl Gerdr {
     /// The project files were read again: the dialog shows them, what was
     /// typed staying, or closes with its project.
     pub(crate) fn commands_reloaded(&mut self) {
-        let Some(dialog) = self.features.commands.take() else {
+        let Some(dialog) = self.ui.overlays.commands.take() else {
             return;
         };
         let (scope, tab, focus, down) = (
@@ -1574,11 +1574,11 @@ impl Gerdr {
             dialog.focus.clone(),
             dialog.down,
         );
-        self.features
+        self.ui.overlays
             .commands_drafts
             .insert(scope.clone(), dialog.draft());
         self.open_project_commands(&scope.project, scope.slug.as_deref(), tab);
-        if let Some(dialog) = self.features.commands.as_mut() {
+        if let Some(dialog) = self.ui.overlays.commands.as_mut() {
             // A borrowed line it was on may be gone with the reload.
             if dialog.stops().contains(&focus) {
                 dialog.focus = focus;
@@ -1592,7 +1592,7 @@ impl Gerdr {
         let Some(layout) = self.commands_drawn().cloned() else {
             return;
         };
-        let Some(dialog) = self.features.commands.as_mut() else {
+        let Some(dialog) = self.ui.overlays.commands.as_mut() else {
             return;
         };
         let shown = dialog.shown();
@@ -1625,7 +1625,7 @@ impl Gerdr {
     /// The pointer moved while the dialog is open.
     pub fn commands_hover(&mut self, pos: Point<f64, Logical>) {
         let hit = self.commands_drawn().and_then(|layout| layout.hit(pos));
-        if let Some(dialog) = self.features.commands.as_mut() {
+        if let Some(dialog) = self.ui.overlays.commands.as_mut() {
             dialog.hover = hit;
         }
     }
@@ -1634,7 +1634,7 @@ impl Gerdr {
     pub(crate) fn commands_scroll(&mut self, motion: Motion) {
         let rows = self.motion_rows(motion, COMMANDS_NOTCH as f64);
         let size = self.output_size();
-        if let Some(dialog) = self.features.commands.as_mut() {
+        if let Some(dialog) = self.ui.overlays.commands.as_mut() {
             dialog.scroll(rows as i32 * COMMANDS_NOTCH, size);
         }
     }
@@ -1643,16 +1643,16 @@ impl Gerdr {
     /// open.
     fn commands_drawn(&self) -> Option<&chrome::CommandsLayout> {
         let drawn = self.chrome.drawn().commands.as_ref();
-        drawn.filter(|_| self.features.commands.is_some())
+        drawn.filter(|_| self.ui.overlays.commands.is_some())
     }
 
     /// The dialog's focused field, for the pointer and pastes.
     pub(crate) fn commands_field_mut(&mut self) -> Option<&mut TextField> {
-        self.features.commands.as_mut()?.field_mut()
+        self.ui.overlays.commands.as_mut()?.field_mut()
     }
 
     pub fn commands_view(&self) -> Option<CommandsView> {
-        let dialog = self.features.commands.as_ref()?;
+        let dialog = self.ui.overlays.commands.as_ref()?;
         let mut view = dialog.view();
         if dialog.tab == CommandsTab::Pages
             && let Some(row) = view.rows.first_mut()
@@ -2449,8 +2449,8 @@ impl crate::overlay::Popup for CommandsPopup {
         crate::overlay::Facts::dialog("the project commands dialog", true)
     }
 
-    fn is_open(&self, g: &Gerdr) -> bool {
-        g.features.commands.is_some()
+    fn open_in(&self, ui: &crate::ui::Ui) -> Option<bool> {
+        Some(ui.overlays.commands.is_some())
     }
 
     fn panel(&self, g: &Gerdr) -> Option<chrome::Rect> {

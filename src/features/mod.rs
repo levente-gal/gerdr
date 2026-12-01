@@ -228,24 +228,6 @@ pub struct Features {
     pub(crate) claims: HashMap<(String, String, String), Instant>,
     /// Cursor's models, for the picker of a stage's model.
     pub listed_models: crate::features::stages::models::ListedModels,
-    pub dialog: Option<NewFeatureDialog>,
-    /// The project commands dialog, while it is open.
-    pub commands: Option<crate::projects::commands::CommandsDialog>,
-    /// What was typed in it and not saved, for its next opening.
-    pub commands_drafts: BTreeMap<
-        crate::projects::commands::CommandsScope,
-        crate::projects::commands::CommandsDraft,
-    >,
-    /// The dialog asking for a finding's text (see `finding_dialog`).
-    pub finding_dialog: Option<crate::features::stages::finding_dialog::FindingDialog>,
-    /// What was typed in it and left, for its next opening on the same.
-    pub finding_drafts: crate::features::stages::finding_dialog::Drafts,
-    /// The areas of the app's page selected for a comment that a draft
-    /// kept, by its draft's key (see `FindingDialog::pick`).
-    pub(crate) pick_drafts: HashMap<
-        crate::features::stages::finding_dialog::DraftKey,
-        Box<crate::features::stages::criteria_strip::Pick>,
-    >,
     pub panel: Option<FeaturePanel>,
     /// The feature last shown in the panel, by project: the features key
     /// opens it again.
@@ -270,9 +252,6 @@ pub struct Features {
     /// What the Ship sheet open or last open asked to do, by project and
     /// slug: what shipping does once confirmed.
     asked: BTreeMap<(String, String), Asked>,
-    /// The serial of the last dialog opened: a root found for an older one
-    /// is dropped.
-    pub(crate) serial: u64,
     /// A feature of another project to show in the panel once that
     /// project is entered, by project and slug (see `open_linked_feature`).
     pending: Option<(String, String)>,

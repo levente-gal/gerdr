@@ -1339,13 +1339,13 @@ impl Gerdr {
         }
         .kept(&dir);
         // One open on something else keeps what it holds as its draft.
-        if self.features.finding_dialog.is_some() {
+        if self.ui.overlays.finding.is_some() {
             self.apply_finding_dialog(
                 crate::features::stages::finding_dialog::FindingDialogOutcome::Cancel,
             );
         }
         self.ask_add_comment(&project, &slug);
-        if let Some(dialog) = (self.features.finding_dialog.as_mut())
+        if let Some(dialog) = (self.ui.overlays.finding.as_mut())
             .filter(|d| d.project == project && d.slug == slug)
         {
             dialog.pick = Some(Box::new(Pick { place, png }));

@@ -268,14 +268,6 @@ impl Features {
         }
     }
 
-    pub(crate) fn new_feature_view(&self, projects: &projects::Store) -> Option<NewFeatureView> {
-        let dialog = self.dialog.as_ref()?;
-        let project = projects
-            .project(&dialog.project)
-            .map_or_else(|| dialog.project.clone(), |p| p.name.clone());
-        Some(new_feature_view(dialog, project))
-    }
-
     /// Hold the feature tab's Page scroll for the page it shows now (see
     /// `FeaturePanel::sync_page`).
     pub(crate) fn sync_feature_page(&mut self) {
@@ -542,11 +534,6 @@ mod access_tests {
         assert!(features.selected_review_card().is_none());
         assert!(features.offered_repo("api").is_none());
         assert!(!features.feature_tab_stop_fling());
-        assert!(
-            features
-                .new_feature_view(&projects::Store::default())
-                .is_none()
-        );
         assert!(features.ai_work_chats().is_empty());
         features.sync_feature_page();
         features.feature_cursor_to_current_of("acme", "f");

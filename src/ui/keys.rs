@@ -778,10 +778,7 @@ mod tests {
         assert_eq!(
             on_gerdr,
             [
-                O::NewFeature,
-                O::FindingDialog,
                 O::GitIdentity,
-                O::ProjectCommands,
                 O::Repos,
                 O::Criteria,
                 O::Doc,

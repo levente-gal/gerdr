@@ -6099,7 +6099,7 @@ impl Gerdr {
         self.ui.overlays.confirm = None;
         self.ui.overlays.tasks_panel = None;
         self.ui.overlays.machines_panel = None;
-        self.features.dialog = None;
+        self.ui.overlays.new_feature = None;
         self.features.panel = None;
         self.project = Some(id.to_owned());
         // Another gerdr may have shown it since they were read: what it
