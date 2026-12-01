@@ -48,19 +48,21 @@ _Avoid_: feature log, history (that is `history.jsonl`, kept by each gerdr).
 **Team settings**: `.gerdr/team.toml` in a project's home repository: its tracker, the ready and taken labels, feature records, the architecture review's period and owner. Its presence makes a project a team's.
 _Avoid_: team config, workflow settings (those are each user's, but for the portable keys the shared project file holds).
 
-**Shared project file**: `.gerdr/project.toml` in a project's home folder, in git: its workspaces and tabs, start and stop commands, tickets, repositories and portable workflow keys. A starting base: a teammate's project starts from it, and what gerdr changes stays in the user's own project file. See ADR 0008.
+**Home folder**: the folder a project's start and stop commands run in, and where its shared project file is: the repository (or folder with a shared file or team settings) holding the most of its workspaces, else the folder they all share. See ADR 0008.
+
+**Shared project file**: `.gerdr/project.toml` in a project's home folder, in git: its name, workspaces and tabs, start and stop commands, tickets, repositories (`[[repo]]`) and portable workflow keys. A base, not the project: a teammate's project starts from it, what the team changes in it later is taken where the user didn't change it too, and what the user changes stays in their own project file until Port to shared. See ADR 0008.
 _Avoid_: team project, project config.
 
-**Side**: a workspace a user opens beside a project that isn't the project's: gerdr's own repository, `~`, the Cursor app. Shown under the sidebar's Sides heading: by default a workspace outside the home of a project with a shared file, else one the user moved there. Never in the shared project file.
+**Side**: a workspace a user opens beside a project that isn't the project's: gerdr's own repository, `~`, anything else of the user's. Shown under the sidebar's Sides heading: one the user moved there (Move to sides), else, when the home holds a shared file, one whose folder is outside the home; Move to project keeps one out. Never in the shared project file.
 _Avoid_: extra workspace, scratch workspace.
 
-**Clone missing repos**: cloning the shared project file's `[[repo]]` entries not yet under the home, each in a terminal of a Clone tab, then running the project's `setup` commands for that folder.
+**Clone missing repos**: cloning the shared project file's `[[repo]]` entries not yet under the home, each in a terminal of a Clone tab, then running the project's `workflow.setup` commands for that folder; once all are done, the workspaces in the cloned folders open. Offered by Share and by the warning naming a workspace whose folder is missing; done unasked for a project cloned from its home's url.
 _Avoid_: fetch repos, checkout.
 
-**Port to shared**: writing one of the user's own changes (a workspace, a workflow key, the start commands) into the shared project file, for the user to commit. Offered for an item marked Changed (differs from the file as last taken) or Only yours (never in the file).
+**Port to shared**: writing one of the user's own changes (a workspace, a workflow key, the start or stop commands, the ticket repositories) into the shared project file, for the user to commit. It shows the lines it changes first, and changes only that item, the file's comments kept. Offered for an item marked Changed (the user changed it since last taking or porting it, the team didn't) or Only yours (never in the file).
 _Avoid_: push, sync.
 
-**Take shared**: replacing the user's own value of an item with the shared project file's, where both changed (marked Shared changed). Where only the team changed it, gerdr takes it unasked.
+**Take shared**: replacing the user's own value of an item with the shared project file's, where both changed (marked Shared changed). Where only the team changed it, gerdr takes it unasked, but for a workspace the team dropped: that is marked Shared changed, and Take shared closes it.
 _Avoid_: pull, reset.
 
 **Retro**: an optional look back at a shipped feature. Its own agent reads what gerdr kept of the feature and writes proposals shaped as a brief (`retro.md`). Approved, the retro becomes a new feature that starts at Plan. See ADR 0001.

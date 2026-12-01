@@ -160,10 +160,12 @@ milestones, each working end to end with its `Seam:`, the repositories it
 changes, the merge order and any migrations. Plan is read-only: gerdr
 refuses a plan whose agent changed the code.
 
-Plan review starts another agent on the plan with fresh eyes. It checks
-what the plan says about the code, what it leaves out and its order, and
-writes suggestions (a gap, a risk, an edge case, a simplification or a
-question), each with evidence from the code. Each shows as a card: Accept,
+Plan review starts an agent on the plan with fresh eyes. With none picked
+it is another agent than Plan's when one is installed, else a new chat of
+Plan's; Plan's agent may be picked too. It checks what the plan says
+about the code, what it leaves out and its order, and writes suggestions
+(a gap, a risk, an edge case, a simplification or a question), each with
+evidence from the code. Each shows as a card: Accept,
 Reject… (asks why), Edit change…, a comment, or your own Add suggestion….
 Accept all open (Shift+F) takes the rest. Ask reviewer (Ctrl+Shift+Enter)
 sends your comments to the reviewer for an answer. Then **Write final
@@ -233,9 +235,11 @@ The reviewer also says how dangerous the change is to merge: a one-way or
 two-way door, and how far it reaches. It shows as **Merge danger** on Code
 review's and Ship's pages, and ends the feature's summary.
 
-By default gerdr refuses to run AI review on the agent that built the code,
-as a model reviewing its own code misses what it missed
-(`workflow.allow_same_reviewer`).
+AI review runs on another agent than Build's: a model reviewing its own
+code misses what it missed. With none picked (or set in `workflow.agents`)
+it starts another installed agent. Build's agent shows off among the
+chips: picking or setting it is refused, and so is a review with only
+Build's agent installed, unless `workflow.allow_same_reviewer` is on.
 
 ## Code review
 
@@ -443,34 +447,49 @@ it files the umbrella alone, so the next run starts after it.
 ## Shared project file
 
 A project's home folder may hold `.gerdr/project.toml`, in git, so a
-teammate starts the project as the team means it (ADR 0008). Share (Ctrl+U
-in the project menu, or the current project's arrow button) writes it once
-from the project: its workspaces in the home folder, their tabs, start and
-stop commands, tickets, repositories and the portable workflow keys, with
-commands as typed. What it left out (sides, agents, a feature's workspace,
-a command that holds only on this machine) is listed at its end: read it,
-delete that list, and commit the file.
+teammate starts the project as the team means it (ADR 0008). The home is
+the repository (or folder with a shared file or team settings) that holds
+the most of the project's workspaces; its start and stop commands run
+there. Share (Ctrl+U in the project menu, or the current project's arrow
+button) writes the file once from the project: its name, its workspaces in
+the home folder, their tabs, start and stop commands, tickets, repositories
+(`[[repo]]`, by folder and `origin` url) and the portable workflow keys,
+with commands as typed. What it left out (sides, agents, a feature's
+workspace, the Cursor app and other apps, a command that holds only on
+this machine) is listed at its end: read it, delete that list, and commit
+the file.
+
+The portable keys are `ignore`, `base`, `ship`, `setup`, `cleanup`,
+`copy`, `verify`, `verify_timeout`, `run`, `prepare`, `sandbox_outside`,
+`sandbox_url`, `sandbox_pages` and `retro`. The rest (`agents`, `skills`,
+`machines`, `machine_folders`, `sandbox_env`, `allow_same_reviewer`) stay
+each user's own. A tab is rows of leaves: `zed`, `shell` (a terminal
+running nothing), a page (`https://…`) or a command a terminal runs.
 
 A new project made on a folder holding the file takes it: its commands,
 tickets and keys, then its workspaces open with their tabs. A workspace
 whose folder isn't there yet is named in a warning, with **Clone** when a
 `[[repo]]` of the file is missing (Share lists "Clone missing repos" too).
 That opens a Clone tab in the home's workspace: a terminal per missing
-repo clones it and runs the project's `setup` commands for its folder. A
-failure stays in its terminal while the others go on; once all are done,
-the workspaces in the cloned folders open, and the tab closes if every one
-went through. What you change in gerdr afterwards stays yours.
+repo clones it and runs the project's `workflow.setup` commands for its
+folder. A failure stays in its terminal while the others go on; once all
+are done, the workspaces in the cloned folders open, and the tab closes if
+every one went through. What you change in gerdr afterwards stays yours.
 
 A teammate can start from the home's repository alone: in the project
-chooser's new project form, the Folder field also takes a git url
-(`git@…`, `ssh://`, `https://`, `file://`) or GitHub's `owner/repo`. The
-row under it then asks where to clone it (**Clone to**, `~` unless
-changed), and **Clone & switch** switches to the new project and clones
-it there in a Clone tab of a terminal workspace on that folder, where ssh
-can ask for a passphrase and a big clone takes as long as it needs. Once
-it is cloned, that workspace closes, the project takes its file (and its
-`name`, unless you typed one) and clones the repos it lists, unasked. A
-url pasted in the chooser's search opens the form filled in.
+menu's new project form, the Folder field also takes a git url (`git@…`,
+`ssh://`, `https://`, `http://`, `git://`, `file://`) or GitHub's
+`owner/repo`, cloned over ssh (read as a folder when `~/owner` is one).
+The row under it asks where to clone it (**Clone to**, `~` unless changed),
+and **Clone & switch** switches to the new project and clones it there in
+a Clone tab of a terminal workspace on that folder, where ssh can ask for
+a passphrase and a big clone takes as long as it needs. Once it is cloned,
+that workspace closes (unless you run something in it), the project takes
+its file (and its `name`, unless you typed one or another project has it)
+and clones the repos it lists, unasked. A clone without the file opens as
+a plain project. A repository cloned there already isn't cloned again: the
+project starts on it. A url pasted in the menu's search opens the form
+filled in.
 
 Once the home holds the file, the sidebar shows workspaces outside it
 under **Sides**, after the project's own and before the features: gerdr's
@@ -482,18 +501,29 @@ workspace is a side but those you moved there.
 gerdr sets the shown project against its file when the project shows and
 each time the file changes (a pull, a teammate's edit). Each item (a
 workflow key, the start or stop commands, the ticket repositories, a
-workspace) is compared with the file as you last took it: what only the
-team changed is taken at once and a notice names it (a new workspace or
-tab opens; a tab the team dropped closes unless something runs in it);
-what you changed stays yours. Where both changed, yours stays and a toast
-offers **Review**. Share then lists what differs: **Take shared** for an
-item the team changed, **Take all shared**, and **Port to shared** for an
-item marked Changed or Only yours, which shows the lines it changes in the
-file and writes only that item, its comments kept, for you to commit. A
-workspace's right-click menu and tooltip say the same of it. A pane opened
-from the file stays its line there whatever runs in it later. Adding a
-project on a folder another project already has as its home shows that
-project instead, its file the base from then on.
+workspace) is compared with the file as you last took or ported it; the
+file's `name` and `[[repo]]` entries are not items. What only the team
+changed is taken at once and a notice names it: a new workspace or tab
+opens, and a tab the team dropped closes unless something runs in it. A
+workspace the team dropped is never closed unasked: it is marked Shared
+changed. What you changed stays yours, marked Changed (Only yours when the
+file never had it). A shared workspace you closed stays closed, unmarked.
+Where both changed, yours stays, marked Shared changed, and a toast offers
+**Review**.
+
+On the shown project Share then lists what differs (on another project it
+opens the file): **Take shared** for each item marked Shared changed,
+**Take all shared** when there are several, **Port to shared** for each
+marked Changed or Only yours, **Clone missing repos** when some are, and
+**Open the shared file**. Take shared closes a workspace the team dropped,
+asking first if something runs in it. Port to shared first shows the lines
+it changes in the file, then writes only that item, the file's comments
+kept, for you to commit. A workspace's tooltip shows its mark, and its
+right-click menu offers Take shared or Port to shared. A terminal opened
+from the file, or found matching one of its tabs, stays that line of the
+file whatever runs in it later. Adding a project on a folder another
+project already has as its home shows that project instead, its file the
+base from then on.
 
 ```toml
 name = "shop"
