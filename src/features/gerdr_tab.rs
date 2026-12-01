@@ -58,10 +58,62 @@ impl Gerdr {
         again
     }
 
+    /// What a click on `hit` of `feature`'s tab needs to know that the
+    /// panel doesn't hold (`FeaturePanel::click`).
+    fn click_facts(&self, feature: &Feature, hit: FeatureTabHit, ctx: RowCtx) -> ClickFacts {
+        let mut facts = ClickFacts::default();
+        let key = (feature.project.clone(), feature.slug.clone());
+        let probe = (self.features.probes.get(&key)).and_then(|p| p.last.as_ref());
+        let drawn_cards = || {
+            (self.feature_tab_drawn()).map_or_else(Vec::new, |(view, _)| {
+                (view.page.sections.into_iter())
+                    .filter_map(|s| match s {
+                        PageSection::Finding(card) => Some(card),
+                        _ => None,
+                    })
+                    .collect()
+            })
+        };
+        match hit {
+            FeatureTabHit::Fold(_) => {
+                facts.cards = drawn_cards();
+                facts.rows_open = (self.criterion_rows(feature).iter()).map(|r| r.open).collect();
+            }
+            FeatureTabHit::Jump(_) | FeatureTabHit::Finding(_) => {
+                facts.notes = notes_of(probe).to_vec();
+            }
+            FeatureTabHit::Prev | FeatureTabHit::Next => {
+                facts.slugs = self.listed_slugs(&feature.project);
+            }
+            FeatureTabHit::AgentPick(stage, _) => {
+                let chips = self.chips_of(&feature.project, &feature.slug, stage);
+                facts.chips = chips.into_iter().map(|c| c.name).collect();
+            }
+            FeatureTabHit::Running(_) | FeatureTabHit::RunningButton(..) => {
+                let (rows, _) =
+                    self.features
+                        .running_of(&feature.project, &feature.slug, &feature.title);
+                facts.running = rows.into_iter().map(|(row, job)| (row.node, job)).collect();
+            }
+            FeatureTabHit::ShipRoute(..) | FeatureTabHit::ShipRow(_) => {
+                facts.ship = ship_rows(feature, probe);
+            }
+            FeatureTabHit::PageButton(_) => {
+                facts.cards = drawn_cards();
+                if let Some(panel) = self.features.panel.as_ref() {
+                    let stage = panel.page_stage(feature);
+                    let actions = self.page_button_actions(feature, stage, ctx);
+                    facts.actions = actions.into_iter().map(|(_, o)| o).collect();
+                }
+            }
+            _ => {}
+        }
+        facts
+    }
+
     /// A left click in the feature tab: a stage's node shows its page, a
     /// repository takes the keyboard, a button does what it says.
     pub fn feature_panel_click(&mut self, pos: Point<f64, Logical>) {
-        use crate::features::stages::manual_test::Outcome;
         let Some(feature) = self.features.panel_feature().cloned() else {
             return;
         };
@@ -77,272 +129,69 @@ impl Gerdr {
         if self.bar_press_again(hit, pos) {
             return;
         }
-        // A press off the search gives the keys back to the page.
-        if !matches!(hit, FeatureTabHit::Search(_))
-            && let Some(search) = (self.features.panel.as_mut()).and_then(|p| p.search.as_mut())
-        {
-            search.typing = false;
-        }
-        let outcome = match hit {
-            FeatureTabHit::Tab | FeatureTabHit::Column(_) | FeatureTabHit::AgentPickOff(..) => None,
-            // Build's page has the milestones' choice, a fix page the fixes'.
-            FeatureTabHit::MilestoneMode(i) => Some(match self.features.panel.as_ref() {
-                Some(panel) if panel.page_stage(&feature) == Stage::Build => {
-                    PanelOutcome::FreshMilestones(i == 1)
-                }
-                _ => PanelOutcome::FreshFixes(i == 1),
-            }),
-            FeatureTabHit::Shot(i, n) => Some(PanelOutcome::ShowShot(i, n)),
-            FeatureTabHit::ShotDelete(i, n) => Some(PanelOutcome::DeleteShot(i, n)),
-            FeatureTabHit::Fold(i) => {
-                let card = (self.feature_tab_drawn()).and_then(|(view, _)| {
-                    (view.page.sections.into_iter())
-                        .filter_map(|s| match s {
-                            PageSection::Finding(card) => Some(card),
-                            _ => None,
-                        })
-                        .nth(i)
-                });
-                match card {
-                    Some(card) if card.sheet.is_none() => {
-                        Some(PanelOutcome::FoldCard(i, card.collapsed))
-                    }
-                    _ => (self.criterion_rows(&feature).get(i))
-                        .map(|row| PanelOutcome::FoldCriterion(i, !row.open)),
-                }
-            }
-            FeatureTabHit::Search(part) => {
-                match part {
-                    chrome::SearchPart::Close => self.close_criteria_search(),
-                    chrome::SearchPart::Prev | chrome::SearchPart::Next => {
-                        let back = part == chrome::SearchPart::Prev;
-                        self.go_to_match(
-                            back,
-                            crate::features::stages::manual_test::MatchFrom::Here,
-                        );
-                    }
-                    _ => self.open_criteria_search(),
-                }
-                None
-            }
-            // The review's own: pressed as on its title row in the popup.
-            FeatureTabHit::ReviewButton(i) => {
-                let button = (self.feature_tab_drawn())
-                    .and_then(|(view, _)| Some(view.review_switch?.buttons.get(i)?.button));
-                if let Some(button) = button {
-                    let hit = chrome::ReposHit::Button(button);
-                    self.worktree_diff_hit(hit, crate::git::worktrees::diff::DiffClick::default());
-                }
-                return;
-            }
-            FeatureTabHit::ReviewView(i) => Some(PanelOutcome::ReviewView(match i {
-                0 => chrome::ReviewView::Code,
-                _ => chrome::ReviewView::Fixes,
-            })),
-            FeatureTabHit::ShipRoute(row, segment) => self
-                .features
-                .ship_row_at(&feature, row)
-                .and_then(|row| match row {
-                    ShipRow::Route { repo, .. } => {
-                        Some(PanelOutcome::ShipRoute(repo, *Route::ALL.get(segment)?))
-                    }
-                    _ => None,
-                }),
-            FeatureTabHit::ShipRow(row) => {
-                self.features
-                    .ship_row_at(&feature, row)
-                    .and_then(|at| match at {
-                        ShipRow::Route { .. } => None,
-                        at => Some(at.outcome()),
-                    })
-            }
-            FeatureTabHit::CopyCode(k) => {
-                let text = (self.feature_tab_drawn())
-                    .and_then(|(_, layout)| layout.code_text(k).map(str::to_owned));
-                if let Some(text) = text {
-                    let note = crate::features::page_text::copied_note(&text);
-                    self.copy_text(text);
-                    self.show_success(note);
-                }
-                None
-            }
-            // A summary's pill: its tag's first card takes the keys, in view.
-            FeatureTabHit::Jump(tag) => {
-                let key = (feature.project.clone(), feature.slug.clone());
-                let probe = (self.features.probes.get(&key)).and_then(|p| p.last.as_ref());
-                let notes = notes_of(probe).to_vec();
-                if let Some(panel) = self.features.panel.as_mut() {
-                    let stage = panel.page_stage(&feature);
-                    let cards = review_cards(&feature, stage, &notes);
-                    if let Some(i) = cards.iter().position(|c| card_tag(*c) == tag) {
-                        panel.focus = TabArea::Findings;
-                        panel.finding = i;
-                    }
-                }
-                self.sync_feature_page();
-                self.reveal_feature_finding();
-                None
-            }
-            FeatureTabHit::Finding(i) => {
-                let key = (feature.project.clone(), feature.slug.clone());
-                let probe = (self.features.probes.get(&key)).and_then(|p| p.last.as_ref());
-                let notes = notes_of(probe).to_vec();
-                // A card selected opens, and the one left closes: the card
-                // clicked stays under the pointer.
-                let top = |this: &Self| {
-                    let (_, layout) = this.feature_tab_parts()?;
-                    Some(layout.finding_cards.get(i)?.loc.y)
-                };
-                let before = top(self);
-                if let Some(panel) = self.features.panel.as_mut() {
-                    // An earlier review's card is a record: no keys to give it.
-                    let stage = panel.page_stage(&feature);
-                    let has_records = matches!(stage, Stage::AiReview | Stage::CodeReview);
-                    if !has_records || i < review_cards(&feature, stage, &notes).len() {
-                        panel.focus = TabArea::Findings;
-                        panel.finding = i;
-                    }
-                }
-                if let (Some(before), Some(after)) = (before, top(self))
-                    && before != after
-                {
-                    self.shift_feature_page(f64::from(after - before));
-                }
-                None
-            }
-            FeatureTabHit::AgentPick(stage, i) => {
-                let keys = self.features.panel.as_ref().is_none_or(|p| p.keys);
-                let mut chips = self.chips_of(&feature.project, &feature.slug, stage);
-                (!keys && i < chips.len())
-                    .then(|| PanelOutcome::PickAgent(stage, chips.swap_remove(i).name))
-            }
-            FeatureTabHit::AgentModel(stage) => (self.features.panel.as_ref())
-                .filter(|p| !p.keys)
-                .map(|_| PanelOutcome::PickModel(stage)),
-            FeatureTabHit::AgentEffort(stage) => (self.features.panel.as_ref())
-                .filter(|p| !p.keys)
-                .map(|_| PanelOutcome::PickEffort(stage)),
-            FeatureTabHit::Hint(i) => {
-                let keys = self
-                    .feature_tab_view()
-                    .and_then(|v| v.hints.get(i).cloned());
-                if let Some((keys, _)) = keys {
-                    self.press_hint(crate::overlay::Overlay::Features, &keys, pos);
-                }
-                None
-            }
-            FeatureTabHit::Prev | FeatureTabHit::Next => {
-                let slugs = self.listed_slugs(&feature.project);
-                let back = hit == FeatureTabHit::Prev;
-                switch(&slugs, &feature.slug, back).map(PanelOutcome::Show)
-            }
-            FeatureTabHit::Node(i) => {
-                if let (Some(panel), Some(stage)) =
-                    (self.features.panel.as_mut(), Stage::ALL.get(i))
-                {
-                    panel.focus = TabArea::Stages;
-                    panel.keys = false;
-                    panel.pick(&feature, *stage);
-                }
-                None
-            }
-            FeatureTabHit::ToggleRepos => {
-                self.toggle_feature_repos();
-                None
-            }
-            // Work running goes to its stage's page.
-            FeatureTabHit::Running(i) => {
-                let (rows, _) =
-                    self.features
-                        .running_of(&feature.project, &feature.slug, &feature.title);
-                let stage = rows.get(i).and_then(|(row, _)| Stage::ALL.get(row.node?));
-                if let (Some(panel), Some(stage)) = (self.features.panel.as_mut(), stage) {
-                    panel.focus = TabArea::Stages;
-                    panel.keys = false;
-                    panel.pick(&feature, *stage);
-                }
-                None
-            }
-            FeatureTabHit::RunningButton(i, b) => {
-                let (rows, _) =
-                    self.features
-                        .running_of(&feature.project, &feature.slug, &feature.title);
-                rows.get(i).and_then(|(_, job)| {
-                    let mut buttons = running_buttons(*job);
-                    (b < buttons.len()).then(|| buttons.swap_remove(b).1)
-                })
-            }
-            // A chip unfolds the rows, on its own.
-            FeatureTabHit::Repo(i) => {
-                if (self.features.panel.as_ref()).is_some_and(|p| !p.expanded) {
-                    self.toggle_feature_repos();
-                }
-                if let Some(panel) = self.features.panel.as_mut() {
-                    panel.select_row(i);
-                }
-                None
-            }
-            FeatureTabHit::MoreRepos(i) => {
-                if let Some(panel) = self.features.panel.as_mut() {
-                    panel.select_row(i);
-                }
-                None
-            }
-            FeatureTabHit::RepoButton(i, b) => {
-                // Its row takes the keyboard too.
-                let panel = self.features.panel.as_mut();
-                panel.and_then(|panel| {
-                    panel.select_row(i);
-                    panel.repo_pick = Some(b);
-                    let entries = repo_entries(&feature, &panel.sources, panel.expanded);
-                    let mut buttons = entry_buttons(&feature, &panel.sources, *entries.get(i)?);
-                    (b < buttons.len()).then(|| buttons.swap_remove(b).1)
-                })
-            }
-            FeatureTabHit::RepoRemove(i) => {
-                let panel = self.features.panel.as_mut();
-                panel.and_then(|panel| {
-                    panel.select_row(i);
-                    let entries = repo_entries(&feature, &panel.sources, panel.expanded);
-                    match entries.get(i)? {
-                        RepoEntry::Held(i) => {
-                            Some(PanelOutcome::RemoveRepo(feature.repos.get(*i)?.key()))
-                        }
-                        RepoEntry::Context(i) => {
-                            Some(PanelOutcome::DropContext(feature.context.get(*i)?.key()))
-                        }
-                        _ => None,
-                    }
-                })
-            }
-            FeatureTabHit::PageButton(i) => {
-                // A button on a card selects that card first: the keys and
-                // the footer then aim at what was pressed.
-                let card = (self.feature_tab_drawn()).and_then(|(view, _)| {
-                    (view.page.sections.into_iter())
-                        .filter_map(|s| match s {
-                            PageSection::Finding(card) => Some(card),
-                            _ => None,
-                        })
-                        .position(|c| c.buttons.contains(&i) || c.comment_buttons.contains(&i))
-                });
-                if let (Some(at), Some(panel)) = (card, self.features.panel.as_mut()) {
-                    panel.focus = TabArea::Findings;
-                    panel.finding = at;
-                }
-                let stage = (self.features.panel.as_ref())
-                    .filter(|p| !p.keys)
-                    .map(|p| p.page_stage(&feature));
-                stage.and_then(|stage| {
-                    let mut actions = self.page_button_actions(&feature, stage, ctx);
-                    (i < actions.len()).then(|| actions.swap_remove(i).1)
-                })
-            }
-            FeatureTabHit::Button(_) => {
-                self.open_feature_menu(&feature, ctx);
-                return;
-            }
+        // A card selected opens, and the one left closes: the card clicked
+        // stays under the pointer.
+        let top = |this: &Self, i: usize| {
+            let (_, layout) = this.feature_tab_parts()?;
+            Some(layout.finding_cards.get(i)?.loc.y)
         };
+        let before = match hit {
+            FeatureTabHit::Finding(i) => top(self, i),
+            _ => None,
+        };
+        let facts = self.click_facts(&feature, hit, ctx);
+        let Some(panel) = self.features.panel.as_mut() else {
+            return;
+        };
+        let (outcome, effects) = panel.click(hit, &feature, facts);
+        for effect in &effects {
+            match effect {
+                TabEffect::Search(chrome::SearchPart::Close) => self.close_criteria_search(),
+                TabEffect::Search(part @ (chrome::SearchPart::Prev | chrome::SearchPart::Next)) => {
+                    let back = *part == chrome::SearchPart::Prev;
+                    self.go_to_match(back, crate::features::stages::manual_test::MatchFrom::Here);
+                }
+                TabEffect::Search(_) => self.open_criteria_search(),
+                TabEffect::ReviewButton(i) => {
+                    let button = (self.feature_tab_drawn())
+                        .and_then(|(view, _)| Some(view.review_switch?.buttons.get(*i)?.button));
+                    if let Some(button) = button {
+                        let hit = chrome::ReposHit::Button(button);
+                        self.worktree_diff_hit(hit, crate::git::worktrees::diff::DiffClick::default());
+                    }
+                }
+                TabEffect::Copy(k) => {
+                    let text = (self.feature_tab_drawn())
+                        .and_then(|(_, layout)| layout.code_text(*k).map(str::to_owned));
+                    if let Some(text) = text {
+                        let note = crate::features::page_text::copied_note(&text);
+                        self.copy_text(text);
+                        self.show_success(note);
+                    }
+                }
+                TabEffect::PressHint(i) => {
+                    let keys = (self.feature_tab_view()).and_then(|v| v.hints.get(*i).cloned());
+                    if let Some((keys, _)) = keys {
+                        self.press_hint(crate::overlay::Overlay::Features, &keys, pos);
+                    }
+                }
+                TabEffect::OpenMenu => self.open_feature_menu(&feature, ctx),
+                TabEffect::FindSources => self.find_repo_sources(),
+                TabEffect::RevealFinding => {
+                    self.sync_feature_page();
+                    self.reveal_feature_finding();
+                }
+            }
+        }
+        if effects.iter().any(TabEffect::ends) {
+            return;
+        }
+        if let FeatureTabHit::Finding(i) = hit
+            && let (Some(before), Some(after)) = (before, top(self, i))
+            && before != after
+        {
+            self.shift_feature_page(f64::from(after - before));
+        }
         self.sync_feature_page();
         // A note being written: a click in it goes on writing, as does its own
         // card's button; one anywhere else keeps it first, and if it can't be
@@ -359,28 +208,7 @@ impl Gerdr {
                 });
             let in_it = spot.is_some_and(|field| field.area.to_f64().contains(pos));
             let at = (self.features.panel.as_ref()).and_then(|p| p.note.as_ref().map(|n| &n.0));
-            let own = match (&outcome, at) {
-                (Some(PanelOutcome::Manual(Outcome::Write(i))), Some(CardNote::Criterion(at))) => {
-                    i == at
-                }
-                (
-                    Some(PanelOutcome::CommentFinding(id)),
-                    Some(CardNote::Item {
-                        of: ItemOf::Finding,
-                        id: at,
-                        ..
-                    }),
-                ) => id == at,
-                (
-                    Some(PanelOutcome::OnSuggestion(id, ItemAct::Comment | ItemAct::Answer)),
-                    Some(CardNote::Item {
-                        of: ItemOf::Suggestion,
-                        id: at,
-                        ..
-                    }),
-                ) => id == at,
-                _ => false,
-            };
+            let own = (outcome.as_ref()).zip(at).is_some_and(|(o, at)| note_owns(o, at));
             let picked = (self.features.panel.as_ref()).map(|p| p.finding);
             if in_it || own || !self.keep_criterion_note() {
                 return;
@@ -645,267 +473,20 @@ impl Gerdr {
         if let Some(panel) = self.features.panel.as_mut() {
             panel.tab_hover = hit;
         }
-        match hit? {
-            FeatureTabHit::Node(i) => {
-                let stage = Stage::ALL.get(i)?;
-                let feature = self.features.panel_feature()?;
-                let text = match feature.marks.get(stage) {
-                    Some(mark) => mark_detail(mark, feature::now()),
-                    None => stage.about().to_owned(),
-                };
-                Some(Tooltip::new(&text, *layout.nodes.get(i)?))
-            }
-            // An icon alone: what it opens.
-            FeatureTabHit::Button(i) => {
-                Some(Tooltip::new(chrome::MORE_ACTIONS, *layout.buttons.get(i)?))
-            }
-            FeatureTabHit::Jump(tag) => {
-                let stage = self
-                    .features
-                    .panel
-                    .as_ref()?
-                    .page_stage(self.features.panel_feature()?);
-                let w = words(stage.facts().items);
-                let text = match tag.word()? {
-                    "yours" => format!("Go to your first {}", w.item),
-                    word => format!("Go to the first {word} {}", w.item),
-                };
-                Some(Tooltip::new(
-                    &text,
-                    smithay::utils::Rectangle::new(pos.to_i32_round(), (1, 1).into()),
-                ))
-            }
-            FeatureTabHit::ShotDelete(..) => Some(Tooltip::new(
-                "Delete this screenshot",
-                smithay::utils::Rectangle::new(pos.to_i32_round(), (1, 1).into()),
-            )),
-            FeatureTabHit::Shot(i, n) => {
-                let shot = (self.features.panel_feature())
-                    .and_then(|f| self.criterion_rows(f).into_iter().nth(i))?
-                    .shots
-                    .get(n)?
-                    .clone();
-                let text = match crate::features::stages::shot_images::size(&shot) {
-                    None => "This screenshot's file is gone",
-                    Some(_) => "Show it full screen (Alt+I: its first)",
-                };
-                Some(Tooltip::new(
-                    text,
-                    smithay::utils::Rectangle::new(pos.to_i32_round(), (1, 1).into()),
-                ))
-            }
-            FeatureTabHit::Fold(i) => {
-                let open = self
-                    .features
-                    .panel_feature()
-                    .map(|f| self.criterion_rows(f))?
-                    .get(i)?
-                    .open;
-                let text = match open {
-                    true => "Fold it to its line (Left)",
-                    false => "Open it to its steps (Right)",
-                };
-                Some(Tooltip::new(
-                    text,
-                    smithay::utils::Rectangle::new(pos.to_i32_round(), (1, 1).into()),
-                ))
-            }
-            FeatureTabHit::Search(part) => {
-                let spot = layout.search_part(&view, part)?;
-                let text = match part {
-                    chrome::SearchPart::Close => "Close the search (Esc)",
-                    chrome::SearchPart::Field => return None,
-                    chrome::SearchPart::Prev => "Previous match (Shift+N)",
-                    chrome::SearchPart::Next => "Next match (N)",
-                    _ => "Search the criteria (/ or Ctrl+F)",
-                };
-                Some(Tooltip::new(text, spot))
-            }
-            // The fold buttons over the criteria: what they fold, and the key.
-            FeatureTabHit::PageButton(i) => {
-                let text = fold_tip(&view.page, i)
-                    .or_else(|| mark_tip(&view.page, i))
-                    .or_else(|| self.ship_button_tip(i))
-                    .or_else(|| {
-                        let feature = self.features.panel_feature()?;
-                        let panel = self.features.panel.as_ref()?;
-                        pull_tip(feature, panel.page_stage(feature), &view.page, i)
-                    })?;
-                // On the page's bar, not scrolled; a card may show it too,
-                // so the one under the pointer.
-                let at = pos.to_i32_round();
-                let bar = (layout.bar_buttons.iter()).find(|(b, r)| *b == i && r.contains(at));
-                let spot = match (bar, layout.page_buttons.get(i).copied().flatten()) {
-                    (Some((_, spot)), _) => *spot,
-                    (None, Some(mut spot)) => {
-                        spot.loc.y -= view.scroll[TabColumn::Page as usize].round() as i32;
-                        spot
-                    }
-                    (None, None) => (layout.bar_buttons.iter().find(|(b, _)| *b == i))?.1,
-                };
-                Some(Tooltip::new(&text, spot))
-            }
-            FeatureTabHit::ToggleRepos => {
-                let text = match view.expanded {
-                    true => "Hide the repositories (Ctrl+Shift+L)",
-                    false => "Show all repositories (Ctrl+Shift+L)",
-                };
-                Some(Tooltip::new(text, layout.repos_toggle))
-            }
-            // What joining or leaving makes of the repository.
-            FeatureTabHit::RepoButton(i, b) => {
-                let feature = self.features.panel_feature()?;
-                let panel = self.features.panel.as_ref()?;
-                let entries = repo_entries(feature, &panel.sources, panel.expanded);
-                let buttons = entry_buttons(feature, &panel.sources, *entries.get(i)?);
-                let text = repo_button_tip(feature, &buttons.get(b)?.1)?;
-                let mut spot = *layout.repo_buttons.get(i)?.get(b)?;
-                spot.loc.y -= view.scroll[TabColumn::Repos as usize].round() as i32;
-                Some(Tooltip::new(&text, spot))
-            }
-            // Logos alone: their names.
-            FeatureTabHit::AgentPick(stage, i) | FeatureTabHit::AgentPickOff(stage, i) => {
-                // On Code review's bar, unscrolled; else on the page.
-                let on_bar = (layout.review_switch.as_ref())
-                    .and_then(|s| s.picks.as_ref())
-                    .filter(|_| stage == Stage::Build && view.review_page);
-                let spot = match on_bar {
-                    Some((_, chips)) => *chips.get(i)?,
-                    None => {
-                        let (_, _, chips) =
-                            layout.agent_picks.iter().find(|(s, ..)| *s == stage)?;
-                        let mut spot = *chips.get(i)?;
-                        spot.loc.y -= view.scroll[TabColumn::Page as usize].round() as i32;
-                        spot
-                    }
-                };
-                let chip = view.agent_chip(stage, i)?;
-                let text = match chip.off {
-                    true => format!("{} built the code, so it can't review it", chip.name),
-                    false => chip.name.clone(),
-                };
-                Some(Tooltip::new(&text, spot))
-            }
-            FeatureTabHit::AgentModel(stage) => {
-                let on_bar = (layout.review_switch.as_ref())
-                    .and_then(|s| s.model)
-                    .filter(|_| stage == Stage::Build && view.review_page);
-                let spot = match on_bar {
-                    Some(spot) => spot,
-                    None => {
-                        let (_, mut spot) =
-                            *layout.agent_model.iter().find(|(s, _)| *s == stage)?;
-                        spot.loc.y -= view.scroll[TabColumn::Page as usize].round() as i32;
-                        spot
-                    }
-                };
-                // Its key acts on this card, or on it from the findings.
-                let feature = self.features.panel_feature()?;
-                let page = self.features.panel.as_ref()?.page_stage(feature);
-                let keyed = |findings| keys::keyed_stage(feature, page, findings) == Some(stage);
-                let key = match (keyed(false), keyed(true)) {
-                    (true, _) => format!(" ({MODEL_KEY})"),
-                    (false, true) => format!(" ({MODEL_KEY} from the findings)"),
-                    _ => String::new(),
-                };
-                let text = match stage == Stage::Build && page != Stage::Build {
-                    true => format!(
-                        "The model the next fixes start on; an agent already open keeps its own{key}"
-                    ),
-                    false => format!(
-                        "The model its next start uses; an agent already open keeps its own{key}"
-                    ),
-                };
-                Some(Tooltip::new(&text, spot))
-            }
-            FeatureTabHit::AgentEffort(stage) => {
-                let on_bar = (layout.review_switch.as_ref())
-                    .and_then(|s| s.effort)
-                    .filter(|_| stage == Stage::Build && view.review_page);
-                let spot = match on_bar {
-                    Some(spot) => spot,
-                    None => {
-                        let (_, mut spot) =
-                            *layout.agent_effort.iter().find(|(s, _)| *s == stage)?;
-                        spot.loc.y -= view.scroll[TabColumn::Page as usize].round() as i32;
-                        spot
-                    }
-                };
-                let feature = self.features.panel_feature()?;
-                let page = self.features.panel.as_ref()?.page_stage(feature);
-                let keyed = |findings| keys::keyed_stage(feature, page, findings) == Some(stage);
-                let key = match (keyed(false), keyed(true)) {
-                    (true, _) => format!(" ({EFFORT_KEY})"),
-                    (false, true) => format!(" ({EFFORT_KEY} from the findings)"),
-                    _ => String::new(),
-                };
-                let whose = match stage == Stage::Build && page != Stage::Build {
-                    true => "the next fixes start on",
-                    false => "its next start uses",
-                };
-                let text = format!(
-                    "The effort {whose}, for that session only; an agent already open keeps its own{key}"
-                );
-                Some(Tooltip::new(&text, spot))
-            }
-            FeatureTabHit::ReviewView(i) => {
-                let spots = layout.review_switch.as_ref()?;
-                let spot = *spots.segments.get(i)?;
-                let text = match i {
-                    0 => "The code and its comments (Alt+1)",
-                    _ => "The fixes the comments asked for, and their plan (Alt+2)",
-                };
-                Some(Tooltip::new(text, spot))
-            }
-            // What holds it up, else what it does and its key.
-            FeatureTabHit::ReviewButton(i) => {
-                let spot = (*layout.review_switch.as_ref()?.buttons.get(i)?)?;
-                let b = view.review_switch.as_ref()?.buttons.get(i)?;
-                let text = match (&b.disabled, b.key.is_empty()) {
-                    (Some(why), _) => why.clone(),
-                    (None, true) => b.label.clone(),
-                    (None, false) => format!("{} ({})", b.label, b.key),
-                };
-                Some(Tooltip::new(&text, spot))
-            }
-            FeatureTabHit::MilestoneMode(i) => {
-                let (_, segments) = layout.milestone_mode.as_ref()?;
-                let mut spot = *segments.get(i)?;
-                spot.loc.y -= view.scroll[TabColumn::Page as usize].round() as i32;
-                let feature = self.features.panel_feature()?;
-                let build = self.features.panel.as_ref()?.page_stage(feature) == Stage::Build;
-                let text = match (build, i) {
-                    (true, 0) => "One agent keeps its chat through all milestones",
-                    (true, _) => {
-                        "A fresh agent builds each milestone, reading the build log and plan"
-                    }
-                    (false, 0) => {
-                        "The next fixes go to the Build agent open, its chat kept; a fresh one if its tab is closed or another agent is picked"
-                    }
-                    (false, _) => "Each fix round starts a fresh Build agent",
-                };
-                Some(Tooltip::new(text, spot))
-            }
-            FeatureTabHit::ShipRoute(row, segment) => {
-                let (_, _, segments) = (layout.ship.routes.iter()).find(|r| r.0 == row)?;
-                let mut spot = *segments.get(segment)?;
-                spot.loc.y -= view.scroll[TabColumn::Page as usize].round() as i32;
-                let text = match segment {
-                    0 => "Through origin, for a review",
-                    1 => "Into the base where it is checked out; nothing leaves it unless ticked",
-                    _ => "It stays as it is",
-                };
-                Some(Tooltip::new(text, spot))
-            }
-            FeatureTabHit::Prev | FeatureTabHit::Next => {
-                let (_, prev, next) = layout.switch?;
-                Some(match hit? {
-                    FeatureTabHit::Prev => Tooltip::new("Previous feature (Ctrl+PgUp)", prev),
-                    _ => Tooltip::new("Next feature (Ctrl+PgDn)", next),
-                })
-            }
+        let hit = hit?;
+        let spot = tip_spot(hit, &view, &layout, pos.to_i32_round())?;
+        let panel = self.features.panel.as_ref()?;
+        let feature = self.features.panel_feature()?;
+        let rows = match hit {
+            FeatureTabHit::Shot(..) | FeatureTabHit::Fold(_) => self.criterion_rows(feature),
+            _ => Vec::new(),
+        };
+        let ship = || match hit {
+            FeatureTabHit::PageButton(i) => self.ship_button_tip(i),
             _ => None,
-        }
+        };
+        let text = panel.tip(hit, feature, &view, &rows, ship)?;
+        Some(Tooltip::new(&text, spot))
     }
 
     /// Whether something that acts is at `pos` on the feature tab: the
@@ -1245,6 +826,93 @@ impl Gerdr {
         );
         listed
     }
+}
+
+/// Where the tooltip over `hit` of the feature tab, drawn as `view` laid
+/// out as `layout`, points, the pointer at `at`: none where it has none.
+fn tip_spot(
+    hit: FeatureTabHit,
+    view: &chrome::FeatureTabView,
+    layout: &chrome::FeatureTabLayout,
+    at: Point<i32, Logical>,
+) -> Option<chrome::Rect> {
+    let page_scroll = view.scroll[TabColumn::Page as usize].round() as i32;
+    let scrolled = |mut spot: chrome::Rect, by: i32| {
+        spot.loc.y -= by;
+        spot
+    };
+    // On Code review's bar, unscrolled; else on the page.
+    let on_bar = |stage: Stage| stage == Stage::Build && view.review_page;
+    let point = smithay::utils::Rectangle::new(at, (1, 1).into());
+    Some(match hit {
+        FeatureTabHit::Node(i) => *layout.nodes.get(i)?,
+        FeatureTabHit::Button(i) => *layout.buttons.get(i)?,
+        FeatureTabHit::Jump(_)
+        | FeatureTabHit::ShotDelete(..)
+        | FeatureTabHit::Shot(..)
+        | FeatureTabHit::Fold(_) => point,
+        FeatureTabHit::Search(part) => layout.search_part(view, part)?,
+        // On the page's bar, not scrolled; a card may show it too, so the
+        // one under the pointer.
+        FeatureTabHit::PageButton(i) => {
+            let bar = (layout.bar_buttons.iter()).find(|(b, r)| *b == i && r.contains(at));
+            match (bar, layout.page_buttons.get(i).copied().flatten()) {
+                (Some((_, spot)), _) => *spot,
+                (None, Some(spot)) => scrolled(spot, page_scroll),
+                (None, None) => (layout.bar_buttons.iter().find(|(b, _)| *b == i))?.1,
+            }
+        }
+        FeatureTabHit::ToggleRepos => layout.repos_toggle,
+        FeatureTabHit::RepoButton(i, b) => {
+            let by = view.scroll[TabColumn::Repos as usize].round() as i32;
+            scrolled(*layout.repo_buttons.get(i)?.get(b)?, by)
+        }
+        FeatureTabHit::AgentPick(stage, i) | FeatureTabHit::AgentPickOff(stage, i) => {
+            let bar = (layout.review_switch.as_ref())
+                .and_then(|s| s.picks.as_ref())
+                .filter(|_| on_bar(stage));
+            match bar {
+                Some((_, chips)) => *chips.get(i)?,
+                None => {
+                    let (_, _, chips) = layout.agent_picks.iter().find(|(s, ..)| *s == stage)?;
+                    scrolled(*chips.get(i)?, page_scroll)
+                }
+            }
+        }
+        FeatureTabHit::AgentModel(stage) => {
+            let bar = (layout.review_switch.as_ref()).and_then(|s| s.model);
+            match bar.filter(|_| on_bar(stage)) {
+                Some(spot) => spot,
+                None => {
+                    let (_, spot) = *layout.agent_model.iter().find(|(s, _)| *s == stage)?;
+                    scrolled(spot, page_scroll)
+                }
+            }
+        }
+        FeatureTabHit::AgentEffort(stage) => {
+            let bar = (layout.review_switch.as_ref()).and_then(|s| s.effort);
+            match bar.filter(|_| on_bar(stage)) {
+                Some(spot) => spot,
+                None => {
+                    let (_, spot) = *layout.agent_effort.iter().find(|(s, _)| *s == stage)?;
+                    scrolled(spot, page_scroll)
+                }
+            }
+        }
+        FeatureTabHit::ReviewView(i) => *layout.review_switch.as_ref()?.segments.get(i)?,
+        FeatureTabHit::ReviewButton(i) => (*layout.review_switch.as_ref()?.buttons.get(i)?)?,
+        FeatureTabHit::MilestoneMode(i) => {
+            let (_, segments) = layout.milestone_mode.as_ref()?;
+            scrolled(*segments.get(i)?, page_scroll)
+        }
+        FeatureTabHit::ShipRoute(row, segment) => {
+            let (_, _, segments) = (layout.ship.routes.iter()).find(|r| r.0 == row)?;
+            scrolled(*segments.get(segment)?, page_scroll)
+        }
+        FeatureTabHit::Prev => layout.switch?.1,
+        FeatureTabHit::Next => layout.switch?.2,
+        _ => return None,
+    })
 }
 
 /// Its glue to the popup router (see `crate::overlay::Popup`).

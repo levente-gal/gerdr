@@ -91,6 +91,7 @@ mod page_actions;
 mod page_view;
 mod panel;
 mod panel_model;
+mod tab_model;
 mod phone_page;
 mod probed;
 #[cfg(test)]
@@ -110,6 +111,7 @@ pub(crate) use self::{
 };
 use self::{
     panel_model::{Guarded, KeyEffect, Synced, TickStep},
+    tab_model::{ClickFacts, TabEffect, note_owns},
     probed::{CodeIs, Merged, ProbeEffect},
     ship_page::*,
     status_lines::*,
