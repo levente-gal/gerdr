@@ -94,6 +94,8 @@ _Avoid_: diff mode (Preview, Review and Split are a file's modes), read-only dif
 
 **Diff read**: one read of a checkout's diff, off the event loop, which `Reads` starts, skips when unchanged, or reads again (`git::diff_read`). One runs at a time per checkout (the repos panel's), worktree or commit (the worktree diff's) or feature (its code review's); one wanted meanwhile runs once it is in, and the one in still shows, unless a file was edited from the diff meanwhile (`Reads::edited`). A read whose files, commit and base stand as the diff shown had them (`Seen`) reads no diff.
 
+**Diff on show**: the one diff that input goes to when several are open: the worktree diff, then the repositories panel, then a feature's code review tab, then the inline review (`Shown::of`). See ADR 0009.
+
 **Drawn**: what the last frame laid out where, per surface (`chrome::Drawn`). Input answers hits, hover, controls and fields from it, never from a layout of its own. See ADR 0007.
 
 **Popup**: anything gerdr stacks over the apps or in a tab, in `Overlay::ORDER`: the dialogs, the panels, the menu, the toasts, the help, the welcome screen, the feature panel and a file's tab, the criteria strip, a name being typed, a chat's reply box. Each is one module: its `Facts` and its glue to the router (`overlay::Popup`). See ADR 0005.
@@ -103,4 +105,4 @@ _Avoid_: overlay for the idea (`Overlay` is only the enum), modal (a dialog is o
 
 **Shell**: the compositor side of gerdr: smithay, the windows, the backend, the seat. It feeds the UI model and runs its effects.
 
-**Effect**: what the UI model asks the shell to do, as data (`ui::keys::Effect`, `ui::pointer::Effect`): give a popup the key, paste, run an action, open a menu, drop what was dragged. Run in order: a key's once the keyboard's filter is done. The feature glue's decisions on `Features` and `Feature` return effects the same way (`ProbeEffect`, `KeyEffect`, `TabEffect`), though they are not part of the UI model.
+**Effect**: what the UI model asks the shell to do, as data (`ui::keys::Effect`, `ui::pointer::Effect`): give a popup the key, paste, run an action, open a menu, drop what was dragged. Run in order: a key's once the keyboard's filter is done. The feature glue's decisions on `Features` and `Feature` return effects the same way (`ProbeEffect`, `KeyEffect`, `TabEffect`), and so do the repositories panel's steps (`RepoEffect`: read diffs or a log, save, replay held keys, run the panel's outcome), though they are not part of the UI model.
