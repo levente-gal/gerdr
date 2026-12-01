@@ -1214,36 +1214,47 @@ pub struct PaneText {
     pub at: Instant,
 }
 
-/// The inbox: the panel, while open, and what it lists that isn't read
-/// elsewhere (the issues, the store, the panes' text). All its state lives
-/// here, so `inbox_panel` needs nothing else of `Gerdr`'s.
+/// The inbox's data the panel lists that isn't read elsewhere (the
+/// issues, the store, the panes' text). The panel itself lives in `Ui`
+/// (`InboxPanel`), what reads for it in `InboxJobs` (ADR 0009).
 #[derive(Default)]
 pub struct Inbox {
-    /// The panel, while open.
-    pub panel: Option<Panel>,
     /// Linear's key and teams, from the config file and the environment;
     /// `None`: Linear isn't read.
     pub linear: Option<config::Linear>,
     /// The issues assigned to the user, as last read.
     pub issues: IssuesState,
-    /// Hands a round of reading the issues to the event loop (see
-    /// `Gerdr::watch_issues`).
-    pub issues_tx: Option<channel::Sender<IssuesRead>>,
     /// The shown project's inbox file, by project id, as loaded.
     pub store: Option<(String, InboxFile)>,
     /// Agent panes' last lines, by herdr pane id.
     pub pane_text: HashMap<String, PaneText>,
-    /// What was being written when the panel closed, for it to take up
-    /// again (see `Panel::drafts`).
-    pub drafts: Vec<Compose>,
-    /// The panes whose text is being read.
-    pub pending: HashSet<String>,
-    /// Hands a pane's text (pane id, its text or why not) to the event loop
-    /// (see `Gerdr::request_pane_text`).
-    pub pane_tx: Option<channel::Sender<(String, Result<String, String>)>>,
 }
 
-impl Inbox {
+/// What reads for the inbox off the event loop.
+#[derive(Default)]
+pub struct InboxJobs {
+    /// Hands a round of reading the issues to the event loop (see
+    /// `Gerdr::watch_issues`).
+    issues_tx: Option<channel::Sender<IssuesRead>>,
+    /// The panes whose text is being read.
+    pending: HashSet<String>,
+    /// Hands a pane's text (pane id, its text or why not) to the event loop
+    /// (see `Gerdr::request_pane_text`).
+    pane_tx: Option<channel::Sender<(String, Result<String, String>)>>,
+}
+
+/// The inbox panel, while open, and what was being written when it
+/// closed. It lives in `Ui` (ADR 0009).
+#[derive(Default)]
+pub struct InboxPanel {
+    /// The panel, while open.
+    panel: Option<Panel>,
+    /// What was being written when the panel closed, for it to take up
+    /// again (see `Panel::drafts`).
+    drafts: Vec<Compose>,
+}
+
+impl InboxPanel {
     pub fn is_open(&self) -> bool {
         self.panel.is_some()
     }
@@ -1265,6 +1276,11 @@ impl Inbox {
         if let Some(panel) = self.panel.take() {
             self.drafts = panel.into_drafts();
         }
+    }
+
+    /// Stop the panel's list flung; whether it was.
+    pub fn stop_fling(&mut self) -> bool {
+        self.panel.as_mut().is_some_and(Panel::stop_fling)
     }
 
     /// The field with the keyboard (the filter, or the todo being
@@ -2673,7 +2689,7 @@ mod tests {
         assert_eq!(selected_id(&panel.view(&list)).as_deref(), Some("a"));
         // An item asked for: it, before the section's first; one not
         // listed: the section's first.
-        let mut inbox = Inbox::default();
+        let mut inbox = InboxPanel::default();
         inbox.open(Some(Section::Tickets), Some(ItemId("todo:t2".into())));
         let panel = inbox.panel.as_ref().unwrap();
         assert_eq!(selected_id(&panel.view(&list)).as_deref(), Some("todo:t2"));
@@ -2759,9 +2775,9 @@ mod tests {
         assert_eq!(panel.view(&list).compose.unwrap().text, "");
         press(&mut panel, Keysym::Escape, &list);
         // The panel closed and opened again keeps the ticket repository.
-        let mut inbox = Inbox {
+        let mut inbox = InboxPanel {
             panel: Some(panel),
-            ..Inbox::default()
+            ..InboxPanel::default()
         };
         inbox.close();
         inbox.open(None, None);

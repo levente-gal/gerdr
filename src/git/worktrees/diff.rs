@@ -2507,7 +2507,7 @@ impl crate::Gerdr {
     ) {
         self.ui.overlays.switcher = None;
         self.ui.overlays.project_menu = None;
-        self.inbox.close();
+        self.ui.overlays.inbox.close();
         self.ui.overlays.scrollback = None;
         self.stop_key_repeat();
         self.close_menu();

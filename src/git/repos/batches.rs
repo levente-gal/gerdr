@@ -827,7 +827,7 @@ impl Gerdr {
         self.ui.overlays.project_menu = None;
         self.ui.overlays.worktrees.close();
         self.repos.close_worktree();
-        self.inbox.close();
+        self.ui.overlays.inbox.close();
         self.ui.overlays.scrollback = None;
         self.stop_key_repeat();
         self.close_menu();

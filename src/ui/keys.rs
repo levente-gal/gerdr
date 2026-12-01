@@ -784,7 +784,6 @@ mod tests {
                 O::ConnectMachine,
                 O::ProjectCommands,
                 O::Repos,
-                O::Inbox,
                 O::Criteria,
                 O::Doc,
                 O::Features,

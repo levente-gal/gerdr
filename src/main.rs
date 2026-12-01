@@ -1534,11 +1534,13 @@ pub struct Gerdr {
     pub test_runs: Vec<agents::test_runs::TestRun>,
     /// What is being done to worktrees, off the event loop.
     pub worktree_jobs: git::worktrees::WorktreeJobs,
+    /// What reads for the inbox off the event loop (see `inbox`).
+    pub inbox_jobs: inbox::InboxJobs,
     /// The repositories panel and its batches.
     pub repos: git::repos::Repos,
     /// The repositories panel's jobs: their channel, stop flags and ids.
     pub repo_jobs: git::repos::RepoJobs,
-    /// The inbox panel and what it reads for itself (see `inbox`).
+    /// What the inbox panel lists that is read for it (see `inbox`).
     pub inbox: inbox::Inbox,
     /// The criteria strip over a sandbox's app, and what it holds.
     pub criteria_strip: features::stages::criteria_strip::CriteriaStrip,
@@ -6265,7 +6267,7 @@ impl Gerdr {
         self.ui.overlays.project_menu = None;
         self.ui.overlays.worktrees.close();
         self.repos.close();
-        self.inbox.close();
+        self.ui.overlays.inbox.close();
         self.ui.overlays.scrollback = None;
         self.ui.hover.header = false;
         self.project = None;
@@ -7606,6 +7608,7 @@ fn new_gerdr(
         zed_data,
         test_runs: Vec::new(),
         worktree_jobs: git::worktrees::WorktreeJobs::default(),
+        inbox_jobs: inbox::InboxJobs::default(),
         repos: git::repos::Repos {
             same_branches: git_config.same_branches,
             top_branches: git_config.top_branches,

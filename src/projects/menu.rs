@@ -1739,7 +1739,7 @@ impl Gerdr {
     pub fn open_project_menu(&mut self) {
         // One popup at a time: it doesn't open over another.
         self.ui.overlays.switcher = None;
-        self.inbox.close();
+        self.ui.overlays.inbox.close();
         self.ui.overlays.scrollback = None;
         self.ui.overlays.worktrees.close();
         self.repos.close();

@@ -542,7 +542,7 @@ impl Gerdr {
         self.ui.overlays.worktrees.close();
         self.ui.overlays.project_menu = None;
         self.ui.overlays.scrollback = None;
-        if self.inbox.is_open() {
+        if self.ui.overlays.inbox.is_open() {
             self.close_inbox();
         }
         self.stop_key_repeat();

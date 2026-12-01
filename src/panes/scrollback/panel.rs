@@ -328,7 +328,7 @@ impl Gerdr {
         self.ui.overlays.project_menu = None;
         self.ui.overlays.worktrees.close();
         self.repos.close();
-        self.inbox.close();
+        self.ui.overlays.inbox.close();
         self.stop_key_repeat();
         self.close_menu();
         self.ui.hover.tooltip.hide();

@@ -189,6 +189,9 @@ pub struct Overlays {
     /// The worktrees popup, while it is open, and one put aside for a
     /// worktree's diff.
     pub worktrees: git::worktrees::WorktreesPanel,
+    /// The inbox panel, while it is open, and what was being written when
+    /// it closed.
+    pub inbox: crate::inbox::InboxPanel,
     /// The checkout dialog, while it is open.
     pub checkout: Option<git::worktrees::checkout::CheckoutDialog>,
     /// The confirm dialog, while it is open.

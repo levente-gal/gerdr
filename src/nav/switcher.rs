@@ -1202,7 +1202,7 @@ impl Gerdr {
     /// menu or tooltip left over it.
     fn make_room_for_switcher(&mut self) {
         self.ui.overlays.project_menu = None;
-        self.inbox.close();
+        self.ui.overlays.inbox.close();
         self.ui.overlays.scrollback = None;
         self.ui.overlays.worktrees.close();
         self.repos.close();

@@ -517,7 +517,7 @@ impl Gerdr {
         self.ui.overlays.switcher = None;
         self.ui.overlays.project_menu = None;
         self.ui.overlays.tasks_panel = None;
-        if self.inbox.is_open() {
+        if self.ui.overlays.inbox.is_open() {
             self.close_inbox();
         }
         self.ui.overlays.scrollback = None;

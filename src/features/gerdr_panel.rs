@@ -72,7 +72,7 @@ impl Gerdr {
         self.ui.overlays.project_menu = None;
         self.ui.overlays.scrollback = None;
         self.ui.overlays.tasks_panel = None;
-        if self.inbox.is_open() {
+        if self.ui.overlays.inbox.is_open() {
             self.close_inbox();
         }
         self.stop_key_repeat();
