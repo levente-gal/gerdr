@@ -5,8 +5,9 @@ Agents do the work of most stages. You approve what they write, review
 the code and try it. gerdr keeps the order, the files and the checks, and
 tells you when a stage needs you.
 
-Prefix `Shift+F` opens the most recent open feature, or starts one when
-there is none. Each open feature has a card in the sidebar, with a dot per
+Prefix `Shift+F` opens the feature you last looked at. With none open, it
+lists the shipped or abandoned ones you can bring back, or else starts a
+new one. Each open feature has a card in the sidebar, with a dot per
 stage, and its own workspace whose first tab is the **feature tab**. That
 tab is pinned: it closes only with the workspace, at Ship or on Abandon.
 
@@ -26,8 +27,11 @@ tab is pinned: it closes only with the workspace, at Ship or on Abandon.
 
 A stage is done when it is **marked**: by you ("Mark done", an approval),
 or by gerdr. gerdr marks Build done when every milestone is ticked and
-committed, and Verify when its checks pass. Reopen undoes a mark, until the
-stage after it is done.
+committed, and Verify when its checks pass; with no checks to run, you mark
+Verify yourself. Reopen (Ctrl+Shift+Enter on a done stage) undoes a mark
+while the stage after it has made nothing from it. Once that stage has its
+file, run or record, the earlier one is locked until it starts over (Start
+over…, Ctrl+Shift+Del), which moves what it made to an archive.
 
 Marks from Build on are bound to the code: they hold only while the
 feature's patch is the one they were given on. When the code changes, gerdr
@@ -48,74 +52,106 @@ or Ctrl+N on the feature tab) opens a dialog:
   changes. The workspace it was opened from starts ticked.
 - **Base**: the branch each changed repository starts from ("from main",
   Alt+B). The project's `workflow.base` setting, else `origin/HEAD`'s branch.
-- **Agent** for Discover, and what the feature is for, if you like. What you
-  write there is the idea Discover starts from.
+- **Projects**: **Link project…** (Ctrl+Shift+L) lists your other
+  projects. Tick one and its repositories join the list: the feature spans
+  both, with a folder of its own in each.
 
 gerdr makes the feature's folder `<root>/.features/<slug>`, a worktree on
 `feature/<slug>` for each changed repository, and keeps `.features/` out of
 git and the tools that index the root. It runs the project's setup commands
-in the new worktrees (`workflow.setup`), copies the ignored files they need
-(`.env` and the like, `workflow.copy`), then starts Discover.
+in the new worktrees (`workflow.setup`) and copies the ignored files they
+need (`.env` and the like, `workflow.copy`). The feature tab opens on
+Discover: pick its agent there and press Start agent.
 
-On the feature tab, a repository can be brought in later, or made
-**context only** ("Make context"): agents read its main checkout, it gets no
-worktree, and they never edit it.
+On the feature tab's repository strip (Ctrl+Shift+L shows them all), a
+repository can be brought in later (**Feature**), or made **context only**
+(**Context**): agents read its main checkout, it gets no worktree, and they
+never edit it. gerdr warns when a repository's code is built on another
+branch than its base.
 
 A feature can also start from:
 
-- **An issue** of the team's tracker (see [Teams](#teams)).
+- **An issue or a todo** in the inbox: **Start feature** (Ctrl+Alt+F)
+  opens the dialog with its text as the idea, and Discover starts on it
+  once the feature is made. An issue of the team's tracker is claimed
+  first (see [Teams](#teams)).
 - **A retro's proposal**: "Retro: <title>" starts at Plan, its brief
   already approved.
 - **Pull requests** to review, someone else's or your own: "Review pull
-  requests…" makes a feature on their head, in `<root>/.features/pr-<n>`.
-  Its brief is the pull request's title and description, and it starts at
-  Verify, where GitHub's checks count. On someone else's pull request your
-  findings and comments go to GitHub as a review.
+  requests…" makes a feature on their head, one pull request per
+  repository, in `<root>/.features/pr-<n>`. Its brief is the pull
+  request's title and description, and it starts at Verify, where GitHub's
+  checks count. New commits pushed to it wait for **Update to new head**.
+  On someone else's pull request your findings and comments go to GitHub
+  as one review: Ship's page posts it with **Comment…**, **Approve…**
+  (Ctrl+Enter) or **Request changes…** (Ctrl+Shift+Enter). **Fix here…**
+  (Alt+W) has the fixes made here instead, pushed to its branch from Ship.
 
 ## The feature tab
 
-The tab shows a rail of the stages on the left and the page of the selected
-stage on the right. A stage's page says what it waits for and has its
-buttons: Start agent, Send prompt, Continue, Review, Run checks, Plan
-fixes, Mark done, Restart and the like. Rare ones (Start over…, Set up
-again, Commands…, Abandon) are in its ⋯ menu. Buttons show labels only.
+The tab shows a rail of the stages across its top, the feature's
+repositories in a strip under it, and the selected stage's page below.
+Work running now (a setup, the checks) shows in a card under the rail. A
+wide tab shows the feature's activity, newest first, in a column at the
+right. Ctrl+PgUp and Ctrl+PgDn go to the previous or next feature.
+
+A stage's page says what it waits for and has its buttons: Start agent,
+Send prompt, Continue, Review, Run checks, Plan fixes, Mark done, Restart
+and the like. Rare ones (Start over…, Set up again, Commands…, Remove
+sandbox…, Abandon) are in its ⋯ menu (F10). Buttons show labels only.
 Enter does the page's main action, Ctrl+Enter approves, Ctrl+Shift+Enter
-sends back or plans fixes. On a done stage, Enter goes to the current stage:
-it never undoes one.
+sends back or plans fixes, and F1 lists the page's keys. On a done stage,
+Enter goes to the current stage: it never undoes one.
 
 A brief or plan opens in its own tab for review: comment on its lines, then
 Approve or Send back. An approved file can't be edited until it is reopened.
 
 On each agent stage's page you pick its agent (Claude Code, Cursor or
-another agent CLI), its model, the machine it runs on and, for Claude Code,
-its effort. An agent starts waiting, so its model can still be picked; Send
-prompt sends gerdr's prompt.
-Without a pick a stage starts the project's `workflow.agents` choice, else
-the first agent CLI installed.
+another agent CLI; Ctrl+Shift+A), its model (Alt+Shift+A), the machine it
+runs on (Ctrl+Shift+W) and, for Claude Code, its effort (Alt+Shift+E). A
+pick holds from the agent's next start: one at work goes on. An agent
+starts on gerdr's prompt in a tab behind the page; one started while
+Verify's checks run waits for Send prompt. Without a pick a stage starts
+the project's `workflow.agents` choice, else the first agent CLI
+installed. `[effort]` in `config.toml` sets the effort with none picked:
+high for Plan review, AI review and fix rounds, medium for the rest.
+
+A feature another machine writes shows here to read: **Take over**
+(Ctrl+Shift+E) makes it this machine's, and **Hand back** returns it. An
+agent you start with the AI button in the feature's workspace is told
+about the feature, and shows on the page of the stage it is at.
 
 Every agent gets one prompt from gerdr, in gerdr's words: what to read, the
 exact file to write and the rules of its stage. It also names the skills
 installed for that stage (`[skills]` in `config.toml`, `workflow.skills`
 per project) and points to the project's memory: `GLOSSARY.md` and the
-decisions in `docs/adr/`.
+decisions in `docs/adr/`. By default Discover works by `grilling` and
+`domain-modeling`, Plan and AI review by `codebase-design`, and Build by
+`tdd` and `diagnosing-bugs`. gerdr clones them from `[skills]`' `source`
+(`mattpocock/skills` unless set) into a folder of its own. While some are
+missing, the stage's page has **Install skills**.
 
 ## Discover
 
-The Discover agent reads the code the idea touches, then interviews you. It
-asks only what the code can't tell it. It writes:
+The Discover agent asks what you want from the feature, or starts from the
+idea it was given. It reads the code the idea touches, then interviews you
+in rounds, each question with the answer it recommends. It asks only what
+the code can't tell it. It writes:
 
 - `brief.md`, with `## Outcome`, `## In scope`, `## Out of scope`,
   `## Acceptance criteria` (each as Given/When/Then) and, where there are
   some, `## Open questions` and `## Terms`.
 - `decisions.md`, the decision log: each decision (`D1`, `D2`…) with what
   was decided, why, and what you said. The brief cites them as `(D1)`.
+  Build records a decision marked `ADR: yes` in `docs/adr/`.
 - Research questions it can't settle from the code (`R1`…). Each starts a
-  research agent (at most 3 at once), which reads the code, docs and the web and writes
-  `research-R1.md` with its answer and sources. The brief cites it as
-  `(R1)`.
+  research agent (at most 3 at once), which reads the code, docs and the
+  web and writes `research-R1.md` with its answer and sources. The brief
+  cites it as `(R1)`.
 
 gerdr checks the brief's shape. You approve it, or send it back with your
-comments. A research agent that stopped without an answer holds up Approve.
+comments. Approve waits while a research agent runs or waits its turn; one
+that stopped without an answer can **Run again**.
 
 ## Plan and Plan review
 
@@ -129,39 +165,51 @@ what the plan says about the code, what it leaves out and its order, and
 writes suggestions (a gap, a risk, an edge case, a simplification or a
 question), each with evidence from the code. Each shows as a card: Accept,
 Reject… (asks why), Edit change…, a comment, or your own Add suggestion….
-Then **Write final plan** starts an agent on the plan with what you
-accepted, and Build reads that one; with nothing accepted it is **Use the
-plan as it is**. Skip review (Ctrl+Shift+K) skips the stage: it is the only
-one that can be skipped.
+Accept all open (Shift+F) takes the rest. Ask reviewer (Ctrl+Shift+Enter)
+sends your comments to the reviewer for an answer. Then **Write final
+plan** (Ctrl+Enter) starts an agent on the plan with what you accepted,
+and Build reads that one; with nothing accepted it is **Use the plan as it
+is**. Change decisions… (Ctrl+Shift+D) changes what you decided on a
+final plan. Skip review (Ctrl+Shift+K) skips the stage: it is the only one
+that can be skipped.
 
 ## Build
 
 The Build agent builds the plan in the feature's worktrees, on its branch,
 committing as it goes. It ticks each milestone in `build.md` and writes a
-`Blocked:` note where it is stuck. It never pushes, merges or rebases. While
-it is blocked, Build's page says why, and its Read why opens `build.md` at
-that note.
+`Blocked:` note where it is stuck. It never pushes, merges or rebases. It
+adds the brief's terms to `GLOSSARY.md` and records each decision marked
+`ADR: yes` in `docs/adr/`. While it is blocked, Build's page says why, and
+its Read why opens `build.md` at that note.
 
-Build's card picks one agent for all milestones, or a fresh one for each
-(the default for a new feature: gerdr starts the next when one is ticked).
-An agent that rests with milestones left is told to go on. Build's page shows the
-milestones as they are ticked, with how much context each took.
+Build's card picks **One agent** for all milestones or an **Agent per
+milestone** (Ctrl+Shift+B). Per milestone is the default for a new
+feature: gerdr starts the next agent when one is ticked. One agent runs
+through them all without stopping, a subagent per repository where its
+CLI has them. An agent that rests with milestones left is told to go on.
+Build's page shows the milestones as they are ticked, with how much
+context each took ("· 42k tokens").
 
 ## Verify
 
 gerdr runs the project's checks in the worktrees: `workflow.verify`, by
 repository folder name, or `_feature` for the feature folder as a whole.
-Each check may run `workflow.verify_timeout` seconds. What they show goes
-into `evidence.md`. The checks run at once, each in a terminal of the
-feature's workspace. Run checks runs them all; Run failed runs those that
-failed and those of repositories whose code moved.
+Each check may run `workflow.verify_timeout` seconds, an hour by default.
+What they show goes into `evidence.md`. The checks run at once, each in a
+terminal of the feature's workspace. Run checks runs them all; Run failed
+(Shift+R) runs those that failed and those of repositories whose code
+moved; Stop all (Shift+S) stops them. On a check, `r` runs it again, `s`
+stops it and Space skips it for this feature. Commands… (Ctrl+E) edits the
+checks; its **This feature** tab adds some for this feature alone.
 
-Verify fails on a failing or timed-out check, on uncommitted code, or when a
-check changed the code. A failure stops the feature at Verify. **Plan fixes** sends the
+Verify fails on a failing or timed-out check, on uncommitted code, on
+changes in a repository the feature doesn't touch, or when a check changed
+the code. A failure stops the feature at Verify. **Plan fixes** sends the
 failures to [fixes](#fixes).
 
 A pull request under review uses GitHub's checks as its Verify instead:
-marked done "by GitHub CI" once they all pass.
+marked done "by GitHub CI" once they all pass. Run checks here (Shift+R)
+runs the project's checks here too.
 
 ## AI review
 
@@ -172,12 +220,14 @@ that) and **standards** (does it follow the project's rules). Each finding
 names its file and line and has a severity, high, medium or low.
 
 You decide each one: Fix, or Dismiss… with a reason (the retro reads them).
-Once none is open, the fixes go to [fixes](#fixes). After Verify the
-reviewer runs again on what changed since, and a sent finding it doesn't
-raise again is fixed. One the Build agent left as it is, saying why in a
-`Kept:` note, is **kept as it is** instead: Fix sends it again, or Dismiss
-lets it go. When a round keeps every finding it took, they are kept at once,
-with no review run: no code changed for one to read. Earlier rounds stay in the finding's history.
+Fix all open (Shift+F) fixes the rest, and Open findings shows them all as
+one page. Once none is open, the fixes go to [fixes](#fixes). After Verify
+the reviewer runs again on what changed since, and a sent finding it
+doesn't raise again is fixed. One the Build agent left as it is, saying
+why in a `Kept:` note, is **kept as it is** instead: Fix sends it again, or
+Dismiss lets it go. When a round keeps every finding it took, they are
+kept at once, with no review run: no code changed for one to read. Earlier
+rounds stay in the finding's history.
 
 The reviewer also says how dangerous the change is to merge: a one-way or
 two-way door, and how far it reaches. It shows as **Merge danger** on Code
@@ -191,10 +241,11 @@ as a model reviewing its own code misses what it missed
 
 You read every changed file of the feature in one diff, across its
 repositories, with a Viewed box per file and "Since last review" to see
-only what changed since. The diff is read-only. AI review's findings show on
-their lines. Your comments go on lines, or under General comments. Approve
-(Ctrl+Enter) finishes the stage; Plan fixes sends your comments to
-[fixes](#fixes).
+only what changed since. It opens in the feature tab, under the rail:
+Alt+1 shows the code, Alt+2 the fixes your comments asked for. The diff is
+read-only. AI review's findings show on their lines. Your comments go on
+lines, or under General comments. Approve (Ctrl+Enter) finishes the stage;
+Plan fixes sends your comments to [fixes](#fixes).
 
 ## Fixes
 
@@ -204,18 +255,20 @@ through one loop, a **fix round**:
 
 1. **Plan fixes** starts an agent that finds the cause of each one and
    writes a fix plan, changing no code.
-2. You approve the fix plan, edit it, or send it back.
+2. You read the fix plan, edit it, or send it back. **Make fixes**
+   (Ctrl+Enter) approves it.
 3. The same agent makes all the fixes, committing as it goes, and ticks
    each one in `build.md` under "Fix round N".
 4. The code changed, so the feature goes back through Verify and the stages
    after it.
 
-**Make fixes** skips the plan when the fixes hold none of your own words.
-A round goes to Build's agent, or to a fresh one ("Fixes" on the page,
-Ctrl+Shift+B). `[fixes]` in `config.toml` says when the page suggests a
-fresh agent (`fresh_above`, context tokens) and when sending to one asks
-first (`same_below`). Build's page lists the rounds, folded, with what each
-one fixed.
+**Make fixes** skips the plan when the fixes hold none of your own words,
+and on Manual test always. A round goes to Build's agent (**Same agent**)
+or a **Fresh agent** (Ctrl+Shift+B). `[fixes]` in `config.toml` sets when,
+in tokens of the Build agent's context: past `fresh_above` (150000 by
+default) the page suggests a fresh agent; under `same_below` (50000)
+sending to a fresh one asks first. Build's page lists the rounds, folded,
+with what each one fixed.
 
 ## Manual test
 
@@ -226,14 +279,21 @@ criterion's text is the same. Add issue… notes something else you found
 until every criterion passes. Plan fixes sends the failures to
 [fixes](#fixes).
 
-**Start sandbox…** runs the project from the feature's worktrees while main
-keeps running: on a private copy of its containers and their data, in a
-network namespace of its own, so its settings stay as they are. It runs
-`workflow.run` (one terminal per command), first `workflow.prepare` once
-(a migration on its copy), with `workflow.sandbox_env` over what its files
-say. **Open app** opens its page (`workflow.sandbox_url` or
-`workflow.sandbox_pages`). gerdr refuses a sandbox that would share a
-volume with main. Reset data… and Remove sandbox… are on the page.
+**Start sandbox…** (Ctrl+Shift+T) runs the project from the feature's
+worktrees while main keeps running: on a private copy of its containers
+and their data, in a network namespace of its own, so its settings stay as
+they are. It runs `workflow.run` (one terminal per command), first
+`workflow.prepare` once (a migration on its copy), with
+`workflow.sandbox_env` over what its files say. **Open app** (Ctrl+Shift+Y)
+opens its page (`workflow.sandbox_url` or `workflow.sandbox_pages`). gerdr
+refuses a sandbox that would share a volume with main. Reset data… is on
+the page, Remove sandbox… in the ⋯ menu. **Open to network…**
+(Ctrl+Shift+N) lets a phone reach it. When its Prepare step fails, **Fix
+with agent** (Alt+Shift+T) has an agent look into it.
+
+Over the sandbox's app, a **criteria strip** shows one criterion at a time
+to Pass or Fail… there, with **Screenshot** for what went wrong. Prefix
+`Shift+C` gives it the keys. Its results are the page's.
 
 ## Ship
 
@@ -250,23 +310,33 @@ Ship's page picks, per repository, how it ships:
 repository. The steps are ticks on the page; **Ship…** shows them in a
 sheet first, where the squash message can be edited. With nothing ticked
 the button is **Finish…**: the feature ends unshipped. Each step done can be
-undone (Undo push…, Undo merge…).
+undone (Undo push…, Undo merge…, Alt+Z). A shipped feature can tick more
+steps and ship them later.
 
 Before shipping an agent writes a short summary from the brief, the plan
 and the diff. It becomes the body of the pull requests and the message of
 the squash commit, ending `Merge danger: …` when AI review found one. A
-feature from a GitHub issue ends it with `Closes owner/repo#N`.
+feature from a GitHub issue ends it with `Closes owner/repo#N`. Write
+again (Ctrl+R) and Edit (Ctrl+E) change it.
 
 When a step fails, Ship's page says why ("Shipping stopped"). A hook that
 refused the code goes to Build's agent as a fix round; anything else to an
-agent that looks into git and the machine, then you press Ship again. When
-the base moved on, Ctrl+M merges it into the branch, Ctrl+Shift+M rebases;
-conflicts go to an agent that plans, then resolves them. A `pre-push` hook
+agent that looks into git and the machine, then you press Ship again.
+Checks failing on GitHub on its pull requests go to Build's agent as a fix
+round too. Ctrl+Enter sends these at once, Ctrl+Shift+Enter has a plan
+written first, and Alt+R runs a failed GitHub Actions run again.
+
+When the base moved on, Ctrl+M merges it into the branch, Ctrl+Shift+M
+rebases, and Ctrl+Alt+M merges it into every repository at once. Conflicts
+go to an agent that resolves them; Alt+M has it plan first, for you to
+review. The feature then goes through Verify again. A `pre-push` hook
 refuses a push of the feature's branch gerdr didn't clear.
 
-**Afterwards** closes the feature's workspace and removes its worktrees and
-branches (running `workflow.cleanup` first). Each can be undone. A shipped
-feature leaves the list; it is under History….
+**Afterwards** ticks close the feature's workspace and remove its
+worktrees and branches (running `workflow.cleanup` first). Removing them
+needs every repository to merge into its base, and leaves no retro: its
+page goes with them. Each can be undone. A shipped feature leaves the
+list; it is under History… in the Features menu.
 
 **Abandon** (⋯ menu, Alt+Shift+Del) gives a feature up: its worktrees and
 branches go, its commits and uncommitted changes are kept. Restore, on its
@@ -295,7 +365,7 @@ tracker and in the repository; everyone's workflow settings stay their own,
 but for the portable keys a shared project file holds (see below).
 
 ```toml
-tracker = "github:owner/repo"     # or "linear:ENG"
+tracker = "github:owner/repo"     # "github:host/owner/repo", "linear:ENG"
 ready_label = "ready-for-agent"
 taken_label = "in-progress"       # Linear: the team's "In Progress" state
 records = true                    # commit a feature record at ship
@@ -313,7 +383,7 @@ The inbox lists open, unassigned issues with the ready label, marked
 "ready", beside the issues assigned to you. **Start feature** (Ctrl+Alt+F)
 on one claims it: assigns it to you and adds the taken label (on Linear,
 moves it to the taken state). Someone else got there first, it says who.
-Then the New feature dialog opens with the issue as its idea, "From #12".
+Then the New feature dialog opens with the issue as its idea ("… from #12").
 Made, its Discover agent starts, first asking to install the skills
 Discover works by when they aren't installed.
 
@@ -328,11 +398,12 @@ the home repository, under `.gerdr/features/<slug>/`: its brief, its
 decision log (what an ADR's `Source: <slug> D<n>` line points to) and
 `record.json` (who built it, when each stage was marked, the findings and
 how they were decided, review comments, fix rounds, Manual test failures,
-Blocked notes, what each failed Verify run failed on, and the checks Verify's last run ran with
-how long each took). No prompts, logs or chats: those stay yours. A
-squash carries it in its commit, and Ship ticks pushing the base to origin from the start, so teammates get it. A pull request gets one commit,
-"Record the feature for the team", before it is pushed, so it is reviewed
-with the rest.
+Blocked notes, what each failed Verify run failed on, and the checks
+Verify's last run ran with how long each took). No prompts, logs or chats:
+those stay yours. A squash carries it in its commit, and Ship ticks
+pushing the base to origin from the start, so teammates get it. A pull
+request gets one commit, "Record the feature for the team", before it is
+pushed, so it is reviewed with the rest.
 
 ### Project runs
 
@@ -353,9 +424,10 @@ Acceptance criteria and Evidence.
   stays away for one period. Nothing starts on its own.
 
 Each is given the team's open issues with the ready label, and leaves out
-a proposal one of them already covers. Neither may change code. When its agent changed files all the same, the
-review of its proposals says which. You review the proposals as you review a
-brief, and send them back with comments if you like. Approved:
+a proposal one of them already covers. Neither may change code. When its
+agent changed files all the same, the review of its proposals says which.
+You review the proposals as you review a brief, and send them back with
+comments if you like. Approved:
 
 - **File issues** files one issue per proposal with the ready label, then
   an **umbrella issue** (`gerdr-retro` or `gerdr-architecture`) assigned to
@@ -397,8 +469,8 @@ changed), and **Clone & switch** switches to the new project and clones
 it there in a Clone tab of a terminal workspace on that folder, where ssh
 can ask for a passphrase and a big clone takes as long as it needs. Once
 it is cloned, that workspace closes, the project takes its file (and its
-`name`, unless you typed one) and clones the repos it lists, unasked. A url pasted in the chooser's search opens the
-form filled in.
+`name`, unless you typed one) and clones the repos it lists, unasked. A
+url pasted in the chooser's search opens the form filled in.
 
 Once the home holds the file, the sidebar shows workspaces outside it
 under **Sides**, after the project's own and before the features: gerdr's
@@ -462,11 +534,15 @@ The workflow settings are in the project's file,
 | `agents` | The agent each stage starts |
 | `skills` | The skills each stage's agent is told to use |
 | `machines` | The machine each stage, Verify's checks or the sandbox run on |
+| `machine_folders` | Where the project's folders are on each machine |
 | `setup`, `copy`, `cleanup` | Commands and files for a feature's worktrees |
 | `verify`, `verify_timeout` | Verify's checks and how long each may run |
 | `run`, `prepare`, `sandbox_env`, `sandbox_outside`, `sandbox_url`, `sandbox_pages` | The sandbox |
 | `allow_same_reviewer` | Let AI review run on Build's agent |
 | `retro` | `"off"`, `"offer"` or `"auto"` |
+
+Commands… on Build's, Verify's or Manual test's page (Ctrl+E) edits the
+setup, the checks, and the sandbox's commands, pages and outside ports.
 
 Team settings are in `.gerdr/team.toml` (see [Teams](#teams)).
 

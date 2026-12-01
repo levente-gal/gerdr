@@ -34,4 +34,4 @@ The rest of gerdr doesn't change: the chat is read through `Store::Lines` and a 
 - The pane shows the host's plain view, not the agent's TUI. `/btw`, the agent's own menus and its suggestion aren't there.
 - An ACP chat started elsewhere has no log, so it can't be read.
 - The `cursor-acp` link must be on `PATH` for the launcher to offer it.
-- Each new ACP agent is a small integration plus its server's command: the host, the log and the parser are shared (`src/integrations/common/acp/`).
+- Each new ACP agent is a small integration plus its server's command: the host, the log and the parser are shared (`src/agents/integrations/common/acp/`).

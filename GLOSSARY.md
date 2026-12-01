@@ -21,7 +21,7 @@ _Avoid_: job, session (a session is an agent's chat).
 **Phase**: what a stage run waits for: its prompt sent (Prompt), its agent's work (Work), the user at its gate (Gate), the user after a Build milestone (Milestone) or a way past a Build block (Blocked). Changed only by `feature::run`. See ADR 0004.
 _Avoid_: state, status (an agent's status is what herdr says of its pane).
 
-**Next**: what a stage's button offers for its run, and what pressing it does, from the run's phase, whether its agent is there, the stage's lock and whether its chat resumes: send the prompt, continue, open the file, show the agent, resume its chat or start one. The page and the press both ask it. See ADR 0004.
+**Next**: what a stage's button offers for its run, and what pressing it does, from the run's phase, whether its agent is there, the stage's lock and whether its chat resumes: send the prompt, continue, open the file or why Build is blocked, show the agent, resume its chat or start one; nothing while its agent starts on, or can't be reached on, another machine. The page and the press both ask it. See ADR 0004.
 _Avoid_: action (a row's action is any outcome, of any row).
 
 **Outcome facts**: what gerdr knows of a panel outcome (`PanelOutcome`, what a feature page's button or key does) beside what it does: its key hint's words, whether Verify's page offers it while the checks go, and how the phone may press it (not at all, after a confirm, at once, or after asking for text). One match in `features::outcome_facts` names every outcome, so a new one does not build until its facts are written.
@@ -42,7 +42,7 @@ _Avoid_: preview, staging, test environment.
 **Proposal**: one `## Proposal N: <title>` section of a retro or a project run, with Outcome, In scope, Out of scope, Acceptance criteria and Evidence. Approved, it becomes an issue or a feature.
 _Avoid_: suggestion (that is Plan review's), finding (that is AI review's).
 
-**Feature record**: what a team's feature leaves in its home repository at ship, under `.gerdr/features/<slug>/`: its brief and `record.json`. The retro across features reads them. No prompts, logs or chats.
+**Feature record**: what a team's feature leaves in its home repository at ship, under `.gerdr/features/<slug>/`: its brief, its decision log and `record.json`. The retro across features reads them. No prompts, logs or chats.
 _Avoid_: feature log, history (that is `history.jsonl`, kept by each gerdr).
 
 **Team settings**: `.gerdr/team.toml` in a project's home repository: its tracker, the ready and taken labels, feature records, the architecture review's period and owner. Its presence makes a project a team's.
@@ -87,10 +87,10 @@ _Avoid_: git helper, git wrapper.
 **Reach**: what a git command does, as its caller names it to the git runner: a read (asks only, takes no lock), local (writes here) or network (talks to a remote). It sets the time limit and whether the command takes the repository's turn.
 _Avoid_: kind, mode.
 
-**Diff kind**: what a diff shows: a worktree's changes, a commit, a stage's file under review, or a feature's code review (`git::worktrees::diff::Kind`). Each kind says once what the diff permits: edits, restores, comments and opening in Zed, each allowed or refused with the words why (`diff_view::Permits`). Its keys, clicks, footer and F1 all read that answer.
+**Diff kind**: what a diff shows: a worktree's changes, a commit, a stage's file under review, or a feature's code review (`git::worktrees::diff::Kind`). Each kind says once what the diff permits: edits, restores, comments and opening in Zed, each allowed or refused with the words why (`git::diff_view::Permits`). Its keys, clicks, footer and F1 all read that answer.
 _Avoid_: diff mode (Preview, Review and Split are a file's modes), read-only diff.
 
-**Diff read**: one read of a checkout's diff, off the event loop, which `Reads` starts, skips when unchanged, or reads again (`git::diff_read`). One runs at a time per checkout (the repos panel's), worktree or commit (the worktree diff's) or feature (its code review's); one wanted meanwhile runs once it is in, and the one in then is not shown. A read whose files, commit and base stand as the diff shown had them (`Seen`) reads no diff.
+**Diff read**: one read of a checkout's diff, off the event loop, which `Reads` starts, skips when unchanged, or reads again (`git::diff_read`). One runs at a time per checkout (the repos panel's), worktree or commit (the worktree diff's) or feature (its code review's); one wanted meanwhile runs once it is in, and the one in still shows, unless a file was edited from the diff meanwhile (`Reads::edited`). A read whose files, commit and base stand as the diff shown had them (`Seen`) reads no diff.
 
 **Drawn**: what the last frame laid out where, per surface (`chrome::Drawn`). Input answers hits, hover, controls and fields from it, never from a layout of its own. See ADR 0007.
 
@@ -101,4 +101,4 @@ _Avoid_: overlay for the idea (`Overlay` is only the enum), modal (a dialog is o
 
 **Shell**: the compositor side of gerdr: smithay, the windows, the backend, the seat. It feeds the UI model and runs its effects.
 
-**Effect**: what the UI model asks the shell to do, as data (`ui::keys::Effect`, `ui::pointer::Effect`): give a popup the key, paste, run an action, open a menu, drop what was dragged. Run in order: a key's once the keyboard's filter is done.
+**Effect**: what the UI model asks the shell to do, as data (`ui::keys::Effect`, `ui::pointer::Effect`): give a popup the key, paste, run an action, open a menu, drop what was dragged. Run in order: a key's once the keyboard's filter is done. The feature glue's decisions on `Features` and `Feature` return effects the same way (`ProbeEffect`, `KeyEffect`, `TabEffect`), though they are not part of the UI model.

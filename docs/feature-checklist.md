@@ -69,8 +69,10 @@ How to use it:
   real chord ("Shift+R", not "R"), and clicking a hint does the same as the
   key (`chrome/hints.rs`). A key that does what a button does is hinted with
   the button's label, taken from it (the feature tab's `said`), not written
-  again. Enter is the page's primary, Ctrl+Enter the gate, Ctrl+Shift+Enter
-  the way back; Del never abandons a feature.
+  again; with no button, from its outcome's facts (`PanelOutcome::facts`).
+  A panel's new key is a row of its table (`ui::key_table::Binding`), not
+  an arm of its handler. Enter is the page's primary, Ctrl+Enter the gate,
+  Ctrl+Shift+Enter the way back; Del never abandons a feature.
 - **K4** Every mouse action has a key, and every key action can be reached by
   mouse or menu: rename, context menus, row buttons.
 - **K5** Shift+Tab goes back; Ctrl+J/K move; Ctrl+N/P never move.
@@ -83,16 +85,25 @@ How to use it:
   made of it: Shift+E is `sym == e`, `typed == E`, and `$` is `sym == 4`. Match
   capitals and symbols on `typed` or on both forms, and send a test the key as
   input does. `Keysym::E` alone on `sym` passes its test and never fires.
+- **K9** A new rule for where a key, a press or the wheel goes (a popup, the
+  prefix, the app) is a change in `ui::keys` or `ui::pointer`, with a key
+  or press sequence test: plain facts in, `Effect`s out, which the shell
+  runs after (ADR 0009). Nothing in the keyboard's filter changes `Gerdr`.
 
 ## O. Overlays, popups, panels
 
 - **O1** A new popup is a new `Overlay` variant in `overlay.rs`, placed in
   `ORDER`, with one arm in `Overlay::glue` and a `Popup` impl in its own
   module: its `Facts` (class, grabs, keys, toggle key, what a press outside
-  does, field) and its glue (see ADR 0005). `input.rs` and the router never
-  name a popup, and don't get `if self.x.is_some()` chains for pointer, key
-  or scroll; the tests `every_popup_declares_facts_its_class_allows` and
-  `the_router_names_no_popup` say what is missing.
+  does, field) and its glue (see ADR 0005). Its paint is an arm of the
+  `Kind::ORDER` match in `chrome/mod.rs`. Its state goes in `Ui::overlays`
+  (`state::Overlays`) and it answers `open_in`; only one beside a sender
+  keeps its state on `Gerdr` and answers `is_open` (ADR 0009). `input.rs`
+  and the router never name a popup, and don't get `if self.x.is_some()`
+  chains for pointer, key or scroll; the tests
+  `every_popup_declares_facts_its_class_allows`, `the_router_names_no_popup`
+  and `only_the_popups_beside_a_sender_leave_their_state_on_gerdr` say what
+  is missing.
 - **O2** Only the left button activates rows. Right-click and middle-click do
   nothing unless they are meant to.
 - **O3** Opening it over another panel stacks right, or closes the other one.
@@ -112,6 +123,16 @@ How to use it:
   extend, and scrolls while held past its edge, as the feature page
   (`features/page_text.rs`) and the scrollback viewer do; it gets `y`, Ctrl+C and
   `*`/`#` too.
+- **O8** Input answers from the layout that was drawn (ADR 0007). A new
+  surface adds its layout to `chrome::Drawn`, fills it where it is painted,
+  and reads it back through an accessor (`welcome_drawn`, `repos_drawn`).
+  Its hits, hover, controls, fields and scrollbars never lay it out again;
+  only view building, scroll bounds and scrolling into view may.
+- **O9** The pointer is a hand over what takes a press, and nowhere else: the
+  popup's `control_at` says where. Its controls are in `hit_rects`
+  (`chrome/mod.rs`), so `GERDR_DEBUG_HITS=1` outlines them, and a case in
+  `chrome/golden/drawn_check.rs` checks both ways that every outline takes a
+  press and every hand is outlined.
 
 ## L. Look
 
@@ -163,8 +184,8 @@ How to use it:
 - **S3** A switch lives in the settings file, not in a side JSON file. A UI
   toggle writes it with `config::write_bool` (keeps comments). Old storage
   migrates once, with a toast.
-- **S4** One switch per thing. Check that no other table already covers it
-  (`[ui] notify` vs `[notifications] enabled`).
+- **S4** One switch per thing. Check that no other table already covers it,
+  as the old `[ui] notify` did `[notifications] enabled`.
 - **S5** Defaults are in the settings template and the docs, and match the
   code.
 
@@ -188,7 +209,8 @@ How to use it:
   its terminal only while the page shows. While the checks go, from the press
   on, the page offers only what works: Stop all once there is something to
   stop, and what reads. What would change the code or the worktrees under them
-  (setup, fixes, a prompt to Build) is hidden, and refuses by its key. One
+  (setup, fixes, a prompt to Build) is hidden, and refuses by its key: a new
+  outcome says which it is in its facts (`during_checks`). One
   prompt to Build goes while they run, by itself: the plan of a check that
   failed for its code, as planning reads code only; its fixes wait for the
   run to end, and what fails later goes back into the plan first. A check
@@ -210,7 +232,8 @@ How to use it:
   what walks `all` never acts on it, and `feature_mut` doesn't find it. Anything
   new on its page counts as changing it unless `PanelOutcome::reads_only` says it
   only shows something: pressed, it moves the feature here first
-  (`machine_lease`). What reads a feature's files goes through `store::dir`:
+  (`PanelOutcome::guard`, `machines::lease`). What reads a feature's files
+  goes through `store::dir`:
   a path built from the project folder would miss the copy.
 
   A feature can leave `all` at any moment now, for another machine. Work coming
@@ -220,7 +243,7 @@ How to use it:
   A sandbox running on the old writer goes on there when the feature moves over a
   link: the new writer follows it as one on a worker (`SandboxRun::kept`), and the
   old writer keeps its tabs (`lease::KEPT`). Handing a feature back
-  (`machine_handback`) is that machine's own take, started by a request in its
+  (`machines::handback`) is that machine's own take, started by a request in its
   folder of the feature: nothing is left there when no gerdr answers.
 
   A sandbox is on the machine `SandboxRun::machine` names, or on the writer with
@@ -229,11 +252,11 @@ How to use it:
   another machine `SandboxRun::elsewhere` holds how it stands, as that machine's
   `/proc` says, so nothing looks it up or signals it here. A record out of reach of
   what was done gets a note to catch up with, and what can't be taken down now is
-  kept for when that machine is back (`machine_sandbox`). Its
+  kept for when that machine is back (`machines::remote_sandbox`). Its
   app's ports open here while the feature's workspace shows a page on `localhost`,
   each connection a command of its own that enters the namespace there
-  (`machine_sandbox`). A port taken here says so, naming the process that holds it
-  when it is the user's own (`port_holder`), and a page never opens on it, as
+  (`machines::remote_sandbox`). A port taken here says so, naming the process that holds it
+  when it is the user's own (`sys::port_holder`), and a page never opens on it, as
   that would show what holds it as if it were the sandbox.
 
 ## X. State across places
@@ -263,6 +286,12 @@ How to use it:
   not tried live.
 - **G4** When a rule changes, `docs/ux-conventions.md` changes with it.
   `graphify update .` runs after the code changes.
+- **G5** What a key, a click or a probe coming back decides is worked out on
+  plain data and returned, with a test (ADR 0009): a popup's `Outcome` from
+  its own struct; the feature tab's from `Features`, `Feature` or
+  `FeaturePanel` (`features/panel_model.rs`, `tab_model.rs`, `probed.rs`).
+  The `gerdr_*` files of `features/` and `input.rs` only gather the facts
+  and carry it out.
 
 ## Quick greps
 
@@ -275,11 +304,13 @@ added | grep 'show_notice'                              # E1 failure as Info?
 added | grep -E 'let _ = |\.ok\(\);|debug!\('           # E2 dropped errors
 added | grep -E 'Command::new|spawn\('                  # E2 new tool calls
 added | grep -E 'kill|stop_|close_|remove_dir|delete'   # C1 direct destructive calls
-added | grep -E 'Keysym::|KEY_[A-Z]|chord: "'           # K1 new chords
+added | grep -E 'Keysym::|chord: "|alias\("'          # K1 new chords
 added | grep -E 'keycaps\(|key_font_size|hint_button\('  # K7 key on a button
+added | grep -E 'chrome::[a-z_]+_layout\('              # O8 input laying out
 added | grep -E 'radius|[0-9]+\.0 *[,)]|width: [0-9]+'  # L1 literal sizes
-added | grep -E 'show_[a-z]+\(|toast' | grep '\."'      # W2 full stop in toasts
+added | grep -A2 -E 'show_[a-z]+\(|toast' | grep '\."'  # W2 full stop in toasts
 added | grep -E 'project|workspace' | grep '"'          # W1 term in user text
 added | grep -E '\.json"|serde_json::to_'               # S3 side storage
-git diff main...HEAD --stat -- src/config.rs src/overlay.rs src/input.rs
+git diff main...HEAD --stat -- src/config.rs src/keys.rs src/overlay.rs \
+  src/input.rs src/ui/keys.rs src/ui/pointer.rs        # S1 K1 O1 K9
 ```

@@ -24,7 +24,7 @@ Arch Linux in December 2026. Other releases may name them differently.
 | --- | --- |
 | A Wayland desktop | gerdr opens as a window in it: GNOME, KDE Plasma, niri, Sway or another. |
 | EGL and OpenGL ES (Mesa), libxkbcommon | Drawing the window, and keyboard layouts. Every Wayland desktop has them. |
-| fontconfig and a sans-serif and a monospace font | gerdr's own text. Without them its labels are blank. |
+| fontconfig (`fc-match`) and a sans-serif and a monospace font | gerdr's own text. Without them its labels are blank. |
 | [herdr](https://github.com/herdrdev/herdr) 0.9 or newer | The terminals' sessions. Shells, servers and agents keep running when gerdr quits. |
 | [Alacritty](https://alacritty.org) | Draws each terminal pane. |
 | [Zed](https://zed.dev), as `zed` on your `PATH` | The editor in each workspace's first tab. |
@@ -41,7 +41,7 @@ gerdr runs without these, and loses only what the second column says.
 | `pw-play` (PipeWire) or `paplay` (PulseAudio), and the freedesktop sound theme | A sound when an agent needs you or finishes. |
 | A notification daemon | Desktop notifications. GNOME and KDE have one; on niri or Sway, use mako, dunst or swaync. |
 | xdg-open (xdg-utils) | Opening links in your browser. |
-| A systemd user session | Capping the herdr server's memory. Without it, herdr runs uncapped. |
+| A systemd user session | Capping the herdr server's memory. Without it, herdr runs uncapped. Also starting and stopping the phone view's service. |
 
 ### For single features
 
@@ -49,29 +49,36 @@ gerdr runs without these, and loses only what the second column says.
 | --- | --- |
 | [GitHub CLI](https://cli.github.com) (`gh`) | Pull requests, CI runs and GitHub tickets in the inbox, and the pull request Ship opens. Sign in with `gh auth login`. |
 | curl | Linear tickets in the inbox, and the phone view's notifications. |
-| A Chromium-based browser (Chromium, Google Chrome, Brave), not a Flatpak | Web panes gerdr steers: back, forward, reload, copy the URL. gerdr adds its extension to a browser profile of its own. |
+| Chromium or Brave, not a Flatpak | Web panes gerdr steers: back, forward, reload, copy the URL. gerdr adds its extension to a browser profile of its own. Google Chrome doesn't load it since Chrome 137. |
 | [wprs](https://github.com/wayland-transpositor/wprs) (`wprsd`, `wprsc`) | Kept apps (`[keep]` in the settings), which run on across gerdr restarts. |
 | [xwayland-satellite](https://github.com/Supreeeme/xwayland-satellite) | Apps that speak only X11, such as FreeCAD. |
 | [zoxide](https://github.com/ajeetdsouza/zoxide) | Your most-used folders in Find and switch (prefix `F`). |
-| ssh and rsync | Worker machines (`[machines]` in the settings), where agents and checks run on another computer. That machine needs an SSH server, herdr 0.9 or newer, git, rsync and the agent CLIs. |
+| ssh and rsync | Worker machines (`[machines]` in the settings), where agents, checks and sandboxes run on another computer. That machine needs an SSH server, herdr 0.9 or newer, git, rsync and the agent CLIs. For a sandbox it needs bash and the sandbox's tools below too. |
 | Podman with podman-compose, or Docker with its Compose plugin | Manual test's sandbox: a private copy of the project's containers. |
 | pasta (from passt), and unshare and nsenter (from util-linux) | The sandbox's own network. |
 | [Tailscale](https://tailscale.com) | The phone view (see [phone.md](phone.md)). |
+| mise, fnm or nvm; poetry or pipenv | A new terminal's Node version and Python venv, as the repository pins them. gerdr uses the ones you already have. |
 
 
 ### Agent CLIs
 
 Install the ones you use. gerdr offers each one it finds on your `PATH`.
-Each also needs its herdr integration, so that gerdr finds its chats.
+Most also need their herdr integration, so that gerdr finds their chats.
 
 | Agent | Command | herdr integration |
 | --- | --- | --- |
 | [Claude Code](https://code.claude.com/docs/en/setup) | `claude` | `claude` |
 | [Codex](https://github.com/openai/codex) | `codex` | `codex` |
-| [Cursor CLI](https://cursor.com/cli) | `cursor-agent` or `agent` | `cursor` |
+| [Cursor CLI](https://cursor.com/cli) | `cursor-agent` | `cursor` |
+| Cursor CLI over ACP | `cursor-acp`, a link to gerdr that `install.sh` makes; it runs `cursor-agent acp` | none |
 | [OpenCode](https://opencode.ai/docs/) | `opencode` | `opencode` |
 | [pi](https://github.com/earendil-works/pi) | `pi` | `pi` |
 | [Antigravity CLI](https://antigravity.google/docs/getting-started?tab=cli) | `agy` | `antigravity-cli` |
+
+gerdr also offers these when they are on your `PATH`, but doesn't read
+their chats: `copilot`, `amp`, `qwen`, `kimi`, `grok`, `kiro-cli`,
+`cline`, `mastracode`, `droid`, `aider`, `goose` and `crush`. Add any
+other under `[agents]` in the settings.
 
 gerdr adds its own hooks to the agents' settings, so that it sees what
 they do. To turn that off, set `agent_hooks = false` under `[ui]`.
@@ -135,8 +142,8 @@ Ubuntu has no package for these:
   [its install page](https://github.com/cli/cli/blob/trunk/docs/install_linux.md#debian)
   shows, then `sudo apt install gh`.
 - **Chromium**: Ubuntu's comes as a Snap, and gerdr's web panes were not
-  tried with one. Google Chrome's `.deb` or Brave's apt repository install
-  a plain browser.
+  tried with one. Brave's apt repository installs a plain browser. Google
+  Chrome's `.deb` does too, but Chrome doesn't load gerdr's extension.
 - **xwayland-satellite**: build it from
   [its repository](https://github.com/Supreeeme/xwayland-satellite). It
   needs Xwayland 23.1 or newer, xcb, xcb-util-cursor and clang:
