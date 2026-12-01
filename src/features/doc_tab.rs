@@ -436,7 +436,13 @@ impl Gerdr {
     /// its page once pressed on, a file's tab always.
     pub(crate) fn doc_tab_takes_keys(&self) -> bool {
         if let Some(wd) = self.inline_wd() {
-            let rail = self.features.panel.as_ref().is_some_and(|p| p.rail_keys);
+            let rail = self
+                .ui
+                .overlays
+                .feature_tab
+                .panel
+                .as_ref()
+                .is_some_and(|p| p.rail_keys);
             return !rail || wd.sheet(self.inline_env()).is_some();
         }
         self.review_tab().is_some()
@@ -718,7 +724,9 @@ impl Gerdr {
     /// Where a review laid flat into its tab goes: across the tab, but for
     /// a feature's on its page, under the rail.
     pub(crate) fn review_area(&self) -> Rect {
-        let on_page = self.inline_wd().and(self.features.panel.as_ref());
+        let on_page = self
+            .inline_wd()
+            .and(self.ui.overlays.feature_tab.panel.as_ref());
         (on_page.and_then(|panel| panel.review_rect)).unwrap_or_else(|| self.content_rect())
     }
 

@@ -51,7 +51,7 @@ impl Gerdr {
     /// The pane of the shown feature's current stage agent, while it is
     /// there.
     fn tail_pane(&self) -> Option<String> {
-        let feature = self.features.panel_feature()?;
+        let feature = self.ui.overlays.feature_tab.panel_feature(&self.features)?;
         let stage = feature.current().filter(|s| needs(*s).is_some())?;
         let pane = feature.runs.get(&stage)?.pane.clone()?;
         self.pane_there(&pane).then_some(pane)
@@ -61,7 +61,7 @@ impl Gerdr {
     /// runs; with no agent pane, the tail goes. Whether a feature's tab
     /// still shows.
     fn feature_tail_tick(&mut self) -> bool {
-        if self.features.panel.is_none() {
+        if self.ui.overlays.feature_tab.panel.is_none() {
             self.feature_jobs.tail = None;
             self.feature_jobs.check_tails.clear();
             return false;
@@ -99,9 +99,11 @@ impl Gerdr {
     /// tail along: its card has what it printed by then.
     fn check_tails_tick(&mut self) {
         let panes: Vec<(String, bool)> = (self
-            .features
-            .panel_feature()
-            .zip(self.features.panel.as_ref()))
+            .ui
+            .overlays
+            .feature_tab
+            .panel_feature(&self.features)
+            .zip(self.ui.overlays.feature_tab.panel.as_ref()))
         .filter(|(feature, panel)| panel.page_stage(feature) == Stage::Verify && !panel.keys)
         .map(|(feature, _)| {
             (check_rows(feature, Stage::Verify).iter())
@@ -133,7 +135,7 @@ impl Gerdr {
     fn feature_watch_tick(&mut self) {
         self.plan_doc_follows();
         let mut due = Vec::new();
-        if let Some(panel) = &self.features.panel {
+        if let Some(panel) = &self.ui.overlays.feature_tab.panel {
             due.push((panel.project.clone(), panel.slug.clone(), PANEL_EVERY));
         }
         // A file's tab says whether its stage is locked by now.
@@ -398,14 +400,17 @@ impl Gerdr {
         (self.features.skills_there).append(&mut probe.skills.there);
         let key = (project.to_owned(), slug.to_owned());
         // The diff's comments may be others now: the keyboard stays on its card.
-        let on_tab =
-            (self.features.panel.as_ref()).is_some_and(|p| p.project == project && p.slug == slug);
+        let on_tab = (self.ui.overlays.feature_tab.panel.as_ref())
+            .is_some_and(|p| p.project == project && p.slug == slug);
         let notes_changed = on_tab && self.features.notes_changed(&key, &probe);
         let mut selected = notes_changed.then(|| self.selected_review_card()).flatten();
         // Written elsewhere, what its code says is for its writer to act on.
         let open = (self.feature(project, slug))
             .is_some_and(|f| f.status == Status::Open && f.writer.is_none());
-        for effect in self.features.probed(&key, probe, open, &mut self.feature_jobs) {
+        for effect in self
+            .features
+            .probed(&key, probe, open, &mut self.feature_jobs)
+        {
             match effect {
                 ProbeEffect::ClearBaseProblem => {
                     crate::problems::clear_at(BASE_PROBLEM, &format!("{project}/{slug}"));
@@ -633,7 +638,7 @@ impl Gerdr {
             self.after_ship(project, slug);
         }
         if let Some(text) = failed {
-            self.features.just_closed = None;
+            self.ui.overlays.feature_tab.just_closed = None;
             return self.ship_failed(project, slug, format!("\u{201c}{title}\u{201d}: {text}"));
         }
         let text = format!("Pushed {} for \u{201c}{title}\u{201d}", went.join(", "));
@@ -801,6 +806,7 @@ impl Gerdr {
     }
 
     pub fn feature_tasks(&self) -> Vec<Task> {
-        self.features.feature_tasks(&self.feature_jobs, &self.projects)
+        self.features
+            .feature_tasks(&self.feature_jobs, &self.projects)
     }
 }

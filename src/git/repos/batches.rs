@@ -1212,7 +1212,7 @@ impl Gerdr {
         };
         // A press on a feature's review on its page gives it the keys.
         if self.on_inline_review()
-            && let Some(panel) = self.features.panel.as_mut()
+            && let Some(panel) = self.ui.overlays.feature_tab.panel.as_mut()
         {
             panel.rail_keys = false;
         }
@@ -1530,7 +1530,7 @@ impl Gerdr {
         let view = self.repos_view()?;
         let layout = self.repos_drawn()?.clone();
         if self.on_inline_review()
-            && let Some(panel) = self.features.panel.as_mut()
+            && let Some(panel) = self.ui.overlays.feature_tab.panel.as_mut()
         {
             panel.tab_hover = None;
         }

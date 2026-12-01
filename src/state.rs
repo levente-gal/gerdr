@@ -192,6 +192,8 @@ pub struct Overlays {
         crate::features::stages::finding_dialog::DraftKey,
         Box<crate::features::stages::criteria_strip::Pick>,
     >,
+    /// The feature tab's panels (see `FeatureTab`).
+    pub feature_tab: crate::features::FeatureTab,
     /// The checkout dialog, while it is open.
     pub checkout: Option<git::worktrees::checkout::CheckoutDialog>,
     /// The confirm dialog, while it is open.

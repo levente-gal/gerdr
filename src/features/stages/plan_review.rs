@@ -870,7 +870,7 @@ impl Gerdr {
             return self.show_warning(why);
         }
         let field = TextField::multiline(s.note());
-        let Some(panel) = self.features.panel.as_mut() else {
+        let Some(panel) = self.ui.overlays.feature_tab.panel.as_mut() else {
             return;
         };
         let on = CardNote::Item {

@@ -12,8 +12,20 @@ impl Gerdr {
             return self.show_warning("Open a project to see its features".into());
         };
         let slugs = self.listed_slugs(&project);
-        let open = self.features.panel.as_ref().map(|p| p.slug.as_str());
-        let last = self.features.shown.get(&project).map(String::as_str);
+        let open = self
+            .ui
+            .overlays
+            .feature_tab
+            .panel
+            .as_ref()
+            .map(|p| p.slug.as_str());
+        let last = self
+            .ui
+            .overlays
+            .feature_tab
+            .shown
+            .get(&project)
+            .map(String::as_str);
         match pick_feature(&slugs, open, last) {
             Some(slug) => self.open_feature(&project, &slug),
             // None open: a shipped one whose worktrees went can come back.
@@ -32,14 +44,14 @@ impl Gerdr {
         if self.project.as_deref() == Some(home) {
             return self.open_feature(home, slug);
         }
-        self.features.pending = Some((home.to_owned(), slug.to_owned()));
+        self.ui.overlays.feature_tab.pending = Some((home.to_owned(), slug.to_owned()));
         self.switch_project(home);
     }
 
     /// Once project `id` was entered: the feature a linked project's row
     /// asked for, if it is that project's.
     pub fn open_pending_feature(&mut self, id: &str) {
-        if let Some((home, slug)) = self.features.pending.take()
+        if let Some((home, slug)) = self.ui.overlays.feature_tab.pending.take()
             && home == id
         {
             self.open_feature(&home, &slug);
@@ -82,14 +94,26 @@ impl Gerdr {
         // It shows as it was left (its parked panel), on the picked
         // stage while the feature didn't move on.
         let same = |p: &FeaturePanel| p.project == project && p.slug == slug;
-        let shown = self.features.panel.as_ref().is_some_and(same);
+        let shown = self
+            .ui
+            .overlays
+            .feature_tab
+            .panel
+            .as_ref()
+            .is_some_and(same);
         if !self.show_feature_tab(project, slug) {
             return;
         }
         // Showing it again where it shows goes back to its current stage.
         if shown
             && to_current
-            && let Some(panel) = self.features.panel.as_mut().filter(|p| same(p))
+            && let Some(panel) = self
+                .ui
+                .overlays
+                .feature_tab
+                .panel
+                .as_mut()
+                .filter(|p| same(p))
         {
             panel.unpick();
             panel.keys = false;
@@ -111,7 +135,7 @@ impl Gerdr {
         let shown = (self.project.clone())
             .zip(on_tab.then(|| self.workspace_feature(w)).flatten())
             .map(|(project, f)| (project, f.slug.clone()));
-        match self.features.sync(shown) {
+        match self.ui.overlays.feature_tab.sync(&self.features, shown) {
             Synced::Same => return,
             Synced::Left => {}
             Synced::Shown {
@@ -137,7 +161,7 @@ impl Gerdr {
         // Asked for what shows already: it says so, not to look like a
         // click that did nothing.
         let here = (self.tab()).is_some_and(crate::Tab::is_feature)
-            && (self.features.panel.as_ref()).is_some_and(|p| {
+            && (self.ui.overlays.feature_tab.panel.as_ref()).is_some_and(|p| {
                 p.project == project
                     && p.slug == slug
                     && self
@@ -159,11 +183,17 @@ impl Gerdr {
                 .feature(project, slug)
                 .is_some_and(|f| f.status == Status::Open && f.current() == Some(stage))
             && !self.criteria(project, slug).is_empty();
-        let Some(feature) = self.features.panel_feature().cloned() else {
+        let Some(feature) = self
+            .ui
+            .overlays
+            .feature_tab
+            .panel_feature(&self.features)
+            .cloned()
+        else {
             return;
         };
         let on_it = |p: &&mut FeaturePanel| p.project == project && p.slug == slug;
-        if let Some(panel) = self.features.panel.as_mut().filter(on_it) {
+        if let Some(panel) = self.ui.overlays.feature_tab.panel.as_mut().filter(on_it) {
             panel.focus = TabArea::Stages;
             panel.keys = false;
             panel.pick(&feature, stage);
@@ -178,7 +208,10 @@ impl Gerdr {
     }
 
     pub(crate) fn sync_feature_page(&mut self) {
-        self.features.sync_feature_page()
+        self.ui
+            .overlays
+            .feature_tab
+            .sync_feature_page(&self.features)
     }
 
     /// A key while the feature panel has the keyboard.
@@ -198,14 +231,24 @@ impl Gerdr {
             return None;
         }
         let pre = keys::PreCtx {
-            feature: self.features.panel_feature().is_some(),
+            feature: self
+                .ui
+                .overlays
+                .feature_tab
+                .panel_feature(&self.features)
+                .is_some(),
             inline: self.inline_wd().is_some(),
-            keys: (self.features.panel.as_ref()).is_some_and(|p| p.keys),
+            keys: (self.ui.overlays.feature_tab.panel.as_ref()).is_some_and(|p| p.keys),
         };
         match keys::pre_key(&pre, mods, sym) {
             // Its first row picked: the arrows, Enter and Esc go on in it.
             Some(keys::PreKey::Menu) => {
-                let feature = self.features.panel_feature().cloned()?;
+                let feature = self
+                    .ui
+                    .overlays
+                    .feature_tab
+                    .panel_feature(&self.features)
+                    .cloned()?;
                 let ctx = self.row_ctx(&feature);
                 self.open_feature_menu(&feature, ctx);
                 if let Some(menu) = self.ui.overlays.context_menu.as_mut() {
@@ -214,7 +257,7 @@ impl Gerdr {
                 return None;
             }
             Some(keys::PreKey::Rail) => {
-                if let Some(panel) = self.features.panel.as_mut() {
+                if let Some(panel) = self.ui.overlays.feature_tab.panel.as_mut() {
                     panel.rail_keys = false;
                 }
                 return None;
@@ -229,7 +272,7 @@ impl Gerdr {
             }
             None => {}
         }
-        let panel = self.features.panel.as_ref()?;
+        let panel = self.ui.overlays.feature_tab.panel.as_ref()?;
         let slugs = self.listed_slugs(&panel.project);
         let feature = self.feature(&panel.project, &panel.slug).cloned()?;
         let ctx = self.row_ctx(&feature);
@@ -239,7 +282,7 @@ impl Gerdr {
         let ships = ship_rows(&feature, probe);
         // Ship's buttons, by their keys, while the keys list and notes are
         // away and the page has the keyboard.
-        let on = self.features.panel.as_ref()?;
+        let on = self.ui.overlays.feature_tab.panel.as_ref()?;
         let quiet = on.keys || on.note.is_some() || on.focus == TabArea::Repos;
         let reviews = feature.pull().is_some();
         if !quiet && on.page_stage(&feature) == Stage::Ship && reviews {
@@ -254,10 +297,11 @@ impl Gerdr {
             }
         }
         let notes = notes_of(probe).to_vec();
-        let panel = self.features.panel.as_mut()?;
+        let panel = self.ui.overlays.feature_tab.panel.as_mut()?;
         let before = panel.before_key();
         let outcome = panel.key(mods, sym, &feature, &slugs, ctx, &plan, &ships, &notes);
-        let effects = (self.features.panel.as_mut()).map_or_else(Vec::new, |p| p.after_key(before));
+        let effects = (self.ui.overlays.feature_tab.panel.as_mut())
+            .map_or_else(Vec::new, |p| p.after_key(before));
         for effect in effects {
             match effect {
                 KeyEffect::RevealRepo => self.reveal_feature_repo(),
@@ -283,7 +327,7 @@ impl Gerdr {
             return;
         };
         let col = TabColumn::Page;
-        if let Some(panel) = self.features.panel.as_mut() {
+        if let Some(panel) = self.ui.overlays.feature_tab.panel.as_mut() {
             panel.scroll[col as usize].apply(motion, Instant::now(), tab_bounds(&layout, col));
         }
     }
@@ -299,7 +343,7 @@ impl Gerdr {
         let Some(place) = layout.columns[col as usize] else {
             return;
         };
-        let Some(panel) = self.features.panel.as_mut() else {
+        let Some(panel) = self.ui.overlays.feature_tab.panel.as_mut() else {
             return;
         };
         let by = (place.size.h - PAGE_KEEP).max(place.size.h / 2) as f64;
@@ -314,7 +358,7 @@ impl Gerdr {
         let Some((view, layout)) = self.feature_tab_parts() else {
             return;
         };
-        let Some(panel) = self.features.panel.as_mut() else {
+        let Some(panel) = self.ui.overlays.feature_tab.panel.as_mut() else {
             return;
         };
         let scroll = &mut panel.scroll[TabColumn::Repos as usize];
@@ -331,7 +375,7 @@ impl Gerdr {
         let Some((_, layout)) = self.feature_tab_parts() else {
             return;
         };
-        let Some(panel) = self.features.panel.as_mut() else {
+        let Some(panel) = self.ui.overlays.feature_tab.panel.as_mut() else {
             return;
         };
         let scroll = &mut panel.scroll[TabColumn::Page as usize];
@@ -361,7 +405,9 @@ impl Gerdr {
     /// Do what the feature panel asked.
     pub fn apply_feature_panel(&mut self, outcome: PanelOutcome) {
         let Some((project, slug)) = self
-            .features
+            .ui
+            .overlays
+            .feature_tab
             .panel
             .as_ref()
             .map(|p| (p.project.clone(), p.slug.clone()))
@@ -493,7 +539,7 @@ impl Gerdr {
                 self.open_doc_tab(&project, &slug, DocFile::DraftChanges(stage, k));
             }
             PanelOutcome::FoldFixRound(n) => {
-                if let Some(panel) = self.features.panel.as_mut() {
+                if let Some(panel) = self.ui.overlays.feature_tab.panel.as_mut() {
                     panel.toggle_fix_round(n);
                 }
             }
@@ -533,7 +579,7 @@ impl Gerdr {
             PanelOutcome::FindingRefused(why) => self.show_warning(why.to_owned()),
             PanelOutcome::ReviewView(view) => self.show_review_view(view),
             PanelOutcome::FoldRound(n) => {
-                if let Some(panel) = self.features.panel.as_mut() {
+                if let Some(panel) = self.ui.overlays.feature_tab.panel.as_mut() {
                     panel.toggle_round(n);
                 }
             }
@@ -543,13 +589,18 @@ impl Gerdr {
             PanelOutcome::FoldCriterion(i, open) => self.fold_criterion(i, open),
             PanelOutcome::ShowShot(i, n) => self.open_shot_viewer(i, n),
             PanelOutcome::DeleteShot(i, n) => self.ask_delete_row_shot(i, n),
-            PanelOutcome::FoldCard(i, open) => self.features.fold_card(i, open),
+            PanelOutcome::FoldCard(i, open) => {
+                self.ui
+                    .overlays
+                    .feature_tab
+                    .fold_card(&self.features, i, open)
+            }
             PanelOutcome::FoldCriteria(scope, open) => self.fold_criteria(scope, open),
             PanelOutcome::NoteSave => {
                 self.keep_criterion_note();
             }
             PanelOutcome::NoteDiscard => {
-                if let Some(panel) = self.features.panel.as_mut() {
+                if let Some(panel) = self.ui.overlays.feature_tab.panel.as_mut() {
                     panel.note = None;
                 }
             }
@@ -711,7 +762,10 @@ impl Gerdr {
     }
 
     pub(crate) fn feature_cursor_to_current_of(&mut self, project: &str, slug: &str) {
-        self.features.feature_cursor_to_current_of(project, slug)
+        self.ui
+            .overlays
+            .feature_tab
+            .feature_cursor_to_current_of(project, slug)
     }
 
     /// What repository `key` of `feature` is called on screen.

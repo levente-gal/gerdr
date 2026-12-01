@@ -1224,7 +1224,7 @@ impl Gerdr {
             return self.show_warning(text);
         }
         // Elsewhere on the tab the popup leaves the page where it is.
-        let on_page = (self.features.panel.as_ref()).is_some_and(|panel| {
+        let on_page = (self.ui.overlays.feature_tab.panel.as_ref()).is_some_and(|panel| {
             panel.project == project
                 && panel.slug == slug
                 && panel.page_stage(feature) == Stage::CodeReview
@@ -1334,7 +1334,7 @@ impl Gerdr {
         let Some(feature) = self.feature(project, slug).cloned() else {
             return false;
         };
-        let Some(panel) = (self.features.panel.as_mut())
+        let Some(panel) = (self.ui.overlays.feature_tab.panel.as_mut())
             .filter(|panel| panel.project == project && panel.slug == slug)
         else {
             return false;
@@ -1396,7 +1396,7 @@ impl Gerdr {
             ready: standing.ready,
             round: standing.round,
             comments: comments.clone(),
-            back: (self.features.panel.as_ref())
+            back: (self.ui.overlays.feature_tab.panel.as_ref())
                 .is_some_and(|p| p.project == project && p.slug == slug),
             inline: false,
             repos,
@@ -1421,7 +1421,7 @@ impl Gerdr {
     /// The code review on the feature tab's Code review page, while that
     /// page shows.
     pub(crate) fn inline_wd(&self) -> Option<&WorktreeDiff> {
-        let panel = self.features.panel.as_ref()?;
+        let panel = self.ui.overlays.feature_tab.panel.as_ref()?;
         let feature = self.feature(&panel.project, &panel.slug)?;
         let shows = self.tab().is_some_and(crate::Tab::is_feature) && review_page(panel, feature);
         shows.then_some(panel.review.as_deref())?
@@ -1430,7 +1430,13 @@ impl Gerdr {
     /// `inline_wd`, to change.
     pub(crate) fn inline_wd_mut(&mut self) -> Option<&mut WorktreeDiff> {
         self.inline_wd()?;
-        self.features.panel.as_mut()?.review.as_deref_mut()
+        self.ui
+            .overlays
+            .feature_tab
+            .panel
+            .as_mut()?
+            .review
+            .as_deref_mut()
     }
 
     /// Whether the diff the keys and clicks go to is the one on the page.
@@ -1443,14 +1449,14 @@ impl Gerdr {
     /// another page took its reads, and laid out where the tab leaves room.
     /// What it paints, while its page shows.
     pub(crate) fn sync_inline_review(&mut self) -> Option<crate::chrome::ReposView> {
-        let panel = self.features.panel.as_ref()?;
+        let panel = self.ui.overlays.feature_tab.panel.as_ref()?;
         let (project, slug) = (panel.project.clone(), panel.slug.clone());
         let feature = self.feature(&project, &slug)?;
         let at_it = review_views(feature);
         let wanted = review_page(panel, feature) && self.tab().is_some_and(crate::Tab::is_feature);
         let made = panel.review.is_some();
         if !wanted {
-            let panel = self.features.panel.as_mut()?;
+            let panel = self.ui.overlays.feature_tab.panel.as_mut()?;
             panel.review_shown = false;
             // The feature moved on: it starts anew if it comes back.
             if !at_it {
@@ -1464,21 +1470,21 @@ impl Gerdr {
             if let Some(fe) = wd.feature_mut() {
                 fe.inline = true;
             }
-            self.features.panel.as_mut()?.review = Some(Box::new(wd));
+            self.ui.overlays.feature_tab.panel.as_mut()?.review = Some(Box::new(wd));
         }
         // Laid out anew only as it comes to show, the tab's size changes or
         // the repositories unfold or fold: this runs every frame, and the
         // tab's view isn't cheap.
-        let panel = self.features.panel.as_ref()?;
+        let panel = self.ui.overlays.feature_tab.panel.as_ref()?;
         let area = (self.content_rect(), panel.expanded);
         if !panel.review_shown || panel.review_area != Some(area) {
             let (_, layout) = self.feature_tab_parts()?;
-            let panel = self.features.panel.as_mut()?;
+            let panel = self.ui.overlays.feature_tab.panel.as_mut()?;
             panel.review_rect = layout.review;
             panel.review_area = Some(area);
         }
         let open = self.repos.is_open();
-        let panel = self.features.panel.as_mut()?;
+        let panel = self.ui.overlays.feature_tab.panel.as_mut()?;
         panel.focus = crate::chrome::TabArea::Stages;
         let fresh = !std::mem::replace(&mut panel.review_shown, !open);
         let grouping = self.projects.repo_grouping;
@@ -1511,7 +1517,7 @@ impl Gerdr {
     /// Show `view` of Code review's page, the tab's own keys and all going to
     /// it.
     pub(crate) fn show_review_view(&mut self, view: crate::chrome::ReviewView) {
-        if let Some(panel) = self.features.panel.as_mut() {
+        if let Some(panel) = self.ui.overlays.feature_tab.panel.as_mut() {
             panel.review_view = Some(view);
             panel.keys = false;
             panel.rail_keys = false;
@@ -1522,7 +1528,7 @@ impl Gerdr {
     /// What the feature tab's review needs of the chrome, wherever the keys
     /// are.
     pub(crate) fn inline_env(&self) -> Env {
-        let area = (self.features.panel.as_ref())
+        let area = (self.ui.overlays.feature_tab.panel.as_ref())
             .and_then(|panel| panel.review_rect)
             .unwrap_or_else(|| self.content_rect());
         // The review has no header row there (`ReposView::no_header`).
@@ -1538,7 +1544,13 @@ impl Gerdr {
         view.flat = true;
         view.no_header = true;
         // The rail has the keys, or a panel over it does.
-        let rail = self.features.panel.as_ref().is_some_and(|p| p.rail_keys);
+        let rail = self
+            .ui
+            .overlays
+            .feature_tab
+            .panel
+            .as_ref()
+            .is_some_and(|p| p.rail_keys);
         view.detail.focused &= !rail && !self.repos.is_open();
         Some(view)
     }
@@ -2054,7 +2066,8 @@ impl Gerdr {
             (wd.feature()).is_some_and(|fe| fe.project == project && fe.slug == slug)
         };
         let popup = self.repos.worktree.as_mut();
-        let page = (self.features.panel.as_mut()).and_then(|panel| panel.review.as_deref_mut());
+        let page = (self.ui.overlays.feature_tab.panel.as_mut())
+            .and_then(|panel| panel.review.as_deref_mut());
         let open = (popup.into_iter().chain(page)).filter_map(|wd| of(wd).then_some(wd));
         for wd in open {
             wd.diff.review.comments.retain(|c| c.flag.is_some());
@@ -2071,7 +2084,7 @@ impl Gerdr {
                 .is_some_and(|fe| fe.project == project && fe.slug == slug && fe.span.is_none())
         };
         self.repos.worktree.as_ref().is_some_and(of)
-            || (self.features.panel.as_ref())
+            || (self.ui.overlays.feature_tab.panel.as_ref())
                 .and_then(|panel| panel.review.as_deref())
                 .is_some_and(of)
     }
@@ -2088,7 +2101,7 @@ impl Gerdr {
             });
             self.save_feature(project, slug);
         }
-        if let Some(panel) = (self.features.panel.as_mut())
+        if let Some(panel) = (self.ui.overlays.feature_tab.panel.as_mut())
             .filter(|panel| panel.project == project && panel.slug == slug)
         {
             panel.review_view = None;

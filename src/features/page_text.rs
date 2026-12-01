@@ -184,7 +184,7 @@ pub(crate) fn paired(hints: Vec<(&'static str, String)>) -> Vec<(String, String)
     out
 }
 
-impl crate::features::Features {
+impl crate::features::FeatureTab {
     /// The press selecting the page's text is let go: a click that went
     /// nowhere selects nothing.
     pub(crate) fn release_page_text(&mut self) {
@@ -200,7 +200,7 @@ impl Gerdr {
     /// The text selected on the feature tab's page, while the page still
     /// says what it did when selected.
     pub(crate) fn picked_page_text(&self) -> Option<String> {
-        self.features.panel.as_ref()?.pick.as_ref()?;
+        self.ui.overlays.feature_tab.panel.as_ref()?.pick.as_ref()?;
         let (view, layout) = self.feature_tab_drawn()?;
         layout.picked_text(&view)
     }
@@ -237,7 +237,7 @@ impl Gerdr {
             .get_keyboard()
             .is_some_and(|k| k.modifier_state().shift);
         let count = self.ui.mouse.press_count.max(1);
-        let Some(panel) = self.features.panel.as_mut() else {
+        let Some(panel) = self.ui.overlays.feature_tab.panel.as_mut() else {
             return;
         };
         let had = panel.pick.take();
@@ -272,7 +272,7 @@ impl Gerdr {
         let Some(said) = layout.line_text(spot.line).map(str::to_owned) else {
             return;
         };
-        let Some(panel) = self.features.panel.as_mut() else {
+        let Some(panel) = self.ui.overlays.feature_tab.panel.as_mut() else {
             return;
         };
         if let Some(pick) = panel.pick.as_mut()
@@ -308,7 +308,7 @@ impl Gerdr {
             return false;
         };
         let by = crate::ui::scrolling::edge_steps(held, now, edge);
-        let Some(panel) = self.features.panel.as_mut() else {
+        let Some(panel) = self.ui.overlays.feature_tab.panel.as_mut() else {
             return false;
         };
         if by != 0 {
@@ -326,10 +326,10 @@ impl Gerdr {
     /// the page, not a drag from it, opens its web page in the feature's
     /// workspace, or its file in Zed (`open_linked_file`).
     pub(crate) fn release_page_text(&mut self) {
-        let click = (self.features.panel.as_ref())
+        let click = (self.ui.overlays.feature_tab.panel.as_ref())
             .filter(|p| p.pick.as_ref().is_none_or(|k| k.anchor == k.cursor))
             .map(|p| (p.project.clone(), p.slug.clone()));
-        self.features.release_page_text();
+        self.ui.overlays.feature_tab.release_page_text();
         let Some((project, slug)) = click else {
             return;
         };
@@ -356,7 +356,7 @@ impl Gerdr {
         sym: Keysym,
         typed: Keysym,
     ) -> bool {
-        let Some(panel) = self.features.panel.as_ref() else {
+        let Some(panel) = self.ui.overlays.feature_tab.panel.as_ref() else {
             return false;
         };
         let typing = panel.search.as_ref().is_some_and(|s| s.typing);
@@ -367,7 +367,7 @@ impl Gerdr {
         let picked = self.picked_page_text();
         if picked.is_none()
             && had
-            && let Some(panel) = self.features.panel.as_mut()
+            && let Some(panel) = self.ui.overlays.feature_tab.panel.as_mut()
         {
             // Its page changed under it.
             panel.pick = None;
@@ -386,7 +386,7 @@ impl Gerdr {
                 return true;
             }
             Some(PickKey::Unselect) => {
-                if let Some(panel) = self.features.panel.as_mut() {
+                if let Some(panel) = self.ui.overlays.feature_tab.panel.as_mut() {
                     panel.pick = None;
                 }
                 self.sync_feature_page();
@@ -442,7 +442,7 @@ impl Gerdr {
         };
         let card = layout.texts.get(spot.line).and_then(|t| t.card);
         let said = layout.line_text(spot.line).map(str::to_owned);
-        let Some(panel) = self.features.panel.as_mut() else {
+        let Some(panel) = self.ui.overlays.feature_tab.panel.as_mut() else {
             return true;
         };
         let search = panel.search.get_or_insert_with(Default::default);
@@ -465,7 +465,7 @@ impl Gerdr {
                 && m.range.start == spot.ch
                 && layout.line_text(m.line).map(str::to_owned) == said
         });
-        if let Some(panel) = self.features.panel.as_mut()
+        if let Some(panel) = self.ui.overlays.feature_tab.panel.as_mut()
             && let Some(search) = panel.search.as_mut()
         {
             search.at = here;
@@ -565,25 +565,25 @@ mod tests {
     }
 
     #[test]
-    fn features_let_go_of_the_page_text() {
-        let mut features = crate::features::Features::default();
-        features.release_page_text();
+    fn the_tab_lets_go_of_the_page_text() {
+        let mut tab = crate::features::FeatureTab::default();
+        tab.release_page_text();
         let spot = |ch| TextSpot { line: 0, ch };
         let pick = |cursor| TextPick {
             anchor: spot(0),
             cursor: spot(cursor),
             said: Default::default(),
         };
-        features.panel = Some(crate::features::FeaturePanel {
+        tab.panel = Some(crate::features::FeaturePanel {
             pick: Some(pick(3)),
             ..Default::default()
         });
-        features.release_page_text();
-        let panel = features.panel.as_ref().unwrap();
+        tab.release_page_text();
+        let panel = tab.panel.as_ref().unwrap();
         assert!(panel.pick.is_some(), "a drag keeps what it picked");
         // A click that went nowhere picks nothing.
-        features.panel.as_mut().unwrap().pick = Some(pick(0));
-        features.release_page_text();
-        assert!(features.panel.as_ref().unwrap().pick.is_none());
+        tab.panel.as_mut().unwrap().pick = Some(pick(0));
+        tab.release_page_text();
+        assert!(tab.panel.as_ref().unwrap().pick.is_none());
     }
 }

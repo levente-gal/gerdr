@@ -1616,7 +1616,8 @@ impl Gerdr {
             (id, name)
         });
         // Over a feature's tab, on that feature, by the title its record has.
-        let feature = (self.features.panel.as_ref()).map(|p| (p.project.clone(), p.slug.clone()));
+        let feature = (self.ui.overlays.feature_tab.panel.as_ref())
+            .map(|p| (p.project.clone(), p.slug.clone()));
         self.ui.overlays.ai_stats_behind = None;
         self.ui.overlays.ai_stats = Some(match feature {
             Some((p, slug)) => {

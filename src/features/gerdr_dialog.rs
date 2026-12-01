@@ -128,7 +128,7 @@ impl Gerdr {
     /// none to find. A shipped feature's
     /// repositories can't change: it looks nowhere.
     pub(crate) fn find_repo_sources(&mut self) {
-        let Some(panel) = self.features.panel.as_ref() else {
+        let Some(panel) = self.ui.overlays.feature_tab.panel.as_ref() else {
             return;
         };
         let (project, slug) = (panel.project.clone(), panel.slug.clone());
@@ -163,7 +163,7 @@ impl Gerdr {
             });
             finds.push((source, from, search, self.other_projects_dirs(&p.id)));
         }
-        if let Some(panel) = self.features.panel.as_mut() {
+        if let Some(panel) = self.ui.overlays.feature_tab.panel.as_mut() {
             panel.sources = sources;
         }
         for (source, from, (dirs, ignore, bases), others) in finds {
@@ -190,10 +190,13 @@ impl Gerdr {
     /// worktree from its base. Taken
     /// out before, it gets a new branch.
     pub(super) fn add_repo_to_feature(&mut self, project: &str, slug: &str, key: &str) {
-        if self.features.repos_locked(&mut ui!(self), &self.feature_jobs, project, slug) {
+        if self
+            .features
+            .repos_locked(&mut ui!(self), &self.feature_jobs, project, slug)
+        {
             return;
         }
-        let Some((source, found)) = self.features.offered_repo(key) else {
+        let Some((source, found)) = self.ui.overlays.feature_tab.offered_repo(key) else {
             return self.show_warning(format!(
                 "{key} wasn't found among the projects' repositories"
             ));
@@ -214,10 +217,13 @@ impl Gerdr {
     /// no git, no worktree. An agent running keeps what it started with,
     /// which the toast says.
     pub(super) fn add_context_repo(&mut self, project: &str, slug: &str, key: &str) {
-        if self.features.repos_locked(&mut ui!(self), &self.feature_jobs, project, slug) {
+        if self
+            .features
+            .repos_locked(&mut ui!(self), &self.feature_jobs, project, slug)
+        {
             return;
         }
-        let Some((source, found)) = self.features.offered_repo(key) else {
+        let Some((source, found)) = self.ui.overlays.feature_tab.offered_repo(key) else {
             return self.show_warning(format!(
                 "{key} wasn't found among the projects' repositories"
             ));
@@ -233,14 +239,20 @@ impl Gerdr {
         feature.log(feature::now(), format!("added {key} as context"));
         feature.add_context(repo);
         self.save_feature(project, slug);
-        self.features.select_repo(project, slug, key);
+        self.ui
+            .overlays
+            .feature_tab
+            .select_repo(&self.features, project, slug, key);
         self.show_success(context_text(&self.repo_name(project, slug, key)));
     }
 
     /// Stop offering repository `key` to agents of feature `slug`: nothing
     /// is lost, and the toast can undo it (checklist C4).
     pub(super) fn drop_context_repo(&mut self, project: &str, slug: &str, key: &str) {
-        if self.features.repos_locked(&mut ui!(self), &self.feature_jobs, project, slug) {
+        if self
+            .features
+            .repos_locked(&mut ui!(self), &self.feature_jobs, project, slug)
+        {
             return;
         }
         let named = self.repo_name(project, slug, key);
@@ -252,7 +264,10 @@ impl Gerdr {
         };
         let title = feature.title.clone();
         self.save_feature(project, slug);
-        self.features.select_repo(project, slug, key);
+        self.ui
+            .overlays
+            .feature_tab
+            .select_repo(&self.features, project, slug, key);
         let undo = MenuAction::RestoreContextRepo {
             project: project.to_owned(),
             slug: slug.to_owned(),
@@ -280,7 +295,10 @@ impl Gerdr {
             return;
         }
         self.save_feature(project, slug);
-        self.features.select_repo(project, slug, &key);
+        self.ui
+            .overlays
+            .feature_tab
+            .select_repo(&self.features, project, slug, &key);
     }
 
     /// List the store's other projects in the dialog's picker, once, and
@@ -673,7 +691,10 @@ impl Gerdr {
         let title = feature.title.clone();
         self.save_feature(project, slug);
         if let Some(key) = keys.first() {
-            self.features.select_repo(project, slug, key);
+            self.ui
+                .overlays
+                .feature_tab
+                .select_repo(&self.features, project, slug, key);
         }
         self.show_success(linked_text(&title, names, &root, &ignores));
         self.probe_feature(project, slug);

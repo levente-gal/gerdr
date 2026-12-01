@@ -674,7 +674,9 @@ impl crate::features::Features {
             .get(&(project.to_owned(), slug.to_owned()))
             .map_or(&[], Vec::as_slice)
     }
+}
 
+impl crate::features::FeatureTab {
     /// The project and slug of the feature on the tab.
     pub(crate) fn tab_feature_names(&self) -> Option<(String, String)> {
         let panel = self.panel.as_ref()?;
@@ -786,7 +788,7 @@ impl Gerdr {
     /// Open criterion `i` of the feature on the tab to show its steps, or
     /// fold it to its line.
     pub(crate) fn fold_criterion(&mut self, i: usize, open: bool) {
-        let Some((project, slug)) = self.features.tab_feature_names() else {
+        let Some((project, slug)) = self.ui.overlays.feature_tab.tab_feature_names() else {
             return;
         };
         self.change_folds(&project, &slug, |folds, criteria| {
@@ -797,7 +799,7 @@ impl Gerdr {
 
     /// Open or fold the criteria `scope` names of the feature on the tab.
     pub(crate) fn fold_criteria(&mut self, scope: manual::FoldScope, open: bool) {
-        let Some((project, slug)) = self.features.tab_feature_names() else {
+        let Some((project, slug)) = self.ui.overlays.feature_tab.tab_feature_names() else {
             return;
         };
         let rows = match self.feature(&project, &slug) {
@@ -828,7 +830,7 @@ impl Gerdr {
 
     /// Note the selected criterion as read, if it shows its steps.
     pub(crate) fn see_selected_criterion(&mut self) {
-        let Some(panel) = self.features.panel.as_ref() else {
+        let Some(panel) = self.ui.overlays.feature_tab.panel.as_ref() else {
             return;
         };
         if panel.focus != TabArea::Findings || panel.keys || panel.expanded {
@@ -852,7 +854,7 @@ impl Gerdr {
 
     /// Whether the page with the criteria shows, so their search can.
     pub(crate) fn criteria_search_shows(&self) -> bool {
-        let Some(panel) = &self.features.panel else {
+        let Some(panel) = &self.ui.overlays.feature_tab.panel else {
             return false;
         };
         let Some(feature) = self.feature(&panel.project, &panel.slug) else {
@@ -872,7 +874,7 @@ impl Gerdr {
         if !self.criteria_search_shows() {
             return;
         }
-        if let Some(panel) = self.features.panel.as_mut() {
+        if let Some(panel) = self.ui.overlays.feature_tab.panel.as_mut() {
             panel.search.get_or_insert_with(Search::default).typing = true;
         }
         self.stop_key_repeat();
@@ -880,7 +882,7 @@ impl Gerdr {
         let Some((_, layout)) = self.feature_tab_parts() else {
             return;
         };
-        if let Some(panel) = self.features.panel.as_mut() {
+        if let Some(panel) = self.ui.overlays.feature_tab.panel.as_mut() {
             let scroll = &mut panel.scroll[TabColumn::Page as usize];
             if let Some(to) = layout.reveal_search(scroll.pos())
                 && to != scroll.pos()
@@ -892,7 +894,7 @@ impl Gerdr {
 
     /// Close the criteria's search: they all show again.
     pub(crate) fn close_criteria_search(&mut self) {
-        if let Some(panel) = self.features.panel.as_mut() {
+        if let Some(panel) = self.ui.overlays.feature_tab.panel.as_mut() {
             panel.search = None;
         }
         self.sync_feature_page();
@@ -902,7 +904,7 @@ impl Gerdr {
     /// The criterion selected is one the search shows: the nearest, `back`
     /// before it first.
     pub(crate) fn settle_criteria(&mut self, back: bool) {
-        let Some(panel) = self.features.panel.as_ref() else {
+        let Some(panel) = self.ui.overlays.feature_tab.panel.as_ref() else {
             return;
         };
         let Some((needle, whole)) = (panel.search.as_ref()).map(|s| (s.needle(), s.whole)) else {
@@ -915,7 +917,7 @@ impl Gerdr {
             return;
         }
         let shown = shown(&self.criterion_rows(feature), &needle, whole);
-        if let Some(panel) = self.features.panel.as_mut()
+        if let Some(panel) = self.ui.overlays.feature_tab.panel.as_mut()
             && let Some(at) = settle(panel.finding, back, &shown)
         {
             panel.finding = at;
@@ -935,12 +937,14 @@ impl Gerdr {
     ) -> bool {
         if !self.criteria_search_shows() {
             // Away from the criteria, the keys are the page's.
-            if let Some(search) = (self.features.panel.as_mut()).and_then(|p| p.search.as_mut()) {
+            if let Some(search) =
+                (self.ui.overlays.feature_tab.panel.as_mut()).and_then(|p| p.search.as_mut())
+            {
                 search.typing = false;
             }
             return false;
         }
-        let Some(panel) = self.features.panel.as_mut() else {
+        let Some(panel) = self.ui.overlays.feature_tab.panel.as_mut() else {
             return false;
         };
         let ctx = SearchCtx::of(panel.search.as_ref(), panel.note.is_some());
@@ -1021,7 +1025,7 @@ impl Gerdr {
             return;
         };
         let cards: Vec<Option<usize>> = layout.matches.iter().map(|m| m.card).collect();
-        let Some(panel) = self.features.panel.as_mut() else {
+        let Some(panel) = self.ui.overlays.feature_tab.panel.as_mut() else {
             return;
         };
         let selected = panel.finding;
@@ -1049,7 +1053,7 @@ impl Gerdr {
         let Some((_, layout)) = self.feature_tab_parts() else {
             return;
         };
-        let Some(panel) = self.features.panel.as_mut() else {
+        let Some(panel) = self.ui.overlays.feature_tab.panel.as_mut() else {
             return;
         };
         let scroll = &mut panel.scroll[TabColumn::Page as usize];
@@ -1082,7 +1086,7 @@ impl Gerdr {
 
     /// Card `i` has the keyboard, and shows.
     pub(crate) fn select_criterion(&mut self, i: usize) {
-        if let Some(panel) = self.features.panel.as_mut() {
+        if let Some(panel) = self.ui.overlays.feature_tab.panel.as_mut() {
             panel.focus = TabArea::Findings;
             panel.finding = i;
         }
@@ -1092,7 +1096,7 @@ impl Gerdr {
 
     /// Whether the page with the note being written shows, so its field does.
     fn criterion_note_shows(&self) -> bool {
-        let Some(panel) = &self.features.panel else {
+        let Some(panel) = &self.ui.overlays.feature_tab.panel else {
             return false;
         };
         let Some(feature) = self.feature(&panel.project, &panel.slug) else {
@@ -1130,14 +1134,16 @@ impl Gerdr {
         sym: Keysym,
         typed: Keysym,
     ) -> bool {
-        if !self.features.writing_criterion_note() {
+        if !self.ui.overlays.feature_tab.writing_criterion_note() {
             return false;
         }
         if !self.criterion_note_shows() {
             self.keep_criterion_note();
             return false;
         }
-        let Some((on, field)) = (self.features.panel.as_mut()).and_then(|p| p.note.as_mut()) else {
+        let Some((on, field)) =
+            (self.ui.overlays.feature_tab.panel.as_mut()).and_then(|p| p.note.as_mut())
+        else {
             return false;
         };
         let finding = match on {
@@ -1150,7 +1156,7 @@ impl Gerdr {
             Some(NoteKey::Save) if empty => match finding {
                 // Emptied, it goes; nothing there, there is nothing to do.
                 Some((of, id)) => {
-                    let panel = self.features.panel.as_mut();
+                    let panel = self.ui.overlays.feature_tab.panel.as_mut();
                     let Some((project, slug)) = panel.map(|p| {
                         p.note = None;
                         (p.project.clone(), p.slug.clone())
@@ -1166,7 +1172,7 @@ impl Gerdr {
                 // note still sends it again.
                 None => match self.note_on_comment() {
                     Some(i) => {
-                        if let Some(panel) = self.features.panel.as_mut() {
+                        if let Some(panel) = self.ui.overlays.feature_tab.panel.as_mut() {
                             panel.note = None;
                         }
                         self.apply_manual_test(Outcome::Fail(i, String::new()));
@@ -1180,12 +1186,12 @@ impl Gerdr {
             // Esc never saves: what is written waits as a draft for the
             // card's next note.
             Some(NoteKey::Park) => {
-                if let Some(panel) = self.features.panel.as_mut() {
+                if let Some(panel) = self.ui.overlays.feature_tab.panel.as_mut() {
                     panel.park_note();
                 }
             }
             Some(NoteKey::Discard) => {
-                if let Some(panel) = self.features.panel.as_mut() {
+                if let Some(panel) = self.ui.overlays.feature_tab.panel.as_mut() {
                     panel.discard_note();
                 }
             }
@@ -1199,7 +1205,7 @@ impl Gerdr {
     /// The comment whose note is being written, by its row: none for a
     /// criterion's.
     fn note_on_comment(&self) -> Option<usize> {
-        let panel = self.features.panel.as_ref()?;
+        let panel = self.ui.overlays.feature_tab.panel.as_ref()?;
         let Some((CardNote::Criterion(i), _)) = &panel.note else {
             return None;
         };
@@ -1209,14 +1215,16 @@ impl Gerdr {
 
     /// See `Features::writing_criterion_note`.
     pub(crate) fn writing_criterion_note(&self) -> bool {
-        self.features.writing_criterion_note()
+        self.ui.overlays.feature_tab.writing_criterion_note()
     }
 
     /// Stop writing a note, saving it if one was written: a note written is
     /// never thrown away. False when it could not be saved yet, and goes on
     /// being written.
     pub(crate) fn keep_criterion_note(&mut self) -> bool {
-        let Some((on, field)) = (self.features.panel.as_mut()).and_then(|p| p.note.take()) else {
+        let Some((on, field)) =
+            (self.ui.overlays.feature_tab.panel.as_mut()).and_then(|p| p.note.take())
+        else {
             return true;
         };
         let note = field.trim().to_owned();
@@ -1224,8 +1232,8 @@ impl Gerdr {
             match on {
                 CardNote::Criterion(i) => self.apply_manual_test(Outcome::Fail(i, note)),
                 CardNote::Item { of, id, accept, .. } => {
-                    let names =
-                        (self.features.panel.as_ref()).map(|p| (p.project.clone(), p.slug.clone()));
+                    let names = (self.ui.overlays.feature_tab.panel.as_ref())
+                        .map(|p| (p.project.clone(), p.slug.clone()));
                     if let Some((project, slug)) = names {
                         match of {
                             ItemOf::Finding => {
@@ -1240,13 +1248,13 @@ impl Gerdr {
                 }
             }
         }
-        !self.features.writing_criterion_note()
+        !self.ui.overlays.feature_tab.writing_criterion_note()
     }
 
     /// Do what the criteria of the feature on the tab asked.
     pub fn apply_manual_test(&mut self, outcome: Outcome) {
-        let Some((project, slug)) =
-            (self.features.panel.as_ref()).map(|p| (p.project.clone(), p.slug.clone()))
+        let Some((project, slug)) = (self.ui.overlays.feature_tab.panel.as_ref())
+            .map(|p| (p.project.clone(), p.slug.clone()))
         else {
             return;
         };
@@ -1257,7 +1265,7 @@ impl Gerdr {
     /// page or from the criteria strip over its sandbox's app.
     pub(crate) fn apply_manual_test_on(&mut self, project: &str, slug: &str, outcome: Outcome) {
         let (project, slug) = (project.to_owned(), slug.to_owned());
-        let on_page = self.features.panel_on(&project, &slug);
+        let on_page = self.ui.overlays.feature_tab.panel_on(&project, &slug);
         let Some(feature) = self.feature(&project, &slug) else {
             return self.show_warning("That feature is gone".into());
         };
@@ -1634,7 +1642,7 @@ impl Gerdr {
             return;
         };
         self.show_on_strip(project, slug, at);
-        if self.features.panel_on(project, slug) {
+        if self.ui.overlays.feature_tab.panel_on(project, slug) {
             self.select_criterion(at);
         }
     }
@@ -1649,7 +1657,7 @@ impl Gerdr {
     /// Start writing criterion `i`'s note, from `note`, on its card.
     fn write_criterion_note(&mut self, i: usize, note: &str) {
         let field = TextField::multiline(note);
-        if let Some(panel) = self.features.panel.as_mut() {
+        if let Some(panel) = self.ui.overlays.feature_tab.panel.as_mut() {
             panel.open_note(CardNote::Criterion(i), field);
             // The note has the keys, not the search.
             if let Some(search) = panel.search.as_mut() {
@@ -1961,9 +1969,10 @@ mod tests {
     #[test]
     fn features_say_the_tab_and_its_criteria() {
         let mut features = crate::features::Features::default();
+        let mut tab = crate::features::FeatureTab::default();
         assert!(features.criteria("p", "s").is_empty());
-        assert_eq!(features.tab_feature_names(), None);
-        assert!(!features.panel_on("p", "s") && !features.writing_criterion_note());
+        assert_eq!(tab.tab_feature_names(), None);
+        assert!(!tab.panel_on("p", "s") && !tab.writing_criterion_note());
         let criterion = Criterion {
             id: "AC-1".into(),
             title: "C".into(),
@@ -1975,19 +1984,19 @@ mod tests {
             .insert(("p".into(), "s".into()), vec![criterion.clone()]);
         assert_eq!(features.criteria("p", "s"), [criterion]);
         assert!(features.criteria("p", "t").is_empty());
-        features.panel = Some(crate::features::FeaturePanel {
+        tab.panel = Some(crate::features::FeaturePanel {
             project: "p".into(),
             slug: "s".into(),
             ..Default::default()
         });
-        assert_eq!(features.tab_feature_names(), Some(("p".into(), "s".into())));
-        assert!(features.panel_on("p", "s") && !features.panel_on("p", "t"));
-        assert!(!features.writing_criterion_note());
+        assert_eq!(tab.tab_feature_names(), Some(("p".into(), "s".into())));
+        assert!(tab.panel_on("p", "s") && !tab.panel_on("p", "t"));
+        assert!(!tab.writing_criterion_note());
         let note = (
             crate::features::CardNote::Criterion(0),
             TextField::default(),
         );
-        features.panel.as_mut().unwrap().note = Some(note);
-        assert!(features.writing_criterion_note());
+        tab.panel.as_mut().unwrap().note = Some(note);
+        assert!(tab.writing_criterion_note());
     }
 }
