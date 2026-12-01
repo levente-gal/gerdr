@@ -64,7 +64,8 @@ pub const NO_REASON: &str = "Not dismissed: say why first";
 /// Why a finding can't be decided, commented on or reworded now.
 pub(crate) const NOTES_CLOSED: &str = "A finding changes only while AI review decides";
 /// The same of a suggestion shown in the plan.
-const SUGGESTION_NOTES_CLOSED: &str = "A suggestion changes only while Plan review decides";
+pub(crate) const SUGGESTION_NOTES_CLOSED: &str =
+    "A suggestion changes only while Plan review decides";
 /// Why `f` does nothing on a suggestion of the user's own.
 pub const YOUR_SUGGESTION: &str = "This is your suggestion: c edits it, Del deletes it";
 /// Why a rejection did nothing.
@@ -229,6 +230,13 @@ pub struct Permits {
     pub comment: Permit,
     /// Opening its code in Zed.
     pub open: Permit,
+    /// The user's own review comments, beside notes on flagged items:
+    /// refused where the flagged items alone take comments (Plan review's
+    /// suggestions in the plan).
+    pub own_comment: Permit,
+    /// The user's notes on its flagged items (AI review's findings, Plan
+    /// review's suggestions): open only while their review decides.
+    pub notes: Permit,
 }
 
 impl Permits {
@@ -238,6 +246,8 @@ impl Permits {
         restore: Ok(()),
         comment: Ok(()),
         open: Ok(()),
+        own_comment: Ok(()),
+        notes: Ok(()),
     };
 
     /// What isn't the files as they are, a commit's diff: only read.
@@ -246,6 +256,8 @@ impl Permits {
         restore: Err(READ_ONLY),
         comment: Err(READ_ONLY),
         open: Ok(()),
+        own_comment: Err(READ_ONLY),
+        notes: Err(READ_ONLY),
     };
 
     /// Why `outcome` is refused here, if it is.
@@ -459,12 +471,6 @@ pub struct DiffView {
     /// Comments Esc put away unsaved: writing one on the same lines again
     /// goes on with it. Esc never saves, nor throws a draft away.
     drafts: Vec<Editing>,
-    /// The user's comments on AI review's findings can change: the feature
-    /// is at AI review, its findings read in.
-    pub(crate) notes_open: bool,
-    /// The user's own comments are refused, and this says why: only the
-    /// flagged items take comments (Plan review's suggestions in the plan).
-    pub(crate) flags_only: Option<&'static str>,
     /// Each comment's rows (by index into `review.comments`) and the
     /// editor's, as byte ranges into their text, wrapped at `cols`.
     comment_wraps: Vec<Vec<Range<usize>>>,
@@ -1904,7 +1910,7 @@ impl DiffView {
         {
             return self.edit_comment(c, ctx);
         }
-        if let Some(why) = self.flags_only {
+        if let Err(why) = ctx.permits.own_comment {
             self.signals.error = Some(Some(why.into()));
             return;
         }
@@ -1943,7 +1949,7 @@ impl DiffView {
     /// Write a comment on the whole of the file a page shows, over its
     /// first line.
     fn comment_file(&mut self, ctx: &Ctx) {
-        if let Some(why) = self.flags_only {
+        if let Err(why) = ctx.permits.own_comment {
             self.signals.error = Some(Some(why.into()));
             return;
         }
@@ -2007,18 +2013,12 @@ impl DiffView {
 
     /// Why the user's comment on item `flag` can't change now, if so: a
     /// frozen one says why first.
-    fn note_refused(&self, flag: &review::Flag) -> Option<String> {
+    fn note_refused(flag: &review::Flag, permits: &Permits) -> Option<String> {
         if let Some(why) = flag.frozen {
             return Some(why.into());
         }
-        if !self.notes_open {
-            return Some(
-                match flag.of {
-                    ItemOf::Finding => NOTES_CLOSED,
-                    ItemOf::Suggestion => SUGGESTION_NOTES_CLOSED,
-                }
-                .into(),
-            );
+        if let Err(why) = permits.notes {
+            return Some(why.into());
         }
         review_items::note_editable(flag.of, &flag.id, flag.state).err()
     }
@@ -2030,7 +2030,7 @@ impl DiffView {
         let Some(flag) = comments.get(c).and_then(|comment| comment.flag.clone()) else {
             return;
         };
-        if let Some(why) = self.note_refused(&flag) {
+        if let Some(why) = Self::note_refused(&flag, &ctx.permits) {
             self.signals.error = Some(Some(why));
             return;
         }
@@ -2065,12 +2065,12 @@ impl DiffView {
     }
 
     /// Shift+E on a finding: ask for its fix. Whether the cursor is on one.
-    fn edit_fix(&mut self) -> bool {
+    fn edit_fix(&mut self, permits: &Permits) -> bool {
         let Some((_, flag)) = self.finding_here() else {
             return false;
         };
         let id = (flag.of, flag.id.clone());
-        match self.note_refused(flag) {
+        match Self::note_refused(flag, permits) {
             Some(why) => self.signals.error = Some(Some(why)),
             None => self.signals.edit_finding = Some(id),
         }
@@ -2200,7 +2200,7 @@ impl DiffView {
             return;
         };
         if let Some(flag) = self.note_here().map(|(_, flag)| flag)
-            && let Some(why) = self.note_refused(flag)
+            && let Some(why) = Self::note_refused(flag, &ctx.permits)
         {
             self.signals.error = Some(Some(why));
             return;
@@ -2654,7 +2654,7 @@ impl DiffView {
                 }
             }
             B::EditFix => {
-                self.edit_fix();
+                self.edit_fix(&ctx.permits);
             }
             _ => return false,
         }
@@ -3328,7 +3328,7 @@ impl DiffView {
 
     /// What can be decided of the finding the cursor is on, as its first
     /// row's buttons say it (the footer lists them too); none off one.
-    pub fn finding_buttons(&self) -> Vec<Hint> {
+    pub fn finding_buttons(&self, permits: &Permits) -> Vec<Hint> {
         use ReposButton as B;
         let hint = |button: B| Hint {
             button,
@@ -3393,7 +3393,7 @@ impl DiffView {
             FindingState::Sent | FindingState::Fixed | FindingState::Posted => Vec::new(),
         };
         // What the user can say of a reviewer's finding.
-        let say = (!flag.yours && self.note_refused(flag).is_none()).then(|| {
+        let say = (!flag.yours && Self::note_refused(flag, permits).is_none()).then(|| {
             // With a comment it edits that, in the same place.
             let comment = Some(Hint {
                 label: match (self.has_note(c), flag.unanswered) {
@@ -3433,7 +3433,7 @@ impl DiffView {
     /// The buttons on the diff rows in view, `shown` (by index among
     /// them): writing a comment on the cursor's lines, at the cursor; the
     /// comment being written kept, dropped or deleted, under it.
-    fn row_buttons(&self, shown: &[usize], read_only: bool) -> Vec<(usize, Hint)> {
+    fn row_buttons(&self, shown: &[usize], permits: &Permits) -> Vec<(usize, Hint)> {
         use ReposButton as B;
         let at = |r: usize| shown.iter().position(|&x| x == r);
         let hint = |button: B| Hint {
@@ -3444,7 +3444,7 @@ impl DiffView {
             style: Default::default(),
         };
         // Copying is all a read-only diff offers, on the cursor's line.
-        if read_only {
+        if permits.comment.is_err() {
             let Some(cursor) = self
                 .cursor
                 .as_ref()
@@ -3501,7 +3501,7 @@ impl DiffView {
         // On the user's comment on a finding, what can be done to it.
         if let Some((c, flag)) = self.note_here() {
             let first = self.find_row(&RowKey::Comment(c)).and_then(at);
-            if let (Some(i), None) = (first, self.note_refused(flag)) {
+            if let (Some(i), None) = (first, Self::note_refused(flag, permits)) {
                 let edit = Hint {
                     label: "Edit".into(),
                     ..hint(B::Comment)
@@ -3518,7 +3518,7 @@ impl DiffView {
         // On a finding, what can be decided of it, on its first row.
         if let Some((c, _)) = self.finding_here() {
             if let Some(i) = self.find_row(&RowKey::Comment(c)).and_then(at) {
-                buttons.extend(self.finding_buttons().into_iter().map(|h| (i, h)));
+                buttons.extend(self.finding_buttons(permits).into_iter().map(|h| (i, h)));
             }
             return buttons;
         }
@@ -3540,7 +3540,7 @@ impl DiffView {
                 },
                 ..hint(button)
             };
-            if self.flags_only.is_none() {
+            if permits.own_comment.is_ok() {
                 buttons.push((i, many(B::Comment, "Comment on")));
             }
             buttons.push((i, many(B::CopyLines, "Copy")));
@@ -3927,7 +3927,7 @@ impl DiffView {
             }
             Some(DiffKey::Fix) if self.fix_finding() => {}
             Some(DiffKey::FixCommit) => return Some(Some(self.fix_commit())),
-            Some(DiffKey::Button(B::EditFix)) if self.edit_fix() => {}
+            Some(DiffKey::Button(B::EditFix)) if self.edit_fix(&ctx.permits) => {}
             // The arrows fold the file, off a line (`caret_key` moved on
             // one).
             None if plain && matches!(unpad(sym), Keysym::Left | Keysym::Right) => {
@@ -4082,7 +4082,7 @@ impl DiffView {
             None => self.found_on(r),
         };
         let mut found: Vec<_> = shown.iter().map(|&r| found_on(r)).collect();
-        let mut row_buttons = self.row_buttons(&shown, ctx.permits.comment.is_err());
+        let mut row_buttons = self.row_buttons(&shown, &ctx.permits);
         let line_h = crate::chrome::repos_detail_line(ctx.density);
         let pin = |h| self.diff_pin(h, page, line_h);
         let (pin, stuck) = sticky.map_or((0.0, false), pin);
@@ -4420,7 +4420,9 @@ impl DiffView {
                         && (self.review.comments.get(c)).is_some_and(|comment| {
                             match comment.flag.as_ref() {
                                 None => true,
-                                Some(flag) => flag.note && self.note_refused(flag).is_none(),
+                                Some(flag) => {
+                                    flag.note && Self::note_refused(flag, &ctx.permits).is_none()
+                                }
                             }
                         })
                     {

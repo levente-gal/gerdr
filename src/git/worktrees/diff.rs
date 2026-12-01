@@ -1174,11 +1174,38 @@ impl WorktreeDiff {
     /// refused with the words saying why. The diff's keys, its clicks, the
     /// footer and F1 all go by it.
     pub(crate) fn permits(&self) -> Permits {
+        use crate::features::stages::plan_doc::FLAGS_ONLY;
+        use diff_view::{NOTES_CLOSED, SUGGESTION_NOTES_CLOSED};
+        // Where items are flagged, their review says whether the notes on
+        // them change, and whether the user's own comments go beside them.
+        let base = self.kind_permits();
+        match &self.kind {
+            Kind::Feature(fe) => Permits {
+                notes: match fe.role() {
+                    Role::Deciding => Ok(()),
+                    _ => Err(NOTES_CLOSED),
+                },
+                ..base
+            },
+            Kind::Doc(doc) => match &doc.suggestions {
+                Some(of) => Permits {
+                    notes: of.frozen.map_or(Ok(()), |_| Err(SUGGESTION_NOTES_CLOSED)),
+                    own_comment: Err(FLAGS_ONLY),
+                    ..base
+                },
+                None => base,
+            },
+            _ => base,
+        }
+    }
+
+    /// What its kind permits of edits, restores, comments and Zed.
+    fn kind_permits(&self) -> Permits {
         let only = |why: &'static str| Permits {
             edit: Err(why),
             restore: Err(why),
             comment: Err(why),
-            open: Ok(()),
+            ..Permits::ALL
         };
         match &self.kind {
             Kind::Worktree => Permits::ALL,
@@ -1213,8 +1240,8 @@ impl WorktreeDiff {
                 Permits {
                     edit: doc.locked.map_or(Ok(()), Err),
                     restore: Err(DOC_NO_RESTORE),
-                    comment: Ok(()),
                     open,
+                    ..Permits::ALL
                 }
             }
         }
@@ -1889,7 +1916,8 @@ impl WorktreeDiff {
         let flagged = self.suggestions();
         // On the plan, comments go on the suggestions alone.
         let on_flag = self.diff.on_finding();
-        if self.permits().comment.is_ok() && (flagged.is_none() || on_flag) {
+        let permits = self.permits();
+        if permits.comment.is_ok() && (permits.own_comment.is_ok() || on_flag) {
             buttons.push(B::Comment);
         }
         buttons.push(B::CopyLines);
@@ -2000,7 +2028,7 @@ impl WorktreeDiff {
             .collect();
         // On a finding or suggestion, what its buttons decide, by their
         // words ("f accept", "Del reject…"), after the comment's hint.
-        let decide = (self.diff.finding_buttons().into_iter())
+        let decide = (self.diff.finding_buttons(&self.permits()).into_iter())
             .filter(|h| h.button != B::Comment)
             .map(|h| Hint {
                 label: h.label.to_lowercase(),
@@ -4721,15 +4749,33 @@ pub(crate) mod tests {
             edit: Err(why),
             restore: Err(why),
             comment: Err(why),
-            open: Ok(()),
+            ..Permits::ALL
         };
-        let feature = |seen: bool| {
+        use crate::features::stages::plan_doc::{FLAGS_ONLY, SuggestionsOf};
+        use diff_view::{NOTES_CLOSED, SUGGESTION_NOTES_CLOSED};
+        let at = |stage: Stage, seen: bool| {
             let fe = FeatureOf {
-                stage: Some(Stage::CodeReview),
+                stage: Some(stage),
                 seen,
+                ready: true,
                 ..FeatureOf::default()
             };
             WorktreeDiff::of_feature(fe, PathBuf::from("/w"), 0, Review::default())
+        };
+        let feature = |seen: bool| at(Stage::CodeReview, seen);
+        // The plan with Plan review's suggestions on it, decided or frozen.
+        let plan = |frozen: Option<&'static str>| {
+            let mut wd = doc();
+            wd.doc_mut().unwrap().suggestions = Some(SuggestionsOf {
+                frozen,
+                ..SuggestionsOf::default()
+            });
+            wd
+        };
+        let with_plan = Permits {
+            restore: Err(DOC_NO_RESTORE),
+            own_comment: Err(FLAGS_ONLY),
+            ..Permits::ALL
         };
         let writing = "The agent is still writing the file";
         let mut locked = doc();
@@ -4752,8 +4798,7 @@ pub(crate) mod tests {
                 Permits {
                     edit: Err(writing),
                     restore: Err(DOC_NO_RESTORE),
-                    comment: ok,
-                    open: ok,
+                    ..Permits::ALL
                 },
             ),
             (
@@ -4768,8 +4813,8 @@ pub(crate) mod tests {
                 Permits {
                     edit: Err(CHAT_PLAN_READ_ONLY),
                     restore: Err(DOC_NO_RESTORE),
-                    comment: ok,
                     open: Err(CHAT_PLAN_READ_ONLY),
+                    ..Permits::ALL
                 },
             ),
             (
@@ -4777,10 +4822,35 @@ pub(crate) mod tests {
                 feature(false),
                 Permits {
                     comment: ok,
+                    notes: Err(NOTES_CLOSED),
                     ..only(FEATURE_READ_ONLY)
                 },
             ),
-            ("feature written elsewhere", feature(true), only(elsewhere)),
+            (
+                "feature's findings to decide",
+                at(Stage::AiReview, false),
+                Permits {
+                    comment: ok,
+                    ..only(FEATURE_READ_ONLY)
+                },
+            ),
+            (
+                "feature written elsewhere",
+                feature(true),
+                Permits {
+                    notes: Err(NOTES_CLOSED),
+                    ..only(elsewhere)
+                },
+            ),
+            ("plan's suggestions to decide", plan(None), with_plan),
+            (
+                "plan's suggestions frozen",
+                plan(Some(writing)),
+                Permits {
+                    notes: Err(SUGGESTION_NOTES_CLOSED),
+                    ..with_plan
+                },
+            ),
         ];
         for (name, wd, permits) in kinds {
             assert_eq!(wd.permits(), permits, "{name}");
@@ -4794,7 +4864,9 @@ pub(crate) mod tests {
             let restores = permits.restore.is_ok();
             assert_eq!(says("restore the change"), restores, "{name}: restores");
             let comments = permits.comment.is_ok();
-            assert_eq!(says("comment on the lines"), comments, "{name}: comments");
+            // On the plan, the line says comments go on the suggestions.
+            let comment = says("comment on the lines") || says("comment on the suggestion");
+            assert_eq!(comment, comments, "{name}: comments");
             assert_eq!(says("in a comment, save it"), comments, "{name}: saves");
         }
     }
