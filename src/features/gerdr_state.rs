@@ -475,7 +475,7 @@ impl Gerdr {
                 }
                 // Dropped when the dialog it was for closed: a new one
                 // looks again.
-                if let Some(dialog) = self.features.dialog.as_mut()
+                if let Some(dialog) = self.ui.overlays.new_feature.as_mut()
                     && dialog.serial == serial
                 {
                     if let Some(from) = from {
@@ -519,7 +519,7 @@ impl Gerdr {
                     tracing::warn!("finding the repositories of project {project}: {why}");
                 }
                 // Dropped when the dialog it was for closed, as above.
-                if let Some(dialog) = self.features.dialog.as_mut()
+                if let Some(dialog) = self.ui.overlays.new_feature.as_mut()
                     && dialog.serial == serial
                 {
                     dialog.found_other(&project, result);
@@ -535,7 +535,7 @@ impl Gerdr {
                     tracing::warn!("listing the branches of {}: {why}", repo.1);
                 }
                 // Dropped when the dialog it was for closed, as above.
-                if let Some(dialog) = self.features.dialog.as_mut()
+                if let Some(dialog) = self.ui.overlays.new_feature.as_mut()
                     && dialog.serial == serial
                 {
                     dialog.base_branches(&repo, result);
@@ -550,7 +550,7 @@ impl Gerdr {
                     tracing::warn!("listing the pull requests of {}: {why}", repo.1);
                 }
                 // Dropped when the dialog it was for closed, as above.
-                if let Some(dialog) = self.features.dialog.as_mut()
+                if let Some(dialog) = self.ui.overlays.new_feature.as_mut()
                     && dialog.serial == serial
                 {
                     dialog.pulls_listed(&repo, result);
@@ -576,7 +576,7 @@ impl Gerdr {
                     tracing::warn!("asking origin for the default of {}: {why}", repo.1);
                     None
                 });
-                if let Some(dialog) = self.features.dialog.as_mut()
+                if let Some(dialog) = self.ui.overlays.new_feature.as_mut()
                     && dialog.serial == serial
                     && let Some(branch) = branch
                 {

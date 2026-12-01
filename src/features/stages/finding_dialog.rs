@@ -357,15 +357,26 @@ impl FindingDialog {
     }
 }
 
-impl crate::features::Features {
-    /// The dialog's focused field, for pastes.
+impl crate::state::Overlays {
+    /// The finding dialog's focused field, for pastes.
     pub(crate) fn finding_dialog_field_mut(&mut self) -> Option<&mut TextField> {
-        let dialog = self.finding_dialog.as_mut()?;
+        let dialog = self.finding.as_mut()?;
         dialog.fields.get_mut(dialog.focus)
     }
 
     pub fn finding_dialog_view(&self) -> Option<FindingDialogView> {
-        self.finding_dialog.as_ref().map(FindingDialog::view)
+        self.finding.as_ref().map(FindingDialog::view)
+    }
+
+    pub(crate) fn new_feature_view(
+        &self,
+        projects: &crate::projects::Store,
+    ) -> Option<crate::features::NewFeatureView> {
+        let dialog = self.new_feature.as_ref()?;
+        let project = projects
+            .project(&dialog.project)
+            .map_or_else(|| dialog.project.clone(), |p| p.name.clone());
+        Some(crate::features::new_feature_view(dialog, project))
     }
 }
 
@@ -385,7 +396,7 @@ impl Gerdr {
         marks_fix: bool,
     ) {
         let key = (project.to_owned(), slug.to_owned(), ask, of, id.to_owned());
-        let shown = (self.features.finding_drafts.get(&key))
+        let shown = (self.ui.overlays.finding_drafts.get(&key))
             .filter(|draft| draft.len() == from.len())
             .unwrap_or(&from);
         let fields = shown
@@ -394,7 +405,7 @@ impl Gerdr {
             .collect();
         self.ui.overlays.context_menu = None;
         self.stop_key_repeat();
-        self.features.finding_dialog = Some(FindingDialog {
+        self.ui.overlays.finding = Some(FindingDialog {
             project: project.to_owned(),
             slug: slug.to_owned(),
             ask,
@@ -411,7 +422,7 @@ impl Gerdr {
             heading: None,
             squash: None,
             shot: None,
-            pick: self.features.pick_drafts.get(&key).cloned(),
+            pick: self.ui.overlays.pick_drafts.get(&key).cloned(),
         });
         // It takes the pointer from the client under it.
         self.refresh_pointer_focus();
@@ -563,7 +574,7 @@ impl Gerdr {
             from,
             false,
         );
-        if let Some(dialog) = self.features.finding_dialog.as_mut() {
+        if let Some(dialog) = self.ui.overlays.finding.as_mut() {
             dialog.note = Some(c.clone());
         }
     }
@@ -612,7 +623,7 @@ impl Gerdr {
         );
         let shot = (stage == Some(Stage::ManualTest) && self.strip_shows(project, slug))
             .then_some(self.criteria_strip.shot_too);
-        if let Some(dialog) = self.features.finding_dialog.as_mut() {
+        if let Some(dialog) = self.ui.overlays.finding.as_mut() {
             // A selection is of Manual test's app: kept for it, it waits there
             // while a comment at another stage is written (they share a key).
             match stage == Some(Stage::ManualTest) {
@@ -656,7 +667,7 @@ impl Gerdr {
         let of = ItemOf::Finding;
         let from = vec![message];
         self.open_finding_dialog(project, slug, Ask::Squash, of, id, about, from, false);
-        if let Some(dialog) = self.features.finding_dialog.as_mut() {
+        if let Some(dialog) = self.ui.overlays.finding.as_mut() {
             dialog.heading = Some(heading);
             dialog.squash = Some(squash);
             // The caret at the subject's end: the field shows from the top.
@@ -683,7 +694,7 @@ impl Gerdr {
             ItemOf::Finding,
             id.to_owned(),
         );
-        self.features.finding_drafts.insert(key, vec![message]);
+        self.ui.overlays.finding_drafts.insert(key, vec![message]);
     }
 
     /// A key while the dialog has the keyboard.
@@ -694,8 +705,8 @@ impl Gerdr {
         typed: Keysym,
     ) -> Option<FindingDialogOutcome> {
         let size = self.output_size();
-        self.features
-            .finding_dialog
+        self.ui.overlays
+            .finding
             .as_mut()?
             .key(mods, sym, typed, size)
     }
@@ -703,7 +714,7 @@ impl Gerdr {
     /// Do what the dialog asked: close it keeping what was typed, or save
     /// it and close.
     pub fn apply_finding_dialog(&mut self, outcome: FindingDialogOutcome) {
-        let Some(mut dialog) = self.features.finding_dialog.take() else {
+        let Some(mut dialog) = self.ui.overlays.finding.take() else {
             return;
         };
         let (key, texts) = (dialog.draft_key(), dialog.texts());
@@ -711,24 +722,24 @@ impl Gerdr {
         self.refresh_pointer_focus();
         // A kept one the dialog didn't show stays kept.
         if pick.is_some() {
-            self.features.pick_drafts.remove(&key);
+            self.ui.overlays.pick_drafts.remove(&key);
         }
         if outcome == FindingDialogOutcome::Cancel {
             if texts == dialog.from && pick.is_none() {
-                self.features.finding_drafts.remove(&key);
+                self.ui.overlays.finding_drafts.remove(&key);
             } else {
                 if let Some(pick) = pick {
-                    self.features.pick_drafts.insert(key.clone(), pick);
+                    self.ui.overlays.pick_drafts.insert(key.clone(), pick);
                 }
-                self.features.finding_drafts.insert(key, texts);
+                self.ui.overlays.finding_drafts.insert(key, texts);
             }
             return;
         }
         if outcome == FindingDialogOutcome::Discard {
-            self.features.finding_drafts.remove(&key);
+            self.ui.overlays.finding_drafts.remove(&key);
             return;
         }
-        self.features.finding_drafts.remove(&key);
+        self.ui.overlays.finding_drafts.remove(&key);
         let (project, slug, id) = (&dialog.project, &dialog.slug, &dialog.id);
         let first = texts.first().map_or("", String::as_str).to_owned();
         let first = first.as_str();
@@ -795,9 +806,9 @@ impl Gerdr {
         // Not taken: what was typed waits for the next opening.
         if !kept {
             if let Some(pick) = pick {
-                self.features.pick_drafts.insert(key.clone(), pick);
+                self.ui.overlays.pick_drafts.insert(key.clone(), pick);
             }
-            self.features.finding_drafts.insert(key, texts);
+            self.ui.overlays.finding_drafts.insert(key, texts);
         }
     }
 
@@ -806,11 +817,11 @@ impl Gerdr {
         let Some(layout) = self.finding_dialog_drawn().cloned() else {
             return;
         };
-        let Some(view) = self.features.finding_dialog_view() else {
+        let Some(view) = self.ui.overlays.finding_dialog_view() else {
             return;
         };
         let shift = self.keyboard().modifier_state().shift;
-        let Some(dialog) = self.features.finding_dialog.as_mut() else {
+        let Some(dialog) = self.ui.overlays.finding.as_mut() else {
             return;
         };
         let outcome = match layout.hit(pos) {
@@ -847,7 +858,7 @@ impl Gerdr {
     /// shown (held past them, `finding_dialog_past` scrolls).
     pub fn finding_dialog_drag(&mut self, pos: Point<f64, Logical>) {
         let (Some(view), Some(layout)) = (
-            self.features.finding_dialog_view(),
+            self.ui.overlays.finding_dialog_view(),
             self.finding_dialog_drawn().cloned(),
         ) else {
             self.ui.mouse.end(crate::ui::pointer::Grab::is_field);
@@ -855,7 +866,7 @@ impl Gerdr {
         };
         let i = view.focus;
         if let Some(at) = chrome::finding_field_at(&view, i, &layout, pos)
-            && let Some(field) = self.features.finding_dialog_field_mut()
+            && let Some(field) = self.ui.overlays.finding_dialog_field_mut()
         {
             field.drag_to(at);
         }
@@ -865,7 +876,7 @@ impl Gerdr {
     /// with the keyboard, in logical pixels: above them negative.
     pub fn finding_dialog_edge(&self, pos: Point<f64, Logical>) -> f64 {
         let (Some(view), Some(layout)) = (
-            self.features.finding_dialog_view(),
+            self.ui.overlays.finding_dialog_view(),
             self.finding_dialog_drawn(),
         ) else {
             return 0.0;
@@ -877,13 +888,13 @@ impl Gerdr {
     /// the selection goes `by` rows on (up negative), at the pointer's x.
     pub fn finding_dialog_past(&mut self, by: i64) {
         let (Some(view), Some(layout)) = (
-            self.features.finding_dialog_view(),
+            self.ui.overlays.finding_dialog_view(),
             self.finding_dialog_drawn(),
         ) else {
             return;
         };
         let at = chrome::finding_field_past(&view, view.focus, layout, by, self.ui.mouse.pos.x);
-        if let (Some(at), Some(field)) = (at, self.features.finding_dialog_field_mut()) {
+        if let (Some(at), Some(field)) = (at, self.ui.overlays.finding_dialog_field_mut()) {
             field.drag_to(at);
         }
     }
@@ -891,11 +902,11 @@ impl Gerdr {
     /// Keep where each field's view starts as drawn, for the next frame
     /// (see `Line::scroll`).
     pub fn finding_dialog_keep_scroll(&mut self) {
-        let Some(view) = self.features.finding_dialog_view() else {
+        let Some(view) = self.ui.overlays.finding_dialog_view() else {
             return;
         };
         let size = self.output_size();
-        let Some(dialog) = self.features.finding_dialog.as_mut() else {
+        let Some(dialog) = self.ui.overlays.finding.as_mut() else {
             return;
         };
         for (i, field) in dialog.fields.iter_mut().enumerate() {
@@ -910,7 +921,7 @@ impl Gerdr {
         let hit = self
             .finding_dialog_drawn()
             .and_then(|layout| layout.hit(pos));
-        if let Some(dialog) = self.features.finding_dialog.as_mut() {
+        if let Some(dialog) = self.ui.overlays.finding.as_mut() {
             dialog.hover = hit;
         }
     }
@@ -918,17 +929,17 @@ impl Gerdr {
     /// The finding dialog as the last frame drew it, while it is open.
     fn finding_dialog_drawn(&self) -> Option<&chrome::FindingDialogLayout> {
         let drawn = self.chrome.drawn().finding_dialog.as_ref();
-        drawn.filter(|_| self.features.finding_dialog.is_some())
+        drawn.filter(|_| self.ui.overlays.finding.is_some())
     }
 
-    /// See `Features::finding_dialog_field_mut`.
+    /// See `Overlays::finding_dialog_field_mut`.
     pub(crate) fn finding_dialog_field_mut(&mut self) -> Option<&mut TextField> {
-        self.features.finding_dialog_field_mut()
+        self.ui.overlays.finding_dialog_field_mut()
     }
 
-    /// See `Features::finding_dialog_view`.
+    /// See `Overlays::finding_dialog_view`.
     pub fn finding_dialog_view(&self) -> Option<FindingDialogView> {
-        self.features.finding_dialog_view()
+        self.ui.overlays.finding_dialog_view()
     }
 }
 
@@ -940,8 +951,8 @@ impl crate::overlay::Popup for FindingPopup {
         crate::overlay::Facts::dialog("the finding dialog", true)
     }
 
-    fn is_open(&self, g: &crate::Gerdr) -> bool {
-        g.features.finding_dialog.is_some()
+    fn open_in(&self, ui: &crate::ui::Ui) -> Option<bool> {
+        Some(ui.overlays.finding.is_some())
     }
 
     fn panel(&self, g: &Gerdr) -> Option<chrome::Rect> {
@@ -1010,7 +1021,7 @@ impl crate::overlay::OwnField for FindingField {
         let Some((i, (first, caret))) = chrome::finding_field_wheel(&view, &layout, pos, by) else {
             return false;
         };
-        let dialog = g.features.finding_dialog.as_mut();
+        let dialog = g.ui.overlays.finding.as_mut();
         if let Some(field) = dialog.and_then(|dialog| dialog.fields.get_mut(i)) {
             let extend = !field.line().selection().is_empty();
             field.move_to(caret, extend);
@@ -1247,15 +1258,16 @@ mod tests {
     }
 
     #[test]
-    fn features_show_the_finding_dialog_and_its_focused_field() {
-        let mut features = crate::features::Features::default();
-        assert!(features.finding_dialog_view().is_none());
-        assert!(features.finding_dialog_field_mut().is_none());
+    fn overlays_show_the_finding_dialog_and_its_focused_field() {
+        let mut overlays = crate::state::Overlays::default();
+        assert!(overlays.finding_dialog_view().is_none());
+        assert!(overlays.finding_dialog_field_mut().is_none());
+        assert!(overlays.new_feature_view(&crate::projects::Store::default()).is_none());
         let mut open = dialog(Ask::Edit, &["one", "two"]);
         open.focus = 1;
-        features.finding_dialog = Some(open);
-        assert!(features.finding_dialog_view().is_some());
-        let field = features.finding_dialog_field_mut().unwrap();
+        overlays.finding = Some(open);
+        assert!(overlays.finding_dialog_view().is_some());
+        let field = overlays.finding_dialog_field_mut().unwrap();
         assert_eq!(field.line().as_str(), "two");
     }
 }

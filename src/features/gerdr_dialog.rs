@@ -36,7 +36,7 @@ impl Gerdr {
             Some(f.root.clone()),
             Some((String::new(), String::new(), 0)),
         );
-        let Some(dialog) = self.features.dialog.as_mut() else {
+        let Some(dialog) = self.ui.overlays.new_feature.as_mut() else {
             return;
         };
         dialog.edit(&f);
@@ -71,8 +71,8 @@ impl Gerdr {
         let Some(from) = from else {
             return self.show_warning(format!("Add a workspace with a folder to {what}"));
         };
-        self.features.serial += 1;
-        let serial = self.features.serial;
+        self.ui.overlays.dialog_serial += 1;
+        let serial = self.ui.overlays.dialog_serial;
         self.ui.overlays.context_menu = None;
         self.stop_key_repeat();
         let mut dialog = NewFeatureDialog::new(id.clone(), serial, from.clone());
@@ -89,7 +89,7 @@ impl Gerdr {
                 ..Reviewing::default()
             }
         });
-        self.features.dialog = Some(dialog);
+        self.ui.overlays.new_feature = Some(dialog);
         self.find_home_root(&id, from, serial);
         // It takes the pointer from the client under it.
         self.refresh_pointer_focus();
@@ -100,7 +100,7 @@ impl Gerdr {
     /// Discover once created.
     pub(crate) fn open_seeded(&mut self, from: Option<PathBuf>, title: &str, seed: Seed) {
         self.open_dialog(from, None);
-        if let Some(dialog) = self.features.dialog.as_mut() {
+        if let Some(dialog) = self.ui.overlays.new_feature.as_mut() {
             dialog.title.set(title);
             dialog.seed = Some(seed);
         }
@@ -287,7 +287,7 @@ impl Gerdr {
     /// find each one's root off the thread (checklist D3), as the home
     /// one's is: from its first workspace's folder.
     fn find_others(&mut self) {
-        let Some(dialog) = self.features.dialog.as_ref() else {
+        let Some(dialog) = self.ui.overlays.new_feature.as_ref() else {
             return;
         };
         if (!dialog.picking && dialog.link_first.is_empty()) || !dialog.others.is_empty() {
@@ -321,7 +321,7 @@ impl Gerdr {
                 touched: Vec::new(),
             });
         }
-        if let Some(dialog) = self.features.dialog.as_mut() {
+        if let Some(dialog) = self.ui.overlays.new_feature.as_mut() {
             dialog.others = others;
             dialog.link_first.clear();
         }
@@ -341,7 +341,7 @@ impl Gerdr {
     /// network does, so the branches come first, and the row says which it
     /// has meanwhile.
     pub(super) fn find_bases(&mut self) {
-        let Some(dialog) = self.features.dialog.as_mut() else {
+        let Some(dialog) = self.ui.overlays.new_feature.as_mut() else {
             return;
         };
         if dialog.review.is_some() {
@@ -376,7 +376,7 @@ impl Gerdr {
     /// List off the thread (checklist D3) the open pull requests of the
     /// review dialog's repositories not listed yet.
     fn find_pulls(&mut self) {
-        let Some(dialog) = self.features.dialog.as_mut() else {
+        let Some(dialog) = self.ui.overlays.new_feature.as_mut() else {
             return;
         };
         let serial = dialog.serial;
@@ -394,7 +394,7 @@ impl Gerdr {
     /// How many repositories the dialog shows at once (laid out: keys and
     /// the wheel decide the next frame's rows with it).
     fn new_feature_fit(&self) -> usize {
-        let Some(dialog) = &self.features.dialog else {
+        let Some(dialog) = &self.ui.overlays.new_feature else {
             return 1;
         };
         dialog.layout(self.output_size()).rows.len()
@@ -408,7 +408,7 @@ impl Gerdr {
         typed: Keysym,
     ) -> Option<DialogOutcome> {
         let fit = self.new_feature_fit();
-        let outcome = self.features.dialog.as_mut()?.key(mods, sym, typed, fit);
+        let outcome = self.ui.overlays.new_feature.as_mut()?.key(mods, sym, typed, fit);
         self.find_others();
         self.find_bases();
         outcome
@@ -417,7 +417,7 @@ impl Gerdr {
     /// Do what the new feature dialog asked: create the feature off the
     /// thread, shown in the tasks panel meanwhile.
     pub fn apply_new_feature(&mut self, outcome: DialogOutcome) {
-        let Some(dialog) = self.features.dialog.take() else {
+        let Some(dialog) = self.ui.overlays.new_feature.take() else {
             return;
         };
         // Gone, what is under the pointer gets it back.
@@ -686,7 +686,7 @@ impl Gerdr {
         let Some(layout) = self.new_feature_drawn().cloned() else {
             return;
         };
-        let Some(dialog) = self.features.dialog.as_mut() else {
+        let Some(dialog) = self.ui.overlays.new_feature.as_mut() else {
             return;
         };
         let (outcome, picked) = dialog.click(dialog.hit(&layout, pos));
@@ -703,7 +703,7 @@ impl Gerdr {
     /// chip offers its agent's name.
     pub fn new_feature_hover(&mut self, pos: Point<f64, Logical>) -> Option<Tooltip> {
         let layout = self.new_feature_drawn()?.clone();
-        let dialog = self.features.dialog.as_mut()?;
+        let dialog = self.ui.overlays.new_feature.as_mut()?;
         dialog.hover = dialog.hit(&layout, pos);
         let (Some(NewFeatureHit::Reviewer(i)), None) = (dialog.hover, &dialog.choosing) else {
             return None;
@@ -716,7 +716,7 @@ impl Gerdr {
     /// Scroll the dialog's repositories `by` rows.
     pub fn new_feature_scroll(&mut self, by: isize) {
         let fit = self.new_feature_fit();
-        if let Some(dialog) = self.features.dialog.as_mut() {
+        if let Some(dialog) = self.ui.overlays.new_feature.as_mut() {
             let most = dialog.repos().saturating_sub(fit.max(1));
             dialog.top = dialog.top.saturating_add_signed(by).min(most);
         }
@@ -725,11 +725,11 @@ impl Gerdr {
     /// The new feature dialog as the last frame drew it, while it is open.
     fn new_feature_drawn(&self) -> Option<&chrome::NewFeatureLayout> {
         let drawn = self.chrome.drawn().new_feature.as_ref();
-        drawn.filter(|_| self.features.dialog.is_some())
+        drawn.filter(|_| self.ui.overlays.new_feature.is_some())
     }
 
     pub fn new_feature_view(&self) -> Option<NewFeatureView> {
-        self.features.new_feature_view(&self.projects)
+        self.ui.overlays.new_feature_view(&self.projects)
     }
 }
 
@@ -741,8 +741,8 @@ impl crate::overlay::Popup for NewFeaturePopup {
         crate::overlay::Facts::dialog("the new feature dialog", true)
     }
 
-    fn is_open(&self, g: &crate::Gerdr) -> bool {
-        g.features.dialog.is_some()
+    fn open_in(&self, ui: &crate::ui::Ui) -> Option<bool> {
+        Some(ui.overlays.new_feature.is_some())
     }
 
     fn panel(&self, g: &Gerdr) -> Option<chrome::Rect> {
@@ -798,6 +798,6 @@ impl crate::overlay::Popup for NewFeaturePopup {
     }
 
     fn field_mut<'g>(&self, g: &'g mut Gerdr) -> Option<&'g mut TextField> {
-        Some(g.features.dialog.as_mut()?.field_mut())
+        Some(g.ui.overlays.new_feature.as_mut()?.field_mut())
     }
 }

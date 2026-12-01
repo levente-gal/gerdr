@@ -172,6 +172,26 @@ pub struct Overlays {
     /// The connect a machine dialog, while it is open, and what was typed
     /// in it when it closed.
     pub connect: machines::ConnectDialog,
+    /// The new feature dialog, while it is open.
+    pub new_feature: Option<crate::features::NewFeatureDialog>,
+    /// The serial of the last new feature or commands dialog opened: what
+    /// is found for an older one is dropped.
+    pub(crate) dialog_serial: u64,
+    /// The project commands dialog, while it is open.
+    pub commands: Option<projects::commands::CommandsDialog>,
+    /// What was typed in it and not saved, for its next opening.
+    pub commands_drafts:
+        std::collections::BTreeMap<projects::commands::CommandsScope, projects::commands::CommandsDraft>,
+    /// The dialog asking for a finding's text (see `finding_dialog`).
+    pub finding: Option<crate::features::stages::finding_dialog::FindingDialog>,
+    /// What was typed in it and left, for its next opening on the same.
+    pub finding_drafts: crate::features::stages::finding_dialog::Drafts,
+    /// The areas of the app's page selected for a comment that a draft
+    /// kept, by its draft's key (see `FindingDialog::pick`).
+    pub(crate) pick_drafts: HashMap<
+        crate::features::stages::finding_dialog::DraftKey,
+        Box<crate::features::stages::criteria_strip::Pick>,
+    >,
     /// The checkout dialog, while it is open.
     pub checkout: Option<git::worktrees::checkout::CheckoutDialog>,
     /// The confirm dialog, while it is open.
