@@ -102,15 +102,31 @@ impl Gerdr {
         (self.seat.get_pointer()).expect("the seat gets its pointer at startup")
     }
 
+    /// Where the focused terminal pane's foreground program is, as herdr
+    /// last said.
+    fn focused_pane_dir(&self) -> Option<std::path::PathBuf> {
+        let tab = self.tab()?;
+        let id = tab.focused_id()?;
+        let pane = tab.panes.iter().find(|p| p.id == id)?;
+        let state = self.session.pane_state(&pane.herdr.as_ref()?.pane_id)?;
+        state.foreground_cwd.clone().or_else(|| state.cwd.clone())
+    }
+
     pub fn process_input_event<I: InputBackend>(&mut self, event: InputEvent<I>) {
         self.notices.last_input = Some(Instant::now());
-        // A key or a click may change the shown workspace's files.
+        // A key or a click may change the shown workspace's files, and those
+        // of the repository its focused pane is in (`cd ../other`).
         if matches!(
             event,
             InputEvent::Keyboard { .. } | InputEvent::PointerButton { .. }
-        ) && let Some(dir) = self.workspace().map(|ws| ws.dir.clone())
-        {
-            self.git.busy(&dir, Instant::now());
+        ) {
+            let now = Instant::now();
+            if let Some(dir) = self.workspace().map(|ws| ws.dir.clone()) {
+                self.git.busy(&dir, now);
+            }
+            if let Some(dir) = self.focused_pane_dir() {
+                self.git.busy(&dir, now);
+            }
         }
         match event {
             InputEvent::Keyboard { event, .. } => {
