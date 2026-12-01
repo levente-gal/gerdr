@@ -771,6 +771,9 @@ impl Gerdr {
                 };
                 viewer.clicks = Some((now, pos, count));
                 viewer.press(row, col, extend, count);
+                self.ui.mouse.grab = Some(crate::ui::pointer::Grab::Text(
+                    crate::ui::pointer::Owner::Scrollback,
+                ));
                 if !extend {
                     viewer.caret_to(row, under);
                 }

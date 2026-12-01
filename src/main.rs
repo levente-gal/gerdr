@@ -244,12 +244,6 @@ pub struct Chats {
     /// takes for idle (Cursor's questions, its plan's and its trust's
     /// menus): they count as waiting (`mark_agent_statuses`).
     pub screen_waits: HashSet<String>,
-    /// The pane whose list's scrollbar is held.
-    pub bar_drag: Option<String>,
-    /// The pane whose words a held press selects, and since when it is
-    /// held past the list's top or bottom (`ui::scrolling::edge_steps`).
-    pub text_drag: Option<String>,
-    pub text_edge: Option<(Instant, f64)>,
     /// What the agents say live, and the asks waiting (`chat::live`).
     pub live: chat::live::Hub,
     /// When each agent's turn began, by pane: for the chats' and the

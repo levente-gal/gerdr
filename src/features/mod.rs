@@ -1249,8 +1249,6 @@ pub struct FeaturePanel {
     pub search: Option<crate::features::stages::manual_test::Search>,
     /// The text selected on the page with the pointer.
     pub pick: Option<chrome::TextPick>,
-    /// The pointer holds a press selecting text on the page.
-    pub picking: bool,
     /// What the selection on the page goes by (chars, or the words or
     /// lines a double or triple click took) and the span its press took,
     /// which it keeps whichever way it is dragged or Shift+clicked on.
@@ -1258,9 +1256,6 @@ pub struct FeaturePanel {
         crate::panes::scrollback::Grain,
         (chrome::TextSpot, chrome::TextSpot),
     )>,
-    /// A press selecting the page's text held past its top or bottom:
-    /// when the page last went on by it (see `scrolling::edge_steps`).
-    pub pick_edge: Option<(std::time::Instant, f64)>,
 }
 
 /// What follows shipping, as the Ship page ticks it.

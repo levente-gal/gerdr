@@ -56,7 +56,7 @@ use crate::{
     ui::text_field::{self, TextField},
     ui::{
         keys,
-        pointer::{self, Grab},
+        pointer::{self, Grab, Owner},
     },
 };
 
@@ -272,7 +272,6 @@ impl Gerdr {
         let at = self.pointer().current_location();
         let effects = if state == ButtonState::Released {
             let input = pointer::ReleaseInput {
-                chat_bar_drag: self.chats.bar_drag.is_some(),
                 grabbing: self.grabbing_overlay().is_some(),
                 client_grabbed: self.pointer().is_grabbed(),
             };
@@ -400,13 +399,7 @@ impl Gerdr {
                     pointer.button(self, &event);
                     pointer.frame(self);
                 }
-                E::ReleaseTexts => {
-                    self.ui.overlays.scrollback_release();
-                    self.release_page_text();
-                    self.chat_text_release();
-                }
                 E::End(grab) => self.end_grab(grab),
-                E::EndChatBarDrag => self.chats.bar_drag = None,
                 E::RefreshFocus => self.refresh_pointer_focus(),
             }
         }
@@ -430,7 +423,14 @@ impl Gerdr {
                 }
                 self.refresh_pointer_focus();
             }
-            Grab::Thumb(_) | Grab::Field(_) | Grab::DiffRows(_) | Grab::DiffEditor(_) => {}
+            Grab::Text(Owner::Scrollback) => self.ui.overlays.scrollback_release(),
+            Grab::Text(Owner::PageText(_)) => self.release_page_text(),
+            Grab::Text(Owner::Chat(pane_id, _)) => self.chat_text_release(&pane_id),
+            Grab::Thumb(_)
+            | Grab::Field(_)
+            | Grab::DiffRows(_)
+            | Grab::DiffEditor(_)
+            | Grab::ChatBar(_) => {}
         }
     }
 
@@ -637,19 +637,11 @@ impl Gerdr {
             Some(Grab::Field(_)) => self.drag_field(pos),
             Some(Grab::DiffRows(_) | Grab::DiffEditor(_)) => self.repos_drag_rows(pos),
             Some(Grab::Thumb(_)) => self.drag_thumb(pos),
+            Some(Grab::Text(Owner::Scrollback)) => self.scrollback_drag(pos),
+            Some(Grab::Text(Owner::PageText(_))) => self.drag_page_text(pos),
+            Some(Grab::Text(Owner::Chat(..))) => self.chat_text_drag(pos),
+            Some(Grab::ChatBar(_)) => self.chat_drag(pos),
             Some(Grab::ReloadHold(..)) | None => {}
-        }
-        if self.ui.overlays.scrollback_dragging() {
-            self.scrollback_drag(pos);
-        }
-        if self.picking_page_text() {
-            self.drag_page_text(pos);
-        }
-        if self.chats.bar_drag.is_some() {
-            self.chat_drag(pos);
-        }
-        if self.chats.text_drag.is_some() {
-            self.chat_text_drag(pos);
         }
         let (at, regions) = self.hover_at(pos);
         let covered = at.is_some();
@@ -671,7 +663,6 @@ impl Gerdr {
                     || !covered && matches!(self.pane_bar_at(pos), Some((_, BarHit::Label)))
                     || self.on_thumb(pos),
                 region,
-                chat_bar_drag: self.chats.bar_drag.is_some(),
             };
             let icon = pointer::cursor(&self.ui, &input);
             if pointer.current_focus().is_some() || icon != self.ui.mouse.chrome_cursor {

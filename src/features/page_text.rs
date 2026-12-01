@@ -15,6 +15,7 @@ use crate::{
     chrome::{FeatureTabHit, TabArea, TabColumn, TextPick, TextSpot},
     panes::scrollback::Grain,
     ui::key_table::{self, Binding},
+    ui::pointer::{Grab, Owner},
 };
 
 /// What `grain` takes of `text` (the line at `at`) at `at`: the place
@@ -184,21 +185,13 @@ pub(crate) fn paired(hints: Vec<(&'static str, String)>) -> Vec<(String, String)
 }
 
 impl crate::features::Features {
-    /// Whether a press on the page's text is held, selecting.
-    pub(crate) fn picking_page_text(&self) -> bool {
-        self.panel.as_ref().is_some_and(|p| p.picking)
-    }
-
     /// The press selecting the page's text is let go: a click that went
     /// nowhere selects nothing.
     pub(crate) fn release_page_text(&mut self) {
         if let Some(panel) = self.panel.as_mut()
-            && panel.picking
+            && panel.pick.as_ref().is_some_and(|p| p.anchor == p.cursor)
         {
-            (panel.picking, panel.pick_edge) = (false, None);
-            if panel.pick.as_ref().is_some_and(|p| p.anchor == p.cursor) {
-                (panel.pick, panel.pick_by) = (None, None);
-            }
+            (panel.pick, panel.pick_by) = (None, None);
         }
     }
 }
@@ -248,7 +241,6 @@ impl Gerdr {
             return;
         };
         let had = panel.pick.take();
-        (panel.picking, panel.pick_edge) = (false, None);
         let Some((at, text)) = spot else {
             panel.pick_by = None;
             if had.is_some() {
@@ -256,15 +248,10 @@ impl Gerdr {
             }
             return;
         };
-        panel.picking = true;
         let (pick, by) = press_pick(had, panel.pick_by, (at, text), shift, count);
         (panel.pick, panel.pick_by) = (Some(pick), Some(by));
+        self.ui.mouse.grab = Some(Grab::Text(Owner::PageText(None)));
         self.sync_feature_page();
-    }
-
-    /// See `Features::picking_page_text`.
-    pub(crate) fn picking_page_text(&self) -> bool {
-        self.features.picking_page_text()
     }
 
     /// The pointer moved to `pos` holding a press on the page's text: the
@@ -300,9 +287,6 @@ impl Gerdr {
     /// top or bottom scrolls it on that way, moving or not, faster the
     /// further past, and the selection with it. Whether it is past.
     pub(crate) fn page_text_edge_tick(&mut self, now: Instant) -> bool {
-        if !self.features.picking_page_text() {
-            return false;
-        }
         let Some((_, layout)) = self.feature_tab_drawn() else {
             return false;
         };
@@ -320,10 +304,13 @@ impl Gerdr {
                 _ => 0.0,
             }
         });
+        let Some(held) = self.ui.mouse.grab.as_mut().and_then(Grab::edge) else {
+            return false;
+        };
+        let by = crate::ui::scrolling::edge_steps(held, now, edge);
         let Some(panel) = self.features.panel.as_mut() else {
             return false;
         };
-        let by = crate::ui::scrolling::edge_steps(&mut panel.pick_edge, now, edge);
         if by != 0 {
             let scroll = &mut panel.scroll[col];
             let to = (scroll.pos() + (by * i64::from(chrome::body_line())) as f64).clamp(0.0, room);
@@ -340,7 +327,7 @@ impl Gerdr {
     /// workspace, or its file in Zed (`open_linked_file`).
     pub(crate) fn release_page_text(&mut self) {
         let click = (self.features.panel.as_ref())
-            .filter(|p| p.picking && p.pick.as_ref().is_none_or(|k| k.anchor == k.cursor))
+            .filter(|p| p.pick.as_ref().is_none_or(|k| k.anchor == k.cursor))
             .map(|p| (p.project.clone(), p.slug.clone()));
         self.features.release_page_text();
         let Some((project, slug)) = click else {
@@ -581,7 +568,6 @@ mod tests {
     fn features_let_go_of_the_page_text() {
         let mut features = crate::features::Features::default();
         features.release_page_text();
-        assert!(!features.picking_page_text());
         let spot = |ch| TextSpot { line: 0, ch };
         let pick = |cursor| TextPick {
             anchor: spot(0),
@@ -589,19 +575,13 @@ mod tests {
             said: Default::default(),
         };
         features.panel = Some(crate::features::FeaturePanel {
-            picking: true,
             pick: Some(pick(3)),
             ..Default::default()
         });
-        assert!(features.picking_page_text());
         features.release_page_text();
         let panel = features.panel.as_ref().unwrap();
-        assert!(
-            !panel.picking && panel.pick.is_some(),
-            "a drag keeps what it picked"
-        );
+        assert!(panel.pick.is_some(), "a drag keeps what it picked");
         // A click that went nowhere picks nothing.
-        features.panel.as_mut().unwrap().picking = true;
         features.panel.as_mut().unwrap().pick = Some(pick(0));
         features.release_page_text();
         assert!(features.panel.as_ref().unwrap().pick.is_none());
