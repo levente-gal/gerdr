@@ -248,9 +248,7 @@ impl crate::machines::Machines {
 impl Gerdr {
     /// The Add button of that toast: the connect dialog, filled in.
     pub(crate) fn add_machine_from(&mut self, target: String, name: String) {
-        if self.machines.dialog.is_none() {
-            self.machines.draft = Some((target, name));
-        }
+        self.ui.overlays.connect.offer(target, name);
         self.open_machine_dialog();
     }
 }

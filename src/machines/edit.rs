@@ -23,7 +23,9 @@ use crate::{
     chrome::MachinesFocus,
     config::Addresses,
     feature::view,
-    machines::{Failure, Fix, LinkInfo, LinkState, default_name, valid_target},
+    machines::{
+        Failure, Fix, LinkInfo, LinkState, default_name, panel::MachinesPanel, valid_target,
+    },
     projects::Workflow,
     ui::menu::MenuAction,
     ui::text_field::TextField,
@@ -345,19 +347,64 @@ impl crate::machines::Machines {
     }
 }
 
-impl Gerdr {
-    /// The edit form, if it is open on machine `machine`.
-    fn edit_form_mut(&mut self, machine: &str) -> Option<&mut EditForm> {
-        (self.ui.overlays.machines_panel.as_mut()?.edit.as_mut()).filter(|f| f.machine == machine)
+/// What the shell tells the edit form (see `Gerdr::save_edit`).
+impl MachinesPanel {
+    /// Say what is wrong in the form, the keyboard on the field at fault.
+    fn edit_error(&mut self, why: String, field: MachinesFocus) {
+        if let Some(form) = self.edit.as_mut() {
+            form.error = Some(why);
+        }
+        self.focus = field;
     }
 
+    /// The form on machine `machine` is fine as typed.
+    fn edit_ok(&mut self, machine: &str) {
+        if let Some(form) = self.edit.as_mut().filter(|f| f.machine == machine) {
+            form.error = None;
+        }
+    }
+
+    /// The form's new addresses are being tried: the keyboard on its only
+    /// button, Stop.
+    fn edit_trying(&mut self) {
+        if let Some(form) = self.edit.as_mut() {
+            form.failed = None;
+        }
+        self.focus = MachinesFocus::EditButton(0);
+    }
+
+    /// The try stopped: the keyboard back on the first address, as after a
+    /// failed one, the only button it was on gone.
+    fn edit_stopped(&mut self) {
+        if self.edit.is_some() {
+            self.focus = MachinesFocus::EditAddress(0);
+        }
+    }
+
+    /// What a try of machine `machine` ran into at address `at`, in its
+    /// form, the keyboard on that address; false when it isn't open on it.
+    fn edit_failed_at(&mut self, machine: &str, at: String, failure: Failure) -> bool {
+        let Some(form) = self.edit.as_mut().filter(|f| f.machine == machine) else {
+            return false;
+        };
+        let field = form.field_of(&at);
+        form.failed = Some((at, failure));
+        self.focus = MachinesFocus::EditAddress(field);
+        true
+    }
+
+    /// The machine renamed back is on list row `row` now: selected there,
+    /// nothing else changed.
+    fn renamed_back(&mut self, row: usize) {
+        self.selected = row;
+    }
+}
+
+impl Gerdr {
     /// Say what is wrong in the form, the keyboard on the field at fault.
     fn edit_error(&mut self, why: String, field: MachinesFocus) {
         if let Some(panel) = self.ui.overlays.machines_panel.as_mut() {
-            if let Some(form) = panel.edit.as_mut() {
-                form.error = Some(why);
-            }
-            panel.focus = field;
+            panel.edit_error(why, field);
         }
     }
 
@@ -390,8 +437,8 @@ impl Gerdr {
             Ok(checked) => checked,
             Err((why, field)) => return self.edit_error(why, field),
         };
-        if let Some(form) = self.edit_form_mut(&machine) {
-            form.error = None;
+        if let Some(panel) = self.ui.overlays.machines_panel.as_mut() {
+            panel.edit_ok(&machine);
         }
         if target == old_target {
             if name != machine {
@@ -444,10 +491,7 @@ impl Gerdr {
             progress: "connecting\u{2026}".into(),
         });
         if let Some(panel) = self.ui.overlays.machines_panel.as_mut() {
-            if let Some(form) = panel.edit.as_mut() {
-                form.failed = None;
-            }
-            panel.focus = MachinesFocus::EditButton(0);
+            panel.edit_trying();
         }
         self.starts_lost();
         self.machines.report_machines();
@@ -510,12 +554,8 @@ impl Gerdr {
         if live {
             self.restore_link(&tried);
         }
-        // The keyboard goes back to the address, as after a failed try:
-        // the only button it was on is gone.
-        if let Some(panel) = self.ui.overlays.machines_panel.as_mut()
-            && panel.edit.is_some()
-        {
-            panel.focus = MachinesFocus::EditAddress(0);
+        if let Some(panel) = self.ui.overlays.machines_panel.as_mut() {
+            panel.edit_stopped();
         }
         self.starts_lost();
         self.machines.report_machines();
@@ -574,19 +614,15 @@ impl Gerdr {
     fn edit_not_kept(&mut self, tried: EditTry, at: Option<String>, failure: Failure) {
         let name = tried.name.clone();
         let at = at.unwrap_or_else(|| tried.new_target.first().to_owned());
-        match self.edit_form_mut(&name) {
-            Some(form) => {
-                let field = form.field_of(&at);
-                form.failed = Some((at, failure));
-                if let Some(panel) = self.ui.overlays.machines_panel.as_mut() {
-                    panel.focus = MachinesFocus::EditAddress(field);
-                }
-            }
-            None => self.show_warning(format!(
+        let why = failure.why();
+        let shown = (self.ui.overlays.machines_panel.as_mut())
+            .is_some_and(|panel| panel.edit_failed_at(&name, at, failure));
+        if !shown {
+            self.show_warning(format!(
                 "{name} stays at {}: {}",
                 tried.old_target,
-                failure.why().trim_end_matches('.')
-            )),
+                why.trim_end_matches('.')
+            ));
         }
         self.starts_lost();
         self.machines.report_machines();
@@ -628,10 +664,11 @@ impl Gerdr {
     pub(crate) fn rename_machine_back(&mut self, from: &str, to: &str) {
         match self.rename_machine(from, to) {
             Ok(()) => {
+                let row = self.machines.saved.keys().position(|n| n == to);
                 if let Some(panel) = self.ui.overlays.machines_panel.as_mut()
-                    && let Some(row) = self.machines.saved.keys().position(|n| n == to)
+                    && let Some(row) = row
                 {
-                    panel.selected = row;
+                    panel.renamed_back(row);
                 }
                 self.show_success(format!("{from} is called {to} again"));
             }

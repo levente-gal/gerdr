@@ -1043,19 +1043,22 @@ impl Link {
     }
 }
 
-/// The machines, and the dialog connecting one.
+/// The threads of the machines' links, and where they say things: the
+/// shell's side of the machines (see "Panel jobs" in the glossary).
+#[derive(Debug, Default)]
+pub struct MachineJobs {
+    next_serial: u64,
+    tx: Option<channel::Sender<(String, u64, LinkEvent)>>,
+    /// Where links' work threads say things.
+    work_tx: Option<channel::Sender<(String, WorkEvent)>>,
+}
+
+/// The machines: their addresses, links and what is known of them.
 #[derive(Debug, Default)]
 pub struct Machines {
     /// By name, as the settings file has them.
     pub(crate) saved: BTreeMap<String, crate::config::Addresses>,
     pub(crate) links: HashMap<String, Link>,
-    next_serial: u64,
-    tx: Option<channel::Sender<(String, u64, LinkEvent)>>,
-    pub dialog: Option<MachineDialog>,
-    /// What was typed when the dialog closed: address, name.
-    pub(crate) draft: Option<(String, String)>,
-    /// Where links' work threads say things.
-    pub(crate) work_tx: Option<channel::Sender<(String, WorkEvent)>>,
     /// The name of each machine seen connected, by its id: what its runs are
     /// called by when it isn't.
     pub(crate) names: HashMap<String, String>,
@@ -1273,6 +1276,187 @@ impl MachineDialog {
     }
 }
 
+/// The connect dialog in `Ui::overlays`: the dialog while it is open, and
+/// what was typed in it when it closed.
+#[derive(Debug, Default)]
+pub struct ConnectDialog {
+    dialog: Option<MachineDialog>,
+    /// What was typed when the dialog closed: address, name.
+    draft: Option<(String, String)>,
+}
+
+impl ConnectDialog {
+    pub fn is_open(&self) -> bool {
+        self.dialog.is_some()
+    }
+
+    /// Open it, with what was typed before; false when it is open already.
+    pub fn open(&mut self) -> bool {
+        if self.dialog.is_some() {
+            return false;
+        }
+        let mut dialog = MachineDialog::default();
+        if let Some((target, name)) = self.draft.take() {
+            dialog.target.set(&target);
+            dialog.name.set(&name);
+        }
+        self.dialog = Some(dialog);
+        true
+    }
+
+    /// Fill it with `target` and `name` when it opens next, unless it is
+    /// open.
+    pub(crate) fn offer(&mut self, target: String, name: String) {
+        if self.dialog.is_none() {
+            self.draft = Some((target, name));
+        }
+    }
+
+    /// Close it, what was typed kept: the machine it was connecting, if it
+    /// was, to stop.
+    pub(crate) fn cancel(&mut self) -> Option<String> {
+        let dialog = self.dialog.take()?;
+        let target = dialog.target.trim().to_owned();
+        let name = dialog.name.trim().to_owned();
+        if !(target.is_empty() && name.is_empty()) {
+            self.draft = Some((target, name));
+        }
+        dialog.attempt
+    }
+
+    /// The machine it asked for is up: closed, nothing kept.
+    pub(crate) fn connected(&mut self) {
+        self.dialog = None;
+        self.draft = None;
+    }
+
+    /// Stop connecting: the machine it was connecting, to stop.
+    pub(crate) fn stop(&mut self) -> Option<String> {
+        let dialog = self.dialog.as_mut()?;
+        dialog.progress = None;
+        dialog.attempt.take()
+    }
+
+    /// Whether it is connecting machine `name`.
+    pub(crate) fn asked(&self, name: &str) -> bool {
+        (self.dialog.as_ref()).is_some_and(|d| d.attempt.as_deref() == Some(name))
+    }
+
+    /// What the machine it is connecting says on the way.
+    pub(crate) fn progress(&mut self, text: String) {
+        if let Some(dialog) = &mut self.dialog {
+            dialog.progress = Some(text);
+        }
+    }
+
+    /// The machine it was connecting failed at `target`.
+    pub(crate) fn failed(&mut self, target: String, failure: Failure) {
+        if let Some(dialog) = &mut self.dialog {
+            dialog.attempt = None;
+            dialog.progress = None;
+            dialog.failed = Some((target, failure));
+        }
+    }
+
+    /// Press Connect: the machine to connect, named, and its address; or
+    /// none, with what is wrong said in the dialog. `saved` are the machines
+    /// there are.
+    pub(crate) fn connect(
+        &mut self,
+        saved: &BTreeMap<String, crate::config::Addresses>,
+    ) -> Option<(String, String)> {
+        let dialog = self.dialog.as_mut()?;
+        if dialog.attempt.is_some() {
+            return None;
+        }
+        dialog.failed = None;
+        let target = dialog.target.trim().to_owned();
+        let typed = dialog.name.trim().to_owned();
+        let name = if typed.is_empty() {
+            default_name(&target)
+        } else {
+            typed
+        };
+        let already = saved.iter().find(|(_, t)| t.contains(&target));
+        let problem = if target.is_empty() {
+            dialog.focus = MachineFocus::Target;
+            Some("Say which machine, as user@host.".to_owned())
+        } else if !valid_target(&target) {
+            dialog.focus = MachineFocus::Target;
+            Some(Failure::BadTarget.why())
+        } else if let Some((name, _)) = already {
+            Some(format!("It is here already, as {name}."))
+        } else if saved.contains_key(&name) {
+            dialog.focus = MachineFocus::Name;
+            Some(format!("Another machine is called {name}."))
+        } else {
+            None
+        };
+        if let Some(problem) = problem {
+            dialog.error = Some(problem);
+            return None;
+        }
+        dialog.error = None;
+        dialog.attempt = Some(name.clone());
+        dialog.progress = Some("connecting\u{2026}".into());
+        Some((name, target))
+    }
+
+    pub(crate) fn key(
+        &mut self,
+        mods: &ModifiersState,
+        sym: Keysym,
+        typed: Keysym,
+    ) -> Option<MachineOutcome> {
+        self.dialog.as_mut()?.key(mods, sym, typed)
+    }
+
+    /// A left click on `hit`: what it asks for, if anything.
+    pub(crate) fn click(&mut self, hit: Option<MachineHit>) -> Option<MachineOutcome> {
+        let dialog = self.dialog.as_mut()?;
+        let busy = dialog.attempt.is_some();
+        match hit {
+            Some(MachineHit::Button(i)) => match dialog.buttons().get(i) {
+                Some(Button::Cancel) => Some(MachineOutcome::Cancel),
+                Some(Button::Stop) => Some(MachineOutcome::Stop),
+                Some(Button::Fix) => Some(MachineOutcome::Fix),
+                Some(Button::Connect) => Some(MachineOutcome::Connect),
+                None => None,
+            },
+            Some(MachineHit::Target) if !busy => {
+                dialog.focus = MachineFocus::Target;
+                None
+            }
+            Some(MachineHit::Name) if !busy => {
+                dialog.focus = MachineFocus::Name;
+                None
+            }
+            // Off it, it stays: a click away never throws what was typed away.
+            _ => None,
+        }
+    }
+
+    pub(crate) fn hover(&mut self, hit: Option<MachineHit>) {
+        if let Some(dialog) = &mut self.dialog {
+            dialog.hover = hit;
+        }
+    }
+
+    /// The focused field; none while it connects, as its fields wait then.
+    pub(crate) fn field_mut(&mut self) -> Option<&mut TextField> {
+        let dialog = self.dialog.as_mut().filter(|d| d.attempt.is_none())?;
+        Some(dialog.field_mut())
+    }
+
+    pub(crate) fn fix(&self) -> Option<Fix> {
+        self.dialog.as_ref()?.fix()
+    }
+
+    pub fn view(&self) -> Option<MachineView> {
+        self.dialog.as_ref().map(MachineDialog::view)
+    }
+}
+
 impl Machines {
     /// What needs the user goes on the "!" badge: a machine given up on.
     /// Away is what its dot says, and it keeps trying.
@@ -1377,7 +1561,7 @@ impl Gerdr {
 
     /// Where a link's thread sends what it comes to; set up the first time.
     fn machines_sender(&mut self) -> Option<channel::Sender<(String, u64, LinkEvent)>> {
-        if self.machines.tx.is_none() {
+        if self.machine_jobs.tx.is_none() {
             let (tx, rx) = channel::channel();
             let inserted = self.loop_handle.insert_source(rx, |event, _, state| {
                 if let channel::Event::Msg((name, serial, event)) = event {
@@ -1385,14 +1569,14 @@ impl Gerdr {
                 }
             });
             match inserted {
-                Ok(_) => self.machines.tx = Some(tx),
+                Ok(_) => self.machine_jobs.tx = Some(tx),
                 Err(err) => {
                     tracing::warn!("machines: {err}");
                     return None;
                 }
             }
         }
-        self.machines.tx.clone()
+        self.machine_jobs.tx.clone()
     }
 
     /// Start the thread of machine `name`'s link, to its addresses in turn:
@@ -1413,8 +1597,8 @@ impl Gerdr {
             self.show_error(format!("gerdr couldn't start connecting to {name}"));
             return;
         };
-        self.machines.next_serial += 1;
-        let serial = self.machines.next_serial;
+        self.machine_jobs.next_serial += 1;
+        let serial = self.machine_jobs.next_serial;
         let cancel = Arc::new(AtomicBool::new(false));
         let last_seen = self.machines.links.get(&name).and_then(|l| l.last_seen);
         let link = Link {
@@ -1476,12 +1660,7 @@ impl Gerdr {
         };
         let was_up = matches!(link.state, LinkState::Up(_));
         let was_away = matches!(link.state, LinkState::Retrying(_));
-        let asked = self
-            .machines
-            .dialog
-            .as_ref()
-            .and_then(|d| d.attempt.as_ref())
-            == Some(&name);
+        let asked = self.ui.overlays.connect.asked(&name);
         match event {
             LinkEvent::Step { target, text } => {
                 // Trying again, it stays away until it is back: a chip going
@@ -1491,8 +1670,8 @@ impl Gerdr {
                     link.target = target;
                     link.state = LinkState::Connecting(text.clone());
                 }
-                if asked && let Some(dialog) = &mut self.machines.dialog {
-                    dialog.progress = Some(text);
+                if asked {
+                    self.ui.overlays.connect.progress(text);
                 }
             }
             LinkEvent::Up { target, info } => {
@@ -1544,11 +1723,7 @@ impl Gerdr {
                 if asked {
                     // Never saved: the dialog holds what it tried.
                     self.machines.links.remove(&name);
-                    if let Some(dialog) = &mut self.machines.dialog {
-                        dialog.attempt = None;
-                        dialog.progress = None;
-                        dialog.failed = Some((target, failure));
-                    }
+                    self.ui.overlays.connect.failed(target, failure);
                 } else if was_up {
                     let tail = if retrying { ", trying again" } else { "" };
                     self.show_warning(format!("Lost {name}{tail}"));
@@ -1610,8 +1785,7 @@ impl Gerdr {
 
     /// The machine asked for in the dialog is up: kept, and the dialog done.
     fn machine_connected(&mut self, name: String, target: String) {
-        self.machines.dialog = None;
-        self.machines.draft = None;
+        self.ui.overlays.connect.connected();
         let addresses = crate::config::Addresses::one(&target);
         self.machines.saved.insert(name.clone(), addresses.clone());
         self.refresh_pointer_focus();
@@ -1632,17 +1806,11 @@ impl Gerdr {
 
     /// Open the dialog connecting a machine, with what was typed before.
     pub fn open_machine_dialog(&mut self) {
-        if self.machines.dialog.is_some() {
+        if !self.ui.overlays.connect.open() {
             return;
-        }
-        let mut dialog = MachineDialog::default();
-        if let Some((target, name)) = self.machines.draft.take() {
-            dialog.target.set(&target);
-            dialog.name.set(&name);
         }
         self.ui.overlays.context_menu = None;
         self.stop_key_repeat();
-        self.machines.dialog = Some(dialog);
         self.refresh_pointer_focus();
     }
 
@@ -1652,40 +1820,29 @@ impl Gerdr {
         sym: Keysym,
         typed: Keysym,
     ) -> Option<MachineOutcome> {
-        self.machines.dialog.as_mut()?.key(mods, sym, typed)
+        self.ui.overlays.connect.key(mods, sym, typed)
     }
 
     /// Do what the dialog asked.
     pub fn apply_machine(&mut self, outcome: MachineOutcome) {
         match outcome {
             MachineOutcome::Cancel => {
-                if let Some(dialog) = self.machines.dialog.take() {
-                    let target = dialog.target.trim().to_owned();
-                    let name = dialog.name.trim().to_owned();
-                    if !(target.is_empty() && name.is_empty()) {
-                        self.machines.draft = Some((target, name));
-                    }
-                    if let Some(name) = dialog.attempt
-                        && let Some(link) = self.machines.links.remove(&name)
-                    {
-                        link.stop();
-                    }
+                if let Some(name) = self.ui.overlays.connect.cancel()
+                    && let Some(link) = self.machines.links.remove(&name)
+                {
+                    link.stop();
                 }
                 self.refresh_pointer_focus();
             }
             MachineOutcome::Stop => {
-                let Some(dialog) = self.machines.dialog.as_mut() else {
-                    return;
-                };
-                let attempt = dialog.attempt.take();
-                dialog.progress = None;
+                let attempt = self.ui.overlays.connect.stop();
                 if let Some(link) = attempt.and_then(|name| self.machines.links.remove(&name)) {
                     link.stop();
                 }
             }
             MachineOutcome::Connect => self.connect_from_dialog(),
             MachineOutcome::Fix => {
-                if let Some(fix) = self.machines.dialog.as_ref().and_then(MachineDialog::fix) {
+                if let Some(fix) = self.ui.overlays.connect.fix() {
                     self.run_fix(fix);
                 }
             }
@@ -1707,43 +1864,9 @@ impl Gerdr {
     /// Press Connect: start a link to what the form says, or say what is
     /// wrong with it.
     fn connect_from_dialog(&mut self) {
-        let saved = &self.machines.saved;
-        let Some(dialog) = self.machines.dialog.as_mut() else {
+        let Some((name, target)) = self.ui.overlays.connect.connect(&self.machines.saved) else {
             return;
         };
-        if dialog.attempt.is_some() {
-            return;
-        }
-        dialog.failed = None;
-        let target = dialog.target.trim().to_owned();
-        let typed = dialog.name.trim().to_owned();
-        let name = if typed.is_empty() {
-            default_name(&target)
-        } else {
-            typed
-        };
-        let already = saved.iter().find(|(_, t)| t.contains(&target));
-        let problem = if target.is_empty() {
-            dialog.focus = MachineFocus::Target;
-            Some("Say which machine, as user@host.".to_owned())
-        } else if !valid_target(&target) {
-            dialog.focus = MachineFocus::Target;
-            Some(Failure::BadTarget.why())
-        } else if let Some((name, _)) = already {
-            Some(format!("It is here already, as {name}."))
-        } else if saved.contains_key(&name) {
-            dialog.focus = MachineFocus::Name;
-            Some(format!("Another machine is called {name}."))
-        } else {
-            None
-        };
-        if let Some(problem) = problem {
-            dialog.error = Some(problem);
-            return;
-        }
-        dialog.error = None;
-        dialog.attempt = Some(name.clone());
-        dialog.progress = Some("connecting\u{2026}".into());
         self.start_link(name, crate::config::Addresses::one(&target), false);
     }
 
@@ -1767,29 +1890,7 @@ impl Gerdr {
         let Some(layout) = self.machine_drawn().cloned() else {
             return;
         };
-        let Some(dialog) = self.machines.dialog.as_mut() else {
-            return;
-        };
-        let busy = dialog.attempt.is_some();
-        let outcome = match layout.hit(pos) {
-            Some(MachineHit::Button(i)) => match dialog.buttons().get(i) {
-                Some(Button::Cancel) => Some(MachineOutcome::Cancel),
-                Some(Button::Stop) => Some(MachineOutcome::Stop),
-                Some(Button::Fix) => Some(MachineOutcome::Fix),
-                Some(Button::Connect) => Some(MachineOutcome::Connect),
-                None => None,
-            },
-            Some(MachineHit::Target) if !busy => {
-                dialog.focus = MachineFocus::Target;
-                None
-            }
-            Some(MachineHit::Name) if !busy => {
-                dialog.focus = MachineFocus::Name;
-                None
-            }
-            // Off it, it stays: a click away never throws what was typed away.
-            _ => None,
-        };
+        let outcome = self.ui.overlays.connect.click(layout.hit(pos));
         if let Some(outcome) = outcome {
             self.apply_machine(outcome);
         }
@@ -1797,30 +1898,23 @@ impl Gerdr {
 
     pub fn machine_hover(&mut self, pos: Point<f64, Logical>) {
         let hit = self.machine_drawn().and_then(|layout| layout.hit(pos));
-        if let Some(dialog) = self.machines.dialog.as_mut() {
-            dialog.hover = hit;
-        }
+        self.ui.overlays.connect.hover(hit);
     }
 
     /// The one-machine dialog as the last frame drew it, while it is open.
     fn machine_drawn(&self) -> Option<&chrome::MachineLayout> {
         let drawn = self.chrome.drawn().machine.as_ref();
-        drawn.filter(|_| self.machines.dialog.is_some())
+        drawn.filter(|_| self.ui.overlays.connect.is_open())
     }
 
     /// The dialog's focused field, for the pointer and pastes; none while it
     /// connects, as its fields wait then.
     pub(crate) fn machine_field_mut(&mut self) -> Option<&mut TextField> {
-        let dialog = self
-            .machines
-            .dialog
-            .as_mut()
-            .filter(|d| d.attempt.is_none())?;
-        Some(dialog.field_mut())
+        self.ui.overlays.connect.field_mut()
     }
 
     pub fn machine_view(&self) -> Option<MachineView> {
-        self.machines.dialog.as_ref().map(MachineDialog::view)
+        self.ui.overlays.connect.view()
     }
 
     /// Connect a saved machine again, from its task.
@@ -2026,8 +2120,8 @@ impl crate::overlay::Popup for ConnectPopup {
         crate::overlay::Facts::dialog("the connect a machine dialog", true)
     }
 
-    fn is_open(&self, g: &crate::Gerdr) -> bool {
-        g.machines.dialog.is_some()
+    fn open_in(&self, ui: &crate::ui::Ui) -> Option<bool> {
+        Some(ui.overlays.connect.is_open())
     }
 
     fn panel(&self, g: &Gerdr) -> Option<chrome::Rect> {
@@ -2562,7 +2656,71 @@ mod tests {
         assert_eq!(events.len(), 2);
     }
 
-    fn press(dialog: &mut MachineDialog, sym: Keysym) -> Option<MachineOutcome> {
+    /// The connect dialog is open as the `Ui` says, and what was typed in
+    /// it comes back when it opens again.
+    #[test]
+    fn the_connect_dialog_is_open_as_the_ui_says_and_keeps_what_was_typed() {
+        use crate::overlay::Popup as _;
+        let mut ui = crate::ui::Ui::default();
+        assert_eq!(ConnectPopup.open_in(&ui), Some(false));
+        ui.overlays.connect.offer("me@box".into(), "box".into());
+        assert!(ui.overlays.connect.open());
+        assert!(!ui.overlays.connect.open());
+        assert_eq!(ConnectPopup.open_in(&ui), Some(true));
+        // Open, an offer waits: what is typed there stays.
+        ui.overlays.connect.offer("me@other".into(), "other".into());
+        let view = ui.overlays.connect.view().unwrap();
+        assert_eq!((view.target.text.as_str(), view.name.text.as_str()), ("me@box", "box"));
+        assert_eq!(ui.overlays.connect.cancel(), None);
+        assert_eq!(ConnectPopup.open_in(&ui), Some(false));
+        assert!(ui.overlays.connect.open());
+        let view = ui.overlays.connect.view().unwrap();
+        assert_eq!(view.target.text, "me@box");
+        // Connected, nothing is kept.
+        ui.overlays.connect.connected();
+        assert!(ui.overlays.connect.open());
+        assert_eq!(ui.overlays.connect.view().unwrap().target.text, "");
+    }
+
+    /// Connect starts a link only to a form that makes sense; while it
+    /// connects, its fields and Connect wait, and Stop or Cancel say which
+    /// link to stop.
+    #[test]
+    fn connect_steps_say_what_to_start_and_stop() {
+        let mut saved = BTreeMap::new();
+        saved.insert("old".to_owned(), crate::config::Addresses::one("me@old"));
+        let mut connect = ConnectDialog::default();
+        assert_eq!(connect.connect(&saved), None);
+        connect.open();
+        let typed = |c: &mut ConnectDialog, target: &str| {
+            c.dialog.as_mut().unwrap().target.set(target);
+        };
+        assert_eq!(connect.connect(&saved), None);
+        assert!(connect.view().unwrap().error.is_some());
+        typed(&mut connect, "me@old");
+        assert_eq!(connect.connect(&saved), None);
+        assert_eq!(connect.view().unwrap().error.as_deref(), Some("It is here already, as old."));
+        typed(&mut connect, "me@new");
+        assert_eq!(connect.connect(&saved), Some(("new".into(), "me@new".into())));
+        assert!(connect.asked("new") && !connect.asked("old"));
+        assert!(connect.field_mut().is_none());
+        assert_eq!(connect.connect(&saved), None);
+        assert_eq!(connect.click(Some(MachineHit::Button(0))), Some(MachineOutcome::Stop));
+        connect.progress("on the way".into());
+        assert_eq!(connect.dialog.as_ref().unwrap().progress.as_deref(), Some("on the way"));
+        assert_eq!(connect.stop().as_deref(), Some("new"));
+        assert!(!connect.asked("new"));
+        connect.connect(&saved);
+        connect.failed("me@new".into(), Failure::Auth);
+        assert!(!connect.asked("new") && connect.fix().is_some());
+        assert_eq!(connect.click(Some(MachineHit::Name)), None);
+        assert!(connect.field_mut().is_some());
+        connect.connect(&saved);
+        assert_eq!(connect.cancel().as_deref(), Some("new"));
+        assert!(!connect.is_open());
+    }
+
+        fn press(dialog: &mut MachineDialog, sym: Keysym) -> Option<MachineOutcome> {
         dialog.key(&ModifiersState::default(), sym, sym)
     }
 

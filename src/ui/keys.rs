@@ -781,7 +781,6 @@ mod tests {
                 O::NewFeature,
                 O::FindingDialog,
                 O::GitIdentity,
-                O::ConnectMachine,
                 O::ProjectCommands,
                 O::Repos,
                 O::Criteria,
