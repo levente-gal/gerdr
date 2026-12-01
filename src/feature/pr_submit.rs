@@ -233,27 +233,17 @@ pub struct Hunks(BTreeMap<String, Vec<(Span, Span)>>);
 impl Hunks {
     /// Those of `git diff`'s `text`, by each file's new path.
     pub fn of(text: &str) -> Self {
-        let mut out: BTreeMap<String, Vec<_>> = BTreeMap::new();
-        let mut file: Option<String> = None;
-        for line in text.lines() {
-            if let Some(path) = line.strip_prefix("+++ ") {
-                file = path.strip_prefix("b/").map(str::to_owned);
-            } else if let Some(rest) = line.strip_prefix("@@ -")
-                && let Some(file) = &file
-                && let Some((ranges, _)) = rest.split_once(" @@")
-                && let Some((old, new)) = ranges.split_once(" +")
-            {
-                let range = |r: &str| {
-                    let (start, len) = r.split_once(',').unwrap_or((r, "1"));
-                    let (start, len): (usize, usize) = (start.parse().ok()?, len.parse().ok()?);
-                    Some((len > 0).then(|| start..=start + len - 1))
-                };
-                if let (Some(old), Some(new)) = (range(old), range(new)) {
-                    out.entry(file.clone()).or_default().push((old, new));
-                }
-            }
-        }
-        Self(out)
+        // shortcut: a deleted file's lines stay in the text, as before.
+        let files = crate::git::diff::outline(text).into_iter();
+        Self(
+            files
+                .filter(|f| !f.deleted && !f.hunks.is_empty())
+                .map(|f| {
+                    let spans = f.hunks.iter().map(|h| (h.old_lines(), h.new_lines()));
+                    (f.path, spans.collect())
+                })
+                .collect(),
+        )
     }
 
     /// Whether line `n` of `path` on `side` is one it shows.

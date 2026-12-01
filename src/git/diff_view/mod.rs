@@ -4509,4 +4509,306 @@ mod tests {
         assert_eq!(chord(DiffKey::Delete), "Del");
         assert_eq!(chord(DiffKey::FixCommit), "Shift+O");
     }
+
+    use crate::git::diff::{Hunk, Line};
+    use review::Flag;
+
+    const ROOT: &str = "/w/api";
+
+    fn line(kind: LineKind, number: usize, text: &str) -> Line {
+        Line {
+            kind,
+            text: text.into(),
+            raw: None,
+            number,
+            old: 0,
+            words: Vec::new(),
+            syntax: Vec::new(),
+        }
+    }
+
+    /// `a.rs`: `a`, `b` made `c`, `d`.
+    fn file() -> FileDiff {
+        FileDiff {
+            path: "a.rs".into(),
+            hunks: vec![Hunk {
+                lines: vec![
+                    line(LineKind::Context, 1, "a"),
+                    line(LineKind::Removed, 2, "b"),
+                    line(LineKind::Added, 2, "c"),
+                    line(LineKind::Context, 3, "d"),
+                ],
+                ..Hunk::default()
+            }],
+            ..FileDiff::default()
+        }
+    }
+
+    /// A comment on `a.rs`, on the line saying `on` (none: the whole file).
+    fn comment(on: Option<(LineKind, usize, &str)>, text: &str, flag: Option<Flag>) -> Comment {
+        Comment {
+            root: ROOT.into(),
+            path: "a.rs".into(),
+            lines: (on.into_iter())
+                .map(|(kind, number, text)| Quoted {
+                    kind,
+                    number,
+                    text: text.into(),
+                })
+                .collect(),
+            text: text.into(),
+            flag,
+        }
+    }
+
+    fn flag(id: &str, of: ItemOf, state: FindingState) -> Option<Flag> {
+        Some(Flag {
+            id: id.into(),
+            of,
+            state,
+            ..Flag::default()
+        })
+    }
+
+    fn sections(changes: &[Change]) -> [Section<'_>; 1] {
+        [Section {
+            root: Path::new(ROOT),
+            label: "api",
+            branch: None,
+            head: None,
+            changes,
+        }]
+    }
+
+    fn ctx<'a>(sections: &'a [Section<'a>]) -> Ctx<'a> {
+        Ctx {
+            sections,
+            page: 40,
+            cols: 60,
+            density: Density::Comfortable,
+            keys: Keys::Diff,
+            lead: "",
+            empty: "",
+            count_sections: false,
+            check: None,
+            note: None,
+            selected: None,
+            permits: Permits::ALL,
+        }
+    }
+
+    /// A diff of `a.rs` with `comments`, its rows worked out.
+    fn view(comments: Vec<Comment>, changes: &[Change]) -> DiffView {
+        let mut diff = DiffView::default();
+        diff.diffs.insert(ROOT.into(), (None, vec![file()]));
+        diff.review.comments = comments;
+        diff.build_rows(&sections(changes), None);
+        diff
+    }
+
+    fn changes() -> Vec<Change> {
+        vec![Change {
+            path: "a.rs".into(),
+            orig: None,
+            code: 'M',
+        }]
+    }
+
+    /// The row comment `c`'s heading comes after.
+    fn under(diff: &DiffView, c: usize) -> DiffRow {
+        let head = (diff.rows.iter())
+            .position(|r| matches!(r, DiffRow::CommentHead { c: x, .. } if *x == c))
+            .unwrap_or_else(|| panic!("comment {c} not shown"));
+        diff.rows[head - 1]
+    }
+
+    #[test]
+    fn marks_go_under_their_lines_else_their_file_else_with_those_gone() {
+        use ItemOf::{Finding, Suggestion};
+        let open = FindingState::Open;
+        let changes = changes();
+        let diff = view(
+            vec![
+                comment(
+                    Some((LineKind::Added, 2, "c")),
+                    "Leaks",
+                    flag("r1", Finding, open),
+                ),
+                comment(Some((LineKind::Added, 2, "c")), "Mine", {
+                    let mut f = flag("r1", Finding, open);
+                    f.as_mut().unwrap().note = true;
+                    f
+                }),
+                comment(
+                    Some((LineKind::Context, 3, "d")),
+                    "Say d",
+                    flag("s1", Suggestion, open),
+                ),
+                comment(None, "On the file", flag("r2", Finding, open)),
+                Comment {
+                    root: PathBuf::new(),
+                    path: String::new(),
+                    ..comment(None, "On it all", None)
+                },
+                comment(Some((LineKind::Added, 7, "gone")), "Old", None),
+                comment(
+                    Some((LineKind::Added, 8, "gone too")),
+                    "Lost",
+                    flag("r3", Finding, open),
+                ),
+            ],
+            &changes,
+        );
+        assert_eq!(under(&diff, 0), DiffRow::Line(0, 0, 0, 2));
+        // The user's comment on a finding sits in its card: no stop of its own.
+        assert_eq!(
+            under(&diff, 1),
+            DiffRow::Comment {
+                at: Some((0, 0)),
+                c: 0,
+                i: 0
+            }
+        );
+        assert!(!diff.comment_order.iter().any(|&(c, _)| c == 1));
+        assert_eq!(under(&diff, 2), DiffRow::Line(0, 0, 0, 3));
+        assert_eq!(under(&diff, 3), DiffRow::File(0, 0));
+        assert_eq!(under(&diff, 4), DiffRow::General);
+        assert_eq!(under(&diff, 5), DiffRow::Outdated(Some(5)));
+        assert_eq!(under(&diff, 6), DiffRow::Outdated(Some(6)));
+        // Only the user's own gone comment is theirs to drop.
+        assert_eq!(diff.outdated, HashSet::from([5]));
+        assert_eq!(diff.outdated_count(), 1);
+        // Its diff not read: its comments wait with it, none gone.
+        let mut reading = DiffView::default();
+        reading.review.comments = diff.review.comments.clone();
+        reading.build_rows(&sections(&changes), None);
+        assert!(reading.rows.contains(&DiffRow::Reading(0)));
+        assert!(
+            !reading
+                .rows
+                .iter()
+                .any(|r| matches!(r, DiffRow::Outdated(Some(_))))
+        );
+    }
+
+    #[test]
+    fn a_decided_card_folds_to_its_first_line() {
+        let changes = changes();
+        let on = Some((LineKind::Added, 2, "c"));
+        let card = |state, unanswered| {
+            let mut f = flag("r1", ItemOf::Finding, state);
+            f.as_mut().unwrap().unanswered = unanswered;
+            comment(on, "Leaks\nIt leaks.", f)
+        };
+        let rows = |c: Comment| view(vec![c], &changes).comment_wraps[0].len();
+        assert_eq!(rows(card(FindingState::Open, false)), 2);
+        assert_eq!(rows(card(FindingState::Fix, false)), 1);
+        assert_eq!(rows(card(FindingState::Dismissed, false)), 1);
+        // A question still to answer stays open.
+        assert_eq!(rows(card(FindingState::Fix, true)), 2);
+        assert_eq!(rows(comment(on, "Leaks\nIt leaks.", None)), 2);
+    }
+
+    #[test]
+    fn f_and_del_decide_the_finding_under_the_cursor() {
+        use FindingState::{Dismissed, Open};
+        let changes = changes();
+        let on = Some((LineKind::Added, 2, "c"));
+        let press = |state, frozen, sym| {
+            let mut f = flag("r1", ItemOf::Finding, state);
+            f.as_mut().unwrap().frozen = frozen;
+            let mut diff = view(vec![comment(on, "Leaks", f)], &changes);
+            let head = (diff.rows.iter())
+                .position(|r| matches!(r, DiffRow::CommentHead { .. }))
+                .unwrap();
+            diff.set_cursor(head, None);
+            let secs = sections(&changes);
+            diff.key(&ModifiersState::default(), sym, sym, &ctx(&secs));
+            let signals = diff.take_signals();
+            (diff, signals)
+        };
+        let decided = |d| Some((ItemOf::Finding, "r1".to_string(), d));
+        assert_eq!(
+            press(Open, None, Keysym::f).1.decided,
+            decided(Decision::Fix)
+        );
+        assert_eq!(
+            press(FindingState::Fix, None, Keysym::f).1.decided,
+            decided(Decision::Reopen)
+        );
+        assert_eq!(
+            press(Dismissed, None, Keysym::Delete).1.decided,
+            decided(Decision::Reopen)
+        );
+        // Del on an undecided one asks why first.
+        let (diff, signals) = press(Open, None, Keysym::Delete);
+        assert_eq!(signals.decided, None);
+        assert_eq!(diff.editing.and_then(|e| e.dismiss).as_deref(), Some("r1"));
+        // Frozen, it says why and decides nothing.
+        let (_, signals) = press(Open, Some("Done"), Keysym::f);
+        assert_eq!(signals.decided, None);
+        assert_eq!(signals.error, Some(Some("Done".into())));
+    }
+
+    #[test]
+    fn the_next_undecided_finding_comes_round_past_the_last() {
+        let changes = changes();
+        let at = |n, text| Some((LineKind::Context, n, text));
+        let diff = view(
+            vec![
+                comment(
+                    at(1, "a"),
+                    "One",
+                    flag("r1", ItemOf::Finding, FindingState::Open),
+                ),
+                comment(
+                    at(3, "d"),
+                    "Two",
+                    flag("r2", ItemOf::Finding, FindingState::Fix),
+                ),
+                comment(
+                    None,
+                    "Three",
+                    flag("r3", ItemOf::Finding, FindingState::Open),
+                ),
+            ],
+            &changes,
+        );
+        // On the file, under its header, r3 comes first.
+        assert_eq!(diff.next_undecided("r3").as_deref(), Some("r1"));
+        assert_eq!(diff.next_undecided("r1").as_deref(), Some("r3"));
+        assert_eq!(diff.next_undecided("r2").as_deref(), Some("r3"));
+        let one = view(
+            vec![comment(
+                at(1, "a"),
+                "One",
+                flag("r1", ItemOf::Finding, FindingState::Open),
+            )],
+            &changes,
+        );
+        assert_eq!(one.next_undecided("r1"), None);
+    }
+
+    #[test]
+    fn a_copied_review_leaves_the_findings_out() {
+        let changes = changes();
+        let secs = sections(&changes);
+        let finding = comment(
+            None,
+            "Leaks",
+            flag("r1", ItemOf::Finding, FindingState::Open),
+        );
+        let only = view(vec![finding.clone()], &changes);
+        assert_eq!(only.copy_review(&ctx(&secs)), Err(NO_REVIEW));
+        let mine = comment(Some((LineKind::Context, 3, "d")), "Rename d", None);
+        let both = view(vec![finding, mine], &changes);
+        let Ok(Outcome::Copy { text, count }) = both.copy_review(&ctx(&secs)) else {
+            panic!("nothing copied");
+        };
+        assert_eq!(count, 1);
+        assert!(
+            text.contains("Rename d") && !text.contains("Leaks"),
+            "{text}"
+        );
+    }
 }

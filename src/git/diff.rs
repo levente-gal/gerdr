@@ -39,6 +39,8 @@ pub struct FileDiff {
     /// Lines added and removed, all of them, kept or not.
     pub added: usize,
     pub removed: usize,
+    /// Its new side is `/dev/null`: the file was deleted.
+    pub deleted: bool,
 }
 
 /// A run of changed lines with the lines around them.
@@ -48,6 +50,29 @@ pub struct Hunk {
     /// function's first line.
     pub context: String,
     pub lines: Vec<Line>,
+    /// Its `@@ -old_start,old_len +new_start,new_len @@` as git wrote it;
+    /// a length left out is 1.
+    pub old_start: usize,
+    pub old_len: usize,
+    pub new_start: usize,
+    pub new_len: usize,
+}
+
+impl Hunk {
+    /// The lines it covers in the file as it is now; none when it has
+    /// none there (a deleted file's).
+    pub fn new_lines(&self) -> Option<std::ops::RangeInclusive<usize>> {
+        span(self.new_start, self.new_len)
+    }
+
+    /// The lines it covers in the file before.
+    pub fn old_lines(&self) -> Option<std::ops::RangeInclusive<usize>> {
+        span(self.old_start, self.old_len)
+    }
+}
+
+fn span(start: usize, len: usize) -> Option<std::ops::RangeInclusive<usize>> {
+    (start > 0 && len > 0).then(|| start..=start + len - 1)
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -90,6 +115,20 @@ pub enum LineKind {
 /// from its `diff --git` to its first hunk, so a removed line starting
 /// with `--` isn't taken for one.
 pub fn parse(text: &str) -> Vec<FileDiff> {
+    // One budget for all the files: a big diff costs what a big file does.
+    let mut budget = highlight::GRAMMAR_LINES;
+    (sections(text).into_iter())
+        .map(|file| file.finish(&mut budget))
+        .collect()
+}
+
+/// `parse` without the words changed or the code's colours: for what
+/// only needs the files and their hunks' lines.
+pub fn outline(text: &str) -> Vec<FileDiff> {
+    sections(text).into_iter().map(Section::done).collect()
+}
+
+fn sections(text: &str) -> Vec<Section> {
     let mut files: Vec<Section> = Vec::new();
     for raw in text.lines() {
         if raw.starts_with("diff --git ") || raw.starts_with("diff --cc ") {
@@ -101,11 +140,7 @@ pub fn parse(text: &str) -> Vec<FileDiff> {
         };
         file.line(raw);
     }
-    // One budget for all the files: a big diff costs what a big file does.
-    let mut budget = highlight::GRAMMAR_LINES;
-    (files.into_iter())
-        .map(|file| file.finish(&mut budget))
-        .collect()
+    files
 }
 
 /// A file as it is read.
@@ -147,19 +182,27 @@ impl Section {
         if let Some(rest) = raw.strip_prefix("@@") {
             self.in_hunk = true;
             let (numbers, context) = rest.split_once("@@").unwrap_or((rest, ""));
-            let start = |sign: char| {
-                numbers
+            let range = |sign: char| -> (Option<usize>, usize) {
+                let Some(n) = numbers
                     .split_whitespace()
                     .find_map(|n| n.strip_prefix(sign))
-                    .and_then(|n| n.split(',').next()?.parse().ok())
-                    .unwrap_or(1)
+                else {
+                    return (None, 1);
+                };
+                let (start, len) = n.split_once(',').unwrap_or((n, "1"));
+                (start.parse().ok(), len.parse().unwrap_or(1))
             };
+            let ((old_start, old_len), (new_start, new_len)) = (range('-'), range('+'));
             // An emptied file's hunk is `+0,0`: what it lost goes back over line 1.
-            self.number = start('+').max(1);
-            self.old = start('-');
+            self.number = new_start.unwrap_or(1).max(1);
+            self.old = old_start.unwrap_or(1);
             self.diff.hunks.push(Hunk {
                 context: expand(context.trim()),
                 lines: Vec::new(),
+                old_start: old_start.unwrap_or(0),
+                old_len,
+                new_start: new_start.unwrap_or(0),
+                new_len,
             });
             return;
         }
@@ -215,6 +258,7 @@ impl Section {
             self.minus = side_path(path, "a/");
         } else if let Some(path) = raw.strip_prefix("+++ ") {
             self.plus = side_path(path, "b/");
+            self.diff.deleted = self.plus.is_none();
         } else if let Some(path) = raw
             .strip_prefix("rename to ")
             .or_else(|| raw.strip_prefix("copy to "))
@@ -234,7 +278,22 @@ impl Section {
         }
     }
 
-    fn finish(mut self, budget: &mut usize) -> FileDiff {
+    fn finish(self, budget: &mut usize) -> FileDiff {
+        let mut diff = self.done();
+        let mut unmarked = false;
+        for hunk in &mut diff.hunks {
+            unmarked |= pair_words(&mut hunk.lines);
+        }
+        if unmarked {
+            let note = format!("Words changed aren't marked on lines of {WORD_LINE} chars or more");
+            diff.notes.push(note);
+        }
+        colour_within(&mut diff, budget);
+        diff
+    }
+
+    /// The file with its path and notes, its lines as read.
+    fn done(mut self) -> FileDiff {
         self.diff.path = self
             .renamed
             .or(self.plus)
@@ -251,15 +310,6 @@ impl Section {
             let note = format!("Mode changed from {old} to {new}{executable}");
             self.diff.notes.insert(0, note);
         }
-        let mut unmarked = false;
-        for hunk in &mut self.diff.hunks {
-            unmarked |= pair_words(&mut hunk.lines);
-        }
-        if unmarked {
-            let note = format!("Words changed aren't marked on lines of {WORD_LINE} chars or more");
-            self.diff.notes.push(note);
-        }
-        colour_within(&mut self.diff, budget);
         self.diff
     }
 }
@@ -556,6 +606,41 @@ mod tests {
 
     fn text(lines: &[&str]) -> String {
         lines.iter().flat_map(|l| [*l, "\n"]).collect()
+    }
+
+    #[test]
+    fn hunks_keep_their_ranges_and_a_deleted_file_says_so() {
+        let d = text(&[
+            "diff --git a/a.rs b/a.rs",
+            "--- a/a.rs",
+            "+++ b/a.rs",
+            "@@ -10,4 +10,6 @@ fn x() {",
+            " ctx",
+            "@@ -40 +42 @@",
+            "-a",
+            "+b",
+            "diff --git a/gone b/gone",
+            "deleted file mode 100644",
+            "--- a/gone",
+            "+++ /dev/null",
+            "@@ -1,2 +0,0 @@",
+            "-a",
+            "-b",
+        ]);
+        let files = outline(&d);
+        let ranges = |h: &Hunk| (h.old_lines(), h.new_lines());
+        assert_eq!(ranges(&files[0].hunks[0]), (Some(10..=13), Some(10..=15)));
+        assert_eq!(ranges(&files[0].hunks[1]), (Some(40..=40), Some(42..=42)));
+        assert!(!files[0].deleted);
+        assert_eq!((files[1].path.as_str(), files[1].deleted), ("gone", true));
+        assert_eq!(ranges(&files[1].hunks[0]), (Some(1..=2), None));
+        // The same files and lines as `parse`, without the extras.
+        let parsed = parse(&d);
+        assert_eq!(
+            files[0].hunks[1].lines.len(),
+            parsed[0].hunks[1].lines.len()
+        );
+        assert_eq!(files[1].hunks, parsed[1].hunks);
     }
 
     #[test]

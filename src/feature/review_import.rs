@@ -1229,47 +1229,12 @@ pub fn is_test_file(path: &str) -> bool {
 /// The files of a `git diff` and, per file, the new side's line ranges
 /// of its hunks.
 fn hunks(diff: &str) -> BTreeMap<String, Vec<(usize, usize)>> {
-    let mut out: BTreeMap<String, Vec<(usize, usize)>> = BTreeMap::new();
-    let mut file: Option<String> = None;
-    let mut header = false;
-    for line in diff.lines() {
-        if let Some(rest) = line.strip_prefix("diff --git ") {
-            header = true;
-            file = rest.rsplit_once(" b/").map(|(_, b)| b.to_owned());
-            if let Some(f) = &file {
-                out.entry(f.clone()).or_default();
-            }
-            continue;
-        }
-        if header && let Some(name) = line.strip_prefix("+++ b/") {
-            file = Some(name.to_owned());
-            out.entry(name.to_owned()).or_default();
-            continue;
-        }
-        if !line.starts_with("@@ ") {
-            continue;
-        }
-        header = false;
-        let Some(f) = &file else {
-            continue;
-        };
-        let new = line
-            .split_whitespace()
-            .find_map(|t| t.strip_prefix('+'))
-            .unwrap_or("");
-        let mut parts = new.split(',');
-        let start: usize = parts.next().and_then(|n| n.parse().ok()).unwrap_or(0);
-        let count: usize = parts
-            .next()
-            .map_or(Some(1), |n| n.parse().ok())
-            .unwrap_or(0);
-        if start > 0 && count > 0 {
-            out.entry(f.clone())
-                .or_default()
-                .push((start, start + count - 1));
-        }
-    }
-    out
+    (crate::git::diff::outline(diff).into_iter())
+        .map(|f| {
+            let spans = f.hunks.iter().filter_map(|h| h.new_lines());
+            (f.path, spans.map(|r| (*r.start(), *r.end())).collect())
+        })
+        .collect()
 }
 
 /// The findings `ids` of `review`, as a fix round keeps what it was asked:

@@ -174,6 +174,13 @@ pub fn find(file: &FileDiff, quoted: &Quoted) -> Option<(usize, usize)> {
         .map(|(h, l, _)| (h, l))
 }
 
+/// The line `n` of `file` as it is now, when its diff shows it: not a
+/// removed one.
+pub fn line_at(file: &FileDiff, n: usize) -> Option<&crate::git::diff::Line> {
+    let mut lines = file.hunks.iter().flat_map(|h| &h.lines);
+    lines.find(|l| l.number == n && l.kind != LineKind::Removed)
+}
+
 /// `text` broken into rows of at most `cols` characters, as byte ranges:
 /// at its line breaks (left out of the rows), and where a line is longer,
 /// after the last space that fits, else within the word. Always a row,
@@ -610,6 +617,7 @@ mod tests {
             hunks: vec![Hunk {
                 context: String::new(),
                 lines,
+                ..Hunk::default()
             }],
             ..FileDiff::default()
         }
@@ -623,6 +631,24 @@ mod tests {
             text: text.into(),
             flag: None,
         }
+    }
+
+    #[test]
+    fn a_line_is_found_by_its_number_never_a_removed_one() {
+        let file = FileDiff {
+            hunks: vec![Hunk {
+                lines: vec![
+                    line(LineKind::Removed, 4, "old"),
+                    line(LineKind::Added, 4, "new"),
+                    line(LineKind::Removed, 9, "gone"),
+                ],
+                ..Hunk::default()
+            }],
+            ..FileDiff::default()
+        };
+        assert_eq!(line_at(&file, 4).map(|l| l.text.as_str()), Some("new"));
+        assert_eq!(line_at(&file, 9), None);
+        assert_eq!(line_at(&file, 5), None);
     }
 
     #[test]

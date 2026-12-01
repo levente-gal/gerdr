@@ -22,8 +22,8 @@ use crate::{
     },
     features::stages::doc_review::DocFile,
     features::stages::review_cards::ItemAct,
-    git::diff::{FileDiff, LineKind},
-    git::repos::review::{Comment, Flag, Quoted},
+    git::diff::FileDiff,
+    git::repos::review::{self, Comment, Flag, Quoted},
     git::worktrees::diff::{Env, WorktreeDiff},
 };
 
@@ -186,10 +186,7 @@ pub fn suggestion_comments(
     file: Option<&FileDiff>,
     frozen: Option<&'static str>,
 ) -> Vec<Comment> {
-    let line = |n: usize| {
-        let mut lines = file?.hunks.iter().flat_map(|h| &h.lines);
-        lines.find(|l| l.number == n && l.kind != LineKind::Removed)
-    };
+    let line = |n: usize| review::line_at(file?, n);
     let mut comments = Vec::new();
     for s in list {
         let on = match place(s, text) {
