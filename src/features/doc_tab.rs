@@ -38,7 +38,7 @@ use crate::{
     },
     features::stages::doc_review::{self, DocFile, Failed},
     git::repos::review::{self, Review},
-    git::worktrees::diff::{ChatPlanOf, DRAFT_OPEN, DocOf, Env, WorktreeDiff},
+    git::worktrees::diff::{ChatPlanOf, DRAFT_OPEN, DocOf, Env, Shown, WorktreeDiff},
     text::doc_page::{self, DocPage},
     ui::scroll::Motion,
     ui::tooltip::Tooltip,
@@ -707,10 +707,11 @@ impl Gerdr {
     /// Where the repositories panel goes: centred in the output; the
     /// review of a file's tab across the tab, with no panel over it.
     pub fn repos_rect(&self) -> Rect {
-        let flat = self.review_tab().is_some() || self.inline_wd().is_some();
-        match !self.repos.is_open() && flat {
-            true => self.review_area(),
-            false => chrome::repos_panel_rect(self.output_size()),
+        match self.diff_shown() {
+            Shown::ReviewTab | Shown::Inline => self.review_area(),
+            Shown::Worktree | Shown::Panel | Shown::None => {
+                chrome::repos_panel_rect(self.output_size())
+            }
         }
     }
 

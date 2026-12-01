@@ -1435,7 +1435,7 @@ impl Gerdr {
 
     /// Whether the diff the keys and clicks go to is the one on the page.
     pub(crate) fn on_inline_review(&self) -> bool {
-        !self.repos.is_open() && self.inline_wd().is_some()
+        self.diff_shown() == crate::git::worktrees::diff::Shown::Inline
     }
 
     /// Bring the feature tab's review up to date, every frame: made when its

@@ -220,15 +220,6 @@ impl Repos {
         self.worktree = None;
     }
 
-    /// The diff shown: the worktree's, else the panel's.
-    pub fn diff_mut(&mut self) -> Option<&mut DiffView> {
-        match (&mut self.worktree, &mut self.panel) {
-            (Some(wd), _) => Some(&mut wd.diff),
-            (None, Some(panel)) => Some(&mut panel.diff),
-            (None, None) => None,
-        }
-    }
-
     /// Stop a list flung; whether one was.
     pub fn stop_fling(&mut self) -> bool {
         let panel = (self.panel.as_mut()).is_some_and(|panel| panel.stop_fling());

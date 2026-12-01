@@ -21,6 +21,7 @@ use smithay::{
     utils::{Logical, Point},
 };
 
+use crate::git::worktrees::diff::Shown;
 use crate::ui::menu::{MenuAction, MenuItem, MenuSpec};
 use crate::{
     Drag, Gerdr,
@@ -1013,9 +1014,9 @@ impl Gerdr {
     /// The diff a vim edit landed in: the open panel's or popup's, else
     /// the file's tab's.
     fn edited_diff(&mut self) -> Option<&mut crate::git::diff_view::DiffView> {
-        match self.repos.is_open() {
-            true => self.repos.diff_mut(),
-            false => self.wd_mut().map(|wd| &mut wd.diff),
+        match self.diff_shown() {
+            Shown::Panel => self.repos.panel.as_mut().map(|p| &mut p.diff),
+            _ => self.wd_mut().map(|wd| &mut wd.diff),
         }
     }
 
@@ -1026,7 +1027,7 @@ impl Gerdr {
         }
         // A commit's diff closes with the panel it was opened over.
         let commit = self.wd().is_some_and(|wd| wd.commit().is_some());
-        if self.wd().is_some() {
+        if self.diff_shown() == Shown::Worktree {
             self.close_worktree_diff();
             if !commit {
                 return self.repos.forget_edits();
@@ -1241,8 +1242,10 @@ impl Gerdr {
         sym: Keysym,
         typed: Keysym,
     ) -> Option<Outcome> {
-        if self.wd().is_some() {
-            return self.worktree_diff_key(mods, sym, typed);
+        match self.diff_shown() {
+            Shown::Panel => {}
+            Shown::None => return None,
+            _ => return self.worktree_diff_key(mods, sym, typed),
         }
         let page = self.repos_page();
         let (density, tree_share, cols, sheet_rows) = self.repos_env();
@@ -1348,13 +1351,17 @@ impl Gerdr {
         let mods = self.seat.get_keyboard().map(|k| k.modifier_state());
         let shift = mods.is_some_and(|m| m.shift);
         let ctrl = mods.is_some_and(|m| m.ctrl && !m.shift);
-        if self.wd().is_some() {
-            let click = crate::git::worktrees::diff::DiffClick {
-                double,
-                shift,
-                ctrl,
-            };
-            return self.worktree_diff_hit(hit, click);
+        match self.diff_shown() {
+            Shown::Panel => {}
+            Shown::None => return,
+            _ => {
+                let click = crate::git::worktrees::diff::DiffClick {
+                    double,
+                    shift,
+                    ctrl,
+                };
+                return self.worktree_diff_hit(hit, click);
+            }
         }
         let count = self.ui.mouse.press_count.max(1);
         let page = self.repos_page();
@@ -1439,7 +1446,7 @@ impl Gerdr {
             return;
         }
         // A worktree's diff: its footer's actions.
-        if self.wd().is_some() {
+        if self.diff_shown().is_wd() {
             let at = chrome::Rect::new((pos.x as i32, pos.y as i32).into(), (1, 1).into());
             let hints: Vec<&Hint> = view.hints.iter().collect();
             let spec = repos_menu_spec(&hints, None, at);
@@ -1483,8 +1490,10 @@ impl Gerdr {
 
     /// Do `button`, as a menu asks.
     pub fn repos_press(&mut self, button: ReposButton) {
-        if self.wd().is_some() {
-            return self.worktree_diff_press(button);
+        match self.diff_shown() {
+            Shown::Panel => {}
+            Shown::None => return,
+            _ => return self.worktree_diff_press(button),
         }
         let page = self.repos_page();
         let (density, tree_share, cols, sheet_rows) = self.repos_env();
@@ -1524,11 +1533,14 @@ impl Gerdr {
     /// The line between the tree and the detail dragged to `pos`.
     pub fn repos_drag_to(&mut self, pos: Point<f64, Logical>) {
         let share = chrome::repos_share_at(pos.x, self.repos_rect());
-        if self.wd().is_none() {
-            self.repos.tree_share = Some(share);
-            return;
+        match self.diff_shown() {
+            Shown::Panel => {
+                self.repos.tree_share = Some(share);
+                return;
+            }
+            Shown::None => return,
+            _ => self.repos.review_tree_share = Some(share),
         }
-        self.repos.review_tree_share = Some(share);
         // A comment's lines wrap at the width it shows in.
         let env = self.worktree_env();
         if let Some(wd) = self.wd_mut() {
@@ -1599,8 +1611,9 @@ impl Gerdr {
             .filter(|_| inside);
         // A step takes the comment's selection to its next row out of view,
         // the diff scrolling to it.
+        let shown = self.diff_shown();
         if let Some((i, col)) = editor
-            && self.wd().is_some()
+            && shown.is_wd()
         {
             let env = self.worktree_env();
             if let Some(wd) = self.wd_mut() {
@@ -1612,8 +1625,10 @@ impl Gerdr {
             }
             return;
         }
-        if self.wd().is_some() {
-            return self.worktree_diff_drag(step, row);
+        match shown {
+            Shown::Panel => {}
+            Shown::None => return,
+            _ => return self.worktree_diff_drag(step, row),
         }
         let page = self.repos_page();
         let (density, tree_share, cols, sheet_rows) = self.repos_env();
@@ -1850,8 +1865,10 @@ impl Gerdr {
         if self.doc_page_scroll(self.pointer().current_location(), motion) {
             return;
         }
-        if self.wd().is_some() {
-            return self.worktree_diff_scroll(motion);
+        match self.diff_shown() {
+            Shown::Panel => {}
+            Shown::None => return,
+            _ => return self.worktree_diff_scroll(motion),
         }
         let now = std::time::Instant::now();
         let Some(layout) = self.repos_drawn().cloned() else {
@@ -1905,8 +1922,10 @@ impl Gerdr {
     /// Stand the detail, or else the tree, at line `pos`, as its
     /// scrollbar's thumb held there puts it.
     pub fn repos_scroll_to(&mut self, pos: f64, detail: bool) {
-        if self.wd().is_some() {
-            return self.worktree_diff_scroll_to(pos, detail);
+        match self.diff_shown() {
+            Shown::Panel => {}
+            Shown::None => return,
+            _ => return self.worktree_diff_scroll_to(pos, detail),
         }
         let page = self.repos_page();
         let (density, tree_share, cols, sheet_rows) = self.repos_env();
@@ -1942,8 +1961,10 @@ impl Gerdr {
     /// Move the repositories panel's lists on to `now` if they move on
     /// their own; whether one still moves (see `Scroll::moving`).
     pub fn repos_scroll_tick(&mut self, now: std::time::Instant) -> bool {
-        if self.wd().is_some() {
-            return self.worktree_diff_tick(now);
+        match self.diff_shown() {
+            Shown::Panel => {}
+            Shown::None => return false,
+            _ => return self.worktree_diff_tick(now),
         }
         if !self.repos.panel.as_ref().is_some_and(|p| p.scrolling(now)) {
             return false;
@@ -1988,16 +2009,19 @@ impl Gerdr {
     /// flat into its tab (see `repos_rect`).
     pub(crate) fn repos_drawn(&self) -> Option<&chrome::ReposLayout> {
         let drawn = self.chrome.drawn();
-        match self.repos.is_open() {
-            true => drawn.repos.as_ref(),
-            false => drawn.doc.as_ref().filter(|_| self.wd().is_some()),
+        match self.diff_shown() {
+            Shown::Worktree | Shown::Panel => drawn.repos.as_ref(),
+            Shown::ReviewTab | Shown::Inline => drawn.doc.as_ref(),
+            Shown::None => None,
         }
     }
 
     /// What the panel shows, while it is open.
     pub fn repos_view(&self) -> Option<ReposView> {
-        if self.wd().is_some() {
-            return self.worktree_diff_view();
+        match self.diff_shown() {
+            Shown::Panel => {}
+            Shown::None => return None,
+            _ => return self.worktree_diff_view(),
         }
         let panel = self.repos.panel.as_ref()?;
         let (density, tree_share, cols, sheet_rows) = self.repos_env();
@@ -2184,7 +2208,7 @@ impl Gerdr {
             // What the read under way brings back is from before the edit.
             self.repos.wd_reads.edited(&target);
         }
-        if self.wd().is_some() {
+        if self.diff_shown().is_wd() {
             self.worktree_diff_read();
         } else if let Some(panel) = self.repos.panel.as_mut() {
             self.repos.diff_reads.edited(&root.to_path_buf());
