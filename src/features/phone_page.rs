@@ -15,6 +15,7 @@
 use serde_json::{Value, json};
 
 use super::{outcome_facts::Phone, *};
+use crate::features::stages::agents::PickKind;
 use crate::{
     features::stages::doc_review::DocFile, features::stages::manual_test::Outcome as Manual,
     features::stages::review_cards::ItemAct, ui::confirm::Outcome, ui::toast::Level,
@@ -750,13 +751,13 @@ impl Gerdr {
             }
             if let Some(label) = model {
                 let mut pick = PhoneButton::new(label, PanelOutcome::PickModel(*stage), false);
-                let slot = self.model_slot_of(project, slug, *stage);
+                let slot = self.slot_of(project, slug, *stage, PickKind::Model);
                 pick.value = slot.and_then(|s| s.picked).unwrap_or_default();
                 extra.push((Some(i), pick));
             }
             if let Some(label) = effort {
                 let mut pick = PhoneButton::new(label, PanelOutcome::PickEffort(*stage), false);
-                let slot = self.effort_slot_of(project, slug, *stage);
+                let slot = self.slot_of(project, slug, *stage, PickKind::Effort);
                 pick.value = slot.and_then(|s| s.picked).unwrap_or_default();
                 extra.push((Some(i), pick));
             }
@@ -991,17 +992,17 @@ impl Gerdr {
                 self.apply_manual_test_on(project, slug, Manual::Fail(i, text.to_owned()));
             }
             O::PickModel(stage) => {
-                let Some(slot) = self.model_slot_of(project, slug, stage) else {
+                let Some(slot) = self.slot_of(project, slug, stage, PickKind::Model) else {
                     return self.show_warning(format!(
                         "gerdr can't start {}'s agent on a model",
                         stage.label()
                     ));
                 };
                 let model = (!text.is_empty()).then(|| text.to_owned());
-                self.set_stage_model(project, slug, stage, &slot.agent, model);
+                self.set_stage_pick(project, slug, stage, &slot.agent, PickKind::Model, model);
             }
             O::PickEffort(stage) => {
-                let Some(slot) = self.effort_slot_of(project, slug, stage) else {
+                let Some(slot) = self.slot_of(project, slug, stage, PickKind::Effort) else {
                     return self.show_warning(format!(
                         "gerdr can't start {}'s agent on an effort",
                         stage.label()
@@ -1017,7 +1018,7 @@ impl Gerdr {
                     ));
                 }
                 let effort = (!effort.is_empty()).then_some(effort);
-                self.set_stage_effort(project, slug, stage, &slot.agent, effort);
+                self.set_stage_pick(project, slug, stage, &slot.agent, PickKind::Effort, effort);
             }
             other => tracing::warn!("the phone wrote for {other:?} on {}", shown.label()),
         }

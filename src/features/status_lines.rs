@@ -71,10 +71,10 @@ pub(super) struct PanelState<'a> {
     /// `agents::stage_chips`).
     pub(super) picks: Vec<AgentChip>,
     /// The button picking its model, where gerdr can start the agent on
-    /// one (see `agents::stage_model_slot`).
+    /// one (see `agents::stage_slot`).
     pub(super) model: Option<String>,
     /// The button picking its effort, where gerdr can start the agent on
-    /// one (see `agents::stage_effort_slot`).
+    /// one (see `agents::stage_slot`).
     pub(super) effort: Option<String>,
     /// The same for the agent fixes go to (Build's), on a page sending
     /// them (`keys::fix_page`).

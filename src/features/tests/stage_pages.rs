@@ -2130,9 +2130,12 @@ fn the_feature_keys_old_record_has_no_picks_and_a_pick_round_trips() {
     let json = serde_json::to_string(&f).unwrap();
     assert!(!json.contains("stage_agents"), "{json}");
     assert!(!json.contains("stage_models"), "{json}");
+    assert!(!json.contains("stage_efforts"), "{json}");
     f.stage_agents.insert(Stage::Plan, "Cursor".into());
     (f.stage_models.entry(Stage::Plan).or_default()).insert("Cursor".into(), "gpt-5.2".into());
+    (f.stage_efforts.entry(Stage::Plan).or_default()).insert("Claude Code".into(), "max".into());
     let json = serde_json::to_string(&f).unwrap();
+    assert!(json.contains("stage_efforts"), "{json}");
     assert_eq!(serde_json::from_str::<Feature>(&json).unwrap(), f);
 }
 

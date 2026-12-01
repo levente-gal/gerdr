@@ -1,6 +1,7 @@
 //! `Gerdr`'s side of the feature tab: pointer, menus, scrolling, its view and sidebar rows.
 
 use super::*;
+use crate::features::stages::agents::PickKind;
 
 impl Gerdr {
     /// The feature tab as the last frame drew it, while it shows: its
@@ -696,19 +697,29 @@ impl Gerdr {
                 .copied(),
             picks: self.chips_of(&panel.project, &panel.slug, panel.page_stage(feature)),
             model: self
-                .model_slot_of(&panel.project, &panel.slug, panel.page_stage(feature))
+                .slot_of(
+                    &panel.project,
+                    &panel.slug,
+                    panel.page_stage(feature),
+                    PickKind::Model,
+                )
                 .map(|slot| model_label(slot.picked.as_deref())),
             fix_picks: match keys::fix_page(feature, panel.page_stage(feature)) {
                 true => self.chips_of(&panel.project, &panel.slug, Stage::Build),
                 false => Vec::new(),
             },
-            fix_model: (self.model_slot_of(&panel.project, &panel.slug, Stage::Build))
+            fix_model: (self.slot_of(&panel.project, &panel.slug, Stage::Build, PickKind::Model))
                 .filter(|_| keys::fix_page(feature, panel.page_stage(feature)))
                 .map(|slot| model_label(slot.picked.as_deref())),
             effort: self
-                .effort_slot_of(&panel.project, &panel.slug, panel.page_stage(feature))
+                .slot_of(
+                    &panel.project,
+                    &panel.slug,
+                    panel.page_stage(feature),
+                    PickKind::Effort,
+                )
                 .map(|slot| effort_label(slot.picked.as_deref())),
-            fix_effort: (self.effort_slot_of(&panel.project, &panel.slug, Stage::Build))
+            fix_effort: (self.slot_of(&panel.project, &panel.slug, Stage::Build, PickKind::Effort))
                 .filter(|_| keys::fix_page(feature, panel.page_stage(feature)))
                 .map(|slot| effort_label(slot.picked.as_deref())),
             place: self.place_label(feature, panel.page_stage(feature)),

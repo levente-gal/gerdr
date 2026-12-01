@@ -835,16 +835,45 @@ pub(crate) struct ModelSlot {
     pub picked: Option<String>,
 }
 
-/// The model picked for `agent` on `stage`, if any.
-fn picked_model(feature: &Feature, stage: Stage, agent: &str) -> Option<String> {
-    picked_in(&feature.stage_models, stage, agent)
+/// Which of a stage's two picks per agent: its model or its effort.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PickKind {
+    Model,
+    Effort,
 }
 
-/// The effort `agent` (run by `base`) starts on for `stage`: the one
-/// picked, else gerdr's default where the feature takes them and gerdr can
-/// start it on one; none for its own default.
-fn picked_effort(feature: &Feature, stage: Stage, agent: &str, base: &str) -> Option<String> {
-    match picked_in(&feature.stage_efforts, stage, agent) {
+impl PickKind {
+    /// The feature's picks of this kind, by stage, then agent.
+    fn of(self, feature: &Feature) -> &BTreeMap<Stage, BTreeMap<String, String>> {
+        match self {
+            PickKind::Model => &feature.stage_models,
+            PickKind::Effort => &feature.stage_efforts,
+        }
+    }
+
+    fn of_mut(self, feature: &mut Feature) -> &mut BTreeMap<Stage, BTreeMap<String, String>> {
+        match self {
+            PickKind::Model => &mut feature.stage_models,
+            PickKind::Effort => &mut feature.stage_efforts,
+        }
+    }
+}
+
+/// The `kind` `agent` (run by `base`) starts on for `stage`: the one
+/// picked; for an effort, else gerdr's default where the feature takes them
+/// and gerdr can start it on one. None for its own default.
+fn picked(
+    feature: &Feature,
+    stage: Stage,
+    agent: &str,
+    base: &str,
+    kind: PickKind,
+) -> Option<String> {
+    let pick = picked_in(kind.of(feature), stage, agent);
+    if kind == PickKind::Model {
+        return pick;
+    }
+    match pick {
         // Picked back to the agent's own, over gerdr's default.
         Some(pick) => Some(pick).filter(|p| !p.is_empty()),
         None => (feature.effort_defaults && by_command(base).takes_effort())
@@ -853,6 +882,29 @@ fn picked_effort(feature: &Feature, stage: Stage, agent: &str, base: &str) -> Op
                 defaults.of(stage, feature.fix_round.is_some()).to_owned()
             })
             .filter(|effort| !effort.is_empty()),
+    }
+}
+
+/// Pick `value` of `kind` for `stage`'s `agent` on `feature` (none: its own
+/// default), over any pick of another spelling of its name.
+fn put_pick(
+    feature: &mut Feature,
+    stage: Stage,
+    agent: &str,
+    kind: PickKind,
+    value: Option<String>,
+) {
+    // An effort back to its own default, over gerdr's, is an empty pick.
+    let own = kind == PickKind::Effort && feature.effort_defaults;
+    let value = value.or_else(|| own.then(String::new));
+    let picks = kind.of_mut(feature);
+    let of_stage = picks.entry(stage).or_default();
+    of_stage.retain(|a, _| !a.eq_ignore_ascii_case(agent));
+    if let Some(value) = value {
+        of_stage.insert(agent.to_owned(), value);
+    }
+    if of_stage.is_empty() {
+        picks.remove(&stage);
     }
 }
 
@@ -868,8 +920,8 @@ fn picked_in(
 
 /// `base` of `agent` on `stage` with its picked model and effort.
 fn with_picks(feature: &Feature, stage: Stage, agent: &str, base: &str) -> String {
-    let model = picked_model(feature, stage, agent);
-    let effort = picked_effort(feature, stage, agent, base);
+    let model = picked(feature, stage, agent, base, PickKind::Model);
+    let effort = picked(feature, stage, agent, base, PickKind::Effort);
     with_effort(&with_model(base, model.as_deref()), effort.as_deref())
 }
 
@@ -915,13 +967,15 @@ impl Gerdr {
     }
 }
 
-/// `stage`'s `ModelSlot`, where its chips show: none on a stage no agent
-/// runs, one that is done, a closed feature, or an agent gerdr can't tell.
-pub(crate) fn stage_model_slot(
+/// `stage`'s `ModelSlot` of `kind`, where its chips show: none on a stage
+/// no agent runs, one that is done, a closed feature, or an agent gerdr
+/// can't start on a pick of that kind. `picked` is the model or effort.
+pub(crate) fn stage_slot(
     feature: &Feature,
     stage: Stage,
     workflow: Option<&Workflow>,
     installed: &[CliAgent],
+    kind: PickKind,
 ) -> Option<ModelSlot> {
     if !fires(feature, stage) {
         return None;
@@ -929,25 +983,13 @@ pub(crate) fn stage_model_slot(
     let Pick::Agent(agent, base) = stage_pick(feature, stage, workflow, installed) else {
         return None;
     };
-    by_command(&base).picks_model().then(|| ModelSlot {
-        picked: picked_model(feature, stage, &agent),
+    let cli = by_command(&base);
+    // An effort slot sits beside a model slot only.
+    let takes = cli.picks_model() && (kind == PickKind::Model || cli.takes_effort());
+    takes.then(|| ModelSlot {
+        picked: picked(feature, stage, &agent, &base, kind),
         agent,
         base,
-    })
-}
-
-/// `stage`'s slot of an effort, as `stage_model_slot` has its model's:
-/// `picked` is the effort. None for an agent gerdr can't start on one.
-pub(crate) fn stage_effort_slot(
-    feature: &Feature,
-    stage: Stage,
-    workflow: Option<&Workflow>,
-    installed: &[CliAgent],
-) -> Option<ModelSlot> {
-    let slot = stage_model_slot(feature, stage, workflow, installed)?;
-    by_command(&slot.base).takes_effort().then(|| ModelSlot {
-        picked: picked_effort(feature, stage, &slot.agent, &slot.base),
-        ..slot
     })
 }
 
@@ -1684,36 +1726,25 @@ impl Gerdr {
         match stage_pick(feature, stage, workflow, &self.launcher.cli_agents) {
             Pick::Agent(agent, base) => {
                 run.base != base
-                    || run.asked_model != picked_model(feature, stage, &agent)
-                    || run.asked_effort != picked_effort(feature, stage, &agent, &base)
+                    || run.asked_model != picked(feature, stage, &agent, &base, PickKind::Model)
+                    || run.asked_effort != picked(feature, stage, &agent, &base, PickKind::Effort)
             }
             _ => false,
         }
     }
 
-    /// `stage`'s `ModelSlot` for feature `slug`.
-    pub(crate) fn model_slot_of(
+    /// `stage`'s `ModelSlot` of `kind` for feature `slug` (see
+    /// `stage_slot`).
+    pub(crate) fn slot_of(
         &self,
         project: &str,
         slug: &str,
         stage: Stage,
+        kind: PickKind,
     ) -> Option<ModelSlot> {
         let workflow = self.projects.project(project).map(|p| &p.workflow);
         let feature = self.feature(project, slug)?;
-        stage_model_slot(feature, stage, workflow, &self.launcher.cli_agents)
-    }
-
-    /// `stage`'s slot of an effort for feature `slug` (see
-    /// `stage_effort_slot`).
-    pub(crate) fn effort_slot_of(
-        &self,
-        project: &str,
-        slug: &str,
-        stage: Stage,
-    ) -> Option<ModelSlot> {
-        let workflow = self.projects.project(project).map(|p| &p.workflow);
-        let feature = self.feature(project, slug)?;
-        stage_effort_slot(feature, stage, workflow, &self.launcher.cli_agents)
+        stage_slot(feature, stage, workflow, &self.launcher.cli_agents, kind)
     }
 
     /// Name the tab holding herdr pane `pane` after its agent and `stage`
@@ -1879,7 +1910,7 @@ impl Gerdr {
     /// An agent gerdr can't tell a model is said so: the key does nothing
     /// else there.
     pub(crate) fn pick_stage_model(&mut self, project: &str, slug: &str, stage: Stage) {
-        if let Some(slot) = self.model_slot_of(project, slug, stage) {
+        if let Some(slot) = self.slot_of(project, slug, stage, PickKind::Model) {
             let of = crate::nav::switcher::ModelFor::Stage {
                 project: project.to_owned(),
                 slug: slug.to_owned(),
@@ -1899,7 +1930,7 @@ impl Gerdr {
     /// Open the picker of `stage`'s effort (its card's button,
     /// Alt+Shift+E). An agent gerdr can't start on one is said so.
     pub(crate) fn pick_stage_effort(&mut self, project: &str, slug: &str, stage: Stage) {
-        if let Some(slot) = self.effort_slot_of(project, slug, stage) {
+        if let Some(slot) = self.slot_of(project, slug, stage, PickKind::Effort) {
             let of = crate::nav::switcher::ModelFor::StageEffort {
                 project: project.to_owned(),
                 slug: slug.to_owned(),
@@ -1912,7 +1943,9 @@ impl Gerdr {
             return;
         };
         // Cursor's models carry it in their names.
-        let in_model = self.model_slot_of(project, slug, stage).is_some();
+        let in_model = self
+            .slot_of(project, slug, stage, PickKind::Model)
+            .is_some();
         let why = match in_model {
             true => format!("{} takes its effort with its model: pick that", chip.name),
             false => format!(
@@ -1923,53 +1956,22 @@ impl Gerdr {
         self.show_warning(why);
     }
 
-    /// Start `stage`'s `agent` on `effort` (none: its own default), from its
-    /// next start on, as `set_stage_model` does a model.
-    pub(crate) fn set_stage_effort(
+    /// Start `stage`'s `agent` on `value` of `kind` (none: its own
+    /// default), from its next start on: one that runs now goes on, and is
+    /// said to.
+    pub(crate) fn set_stage_pick(
         &mut self,
         project: &str,
         slug: &str,
         stage: Stage,
         agent: &str,
-        effort: Option<String>,
+        kind: PickKind,
+        value: Option<String>,
     ) {
         let Some(feature) = self.feature_mut(project, slug) else {
             return;
         };
-        let efforts = feature.stage_efforts.entry(stage).or_default();
-        efforts.retain(|a, _| !a.eq_ignore_ascii_case(agent));
-        // Its own default over gerdr's is an empty pick.
-        if let Some(effort) = effort.or_else(|| feature.effort_defaults.then(String::new)) {
-            efforts.insert(agent.to_owned(), effort);
-        }
-        if efforts.is_empty() {
-            feature.stage_efforts.remove(&stage);
-        }
-        self.save_feature(project, slug);
-        self.picked_now(project, slug, stage);
-    }
-
-    /// Start `stage`'s `agent` on `model` (none: its own default), from its
-    /// next start on: one that runs now goes on, and is said to.
-    pub(crate) fn set_stage_model(
-        &mut self,
-        project: &str,
-        slug: &str,
-        stage: Stage,
-        agent: &str,
-        model: Option<String>,
-    ) {
-        let Some(feature) = self.feature_mut(project, slug) else {
-            return;
-        };
-        let models = feature.stage_models.entry(stage).or_default();
-        models.retain(|a, _| !a.eq_ignore_ascii_case(agent));
-        if let Some(model) = &model {
-            models.insert(agent.to_owned(), model.clone());
-        }
-        if models.is_empty() {
-            feature.stage_models.remove(&stage);
-        }
+        put_pick(feature, stage, agent, kind, value);
         self.save_feature(project, slug);
         self.picked_now(project, slug, stage);
     }
@@ -2183,8 +2185,8 @@ impl Gerdr {
             Pick::Agent(agent, base) => (agent, base),
             _ => (run.agent.clone(), run.base.clone()),
         };
-        let model = picked_model(&feature, stage, &agent);
-        let effort = picked_effort(&feature, stage, &agent, &base);
+        let model = picked(&feature, stage, &agent, &base, PickKind::Model);
+        let effort = picked(&feature, stage, &agent, &base, PickKind::Effort);
         let moved = run.base != base || run.asked_model != model || run.asked_effort != effort;
         if !moved && let Some(pane) = (run.pane.clone()).filter(|p| self.pane_there(p)) {
             return self.focus_agent(&agents::AgentKey::Herdr(pane));
@@ -2499,8 +2501,7 @@ impl Gerdr {
         self.refresh_feature_graphs(project, slug, false);
         let names = self.projects.names(&feature);
         let workflow = self.projects.project(project).map(|p| &p.workflow);
-        let picked = stage_pick(&feature, stage, workflow, &self.launcher.cli_agents);
-        let (agent, base) = match picked {
+        let (agent, base) = match stage_pick(&feature, stage, workflow, &self.launcher.cli_agents) {
             Pick::Agent(agent, base) => (agent, base),
             Pick::NoCli => {
                 let why = "No coding agent CLI is installed: install Claude Code, Codex or Cursor Agent, or set one under [agents] in Settings";
@@ -2573,10 +2574,10 @@ impl Gerdr {
         let version = prompts::builtin(need.template).map_or(0, |(_, v)| v);
         let stamped = feature::skills::stamp(&skills, &skills_home);
         let asked_model = (by_command(&base).picks_model())
-            .then(|| picked_model(&feature, stage, &agent))
+            .then(|| picked(&feature, stage, &agent, &base, PickKind::Model))
             .flatten();
         let asked_effort = (by_command(&base).takes_effort())
-            .then(|| picked_effort(&feature, stage, &agent, &base))
+            .then(|| picked(&feature, stage, &agent, &base, PickKind::Effort))
             .flatten();
         let asked = (asked_model.as_deref(), asked_effort.as_deref());
         let waiting = takes_new_work(last, &base, asked, extra)
@@ -5457,7 +5458,7 @@ mod tests {
     fn a_stages_model_is_offered_for_an_agent_gerdr_can_tell_and_kept_per_agent() {
         let installed = claude_and_cursor();
         let mut f = feature("a", vec![repo("r", true)], 0);
-        let slot = |f: &Feature| stage_model_slot(f, Stage::Plan, None, &installed);
+        let slot = |f: &Feature| stage_slot(f, Stage::Plan, None, &installed, PickKind::Model);
         let lit = |f: &Feature| who(stage_pick(f, Stage::Plan, None, &installed));
         assert_eq!(slot(&f).expect("a slot").picked, None);
         let agent = lit(&f);
@@ -5475,21 +5476,24 @@ mod tests {
         assert_eq!(slot(&f).expect("a slot").picked.as_deref(), Some("opus"));
         // A picked model is no model of another stage.
         assert_eq!(
-            stage_model_slot(&f, Stage::Build, None, &installed).map(|s| s.picked),
+            stage_slot(&f, Stage::Build, None, &installed, PickKind::Model).map(|s| s.picked),
             Some(None)
         );
         // A CLI gerdr knows no flag of, or a stage no agent runs: no button.
         let set = with_agents(&[(Stage::Plan, "opencode --prompt")]);
         f.stage_agents.clear();
         assert_eq!(
-            stage_model_slot(&f, Stage::Plan, Some(&set), &installed),
+            stage_slot(&f, Stage::Plan, Some(&set), &installed, PickKind::Model),
             None
         );
-        assert_eq!(stage_model_slot(&f, Stage::Verify, None, &installed), None);
+        assert_eq!(
+            stage_slot(&f, Stage::Verify, None, &installed, PickKind::Model),
+            None
+        );
         // Nor on a stage that is done.
         let f = feature("b", vec![repo("r", true)], 3);
         assert_eq!(
-            stage_model_slot(&f, Stage::Discover, None, &installed),
+            stage_slot(&f, Stage::Discover, None, &installed, PickKind::Model),
             None
         );
     }
@@ -5499,7 +5503,7 @@ mod tests {
         let installed = claude_and_cursor();
         let mut f = feature("a", vec![repo("r", true)], 0);
         f.stage_agents.insert(Stage::Plan, "Claude Code".into());
-        let slot = |f: &Feature| stage_effort_slot(f, Stage::Plan, None, &installed);
+        let slot = |f: &Feature| stage_slot(f, Stage::Plan, None, &installed, PickKind::Effort);
         assert_eq!(slot(&f).expect("a slot").picked, None);
         assert_eq!(
             with_picks(&f, Stage::Plan, "Claude Code", "claude"),
@@ -5517,14 +5521,15 @@ mod tests {
         // Cursor's effort is in its model's name: no button.
         f.stage_agents.insert(Stage::Plan, "Cursor".into());
         assert_eq!(slot(&f), None);
-        assert!(stage_model_slot(&f, Stage::Plan, None, &installed).is_some());
+        assert!(stage_slot(&f, Stage::Plan, None, &installed, PickKind::Model).is_some());
     }
 
     #[test]
     fn a_new_feature_starts_each_stage_on_gerdrs_effort_until_one_is_picked() {
         let mut f = feature("a", vec![repo("r", true)], 0);
         f.effort_defaults = true;
-        let effort = |f: &Feature, stage| picked_effort(f, stage, "Claude Code", "claude");
+        let effort =
+            |f: &Feature, stage| picked(f, stage, "Claude Code", "claude", PickKind::Effort);
         assert_eq!(effort(&f, Stage::Plan).as_deref(), Some("medium"));
         assert_eq!(effort(&f, Stage::AiReview).as_deref(), Some("high"));
         assert_eq!(effort(&f, Stage::Build).as_deref(), Some("medium"));
@@ -5537,12 +5542,59 @@ mod tests {
         assert_eq!(effort(&f, Stage::Plan), None);
         // Cursor takes none from gerdr.
         assert_eq!(
-            picked_effort(&f, Stage::AiReview, "Cursor", "cursor-agent"),
+            picked(
+                &f,
+                Stage::AiReview,
+                "Cursor",
+                "cursor-agent",
+                PickKind::Effort
+            ),
             None
         );
         // A feature from before keeps its agents' own.
         f.effort_defaults = false;
         assert_eq!(effort(&f, Stage::AiReview), None);
+    }
+
+    #[test]
+    fn a_stage_pick_of_either_kind_is_put_the_same_way() {
+        for kind in [PickKind::Model, PickKind::Effort] {
+            let mut f = feature("a", vec![repo("r", true)], 0);
+            let of = |f: &Feature| kind.of(f).clone();
+            put_pick(
+                &mut f,
+                Stage::Plan,
+                "Claude Code",
+                kind,
+                Some("high".into()),
+            );
+            assert_eq!(
+                picked_in(&of(&f), Stage::Plan, "claude code").as_deref(),
+                Some("high")
+            );
+            // Another spelling of the agent's name replaces its pick.
+            put_pick(&mut f, Stage::Plan, "claude code", kind, Some("low".into()));
+            assert_eq!(of(&f)[&Stage::Plan].len(), 1, "{kind:?}");
+            assert_eq!(of(&f)[&Stage::Plan]["claude code"], "low");
+            // Its own default again: the stage's empty map is dropped.
+            put_pick(&mut f, Stage::Plan, "Claude Code", kind, None);
+            assert!(of(&f).is_empty(), "{kind:?}");
+        }
+    }
+
+    #[test]
+    fn an_effort_picked_back_to_the_agents_own_is_kept_over_gerdrs_default() {
+        let mut f = feature("a", vec![repo("r", true)], 0);
+        f.effort_defaults = true;
+        let effort =
+            |f: &Feature| picked(f, Stage::Plan, "Claude Code", "claude", PickKind::Effort);
+        assert_eq!(effort(&f).as_deref(), Some("medium"));
+        put_pick(&mut f, Stage::Plan, "Claude Code", PickKind::Effort, None);
+        assert_eq!(f.stage_efforts[&Stage::Plan]["Claude Code"], "");
+        assert_eq!(effort(&f), None);
+        // A model back to its own leaves nothing.
+        put_pick(&mut f, Stage::Plan, "Claude Code", PickKind::Model, None);
+        assert!(f.stage_models.is_empty());
     }
 
     #[test]
@@ -5564,7 +5616,7 @@ mod tests {
         // review runs again after them, Ship's agent is ahead.
         let f = feature("a", vec![repo("r", true)], 6);
         assert_eq!(stage_chips(&f, Stage::Build, None, &installed).len(), 2);
-        assert!(stage_model_slot(&f, Stage::Build, None, &installed).is_some());
+        assert!(stage_slot(&f, Stage::Build, None, &installed, PickKind::Model).is_some());
         assert_eq!(stage_chips(&f, Stage::AiReview, None, &installed).len(), 2);
         assert_eq!(stage_chips(&f, Stage::Ship, None, &installed).len(), 2);
         assert!(stage_chips(&f, Stage::Plan, None, &installed).is_empty());

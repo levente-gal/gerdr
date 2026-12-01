@@ -1884,29 +1884,19 @@ impl Gerdr {
                 "Connect a machine first, from the launcher: Connect a machine\u{2026}".to_owned(),
             );
         }
-        let mut ids: Vec<(String, String)> = (self.machines.links.values())
+        let ids: Vec<(String, String)> = (self.machines.links.values())
             .filter_map(|link| link.work.as_ref())
             .map(|work| (self.machines.machine_name(&work.id), work.id.clone()))
             .collect();
-        ids.sort();
-        let mut order = vec![HERE.to_owned()];
-        order.extend(ids.into_iter().map(|(_, id)| id));
         let now = match self.placed(feature, stage) {
             _ if self.goes_to_least_busy(feature, stage) => LEAST_BUSY.to_owned(),
             Placed::Here => HERE.to_owned(),
             Placed::There(id) => id,
             Placed::Away(_) => String::new(),
         };
-        if order.len() == 1 && now == HERE {
+        let Some(next) = next_place(ids, &now) else {
             return self.show_warning("No machine is connected right now".to_owned());
-        }
-        // With a machine to choose from, or to get away from that choice.
-        if order.len() > 1 || now == LEAST_BUSY {
-            order.push(LEAST_BUSY.to_owned());
-        }
-        let at = order.iter().position(|id| *id == now);
-        let next = at.map_or(0, |i| (i + 1) % order.len());
-        let next = order[next].clone();
+        };
         let name = self.machines.machine_name(&next);
         let stays = (feature.runs.get(&stage))
             .filter(|r| r.live())
@@ -2018,6 +2008,24 @@ pub(crate) fn with_dirt(feature: &Feature, reading: &mut Reading, dirty: &[Strin
     }
     reading.dirty.sort();
     reading.stray.sort();
+}
+
+/// The place after `now` as Ctrl+Shift+W cycles them: here, the machines
+/// up (`(name, id)`) by name, then the least busy. None when here is all
+/// there is.
+fn next_place(mut machines: Vec<(String, String)>, now: &str) -> Option<String> {
+    machines.sort();
+    let mut order = vec![HERE.to_owned()];
+    order.extend(machines.into_iter().map(|(_, id)| id));
+    if order.len() == 1 && now == HERE {
+        return None;
+    }
+    // With a machine to choose from, or to get away from that choice.
+    if order.len() > 1 || now == LEAST_BUSY {
+        order.push(LEAST_BUSY.to_owned());
+    }
+    let at = order.iter().position(|id| id == now);
+    Some(order[at.map_or(0, |i| (i + 1) % order.len())].clone())
 }
 
 #[cfg(test)]
@@ -2238,5 +2246,26 @@ mod tests {
         };
         let place = machines.default_place(&Store::default(), &feature, Stage::Build);
         assert_eq!(place, HERE);
+    }
+
+    #[test]
+    fn a_stages_machine_cycles_here_then_the_machines_by_name_then_the_least_busy() {
+        let up = || {
+            vec![
+                ("zeta".to_owned(), "m2".to_owned()),
+                ("alpha".to_owned(), "m1".to_owned()),
+            ]
+        };
+        let next = |now: &str| next_place(up(), now);
+        assert_eq!(next(HERE).as_deref(), Some("m1"));
+        assert_eq!(next("m1").as_deref(), Some("m2"));
+        assert_eq!(next("m2").as_deref(), Some(LEAST_BUSY));
+        assert_eq!(next(LEAST_BUSY).as_deref(), Some(HERE));
+        // Away, or a machine gone: back to the first.
+        assert_eq!(next("").as_deref(), Some(HERE));
+        // No machine up: nothing to pick from here, but the least busy can
+        // still be left.
+        assert_eq!(next_place(Vec::new(), HERE), None);
+        assert_eq!(next_place(Vec::new(), LEAST_BUSY).as_deref(), Some(HERE));
     }
 }
