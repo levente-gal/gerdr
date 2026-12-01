@@ -225,7 +225,8 @@ curl -fsSL https://opencode.ai/v2/install | bash
 ln -s ~/.opencode/bin/opencode ~/.local/bin/opencode
 
 # pi: needs Node.js 22.19 or newer, and offers to install it when it's
-# missing. It asks how to install pi, and puts it in ~/.pi/agent/bin.
+# missing. It puts pi in ~/.pi/agent/bin and offers to add that to your
+# shell's PATH; the link also reaches gerdr started from an app launcher.
 curl -fsSL https://pi.dev/install.sh | sh
 ln -s ~/.pi/agent/bin/pi ~/.local/bin/pi
 
