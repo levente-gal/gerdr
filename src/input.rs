@@ -671,6 +671,7 @@ impl Gerdr {
                     || !covered && matches!(self.pane_bar_at(pos), Some((_, BarHit::Label)))
                     || self.on_thumb(pos),
                 region,
+                chat_bar_drag: self.chats.bar_drag.is_some(),
             };
             let icon = pointer::cursor(&self.ui, &input);
             if pointer.current_focus().is_some() || icon != self.ui.mouse.chrome_cursor {

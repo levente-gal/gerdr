@@ -384,16 +384,16 @@ fn taken(mut out: Vec<Effect>, effects: impl IntoIterator<Item = Effect>) -> Vec
 pub fn release(ui: &mut Ui, input: &ReleaseInput) -> Vec<Effect> {
     use Effect as E;
     let mut out = vec![E::ReleaseTexts];
-    if let Some(grab) = ui.mouse.grab.take() {
-        // A text selected ends with the texts; the release goes on.
-        let goes_on = grab.is_field() || grab.is_diff();
-        out.push(E::End(grab));
-        if !goes_on {
-            return out;
-        }
-    }
+    let grab = ui.mouse.grab.take();
+    // A text selected ends with the texts; the release goes on.
+    let goes_on = grab.as_ref().is_none_or(|g| g.is_field() || g.is_diff());
+    out.extend(grab.map(E::End));
+    // A chat's scrollbar is let go too, whatever else was held.
     if input.chat_bar_drag {
         out.push(E::EndChatBarDrag);
+        return out;
+    }
+    if !goes_on {
         return out;
     }
     // An overlay takes every release too, but one ending a press a client
@@ -448,6 +448,8 @@ pub struct CursorInput {
     pub draggable: bool,
     /// What of the chrome is at the pointer.
     pub region: RegionHit,
+    /// A chat's scrollbar is held (see `Chats::bar_drag`).
+    pub chat_bar_drag: bool,
 }
 
 /// The cursor's shape over gerdr's chrome: a hand over what can be
@@ -457,7 +459,7 @@ pub fn cursor(ui: &Ui, input: &CursorInput) -> CursorIcon {
     let mouse = &ui.mouse;
     if input.over_field {
         CursorIcon::Text
-    } else if mouse.grab.as_ref().is_some_and(Grab::grabbing) {
+    } else if mouse.grab.as_ref().is_some_and(Grab::grabbing) || input.chat_bar_drag {
         CursorIcon::Grabbing
     } else if let Some(drag) = (mouse.grab.as_ref())
         .and_then(Grab::divider)
@@ -863,6 +865,20 @@ mod tests {
             release(&mut ui, &chat_bar),
             [E::ReleaseTexts, E::EndChatBarDrag]
         );
+        // Held with a grab, both are let go.
+        let thumb = ThumbDrag {
+            bar: crate::ui::scrollbars::Bar::Sidebar,
+            grab: 3.0,
+        };
+        ui.mouse.grab = Some(Grab::Thumb(thumb));
+        assert_eq!(
+            release(&mut ui, &chat_bar),
+            [
+                E::ReleaseTexts,
+                E::End(Grab::Thumb(thumb)),
+                E::EndChatBarDrag
+            ]
+        );
     }
 
     #[test]
@@ -1038,6 +1054,13 @@ mod tests {
             grab: 3.0,
         }));
         assert_eq!(cursor(&ui, &split), CursorIcon::Grabbing);
+        // A chat's scrollbar held shows a closed hand too.
+        ui.mouse.grab = None;
+        let chat_bar = CursorInput {
+            chat_bar_drag: true,
+            ..CursorInput::default()
+        };
+        assert_eq!(cursor(&ui, &chat_bar), CursorIcon::Grabbing);
         let field = over(|i| {
             i.over_field = true;
             i.draggable = true;
