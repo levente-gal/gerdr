@@ -54,7 +54,10 @@ use crate::{
     ui::menu::MenuAction,
     ui::rename::RenameTarget,
     ui::text_field::{self, TextField},
-    ui::{keys, pointer},
+    ui::{
+        keys,
+        pointer::{self, Grab},
+    },
 };
 
 /// What a press or the pointer lands on in gerdr's own chrome, as far as
@@ -402,17 +405,32 @@ impl Gerdr {
                     self.release_page_text();
                     self.chat_text_release();
                 }
-                E::Reload(id) => self.reload_released(id),
+                E::End(grab) => self.end_grab(grab),
                 E::EndChatBarDrag => self.chats.bar_drag = None,
-                E::EndDrag => {
-                    // The final size, without Resizing, so every client applies it.
-                    self.arrange();
-                    self.refresh_pointer_focus();
-                }
-                E::Drop(Reorderable::Pane(id)) => self.drop_pane(id),
-                E::Drop(what) => self.reorder_herdr(what),
                 E::RefreshFocus => self.refresh_pointer_focus(),
             }
+        }
+    }
+
+    /// The grab is let go (see `ui::pointer::release`).
+    fn end_grab(&mut self, grab: Grab) {
+        match grab {
+            Grab::ReloadHold(id, _) => self.reload_released(id),
+            Grab::Divider(_) => {
+                // The final size, without Resizing, so every client applies it.
+                self.arrange();
+                self.refresh_pointer_focus();
+            }
+            Grab::Reorder(reorder) => {
+                // A pane let go without moving was a click on its bar.
+                match (reorder.moving, reorder.what) {
+                    (false, _) => {}
+                    (true, Reorderable::Pane(id)) => self.drop_pane(id, reorder.drop),
+                    (true, what) => self.reorder_herdr(what),
+                }
+                self.refresh_pointer_focus();
+            }
+            Grab::Thumb(_) | Grab::Field(_) | Grab::DiffRows(_) | Grab::DiffEditor(_) => {}
         }
     }
 
@@ -587,11 +605,12 @@ impl Gerdr {
     /// where the pointer is.
     pub(crate) fn hold(&mut self, what: Reorderable) {
         let from = self.pointer().current_location();
-        self.ui.mouse.reorder = Some(Reorder {
+        self.ui.mouse.grab = Some(Grab::Reorder(Reorder {
             what,
             from,
             moving: false,
-        });
+            drop: None,
+        }));
     }
 
     /// The pointer moved to `pos` (output coordinates) at `time`: drags
@@ -602,31 +621,29 @@ impl Gerdr {
         self.ui.mouse.pos = pos;
         let serial = SERIAL_COUNTER.next_serial();
         let pointer = self.pointer();
-        if let Some(drag) = self.ui.mouse.drag.clone() {
-            self.drag_to(&drag, pos);
-        }
-        if let Some(reorder) = self.ui.mouse.reorder.as_mut() {
-            let moved = pos - reorder.from;
-            reorder.moving |= moved.x.hypot(moved.y) > REORDER_START;
-            if reorder.moving {
-                let what = reorder.what;
-                self.reorder_to(what, pos);
+        match &mut self.ui.mouse.grab {
+            Some(Grab::Divider(drag)) => {
+                let drag = drag.clone();
+                self.drag_to(&drag, pos);
             }
-        }
-        if self.ui.mouse.field_drag {
-            self.drag_field(pos);
-        }
-        if self.ui.mouse.repos_rows_drag || self.ui.mouse.repos_editor_drag {
-            self.repos_drag_rows(pos);
+            Some(Grab::Reorder(reorder)) => {
+                let moved = pos - reorder.from;
+                reorder.moving |= moved.x.hypot(moved.y) > REORDER_START;
+                if reorder.moving {
+                    let what = reorder.what;
+                    self.reorder_to(what, pos);
+                }
+            }
+            Some(Grab::Field(_)) => self.drag_field(pos),
+            Some(Grab::DiffRows(_) | Grab::DiffEditor(_)) => self.repos_drag_rows(pos),
+            Some(Grab::Thumb(_)) => self.drag_thumb(pos),
+            Some(Grab::ReloadHold(..)) | None => {}
         }
         if self.ui.overlays.scrollback_dragging() {
             self.scrollback_drag(pos);
         }
         if self.picking_page_text() {
             self.drag_page_text(pos);
-        }
-        if self.ui.mouse.thumb_drag.is_some() {
-            self.drag_thumb(pos);
         }
         if self.chats.bar_drag.is_some() {
             self.chat_drag(pos);
@@ -713,7 +730,7 @@ impl Gerdr {
             self.pane_bar_motion(pos).or_else(|| self.chat_tip(pos))
         };
         // So do the buttons of a terminal pane's bar.
-        let free = !covered && self.ui.mouse.drag.is_none() && self.ui.mouse.reorder.is_none();
+        let free = !covered && !(self.ui.mouse.grab.as_ref()).is_some_and(Grab::holds_layout);
         self.pane_bar_hover(free.then_some(pos));
         let offered = free || covered;
         self.offer_tooltip(tip.filter(|_| offered), Instant::now());
@@ -907,7 +924,16 @@ impl Gerdr {
         if let Some(field) = self.field_mut() {
             field.click(at, extend, count);
         }
-        self.ui.mouse.field_drag = count == 1;
+        self.hold_field(count);
+    }
+
+    /// A press held in a text field, the `count`th in a row: the first
+    /// drags a selection; a word or all selected, it doesn't.
+    pub(crate) fn hold_field(&mut self, count: u32) {
+        match count {
+            1 => self.ui.mouse.grab = Some(Grab::Field(None)),
+            _ => self.ui.mouse.end(Grab::is_field),
+        }
     }
 
     /// The pointer moved to `pos` holding a press in a text field: the
@@ -919,7 +945,7 @@ impl Gerdr {
             return own.drag(self, pos);
         }
         let Some((field, base)) = self.field_line_at(pos, true) else {
-            self.ui.mouse.field_drag = false;
+            self.ui.mouse.end(Grab::is_field);
             return;
         };
         let scale = self.scale();
@@ -961,11 +987,11 @@ impl Gerdr {
     /// step along the line there, or a row a step in a field of rows.
     /// Whether it scrolls.
     pub(crate) fn field_edge_tick(&mut self, now: Instant) -> bool {
-        let edge = match self.ui.mouse.field_drag {
-            true => self.field_edge(self.ui.mouse.pos),
-            false => 0.0,
+        let edge = self.field_edge(self.ui.mouse.pos);
+        let Some(held) = self.ui.mouse.grab.as_mut().and_then(Grab::edge) else {
+            return false;
         };
-        let by = crate::ui::scrolling::edge_steps(&mut self.ui.mouse.field_edge, now, edge);
+        let by = crate::ui::scrolling::edge_steps(held, now, edge);
         if by != 0 {
             self.ui.mouse.field_scroll_due = true;
             if let Some(own) = self.own_field() {

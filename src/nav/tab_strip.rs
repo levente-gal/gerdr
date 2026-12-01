@@ -419,8 +419,7 @@ impl Gerdr {
             || self.ui.overlays.project_menu.is_some()
             || self.ui.overlays.switcher.is_some()
             || self.ui.overlays.context_menu.is_some()
-            || self.ui.mouse.drag.is_some()
-            || self.ui.mouse.reorder.is_some_and(|r| r.moving)
+            || (self.ui.mouse.grab.as_ref()).is_some_and(crate::ui::pointer::Grab::moves_layout)
     }
 
     /// Move the strip's hover on, once a frame: what the pointer is over

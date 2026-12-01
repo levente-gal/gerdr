@@ -2991,8 +2991,7 @@ impl crate::Gerdr {
                 done
             }
         };
-        self.ui.mouse.repos_rows_drag = drags;
-        self.ui.mouse.repos_editor_drag = editor_drag;
+        self.ui.mouse.hold_diff(drags, editor_drag);
         if let Some(outcome) = self.worktree_done(done) {
             self.apply_repos(outcome);
         }

@@ -1050,11 +1050,12 @@ impl Gerdr {
     /// a menu offers reloading past the browser's cache too.
     fn hold_reload(&mut self, id: u32) {
         let since = Instant::now();
-        self.ui.mouse.reload_hold = Some((id, since));
+        let hold = crate::ui::pointer::Grab::ReloadHold(id, since);
+        self.ui.mouse.grab = Some(hold.clone());
         let open = move |_, _: &mut (), state: &mut Gerdr| {
             // Let go already, or held again since: not this hold's menu.
-            if state.ui.mouse.reload_hold == Some((id, since)) {
-                state.ui.mouse.reload_hold = None;
+            if state.ui.mouse.grab.as_ref() == Some(&hold) {
+                state.ui.mouse.grab = None;
                 state.open_reload_menu(id);
             }
             TimeoutAction::Drop

@@ -358,7 +358,7 @@ impl Gerdr {
             return None;
         }
         // Nothing lights up while a scrollbar's thumb is held.
-        if self.ui.mouse.thumb_drag.is_some() {
+        if (self.ui.mouse.grab.as_ref()).is_some_and(|g| g.thumb().is_some()) {
             return None;
         }
         // Rows passing under a still pointer don't light up.

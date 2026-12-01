@@ -32,6 +32,7 @@ Pointer routing follows the same shape: `ui::pointer::{press, release}` take `&m
 
 - Two steps only show whether they took the input by doing it: a text field's wheel and stopping flung lists. The wheel returns an ordered list of `WheelTo` targets the shell tries in turn (a field or a chat not under the pointer passes it on). A press reads `flung` after the shell tried stopping the flung lists.
 - Hover and tooltips on motion stay in the shell: each region lights its own.
+- `Ui::mouse` holds at most one grab (`Ui::mouse.grab`, a `ui::pointer::Grab`): a divider, a row, tab or pane moved (with where a pane would land), a scrollbar's thumb, a text field's or the diff's selection, or a Reload held. A new press replaces it; the release ends it with one `Effect::End(Grab)` that the shell runs. Motion is one `match` on it, the cursor reads it, and "is something dragged" checks are named methods on `Grab` (`moves_layout`, `holds_layout`, `grabbing`…). The edge timer of a selection held past its text lives on the grab, and only the active grab's runs. This replaces the planned move of the drag states into a `Ui::pointer`, which was never done. The chat's scrollbar and text, the scrollback's selection and the feature page's text still keep their own drag states.
 
 ## Popup state (added with increment 3)
 

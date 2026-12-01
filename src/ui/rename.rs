@@ -128,7 +128,7 @@ impl Gerdr {
         if let Some(rename) = self.ui.overlays.rename.as_mut() {
             rename.field.click(at, extend, self.ui.mouse.press_count);
         }
-        self.ui.mouse.field_drag = self.ui.mouse.press_count == 1;
+        self.hold_field(self.ui.mouse.press_count);
         true
     }
 

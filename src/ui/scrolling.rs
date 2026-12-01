@@ -117,6 +117,17 @@ impl Gerdr {
         .contains(&true)
     }
 
+    /// While the grab is held past what it selects, scroll on to `now`:
+    /// only its own edge runs. Whether it scrolls.
+    fn grab_edge_tick(&mut self, now: Instant) -> bool {
+        use crate::ui::pointer::Grab;
+        match self.ui.mouse.grab {
+            Some(Grab::Field(_)) => self.field_edge_tick(now),
+            Some(Grab::DiffRows(_) | Grab::DiffEditor(_)) => self.repos_drag_edge_tick(now),
+            _ => false,
+        }
+    }
+
     /// Move every list moving on its own on to `now`, before the frame
     /// shows them. Once the last stops, what is under the pointer is found
     /// again: the lists leave it as it was while they move.
@@ -127,8 +138,7 @@ impl Gerdr {
             self.switcher_scroll_tick(now),
             self.worktrees_scroll_tick(now),
             self.repos_scroll_tick(now),
-            self.repos_drag_edge_tick(now),
-            self.field_edge_tick(now),
+            self.grab_edge_tick(now),
             self.page_text_edge_tick(now),
             self.chat_text_edge_tick(now),
             self.inbox_scroll_tick(now),

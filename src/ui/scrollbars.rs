@@ -8,6 +8,7 @@ use crate::{
     Gerdr,
     chrome::{self, Thumb},
     overlay::Overlay,
+    ui::pointer::Grab,
 };
 
 /// A scrollbar the pointer can hold.
@@ -27,7 +28,7 @@ pub enum Bar {
 
 /// A scrollbar's thumb held with the left button: which, and how far
 /// below the thumb's top.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ThumbDrag {
     pub bar: Bar,
     pub grab: f64,
@@ -130,7 +131,7 @@ impl Gerdr {
             return false;
         };
         let grab = thumb.on_thumb(pos.y).unwrap_or(thumb.h / 2.0);
-        self.ui.mouse.thumb_drag = Some(ThumbDrag { bar, grab });
+        self.ui.mouse.grab = Some(Grab::Thumb(ThumbDrag { bar, grab }));
         self.drag_thumb(pos);
         true
     }
@@ -138,12 +139,12 @@ impl Gerdr {
     /// The pointer moved to `pos` with a thumb held: its list stands
     /// where the thumb is then.
     pub(crate) fn drag_thumb(&mut self, pos: Point<f64, Logical>) {
-        let Some(drag) = self.ui.mouse.thumb_drag else {
+        let Some(drag) = self.ui.mouse.grab.as_ref().and_then(Grab::thumb) else {
             return;
         };
         let Some(thumb) = self.thumb(drag.bar) else {
             // The list all shows now, or something covers it.
-            self.ui.mouse.thumb_drag = None;
+            self.ui.mouse.end(|g| g.thumb().is_some());
             return;
         };
         let at = thumb.pos_at(pos.y - drag.grab);

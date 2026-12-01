@@ -5,8 +5,10 @@
 //! `PressInput`, `ReleaseInput`, `WheelInput` or `CursorInput` from its
 //! hit tests, and runs what routing hands back, in order: `Effect`s for a
 //! press or a release, `WheelTo`s for the wheel. Routing keeps the
-//! pointer's own state in `Ui::mouse`: what is held and dragged, and the
-//! presses counted for double clicks.
+//! pointer's own state in `Ui::mouse`: the one `Grab` held and dragged,
+//! and the presses counted for double clicks.
+
+use std::time::Instant;
 
 use smithay::{
     input::pointer::CursorIcon,
@@ -18,9 +20,108 @@ use crate::{
     chrome::{BarHit, PlaceholderButton},
     input::{BTN_EXTRA, BTN_LEFT, BTN_RIGHT, BTN_SIDE, MULTI_CLICK, MULTI_CLICK_SLOP, RegionHit},
     overlay::{Class, Overlay},
+    panes::drag::PaneDrop,
     panes::layout::Dir,
-    ui::Ui,
+    ui::{Ui, scrollbars::ThumbDrag},
 };
+
+/// What the left button holds and drags, from its press to its release.
+/// The pointer holds at most one: a new one replaces the old.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Grab {
+    /// A divider between panes or panels: moving resizes.
+    Divider(Drag),
+    /// The active workspace's row, the active tab or a pane: moving far
+    /// enough drags it (see `Gerdr::pointer_moved`).
+    Reorder(Reorder),
+    /// A scrollbar's thumb: moving drags it.
+    Thumb(ThumbDrag),
+    /// A press in an overlay's text field: moving selects.
+    Field(Edge),
+    /// A press on the diff on show: moving drags the cursor's range on.
+    DiffRows(Edge),
+    /// A press on the comment being written in the diff on show: moving
+    /// selects its text.
+    DiffEditor(Edge),
+    /// Pane `id`'s Reload on its bar, since then: let go soon, it reloads;
+    /// held on, it opens a menu (see `Gerdr::hold_reload`).
+    ReloadHold(u32, Instant),
+}
+
+/// While a grab is held past the text or rows it selects: when they last
+/// scrolled for it, and the part of a step carried to the next frame (see
+/// `scrolling::edge_steps`).
+pub type Edge = Option<(Instant, f64)>;
+
+impl Grab {
+    /// Whether the layout moves under it: a divider, or a row, a tab or a
+    /// pane dragged. Clients get no pointer meanwhile.
+    pub fn moves_layout(&self) -> bool {
+        match self {
+            Grab::Divider(_) => true,
+            Grab::Reorder(r) => r.moving,
+            _ => false,
+        }
+    }
+
+    /// Whether it holds a divider, or a row, a tab or a pane, moved yet or
+    /// not: the pane bars' buttons don't light up.
+    pub fn holds_layout(&self) -> bool {
+        matches!(self, Grab::Divider(_) | Grab::Reorder(_))
+    }
+
+    /// Whether the cursor is a closed hand: a row, a tab or a pane
+    /// dragged, or a scrollbar's thumb held.
+    pub fn grabbing(&self) -> bool {
+        match self {
+            Grab::Reorder(r) => r.moving,
+            Grab::Thumb(_) => true,
+            _ => false,
+        }
+    }
+
+    /// The divider held.
+    pub fn divider(&self) -> Option<&Drag> {
+        match self {
+            Grab::Divider(drag) => Some(drag),
+            _ => None,
+        }
+    }
+
+    /// The scrollbar's thumb held.
+    pub fn thumb(&self) -> Option<ThumbDrag> {
+        match self {
+            Grab::Thumb(drag) => Some(*drag),
+            _ => None,
+        }
+    }
+
+    /// Where the pane held would land if dropped now.
+    pub fn pane_drop(&self) -> Option<PaneDrop> {
+        match self {
+            Grab::Reorder(r) => r.drop,
+            _ => None,
+        }
+    }
+
+    /// Whether it selects in a text field.
+    pub fn is_field(&self) -> bool {
+        matches!(self, Grab::Field(_))
+    }
+
+    /// Whether it drags on the diff on show: its rows or the comment's text.
+    pub fn is_diff(&self) -> bool {
+        matches!(self, Grab::DiffRows(_) | Grab::DiffEditor(_))
+    }
+
+    /// The edge timer of one held past what it selects.
+    pub fn edge(&mut self) -> Option<&mut Edge> {
+        match self {
+            Grab::Field(edge) | Grab::DiffRows(edge) | Grab::DiffEditor(edge) => Some(edge),
+            _ => None,
+        }
+    }
+}
 
 /// Which part of gerdr's window the pointer is in, as far as routing
 /// cares: the footer, else the sidebar, else the tab strip, else the apps.
@@ -127,15 +228,11 @@ pub enum Effect {
     ToClient,
     /// What a held press selects in text stops there.
     ReleaseTexts,
-    /// A Reload held on pane `id`'s bar and let go soon reloads its page.
-    Reload(u32),
+    /// The grab is let go: a Reload held soon reloads its page; a divider
+    /// lays out for the last time; what was dragged lands where it is.
+    End(Grab),
     /// The chat's scrollbar is let go.
     EndChatBarDrag,
-    /// The divider is let go: the final layout, and the pointer back to
-    /// the client under it.
-    EndDrag,
-    /// What was held and dragged lands where it is.
-    Drop(Reorderable),
     /// The client under the pointer gets it back.
     RefreshFocus,
 }
@@ -208,7 +305,7 @@ pub fn press(ui: &mut Ui, input: &PressInput) -> Vec<Effect> {
         return taken(out, left.then_some(E::FooterPress));
     }
     if left && let Some(drag) = input.divider.clone() {
-        ui.mouse.drag = Some(drag);
+        ui.mouse.grab = Some(Grab::Divider(drag));
         return taken(out, []);
     }
     // A second click on a workspace row or a tab renames it.
@@ -218,8 +315,7 @@ pub fn press(ui: &mut Ui, input: &PressInput) -> Vec<Effect> {
         _ => None,
     };
     if let Some(rename) = rename {
-        ui.mouse.reorder = None;
-        ui.mouse.pane_drop = None;
+        ui.mouse.end(|g| matches!(g, Grab::Reorder(_)));
         return taken(out, [rename]);
     }
     match input.zone {
@@ -249,11 +345,12 @@ pub fn press(ui: &mut Ui, input: &PressInput) -> Vec<Effect> {
                 // Held by its label, the pane can be dragged elsewhere (see
                 // `pane_drag`); let go where it was, it was a click.
                 if hit == BarHit::Label {
-                    ui.mouse.reorder = Some(Reorder {
+                    ui.mouse.grab = Some(Grab::Reorder(Reorder {
                         what: Reorderable::Pane(id),
                         from: at,
                         moving: false,
-                    });
+                        drop: None,
+                    }));
                 }
                 Some(E::PaneBarClick(id, hit))
             }
@@ -286,32 +383,17 @@ fn taken(mut out: Vec<Effect>, effects: impl IntoIterator<Item = Effect>) -> Vec
 /// Route a button coming up.
 pub fn release(ui: &mut Ui, input: &ReleaseInput) -> Vec<Effect> {
     use Effect as E;
-    let mouse = &mut ui.mouse;
-    mouse.field_drag = false;
-    mouse.repos_rows_drag = false;
-    mouse.repos_editor_drag = false;
     let mut out = vec![E::ReleaseTexts];
-    if let Some((id, _)) = mouse.reload_hold.take() {
-        out.push(E::Reload(id));
-        return out;
-    }
-    if mouse.thumb_drag.take().is_some() {
-        return out;
+    if let Some(grab) = ui.mouse.grab.take() {
+        // A text selected ends with the texts; the release goes on.
+        let goes_on = grab.is_field() || grab.is_diff();
+        out.push(E::End(grab));
+        if !goes_on {
+            return out;
+        }
     }
     if input.chat_bar_drag {
         out.push(E::EndChatBarDrag);
-        return out;
-    }
-    if mouse.drag.take().is_some() {
-        out.push(E::EndDrag);
-        return out;
-    }
-    if let Some(reorder) = mouse.reorder.take() {
-        // A pane let go without moving was a click on its bar.
-        if reorder.moving {
-            out.push(E::Drop(reorder.what));
-        }
-        out.push(E::RefreshFocus);
         return out;
     }
     // An overlay takes every release too, but one ending a press a client
@@ -375,9 +457,12 @@ pub fn cursor(ui: &Ui, input: &CursorInput) -> CursorIcon {
     let mouse = &ui.mouse;
     if input.over_field {
         CursorIcon::Text
-    } else if mouse.reorder.is_some_and(|r| r.moving) || mouse.thumb_drag.is_some() {
+    } else if mouse.grab.as_ref().is_some_and(Grab::grabbing) {
         CursorIcon::Grabbing
-    } else if let Some(drag) = mouse.drag.as_ref().or(input.divider.as_ref()) {
+    } else if let Some(drag) = (mouse.grab.as_ref())
+        .and_then(Grab::divider)
+        .or(input.divider.as_ref())
+    {
         drag_cursor(drag)
     } else if input.draggable {
         CursorIcon::Grab
@@ -401,6 +486,23 @@ fn drag_cursor(drag: &Drag) -> CursorIcon {
 }
 
 impl crate::state::Mouse {
+    /// Let go of the grab, if `is` says it is one of those.
+    pub fn end(&mut self, is: impl FnOnce(&Grab) -> bool) {
+        if self.grab.as_ref().is_some_and(is) {
+            self.grab = None;
+        }
+    }
+
+    /// A press on the diff on show holds its rows, or the comment's text,
+    /// or neither: it lets go of a drag on the diff it held.
+    pub fn hold_diff(&mut self, rows: bool, editor: bool) {
+        self.grab = match (editor, rows) {
+            (true, _) => Some(Grab::DiffEditor(None)),
+            (_, true) => Some(Grab::DiffRows(None)),
+            _ => return self.end(Grab::is_diff),
+        };
+    }
+
     /// Whether a press at `pos` now, after the last one, makes a double
     /// click: soon after it, close to it, and with the left button.
     pub fn is_double(&self, pos: Point<f64, Logical>) -> bool {
@@ -432,8 +534,6 @@ impl crate::state::Mouse {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    use std::time::Instant;
 
     use super::Effect as E;
 
@@ -598,11 +698,11 @@ mod tests {
             ..left(200.0, 50.0)
         };
         assert_eq!(press(&mut ui, &input), chrome(&[E::NotePress]));
-        assert_eq!(ui.mouse.drag, Some(Drag::Sidebar));
+        assert_eq!(ui.mouse.grab, Some(Grab::Divider(Drag::Sidebar)));
         assert_eq!(cursor(&ui, &CursorInput::default()), CursorIcon::ColResize);
         let up = release(&mut ui, &ReleaseInput::default());
-        assert_eq!(up, [E::ReleaseTexts, E::EndDrag]);
-        assert_eq!(ui.mouse.drag, None);
+        assert_eq!(up, [E::ReleaseTexts, E::End(Grab::Divider(Drag::Sidebar))]);
+        assert_eq!(ui.mouse.grab, None);
     }
 
     #[test]
@@ -621,17 +721,18 @@ mod tests {
         assert_eq!(ui.mouse.press_count, 1);
         // The shell notes it (`Effect::NotePress`).
         ui.mouse.last_press = Some((Instant::now(), row.at, BTN_LEFT));
-        ui.mouse.reorder = Some(Reorder {
+        ui.mouse.grab = Some(Grab::Reorder(Reorder {
             what: Reorderable::Workspace,
             from: row.at,
             moving: false,
-        });
+            drop: None,
+        }));
         assert_eq!(
             press(&mut ui, &row),
             chrome(&[E::RenameWorkspace(2), E::NotePress])
         );
         assert_eq!(ui.mouse.press_count, 2);
-        assert!(ui.mouse.reorder.is_none(), "the row isn't held any more");
+        assert!(ui.mouse.grab.is_none(), "the row isn't held any more");
         let tab = PressInput {
             region: RegionHit::Tab(1),
             zone: Zone::TabStrip,
@@ -663,25 +764,25 @@ mod tests {
             press(&mut ui, &label),
             chrome(&[E::PaneBarClick(7, BarHit::Label), E::NotePress])
         );
-        let held = ui.mouse.reorder.expect("held by its label");
+        let Some(Grab::Reorder(held)) = ui.mouse.grab.clone() else {
+            panic!("held by its label");
+        };
         assert_eq!(held.what, Reorderable::Pane(7));
         assert_eq!(cursor(&ui, &CursorInput::default()), CursorIcon::Default);
-        // Let go where it was: no drop.
+        // Let go where it was: it ends unmoved (the shell drops nothing).
         let up = release(&mut ui, &ReleaseInput::default());
-        assert_eq!(up, [E::ReleaseTexts, E::RefreshFocus]);
-        // Moved far enough (see `Gerdr::pointer_moved`): it drops.
+        assert_eq!(up, [E::ReleaseTexts, E::End(Grab::Reorder(held))]);
+        // Moved far enough (see `Gerdr::pointer_moved`): it ends moving.
         assert_eq!(press(&mut ui, &label).last(), Some(&E::NotePress));
-        ui.mouse.reorder.as_mut().unwrap().moving = true;
+        let moved = Reorder {
+            moving: true,
+            drop: Some(PaneDrop::NewTab),
+            ..held
+        };
+        ui.mouse.grab = Some(Grab::Reorder(moved));
         assert_eq!(cursor(&ui, &CursorInput::default()), CursorIcon::Grabbing);
         let up = release(&mut ui, &ReleaseInput::default());
-        assert_eq!(
-            up,
-            [
-                E::ReleaseTexts,
-                E::Drop(Reorderable::Pane(7)),
-                E::RefreshFocus
-            ]
-        );
+        assert_eq!(up, [E::ReleaseTexts, E::End(Grab::Reorder(moved))]);
         // A second click on the label zooms; a button only clicks.
         ui.mouse.last_press = Some((Instant::now(), label.at, BTN_LEFT));
         assert_eq!(
@@ -726,16 +827,34 @@ mod tests {
     }
 
     #[test]
-    fn a_release_ends_the_first_hold_it_finds() {
+    fn the_pointer_holds_one_grab_and_a_release_ends_it() {
         let mut ui = Ui::default();
-        ui.mouse.field_drag = true;
-        ui.mouse.repos_rows_drag = true;
-        ui.mouse.reload_hold = Some((5, Instant::now()));
-        ui.mouse.drag = Some(Drag::ReposSplit);
+        // A Reload held, then a divider pressed: the divider replaces it.
+        ui.mouse.grab = Some(Grab::ReloadHold(5, Instant::now()));
+        let divider = PressInput {
+            divider: Some(Drag::ReposSplit),
+            ..left(5.0, 5.0)
+        };
+        press(&mut ui, &divider);
+        assert_eq!(ui.mouse.grab, Some(Grab::Divider(Drag::ReposSplit)));
         let up = release(&mut ui, &ReleaseInput::default());
-        assert_eq!(up, [E::ReleaseTexts, E::Reload(5)]);
-        assert!(!ui.mouse.field_drag && !ui.mouse.repos_rows_drag);
-        assert!(ui.mouse.drag.is_some(), "one release, one hold");
+        assert_eq!(
+            up,
+            [E::ReleaseTexts, E::End(Grab::Divider(Drag::ReposSplit))]
+        );
+        assert_eq!(ui.mouse.grab, None, "one release, one grab");
+        // A Reload let go soon ends there, as a thumb held does.
+        let reload = Grab::ReloadHold(5, Instant::now());
+        ui.mouse.grab = Some(reload.clone());
+        let up = release(&mut ui, &ReleaseInput::default());
+        assert_eq!(up, [E::ReleaseTexts, E::End(reload)]);
+        // A text selected ends, and the release goes on: to the client.
+        ui.mouse.grab = Some(Grab::Field(None));
+        assert_eq!(
+            release(&mut ui, &ReleaseInput::default()),
+            [E::ReleaseTexts, E::End(Grab::Field(None)), E::ToClient]
+        );
+        // With no grab, a chat's scrollbar held is let go.
         let chat_bar = ReleaseInput {
             chat_bar_drag: true,
             ..ReleaseInput::default()
@@ -744,10 +863,95 @@ mod tests {
             release(&mut ui, &chat_bar),
             [E::ReleaseTexts, E::EndChatBarDrag]
         );
+    }
+
+    #[test]
+    fn a_press_on_the_diff_holds_its_rows_or_the_comment_and_lets_only_those_go() {
+        let mut mouse = crate::state::Mouse::default();
+        mouse.hold_diff(true, false);
+        assert_eq!(mouse.grab, Some(Grab::DiffRows(None)));
+        mouse.hold_diff(true, true);
         assert_eq!(
-            release(&mut ui, &ReleaseInput::default()),
-            [E::ReleaseTexts, E::EndDrag]
+            mouse.grab,
+            Some(Grab::DiffEditor(None)),
+            "the comment first"
         );
+        mouse.hold_diff(false, false);
+        assert_eq!(mouse.grab, None);
+        // Neither lets go of a drag on the diff only.
+        mouse.grab = Some(Grab::Field(None));
+        mouse.hold_diff(false, false);
+        assert_eq!(mouse.grab, Some(Grab::Field(None)));
+        mouse.end(Grab::is_diff);
+        assert_eq!(mouse.grab, Some(Grab::Field(None)));
+        mouse.end(Grab::is_field);
+        assert_eq!(mouse.grab, None);
+    }
+
+    fn every_grab() -> Vec<Grab> {
+        let reorder = |moving| Reorder {
+            what: Reorderable::Pane(1),
+            from: at(0.0, 0.0),
+            moving,
+            drop: Some(PaneDrop::Swap(2)),
+        };
+        let thumb = ThumbDrag {
+            bar: crate::ui::scrollbars::Bar::Sidebar,
+            grab: 3.0,
+        };
+        vec![
+            Grab::Divider(Drag::Sidebar),
+            Grab::Reorder(reorder(false)),
+            Grab::Reorder(reorder(true)),
+            Grab::Thumb(thumb),
+            Grab::Field(None),
+            Grab::DiffRows(None),
+            Grab::DiffEditor(None),
+            Grab::ReloadHold(1, Instant::now()),
+        ]
+    }
+
+    /// For each of `every_grab`, in order, what `f` says.
+    fn each(f: impl Fn(&mut Grab) -> bool) -> Vec<bool> {
+        every_grab().iter_mut().map(f).collect()
+    }
+
+    #[test]
+    fn the_layout_moves_under_a_divider_and_a_moving_reorder() {
+        let want = [true, false, true, false, false, false, false, false];
+        assert_eq!(each(|g| g.moves_layout()), want);
+    }
+
+    #[test]
+    fn a_divider_or_a_reorder_moved_or_not_holds_the_layout() {
+        let want = [true, true, true, false, false, false, false, false];
+        assert_eq!(each(|g| g.holds_layout()), want);
+    }
+
+    #[test]
+    fn a_moving_reorder_and_a_thumb_show_a_closed_hand() {
+        let want = [false, false, true, true, false, false, false, false];
+        assert_eq!(each(|g| g.grabbing()), want);
+    }
+
+    #[test]
+    fn only_a_divider_a_thumb_and_a_reorder_say_what_they_hold() {
+        let want = [true, false, false, false, false, false, false, false];
+        assert_eq!(each(|g| g.divider().is_some()), want);
+        let want = [false, false, false, true, false, false, false, false];
+        assert_eq!(each(|g| g.thumb().is_some()), want);
+        let want = [false, true, true, false, false, false, false, false];
+        assert_eq!(each(|g| g.pane_drop() == Some(PaneDrop::Swap(2))), want);
+    }
+
+    #[test]
+    fn a_field_and_the_diff_select_text_and_keep_an_edge() {
+        let want = [false, false, false, false, true, false, false, false];
+        assert_eq!(each(|g| g.is_field()), want);
+        let want = [false, false, false, false, false, true, true, false];
+        assert_eq!(each(|g| g.is_diff()), want);
+        let want = [false, false, false, false, true, true, true, false];
+        assert_eq!(each(|g| g.edge().is_some()), want);
     }
 
     #[test]
@@ -829,10 +1033,10 @@ mod tests {
             });
         });
         assert_eq!(cursor(&ui, &split), CursorIcon::RowResize);
-        ui.mouse.thumb_drag = Some(crate::ui::scrollbars::ThumbDrag {
+        ui.mouse.grab = Some(Grab::Thumb(ThumbDrag {
             bar: crate::ui::scrollbars::Bar::Sidebar,
             grab: 3.0,
-        });
+        }));
         assert_eq!(cursor(&ui, &split), CursorIcon::Grabbing);
         let field = over(|i| {
             i.over_field = true;
