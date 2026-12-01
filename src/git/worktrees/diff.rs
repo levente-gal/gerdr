@@ -2757,7 +2757,7 @@ impl crate::Gerdr {
             // On the Code review page there is nothing to close: the rail has
             // the keys, to go to another page.
             Done::Close if feature && self.on_inline_review() => {
-                if let Some(panel) = self.features.panel.as_mut() {
+                if let Some(panel) = self.ui.overlays.feature_tab.panel.as_mut() {
                     panel.rail_keys = true;
                 }
                 None

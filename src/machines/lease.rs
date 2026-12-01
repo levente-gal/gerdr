@@ -818,8 +818,8 @@ impl Gerdr {
         let Some(press) = taking.press else {
             return;
         };
-        let on_it =
-            (self.features.panel.as_ref()).is_some_and(|p| p.project == project && p.slug == slug);
+        let on_it = (self.ui.overlays.feature_tab.panel.as_ref())
+            .is_some_and(|p| p.project == project && p.slug == slug);
         if !same {
             return self.show_warning(format!(
                 "\u{201c}{title}\u{201d} changed on {name} just before: look, then press again"

@@ -115,8 +115,8 @@ impl Gerdr {
     /// Say `text`, a success of shipping feature `slug`: with a Reopen
     /// button when it closed its workspace, or its tabs, just now.
     pub(crate) fn show_shipped(&mut self, project: &str, slug: &str, text: String) {
-        let closed =
-            (self.features.just_closed.take()).filter(|(p, s, _)| p == project && s == slug);
+        let closed = (self.ui.overlays.feature_tab.just_closed.take())
+            .filter(|(p, s, _)| p == project && s == slug);
         let button = closed.map(|(_, _, step)| toast_button(project, slug, step));
         self.toast_with(text, crate::ui::toast::Level::Success, button);
     }

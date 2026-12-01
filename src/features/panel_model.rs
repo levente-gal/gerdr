@@ -5,7 +5,7 @@
 
 use super::*;
 
-/// What making the panel the shown tab's came to (`Features::sync`).
+/// What making the panel the shown tab's came to (`FeatureTab::sync`).
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Synced {
     /// The panel was the shown tab's already.
@@ -21,10 +21,10 @@ pub(crate) enum Synced {
     },
 }
 
-impl Features {
+impl FeatureTab {
     /// Make the panel feature `shown`'s (project, slug), or none: the panel
     /// left is parked, to show as it was when its tab shows again.
-    pub(crate) fn sync(&mut self, shown: Option<(String, String)>) -> Synced {
+    pub(crate) fn sync(&mut self, features: &Features, shown: Option<(String, String)>) -> Synced {
         let open = (self.panel.as_ref()).map(|p| (p.project.clone(), p.slug.clone()));
         if open == shown {
             return Synced::Same;
@@ -47,7 +47,7 @@ impl Features {
         panel.rail_keys = false;
         self.panel = Some(panel);
         self.shown.insert(project.clone(), slug.clone());
-        self.sync_feature_page();
+        self.sync_feature_page(features);
         Synced::Shown {
             project,
             slug,

@@ -1704,7 +1704,7 @@ impl Gerdr {
                 self.show_success(format!("{agent} is on {} on {name}", stage.label()));
                 // Started from its page and still there: the user waits to
                 // answer it. Gone elsewhere, the screen stays theirs.
-                let at_feature = (self.features.panel.as_ref())
+                let at_feature = (self.ui.overlays.feature_tab.panel.as_ref())
                     .is_some_and(|p| p.project == project && p.slug == slug);
                 if stage.facts().asks_first && at_feature {
                     self.show_machine_pane(&pane);

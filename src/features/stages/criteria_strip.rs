@@ -973,7 +973,7 @@ impl Gerdr {
         };
         self.drop_criteria_keys();
         self.open_feature_at(&target.project, &target.slug, Stage::ManualTest);
-        if (self.features.panel.as_ref())
+        if (self.ui.overlays.feature_tab.panel.as_ref())
             .is_some_and(|p| p.project == target.project && p.slug == target.slug)
         {
             self.select_criterion(i);
@@ -985,7 +985,7 @@ impl Gerdr {
     fn strip_keys_page(&mut self, target: &Target) {
         self.drop_criteria_keys();
         self.open_feature_at(&target.project, &target.slug, Stage::ManualTest);
-        if let Some(panel) = self.features.panel.as_mut()
+        if let Some(panel) = self.ui.overlays.feature_tab.panel.as_mut()
             && panel.project == target.project
             && panel.slug == target.slug
         {

@@ -777,16 +777,13 @@ mod tests {
         use Overlay as O;
         assert_eq!(
             on_gerdr,
-            [
-                O::GitIdentity,
-                O::Repos,
-                O::Criteria,
-                O::Doc,
-                O::Features,
-                O::Chat,
-            ]
+            [O::GitIdentity, O::Repos, O::Criteria, O::Doc, O::Chat,]
         );
         assert!(open_in(&ui).is_empty());
+        // The feature tab shows while it has a panel.
+        let mut ui = ui;
+        ui.overlays.feature_tab.panel = Some(Default::default());
+        assert_eq!(O::Features.glue().open_in(&ui), Some(true));
     }
 
     /// Real popups open in a `Ui` stack as `Overlay::ORDER` says, and the

@@ -639,7 +639,7 @@ impl Gerdr {
             return;
         }
         self.note_after_ship(project, slug, AfterStep::CloseTabs, tabs, Vec::new());
-        self.features.just_closed =
+        self.ui.overlays.feature_tab.just_closed =
             Some((project.to_owned(), slug.to_owned(), AfterStep::CloseTabs));
     }
 
@@ -733,7 +733,8 @@ impl Gerdr {
         let tabs = self.kept_tabs(w);
         self.close_workspace_now(w);
         self.note_after_ship(project, slug, AfterStep::Close, tabs, Vec::new());
-        self.features.just_closed = Some((project.to_owned(), slug.to_owned(), AfterStep::Close));
+        self.ui.overlays.feature_tab.just_closed =
+            Some((project.to_owned(), slug.to_owned(), AfterStep::Close));
     }
 
     /// Close shipped feature `slug`'s workspace as its Afterwards tick

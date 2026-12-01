@@ -6094,7 +6094,7 @@ impl Gerdr {
         self.ui.overlays.tasks_panel = None;
         self.ui.overlays.machines_panel = None;
         self.ui.overlays.new_feature = None;
-        self.features.panel = None;
+        self.ui.overlays.feature_tab.panel = None;
         self.project = Some(id.to_owned());
         // Another gerdr may have shown it since they were read: what it
         // saved is what shows, and what saves from here.

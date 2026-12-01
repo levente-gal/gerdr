@@ -874,7 +874,7 @@ impl Gerdr {
                 .filter(|f| f.writer.as_deref() == Some(id.as_str()))
                 .filter(|f| !holding.contains(&f.slug))
                 .filter(|f| {
-                    let shown = (self.features.panel.as_ref())
+                    let shown = (self.ui.overlays.feature_tab.panel.as_ref())
                         .is_some_and(|p| p.project == project && p.slug == f.slug);
                     shown || self.feature_workspace(&project, &f.slug).is_some()
                 })

@@ -218,7 +218,10 @@ impl Gerdr {
             self.rebuild_feature_graphs(project, slug);
         }
         if let Some(key) = gone.first() {
-            self.features.select_repo(project, slug, key);
+            self.ui
+                .overlays
+                .feature_tab
+                .select_repo(&self.features, project, slug, key);
         }
         if !failed.is_empty() {
             self.show_error(format!("Couldn't remove {}", failed.join("; ")));
@@ -274,7 +277,7 @@ impl Gerdr {
         let title = feature.title.clone();
         let message = message.map_or_else(|| ship::squash_message(&feature), str::to_owned);
         let key = (project.to_owned(), slug.to_owned());
-        let asked = self.features.asked.remove(&key).or_else(|| {
+        let asked = self.ui.overlays.feature_tab.asked.remove(&key).or_else(|| {
             let probe = self.features.probes.get(&key)?.last.as_ref();
             match ship_ask(&feature, probe) {
                 ShipAsk::Ready(asked) => Some(asked),
@@ -482,7 +485,7 @@ impl Gerdr {
                 let running = self.ending_running(project, slug);
                 let retro_on = self.retro_setting(&feature) != crate::projects::Retro::Off;
                 let (steps, squashes) = ship_steps(&feature, &asked, check, &running, retro_on);
-                self.features.asked.insert(key, asked);
+                self.ui.overlays.feature_tab.asked.insert(key, asked);
                 if !squashes {
                     return self.ask_ship(
                         project.to_owned(),
@@ -663,7 +666,10 @@ impl Gerdr {
     /// Finish feature `slug` with nothing shipped, once asked: Ship is done,
     /// its branch and worktrees stay.
     pub fn finish_unshipped(&mut self, project: &str, slug: &str) {
-        if !self.features.ship_plan_open(&mut ui!(self), &self.feature_jobs, project, slug) {
+        if !self
+            .features
+            .ship_plan_open(&mut ui!(self), &self.feature_jobs, project, slug)
+        {
             return;
         }
         self.finish_ship(project, slug, true);
@@ -671,7 +677,10 @@ impl Gerdr {
 
     /// Send repository `repo` of feature `slug` the way `route` says.
     pub(super) fn set_ship_route(&mut self, project: &str, slug: &str, repo: &str, route: Route) {
-        if !self.features.ship_plan_open(&mut ui!(self), &self.feature_jobs, project, slug) {
+        if !self
+            .features
+            .ship_plan_open(&mut ui!(self), &self.feature_jobs, project, slug)
+        {
             return;
         }
         if let Some(plan) = self.features.ship_repo_plan(project, slug, repo) {
@@ -694,7 +703,10 @@ impl Gerdr {
 
     /// Flip tick `step` of repository `repo` of feature `slug`.
     pub(super) fn tick_ship_step(&mut self, project: &str, slug: &str, repo: &str, step: ShipStep) {
-        if !self.features.ship_plan_open(&mut ui!(self), &self.feature_jobs, project, slug) {
+        if !self
+            .features
+            .ship_plan_open(&mut ui!(self), &self.feature_jobs, project, slug)
+        {
             return;
         }
         if let Some(plan) = self.features.ship_repo_plan(project, slug, repo) {
@@ -705,7 +717,10 @@ impl Gerdr {
 
     /// Flip a tick of what follows shipping feature `slug`.
     pub(super) fn tick_ship_after(&mut self, project: &str, slug: &str, after: ShipAfter) {
-        if !self.features.ship_plan_open(&mut ui!(self), &self.feature_jobs, project, slug) {
+        if !self
+            .features
+            .ship_plan_open(&mut ui!(self), &self.feature_jobs, project, slug)
+        {
             return;
         }
         let key = (project.to_owned(), slug.to_owned());

@@ -174,7 +174,31 @@ use crate::{
     ui::tooltip::Tooltip,
 };
 
-/// The features of every project, and the dialog and panel on them.
+/// The feature tab: the panel of the feature it shows, those of the
+/// features not shown, and what the tab keeps between showings (see ADR
+/// 0009). It lives in `Ui::overlays`.
+#[derive(Default)]
+pub struct FeatureTab {
+    pub panel: Option<FeaturePanel>,
+    /// The feature last shown in the panel, by project: the features key
+    /// opens it again.
+    pub(crate) shown: BTreeMap<String, String>,
+    /// The panels of the feature tabs not shown, by project and slug: a
+    /// feature's tab shows again as it was left.
+    pub(crate) parked: BTreeMap<(String, String), FeaturePanel>,
+    /// A feature of another project to show in the panel once that
+    /// project is entered, by project and slug (see `open_linked_feature`).
+    pub(crate) pending: Option<(String, String)>,
+    /// What the Ship sheet open or last open asked to do, by project and
+    /// slug: what shipping does once confirmed.
+    pub(crate) asked: BTreeMap<(String, String), Asked>,
+    /// The feature whose workspace (or tabs) shipping closed just now, and
+    /// which, for the toast saying it shipped to offer it back (see
+    /// `Gerdr::show_shipped`).
+    pub(crate) just_closed: Option<(String, String, crate::feature::AfterStep)>,
+}
+
+/// The features of every project, and what is kept on them.
 #[derive(Default)]
 pub struct Features {
     /// By project id, oldest first.
@@ -228,19 +252,8 @@ pub struct Features {
     pub(crate) claims: HashMap<(String, String, String), Instant>,
     /// Cursor's models, for the picker of a stage's model.
     pub listed_models: crate::features::stages::models::ListedModels,
-    pub panel: Option<FeaturePanel>,
-    /// The feature last shown in the panel, by project: the features key
-    /// opens it again.
-    shown: BTreeMap<String, String>,
-    /// The panels of the feature tabs not shown, by project and slug: a
-    /// feature's tab shows again as it was left.
-    parked: BTreeMap<(String, String), FeaturePanel>,
     /// The latest probe of each feature, by project and slug.
     probes: BTreeMap<(String, String), Probed>,
-    /// The feature whose workspace (or tabs) shipping closed just now, and
-    /// which, for the toast saying it shipped to offer it back (see
-    /// `Gerdr::show_shipped`).
-    pub(crate) just_closed: Option<(String, String, crate::feature::AfterStep)>,
     /// The feature folders whose docs link was seen to this run:
     /// `link_feature_docs` goes once for each.
     pub(crate) docs_linked: BTreeSet<PathBuf>,
@@ -249,12 +262,6 @@ pub struct Features {
     pub(crate) phone_new: BTreeMap<(String, String), phone_page::PhoneNew>,
     /// The project roots `layout::free_for_cursor` went over this run.
     pub(crate) cursor_freed: BTreeSet<PathBuf>,
-    /// What the Ship sheet open or last open asked to do, by project and
-    /// slug: what shipping does once confirmed.
-    asked: BTreeMap<(String, String), Asked>,
-    /// A feature of another project to show in the panel once that
-    /// project is entered, by project and slug (see `open_linked_feature`).
-    pending: Option<(String, String)>,
     /// The stage agents being watched (see `feature_agents`).
     pub(crate) agents:
         BTreeMap<crate::features::stages::agents::WatchKey, crate::features::stages::agents::Watch>,
@@ -380,7 +387,7 @@ const PRS_EVERY: Duration = Duration::from_secs(60);
 
 /// What the Ship sheet asked to do.
 #[derive(Clone, Debug, PartialEq, Eq)]
-struct Asked {
+pub(crate) struct Asked {
     actions: Vec<Action>,
     /// The patch-id the check was on, for Ship's mark.
     patch: Option<String>,

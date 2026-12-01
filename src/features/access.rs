@@ -213,20 +213,6 @@ impl Features {
             .collect()
     }
 
-    /// The repository `key` as the feature panel's sources found it: its
-    /// source, the root holding it, and where it is.
-    pub(crate) fn offered_repo(&self, key: &str) -> Option<(RepoSource, Found)> {
-        let panel = self.panel.as_ref()?;
-        panel.sources.iter().find_map(|source| {
-            let Finding::Found(root) = &source.finding else {
-                return None;
-            };
-            let found = (root.repos.iter())
-                .find(|r| feature::repo_key(source.project.as_deref(), &r.name) == key)?;
-            Some((source.clone(), found.clone()))
-        })
-    }
-
     /// Why feature `slug` can't change its repositories now, said; `false`
     /// when it can.
     pub(crate) fn repos_locked(
@@ -254,48 +240,6 @@ impl Features {
             return true;
         }
         false
-    }
-
-    /// The row of repository `key` takes the keyboard on the panel of
-    /// feature `slug`, wherever it went: it moved group.
-    pub(crate) fn select_repo(&mut self, project: &str, slug: &str, key: &str) {
-        let Some(feature) = self.feature(project, slug).cloned() else {
-            return;
-        };
-        let open = (self.panel.as_mut()).filter(|p| p.project == project && p.slug == slug);
-        if let Some(panel) = open {
-            panel.select_repo(&feature, key);
-        }
-    }
-
-    /// Hold the feature tab's Page scroll for the page it shows now (see
-    /// `FeaturePanel::sync_page`).
-    pub(crate) fn sync_feature_page(&mut self) {
-        let Some(panel) = self.panel.as_ref() else {
-            return;
-        };
-        let Some(key) = (self.feature(&panel.project, &panel.slug)).map(|f| panel.page_key(f))
-        else {
-            return;
-        };
-        if let Some(panel) = self.panel.as_mut() {
-            panel.hold_page(key);
-        }
-    }
-
-    /// The feature the panel is on.
-    pub(crate) fn panel_feature(&self) -> Option<&Feature> {
-        let panel = self.panel.as_ref()?;
-        self.feature(&panel.project, &panel.slug)
-    }
-
-    /// Show the current stage's page of feature `slug`, when the panel
-    /// shows it: it moved on.
-    pub(crate) fn feature_cursor_to_current_of(&mut self, project: &str, slug: &str) {
-        let on_it = |p: &&mut FeaturePanel| p.project == project && p.slug == slug;
-        if let Some(panel) = self.panel.as_mut().filter(on_it) {
-            panel.unpick();
-        }
     }
 
     /// The latest read of feature `slug` of `project`, if one came back.
@@ -342,21 +286,6 @@ impl Features {
         Some(plans.entry(repo.to_owned()).or_insert(default))
     }
 
-    /// The cards of the review stage's page in the panel (AI review's, Plan
-    /// review's), with what `visit` makes of them and the panel's selection.
-    pub(crate) fn with_review_cards<R>(
-        &self,
-        visit: impl FnOnce(&[ReviewCard], usize) -> R,
-    ) -> Option<R> {
-        let panel = self.panel.as_ref()?;
-        let feature = self.feature(&panel.project, &panel.slug)?;
-        let key = (panel.project.clone(), panel.slug.clone());
-        let probe = (self.probes.get(&key)).and_then(|p| p.last.as_ref());
-        let stage = panel.page_stage(feature);
-        let cards = review_cards(feature, stage, notes_of(probe));
-        Some(visit(&cards, panel.finding))
-    }
-
     /// The comments feature `slug`'s latest Code review round took, as its page
     /// has them, to show in its diff.
     pub(crate) fn sent_notes(&self, project: &str, slug: &str) -> Vec<Comment> {
@@ -393,12 +322,92 @@ impl Features {
             })
             .collect()
     }
+}
+
+impl FeatureTab {
+    /// The repository `key` as the feature panel's sources found it: its
+    /// source, the root holding it, and where it is.
+    pub(crate) fn offered_repo(&self, key: &str) -> Option<(RepoSource, Found)> {
+        let panel = self.panel.as_ref()?;
+        panel.sources.iter().find_map(|source| {
+            let Finding::Found(root) = &source.finding else {
+                return None;
+            };
+            let found = (root.repos.iter())
+                .find(|r| feature::repo_key(source.project.as_deref(), &r.name) == key)?;
+            Some((source.clone(), found.clone()))
+        })
+    }
+
+    /// The row of repository `key` takes the keyboard on the panel of
+    /// feature `slug`, wherever it went: it moved group.
+    pub(crate) fn select_repo(
+        &mut self,
+        features: &Features,
+        project: &str,
+        slug: &str,
+        key: &str,
+    ) {
+        let Some(feature) = features.feature(project, slug) else {
+            return;
+        };
+        let open = (self.panel.as_mut()).filter(|p| p.project == project && p.slug == slug);
+        if let Some(panel) = open {
+            panel.select_repo(feature, key);
+        }
+    }
+
+    /// Hold the feature tab's Page scroll for the page it shows now (see
+    /// `FeaturePanel::sync_page`).
+    pub(crate) fn sync_feature_page(&mut self, features: &Features) {
+        let Some(panel) = self.panel.as_ref() else {
+            return;
+        };
+        let Some(key) = (features.feature(&panel.project, &panel.slug)).map(|f| panel.page_key(f))
+        else {
+            return;
+        };
+        if let Some(panel) = self.panel.as_mut() {
+            panel.hold_page(key);
+        }
+    }
+
+    /// The feature the panel is on.
+    pub(crate) fn panel_feature<'a>(&self, features: &'a Features) -> Option<&'a Feature> {
+        let panel = self.panel.as_ref()?;
+        features.feature(&panel.project, &panel.slug)
+    }
+
+    /// Show the current stage's page of feature `slug`, when the panel
+    /// shows it: it moved on.
+    pub(crate) fn feature_cursor_to_current_of(&mut self, project: &str, slug: &str) {
+        let on_it = |p: &&mut FeaturePanel| p.project == project && p.slug == slug;
+        if let Some(panel) = self.panel.as_mut().filter(on_it) {
+            panel.unpick();
+        }
+    }
+
+    /// The cards of the review stage's page in the panel (AI review's, Plan
+    /// review's), with what `visit` makes of them and the panel's selection.
+    pub(crate) fn with_review_cards<R>(
+        &self,
+        features: &Features,
+        visit: impl FnOnce(&[ReviewCard], usize) -> R,
+    ) -> Option<R> {
+        let panel = self.panel.as_ref()?;
+        let feature = features.feature(&panel.project, &panel.slug)?;
+        let key = (panel.project.clone(), panel.slug.clone());
+        let probe = (features.probes.get(&key)).and_then(|p| p.last.as_ref());
+        let stage = panel.page_stage(feature);
+        let cards = review_cards(feature, stage, notes_of(probe));
+        Some(visit(&cards, panel.finding))
+    }
 
     /// The card of AI review's page with the selection, to find it again.
     /// Open review card `i` of the page (true), or fold it to its line; it
     /// takes the keyboard.
-    pub(crate) fn fold_card(&mut self, i: usize, open: bool) {
-        let id = self.with_review_cards(|cards, _| cards.get(i).map(|c| c.id()));
+    pub(crate) fn fold_card(&mut self, features: &Features, i: usize, open: bool) {
+        let id = self.with_review_cards(features, |cards, _| cards.get(i).map(|c| c.id()));
         let (Some(Some(id)), Some(panel)) = (id, self.panel.as_mut()) else {
             return;
         };
@@ -408,19 +417,19 @@ impl Features {
         panel.finding = i;
     }
 
-    pub(crate) fn selected_review_card(&self) -> Option<CardId> {
-        self.with_review_cards(|cards, at| cards.get(at).map(|c| c.id()))
+    pub(crate) fn selected_review_card(&self, features: &Features) -> Option<CardId> {
+        self.with_review_cards(features, |cards, at| cards.get(at).map(|c| c.id()))
             .flatten()
     }
 
     /// The selection goes back on card `id` once the list around it changed.
     /// Nothing moves if the card is gone: the next takes its place.
-    pub(crate) fn reselect_review_card(&mut self, id: Option<CardId>) {
+    pub(crate) fn reselect_review_card(&mut self, features: &Features, id: Option<CardId>) {
         let Some(id) = id else {
             return;
         };
         let at = self
-            .with_review_cards(|cards, _| cards.iter().position(|c| c.id() == id))
+            .with_review_cards(features, |cards, _| cards.iter().position(|c| c.id() == id))
             .flatten();
         if let (Some(at), Some(panel)) = (at, self.panel.as_mut()) {
             panel.finding = at;
@@ -500,8 +509,7 @@ mod access_tests {
         assert!(!jobs.feature_busy("acme", "f"));
         assert!(jobs.busy_with("acme", "f", Job::Graph).is_some());
         jobs.busy.push(busy("f", Job::Verify));
-        jobs
-            .since
+        jobs.since
             .insert(("acme".into(), "f".into(), Job::Verify), Instant::now());
         assert!(jobs.feature_busy("acme", "f"));
         assert!(!jobs.feature_busy("acme", "g"));
@@ -525,38 +533,42 @@ mod access_tests {
 
     #[test]
     fn without_a_probe_or_a_panel_nothing_is_read_or_selected() {
-        let mut features = with(vec![feature("f", Vec::new(), 1)], Vec::new());
+        let features = with(vec![feature("f", Vec::new(), 1)], Vec::new());
+        let mut tab = FeatureTab::default();
         assert!(features.last_probe("acme", "f").is_none());
         assert!(features.feature_reading("acme", "f").is_none());
         assert!(features.feature_docs("acme", "f").is_none());
         assert!(features.sent_notes("acme", "f").is_empty());
-        assert!(features.panel_feature().is_none());
-        assert!(features.selected_review_card().is_none());
-        assert!(features.offered_repo("api").is_none());
-        assert!(!features.feature_tab_stop_fling());
+        assert!(tab.panel_feature(&features).is_none());
+        assert!(tab.selected_review_card(&features).is_none());
+        assert!(tab.offered_repo("api").is_none());
+        assert!(!tab.feature_tab_stop_fling());
         assert!(features.ai_work_chats().is_empty());
-        features.sync_feature_page();
-        features.feature_cursor_to_current_of("acme", "f");
-        assert!(features.panel.is_none());
+        tab.sync_feature_page(&features);
+        tab.feature_cursor_to_current_of("acme", "f");
+        assert!(tab.panel.is_none());
     }
 
     #[test]
     fn the_panel_shows_the_current_stage_again_only_for_its_feature() {
-        let mut features = with(vec![feature("f", Vec::new(), 1)], Vec::new());
-        features.panel = Some(FeaturePanel {
-            project: "acme".into(),
-            slug: "f".into(),
-            stage: Some(Stage::Plan),
-            ..FeaturePanel::default()
-        });
-        assert_eq!(features.panel_feature().map(|f| f.slug.as_str()), Some("f"));
-        features.feature_cursor_to_current_of("acme", "g");
+        let features = with(vec![feature("f", Vec::new(), 1)], Vec::new());
+        let mut tab = FeatureTab {
+            panel: Some(FeaturePanel {
+                project: "acme".into(),
+                slug: "f".into(),
+                stage: Some(Stage::Plan),
+                ..FeaturePanel::default()
+            }),
+            ..FeatureTab::default()
+        };
         assert_eq!(
-            features.panel.as_ref().and_then(|p| p.stage),
-            Some(Stage::Plan)
+            tab.panel_feature(&features).map(|f| f.slug.as_str()),
+            Some("f")
         );
-        features.feature_cursor_to_current_of("acme", "f");
-        assert_eq!(features.panel.as_ref().and_then(|p| p.stage), None);
+        tab.feature_cursor_to_current_of("acme", "g");
+        assert_eq!(tab.panel.as_ref().and_then(|p| p.stage), Some(Stage::Plan));
+        tab.feature_cursor_to_current_of("acme", "f");
+        assert_eq!(tab.panel.as_ref().and_then(|p| p.stage), None);
     }
 
     #[test]
@@ -566,8 +578,7 @@ mod access_tests {
         jobs.busy.push(busy("g", Job::Verify));
         let long_ago = Instant::now() - Duration::from_secs(60);
         for slug in ["f", "g"] {
-            jobs
-                .since
+            jobs.since
                 .insert(("acme".into(), slug.into(), Job::Verify), long_ago);
         }
         let (rows, more) = jobs.running_of("acme", "f", "Feature f");

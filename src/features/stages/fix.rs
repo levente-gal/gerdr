@@ -1285,7 +1285,7 @@ impl Gerdr {
         // Code review's page shows its fixes again, whatever was looked at
         // while they were made, or its code once there are none.
         if round.stage == Stage::CodeReview
-            && let Some(panel) = (self.features.panel.as_mut())
+            && let Some(panel) = (self.ui.overlays.feature_tab.panel.as_mut())
                 .filter(|panel| panel.project == project && panel.slug == slug)
         {
             panel.review_view = None;

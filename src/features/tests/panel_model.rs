@@ -10,17 +10,18 @@ fn on(slug: &str) -> Option<(String, String)> {
 
 #[test]
 fn sync_parks_the_panel_left_and_shows_it_again_as_it_was() {
-    let mut features = Features::default();
-    assert_eq!(features.sync(None), Synced::Same);
+    let features = Features::default();
+    let mut tab = FeatureTab::default();
+    assert_eq!(tab.sync(&features, None), Synced::Same);
     let shown = Synced::Shown {
         project: "acme".into(),
         slug: "a".into(),
         fresh: true,
     };
-    assert_eq!(features.sync(on("a")), shown);
-    assert_eq!(features.shown.get("acme").map(String::as_str), Some("a"));
-    assert_eq!(features.sync(on("a")), Synced::Same);
-    let panel = features.panel.as_mut().unwrap();
+    assert_eq!(tab.sync(&features, on("a")), shown);
+    assert_eq!(tab.shown.get("acme").map(String::as_str), Some("a"));
+    assert_eq!(tab.sync(&features, on("a")), Synced::Same);
+    let panel = tab.panel.as_mut().unwrap();
     panel.focus = TabArea::Repos;
     panel.rail_keys = true;
     panel.sources = vec![RepoSource {
@@ -28,12 +29,12 @@ fn sync_parks_the_panel_left_and_shows_it_again_as_it_was() {
         name: "acme".into(),
         finding: Finding::Looking,
     }];
-    assert_eq!(features.sync(None), Synced::Left);
-    assert!(features.panel.is_none());
+    assert_eq!(tab.sync(&features, None), Synced::Left);
+    assert!(tab.panel.is_none());
     // Another feature's tab: a new panel; back on the first, as it was.
-    features.sync(on("b"));
-    assert_eq!(features.shown.get("acme").map(String::as_str), Some("b"));
-    let back = features.sync(on("a"));
+    tab.sync(&features, on("b"));
+    assert_eq!(tab.shown.get("acme").map(String::as_str), Some("b"));
+    let back = tab.sync(&features, on("a"));
     assert_eq!(
         back,
         Synced::Shown {
@@ -42,11 +43,11 @@ fn sync_parks_the_panel_left_and_shows_it_again_as_it_was() {
             fresh: false,
         }
     );
-    let panel = features.panel.as_ref().unwrap();
+    let panel = tab.panel.as_ref().unwrap();
     assert_eq!(panel.focus, TabArea::Repos);
     // Coming to show, its review has the keys.
     assert!(!panel.rail_keys);
-    assert!(features.parked.contains_key(&("acme".into(), "b".into())));
+    assert!(tab.parked.contains_key(&("acme".into(), "b".into())));
 }
 
 #[test]

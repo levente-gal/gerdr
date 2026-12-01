@@ -87,10 +87,12 @@ impl Gerdr {
     /// Open the viewer on screenshot `n` of criterion `i` of the feature on
     /// the tab.
     pub(crate) fn open_shot_viewer(&mut self, i: usize, n: usize) {
-        let Some((feature, row)) = (self.features.panel_feature()).and_then(|f| {
-            let row = self.criterion_rows(f).into_iter().nth(i)?;
-            Some(((f.project.clone(), f.slug.clone()), row))
-        }) else {
+        let Some((feature, row)) = (self.ui.overlays.feature_tab.panel_feature(&self.features))
+            .and_then(|f| {
+                let row = self.criterion_rows(f).into_iter().nth(i)?;
+                Some(((f.project.clone(), f.slug.clone()), row))
+            })
+        else {
             return;
         };
         if row.shots.is_empty() {
@@ -176,11 +178,13 @@ impl Gerdr {
     /// Ask to delete screenshot `n` of criterion row `i` of the feature on
     /// the tab (its × on the page).
     pub(crate) fn ask_delete_row_shot(&mut self, i: usize, n: usize) {
-        let Some((project, slug, id, path)) = (self.features.panel_feature()).and_then(|f| {
-            let row = self.criterion_rows(f).into_iter().nth(i)?;
-            let path = row.shots.get(n)?.clone();
-            Some((f.project.clone(), f.slug.clone(), row.id, path))
-        }) else {
+        let Some((project, slug, id, path)) =
+            (self.ui.overlays.feature_tab.panel_feature(&self.features)).and_then(|f| {
+                let row = self.criterion_rows(f).into_iter().nth(i)?;
+                let path = row.shots.get(n)?.clone();
+                Some((f.project.clone(), f.slug.clone(), row.id, path))
+            })
+        else {
             return;
         };
         self.select_criterion(i);

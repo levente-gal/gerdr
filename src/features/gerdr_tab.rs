@@ -8,7 +8,7 @@ impl Gerdr {
     pub(crate) fn feature_tab_drawn(
         &self,
     ) -> Option<(chrome::FeatureTabView, chrome::FeatureTabLayout)> {
-        self.features.panel.as_ref()?;
+        self.ui.overlays.feature_tab.panel.as_ref()?;
         self.chrome.drawn().features.clone()
     }
 
@@ -47,7 +47,8 @@ impl Gerdr {
                 _ => None,
             }
         });
-        let (Some(label), Some(panel)) = (label, self.features.panel.as_mut()) else {
+        let (Some(label), Some(panel)) = (label, self.ui.overlays.feature_tab.panel.as_mut())
+        else {
             return false;
         };
         let again = (panel.bar_press.as_ref())
@@ -100,7 +101,7 @@ impl Gerdr {
             }
             FeatureTabHit::PageButton(_) => {
                 facts.cards = drawn_cards();
-                if let Some(panel) = self.features.panel.as_ref() {
+                if let Some(panel) = self.ui.overlays.feature_tab.panel.as_ref() {
                     let stage = panel.page_stage(feature);
                     let actions = self.page_button_actions(feature, stage, ctx);
                     facts.actions = actions.into_iter().map(|(_, o)| o).collect();
@@ -114,12 +115,18 @@ impl Gerdr {
     /// A left click in the feature tab: a stage's node shows its page, a
     /// repository takes the keyboard, a button does what it says.
     pub fn feature_panel_click(&mut self, pos: Point<f64, Logical>) {
-        let Some(feature) = self.features.panel_feature().cloned() else {
+        let Some(feature) = self
+            .ui
+            .overlays
+            .feature_tab
+            .panel_feature(&self.features)
+            .cloned()
+        else {
             return;
         };
         // A press on the header or the rail: the page it leaves on has the
         // keys, the review if that is what shows.
-        if let Some(panel) = self.features.panel.as_mut() {
+        if let Some(panel) = self.ui.overlays.feature_tab.panel.as_mut() {
             panel.rail_keys = false;
         }
         let ctx = self.row_ctx(&feature);
@@ -140,7 +147,7 @@ impl Gerdr {
             _ => None,
         };
         let facts = self.click_facts(&feature, hit, ctx);
-        let Some(panel) = self.features.panel.as_mut() else {
+        let Some(panel) = self.ui.overlays.feature_tab.panel.as_mut() else {
             return;
         };
         let (outcome, effects) = panel.click(hit, &feature, facts);
@@ -207,14 +214,17 @@ impl Gerdr {
                     chrome::feature_tab_field(&view, &layout, self.scale())
                 });
             let in_it = spot.is_some_and(|field| field.area.to_f64().contains(pos));
-            let at = (self.features.panel.as_ref()).and_then(|p| p.note.as_ref().map(|n| &n.0));
-            let own = (outcome.as_ref()).zip(at).is_some_and(|(o, at)| note_owns(o, at));
-            let picked = (self.features.panel.as_ref()).map(|p| p.finding);
+            let at = (self.ui.overlays.feature_tab.panel.as_ref())
+                .and_then(|p| p.note.as_ref().map(|n| &n.0));
+            let own = (outcome.as_ref())
+                .zip(at)
+                .is_some_and(|(o, at)| note_owns(o, at));
+            let picked = (self.ui.overlays.feature_tab.panel.as_ref()).map(|p| p.finding);
             if in_it || own || !self.keep_criterion_note() {
                 return;
             }
             // Keeping it selects its card: the click was for another.
-            if let Some(panel) = self.features.panel.as_mut()
+            if let Some(panel) = self.ui.overlays.feature_tab.panel.as_mut()
                 && matches!(hit, FeatureTabHit::Finding(_))
             {
                 panel.finding = picked.unwrap_or(panel.finding);
@@ -235,8 +245,10 @@ impl Gerdr {
     /// shows.
     pub(crate) fn select_panel_item(&mut self, of: ItemOf, id: &str) {
         let at = self
-            .features
-            .with_review_cards(|cards, _| {
+            .ui
+            .overlays
+            .feature_tab
+            .with_review_cards(&self.features, |cards, _| {
                 (cards.iter()).position(|c| c.item().is_some_and(|i| i.of() == of && i.id() == id))
             })
             .flatten();
@@ -273,11 +285,17 @@ impl Gerdr {
     }
 
     pub(crate) fn selected_review_card(&self) -> Option<CardId> {
-        self.features.selected_review_card()
+        self.ui
+            .overlays
+            .feature_tab
+            .selected_review_card(&self.features)
     }
 
     pub(crate) fn reselect_review_card(&mut self, id: Option<CardId>) {
-        self.features.reselect_review_card(id)
+        self.ui
+            .overlays
+            .feature_tab
+            .reselect_review_card(&self.features, id)
     }
 
     /// The card the keyboard goes to once item `id` of kind `of`, left to
@@ -285,8 +303,10 @@ impl Gerdr {
     /// that card itself, which moves among the decided. Read before the
     /// decision changes the list.
     pub(crate) fn after_decided_card(&self, of: ItemOf, id: &str) -> Option<CardId> {
-        self.features
-            .with_review_cards(|cards, _| {
+        self.ui
+            .overlays
+            .feature_tab
+            .with_review_cards(&self.features, |cards, _| {
                 let at = (cards.iter())
                     .position(|c| c.item().is_some_and(|i| i.of() == of && i.id() == id))?;
                 Some(cards[next_open_card(cards, at)].id())
@@ -310,7 +330,7 @@ impl Gerdr {
             return;
         };
         let room = f64::from(layout.scroll_room(TabColumn::Page));
-        let Some(panel) = self.features.panel.as_mut() else {
+        let Some(panel) = self.ui.overlays.feature_tab.panel.as_mut() else {
             return;
         };
         let scroll = &mut panel.scroll[TabColumn::Page as usize];
@@ -332,7 +352,7 @@ impl Gerdr {
             // The prefix's key (`keys::ACTIONS`), not the tab's.
             return Some("Prefix, then U");
         }
-        let panel = self.features.panel.as_ref()?;
+        let panel = self.ui.overlays.feature_tab.panel.as_ref()?;
         let slugs = self.listed_slugs(&panel.project);
         let plan = self.planned_checks(feature);
         let key = (feature.project.clone(), feature.slug.clone());
@@ -358,7 +378,7 @@ impl Gerdr {
             MenuItem::new(label, MenuAction::FeatureOutcome(Box::new(outcome)))
         };
         let mut items = Vec::new();
-        let stage = (self.features.panel.as_ref()).map(|p| p.page_stage(feature));
+        let stage = (self.ui.overlays.feature_tab.panel.as_ref()).map(|p| p.page_stage(feature));
         let actions = stage.map_or_else(Vec::new, |stage| {
             self.page_button_actions(feature, stage, ctx)
         });
@@ -435,7 +455,8 @@ impl Gerdr {
             fix_place.as_deref(),
         ));
         with_pull_actions(&mut actions, feature, stage, ctx, probe);
-        let writing = (self.features.panel.as_ref()).is_some_and(|p| p.note.is_some() && !p.keys);
+        let writing = (self.ui.overlays.feature_tab.panel.as_ref())
+            .is_some_and(|p| p.note.is_some() && !p.keys);
         actions.extend(editing_actions(writing));
         actions
     }
@@ -443,7 +464,7 @@ impl Gerdr {
     /// What page button `i` of Ship's page does and its key, while a key
     /// presses it as things stand.
     fn ship_button_tip(&self, i: usize) -> Option<String> {
-        let panel = self.features.panel.as_ref()?;
+        let panel = self.ui.overlays.feature_tab.panel.as_ref()?;
         let feature = self.feature(&panel.project, &panel.slug)?;
         if panel.keys || panel.page_stage(feature) != Stage::Ship {
             return None;
@@ -470,13 +491,13 @@ impl Gerdr {
         }
         let (view, layout) = self.feature_tab_drawn()?;
         let hit = layout.hit(&view, pos.to_i32_round());
-        if let Some(panel) = self.features.panel.as_mut() {
+        if let Some(panel) = self.ui.overlays.feature_tab.panel.as_mut() {
             panel.tab_hover = hit;
         }
         let hit = hit?;
         let spot = tip_spot(hit, &view, &layout, pos.to_i32_round())?;
-        let panel = self.features.panel.as_ref()?;
-        let feature = self.features.panel_feature()?;
+        let panel = self.ui.overlays.feature_tab.panel.as_ref()?;
+        let feature = self.ui.overlays.feature_tab.panel_feature(&self.features)?;
         let rows = match hit {
             FeatureTabHit::Shot(..) | FeatureTabHit::Fold(_) => self.criterion_rows(feature),
             _ => Vec::new(),
@@ -526,7 +547,7 @@ impl Gerdr {
             return self.feature_strip_scroll(motion);
         }
         if let Some((col, bounds)) = self.feature_tab_column(self.ui.mouse.pos)
-            && let Some(panel) = self.features.panel.as_mut()
+            && let Some(panel) = self.ui.overlays.feature_tab.panel.as_mut()
         {
             panel.scroll[col as usize].apply(motion, Instant::now(), bounds);
         }
@@ -540,10 +561,13 @@ impl Gerdr {
     /// The wheel over the narrow tab's repository chips: the next one down
     /// (or up) takes the keyboard.
     fn feature_strip_scroll(&mut self, motion: Motion) {
-        let sources = (self.features.panel.as_ref()).map_or(&[][..], |p| p.sources.as_slice());
+        let sources =
+            (self.ui.overlays.feature_tab.panel.as_ref()).map_or(&[][..], |p| p.sources.as_slice());
         let Some(repos) = self
-            .features
-            .panel_feature()
+            .ui
+            .overlays
+            .feature_tab
+            .panel_feature(&self.features)
             .map(|f| repo_entries(f, sources, false).len())
         else {
             return;
@@ -552,7 +576,7 @@ impl Gerdr {
         if rows == 0 || repos == 0 {
             return;
         }
-        if let Some(panel) = self.features.panel.as_mut() {
+        if let Some(panel) = self.ui.overlays.feature_tab.panel.as_mut() {
             panel.select_row(strip_step(panel.repo, rows, repos));
         }
         let time = self.start_time.elapsed().as_millis() as u32;
@@ -565,7 +589,7 @@ impl Gerdr {
         // Every frame: a page shown afresh (picked, or the feature moved
         // on) starts at its top.
         self.sync_feature_page();
-        let moving = (self.features.panel.as_ref()).is_some_and(|p| {
+        let moving = (self.ui.overlays.feature_tab.panel.as_ref()).is_some_and(|p| {
             p.scroll
                 .iter()
                 .any(|s| s.moving(now) || s.overscroll() != 0.0)
@@ -576,7 +600,7 @@ impl Gerdr {
         let Some((_, layout)) = self.feature_tab_parts() else {
             return false;
         };
-        let Some(panel) = self.features.panel.as_mut() else {
+        let Some(panel) = self.ui.overlays.feature_tab.panel.as_mut() else {
             return false;
         };
         let mut still = false;
@@ -587,12 +611,12 @@ impl Gerdr {
     }
 
     pub fn feature_tab_stop_fling(&mut self) -> bool {
-        self.features.feature_tab_stop_fling()
+        self.ui.overlays.feature_tab.feature_tab_stop_fling()
     }
 
     /// The feature tab's view, while a feature's tab shows.
     pub fn feature_tab_view(&self) -> Option<chrome::FeatureTabView> {
-        self.feature_tab_view_of(self.features.panel.as_ref()?)
+        self.feature_tab_view_of(self.ui.overlays.feature_tab.panel.as_ref()?)
     }
 
     /// The feature tab `panel` would show: the open one, or one the phone
@@ -923,8 +947,8 @@ impl crate::overlay::Popup for FeaturesPopup {
         crate::overlay::Facts::tab("the feature panel", true)
     }
 
-    fn is_open(&self, g: &crate::Gerdr) -> bool {
-        g.features.panel.is_some()
+    fn open_in(&self, ui: &crate::ui::Ui) -> Option<bool> {
+        Some(ui.overlays.feature_tab.panel.is_some())
     }
 
     /// It takes what lands in its tab.
@@ -955,7 +979,7 @@ impl crate::overlay::Popup for FeaturesPopup {
     }
 
     fn unhover(&self, g: &mut crate::Gerdr) {
-        if let Some(panel) = g.features.panel.as_mut() {
+        if let Some(panel) = g.ui.overlays.feature_tab.panel.as_mut() {
             panel.tab_hover = None;
         }
     }
@@ -989,7 +1013,7 @@ impl crate::overlay::Popup for FeaturesPopup {
             let view = g.repos_view()?;
             return Some(crate::chrome::repos_field(&view, g.repos_drawn()?, scale));
         }
-        let panel = g.features.panel.as_ref()?;
+        let panel = g.ui.overlays.feature_tab.panel.as_ref()?;
         let typing = (panel.search.as_ref()).is_some_and(|s| s.typing);
         if panel.note.is_none() && !typing {
             return None;
@@ -1005,7 +1029,7 @@ impl crate::overlay::Popup for FeaturesPopup {
         if (g.inline_wd()).is_some_and(|wd| wd.diff.search_focused()) {
             return g.inline_wd_mut()?.diff.search_field_mut();
         }
-        let panel = g.features.panel.as_mut()?;
+        let panel = g.ui.overlays.feature_tab.panel.as_mut()?;
         match &mut panel.note {
             Some((_, field)) => Some(field),
             None => (panel.search.as_mut())
@@ -1018,6 +1042,6 @@ impl crate::overlay::Popup for FeaturesPopup {
     /// line.
     fn field_wraps(&self, g: &crate::Gerdr) -> bool {
         !(g.inline_wd()).is_some_and(|wd| wd.diff.search_focused())
-            && (g.features.panel.as_ref()).is_some_and(|p| p.note.is_some())
+            && (g.ui.overlays.feature_tab.panel.as_ref()).is_some_and(|p| p.note.is_some())
     }
 }
