@@ -90,6 +90,7 @@ mod outcome_facts;
 mod page_actions;
 mod page_view;
 mod panel;
+mod panel_model;
 mod phone_page;
 mod probed;
 #[cfg(test)]
@@ -108,6 +109,7 @@ pub(crate) use self::{
     cards::*, page_actions::*, page_view::*, phone_page::PhoneAct, rows::*, texts::*,
 };
 use self::{
+    panel_model::{Guarded, KeyEffect, Synced, TickStep},
     probed::{CodeIs, Merged, ProbeEffect},
     ship_page::*,
     status_lines::*,

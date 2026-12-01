@@ -111,32 +111,19 @@ impl Gerdr {
         let shown = (self.project.clone())
             .zip(on_tab.then(|| self.workspace_feature(w)).flatten())
             .map(|(project, f)| (project, f.slug.clone()));
-        let open = (self.features.panel.as_ref()).map(|p| (p.project.clone(), p.slug.clone()));
-        if open == shown {
-            return;
-        }
-        if let Some(panel) = self.features.panel.take() {
-            let key = (panel.project.clone(), panel.slug.clone());
-            self.features.parked.insert(key, panel);
-        }
-        if let Some((project, slug)) = shown {
-            let key = (project.clone(), slug.clone());
-            let panel = self.features.parked.remove(&key).unwrap_or(FeaturePanel {
-                project: project.clone(),
-                slug: slug.clone(),
-                ..FeaturePanel::default()
-            });
-            let fresh = panel.sources.is_empty();
-            // Coming to show, its review has the keys.
-            let mut panel = panel;
-            panel.rail_keys = false;
-            self.features.panel = Some(panel);
-            self.features.shown.insert(project.clone(), slug.clone());
-            self.sync_feature_page();
-            self.probe_feature(&project, &slug);
-            self.watch_feature_tail();
-            if fresh && self.feature_writer(&project, &slug).is_none() {
-                self.find_repo_sources();
+        match self.features.sync(shown) {
+            Synced::Same => return,
+            Synced::Left => {}
+            Synced::Shown {
+                project,
+                slug,
+                fresh,
+            } => {
+                self.probe_feature(&project, &slug);
+                self.watch_feature_tail();
+                if fresh && self.feature_writer(&project, &slug).is_none() {
+                    self.find_repo_sources();
+                }
             }
         }
         self.refresh_pointer_focus();
@@ -268,39 +255,23 @@ impl Gerdr {
         }
         let notes = notes_of(probe).to_vec();
         let panel = self.features.panel.as_mut()?;
-        let before = (panel.focus, panel.repo, panel.expanded);
-        let before_stage = panel.stage;
-        let card_before = panel.finding;
+        let before = panel.before_key();
         let outcome = panel.key(mods, sym, &feature, &slugs, ctx, &plan, &ships, &notes);
-        let now = (self.features.panel.as_ref()).map(|p| (p.focus, p.repo, p.expanded));
-        if now.is_some_and(|(focus, repo, expanded)| {
-            focus == TabArea::Repos && (focus, repo, expanded) != before
-        }) {
-            self.reveal_feature_repo();
+        let effects = (self.features.panel.as_mut()).map_or_else(Vec::new, |p| p.after_key(before));
+        for effect in effects {
+            match effect {
+                KeyEffect::RevealRepo => self.reveal_feature_repo(),
+                KeyEffect::SettleCriteria { back } => self.settle_criteria(back),
+                KeyEffect::RevealFinding => {
+                    self.sync_feature_page();
+                    self.reveal_feature_finding();
+                }
+                KeyEffect::FindSources => self.find_repo_sources(),
+            }
         }
-        // A criterion the search hides is stepped over, the way the key went.
-        if (self.features.panel.as_ref()).is_some_and(|p| p.focus == TabArea::Findings) {
-            let back = (self.features.panel.as_ref()).is_some_and(|p| p.finding < card_before);
-            self.settle_criteria(back);
-        }
-        let card_now = (self.features.panel.as_ref()).map(|p| (p.focus, p.finding));
-        if card_now.is_some_and(|(focus, card)| {
-            focus == TabArea::Findings && (focus != before.0 || card != card_before)
-        }) {
-            self.sync_feature_page();
-            self.reveal_feature_finding();
-        }
+        // Unfolded repositories cover the criteria: it notes none then.
         self.see_selected_criterion();
-        if now.is_some_and(|(_, _, expanded)| expanded && !before.2) {
-            self.find_repo_sources();
-        }
         self.sync_feature_page();
-        // Walking the rail, a stop at the review's page doesn't take the keys.
-        if let Some(panel) = self.features.panel.as_mut()
-            && panel.stage != before_stage
-        {
-            panel.rail_keys = true;
-        }
         outcome
     }
 
@@ -386,14 +357,12 @@ impl Gerdr {
     /// Mark feature `slug`'s current stage done, as its page's Ctrl+Enter
     /// does: a file approved, a stage bound to its output read first.
     pub(crate) fn tick_current(&mut self, project: &str, slug: &str) {
-        match self.feature(project, slug).and_then(Feature::current) {
-            // Done by its findings, not by a file to approve.
-            Some(Stage::AiReview) => self.read_and_tick(project, slug, Stage::AiReview),
-            Some(stage) if needs(stage).is_some() => {
+        match self.feature(project, slug).and_then(Feature::tick_step) {
+            Some(TickStep::ReadAndTick(stage)) => self.read_and_tick(project, slug, stage),
+            Some(TickStep::Approve(stage)) => {
                 self.approve_stage(project, slug, stage);
             }
-            Some(stage) if stage.bound() => self.read_and_tick(project, slug, stage),
-            Some(_) => {
+            Some(TickStep::Tick) => {
                 self.tick_feature(project, slug, None, "you");
                 self.probe_feature(project, slug);
             }
@@ -423,13 +392,11 @@ impl Gerdr {
         slug: String,
         outcome: PanelOutcome,
     ) {
-        if self.feature_writer(&project, &slug).is_some()
-            && !outcome.reads_only()
-            && !outcome.acts_on_sandbox()
-        {
-            let press = (outcome != PanelOutcome::TakeOver).then_some(outcome);
-            return self.take_feature(&project, &slug, press);
-        }
+        let elsewhere = self.feature_writer(&project, &slug).is_some();
+        let outcome = match outcome.guard(elsewhere) {
+            Guarded::Run(outcome) => outcome,
+            Guarded::TakeFirst(press) => return self.take_feature(&project, &slug, press),
+        };
         match outcome {
             // Only offered on what another machine writes, above.
             PanelOutcome::TakeOver => {}
