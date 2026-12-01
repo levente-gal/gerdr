@@ -41,3 +41,10 @@ The popups and panels over the apps (`Ui::overlays`), what the pointer is over i
 - `serial` and `takes_paste` read `&Ui`; `has_keys` keeps `&Gerdr`, as only the file's tab and the criteria strip, both on `Gerdr`, answer it.
 - `KeyInput::of(&Ui, open)` builds what key routing reads from the popups open, so a test opens real dialogs in a `Ui` and routes keys to them.
 - A name being typed (`Rename::key`, `Rename::kept`) and the screenshot viewer (`ShotViewer::key`, `ShotViewer::press`) decide on their own struct and return an `Outcome`, as the other dialogs do; the shell applies it (added with increment 4).
+
+## The shell's feature glue (added with increment 5)
+
+The `gerdr_*` files of `features/` touch no compositor state; they were untested only because `self` is a whole `Gerdr`. Their decisions move onto `Features` and `Feature` and return outcomes the shell runs, as `ship_ask` does. They are not part of `Ui`.
+
+- A probe coming back: `Features::probed` keeps the last read and returns the `ProbeEffect`s in order (`features/probed.rs`); `gerdr_watch::feature_probed` runs them.
+- The code read: `Feature::code_read -> CodeIs`; the criteria read: `Feature::criteria_read`; a squash merged: `Feature::squash_merged -> Merged`. The shell saves, moves the cursor, shows the toasts and pushes the bases.
