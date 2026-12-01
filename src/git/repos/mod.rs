@@ -11794,4 +11794,16 @@ mod tests {
         // Still still: nothing moves on its own.
         assert!(!repos.scroll_tick(&env(), std::time::Instant::now()));
     }
+
+    #[test]
+    fn the_panel_keeps_the_hover_unless_a_list_moves() {
+        use crate::chrome::ReposHit;
+        let now = std::time::Instant::now();
+        assert_eq!(Repos::default().hover(now, Some(ReposHit::More)), None);
+        let mut repos = open_repos();
+        assert_eq!(repos.hover(now, Some(ReposHit::More)), Some(ReposHit::More));
+        assert_eq!(repos.panel.as_ref().unwrap().hover, Some(ReposHit::More));
+        assert_eq!(repos.hover(now, None), None);
+        assert_eq!(repos.panel.as_ref().unwrap().hover, None);
+    }
 }
