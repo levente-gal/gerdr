@@ -3,7 +3,10 @@
 
 use super::*;
 use crate::feature::{ShipDone, ship};
-use crate::features::ship_model::{Shipped, SquashEnd, split_ship};
+use crate::features::ship_model::{Shipped, SquashEnd, ship_steps, split_ship};
+use crate::features::ship_page::{
+    FINISHED_UNSHIPPED, NO_RETRO, ONLY_ONCE_MERGING, REMOVING_CLOSES,
+};
 
 fn at_ship() -> Feature {
     feature(
@@ -244,4 +247,125 @@ fn a_squash_that_stops_keeps_those_squashed_as_merged() {
     );
     assert_eq!(f.shipping.squash_at, None);
     assert!(f.shipping.problem.is_some());
+}
+
+/// What merges everything (no repository left to ship).
+fn merges_all() -> ship::ShipCheck {
+    ship::ShipCheck::default()
+}
+
+/// What can't be read: nothing is known to merge.
+fn unread() -> ship::ShipCheck {
+    ship::ShipCheck {
+        unread: true,
+        ..Default::default()
+    }
+}
+
+#[test]
+fn finishing_needs_an_open_feature_at_ship() {
+    let mut f = feature("s", vec![repo("api", true)], 2);
+    assert_eq!(f.finish_ship(5_000, false), None);
+    assert_eq!(f.current(), Some(Stage::ALL[2]));
+    let mut f = at_ship();
+    f.status = Status::Done;
+    assert_eq!(f.finish_ship(5_000, false), None);
+    let mut f = at_ship();
+    let text = f.finish_ship(5_000, false).unwrap();
+    assert_eq!(
+        text,
+        "\u{201c}Feature s\u{201d} is shipped: every step ticked ran"
+    );
+    assert!(f.marks.contains_key(&Stage::Ship));
+    assert_ne!(f.marks[&Stage::Ship].note, FINISHED_UNSHIPPED);
+}
+
+#[test]
+fn finishing_unshipped_notes_its_mark() {
+    let mut f = at_ship();
+    let text = f.finish_ship(5_000, true).unwrap();
+    assert_eq!(text, "\u{201c}Feature s\u{201d} finished without shipping");
+    assert_eq!(f.marks[&Stage::Ship].note, FINISHED_UNSHIPPED);
+    assert!(f.history.iter().any(|e| e.what == FINISHED_UNSHIPPED));
+}
+
+#[test]
+fn removing_worktrees_unticks_once_not_all_merge() {
+    let mut f = at_ship();
+    f.ship_plan.remove_worktrees = true;
+    assert!(!f.settle_ship_plan(&merges_all()));
+    assert!(f.ship_plan.remove_worktrees);
+    assert!(f.settle_ship_plan(&unread()));
+    assert!(!f.ship_plan.remove_worktrees);
+    assert!(!f.settle_ship_plan(&unread()));
+}
+
+#[test]
+fn close_is_refused_while_removing() {
+    let mut f = at_ship();
+    f.ship_plan.remove_worktrees = true;
+    let keep = f.ship_plan.keep_workspace;
+    let check = merges_all();
+    assert_eq!(
+        f.tick_ship_after(ShipAfter::Close, Some(&check)),
+        Err(REMOVING_CLOSES)
+    );
+    assert_eq!(f.ship_plan.keep_workspace, keep);
+    // Not removable: the worktrees' tick holds nothing, Close flips.
+    assert_eq!(f.tick_ship_after(ShipAfter::Close, None), Ok(()));
+    assert_eq!(f.ship_plan.keep_workspace, !keep);
+}
+
+#[test]
+fn remove_is_refused_until_everything_merges() {
+    let mut f = at_ship();
+    let check = unread();
+    assert_eq!(
+        f.tick_ship_after(ShipAfter::Remove, Some(&check)),
+        Err(ONLY_ONCE_MERGING)
+    );
+    assert_eq!(
+        f.tick_ship_after(ShipAfter::Remove, None),
+        Err(ONLY_ONCE_MERGING)
+    );
+    assert!(!f.ship_plan.remove_worktrees);
+    let check = merges_all();
+    assert_eq!(f.tick_ship_after(ShipAfter::Remove, Some(&check)), Ok(()));
+    assert!(f.ship_plan.remove_worktrees);
+    assert_eq!(f.tick_ship_after(ShipAfter::Remove, Some(&check)), Ok(()));
+    assert!(!f.ship_plan.remove_worktrees);
+}
+
+#[test]
+fn no_retro_is_said_when_the_worktrees_go() {
+    let f = || {
+        let mut f = at_ship();
+        f.ship_plan.remove_worktrees = true;
+        f
+    };
+    let asked = Asked {
+        actions: vec![Action::Squash {
+            repo: "api".into(),
+            base: "main".into(),
+        }],
+        patch: None,
+    };
+    let check = merges_all();
+    let (steps, squashes) = ship_steps(&f(), &asked, Some(&check), &[], true);
+    assert!(squashes);
+    assert_eq!(steps.last().map(String::as_str), Some(NO_RETRO));
+    assert!(steps.iter().any(|s| s.starts_with("Then its worktrees")));
+    // Retro off, or worktrees not going: none said.
+    let (steps, _) = ship_steps(&f(), &asked, Some(&check), &[], false);
+    assert!(!steps.iter().any(|s| s == NO_RETRO));
+    let (steps, _) = ship_steps(&f(), &asked, Some(&unread()), &[], true);
+    assert!(!steps.iter().any(|s| s == NO_RETRO));
+    // One repository: its steps don't name it.
+    let pr = Asked {
+        actions: vec![Action::Push { repo: "api".into() }],
+        patch: None,
+    };
+    let (steps, squashes) = ship_steps(&f(), &pr, None, &[], true);
+    assert!(!squashes);
+    assert!(!steps[0].contains(" of api"));
 }

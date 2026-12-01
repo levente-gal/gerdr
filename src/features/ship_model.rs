@@ -229,3 +229,88 @@ pub(super) fn hooked_text(key: &str, hooked: &ship::Hooked) -> String {
         ),
     }
 }
+
+impl Feature {
+    /// Finish it at Ship, every ticked step ran (`unshipped`: with nothing
+    /// shipped, noted on its mark): what `Gerdr` says, or none unless it is
+    /// open at Ship.
+    pub(crate) fn finish_ship(&mut self, now: u64, unshipped: bool) -> Option<String> {
+        if self.status != Status::Open || self.current() != Some(Stage::Ship) {
+            return None;
+        }
+        self.tick(now, "you", None);
+        let title = &self.title;
+        if !unshipped {
+            let text = format!("\u{201c}{title}\u{201d} is shipped: every step ticked ran");
+            self.log(now, "Shipped: every step ticked ran");
+            return Some(text);
+        }
+        let text = format!("\u{201c}{title}\u{201d} finished without shipping");
+        if let Some(mark) = self.marks.get_mut(&Stage::Ship) {
+            mark.note = FINISHED_UNSHIPPED.to_owned();
+        }
+        self.log(now, FINISHED_UNSHIPPED);
+        Some(text)
+    }
+
+    /// The tick removing the worktrees holds only as long as what is ticked
+    /// merges everything, as `check` read it: whether it went.
+    pub(crate) fn settle_ship_plan(&mut self, check: &ship::ShipCheck) -> bool {
+        let went = self.ship_plan.remove_worktrees && !ship::removable(self, check);
+        if went {
+            self.ship_plan.remove_worktrees = false;
+        }
+        went
+    }
+
+    /// Flip the Afterwards tick `after`, as `check` read what merges: why
+    /// not, if it can't.
+    pub(crate) fn tick_ship_after(
+        &mut self,
+        after: ShipAfter,
+        check: Option<&ship::ShipCheck>,
+    ) -> Result<(), &'static str> {
+        let removable = check.is_some_and(|c| ship::removable(self, c));
+        let removing = removable && self.ship_plan.remove_worktrees;
+        match after {
+            ShipAfter::Close if removing => Err(REMOVING_CLOSES),
+            ShipAfter::Remove if !removable => Err(ONLY_ONCE_MERGING),
+            ShipAfter::Close => {
+                self.ship_plan.keep_workspace ^= true;
+                Ok(())
+            }
+            ShipAfter::Remove => {
+                self.ship_plan.remove_worktrees = !removing;
+                Ok(())
+            }
+        }
+    }
+}
+
+/// The lines the Ship confirm lists for `asked`: its steps, what follows
+/// (`running`: what stops in its workspace) and that no retro is had when
+/// the worktrees go with `retro_on`; and whether a squash is among them.
+pub(super) fn ship_steps(
+    feature: &Feature,
+    asked: &Asked,
+    check: Option<&ship::ShipCheck>,
+    running: &[String],
+    retro_on: bool,
+) -> (Vec<String>, bool) {
+    let branch = feature.branch();
+    let mut repos: Vec<&str> = (asked.actions.iter())
+        .map(ship::action_repo)
+        .filter(|r| !r.is_empty())
+        .collect();
+    repos.dedup();
+    let one = repos.len() <= 1;
+    let mut steps: Vec<String> = (asked.actions.iter())
+        .map(|a| a.label(&branch, one))
+        .collect();
+    let removing = check.is_some_and(|c| ship::removable(feature, c));
+    steps.extend(ship_after_line(feature, removing, running));
+    let no_retro = removing && feature.ship_plan.remove_worktrees && retro_on;
+    steps.extend(no_retro.then(|| NO_RETRO.to_owned()));
+    let squashes = (asked.actions.iter()).any(|a| matches!(a, Action::Squash { .. }));
+    (steps, squashes)
+}
