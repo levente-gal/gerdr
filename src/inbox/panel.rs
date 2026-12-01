@@ -189,7 +189,7 @@ impl Gerdr {
     pub fn open_inbox_on(&mut self, focus: Option<Section>, item: Option<ItemId>) {
         self.ui.overlays.switcher = None;
         self.repos.close();
-        self.worktrees.close();
+        self.ui.overlays.worktrees.close();
         self.ui.overlays.project_menu = None;
         self.stop_key_repeat();
         self.close_menu();

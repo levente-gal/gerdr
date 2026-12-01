@@ -1532,8 +1532,8 @@ pub struct Gerdr {
     pub zed_data: PathBuf,
     /// The test runs seen in herdr's panes, a run each (see `test_runs`).
     pub test_runs: Vec<agents::test_runs::TestRun>,
-    /// The worktrees popup and what is being done to worktrees.
-    pub worktrees: git::worktrees::Worktrees,
+    /// What is being done to worktrees, off the event loop.
+    pub worktree_jobs: git::worktrees::WorktreeJobs,
     /// The repositories panel and its batches.
     pub repos: git::repos::Repos,
     /// The repositories panel's jobs: their channel, stop flags and ids.
@@ -6263,7 +6263,7 @@ impl Gerdr {
         self.stop_key_repeat();
         self.ui.overlays.switcher = None;
         self.ui.overlays.project_menu = None;
-        self.worktrees.close();
+        self.ui.overlays.worktrees.close();
         self.repos.close();
         self.inbox.close();
         self.ui.overlays.scrollback = None;
@@ -7605,7 +7605,7 @@ fn new_gerdr(
         instance_dir,
         zed_data,
         test_runs: Vec::new(),
-        worktrees: git::worktrees::Worktrees::default(),
+        worktree_jobs: git::worktrees::WorktreeJobs::default(),
         repos: git::repos::Repos {
             same_branches: git_config.same_branches,
             top_branches: git_config.top_branches,

@@ -1286,7 +1286,7 @@ impl Gerdr {
     pub fn open_machines(&mut self, on: Option<&str>) {
         self.ui.overlays.switcher = None;
         self.repos.close();
-        self.worktrees.close();
+        self.ui.overlays.worktrees.close();
         self.ui.overlays.project_menu = None;
         self.ui.overlays.scrollback = None;
         self.ui.overlays.tasks_panel = None;

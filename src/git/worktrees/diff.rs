@@ -2513,7 +2513,7 @@ impl crate::Gerdr {
         self.close_menu();
         self.ui.hover.tooltip.hide();
         self.chrome.drop_tooltip();
-        self.worktrees.park();
+        self.ui.overlays.worktrees.park();
         if let Some(panel) = self.repos.panel.take() {
             self.repos.kept = Some((self.project.clone(), panel));
         }
@@ -2606,7 +2606,7 @@ impl crate::Gerdr {
             .is_some_and(|wd| wd.commit().is_some() || wd.feature().is_some());
         self.repos.close_worktree();
         if !other {
-            self.worktrees.unpark();
+            self.ui.overlays.worktrees.unpark();
         }
         self.refresh_pointer_focus();
     }

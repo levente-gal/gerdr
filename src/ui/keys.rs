@@ -783,7 +783,6 @@ mod tests {
                 O::GitIdentity,
                 O::ConnectMachine,
                 O::ProjectCommands,
-                O::Worktrees,
                 O::Repos,
                 O::Inbox,
                 O::Criteria,

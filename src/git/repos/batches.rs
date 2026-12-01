@@ -825,7 +825,7 @@ impl Gerdr {
     pub fn open_repos(&mut self) {
         self.ui.overlays.switcher = None;
         self.ui.overlays.project_menu = None;
-        self.worktrees.close();
+        self.ui.overlays.worktrees.close();
         self.repos.close_worktree();
         self.inbox.close();
         self.ui.overlays.scrollback = None;
@@ -2481,7 +2481,7 @@ impl Gerdr {
         }
         // Off to Zed: not back to the worktrees popup.
         if worktree.is_some() {
-            self.worktrees.close();
+            self.ui.overlays.worktrees.close();
         }
         self.close_repos();
         if home.is_none() {

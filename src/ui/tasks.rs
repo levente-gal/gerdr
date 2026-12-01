@@ -539,7 +539,7 @@ impl Gerdr {
     pub fn open_tasks_of(&mut self, selected: usize, phones: bool) {
         self.ui.overlays.switcher = None;
         self.repos.close();
-        self.worktrees.close();
+        self.ui.overlays.worktrees.close();
         self.ui.overlays.project_menu = None;
         self.ui.overlays.scrollback = None;
         if self.inbox.is_open() {

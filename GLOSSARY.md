@@ -103,6 +103,8 @@ _Avoid_: overlay for the idea (`Overlay` is only the enum), modal (a dialog is o
 
 **UI model**: what gerdr shows and how it takes input, apart from the shell (`ui::Ui`). It reads plain facts the shell gathers and answers with effects; tests drive it with no compositor. So far key routing (`ui::keys`), pointer routing (`ui::pointer`), and the state of the popups without a sender, the chrome's hover and the toasts. See ADR 0009.
 
+**Panel jobs**: what a panel has under way off the event loop and the sender that hands it back (`WorktreeJobs`, `RepoJobs`), kept on `Gerdr` apart from the panel's data in the UI model. See ADR 0009.
+
 **Shell**: the compositor side of gerdr: smithay, the windows, the backend, the seat. It feeds the UI model and runs its effects.
 
 **Effect**: what the UI model asks the shell to do, as data (`ui::keys::Effect`, `ui::pointer::Effect`): give a popup the key, paste, run an action, open a menu, drop what was dragged. Run in order: a key's once the keyboard's filter is done. The feature glue's decisions on `Features` and `Feature` return effects the same way (`ProbeEffect`, `KeyEffect`, `TabEffect`), and so do the repositories panel's steps (`RepoEffect`: read diffs or a log, save, replay held keys, run the panel's outcome), though they are not part of the UI model.

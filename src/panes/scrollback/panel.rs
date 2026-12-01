@@ -326,7 +326,7 @@ impl Gerdr {
         self.ui.overlays.ai_stats_behind = None;
         self.ui.overlays.switcher = None;
         self.ui.overlays.project_menu = None;
-        self.worktrees.close();
+        self.ui.overlays.worktrees.close();
         self.repos.close();
         self.inbox.close();
         self.stop_key_repeat();

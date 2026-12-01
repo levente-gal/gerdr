@@ -48,23 +48,17 @@ use crate::{
     ui::tooltip::Tooltip,
 };
 
-/// The worktrees popup, while open, and what is being done to worktrees.
+/// The worktrees popup, while open, and the popup put aside while a
+/// worktree's diff takes its place. It lives in `Ui` (ADR 0009).
 #[derive(Default)]
-pub struct Worktrees {
+pub struct WorktreesPanel {
     popup: Option<Popup>,
-    /// The worktrees being deleted or checked out, by path, with what
-    /// their rows say meanwhile.
-    busy: HashMap<PathBuf, &'static str>,
-    /// The worktrees squashed, by path, until they read as merged.
-    merging: HashSet<PathBuf>,
-    /// Hands the deletes' and checkouts' results to the event loop.
-    done: Option<channel::Sender<Done>>,
     /// The popup as it was when a worktree's diff took its place, to go
     /// back to.
     parked: Option<Popup>,
 }
 
-impl Worktrees {
+impl WorktreesPanel {
     /// Stop the popup's list flung; whether it was.
     pub fn stop_fling(&mut self) -> bool {
         self.popup.as_mut().is_some_and(Popup::stop_fling)
@@ -77,6 +71,16 @@ impl Worktrees {
     pub fn close(&mut self) {
         self.popup = None;
         self.parked = None;
+    }
+
+    /// The popup shown, as it opens.
+    fn show(&mut self, popup: Popup) {
+        self.popup = Some(popup);
+    }
+
+    /// The popup gone; one put aside for a diff stays.
+    fn shut(&mut self) {
+        self.popup = None;
     }
 
     /// Put the popup aside while a worktree's diff takes its place.
@@ -97,6 +101,18 @@ impl Worktrees {
     pub fn field_mut(&mut self) -> Option<&mut TextField> {
         self.popup.as_mut().map(|p| &mut p.query)
     }
+}
+
+/// What is being done to worktrees, off the event loop.
+#[derive(Default)]
+pub struct WorktreeJobs {
+    /// The worktrees being deleted or checked out, by path, with what
+    /// their rows say meanwhile.
+    busy: HashMap<PathBuf, &'static str>,
+    /// The worktrees squashed, by path, until they read as merged.
+    merging: HashSet<PathBuf>,
+    /// Hands the deletes' and checkouts' results to the event loop.
+    done: Option<channel::Sender<Done>>,
 }
 
 /// What a key of the popup does (see `KEYS`).
@@ -544,6 +560,23 @@ fn filter(
 }
 
 impl Popup {
+    /// Every repository's worktrees when `all`, else the focused one's;
+    /// whether that changed what it lists.
+    fn scope(&mut self, all: bool) -> bool {
+        if self.focus.is_none() || self.all == all {
+            return false;
+        }
+        self.all = all;
+        true
+    }
+
+    /// The pointer is over `hit`; what the popup takes as hovered.
+    fn hovered(&mut self, hit: Option<WorktreesHit>, now: Instant) -> Option<WorktreesHit> {
+        self.hover = hit;
+        self.calm(now);
+        self.hover
+    }
+
     /// Stop the list flung; whether it was.
     pub fn stop_fling(&mut self) -> bool {
         self.scroll.stop_fling()
@@ -1006,7 +1039,7 @@ impl crate::state::GitWatch {
     }
 }
 
-impl Worktrees {
+impl WorktreeJobs {
     /// A worktree's branch was checked out in the main worktree, or failed
     /// to be: told in a toast.
     fn checked_out(
@@ -1079,7 +1112,7 @@ impl Gerdr {
     /// What the open popup lists, as filtered; with no popup, every
     /// worktree.
     fn popup_items(&self) -> (Vec<String>, Vec<Item>) {
-        let Some(popup) = self.worktrees.popup.as_ref() else {
+        let Some(popup) = self.ui.overlays.worktrees.popup.as_ref() else {
             return self
                 .git
                 .worktree_items(&self.workspaces, self.active_workspace, None);
@@ -1096,7 +1129,7 @@ impl Gerdr {
     fn worktrees_refilter(&mut self) {
         let (_, items) = self.popup_items();
         let page = self.worktrees_page();
-        if let Some(popup) = self.worktrees.popup.as_mut() {
+        if let Some(popup) = self.ui.overlays.worktrees.popup.as_mut() {
             popup.refilter(&items, page);
         }
     }
@@ -1104,14 +1137,10 @@ impl Gerdr {
     /// Show every repository's worktrees when `all`, else only the
     /// focused one's.
     pub fn worktrees_scope(&mut self, all: bool) {
-        let Some(popup) = self.worktrees.popup.as_mut() else {
-            return;
-        };
-        if popup.focus.is_none() || popup.all == all {
-            return;
+        let popup = self.ui.overlays.worktrees.popup.as_mut();
+        if popup.is_some_and(|popup| popup.scope(all)) {
+            self.worktrees_refilter();
         }
-        popup.all = all;
-        self.worktrees_refilter();
     }
 
     /// How many entries the popup shows at once, for scrolling before a
@@ -1170,7 +1199,7 @@ impl Gerdr {
         if let Some(k) = pick {
             popup.select(&items, k, page);
         }
-        self.worktrees.popup = Some(popup);
+        self.ui.overlays.worktrees.show(popup);
         self.refresh_git();
         // It takes the pointer from the client under it.
         self.refresh_pointer_focus();
@@ -1187,7 +1216,7 @@ impl Gerdr {
         sym: Keysym,
         typed: Keysym,
     ) -> Option<Outcome> {
-        match self.worktrees.popup.as_mut()?.filter_key(mods, sym, typed) {
+        match self.ui.overlays.worktrees.popup.as_mut()?.filter_key(mods, sym, typed) {
             Some(Edit::Changed) => {
                 self.worktrees_refilter();
                 return None;
@@ -1197,7 +1226,7 @@ impl Gerdr {
         }
         let (_, items) = self.popup_items();
         let page = self.worktrees_page();
-        self.worktrees.popup.as_mut()?.key(mods, sym, &items, page)
+        self.ui.overlays.worktrees.popup.as_mut()?.key(mods, sym, &items, page)
     }
 
     /// A left click while the worktrees popup is open: outside it closes it,
@@ -1220,7 +1249,7 @@ impl Gerdr {
             Some(WorktreesHit::Hint(i)) => {
                 return self.press_hint(Overlay::Worktrees, &view.hints[i].0, pos);
             }
-            Some(hit) => match self.worktrees.popup.as_mut() {
+            Some(hit) => match self.ui.overlays.worktrees.popup.as_mut() {
                 Some(popup) => popup.click(hit, &items, page),
                 None => None,
             },
@@ -1243,12 +1272,11 @@ impl Gerdr {
     pub fn worktrees_hover(&mut self, pos: Point<f64, Logical>) -> Option<Tooltip> {
         let view = self.worktrees_view()?;
         let layout = self.worktrees_drawn()?.clone();
-        let mut hit = chrome::worktrees_hit(&view, &layout, pos);
-        if let Some(popup) = self.worktrees.popup.as_mut() {
-            popup.hover = hit;
-            popup.calm(Instant::now());
-            hit = popup.hover;
-        }
+        let hit = chrome::worktrees_hit(&view, &layout, pos);
+        let hit = match self.ui.overlays.worktrees.popup.as_mut() {
+            Some(popup) => popup.hovered(hit, Instant::now()),
+            None => hit,
+        };
         // A row's buttons say what they do and their key, its marks what
         // they mean.
         let i = match hit? {
@@ -1285,7 +1313,7 @@ impl Gerdr {
     pub fn worktrees_scroll(&mut self, motion: Motion) {
         let (_, items) = self.popup_items();
         let page = self.worktrees_page();
-        if let Some(popup) = self.worktrees.popup.as_mut() {
+        if let Some(popup) = self.ui.overlays.worktrees.popup.as_mut() {
             popup.scroll_by(motion, Instant::now(), &items, page);
         }
     }
@@ -1295,7 +1323,7 @@ impl Gerdr {
     pub fn worktrees_scroll_to(&mut self, px: f64) {
         let (_, items) = self.popup_items();
         let page = self.worktrees_page();
-        if let Some(popup) = self.worktrees.popup.as_mut() {
+        if let Some(popup) = self.ui.overlays.worktrees.popup.as_mut() {
             popup.stand_at(px, &items, page);
         }
     }
@@ -1304,13 +1332,13 @@ impl Gerdr {
     /// whether it still moves (see `Scroll::moving`).
     pub fn worktrees_scroll_tick(&mut self, now: Instant) -> bool {
         // At rest, it is left to stand where it is.
-        match &self.worktrees.popup {
+        match &self.ui.overlays.worktrees.popup {
             Some(popup) if popup.scroll.moving(now) || popup.scroll.overscroll() != 0.0 => {}
             _ => return false,
         }
         let (_, items) = self.popup_items();
         let page = self.worktrees_page();
-        self.worktrees
+        self.ui.overlays.worktrees
             .popup
             .as_mut()
             .is_some_and(|popup| popup.tick(now, &items, page))
@@ -1319,14 +1347,14 @@ impl Gerdr {
     /// The popup as the last frame drew it, while it is open.
     pub(crate) fn worktrees_drawn(&self) -> Option<&chrome::WorktreesLayout> {
         let drawn = self.chrome.drawn().worktrees.as_ref();
-        drawn.filter(|_| self.worktrees.is_open())
+        drawn.filter(|_| self.ui.overlays.worktrees.is_open())
     }
 
     /// What the worktrees popup shows, while it is open.
     pub fn worktrees_view(&self) -> Option<WorktreesView> {
-        let popup = self.worktrees.popup.as_ref()?;
+        let popup = self.ui.overlays.worktrees.popup.as_ref()?;
         let (names, items) = self.popup_items();
-        Some(popup.view(&items, &names, &self.worktrees.busy, self.worktrees_page()))
+        Some(popup.view(&items, &names, &self.worktree_jobs.busy, self.worktrees_page()))
     }
 
     /// Do what the worktrees popup asked.
@@ -1402,7 +1430,7 @@ impl Gerdr {
     }
 
     fn close_worktrees(&mut self) {
-        self.worktrees.popup = None;
+        self.ui.overlays.worktrees.shut();
         // Gone, what is under the pointer gets it back.
         self.refresh_pointer_focus();
     }
@@ -1467,7 +1495,7 @@ impl Gerdr {
     /// called `main_name`, off the event loop, then move its untracked
     /// `files` there.
     fn checkout_worktree(&mut self, item: Item, main_name: String, files: Vec<Untracked>) {
-        if self.worktrees.busy.contains_key(&item.wt.path) {
+        if self.worktree_jobs.busy.contains_key(&item.wt.path) {
             return;
         }
         let Some(tx) = self.done_sender() else {
@@ -1484,7 +1512,7 @@ impl Gerdr {
             ),
             None => format!("Checked out {branch} in {main_name}"),
         };
-        self.worktrees
+        self.worktree_jobs
             .busy
             .insert(item.wt.path.clone(), "checking out…");
         std::thread::spawn(move || {
@@ -1549,7 +1577,7 @@ impl Gerdr {
     fn delete_worktrees(&mut self, items: Vec<Item>, force: bool) {
         let mut doomed = Vec::new();
         for item in items {
-            if self.worktrees.busy.contains_key(&item.wt.path) {
+            if self.worktree_jobs.busy.contains_key(&item.wt.path) {
                 continue;
             }
             if let Some(user) = self.in_use(&item.wt).filter(|_| !item.wt.gone) {
@@ -1566,7 +1594,7 @@ impl Gerdr {
             return;
         };
         for item in &doomed {
-            self.worktrees
+            self.worktree_jobs
                 .busy
                 .insert(item.wt.path.clone(), "deleting…");
         }
@@ -1588,7 +1616,7 @@ impl Gerdr {
     /// Where the deletes' and checkouts' threads send what they came to;
     /// set up the first time.
     fn done_sender(&mut self) -> Option<channel::Sender<Done>> {
-        if self.worktrees.done.is_none() {
+        if self.worktree_jobs.done.is_none() {
             let (tx, rx) = channel::channel::<Done>();
             let inserted = self
                 .loop_handle
@@ -1610,14 +1638,14 @@ impl Gerdr {
                     channel::Event::Closed => {}
                 });
             match inserted {
-                Ok(_) => self.worktrees.done = Some(tx),
+                Ok(_) => self.worktree_jobs.done = Some(tx),
                 Err(err) => {
                     tracing::warn!("working on worktrees: {err}");
                     return None;
                 }
             }
         }
-        self.worktrees.done.clone()
+        self.worktree_jobs.done.clone()
     }
 
     /// A worktree's branch was checked out in the main worktree, or failed
@@ -1629,7 +1657,7 @@ impl Gerdr {
         result: Result<(), String>,
         brought: Result<usize, String>,
     ) {
-        (self.worktrees).checked_out(&mut ui!(self), path, said, result, brought);
+        (self.worktree_jobs).checked_out(&mut ui!(self), path, said, result, brought);
         self.refresh_git();
     }
 
@@ -1646,13 +1674,13 @@ impl Gerdr {
         let Some(branch) = item.wt.branch.clone() else {
             return;
         };
-        if self.worktrees.busy.contains_key(path) {
+        if self.worktree_jobs.busy.contains_key(path) {
             return;
         }
         let Some(tx) = self.done_sender() else {
             return;
         };
-        self.worktrees.busy.insert(path.to_owned(), "squashing…");
+        self.worktree_jobs.busy.insert(path.to_owned(), "squashing…");
         let msg = msg.to_owned();
         std::thread::spawn(move || {
             let result = {
@@ -1684,10 +1712,10 @@ impl Gerdr {
         msg: String,
         result: Result<(), String>,
     ) {
-        self.worktrees.busy.remove(&path);
+        self.worktree_jobs.busy.remove(&path);
         match result {
             Ok(()) => {
-                self.worktrees.merging.insert(path);
+                self.worktree_jobs.merging.insert(path);
             }
             Err(why) => {
                 let id = path.to_string_lossy().into_owned();
@@ -1703,7 +1731,7 @@ impl Gerdr {
     /// Worktrees were deleted, or failed to be.
     fn worktrees_deleted(&mut self, deleted: Deleted) {
         let mut ui = ui!(self);
-        let paths = self.worktrees.deleted(&mut ui, deleted);
+        let paths = self.worktree_jobs.deleted(&mut ui, deleted);
         // Their review comments go with them.
         self.repos.forget_worktree_reviews(&mut ui, &paths);
         self.refresh_git();
@@ -1714,14 +1742,14 @@ impl Gerdr {
     pub fn worktrees_read(&mut self) {
         let (_, items) = self.popup_items();
         let page = self.worktrees_page();
-        if let Some(popup) = self.worktrees.popup.as_mut() {
+        if let Some(popup) = self.ui.overlays.worktrees.popup.as_mut() {
             popup.keep_selection(&items, page);
         }
         // All of them: the filter can't hide a squash coming through.
         let (_, items) = self
             .git
             .worktree_items(&self.workspaces, self.active_workspace, None);
-        for (name, path) in self.worktrees.squashed(&items) {
+        for (name, path) in self.worktree_jobs.squashed(&items) {
             let delete = MenuAction::DeleteWorktree(path);
             self.toast_with(
                 format!("Squashed {name} in"),
@@ -1740,8 +1768,8 @@ impl crate::overlay::Popup for WorktreesPopup {
         crate::overlay::Facts::panel("the worktrees popup", crate::Action::Worktrees, true)
     }
 
-    fn is_open(&self, g: &crate::Gerdr) -> bool {
-        g.worktrees.is_open()
+    fn open_in(&self, ui: &crate::ui::Ui) -> Option<bool> {
+        Some(ui.overlays.worktrees.is_open())
     }
 
     fn panel(&self, g: &crate::Gerdr) -> Option<chrome::Rect> {
@@ -1798,7 +1826,7 @@ impl crate::overlay::Popup for WorktreesPopup {
     }
 
     fn field_mut<'g>(&self, g: &'g mut crate::Gerdr) -> Option<&'g mut TextField> {
-        g.worktrees.field_mut()
+        g.ui.overlays.worktrees.field_mut()
     }
 }
 
@@ -1858,7 +1886,7 @@ mod tests {
 
     #[test]
     fn a_squashed_worktree_is_told_once_merged_and_waited_for_till_then() {
-        let mut worktrees = Worktrees::default();
+        let mut worktrees = WorktreeJobs::default();
         let mut merged = item(0, "done", false, true, false);
         merged.wt.path = "/wt/done".into();
         let mut open = item(0, "open", false, false, false);
@@ -2250,6 +2278,43 @@ mod tests {
         popup.hover = Some(WorktreesHit::Entry(1));
         popup.calm(now);
         assert_eq!(popup.hover, Some(WorktreesHit::Entry(1)));
+    }
+
+    #[test]
+    fn the_popup_takes_the_hover_and_the_scope_it_is_given() {
+        let now = Instant::now();
+        let mut popup = Popup::default();
+        let hit = Some(WorktreesHit::Entry(1));
+        assert_eq!(popup.hovered(hit, now), hit);
+        // A moving list shows no hover on its rows.
+        let mut items = items();
+        items.push(item(0, "a", false, false, false));
+        let mut other = item(1, "other", true, false, false);
+        (other.main, other.wt.path) = ("/src/s".into(), "/src/s".into());
+        items.push(other);
+        popup.scroll.jump(3.0);
+        popup.scroll_by(Motion::Notches(1.0), now, &items, 3);
+        assert_eq!(popup.hovered(hit, now), None);
+        // With no repository of its own, it lists them all already.
+        assert!(!popup.scope(true));
+        popup.focus = Some("/src/r".into());
+        assert!(popup.scope(true) && popup.all);
+        assert!(!popup.scope(true));
+        assert!(popup.scope(false) && !popup.all);
+    }
+
+    #[test]
+    fn the_popup_is_open_as_the_ui_says() {
+        use crate::overlay::Popup as _;
+        let mut ui = crate::ui::Ui::default();
+        assert_eq!(WorktreesPopup.open_in(&ui), Some(false));
+        ui.overlays.worktrees.show(Popup::default());
+        assert_eq!(WorktreesPopup.open_in(&ui), Some(true));
+        // Put aside for a diff, it is not open till it comes back.
+        ui.overlays.worktrees.park();
+        assert_eq!(WorktreesPopup.open_in(&ui), Some(false));
+        ui.overlays.worktrees.unpark();
+        assert_eq!(WorktreesPopup.open_in(&ui), Some(true));
     }
 
     /// Two repositories: gerdr at /src/r (main, wip, done) and herdr at
