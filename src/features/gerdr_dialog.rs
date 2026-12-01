@@ -247,13 +247,9 @@ impl Gerdr {
         let Some(feature) = self.feature_mut(project, slug) else {
             return;
         };
-        let Some(repo) = feature.context.iter().find(|c| c.key() == key).cloned() else {
+        let Some(repo) = feature.drop_context(feature::now(), key) else {
             return;
         };
-        let now = feature::now();
-        feature.context.retain(|c| c.key() != key);
-        feature.note_removed(repo.project.clone(), repo.name.clone(), now);
-        feature.log(now, format!("removed {key} from context"));
         let title = feature.title.clone();
         self.save_feature(project, slug);
         self.features.select_repo(project, slug, key);
@@ -280,12 +276,9 @@ impl Gerdr {
             return self.show_warning("That feature is gone".into());
         };
         let key = repo.key();
-        // Added to the feature since: it holds it, which is more.
-        if feature.repo(&key).is_some() {
+        if !feature.restore_context(feature::now(), repo) {
             return;
         }
-        feature.log(feature::now(), format!("added {key} as context"));
-        feature.add_context(repo);
         self.save_feature(project, slug);
         self.features.select_repo(project, slug, &key);
     }
@@ -675,22 +668,8 @@ impl Gerdr {
         let Some(feature) = self.feature_mut(project, slug) else {
             return;
         };
-        let now = feature::now();
         let root = feature.root.clone();
-        let mut ignores = Vec::new();
-        let mut keys = Vec::new();
-        let mut joined = repos;
-        for (link, created) in made {
-            feature.log(now, format!("linked project {}", link.project));
-            feature.links.push(link);
-            ignores.extend(created.ignores);
-            joined.extend(created.repos);
-        }
-        for repo in &joined {
-            keys.push(repo.key());
-            feature.log(now, format!("linked {}", repo.key()));
-        }
-        feature.insert_repos(joined);
+        let (keys, ignores) = feature.linked(feature::now(), made, repos);
         let title = feature.title.clone();
         self.save_feature(project, slug);
         if let Some(key) = keys.first() {
@@ -710,59 +689,7 @@ impl Gerdr {
         let Some(dialog) = self.features.dialog.as_mut() else {
             return;
         };
-        let mut picked = false;
-        let outcome = match dialog.hit(&layout, pos) {
-            // The picker over the form leaves its buttons off.
-            Some(NewFeatureHit::Button(_) | NewFeatureHit::Link) if dialog.choosing.is_some() => {
-                None
-            }
-            Some(NewFeatureHit::Reviewer(_)) if dialog.choosing.is_some() => None,
-            Some(NewFeatureHit::Button(chrome::CREATE)) => match dialog.create() {
-                Ok(outcome) => Some(outcome),
-                Err(why) => {
-                    dialog.error = Some(why);
-                    None
-                }
-            },
-            Some(NewFeatureHit::Button(_)) => Some(DialogOutcome::Cancel),
-            Some(NewFeatureHit::Base(i)) => {
-                dialog.open_bases(i);
-                None
-            }
-            Some(NewFeatureHit::Repo(i)) if dialog.choosing.is_some() => {
-                match dialog.review {
-                    Some(_) => dialog.pick_pull(i),
-                    None => dialog.pick_base(i),
-                }
-                None
-            }
-            Some(NewFeatureHit::Repo(i)) => {
-                if dialog.multi() {
-                    dialog.focus = Some(i);
-                    dialog.toggle(i);
-                }
-                None
-            }
-            // Its filter has the keys all along.
-            Some(NewFeatureHit::Field) if dialog.choosing.is_some() => None,
-            Some(NewFeatureHit::Field) => {
-                dialog.focus = None;
-                None
-            }
-            Some(NewFeatureHit::Reviewer(i)) => {
-                dialog.focus = Some(REVIEWER);
-                dialog.pick_reviewer(i);
-                None
-            }
-            Some(NewFeatureHit::Link) => {
-                dialog.pick();
-                picked = true;
-                None
-            }
-            None if layout.panel.to_f64().contains(pos) => None,
-            // Off it, it stays: a click away never throws the title away.
-            None => None,
-        };
+        let (outcome, picked) = dialog.click(dialog.hit(&layout, pos));
         if picked {
             self.find_others();
         }

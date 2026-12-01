@@ -80,6 +80,27 @@ pub(crate) enum KeyEffect {
 }
 
 impl FeaturePanel {
+    /// The repositories of `source` were found, or not: new rows may come
+    /// before the selected one, and it stays selected. A source the panel
+    /// doesn't look in is dropped.
+    pub(crate) fn found_repos(
+        &mut self,
+        feature: &Feature,
+        source: &Option<String>,
+        found: Finding,
+    ) {
+        let Some(at) = self.sources.iter().position(|s| &s.project == source) else {
+            return;
+        };
+        let entries = repo_entries(feature, &self.sources, self.expanded);
+        let held = (entries.get(self.repo)).and_then(|e| entry_key(feature, &self.sources, *e));
+        let pick = self.repo_pick;
+        self.sources[at].finding = found;
+        if let Some(key) = held {
+            self.select_repo_keeping(feature, &key, pick);
+        }
+    }
+
     pub(crate) fn before_key(&self) -> KeyBefore {
         KeyBefore {
             focus: self.focus,

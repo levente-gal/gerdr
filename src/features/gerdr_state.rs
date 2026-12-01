@@ -506,17 +506,8 @@ impl Gerdr {
                     .and_then(|list| list.iter().find(|f| f.slug == slug));
                 if let Some(panel) = open.or_else(|| self.features.parked.get_mut(&key))
                     && let Some(feature) = feature
-                    && let Some(at) = panel.sources.iter().position(|s| s.project == source)
                 {
-                    // New rows may come before the selected one: it stays.
-                    let entries = repo_entries(feature, &panel.sources, panel.expanded);
-                    let held = (entries.get(panel.repo))
-                        .and_then(|e| entry_key(feature, &panel.sources, *e));
-                    let pick = panel.repo_pick;
-                    panel.sources[at].finding = found;
-                    if let Some(key) = held {
-                        panel.select_repo_keeping(feature, &key, pick);
-                    }
+                    panel.found_repos(feature, &source, found);
                 }
             }
             Done::FoundOther {
