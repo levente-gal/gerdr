@@ -1023,6 +1023,28 @@ impl MachinesPanel {
         }
     }
 
+    /// The edit form is done: closed with nothing kept of it or of machine
+    /// `name`'s, the selection on list row `row` when given, `page` rows of
+    /// `count` showing.
+    pub(crate) fn edit_done(
+        &mut self,
+        name: Option<&str>,
+        row: Option<usize>,
+        (page, count): (usize, usize),
+    ) {
+        if let Some(form) = self.edit.take() {
+            self.drafts.remove(&form.machine);
+        }
+        if let Some(name) = name {
+            self.drafts.remove(name);
+        }
+        self.focus = MachinesFocus::List;
+        if let Some(row) = row {
+            self.selected = row;
+            self.first = reveal(self.first, row, page, count);
+        }
+    }
+
     /// Machine `drop` merged into the one on list row `keep_row`: its form
     /// and draft go with it, and the one kept is selected, `page` rows of
     /// `count` showing.
@@ -1682,19 +1704,8 @@ impl Gerdr {
         let row = name.and_then(|name| self.machines.saved.keys().position(|n| n == name));
         let count = self.machines.saved.len() + 1;
         let page = chrome::machines_shown(count, self.output_size());
-        let Some(panel) = self.ui.overlays.machines_panel.as_mut() else {
-            return;
-        };
-        if let Some(form) = panel.edit.take() {
-            panel.drafts.remove(&form.machine);
-        }
-        if let Some(name) = name {
-            panel.drafts.remove(name);
-        }
-        panel.focus = MachinesFocus::List;
-        if let Some(row) = row {
-            panel.selected = row;
-            panel.first = reveal(panel.first, row, page, count);
+        if let Some(panel) = self.ui.overlays.machines_panel.as_mut() {
+            panel.edit_done(name, row, (page, count));
         }
     }
 

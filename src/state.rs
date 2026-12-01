@@ -192,6 +192,9 @@ pub struct Overlays {
     /// The inbox panel, while it is open, and what was being written when
     /// it closed.
     pub inbox: crate::inbox::InboxPanel,
+    /// The connect a machine dialog, while it is open, and what was typed
+    /// in it when it closed.
+    pub connect: machines::ConnectDialog,
     /// The checkout dialog, while it is open.
     pub checkout: Option<git::worktrees::checkout::CheckoutDialog>,
     /// The confirm dialog, while it is open.

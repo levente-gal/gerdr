@@ -985,7 +985,7 @@ impl Gerdr {
 
     /// Where the threads of links say things; set up the first time.
     pub(crate) fn work_sender(&mut self) -> Option<WorkTx> {
-        if self.machines.work_tx.is_none() {
+        if self.machine_jobs.work_tx.is_none() {
             let (tx, rx) = channel::channel::<(String, WorkEvent)>();
             let inserted = self.loop_handle.insert_source(rx, |event, _, state| {
                 if let channel::Event::Msg((id, event)) = event {
@@ -993,14 +993,14 @@ impl Gerdr {
                 }
             });
             match inserted {
-                Ok(_) => self.machines.work_tx = Some(tx),
+                Ok(_) => self.machine_jobs.work_tx = Some(tx),
                 Err(err) => {
                     tracing::warn!("machines: {err}");
                     return None;
                 }
             }
         }
-        self.machines.work_tx.clone()
+        self.machine_jobs.work_tx.clone()
     }
 
     /// Machine `name`'s link is up: its work can start, and go on with what
