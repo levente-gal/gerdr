@@ -299,7 +299,6 @@ impl DiffKey {
             | DiffKey::Keep
             | DiffKey::Discard => Needs::Comment,
             DiffKey::Button(B::Restore) => Needs::Restore,
-            DiffKey::Redo => Needs::Edit,
             _ => Needs::Nothing,
         }
     }
@@ -736,8 +735,6 @@ pub(crate) enum DiffKey {
     FixCommit,
     /// The file after (1) or before (-1).
     File(i64),
-    /// Do the edit undone again.
-    Redo,
     /// A new line in the comment being written.
     NewLine,
     /// Put the comment being written away as a draft.

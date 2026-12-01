@@ -450,7 +450,7 @@ A project's home folder may hold `.gerdr/project.toml`, in git, so a
 teammate starts the project as the team means it (ADR 0008). The home is
 the repository (or folder with a shared file or team settings) that holds
 the most of the project's workspaces; its start and stop commands run
-there. Share (Ctrl+U in the project menu, or the current project's arrow
+there. Share (Ctrl+Alt+U in the project menu, or the current project's arrow
 button) writes the file once from the project: its name, its workspaces in
 the home folder, their tabs, start and stop commands, tickets, repositories
 (`[[repo]]`, by folder and `origin` url) and the portable workflow keys,
