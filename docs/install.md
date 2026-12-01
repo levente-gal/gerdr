@@ -178,8 +178,9 @@ ln -s /usr/bin/zeditor ~/.local/bin/zed
 
 ### Everywhere
 
-These install the same way on all three. Each installer puts its command
-in `~/.local/bin`.
+These install the same way on all three. The installers for herdr, Zed
+and the agent CLIs put their commands in `~/.local/bin`, except where a
+comment below says otherwise.
 
 ```sh
 # herdr (not in any distribution's repositories)
@@ -214,16 +215,19 @@ The agent CLIs:
 curl -fsSL https://claude.ai/install.sh | bash
 
 # Codex
-npm install -g @openai/codex
+curl -fsSL https://chatgpt.com/codex/install.sh | sh
 
 # Cursor CLI: installs agent and cursor-agent
 curl https://cursor.com/install -fsS | bash
 
-# OpenCode
+# OpenCode: installs to ~/.opencode/bin, so link it onto your PATH
 curl -fsSL https://opencode.ai/v2/install | bash
+ln -s ~/.opencode/bin/opencode ~/.local/bin/opencode
 
-# pi (needs Node 22.19 or newer)
-npm install -g --ignore-scripts @earendil-works/pi-coding-agent
+# pi: needs Node.js 22.19 or newer, and offers to install it when it's
+# missing. It asks how to install pi, and puts it in ~/.pi/agent/bin.
+curl -fsSL https://pi.dev/install.sh | sh
+ln -s ~/.pi/agent/bin/pi ~/.local/bin/pi
 
 # Antigravity CLI
 curl -fsSL https://antigravity.google/cli/install.sh | bash
