@@ -1741,7 +1741,7 @@ impl Gerdr {
         self.ui.overlays.switcher = None;
         self.inbox.close();
         self.ui.overlays.scrollback = None;
-        self.worktrees.close();
+        self.ui.overlays.worktrees.close();
         self.repos.close();
         self.stop_key_repeat();
         self.close_menu();

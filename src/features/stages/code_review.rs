@@ -1305,7 +1305,7 @@ impl Gerdr {
             self.close_inbox();
         }
         self.ui.overlays.scrollback = None;
-        self.worktrees.close();
+        self.ui.overlays.worktrees.close();
         self.stop_key_repeat();
         self.close_menu();
         self.ui.hover.tooltip.hide();

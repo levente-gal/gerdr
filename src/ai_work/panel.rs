@@ -1600,7 +1600,7 @@ impl Gerdr {
     pub(crate) fn open_ai_stats(&mut self) {
         self.ui.overlays.switcher = None;
         self.repos.close();
-        self.worktrees.close();
+        self.ui.overlays.worktrees.close();
         self.ui.overlays.project_menu = None;
         self.inbox.close();
         self.ui.overlays.scrollback = None;

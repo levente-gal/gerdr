@@ -186,6 +186,9 @@ pub struct Overlays {
     pub quit: Option<projects::quit::QuitDialog>,
     /// The restart dialog, while it is open.
     pub restart: Option<projects::restart::RestartDialog>,
+    /// The worktrees popup, while it is open, and one put aside for a
+    /// worktree's diff.
+    pub worktrees: git::worktrees::WorktreesPanel,
     /// The checkout dialog, while it is open.
     pub checkout: Option<git::worktrees::checkout::CheckoutDialog>,
     /// The confirm dialog, while it is open.
