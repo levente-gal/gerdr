@@ -18,6 +18,7 @@ use super::{
     DbChat, Integration, ModelSwitch, Parser, SidePanel, Store,
     common::install::{self, Changed},
 };
+use crate::chat::screen::Screen;
 use crate::{
     ai_work::{
         AgentKind, Chat,
@@ -25,7 +26,6 @@ use crate::{
         locate::{Found, Homes, Span},
     },
     chat::{commands::Command, menu::Menu},
-    panes::scrollback::Styled,
 };
 
 pub struct OpenCode;
@@ -91,20 +91,20 @@ impl Integration for OpenCode {
         &["Build", "Plan"]
     }
 
-    fn mode_shown(&self, rows: &[&str]) -> Option<String> {
-        screen::mode_shown(rows)
+    fn mode_shown(&self, on: &Screen) -> Option<String> {
+        screen::mode_shown(&on.last(8))
     }
 
     fn model_switch(&self) -> ModelSwitch {
         ModelSwitch::OwnMenu
     }
 
-    fn model_menu(&self, rows: &[(String, Styled)]) -> Option<Menu> {
-        screen::model_menu(rows)
+    fn model_menu(&self, on: &Screen) -> Option<Menu> {
+        screen::model_menu(on.rows())
     }
 
-    fn model_on_screen<'a>(&self, rows: &[&'a str]) -> Option<&'a str> {
-        screen::model_now(rows)
+    fn model_on_screen<'a>(&self, on: &'a Screen) -> Option<&'a str> {
+        screen::model_now(&on.last(6))
     }
 
     fn effort_switch(&self) -> ModelSwitch {
@@ -115,8 +115,8 @@ impl Integration for OpenCode {
         Some(("/variants", false))
     }
 
-    fn effort_on_screen<'a>(&self, rows: &[&'a str]) -> Option<&'a str> {
-        screen::effort_now(rows)
+    fn effort_on_screen<'a>(&self, on: &'a Screen) -> Option<&'a str> {
+        screen::effort_now(&on.last(6))
     }
 
     fn side_panel(&self) -> Option<SidePanel> {

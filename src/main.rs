@@ -233,13 +233,6 @@ pub type ChatRows = Vec<(String, panes::scrollback::Styled)>;
 /// pane. Their items, scroll and draft are each pane's own (`Pane::chat`).
 #[derive(Default)]
 pub struct Chats {
-    /// The screen rows each chat shows while its agent waits on the user,
-    /// as handed to the painter (see `chat::PaneChat::waiting`).
-    pub waiting: HashMap<String, Arc<ChatRows>>,
-    /// The panes whose agent waits on a menu on its screen that herdr
-    /// takes for idle (Cursor's questions, its plan's and its trust's
-    /// menus): they count as waiting (`mark_agent_statuses`).
-    pub screen_waits: HashSet<String>,
     /// What the agents say live, and the asks waiting (`chat::live`).
     pub live: chat::live::Hub,
     /// When each agent's turn began, by pane: for the chats' and the
@@ -248,9 +241,6 @@ pub struct Chats {
     /// The side questions asked of each pane's agent this run, as followed
     /// (`chat::btw`): kept for the chat's rows and the phone's card.
     pub sides: HashMap<String, Vec<chat::btw::Side>>,
-    /// The mode each agent's screen last said it is in (`chat::mode`), by
-    /// pane.
-    pub modes: HashMap<String, String>,
     /// The reply waiting for each agent's compact ("Compact and send"), by
     /// pane (`chat::compact_send`).
     pub after_compact: HashMap<String, chat::compact_send::Held>,
@@ -270,8 +260,8 @@ pub struct ChatJobs {
     /// when it was asked to: another one is followed afresh.
     pub followed: HashMap<String, Option<panes::herdr::AgentSession>>,
     /// Where the reads of the screen rows of chats waiting on the user
-    /// (`Chats::waiting`) come back; set up the first time.
-    pub rows_tx: Option<channel::Sender<(String, Result<ChatRows, String>)>>,
+    /// (`PaneChat::waiting`) come back; set up the first time.
+    pub rows_tx: Option<channel::Sender<(String, Result<chat::screen::Screen, String>)>>,
     /// The panes whose rows are being read, and when each was last asked.
     pub reading: HashSet<String>,
     pub read_at: HashMap<String, Instant>,

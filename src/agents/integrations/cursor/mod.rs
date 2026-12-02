@@ -17,6 +17,7 @@ use std::{collections::HashSet, path::Path};
 use super::{
     DbChat, Integration, ModelSwitch, Parser, PickedFor, SidePanel, Store, common::install::Changed,
 };
+use crate::chat::screen::Screen;
 use crate::{
     ai_work::{
         AgentKind, Chat,
@@ -112,8 +113,8 @@ impl Integration for Cursor {
         &["Agent", "Plan", "Debug", "Ask"]
     }
 
-    fn mode_shown(&self, rows: &[&str]) -> Option<String> {
-        screen::cursor_shown(rows)
+    fn mode_shown(&self, on: &Screen) -> Option<String> {
+        screen::cursor_shown(&on.last(8))
     }
 
     fn model_switch(&self) -> ModelSwitch {
@@ -164,8 +165,8 @@ impl Integration for Cursor {
         Some(screen::SCREEN_ON)
     }
 
-    fn model_on_screen<'a>(&self, rows: &[&'a str]) -> Option<&'a str> {
-        screen::model_now(rows)
+    fn model_on_screen<'a>(&self, on: &'a Screen) -> Option<&'a str> {
+        screen::model_now(&on.last(6))
     }
 
     fn command(&self) -> Option<&'static str> {

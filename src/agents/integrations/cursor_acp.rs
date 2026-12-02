@@ -17,6 +17,7 @@ use super::{
     },
     cursor::Cursor,
 };
+use crate::chat::screen::Screen;
 use crate::{
     ai_work::{
         AgentKind, Chat,
@@ -91,12 +92,12 @@ impl Integration for CursorAcp {
         &["Agent", "Plan", "Ask"]
     }
 
-    fn mode_shown(&self, rows: &[&str]) -> Option<String> {
-        acp::shown(rows, 0).map(str::to_owned)
+    fn mode_shown(&self, on: &Screen) -> Option<String> {
+        acp::shown(&on.last(8), 0).map(str::to_owned)
     }
 
-    fn model_on_screen<'a>(&self, rows: &[&'a str]) -> Option<&'a str> {
-        acp::shown(rows, 1)
+    fn model_on_screen<'a>(&self, on: &'a Screen) -> Option<&'a str> {
+        acp::shown(&on.last(6), 1)
     }
 
     /// The host takes `/model <id>`.

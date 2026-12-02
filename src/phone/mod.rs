@@ -35,7 +35,8 @@ use crate::{
     chat::{
         DiffSide, Item, Source, ToolOut,
         drive::{Act, Done, Driver, Facts, Menu as OwnMenu, Refusal},
-        mode, model, model_menu,
+        mode, model,
+        screen::{self, Screen, ScreenFacts},
     },
     feature::{Feature, Stage, Status, layout, setup, store},
     features::stages::agents::{self, Gate},
@@ -57,9 +58,6 @@ const PANE_LINES: usize = 400;
 /// The most lines herdr reads with their colours; past that, all of the
 /// pane's scrollback is read, plain.
 const PANE_STYLED_MAX: usize = 1000;
-/// How many of an idle Claude Code's last screen rows hold its reply box,
-/// and the suggestion in it, below whatever it shows under the box.
-const SUGGEST_ROWS: usize = 30;
 /// How many lines of a setup log are sent: its end, where it failed.
 const LOG_LINES: usize = 400;
 /// How many history events a feature's page gets, latest first.
@@ -579,12 +577,12 @@ fn with_compact_send(
 /// The models the agent of `kind` in a pane can be switched to, as the
 /// desktop chat's picker offers them (`read`: those read from its CLI, as
 /// gerdr last read them), the one it is on (`chat`: its transcript, else
-/// as `screen`, its styled rows, shows it), and that one's id among them:
+/// `on_screen`, as its screen says), and that one's id among them:
 /// `[models, model, model_id]`. Empty for an agent gerdr can't switch.
 fn pane_models(
     kind: Option<AgentKind>,
     chat: Option<&Path>,
-    screen: &str,
+    on_screen: Option<String>,
     read: &Value,
 ) -> [Value; 3] {
     let Some(kind) = kind.filter(|k| integrations::caps(*k).model.typed()) else {
@@ -599,13 +597,7 @@ fn pane_models(
         })
         .collect();
     let mut offers = model::offers(kind, &read);
-    let now = integrations::of(kind).model_now(chat).or_else(|| {
-        let rows = crate::panes::scrollback::parse_ansi(screen);
-        let rows: Vec<&str> = rows.iter().map(|(text, _)| text.as_str()).collect();
-        integrations::of(kind)
-            .model_on_screen(&rows)
-            .map(str::to_owned)
-    });
+    let now = integrations::of(kind).model_now(chat).or(on_screen);
     let picked = now.as_deref().and_then(|now| model::picked(&offers, now));
     // The agent's own choice, as the desktop's Default row.
     offers.splice(0..0, integrations::of(kind).own_model());
@@ -681,9 +673,6 @@ fn socket_holds(socket: &Path, lock: &Path) -> bool {
         .flatten();
     fds.any(|fd| std::fs::read_link(fd.path()).is_ok_and(|to| to == lock))
 }
-
-/// How many of a pane's last screen rows are read for its model menu.
-const MENU_ROWS: usize = 60;
 
 /// The agent driver of each herdr session, shared by the requests: each
 /// holds the lines it typed until their agent takes them.
@@ -888,31 +877,19 @@ fn agent_menu(project: &str, slug: &str, pane: &str, row: &str, typed: &str, era
     }
 }
 
-/// The model or effort menu agent `kind` in `pane` shows, as the page
-/// draws it (`{ask, rows: [{label, detail, at}], sideways}`), or null; and
-/// the model and effort its screen says it is on. Nothing for an agent
-/// without one.
+/// The model or effort menu agent `kind` shows on its screen (`facts`),
+/// as the page draws it (`{ask, rows: [{label, detail, at}], sideways}`),
+/// or null; and the model and effort its screen says it is on. Nothing for
+/// an agent without one.
 fn pane_menu(
-    herdr: &mut Herdr,
-    pane: &str,
     kind: Option<AgentKind>,
+    facts: &ScreenFacts,
 ) -> (Value, Option<String>, Option<String>) {
-    let Some(kind) = kind.filter(|k| integrations::caps(*k).model == ModelSwitch::OwnMenu) else {
+    if !kind.is_some_and(|k| integrations::caps(k).model == ModelSwitch::OwnMenu) {
         return (Value::Null, None, None);
-    };
-    let rows = match crate::chat::screen_rows(herdr, pane, MENU_ROWS) {
-        Ok(rows) => rows,
-        Err(why) => {
-            tracing::debug!("phone: the model menu of pane {pane}: {why}");
-            return (Value::Null, None, None);
-        }
-    };
-    let texts: Vec<&str> = rows.iter().map(|(text, _)| text.as_str()).collect();
-    let (now, effort) = (
-        model_menu::now(kind, &texts),
-        model_menu::effort_now(kind, &texts),
-    );
-    let menu = model_menu::read(kind, &rows).map(|m| {
+    }
+    let (now, effort) = (facts.model.clone(), facts.effort.clone());
+    let menu = facts.own_menu.as_ref().map(|m| {
         let rows: Vec<Value> = (m.choices.iter())
             .map(|c| json!({ "label": c.label, "detail": c.detail, "at": c.picked }))
             .collect();
@@ -1483,18 +1460,6 @@ fn commands(project: &str, slug: &str, pane: &str) -> Reply {
     Reply::json(&Value::Array(listed))
 }
 
-/// What the idle Claude Code in `pane` suggests saying next, read off the
-/// bottom of its screen as gerdr's chat reads it.
-fn pane_suggestion(herdr: &mut Herdr, pane: &str, kind: AgentKind) -> Option<String> {
-    match herdr.pane_screen_styled(pane, SUGGEST_ROWS) {
-        Ok(text) => crate::chat::suggestion(kind, &crate::panes::scrollback::parse_ansi(&text)),
-        Err(why) => {
-            tracing::debug!("phone: the suggestion in pane {pane}: {why}");
-            None
-        }
-    }
-}
-
 /// How many of the user's last words the agent page is given.
 const SAID: usize = 30;
 
@@ -1609,18 +1574,25 @@ fn pane(project: &str, slug: &str, pane: &str, lines: &str) -> Reply {
     let agent =
         (herdr.agent_list().ok()).and_then(|agents| agents.into_iter().find(|a| a.pane_id == pane));
     let title = agent.as_ref().and_then(|a| a.shown_title());
+    let agent_kind = agent.as_ref().and_then(crate::chat::source::kind);
+    // What its agent's screen says, read as the desktop's chat reads it.
+    let facts = match agent_kind.map(|_| Screen::read(&mut herdr, pane)) {
+        Some(Ok(screen)) => screen::facts(agent_kind, &screen),
+        Some(Err(why)) => {
+            tracing::debug!("phone: the screen of pane {pane}: {why}");
+            ScreenFacts::default()
+        }
+        None => ScreenFacts::default(),
+    };
     let suggestion = (agent.as_ref())
         .filter(|a| crate::chat::suggests(a))
-        .and_then(crate::chat::source::kind)
-        .and_then(|kind| pane_suggestion(&mut herdr, pane, kind));
-    let agent_kind = agent.as_ref().and_then(crate::chat::source::kind);
-    let kind = agent_kind.filter(|kind| integrations::caps(*kind).modes);
-    // The modes it offers and the one `screen` (its last rows) shows.
-    let modes = |screen: &str| match kind {
-        Some(kind) => {
-            let now = mode::shown_in(kind, screen);
-            (json!(mode::offered(kind, now.as_deref())), json!(now))
-        }
+        .and(facts.suggestion.clone());
+    // The modes it offers and the one its screen shows.
+    let (modes, mode) = match agent_kind.filter(|kind| integrations::caps(*kind).modes) {
+        Some(kind) => (
+            json!(mode::offered(kind, facts.mode.as_deref())),
+            json!(facts.mode),
+        ),
         None => (json!([]), Value::Null),
     };
     // The user's last words in its chat: the page keeps the last of them
@@ -1652,7 +1624,7 @@ fn pane(project: &str, slug: &str, pane: &str, lines: &str) -> Reply {
     let read = agent_kind.is_some_and(model::read);
     // An agent picking its model in a menu of its own: the menu while it
     // shows, the model it is on, a button that opens the menu.
-    let (picker, on, effort_on) = pane_menu(&mut herdr, pane, agent_kind);
+    let (picker, on, effort_on) = pane_menu(agent_kind, &facts);
     let menu = agent_kind.is_some_and(|k| integrations::caps(k).model == ModelSwitch::OwnMenu);
     // Its effort: the levels a typed one offers, or that it has a menu of
     // its own; and the one it is on, by its transcript or its screen.
@@ -1691,9 +1663,8 @@ fn pane(project: &str, slug: &str, pane: &str, lines: &str) -> Reply {
             Ok(screen) => {
                 let text = chat_and_screen(path, &screen);
                 let (ask, working, sides, listed, answer) = pane_ask(&project.id, pane, read);
-                let (modes, mode) = modes(&screen);
                 let [models, model, model_id] =
-                    pane_models(agent_kind, transcript.as_deref(), &screen, &listed);
+                    pane_models(agent_kind, transcript.as_deref(), facts.model, &listed);
                 let reply = json!({ "label": label, "title": title, "text": text, "more": false, "ask": ask, "working": working, "sides": sides, "suggestion": suggestion, "modes": modes, "mode": mode, "models": models, "model": model, "model_id": model_id, "said": said, "context": context_said });
                 let reply = with_compact_send(with_menu(reply), &answer, context.as_ref(), compact);
                 Reply::json(&reply)
@@ -1716,9 +1687,8 @@ fn pane(project: &str, slug: &str, pane: &str, lines: &str) -> Reply {
             let more = chat.is_some()
                 || (!all && rows.is_some_and(|rows| rows > text.lines().count() as u64));
             let (ask, working, sides, listed, answer) = pane_ask(&project.id, pane, read);
-            let (modes, mode) = modes(&text);
             let [models, model, model_id] =
-                pane_models(agent_kind, transcript.as_deref(), &text, &listed);
+                pane_models(agent_kind, transcript.as_deref(), facts.model, &listed);
             let reply = json!({ "label": label, "title": title, "text": text, "more": more, "ask": ask, "working": working, "sides": sides, "suggestion": suggestion, "modes": modes, "mode": mode, "models": models, "model": model, "model_id": model_id, "said": said, "context": context_said });
             let reply = with_compact_send(with_menu(reply), &answer, context.as_ref(), compact);
             Reply::json(&reply)
@@ -1904,19 +1874,33 @@ mod tests {
     fn a_model_is_one_word_and_offered_for_claude_and_cursor_only() {
         let body = br#"{"p":"no-such","s":"","pane":"w1:p1","model":"opus; rm"}"#;
         assert_eq!(act("/api/agent", body, "localhost", "").status, 400);
-        let [models, now, id] = pane_models(Some(AgentKind::Pi), None, "", &Value::Null);
+        let [models, now, id] = pane_models(Some(AgentKind::Pi), None, None, &Value::Null);
         assert_eq!((models, now, id), (json!([]), Value::Null, Value::Null));
-        let [models, now, _] = pane_models(Some(AgentKind::Claude), None, "", &Value::Null);
+        let [models, now, _] = pane_models(Some(AgentKind::Claude), None, None, &Value::Null);
         assert_eq!(models[0], json!({ "id": "default", "name": "Default" }));
         assert!(models.as_array().unwrap().iter().any(|m| m["id"] == "opus"));
         assert_eq!(now, Value::Null);
         let cursor = json!([{ "id": "gpt-5.2", "name": "GPT-5.2" }]);
-        let [models, _, _] = pane_models(Some(AgentKind::Cursor), None, "", &cursor);
+        let [models, _, _] = pane_models(Some(AgentKind::Cursor), None, None, &cursor);
         assert_eq!(models, cursor);
         // Cursor over ACP: no transcript herdr names; its status row says.
-        let screen = "› hi\n── ACP · Agent · gpt-5.2 · idle\n";
-        let [_, now, id] = pane_models(Some(AgentKind::CursorAcp), None, screen, &cursor);
+        let screen = Screen::parse("› hi\n── ACP · Agent · gpt-5.2 · idle\n");
+        let said = screen::facts(Some(AgentKind::CursorAcp), &screen).model;
+        let [_, now, id] = pane_models(Some(AgentKind::CursorAcp), None, said, &cursor);
         assert_eq!((now, id), (json!("gpt-5.2"), json!("gpt-5.2")));
+    }
+
+    #[test]
+    fn cursors_model_reads_off_the_bottom_of_a_long_scrollback() {
+        // Its chat ran long: an earlier folder row far up, with a row under
+        // it that reads as a model in screen order.
+        let mut text = String::from("  ~/old · main\n  Sonnet 9 · 1% · 1 file edited\n");
+        text.push_str(&"● a step of its work\n".repeat(300));
+        text.push_str(include_str!("../chat/fixtures/screen/cursor-idle.ansi"));
+        // The page's model is this, when Cursor's own chats name none: not
+        // asked of `pane_models` here, which reads those chats on this machine.
+        let said = screen::facts(Some(AgentKind::Cursor), &Screen::parse(&text)).model;
+        assert_eq!(said.as_deref(), Some("Composer 2.5 Fast"));
     }
 
     #[test]

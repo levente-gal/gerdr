@@ -10559,8 +10559,8 @@ fn chat_view(i: usize) -> super::ChatView {
             );
             super::ChatView {
                 status: AgentStatus::Blocked,
-                waiting: Some(std::sync::Arc::new(crate::panes::scrollback::parse_ansi(
-                    &ansi,
+                waiting: Some(std::sync::Arc::new(crate::chat::screen::Waiting::of(
+                    crate::panes::scrollback::parse_ansi(&ansi),
                 ))),
                 ..v
             }
@@ -10582,8 +10582,8 @@ fn chat_view(i: usize) -> super::ChatView {
             let ansi = format!(" ┌{edge}┐\n{text} └{edge}┘\n");
             super::ChatView {
                 status: AgentStatus::Blocked,
-                waiting: Some(std::sync::Arc::new(crate::panes::scrollback::parse_ansi(
-                    &ansi,
+                waiting: Some(std::sync::Arc::new(crate::chat::screen::Waiting::of(
+                    crate::panes::scrollback::parse_ansi(&ansi),
                 ))),
                 ..v
             }
@@ -10598,8 +10598,8 @@ fn chat_view(i: usize) -> super::ChatView {
             );
             super::ChatView {
                 status: AgentStatus::Blocked,
-                waiting: Some(std::sync::Arc::new(crate::panes::scrollback::parse_ansi(
-                    &ansi,
+                waiting: Some(std::sync::Arc::new(crate::chat::screen::Waiting::of(
+                    crate::panes::scrollback::parse_ansi(&ansi),
                 ))),
                 ..v
             }

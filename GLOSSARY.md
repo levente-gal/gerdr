@@ -99,6 +99,12 @@ _Avoid_: git helper, git wrapper.
 **Held reply**: a reply waiting for its agent's compact ("Compact and send"): gerdr holds it, one per pane, and sends it once the agent worked through the compact and is idle again, or gives it back to the side that wrote it. Owned by `chat::compact_send`.
 _Avoid_: agent client, agent controller.
 
+**Screen**: one read of an agent pane's screen (`chat::screen::Screen`): its last 60 rows with their colours, in screen order, the empty ones at the bottom left out. It also gives the plain view the readers under the reply box take: its last rows that aren't empty, trimmed, last first.
+_Avoid_: rows (for a Screen), screen state.
+
+**Screen facts**: what an agent's integration reads off a Screen (`chat::screen::facts`): the menu it waits on, its own model or effort menu, and the model, effort, mode and suggestion it shows. The desktop chat, the agent driver and the phone all read them there; `screen::apply` takes them into a pane's chat and returns the effects the shell runs.
+_Avoid_: screen state, screen info.
+
 **Reach**: what a git command does, as its caller names it to the git runner: a read (asks only, takes no lock), local (writes here) or network (talks to a remote). It sets the time limit and whether the command takes the repository's turn.
 _Avoid_: kind, mode.
 

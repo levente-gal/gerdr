@@ -16,6 +16,9 @@ const AGENT = "opencode";
 const MAX_INPUT = 4000;
 // How often the selected chat is looked at.
 const ROUTE_POLL_MS = 500;
+// How often the selected chat is told again, though it stayed: a gerdr that
+// restarted, or came back to this herdr session, forgot it.
+const RESEND_MS = 5000;
 // A tool input's keys that say its gist, first found first (as gerdr's
 // chat says it).
 const GIST_KEYS = [
@@ -95,6 +98,7 @@ function setup(api) {
   let disposed = false;
   let socket;
   let selected;
+  let toldAt = 0;
   const names = new Map();
   // The asks told to gerdr, by request id: their session.
   const asks = new Map();
@@ -190,8 +194,9 @@ function setup(api) {
       route = api.ui.router.current();
     } catch {}
     const id = route?.type === "session" ? root(route.sessionID) : undefined;
-    if (id === selected) return;
+    if (id === selected && Date.now() - toldAt < RESEND_MS) return;
     selected = id;
+    toldAt = Date.now();
     if (id) send({ type: "session", kind: "id", value: id });
   }
 
