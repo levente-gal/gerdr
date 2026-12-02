@@ -2592,7 +2592,7 @@ impl Gerdr {
                                 LinesDone::Acted {
                                     pane,
                                     act,
-                                    then,
+                                    then: Box::new(then),
                                     sent,
                                     watched,
                                 }
@@ -2633,7 +2633,7 @@ impl Gerdr {
                 watched,
             } => {
                 self.chat_jobs.lines_watched = watched.into_iter().collect();
-                self.acted(pane, act, then, sent);
+                self.acted(pane, act, *then, sent);
             }
             LinesDone::Ticked { gave_up, watched } => {
                 self.chat_jobs.lines_watched = watched.into_iter().collect();
@@ -3839,7 +3839,7 @@ enum LinesDone {
     Acted {
         pane: String,
         act: Act,
-        then: LineFor,
+        then: Box<LineFor>,
         sent: Result<Done, String>,
         watched: Vec<String>,
     },

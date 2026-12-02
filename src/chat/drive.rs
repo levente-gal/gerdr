@@ -251,18 +251,11 @@ impl<P: Pane> Driver<P> {
         let agent = self.io.agent(pane).map_err(herdr_failed)?;
         let kind = agent.as_ref().and_then(super::source::kind);
         let can = |does: fn(AgentKind) -> bool, what: &str| {
-            let no = || {
-                Refusal::new(
-                    Why::Unsupported,
-                    format!("no agent whose {what} runs there"),
-                )
-            };
+            let no = || Refusal::new(Why::Unsupported, format!("no agent {what} runs there"));
             kind.filter(|k| does(*k)).ok_or_else(no)
         };
-        let agent_of = || {
-            let no = || Refusal::new(Why::Unsupported, "no agent runs there");
-            kind.ok_or_else(no)
-        };
+        let no_agent = || Refusal::new(Why::Unsupported, "no agent runs there");
+        let agent_of = || kind.ok_or_else(no_agent);
         let own_menu = |k: AgentKind| {
             caps(k).model == ModelSwitch::OwnMenu || caps(k).effort == ModelSwitch::OwnMenu
         };
@@ -270,37 +263,40 @@ impl<P: Pane> Driver<P> {
         let line = match &act {
             Act::Line(line) => Some(line.clone()),
             Act::Mode { .. } => {
-                can(|k| caps(k).modes, "mode gerdr can switch")?;
+                can(|k| caps(k).modes, "whose mode gerdr can switch")?;
                 None
             }
             Act::Model(id) => {
-                can(|k| caps(k).model.typed(), "model gerdr can switch")?;
+                can(|k| caps(k).model.typed(), "whose model gerdr can switch")?;
                 Some(model::line(id))
             }
             Act::Effort(level) => {
-                let kind = can(|k| caps(k).effort.typed(), "effort gerdr can set")?;
+                let kind = can(|k| caps(k).effort.typed(), "whose effort gerdr can set")?;
                 if !integrations::of(kind).efforts().contains(&level.as_str()) {
                     return Err(Refusal::new(Why::Input, "not an effort the agent offers"));
                 }
                 Some(pick::effort_line(level))
             }
             Act::Compact => {
-                let agent = agent.as_ref().ok_or_else(|| agent_of().unwrap_err())?;
+                let agent = agent.as_ref().ok_or_else(no_agent)?;
                 let line =
                     commands::compact_now(agent).map_err(|why| Refusal::new(Why::Guard, why));
                 Some(line?)
             }
             Act::Open(Menu::Model) => {
-                can(|k| caps(k).model == ModelSwitch::OwnMenu, "model menu")?;
+                can(
+                    |k| caps(k).model == ModelSwitch::OwnMenu,
+                    "with a model menu",
+                )?;
                 Some(model_menu::LINE.to_owned())
             }
             Act::Open(Menu::Effort) => {
                 let has = |k| caps(k).effort == ModelSwitch::OwnMenu && effort_line(k).is_some();
-                let kind = can(has, "effort menu")?;
+                let kind = can(has, "with an effort menu")?;
                 effort_line(kind).map(|(line, _)| line.to_owned())
             }
             Act::Pick(_) | Act::Search { .. } => {
-                can(own_menu, "menu of its own")?;
+                can(own_menu, "with a menu of its own")?;
                 None
             }
             Act::Answer(_) => None,
@@ -317,7 +313,7 @@ impl<P: Pane> Driver<P> {
             }
             _ => match line {
                 Some(line) => self.line(pane, &line),
-                None => Err(agent_of().unwrap_err()),
+                None => Err(no_agent()),
             },
         }
     }
@@ -480,7 +476,7 @@ impl<P: Pane> Driver<P> {
         {
             return Err(Refusal::new(
                 Why::Guard,
-                "the agent waits on an answer: answer it first",
+                "the agent waits on an answer first",
             ));
         }
         Ok(())
