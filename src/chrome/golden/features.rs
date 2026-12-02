@@ -4,13 +4,13 @@ use super::*;
 
 /// The new feature and review dialogs, and the sidebar's feature cards.
 pub(super) fn feature_cases() -> Vec<Case> {
-    let dialogs: [(&str, fn() -> crate::chrome::NewFeatureView); 4] = [
+    let dialogs: [Named<crate::chrome::NewFeatureView>; 4] = [
         ("new_feature", new_feature),
         ("new_feature_bases", new_feature_bases),
         ("new_review", new_review),
         ("new_review_pulls", new_review_pulls),
     ];
-    let sidebars: [(&str, fn() -> SidebarView); 4] = [
+    let sidebars: [Named<SidebarView>; 4] = [
         ("sidebar_features", features_sidebar),
         ("sidebar_feature_workspace", feature_workspace_sidebar),
         ("sidebar_needs_you", needs_you_sidebar),

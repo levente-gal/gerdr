@@ -1034,7 +1034,7 @@ pub(super) fn overlay_cases() -> Vec<Case> {
             (buffer, px(crate::chrome::badge::DOT, scale))
         }),
     ];
-    let bars: [(&str, fn() -> PaneBarView); 5] = [
+    let bars: [Named<PaneBarView>; 5] = [
         ("pane_bar_web", pane_bar_web),
         ("pane_bar_waiting", pane_bar_waiting),
         ("pane_bar_unfocused", pane_bar_unfocused),
@@ -1134,7 +1134,7 @@ pub(super) fn pinned_cases() -> Vec<Case> {
 
 /// The footer, its tasks panel, and the phone connections dialog.
 pub(super) fn status_cases() -> Vec<Case> {
-    let panels: [(&str, fn() -> crate::chrome::TasksView); 2] = [
+    let panels: [Named<crate::chrome::TasksView>; 2] = [
         ("tasks_panel", status_panel),
         ("phones_panel", phones_panel),
     ];

@@ -7,7 +7,7 @@ use super::*;
 /// AI review's findings in the tab, and the dialogs adding one.
 pub(super) fn findings_cases() -> Vec<Case> {
     let mut cases = tab_cases("tab_findings", placed(tab_findings()), &[1180, 860]);
-    let dialogs: [(&str, fn() -> crate::chrome::FindingDialogView); 4] = [
+    let dialogs: [Named<crate::chrome::FindingDialogView>; 4] = [
         ("finding_dialog", || finding_dialog(false)),
         ("finding_dialog_error", || finding_dialog(true)),
         ("comment_dialog_shot", comment_dialog_shot),

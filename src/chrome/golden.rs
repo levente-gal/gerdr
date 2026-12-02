@@ -140,8 +140,14 @@ pub(super) fn fan_out<T: Send>(count: usize, job: impl Fn(&Painter, usize) -> T 
 /// each of `CASES`, and how many pixels wide the picture is.
 struct Case {
     name: String,
-    paint: Box<dyn Fn(&Painter, Theme, f64) -> (MemoryRenderBuffer, usize) + Sync>,
+    paint: Box<Paint>,
 }
+
+/// What paints a case: its picture and how many pixels wide it is.
+type Paint = dyn Fn(&Painter, Theme, f64) -> (MemoryRenderBuffer, usize) + Sync;
+
+/// A named fixture, for a group that paints several views the same way.
+type Named<T> = (&'static str, fn() -> T);
 
 fn case(
     name: impl Into<String>,
@@ -254,7 +260,7 @@ fn run(cases: &[Case]) {
         // A wrong width would only show as a garbled dump.
         let len = bytes(&mut buffer);
         assert!(
-            w > 0 && len % (4 * w) == 0,
+            w > 0 && len.is_multiple_of(4 * w),
             "{key}: {w} pixels wide, but {len} bytes"
         );
         (key, hash(buffer))
