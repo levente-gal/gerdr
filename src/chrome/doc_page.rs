@@ -4,7 +4,7 @@
 //! block its review's caret is in, and a dot further left of each block
 //! with comments.
 
-use std::{ops::Range, rc::Rc, sync::Arc};
+use std::{ops::Range, sync::Arc};
 
 use smithay::{
     backend::renderer::element::memory::MemoryRenderBuffer,
@@ -91,7 +91,7 @@ fn laid(view: &DocPageView) -> PageLaid {
 pub fn doc_page_spans(
     blocks: &Arc<Vec<DocBlock>>,
     rect: Rect,
-) -> Option<(f64, Rc<Vec<(i32, i32)>>)> {
+) -> Option<(f64, doc_layout::BlockSpans)> {
     let view = DocPageView {
         rect,
         blocks: blocks.clone(),
