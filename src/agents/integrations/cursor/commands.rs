@@ -62,7 +62,7 @@ pub(crate) fn cursor_disk(cwd: &Path, homes: &Homes, found: &mut Vec<Command>) {
 
 /// Cursor's command files in `dir`: their first line says what they do (it
 /// reads no front matter).
-fn cursor_commands(dir: &Path, found: &mut Vec<Command>) {
+pub(crate) fn cursor_commands(dir: &Path, found: &mut Vec<Command>) {
     for (name, path) in md_files(dir) {
         let text = fs::read_to_string(&path).unwrap_or_default();
         let first = text.lines().find(|l| !l.trim().is_empty()).unwrap_or("");

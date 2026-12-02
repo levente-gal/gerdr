@@ -386,6 +386,8 @@ pub enum AgentKind {
     Pi,
     /// Google's Antigravity CLI (`agy`).
     Antigravity,
+    /// Grok, the CLI Cursor's switched to (`grok`).
+    Grok,
     Unknown,
 }
 
@@ -402,6 +404,7 @@ impl AgentKind {
             n if n.starts_with("t3") => Self::T3,
             "pi" => Self::Pi,
             n if n.starts_with("antigravity") || n == "agy" => Self::Antigravity,
+            n if n.starts_with("grok") => Self::Grok,
             _ => Self::Unknown,
         }
     }
@@ -417,6 +420,7 @@ impl AgentKind {
             Self::T3 => "t3",
             Self::Pi => "pi",
             Self::Antigravity => "antigravity",
+            Self::Grok => "grok",
             Self::Unknown => "unknown",
         }
     }

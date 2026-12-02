@@ -39,6 +39,10 @@ const MAX_ASK_INPUT: usize = 4000;
 /// for `PermissionRequest`, print the chat's answer, if any. Always exits
 /// at once without gerdr, and never fails the hook.
 pub fn run_hook() {
+    // Grok runs Claude's hooks too: its own, `grok-hook`, tells of it.
+    if std::env::var_os("GROK_HOOK_EVENT").is_some() {
+        return;
+    }
     let Some(payload) = hook::pane_input() else {
         return;
     };
@@ -68,7 +72,7 @@ pub fn install(home: &Path) -> Vec<Result<Option<Changed>, String>> {
 
 /// What hook input `payload` says, an ask named `ask`; `None` for what
 /// gerdr doesn't hear.
-fn what_of(payload: &Value, ask: &str) -> Option<What> {
+pub(crate) fn what_of(payload: &Value, ask: &str) -> Option<What> {
     let text = |key: &str| payload.get(key).and_then(Value::as_str).map(str::to_owned);
     let input = &payload["tool_input"];
     Some(match payload.get("hook_event_name")?.as_str()? {

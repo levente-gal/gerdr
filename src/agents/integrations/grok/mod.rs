@@ -1,0 +1,205 @@
+//! Grok (`grok`), the CLI Cursor's update switched `cursor-agent` to. Its
+//! chats are `session.sqlite` databases under
+//! `~/.grok/agent-host/sessions/<id>/`, holding the blobs Cursor's
+//! `store.db` holds, so Cursor's reader reads them (`cursor::db`,
+//! `cursor::parse`). Its live word comes from `~/.grok/hooks/gerdr.json`
+//! (`live`).
+
+mod find;
+mod launch;
+mod live;
+
+use std::{collections::HashSet, path::Path};
+
+use super::{DbChat, Integration, ModelSwitch, Parser, Store, common::install::Changed, cursor};
+use crate::{
+    ai_work::{
+        AgentKind, Chat,
+        context::Context,
+        locate::{self, Found, Homes, Span},
+    },
+    chat::{commands::Command, parse::Reader},
+    features::stages::models::Offer,
+};
+
+pub struct Grok;
+
+impl Integration for Grok {
+    fn kind(&self) -> AgentKind {
+        AgentKind::Grok
+    }
+
+    fn label(&self) -> &'static str {
+        "Grok"
+    }
+
+    fn store(&self) -> Option<Store> {
+        Some(Store::Database)
+    }
+
+    fn parser(&self) -> Box<dyn Parser> {
+        Box::new(cursor::parse::Cursor)
+    }
+
+    fn db(&self) -> Option<Box<dyn DbChat>> {
+        Some(Box::new(cursor::db::CursorDb::grok()))
+    }
+
+    fn guesses(&self) -> bool {
+        true
+    }
+
+    fn find(
+        &self,
+        homes: &Homes,
+        _chat: &Chat,
+        id: Option<&str>,
+        _claimed: &HashSet<String>,
+        _span: Span,
+    ) -> Result<Option<Found>, String> {
+        Ok(id.and_then(|id| find::by_id(homes, id)))
+    }
+
+    /// One without an id is found by folder and time in a pane only.
+    fn find_pane(
+        &self,
+        homes: &Homes,
+        chat: &Chat,
+        claimed: &HashSet<String>,
+        span: Span,
+    ) -> Result<Option<Found>, String> {
+        match chat.id {
+            None => Ok(find::by_time(homes, chat, claimed, span)),
+            Some(_) => locate::find_in(homes, chat, claimed, span),
+        }
+    }
+
+    fn model_in_chat(&self, _reader: &Reader) -> Option<String> {
+        None
+    }
+
+    fn model_now(&self, chat: Option<&Path>) -> Option<String> {
+        find::turn_model(chat?).map(|(model, _)| model)
+    }
+
+    fn effort_in_chat(&self, _reader: &Reader) -> Option<String> {
+        None
+    }
+
+    fn effort_now(&self, chat: Option<&Path>) -> Option<String> {
+        find::turn_model(chat?).and_then(|(_, effort)| effort)
+    }
+
+    fn has_context(&self) -> bool {
+        true
+    }
+
+    fn context(&self, path: &Path, _id: &str) -> Option<Context> {
+        find::context(path)
+    }
+
+    fn model_switch(&self) -> ModelSwitch {
+        ModelSwitch::Typed
+    }
+
+    fn offers(&self, listed: &[Offer]) -> Vec<Offer> {
+        listed.to_vec()
+    }
+
+    fn models_read(&self) -> bool {
+        true
+    }
+
+    fn effort_switch(&self) -> ModelSwitch {
+        ModelSwitch::Typed
+    }
+
+    /// shortcut: the levels most of its models take (each model has its
+    /// own); read them per model from `models_cache.json` if one refuses.
+    fn efforts(&self) -> &'static [&'static str] {
+        &["low", "medium", "high", "xhigh"]
+    }
+
+    fn builtins(&self) -> &'static [(&'static str, &'static str)] {
+        launch::BUILTINS
+    }
+
+    fn disk_commands(&self, cwd: &Path, homes: &Homes, _config: &Path, found: &mut Vec<Command>) {
+        launch::disk_commands(cwd, homes, found);
+    }
+
+    fn hook_command(&self) -> Option<&'static str> {
+        Some(live::HOOK_COMMAND)
+    }
+
+    fn run_hook(&self) {
+        live::run_hook();
+    }
+
+    fn install_live(&self, home: &Path) -> Vec<Result<Option<Changed>, String>> {
+        live::install(home)
+    }
+
+    fn command(&self) -> Option<&'static str> {
+        Some("grok")
+    }
+
+    /// Its hooks wait for a folder to be trusted, and each feature's folder
+    /// is new to it.
+    fn asks_trust(&self) -> bool {
+        true
+    }
+
+    fn adds_dirs(&self) -> bool {
+        true
+    }
+
+    /// It is Cursor's agent underneath, which sees a root's git status only
+    /// for a root that is a repository.
+    fn adds_roots(&self) -> bool {
+        true
+    }
+
+    /// It refuses `--add-dir` with `--resume`: a resumed chat keeps the
+    /// folders it began with.
+    fn resume_adds_dirs(&self) -> bool {
+        false
+    }
+
+    fn takes_model(&self) -> bool {
+        true
+    }
+
+    fn takes_effort(&self) -> bool {
+        true
+    }
+
+    fn retells_model(&self) -> bool {
+        true
+    }
+
+    fn resumes(&self) -> bool {
+        true
+    }
+
+    /// It takes `--session-id <uuid>` as Claude does (checked on 2.0.7).
+    fn new_chat(&self, _base: &str, id_file: &str) -> Option<String> {
+        Some(super::claude::launch::new_chat(id_file))
+    }
+
+    fn run_model(&self, homes: &Homes, id: &str) -> Option<String> {
+        let db = find::by_id(homes, id)?.main;
+        find::turn_model(&db).map(|(model, _)| model)
+    }
+
+    fn list_models(&self, base: &str) -> Result<Vec<Offer>, String> {
+        launch::list_models(base)
+    }
+
+    fn reading_hint(&self, failed: bool) -> &'static str {
+        match failed {
+            false => "Reading Grok's models…",
+            true => "Couldn't read Grok's models: type a model's id…",
+        }
+    }
+}

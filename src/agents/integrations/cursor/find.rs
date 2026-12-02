@@ -60,7 +60,11 @@ fn cursor_slug_is(name: &str, slug: &str) -> bool {
 /// Of Cursor transcripts `begun` (an id and when its folder was made), the
 /// ones a run may have, nearest `span`'s time first: begun in `span`, not
 /// `claimed`.
-fn cursor_pick(span: Span, claimed: &HashSet<String>, begun: Vec<(String, u64)>) -> Vec<String> {
+pub(crate) fn cursor_pick(
+    span: Span,
+    claimed: &HashSet<String>,
+    begun: Vec<(String, u64)>,
+) -> Vec<String> {
     let mut fit: Vec<(String, u64)> = (begun.into_iter())
         .filter(|(id, at)| {
             (span.from..=span.to).contains(at) && !claimed.contains(id) && plain_id(id)

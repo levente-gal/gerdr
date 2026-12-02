@@ -153,6 +153,11 @@ impl Integration for CursorAcp {
         Some(("cursor-agent", &["acp"]))
     }
 
+    /// Grok, which `cursor-agent` may start now, has no `acp`.
+    fn replaced(&self) -> bool {
+        super::cursor::launch::switched_to_grok()
+    }
+
     fn takes_model(&self) -> bool {
         true
     }

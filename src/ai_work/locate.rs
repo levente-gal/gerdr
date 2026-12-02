@@ -83,6 +83,8 @@ pub struct Homes {
     pub pi: PathBuf,
     /// The Antigravity CLI's home: `~/.gemini/antigravity-cli`.
     pub antigravity: PathBuf,
+    /// Grok's home: `~/.grok`.
+    pub grok: PathBuf,
     /// The logs of gerdr's ACP host, a folder per agent:
     /// `~/.local/share/gerdr/acp`.
     pub acp: PathBuf,
@@ -140,6 +142,7 @@ impl Homes {
             opencode: home.join(".local/share/opencode/opencode.db"),
             pi: home.join(".pi/agent/sessions"),
             antigravity: home.join(".gemini/antigravity-cli"),
+            grok: home.join(".grok"),
             acp: home.join(".local/share/gerdr/acp"),
         }
     }
