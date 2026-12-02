@@ -149,7 +149,7 @@ pub struct Answer {
 }
 
 /// A tool an agent runs now, as its hooks said.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Running {
     pub call: String,
     pub name: String,

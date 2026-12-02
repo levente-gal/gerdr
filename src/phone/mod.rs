@@ -35,6 +35,7 @@ use crate::{
     ai_work::panel::chat_and_screen,
     chat::{
         drive::{Act, Done, Driver, Facts, Menu as OwnMenu, Refusal},
+        live::Running,
         mode, model,
         screen::{self, Screen, ScreenFacts},
     },
@@ -1509,16 +1510,22 @@ fn pane(project: &str, slug: &str, pane: &str, lines: &str) -> Reply {
     let said = items.as_deref().map(chat::said_in).unwrap_or_default();
     let said = json!(said[said.len().saturating_sub(chat::SAID)..]);
     // Its chat drawn as gerdr's chat view has it: the page shows that in
-    // place of the screen, which stays a button away.
+    // place of the screen, which stays a button away. The tools its hooks
+    // say run come with gerdr's `answer`.
     let cwd = agent.as_ref().and_then(|a| a.cwd.clone());
-    let chat_items = items.as_deref().map_or(Value::Null, |items| {
-        json!(chat::chat_json(
-            items,
-            &[],
-            cwd.as_deref(),
-            crate::home_dir().as_deref()
-        ))
-    });
+    let chat_rows = |answer: &Value| {
+        let running: Vec<Running> =
+            serde_json::from_value(answer["running"].clone()).unwrap_or_default();
+        items.as_deref().map_or(Value::Null, |items| {
+            let home = crate::home_dir();
+            json!(chat::chat_json(
+                items,
+                &running,
+                cwd.as_deref(),
+                home.as_deref()
+            ))
+        })
+    };
     let all = lines == "all";
     let want = lines
         .parse()
@@ -1548,8 +1555,8 @@ fn pane(project: &str, slug: &str, pane: &str, lines: &str) -> Reply {
         Some(a) if a.effort_switch().typed() => a.effort_now(transcript.as_deref()),
         _ => effort_on,
     };
-    let with_menu = |mut reply: Value| {
-        reply["chat"] = chat_items.clone();
+    let with_menu = |mut reply: Value, answer: &Value| {
+        reply["chat"] = chat_rows(answer);
         reply["picker"] = picker.clone();
         reply["menu"] = json!(menu);
         if menu {
@@ -1575,7 +1582,12 @@ fn pane(project: &str, slug: &str, pane: &str, lines: &str) -> Reply {
                 let [models, model, model_id] =
                     pane_models(agent_kind, transcript.as_deref(), facts.model, &listed);
                 let reply = json!({ "label": label, "title": title, "text": text, "more": false, "ask": ask, "working": working, "sides": sides, "suggestion": suggestion, "modes": modes, "mode": mode, "models": models, "model": model, "model_id": model_id, "said": said, "context": context_said });
-                let reply = with_compact_send(with_menu(reply), &answer, context.as_ref(), compact);
+                let reply = with_compact_send(
+                    with_menu(reply, &answer),
+                    &answer,
+                    context.as_ref(),
+                    compact,
+                );
                 Reply::json(&reply)
             }
             Err(err) => Reply::error(502, &format!("Couldn't read the pane: {err}")),
@@ -1599,7 +1611,12 @@ fn pane(project: &str, slug: &str, pane: &str, lines: &str) -> Reply {
             let [models, model, model_id] =
                 pane_models(agent_kind, transcript.as_deref(), facts.model, &listed);
             let reply = json!({ "label": label, "title": title, "text": text, "more": more, "ask": ask, "working": working, "sides": sides, "suggestion": suggestion, "modes": modes, "mode": mode, "models": models, "model": model, "model_id": model_id, "said": said, "context": context_said });
-            let reply = with_compact_send(with_menu(reply), &answer, context.as_ref(), compact);
+            let reply = with_compact_send(
+                with_menu(reply, &answer),
+                &answer,
+                context.as_ref(),
+                compact,
+            );
             Reply::json(&reply)
         }
         Err(err) => Reply::error(502, &format!("Couldn't read the pane: {err}")),
