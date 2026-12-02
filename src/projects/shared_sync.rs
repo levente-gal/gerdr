@@ -539,6 +539,7 @@ impl SharedSync {
             .collect();
         self.marks = plan(&shared, &base, &mine)
             .into_iter()
+            .filter(|(key, _)| !side_holds(project, &now.home, key))
             .filter_map(|(key, step)| {
                 let mark = match step {
                     Step::Mark(mark) => mark,
@@ -664,18 +665,22 @@ pub fn port(project: &mut Project, now: &Now, key: &str) -> Result<(PathBuf, Str
     Ok((path, name))
 }
 
+/// Whether one of `project`'s sides holds workspace item `key`: sides
+/// aren't shared, so such an item is neither taken nor marked.
+fn side_holds(project: &Project, home: &Path, key: &str) -> bool {
+    (project.workspaces.iter()).any(|r| {
+        shared::is_side(r, Some(home))
+            && shared::relative(&r.dir, home).is_some_and(|rel| workspace_key(&rel, r.kind) == key)
+    })
+}
+
 /// Take item `key` of the shared file (`now`) into `project`: a field at
 /// once, a workspace as an effect. A workspace one of the user's sides
 /// holds isn't taken: sides aren't shared.
 fn take_item(project: &mut Project, now: &Now, key: &str) -> Result<Option<Effect>, String> {
     let value = items(&now.shared).remove(key);
     if key.starts_with(WORKSPACE) {
-        let side = (project.workspaces.iter()).any(|r| {
-            shared::is_side(r, Some(&now.home))
-                && shared::relative(&r.dir, &now.home)
-                    .is_some_and(|rel| workspace_key(&rel, r.kind) == key)
-        });
-        if side {
+        if side_holds(project, &now.home, key) {
             return Err("it is one of your sides".into());
         }
         // One that doesn't read is no workspace dropped: nothing closes.
@@ -1225,13 +1230,14 @@ mod tests {
         p.shared_base = Some(Box::new(base));
         let mut sync = SharedSync::default();
         let n = now(&mut p, &tmp.0);
-        // The team changed it: nothing taken quietly, marked for no record.
+        // The team changed it: nothing taken quietly, nothing marked, so
+        // neither offered nor told.
         assert_eq!(sync.sync(&mut p, &n), []);
         sync.mark(&p, &n);
-        assert_eq!(sync.marks()[0].mark, Mark::SharedChanged);
-        assert_eq!(sync.marks()[0].record, None);
-        // Nor when asked.
-        let effects = sync.take(&mut p, &n, None);
+        assert_eq!(sync.marks(), []);
+        assert_eq!(sync.take(&mut p, &n, None), []);
+        // Nor when asked by its key.
+        let effects = sync.take(&mut p, &n, Some("workspace api".into()));
         assert_eq!(
             effects,
             [Effect::Error(
