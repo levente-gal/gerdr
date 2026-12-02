@@ -40,9 +40,9 @@ pub struct List {
 pub enum Step {
     Stay,
     Close,
-    /// Type this line to the agent; the name of what it picks.
+    /// Have the agent driver do this; the name of what it picks.
     Pick {
-        line: String,
+        act: super::drive::Act,
         name: String,
     },
     /// Show side question `n` (its place among them).
@@ -164,13 +164,13 @@ impl List {
         let Some(o) = self.shown().get(at).copied() else {
             return Step::Stay;
         };
-        let line = match self.what {
-            What::Model => super::model::line(&o.id),
-            What::Effort => effort_line(&o.id),
+        let act = match self.what {
+            What::Model => super::drive::Act::Model(o.id.clone()),
+            What::Effort => super::drive::Act::Effort(o.id.clone()),
             What::Side => return o.id.parse().map_or(Step::Stay, Step::Side),
         };
         Step::Pick {
-            line,
+            act,
             name: o.name.clone(),
         }
     }
@@ -228,7 +228,7 @@ mod tests {
         assert_eq!(
             l.press("Enter"),
             Step::Pick {
-                line: "/effort high".into(),
+                act: super::super::drive::Act::Effort("high".into()),
                 name: "high".into()
             }
         );
@@ -265,7 +265,7 @@ mod tests {
         assert_eq!(
             l.pick(2),
             Step::Pick {
-                line: "/model gpt-5.2".into(),
+                act: super::super::drive::Act::Model("gpt-5.2".into()),
                 name: "GPT-5.2".into()
             }
         );

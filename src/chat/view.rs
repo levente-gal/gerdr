@@ -17,10 +17,7 @@ use std::{
 use smithay::{
     desktop::Window,
     input::keyboard::{Keysym, ModifiersState},
-    reexports::calloop::{
-        channel,
-        timer::{TimeoutAction, Timer},
-    },
+    reexports::calloop::channel,
     utils::{Logical, Point},
 };
 
@@ -28,10 +25,10 @@ use super::{
     ChatFocus, Event, Item, PaneChat, Reading,
     btw::{self, Follow, Side, SideState},
     commands::{self, Command, Slash},
+    drive::{Act, Done, Driver, Facts, Menu as OwnMenu},
     files,
     live::{Answers, AskReply, PendingAsk, Question},
-    menu::{self, ChoiceKind, Menu},
-    mode, model, model_menu, pick,
+    menu, mode, model, model_menu, pick,
     questions::Card,
     rows::{rows, unread},
     tail::Tail,
@@ -41,8 +38,7 @@ use crate::{
     agents::integrations::{ModelSwitch, PickedFor, caps},
     ai_work::{AgentKind, locate::Homes},
     chrome::{self, CardHit, ChatHit, ChatLayout, ChatView, FieldSpot, WaitKey},
-    panes::herdr::{AgentInfo, AgentSession, AgentStatus, Herdr, ProcessInfo},
-    panes::prepare::{self, Step},
+    panes::herdr::{AgentInfo, AgentSession, AgentStatus, Herdr},
     text::markdown::{DocBlock, ItemMark, Styled},
     ui::key_table::{self, Binding},
     ui::pointer::{Grab, Owner},
@@ -65,8 +61,6 @@ const SIDE_EVERY: Duration = Duration::from_millis(300);
 const SIDE_MISSES: u32 = 10;
 /// How often a chat's screen is read for its agent's mode otherwise: the
 /// agent changes it by itself too (Claude leaving plan mode).
-/// How far apart the keys that pick a menu's choice go (`chat_pick_waiting`).
-const PICK_AFTER: Duration = Duration::from_millis(150);
 const MODE_EVERY: Duration = Duration::from_secs(3);
 /// How long an agent's model menu may take to show once `/model` went: its
 /// screen is read often till then.
@@ -434,25 +428,6 @@ fn card_press(chat: &mut PaneChat, hit: CardHit) -> Option<ChatDo> {
         CardHit::Go => return card_go(&mut chat.card, qs),
     }
     None
-}
-
-/// What a press on choice `n` of the menu `m` read off the screen sends:
-/// its digit, after Up while the menu's arrow is on the user's own answer
-/// (a digit typed there is its text); none for that row itself, whose words
-/// go in the reply box.
-fn choice_keys(m: Option<&Menu>, n: u8) -> Option<Vec<WaitKey>> {
-    let choices = m.map_or(&[][..], |m| &m.choices);
-    let free = |c: &&menu::Choice| c.kind == ChoiceKind::Free;
-    if choices.iter().filter(free).any(|c| c.n == n) {
-        return None;
-    }
-    let up = choices.iter().filter(free).any(|c| c.picked);
-    Some(
-        up.then_some(WaitKey::Up)
-            .into_iter()
-            .chain([WaitKey::Digit(n)])
-            .collect(),
-    )
 }
 
 /// The list's keys (`docs/ux-conventions.md`, the agent chat). As the
@@ -1446,33 +1421,6 @@ fn blocks_as(blocks: &[DocBlock], words: &dyn Fn(&Styled) -> String) -> String {
     blocks.iter().map(block).collect::<Vec<_>>().join("\n\n")
 }
 
-/// Whether a line typed into a pane, where herdr says `info` runs, goes to
-/// its agent: with its shell in front, it would run as a command. The
-/// phone asks it too (`phone::agent_input`).
-pub(crate) fn agent_in_front(info: &Result<ProcessInfo, String>) -> Result<(), String> {
-    match prepare::step(info) {
-        Step::Busy => Ok(()),
-        Step::Drop => Err(match info {
-            Err(err) => format!("herdr didn't say what runs in the pane: {err}"),
-            Ok(_) => "its pane is gone".to_owned(),
-        }),
-        Step::Wait | Step::Send => Err("its pane's shell is in front, not the agent".to_owned()),
-    }
-}
-
-/// herdr's name of `key`, for `pane.send_keys` (as the phone presses them).
-fn wait_key_name(key: WaitKey) -> String {
-    match key {
-        WaitKey::Esc => "esc".into(),
-        WaitKey::Up => "Up".into(),
-        WaitKey::Down => "Down".into(),
-        WaitKey::Left => "Left".into(),
-        WaitKey::Right => "Right".into(),
-        WaitKey::Enter => "Enter".into(),
-        WaitKey::Digit(d) | WaitKey::Row(d) => d.to_string(),
-    }
-}
-
 /// Whether `over`, the overlay on top at a chat's middle, hides it: the
 /// small ones that come and go over everything don't.
 fn covers_chat(over: Option<crate::overlay::Overlay>) -> bool {
@@ -2385,16 +2333,23 @@ impl Gerdr {
     /// its answer. Nothing goes while its side panel shows: that would take
     /// the keys (Cursor's closes on any).
     pub(crate) fn send_line(&mut self, pane_id: &str, line: &str) -> Result<(), String> {
+        let facts = self.chat_facts(pane_id);
+        self.type_with(pane_id, line, LineFor::Chat, facts)
+    }
+
+    /// What gerdr knows of pane `pane_id`'s agent, for the agent driver's
+    /// guard: whether it is paused, and answering a side question.
+    fn chat_facts(&self, pane_id: &str) -> Facts {
         let sides = self
             .chats
             .sides
             .get(pane_id)
             .map(Vec::as_slice)
             .unwrap_or_default();
-        if (sides.iter()).any(|side| side.state == SideState::Answering) {
-            return Err("its agent is still answering a side question".into());
+        Facts {
+            paused: Some(self.pane_paused(pane_id)),
+            aside: Some((sides.iter()).any(|side| side.state == SideState::Answering)),
         }
-        self.send_to_agent(pane_id, line)
     }
 
     /// The side question `line` asks pane `pane_id`'s agent, if it is one
@@ -2515,25 +2470,38 @@ impl Gerdr {
             .collect()
     }
 
-    /// Type `line` into herdr pane `pane_id`, then Enter, if its agent is in
-    /// front: never into its shell, where it would run as a command.
-    fn send_to_agent(&mut self, pane_id: &str, line: &str) -> Result<(), String> {
-        if self.pane_paused(pane_id) {
-            return Err("the agent is paused; resume it first".into());
-        }
-        let herdr = (self.session.herdr.as_mut()).ok_or("herdr isn't connected")?;
-        agent_in_front(&herdr.process_info(pane_id))?;
-        self.type_to_agent(pane_id, line, LineFor::Chat)
-    }
-
     /// Type `line` into the agent CLI in herdr pane `pane_id`, then Enter,
-    /// off this thread (`lines_sender`): Ok once it is on its way. A failure
-    /// comes later, as an error said for `then`. Look first that an agent is
-    /// in front: in a shell the line would run as a command.
+    /// off this thread (`lines_sender`): Ok once it is on its way. A failure,
+    /// the agent driver's guard refusing it too, comes later, as an error
+    /// said for `then`.
     pub(crate) fn type_to_agent(
         &mut self,
         pane_id: &str,
         line: &str,
+        then: LineFor,
+    ) -> Result<(), String> {
+        self.type_with(pane_id, line, then, Facts::default())
+    }
+
+    /// `type_to_agent`, with what gerdr knows of the agent for the guard.
+    fn type_with(
+        &mut self,
+        pane_id: &str,
+        line: &str,
+        then: LineFor,
+        facts: Facts,
+    ) -> Result<(), String> {
+        self.drive(pane_id, facts, Act::Line(line.to_owned()), then)
+    }
+
+    /// Do `act` on pane `pane_id`'s agent through the agent driver, off
+    /// this thread (`lines_sender`): Ok once it is on its way. How it went
+    /// comes back to `lines_done`; `then` says what a line was for.
+    fn drive(
+        &mut self,
+        pane_id: &str,
+        facts: Facts,
+        act: Act,
         then: LineFor,
     ) -> Result<(), String> {
         let herdr = (self.session.herdr.as_ref()).ok_or("herdr isn't connected")?;
@@ -2541,20 +2509,57 @@ impl Gerdr {
         let lines = self
             .lines_sender()
             .ok_or("gerdr couldn't start typing to agents")?;
-        (lines.send((socket, pane_id.to_owned(), line.to_owned(), then)))
-            .map_err(|_| "gerdr stopped typing to agents".to_owned())
+        let job = LineJob::Act {
+            socket,
+            pane: pane_id.to_owned(),
+            facts,
+            act,
+            then,
+        };
+        (lines.send(job)).map_err(|_| "gerdr stopped typing to agents".to_owned())
+    }
+
+    /// Have the agent driver look at the lines it typed that agents haven't
+    /// taken yet (`Driver::tick`): one left in its input box gets its Enter
+    /// again. A paused agent takes the line once it goes on.
+    pub(crate) fn agent_lines_tick(&mut self) {
+        if self.chat_jobs.lines_watched.is_empty() {
+            return;
+        }
+        let paused = (self.chat_jobs.lines_watched.iter())
+            .filter(|pane| self.pane_paused(pane))
+            .cloned()
+            .collect();
+        if let Some(lines) = self.chat_jobs.lines_tx.as_ref() {
+            // A worker gone said why when it went.
+            let _ = lines.send(LineJob::Tick { paused });
+        }
+    }
+
+    /// Pane `pane`'s agent never took the line typed to it: the user's to see.
+    fn line_ignored(&mut self, pane: &str) {
+        tracing::warn!("pane {pane} never took the line typed to it");
+        let place = (self.herdr_pane_place(pane))
+            .and_then(|(w, _)| self.workspaces.get(w))
+            .map_or_else(
+                || "a tab".to_owned(),
+                |ws| format!("\u{201c}{}\u{201d}", ws.name),
+            );
+        self.show_warning(format!(
+            "An agent in {place} didn't take the line typed to it: press Enter in its tab"
+        ));
     }
 
     /// Where lines for agents are typed, set up the first time: off this
     /// thread, as leaving a plan menu and waiting to press Enter would hold
-    /// up the compositor (`Herdr::send_agent_line`). One thread for every
-    /// pane keeps the lines to each in order.
+    /// up the compositor. One thread, with one agent driver, for every pane
+    /// keeps the lines to each in order.
     fn lines_sender(&mut self) -> Option<std::sync::mpsc::Sender<LineJob>> {
         if self.chat_jobs.lines_tx.is_none() {
             let (done_tx, done_rx) = channel::channel();
             let inserted = self.loop_handle.insert_source(done_rx, |event, _, state| {
-                if let channel::Event::Msg((pane_id, line, then, sent)) = event {
-                    state.line_typed(pane_id, line, then, sent);
+                if let channel::Event::Msg(done) = event {
+                    state.lines_done(done);
                 }
             });
             if let Err(err) = inserted {
@@ -2564,10 +2569,46 @@ impl Gerdr {
             let (tx, rx) = std::sync::mpsc::channel::<LineJob>();
             let spawned =
                 (std::thread::Builder::new().name("agent lines".into())).spawn(move || {
-                    for (socket, pane, line, then) in rx {
-                        let sent = Herdr::on_socket(socket).send_agent_line(&pane, &line);
+                    let mut driver: Option<(PathBuf, Driver<Herdr>)> = None;
+                    for job in rx {
+                        let done = match job {
+                            LineJob::Act {
+                                socket,
+                                pane,
+                                facts,
+                                act,
+                                then,
+                            } => {
+                                if driver.as_ref().is_none_or(|(on, _)| *on != socket) {
+                                    let herdr = Herdr::on_socket(socket.clone());
+                                    driver = Some((socket, Driver::new(herdr)));
+                                }
+                                let Some((_, driver)) = driver.as_mut() else {
+                                    continue;
+                                };
+                                let sent = driver.act(&pane, facts, act.clone());
+                                let sent = sent.map_err(|refusal| refusal.said);
+                                let watched = driver.watched();
+                                LinesDone::Acted {
+                                    pane,
+                                    act,
+                                    then: Box::new(then),
+                                    sent,
+                                    watched,
+                                }
+                            }
+                            LineJob::Tick { paused } => {
+                                let Some((_, driver)) = driver.as_mut() else {
+                                    continue;
+                                };
+                                let now = Instant::now();
+                                let gave_up = driver.tick(now, |pane| paused.contains(pane));
+                                let watched = driver.watched();
+                                LinesDone::Ticked { gave_up, watched }
+                            }
+                        };
                         // No loop to hear it: gerdr is stopping.
-                        if done_tx.send((pane, line, then, sent)).is_err() {
+                        if done_tx.send(done).is_err() {
                             return;
                         }
                     }
@@ -2581,8 +2622,63 @@ impl Gerdr {
         self.chat_jobs.lines_tx.clone()
     }
 
+    /// What the agent lines' thread did.
+    fn lines_done(&mut self, done: LinesDone) {
+        match done {
+            LinesDone::Acted {
+                pane,
+                act,
+                then,
+                sent,
+                watched,
+            } => {
+                self.chat_jobs.lines_watched = watched.into_iter().collect();
+                self.acted(pane, act, *then, sent);
+            }
+            LinesDone::Ticked { gave_up, watched } => {
+                self.chat_jobs.lines_watched = watched.into_iter().collect();
+                for pane in gave_up {
+                    self.line_ignored(&pane);
+                }
+            }
+        }
+    }
+
+    /// How `act` on pane `pane`'s agent went, on the agent lines' thread.
+    fn acted(&mut self, pane: String, act: Act, then: LineFor, done: Result<Done, String>) {
+        let failed = match (act, done) {
+            (Act::Line(line), done) => return self.line_typed(pane, line, then, done.map(drop)),
+            (Act::Mode { want, .. }, done) => {
+                return self.mode_switched(pane, want, done.map(drop));
+            }
+            (_, Ok(Done::WriteIt)) => {
+                if let Some(chat) = chat_mut(&mut self.workspaces, &pane) {
+                    chat.focus = ChatFocus::Composer;
+                }
+                return;
+            }
+            (Act::Answer(_) | Act::Pick(_) | Act::Search { .. }, Ok(Done::Sent)) => {
+                // Its menu moved.
+                return self.read_rows(pane, mode::READ_EVERY);
+            }
+            (_, Ok(Done::Sent)) => return,
+            (Act::Model(to) | Act::Effort(to), Err(why)) => {
+                format!("Couldn't switch the agent to {to}: {why}")
+            }
+            (Act::Compact, Err(why)) => format!("Couldn't compact: {why}"),
+            (Act::Open(_), Err(why)) => format!("Couldn't open the agent's menu: {why}"),
+            (Act::Pick(label), Err(why)) => format!("Couldn't pick {label}: {why}"),
+            (Act::Answer(_) | Act::Search { .. }, Err(why)) => {
+                format!("Couldn't press the key in the agent's pane: {why}")
+            }
+        };
+        tracing::warn!("pane {pane}: {failed}");
+        self.show_error(failed);
+        self.read_rows(pane, Duration::ZERO);
+    }
+
     /// Line `line`, typed to pane `pane_id`'s agent off this thread, as it
-    /// went: one typed is looked at for whether the agent took it.
+    /// went.
     fn line_typed(
         &mut self,
         pane_id: String,
@@ -2594,9 +2690,6 @@ impl Gerdr {
             .then(|| self.side_asked(&pane_id, &line))
             .flatten();
         let Err(why) = sent else {
-            if let Some(herdr) = self.session.herdr.as_mut() {
-                herdr.watch_line(&pane_id, &line);
-            }
             if let LineFor::Said {
                 log,
                 done,
@@ -2670,26 +2763,6 @@ impl Gerdr {
         if picker.is_some() {
             self.chat_jobs.model_asked.remove(pane_id);
         }
-        // Its efforts asked for in its model menu: Enter on the model it is
-        // on there shows them.
-        let asked =
-            (self.chat_jobs.effort_asked.get(pane_id)).is_some_and(|at| at.elapsed() < MENU_TAKES);
-        if let Some(m) = picker.as_ref().filter(|_| asked) {
-            self.chat_jobs.effort_asked.remove(pane_id);
-            let current = (m.choices.iter()).find(|c| c.label.ends_with("(current)"));
-            let keys = current.and_then(|c| model_menu::keys_to(m, &c.label));
-            let sent = match (keys, self.session.herdr.as_mut()) {
-                (Some(keys), Some(herdr)) => herdr.send_keys(pane_id, &keys),
-                (None, _) => Err("its menu shows no current model".into()),
-                (_, None) => Err("herdr isn't connected".into()),
-            };
-            if let Err(why) = sent {
-                tracing::warn!("opening the efforts of the agent in pane {pane_id}: {why}");
-                self.show_error(format!("Couldn't open the agent's efforts: {why}"));
-            }
-            self.read_rows(pane_id.to_owned(), MENU_SHOWS);
-            return;
-        }
         let Some(chat) = chat_mut(&mut self.workspaces, pane_id) else {
             return;
         };
@@ -2721,64 +2794,23 @@ impl Gerdr {
     }
 
     /// Switch pane `pane_id`'s agent to mode `want`, picked in its chat:
-    /// on a thread, a press of its mode key at a time till its screen shows
-    /// it (`mode::switch`). One switch per pane at a time.
+    /// by the agent driver, a press of its mode key at a time till its
+    /// screen shows it. One switch per pane at a time.
     fn chat_pick_mode(&mut self, pane_id: &str, want: &str) {
-        let Some(kind) = self.chat_agent(pane_id).and_then(super::source::kind) else {
-            return;
-        };
         if self.chat_jobs.switching.contains(pane_id)
             || self.chats.modes.get(pane_id).is_some_and(|now| now == want)
         {
             return;
         }
-        if let Err(why) = self.mode_key_goes(pane_id) {
-            return self.chat_mode_failed(pane_id, want, &why);
-        }
-        let (Some(socket), Some(tx)) = (
-            (self.session.herdr.as_ref()).map(|h| h.socket().to_path_buf()),
-            self.mode_sender(),
-        ) else {
-            return self.chat_mode_failed(pane_id, want, "herdr isn't connected");
+        let act = Act::Mode {
+            want: want.to_owned(),
+            was: self.chats.modes.get(pane_id).cloned(),
         };
-        let was = self.chats.modes.get(pane_id).cloned();
-        let (pane, wanted) = (pane_id.to_owned(), want.to_owned());
-        let spawned = std::thread::Builder::new()
-            .name("chat mode".into())
-            .spawn(move || {
-                let mut herdr = Herdr::on_socket(socket);
-                let mut agent = mode::InPane {
-                    herdr: &mut herdr,
-                    pane: &pane,
-                    kind,
-                };
-                let n = mode::modes(kind).len();
-                let went = mode::switch(&mut agent, n, was.as_deref(), &wanted, mode::READ_EVERY);
-                // The loop is gone only as gerdr quits.
-                let _ = tx.send((pane, wanted, went));
-            });
-        match spawned {
-            Ok(_) => _ = self.chat_jobs.switching.insert(pane_id.to_owned()),
-            Err(err) => self.chat_mode_failed(pane_id, want, &err.to_string()),
+        let facts = self.chat_facts(pane_id);
+        match self.drive(pane_id, facts, act, LineFor::Chat) {
+            Ok(()) => _ = self.chat_jobs.switching.insert(pane_id.to_owned()),
+            Err(why) => self.chat_mode_failed(pane_id, want, &why),
         }
-    }
-
-    /// Where the mode switches come back; set up the first time.
-    fn mode_sender(&mut self) -> Option<channel::Sender<crate::ModeSwitched>> {
-        if self.chat_jobs.mode_tx.is_none() {
-            let (tx, rx) = channel::channel();
-            let inserted = self.loop_handle.insert_source(rx, |event, _, state| {
-                if let channel::Event::Msg((pane_id, want, went)) = event {
-                    state.mode_switched(pane_id, want, went);
-                }
-            });
-            if let Err(err) = inserted {
-                tracing::warn!("agent chats' mode switches: {err}");
-                return None;
-            }
-            self.chat_jobs.mode_tx = Some(tx);
-        }
-        self.chat_jobs.mode_tx.clone()
     }
 
     /// Pane `pane_id`'s agent was switched to `want`, or `went` says why not.
@@ -2802,31 +2834,17 @@ impl Gerdr {
         if kind.is_none_or(|kind| !caps(kind).modes) || self.chat_jobs.switching.contains(pane_id) {
             return;
         }
-        let pressed = self.mode_key_goes(pane_id).and_then(|()| {
-            let herdr = (self.session.herdr.as_mut()).ok_or("herdr isn't connected")?;
-            herdr.send_keys(pane_id, &[mode::NEXT_KEY])
-        });
-        match pressed {
-            Ok(()) => self.read_rows(pane_id.to_owned(), mode::READ_EVERY),
-            Err(why) => {
-                tracing::warn!("the next mode of the agent in pane {pane_id}: {why}");
-                self.show_error(format!("Couldn't switch the agent's mode: {why}"));
-            }
-        }
-    }
-
-    /// Whether the mode key would reach pane `pane_id`'s agent: it is in
-    /// front, not paused, and waits on nothing (the key would answer its
-    /// menu).
-    fn mode_key_goes(&mut self, pane_id: &str) -> Result<(), String> {
-        if self.pane_paused(pane_id) {
-            return Err("the agent is paused; resume it first".into());
-        }
-        if (self.chat_agent(pane_id)).is_some_and(|a| a.agent_status == AgentStatus::Blocked) {
-            return Err("the agent waits on an answer first".into());
-        }
-        let herdr = (self.session.herdr.as_mut()).ok_or("herdr isn't connected")?;
-        agent_in_front(&herdr.process_info(pane_id))
+        // The one after the mode shown, as its key would step to.
+        let now = self.chats.modes.get(pane_id).cloned();
+        let all = kind.map(|kind| mode::offered(kind, now.as_deref()));
+        let at = (all.iter().flatten()).position(|m| Some(m) == now.as_ref());
+        let next = (all.as_ref().zip(at)).map(|(all, at)| all[(at + 1) % all.len()].clone());
+        let Some(next) = next else {
+            return self.show_error(
+                "Couldn't switch the agent's mode: its screen doesn't show its mode".into(),
+            );
+        };
+        self.chat_pick_mode(pane_id, &next);
     }
 
     /// Have pane `pane_id`'s agent compact its context: its own command,
@@ -2836,8 +2854,9 @@ impl Gerdr {
         let Some(now) = self.chat_agent(pane_id).map(commands::compact_now) else {
             return;
         };
+        let facts = self.chat_facts(pane_id);
         let sent = match now {
-            Ok(line) => self.send_line(pane_id, &line),
+            Ok(_) => self.drive(pane_id, facts, Act::Compact, LineFor::Chat),
             Err(why) => Err(why.into()),
         };
         match sent {
@@ -2863,7 +2882,7 @@ impl Gerdr {
         };
         match caps(kind).model {
             ModelSwitch::None => {}
-            ModelSwitch::OwnMenu => self.chat_open_own_menu(pane_id, model_menu::LINE, false),
+            ModelSwitch::OwnMenu => self.chat_open_own_menu(pane_id, OwnMenu::Model),
             ModelSwitch::Typed => {
                 if model::read(kind) {
                     self.read_listed_models(model::base(kind));
@@ -2888,9 +2907,7 @@ impl Gerdr {
         };
         let agent = crate::agents::integrations::of(kind);
         match (agent.effort_switch(), agent.effort_line()) {
-            (ModelSwitch::OwnMenu, Some((line, in_model))) => {
-                self.chat_open_own_menu(pane_id, line, in_model)
-            }
+            (ModelSwitch::OwnMenu, Some(_)) => self.chat_open_own_menu(pane_id, OwnMenu::Effort),
             (ModelSwitch::Typed, _) => {
                 let now = chat_mut(&mut self.workspaces, pane_id).and_then(|c| c.effort.clone());
                 let list = pick::List::new(pick::What::Effort, pick::levels(agent.efforts()), now);
@@ -2990,22 +3007,18 @@ impl Gerdr {
         }
     }
 
-    /// Open pane `pane_id`'s agent's own model or effort menu, its `line`
-    /// typed: the chat shows it once its screen does (`model_menu`). One
-    /// `in_model` is the second step of its model menu.
-    fn chat_open_own_menu(&mut self, pane_id: &str, line: &str, in_model: bool) {
+    /// Open pane `pane_id`'s agent's own model or effort menu, by the agent
+    /// driver: the chat shows it once its screen does (`model_menu`).
+    fn chat_open_own_menu(&mut self, pane_id: &str, menu: OwnMenu) {
         if chat_mut(&mut self.workspaces, pane_id).is_some_and(|chat| chat.picker.is_some()) {
             return;
         }
-        let sent = (self.mode_key_goes(pane_id)).and_then(|()| self.send_to_agent(pane_id, line));
-        if let Err(why) = sent {
+        let facts = self.chat_facts(pane_id);
+        if let Err(why) = self.drive(pane_id, facts, Act::Open(menu), LineFor::Chat) {
             tracing::warn!("opening the menu of the agent in pane {pane_id}: {why}");
             return self.show_error(format!("Couldn't open the agent's menu: {why}"));
         }
         (self.chat_jobs.model_asked).insert(pane_id.to_owned(), Instant::now());
-        if in_model {
-            (self.chat_jobs.effort_asked).insert(pane_id.to_owned(), Instant::now());
-        }
         self.read_rows(pane_id.to_owned(), MENU_SHOWS);
     }
 
@@ -3025,21 +3038,31 @@ impl Gerdr {
             };
             return self.chat_list_step(pane_id, step);
         }
-        if self.pane_paused(pane_id) {
-            return self.show_error("Couldn't press the key: the agent is paused".into());
-        }
-        let Some(herdr) = self.session.herdr.as_mut() else {
-            return self.show_error("Couldn't press the key: herdr isn't connected".into());
+        let act = match press {
+            Press::Key("backspace") => Act::Search {
+                erase: 1,
+                typed: String::new(),
+            },
+            Press::Key(key) => match super::drive::key_named(key) {
+                Some(key) => Act::Answer(key),
+                None => return,
+            },
+            Press::Text(text) => Act::Search {
+                erase: 0,
+                typed: text.to_owned(),
+            },
         };
-        let sent = match press {
-            Press::Key(key) => herdr.send_keys(pane_id, &[key]),
-            Press::Text(text) => herdr.send_text(pane_id, text),
-        };
-        if let Err(err) = sent {
-            tracing::warn!("pressing {press:?} in pane {pane_id}'s model menu: {err}");
-            return self.show_error(format!("Couldn't press the key in the agent's pane: {err}"));
+        self.chat_on_screen(pane_id, act);
+    }
+
+    /// Have the agent driver do `act`, a key or a pick, in what pane
+    /// `pane_id`'s agent shows: its screen is read again once it went.
+    fn chat_on_screen(&mut self, pane_id: &str, act: Act) {
+        let facts = self.chat_facts(pane_id);
+        if let Err(why) = self.drive(pane_id, facts, act, LineFor::Chat) {
+            tracing::warn!("pressing a key in pane {pane_id}: {why}");
+            self.show_error(format!("Couldn't press the key in the agent's pane: {why}"));
         }
-        self.read_rows(pane_id.to_owned(), mode::READ_EVERY);
     }
 
     /// What a key or a pick did to pane `pane_id`'s gerdr list: it stays
@@ -3064,22 +3087,19 @@ impl Gerdr {
                 close(self);
                 self.chat_show_side(pane_id, n);
             }
-            pick::Step::Pick { line, name } => {
-                let what = chat_mut(&mut self.workspaces, pane_id)
-                    .and_then(|c| c.list.as_ref())
-                    .map(|l| l.what);
-                let sent =
-                    (self.mode_key_goes(pane_id)).and_then(|()| self.send_to_agent(pane_id, &line));
-                if let Err(why) = sent {
-                    tracing::warn!("typing {line} to the agent in pane {pane_id}: {why}");
+            pick::Step::Pick { act, name } => {
+                let effort = matches!(act, Act::Effort(_));
+                let facts = self.chat_facts(pane_id);
+                if let Err(why) = self.drive(pane_id, facts, act, LineFor::Chat) {
+                    tracing::warn!("switching the agent in pane {pane_id} to {name}: {why}");
                     return self.show_error(format!("Couldn't switch the agent to {name}: {why}"));
                 }
                 close(self);
                 // Its button says it till its chat says what it is on.
                 if let Some(chat) = chat_mut(&mut self.workspaces, pane_id) {
-                    match what {
-                        Some(pick::What::Effort) => chat.effort = Some(name),
-                        _ => chat.model = Some(name),
+                    match effort {
+                        true => chat.effort = Some(name),
+                        false => chat.model = Some(name),
                     }
                 }
             }
@@ -3098,32 +3118,14 @@ impl Gerdr {
         if !picking && self.chats.waiting.contains_key(pane_id) {
             return self.chat_pick_waiting(pane_id, n);
         }
-        let kind = self.chat_agent(pane_id).and_then(super::source::kind);
         let shown = chat_mut(&mut self.workspaces, pane_id).and_then(|chat| chat.picker.clone());
-        let (Some(kind), Some(shown)) = (kind, shown) else {
-            return;
-        };
-        let Some(label) =
-            (shown.choices.get(usize::from(n).wrapping_sub(1))).map(|c| c.label.clone())
+        let Some(label) = (shown.as_ref())
+            .and_then(|shown| shown.choices.get(usize::from(n).wrapping_sub(1)))
+            .map(|c| c.label.clone())
         else {
             return;
         };
-        if self.pane_paused(pane_id) {
-            return self.show_error(format!("Couldn't pick {label}: the agent is paused"));
-        }
-        let Some(herdr) = self.session.herdr.as_mut() else {
-            return self.show_error(format!("Couldn't pick {label}: herdr isn't connected"));
-        };
-        let keys = screen_rows(herdr, pane_id, WAITING_ROWS).and_then(|rows| {
-            let now = model_menu::read(kind, &rows).ok_or("the agent's menu closed")?;
-            model_menu::keys_to(&now, &label)
-                .ok_or_else(|| "the agent's menu doesn't show it".to_owned())
-        });
-        if let Err(why) = keys.and_then(|keys| herdr.send_keys(pane_id, &keys)) {
-            tracing::warn!("picking {label} in pane {pane_id}'s model menu: {why}");
-            self.show_error(format!("Couldn't pick {label}: {why}"));
-        }
-        self.read_rows(pane_id.to_owned(), mode::READ_EVERY);
+        self.chat_on_screen(pane_id, Act::Pick(label));
     }
 
     /// Pick choice `n` of the menu pane `pane_id`'s agent waits on, one
@@ -3131,51 +3133,7 @@ impl Gerdr {
     /// arrow moved onto it. The user's own answer is written in the reply
     /// box.
     fn chat_pick_waiting(&mut self, pane_id: &str, n: u8) {
-        if self.pane_paused(pane_id) {
-            return self.show_error("Couldn't pick it: the agent is paused".into());
-        }
-        let Some(herdr) = self.session.herdr.as_mut() else {
-            return self.show_error("Couldn't pick it: herdr isn't connected".into());
-        };
-        let now = screen_rows(herdr, pane_id, WAITING_ROWS)
-            .and_then(|rows| menu::menu(&rows).ok_or_else(|| "the agent's menu closed".to_owned()));
-        let keys = match now {
-            Ok(m) => match menu::keys_to(&m, n) {
-                Some(keys) => keys,
-                None => {
-                    if let Some(chat) = chat_mut(&mut self.workspaces, pane_id) {
-                        chat.focus = ChatFocus::Composer;
-                    }
-                    return;
-                }
-            },
-            Err(why) => return self.pick_failed(pane_id, n, &why),
-        };
-        // A key at a time: Cursor takes only the first of keys sent at once
-        // (probed, 2026.11.22).
-        for (i, key) in keys.into_iter().enumerate() {
-            let pane = pane_id.to_owned();
-            let later = Timer::from_duration(PICK_AFTER * i as u32);
-            let inserted = self.loop_handle.insert_source(later, move |_, _, state| {
-                let sent = match state.session.herdr.as_mut() {
-                    Some(herdr) => herdr.send_keys(&pane, &[key]),
-                    None => Err("herdr isn't connected".into()),
-                };
-                if let Err(why) = sent {
-                    state.pick_failed(&pane, n, &why);
-                }
-                state.read_rows(pane.clone(), mode::READ_EVERY);
-                TimeoutAction::Drop
-            });
-            if let Err(err) = inserted {
-                return self.pick_failed(pane_id, n, &err.to_string());
-            }
-        }
-    }
-
-    fn pick_failed(&mut self, pane_id: &str, n: u8, why: &str) {
-        tracing::warn!("picking choice {n} in pane {pane_id}'s menu: {why}");
-        self.show_error(format!("Couldn't pick it: {why}"));
+        self.chat_on_screen(pane_id, Act::Answer(WaitKey::Row(n)));
     }
 
     /// Switching pane `pane_id`'s agent to mode `want` failed for `why`.
@@ -3200,43 +3158,13 @@ impl Gerdr {
         }
     }
 
-    /// Press `key` in pane `pane_id`, from its waiting panel's button: a
-    /// digit typed as a menu's choice, without Enter (see `choice_keys`).
+    /// Press `key` in pane `pane_id`, from its waiting panel's button, by the
+    /// agent driver: a digit picks a menu's choice, without Enter.
     fn chat_wait_key(&mut self, pane_id: &str, key: WaitKey) {
-        let keys = match key {
-            WaitKey::Row(n) => return self.chat_pick_row(pane_id, n),
-            WaitKey::Digit(n) => {
-                let m = (self.chats.waiting.get(pane_id)).and_then(|rows| menu::menu(rows));
-                choice_keys(m.as_ref(), n)
-            }
-            key => Some(vec![key]),
-        };
-        // The user's own answer: written in the reply box, sent by Send.
-        let Some(keys) = keys else {
-            if let Some(chat) = chat_mut(&mut self.workspaces, pane_id) {
-                chat.focus = ChatFocus::Composer;
-            }
-            return;
-        };
-        if self.pane_paused(pane_id) {
-            return self.show_error("Couldn't press the key: the agent is paused".into());
+        match key {
+            WaitKey::Row(n) => self.chat_pick_row(pane_id, n),
+            key => self.chat_on_screen(pane_id, Act::Answer(key)),
         }
-        let Some(herdr) = self.session.herdr.as_mut() else {
-            return self.show_error("Couldn't press the key: herdr isn't connected".into());
-        };
-        for key in keys {
-            let name = wait_key_name(key);
-            // A digit goes as a key press: as text, Claude types it into its
-            // menu's own-answer row (probed with 2.1.332).
-            let sent = herdr.send_keys(pane_id, &[&name]);
-            if let Err(err) = sent {
-                tracing::warn!("pressing {name} in pane {pane_id}: {err}");
-                return self
-                    .show_error(format!("Couldn't press {name} in the agent's pane: {err}"));
-            }
-        }
-        // Its screen read again soon, as the menu moves.
-        self.read_rows(pane_id.to_owned(), mode::READ_EVERY);
     }
 
     /// Open the file edit or plan `i` of pane `pane_id`'s chat wrote, in the
@@ -3889,8 +3817,37 @@ pub(crate) enum LineFor {
     },
 }
 
-/// A line to type: the herdr socket, the pane, the line, and what it is for.
-pub(crate) type LineJob = (PathBuf, String, String, LineFor);
+/// What the agent lines' thread is asked (`Gerdr::lines_sender`).
+pub(crate) enum LineJob {
+    /// Do `act` on pane `pane`'s agent, on the herdr server at `socket`; a
+    /// line for `then`.
+    Act {
+        socket: PathBuf,
+        pane: String,
+        facts: Facts,
+        act: Act,
+        then: LineFor,
+    },
+    /// Look at the lines typed that agents haven't taken yet; the `paused`
+    /// panes' agents take theirs once they go on.
+    Tick { paused: HashSet<String> },
+}
+
+/// What the agent lines' thread did, with the panes whose line it still
+/// looks at (`Driver::watched`).
+enum LinesDone {
+    Acted {
+        pane: String,
+        act: Act,
+        then: Box<LineFor>,
+        sent: Result<Done, String>,
+        watched: Vec<String>,
+    },
+    Ticked {
+        gave_up: Vec<String>,
+        watched: Vec<String>,
+    },
+}
 
 /// What a chat is called: its agent, its title, then its folder (cut first
 /// when narrow); herdr named no chat when it was found by folder and time:
@@ -3990,8 +3947,8 @@ mod tests {
         assert!(!covers_chat(Some(Overlay::Help)));
         assert!(!covers_chat(Some(Overlay::Tooltip)));
     }
+    use crate::chat::menu::Menu;
     use crate::chat::{DiffLine, DiffSide, Source, ToolOut};
-    use crate::panes::herdr::Process;
 
     fn agent(pane: &str, session: Option<&str>) -> AgentInfo {
         let session = session.map(|id| {
@@ -4287,30 +4244,6 @@ mod tests {
     }
 
     #[test]
-    fn a_reply_never_goes_to_a_shell() {
-        let process = |pid: i32, name: &str| Process {
-            pid,
-            name: name.into(),
-            argv: vec![name.into()],
-            cmdline: name.into(),
-            cwd: None,
-        };
-        let at_prompt = ProcessInfo {
-            shell_pid: Some(10),
-            foreground_process_group_id: Some(10),
-            foreground_processes: vec![process(10, "zsh")],
-        };
-        assert!(agent_in_front(&Ok(at_prompt)).is_err());
-        let agent = ProcessInfo {
-            shell_pid: Some(10),
-            foreground_process_group_id: Some(20),
-            foreground_processes: vec![process(20, "claude")],
-        };
-        assert_eq!(agent_in_front(&Ok(agent)), Ok(()));
-        assert!(agent_in_front(&Err("no server".into())).is_err());
-    }
-
-    #[test]
     fn a_copied_item_says_what_it_holds() {
         let tool = Item::Tool {
             id: "t".into(),
@@ -4368,8 +4301,6 @@ mod tests {
         };
         let got = last_rows(rows(&["a", "b", "c", "", " "]), 2);
         assert_eq!(got, rows(&["b", "c"]));
-        assert_eq!(wait_key_name(WaitKey::Esc), "esc");
-        assert_eq!(wait_key_name(WaitKey::Digit(2)), "2");
     }
 
     #[test]
@@ -4861,40 +4792,6 @@ mod tests {
         let hints = chat_footer(&chat, false, false, false, false);
         assert!(hints.iter().all(|(k, s)| k != "Space" || s != "fold"));
         assert!(hints.iter().any(|(k, _)| k == "Y"));
-    }
-
-    #[test]
-    fn a_press_on_the_screens_menu_steps_off_the_users_own_answer_first() {
-        let choice = |n: u8, picked, kind| menu::Choice {
-            n,
-            label: String::new(),
-            detail: String::new(),
-            picked,
-            checked: Some(false),
-            kind,
-        };
-        let m = |free_picked: bool| Menu {
-            choices: vec![
-                choice(1, !free_picked, ChoiceKind::Pick),
-                choice(2, false, ChoiceKind::Pick),
-                choice(3, free_picked, ChoiceKind::Free),
-                choice(4, false, ChoiceKind::Chat),
-            ],
-            multi: true,
-            ..Menu::default()
-        };
-        assert_eq!(
-            choice_keys(Some(&m(false)), 2),
-            Some(vec![WaitKey::Digit(2)])
-        );
-        // The arrow on the user's own answer: a digit would be its text.
-        assert_eq!(
-            choice_keys(Some(&m(true)), 2),
-            Some(vec![WaitKey::Up, WaitKey::Digit(2)])
-        );
-        // That row itself: its words go in the reply box.
-        assert_eq!(choice_keys(Some(&m(false)), 3), None);
-        assert_eq!(choice_keys(None, 1), Some(vec![WaitKey::Digit(1)]));
     }
 
     #[test]

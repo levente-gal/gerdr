@@ -41,19 +41,6 @@ const SLOW_CALL: Duration = Duration::from_millis(10);
 /// A request on the compositor's thread that takes longer is a lag the user
 /// saw: logged as a warning.
 const LAG_CALL: Duration = Duration::from_millis(500);
-/// How long after typing a line to an agent to press Enter. Any gap did on
-/// Cursor when probed; this one leaves room for a busy machine.
-const ENTER_AFTER: Duration = Duration::from_millis(50);
-/// How long after a line typed to an agent to look whether it took it. Each
-/// Enter pressed again doubles this: an agent can stay busy a good while.
-const LINE_CHECK: Duration = Duration::from_secs(2);
-/// How many times Enter is pressed again before the user is told.
-const LINE_TRIES: u32 = 6;
-/// How many lines at the screen's end are the agent's input box and what is
-/// around it.
-const LINE_BOX: usize = 14;
-/// How long an agent gets to close its plan menu once asked.
-const PLAN_MENU_WAIT: Duration = Duration::from_millis(1500);
 /// herdr's caller context, inherited when gerdr itself runs inside herdr; it
 /// must not leak into gerdr's children.
 const INHERITED: [&str; 7] = [
@@ -622,69 +609,6 @@ pub struct Herdr {
     /// The config folder the server's shells get back, when the server was
     /// told the short one (see `pick_config_home`).
     shell_config_home: Option<PathBuf>,
-    /// The last line typed to each agent's pane, until it is seen taken.
-    sent_lines: HashMap<String, SentLine>,
-}
-
-/// A line typed to an agent CLI, not seen taken yet.
-#[derive(Clone, Debug)]
-struct SentLine {
-    text: String,
-    /// When to look next.
-    next: Instant,
-    /// How many times Enter was pressed again.
-    tries: u32,
-}
-
-/// What became of a line typed to an agent, looked at once it was due.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum LineCheck {
-    /// It is out of the input box: nothing more to do.
-    Taken,
-    /// It still sits there, and Enter was pressed again.
-    Pressed,
-    /// It still sits there after every try: the user has to look.
-    GaveUp,
-}
-
-/// Whether `line` still sits in the input box at the end of `screen`, as
-/// Cursor leaves one whose Enter it read along with it while busy: long ones
-/// as `[Pasted text #1 +1 lines]` behind its `→`. One the agent just answered
-/// may match too, which costs an Enter on an empty box. A side question's
-/// panel (`/btw`) shows the line too, taken: Enter would close it. So does
-/// the history above an agent's model menu (`/model`): Enter would pick the
-/// model under its arrow.
-fn line_left_in_box(screen: &str, line: &str) -> bool {
-    let rows: Vec<&str> = screen.lines().collect();
-    if crate::chat::btw::panel(&rows).is_some() || crate::chat::model_menu::shows(screen) {
-        return false;
-    }
-    let tail: Vec<&str> = screen.lines().filter(|l| !l.trim().is_empty()).collect();
-    let tail = &tail[tail.len().saturating_sub(LINE_BOX)..];
-    if tail
-        .iter()
-        .any(|l| l.trim_start().starts_with("\u{2192} [Pasted text"))
-    {
-        return true;
-    }
-    let bare = |text: &str| -> String { text.chars().filter(|c| !c.is_whitespace()).collect() };
-    let head: String = bare(line).chars().take(30).collect();
-    !head.is_empty() && bare(&tail.join("")).contains(&head)
-}
-
-/// The key that leaves the plan menu `screen` ends on (`plan_menu`), if it
-/// waits on one: Enter there builds the plan as is, and Cursor's letters
-/// pick too (`b` builds). Cursor draws the same menu under the plans of past
-/// turns, but with the agent's later work below, not just its input box.
-fn plan_menu_key(screen: &str) -> Option<&'static str> {
-    let rows: Vec<&str> = screen.lines().filter(|l| !l.trim().is_empty()).collect();
-    let tail = &rows[rows.len().saturating_sub(LINE_BOX)..];
-    let mut menus = (crate::agents::integrations::ALL.iter()).filter_map(|agent| agent.plan_menu());
-    menus.find_map(|(asks, stay, key)| {
-        let at = tail.iter().rposition(|l| l.contains(stay))?;
-        let mut above = tail[..at].iter().rev().take(4);
-        above.any(|l| l.contains(asks)).then_some(key)
-    })
 }
 
 impl Herdr {
@@ -695,7 +619,6 @@ impl Herdr {
             socket,
             timeout: TIMEOUT,
             shell_config_home: None,
-            sent_lines: HashMap::new(),
         }
     }
 
@@ -1134,131 +1057,13 @@ impl Herdr {
         .map(drop)
     }
 
-    /// Type `text` into the agent CLI running in pane `pane_id`, then press
-    /// Enter apart from it; on a plan menu, after leaving it to keep planning
-    /// (`leave_plan_menu`). Cursor (2026.11.05, probed) keeps text and Enter
-    /// that come together in its input box and runs nothing, and it reads
-    /// them together however far apart they are sent while it is busy: see
-    /// `check_agent_lines`. Line breaks in `text` don't send it: herdr pastes
-    /// it to an agent that turned paste mode on, as all do. Waits: the
-    /// compositor's thread hands it on (`Gerdr::type_to_agent`).
-    pub fn send_agent_line(&mut self, pane_id: &str, text: &str) -> Result<(), String> {
-        self.leave_plan_menu(pane_id)?;
+    /// Paste `text` into pane `pane_id`, nothing pressed after it.
+    pub fn send_input(&mut self, pane_id: &str, text: &str) -> Result<(), String> {
         self.call(
             "pane.send_input",
             json!({"pane_id": pane_id, "text": text, "keys": []}),
-        )?;
-        std::thread::sleep(ENTER_AFTER);
-        self.send_keys(pane_id, &["Enter"])?;
-        self.watch_line(pane_id, text);
-        Ok(())
-    }
-
-    /// Look in a while whether the agent in pane `pane_id` took `text`,
-    /// just typed to it (`check_agent_lines`).
-    pub fn watch_line(&mut self, pane_id: &str, text: &str) {
-        let next = Instant::now() + LINE_CHECK;
-        let line = SentLine {
-            text: text.to_owned(),
-            next,
-            tries: 0,
-        };
-        self.sent_lines.insert(pane_id.to_owned(), line);
-    }
-
-    /// Leave the plan menu pane `pane_id` shows, if any, by its choice to
-    /// keep planning (`plan_menu`): a line typed then goes to the agent as
-    /// how to change the plan, or a question on it, where on the menu its
-    /// Enter would build the plan as is. Gives up before anything is typed
-    /// into a menu that stays.
-    fn leave_plan_menu(&mut self, pane_id: &str) -> Result<(), String> {
-        // Unread, the line goes as before: sending it says what is wrong.
-        let screen = self.pane_read(pane_id, "visible", LINE_BOX * 4);
-        let Some(key) = screen.ok().as_deref().and_then(plan_menu_key) else {
-            return Ok(());
-        };
-        // As a key: Cursor's menu doesn't take a `p` typed as text (probed).
-        self.send_keys(pane_id, &[key])?;
-        let until = Instant::now() + PLAN_MENU_WAIT;
-        while Instant::now() < until {
-            std::thread::sleep(ENTER_AFTER);
-            let screen = self.pane_read(pane_id, "visible", LINE_BOX * 4)?;
-            if plan_menu_key(&screen).is_none() {
-                return Ok(());
-            }
-        }
-        Err("the agent's plan menu didn't close".into())
-    }
-
-    /// Whether a line typed to the agent in pane `pane_id` isn't seen taken
-    /// yet: it would be early to say the agent ignores it.
-    pub fn line_pending(&self, pane_id: &str) -> bool {
-        self.sent_lines.contains_key(pane_id)
-    }
-
-    /// Look at the lines typed to agents that are due, pressing Enter again
-    /// on one still in its input box. `at_work` says an agent is seen at work
-    /// or asking something: it took its line, and an Enter could answer it.
-    /// The panes whose agent ignored every Enter.
-    pub fn check_agent_lines(&mut self, at_work: impl Fn(&str) -> bool) -> Vec<String> {
-        if self.sent_lines.is_empty() {
-            return Vec::new();
-        }
-        let now = Instant::now();
-        let due: Vec<String> = (self.sent_lines.iter())
-            .filter(|(pane, line)| at_work(pane) || line.next <= now)
-            .map(|(pane, _)| pane.clone())
-            .collect();
-        let mut gave_up = Vec::new();
-        for pane in due {
-            match self.check_agent_line(&pane, at_work(&pane), now) {
-                LineCheck::Taken => {
-                    self.sent_lines.remove(&pane);
-                }
-                LineCheck::Pressed => {}
-                LineCheck::GaveUp => {
-                    self.sent_lines.remove(&pane);
-                    gave_up.push(pane);
-                }
-            }
-        }
-        gave_up
-    }
-
-    fn check_agent_line(&mut self, pane: &str, at_work: bool, now: Instant) -> LineCheck {
-        let Some(line) = self.sent_lines.get(pane).cloned() else {
-            return LineCheck::Taken;
-        };
-        if at_work {
-            return LineCheck::Taken;
-        }
-        // A pane gone or unread has no box to press Enter in.
-        let screen = match self.pane_read(pane, "visible", LINE_BOX * 4) {
-            Ok(screen) => screen,
-            Err(err) => {
-                tracing::debug!("reading pane {pane} for its line: {err}");
-                return LineCheck::Taken;
-            }
-        };
-        if !line_left_in_box(&screen, &line.text) {
-            return LineCheck::Taken;
-        }
-        if line.tries >= LINE_TRIES {
-            return LineCheck::GaveUp;
-        }
-        if let Err(err) = self.send_keys(pane, &["Enter"]) {
-            tracing::warn!("pressing Enter again in pane {pane}: {err}");
-            return LineCheck::Taken;
-        }
-        tracing::info!(
-            "pane {pane} still held its line: Enter again ({})",
-            line.tries + 1
-        );
-        if let Some(line) = self.sent_lines.get_mut(pane) {
-            line.tries += 1;
-            line.next = now + LINE_CHECK * 2u32.pow(line.tries);
-        }
-        LineCheck::Pressed
+        )
+        .map(drop)
     }
 
     /// Run `line` in the shell of pane `pane_id`, which is at its prompt or
@@ -1812,66 +1617,34 @@ mod tests {
     }
 
     #[test]
-    fn an_agents_line_gets_its_enter_apart() {
+    fn the_agent_driver_types_a_line_through_herdr_then_its_enter_apart() {
+        use crate::chat::drive::{Act, Done, Driver, Facts};
         let socket = std::env::temp_dir().join(format!("gerdr-enter-{}", std::process::id()));
-        let server = herdr_answering(&socket, vec![read_reply(" → \n"), json!({}), json!({})]);
-
-        let sent = Herdr::on_socket(socket.clone()).send_agent_line("p1", "/summarize");
-        let _ = std::fs::remove_file(&socket);
-        sent.unwrap();
-
-        let asked = server.join().unwrap();
-        assert_eq!(asked[0].0["method"], "pane.read");
-        let (typed, typed_at) = &asked[1];
-        assert_eq!(typed["method"], "pane.send_input");
-        assert_eq!(typed["params"]["text"], "/summarize");
-        assert_eq!(typed["params"]["keys"], json!([]));
-        let (enter, enter_at) = &asked[2];
-        assert_eq!(enter["method"], "pane.send_keys");
-        assert_eq!(enter["params"]["pane_id"], "p1");
-        assert_eq!(enter["params"]["keys"], json!(["Enter"]));
-        assert!(*enter_at - *typed_at >= ENTER_AFTER);
-    }
-
-    #[test]
-    fn a_line_on_a_plan_menu_goes_after_leaving_it() {
-        let socket = std::env::temp_dir().join(format!("gerdr-revise-{}", std::process::id()));
-        let menu = "│ Ready to build? │\n│ → 1. Yes, build locally (b) │\n\
-            │   2. No, propose changes (p or Esc) │\n └───┘\n → \n";
-        let revising = " → Describe how to revise the plan (Enter to submit, Esc to cancel)\n";
-        // The menu is still up at the first look after `p`.
-        let (menu, revising) = (read_reply(menu), read_reply(revising));
+        let info = json!({"process_info": {"shell_pid": 1, "foreground_process_group_id": 2,
+            "foreground_processes": [{"pid": 2, "name": "cursor-agent", "cwd": null}]}});
         let replies = vec![
-            menu.clone(),
-            json!({}),
-            menu,
-            revising,
+            json!({"agents": []}),
+            info,
+            read_reply(" \u{2192} \n"),
             json!({}),
             json!({}),
         ];
         let server = herdr_answering(&socket, replies);
 
-        let sent = Herdr::on_socket(socket.clone()).send_agent_line("p1", "use sqlite");
+        let mut driver = Driver::new(Herdr::on_socket(socket.clone()));
+        let sent = driver.act("p1", Facts::default(), Act::Line("/summarize".into()));
         let _ = std::fs::remove_file(&socket);
-        sent.unwrap();
+        assert_eq!(sent, Ok(Done::Sent));
 
-        let asked: Vec<Value> = server.join().unwrap().into_iter().map(|(r, _)| r).collect();
-        let said = |r: &Value| {
-            let p = &r["params"];
-            format!("{} {}", r["method"], p.get("text").unwrap_or(&p["keys"]))
-        };
-        let said: Vec<String> = asked.iter().map(said).collect();
-        assert_eq!(
-            said,
-            [
-                "\"pane.read\" null",
-                "\"pane.send_keys\" [\"p\"]",
-                "\"pane.read\" null",
-                "\"pane.read\" null",
-                "\"pane.send_input\" \"use sqlite\"",
-                "\"pane.send_keys\" [\"Enter\"]",
-            ]
-        );
+        let asked = server.join().unwrap();
+        let (typed, typed_at) = &asked[3];
+        assert_eq!(typed["method"], "pane.send_input");
+        assert_eq!(typed["params"]["text"], "/summarize");
+        assert_eq!(typed["params"]["keys"], json!([]));
+        let (enter, enter_at) = &asked[4];
+        assert_eq!(enter["method"], "pane.send_keys");
+        assert_eq!(enter["params"]["keys"], json!(["Enter"]));
+        assert!(*enter_at - *typed_at >= Duration::from_millis(50));
     }
 
     /// A herdr stand-in on `socket` giving `replies` in turn, one request
@@ -1900,70 +1673,6 @@ mod tests {
 
     fn read_reply(text: &str) -> Value {
         json!({"read": {"text": text}})
-    }
-
-    /// Needs a scratch herdr server and `GERDR_PROBE_PANE` running a CLI
-    /// agent at its empty prompt. Cursor in an empty chat says "No active
-    /// session." and clears the box; the line left there is the bug.
-    #[test]
-    #[ignore]
-    fn probe_an_agent_runs_the_line() {
-        let socket = PathBuf::from(std::env::var("GERDR_PROBE_SOCKET").unwrap());
-        let pane = std::env::var("GERDR_PROBE_PANE").unwrap();
-        let line = std::env::var("GERDR_PROBE_LINE").unwrap_or_else(|_| "/summarize".into());
-        let mut herdr = Herdr::on_socket(socket);
-        herdr.send_agent_line(&pane, &line).unwrap();
-        std::thread::sleep(Duration::from_secs(2));
-        let screen = herdr
-            .call("pane.read", json!({"pane_id": pane, "source": "visible"}))
-            .unwrap();
-        let text = screen["read"]["text"].as_str().unwrap_or_default();
-        assert!(
-            !text.lines().any(|l| l.trim().starts_with("\u{2192} /")),
-            "{text}"
-        );
-    }
-
-    #[test]
-    fn a_line_left_in_the_input_box_is_told_from_one_taken() {
-        let stuck = "  Cursor Agent\n\n \u{2584}\u{2584}\n  \u{2192} [Pasted text #1 +1 lines]\n \u{2580}\u{2580}\n  Grok 4.7\n";
-        assert!(line_left_in_box(stuck, "Read it and make the fixes"));
-        let wrapped = " \u{2192} The user approved the fix\n   plan: please read it\n";
-        assert!(line_left_in_box(
-            wrapped,
-            "The user approved the fix plan: please read it"
-        ));
-        let empty = "  1042\n \u{2192} Add a follow-up\n  Grok 4.7\n";
-        assert!(!line_left_in_box(empty, "The user approved the fix plan"));
-        // Scrolled far up it isn't the box any more.
-        let far = format!("/summarize\n{}", "row\n".repeat(LINE_BOX));
-        assert!(!line_left_in_box(&far, "/summarize"));
-        assert!(!line_left_in_box("anything", ""));
-        // Antigravity's side panel says the question: it took it.
-        let side =
-            " ┃ /btw list the numbers\n ┃\n ┃ ⣾  Working... (Enter/Esc to cancel)\n────\n>\n";
-        assert!(!line_left_in_box(side, "/btw list the numbers"));
-        // Over a model menu the line opened, as Antigravity keeps it in its
-        // history: an Enter would pick a model.
-        let menu = "> /model\n  \u{23bf}  Exited /model command\n> /model\nSwitch Model\n  Search: son\n> Claude Sonnet 4.6 (Thinking)\nKeyboard: \u{2191}/\u{2193} Navigate  enter Select  esc Clear search\n";
-        assert!(!line_left_in_box(menu, "/model"));
-        assert!(line_left_in_box("> /model\n", "/model"));
-    }
-
-    #[test]
-    fn a_plan_menu_is_read_only_at_the_end() {
-        let menu = "│ Plan body │\n│ Ready to build? │\n│\n│ → 1. Yes, build locally (b) │\n\
-            │   2. No, propose changes (p or Esc) │\n└──────┘\n ▄▄▄▄\n → Plan, search, build anything\n \
-            ▀▀▀▀\n  Plan (shift+tab to cycle)\n  Auto\n  /tmp/x · main\n";
-        assert_eq!(plan_menu_key(menu), Some("p"));
-        let later: String = (0..20).map(|n| format!("working {n}\n")).collect();
-        assert_eq!(plan_menu_key(&format!("{menu}{later}")), None);
-        assert_eq!(plan_menu_key(" → Plan, search, build anything\n"), None);
-        // Codex 0.171, as it drew it.
-        let codex = "  Implement this plan?\n\n\n› 1. Yes, implement this plan          Switch to Default and start coding\n\
-            \x20 2. Yes, clear context and implement  Start a fresh thread\n\
-            \x20 3. No, stay in Plan mode             Continue planning with the model\n\n  enter select · esc back\n";
-        assert_eq!(plan_menu_key(codex), Some("esc"));
     }
 
     #[test]

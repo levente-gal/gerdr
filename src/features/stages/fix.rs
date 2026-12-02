@@ -594,12 +594,7 @@ impl Gerdr {
         let at = stamp(&path);
         // Its line isn't seen taken yet: it hasn't rested on it.
         let told_now = (run.and_then(|r| r.pane.as_deref())).is_some_and(|pane| {
-            self.machine_line_pending(pane)
-                || self
-                    .session
-                    .herdr
-                    .as_ref()
-                    .is_some_and(|h| h.line_pending(pane))
+            self.machine_line_pending(pane) || self.chat_jobs.lines_watched.contains(pane)
         });
         let watch = self.fix_watch(project, slug, Work::Fixes);
         if watch.log != at || told_now {

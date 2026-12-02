@@ -33,6 +33,7 @@ use smithay::reexports::calloop::channel;
 
 use crate::{
     Gerdr,
+    chat::drive::{Act, Driver, Facts},
     feature::{
         self, Feature, Stage, Status,
         agents::program,
@@ -610,7 +611,9 @@ fn do_work(
     shared: &Shared,
     tell: impl Fn(WorkEvent),
 ) {
-    let mut herdr = Herdr::on_socket(socket);
+    let mut herdr = Herdr::on_socket(socket.clone());
+    // Its own: what it types to agents it holds till they take it.
+    let mut driver = Driver::new(Herdr::on_socket(socket));
     let mut last: HashMap<(String, String), Instant> = HashMap::new();
     let mut fails: HashMap<(String, String), u32> = HashMap::new();
     while !stop.load(Ordering::Relaxed) {
@@ -636,7 +639,7 @@ fn do_work(
                 let typed = reach
                     .push_data(&data, &data_there, false, stop)
                     .map_err(|t| (t.text().to_owned(), false))
-                    .and_then(|()| type_line(&mut herdr, &pane, &line));
+                    .and_then(|()| type_line(&mut herdr, &mut driver, &pane, &line));
                 if let Err((why, quit)) = typed {
                     tell(WorkEvent::NotTold {
                         pane,
@@ -686,7 +689,7 @@ fn do_work(
                 Some(AgentStatus::Working | AgentStatus::Blocked)
             )
         };
-        for pane in herdr.check_agent_lines(at_work) {
+        for pane in driver.tick(Instant::now(), at_work) {
             tell(WorkEvent::LineIgnored(pane));
         }
     }
@@ -743,18 +746,23 @@ fn pull_back(
     });
 }
 
-/// Type `line` to the agent in `pane`, if one still runs there. Err: why, and
-/// whether its agent quit.
-fn type_line(herdr: &mut Herdr, pane: &str, line: &str) -> Result<(), (String, bool)> {
+/// Type `line` to the agent in `pane`, if one still runs there, through the
+/// agent driver. Err: why, and whether its agent quit.
+fn type_line(
+    herdr: &mut Herdr,
+    driver: &mut Driver<Herdr>,
+    pane: &str,
+    line: &str,
+) -> Result<(), (String, bool)> {
     match herdr.process_info(pane) {
         Err(err) => Err((err.clone(), Herdr::says_no_pane(&err))),
         Ok(info) => {
             if prepare::step(&Ok(info)) != prepare::Step::Busy {
                 return Err((crate::features::stages::build::AGENT_QUIT.to_owned(), true));
             }
-            herdr
-                .send_agent_line(pane, line)
-                .map_err(|err| (err, false))
+            let act = Act::Line(line.to_owned());
+            let typed = driver.act(pane, Facts::default(), act);
+            typed.map(drop).map_err(|refusal| (refusal.said, false))
         }
     }
 }

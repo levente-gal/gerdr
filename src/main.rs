@@ -229,10 +229,6 @@ pub struct Pane {
 /// reads them.
 pub type ChatRows = Vec<(String, panes::scrollback::Styled)>;
 
-/// A mode switch of an agent pane come back: its pane, the mode wanted,
-/// and how it went (`chat::mode::switch`).
-pub type ModeSwitched = (String, String, Result<(), String>);
-
 /// What reads the chats panes show in their place (see `chat`), by herdr
 /// pane. Their items, scroll and draft are each pane's own (`Pane::chat`).
 #[derive(Default)]
@@ -282,16 +278,13 @@ pub struct ChatJobs {
     /// Where lines for agents go to be typed, off the compositor's thread
     /// (`chat::view`).
     pub(crate) lines_tx: Option<std::sync::mpsc::Sender<chat::LineJob>>,
+    /// The panes whose line the agent driver there hasn't seen taken yet.
+    pub lines_watched: HashSet<String>,
     /// The panes whose agent is being switched to another mode.
     pub switching: HashSet<String>,
     /// The panes whose agent's own model menu was asked for (`/model`
     /// sent), when: their screen is read often till it shows.
     pub model_asked: HashMap<String, std::time::Instant>,
-    /// The panes whose agent's effort was asked for in its model menu
-    /// (Codex): Enter on its current model there shows its efforts.
-    pub effort_asked: HashMap<String, std::time::Instant>,
-    /// Where those switches come back to, as (pane, mode, how it went).
-    pub mode_tx: Option<channel::Sender<ModeSwitched>>,
 }
 
 /// A process we started for a tab whose window hasn't shown up yet.

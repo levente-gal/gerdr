@@ -10,6 +10,7 @@ use crate::{ai_work::AgentKind, text::markdown::DocBlock, ui::text_field::TextFi
 
 pub mod btw;
 pub mod commands;
+pub(crate) mod drive;
 pub mod files;
 pub mod images;
 pub mod live;
