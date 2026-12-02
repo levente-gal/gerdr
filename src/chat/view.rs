@@ -1578,6 +1578,16 @@ fn take_event<'a>(
             chat.reading = Reading::Read;
         }
         Event::Missing { why, .. } => {
+            // A new session (`/new`, `/clear`) not written yet: the last
+            // one's rows go, its side questions stay.
+            let sides: Vec<Item> = (chat.items.iter())
+                .filter(|item| btw::is_side(item.id()))
+                .cloned()
+                .collect();
+            chat.picked = None;
+            chat.items = Arc::new(sides);
+            (chat.earlier, chat.reading_earlier) = (false, false);
+            chat.source = None;
             chat.reading = Reading::Missing(why);
             (chat.model, chat.effort) = (None, None);
             chat.context = None;
@@ -4200,6 +4210,13 @@ mod tests {
             two.context.map(|c| c.said()).as_deref(),
             Some("context 84k / 1M")
         );
+        // `/new` in the pane: the last session's rows go at once.
+        let new = Event::Missing {
+            pane_id: "w1:p2".into(),
+            why: crate::chat::source::NOT_YET.into(),
+        };
+        assert!(take_event([("w1:p2", &mut two)], new));
+        assert!(two.items.is_empty() && two.source.is_none() && !two.earlier);
         let gone = Event::Failed {
             pane_id: "w1:p9".into(),
             error: "x".into(),
