@@ -16,7 +16,6 @@ use super::{
     mode, model, model_menu, pick,
 };
 use crate::{
-    ChatRows,
     agents::integrations::{self, ModelSwitch, caps},
     ai_work::AgentKind,
     chrome::WaitKey,
@@ -26,6 +25,8 @@ use crate::{
         scrollback::parse_ansi,
     },
 };
+
+use super::screen::Screen;
 
 /// How often the driver looks at a pane it waits on.
 const POLL: Duration = Duration::from_millis(150);
@@ -318,15 +319,9 @@ impl<P: Pane> Driver<P> {
         }
     }
 
-    /// The screen rows of pane `pane`, its empty ones at the end left out:
-    /// a menu is read at the end.
-    fn rows(&mut self, pane: &str) -> Result<ChatRows, Refusal> {
-        let screen = self.io.screen(pane, SCREEN_ROWS).map_err(herdr_failed)?;
-        let mut rows = parse_ansi(&screen);
-        while rows.last().is_some_and(|(text, _)| text.trim().is_empty()) {
-            rows.pop();
-        }
-        Ok(rows)
+    /// The screen of pane `pane`, as it is now: a menu is read at its end.
+    fn screen(&mut self, pane: &str) -> Result<Screen, Refusal> {
+        Screen::read(&mut self.io, pane).map_err(herdr_failed)
     }
 
     /// Press `keys` in pane `pane` one at a time, `POLL` apart: Cursor
@@ -344,9 +339,9 @@ impl<P: Pane> Driver<P> {
     /// Pick the row labelled `label` in the own menu of the agent of `kind`
     /// in pane `pane`, as its screen is now.
     fn pick(&mut self, pane: &str, kind: AgentKind, label: &str) -> Result<Done, Refusal> {
-        let rows = self.rows(pane)?;
+        let screen = self.screen(pane)?;
         let menu_closed = || Refusal::new(Why::NoMenu, "the agent's menu closed");
-        let now = model_menu::read(kind, &rows).ok_or_else(menu_closed)?;
+        let now = model_menu::read(kind, &screen).ok_or_else(menu_closed)?;
         let keys = model_menu::keys_to(&now, label)
             .ok_or_else(|| Refusal::new(Why::NoMenu, "the agent's menu doesn't show it"))?;
         self.press(pane, &keys)
@@ -369,16 +364,16 @@ impl<P: Pane> Driver<P> {
     fn answer(&mut self, pane: &str, key: WaitKey) -> Result<Done, Refusal> {
         let keys = match key {
             WaitKey::Digit(n) => {
-                let rows = self.rows(pane)?;
-                match choice_keys(menu::menu(&rows).as_ref(), n) {
+                let screen = self.screen(pane)?;
+                match choice_keys(menu::menu(screen.rows()).as_ref(), n) {
                     Some(keys) => keys,
                     None => return Ok(Done::WriteIt),
                 }
             }
             WaitKey::Row(n) => {
-                let rows = self.rows(pane)?;
+                let screen = self.screen(pane)?;
                 let menu_closed = || Refusal::new(Why::NoMenu, "the agent's menu closed");
-                let m = menu::menu(&rows).ok_or_else(menu_closed)?;
+                let m = menu::menu(screen.rows()).ok_or_else(menu_closed)?;
                 let free = |c: &menu::Choice| c.n == n && c.kind == ChoiceKind::Free;
                 if m.choices.iter().any(free) {
                     return Ok(Done::WriteIt);
@@ -401,7 +396,7 @@ impl<P: Pane> Driver<P> {
     fn efforts_in_model(&mut self, pane: &str, kind: AgentKind) -> Result<Done, Refusal> {
         for _ in 0..POLLS {
             self.io.wait(POLL);
-            let Some(m) = model_menu::read(kind, &self.rows(pane)?) else {
+            let Some(m) = model_menu::read(kind, &self.screen(pane)?) else {
                 continue;
             };
             let current = (m.choices.iter()).find(|c| c.label.ends_with("(current)"));
@@ -488,12 +483,12 @@ impl<P: Pane> Driver<P> {
         if !matches!(act, Act::Line(_)) {
             return false;
         }
-        let Ok(rows) = self.rows(pane) else {
+        let Ok(screen) = self.screen(pane) else {
             return false;
         };
-        let free =
-            menu::menu(&rows).is_some_and(|m| m.choices.iter().any(|c| c.kind == ChoiceKind::Free));
-        free || plan_menu_key(&plain(&rows)).is_some()
+        let free = (menu::menu(screen.rows()))
+            .is_some_and(|m| m.choices.iter().any(|c| c.kind == ChoiceKind::Free));
+        free || plan_menu_key(&plain(screen.rows())).is_some()
     }
 
     /// Type `line`, then Enter apart from it: Cursor (2026.11.05, probed)
@@ -593,8 +588,8 @@ impl<P: Pane> Driver<P> {
             return Check::Taken;
         }
         // A pane gone or unread has no box to press Enter in.
-        let screen = match self.io.screen(pane, SCREEN_ROWS) {
-            Ok(screen) => plain(&parse_ansi(&screen)),
+        let screen = match Screen::read(&mut self.io, pane) {
+            Ok(screen) => screen,
             Err(err) => {
                 tracing::debug!("reading pane {pane} for its line: {err}");
                 return Check::Taken;
@@ -705,10 +700,8 @@ struct Moded<'a, P> {
 
 impl<P: Pane> mode::Switched for Moded<'_, P> {
     fn shown(&mut self) -> Result<Option<String>, String> {
-        Ok(mode::shown_in(
-            self.kind,
-            &self.io.screen(self.pane, SCREEN_ROWS)?,
-        ))
+        let screen = Screen::read(&mut *self.io, self.pane)?;
+        Ok(super::screen::facts(Some(self.kind), &screen).mode)
     }
 
     fn press(&mut self) -> Result<(), String> {
@@ -737,12 +730,12 @@ enum Check {
 /// panel (`/btw`) shows the line too, taken: Enter would close it. So does
 /// the history above an agent's model menu (`/model`): Enter would pick the
 /// model under its arrow.
-fn line_left_in_box(screen: &str, line: &str) -> bool {
-    let rows: Vec<&str> = screen.lines().collect();
+fn line_left_in_box(screen: &Screen, line: &str) -> bool {
+    let rows = screen.texts();
     if crate::chat::btw::panel(&rows).is_some() || crate::chat::model_menu::shows(screen) {
         return false;
     }
-    let tail: Vec<&str> = screen.lines().filter(|l| !l.trim().is_empty()).collect();
+    let tail: Vec<&str> = rows.into_iter().filter(|l| !l.trim().is_empty()).collect();
     let tail = &tail[tail.len().saturating_sub(LINE_BOX)..];
     if tail
         .iter()
@@ -1097,6 +1090,8 @@ mod tests {
 
     #[test]
     fn a_line_left_in_the_input_box_is_told_from_one_taken() {
+        let line_left_in_box =
+            |screen: &str, line: &str| line_left_in_box(&Screen::parse(screen), line);
         let stuck = "  Cursor Agent\n\n \u{2584}\u{2584}\n  \u{2192} [Pasted text #1 +1 lines]\n \u{2580}\u{2580}\n  Grok 4.7\n";
         assert!(line_left_in_box(stuck, "Read it and make the fixes"));
         let wrapped = " \u{2192} The user approved the fix\n   plan: please read it\n";

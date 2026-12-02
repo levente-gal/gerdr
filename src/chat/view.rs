@@ -28,9 +28,10 @@ use super::{
     drive::{Act, Done, Driver, Facts, Menu as OwnMenu},
     files,
     live::{Answers, AskReply, PendingAsk, Question},
-    menu, mode, model, model_menu, pick,
+    mode, model, model_menu, pick,
     questions::Card,
     rows::{rows, unread},
+    screen::{self, Screen, ScreenFacts},
     tail::Tail,
 };
 use crate::{
@@ -46,11 +47,8 @@ use crate::{
     ui::text_field::{self, TextField},
 };
 
-/// How many of a pane's last screen rows are read while its agent waits:
-/// enough for a menu with its question (`chat::menu`); the waiting panel
-/// shows fewer of them when it finds none.
-const WAITING_ROWS: usize = 60;
-/// How often those rows are read again while its agent waits, at most.
+/// How often a pane's screen (`screen::Screen`) is read again while its
+/// agent waits, at most.
 const WAITING_EVERY: Duration = Duration::from_secs(1);
 /// How many of a pane's last rows are read for a side question's panel:
 /// Cursor draws its answer into the chat, as long as it is.
@@ -1608,14 +1606,6 @@ pub(crate) fn suggests(agent: &AgentInfo) -> bool {
             .is_some_and(|kind| crate::agents::integrations::of(kind).caps().suggests)
 }
 
-/// What `kind`'s screen `rows` suggest saying next.
-pub(crate) fn suggestion(
-    kind: AgentKind,
-    rows: &[(String, crate::panes::scrollback::Styled)],
-) -> Option<String> {
-    crate::agents::integrations::of(kind).suggestion(rows)
-}
-
 /// How a chat's list scrolls: in pixels, from its top to as far as its
 /// items are higher than it.
 fn chat_bounds(layout: &ChatLayout) -> Bounds {
@@ -2020,9 +2010,9 @@ impl Gerdr {
             .name("chat rows".into())
             .spawn(move || {
                 std::thread::sleep(after);
-                let rows = screen_rows(&mut Herdr::on_socket(socket), &id, WAITING_ROWS);
+                let screen = Screen::read(&mut Herdr::on_socket(socket), &id);
                 // The loop is gone only as gerdr quits.
-                let _ = tx.send((id, rows));
+                let _ = tx.send((id, screen));
             });
         if let Err(err) = spawned {
             tracing::warn!("reading the screen of pane {pane_id}: {err}");
@@ -2031,7 +2021,7 @@ impl Gerdr {
     }
 
     /// Where the reads of screen rows come back; set up the first time.
-    fn rows_sender(&mut self) -> Option<channel::Sender<(String, Result<ChatRows, String>)>> {
+    fn rows_sender(&mut self) -> Option<channel::Sender<(String, Result<Screen, String>)>> {
         if self.chat_jobs.rows_tx.is_none() {
             let (tx, rx) = channel::channel();
             let inserted = self.loop_handle.insert_source(rx, |event, _, state| {
@@ -2051,16 +2041,17 @@ impl Gerdr {
     /// Pane `pane_id`'s screen rows as read, for its waiting panel, for
     /// the suggestion of its idle agent, and for its agent's mode while it
     /// doesn't wait (a menu then covers it).
-    fn take_rows(&mut self, pane_id: String, rows: Result<ChatRows, String>) {
+    fn take_rows(&mut self, pane_id: String, rows: Result<Screen, String>) {
         self.chat_jobs.reading.remove(&pane_id);
         let Some(agent) = self.chat_agent(&pane_id) else {
             return;
         };
         let (mut status, kind) = (Some(agent.agent_status), super::source::kind(agent));
+        let facts = rows.as_ref().ok().map(|screen| screen::facts(kind, screen));
         // A menu herdr doesn't see (Cursor's questions, its plan's) waits
         // on the user all the same; gone, the agent is idle again.
-        if let Ok(rows) = &rows {
-            let shows = menu::menu(rows).is_some();
+        if let Some(facts) = &facts {
+            let shows = facts.waiting.is_some();
             let ours = chat_of(&self.workspaces, &pane_id).is_some_and(|c| c.screen_wait);
             if shows && matches!(status, Some(AgentStatus::Idle | AgentStatus::Done)) {
                 if let Some(chat) = chat_mut(&mut self.workspaces, &pane_id) {
@@ -2082,16 +2073,16 @@ impl Gerdr {
                 status = Some(AgentStatus::Idle);
             }
         }
-        let menu = kind.filter(|k| caps(*k).model == ModelSwitch::OwnMenu);
-        if let (Some(kind), Ok(rows)) = (menu, &rows) {
-            self.chat_take_picker(&pane_id, kind, rows);
+        let menu = kind.is_some_and(|k| caps(k).model == ModelSwitch::OwnMenu);
+        if let (true, Some(facts)) = (menu, &facts) {
+            self.chat_take_picker(&pane_id, facts);
         }
         if status != Some(AgentStatus::Blocked) {
-            match (kind, &rows) {
-                (Some(kind), Ok(rows)) => self.chat_take_mode(&pane_id, kind, rows),
+            match (kind, &facts, &rows) {
+                (Some(_), Some(facts), _) => self.chat_take_mode(&pane_id, facts),
                 // Tried again on herdr's next round.
-                (_, Err(err)) => tracing::debug!("the mode of pane {pane_id}: {err}"),
-                (None, Ok(_)) => {}
+                (_, _, Err(err)) => tracing::debug!("the mode of pane {pane_id}: {err}"),
+                _ => {}
             }
         }
         let Some(chat) = chat_mut(&mut self.workspaces, &pane_id) else {
@@ -2101,9 +2092,10 @@ impl Gerdr {
             // A failed read counts too, so a pane herdr can't read isn't
             // asked again every second for ever.
             chat.suggest_reads = chat.suggest_reads.saturating_add(1);
-            match rows {
-                Ok(rows) => chat.suggestion = kind.and_then(|kind| suggestion(kind, &rows)),
-                Err(err) => tracing::warn!("the suggestion in pane {pane_id}: {err}"),
+            match (rows, facts) {
+                (Ok(_), Some(facts)) => chat.suggestion = facts.suggestion,
+                (Err(err), _) => tracing::warn!("the suggestion in pane {pane_id}: {err}"),
+                _ => {}
             }
             return;
         }
@@ -2111,7 +2103,7 @@ impl Gerdr {
         if status != Some(AgentStatus::Blocked) {
             return;
         }
-        match rows {
+        match rows.map(Screen::into_rows) {
             Ok(rows) if chat.waiting.as_deref() != Some(&rows) => {
                 chat.waiting = Some(Arc::new(rows))
             }
@@ -2761,17 +2753,12 @@ impl Gerdr {
         }
     }
 
-    /// The model or effort menu pane `pane_id`'s agent of `kind` shows on
-    /// its screen `rows`, if any, and the model and effort they say it is
-    /// on; one that doesn't say keeps the last it said. gerdr's own list
-    /// (`pick`) stays as it is.
-    fn chat_take_picker(&mut self, pane_id: &str, kind: AgentKind, rows: &ChatRows) {
-        let picker = model_menu::read(kind, rows);
-        let texts: Vec<&str> = rows.iter().map(|(text, _)| text.as_str()).collect();
-        let (now, effort) = (
-            model_menu::now(kind, &texts),
-            model_menu::effort_now(kind, &texts),
-        );
+    /// The model or effort menu pane `pane_id`'s agent shows on its screen
+    /// (`facts`), if any, and the model and effort it says it is on; one
+    /// that doesn't say keeps the last it said. gerdr's own list (`pick`)
+    /// stays as it is.
+    fn chat_take_picker(&mut self, pane_id: &str, facts: &ScreenFacts) {
+        let (picker, now, effort) = (&facts.own_menu, &facts.model, &facts.effort);
         if picker.is_some() {
             self.chat_jobs.model_asked.remove(pane_id);
         }
@@ -2779,30 +2766,29 @@ impl Gerdr {
             return;
         };
         if chat.list.is_none() && chat.picker.as_deref() != picker.as_ref() {
-            chat.picker = picker.map(Arc::new);
+            chat.picker = picker.clone().map(Arc::new);
         }
         if now.is_some() {
-            chat.model = now;
+            chat.model.clone_from(now);
         }
         if effort.is_some() {
-            chat.effort = effort;
+            chat.effort.clone_from(effort);
         }
     }
 
-    /// The mode pane `pane_id`'s agent of `kind` is in, as its screen
-    /// `rows` say; one that doesn't say keeps the last it said.
-    fn chat_take_mode(&mut self, pane_id: &str, kind: AgentKind, rows: &ChatRows) {
-        let texts: Vec<&str> = rows.iter().map(|(text, _)| text.as_str()).collect();
+    /// The mode pane `pane_id`'s agent is in, as its screen says
+    /// (`facts`); one that doesn't say keeps the last it said.
+    fn chat_take_mode(&mut self, pane_id: &str, facts: &ScreenFacts) {
         let Some(chat) = chat_mut(&mut self.workspaces, pane_id) else {
             return;
         };
-        if let Some(now) = mode::shown(kind, &texts) {
-            chat.mode = Some(now);
+        if facts.mode.is_some() {
+            chat.mode.clone_from(&facts.mode);
         }
         // Its model, till its chat names one: before its first message
         // (Cursor's), there is no chat yet.
         if chat.model.is_none() {
-            chat.model = model_menu::now(kind, &texts);
+            chat.model.clone_from(&facts.model);
         }
     }
 

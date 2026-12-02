@@ -3986,8 +3986,8 @@ pub(super) mod tests {
     /// screen: its effort slider shows, the arrow on the second row.
     pub(in crate::chrome) fn model_menu() -> Arc<Menu> {
         let ansi = include_str!("../chat/fixtures/model_menu/agy.ansi");
-        let rows = crate::panes::scrollback::parse_ansi(ansi);
-        let m = crate::chat::model_menu::read(crate::ai_work::AgentKind::Antigravity, &rows);
+        let screen = crate::chat::screen::Screen::parse(ansi);
+        let m = crate::chat::model_menu::read(crate::ai_work::AgentKind::Antigravity, &screen);
         Arc::new(m.expect("its model menu"))
     }
 

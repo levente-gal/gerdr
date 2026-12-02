@@ -11,6 +11,8 @@ use std::{
 
 use serde_json::Value;
 
+use crate::chat::screen::Screen;
+
 use self::common::{build::Builder, files::SubFiles, install::Changed};
 use crate::{
     ai_work::{
@@ -22,7 +24,6 @@ use crate::{
     chat::{Source, commands::Command, menu::Menu, parse::Reader},
     features::stages::models::Offer,
     panes::herdr::Herdr,
-    panes::scrollback::Styled,
 };
 
 pub(crate) mod antigravity;
@@ -266,9 +267,8 @@ pub trait Integration: Sync {
     fn modes(&self) -> &'static [&'static str] {
         &[]
     }
-    /// The mode its screen shows; `rows` are its last ones that aren't
-    /// empty, trimmed, last first.
-    fn mode_shown(&self, _rows: &[&str]) -> Option<String> {
+    /// The mode its screen `on` shows.
+    fn mode_shown(&self, _on: &Screen) -> Option<String> {
         None
     }
     fn model_switch(&self) -> ModelSwitch {
@@ -300,18 +300,17 @@ pub trait Integration: Sync {
     fn effort_line(&self) -> Option<(&'static str, bool)> {
         None
     }
-    /// The effort its screen says it is on; `rows` as `model_on_screen`.
-    fn effort_on_screen<'a>(&self, _rows: &[&'a str]) -> Option<&'a str> {
+    /// The effort its screen `on` says it is on.
+    fn effort_on_screen<'a>(&self, _on: &'a Screen) -> Option<&'a str> {
         None
     }
-    /// Its own model or effort menu, as its screen `rows` show it at their
+    /// Its own model or effort menu, as its screen `on` shows it at its
     /// bottom.
-    fn model_menu(&self, _rows: &[(String, Styled)]) -> Option<Menu> {
+    fn model_menu(&self, _on: &Screen) -> Option<Menu> {
         None
     }
-    /// The model its screen says it is on; `rows` its last ones that aren't
-    /// empty, trimmed, last first.
-    fn model_on_screen<'a>(&self, _rows: &[&'a str]) -> Option<&'a str> {
+    /// The model its screen `on` says it is on.
+    fn model_on_screen<'a>(&self, _on: &'a Screen) -> Option<&'a str> {
         None
     }
     /// The menu it waits on under a plan, where Enter builds it: its
@@ -323,8 +322,8 @@ pub trait Integration: Sync {
     fn suggests(&self) -> bool {
         false
     }
-    /// What its screen `rows` suggest saying next.
-    fn suggestion(&self, _rows: &[(String, Styled)]) -> Option<String> {
+    /// What its screen `on` suggests saying next.
+    fn suggestion(&self, _on: &Screen) -> Option<String> {
         None
     }
     /// Its `/btw` side panel, as its screen draws it; none: it takes no

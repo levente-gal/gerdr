@@ -255,7 +255,7 @@ pub struct ChatJobs {
     pub followed: HashMap<String, Option<panes::herdr::AgentSession>>,
     /// Where the reads of the screen rows of chats waiting on the user
     /// (`PaneChat::waiting`) come back; set up the first time.
-    pub rows_tx: Option<channel::Sender<(String, Result<ChatRows, String>)>>,
+    pub rows_tx: Option<channel::Sender<(String, Result<chat::screen::Screen, String>)>>,
     /// The panes whose rows are being read, and when each was last asked.
     pub reading: HashSet<String>,
     pub read_at: HashMap<String, Instant>,

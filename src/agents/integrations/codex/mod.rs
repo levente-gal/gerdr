@@ -20,6 +20,7 @@ use super::{
     Integration, ModelSwitch, Parser, Store,
     common::{files::SubFiles, install::Changed},
 };
+use crate::chat::screen::Screen;
 use crate::{
     ai_work::{
         AgentKind, Chat,
@@ -28,7 +29,6 @@ use crate::{
         usage::Message,
     },
     chat::{Source, commands::Command, menu::Menu, parse::Reader},
-    panes::scrollback::Styled,
 };
 
 pub struct Codex;
@@ -143,20 +143,20 @@ impl Integration for Codex {
         &["Build", "Plan"]
     }
 
-    fn mode_shown(&self, rows: &[&str]) -> Option<String> {
-        screen::codex_shown(rows)
+    fn mode_shown(&self, on: &Screen) -> Option<String> {
+        screen::codex_shown(&on.last(8))
     }
 
     fn model_switch(&self) -> ModelSwitch {
         ModelSwitch::OwnMenu
     }
 
-    fn model_menu(&self, rows: &[(String, Styled)]) -> Option<Menu> {
-        screen::codex(rows)
+    fn model_menu(&self, on: &Screen) -> Option<Menu> {
+        screen::codex(on.rows())
     }
 
-    fn model_on_screen<'a>(&self, rows: &[&'a str]) -> Option<&'a str> {
-        screen::codex_now(rows)
+    fn model_on_screen<'a>(&self, on: &'a Screen) -> Option<&'a str> {
+        screen::codex_now(&on.last(6))
     }
 
     fn effort_switch(&self) -> ModelSwitch {
@@ -167,8 +167,8 @@ impl Integration for Codex {
         Some(("/model", true))
     }
 
-    fn effort_on_screen<'a>(&self, rows: &[&'a str]) -> Option<&'a str> {
-        screen::codex_effort(rows)
+    fn effort_on_screen<'a>(&self, on: &'a Screen) -> Option<&'a str> {
+        screen::codex_effort(&on.last(6))
     }
 
     fn plan_menu(&self) -> Option<(&'static str, &'static str, &'static str)> {

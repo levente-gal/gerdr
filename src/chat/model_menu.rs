@@ -5,18 +5,18 @@
 //! the other keys go to it as typed (its search, its effort). Claude Code
 //! and Cursor take the model on the line instead (`model`).
 
-use super::menu::Menu;
-use crate::{ai_work::AgentKind, panes::scrollback::Styled};
+use super::{menu::Menu, screen::Screen};
+use crate::ai_work::AgentKind;
 
 /// The line that opens it.
 pub const LINE: &str = "/model";
 
 // shortcut: the menus' words and marks are as each CLI drew them when its
 // `screen.rs` says; recheck them with its modes when one updates.
-/// The model menu agent `kind`'s screen `rows` show at their bottom, as a
-/// menu picked with the arrows (`Menu::arrows`); none when they show none.
-pub fn read(kind: AgentKind, rows: &[(String, Styled)]) -> Option<Menu> {
-    let mut m = crate::agents::integrations::of(kind).model_menu(rows)?;
+/// The model menu agent `kind`'s screen `on` shows at its bottom, as a
+/// menu picked with the arrows (`Menu::arrows`); none when it shows none.
+pub fn read(kind: AgentKind, on: &Screen) -> Option<Menu> {
+    let mut m = crate::agents::integrations::of(kind).model_menu(on)?;
     m.arrows = true;
     for (i, choice) in m.choices.iter_mut().enumerate() {
         choice.n = u8::try_from(i + 1).unwrap_or(u8::MAX);
@@ -24,12 +24,10 @@ pub fn read(kind: AgentKind, rows: &[(String, Styled)]) -> Option<Menu> {
     Some(m)
 }
 
-/// Whether `screen` (as herdr reads it, plain or with its escapes) shows
-/// any agent's model menu: the line that opened it was taken, and an Enter
-/// now would pick a model.
-pub fn shows(screen: &str) -> bool {
-    let rows = crate::panes::scrollback::parse_ansi(screen);
-    (crate::agents::integrations::ALL.iter()).any(|agent| read(agent.kind(), &rows).is_some())
+/// Whether `screen` shows any agent's model menu: the line that opened it
+/// was taken, and an Enter now would pick a model.
+pub fn shows(screen: &Screen) -> bool {
+    (crate::agents::integrations::ALL.iter()).any(|agent| read(agent.kind(), screen).is_some())
 }
 
 /// The keys that pick the row labelled `label` in menu `m`, as herdr names
@@ -49,40 +47,22 @@ pub fn keys_to(m: &Menu, label: &str) -> Option<Vec<&'static str>> {
     Some(keys)
 }
 
-/// The model agent `kind`'s screen says it is on, under its reply box
-/// (`rows` its last ones); none when it says none (a menu covers it).
-pub fn now(kind: AgentKind, rows: &[&str]) -> Option<String> {
-    said(rows, |rows| {
-        crate::agents::integrations::of(kind).model_on_screen(rows)
-    })
-}
-
-/// The effort agent `kind`'s screen says it is on, as `now`.
-pub fn effort_now(kind: AgentKind, rows: &[&str]) -> Option<String> {
-    said(rows, |rows| {
-        crate::agents::integrations::of(kind).effort_on_screen(rows)
-    })
-}
-
-/// What `read` finds in `rows`' last ones that aren't empty, trimmed, last
-/// first.
-fn said<'a>(rows: &[&'a str], read: impl Fn(&[&'a str]) -> Option<&'a str>) -> Option<String> {
-    let rows: Vec<&str> = (rows.iter().rev())
-        .map(|row| row.trim())
-        .filter(|row| !row.is_empty())
-        .take(6)
-        .collect();
-    let said = read(&rows)?;
-    Some(said.trim().to_owned()).filter(|said| !said.is_empty())
-}
-
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use crate::panes::scrollback::parse_ansi;
+    use crate::chat::screen::facts;
 
-    pub(crate) fn screen(ansi: &str) -> Vec<(String, Styled)> {
-        parse_ansi(ansi)
+    pub(crate) fn screen(ansi: &str) -> Screen {
+        Screen::parse(ansi)
+    }
+
+    /// The model agent `kind`'s screen `text` says it is on.
+    fn now(kind: AgentKind, text: &str) -> Option<String> {
+        facts(Some(kind), &screen(text)).model
+    }
+
+    fn effort_now(kind: AgentKind, text: &str) -> Option<String> {
+        facts(Some(kind), &screen(text)).effort
     }
 
     pub(crate) fn labels(m: &Menu) -> Vec<&str> {
@@ -95,8 +75,7 @@ pub(crate) mod tests {
 
     #[test]
     fn a_menu_on_the_plain_screen_shows_and_none_when_idle() {
-        let plain =
-            |ansi: &str| -> String { screen(ansi).into_iter().map(|(t, _)| t + "\n").collect() };
+        let plain = |ansi: &str| screen(&screen(ansi).texts().join("\n"));
         for ansi in [
             include_str!("fixtures/model_menu/codex.ansi"),
             include_str!("fixtures/model_menu/oc.ansi"),
@@ -159,8 +138,7 @@ pub(crate) mod tests {
         assert_eq!(keys_to(&agy, "low"), Some(vec!["Left", "Left", "Enter"]));
         assert_eq!(keys_to(&agy, "xhigh"), Some(vec!["Right", "Enter"]));
 
-        let plain =
-            |ansi: &str| -> String { screen(ansi).into_iter().map(|(t, _)| t + "\n").collect() };
+        let plain = |ansi: &str| screen(&screen(ansi).texts().join("\n"));
         for ansi in [
             include_str!("fixtures/model_menu/pi-thinking.ansi"),
             include_str!("fixtures/model_menu/oc-variants.ansi"),
@@ -172,18 +150,12 @@ pub(crate) mod tests {
 
     #[test]
     fn the_effort_under_each_reply_box_reads() {
-        let rows =
-            |ansi: &str| -> Vec<String> { screen(ansi).into_iter().map(|(t, _)| t).collect() };
-        let effort_in = |kind, ansi: &str| {
-            let rows = rows(ansi);
-            let texts: Vec<&str> = rows.iter().map(String::as_str).collect();
-            effort_now(kind, &texts)
-        };
+        let effort_in = effort_now;
         let pi = include_str!("fixtures/model_menu/pi-idle.ansi");
         assert_eq!(effort_in(AgentKind::Pi, pi).as_deref(), Some("medium"));
         let oc = include_str!("fixtures/model_menu/oc-idle.ansi");
         assert_eq!(effort_in(AgentKind::OpenCode, oc).as_deref(), Some("high"));
-        let agy = |row: &str| effort_now(AgentKind::Antigravity, &[row]);
+        let agy = |row: &str| effort_now(AgentKind::Antigravity, row);
         assert_eq!(
             agy("  auto · Gemini 4 Hydrogen · high").as_deref(),
             Some("high")
@@ -193,7 +165,7 @@ pub(crate) mod tests {
             agy("? for shortcuts      auto · Claude Sonnet 4.6 (Thinking)"),
             None
         );
-        let codex = |row: &str| effort_now(AgentKind::Codex, &[row]);
+        let codex = |row: &str| effort_now(AgentKind::Codex, row);
         assert_eq!(
             codex("  GPT-6.1 Terra medium · ~/work").as_deref(),
             Some("medium")
@@ -203,13 +175,7 @@ pub(crate) mod tests {
 
     #[test]
     fn the_model_under_each_reply_box_reads() {
-        let rows =
-            |ansi: &str| -> Vec<String> { screen(ansi).into_iter().map(|(t, _)| t).collect() };
-        let now_in = |kind, ansi: &str| {
-            let rows = rows(ansi);
-            let texts: Vec<&str> = rows.iter().map(String::as_str).collect();
-            now(kind, &texts)
-        };
+        let now_in = now;
         let codex = include_str!("fixtures/model_menu/codex-idle.ansi");
         assert_eq!(
             now_in(AgentKind::Codex, codex).as_deref(),
@@ -231,16 +197,16 @@ pub(crate) mod tests {
             Some("Gemini 4 Hydrogen")
         );
         assert_eq!(
-            now(AgentKind::Antigravity, &["  Gemini 4 Hydrogen · high"]).as_deref(),
+            now(AgentKind::Antigravity, "  Gemini 4 Hydrogen · high").as_deref(),
             Some("Gemini 4 Hydrogen")
         );
         // A model without efforts; another mode.
-        let agy = |row: &str| now(AgentKind::Antigravity, &[row]);
+        let agy = |row: &str| now(AgentKind::Antigravity, row);
         let sonnet = "? for shortcuts      auto · Claude Sonnet 4.6 (Thinking)";
         assert_eq!(agy(sonnet).as_deref(), Some("Claude Sonnet 4.6 (Thinking)"));
         let plan = "  plan · GPT-OSS 120B (Medium) · low";
         assert_eq!(agy(plan).as_deref(), Some("GPT-OSS 120B (Medium)"));
         assert_eq!(agy("? for shortcuts"), None);
-        assert_eq!(now(AgentKind::Claude, &["anything"]), None);
+        assert_eq!(now(AgentKind::Claude, "anything"), None);
     }
 }

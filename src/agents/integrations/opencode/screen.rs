@@ -127,12 +127,11 @@ pub(crate) const SIDE_PANEL: SidePanel = SidePanel {
 mod tests {
     use crate::{
         ai_work::AgentKind,
-        chat::{menu::Menu, model_menu::read},
-        panes::scrollback::{Styled, parse_ansi},
+        chat::{menu::Menu, model_menu::read, screen::Screen},
     };
 
-    fn screen(ansi: &str) -> Vec<(String, Styled)> {
-        parse_ansi(ansi)
+    fn screen(ansi: &str) -> Screen {
+        Screen::parse(ansi)
     }
 
     fn labels(m: &Menu) -> Vec<&str> {

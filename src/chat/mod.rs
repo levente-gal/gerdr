@@ -23,11 +23,12 @@ pub mod pick;
 pub mod plan_review;
 pub mod questions;
 pub mod rows;
+pub mod screen;
 pub mod source;
 pub mod tail;
 pub(crate) mod view;
 
-pub(crate) use view::{LineFor, LineJob, blocks_markdown, screen_rows, suggestion, suggests};
+pub(crate) use view::{LineFor, LineJob, blocks_markdown, suggests};
 #[cfg(test)]
 pub(crate) use view::{footer, picker_footer, slash_footer};
 

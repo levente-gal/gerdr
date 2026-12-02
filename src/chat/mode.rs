@@ -26,26 +26,6 @@ pub fn modes(kind: AgentKind) -> &'static [&'static str] {
     crate::agents::integrations::of(kind).modes()
 }
 
-/// The mode agent `kind`'s screen shows on its last `rows`, by `modes`'s
-/// name, or by the agent's own word for one not there (an OpenCode agent of
-/// the user's, Claude's bypass). None when the screen doesn't say.
-pub fn shown(kind: AgentKind, rows: &[&str]) -> Option<String> {
-    let rows: Vec<&str> = (rows.iter().rev())
-        .map(|row| row.trim())
-        .filter(|row| !row.is_empty())
-        .take(8)
-        .collect();
-    crate::agents::integrations::of(kind).mode_shown(&rows)
-}
-
-/// The mode agent `kind` shows on `ansi`, a pane's text with its escape
-/// sequences as herdr reads it.
-pub fn shown_in(kind: AgentKind, ansi: &str) -> Option<String> {
-    let rows = crate::panes::scrollback::parse_ansi(ansi);
-    let texts: Vec<&str> = rows.iter().map(|(text, _)| text.as_str()).collect();
-    shown(kind, &texts)
-}
-
 /// An agent to switch the mode of: what it is in, and its mode key.
 pub trait Switched {
     fn shown(&mut self) -> Result<Option<String>, String>;
@@ -179,7 +159,8 @@ mod tests {
     use super::*;
 
     fn shows(kind: AgentKind, screen: &str) -> Option<String> {
-        shown(kind, &screen.lines().collect::<Vec<_>>())
+        let screen = crate::chat::screen::Screen::parse(screen);
+        crate::chat::screen::facts(Some(kind), &screen).mode
     }
 
     #[test]
