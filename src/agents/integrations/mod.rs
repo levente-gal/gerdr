@@ -31,6 +31,7 @@ pub(crate) mod codex;
 pub mod common;
 pub(crate) mod cursor;
 mod cursor_acp;
+mod grok;
 pub(crate) mod opencode;
 mod pi;
 mod plain;
@@ -403,6 +404,17 @@ pub trait Integration: Sync {
     fn add_dirs(&self, line: String, dirs: &[PathBuf]) -> String {
         common::launch::add_dirs(line, dirs)
     }
+    /// Whether it takes `--add-dir` beside `--resume`, for one that
+    /// `adds_dirs`: one that doesn't goes back to its chat in the folders
+    /// the chat began with.
+    fn resume_adds_dirs(&self) -> bool {
+        true
+    }
+    /// Whether its `command` now starts another agent, which took its name:
+    /// then it counts as not installed.
+    fn replaced(&self) -> bool {
+        false
+    }
     /// Whether gerdr can start it on a model, with `--model` (a second one
     /// wins over one in the `[agents]` command).
     fn takes_model(&self) -> bool {
@@ -543,11 +555,12 @@ pub trait DbChat: Send {
 }
 
 /// Every agent, in the order the launcher offers them (`agents::cli`).
-pub const ALL: [&dyn Integration; 8] = [
+pub const ALL: [&dyn Integration; 9] = [
     &claude::Claude,
     &codex::Codex,
     &cursor::Cursor,
     &cursor_acp::CursorAcp,
+    &grok::Grok,
     &opencode::OpenCode,
     &pi::Pi,
     &antigravity::Antigravity,
@@ -626,6 +639,7 @@ pub fn of(kind: AgentKind) -> &'static dyn Integration {
         AgentKind::OpenCode => &opencode::OpenCode,
         AgentKind::Pi => &pi::Pi,
         AgentKind::Antigravity => &antigravity::Antigravity,
+        AgentKind::Grok => &grok::Grok,
         // T3 Code is gone; its kind stays for the AI work kept of it.
         AgentKind::T3 | AgentKind::Unknown => &plain::Plain,
     }
@@ -691,12 +705,13 @@ mod tests {
 
     /// The agents with a chat, as `docs/chat-agents.md` names them, in its
     /// order.
-    const CHATS: [(AgentKind, &str); 7] = [
+    const CHATS: [(AgentKind, &str); 8] = [
         (AgentKind::Claude, "Claude"),
         (AgentKind::Codex, "Codex"),
         (AgentKind::OpenCode, "OpenCode"),
         (AgentKind::Cursor, "Cursor"),
         (AgentKind::CursorAcp, "Cursor (ACP)"),
+        (AgentKind::Grok, "Grok"),
         (AgentKind::Pi, "pi"),
         (AgentKind::Antigravity, "agy"),
     ];
@@ -760,11 +775,12 @@ mod tests {
 
     /// The agents of the doc's launch table: those of a chat but Cursor over
     /// ACP, whose few differences from Cursor the doc says in words.
-    const STARTS: [(AgentKind, &str); 6] = [
+    const STARTS: [(AgentKind, &str); 7] = [
         (AgentKind::Claude, "Claude"),
         (AgentKind::Codex, "Codex"),
         (AgentKind::OpenCode, "OpenCode"),
         (AgentKind::Cursor, "Cursor"),
+        (AgentKind::Grok, "Grok"),
         (AgentKind::Pi, "pi"),
         (AgentKind::Antigravity, "agy"),
     ];
@@ -804,6 +820,10 @@ mod tests {
                 yes(agent.models_read()),
             ),
             ("`resumes`: its chat is gone back to", yes(agent.resumes())),
+            (
+                "`resume_adds_dirs`: `--add-dir` beside `--resume`",
+                yes(agent.resumes() && agent.adds_dirs() && agent.resume_adds_dirs()),
+            ),
             (
                 "`retells_model`: told its model again then",
                 yes(agent.retells_model()),

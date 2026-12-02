@@ -703,9 +703,12 @@ impl Chat {
             let items = Arc::new(now.to_vec());
             self.sent = Some(items.clone());
             let agent = crate::agents::integrations::of(self.source.agent);
+            // A database chat whose rows don't say them: as its database does.
+            let db = matches!(self.store, Store::Db { .. });
+            let path = db.then_some(self.source.path.as_path());
             let (model, effort) = (
-                agent.model_in_chat(&self.reader),
-                agent.effort_in_chat(&self.reader),
+                (agent.model_in_chat(&self.reader)).or_else(|| agent.model_now(path)),
+                (agent.effort_in_chat(&self.reader)).or_else(|| agent.effort_now(path)),
             );
             let context = crate::ai_work::context::read(
                 self.source.agent,

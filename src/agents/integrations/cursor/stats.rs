@@ -30,7 +30,7 @@ pub(crate) fn cursor_context(db: &Path) -> Option<Context> {
 }
 
 /// The context a Cursor root blob `root` holds in its field 5.
-fn cursor_root_context(root: &[u8]) -> Option<Context> {
+pub(crate) fn cursor_root_context(root: &[u8]) -> Option<Context> {
     let usage = (proto_fields(root)?.into_iter()).find_map(|(n, field)| match (n, field) {
         (5, Proto::Bytes(b)) => proto_fields(b),
         _ => None,

@@ -42,6 +42,22 @@ fn leads_to_cursor(command: &str) -> bool {
         .is_some_and(|path| path.to_string_lossy().contains("/cursor-agent/"))
 }
 
+/// Whether `cursor-agent` on `PATH` now starts Grok: Cursor's update of
+/// 2026-12-02 links it to `~/.grok/bin/agent-host` (`cursor-agent update
+/// --channel cursor` links it back).
+pub fn switched_to_grok() -> bool {
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    (std::env::split_paths(&path).map(|dir| dir.join("cursor-agent")))
+        .find(|program| program.is_file())
+        .and_then(|program| std::fs::canonicalize(program).ok())
+        .is_some_and(|real| leads_to_grok(&real))
+}
+
+/// Whether `real`, where a program's links lead, is in Grok's home.
+fn leads_to_grok(real: &Path) -> bool {
+    real.components().any(|part| part.as_os_str() == ".grok")
+}
+
 /// The model of chat `id`, from its store under `homes`' chats (one folder
 /// per working directory). None for a chat that never answered.
 pub fn run_model(homes: &Homes, id: &str) -> Option<String> {
@@ -156,6 +172,13 @@ pub(crate) mod tests {
         for dir in [empty, unused, broken] {
             let _ = std::fs::remove_dir_all(&dir);
         }
+    }
+
+    #[test]
+    fn a_cursor_agent_leading_into_groks_home_is_grok() {
+        assert!(leads_to_grok(Path::new("/home/me/.grok/bin/agent-host")));
+        let cursor = "/home/me/.local/share/cursor-agent/versions/1/cursor-agent";
+        assert!(!leads_to_grok(Path::new(cursor)));
     }
 
     #[test]

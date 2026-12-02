@@ -5,8 +5,8 @@
 
 mod commands;
 pub(crate) mod find;
-mod launch;
-mod live;
+pub(crate) mod launch;
+pub(crate) mod live;
 pub(crate) mod parse;
 mod screen;
 mod stats;

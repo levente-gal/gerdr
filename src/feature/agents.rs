@@ -208,6 +208,10 @@ pub fn resume_base(run: &StageRun) -> String {
 /// folder it ran in, allowed into `dirs` too.
 pub fn resume_line(base: &str, session: &str, dirs: &[PathBuf]) -> String {
     let id = crate::panes::desktop::shell_quote(session);
+    let dirs = match by_command(base).resume_adds_dirs() {
+        true => dirs,
+        false => &[],
+    };
     format!("{} --resume {id}", unattended(base, dirs))
 }
 
@@ -255,6 +259,15 @@ pub fn rerun_argv<'a>(argv: &[&'a str]) -> Vec<&'a str> {
         .map_or(argv.len(), |i| flag + i);
     let mut out = argv[..end].to_vec();
     out[flag] = "--resume";
+    if !by_command(argv[0]).resume_adds_dirs() {
+        let mut words = std::mem::take(&mut out).into_iter();
+        while let Some(word) = words.next() {
+            match word {
+                "--add-dir" => _ = words.next(),
+                _ => out.push(word),
+            }
+        }
+    }
     out
 }
 
@@ -740,6 +753,33 @@ mod tests {
             resume_line("cursor-agent", "abc-1", &dirs),
             "cursor-agent --trust --add-dir '/d/my feature' --resume abc-1"
         );
+    }
+
+    #[test]
+    fn grok_starts_on_an_id_of_ours_and_goes_back_without_its_folders() {
+        let dirs = [PathBuf::from("/d/f")];
+        let line = command_line("grok --model grok-4.7", Path::new("/p.md"), &dirs);
+        assert_eq!(
+            line,
+            "grok --model grok-4.7 --trust --add-dir /d/f \
+             --session-id \"$(tee /p.session </proc/sys/kernel/random/uuid)\""
+        );
+        // It refuses `--add-dir` beside `--resume`.
+        assert_eq!(
+            resume_line("grok", "abc-1", &dirs),
+            "grok --trust --resume abc-1"
+        );
+        let argv = [
+            "/b/grok",
+            "--trust",
+            "--add-dir",
+            "/d/f",
+            "--session-id",
+            "id",
+            "--",
+            "Do it",
+        ];
+        assert_eq!(rerun_argv(&argv), ["/b/grok", "--trust", "--resume", "id"]);
     }
 
     #[test]

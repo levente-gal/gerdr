@@ -31,6 +31,9 @@ pub struct CursorDb {
     beside: HashMap<String, Option<(String, String)>>,
     /// A call runs whose subagent wasn't found yet.
     unfound: bool,
+    /// It is a Grok session's `session.sqlite`: the same blobs, kept in
+    /// `cursorDiskKV` as `agentKv:blob:<id>`.
+    grok: bool,
 }
 
 /// A subagent's chat, in a database of its own.
@@ -45,6 +48,10 @@ struct Child {
 impl DbChat for CursorDb {
     fn read(&mut self, id: &str, conn: &rusqlite::Connection) -> Result<(), String> {
         self.cursor(conn).map_err(|err| err.to_string())?;
+        // shortcut: Grok's subagents aren't read; read them when its chat shows them.
+        if self.grok {
+            return Ok(());
+        }
         // `chats/<folder>/<id>/store.db`: its subagents are in `<folder>`.
         let folder = conn
             .path()
@@ -86,6 +93,14 @@ impl DbChat for CursorDb {
 }
 
 impl CursorDb {
+    /// What of a Grok session was read.
+    pub(crate) fn grok() -> Self {
+        Self {
+            grok: true,
+            ..Self::default()
+        }
+    }
+
     /// The subagent tool call `part` started, once read.
     fn child(&self, part: &Value) -> Option<&Child> {
         let child = self.children.get(part["toolCallId"].as_str()?)?;
@@ -198,7 +213,18 @@ impl CursorDb {
     }
 
     fn cursor(&mut self, conn: &rusqlite::Connection) -> rusqlite::Result<()> {
-        let mut ids = conn.prepare("SELECT rowid, id FROM blobs")?;
+        let (ids, data) = match self.grok {
+            false => (
+                "SELECT rowid, id FROM blobs",
+                "SELECT rowid, id, data FROM blobs WHERE rowid >= ?1",
+            ),
+            true => (
+                GROK_IDS,
+                "SELECT rowid, key, value FROM cursorDiskKV \
+                 WHERE rowid >= ?1 AND key LIKE 'agentKv:blob:%'",
+            ),
+        };
+        let mut ids = conn.prepare(ids)?;
         let alive = (ids.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?)
             .collect::<rusqlite::Result<HashMap<i64, String>>>()?;
         self.rows
@@ -209,7 +235,7 @@ impl CursorDb {
             .collect();
         // New blobs come last: one scan from the first of them.
         if let Some(from) = new.iter().min() {
-            let mut data = conn.prepare("SELECT rowid, id, data FROM blobs WHERE rowid >= ?1")?;
+            let mut data = conn.prepare(data)?;
             let mut rows = data.query([from])?;
             while let Some(row) = rows.next()? {
                 let rowid: i64 = row.get(0)?;
@@ -232,6 +258,9 @@ impl CursorDb {
         Ok(())
     }
 }
+
+/// The blobs of a Grok session, by rowid.
+const GROK_IDS: &str = "SELECT rowid, key FROM cursorDiskKV WHERE key LIKE 'agentKv:blob:%'";
 
 /// What chat database `conn` says of itself, in its `meta` (hex JSON).
 fn meta(conn: &rusqlite::Connection) -> Option<Value> {

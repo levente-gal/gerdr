@@ -80,6 +80,9 @@ _Avoid_: cost, usage (those are the billed totals in the stats panel).
 **ACP host**: gerdr itself, run by an ACP agent's command name (`cursor-acp`) in a herdr pane. It drives the agent's ACP server, writes the chat's log and tells gerdr and herdr what happens. See ADR 0002.
 _Avoid_: ACP client (gerdr's chat isn't one), bridge.
 
+**Grok**: the agent CLI (`grok`) Cursor's update switched `cursor-agent` to: Cursor's agent underneath, signed in to Cursor, its chats in `~/.grok/agent-host/sessions/<id>/session.sqlite`. An agent of its own in gerdr (`AgentKind::Grok`), beside Cursor; while `cursor-agent` leads into `~/.grok`, Cursor counts as not installed.
+_Avoid_: Grok CLI as a name for xAI's own CLI, Cursor (for a chat Grok ran).
+
 **Project run**: an agent's work for a team's project, of no one feature: the retro across features (the team's feature records since the last one) or the architecture review (the whole codebase, every so many days, nudging only its owner). It writes proposals; approved, they become issues on the team's tracker or one feature.
 _Avoid_: team retro, scheduled run (nothing starts on its own).
 

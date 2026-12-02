@@ -3,12 +3,12 @@
 //! live word comes from the hooks in `~/.cursor/hooks.json` (`live`), which
 //! it shares with Cursor's IDE.
 
-mod commands;
-mod db;
-mod find;
+pub(crate) mod commands;
+pub(crate) mod db;
+pub(crate) mod find;
 pub(crate) mod launch;
 pub(crate) mod live;
-mod parse;
+pub(crate) mod parse;
 mod screen;
 pub(crate) mod stats;
 
@@ -211,6 +211,10 @@ impl Integration for Cursor {
 
     fn runs_as(&self, name: &str, command: &str) -> bool {
         launch::runs_as(name, command)
+    }
+
+    fn replaced(&self) -> bool {
+        launch::switched_to_grok()
     }
 
     fn run_model(&self, homes: &Homes, id: &str) -> Option<String> {

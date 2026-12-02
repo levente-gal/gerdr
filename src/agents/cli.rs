@@ -23,7 +23,6 @@ const OTHERS: &[(&str, &str)] = &[
     ("amp", "Amp"),
     ("qwen", "Qwen Code"),
     ("kimi", "Kimi"),
-    ("grok", "Grok"),
     ("kiro-cli", "Kiro"),
     ("cline", "Cline"),
     ("mastracode", "Mastra"),
@@ -44,7 +43,13 @@ fn known() -> impl Iterator<Item = (&'static str, &'static str)> {
 /// The agents installed: the known ones with `config`'s commands for them
 /// (an empty one hides it), then the ones `config` adds, by name.
 pub fn installed(config: &BTreeMap<String, String>) -> Vec<CliAgent> {
-    offered(config, desktop::installed)
+    let replaced: Vec<&str> = (crate::agents::integrations::ALL.iter())
+        .filter(|agent| agent.replaced())
+        .filter_map(|agent| agent.command())
+        .collect();
+    offered(config, |program| {
+        desktop::installed(program) && !replaced.contains(&program)
+    })
 }
 
 /// `installed`, with `installed` telling whether a program is.
