@@ -1762,10 +1762,12 @@ impl WorktreeDiff {
         };
         // A chat's plan is approved only while its agent waits on it.
         let go = (self.chat_plan()).is_none_or(|c| c.waits).then_some(go);
-        view.title_buttons.push(hint(
-            ReposButton::CommentFile,
-            key_name(ReposButton::CommentFile),
-        ));
+        if self.permits().comment.is_ok() {
+            view.title_buttons.push(hint(
+                ReposButton::CommentFile,
+                key_name(ReposButton::CommentFile),
+            ));
+        }
         // The one to press goes rightmost, filled: Send back once a comment
         // is written, else Approve.
         let back = (!stopped).then(|| hint(ReposButton::SendBack, SEND_BACK_KEY));
@@ -4615,6 +4617,12 @@ pub(crate) mod tests {
         wd.doc_mut().unwrap().locked = Some(made);
         assert_eq!(wd.permits().comment, Err(made));
         assert_eq!(wd.approve(), Some(Done::Approve));
+        // Nor through its header: no button, and a click opens no editor.
+        let view = wd.view(ENV);
+        let comment_file = |h: &Hint| h.button == ReposButton::CommentFile;
+        assert!(!view.title_buttons.iter().any(comment_file));
+        wd.click(ReposHit::Button(ReposButton::CommentFile), ENV);
+        assert!(wd.diff.editing.is_none());
         // A stage's file being written still takes comments.
         wd.doc_mut().unwrap().file = DocFile::Stage(Stage::Discover);
         assert_eq!(wd.permits().comment, Ok(()));

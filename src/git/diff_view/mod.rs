@@ -1949,7 +1949,8 @@ impl DiffView {
     /// Write a comment on the whole of the file a page shows, over its
     /// first line.
     fn comment_file(&mut self, ctx: &Ctx) {
-        if let Err(why) = ctx.permits.own_comment {
+        // Its header button reaches here past the keys' check.
+        if let Err(why) = ctx.permits.comment.and(ctx.permits.own_comment) {
             self.signals.error = Some(Some(why.into()));
             return;
         }
