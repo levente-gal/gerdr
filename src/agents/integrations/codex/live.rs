@@ -74,13 +74,17 @@ pub fn install(home: &Path) -> Vec<Result<Option<Changed>, String>> {
     });
     let trust = std::fs::read_to_string(&hooks_path)
         .map_err(|err| format!("{}: {err}", hooks_path.display()))
-        // Codex keys its trust by the file's real path, links followed.
+        // Codex 0.171 keyed its trust by the file's real path, links
+        // followed; its app server (0.172 on) by the path through `home`
+        // (probed): trust both.
         .and_then(|text| {
-            trusts(
-                &hooks_path.canonicalize().unwrap_or(hooks_path),
-                &text,
-                &command,
-            )
+            let mut all = trusts(&hooks_path, &text, &command)?;
+            if let Ok(real) = hooks_path.canonicalize()
+                && real != hooks_path
+            {
+                all.extend(trusts(&real, &text, &command)?);
+            }
+            Ok(all)
         });
     let config = trust.and_then(|trusts| {
         install::install(&dir.join("config.toml"), |text| trusted(text, &trusts))
@@ -369,5 +373,22 @@ mod tests {
         let fresh = trusted(None, &trusts).unwrap();
         assert!(!fresh.contains("[hooks]\n"), "{fresh}");
         assert!(trusted(Some("hooks = 1"), &trusts).is_err());
+    }
+
+    #[test]
+    fn a_linked_home_trusts_both_paths() {
+        let dir = std::env::temp_dir().join(format!("gerdr-codex-link-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("real/.codex")).unwrap();
+        std::os::unix::fs::symlink(dir.join("real"), dir.join("link")).unwrap();
+        let done = install(&dir.join("link"));
+        assert!(done.iter().all(Result::is_ok), "{done:?}");
+        let config = std::fs::read_to_string(dir.join("real/.codex/config.toml")).unwrap();
+        let real = dir.canonicalize().unwrap().join("real/.codex/hooks.json");
+        for hooks in [dir.join("link/.codex/hooks.json"), real] {
+            let key = format!("{}:permission_request:0:0", hooks.display());
+            assert!(config.contains(&key), "{key} in {config}");
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }
