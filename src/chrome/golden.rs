@@ -1,8 +1,9 @@
 //! Pixel-identity checks: every chrome surface painted from a fixed view,
 //! at scale 1 and 2 in both themes, hashed. The hashes change only when
-//! the drawing does; a change made on purpose records the new ones (run
-//! the test and copy the table it prints).
+//! the drawing does; they are kept in `golden/hashes.txt`, and a change
+//! made on purpose records the new ones with `GERDR_BLESS=1`.
 
+use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Instant;
@@ -501,22 +502,6 @@ fn form() -> ProjectMenuView {
     }
 }
 
-const SURFACES: [&str; 12] = [
-    "sidebar",
-    "tab_strip",
-    "pane_bar",
-    "help",
-    "menu",
-    "switcher",
-    "welcome",
-    "quit",
-    "project_menu",
-    "project_form",
-    "toast",
-    "agent_strip",
-];
-
-/// Every surface at (theme, scale), in `SURFACES` order.
 fn inbox_item(
     id: &str,
     title: &str,
@@ -730,15 +715,11 @@ fn inbox() -> InboxView {
     }
 }
 
-fn paint(painter: &Painter, theme: Theme, scale: f64) -> Vec<u64> {
-    let p = theme.palette();
-    let help = help();
-    let help_layout = painter.help_layout(&help, 800, false, scale);
-    let notice = toast(None, Level::Info);
-    let strip = (900, super::tab_strip_height(super::Density::Comfortable)).into();
+/// The main chrome surfaces.
+fn surfaces() -> Vec<Case> {
     vec![
-        hash(painter.sidebar_view(
-            &SidebarView {
+        case("sidebar", |painter, theme, scale| {
+            let view = SidebarView {
                 workspaces: workspaces(),
                 agents: agents(),
                 active: Some(0),
@@ -752,33 +733,86 @@ fn paint(painter: &Painter, theme: Theme, scale: f64) -> Vec<u64> {
                     repos_behind: true,
                     ..SidebarState::default()
                 },
-            },
-            (200, 400).into(),
-            scale,
-            p,
-        )),
-        hash(painter.tab_strip_view(&strip_view(), theme, strip, scale)),
-        hash(painter.pane_bar(&pane_bar(), scale, p)),
-        hash(painter.help_panel(&help, &help_layout, None, scale, p)),
-        hash(painter.menu(&menu(), scale, p)),
-        hash(painter.switcher(&switcher(), 640, scale, p)),
-        hash(painter.welcome(&welcome(), (800, 600).into(), scale, p)),
-        hash(painter.quit_dialog(&quit(), (800, 600).into(), scale, p)),
-        hash(painter.project_menu(&project_menu(), (800, 600).into(), scale, p)),
-        hash(painter.project_menu(&form(), (800, 600).into(), scale, p)),
-        hash(painter.toast(&notice, 360, false, scale, p)),
-        hash(painter.agent_strip_part(&super::sidebar::StripKey {
-            picks: vec![
-                crate::agents::icons::AgentIcon::Claude,
-                crate::agents::icons::AgentIcon::Codex,
-                crate::agents::icons::AgentIcon::Cursor,
-            ],
-            pick: Some(1),
-            size: (66, 24).into(),
-            theme,
-            scale,
-        })),
+            };
+            let buffer = painter.sidebar_view(&view, (200, 400).into(), scale, theme.palette());
+            (buffer, px(200, scale))
+        }),
+        case("tab_strip", |painter, theme, scale| {
+            let strip = (900, super::tab_strip_height(super::Density::Comfortable)).into();
+            let buffer = painter.tab_strip_view(&strip_view(), theme, strip, scale);
+            (buffer, px(900, scale))
+        }),
+        case("pane_bar", |painter, theme, scale| {
+            let bar = pane_bar();
+            let buffer = painter.pane_bar(&bar, scale, theme.palette());
+            (buffer, px(bar.rect.size.w, scale))
+        }),
+        case("help", |painter, theme, scale| {
+            let help = help();
+            let layout = painter.help_layout(&help, 800, false, scale);
+            let buffer = painter.help_panel(&help, &layout, None, scale, theme.palette());
+            (buffer, shadowed(layout.size.w, scale))
+        }),
+        case("menu", |painter, theme, scale| {
+            let menu = menu();
+            let (panel, _) = super::menu_layout(menu.anchor, &menu.rows, (2000, 2000).into());
+            let buffer = painter.menu(&menu, scale, theme.palette());
+            (buffer, shadowed(panel.size.w, scale))
+        }),
+        case("switcher", |painter, theme, scale| {
+            let buffer = painter.switcher(&switcher(), 640, scale, theme.palette());
+            (buffer, shadowed(640, scale))
+        }),
+        case("welcome", |painter, theme, scale| {
+            let buffer = painter.welcome(&welcome(), (800, 600).into(), scale, theme.palette());
+            (buffer, px(800, scale))
+        }),
+        case("quit", |painter, theme, scale| {
+            let view = quit();
+            let layout =
+                super::quit_layout((800, 600).into(), view.rows.len(), view.switch_to.is_some());
+            let buffer = painter.quit_dialog(&view, (800, 600).into(), scale, theme.palette());
+            (buffer, shadowed(layout.panel.size.w, scale))
+        }),
+        case("project_menu", |painter, theme, scale| {
+            project_menu_surface(painter, &project_menu(), theme, scale)
+        }),
+        case("project_form", |painter, theme, scale| {
+            project_menu_surface(painter, &form(), theme, scale)
+        }),
+        case("toast", |painter, theme, scale| {
+            let notice = toast(None, Level::Info);
+            let buffer = painter.toast(&notice, 360, false, scale, theme.palette());
+            (buffer, shadowed(360, scale))
+        }),
+        case("agent_strip", |painter, theme, scale| {
+            let buffer = painter.agent_strip_part(&super::sidebar::StripKey {
+                picks: vec![
+                    crate::agents::icons::AgentIcon::Claude,
+                    crate::agents::icons::AgentIcon::Codex,
+                    crate::agents::icons::AgentIcon::Cursor,
+                ],
+                pick: Some(1),
+                size: (66, 24).into(),
+                theme,
+                scale,
+            });
+            (buffer, shadowed(66, scale))
+        }),
     ]
+}
+
+/// The project menu showing `view`, on an 800 by 600 output.
+fn project_menu_surface(
+    painter: &Painter,
+    view: &ProjectMenuView,
+    theme: Theme,
+    scale: f64,
+) -> (MemoryRenderBuffer, usize) {
+    let size = (800, 600).into();
+    let panel = super::project_menu_layout(view, size).panel;
+    let buffer = painter.project_menu(view, size, scale, theme.palette());
+    (buffer, shadowed(panel.size.w, scale))
 }
 
 /// The surfaces the motion work added, apart so the table above keeps
@@ -907,70 +941,6 @@ const CASES: [(Theme, f64); 4] = [
     (Theme::Dark, 2.0),
     (Theme::Light, 1.0),
     (Theme::Light, 2.0),
-];
-
-/// The recorded hashes, per case in `CASES`, per surface in `SURFACES`.
-const GOLDEN: [[u64; 12]; 4] = [
-    // Dark at 1
-    [
-        0xdb314f0f15e4559d, // sidebar
-        0xa22a985552596599, // tab_strip
-        0x8d8e5620f1434b02, // pane_bar
-        0xe42d0016f78b5be5, // help
-        0xd5efbb52273d2550, // menu
-        0xdcd127368f8b7e3d, // switcher
-        0xc81959b4b56723a9, // welcome
-        0x4ffaff1032915ab3, // quit
-        0xc14abffc64c90067, // project_menu
-        0x96dd24d87bbd5056, // project_form
-        0xc62d73c988a96a2c, // toast
-        0x1f738e30fa965268, // agent_strip
-    ],
-    // Dark at 2
-    [
-        0x2f9bdf462c5b3cf6, // sidebar
-        0x1e0809759c35420a, // tab_strip
-        0x90ee51f8d14bf663, // pane_bar
-        0x15fe992f5155a75d, // help
-        0xebd62797ace63234, // menu
-        0xa990b4e36df3a494, // switcher
-        0x74c455e566770a4c, // welcome
-        0x2f1a360d791dd680, // quit
-        0xef19fe8f804ec9d5, // project_menu
-        0x1b0b6f4e613701ff, // project_form
-        0xa13987ebc78a12de, // toast
-        0xafafbf4bd8ed4e13, // agent_strip
-    ],
-    // Light at 1
-    [
-        0xaaabb650e557f8c8, // sidebar
-        0x533365a2916c9b4b, // tab_strip
-        0x3c25b5f106eb80db, // pane_bar
-        0x85e7a8c233b51426, // help
-        0xfabf24c25ead538e, // menu
-        0x5a937f6eb8163425, // switcher
-        0x22c637a65f497b4a, // welcome
-        0x6d4ef567787e76ed, // quit
-        0x89525be40c8a000a, // project_menu
-        0x499cf564982d0b29, // project_form
-        0x6caa7ae56f93dad4, // toast
-        0xcfdfd0aef7b54f5b, // agent_strip
-    ],
-    // Light at 2
-    [
-        0x04be95e887db6af8, // sidebar
-        0xf654bc4135568adc, // tab_strip
-        0xeefbb060d193a419, // pane_bar
-        0x9e0ac87f5c27c71c, // help
-        0xadc66d3812572c4a, // menu
-        0x8d2715b3225dea07, // switcher
-        0x1c70a6361710c852, // welcome
-        0xe1f4b8cf06fe4e37, // quit
-        0xd44507e0a330ce75, // project_menu
-        0x85440a4af6381169, // project_form
-        0x91103b3094554747, // toast
-        0x137aad75ab6036b7, // agent_strip
-    ],
 ];
 
 /// The recorded hashes of `OVERLAYS`, per case in `CASES`.
@@ -1171,10 +1141,179 @@ fn compare(surfaces: &[&str], golden: &[&[u64]], got: &[Vec<u64>]) {
     );
 }
 
+/// A golden case: one picture of a chrome surface, by name, painted at
+/// each of `CASES`, and how many pixels wide the picture is.
+struct Case {
+    name: String,
+    paint: Box<dyn Fn(&Painter, Theme, f64) -> (MemoryRenderBuffer, usize) + Sync>,
+}
+
+fn case(
+    name: impl Into<String>,
+    paint: impl Fn(&Painter, Theme, f64) -> (MemoryRenderBuffer, usize) + Sync + 'static,
+) -> Case {
+    Case {
+        name: name.into(),
+        paint: Box::new(paint),
+    }
+}
+
+/// `w` logical pixels at `scale`.
+fn px(w: i32, scale: f64) -> usize {
+    (w as f64 * scale).round() as usize
+}
+
+/// A popup's picture width: its panel's `w` and the shadow either side.
+fn shadowed(w: i32, scale: f64) -> usize {
+    px(w + 2 * super::SHADOW, scale)
+}
+
+/// Every group of cases, for the tests that need them all.
+const GROUPS: [fn() -> Vec<Case>; 1] = [surfaces];
+
+/// The recorded hashes, a line `name theme scale 0xhash` per case and
+/// theme and scale, sorted.
+const HASHES: &str = include_str!("golden/hashes.txt");
+
+/// Where a bless run writes the hashes.
+fn hashes_path() -> std::path::PathBuf {
+    std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/chrome/golden/hashes.txt")
+}
+
+/// The line a case's hash is recorded on, but for the hash.
+fn key(name: &str, theme: Theme, scale: f64) -> String {
+    format!("{name} {} {scale}", theme.name())
+}
+
+/// The hashes recorded in `text`, by key.
+fn recorded(text: &str) -> BTreeMap<String, u64> {
+    (text.lines().filter(|line| !line.trim().is_empty()))
+        .map(|line| {
+            let parsed = line.rsplit_once(' ').and_then(|(key, hash)| {
+                let hash = u64::from_str_radix(hash.strip_prefix("0x")?, 16).ok()?;
+                Some((key.to_owned(), hash))
+            });
+            parsed.unwrap_or_else(|| panic!("hashes.txt: a bad line {line:?}"))
+        })
+        .collect()
+}
+
+/// Group tests run together in one process: one at a time rewrites the file.
+static BLESSING: Mutex<()> = Mutex::new(());
+
+/// Record `got` in hashes.txt, keeping every other line. It reads the
+/// file again under the lock, as another group may have just written it.
+fn bless(got: &[(String, u64)]) {
+    let _one = BLESSING.lock().unwrap_or_else(|e| e.into_inner());
+    let path = hashes_path();
+    let mut hashes = recorded(&std::fs::read_to_string(&path).unwrap_or_default());
+    hashes.extend(got.iter().cloned());
+    let text: String = (hashes.iter())
+        .map(|(key, hash)| format!("{key} {hash:#018x}\n"))
+        .collect();
+    std::fs::write(&path, text).expect("write hashes.txt");
+}
+
+/// How many bytes `buffer` holds.
+fn bytes(buffer: &mut MemoryRenderBuffer) -> usize {
+    let mut len = 0;
+    let _ = buffer.render().draw(|mem| {
+        len = mem.len();
+        Ok::<_, ()>(Vec::new())
+    });
+    len
+}
+
+/// Paint each of `cases` at each of `CASES`, a job each, and check its
+/// hash against the recorded one. With `GERDR_BLESS=1`, record them.
+fn run(cases: &[Case]) {
+    let got = fan_out(cases.len() * CASES.len(), |painter, i| {
+        assert!(painter.has_font(), "the golden hashes need a font");
+        let case = &cases[i / CASES.len()];
+        let (theme, scale) = CASES[i % CASES.len()];
+        let key = key(&case.name, theme, scale);
+        let (mut buffer, w) = (case.paint)(painter, theme, scale);
+        // A wrong width would only show as a garbled dump.
+        let len = bytes(&mut buffer);
+        assert!(
+            w > 0 && len % (4 * w) == 0,
+            "{key}: {w} pixels wide, but {len} bytes"
+        );
+        (key, hash(buffer))
+    });
+    if std::env::var_os("GERDR_BLESS").is_some_and(|v| v == "1") {
+        return bless(&got);
+    }
+    let want = recorded(HASHES);
+    let wrong: Vec<String> = (got.iter())
+        .filter_map(|(key, hash)| match want.get(key) {
+            None => Some(format!("{key}: no hash recorded, run with GERDR_BLESS=1")),
+            Some(w) if w != hash => Some(format!("{key}: {hash:#018x}, recorded {w:#018x}")),
+            Some(_) => None,
+        })
+        .collect();
+    assert!(
+        wrong.is_empty(),
+        "the chrome paints differently; if on purpose, run with GERDR_BLESS=1:\n{}",
+        wrong.join("\n")
+    );
+}
+
+/// Every name in hashes.txt is a case's, and no two cases share one.
+#[test]
+fn every_recorded_hash_has_a_case() {
+    let mut names = std::collections::BTreeSet::new();
+    for case in GROUPS.iter().flat_map(|group| group()) {
+        assert!(
+            names.insert(case.name.clone()),
+            "two cases named {}",
+            case.name
+        );
+    }
+    names.extend(
+        OLD_NAMES
+            .iter()
+            .flat_map(|group| group.iter())
+            .map(|n| n.to_string()),
+    );
+    let stale: Vec<String> = (recorded(HASHES).into_keys())
+        .filter(|key| !names.contains(key.split(' ').next().unwrap_or_default()))
+        .collect();
+    assert!(
+        stale.is_empty(),
+        "hashes.txt holds hashes no case paints; delete them:\n{}",
+        stale.join("\n")
+    );
+}
+
+// shortcut: the groups not yet on cases; goes when they are.
+const OLD_NAMES: [&[&str]; 21] = [
+    &OVERLAYS,
+    &PINNED,
+    &STATUS,
+    &FEATURES,
+    &IDENTITY,
+    &MACHINE,
+    &MACHINES_PANEL,
+    &RESTART,
+    &COMMANDS,
+    &FEATURE_TAB,
+    &FINDINGS,
+    &PLAN_REVIEW,
+    &DOC_TAB,
+    &DOC_PAGE,
+    &REVIEW_VIEWS,
+    &CHECK_CARDS,
+    &STATS,
+    &STRIP,
+    &VIEWER,
+    &SHIP_SQUASH,
+    &CHATS,
+];
+
 #[test]
 fn surfaces_paint_the_same_pixels() {
-    let golden: Vec<&[u64]> = GOLDEN.iter().map(|row| row.as_slice()).collect();
-    check(&SURFACES, &golden, paint);
+    run(&surfaces());
 }
 
 #[test]
@@ -10530,7 +10669,14 @@ fn chat_view(i: usize) -> super::ChatView {
                 rect: super::Rect::new(v.rect.loc, (w, v.rect.size.h).into()),
                 status: AgentStatus::Idle,
                 focus: ChatFocus::Composer,
-                hints: crate::chat::footer(ChatFocus::Composer, true, false, true, true, Some(false)),
+                hints: crate::chat::footer(
+                    ChatFocus::Composer,
+                    true,
+                    false,
+                    true,
+                    true,
+                    Some(false),
+                ),
                 draft: Line {
                     text: text.into(),
                     caret: text.len(),
@@ -10618,7 +10764,14 @@ fn chat_view(i: usize) -> super::ChatView {
                 rect: super::Rect::new(v.rect.loc, (900, v.rect.size.h).into()),
                 status: AgentStatus::Idle,
                 focus: ChatFocus::Composer,
-                hints: crate::chat::footer(ChatFocus::Composer, false, false, true, true, Some(true)),
+                hints: crate::chat::footer(
+                    ChatFocus::Composer,
+                    false,
+                    false,
+                    true,
+                    true,
+                    Some(true),
+                ),
                 draft: line("Now add the retry test"),
                 modes: ["Auto", "Manual", "Edits", "Plan"].map(String::from).into(),
                 mode: Some("Auto".into()),
@@ -10637,7 +10790,11 @@ fn chat_view(i: usize) -> super::ChatView {
             }
             // Its ▾'s list: the other way to send.
             use crate::chat::pick::{List, What};
-            let list = List::new(What::Send, crate::chat::pick::sends(), Some("compact".into()));
+            let list = List::new(
+                What::Send,
+                crate::chat::pick::sends(),
+                Some("compact".into()),
+            );
             super::ChatView {
                 hints: crate::chat::picker_footer(false),
                 picker: Some(std::sync::Arc::new(list.menu())),
