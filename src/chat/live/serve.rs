@@ -9,7 +9,7 @@ use smithay::reexports::calloop::{
     timer::{TimeoutAction, Timer},
 };
 
-use super::{Answer, Answers, AskReply, HeldAsk, LiveEvent, PHONE_SIGHT, PendingAsk, SOURCE, What};
+use super::{Answer, Answers, AskReply, HeldAsk, LiveEvent, PendingAsk, SOURCE, What};
 use crate::{
     Gerdr,
     agents::integrations::common::install::{Changed, undo},
@@ -157,13 +157,13 @@ impl Gerdr {
                         since: std::time::Instant::now(),
                     },
                 };
-                let in_sight = self.ask_in_sight(&pane);
+                let screen = self.screen_in_sight(&pane);
                 let running = (chat_mut(&mut self.workspaces, &pane))
                     .map(|chat| chat.live.running.clone())
                     .unwrap_or_default();
-                // Nobody sees the chat, here or on a phone, and only a card
-                // asks it: the TUI asks, at once.
-                if let Some(held) = self.chats.live.asks.ask(held, &running, in_sight) {
+                // Its screen shows, where its TUI doesn't ask beside the
+                // wait: the TUI asks, at once.
+                if let Some(held) = self.chats.live.asks.ask(held, &running, screen) {
                     return live_pass(held);
                 }
                 self.live_look();
@@ -237,12 +237,12 @@ impl Gerdr {
         self.chats.live.asks.closed(conn);
     }
 
-    /// The asks due go back to their TUIs: those that waited `ask_wait`,
-    /// and (no question) those whose chat went out of sight. Called every
+    /// The asks due go back to their TUIs: those that waited `ASK_WAIT`,
+    /// and those whose screen shows but their TUI doesn't ask beside them. Called every
     /// `ASK_LOOK` while any waits (`live_look`), and as `chats_sync` ends.
     pub(crate) fn live_due(&mut self) {
         let mut asks = std::mem::take(&mut self.chats.live.asks);
-        let due = asks.due(std::time::Instant::now(), |pane| self.ask_in_sight(pane));
+        let due = asks.due(std::time::Instant::now(), |pane| self.screen_in_sight(pane));
         self.chats.live.asks = asks;
         due.into_iter().for_each(live_pass);
     }
@@ -267,24 +267,9 @@ impl Gerdr {
         }
     }
 
-    /// Whether an ask of agent pane `pane` can be answered on a card: its
-    /// chat shows here (`chat_in_sight`), the review of its plan shows
-    /// (Approve and Send back answer it), or a phone showed the pane lately.
-    fn ask_in_sight(&self, pane: &str) -> bool {
-        let phone =
-            (self.chats.live.phone_seen.get(pane)).is_some_and(|at| at.elapsed() < PHONE_SIGHT);
-        let reviewing = (self.wd().and_then(|wd| wd.doc()?.chat.as_ref()))
-            .is_some_and(|chat| chat.pane_id == pane);
-        phone || reviewing || self.chat_in_sight(pane)
-    }
-
     /// The phone shows agent pane `pane` now: the ask waiting on it, if any,
-    /// for its card. Asks wait on the phone's card while it does.
-    pub(crate) fn phone_ask(&mut self, pane: &str) -> Option<PendingAsk> {
-        let now = std::time::Instant::now();
-        let seen = &mut self.chats.live.phone_seen;
-        seen.retain(|_, at| now.duration_since(*at) < PHONE_SIGHT);
-        seen.insert(pane.to_owned(), now);
+    /// for its card.
+    pub(crate) fn phone_ask(&self, pane: &str) -> Option<PendingAsk> {
         self.chats.live.asks.shown(pane).cloned()
     }
 

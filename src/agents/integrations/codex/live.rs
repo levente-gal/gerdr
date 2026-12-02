@@ -15,7 +15,7 @@ use crate::{
         install::{self, Changed, hook_command, with_hooks},
     },
     ai_work::panel::tool_gist,
-    chat::live::{self, Answer, AskReply, QUESTION_WAIT, What},
+    chat::live::{self, ASK_WAIT, Answer, AskReply, What},
 };
 
 /// The subcommand Codex's hooks run.
@@ -33,7 +33,7 @@ const EVENTS: [(&str, &str, u64); 5] = [
     (
         "PermissionRequest",
         "permission_request",
-        QUESTION_WAIT.as_secs() + 30,
+        ASK_WAIT.as_secs() + 30,
     ),
 ];
 /// The most of a tool's input an ask shows, in chars.
@@ -125,8 +125,8 @@ fn what_of(payload: &Value, ask: &str) -> Option<What> {
                 gist: tool_gist(input).unwrap_or_default(),
                 input: shown,
                 questions: Vec::new(),
-                // shortcut: Codex not probed for a prompt beside the hook's
-                // wait, so its asks go back when out of sight; probe it.
+                // Codex 0.171 shows "Running hook" while the hook waits, and
+                // its own prompt only once the hook ends (probed).
                 tui_prompts: false,
             }
         }

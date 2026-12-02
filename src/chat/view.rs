@@ -3251,17 +3251,27 @@ impl Gerdr {
         }
     }
 
-    /// Whether herdr pane `pane_id`'s chat can be seen: painted in the active
-    /// tab, and no panel or dialog over it (the feature panel, the
-    /// repositories, the inbox…). An ask waits on its card only then.
-    pub(crate) fn chat_in_sight(&self, pane_id: &str) -> bool {
-        (self.chat_places().iter())
-            .find(|(_, pane, _)| pane == pane_id)
-            .is_some_and(|(_, _, view)| {
-                let r = view.rect.to_f64();
-                let middle = Point::from((r.loc.x + r.size.w / 2.0, r.loc.y + r.size.h / 2.0));
-                !covers_chat(self.overlay_at(middle))
-            })
+    /// Whether herdr pane `pane_id`'s own screen can be seen: painted in the
+    /// active tab, not as its chat, and no panel or dialog over it (the
+    /// feature panel, the repositories, the inbox…). An ask its TUI doesn't
+    /// show beside the wait goes back to it then, to be answered there.
+    pub(crate) fn screen_in_sight(&self, pane_id: &str) -> bool {
+        let Some(tab) = self.tab() else {
+            return false;
+        };
+        if tab.review().is_some_and(|review| review.page.is_none()) {
+            return false;
+        }
+        (tab.shown_rects(self.content_rect()).into_iter()).any(|(id, rect)| {
+            let screen = (tab.panes.iter()).any(|p| {
+                p.id == id
+                    && !self.chat_shown(p)
+                    && p.herdr.as_ref().is_some_and(|h| h.pane_id == pane_id)
+            });
+            let r = tab.window_rect(id, rect).to_f64();
+            let middle = Point::from((r.loc.x + r.size.w / 2.0, r.loc.y + r.size.h / 2.0));
+            screen && !covers_chat(self.overlay_at(middle))
+        })
     }
 
     /// The active tab's panes shown as chats: each pane's id, its herdr

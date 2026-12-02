@@ -12,7 +12,7 @@ use crate::{
         install::{self, Changed, hook_command},
     },
     ai_work::panel::tool_gist,
-    chat::live::{self, Answer, AskReply, QUESTION_WAIT, Question, QuestionOption, What},
+    chat::live::{self, ASK_WAIT, Answer, AskReply, Question, QuestionOption, What},
 };
 
 /// The tool Claude's plan mode asks to go ahead with its plan by: its input
@@ -23,14 +23,14 @@ pub const HOOK_COMMAND: &str = "claude-hook";
 /// The agent, as herdr names it.
 const AGENT: &str = "claude";
 /// The hook events gerdr listens to, each with how long its hook may take,
-/// in seconds: an ask waits for the chat's answer (`ask_wait` and a little).
+/// in seconds: an ask waits for the chat's answer (`ASK_WAIT` and a little).
 const EVENTS: [(&str, u64); 6] = [
     ("SessionStart", 5),
     ("PreToolUse", 5),
     ("PostToolUse", 5),
     ("PostToolUseFailure", 5),
     ("Stop", 5),
-    ("PermissionRequest", QUESTION_WAIT.as_secs() + 30),
+    ("PermissionRequest", ASK_WAIT.as_secs() + 30),
 ];
 /// The most of a tool's input an ask shows, in chars.
 const MAX_ASK_INPUT: usize = 4000;
@@ -361,7 +361,7 @@ mod tests {
         assert_eq!(hooks["Stop"], stop);
         // An ask's hook outlives the wait for its answer, a question's too.
         let wait = hooks["PermissionRequest"][0]["hooks"][0]["timeout"].as_u64();
-        assert!(Duration::from_secs(wait.unwrap()) > QUESTION_WAIT + Duration::from_secs(5));
+        assert!(Duration::from_secs(wait.unwrap()) > ASK_WAIT + Duration::from_secs(5));
         assert_eq!(hooks["PreToolUse"][0]["matcher"], "*");
         assert_eq!(merged(Some(&out), command).unwrap(), out);
         let fresh = merged(None, command).unwrap();
