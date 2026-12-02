@@ -681,6 +681,10 @@ fn agent_input(project: &str, slug: &str, pane: &str, line: &str, key: &str) -> 
     }
     let mut herdr = Herdr::on_socket(herdr::socket_path(&project.session));
     let sent = if !line.trim().is_empty() {
+        // Never into the pane's shell, where it would run as a command.
+        if let Err(why) = crate::chat::view::agent_in_front(&herdr.process_info(pane)) {
+            return Reply::error(409, &format!("Not sent: {why}"));
+        }
         // Line breaks stay: pasted, they don't send it (see `chat_send`).
         herdr.send_agent_line(pane, line.trim())
     } else if key == "close" && !slug.is_empty() {

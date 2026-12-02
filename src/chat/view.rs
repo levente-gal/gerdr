@@ -1447,8 +1447,9 @@ fn blocks_as(blocks: &[DocBlock], words: &dyn Fn(&Styled) -> String) -> String {
 }
 
 /// Whether a line typed into a pane, where herdr says `info` runs, goes to
-/// its agent: with its shell in front, it would run as a command.
-fn agent_in_front(info: &Result<ProcessInfo, String>) -> Result<(), String> {
+/// its agent: with its shell in front, it would run as a command. The
+/// phone asks it too (`phone::agent_input`).
+pub(crate) fn agent_in_front(info: &Result<ProcessInfo, String>) -> Result<(), String> {
     match prepare::step(info) {
         Step::Busy => Ok(()),
         Step::Drop => Err(match info {
