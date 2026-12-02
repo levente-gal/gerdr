@@ -6435,6 +6435,18 @@ fn page_search_finds_the_words_of_agent_and_file_cards() {
 }
 
 #[test]
+fn page_search_finds_a_fix_rounds_fixes() {
+    let mut view = feature_tab_verify_fixes();
+    view.marks.needle = "streams its rows".into();
+    let frame = smithay::utils::Rectangle::from_size((1180, TAB_HEIGHT).into());
+    let layout = super::feature_tab_layout(&view, frame);
+    let lines: Vec<&str> = (layout.matches.iter())
+        .filter_map(|m| layout.line_text(m.line))
+        .collect();
+    assert_eq!(lines, ["Export streams its rows"]);
+}
+
+#[test]
 fn a_folded_fix_round_counts_its_matches_and_opens_on_one() {
     use super::{PageSection, RoundAsked};
     use crate::features::page_search::{open_every_card, open_found_card};
@@ -6452,7 +6464,10 @@ fn a_folded_fix_round_counts_its_matches_and_opens_on_one() {
     }
     view.marks.needle = "half written".into();
     let frame = smithay::utils::Rectangle::from_size((1180, TAB_HEIGHT).into());
-    assert!(super::feature_tab_layout(&view, frame).matches.is_empty(), "folded");
+    assert!(
+        super::feature_tab_layout(&view, frame).matches.is_empty(),
+        "folded"
+    );
     let mut open = view.clone();
     open_every_card(&mut open);
     let keys = super::match_keys(&super::feature_tab_layout(&open, frame).matches);
