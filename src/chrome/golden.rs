@@ -716,7 +716,7 @@ fn inbox() -> InboxView {
 }
 
 /// The main chrome surfaces.
-fn surfaces() -> Vec<Case> {
+fn surface_cases() -> Vec<Case> {
     vec![
         case("sidebar", |painter, theme, scale| {
             let view = SidebarView {
@@ -815,46 +815,243 @@ fn project_menu_surface(
     (buffer, shadowed(panel.size.w, scale))
 }
 
-/// The surfaces the motion work added, apart so the table above keeps
-/// its shape: a menu with hints, a pinned help panel, a toast with a
-/// button, a tooltip, the placeholder waiting and timed out, the spinner.
-const OVERLAYS: [&str; 13] = [
-    "full_menu",
-    "help_pinned",
-    "toast_action",
-    "tooltip",
-    "placeholder",
-    "placeholder_timed_out",
-    "spinner",
-    "blink_dot",
-    "pane_bar_web",
-    "pane_bar_waiting",
-    "pane_bar_unfocused",
-    "pane_bar_chat",
-    "pane_bar_chat_yours",
-];
+/// The surfaces the motion work added: a menu with hints, a pinned help
+/// panel, a toast with a button, a tooltip, the placeholder waiting and
+/// timed out, the spinner, and pane bars of each kind.
+fn overlay_cases() -> Vec<Case> {
+    let mut cases = vec![
+        case("full_menu", |painter, theme, scale| {
+            let menu = full_menu();
+            let (panel, _) = super::menu_layout(menu.anchor, &menu.rows, (2000, 2000).into());
+            let buffer = painter.menu(&menu, scale, theme.palette());
+            (buffer, shadowed(panel.size.w, scale))
+        }),
+        case("help_pinned", |painter, theme, scale| {
+            help_pinned(painter, None, theme, scale)
+        }),
+        case("toast_action", |painter, theme, scale| {
+            let notice = toast(Some("Retry"), Level::Error);
+            let buffer = painter.toast(&notice, 360, true, scale, theme.palette());
+            (buffer, shadowed(360, scale))
+        }),
+        case("tooltip", |painter, theme, scale| {
+            let tip = tooltip();
+            let w = painter.tooltip_width(&tip, 400, scale);
+            let buffer = painter.tooltip(&tip, w, scale, theme.palette());
+            (buffer, shadowed(w, scale))
+        }),
+        case("placeholder", |painter, theme, scale| {
+            let view = placeholder(false);
+            let buffer = painter.placeholder(&view, None, scale, theme.palette());
+            (buffer, px(view.rect.size.w, scale))
+        }),
+        case("placeholder_timed_out", |painter, theme, scale| {
+            let view = placeholder(true);
+            let retry = Some(PlaceholderButton::Retry);
+            let buffer = painter.placeholder(&view, retry, scale, theme.palette());
+            (buffer, px(view.rect.size.w, scale))
+        }),
+        case("spinner", |painter, theme, scale| {
+            let buffer = painter.spinner(5, scale, theme.palette());
+            (buffer, px(super::SPINNER_SIZE, scale))
+        }),
+        case("blink_dot", |_, theme, scale| {
+            let buffer = super::blink_dot(super::Dot::Working, scale, theme.palette());
+            (buffer, px(super::badge::DOT, scale))
+        }),
+    ];
+    let bars: [(&str, fn() -> PaneBarView); 5] = [
+        ("pane_bar_web", pane_bar_web),
+        ("pane_bar_waiting", pane_bar_waiting),
+        ("pane_bar_unfocused", pane_bar_unfocused),
+        ("pane_bar_chat", || pane_bar_chat(Standing::Working)),
+        ("pane_bar_chat_yours", || pane_bar_chat(Standing::Yours)),
+    ];
+    for (name, bar) in bars {
+        cases.push(case(name, move |painter, theme, scale| {
+            let bar = bar();
+            let buffer = painter.pane_bar(&bar, scale, theme.palette());
+            (buffer, px(bar.rect.size.w, scale))
+        }));
+    }
+    cases
+}
 
-fn paint_overlays(painter: &Painter, theme: Theme, scale: f64) -> Vec<u64> {
-    let p = theme.palette();
+/// The help panel pinned, `hover` under the pointer.
+fn help_pinned(
+    painter: &Painter,
+    hover: Option<HelpHit>,
+    theme: Theme,
+    scale: f64,
+) -> (MemoryRenderBuffer, usize) {
     let help = help();
-    let pinned = painter.help_layout(&help, 800, true, scale);
-    let tip = tooltip();
-    let tip_w = painter.tooltip_width(&tip, 400, scale);
-    vec![
-        hash(painter.menu(&full_menu(), scale, p)),
-        hash(painter.help_panel(&help, &pinned, None, scale, p)),
-        hash(painter.toast(&toast(Some("Retry"), Level::Error), 360, true, scale, p)),
-        hash(painter.tooltip(&tip, tip_w, scale, p)),
-        hash(painter.placeholder(&placeholder(false), None, scale, p)),
-        hash(painter.placeholder(&placeholder(true), Some(PlaceholderButton::Retry), scale, p)),
-        hash(painter.spinner(5, scale, p)),
-        hash(super::blink_dot(super::Dot::Working, scale, p)),
-        hash(painter.pane_bar(&pane_bar_web(), scale, p)),
-        hash(painter.pane_bar(&pane_bar_waiting(), scale, p)),
-        hash(painter.pane_bar(&pane_bar_unfocused(), scale, p)),
-        hash(painter.pane_bar(&pane_bar_chat(Standing::Working), scale, p)),
-        hash(painter.pane_bar(&pane_bar_chat(Standing::Yours), scale, p)),
-    ]
+    let layout = painter.help_layout(&help, 800, true, scale);
+    let buffer = painter.help_panel(&help, &layout, hover, scale, theme.palette());
+    (buffer, shadowed(layout.size.w, scale))
+}
+
+/// The tab strip of a feature workspace, its panel tab pinned.
+fn pinned_cases() -> Vec<Case> {
+    vec![case("pinned_tab_strip", |painter, theme, scale| {
+        let strip = (900, super::tab_strip_height(super::Density::Comfortable)).into();
+        let buffer = painter.tab_strip_view(&pinned_strip_view(), theme, strip, scale);
+        (buffer, px(900, scale))
+    })]
+}
+
+/// The footer, its tasks panel, and the phone connections dialog.
+fn status_cases() -> Vec<Case> {
+    let panels: [(&str, fn() -> super::TasksView); 2] = [
+        ("tasks_panel", status_panel),
+        ("phones_panel", phones_panel),
+    ];
+    let mut cases = vec![case("footer", |painter, theme, scale| {
+        let footer = super::status_bar_height(super::Density::Comfortable);
+        let size = (STATUS_OUTPUT.0, footer).into();
+        let buffer = painter.footer(&status_footer(), size, scale, theme.palette());
+        (buffer, px(STATUS_OUTPUT.0, scale))
+    })];
+    for (name, view) in panels {
+        cases.push(case(name, move |painter, theme, scale| {
+            let view = view();
+            let footer = super::status_bar_height(super::Density::Comfortable);
+            let panel = super::tasks_layout(&view, STATUS_OUTPUT.into(), footer).panel;
+            let size = STATUS_OUTPUT.into();
+            let buffer = painter.tasks_panel(&view, size, footer, scale, theme.palette());
+            (buffer, shadowed(panel.size.w, scale))
+        }));
+    }
+    cases
+}
+
+/// The new feature and review dialogs, and the sidebar's feature cards.
+fn feature_cases() -> Vec<Case> {
+    let dialogs: [(&str, fn() -> super::NewFeatureView); 4] = [
+        ("new_feature", new_feature),
+        ("new_feature_bases", new_feature_bases),
+        ("new_review", new_review),
+        ("new_review_pulls", new_review_pulls),
+    ];
+    let sidebars: [(&str, fn() -> SidebarView); 4] = [
+        ("sidebar_features", features_sidebar),
+        ("sidebar_feature_workspace", feature_workspace_sidebar),
+        ("sidebar_needs_you", needs_you_sidebar),
+        ("sidebar_no_features", no_features_sidebar),
+    ];
+    let dialogs = dialogs.map(|(name, view)| {
+        case(name, move |painter, theme, scale| {
+            let size = FEATURE_OUTPUT.into();
+            let panel = super::new_feature_layout(size, 3, false, &[]).panel;
+            let buffer = painter.new_feature_dialog(&view(), size, scale, theme.palette());
+            (buffer, shadowed(panel.size.w, scale))
+        })
+    });
+    let sidebars = sidebars.map(|(name, view)| {
+        case(name, move |painter, theme, scale| {
+            let size = (SIDEBAR_W, 520).into();
+            let buffer = painter.sidebar_view(&view(), size, scale, theme.palette());
+            (buffer, px(SIDEBAR_W, scale))
+        })
+    });
+    dialogs.into_iter().chain(sidebars).collect()
+}
+
+/// The git identity dialog, and with a bad email.
+fn identity_cases() -> Vec<Case> {
+    [("identity", false), ("identity_error", true)]
+        .map(|(name, error)| {
+            case(name, move |painter, theme, scale| {
+                let size = IDENTITY_OUTPUT.into();
+                let panel = super::identity_layout(size, error).panel;
+                let buffer =
+                    painter.identity_dialog(&identity(error), size, scale, theme.palette());
+                (buffer, shadowed(panel.size.w, scale))
+            })
+        })
+        .into()
+}
+
+/// The dialog connecting a machine.
+fn machine_cases() -> Vec<Case> {
+    let names = ["machine", "machine_connecting", "machine_failed"];
+    (names.into_iter().enumerate())
+        .map(|(i, name)| {
+            case(name, move |painter, theme, scale| {
+                let size = IDENTITY_OUTPUT.into();
+                let view = machine(i);
+                let panel = super::machine_layout(&view, size).panel;
+                let buffer = painter.machine_dialog(&view, size, scale, theme.palette());
+                (buffer, shadowed(panel.size.w, scale))
+            })
+        })
+        .collect()
+}
+
+/// The machines panel, case by case of `machines_case`.
+fn machines_panel_cases() -> Vec<Case> {
+    let names = [
+        "machines_connected",
+        "machines_failed",
+        "machines_add",
+        "machines_armed",
+        "machines_edit",
+        "machines_edit_trying",
+        "machines_edit_failed",
+        "machines_edit_addresses",
+        "machines_same_machine",
+        "machines_placement",
+    ];
+    (names.into_iter().enumerate())
+        .map(|(i, name)| {
+            case(name, move |painter, theme, scale| {
+                let size = IDENTITY_OUTPUT.into();
+                let view = machines_case(i);
+                let panel = super::machines_layout(&view, size).panel;
+                let buffer = painter.machines_panel(&view, size, scale, theme.palette());
+                (buffer, shadowed(panel.size.w, scale))
+            })
+        })
+        .collect()
+}
+
+/// The restart dialog, of a workspace and of a feature's sandbox.
+fn restart_cases() -> Vec<Case> {
+    [("restart", false), ("restart_sandbox", true)]
+        .map(|(name, sandbox)| {
+            case(name, move |painter, theme, scale| {
+                let size = RESTART_OUTPUT.into();
+                let view = restart(sandbox);
+                let panel = super::restart_layout(size, view.rows.len(), view.action).panel;
+                let buffer = painter.restart_dialog(&view, size, scale, theme.palette());
+                (buffer, shadowed(panel.size.w, scale))
+            })
+        })
+        .into()
+}
+
+/// The project commands dialog, case by case of `commands`.
+fn commands_cases() -> Vec<Case> {
+    let names = [
+        "commands",
+        "commands_setup",
+        "commands_stale",
+        "commands_low",
+        "commands_run",
+        "commands_feature",
+        "commands_pages",
+        "commands_network",
+    ];
+    (names.into_iter().enumerate())
+        .map(|(i, name)| {
+            case(name, move |painter, theme, scale| {
+                let size = commands_output(i).into();
+                let view = commands(i);
+                let panel = super::commands_layout(&view, size).panel;
+                let buffer = painter.commands_dialog(&view, size, scale, theme.palette());
+                (buffer, shadowed(panel.size.w, scale))
+            })
+        })
+        .collect()
 }
 
 /// A web page's bar, the copy button hovered.
@@ -943,74 +1140,6 @@ const CASES: [(Theme, f64); 4] = [
     (Theme::Light, 2.0),
 ];
 
-/// The recorded hashes of `OVERLAYS`, per case in `CASES`.
-const GOLDEN_OVERLAYS: [[u64; 13]; 4] = [
-    // Dark at 1
-    [
-        0x89ed7bf59ee42065, // full_menu
-        0x1f7be60c5749ad73, // help_pinned
-        0x8f4ea6aaca2ed05f, // toast_action
-        0xfd3ac3587fa37c78, // tooltip
-        0xd637120c2c484793, // placeholder
-        0x908d1455cfcf17c1, // placeholder_timed_out
-        0x7a426c6be23d66a6, // spinner
-        0x5f7da883de161583, // blink_dot
-        0x13717ff712de3f5a, // pane_bar_web
-        0x8b3bffa06d244dfc, // pane_bar_waiting
-        0x8507cf82a0901980, // pane_bar_unfocused
-        0x51fbbc6121e09b64, // pane_bar_chat
-        0xa7d608fa962994ae, // pane_bar_chat_yours
-    ],
-    // Dark at 2
-    [
-        0xcb53ae022a6a3d85, // full_menu
-        0x7afa5cf665e54c83, // help_pinned
-        0xbea4908e5289cf9f, // toast_action
-        0xb725bdf0b62b45ac, // tooltip
-        0xc39ed1ba9d6067bf, // placeholder
-        0x4bd8f8fb807a3cd3, // placeholder_timed_out
-        0x2f28c94a7002e520, // spinner
-        0x3938d7cb530659b5, // blink_dot
-        0x15ee5443b0556d0d, // pane_bar_web
-        0xfd45cffc41fd0a61, // pane_bar_waiting
-        0x0f7db27b41457685, // pane_bar_unfocused
-        0x91e933ccbbe0768c, // pane_bar_chat
-        0x877e44bcfc83ae87, // pane_bar_chat_yours
-    ],
-    // Light at 1
-    [
-        0xc7be6f3e0c7b21ef, // full_menu
-        0x919e6dd748618e1d, // help_pinned
-        0x36e05eda9f5ffa87, // toast_action
-        0x0e0cd3cdd699260a, // tooltip
-        0x1ac440e0e97ea1c5, // placeholder
-        0x3d3c67e6398a2815, // placeholder_timed_out
-        0x6cb91debc8d3c473, // spinner
-        0x55c89cc3e0120adb, // blink_dot
-        0xcb26e5962f9547b8, // pane_bar_web
-        0x6acc7b0435e2c29e, // pane_bar_waiting
-        0x5fe277666338fff7, // pane_bar_unfocused
-        0xff2d85e1320fb46d, // pane_bar_chat
-        0x4c9edaf3df2e91fb, // pane_bar_chat_yours
-    ],
-    // Light at 2
-    [
-        0xcada18e981680119, // full_menu
-        0xe0afa42528d95d40, // help_pinned
-        0xb7a9cadeac643d5c, // toast_action
-        0x7e5ad0b91e5005e1, // tooltip
-        0x4ca48ee1be70c283, // placeholder
-        0x763d3de0476280d9, // placeholder_timed_out
-        0x5ad35f5c0797002e, // spinner
-        0x349f0f6edf45454d, // blink_dot
-        0x1b94dd2d4ab88554, // pane_bar_web
-        0x84eb9db68257cce6, // pane_bar_waiting
-        0x2e4a5a9061bd0762, // pane_bar_unfocused
-        0x66f56b35c0f5b3a1, // pane_bar_chat
-        0x3d0dfd3b9b9c4f32, // pane_bar_chat_yours
-    ],
-];
-
 /// How many threads the tests may keep busy: `RUST_TEST_THREADS`, which
 /// `.cargo/config.toml` sets, else every core.
 fn test_threads() -> usize {
@@ -1086,61 +1215,6 @@ pub(super) fn fan_out<T: Send>(count: usize, job: impl Fn(&Painter, usize) -> T 
     done.into_iter().map(|(_, result)| result).collect()
 }
 
-/// Check `paint` of every case against `golden`, a thread per case.
-fn check(
-    surfaces: &[&str],
-    golden: &[&[u64]],
-    paint: impl Fn(&Painter, Theme, f64) -> Vec<u64> + Sync,
-) {
-    let got = fan_out(CASES.len(), |painter, case| {
-        assert!(painter.has_font(), "the golden hashes need a font");
-        let (theme, scale) = CASES[case];
-        paint(painter, theme, scale)
-    });
-    compare(surfaces, golden, &got);
-}
-
-/// Check `paint` of every surface of every case against `golden`, for
-/// surfaces slow enough that a thread per case is not enough.
-fn check_each(
-    surfaces: &[&str],
-    golden: &[&[u64]],
-    paint: impl Fn(&Painter, Theme, f64, usize) -> u64 + Sync,
-) {
-    let hashes = fan_out(CASES.len() * surfaces.len(), |painter, i| {
-        assert!(painter.has_font(), "the golden hashes need a font");
-        let (theme, scale) = CASES[i / surfaces.len()];
-        paint(painter, theme, scale, i % surfaces.len())
-    });
-    let got: Vec<Vec<u64>> = hashes.chunks(surfaces.len()).map(<[u64]>::to_vec).collect();
-    compare(surfaces, golden, &got);
-}
-
-/// Compare `got` with `golden`, per case in `CASES`, printing the table to
-/// record when any surface paints differently.
-fn compare(surfaces: &[&str], golden: &[&[u64]], got: &[Vec<u64>]) {
-    let mut table = String::new();
-    let mut same = true;
-    for (((theme, scale), want), got) in CASES.into_iter().zip(golden).zip(got) {
-        table += &format!("    // {theme:?} at {scale}\n    [\n");
-        for (i, (surface, hash)) in surfaces.iter().zip(got).enumerate() {
-            if *hash != want[i] {
-                same = false;
-                eprintln!(
-                    "{surface} ({theme:?}, {scale}): {hash:#018x}, recorded {:#018x}",
-                    want[i]
-                );
-            }
-            table += &format!("        {hash:#018x}, // {surface}\n");
-        }
-        table += "    ],\n";
-    }
-    assert!(
-        same,
-        "the chrome paints differently; if on purpose, record:\n{table}"
-    );
-}
-
 /// A golden case: one picture of a chrome surface, by name, painted at
 /// each of `CASES`, and how many pixels wide the picture is.
 struct Case {
@@ -1169,7 +1243,30 @@ fn shadowed(w: i32, scale: f64) -> usize {
 }
 
 /// Every group of cases, for the tests that need them all.
-const GROUPS: [fn() -> Vec<Case>; 1] = [surfaces];
+const GROUPS: [fn() -> Vec<Case>; 22] = [
+    surface_cases,
+    overlay_cases,
+    pinned_cases,
+    status_cases,
+    feature_cases,
+    identity_cases,
+    machine_cases,
+    machines_panel_cases,
+    restart_cases,
+    commands_cases,
+    feature_tab_cases,
+    findings_cases,
+    plan_review_cases,
+    doc_tab_cases,
+    doc_page_cases,
+    review_view_cases,
+    check_card_cases,
+    stats_cases,
+    strip_cases,
+    viewer_cases,
+    ship_squash_cases,
+    chat_cases,
+];
 
 /// The recorded hashes, a line `name theme scale 0xhash` per case and
 /// theme and scale, sorted.
@@ -1270,12 +1367,6 @@ fn every_recorded_hash_has_a_case() {
             case.name
         );
     }
-    names.extend(
-        OLD_NAMES
-            .iter()
-            .flat_map(|group| group.iter())
-            .map(|n| n.to_string()),
-    );
     let stale: Vec<String> = (recorded(HASHES).into_keys())
         .filter(|key| !names.contains(key.split(' ').next().unwrap_or_default()))
         .collect();
@@ -1286,40 +1377,114 @@ fn every_recorded_hash_has_a_case() {
     );
 }
 
-// shortcut: the groups not yet on cases; goes when they are.
-const OLD_NAMES: [&[&str]; 21] = [
-    &OVERLAYS,
-    &PINNED,
-    &STATUS,
-    &FEATURES,
-    &IDENTITY,
-    &MACHINE,
-    &MACHINES_PANEL,
-    &RESTART,
-    &COMMANDS,
-    &FEATURE_TAB,
-    &FINDINGS,
-    &PLAN_REVIEW,
-    &DOC_TAB,
-    &DOC_PAGE,
-    &REVIEW_VIEWS,
-    &CHECK_CARDS,
-    &STATS,
-    &STRIP,
-    &VIEWER,
-    &SHIP_SQUASH,
-    &CHATS,
-];
-
 #[test]
 fn surfaces_paint_the_same_pixels() {
-    run(&surfaces());
+    run(&surface_cases());
 }
 
 #[test]
 fn overlays_paint_the_same_pixels() {
-    let golden: Vec<&[u64]> = GOLDEN_OVERLAYS.iter().map(|row| row.as_slice()).collect();
-    check(&OVERLAYS, &golden, paint_overlays);
+    run(&overlay_cases());
+}
+
+#[test]
+fn a_pinned_tab_paints_the_same_pixels() {
+    run(&pinned_cases());
+}
+
+#[test]
+fn the_footer_paints_the_same_pixels() {
+    run(&status_cases());
+}
+
+#[test]
+fn the_feature_surfaces_paint_the_same_pixels() {
+    run(&feature_cases());
+}
+
+#[test]
+fn the_identity_dialog_paints_the_same_pixels() {
+    run(&identity_cases());
+}
+
+#[test]
+fn the_machine_dialog_paints_the_same_pixels() {
+    run(&machine_cases());
+}
+
+#[test]
+fn the_machines_panel_paints_the_same_pixels() {
+    run(&machines_panel_cases());
+}
+
+#[test]
+fn the_restart_dialog_paints_the_same_pixels() {
+    run(&restart_cases());
+}
+
+#[test]
+fn the_commands_dialog_paints_the_same_pixels() {
+    run(&commands_cases());
+}
+
+#[test]
+fn the_feature_tab_paints_the_same_pixels() {
+    run(&feature_tab_cases());
+}
+
+#[test]
+fn ai_reviews_findings_paint_the_same_pixels() {
+    run(&findings_cases());
+}
+
+#[test]
+fn plan_reviews_suggestions_paint_the_same_pixels() {
+    run(&plan_review_cases());
+}
+
+#[test]
+fn the_doc_tab_paints_the_same_pixels() {
+    run(&doc_tab_cases());
+}
+
+#[test]
+fn the_doc_page_paints_the_same_pixels() {
+    run(&doc_page_cases());
+}
+
+#[test]
+fn code_reviews_views_paint_the_same_pixels() {
+    run(&review_view_cases());
+}
+
+#[test]
+fn verifys_check_cards_paint_the_same_pixels() {
+    run(&check_card_cases());
+}
+
+#[test]
+fn the_stats_panel_paints_the_same_pixels() {
+    run(&stats_cases());
+}
+
+#[test]
+fn criteria_strip_paints_the_same_pixels() {
+    run(&strip_cases());
+}
+
+#[test]
+fn the_shot_viewer_paints_the_same_pixels() {
+    run(&viewer_cases());
+}
+
+#[test]
+fn the_ship_sheet_with_a_message_paints_the_same_pixels() {
+    run(&ship_squash_cases());
+}
+
+#[test]
+fn the_chats_paint_the_same_pixels() {
+    run(&chat_cases());
 }
 
 /// Write `buffer` (`w` pixels wide) as `<dir>/<name>.ppm`, laid over a
@@ -1341,377 +1506,27 @@ fn dump(dir: &std::path::Path, name: &str, mut buffer: MemoryRenderBuffer, w: us
     let _ = std::fs::write(dir.join(format!("{name}.ppm")), out);
 }
 
-/// With `GERDR_DUMP_DIR` set, write the motion surfaces there as images
-/// to look at (both themes, scale 1 and 2). Otherwise nothing.
+/// With `GERDR_DUMP_DIR` set, write every case there as
+/// `{name}_{theme}_{scale}.ppm`; `GERDR_DUMP_ONLY=tab_discover` writes only
+/// the cases named so, as all of them take minutes and gigabytes.
 #[test]
-fn dump_overlays() {
+fn dump_cases() {
     let Some(dir) = std::env::var_os("GERDR_DUMP_DIR") else {
         return;
     };
     let dir = std::path::PathBuf::from(dir);
     let _ = std::fs::create_dir_all(&dir);
-    let painter = Painter::new();
-    for (theme, scale) in CASES {
-        let p = theme.palette();
-        let px = |v: i32| (v as f64 * scale).round() as usize;
-        let tag = format!("{}_{}", theme.name(), scale);
-        let help = help();
-        let pinned = painter.help_layout(&help, 800, true, scale);
-        let tip = tooltip();
-        let tip_w = painter.tooltip_width(&tip, 400, scale);
-        let menu = full_menu();
-        let (panel, _) = super::menu_layout(menu.anchor, &menu.rows, (2000, 2000).into());
-        let shadow = 2 * super::SHADOW;
-        let waiting = placeholder(false);
-        dump(
-            &dir,
-            &format!("menu_{tag}"),
-            painter.menu(&menu, scale, p),
-            px(panel.size.w + shadow),
-        );
-        dump(
-            &dir,
-            &format!("help_pinned_{tag}"),
-            painter.help_panel(&help, &pinned, None, scale, p),
-            px(pinned.size.w + shadow),
-        );
-        for (name, hover) in [("row", HelpHit::Row(0)), ("key", HelpHit::Key(2, 1))] {
-            dump(
-                &dir,
-                &format!("help_hover_{name}_{tag}"),
-                painter.help_panel(&help, &pinned, Some(hover), scale, p),
-                px(pinned.size.w + shadow),
-            );
-        }
-        dump(
-            &dir,
-            &format!("toast_{tag}"),
-            painter.toast(&toast(Some("Retry"), Level::Error), 360, true, scale, p),
-            px(360 + shadow),
-        );
-        dump(
-            &dir,
-            &format!("toast_info_{tag}"),
-            painter.toast(&toast(None, Level::Info), 360, false, scale, p),
-            px(360 + shadow),
-        );
-        dump(
-            &dir,
-            &format!("switcher_{tag}"),
-            painter.switcher(&switcher(), 640, scale, p),
-            px(640 + shadow),
-        );
-        for (name, bar) in [
-            ("pane_bar", pane_bar()),
-            ("pane_bar_web", pane_bar_web()),
-            ("pane_bar_waiting", pane_bar_waiting()),
-            ("pane_bar_unfocused", pane_bar_unfocused()),
-            ("pane_bar_chat", pane_bar_chat(Standing::Working)),
-            ("pane_bar_chat_yours", pane_bar_chat(Standing::Yours)),
-        ] {
-            dump(
-                &dir,
-                &format!("{name}_{tag}"),
-                painter.pane_bar(&bar, scale, p),
-                px(bar.rect.size.w),
-            );
-        }
-        dump(
-            &dir,
-            &format!("switcher_hint_{tag}"),
-            painter.switcher(
-                &SwitcherView {
-                    hint_hover: Some(1),
-                    ..switcher()
-                },
-                640,
-                scale,
-                p,
-            ),
-            px(640 + shadow),
-        );
-        let confirm = super::ConfirmView {
-            title: "Close \u{201c}claude\u{201d}?".into(),
-            body: "It is working: closing its pane stops it".into(),
-            go: "Close pane",
-            other: None,
-            selected: 1,
-            hover: None,
-            loses: true,
-        };
-        let confirm_w = super::confirm_layout((800, 600).into()).panel.size.w;
-        dump(
-            &dir,
-            &format!("confirm_{tag}"),
-            painter.confirm_dialog(&confirm, (800, 600).into(), scale, p),
-            px(confirm_w + shadow),
-        );
-        let finish = super::ConfirmView {
-            title: "Finish \u{201c}Bulk export\u{201d} without shipping?".into(),
-            body: "Nothing gets pushed or merged\nfeature/bulk-export and its worktree stay\n\
-                   api has uncommitted changes"
-                .into(),
-            go: "Finish",
-            other: None,
-            selected: 1,
-            hover: None,
-            loses: false,
-        };
-        dump(
-            &dir,
-            &format!("confirm_finish_{tag}"),
-            painter.confirm_dialog(&finish, (800, 600).into(), scale, p),
-            px(confirm_w + shadow),
-        );
-        let old_agents = super::ConfirmView {
-            title: "Close 6 old agent tabs?".into(),
-            body: "Their agents are done; closing the tabs ends their sessions:\n\
-                   claude \u{b7} Discover\nclaude \u{b7} Plan\nclaude \u{b7} Plan review\n\
-                   codex \u{b7} Build\nand 2 more"
-                .into(),
-            go: "Close tabs",
-            other: None,
-            selected: 1,
-            hover: None,
-            loses: true,
-        };
-        dump(
-            &dir,
-            &format!("confirm_old_agents_{tag}"),
-            painter.confirm_dialog(&old_agents, (800, 600).into(), scale, p),
-            px(confirm_w + shadow),
-        );
-        // A third, plain button between Cancel and the one doing it.
-        let fix_agent = super::ConfirmView {
-            title: "Fix with a fresh agent?".into(),
-            body: "The Build agent is at context 162k / 1M, past the 150k set for fixes: a fresh one starts clean"
-                .into(),
-            go: "Fresh agent",
-            other: Some("Keep this agent"),
-            selected: 2,
-            hover: None,
-            loses: false,
-        };
-        dump(
-            &dir,
-            &format!("confirm_fix_agent_{tag}"),
-            painter.confirm_dialog(&fix_agent, (800, 600).into(), scale, p),
-            px(confirm_w + shadow),
-        );
-        let row = |path: &str, files, link, clash| super::CheckoutRow {
-            path: path.into(),
-            files,
-            link,
-            clash,
-        };
-        for (name, rows, can_bring) in [
-            (
-                "checkout",
-                vec![
-                    row("dev/measure_optimize_detail.py", 1, false, false),
-                    row("dev/measure_optimize_tree.py", 1, false, false),
-                    row("app/services/new/", 3, false, false),
-                    row("venv", 1, true, false),
-                ],
-                true,
-            ),
-            (
-                "checkout_clash",
-                vec![
-                    row("dev/measure.py", 1, false, false),
-                    row("venv", 1, true, true),
-                ],
-                true,
-            ),
-        ] {
-            let view = super::CheckoutView {
-                branch: "feature/optimization-performance".into(),
-                main: "services-api".into(),
-                worktree: "services-api-perf".into(),
-                rows,
-                can_bring,
-                selected: if can_bring { 2 } else { 1 },
-                hover: None,
-            };
-            let w = super::checkout_layout((800, 600).into(), view.rows.len())
-                .panel
-                .size
-                .w;
-            dump(
-                &dir,
-                &format!("{name}_{tag}"),
-                painter.checkout_dialog(&view, (800, 600).into(), scale, p),
-                px(w + shadow),
-            );
-        }
-        let quit_w = super::quit_layout((800, 600).into(), quit().rows.len(), false)
-            .panel
-            .size
-            .w;
-        dump(
-            &dir,
-            &format!("quit_{tag}"),
-            painter.quit_dialog(&quit(), (800, 600).into(), scale, p),
-            px(quit_w + shadow),
-        );
-        dump(
-            &dir,
-            &format!("tooltip_{tag}"),
-            painter.tooltip(&tip, tip_w, scale, p),
-            px(tip_w + shadow),
-        );
-        dump(
-            &dir,
-            &format!("placeholder_{tag}"),
-            painter.placeholder(&waiting, None, scale, p),
-            px(waiting.rect.size.w),
-        );
-        dump(
-            &dir,
-            &format!("placeholder_late_{tag}"),
-            painter.placeholder(&placeholder(true), Some(PlaceholderButton::Retry), scale, p),
-            px(waiting.rect.size.w),
-        );
-        let inbox_size = (1200, 760).into();
-        let inbox_panel = super::inbox_layout(&inbox(), inbox_size).panel;
-        dump(
-            &dir,
-            &format!("inbox_{tag}"),
-            painter.inbox(&inbox(), inbox_size, scale, p),
-            px(inbox_panel.size.w + shadow),
-        );
-        // Its first workspace with a blocked agent and errors of its
-        // services: both pills on its header.
-        let mut erring = workspaces();
-        erring[0].errors = 3;
-        dump(
-            &dir,
-            &format!("sidebar_agents_{tag}"),
-            painter.sidebar_view(
-                &SidebarView {
-                    workspaces: erring,
-                    agents: many_agents(),
-                    active: Some(0),
-                    project: Some("aft".into()),
-                    header_lit: false,
-                    features: Vec::new(),
-                    state: SidebarState::default(),
-                },
-                (260, 520).into(),
-                scale,
-                p,
-            ),
-            px(260),
-        );
-        // A header under the pointer, on its git marks: lit, as they open
-        // the repositories panel.
-        dump(
-            &dir,
-            &format!("sidebar_git_marks_{tag}"),
-            painter.sidebar_view(
-                &SidebarView {
-                    workspaces: workspaces(),
-                    agents: many_agents(),
-                    active: Some(0),
-                    project: Some("aft".into()),
-                    header_lit: false,
-                    features: Vec::new(),
-                    state: SidebarState {
-                        rows: vec![RowState {
-                            hover: 16,
-                            git: true,
-                            ..RowState::default()
-                        }],
-                        ..SidebarState::default()
-                    },
-                },
-                (260, 520).into(),
-                scale,
-                p,
-            ),
-            px(260),
-        );
-        // A header under the pointer, on its agent button.
-        let hovered = RowState {
-            hover: 16,
-            agent: true,
-            ..RowState::default()
-        };
-        dump(
-            &dir,
-            &format!("sidebar_hover_{tag}"),
-            painter.sidebar_view(
-                &SidebarView {
-                    workspaces: workspaces(),
-                    agents: many_agents(),
-                    active: Some(0),
-                    project: Some("aft".into()),
-                    header_lit: false,
-                    features: Vec::new(),
-                    state: SidebarState {
-                        rows: vec![hovered],
-                        ..SidebarState::default()
-                    },
-                },
-                (260, 520).into(),
-                scale,
-                p,
-            ),
-            px(260),
-        );
-        // The same, its AI button's strip of agents open, one lit.
-        let mut picking = workspaces();
-        picking[0].picks = vec![
-            crate::agents::icons::AgentIcon::Claude,
-            crate::agents::icons::AgentIcon::Codex,
-            crate::agents::icons::AgentIcon::Cursor,
-            crate::agents::icons::AgentIcon::OpenCode,
-        ];
-        // An errors pill and a worktree count it must leave in sight.
-        picking[0].errors = 1;
-        if let Some(git) = picking[0].git.as_mut().map(std::sync::Arc::make_mut) {
-            git.worktrees = vec![crate::git::Worktree::default(); 2];
-        }
-        dump(
-            &dir,
-            &format!("sidebar_agent_strip_{tag}"),
-            painter.sidebar_view(
-                &SidebarView {
-                    workspaces: picking,
-                    agents: many_agents(),
-                    active: Some(0),
-                    project: Some("aft".into()),
-                    header_lit: false,
-                    features: Vec::new(),
-                    state: SidebarState {
-                        rows: vec![RowState {
-                            pick: Some(1),
-                            agent: false,
-                            ..hovered
-                        }],
-                        ..SidebarState::default()
-                    },
-                },
-                (260, 520).into(),
-                scale,
-                p,
-            ),
-            px(260),
-        );
-        let strip_h = super::tab_strip_height(super::Density::Comfortable);
-        dump(
-            &dir,
-            &format!("tab_strip_{tag}"),
-            painter.tab_strip_view(&strip_view(), theme, (900, strip_h).into(), scale),
-            px(900),
-        );
-        dump(
-            &dir,
-            &format!("spinner_{tag}"),
-            painter.spinner(5, scale, p),
-            px(super::SPINNER_SIZE),
-        );
-    }
+    let only = std::env::var("GERDR_DUMP_ONLY").ok();
+    let cases: Vec<Case> = (GROUPS.iter().flat_map(|group| group()))
+        .filter(|case| only.as_deref().is_none_or(|o| case.name.starts_with(o)))
+        .collect();
+    fan_out(cases.len() * CASES.len(), |painter, i| {
+        let case = &cases[i / CASES.len()];
+        let (theme, scale) = CASES[i % CASES.len()];
+        let (buffer, w) = (case.paint)(painter, theme, scale);
+        let name = format!("{}_{}_{scale}", case.name, theme.name());
+        dump(&dir, &name, buffer, w);
+    });
 }
 
 /// A footer and its tasks panel with a task of each kind.
@@ -1841,146 +1656,7 @@ fn pinned_strip_view() -> TabStripView {
     TabStripView::plain(tabs, 0, false, ThemeMode::System)
 }
 
-fn paint_pinned(painter: &Painter, theme: Theme, scale: f64) -> Vec<u64> {
-    let strip = (900, super::tab_strip_height(super::Density::Comfortable)).into();
-    vec![hash(painter.tab_strip_view(
-        &pinned_strip_view(),
-        theme,
-        strip,
-        scale,
-    ))]
-}
-
-const PINNED: [&str; 1] = ["pinned_tab_strip"];
-
-/// The recorded hashes of `PINNED`, per case in `CASES`.
-const GOLDEN_PINNED: [[u64; 1]; 4] = [
-    // Dark at 1
-    [
-        0x69dc9d6154305a1b, // pinned_tab_strip
-    ],
-    // Dark at 2
-    [
-        0xf482454f83ae5fef, // pinned_tab_strip
-    ],
-    // Light at 1
-    [
-        0x628549233c4dcc9d, // pinned_tab_strip
-    ],
-    // Light at 2
-    [
-        0x776a8fad1bfde131, // pinned_tab_strip
-    ],
-];
-
-#[test]
-fn a_pinned_tab_paints_the_same_pixels() {
-    let golden: Vec<&[u64]> = GOLDEN_PINNED.iter().map(|row| row.as_slice()).collect();
-    check(&PINNED, &golden, paint_pinned);
-}
-
-/// With `GERDR_DUMP_DIR` set, write the tab strip with a pinned tab there.
-#[test]
-fn dump_pinned() {
-    let Some(dir) = std::env::var_os("GERDR_DUMP_DIR") else {
-        return;
-    };
-    let dir = std::path::PathBuf::from(dir);
-    let _ = std::fs::create_dir_all(&dir);
-    let painter = Painter::new();
-    for (theme, scale) in CASES {
-        let strip = (900, super::tab_strip_height(super::Density::Comfortable)).into();
-        dump(
-            &dir,
-            &format!("pinned_tab_strip_{}_{}", theme.name(), scale),
-            painter.tab_strip_view(&pinned_strip_view(), theme, strip, scale),
-            (900.0 * scale).round() as usize,
-        );
-    }
-}
-
 const STATUS_OUTPUT: (i32, i32) = (1200, 700);
-
-fn paint_status(painter: &Painter, theme: Theme, scale: f64) -> Vec<u64> {
-    let p = theme.palette();
-    let footer = super::status_bar_height(super::Density::Comfortable);
-    vec![
-        hash(painter.footer(&status_footer(), (STATUS_OUTPUT.0, footer).into(), scale, p)),
-        hash(painter.tasks_panel(&status_panel(), STATUS_OUTPUT.into(), footer, scale, p)),
-        hash(painter.tasks_panel(&phones_panel(), STATUS_OUTPUT.into(), footer, scale, p)),
-    ]
-}
-
-const STATUS: [&str; 3] = ["footer", "tasks_panel", "phones_panel"];
-
-/// The recorded hashes of `STATUS`, per case in `CASES`.
-const GOLDEN_STATUS: [[u64; 3]; 4] = [
-    // Dark at 1
-    [
-        0x33f5e05932bec658, // footer
-        0x90f06ed0852e8cbe, // tasks_panel
-        0x5cee2cc62bc6f3f2, // phones_panel
-    ],
-    // Dark at 2
-    [
-        0x38b1356d5bdcd8f2, // footer
-        0x053a8bd8364d3a4b, // tasks_panel
-        0x807341bd1ff3754a, // phones_panel
-    ],
-    // Light at 1
-    [
-        0x84424361de632fa6, // footer
-        0x113e38da6baad37a, // tasks_panel
-        0x58e8a72699165964, // phones_panel
-    ],
-    // Light at 2
-    [
-        0x6e74eb6528fe780b, // footer
-        0x5be36587fdbb0456, // tasks_panel
-        0x37c7c998a78ade68, // phones_panel
-    ],
-];
-
-#[test]
-fn the_footer_paints_the_same_pixels() {
-    let golden: Vec<&[u64]> = GOLDEN_STATUS.iter().map(|row| row.as_slice()).collect();
-    check(&STATUS, &golden, paint_status);
-}
-
-/// With `GERDR_DUMP_DIR` set, write the footer and the tasks panel there.
-#[test]
-fn dump_status() {
-    let Some(dir) = std::env::var_os("GERDR_DUMP_DIR") else {
-        return;
-    };
-    let dir = std::path::PathBuf::from(dir);
-    let _ = std::fs::create_dir_all(&dir);
-    let painter = Painter::new();
-    let footer = super::status_bar_height(super::Density::Comfortable);
-    for (theme, scale) in CASES {
-        let p = theme.palette();
-        let px = |v: i32| (v as f64 * scale).round() as usize;
-        let tag = format!("{}_{}", theme.name(), scale);
-        dump(
-            &dir,
-            &format!("footer_{tag}"),
-            painter.footer(&status_footer(), (STATUS_OUTPUT.0, footer).into(), scale, p),
-            px(STATUS_OUTPUT.0),
-        );
-        for (name, view) in [
-            ("tasks_panel", status_panel()),
-            ("phones_panel", phones_panel()),
-        ] {
-            let panel = super::tasks_layout(&view, STATUS_OUTPUT.into(), footer).panel;
-            dump(
-                &dir,
-                &format!("{name}_{tag}"),
-                painter.tasks_panel(&view, STATUS_OUTPUT.into(), footer, scale, p),
-                px(panel.size.w + 2 * super::SHADOW),
-            );
-        }
-    }
-}
 
 /// The new feature dialog over three repositories, the second unticked,
 /// and a linked project's one, the keyboard on the title.
@@ -2279,162 +1955,6 @@ const FEATURE_OUTPUT: (i32, i32) = (870, 720);
 /// read in.
 const SIDEBAR_W: i32 = super::SIDEBAR_WIDTH;
 
-fn paint_features(painter: &Painter, theme: Theme, scale: f64) -> Vec<u64> {
-    let p = theme.palette();
-    let size = FEATURE_OUTPUT.into();
-    vec![
-        hash(painter.new_feature_dialog(&new_feature(), size, scale, p)),
-        hash(painter.new_feature_dialog(&new_feature_bases(), size, scale, p)),
-        hash(painter.sidebar_view(&features_sidebar(), (SIDEBAR_W, 520).into(), scale, p)),
-        hash(painter.sidebar_view(
-            &feature_workspace_sidebar(),
-            (SIDEBAR_W, 520).into(),
-            scale,
-            p,
-        )),
-        hash(painter.sidebar_view(&needs_you_sidebar(), (SIDEBAR_W, 520).into(), scale, p)),
-        hash(painter.sidebar_view(&no_features_sidebar(), (SIDEBAR_W, 520).into(), scale, p)),
-        hash(painter.new_feature_dialog(&new_review(), size, scale, p)),
-        hash(painter.new_feature_dialog(&new_review_pulls(), size, scale, p)),
-    ]
-}
-
-const FEATURES: [&str; 8] = [
-    "new_feature",
-    "new_feature_bases",
-    "sidebar_features",
-    "sidebar_feature_workspace",
-    "sidebar_needs_you",
-    "sidebar_no_features",
-    "new_review",
-    "new_review_pulls",
-];
-
-/// The recorded hashes of `FEATURES`, per case in `CASES`.
-const GOLDEN_FEATURES: [[u64; 8]; 4] = [
-    // Dark at 1
-    [
-        0x9692ce9a85f8e589, // new_feature
-        0x6715d713a5c98b6e, // new_feature_bases
-        0x0b6a46bbcdcce91e, // sidebar_features
-        0x8b774840526562fb, // sidebar_feature_workspace
-        0x7ebf2b7305ef1e4d, // sidebar_needs_you
-        0x4f6d2eef4e211ffa, // sidebar_no_features
-        0x5fed715d8613d5cd, // new_review
-        0x59e5bb70294102da, // new_review_pulls
-    ],
-    // Dark at 2
-    [
-        0x6956e487a7ff0ca8, // new_feature
-        0xee82a764672d97e0, // new_feature_bases
-        0x943fd9f0677017fb, // sidebar_features
-        0x067c7417ffa1f415, // sidebar_feature_workspace
-        0xda51fb9b77bbd23c, // sidebar_needs_you
-        0xb65fa46d6c6f6a35, // sidebar_no_features
-        0x2785b49aeee3d686, // new_review
-        0x0ef33753f4289b15, // new_review_pulls
-    ],
-    // Light at 1
-    [
-        0xbc006152b9c2e6b5, // new_feature
-        0x4c53b65ad1f57c15, // new_feature_bases
-        0xbb6eb6babd58cb06, // sidebar_features
-        0x774b2806fe493025, // sidebar_feature_workspace
-        0xbbf93f1afaa0bf8c, // sidebar_needs_you
-        0x91fd2bb7ab1b1020, // sidebar_no_features
-        0x1088e5b1e3047420, // new_review
-        0x131be4e70520445a, // new_review_pulls
-    ],
-    // Light at 2
-    [
-        0x7051a93823eaa6b3, // new_feature
-        0xae890c1c909de326, // new_feature_bases
-        0x489ae7a6ea3ff6f4, // sidebar_features
-        0x7eec5630db219f44, // sidebar_feature_workspace
-        0xdf473943fddc1570, // sidebar_needs_you
-        0x493275c342a24108, // sidebar_no_features
-        0x5e9fc7099c68a2ed, // new_review
-        0xfc15be0c278b67c4, // new_review_pulls
-    ],
-];
-
-#[test]
-fn the_feature_surfaces_paint_the_same_pixels() {
-    let golden: Vec<&[u64]> = GOLDEN_FEATURES.iter().map(|row| row.as_slice()).collect();
-    check(&FEATURES, &golden, paint_features);
-}
-
-/// With `GERDR_DUMP_DIR` set, write the feature surfaces there.
-#[test]
-fn dump_features() {
-    let Some(dir) = std::env::var_os("GERDR_DUMP_DIR") else {
-        return;
-    };
-    let dir = std::path::PathBuf::from(dir);
-    let _ = std::fs::create_dir_all(&dir);
-    let painter = Painter::new();
-    let size = FEATURE_OUTPUT.into();
-    let shadow = 2 * super::SHADOW;
-    for (theme, scale) in CASES {
-        let p = theme.palette();
-        let px = |v: i32| (v as f64 * scale).round() as usize;
-        let tag = format!("{}_{}", theme.name(), scale);
-        let dialog = super::new_feature_layout(size, 3, false, &[]).panel;
-        dump(
-            &dir,
-            &format!("new_feature_{tag}"),
-            painter.new_feature_dialog(&new_feature(), size, scale, p),
-            px(dialog.size.w + shadow),
-        );
-        dump(
-            &dir,
-            &format!("new_feature_bases_{tag}"),
-            painter.new_feature_dialog(&new_feature_bases(), size, scale, p),
-            px(dialog.size.w + shadow),
-        );
-        for (name, view) in [
-            ("new_review", new_review()),
-            ("new_review_pulls", new_review_pulls()),
-        ] {
-            dump(
-                &dir,
-                &format!("{name}_{tag}"),
-                painter.new_feature_dialog(&view, size, scale, p),
-                px(dialog.size.w + shadow),
-            );
-        }
-        dump(
-            &dir,
-            &format!("sidebar_features_{tag}"),
-            painter.sidebar_view(&features_sidebar(), (SIDEBAR_W, 520).into(), scale, p),
-            px(SIDEBAR_W),
-        );
-        dump(
-            &dir,
-            &format!("sidebar_no_features_{tag}"),
-            painter.sidebar_view(&no_features_sidebar(), (SIDEBAR_W, 520).into(), scale, p),
-            px(SIDEBAR_W),
-        );
-        dump(
-            &dir,
-            &format!("sidebar_feature_workspace_{tag}"),
-            painter.sidebar_view(
-                &feature_workspace_sidebar(),
-                (SIDEBAR_W, 520).into(),
-                scale,
-                p,
-            ),
-            px(SIDEBAR_W),
-        );
-        dump(
-            &dir,
-            &format!("sidebar_needs_you_{tag}"),
-            painter.sidebar_view(&needs_you_sidebar(), (SIDEBAR_W, 520).into(), scale, p),
-            px(SIDEBAR_W),
-        );
-    }
-}
-
 /// The git identity dialog: filled from the GitHub account, the pointer
 /// on Save and retry; else (`error`) a bad email said, the keyboard on
 /// the scope, kept for the failed repository only.
@@ -2465,123 +1985,6 @@ fn identity(error: bool) -> super::IdentityView {
 }
 
 const IDENTITY_OUTPUT: (i32, i32) = (870, 720);
-
-fn paint_identity(painter: &Painter, theme: Theme, scale: f64) -> Vec<u64> {
-    let p = theme.palette();
-    let size = IDENTITY_OUTPUT.into();
-    vec![
-        hash(painter.identity_dialog(&identity(false), size, scale, p)),
-        hash(painter.identity_dialog(&identity(true), size, scale, p)),
-    ]
-}
-
-const IDENTITY: [&str; 2] = ["identity", "identity_error"];
-
-/// The recorded hashes of `IDENTITY`, per case in `CASES`.
-const GOLDEN_IDENTITY: [[u64; 2]; 4] = [
-    // Dark at 1
-    [
-        0x66ed7039660e086e, // identity
-        0xd70c282d357e4e57, // identity_error
-    ],
-    // Dark at 2
-    [
-        0x8ae8b2c08d3bffa7, // identity
-        0xcc408c57e1e69d0a, // identity_error
-    ],
-    // Light at 1
-    [
-        0x78bb1cfef6b30521, // identity
-        0xafa09a2a69722e62, // identity_error
-    ],
-    // Light at 2
-    [
-        0x6ef5362f4d308ce6, // identity
-        0x82ad02872b871b07, // identity_error
-    ],
-];
-
-#[test]
-fn the_identity_dialog_paints_the_same_pixels() {
-    let golden: Vec<&[u64]> = GOLDEN_IDENTITY.iter().map(|row| row.as_slice()).collect();
-    check(&IDENTITY, &golden, paint_identity);
-}
-
-/// With `GERDR_DUMP_DIR` set, write the identity dialog there.
-#[test]
-fn dump_identity() {
-    let Some(dir) = std::env::var_os("GERDR_DUMP_DIR") else {
-        return;
-    };
-    let dir = std::path::PathBuf::from(dir);
-    let _ = std::fs::create_dir_all(&dir);
-    let painter = Painter::new();
-    let size = IDENTITY_OUTPUT.into();
-    for (theme, scale) in CASES {
-        let p = theme.palette();
-        let px = |v: i32| (v as f64 * scale).round() as usize;
-        let tag = format!("{}_{}", theme.name(), scale);
-        for (name, error) in [("identity", false), ("identity_error", true)] {
-            let panel = super::identity_layout(size, error).panel;
-            dump(
-                &dir,
-                &format!("{name}_{tag}"),
-                painter.identity_dialog(&identity(error), size, scale, p),
-                px(panel.size.w + 2 * super::SHADOW),
-            );
-        }
-    }
-}
-
-/// With `GERDR_DUMP_DIR` set, write the project menu there: as in the
-/// golden surfaces, and with the selected project's id being changed.
-#[test]
-fn dump_project_menu() {
-    let Some(dir) = std::env::var_os("GERDR_DUMP_DIR") else {
-        return;
-    };
-    let dir = std::path::PathBuf::from(dir);
-    let _ = std::fs::create_dir_all(&dir);
-    let painter = Painter::new();
-    let size = (800, 600).into();
-    let mut changing = project_menu();
-    if let Some(MenuEntry::Project { renaming, .. }) = changing.entries.get_mut(3) {
-        *renaming = Some(crate::ui::text_field::TextField::from("gerdr-app").line());
-    }
-    changing.hints = vec![
-        ("Enter".into(), "change id".into()),
-        ("Esc".into(), "cancel".into()),
-    ];
-    // A repository in the folder field: where to clone it, not what it
-    // opens as.
-    let mut cloning = form();
-    if let Some(f) = cloning.form.as_mut() {
-        f.folder = "o/dev-setup".into();
-        f.into = Some("~/Work".into());
-        f.focus = FormField::Into;
-        f.suggestions.clear();
-        f.suggestion = None;
-        f.error = Some((FormField::Into, "~/Work/dev-setup is there already.".into()));
-    }
-    for (theme, scale) in CASES {
-        let p = theme.palette();
-        let px = |v: i32| (v as f64 * scale).round() as usize;
-        let tag = format!("{}_{}", theme.name(), scale);
-        for (name, view) in [
-            ("project_menu", project_menu()),
-            ("project_menu_id", changing.clone()),
-            ("project_menu_clone", cloning.clone()),
-        ] {
-            let width = super::project_menu_layout(&view, size).panel.size.w + 2 * super::SHADOW;
-            dump(
-                &dir,
-                &format!("{name}_{tag}"),
-                painter.project_menu(&view, size, scale, p),
-                px(width),
-            );
-        }
-    }
-}
 
 // ------------------------------------------------------- connect a machine
 
@@ -2634,77 +2037,6 @@ fn machine(case: usize) -> super::MachineView {
         busy: case == 1,
         hover: (case == 0).then_some(super::MachineHit::Button(1)),
         keys,
-    }
-}
-
-const MACHINE: [&str; 3] = ["machine", "machine_connecting", "machine_failed"];
-
-fn paint_machine(painter: &Painter, theme: Theme, scale: f64) -> Vec<u64> {
-    let p = theme.palette();
-    let size = IDENTITY_OUTPUT.into();
-    (0..MACHINE.len())
-        .map(|case| hash(painter.machine_dialog(&machine(case), size, scale, p)))
-        .collect()
-}
-
-/// The recorded hashes of `MACHINE`, per case in `CASES`.
-const GOLDEN_MACHINE: [[u64; 3]; 4] = [
-    // Dark at 1
-    [
-        0x57d4ee0d9167bfe5, // machine
-        0xe33b4450878421fe, // machine_connecting
-        0xa048f23b72101f43, // machine_failed
-    ],
-    // Dark at 2
-    [
-        0x9fc228ef547aeef7, // machine
-        0x8b9925e3757680a9, // machine_connecting
-        0xd26bfde4dce393ff, // machine_failed
-    ],
-    // Light at 1
-    [
-        0x06a0197da4e50024, // machine
-        0x5040c9498ae350d1, // machine_connecting
-        0xd5be23c620e31865, // machine_failed
-    ],
-    // Light at 2
-    [
-        0xb606aa78a50d9de0, // machine
-        0xa3c9c9f1b9aa03e4, // machine_connecting
-        0x8126f0146a8d70d0, // machine_failed
-    ],
-];
-
-#[test]
-fn the_machine_dialog_paints_the_same_pixels() {
-    let golden: Vec<&[u64]> = GOLDEN_MACHINE.iter().map(|row| row.as_slice()).collect();
-    check(&MACHINE, &golden, paint_machine);
-}
-
-/// With `GERDR_DUMP_DIR` set, write the dialog connecting a machine there.
-#[test]
-fn dump_machine() {
-    let Some(dir) = std::env::var_os("GERDR_DUMP_DIR") else {
-        return;
-    };
-    let dir = std::path::PathBuf::from(dir);
-    let _ = std::fs::create_dir_all(&dir);
-    let painter = Painter::new();
-    let size = IDENTITY_OUTPUT.into();
-    for (theme, scale) in CASES {
-        let p = theme.palette();
-        let px = |v: i32| (v as f64 * scale).round() as usize;
-        let tag = format!("{}_{}", theme.name(), scale);
-        for (case, name) in MACHINE.iter().enumerate() {
-            let view = machine(case);
-            let panel = super::machine_layout(&view, size).panel;
-            dump(
-                &dir,
-                &format!("{name}_{tag}"),
-                painter.machine_dialog(&view, size, scale, p),
-                px(panel.size.w + 2 * super::SHADOW),
-            );
-        }
     }
 }
 
@@ -2897,19 +2229,6 @@ fn machines_panel(case: usize) -> super::MachinesPanelView {
     }
 }
 
-const MACHINES_PANEL: [&str; 10] = [
-    "machines_connected",
-    "machines_failed",
-    "machines_add",
-    "machines_armed",
-    "machines_edit",
-    "machines_edit_trying",
-    "machines_edit_failed",
-    "machines_edit_addresses",
-    "machines_same_machine",
-    "machines_placement",
-];
-
 /// The Placement page: the open project's stages, the second focused, the
 /// pointer over the first's button.
 fn machines_placement() -> super::MachinesPanelView {
@@ -2967,106 +2286,6 @@ fn machines_case(case: usize) -> super::MachinesPanelView {
     }
 }
 
-fn paint_machines_panel(painter: &Painter, theme: Theme, scale: f64) -> Vec<u64> {
-    let p = theme.palette();
-    let size = IDENTITY_OUTPUT.into();
-    (0..MACHINES_PANEL.len())
-        .map(|case| hash(painter.machines_panel(&machines_case(case), size, scale, p)))
-        .collect()
-}
-
-/// The recorded hashes of `MACHINES_PANEL`, per case in `CASES`.
-const GOLDEN_MACHINES_PANEL: [[u64; 10]; 4] = [
-    // Dark at 1
-    [
-        0xd2c1e8fc4b71df11, // machines_connected
-        0x0920e121470732fb, // machines_failed
-        0xa1653e4247588191, // machines_add
-        0x4fa5080c59f77865, // machines_armed
-        0x47e461117bd3bd93, // machines_edit
-        0x1452d0e2fdc70617, // machines_edit_trying
-        0x2387b80acb09efb0, // machines_edit_failed
-        0xffe46a0c8e055860, // machines_edit_addresses
-        0xaf09c8ce8bd95c1e, // machines_same_machine
-        0xa2d4fe07a98f5057, // machines_placement
-    ],
-    // Dark at 2
-    [
-        0xe3649a9c3eab5caa, // machines_connected
-        0x67f36bbe8435743a, // machines_failed
-        0x82a37c986e4beeb4, // machines_add
-        0x5670f9fbaa4690fe, // machines_armed
-        0xb0f018e218789b40, // machines_edit
-        0x6d870c0326a0b637, // machines_edit_trying
-        0x5e948d62a46fb64b, // machines_edit_failed
-        0x6ae9ed2892b7482b, // machines_edit_addresses
-        0x9e3485b612d4b0c2, // machines_same_machine
-        0xb8eae5c6ba8119a5, // machines_placement
-    ],
-    // Light at 1
-    [
-        0x0bb8eb61bff96710, // machines_connected
-        0x060f30ab83bdbfd3, // machines_failed
-        0x875a2f388dea3bee, // machines_add
-        0xeee43058ca9c5ba3, // machines_armed
-        0xe0a457103e9ea811, // machines_edit
-        0x6e73d762d64f7191, // machines_edit_trying
-        0x8622acbaa384a57e, // machines_edit_failed
-        0x7cf39bcbbcf1c0b2, // machines_edit_addresses
-        0xc2d4b746355a474f, // machines_same_machine
-        0x393dbfdd40ad5829, // machines_placement
-    ],
-    // Light at 2
-    [
-        0x7e50298e617e3e79, // machines_connected
-        0xa1d59246dfe534f8, // machines_failed
-        0x3b1287d6adfe64af, // machines_add
-        0xce0c191794c850f3, // machines_armed
-        0x37b47e8347a04c53, // machines_edit
-        0x0694dd6746425814, // machines_edit_trying
-        0x428d7930bf9fbddb, // machines_edit_failed
-        0x7a926d591e9905ba, // machines_edit_addresses
-        0xce6fd0642babaa03, // machines_same_machine
-        0x55856f6fa4090cd8, // machines_placement
-    ],
-];
-
-#[test]
-fn the_machines_panel_paints_the_same_pixels() {
-    let golden: Vec<&[u64]> = GOLDEN_MACHINES_PANEL
-        .iter()
-        .map(|row| row.as_slice())
-        .collect();
-    check(&MACHINES_PANEL, &golden, paint_machines_panel);
-}
-
-/// With `GERDR_DUMP_DIR` set, write the machines panel there.
-#[test]
-fn dump_machines_panel() {
-    let Some(dir) = std::env::var_os("GERDR_DUMP_DIR") else {
-        return;
-    };
-    let dir = std::path::PathBuf::from(dir);
-    let _ = std::fs::create_dir_all(&dir);
-    let painter = Painter::new();
-    let size = IDENTITY_OUTPUT.into();
-    for (theme, scale) in CASES {
-        let p = theme.palette();
-        let px = |v: i32| (v as f64 * scale).round() as usize;
-        let tag = format!("{}_{}", theme.name(), scale);
-        for (case, name) in MACHINES_PANEL.iter().enumerate() {
-            let view = machines_case(case);
-            let panel = super::machines_layout(&view, size).panel;
-            dump(
-                &dir,
-                &format!("{name}_{tag}"),
-                painter.machines_panel(&view, size, scale, p),
-                px(panel.size.w + 2 * super::SHADOW),
-            );
-        }
-    }
-}
-
 // ------------------------------------------------------- restart dialog
 
 /// The restart dialog: a workspace's commands, one exited and one unchecked,
@@ -3119,75 +2338,6 @@ fn restart(sandbox: bool) -> super::RestartView {
 
 /// What the restart dialog is painted on.
 const RESTART_OUTPUT: (i32, i32) = (1280, 720);
-
-fn paint_restart(painter: &Painter, theme: Theme, scale: f64) -> Vec<u64> {
-    let p = theme.palette();
-    let size = RESTART_OUTPUT.into();
-    vec![
-        hash(painter.restart_dialog(&restart(false), size, scale, p)),
-        hash(painter.restart_dialog(&restart(true), size, scale, p)),
-    ]
-}
-
-/// The surfaces `paint_restart` hashes, in order.
-const RESTART: [&str; 2] = ["restart", "restart_sandbox"];
-
-/// The recorded hashes of `RESTART`, per case in `CASES`.
-const GOLDEN_RESTART: [[u64; 2]; 4] = [
-    // Dark at 1
-    [
-        0xa63057d5848117ec, // restart
-        0xa74d8ba5cb53e20c, // restart_sandbox
-    ],
-    // Dark at 2
-    [
-        0x68d6670003a64230, // restart
-        0xfb62a3dc040a7c32, // restart_sandbox
-    ],
-    // Light at 1
-    [
-        0x250951f4e62b011c, // restart
-        0x64306513fa80a77d, // restart_sandbox
-    ],
-    // Light at 2
-    [
-        0x4c437cf00a305c62, // restart
-        0x2dd4fbb35b173ee8, // restart_sandbox
-    ],
-];
-
-#[test]
-fn the_restart_dialog_paints_the_same_pixels() {
-    let golden: Vec<&[u64]> = GOLDEN_RESTART.iter().map(|row| row.as_slice()).collect();
-    check(&RESTART, &golden, paint_restart);
-}
-
-/// With `GERDR_DUMP_DIR` set, write the restart dialog there.
-#[test]
-fn dump_restart() {
-    let Some(dir) = std::env::var_os("GERDR_DUMP_DIR") else {
-        return;
-    };
-    let dir = std::path::PathBuf::from(dir);
-    let _ = std::fs::create_dir_all(&dir);
-    let painter = Painter::new();
-    let size = RESTART_OUTPUT.into();
-    for (theme, scale) in CASES {
-        let p = theme.palette();
-        let px = |v: i32| (v as f64 * scale).round() as usize;
-        let tag = format!("{}_{}", theme.name(), scale);
-        for (name, sandbox) in [("restart", false), ("restart_sandbox", true)] {
-            let view = restart(sandbox);
-            let panel = super::restart_layout(size, view.rows.len(), view.action).panel;
-            dump(
-                &dir,
-                &format!("{name}_{tag}"),
-                painter.restart_dialog(&view, size, scale, p),
-                px(panel.size.w + 2 * super::SHADOW),
-            );
-        }
-    }
-}
 
 // ------------------------------------------------------- project commands
 
@@ -3327,115 +2477,12 @@ fn commands_output(case: usize) -> (i32, i32) {
     }
 }
 
-fn paint_commands(painter: &Painter, theme: Theme, scale: f64) -> Vec<u64> {
-    let p = theme.palette();
-    (0..COMMANDS.len())
-        .map(|case| {
-            let size = commands_output(case).into();
-            hash(painter.commands_dialog(&commands(case), size, scale, p))
-        })
-        .collect()
-}
-
-const COMMANDS: [&str; 8] = [
-    "commands",
-    "commands_setup",
-    "commands_stale",
-    "commands_low",
-    "commands_run",
-    "commands_feature",
-    "commands_pages",
-    "commands_network",
-];
-
-/// The recorded hashes of `COMMANDS`, per case in `CASES`.
-const GOLDEN_COMMANDS: [[u64; 8]; 4] = [
-    // Dark at 1
-    [
-        0xefa5667aa340fbd1, // commands
-        0x9b5d1ea82406943a, // commands_setup
-        0xc5757aa1ec07cff5, // commands_stale
-        0x2828bc28ed3b83bb, // commands_low
-        0x8d4a1245bf79f2c3, // commands_run
-        0xe9062521c9f49116, // commands_feature
-        0xd0bfa2ebef6b9cb4, // commands_pages
-        0x9b3415a7d00660ea, // commands_network
-    ],
-    // Dark at 2
-    [
-        0x65dcc091f5d5c600, // commands
-        0x81531f49e24ce253, // commands_setup
-        0xdcf500af4cde9edc, // commands_stale
-        0x6a9c1c55a7314b39, // commands_low
-        0x2d2d208513bb6961, // commands_run
-        0xc8c6f60632aeb8de, // commands_feature
-        0x93187e4f6540be34, // commands_pages
-        0x0a2735b70f20363c, // commands_network
-    ],
-    // Light at 1
-    [
-        0x3e664be644696b9b, // commands
-        0xa713e8c59cbcf84a, // commands_setup
-        0x2bea8ad292ffec26, // commands_stale
-        0x50ef515ea32b252f, // commands_low
-        0x9bea4ef327bda93a, // commands_run
-        0xa00f7ba922ed0c0c, // commands_feature
-        0x71f285ffc59dd0b1, // commands_pages
-        0x883b1d2e92b8bdfb, // commands_network
-    ],
-    // Light at 2
-    [
-        0x803c45b08656802e, // commands
-        0xd926daf694d8559a, // commands_setup
-        0x630b1eec3ead9639, // commands_stale
-        0x21dc0cc10e4c8c64, // commands_low
-        0x0a6bef3b2a4f0c31, // commands_run
-        0xde7adcbcfe536b82, // commands_feature
-        0x00207344d96f1b61, // commands_pages
-        0xe40f8394f4b9e5ce, // commands_network
-    ],
-];
-
-#[test]
-fn the_commands_dialog_paints_the_same_pixels() {
-    let golden: Vec<&[u64]> = GOLDEN_COMMANDS.iter().map(|row| row.as_slice()).collect();
-    check(&COMMANDS, &golden, paint_commands);
-}
-
-/// With `GERDR_DUMP_DIR` set, write the project commands dialog there.
-#[test]
-fn dump_commands() {
-    let Some(dir) = std::env::var_os("GERDR_DUMP_DIR") else {
-        return;
-    };
-    let dir = std::path::PathBuf::from(dir);
-    let _ = std::fs::create_dir_all(&dir);
-    let painter = Painter::new();
-    for (theme, scale) in CASES {
-        let p = theme.palette();
-        let px = |v: i32| (v as f64 * scale).round() as usize;
-        let tag = format!("{}_{}", theme.name(), scale);
-        for (case, name) in COMMANDS.iter().enumerate() {
-            let size = commands_output(case).into();
-            let view = commands(case);
-            let panel = super::commands_layout(&view, size).panel;
-            dump(
-                &dir,
-                &format!("{name}_{tag}"),
-                painter.commands_dialog(&view, size, scale, p),
-                px(panel.size.w + 2 * super::SHADOW),
-            );
-        }
-    }
-}
-
 // ------------------------------------------------------------ feature tab
 
-/// How high the feature tab is painted, and the widths it is painted at:
+/// How high the feature tab is painted. The widths it is painted at show
 /// the chips row under 870, no activity column under 1180, and all three
 /// columns.
 const TAB_HEIGHT: i32 = 900;
-const TAB_WIDTHS: [i32; 5] = [500, 850, 860, 1180, 1920];
 
 fn tab_line(text: &str, tone: super::CheckTone) -> super::CheckLine {
     super::CheckLine {
@@ -6931,509 +5978,133 @@ fn feature_tabs() -> [(&'static str, super::FeatureTabView); 60] {
     views.map(|(name, view)| (name, placed(view)))
 }
 
-/// Each fixture at the width it shows best at, and Build at all three.
-const TAB_SURFACES: [(&str, i32); 77] = [
-    ("tab_build", 860),
-    ("tab_build", 1180),
-    ("tab_build", 1920),
-    ("tab_plan_ready", 1180),
-    ("tab_verify_failed", 1920),
-    ("tab_verify_running", 1180),
-    ("tab_fix_plan", 860),
-    ("tab_ship_blocked", 1180),
-    ("tab_ship_routes", 1180),
-    ("tab_ship_routes", 860),
-    ("tab_ship_finish", 1180),
-    ("tab_done", 1920),
-    ("tab_later", 860),
-    ("tab_repos", 1180),
-    ("tab_unfolded", 860),
-    ("tab_unfolded", 1920),
-    ("tab_shipped", 1180),
-    ("tab_repos_failed", 1180),
-    ("tab_repos_error", 860),
-    ("tab_more_repos", 850),
-    ("tab_more_repos_mid", 850),
-    ("tab_rail_wrap", 500),
-    ("tab_rail_wrap", 1180),
-    ("tab_picks_later", 1180),
-    ("tab_picks_running", 860),
-    ("tab_model_later", 1180),
-    ("tab_model_long", 860),
-    ("tab_effort_later", 1180),
-    ("tab_milestone_mode", 1180),
-    ("tab_milestone_mode", 860),
-    ("tab_held", 860),
-    ("tab_resume", 1180),
-    ("tab_resume", 860),
-    ("tab_fixing", 1180),
-    ("tab_fixed_code", 1180),
-    ("tab_fixed_code", 860),
-    ("tab_approved", 1180),
-    ("tab_locked", 1180),
-    ("tab_start_over", 1180),
-    ("tab_discover_brief", 1180),
-    ("tab_discover_brief", 860),
-    ("tab_plan_long", 1180),
-    ("tab_manual_test", 1180),
-    ("tab_manual_note", 860),
-    ("tab_review_rounds", 1180),
-    ("tab_verify_fixes", 1180),
-    ("tab_verify_fixes", 860),
-    ("tab_review_page", 1180),
-    ("tab_open_round", 1180),
-    ("tab_open_round", 860),
-    ("tab_manual_pages", 860),
-    ("tab_manual_search", 860),
-    ("tab_manual_select", 860),
-    ("tab_manual_rounds", 1180),
-    ("tab_manual_rounds", 860),
-    ("tab_manual_comment", 860),
-    ("tab_manual_hand_back", 1180),
-    ("tab_ship_live", 1180),
-    ("tab_ship_live", 860),
-    ("tab_ship_cards", 1180),
-    ("tab_ship_conflicts", 860),
-    ("tab_ship_after", 1180),
-    ("tab_ai_review_history", 1920),
-    ("tab_ai_review_history", 860),
-    ("tab_fix_picks", 1180),
-    ("tab_fix_picks", 860),
-    ("tab_ship_picks", 1180),
-    ("tab_ship_picks", 860),
-    ("tab_ship_ci", 860),
-    ("tab_ship_base_ci", 1180),
-    ("tab_ship_stopped", 860),
-    ("tab_ship_checking", 1180),
-    ("tab_verify_regressed", 1180),
-    ("tab_verify_machine", 860),
-    ("tab_discover_decisions", 860),
-    ("tab_discover_research", 1180),
-    ("tab_discover_research", 860),
-];
+/// A feature tab `w` wide.
+fn tab_surface(
+    painter: &Painter,
+    view: &super::FeatureTabView,
+    w: i32,
+    theme: Theme,
+    scale: f64,
+) -> (MemoryRenderBuffer, usize) {
+    let buffer = super::feature_tab_composed(painter, view, (w, TAB_HEIGHT).into(), theme, scale);
+    (buffer, px(w, scale))
+}
 
-const FEATURE_TAB: [&str; 77] = [
-    "tab_build_860",
-    "tab_build_1180",
-    "tab_build_1920",
-    "tab_plan_ready_1180",
-    "tab_verify_failed_1920",
-    "tab_verify_running_1180",
-    "tab_fix_plan_860",
-    "tab_ship_blocked_1180",
-    "tab_ship_routes_1180",
-    "tab_ship_routes_860",
-    "tab_ship_finish_1180",
-    "tab_done_1920",
-    "tab_later_860",
-    "tab_repos_1180",
-    "tab_unfolded_860",
-    "tab_unfolded_1920",
-    "tab_shipped_1180",
-    "tab_repos_failed_1180",
-    "tab_repos_error_860",
-    "tab_more_repos_850",
-    "tab_more_repos_mid_850",
-    "tab_rail_wrap_500",
-    "tab_rail_wrap_1180",
-    "tab_picks_later_1180",
-    "tab_picks_running_860",
-    "tab_model_later_1180",
-    "tab_model_long_860",
-    "tab_effort_later_1180",
-    "tab_milestone_mode_1180",
-    "tab_milestone_mode_860",
-    "tab_held_860",
-    "tab_resume_1180",
-    "tab_resume_860",
-    "tab_fixing_1180",
-    "tab_fixed_code_1180",
-    "tab_fixed_code_860",
-    "tab_approved_1180",
-    "tab_locked_1180",
-    "tab_start_over_1180",
-    "tab_discover_brief_1180",
-    "tab_discover_brief_860",
-    "tab_plan_long_1180",
-    "tab_manual_test_1180",
-    "tab_manual_note_860",
-    "tab_review_rounds_1180",
-    "tab_verify_fixes_1180",
-    "tab_verify_fixes_860",
-    "tab_review_page_1180",
-    "tab_open_round_1180",
-    "tab_open_round_860",
-    "tab_manual_pages_860",
-    "tab_manual_search_860",
-    "tab_manual_select_860",
-    "tab_manual_rounds_1180",
-    "tab_manual_rounds_860",
-    "tab_manual_comment_860",
-    "tab_manual_hand_back_1180",
-    "tab_ship_live_1180",
-    "tab_ship_live_860",
-    "tab_ship_cards_1180",
-    "tab_ship_conflicts_860",
-    "tab_ship_after_1180",
-    "tab_ai_review_history_1920",
-    "tab_ai_review_history_860",
-    "tab_fix_picks_1180",
-    "tab_fix_picks_860",
-    "tab_ship_picks_1180",
-    "tab_ship_picks_860",
-    "tab_ship_ci_860",
-    "tab_ship_base_ci_1180",
-    "tab_ship_stopped_860",
-    "tab_ship_checking_1180",
-    "tab_verify_regressed_1180",
-    "tab_verify_machine_860",
-    "tab_discover_decisions_860",
-    "tab_discover_research_1180",
-    "tab_discover_research_860",
-];
+/// Cases of `view` as `name_{w}` at each of `widths`.
+fn tab_cases(name: &str, view: super::FeatureTabView, widths: &[i32]) -> Vec<Case> {
+    let view = Arc::new(view);
+    (widths.iter())
+        .map(|&w| {
+            let view = view.clone();
+            case(format!("{name}_{w}"), move |painter, theme, scale| {
+                tab_surface(painter, &view, w, theme, scale)
+            })
+        })
+        .collect()
+}
 
-/// The recorded hashes of `FEATURE_TAB`, per case in `CASES`.
-const GOLDEN_FEATURE_TAB: [[u64; 77]; 4] = [
-    // Dark at 1
-    [
-        0xfb841bcb912f447b, // tab_build_860
-        0x778ea73cb58955ba, // tab_build_1180
-        0x29053f9c0bcb7344, // tab_build_1920
-        0x36037ea70b2b8975, // tab_plan_ready_1180
-        0xf68dd5a03e56f913, // tab_verify_failed_1920
-        0x48eb2d80c8886e05, // tab_verify_running_1180
-        0x625decbc116bbc55, // tab_fix_plan_860
-        0xf095952608ed49e4, // tab_ship_blocked_1180
-        0xffe6ba85c0dcb2d5, // tab_ship_routes_1180
-        0x9a211b57db8fc368, // tab_ship_routes_860
-        0x6c16f14704ded5b1, // tab_ship_finish_1180
-        0x6776a16810539c06, // tab_done_1920
-        0x8a1e32b63bba5cd3, // tab_later_860
-        0x43c2cc666d2a4f6a, // tab_repos_1180
-        0x7ae74300200b2151, // tab_unfolded_860
-        0xb13d3c40e5101cea, // tab_unfolded_1920
-        0x57d906e782b2aae1, // tab_shipped_1180
-        0xe5370db3abd28497, // tab_repos_failed_1180
-        0xa28db190998bb4c2, // tab_repos_error_860
-        0xd6ba933d44d240ef, // tab_more_repos_850
-        0xefe938c3174fb082, // tab_more_repos_mid_850
-        0x0fa9f769f55f150e, // tab_rail_wrap_500
-        0xa17cafbe1712ad36, // tab_rail_wrap_1180
-        0x8d4e3dbced7a0a54, // tab_picks_later_1180
-        0xa43df8665f16f3cd, // tab_picks_running_860
-        0x0b70afc232c99b8b, // tab_model_later_1180
-        0xf147fcb3e8ce5637, // tab_model_long_860
-        0x825c09178c6483f6, // tab_effort_later_1180
-        0x01cc71109f90fd7d, // tab_milestone_mode_1180
-        0x9d0f055ed6ad1730, // tab_milestone_mode_860
-        0x33125a45cb2f8fed, // tab_held_860
-        0xfd466f8e7a3d4dbc, // tab_resume_1180
-        0xf25c0623e276e31a, // tab_resume_860
-        0xd1c2c72b85ec6b0b, // tab_fixing_1180
-        0x44efbf6039a0d25f, // tab_fixed_code_1180
-        0x96c1a000a9580582, // tab_fixed_code_860
-        0x13c911e924d6b68b, // tab_approved_1180
-        0xbc85db4aed10c40e, // tab_locked_1180
-        0xbf25c0599918001a, // tab_start_over_1180
-        0xc43ffaf8fef59736, // tab_discover_brief_1180
-        0x8f2cd3d1cd678fa4, // tab_discover_brief_860
-        0x3f96120910cf737d, // tab_plan_long_1180
-        0xbb9d7010081d805d, // tab_manual_test_1180
-        0xa3690472124e2f59, // tab_manual_note_860
-        0x3bc3379b6f8783cf, // tab_review_rounds_1180
-        0xc52f9faeb14a6166, // tab_verify_fixes_1180
-        0x6c3f7037eb5bc983, // tab_verify_fixes_860
-        0x8e71dc34206afb28, // tab_review_page_1180
-        0xaf88c65552e91897, // tab_open_round_1180
-        0x56143d8e7ef90b5a, // tab_open_round_860
-        0xa6d0a8c73e5ae156, // tab_manual_pages_860
-        0x727f8aa22ce47a52, // tab_manual_search_860
-        0x8c729a0e646f6471, // tab_manual_select_860
-        0xc0d897219964d4bb, // tab_manual_rounds_1180
-        0xcf567186ac7f5bae, // tab_manual_rounds_860
-        0x7f6b4a5702477eae, // tab_manual_comment_860
-        0x4250fe9859053829, // tab_manual_hand_back_1180
-        0x888fb3cb80c61262, // tab_ship_live_1180
-        0x49b8351496fa237e, // tab_ship_live_860
-        0x67082afac4ff77a3, // tab_ship_cards_1180
-        0xe42eaa7e8f5cceb2, // tab_ship_conflicts_860
-        0x89c82a2cab66c9bd, // tab_ship_after_1180
-        0xff272ccac6a045a0, // tab_ai_review_history_1920
-        0x94f23df5daa329da, // tab_ai_review_history_860
-        0xd127751e4c30fc92, // tab_fix_picks_1180
-        0xa3e776f608ea7220, // tab_fix_picks_860
-        0x9399311dfdb1b441, // tab_ship_picks_1180
-        0xe0f4f4bf61143ca0, // tab_ship_picks_860
-        0x7c6364649b5bd120, // tab_ship_ci_860
-        0x52f5d298b6bc606c, // tab_ship_base_ci_1180
-        0x8018138eae37e3d3, // tab_ship_stopped_860
-        0x106eb9fd3ceba3ee, // tab_ship_checking_1180
-        0xc1cccf35a6487d1e, // tab_verify_regressed_1180
-        0x063d72c4d479b845, // tab_verify_machine_860
-        0x60c72a7760ee870c, // tab_discover_decisions_860
-        0x25566a67d56b3d6e, // tab_discover_research_1180
-        0x771b5dc9737eddd3, // tab_discover_research_860
-    ],
-    // Dark at 2
-    [
-        0xa4c2657259e695e1, // tab_build_860
-        0xae8fe8a56ccb92a3, // tab_build_1180
-        0x75e363f71c4e925d, // tab_build_1920
-        0xb491a8ce1203a3f5, // tab_plan_ready_1180
-        0x0321401161715f81, // tab_verify_failed_1920
-        0xf0f0fc3cfc78658c, // tab_verify_running_1180
-        0xa48cc469554acf6e, // tab_fix_plan_860
-        0xe46ec7fb9f89d430, // tab_ship_blocked_1180
-        0xe0bc6385f8719b7c, // tab_ship_routes_1180
-        0x80bebd55b390cd9e, // tab_ship_routes_860
-        0xdd1ce1df4553e383, // tab_ship_finish_1180
-        0xea80b66ec6edd7ec, // tab_done_1920
-        0x79641f5559bc9c3c, // tab_later_860
-        0x45cb352633e5eaeb, // tab_repos_1180
-        0xdd4222ef28c57cc3, // tab_unfolded_860
-        0x991e04ffb561b0db, // tab_unfolded_1920
-        0x8e8b0eae807186be, // tab_shipped_1180
-        0xd938feda13a4da0d, // tab_repos_failed_1180
-        0xa150a6f57dd27826, // tab_repos_error_860
-        0x31c5defeabb3f672, // tab_more_repos_850
-        0x4c15a8c1d123d5cd, // tab_more_repos_mid_850
-        0x72b2003736467105, // tab_rail_wrap_500
-        0xbda09386cb0b3a5c, // tab_rail_wrap_1180
-        0xb9251a691c5de523, // tab_picks_later_1180
-        0x470192c75b085931, // tab_picks_running_860
-        0x119dba8ba3cb0971, // tab_model_later_1180
-        0x433e795f695ab237, // tab_model_long_860
-        0xc340217e0c7da675, // tab_effort_later_1180
-        0xa3745ca9e97817f9, // tab_milestone_mode_1180
-        0x8e9f443bbd3f92e3, // tab_milestone_mode_860
-        0xf4fca3d0b23abb71, // tab_held_860
-        0x61602f52ce145142, // tab_resume_1180
-        0x2eb1f1a83563898f, // tab_resume_860
-        0xa36370d0ef8819e3, // tab_fixing_1180
-        0xd7c2d6cec11b14f9, // tab_fixed_code_1180
-        0x631a461719cbb08b, // tab_fixed_code_860
-        0x0b42287791c8152c, // tab_approved_1180
-        0x4fa2ddcdff70dc57, // tab_locked_1180
-        0xed8c70eb68963f90, // tab_start_over_1180
-        0x88522b94b5d81914, // tab_discover_brief_1180
-        0x45aaef7e32cbce75, // tab_discover_brief_860
-        0xae6fbd5436d10813, // tab_plan_long_1180
-        0x9b5f4842974f1759, // tab_manual_test_1180
-        0x3cdc7d42283a574c, // tab_manual_note_860
-        0x0aa4c679f87fe657, // tab_review_rounds_1180
-        0x47d32b6e9a5625d4, // tab_verify_fixes_1180
-        0xc8f6cb5bc0b48b4c, // tab_verify_fixes_860
-        0x8410c94efe103491, // tab_review_page_1180
-        0x38960c612a7bbcb8, // tab_open_round_1180
-        0x333e23af9832fe36, // tab_open_round_860
-        0xbf1aad5dca3b5537, // tab_manual_pages_860
-        0x3e80bff6447ffaf1, // tab_manual_search_860
-        0x5d3b9101889cc052, // tab_manual_select_860
-        0x00510479d1c09ab5, // tab_manual_rounds_1180
-        0x3c8f85251f80d0db, // tab_manual_rounds_860
-        0x88bef1bbf33bae29, // tab_manual_comment_860
-        0xf051f94b6e33c024, // tab_manual_hand_back_1180
-        0xf047d39c3868190e, // tab_ship_live_1180
-        0x402294e70fa21459, // tab_ship_live_860
-        0xf604e82299dde38f, // tab_ship_cards_1180
-        0x56900d67649b787b, // tab_ship_conflicts_860
-        0x9c02c02754e2feb9, // tab_ship_after_1180
-        0x134d2a2921847f8f, // tab_ai_review_history_1920
-        0x8b1a90c500a1af06, // tab_ai_review_history_860
-        0xc35f10fd308e662a, // tab_fix_picks_1180
-        0x6aeb02a0c2b75241, // tab_fix_picks_860
-        0xdc54e2744679204a, // tab_ship_picks_1180
-        0x4b93f4bcc230b1a6, // tab_ship_picks_860
-        0x2cf2ea2ba1869c01, // tab_ship_ci_860
-        0x08b96ffcd848df11, // tab_ship_base_ci_1180
-        0xce559e9f3eef7a6b, // tab_ship_stopped_860
-        0x17a835df5f3bf72a, // tab_ship_checking_1180
-        0xd662d5b702fdd6e6, // tab_verify_regressed_1180
-        0xc530d717444884c0, // tab_verify_machine_860
-        0x12c08ef6d5c946eb, // tab_discover_decisions_860
-        0x1e2e1e46159ae629, // tab_discover_research_1180
-        0xac1844ad098d3232, // tab_discover_research_860
-    ],
-    // Light at 1
-    [
-        0x1269af417dc3aa7a, // tab_build_860
-        0x22f60e6e227b2dc7, // tab_build_1180
-        0x233d936fc7d88cfd, // tab_build_1920
-        0xcd17087f83a4da84, // tab_plan_ready_1180
-        0x8bfa422aa33a9d0b, // tab_verify_failed_1920
-        0xe288ccb2b7378e00, // tab_verify_running_1180
-        0x6a0d3f20a7686ebb, // tab_fix_plan_860
-        0xcb4379ccce1c3aaf, // tab_ship_blocked_1180
-        0x77ef3b89c45c7256, // tab_ship_routes_1180
-        0x7cd2061a1d1d4f93, // tab_ship_routes_860
-        0x46d121ec7f6d144e, // tab_ship_finish_1180
-        0x64012e9004e5ee6e, // tab_done_1920
-        0x28417159d43e897d, // tab_later_860
-        0x451897022f8a2e43, // tab_repos_1180
-        0x8e8644bb5ae11a5e, // tab_unfolded_860
-        0xf2c58aeed94e2935, // tab_unfolded_1920
-        0xf11619c26f5caf9a, // tab_shipped_1180
-        0x3c6c6129653b1cf7, // tab_repos_failed_1180
-        0x7b00b6781838802e, // tab_repos_error_860
-        0xe7d67832b5a3c17d, // tab_more_repos_850
-        0x0d9bd70f6e35eba4, // tab_more_repos_mid_850
-        0xd5c4f5caa458e460, // tab_rail_wrap_500
-        0xe64daac9be56fb92, // tab_rail_wrap_1180
-        0xa29d5221ab9de1ff, // tab_picks_later_1180
-        0xccabf0e7b023f4f7, // tab_picks_running_860
-        0xb3589ee28cdd500a, // tab_model_later_1180
-        0xe7ef82da62385cb9, // tab_model_long_860
-        0xae67f832706087a0, // tab_effort_later_1180
-        0x18e7e0d8c97d66c0, // tab_milestone_mode_1180
-        0x8203a16178a16af5, // tab_milestone_mode_860
-        0x170a6d1308a38de8, // tab_held_860
-        0x2e8d764b1396bf1b, // tab_resume_1180
-        0x5e992e324a2507b7, // tab_resume_860
-        0x31b734ab470c5274, // tab_fixing_1180
-        0xa102bb05424353b9, // tab_fixed_code_1180
-        0xb20b56e16e477a5c, // tab_fixed_code_860
-        0xfe60e041fb915a25, // tab_approved_1180
-        0xf4ac2a0d7d547d4f, // tab_locked_1180
-        0x6ab1e209d8138c93, // tab_start_over_1180
-        0x2c6ef30420ad9d7a, // tab_discover_brief_1180
-        0xbd26cf0323dc7cc4, // tab_discover_brief_860
-        0x3e11c78155de8fdf, // tab_plan_long_1180
-        0x646bad6d4545f3ae, // tab_manual_test_1180
-        0x330f1e62cadb5dc7, // tab_manual_note_860
-        0xc00947f036d93120, // tab_review_rounds_1180
-        0x9c288a9757262e00, // tab_verify_fixes_1180
-        0x4b41588c50c02899, // tab_verify_fixes_860
-        0x7f34709ee2573d89, // tab_review_page_1180
-        0xef3701e6099983c7, // tab_open_round_1180
-        0xa27c20e59bc19afa, // tab_open_round_860
-        0x0c5c01aadee3ec64, // tab_manual_pages_860
-        0x42d18d7a1ccb79a8, // tab_manual_search_860
-        0xa8939e888a700a5d, // tab_manual_select_860
-        0xd5ad6a77973830a7, // tab_manual_rounds_1180
-        0x858c95e8efcd8a92, // tab_manual_rounds_860
-        0x6ad9d385cd56bb86, // tab_manual_comment_860
-        0xf31f65d202015d46, // tab_manual_hand_back_1180
-        0x513ea2f205d0e6e6, // tab_ship_live_1180
-        0x3eae4b345e000a9b, // tab_ship_live_860
-        0x037722c95687507c, // tab_ship_cards_1180
-        0x66e347a1b5ea4c59, // tab_ship_conflicts_860
-        0x6de4998a7122321a, // tab_ship_after_1180
-        0x5943a7c0e689a235, // tab_ai_review_history_1920
-        0xde1bc9e2b5c4fd85, // tab_ai_review_history_860
-        0x1a1ec68efd2ab6d1, // tab_fix_picks_1180
-        0xf2dacdc53cbc121e, // tab_fix_picks_860
-        0xdd6424ddab50040f, // tab_ship_picks_1180
-        0xd9688a92f2240b11, // tab_ship_picks_860
-        0x6615a0edfe11000f, // tab_ship_ci_860
-        0x1323f6f90ecfb3c4, // tab_ship_base_ci_1180
-        0x2c54f220263a98b9, // tab_ship_stopped_860
-        0xd8db0acc480ed9c2, // tab_ship_checking_1180
-        0xca3f9137792aa510, // tab_verify_regressed_1180
-        0xbb9844efb5cda28b, // tab_verify_machine_860
-        0xe6b6dd92785481f3, // tab_discover_decisions_860
-        0xb34a9c2248abc1d9, // tab_discover_research_1180
-        0xaf019cd75f20fa23, // tab_discover_research_860
-    ],
-    // Light at 2
-    [
-        0x5f1eb25fae0e80f3, // tab_build_860
-        0xeda67633fafd10ec, // tab_build_1180
-        0x87d8296c69980f3a, // tab_build_1920
-        0x79a00e7e26ee1316, // tab_plan_ready_1180
-        0x409d5dd311d4a9a7, // tab_verify_failed_1920
-        0xad66d320dd1310f4, // tab_verify_running_1180
-        0x9fa5c7d798b161d7, // tab_fix_plan_860
-        0x0b256b5770d202f0, // tab_ship_blocked_1180
-        0x3488c08c951dccd5, // tab_ship_routes_1180
-        0x82fb9e94c74b4302, // tab_ship_routes_860
-        0xdb84724cc34593ee, // tab_ship_finish_1180
-        0xecab87121212a5b4, // tab_done_1920
-        0xa3140b1b10216bb5, // tab_later_860
-        0x8b93781122817077, // tab_repos_1180
-        0x6fe3551e22491b84, // tab_unfolded_860
-        0xad6b10beb1fb0501, // tab_unfolded_1920
-        0x42c057cfd85812fc, // tab_shipped_1180
-        0x28e16c7c814e638a, // tab_repos_failed_1180
-        0xbbfda5470b675cf1, // tab_repos_error_860
-        0xe8522bbb6fac8c32, // tab_more_repos_850
-        0x8d9762ed4e167a22, // tab_more_repos_mid_850
-        0xa3818129f954a37a, // tab_rail_wrap_500
-        0x894494077e2fc532, // tab_rail_wrap_1180
-        0x44ca08acda42e01e, // tab_picks_later_1180
-        0xdaa672b658a98b4a, // tab_picks_running_860
-        0x2afe0e0a8d1b4f6c, // tab_model_later_1180
-        0x1c8625dbe828b0a1, // tab_model_long_860
-        0x409e6b9e3037281a, // tab_effort_later_1180
-        0xd2eb5ceba7856628, // tab_milestone_mode_1180
-        0x8e20e1ad1820ad8f, // tab_milestone_mode_860
-        0xa20ebc05303305a0, // tab_held_860
-        0xc845e4b1586f2951, // tab_resume_1180
-        0xd67552baf125ad08, // tab_resume_860
-        0xe531b766344c961e, // tab_fixing_1180
-        0xe6617807e18dbe58, // tab_fixed_code_1180
-        0x3a70f98684b28af7, // tab_fixed_code_860
-        0x27d7a00fffef6ad9, // tab_approved_1180
-        0x2f64c0b4f591d897, // tab_locked_1180
-        0xec8e5321e25069a8, // tab_start_over_1180
-        0x4d265ef90ce1e2ab, // tab_discover_brief_1180
-        0xbaeb02bd29c3f3c0, // tab_discover_brief_860
-        0x53b57fe1a6189952, // tab_plan_long_1180
-        0x7d41ccd5ff60490d, // tab_manual_test_1180
-        0xed74c89c70b95a2c, // tab_manual_note_860
-        0xfdaaf954ff2594a0, // tab_review_rounds_1180
-        0x05aceb54cb618d0b, // tab_verify_fixes_1180
-        0x3d54f489ec0965fc, // tab_verify_fixes_860
-        0x526b52c2624a2972, // tab_review_page_1180
-        0xadd0738a0276b755, // tab_open_round_1180
-        0xfe06ecac8b7b0db6, // tab_open_round_860
-        0x12035c3723f66841, // tab_manual_pages_860
-        0x4d08c6c52dfbda1d, // tab_manual_search_860
-        0xd39c7a3d0ae9499c, // tab_manual_select_860
-        0x8c05338530a25b11, // tab_manual_rounds_1180
-        0x5b6beedc91f48c36, // tab_manual_rounds_860
-        0x695aa359b41a6cf1, // tab_manual_comment_860
-        0x5d49d610ab831bad, // tab_manual_hand_back_1180
-        0x1fbdafd26be732d3, // tab_ship_live_1180
-        0x137dd09a53ce58ce, // tab_ship_live_860
-        0x4b9bed6e0340be65, // tab_ship_cards_1180
-        0xff8016d632ddc6a0, // tab_ship_conflicts_860
-        0xce542328158253f4, // tab_ship_after_1180
-        0x439d5d4a8e46d79b, // tab_ai_review_history_1920
-        0x5799dd29e9cbddda, // tab_ai_review_history_860
-        0xb6f999248af1833c, // tab_fix_picks_1180
-        0x12172a5fc24dc216, // tab_fix_picks_860
-        0x238c8058c179b025, // tab_ship_picks_1180
-        0x8169253d57153eb2, // tab_ship_picks_860
-        0xea6e219c01fdab4e, // tab_ship_ci_860
-        0x61367b9cb65350a4, // tab_ship_base_ci_1180
-        0x2dcb66b10cf8631b, // tab_ship_stopped_860
-        0xe5622eae32a1320e, // tab_ship_checking_1180
-        0x3fbed2d34119240c, // tab_verify_regressed_1180
-        0x46267017f237dc10, // tab_verify_machine_860
-        0x18b5b9eecb88ecb5, // tab_discover_decisions_860
-        0x28703500c3142498, // tab_discover_research_1180
-        0x834b05da41cbba8e, // tab_discover_research_860
-    ],
-];
-
-#[test]
-fn the_feature_tab_paints_the_same_pixels() {
-    let golden: Vec<&[u64]> = GOLDEN_FEATURE_TAB
-        .iter()
-        .map(|row| row.as_slice())
-        .collect();
+/// Each feature tab fixture at the widths it shows best at, and Build at
+/// all three.
+fn feature_tab_cases() -> Vec<Case> {
+    let widths: [(&str, &[i32]); 60] = [
+        ("tab_build", &[860, 1180, 1920]),
+        ("tab_plan_ready", &[1180]),
+        ("tab_verify_failed", &[1920]),
+        ("tab_verify_running", &[1180]),
+        ("tab_fix_plan", &[860]),
+        ("tab_ship_blocked", &[1180]),
+        ("tab_ship_routes", &[1180, 860]),
+        ("tab_ship_finish", &[1180]),
+        ("tab_done", &[1920]),
+        ("tab_later", &[860]),
+        ("tab_repos", &[1180]),
+        ("tab_unfolded", &[860, 1920]),
+        ("tab_shipped", &[1180]),
+        ("tab_repos_failed", &[1180]),
+        ("tab_repos_error", &[860]),
+        ("tab_more_repos", &[850]),
+        ("tab_more_repos_mid", &[850]),
+        ("tab_rail_wrap", &[500, 1180]),
+        ("tab_picks_later", &[1180]),
+        ("tab_picks_running", &[860]),
+        ("tab_model_later", &[1180]),
+        ("tab_model_long", &[860]),
+        ("tab_effort_later", &[1180]),
+        ("tab_milestone_mode", &[1180, 860]),
+        ("tab_held", &[860]),
+        ("tab_resume", &[1180, 860]),
+        ("tab_fixing", &[1180]),
+        ("tab_fixed_code", &[1180, 860]),
+        ("tab_approved", &[1180]),
+        ("tab_locked", &[1180]),
+        ("tab_start_over", &[1180]),
+        ("tab_discover_brief", &[1180, 860]),
+        ("tab_plan_long", &[1180]),
+        ("tab_manual_test", &[1180]),
+        ("tab_manual_note", &[860]),
+        ("tab_review_rounds", &[1180]),
+        ("tab_verify_fixes", &[1180, 860]),
+        ("tab_review_page", &[1180]),
+        ("tab_open_round", &[1180, 860]),
+        ("tab_manual_pages", &[860]),
+        ("tab_manual_search", &[860]),
+        ("tab_manual_select", &[860]),
+        ("tab_manual_rounds", &[1180, 860]),
+        ("tab_manual_comment", &[860]),
+        ("tab_manual_hand_back", &[1180]),
+        ("tab_ship_live", &[1180, 860]),
+        ("tab_ship_cards", &[1180]),
+        ("tab_ship_conflicts", &[860]),
+        ("tab_ship_after", &[1180]),
+        ("tab_ai_review_history", &[1920, 860]),
+        ("tab_fix_picks", &[1180, 860]),
+        ("tab_ship_picks", &[1180, 860]),
+        ("tab_ship_ci", &[860]),
+        ("tab_ship_base_ci", &[1180]),
+        ("tab_ship_stopped", &[860]),
+        ("tab_ship_checking", &[1180]),
+        ("tab_verify_regressed", &[1180]),
+        ("tab_verify_machine", &[860]),
+        ("tab_discover_decisions", &[860]),
+        ("tab_discover_research", &[1180, 860]),
+    ];
     let views = feature_tabs();
-    check_each(&FEATURE_TAB, &golden, |painter, theme, scale, surface| {
-        let (name, w) = TAB_SURFACES[surface];
-        let view = &views.iter().find(|(n, _)| *n == name).expect("a fixture").1;
-        hash(super::feature_tab_composed(
-            painter,
-            view,
-            (w, TAB_HEIGHT).into(),
-            theme,
-            scale,
-        ))
-    });
+    (widths.into_iter())
+        .flat_map(|(name, widths)| {
+            let view = &views.iter().find(|(n, _)| *n == name).expect("a fixture").1;
+            tab_cases(name, view.clone(), widths)
+        })
+        .collect()
+}
+
+/// AI review's findings in the tab, and the dialogs adding one.
+fn findings_cases() -> Vec<Case> {
+    let mut cases = tab_cases("tab_findings", placed(tab_findings()), &[1180, 860]);
+    let dialogs: [(&str, fn() -> super::FindingDialogView); 4] = [
+        ("finding_dialog", || finding_dialog(false)),
+        ("finding_dialog_error", || finding_dialog(true)),
+        ("comment_dialog_shot", comment_dialog_shot),
+        ("comment_dialog_pick", comment_dialog_pick),
+    ];
+    for (name, view) in dialogs {
+        cases.push(case(name, move |painter, theme, scale| {
+            finding_dialog_surface(painter, &view(), theme, scale)
+        }));
+    }
+    cases
+}
+
+/// A finding dialog showing `view`.
+fn finding_dialog_surface(
+    painter: &Painter,
+    view: &super::FindingDialogView,
+    theme: Theme,
+    scale: f64,
+) -> (MemoryRenderBuffer, usize) {
+    let size = IDENTITY_OUTPUT.into();
+    let panel = super::finding_dialog_layout(view, size).panel;
+    let buffer = painter.finding_dialog(view, size, scale, theme.palette());
+    (buffer, shadowed(panel.size.w, scale))
 }
 
 /// The page column drawn in bands holds the pixels it would drawn whole, at
@@ -7453,80 +6124,6 @@ fn the_page_bands_paint_the_column_as_a_whole() {
         }
     }
     assert!(banded > 0);
-}
-
-/// With `GERDR_DUMP_DIR` set, write every feature tab fixture there at
-/// each of `TAB_WIDTHS`.
-#[test]
-fn dump_feature_tab() {
-    let Some(dir) = std::env::var_os("GERDR_DUMP_DIR") else {
-        return;
-    };
-    let dir = std::path::PathBuf::from(dir);
-    let _ = std::fs::create_dir_all(&dir);
-    let painter = Painter::new();
-    // `GERDR_DUMP_ONLY=tab_discover` writes only the scenes named so: all
-    // of them take minutes and gigabytes.
-    let only = std::env::var("GERDR_DUMP_ONLY").ok();
-    for (theme, scale) in CASES {
-        let views = feature_tabs().into_iter();
-        for (name, view) in views.filter(|(n, _)| only.as_deref().is_none_or(|o| n.starts_with(o)))
-        {
-            for w in TAB_WIDTHS {
-                dump(
-                    &dir,
-                    &format!("{name}_{w}_{}_{}", theme.name(), scale),
-                    super::feature_tab_composed(
-                        &painter,
-                        &view,
-                        (w, TAB_HEIGHT).into(),
-                        theme,
-                        scale,
-                    ),
-                    (w as f64 * scale).round() as usize,
-                );
-            }
-        }
-    }
-}
-
-/// With `GERDR_DUMP_DIR` set, write the pages with a history there, wide
-/// and narrow.
-#[test]
-fn dump_history() {
-    let Some(dir) = std::env::var_os("GERDR_DUMP_DIR") else {
-        return;
-    };
-    let dir = std::path::PathBuf::from(dir);
-    let _ = std::fs::create_dir_all(&dir);
-    let painter = Painter::new();
-    let names = [
-        "tab_ai_review_history",
-        "tab_review_rounds",
-        "tab_manual_rounds",
-    ];
-    for (theme, scale) in CASES.into_iter().filter(|(_, scale)| *scale == 1.0) {
-        for (name, view) in feature_tabs()
-            .into_iter()
-            .filter(|(n, _)| names.contains(n))
-        {
-            for w in [1920, 860] {
-                let tab = super::feature_tab_composed(
-                    &painter,
-                    &view,
-                    (w, TAB_HEIGHT).into(),
-                    theme,
-                    scale,
-                );
-                dump(
-                    &dir,
-                    &format!("{name}_{w}_{}", theme.name()),
-                    tab,
-                    w as usize,
-                );
-            }
-        }
-    }
 }
 
 // ---------------------------------------------------- AI review's findings
@@ -7859,15 +6456,6 @@ fn finding_dialog(error: bool) -> super::FindingDialogView {
     }
 }
 
-const FINDINGS: [&str; 6] = [
-    "tab_findings_1180",
-    "tab_findings_860",
-    "finding_dialog",
-    "finding_dialog_error",
-    "comment_dialog_shot",
-    "comment_dialog_pick",
-];
-
 /// The dialog adding a comment from the criteria strip, its screenshot
 /// checkbox ticked.
 fn comment_dialog_shot() -> super::FindingDialogView {
@@ -7903,112 +6491,6 @@ fn comment_dialog_pick() -> super::FindingDialogView {
         ("Esc", "keep draft"),
     ];
     view
-}
-
-/// The recorded hashes of `FINDINGS`, per case in `CASES`.
-const GOLDEN_FINDINGS: [[u64; 6]; 4] = [
-    // Dark at 1
-    [
-        0x14660fe691866c6d, // tab_findings_1180
-        0x3737b9baae03c632, // tab_findings_860
-        0x2555007d04b4af7e, // finding_dialog
-        0x1e79da4bfd5d66d3, // finding_dialog_error
-        0x639533bebd3c7bac, // comment_dialog_shot
-        0x18141fc691023af8, // comment_dialog_pick
-    ],
-    // Dark at 2
-    [
-        0x1e99adc78f334554, // tab_findings_1180
-        0x86ff08dfea4438a6, // tab_findings_860
-        0x7e9374c2a6641134, // finding_dialog
-        0x77aa7d0391aee716, // finding_dialog_error
-        0x11e4ffbb684e03c7, // comment_dialog_shot
-        0x736c805d9ae612e2, // comment_dialog_pick
-    ],
-    // Light at 1
-    [
-        0x8d23c8d9e0f33e91, // tab_findings_1180
-        0xe853efee026bfd5f, // tab_findings_860
-        0x4949b61abf41a328, // finding_dialog
-        0x070288f25b66d7df, // finding_dialog_error
-        0x012e4e24d396e95e, // comment_dialog_shot
-        0xb01d86b28a5fe8e0, // comment_dialog_pick
-    ],
-    // Light at 2
-    [
-        0x21e52b19dc02b62c, // tab_findings_1180
-        0x067865e04113e28a, // tab_findings_860
-        0x2c71b3993adbd77c, // finding_dialog
-        0x64a0e0763ae02561, // finding_dialog_error
-        0x9a4f63e84d760097, // comment_dialog_shot
-        0xb044e053c2c57b0b, // comment_dialog_pick
-    ],
-];
-
-#[test]
-fn ai_reviews_findings_paint_the_same_pixels() {
-    let golden: Vec<&[u64]> = GOLDEN_FINDINGS.iter().map(|row| row.as_slice()).collect();
-    let view = placed(tab_findings());
-    check_each(&FINDINGS, &golden, |painter, theme, scale, surface| {
-        let tab = |w: i32| {
-            super::feature_tab_composed(painter, &view, (w, TAB_HEIGHT).into(), theme, scale)
-        };
-        let dialog = |error: bool| {
-            let size = IDENTITY_OUTPUT.into();
-            painter.finding_dialog(&finding_dialog(error), size, scale, theme.palette())
-        };
-        let size = IDENTITY_OUTPUT.into();
-        hash(match surface {
-            0 => tab(1180),
-            1 => tab(860),
-            2 => dialog(false),
-            3 => dialog(true),
-            4 => painter.finding_dialog(&comment_dialog_shot(), size, scale, theme.palette()),
-            _ => painter.finding_dialog(&comment_dialog_pick(), size, scale, theme.palette()),
-        })
-    });
-}
-
-/// With `GERDR_DUMP_DIR` set, write AI review's findings there.
-#[test]
-fn dump_findings() {
-    let Some(dir) = std::env::var_os("GERDR_DUMP_DIR") else {
-        return;
-    };
-    let dir = std::path::PathBuf::from(dir);
-    let _ = std::fs::create_dir_all(&dir);
-    let painter = Painter::new();
-    let view = placed(tab_findings());
-    for (theme, scale) in CASES {
-        let tag = format!("{}_{}", theme.name(), scale);
-        let px = |v: i32| (v as f64 * scale).round() as usize;
-        for w in [1180, 860] {
-            let tab =
-                super::feature_tab_composed(&painter, &view, (w, TAB_HEIGHT).into(), theme, scale);
-            dump(&dir, &format!("tab_findings_{w}_{tag}"), tab, px(w));
-        }
-        let size = IDENTITY_OUTPUT.into();
-        let shown = finding_dialog(true);
-        let panel = super::finding_dialog_layout(&shown, size).panel;
-        dump(
-            &dir,
-            &format!("finding_dialog_error_{tag}"),
-            painter.finding_dialog(&shown, size, scale, theme.palette()),
-            px(panel.size.w + 2 * super::SHADOW),
-        );
-        for (name, shown) in [
-            ("comment_dialog_shot", comment_dialog_shot()),
-            ("comment_dialog_pick", comment_dialog_pick()),
-        ] {
-            let panel = super::finding_dialog_layout(&shown, size).panel;
-            dump(
-                &dir,
-                &format!("{name}_{tag}"),
-                painter.finding_dialog(&shown, size, scale, theme.palette()),
-                px(panel.size.w + 2 * super::SHADOW),
-            );
-        }
-    }
 }
 
 // ------------------------------------------------ Plan review's suggestions
@@ -8499,81 +6981,24 @@ fn doc_suggestions() -> super::ReposView {
     view
 }
 
-const PLAN_REVIEW: [&str; 8] = [
-    "tab_plan_review_cards_1180",
-    "tab_plan_review_cards_860",
-    "tab_plan_review_writing_1180",
-    "doc_suggestions_1180",
-    "doc_suggestions_850",
-    "finding_dialog_reject",
-    "tab_plan_review_final_1180",
-    "doc_chat_plan_1180",
-];
-
-/// The recorded hashes of `PLAN_REVIEW`, per case in `CASES`.
-const GOLDEN_PLAN_REVIEW: [[u64; 8]; 4] = [
-    // Dark at 1
-    [
-        0x139b0bc46f9c0eb6, // tab_plan_review_cards_1180
-        0xf6773c5d587ad232, // tab_plan_review_cards_860
-        0x1e090add02c7d557, // tab_plan_review_writing_1180
-        0xf2ed7f905e36a836, // doc_suggestions_1180
-        0xa2d01c7198efce5a, // doc_suggestions_850
-        0xef29518e2dc79076, // finding_dialog_reject
-        0xb7f57ebab4fe3146, // tab_plan_review_final_1180
-        0x24898c7773397449, // doc_chat_plan_1180
-    ],
-    // Dark at 2
-    [
-        0x9f70fd30a580c5b6, // tab_plan_review_cards_1180
-        0x323b5ac89c04bd0d, // tab_plan_review_cards_860
-        0x7f647fa8b8f5eea0, // tab_plan_review_writing_1180
-        0x4a3da7479ece1f73, // doc_suggestions_1180
-        0xd0ff3ff64d0737ab, // doc_suggestions_850
-        0xb606ef86798ca204, // finding_dialog_reject
-        0xe347a089a01dfc8b, // tab_plan_review_final_1180
-        0xe91a16683836648b, // doc_chat_plan_1180
-    ],
-    // Light at 1
-    [
-        0x51665a64826b0844, // tab_plan_review_cards_1180
-        0x491f656312e35f94, // tab_plan_review_cards_860
-        0x50ba39694be5b6a5, // tab_plan_review_writing_1180
-        0x5fb392f855584e45, // doc_suggestions_1180
-        0x2d929b2a87c88b65, // doc_suggestions_850
-        0x6b76f1508ea97daa, // finding_dialog_reject
-        0x1f266c326d57e523, // tab_plan_review_final_1180
-        0xdc713deadf09a62a, // doc_chat_plan_1180
-    ],
-    // Light at 2
-    [
-        0x99b13313042e583d, // tab_plan_review_cards_1180
-        0x20e1aaa57a6db69c, // tab_plan_review_cards_860
-        0x12223a480ff9911c, // tab_plan_review_writing_1180
-        0x2d7a66fa40ec984f, // doc_suggestions_1180
-        0x99b85378c2ada16f, // doc_suggestions_850
-        0x31b7feb26a182cfc, // finding_dialog_reject
-        0x8d605ff0690e7260, // tab_plan_review_final_1180
-        0x90f049b49dd93e07, // doc_chat_plan_1180
-    ],
-];
-
-/// Plan review's surface `i` of `PLAN_REVIEW`, and how wide it is.
+/// Plan review's surface `i`: the tab with its cards, scrolled to the
+/// question, while the plan is written, and with the final plan; its
+/// suggestions in the doc tab, wide and narrow; the dialog rejecting one;
+/// and a chat's plan in the doc tab.
 fn plan_review_surface(
     painter: &Painter,
     theme: Theme,
     scale: f64,
     i: usize,
-) -> (MemoryRenderBuffer, i32) {
+) -> (MemoryRenderBuffer, usize) {
     let tab = |view: &super::FeatureTabView, w: i32| {
-        let buffer = super::feature_tab_composed(
-            painter,
-            &placed(view.clone()),
-            (w, TAB_HEIGHT).into(),
-            theme,
-            scale,
-        );
-        (buffer, w)
+        tab_surface(painter, &placed(view.clone()), w, theme, scale)
+    };
+    let doc = |view: &super::ReposView, w: i32| {
+        (
+            doc_tab_buffer(painter, view, w, theme, scale),
+            shadowed(w, scale),
+        )
     };
     match i {
         0 => tab(&tab_plan_review(false), 1180),
@@ -8585,61 +7010,10 @@ fn plan_review_surface(
         }
         2 => tab(&tab_plan_review(true), 1180),
         6 => tab(&tab_plan_review_final(), 1180),
-        7 => (
-            doc_tab_buffer(painter, &doc_chat_plan(), 1180, theme, scale),
-            1180 + 2 * super::SHADOW,
-        ),
-        3 => (
-            doc_tab_buffer(painter, &doc_suggestions(), 1180, theme, scale),
-            1180 + 2 * super::SHADOW,
-        ),
-        4 => (
-            doc_tab_buffer(painter, &doc_suggestions(), 850, theme, scale),
-            850 + 2 * super::SHADOW,
-        ),
-        _ => {
-            let size = IDENTITY_OUTPUT.into();
-            let shown = finding_dialog_reject();
-            let panel = super::finding_dialog_layout(&shown, size).panel;
-            (
-                painter.finding_dialog(&shown, size, scale, theme.palette()),
-                panel.size.w + 2 * super::SHADOW,
-            )
-        }
-    }
-}
-
-#[test]
-fn plan_reviews_suggestions_paint_the_same_pixels() {
-    let golden: Vec<&[u64]> = GOLDEN_PLAN_REVIEW
-        .iter()
-        .map(|row| row.as_slice())
-        .collect();
-    check_each(&PLAN_REVIEW, &golden, |painter, theme, scale, i| {
-        hash(plan_review_surface(painter, theme, scale, i).0)
-    });
-}
-
-/// With `GERDR_DUMP_DIR` set, write Plan review's suggestions there.
-#[test]
-fn dump_plan_review() {
-    let Some(dir) = std::env::var_os("GERDR_DUMP_DIR") else {
-        return;
-    };
-    let dir = std::path::PathBuf::from(dir);
-    let _ = std::fs::create_dir_all(&dir);
-    let painter = Painter::new();
-    for (theme, scale) in CASES {
-        for (i, name) in PLAN_REVIEW.iter().enumerate() {
-            let (buffer, w) = plan_review_surface(&painter, theme, scale, i);
-            let px = (w as f64 * scale).round() as usize;
-            dump(
-                &dir,
-                &format!("{name}_{}_{}", theme.name(), scale),
-                buffer,
-                px,
-            );
-        }
+        7 => doc(&doc_chat_plan(), 1180),
+        3 => doc(&doc_suggestions(), 1180),
+        4 => doc(&doc_suggestions(), 850),
+        _ => finding_dialog_surface(painter, &finding_dialog_reject(), theme, scale),
     }
 }
 
@@ -9163,25 +7537,6 @@ fn listed_review(flat: bool) -> super::ReposView {
     }
 }
 
-const DOC_TAB: [&str; 16] = [
-    "doc_preview_1180",
-    "doc_review_1180",
-    "doc_preview_1920",
-    "doc_split_1920",
-    "doc_review_850",
-    "doc_approved_1180",
-    "doc_locked_1180",
-    "findings_1180",
-    "popup_deciding_1180",
-    "popup_decided_1180",
-    "popup_code_review_850",
-    "popup_no_comments_1180",
-    "popup_no_comments_850",
-    "popup_listed_1180",
-    "inline_listed_1180",
-    "code_diff_1180",
-];
-
 /// A doc tab's buffer, laid over the whole of a `w` wide content area.
 fn doc_tab_buffer(
     painter: &Painter,
@@ -9192,121 +7547,6 @@ fn doc_tab_buffer(
 ) -> MemoryRenderBuffer {
     let area = smithay::utils::Rectangle::from_size((w, TAB_HEIGHT).into());
     painter.repos(view, area, scale, theme.page_palette())
-}
-
-fn paint_doc_tab(painter: &Painter, theme: Theme, scale: f64) -> Vec<u64> {
-    (doc_tabs().iter())
-        .map(|(_, view, w)| hash(doc_tab_buffer(painter, view, *w, theme, scale)))
-        .collect()
-}
-
-/// The recorded hashes of `DOC_TAB`, per case in `CASES`.
-const GOLDEN_DOC_TAB: [[u64; 16]; 4] = [
-    // Dark at 1
-    [
-        0x3e3caa00b704f035, // doc_preview_1180
-        0x5f0eea2202df9b97, // doc_review_1180
-        0x0463a0b03be2a38c, // doc_preview_1920
-        0x114502515cb1a37f, // doc_split_1920
-        0x5f9babd357bac1db, // doc_review_850
-        0x216599b1146b09da, // doc_approved_1180
-        0xf29ace1fac1c7802, // doc_locked_1180
-        0x5f5bdeeb94ddb410, // findings_1180
-        0x7c1a9ef835d39acf, // popup_deciding_1180
-        0x03e2b99959154a51, // popup_decided_1180
-        0xfd878456471b85eb, // popup_code_review_850
-        0x80c13d0f08e4d4a5, // popup_no_comments_1180
-        0xa984852d813c6db5, // popup_no_comments_850
-        0xf80132fb8f3fe8a2, // popup_listed_1180
-        0x799bfe46156fc713, // inline_listed_1180
-        0xc13d428bb2eaf8ca, // code_diff_1180
-    ],
-    // Dark at 2
-    [
-        0x292ac6088287de97, // doc_preview_1180
-        0x5da6716a91f71517, // doc_review_1180
-        0xc2ddd112e79328e1, // doc_preview_1920
-        0x06ee5eb2e0540777, // doc_split_1920
-        0x491594bd2e15d83f, // doc_review_850
-        0xf5e8d18ed258bd89, // doc_approved_1180
-        0xd5340281fdc88c84, // doc_locked_1180
-        0x9371cb4a587bc69f, // findings_1180
-        0x8d8bfafceddbc233, // popup_deciding_1180
-        0x39aad7546ee10308, // popup_decided_1180
-        0x092a355cf749eef9, // popup_code_review_850
-        0xb5ca82f869c8f1f2, // popup_no_comments_1180
-        0x64c028cba67c38a7, // popup_no_comments_850
-        0xb5d0388c18b70338, // popup_listed_1180
-        0xedadca0d6059a1bc, // inline_listed_1180
-        0x549a388d757e8b35, // code_diff_1180
-    ],
-    // Light at 1
-    [
-        0x1b7f0b8bd316796d, // doc_preview_1180
-        0x4ef27507c8d38c48, // doc_review_1180
-        0x394a68b69f77168f, // doc_preview_1920
-        0x1b572e5fe4c415c0, // doc_split_1920
-        0x0927fe767505b3c0, // doc_review_850
-        0x5349bbebd2386ff2, // doc_approved_1180
-        0xf4b2339be9c1a333, // doc_locked_1180
-        0xe32dcef3c68bc2a2, // findings_1180
-        0x471eff6a3da053c0, // popup_deciding_1180
-        0x5209eeb530963413, // popup_decided_1180
-        0xcbbec28bda8e7080, // popup_code_review_850
-        0x58ac9030b260d16a, // popup_no_comments_1180
-        0x3f438765bc7c1b2d, // popup_no_comments_850
-        0xd64d70db828f6643, // popup_listed_1180
-        0x126bd42ab5ecebf3, // inline_listed_1180
-        0x3630ae1a18b33627, // code_diff_1180
-    ],
-    // Light at 2
-    [
-        0xab656728d65fc54f, // doc_preview_1180
-        0x6af7e329886f8680, // doc_review_1180
-        0x8fc4208ea0a15206, // doc_preview_1920
-        0x424849e04413924d, // doc_split_1920
-        0x149009729a0727b0, // doc_review_850
-        0xed274b1787f3027b, // doc_approved_1180
-        0xa15efb2532d0eda3, // doc_locked_1180
-        0x750268505a34a269, // findings_1180
-        0xa286fc3b0c1d776b, // popup_deciding_1180
-        0x80fe18b5024d4622, // popup_decided_1180
-        0xf45f0410b01bca4f, // popup_code_review_850
-        0x89d6f942396f11e6, // popup_no_comments_1180
-        0x82f7e1c5f8a0e0ea, // popup_no_comments_850
-        0x55714f9f31d8664b, // popup_listed_1180
-        0xe28cd76b2fd88514, // inline_listed_1180
-        0xd6d59cafe9771060, // code_diff_1180
-    ],
-];
-
-#[test]
-fn the_doc_tab_paints_the_same_pixels() {
-    let golden: Vec<&[u64]> = GOLDEN_DOC_TAB.iter().map(|row| row.as_slice()).collect();
-    check(&DOC_TAB, &golden, paint_doc_tab);
-}
-
-/// With `GERDR_DUMP_DIR` set, write every doc tab fixture there.
-#[test]
-fn dump_doc_tab() {
-    let Some(dir) = std::env::var_os("GERDR_DUMP_DIR") else {
-        return;
-    };
-    let dir = std::path::PathBuf::from(dir);
-    let _ = std::fs::create_dir_all(&dir);
-    let painter = Painter::new();
-    for (theme, scale) in CASES {
-        for (name, view, w) in doc_tabs() {
-            let width = ((w + 2 * super::SHADOW) as f64 * scale).round() as usize;
-            let buffer = doc_tab_buffer(&painter, &view, w, theme, scale);
-            dump(
-                &dir,
-                &format!("{name}_{}_{}", theme.name(), scale),
-                buffer,
-                width,
-            );
-        }
-    }
 }
 
 /// A file's page in its tab (`DocPageView`): across a 1180 wide tab with
@@ -9330,240 +7570,6 @@ fn doc_pages() -> [(&'static str, super::DocPageView); 2] {
         ("doc_page_1180", page(1180, 0.0)),
         ("doc_page_split", page(560, 60.0)),
     ]
-}
-
-const DOC_PAGE: [&str; 2] = ["doc_page_1180", "doc_page_split"];
-
-fn paint_doc_page(painter: &Painter, theme: Theme, scale: f64) -> Vec<u64> {
-    (doc_pages().iter())
-        .map(|(_, view)| hash(painter.doc_page(view, scale, theme.page_palette())))
-        .collect()
-}
-
-/// The recorded hashes of `DOC_PAGE`, per case in `CASES`.
-const GOLDEN_DOC_PAGE: [[u64; 2]; 4] = [
-    // Dark at 1
-    [
-        0x555d4b0ebc5cc968, // doc_page_1180
-        0x25446eeda828ab53, // doc_page_split
-    ],
-    // Dark at 2
-    [
-        0x40f953273ede19ca, // doc_page_1180
-        0x0a70a973382bdad0, // doc_page_split
-    ],
-    // Light at 1
-    [
-        0x0199c30af8b5c8d6, // doc_page_1180
-        0xc78babb88fe708e3, // doc_page_split
-    ],
-    // Light at 2
-    [
-        0x954ac83cf276674b, // doc_page_1180
-        0xd1d94fc1e9cf0354, // doc_page_split
-    ],
-];
-
-#[test]
-fn the_doc_page_paints_the_same_pixels() {
-    let golden: Vec<&[u64]> = GOLDEN_DOC_PAGE.iter().map(|row| row.as_slice()).collect();
-    check(&DOC_PAGE, &golden, paint_doc_page);
-}
-
-/// With `GERDR_DUMP_DIR` set, write every doc page fixture there.
-#[test]
-fn dump_doc_page() {
-    let Some(dir) = std::env::var_os("GERDR_DUMP_DIR") else {
-        return;
-    };
-    let dir = std::path::PathBuf::from(dir);
-    let _ = std::fs::create_dir_all(&dir);
-    let painter = Painter::new();
-    for (theme, scale) in CASES {
-        for (name, view) in doc_pages() {
-            let width = (view.rect.size.w as f64 * scale).round() as usize;
-            let buffer = painter.doc_page(&view, scale, theme.page_palette());
-            dump(
-                &dir,
-                &format!("{name}_{}_{}", theme.name(), scale),
-                buffer,
-                width,
-            );
-        }
-    }
-}
-
-const REVIEW_VIEWS: [&str; 6] = [
-    "tab_review_code_1180",
-    "tab_review_fixes_1180",
-    "tab_review_fixes_860",
-    "tab_review_ready_1180",
-    "tab_review_code_860",
-    "tab_review_done_1180",
-];
-
-/// The recorded hashes of `REVIEW_VIEWS`, per case in `CASES`.
-const GOLDEN_REVIEW_VIEWS: [[u64; 6]; 4] = [
-    // Dark at 1
-    [
-        0x62f6f85f3a60b617, // tab_review_code_1180
-        0x88d860631d6b964b, // tab_review_fixes_1180
-        0xa732b0a81de556e7, // tab_review_fixes_860
-        0xe05245efbb5b11e7, // tab_review_ready_1180
-        0xc94990ce159c02a0, // tab_review_code_860
-        0x3668bc5f50af56a4, // tab_review_done_1180
-    ],
-    // Dark at 2
-    [
-        0xf7f60c588b7eb13f, // tab_review_code_1180
-        0xf1d501ebfe0666f2, // tab_review_fixes_1180
-        0xb655f701f8759eb0, // tab_review_fixes_860
-        0xf894411f017c2d28, // tab_review_ready_1180
-        0xa73fb1716ae29198, // tab_review_code_860
-        0x59df8f706350c267, // tab_review_done_1180
-    ],
-    // Light at 1
-    [
-        0xb08db80788540323, // tab_review_code_1180
-        0xb28bcf2a3135bc97, // tab_review_fixes_1180
-        0x1c06b9137caca5d9, // tab_review_fixes_860
-        0xcccc4a32c90995f6, // tab_review_ready_1180
-        0x9c31cafd6be51f40, // tab_review_code_860
-        0x0713518e4a40ffd4, // tab_review_done_1180
-    ],
-    // Light at 2
-    [
-        0xec449ce8d5e4036d, // tab_review_code_1180
-        0x39d7a7c0fedf9ab4, // tab_review_fixes_1180
-        0xde0fa4d91f87bd6b, // tab_review_fixes_860
-        0x8b101ecc2f108a00, // tab_review_ready_1180
-        0xb458c47bada68cff, // tab_review_code_860
-        0xb60e1fe2694fb7ff, // tab_review_done_1180
-    ],
-];
-
-#[test]
-fn code_reviews_views_paint_the_same_pixels() {
-    let golden: Vec<&[u64]> = GOLDEN_REVIEW_VIEWS
-        .iter()
-        .map(|row| row.as_slice())
-        .collect();
-    let views = [
-        (placed(feature_tab_review_code()), 1180),
-        (placed(feature_tab_review_fixes()), 1180),
-        (placed(feature_tab_review_fixes()), 860),
-        (placed(feature_tab_review_ready()), 1180),
-        (placed(feature_tab_review_code()), 860),
-        (placed(feature_tab_review_done()), 1180),
-    ];
-    check_each(&REVIEW_VIEWS, &golden, |painter, theme, scale, surface| {
-        let (view, w) = &views[surface];
-        hash(super::feature_tab_composed(
-            painter,
-            view,
-            (*w, TAB_HEIGHT).into(),
-            theme,
-            scale,
-        ))
-    });
-}
-
-/// With `GERDR_DUMP_DIR` set, write Code review's views there.
-#[test]
-fn dump_review_views() {
-    let Some(dir) = std::env::var_os("GERDR_DUMP_DIR") else {
-        return;
-    };
-    let dir = std::path::PathBuf::from(dir);
-    let _ = std::fs::create_dir_all(&dir);
-    let painter = Painter::new();
-    let views = [
-        (placed(feature_tab_review_code()), 1180),
-        (placed(feature_tab_review_fixes()), 1180),
-        (placed(feature_tab_review_fixes()), 860),
-        (placed(feature_tab_review_ready()), 1180),
-        (placed(feature_tab_review_code()), 860),
-        (placed(feature_tab_review_done()), 1180),
-    ];
-    for (theme, scale) in CASES {
-        for ((view, w), name) in views.iter().zip(REVIEW_VIEWS) {
-            let width = (*w as f64 * scale).round() as usize;
-            let buffer =
-                super::feature_tab_composed(&painter, view, (*w, TAB_HEIGHT).into(), theme, scale);
-            dump(
-                &dir,
-                &format!("{name}_{}_{}", theme.name(), scale),
-                buffer,
-                width,
-            );
-        }
-    }
-}
-
-const CHECK_CARDS: [&str; 2] = ["tab_checks_1180", "tab_checks_860"];
-
-/// The recorded hashes of `CHECK_CARDS`, per case in `CASES`.
-const GOLDEN_CHECK_CARDS: [[u64; 2]; 4] = [
-    // Dark at 1
-    [
-        0xfb8b21cb8fa70792, // tab_checks_1180
-        0xfc5855ddc3dc024c, // tab_checks_860
-    ],
-    // Dark at 2
-    [
-        0xff6ce3646ca25b97, // tab_checks_1180
-        0x21713662e71d1675, // tab_checks_860
-    ],
-    // Light at 1
-    [
-        0x1f345b3e04293d4d, // tab_checks_1180
-        0xdb50821d0a34a53f, // tab_checks_860
-    ],
-    // Light at 2
-    [
-        0xca785259110f8c5d, // tab_checks_1180
-        0xc19c7e5f16e244e4, // tab_checks_860
-    ],
-];
-
-#[test]
-fn verifys_check_cards_paint_the_same_pixels() {
-    let golden: Vec<&[u64]> = GOLDEN_CHECK_CARDS
-        .iter()
-        .map(|row| row.as_slice())
-        .collect();
-    let view = placed(tab_checks());
-    check_each(&CHECK_CARDS, &golden, |painter, theme, scale, surface| {
-        let w = if surface == 0 { 1180 } else { 860 };
-        hash(super::feature_tab_composed(
-            painter,
-            &view,
-            (w, TAB_HEIGHT).into(),
-            theme,
-            scale,
-        ))
-    });
-}
-
-/// With `GERDR_DUMP_DIR` set, write Verify's check cards there.
-#[test]
-fn dump_check_cards() {
-    let Some(dir) = std::env::var_os("GERDR_DUMP_DIR") else {
-        return;
-    };
-    let dir = std::path::PathBuf::from(dir);
-    let _ = std::fs::create_dir_all(&dir);
-    let painter = Painter::new();
-    let view = placed(tab_checks());
-    for (theme, scale) in CASES {
-        let tag = format!("{}_{}", theme.name(), scale);
-        let px = |v: i32| (v as f64 * scale).round() as usize;
-        for w in [1180, 860] {
-            let tab =
-                super::feature_tab_composed(&painter, &view, (w, TAB_HEIGHT).into(), theme, scale);
-            dump(&dir, &format!("tab_checks_{w}_{tag}"), tab, px(w));
-        }
-    }
 }
 
 // ------------------------------------------------------------ AI work stats
@@ -9592,95 +7598,6 @@ fn stats_views() -> [super::StatsView; 6] {
     let mut delete = fixtures::panel(|scope| Some(Ok(fixtures::view(scope))));
     delete.hover = Some(super::StatsHit::Delete(1));
     [empty, loaded, detail, error, agents, delete].map(|panel| panel.view(fixtures::NOW))
-}
-
-const STATS: [&str; 6] = [
-    "stats_empty",
-    "stats_loaded",
-    "stats_detail",
-    "stats_error",
-    "stats_agents",
-    "stats_delete_hover",
-];
-
-fn paint_stats(painter: &Painter, theme: Theme, scale: f64) -> Vec<u64> {
-    let p = theme.palette();
-    stats_views()
-        .iter()
-        .map(|view| hash(painter.stats_panel(view, STATS_OUTPUT.into(), scale, p)))
-        .collect()
-}
-
-/// The recorded hashes of `STATS`, per case in `CASES`.
-const GOLDEN_STATS: [[u64; 6]; 4] = [
-    // Dark at 1
-    [
-        0x35d1059f172356c9, // stats_empty
-        0x50029da389638c40, // stats_loaded
-        0x7cdfa462b7f66e4a, // stats_detail
-        0x9b0627d7c1c5082b, // stats_error
-        0x51cd2eb8e083fcff, // stats_agents
-        0xa9df8f7fd96d2087, // stats_delete_hover
-    ],
-    // Dark at 2
-    [
-        0x381f35560faed9ed, // stats_empty
-        0x5fa1e92ee2f4a9b4, // stats_loaded
-        0x1a07a3a315649704, // stats_detail
-        0x488958964b5b7982, // stats_error
-        0x89f7a8d17a37269d, // stats_agents
-        0xc18a73063d541e33, // stats_delete_hover
-    ],
-    // Light at 1
-    [
-        0xa798413b3103dd56, // stats_empty
-        0x41fb4694679898d7, // stats_loaded
-        0x5f51c34f053ea030, // stats_detail
-        0xc68f2c57acd73b62, // stats_error
-        0x40e9c08547ce895c, // stats_agents
-        0xddfa95b1bf75c7cf, // stats_delete_hover
-    ],
-    // Light at 2
-    [
-        0xddea805ca84232c5, // stats_empty
-        0xa687a9cfb7312f98, // stats_loaded
-        0x89917e697a9f179d, // stats_detail
-        0x753e6f522228735a, // stats_error
-        0xc8878410d1f3322e, // stats_agents
-        0xdab45321c3439c3b, // stats_delete_hover
-    ],
-];
-
-#[test]
-fn the_stats_panel_paints_the_same_pixels() {
-    let golden: Vec<&[u64]> = GOLDEN_STATS.iter().map(|row| row.as_slice()).collect();
-    check(&STATS, &golden, paint_stats);
-}
-
-/// With `GERDR_DUMP_DIR` set, write the stats panel there.
-#[test]
-fn dump_stats() {
-    let Some(dir) = std::env::var_os("GERDR_DUMP_DIR") else {
-        return;
-    };
-    let dir = std::path::PathBuf::from(dir);
-    let _ = std::fs::create_dir_all(&dir);
-    let painter = Painter::new();
-    let size = STATS_OUTPUT.into();
-    for (theme, scale) in CASES {
-        let p = theme.palette();
-        let px = |v: i32| (v as f64 * scale).round() as usize;
-        let tag = format!("{}_{}", theme.name(), scale);
-        for (name, view) in STATS.iter().zip(stats_views()) {
-            let panel = super::stats_layout(&view, size).panel;
-            dump(
-                &dir,
-                &format!("{name}_{tag}"),
-                painter.stats_panel(&view, size, scale, p),
-                px(panel.size.w + 2 * super::SHADOW),
-            );
-        }
-    }
 }
 
 /// The pane the criteria strip floats over.
@@ -9797,98 +7714,6 @@ fn strip_views() -> [super::CriteriaStripView; 7] {
     [row, open, writing, failed, chip, comment, narrow]
 }
 
-const STRIP: [&str; 7] = [
-    "strip_row",
-    "strip_open",
-    "strip_note",
-    "strip_failed",
-    "strip_chip",
-    "strip_comment",
-    "strip_comment_narrow",
-];
-
-fn paint_strip(painter: &Painter, theme: Theme, scale: f64) -> Vec<u64> {
-    let p = theme.palette();
-    (strip_views().iter())
-        .map(|view| hash(painter.criteria_strip(view, scale, p)))
-        .collect()
-}
-
-/// The recorded hashes of `STRIP`, per case in `CASES`.
-const GOLDEN_STRIP: [[u64; 7]; 4] = [
-    // Dark at 1
-    [
-        0x47a6bfdbd767971f, // strip_row
-        0xb60429caa6eb78c4, // strip_open
-        0xfb64a94904783562, // strip_note
-        0x0529d8d7bd4fe04d, // strip_failed
-        0x72bf636ed7694c60, // strip_chip
-        0x5374134c2e6958a3, // strip_comment
-        0xe85b1189f766d83f, // strip_comment_narrow
-    ],
-    // Dark at 2
-    [
-        0xc824e138ae7a5477, // strip_row
-        0x61046cedbd0cbe03, // strip_open
-        0x2eb9b769329bdefe, // strip_note
-        0x35802653b4aecb78, // strip_failed
-        0x24deb5724599f633, // strip_chip
-        0x16f7278b70e7e8ca, // strip_comment
-        0x0a8df215a9d0d776, // strip_comment_narrow
-    ],
-    // Light at 1
-    [
-        0x6123903b36708051, // strip_row
-        0x04f6b9d4ceac389f, // strip_open
-        0x631a2baefd2fc68f, // strip_note
-        0x76dc11620da14777, // strip_failed
-        0x2b63a463c98f403f, // strip_chip
-        0xb71aae6788102bec, // strip_comment
-        0x8fa6512f71b07868, // strip_comment_narrow
-    ],
-    // Light at 2
-    [
-        0x57fcae666ad4e9a3, // strip_row
-        0x21747f44f47a55e2, // strip_open
-        0x5577751c43c03172, // strip_note
-        0x5eaf1bd3b70231cb, // strip_failed
-        0xca59826d5baa4ecc, // strip_chip
-        0xbf5f535bf3db12ff, // strip_comment
-        0xb51fae4d540e49f3, // strip_comment_narrow
-    ],
-];
-
-#[test]
-fn criteria_strip_paints_the_same_pixels() {
-    let golden: Vec<&[u64]> = GOLDEN_STRIP.iter().map(|row| row.as_slice()).collect();
-    check(&STRIP, &golden, paint_strip);
-}
-
-/// With `GERDR_DUMP_DIR` set, write the criteria strip's looks there.
-#[test]
-fn dump_criteria_strip() {
-    let Some(dir) = std::env::var_os("GERDR_DUMP_DIR") else {
-        return;
-    };
-    let dir = std::path::PathBuf::from(dir);
-    let _ = std::fs::create_dir_all(&dir);
-    let painter = Painter::new();
-    for (theme, scale) in CASES {
-        let p = theme.palette();
-        let px = |v: i32| (v as f64 * scale).round() as usize;
-        let tag = format!("{}_{}", theme.name(), scale);
-        for (name, view) in STRIP.iter().zip(strip_views()) {
-            let panel = super::criteria_strip_layout(&view).panel;
-            dump(
-                &dir,
-                &format!("{name}_{tag}"),
-                painter.criteria_strip(&view, scale, p),
-                px(panel.size.w + 2 * super::SHADOW),
-            );
-        }
-    }
-}
-
 /// A comment's screenshots on Manual test's page: one small, one whose
 /// file is gone. The first is drawn here, the same each time.
 fn golden_shots() -> Vec<super::SheetShot> {
@@ -9964,10 +7789,6 @@ fn a_comments_screenshots_sit_small_under_it_and_a_press_on_one_is_its_hit() {
     );
 }
 
-/// The screenshot viewer's looks: one of two, Next under the pointer; and
-/// one whose file is gone.
-const VIEWER: [&str; 2] = ["viewer", "viewer_gone"];
-
 /// The output the viewer's looks are drawn for.
 const VIEWER_OUTPUT: (i32, i32) = (1280, 800);
 
@@ -9991,68 +7812,6 @@ fn viewer_views() -> [super::ShotViewerView; 2] {
             hover: None,
         },
     ]
-}
-
-fn paint_viewer(painter: &Painter, theme: Theme, scale: f64) -> Vec<u64> {
-    let p = theme.palette();
-    (viewer_views().iter())
-        .map(|view| hash(painter.shot_viewer(view, VIEWER_OUTPUT.into(), scale, p)))
-        .collect()
-}
-
-/// The recorded hashes of `VIEWER`, per case in `CASES`.
-const GOLDEN_VIEWER: [[u64; 2]; 4] = [
-    // Dark at 1
-    [
-        0x99dadb6746e3e667, // viewer
-        0x97c1380bf13efc53, // viewer_gone
-    ],
-    // Dark at 2
-    [
-        0x9f09eff6f1a2950f, // viewer
-        0x3ef5bff72fad9d2d, // viewer_gone
-    ],
-    // Light at 1
-    [
-        0x5cff3002b6568854, // viewer
-        0x59d992a8de54492d, // viewer_gone
-    ],
-    // Light at 2
-    [
-        0xcede64bcbfbd91c8, // viewer
-        0xeae0bac3f440b436, // viewer_gone
-    ],
-];
-
-#[test]
-fn the_shot_viewer_paints_the_same_pixels() {
-    let golden: Vec<&[u64]> = GOLDEN_VIEWER.iter().map(|row| row.as_slice()).collect();
-    check(&VIEWER, &golden, paint_viewer);
-}
-
-/// With `GERDR_DUMP_DIR` set, write the screenshot viewer's looks there.
-#[test]
-fn dump_shot_viewer() {
-    let Some(dir) = std::env::var_os("GERDR_DUMP_DIR") else {
-        return;
-    };
-    let dir = std::path::PathBuf::from(dir);
-    let _ = std::fs::create_dir_all(&dir);
-    let painter = Painter::new();
-    for (theme, scale) in CASES {
-        let p = theme.palette();
-        let px = |v: i32| (v as f64 * scale).round() as usize;
-        let tag = format!("{}_{}", theme.name(), scale);
-        for (name, view) in VIEWER.iter().zip(viewer_views()) {
-            let panel = super::shot_viewer_layout(&view, VIEWER_OUTPUT.into()).panel;
-            dump(
-                &dir,
-                &format!("{name}_{tag}"),
-                painter.shot_viewer(&view, VIEWER_OUTPUT.into(), scale, p),
-                px(panel.size.w + 2 * super::SHADOW),
-            );
-        }
-    }
 }
 
 /// The Ship sheet of a feature that squashes: its steps, then its commit
@@ -10082,108 +7841,6 @@ fn ship_squash_dialog() -> super::FindingDialogView {
         shot: None,
     }
 }
-
-const SHIP_SQUASH: [&str; 1] = ["ship_squash_dialog"];
-
-/// The recorded hashes of `SHIP_SQUASH`, per case in `CASES`.
-const GOLDEN_SHIP_SQUASH: [[u64; 1]; 4] = [
-    [0x00d646dc6cb7ee41], // Dark at 1
-    [0x927f398ffbaaa8f0], // Dark at 2
-    [0x26ed53c998b78632], // Light at 1
-    [0xa20af2fafd2a8663], // Light at 2
-];
-
-/// The Ship sheet with its message field, and how wide it is.
-fn ship_squash_surface(painter: &Painter, theme: Theme, scale: f64) -> (MemoryRenderBuffer, i32) {
-    let size = IDENTITY_OUTPUT.into();
-    let shown = ship_squash_dialog();
-    let panel = super::finding_dialog_layout(&shown, size).panel;
-    (
-        painter.finding_dialog(&shown, size, scale, theme.palette()),
-        panel.size.w + 2 * super::SHADOW,
-    )
-}
-
-#[test]
-fn the_ship_sheet_with_a_message_paints_the_same_pixels() {
-    let golden: Vec<&[u64]> = GOLDEN_SHIP_SQUASH
-        .iter()
-        .map(|row| row.as_slice())
-        .collect();
-    check_each(&SHIP_SQUASH, &golden, |painter, theme, scale, _| {
-        hash(ship_squash_surface(painter, theme, scale).0)
-    });
-}
-
-/// With `GERDR_DUMP_DIR` set, write the Ship sheet with its message there.
-#[test]
-fn dump_ship_squash() {
-    let Some(dir) = std::env::var_os("GERDR_DUMP_DIR") else {
-        return;
-    };
-    let dir = std::path::PathBuf::from(dir);
-    let _ = std::fs::create_dir_all(&dir);
-    let painter = Painter::new();
-    for (theme, scale) in CASES {
-        let (buffer, w) = ship_squash_surface(&painter, theme, scale);
-        let px = (w as f64 * scale).round() as usize;
-        let name = format!("{}_{}_{}", SHIP_SQUASH[0], theme.name(), scale);
-        dump(&dir, &name, buffer, px);
-    }
-}
-
-/// A pane shown as a chat: still reading it, none found, the chat with
-/// its cards (a folded and an unfolded tool, an unfolded edit, a thinking
-/// line), the same while the agent waits on the user, a reply being
-/// written, an item picked and another hovered, scrolled down, the `/`
-/// menu over the reply box, and Claude's questions on gerdr's card (the last
-/// of several picks, the keys on Other; one pick of one question, a row
-/// hovered) and on its screen (check boxes, an edge after every row), and
-/// Claude Code's suggestion in the reply box, the agent's modes under it,
-/// side questions (`/btw`) answered and being answered, a plan on its
-/// card, cut and whole, plan mode asking to go ahead with it, and the
-/// model's button right of the modes, hovered, the user's words kept on
-/// top of a list scrolled up past them, and an agent's own model menu in
-/// the waiting panel's place, a row hovered, and the agent's tables in a
-/// wide pane: one as wide as its words, one reaching out of the column.
-const CHATS: [&str; 36] = [
-    "chat_finding",
-    "chat_missing",
-    "chat",
-    "chat_waiting",
-    "chat_composer",
-    "chat_picked",
-    "chat_scrolled",
-    "chat_question",
-    "chat_slash",
-    "chat_question_card",
-    "chat_question_radio",
-    "chat_question_ticks",
-    "chat_suggested",
-    "chat_modes",
-    "chat_side",
-    "chat_plan",
-    "chat_plan_open",
-    "chat_plan_ask",
-    "chat_model",
-    "chat_pinned",
-    "chat_start",
-    "chat_model_menu",
-    "chat_files",
-    "chat_table",
-    "chat_effort",
-    "chat_list",
-    "chat_turn",
-    "chat_composer_full",
-    "chat_composer_narrow",
-    "chat_waiting_rule",
-    "chat_waiting_cursor_question",
-    "chat_waiting_cursor_approval",
-    "chat_side_wide",
-    "chat_compact_first",
-    "chat_held",
-    "chat_send_list",
-];
 
 fn chat_view(i: usize) -> super::ChatView {
     use super::agent_chat::tests::{question, question_ask, screen, ticks, view};
@@ -10832,177 +8489,213 @@ fn chat_view(i: usize) -> super::ChatView {
     }
 }
 
-fn paint_chats(painter: &Painter, theme: Theme, scale: f64) -> Vec<u64> {
-    let p = theme.page_palette();
-    (0..CHATS.len())
-        .map(|i| hash(painter.agent_chat(&chat_view(i), scale, p)))
+/// Plan review's suggestions, case by case of `plan_review_surface`.
+fn plan_review_cases() -> Vec<Case> {
+    let names = [
+        "tab_plan_review_cards_1180",
+        "tab_plan_review_cards_860",
+        "tab_plan_review_writing_1180",
+        "doc_suggestions_1180",
+        "doc_suggestions_850",
+        "finding_dialog_reject",
+        "tab_plan_review_final_1180",
+        "doc_chat_plan_1180",
+    ];
+    (names.into_iter().enumerate())
+        .map(|(i, name)| {
+            case(name, move |painter, theme, scale| {
+                plan_review_surface(painter, theme, scale, i)
+            })
+        })
         .collect()
 }
 
-/// The recorded hashes of `CHATS`, per case in `CASES`.
-const GOLDEN_CHATS: [[u64; 36]; 4] = [
-    // Dark at 1
-    [
-        0xde7c89cfad7fb8a7, // chat_finding
-        0xfac106a760d6a901, // chat_missing
-        0x9a56fac4e2e746eb, // chat
-        0xa140dc22b1089412, // chat_waiting
-        0x397d2c1d1fd4f3fb, // chat_composer
-        0x82f2f90a42263aa7, // chat_picked
-        0xf9ca3a90f82ef84f, // chat_scrolled
-        0xe8bd8ef639e85ba1, // chat_question
-        0x2d70970bbd7088f5, // chat_slash
-        0x8b52fa727eafe6a2, // chat_question_card
-        0x04a187788e9ca355, // chat_question_radio
-        0x280aa055d72e61ed, // chat_question_ticks
-        0x5ca8e196298bee13, // chat_suggested
-        0x44ca5dd96c31ac88, // chat_modes
-        0x5d7a210850706991, // chat_side
-        0xeab300b86690f346, // chat_plan
-        0xcfe15797b73ea047, // chat_plan_open
-        0x5e3591af5a9b04ec, // chat_plan_ask
-        0xcd4d28b68694bf26, // chat_model
-        0x363f7b7fa233bc17, // chat_pinned
-        0x6a4eb510388bb2d9, // chat_start
-        0x3f4bbf54530fbd8b, // chat_model_menu
-        0x19440ed8146a516d, // chat_files
-        0x37ba36976d30fc1e, // chat_table
-        0xa602ecebee58b84d, // chat_effort
-        0xebb78dec45111e71, // chat_list
-        0x5eb5845483c79f1f, // chat_turn
-        0xfed09ddd5d101f1a, // chat_composer_full
-        0x2c169f998a508395, // chat_composer_narrow
-        0xa978f1825896b482, // chat_waiting_rule
-        0x5bfc9c3e5ad7d9bc, // chat_waiting_cursor_question
-        0x11547d4c370b6e3b, // chat_waiting_cursor_approval
-        0xb6fc8538c43e1cde, // chat_side_wide
-        0x1c86b389e3359e93, // chat_compact_first
-        0x0018d60e6ed5f158, // chat_held
-        0x48dd5819caa33694, // chat_send_list
-    ],
-    // Dark at 2
-    [
-        0x37c22656417f52d7, // chat_finding
-        0x3f7b11753fd54e4a, // chat_missing
-        0x642b7baf6660f84b, // chat
-        0x8b79a18aa7002bd6, // chat_waiting
-        0xc95eca254ced568b, // chat_composer
-        0xec3578f797623248, // chat_picked
-        0x224af27c7ecd3ea6, // chat_scrolled
-        0x4811fdd745382c7d, // chat_question
-        0x27b47dd7f5a96cb8, // chat_slash
-        0x3dbcc2423135694e, // chat_question_card
-        0xe6fc282fa7df9109, // chat_question_radio
-        0x6d6892a4ef4e5c38, // chat_question_ticks
-        0x4ee65ae7b51d6964, // chat_suggested
-        0x1251d23710c28cd4, // chat_modes
-        0xad046b99a1b8ac82, // chat_side
-        0x011e8d9f6b73f554, // chat_plan
-        0x9e9e64c5eff9c37e, // chat_plan_open
-        0x1d51f95729fc9b77, // chat_plan_ask
-        0xd73d2b0212dcf7d4, // chat_model
-        0x72df757b987e092d, // chat_pinned
-        0x14943115170e489c, // chat_start
-        0xa5b8c3925b352b1e, // chat_model_menu
-        0x87882d644fb6e5b2, // chat_files
-        0x490e89bc19de90ed, // chat_table
-        0xb65385d755dcc14b, // chat_effort
-        0xb89bdd72fefa2a3f, // chat_list
-        0x03c8b4be0f7087b3, // chat_turn
-        0x54c072559fe0cbeb, // chat_composer_full
-        0x97c70a75979faae8, // chat_composer_narrow
-        0x5c72076db796fa2d, // chat_waiting_rule
-        0xf969850262cc8b35, // chat_waiting_cursor_question
-        0xfcc86da02e8bf295, // chat_waiting_cursor_approval
-        0xe932f510dd015e8c, // chat_side_wide
-        0xadc11139312c246b, // chat_compact_first
-        0x3abe2d00a8c51ba1, // chat_held
-        0x1eb5ca9a55687e1c, // chat_send_list
-    ],
-    // Light at 1
-    [
-        0x3677610212aa3668, // chat_finding
-        0x728832c59aeb4138, // chat_missing
-        0x82145d7b57703a9d, // chat
-        0x732a8930012de93e, // chat_waiting
-        0x83cd32f9981c202b, // chat_composer
-        0xf1e683f69a554892, // chat_picked
-        0xad276d1768c057dc, // chat_scrolled
-        0x21a5659f682eed49, // chat_question
-        0xeeefdfb77ef38c33, // chat_slash
-        0xe938039a2ae5c33a, // chat_question_card
-        0x53abe890488d026a, // chat_question_radio
-        0xb72af3ffe05d237e, // chat_question_ticks
-        0x257df7ed917d8b73, // chat_suggested
-        0x59df1c5479494b60, // chat_modes
-        0xc5c89514249f27c4, // chat_side
-        0x0ad026ebc9914c3e, // chat_plan
-        0x744803af69cbef32, // chat_plan_open
-        0xe0470813f28b667f, // chat_plan_ask
-        0xac494596a37ba5b6, // chat_model
-        0xb536f3245a2016a3, // chat_pinned
-        0xaa4cf4aa978bcb58, // chat_start
-        0x3dccc3b0d8b90252, // chat_model_menu
-        0xba1e58fef3146751, // chat_files
-        0x47e8e730359ac2bb, // chat_table
-        0x2ad16283729f2956, // chat_effort
-        0xd5062f235eca4ed9, // chat_list
-        0x6c0f2dd7c83dda13, // chat_turn
-        0xbbf24182ff0626a3, // chat_composer_full
-        0x082381402fb7de24, // chat_composer_narrow
-        0x7afbcbf4971319d4, // chat_waiting_rule
-        0xde66cb824b17687d, // chat_waiting_cursor_question
-        0x6ed8a0103a86d2f5, // chat_waiting_cursor_approval
-        0xb119069d8a90ecd7, // chat_side_wide
-        0xef7d1544446a50dc, // chat_compact_first
-        0x2bab0c763f045eda, // chat_held
-        0xdb946d1c81cb457a, // chat_send_list
-    ],
-    // Light at 2
-    [
-        0xf21c4fd034ee3866, // chat_finding
-        0xdec6a6f1447618e2, // chat_missing
-        0x1bd66511f462b14e, // chat
-        0xa30906a0041ffe4b, // chat_waiting
-        0x9479b1e7e6884279, // chat_composer
-        0xb00b15f6d5bb24c1, // chat_picked
-        0xb3bb30b341ab8565, // chat_scrolled
-        0x29634e1ff0950601, // chat_question
-        0x991dc50ecd27e68b, // chat_slash
-        0xef1561b8ea167ef4, // chat_question_card
-        0xcd4c63181d8979c5, // chat_question_radio
-        0xe44aaab2fcda0898, // chat_question_ticks
-        0xfaf069613bd498a8, // chat_suggested
-        0x0e52b148ebdf50ee, // chat_modes
-        0x7ce978154f3de9b2, // chat_side
-        0x9e157b499d8e215d, // chat_plan
-        0xe7fac8316b172e0c, // chat_plan_open
-        0x637ae0353c3616f1, // chat_plan_ask
-        0x0300bbc4066eff70, // chat_model
-        0x178ed55975a541e7, // chat_pinned
-        0x561a303014632604, // chat_start
-        0x1ce946d21253ce16, // chat_model_menu
-        0x624357c8fddb2500, // chat_files
-        0xaaa77fa779dee4f7, // chat_table
-        0x5cbd1413881cb52f, // chat_effort
-        0xa593996593f2f0f2, // chat_list
-        0x6e1983c23e70d97e, // chat_turn
-        0x104c97d99a46632a, // chat_composer_full
-        0x31de230701dd6fb8, // chat_composer_narrow
-        0xebeb884711c98fd5, // chat_waiting_rule
-        0x75f392955dc405c2, // chat_waiting_cursor_question
-        0x0dd15c1212eea251, // chat_waiting_cursor_approval
-        0x07f269af20e862ab, // chat_side_wide
-        0x59cc1048826bc1d7, // chat_compact_first
-        0xb9faf74d1d762e8a, // chat_held
-        0x249913b8af9e9871, // chat_send_list
-    ],
-];
+/// Every doc tab fixture.
+fn doc_tab_cases() -> Vec<Case> {
+    (0..doc_tabs().len())
+        .map(|i| {
+            case(doc_tabs()[i].0, move |painter, theme, scale| {
+                let (_, view, w) = &doc_tabs()[i];
+                let buffer = doc_tab_buffer(painter, view, *w, theme, scale);
+                (buffer, shadowed(*w, scale))
+            })
+        })
+        .collect()
+}
 
-#[test]
-fn the_chats_paint_the_same_pixels() {
-    let golden: Vec<&[u64]> = GOLDEN_CHATS.iter().map(|row| row.as_slice()).collect();
-    check(&CHATS, &golden, paint_chats);
+/// Every doc page fixture.
+fn doc_page_cases() -> Vec<Case> {
+    (0..doc_pages().len())
+        .map(|i| {
+            case(doc_pages()[i].0, move |painter, theme, scale| {
+                let (_, view) = &doc_pages()[i];
+                let buffer = painter.doc_page(view, scale, theme.page_palette());
+                (buffer, px(view.rect.size.w, scale))
+            })
+        })
+        .collect()
+}
+
+/// Code review's views in the feature tab.
+fn review_view_cases() -> Vec<Case> {
+    let code = placed(feature_tab_review_code());
+    let fixes = placed(feature_tab_review_fixes());
+    [
+        tab_cases("tab_review_code", code, &[1180, 860]),
+        tab_cases("tab_review_fixes", fixes, &[1180, 860]),
+        tab_cases(
+            "tab_review_ready",
+            placed(feature_tab_review_ready()),
+            &[1180],
+        ),
+        tab_cases(
+            "tab_review_done",
+            placed(feature_tab_review_done()),
+            &[1180],
+        ),
+    ]
+    .into_iter()
+    .flatten()
+    .collect()
+}
+
+/// Verify's check cards.
+fn check_card_cases() -> Vec<Case> {
+    tab_cases("tab_checks", placed(tab_checks()), &[1180, 860])
+}
+
+/// The stats panel, case by case of `stats_views`.
+fn stats_cases() -> Vec<Case> {
+    let names = [
+        "stats_empty",
+        "stats_loaded",
+        "stats_detail",
+        "stats_error",
+        "stats_agents",
+        "stats_delete_hover",
+    ];
+    (names.into_iter().enumerate())
+        .map(|(i, name)| {
+            case(name, move |painter, theme, scale| {
+                let size = STATS_OUTPUT.into();
+                let view = &stats_views()[i];
+                let panel = super::stats_layout(view, size).panel;
+                let buffer = painter.stats_panel(view, size, scale, theme.palette());
+                (buffer, shadowed(panel.size.w, scale))
+            })
+        })
+        .collect()
+}
+
+/// The criteria strip, case by case of `strip_views`.
+fn strip_cases() -> Vec<Case> {
+    let names = [
+        "strip_row",
+        "strip_open",
+        "strip_note",
+        "strip_failed",
+        "strip_chip",
+        "strip_comment",
+        "strip_comment_narrow",
+    ];
+    (names.into_iter().enumerate())
+        .map(|(i, name)| {
+            case(name, move |painter, theme, scale| {
+                let view = &strip_views()[i];
+                let panel = super::criteria_strip_layout(view).panel;
+                let buffer = painter.criteria_strip(view, scale, theme.palette());
+                (buffer, shadowed(panel.size.w, scale))
+            })
+        })
+        .collect()
+}
+
+/// The screenshot viewer's looks: one of two, Next under the pointer; and
+/// one whose file is gone.
+fn viewer_cases() -> Vec<Case> {
+    (["viewer", "viewer_gone"].into_iter().enumerate())
+        .map(|(i, name)| {
+            case(name, move |painter, theme, scale| {
+                let size = VIEWER_OUTPUT.into();
+                let view = &viewer_views()[i];
+                let panel = super::shot_viewer_layout(view, size).panel;
+                let buffer = painter.shot_viewer(view, size, scale, theme.palette());
+                (buffer, shadowed(panel.size.w, scale))
+            })
+        })
+        .collect()
+}
+
+/// The Ship sheet with its commit message.
+fn ship_squash_cases() -> Vec<Case> {
+    vec![case("ship_squash_dialog", |painter, theme, scale| {
+        finding_dialog_surface(painter, &ship_squash_dialog(), theme, scale)
+    })]
+}
+
+/// A pane shown as a chat, case by case of `chat_view`: still reading it,
+/// none found, the chat with its cards (a folded and an unfolded tool, an
+/// unfolded edit, a thinking line), the same while the agent waits on the
+/// user, a reply being written, an item picked and another hovered,
+/// scrolled down, the `/` menu over the reply box, and Claude's questions
+/// on gerdr's card (the last of several picks, the keys on Other; one pick
+/// of one question, a row hovered) and on its screen (check boxes, an edge
+/// after every row), and Claude Code's suggestion in the reply box, the
+/// agent's modes under it, side questions (`/btw`) answered and being
+/// answered, a plan on its card, cut and whole, plan mode asking to go
+/// ahead with it, and the model's button right of the modes, hovered, the
+/// user's words kept on top of a list scrolled up past them, and an
+/// agent's own model menu in the waiting panel's place, a row hovered, and
+/// the agent's tables in a wide pane: one as wide as its words, one
+/// reaching out of the column.
+fn chat_cases() -> Vec<Case> {
+    let names = [
+        "chat_finding",
+        "chat_missing",
+        "chat",
+        "chat_waiting",
+        "chat_composer",
+        "chat_picked",
+        "chat_scrolled",
+        "chat_question",
+        "chat_slash",
+        "chat_question_card",
+        "chat_question_radio",
+        "chat_question_ticks",
+        "chat_suggested",
+        "chat_modes",
+        "chat_side",
+        "chat_plan",
+        "chat_plan_open",
+        "chat_plan_ask",
+        "chat_model",
+        "chat_pinned",
+        "chat_start",
+        "chat_model_menu",
+        "chat_files",
+        "chat_table",
+        "chat_effort",
+        "chat_list",
+        "chat_turn",
+        "chat_composer_full",
+        "chat_composer_narrow",
+        "chat_waiting_rule",
+        "chat_waiting_cursor_question",
+        "chat_waiting_cursor_approval",
+        "chat_side_wide",
+        "chat_compact_first",
+        "chat_held",
+        "chat_send_list",
+    ];
+    (names.into_iter().enumerate())
+        .map(|(i, name)| {
+            case(name, move |painter, theme, scale| {
+                let view = chat_view(i);
+                let buffer = painter.agent_chat(&view, scale, theme.page_palette());
+                (buffer, px(view.rect.size.w, scale))
+            })
+        })
+        .collect()
 }
 
 /// A code block's Copy lights while the pointer is on it, and only its
@@ -11012,11 +8705,8 @@ fn a_code_blocks_copy_lights_under_the_pointer() {
     use super::ChatHit;
     let painter = Painter::new();
     let p = CASES[0].0.page_palette();
-    let plan = CHATS
-        .iter()
-        .position(|n| *n == "chat_plan_open")
-        .expect("the plan chat");
-    let mut view = chat_view(plan);
+    // chat_plan_open
+    let mut view = chat_view(16);
     let plain = hash(painter.agent_chat(&view, 1.0, p));
     let mut lit = Vec::new();
     for i in 0..view.items.len() {
@@ -11028,26 +8718,6 @@ fn a_code_blocks_copy_lights_under_the_pointer() {
         }
     }
     assert!(matches!(lit[..], [(_, 0)]), "{lit:?}");
-}
-
-/// With `GERDR_DUMP_DIR` set, write the chats there.
-#[test]
-fn dump_chats() {
-    let Some(dir) = std::env::var_os("GERDR_DUMP_DIR") else {
-        return;
-    };
-    let dir = std::path::PathBuf::from(dir);
-    let _ = std::fs::create_dir_all(&dir);
-    let painter = Painter::new();
-    for (theme, scale) in CASES {
-        let tag = format!("{}_{}", theme.name(), scale);
-        for (i, name) in CHATS.iter().enumerate() {
-            let view = chat_view(i);
-            let w = (view.rect.size.w as f64 * scale).round() as usize;
-            let buffer = painter.agent_chat(&view, scale, theme.page_palette());
-            dump(&dir, &format!("{name}_{tag}"), buffer, w);
-        }
-    }
 }
 
 #[cfg(test)]
