@@ -471,7 +471,7 @@ impl Gerdr {
         let project = dialog.project;
         let slug = self.new_feature_slug(&project, &title);
         if let Some(seed) = dialog.seed {
-            (self.features.seeded).insert((project.clone(), slug.clone()), seed);
+            (self.feature_jobs.seeded).insert((project.clone(), slug.clone()), seed);
         }
         let busy = Busy {
             project: project.clone(),

@@ -1020,7 +1020,7 @@ impl Gerdr {
         let toast = crate::features::done_toast(f, STAGE);
         self.save_feature(project, slug);
         let key = (project.to_owned(), slug.to_owned(), STAGE);
-        self.features.agents.remove(&key);
+        self.feature_jobs.agents.remove(&key);
         self.feature_cursor_to_current_of(project, slug);
         // Done by one press, with nothing asked: Undo reopens it, as Reopen does.
         let undo = MenuAction::ReopenStage(project.to_owned(), slug.to_owned(), STAGE);
@@ -1158,7 +1158,7 @@ impl Gerdr {
         f.log(feature::now(), "Final plan set aside: decisions open again");
         self.save_feature(project, slug);
         let key = (project.to_owned(), slug.to_owned(), STAGE);
-        self.features.agents.remove(&key);
+        self.feature_jobs.agents.remove(&key);
         self.show_success("Decisions open again; the final plan is in the archive folder".into());
     }
 }

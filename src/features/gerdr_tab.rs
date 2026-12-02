@@ -636,7 +636,7 @@ impl Gerdr {
         let mut agent_read = false;
         let agent = run.map(|(stage, run)| {
             let watch_key = (panel.project.clone(), panel.slug.clone(), stage);
-            let watch = self.features.agents.get(&watch_key);
+            let watch = self.feature_jobs.agents.get(&watch_key);
             let run = crate::features::stages::agents::as_read(feature, stage, run);
             agent_read = crate::features::stages::agents::gerdr_reads(watch, &run);
             crate::features::stages::agents::agent_line(&run, stage, agent_status, watch, now)

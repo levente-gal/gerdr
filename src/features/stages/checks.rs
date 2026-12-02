@@ -204,14 +204,19 @@ impl Gerdr {
     /// they start, in their terminals.
     pub(crate) fn checks_begun(&mut self, project: &str, slug: &str, n: u32, begun: Begun) {
         let key = (project.to_owned(), slug.to_owned());
-        let scope = self.features.build.scopes.remove(&key).unwrap_or_default();
+        let scope = self
+            .feature_jobs
+            .build
+            .scopes
+            .remove(&key)
+            .unwrap_or_default();
         let feature = self.feature(project, slug).cloned();
         let run = (feature.as_ref())
             .and_then(|f| f.verify.as_ref())
             .filter(|v| v.n == n);
         let (Some(feature), Some(run)) = (feature.as_ref(), run) else {
             // The feature or the run went meanwhile: nothing to run.
-            self.features.build.verifying.remove(&key);
+            self.feature_jobs.build.verifying.remove(&key);
             return self.unbusy(project, slug, Job::Verify);
         };
         let config = self.projects.workflows(feature, |w| w.verify.clone());
@@ -536,7 +541,10 @@ impl Gerdr {
         let stops: Arc<Vec<AtomicBool>> =
             Arc::new(run.checks.iter().map(|_| AtomicBool::new(false)).collect());
         let key = (project.to_owned(), slug.to_owned());
-        self.features.build.stops.insert(key, Arc::clone(&stops));
+        self.feature_jobs
+            .build
+            .stops
+            .insert(key, Arc::clone(&stops));
         let data = store::dir(None, project, slug);
         let kept = self.ai_work.dir(project, slug);
         let (project, slug) = (project.to_owned(), slug.to_owned());
@@ -798,7 +806,7 @@ impl Gerdr {
                         None => here,
                     };
                     place && v.opened && v.finished.is_none()
-                }) && !(self.features.build.verifying)
+                }) && !(self.feature_jobs.build.verifying)
                     .contains(&(project.to_owned(), f.slug.clone()))
             })
             .map(|f| (f.slug.clone(), f.title.clone()))
@@ -806,7 +814,7 @@ impl Gerdr {
         for (slug, title) in lost {
             tracing::info!("feature {project}/{slug}: waiting for its checks again");
             let key = (project.to_owned(), slug.clone());
-            self.features.build.verifying.insert(key);
+            self.feature_jobs.build.verifying.insert(key);
             let busy = Busy {
                 project: project.to_owned(),
                 slug: slug.clone(),
@@ -870,7 +878,7 @@ impl Gerdr {
     /// checks go when what asked for this no longer wants them.
     pub(crate) fn halt_checks(&mut self, project: &str, slug: &str, index: Option<usize>) -> bool {
         let key = (project.to_owned(), slug.to_owned());
-        let Some(stops) = self.features.build.stops.get(&key) else {
+        let Some(stops) = self.feature_jobs.build.stops.get(&key) else {
             return false;
         };
         for (i, stop) in stops.iter().enumerate() {

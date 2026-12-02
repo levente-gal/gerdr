@@ -337,7 +337,7 @@ impl Gerdr {
     /// With no run commands the dialog for them opens: nothing would run.
     fn can_start_sandbox(&mut self, feature: &Feature) -> bool {
         let key = (feature.project.clone(), feature.slug.clone());
-        let stopping = self.features.build.sandbox_stops.contains_key(&key);
+        let stopping = self.feature_jobs.build.sandbox_stops.contains_key(&key);
         let runs = self.projects.workflows(feature, |w| w.run.clone());
         match sandbox_start_refusal(feature, stopping, has_commands(&runs)) {
             None => return true,
@@ -503,7 +503,7 @@ impl Gerdr {
             .flat_map(|run| run.forwards.iter().map(|f| f.host_port))
             .collect();
         let stop = Arc::new(AtomicBool::new(false));
-        self.features
+        self.feature_jobs
             .build
             .sandbox_stops
             .insert(key, Arc::clone(&stop));
@@ -685,7 +685,7 @@ impl Gerdr {
         opened: Option<Vec<String>>,
     ) {
         let key = (project.to_owned(), slug.to_owned());
-        self.features.build.sandbox_stops.remove(&key);
+        self.feature_jobs.build.sandbox_stops.remove(&key);
         let host = self.sandbox_host(&run);
         let Some(feature) = self.feature(project, slug) else {
             // The feature went meanwhile, and nothing else knows of these.
@@ -861,11 +861,11 @@ impl Gerdr {
         let key = (project.to_owned(), slug.to_owned());
         let count = (feature.sandbox.as_ref()).map_or(0, |run| run.pages.len());
         let page = page.unwrap_or_else(|| {
-            let last = self.features.build.sandbox_pages.get(&key).copied();
+            let last = self.feature_jobs.build.sandbox_pages.get(&key).copied();
             last.map_or(1, |last| last + 1) % count.max(1)
         });
         let run = feature.sandbox.clone();
-        self.features.build.sandbox_pages.insert(key, page);
+        self.feature_jobs.build.sandbox_pages.insert(key, page);
         if let Some(id) = (run.as_ref()).and_then(|run| run.machine.clone()) {
             return self.open_seen_sandbox_app(project, slug, &id, page);
         }
@@ -948,7 +948,7 @@ impl Gerdr {
     /// it ends what runs.
     pub(crate) fn ask_stop_sandbox(&mut self, project: &str, slug: &str) {
         let key = (project.to_owned(), slug.to_owned());
-        if let Some(stop) = self.features.build.sandbox_stops.get(&key) {
+        if let Some(stop) = self.feature_jobs.build.sandbox_stops.get(&key) {
             stop.store(true, Ordering::Relaxed);
             return;
         }
@@ -1060,7 +1060,7 @@ impl Gerdr {
             return self.sandbox_stopped(project, slug, what, Ok(()));
         };
         let key = (project.to_owned(), slug.to_owned());
-        if self.features.build.sandbox_stops.contains_key(&key) {
+        if self.feature_jobs.build.sandbox_stops.contains_key(&key) {
             return self.show_warning(format!(
                 "The sandbox of \u{201c}{title}\u{201d} is being started or stopped"
             ));
@@ -1079,7 +1079,7 @@ impl Gerdr {
         let Some(dir) = self.sandbox_dir_of(project, slug, &run) else {
             return;
         };
-        self.features
+        self.feature_jobs
             .build
             .sandbox_stops
             .insert(key, Arc::new(AtomicBool::new(false)));
@@ -1113,7 +1113,7 @@ impl Gerdr {
         result: Result<(), String>,
     ) {
         let key = (project.to_owned(), slug.to_owned());
-        self.features.build.sandbox_stops.remove(&key);
+        self.feature_jobs.build.sandbox_stops.remove(&key);
         if let Err(why) = result {
             tracing::warn!("stopping the sandbox of {slug}: {why}");
             // On its page too, as the one who asked may be on another machine.

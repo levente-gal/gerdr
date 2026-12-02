@@ -663,7 +663,7 @@ impl Gerdr {
         // takes the feature back.
         let holds = |slug: &str| {
             let key = (project.to_owned(), slug.to_owned());
-            self.features.taking.contains_key(&key)
+            self.feature_jobs.taking.contains_key(&key)
                 || moved.get(slug).is_some_and(|to| {
                     self.machines.work_of(to).is_some() || Self::is_this_machine(to)
                 })
@@ -866,7 +866,7 @@ impl Gerdr {
                 continue;
             };
             let id = work.id.clone();
-            let holding: Vec<String> = (self.features.taking.keys())
+            let holding: Vec<String> = (self.feature_jobs.taking.keys())
                 .filter(|(p, _)| *p == project)
                 .map(|(_, slug)| slug.clone())
                 .collect();
@@ -918,7 +918,7 @@ impl Gerdr {
             .map_or(&[][..], Vec::as_slice);
         // Sandboxes running here for features written elsewhere now: their
         // writers show the tabs by what this says.
-        let kept: Vec<&lease::Kept> = (self.features.kept.values())
+        let kept: Vec<&lease::Kept> = (self.feature_jobs.kept.values())
             .filter(|k| k.project == project)
             .collect();
         if all.is_empty() && kept.is_empty() {

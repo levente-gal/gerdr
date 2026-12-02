@@ -972,7 +972,7 @@ impl Gerdr {
             }
         };
         if waits {
-            self.features.build.pending_sandbox.insert(key);
+            self.feature_jobs.build.pending_sandbox.insert(key);
             self.show_warning(format!(
                 "Setting up \u{201c}{}\u{201d} on {}; its sandbox starts once that is done",
                 feature.title,
@@ -1017,7 +1017,7 @@ impl Gerdr {
         let title = feature.title.clone();
         let key = (project.to_owned(), slug.to_owned());
         let stop = Arc::new(AtomicBool::new(false));
-        self.features.build.sandbox_stops.insert(key, stop);
+        self.feature_jobs.build.sandbox_stops.insert(key, stop);
         let busy = Busy {
             project: project.to_owned(),
             slug: slug.to_owned(),
@@ -1041,7 +1041,7 @@ impl Gerdr {
         result: Result<StopAfar, String>,
     ) {
         let key = (project.to_owned(), slug.to_owned());
-        self.features.build.sandbox_stops.remove(&key);
+        self.feature_jobs.build.sandbox_stops.remove(&key);
         let writer = self.feature_writer(project, slug).map(str::to_owned);
         let name = writer.map_or_else(String::new, |id| self.machines.machine_name(&id));
         match result {
@@ -1064,7 +1064,7 @@ impl Gerdr {
         ask: &lease::SandboxAsk,
     ) -> Option<String> {
         let key = (project.to_owned(), slug.to_owned());
-        if self.features.build.sandbox_stops.contains_key(&key) {
+        if self.feature_jobs.build.sandbox_stops.contains_key(&key) {
             return (ask.what.starts_again()).then(|| "it is being started or stopped".to_owned());
         }
         let run = self.feature(project, slug)?.sandbox.as_ref()?;
@@ -1183,7 +1183,7 @@ impl Gerdr {
         ask: &lease::SandboxAsk,
     ) {
         let key = (project.to_owned(), slug.to_owned());
-        if let Some(stop) = self.features.build.sandbox_stops.get(&key) {
+        if let Some(stop) = self.feature_jobs.build.sandbox_stops.get(&key) {
             if matches!(ask.what, StopFor::Stop | StopFor::Remove) {
                 stop.store(true, Ordering::Relaxed);
             }

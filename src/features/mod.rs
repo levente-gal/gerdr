@@ -214,12 +214,6 @@ pub struct Features {
     /// machine id, as last checked (`Checked::there`): their stages'
     /// prompts name only those.
     pub(crate) skills_there: BTreeMap<String, Vec<crate::feature::skills::Found>>,
-    /// The features being made from an approved retro, by project and new
-    /// slug: the slug of the feature whose retro it is.
-    pub(crate) retro_new: BTreeMap<(String, String), String>,
-    /// The features being made from a seeded dialog (an issue, a todo), by
-    /// project and new slug: what it was seeded with.
-    pub(crate) seeded: BTreeMap<(String, String), Seed>,
     /// What was last said of this gerdr's own panes, and when.
     pub(crate) live_last: Option<(feature::view::Live, u64)>,
     /// How the code of those shown here stands, by project and slug.
@@ -227,30 +221,7 @@ pub struct Features {
     /// The features of other machines already said not to show, by machine and
     /// slug: their names are taken here.
     pub(crate) clashes: BTreeSet<(String, String)>,
-    /// Those being taken over from another machine, by project and slug.
-    pub(crate) taking: BTreeMap<(String, String), crate::machines::lease::Taking>,
-    /// What was pressed on one, while the user is asked whether to take it over.
-    pub(crate) take_asked: BTreeMap<(String, String), Option<PanelOutcome>>,
-    /// This gerdr's features another machine was told it can have, until it has.
-    pub(crate) handing: BTreeMap<(String, String), crate::machines::lease::Handing>,
-    /// Sandboxes running here for features another machine writes now, by
-    /// project and slug: this gerdr's tabs run their commands (`lease::KEPT`).
-    pub(crate) kept: BTreeMap<(String, String), feature::lease::Kept>,
-    /// Features this gerdr takes back because the machine writing them handed
-    /// them back (`lease::HAND_BACK`): taken, they have nobody to hand back to.
-    pub(crate) taking_back: std::collections::BTreeSet<(String, String)>,
     /// When the tab of each of the features' own agents was first seen gone,
-    /// by its pane: it forgets the tab only once it stays gone.
-    pub(crate) own_gone: HashMap<String, Instant>,
-    /// Since when each research agent's tab has looked done or gone, by its
-    /// pane: what it means is taken only once it stays so
-    /// (`feature_research`).
-    pub(crate) research_seen: HashMap<String, Instant>,
-    /// How each feature's `research.md` stood when last read, by project and
-    /// slug: it is read again only once it changes.
-    pub(crate) research_read: HashMap<(String, String), crate::features::stages::agents::Stamp>,
-    /// When each machine was last told its record lost, by machine, project, slug.
-    pub(crate) claims: HashMap<(String, String, String), Instant>,
     /// Cursor's models, for the picker of a stage's model.
     pub listed_models: crate::features::stages::models::ListedModels,
     /// The latest probe of each feature, by project and slug.
@@ -258,28 +229,18 @@ pub struct Features {
     /// The feature folders whose docs link was seen to this run:
     /// `link_feature_docs` goes once for each.
     pub(crate) docs_linked: BTreeSet<PathBuf>,
-    /// The features the phone asked for, by project and slug, while their
-    /// worktrees are made: what it gave, and where the answer goes.
-    pub(crate) phone_new: BTreeMap<(String, String), phone_page::PhoneNew>,
     /// The project roots `layout::free_for_cursor` went over this run.
     pub(crate) cursor_freed: BTreeSet<PathBuf>,
-    /// The stage agents being watched (see `feature_agents`).
-    pub(crate) agents:
-        BTreeMap<crate::features::stages::agents::WatchKey, crate::features::stages::agents::Watch>,
     /// Since when each pane of a run the agent watch skips (a done stage's,
-    /// one at its gate) was seen gone (see `idle_runs_tick`).
-    pub(crate) idle_gone: BTreeMap<String, std::time::Instant>,
-    /// What Build and Verify keep while gerdr runs (see `feature_build`).
-    #[allow(dead_code)] // read by `feature_build` (inc 4 contract)
-    pub(crate) build: crate::features::stages::build::BuildState,
     /// The acceptance criteria of each open feature's brief, by project
     /// and slug, as last read: none kept for a brief without.
     pub(crate) criteria: BTreeMap<(String, String), Vec<feature::manual::Criterion>>,
 }
 
 /// The features' work off the thread: its sender, what runs and since
-/// when, the tails being read and the timers that run (see ADR 0009,
-/// "Panel jobs").
+/// when, the tails being read and the timers that run, and what is under
+/// way on them: the stage agents watched, the leases, Build's state and
+/// the features being made (see ADR 0009, "Panel jobs").
 #[derive(Default)]
 pub struct FeatureJobs {
     /// What runs off the thread now, for the tasks panel.
@@ -315,6 +276,45 @@ pub struct FeatureJobs {
     pub(crate) check_tails: HashMap<String, AgentTail>,
     /// Whether the tail's timer runs: only while a feature's tab shows.
     pub(crate) tailing: bool,
+    /// The stage agents being watched (see `feature_agents`).
+    pub(crate) agents:
+        BTreeMap<crate::features::stages::agents::WatchKey, crate::features::stages::agents::Watch>,
+    /// Those being taken over from another machine, by project and slug.
+    pub(crate) taking: BTreeMap<(String, String), crate::machines::lease::Taking>,
+    /// What was pressed on one, while the user is asked whether to take it over.
+    pub(crate) take_asked: BTreeMap<(String, String), Option<PanelOutcome>>,
+    /// This gerdr's features another machine was told it can have, until it has.
+    pub(crate) handing: BTreeMap<(String, String), crate::machines::lease::Handing>,
+    /// Sandboxes running here for features another machine writes now, by
+    /// project and slug: this gerdr's tabs run their commands (`lease::KEPT`).
+    pub(crate) kept: BTreeMap<(String, String), feature::lease::Kept>,
+    /// Features this gerdr takes back because the machine writing them handed
+    /// them back (`lease::HAND_BACK`): taken, they have nobody to hand back to.
+    pub(crate) taking_back: std::collections::BTreeSet<(String, String)>,
+    /// When each machine was last told its record lost, by machine, project, slug.
+    pub(crate) claims: HashMap<(String, String, String), Instant>,
+    /// What Build and Verify keep while gerdr runs (see `feature_build`).
+    pub(crate) build: crate::features::stages::build::BuildState,
+    /// by its pane: it forgets the tab only once it stays gone.
+    pub(crate) own_gone: HashMap<String, Instant>,
+    /// one at its gate) was seen gone (see `idle_runs_tick`).
+    pub(crate) idle_gone: BTreeMap<String, std::time::Instant>,
+    /// Since when each research agent's tab has looked done or gone, by its
+    /// pane: what it means is taken only once it stays so
+    /// (`feature_research`).
+    pub(crate) research_seen: HashMap<String, Instant>,
+    /// How each feature's `research.md` stood when last read, by project and
+    /// slug: it is read again only once it changes.
+    pub(crate) research_read: HashMap<(String, String), crate::features::stages::agents::Stamp>,
+    /// The features being made from an approved retro, by project and new
+    /// slug: the slug of the feature whose retro it is.
+    pub(crate) retro_new: BTreeMap<(String, String), String>,
+    /// The features being made from a seeded dialog (an issue, a todo), by
+    /// project and new slug: what it was seeded with.
+    pub(crate) seeded: BTreeMap<(String, String), Seed>,
+    /// The features the phone asked for, by project and slug, while their
+    /// worktrees are made: what it gave, and where the answer goes.
+    pub(crate) phone_new: BTreeMap<(String, String), phone_page::PhoneNew>,
 }
 
 /// The last lines of a stage agent's pane (see `page::tail`).

@@ -1600,7 +1600,7 @@ fn doc_word(stage: Stage) -> &'static str {
     }
 }
 
-impl crate::features::Features {
+impl crate::features::FeatureJobs {
     /// The agent that waited on `stage` of feature `slug` is at work: its
     /// watch starts again, keeping the milestone it goes on from.
     pub(crate) fn watch_its_work(&mut self, project: &str, slug: &str, stage: Stage) {
@@ -1875,20 +1875,24 @@ impl Gerdr {
         for (slug, n, pane) in panes {
             // Paused, or on a machine out of reach: not gone.
             if self.pane_out_of_reach(&pane) || self.pane_paused(&pane) {
-                self.features.own_gone.remove(&pane);
+                self.feature_jobs.own_gone.remove(&pane);
                 continue;
             }
             let alive = self
                 .agent_key_state(&agents::AgentKey::Herdr(pane.clone()))
                 .1;
             if alive {
-                self.features.own_gone.remove(&pane);
+                self.feature_jobs.own_gone.remove(&pane);
                 continue;
             }
             // herdr may only be coming back.
-            let since = *self.features.own_gone.entry(pane.clone()).or_insert(now);
+            let since = *self
+                .feature_jobs
+                .own_gone
+                .entry(pane.clone())
+                .or_insert(now);
             if now.duration_since(since) >= STABLE {
-                self.features.own_gone.remove(&pane);
+                self.feature_jobs.own_gone.remove(&pane);
                 gone.push((slug, n));
             }
         }
@@ -2262,7 +2266,7 @@ impl Gerdr {
             format!("{} agent's tab opened again: {agent}", stage.label()),
         );
         self.save_feature(project, slug);
-        self.features
+        self.feature_jobs
             .agents
             .remove(&(project.to_owned(), slug.to_owned(), stage));
         self.show_success(sent_text(&agent, stage, model.as_deref()));
@@ -2344,7 +2348,7 @@ impl Gerdr {
         r.started = now;
         f.log(now, format!("{} prompt sent to {agent}", stage.label()));
         self.save_feature(project, slug);
-        self.features.watch_its_work(project, slug, stage);
+        self.feature_jobs.watch_its_work(project, slug, stage);
         self.show_success(format!("Sent the prompt to {agent}"));
     }
 
@@ -2464,7 +2468,7 @@ impl Gerdr {
             format!("{} agent resumed: {agent}", stage.label()),
         );
         self.save_feature(project, slug);
-        self.features
+        self.feature_jobs
             .agents
             .remove(&(project.to_owned(), slug.to_owned(), stage));
         self.show_success(format!("Resumed {agent} on {}", stage.label()));
@@ -2718,7 +2722,7 @@ impl Gerdr {
         feature.log(now, what);
         let title = feature.title.clone();
         self.save_feature(project, slug);
-        self.features
+        self.feature_jobs
             .agents
             .remove(&(project.to_owned(), slug.to_owned(), stage));
         if let Some(old) = replaced {
@@ -2770,7 +2774,7 @@ impl Gerdr {
         // Watches of features closed or gone, or of conflicts no longer
         // taken on (Ship runs no agent of its own), have nothing to watch.
         let open = |slug: &str| (all.iter()).find(|f| f.slug == slug && f.status == Status::Open);
-        (self.features.agents).retain(|(p, slug, stage), _| {
+        (self.feature_jobs.agents).retain(|(p, slug, stage), _| {
             p != &project
                 || open(slug)
                     .is_some_and(|f| *stage != Stage::Ship || f.shipping.resolving.is_some())
@@ -2800,7 +2804,7 @@ impl Gerdr {
                 // No work to judge yet, only a tab to lose, unless the user
                 // told it what to do themselves and its file shows it.
                 let alive = self.stage_run_state(&run).1;
-                let watch = self.features.agents.entry(key.clone()).or_default();
+                let watch = self.feature_jobs.agents.entry(key.clone()).or_default();
                 if held_tab_gone(watch, alive, now) && run.live() {
                     self.forget_pane(&project, &slug, stage);
                     continue;
@@ -2823,7 +2827,7 @@ impl Gerdr {
             let (status, alive) = self.stage_run_state(&run);
             // Its agent left its tab, herdr not just missing it for a moment.
             let left = status.is_none() && alive && exited(&run, feature::now());
-            let watch = self.features.agents.entry(key.clone()).or_default();
+            let watch = self.feature_jobs.agents.entry(key.clone()).or_default();
             let since = match left {
                 true => *watch.left.get_or_insert(now),
                 false => {
@@ -2863,7 +2867,7 @@ impl Gerdr {
             if fixing {
                 continue;
             }
-            let watch = self.features.agents.entry(key.clone()).or_default();
+            let watch = self.feature_jobs.agents.entry(key.clone()).or_default();
             if watch.n != run.n || watch.agent.work() != Work::Stage {
                 // Seen first now: after a restart, a file there already
                 // stands for the work done. A build log of any age counts:
@@ -2886,7 +2890,7 @@ impl Gerdr {
                 // What it was told it lacked is its to mend: read anew.
                 watch.check.clear();
             }
-            // By field, not `self.feature`: `watch` holds `self.features.agents`.
+            // By field, not `self.feature`: `watch` holds `self.feature_jobs.agents`.
             let Some(feature) = (self.features.all.get(&project))
                 .and_then(|all| all.iter().find(|f| f.slug == slug))
             else {
@@ -3016,7 +3020,7 @@ impl Gerdr {
         );
         f.log(feature::now(), what);
         self.save_feature(project, slug);
-        self.features.watch_its_work(project, slug, stage);
+        self.feature_jobs.watch_its_work(project, slug, stage);
     }
 
     /// See what became of the lines typed to agents: one left in its input
@@ -3082,7 +3086,7 @@ impl Gerdr {
         let run = f.runs.get(&stage).filter(|r| r.live())?;
         let run = as_read(f, stage, run);
         let key = (f.project.clone(), f.slug.clone(), stage);
-        if gerdr_reads(self.features.agents.get(&key), &run) {
+        if gerdr_reads(self.feature_jobs.agents.get(&key), &run) {
             return Some(Standing::Working);
         }
         let status = self.stage_run_state(&run).0;
@@ -3134,14 +3138,19 @@ impl Gerdr {
             if self.pane_out_of_reach(&pane) || self.pane_paused(&pane) || self.pane_there(&pane) {
                 continue;
             }
-            let since = self.features.idle_gone.get(&pane).copied().unwrap_or(now);
+            let since = self
+                .feature_jobs
+                .idle_gone
+                .get(&pane)
+                .copied()
+                .unwrap_or(now);
             if now.duration_since(since) >= STABLE {
                 self.forget_pane(project, &slug, stage);
             } else {
                 seen.insert(pane, since);
             }
         }
-        self.features.idle_gone = seen;
+        self.feature_jobs.idle_gone = seen;
     }
 
     /// gerdr closed tab `pane`, and herdr said so: a run held for its
@@ -3174,7 +3183,7 @@ impl Gerdr {
         // A fresh agent waits on the setup to take over from this one (see
         // `setup_before_build`).
         let key = (project.to_owned(), slug.to_owned());
-        if self.features.build.pending.contains(&key) {
+        if self.feature_jobs.build.pending.contains(&key) {
             return;
         }
         let at = feature::now();
@@ -3196,7 +3205,7 @@ impl Gerdr {
         // A fresh agent waits on the setup to take over from this one: its
         // stop is over (see `setup_before_build`).
         let key = (project.to_owned(), slug.to_owned());
-        if self.features.build.pending.contains(&key) {
+        if self.feature_jobs.build.pending.contains(&key) {
             return;
         }
         let at = feature::now();
@@ -3297,7 +3306,7 @@ impl Gerdr {
                 File::Absent
             };
             let key = (project.to_owned(), slug.clone(), Stage::Ship);
-            let watch = self.features.agents.entry(key).or_default();
+            let watch = self.feature_jobs.agents.entry(key).or_default();
             if watch.n != r.n || watch.after != r.at {
                 *watch = Watch {
                     n: r.n,
@@ -3586,7 +3595,7 @@ impl Gerdr {
             let title = feature.title.clone();
             let stamp = path.as_deref().and_then(stamp).unwrap_or_default();
             let key = (project.to_owned(), slug.to_owned(), stage);
-            let watch = self.features.agents.entry(key).or_default();
+            let watch = self.feature_jobs.agents.entry(key).or_default();
             if watch.n != n {
                 *watch = Watch::of(n);
             }
@@ -3617,7 +3626,7 @@ impl Gerdr {
         // One line in the activity, the toast saying it as every approval's.
         let done = crate::features::done_toast(feature, stage);
         self.save_feature(project, slug);
-        self.features
+        self.feature_jobs
             .agents
             .remove(&(project.to_owned(), slug.to_owned(), stage));
         self.feature_cursor_to_current_of(project, slug);
@@ -3685,7 +3694,7 @@ impl Gerdr {
         let key = (project.to_owned(), slug.to_owned(), stage);
         match sent {
             Ok(()) => {
-                let watch = self.features.agents.entry(key).or_default();
+                let watch = self.feature_jobs.agents.entry(key).or_default();
                 *watch = Watch {
                     n: run.n,
                     after: now,
@@ -3697,7 +3706,7 @@ impl Gerdr {
                 if alive {
                     tracing::warn!("sending {project}/{slug} back to its agent: {why}");
                 }
-                self.features.agents.remove(&key);
+                self.feature_jobs.agents.remove(&key);
                 self.launch_stage_agent(project, slug, stage, &[("comments", comments)]);
             }
         }
@@ -5755,20 +5764,20 @@ mod tests {
 
     #[test]
     fn features_keep_a_waiting_watch_only_with_where_it_went_on() {
-        let mut features = crate::features::Features::default();
+        let mut jobs = crate::features::FeatureJobs::default();
         let key = ("p".to_owned(), "s".to_owned(), Stage::Build);
-        features.watch_its_work("p", "s", Stage::Build);
-        assert!(features.agents.is_empty());
-        features.agents.insert(key.clone(), Watch::of(3));
-        features.watch_its_work("p", "s", Stage::Build);
-        assert!(features.agents.is_empty(), "nothing worth keeping");
+        jobs.watch_its_work("p", "s", Stage::Build);
+        assert!(jobs.agents.is_empty());
+        jobs.agents.insert(key.clone(), Watch::of(3));
+        jobs.watch_its_work("p", "s", Stage::Build);
+        assert!(jobs.agents.is_empty(), "nothing worth keeping");
         let waiting = worked(Watch {
             went_on: Some(2),
             ..Watch::of(3)
         });
-        features.agents.insert(key.clone(), waiting);
-        features.watch_its_work("p", "s", Stage::Build);
-        let watch = &features.agents[&key];
+        jobs.agents.insert(key.clone(), waiting);
+        jobs.watch_its_work("p", "s", Stage::Build);
+        let watch = &jobs.agents[&key];
         assert_eq!(
             (watch.n, watch.went_on, watch.agent.worked()),
             (3, Some(2), false)
