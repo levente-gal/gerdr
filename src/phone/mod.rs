@@ -487,7 +487,7 @@ fn act(target: &str, body: &[u8], host: &str, from: &str) -> Reply {
             let (pane, line, key) = (text("pane"), text("text"), text("key"));
             let mode = text("mode");
             if !mode.is_empty() {
-                return agent_mode(&project, &slug, &pane, &mode, &text("from"));
+                return agent_mode(&project, &slug, &pane, &mode);
             }
             let picked = text("model");
             if !picked.is_empty() {
@@ -763,12 +763,10 @@ fn done_reply(done: Done) -> Reply {
 }
 
 /// Switch the agent in `pane` to mode `want`, as the desktop chat does
-/// (the agent driver); `from` is the mode the phone showed. Answers once
-/// its screen shows it, or why not.
-fn agent_mode(project: &str, slug: &str, pane: &str, want: &str, from: &str) -> Reply {
+/// (the agent driver). Answers once its screen shows it, or why not.
+fn agent_mode(project: &str, slug: &str, pane: &str, want: &str) -> Reply {
     let act = Act::Mode {
         want: want.to_owned(),
-        was: Some(from).filter(|f| !f.is_empty()).map(str::to_owned),
     };
     let failed = format!("Couldn't switch the agent to {want}");
     agent_act(project, slug, pane, act, &failed)

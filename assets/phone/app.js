@@ -1247,8 +1247,7 @@ document.addEventListener("click", async (e) => {
       if (await ask("/api/send-back", { p, s, text: box.value })) { box.value = ""; fit(box); }
     } else if (b.dataset.mode) {
       if (b.getAttribute("aria-pressed") === "true") return;
-      const from = document.querySelector('.modes [aria-pressed="true"]')?.dataset.mode || "";
-      const a = await post("/api/agent", { p, s, pane, mode: b.dataset.mode, from });
+      const a = await post("/api/agent", { p, s, pane, mode: b.dataset.mode });
       if (a.error) say([{ text: a.error }], true);
       render(false, true);
     } else if (b.dataset.answer) {

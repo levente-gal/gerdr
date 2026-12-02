@@ -125,9 +125,9 @@ pub enum Act {
     /// it to keep planning.
     Line(String),
     /// Switch its mode to `want`: a press of its mode key at a time till
-    /// its screen shows it (`mode::switch`); `was` is the mode last seen,
-    /// for a screen that doesn't say.
-    Mode { want: String, was: Option<String> },
+    /// its screen shows it (`mode::switch`); refused while its screen shows
+    /// no mode.
+    Mode { want: String },
     /// Switch its model to `id`, one word: its `/model` line typed.
     Model(String),
     /// Set its effort to `level`, one it offers: its `/effort` line typed.
@@ -304,7 +304,7 @@ impl<P: Pane> Driver<P> {
         };
         self.guard(pane, facts, agent.as_ref(), &act)?;
         match act {
-            Act::Mode { want, was } => self.mode(pane, agent_of()?, &want, was),
+            Act::Mode { want } => self.mode(pane, agent_of()?, &want),
             Act::Pick(label) => self.pick(pane, agent_of()?, &label),
             Act::Search { erase, typed } => self.search(pane, erase, &typed),
             Act::Answer(key) => self.answer(pane, key),
@@ -408,20 +408,14 @@ impl<P: Pane> Driver<P> {
     }
 
     /// Switch the agent of `kind` in pane `pane` to mode `want`.
-    fn mode(
-        &mut self,
-        pane: &str,
-        kind: AgentKind,
-        want: &str,
-        was: Option<String>,
-    ) -> Result<Done, Refusal> {
+    fn mode(&mut self, pane: &str, kind: AgentKind, want: &str) -> Result<Done, Refusal> {
         let mut agent = Moded {
             io: &mut self.io,
             pane,
             kind,
         };
         let n = mode::modes(kind).len();
-        mode::switch(&mut agent, n, was.as_deref(), want, POLL)
+        mode::switch(&mut agent, n, want, POLL)
             .map(|()| Done::Sent)
             .map_err(|why| Refusal::new(Why::NoMenu, why))
     }
@@ -1032,7 +1026,6 @@ mod tests {
         let mut driver = Driver::new(Fake::new("idle", &screens));
         let act = Act::Mode {
             want: "Plan".into(),
-            was: None,
         };
         assert_eq!(driver.act("p", Facts::default(), act), Ok(Done::Sent));
         assert_eq!(driver.io.sent, ["keys shift+tab", "keys shift+tab"]);
@@ -1043,7 +1036,6 @@ mod tests {
         let mut driver = Driver::new(Fake::new("blocked", &["\u{276f} 1. Yes\n  2. No\n"]));
         let act = Act::Mode {
             want: "Plan".into(),
-            was: None,
         };
         assert_eq!(
             driver.act("p", Facts::default(), act).unwrap_err().status(),

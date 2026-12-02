@@ -40,7 +40,10 @@ pub(crate) fn suggestion(rows: &[(String, Styled)]) -> Option<String> {
         .trim_end()
         .to_owned();
     let ghost = (start..chars.len()).all(|i| chars[i].is_whitespace() || dim(i));
-    (ghost && !words.is_empty()).then_some(words)
+    // Its placeholder in a new chat, `Try "fix typecheck errors"`, is an
+    // example, not a suggestion.
+    let example = words.starts_with("Try \"") && words.ends_with('"');
+    (ghost && !example && !words.is_empty()).then_some(words)
 }
 
 // shortcut: its side panel's marks are as Claude Code 2.1.332 drew them (2026-11-25);
@@ -75,5 +78,10 @@ mod tests {
         assert_eq!(read("❯\u{a0}com\r\n"), None);
         assert_eq!(read("❯\u{a0}\r\n"), None);
         assert_eq!(read("❯ \x1b[2mcom\x1b[0mmit\r\n"), None);
+        // A new chat's placeholder: an example, not a suggestion.
+        assert_eq!(
+            read("❯\u{a0}\x1b[2mTry \"fix typecheck errors\"\x1b[0m\r\n"),
+            None
+        );
     }
 }
