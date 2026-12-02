@@ -72,9 +72,10 @@ pub(super) fn chat_json(
     let from = items.len().saturating_sub(CHAT_ITEMS);
     let mut out = rows_json(&items[from..], cwd, home);
     let unread = rows::unread(items, running);
-    out.extend(unread.iter().map(
-        |r| json!({ "kind": "tool", "id": r.call, "name": r.name, "gist": r.gist, "out": null }),
-    ));
+    out.extend(unread.iter().map(|r| {
+        json!({ "kind": "tool", "id": r.call, "name": r.name,
+            "gist": rows::short_gist(&r.gist, cwd, home), "out": null })
+    }));
     out
 }
 
@@ -118,8 +119,8 @@ fn item_json(item: &Item, cwd: Option<&Path>, home: Option<&Path>) -> Value {
             gist,
             output,
             ..
-        } => json!({ "kind": "tool", "id": id,
-            "name": name, "gist": gist, "out": out_json(output.as_ref()) }),
+        } => json!({ "kind": "tool", "id": id, "name": name,
+            "gist": rows::short_gist(gist, cwd, home), "out": out_json(output.as_ref()) }),
         Item::Edit {
             id,
             path,
