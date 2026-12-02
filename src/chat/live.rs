@@ -188,7 +188,6 @@ pub struct PendingAsk {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct PaneLive {
     pub running: Vec<Running>,
-    pub ask: Option<PendingAsk>,
     /// How long the calls heard start and end took, in ms, by call: for
     /// the tools a chat gives no time of (Cursor's).
     pub took: HashMap<String, u64>,

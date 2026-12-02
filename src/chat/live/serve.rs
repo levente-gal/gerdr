@@ -167,9 +167,6 @@ impl Gerdr {
                 if let Some(held) = self.chats.live.asks.ask(held, &running, in_sight) {
                     return live_pass(held);
                 }
-                if let Some(chat) = chat_mut(&mut self.workspaces, &pane) {
-                    chat.live.ask = self.chats.live.asks.shown(&pane).cloned();
-                }
                 // Looked at every `ASK_LOOK`: one that waited `ask_wait`, or
                 // (no question) whose chat a panel came over, goes back to
                 // the TUI.
@@ -192,12 +189,11 @@ impl Gerdr {
                 self.mark_agent_statuses();
                 self.notify_agents();
             }
-            What::AskGone { ask } => self.live_drop_ask(&ask),
+            // Answered in the TUI or withdrawn: its card goes, no answer.
+            What::AskGone { ask } => drop(self.chats.live.asks.take(&ask)),
             what => {
                 for held in self.chats.live.asks.hear(&pane, &what) {
-                    let ask = held.asked.ask.clone();
                     live_pass(held);
-                    self.live_clear_card(&pane, &ask);
                 }
                 if let Some(chat) = chat_mut(&mut self.workspaces, &pane)
                     && chat.live.hear(&what, event.at_ms)
@@ -214,20 +210,19 @@ impl Gerdr {
         }
     }
 
-    /// Answer ask `ask` with `reply`, if it still waits, and take its card
-    /// away.
+    /// Answer ask `ask` with `reply`, if it still waits: its card goes.
     pub(crate) fn live_answer(&mut self, ask: &str, reply: AskReply) {
         self.live_reply(ask, reply, None, None);
     }
 
-    /// Deny ask `ask` telling its agent `message` why, if it still waits,
-    /// and take its card away.
+    /// Deny ask `ask` telling its agent `message` why, if it still waits:
+    /// its card goes.
     pub(crate) fn live_deny(&mut self, ask: &str, message: String) {
         self.live_reply(ask, AskReply::Deny, None, Some(message));
     }
 
-    /// Answer the questions of ask `ask` with `answers`, if it still waits,
-    /// and take its card away.
+    /// Answer the questions of ask `ask` with `answers`, if it still waits:
+    /// its card goes.
     pub(crate) fn live_answers(&mut self, ask: &str, answers: Answers) {
         self.live_reply(ask, AskReply::Allow, Some(answers), None);
     }
@@ -239,94 +234,25 @@ impl Gerdr {
         answers: Option<Answers>,
         message: Option<String>,
     ) {
+        // One that waits no more (its hook gone, its time up) has no card.
         let Some(mut held) = self.chats.live.asks.take(ask) else {
-            // It waits no more (its hook gone, its time up): just its card goes.
-            return self.live_drop_ask(ask);
+            return;
         };
         let ask = ask.to_owned();
         super::answer(
             &mut held.stream,
             &Answer {
-                ask: ask.clone(),
+                ask,
                 reply,
                 answers,
                 message,
             },
         );
-        self.live_clear_card(&held.pane, &ask);
-    }
-
-    /// Forget ask `ask`, answered elsewhere: its card goes.
-    fn live_drop_ask(&mut self, ask: &str) {
-        if let Some(held) = self.chats.live.asks.take(ask) {
-            self.live_clear_card(&held.pane, ask);
-        }
-        // An ask that waits on no connection has only its card.
-        for ws in &mut self.workspaces {
-            for tab in &mut ws.tabs {
-                for pane in &mut tab.panes {
-                    if let Some(chat) = pane.chat.as_deref_mut()
-                        && chat.live.ask.as_ref().is_some_and(|a| a.ask == ask)
-                    {
-                        chat.live.ask = None;
-                    }
-                }
-            }
-        }
-    }
-
-    /// Take ask `ask`'s card off pane `pane`'s chat; the next ask of the
-    /// pane still waiting shows in its place (an agent may ask several at
-    /// once: Cursor over ACP runs tools side by side).
-    fn live_clear_card(&mut self, pane: &str, ask: &str) {
-        let next = self.chats.live.asks.shown(pane).cloned();
-        if let Some(chat) = chat_mut(&mut self.workspaces, pane)
-            && chat.live.ask.as_ref().is_some_and(|a| a.ask == ask)
-        {
-            chat.live.ask = next;
-        }
     }
 
     /// Connection `conn` closed: its asks wait no more.
     fn live_closed(&mut self, conn: u64) {
         self.chats.live.asks.closed(conn);
-        let asks = &self.chats.live.asks;
-        for ws in &mut self.workspaces {
-            for tab in &mut ws.tabs {
-                for pane in &mut tab.panes {
-                    let id = pane.herdr.as_ref().map(|h| h.pane_id.clone());
-                    if let (Some(id), Some(chat)) = (id, pane.chat.as_deref_mut())
-                        && chat
-                            .live
-                            .ask
-                            .as_ref()
-                            .is_some_and(|a| asks.get(&a.ask).is_none())
-                    {
-                        chat.live.ask = asks.shown(&id).cloned();
-                    }
-                }
-            }
-        }
-    }
-
-    /// Held questions show on their chat's card, a chat opened after they
-    /// came too (called as `chats_sync` ends).
-    pub(crate) fn live_show_held(&mut self) {
-        let asks = &self.chats.live.asks;
-        for ws in &mut self.workspaces {
-            for tab in &mut ws.tabs {
-                for pane in &mut tab.panes {
-                    let id = pane.herdr.as_ref().map(|h| h.pane_id.clone());
-                    if let (Some(id), Some(chat)) = (id, pane.chat.as_deref_mut())
-                        && chat.live.ask.is_none()
-                    {
-                        chat.live.ask = (asks.shown(&id))
-                            .filter(|a| !a.questions.is_empty())
-                            .cloned();
-                    }
-                }
-            }
-        }
     }
 
     /// The asks of chats no longer in sight go back to their TUIs (called
@@ -335,11 +261,7 @@ impl Gerdr {
         let mut asks = std::mem::take(&mut self.chats.live.asks);
         let due = asks.due(std::time::Instant::now(), |pane| self.ask_in_sight(pane));
         self.chats.live.asks = asks;
-        for held in due {
-            let (pane, ask) = (held.pane.clone(), held.asked.ask.clone());
-            live_pass(held);
-            self.live_clear_card(&pane, &ask);
-        }
+        due.into_iter().for_each(live_pass);
     }
 
     /// Whether an ask of agent pane `pane` can be answered on a card: its
