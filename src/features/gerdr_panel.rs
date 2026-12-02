@@ -224,7 +224,7 @@ impl Gerdr {
         if self.page_text_key(mods, sym, typed) {
             return None;
         }
-        if self.criteria_search_key(mods, sym, typed) {
+        if self.page_search_key(mods, sym, typed) {
             return None;
         }
         let pre = keys::PreCtx {
@@ -302,7 +302,6 @@ impl Gerdr {
         for effect in effects {
             match effect {
                 KeyEffect::RevealRepo => self.reveal_feature_repo(),
-                KeyEffect::SettleCriteria { back } => self.settle_criteria(back),
                 KeyEffect::RevealFinding => {
                     self.sync_feature_page();
                     self.reveal_feature_finding();

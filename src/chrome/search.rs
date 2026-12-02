@@ -60,6 +60,17 @@ pub enum SearchPart {
 /// words.
 const WHOLE_TAG: &str = "Whole word";
 
+/// The ground under a place found, on `ground`: the one gone to
+/// (`current`) tinted more.
+pub(super) fn found_color(ground: Rgb, current: bool, p: &Palette) -> Rgb {
+    let tint = if current {
+        FOUND_CURRENT_TINT
+    } else {
+        FOUND_TINT
+    };
+    mix(ground, p.warning, tint)
+}
+
 /// What the search's count says: nothing with nothing `typed`, else
 /// which of the `n` places found it is at (by index), or how many.
 pub fn search_count(typed: bool, n: usize, current: Option<usize>) -> String {

@@ -3509,6 +3509,8 @@ pub(super) fn feature_tab() -> super::FeatureTabView {
         hover: None,
         hints: hints.map(|(k, a)| (k.to_owned(), a.to_owned())).into(),
         marks: Default::default(),
+        searchable: true,
+        search: None,
     }
 }
 
@@ -6104,9 +6106,6 @@ fn feature_tab_manual_test(note: bool) -> super::FeatureTabView {
             sheet: Some(Box::new(super::SheetRow {
                 open,
                 steps,
-                hidden: false,
-                needle: String::new(),
-                whole: false,
                 shots: Vec::new(),
             })),
             tag,
@@ -6144,8 +6143,6 @@ fn feature_tab_manual_test(note: bool) -> super::FeatureTabView {
     };
     // Its counts go in the bar over the page.
     view.test_strip = Some(super::TestStrip {
-        search: None,
-        shown: None,
         passed: 1,
         failed: 2,
         untested: 1,
@@ -6229,9 +6226,6 @@ fn feature_tab_manual_comment() -> super::FeatureTabView {
                 ("", "Make the settings page look better".to_owned()),
                 ("", "Cards for each group, not one long table".to_owned()),
             ],
-            hidden: false,
-            needle: String::new(),
-            whole: false,
             shots: golden_shots(),
         })),
         tag: FindingTag::Failed,
@@ -6266,39 +6260,31 @@ fn feature_tab_manual_comment() -> super::FeatureTabView {
     view
 }
 
-/// Manual test's page searching its criteria for "total": only the one
-/// saying it shows, open, the places tinted, the field with the keys.
+/// Manual test's page searched for "total": nothing hidden, the places
+/// tinted, the first gone to, the field with the keys.
 fn feature_tab_manual_search() -> super::FeatureTabView {
-    use super::{PageSection, SearchBar};
+    use super::{MatchKey, SearchBar};
     let mut view = feature_tab_manual_test(false);
-    let needle = "total";
-    for section in &mut view.page.sections {
-        if let PageSection::Finding(card) = section
-            && let Some(sheet) = card.sheet.as_mut()
-        {
-            let says = sheet.steps.iter().any(|(_, t)| t.contains(needle));
-            sheet.hidden = !says;
-            sheet.needle = needle.into();
-            card.collapsed = !says;
-            card.selected = says;
-        }
-    }
-    if let Some(strip) = view.test_strip.as_mut() {
-        strip.search = Some(SearchBar {
-            query: Line::from(needle),
-            placeholder: super::CRITERIA_SEARCH_HINT.into(),
-            count: "1 of 2".into(),
-            found: true,
-            focused: true,
-            whole: false,
-        });
-        strip.shown = Some("showing 1 of 4 criteria saying \u{201c}total\u{201d}".into());
-    }
-    view.marks.found_at = Some(0);
-    view.hints = [("Enter", "to the criteria"), ("Esc", "clear")]
-        .iter()
-        .map(|(k, w)| ((*k).to_owned(), (*w).to_owned()))
-        .collect();
+    view.marks.needle = "total".into();
+    view.marks.found_at = Some(MatchKey {
+        card: Some(2),
+        nth: 0,
+    });
+    view.search = Some(SearchBar {
+        query: Line::from("total"),
+        placeholder: "Search the page".into(),
+        count: "1 of 2".into(),
+        found: true,
+        focused: true,
+        whole: false,
+    });
+    view.hints = [
+        ("Enter / Shift+Enter", "next / previous match"),
+        ("Esc", "clear"),
+    ]
+    .iter()
+    .map(|(k, w)| ((*k).to_owned(), (*w).to_owned()))
+    .collect();
     view
 }
 
@@ -6401,10 +6387,10 @@ fn the_page_text_under_the_pointer_selects_and_copies_as_it_reads() {
 
 #[test]
 fn the_match_gone_to_is_the_one_tinted_more() {
-    use super::{Piece, TabColumn};
+    use super::{MatchKey, Piece, TabColumn};
     let mut view = feature_tab_manual_search();
     let frame = smithay::utils::Rectangle::from_size((860, TAB_HEIGHT).into());
-    let currents = |view: &super::FeatureTabView| -> Vec<Option<usize>> {
+    let currents = |view: &super::FeatureTabView| -> Vec<bool> {
         let layout = super::feature_tab_layout(view, frame);
         (layout.pieces[TabColumn::Page as usize].iter())
             .filter_map(|(_, p)| match p {
@@ -6414,10 +6400,19 @@ fn the_match_gone_to_is_the_one_tinted_more() {
             .collect()
     };
     let layout = super::feature_tab_layout(&view, frame);
-    assert_eq!(layout.matches.len(), 2);
-    assert_eq!(currents(&view), [Some(0), None]);
-    view.marks.found_at = Some(1);
-    assert_eq!(currents(&view), [None, Some(0)]);
+    let n = layout.matches.len();
+    assert!(n >= 2, "{n}");
+    let keys = super::match_keys(&layout.matches);
+    view.marks.found_at = Some(keys[0]);
+    assert_eq!(currents(&view).iter().filter(|c| **c).count(), 1);
+    assert!(currents(&view)[0]);
+    view.marks.found_at = Some(keys[1]);
+    assert!(currents(&view)[1] && !currents(&view)[0]);
+    view.marks.found_at = Some(MatchKey {
+        card: None,
+        nth: 99,
+    });
+    assert!(!currents(&view).contains(&true));
 }
 
 /// Manual test's page with its sandbox running, its app with three pages:
@@ -6898,323 +6893,323 @@ const FEATURE_TAB: [&str; 77] = [
 const GOLDEN_FEATURE_TAB: [[u64; 77]; 4] = [
     // Dark at 1
     [
-        0x9fb5c94af9b83242, // tab_build_860
-        0xe273647e2eb69d3b, // tab_build_1180
-        0x12df0cbabe91d359, // tab_build_1920
-        0x77c0a93f9a9a40d8, // tab_plan_ready_1180
-        0x2752b7467da8e51a, // tab_verify_failed_1920
-        0xf993d0a2e3b92464, // tab_verify_running_1180
-        0x181e5b0cc4efad20, // tab_fix_plan_860
-        0x545a4e8f31519be1, // tab_ship_blocked_1180
-        0xcc6b63362b0cdd20, // tab_ship_routes_1180
-        0x372d8bf5b1d2b611, // tab_ship_routes_860
-        0xbc3bfdc2b2957b04, // tab_ship_finish_1180
-        0x246c2ab154996137, // tab_done_1920
-        0x33f260e2d2b73662, // tab_later_860
-        0xb447110ca74d3853, // tab_repos_1180
-        0x74a7d33f04e83108, // tab_unfolded_860
-        0x69807725071d7967, // tab_unfolded_1920
-        0x72c5cf5ddbd6eed8, // tab_shipped_1180
-        0xbbb3ca738885af66, // tab_repos_failed_1180
-        0x00fe7d4a44a8644f, // tab_repos_error_860
-        0x5787d58b7499c686, // tab_more_repos_850
-        0x0ac1decef8f59357, // tab_more_repos_mid_850
-        0x2469f9613c489e03, // tab_rail_wrap_500
-        0xb524fd1927bc5ecf, // tab_rail_wrap_1180
-        0xa1785204f63f8385, // tab_picks_later_1180
-        0x8d48d2bd907bbf18, // tab_picks_running_860
-        0x3f6bb9eaf873caba, // tab_model_later_1180
-        0x882919f8891ca516, // tab_model_long_860
-        0xf50e2d406c345e07, // tab_effort_later_1180
-        0x424b96cd743a2838, // tab_milestone_mode_1180
-        0xe95d99e40407c1cd, // tab_milestone_mode_860
-        0x337ee0566916758c, // tab_held_860
-        0x210979fd58f5c634, // tab_resume_1180
-        0x5eb019af39610302, // tab_resume_860
-        0xfe631416ff8a726a, // tab_fixing_1180
-        0xb33b0e39cfb40672, // tab_fixed_code_1180
-        0x0eef9feccfbe600f, // tab_fixed_code_860
-        0x1df34311352b2ea4, // tab_approved_1180
-        0xae34eff8e7e674e4, // tab_locked_1180
-        0x0075052f347feadb, // tab_start_over_1180
-        0x2ab22ca214e4f057, // tab_discover_brief_1180
-        0x7f8fc5d0720d4441, // tab_discover_brief_860
-        0x9c0891da7d84e0a4, // tab_plan_long_1180
-        0x0b214bda6b3e0445, // tab_manual_test_1180
-        0xfeffbb22941e4803, // tab_manual_note_860
-        0x845eeaaddaa14ba2, // tab_review_rounds_1180
-        0x447385b7f0cd86b3, // tab_verify_fixes_1180
-        0xd3c156b8d53e8586, // tab_verify_fixes_860
+        0xcc64c101078b9faf, // tab_build_860
+        0x1c161ae986ddbd72, // tab_build_1180
+        0xe7e3bbc2afb9631c, // tab_build_1920
+        0x2e398a7bcf8129bd, // tab_plan_ready_1180
+        0xf68dd5a03e56f913, // tab_verify_failed_1920
+        0x48eb2d80c8886e05, // tab_verify_running_1180
+        0x924c9117bd014051, // tab_fix_plan_860
+        0xf095952608ed49e4, // tab_ship_blocked_1180
+        0xffe6ba85c0dcb2d5, // tab_ship_routes_1180
+        0x9a211b57db8fc368, // tab_ship_routes_860
+        0x6c16f14704ded5b1, // tab_ship_finish_1180
+        0x6776a16810539c06, // tab_done_1920
+        0x8a1e32b63bba5cd3, // tab_later_860
+        0xb61149852143f6d2, // tab_repos_1180
+        0x5e74669110f0291d, // tab_unfolded_860
+        0x0899b0b6978802ba, // tab_unfolded_1920
+        0x57d906e782b2aae1, // tab_shipped_1180
+        0xfd3ddc9b5f19208f, // tab_repos_failed_1180
+        0x8e8e91aab5c6a8de, // tab_repos_error_860
+        0xac1c18bb893cacc3, // tab_more_repos_850
+        0xc02b1be561f16c26, // tab_more_repos_mid_850
+        0x4bc96c4540865092, // tab_rail_wrap_500
+        0xc11b4f16263f1d26, // tab_rail_wrap_1180
+        0x8d4e3dbced7a0a54, // tab_picks_later_1180
+        0xc48c010b02891c61, // tab_picks_running_860
+        0x0b70afc232c99b8b, // tab_model_later_1180
+        0x8a22e4586bb5cf5b, // tab_model_long_860
+        0x825c09178c6483f6, // tab_effort_later_1180
+        0xbee4cd171a4e8b95, // tab_milestone_mode_1180
+        0xe3ca8bc2dfcf80ac, // tab_milestone_mode_860
+        0xd2ba15a727eb8661, // tab_held_860
+        0x025984f2f6fda0a1, // tab_resume_1180
+        0x6fcc05f022a10993, // tab_resume_860
+        0xd5b365442616b0c7, // tab_fixing_1180
+        0x8e4d3cf82a7423f7, // tab_fixed_code_1180
+        0x530e882f474eb71e, // tab_fixed_code_860
+        0xc6b7c83a3f6325fd, // tab_approved_1180
+        0x4992216889f02ead, // tab_locked_1180
+        0x134f1c4d593a04f6, // tab_start_over_1180
+        0x945b03dbf89a2b2e, // tab_discover_brief_1180
+        0x08cbffd18e1e1e24, // tab_discover_brief_860
+        0x3f96120910cf737d, // tab_plan_long_1180
+        0xbb9d7010081d805d, // tab_manual_test_1180
+        0xa3690472124e2f59, // tab_manual_note_860
+        0x3bc3379b6f8783cf, // tab_review_rounds_1180
+        0xf52146f93f1d244e, // tab_verify_fixes_1180
+        0x663b050c5fbd3377, // tab_verify_fixes_860
         0x8e71dc34206afb28, // tab_review_page_1180
-        0x94c8293591b3d0ca, // tab_open_round_1180
-        0x5d6cd3b8018ea29f, // tab_open_round_860
-        0x2635761d6794e571, // tab_manual_pages_860
-        0xaf24f2ae2380d731, // tab_manual_search_860
-        0x8a920092593bec6c, // tab_manual_select_860
-        0x611bd3eb9d05f64a, // tab_manual_rounds_1180
-        0x9bfd8ce56a1f147b, // tab_manual_rounds_860
-        0x3205d5c5248e0cd8, // tab_manual_comment_860
-        0xabaa4eb37b3cb65d, // tab_manual_hand_back_1180
-        0x511df75a3a413b77, // tab_ship_live_1180
-        0xcf84840da9cfdb67, // tab_ship_live_860
-        0x88c86117365f7b0e, // tab_ship_cards_1180
-        0xc819cc2c78fe6cb3, // tab_ship_conflicts_860
-        0x540748a31dc2da68, // tab_ship_after_1180
-        0xa5868663bc4871e9, // tab_ai_review_history_1920
-        0x939f12fe8fea647f, // tab_ai_review_history_860
-        0x79d920ee48fd1aea, // tab_fix_picks_1180
-        0x8aec8f83bf70883c, // tab_fix_picks_860
-        0x61e7db0fcb63dcec, // tab_ship_picks_1180
-        0xf40ac477d14785e5, // tab_ship_picks_860
-        0x85ff726fc5f0a98d, // tab_ship_ci_860
-        0xd0d7623f25a0db15, // tab_ship_base_ci_1180
-        0x5abc2fc5ea8d0aca, // tab_ship_stopped_860
-        0x0d29fb85dd2ec61f, // tab_ship_checking_1180
-        0xd79f2ae07b504dcb, // tab_verify_regressed_1180
-        0x4b2e2423c7e42e6c, // tab_verify_machine_860
-        0xc3868ce0d6243c20, // tab_discover_decisions_860
-        0x5a2d9ac0f1b74707, // tab_discover_research_1180
-        0x0ae0337e7259e196, // tab_discover_research_860
+        0xe87fcce536b28acf, // tab_open_round_1180
+        0x8ba233df7837c016, // tab_open_round_860
+        0xa6d0a8c73e5ae156, // tab_manual_pages_860
+        0x727f8aa22ce47a52, // tab_manual_search_860
+        0x8c729a0e646f6471, // tab_manual_select_860
+        0xc0d897219964d4bb, // tab_manual_rounds_1180
+        0xcf567186ac7f5bae, // tab_manual_rounds_860
+        0x7f6b4a5702477eae, // tab_manual_comment_860
+        0x4250fe9859053829, // tab_manual_hand_back_1180
+        0x888fb3cb80c61262, // tab_ship_live_1180
+        0x49b8351496fa237e, // tab_ship_live_860
+        0x67082afac4ff77a3, // tab_ship_cards_1180
+        0xe42eaa7e8f5cceb2, // tab_ship_conflicts_860
+        0x89c82a2cab66c9bd, // tab_ship_after_1180
+        0xff272ccac6a045a0, // tab_ai_review_history_1920
+        0x94f23df5daa329da, // tab_ai_review_history_860
+        0x4ee3da85d3375043, // tab_fix_picks_1180
+        0xa93f1811c0afa089, // tab_fix_picks_860
+        0x9399311dfdb1b441, // tab_ship_picks_1180
+        0xe0f4f4bf61143ca0, // tab_ship_picks_860
+        0x7c6364649b5bd120, // tab_ship_ci_860
+        0x52f5d298b6bc606c, // tab_ship_base_ci_1180
+        0x8018138eae37e3d3, // tab_ship_stopped_860
+        0x106eb9fd3ceba3ee, // tab_ship_checking_1180
+        0xc1cccf35a6487d1e, // tab_verify_regressed_1180
+        0x063d72c4d479b845, // tab_verify_machine_860
+        0xa23b364c71071a25, // tab_discover_decisions_860
+        0x4b82fdaf383b7dae, // tab_discover_research_1180
+        0x9927d722c9d87cbf, // tab_discover_research_860
     ],
     // Dark at 2
     [
-        0xc783a1a76e23ae36, // tab_build_860
-        0x4611cb4885dae3c0, // tab_build_1180
-        0x1d17cf54244c179a, // tab_build_1920
-        0x722a9acbcc31b194, // tab_plan_ready_1180
-        0x0a4fc53c9ab45583, // tab_verify_failed_1920
-        0x43eb6027dca6440a, // tab_verify_running_1180
-        0xa6b52546771223cf, // tab_fix_plan_860
-        0xf96a3da25467fcbe, // tab_ship_blocked_1180
-        0xb1e9f0a81ba0e276, // tab_ship_routes_1180
-        0x8edfe2586b1ccc70, // tab_ship_routes_860
-        0x3ac06dfad8f991b9, // tab_ship_finish_1180
-        0x203cd3c34861467e, // tab_done_1920
-        0xe72e175cf7fe120e, // tab_later_860
-        0xec58ee2b88d86310, // tab_repos_1180
-        0xd4d9c4b541514054, // tab_unfolded_860
-        0xa7172ae36a5473b4, // tab_unfolded_1920
-        0x18a437e7f57b2254, // tab_shipped_1180
-        0x550bca6903a2a896, // tab_repos_failed_1180
-        0x904c6d6c3b049115, // tab_repos_error_860
-        0xdd5dd2ba11f501d1, // tab_more_repos_850
-        0x3b5b77451ac53fb2, // tab_more_repos_mid_850
-        0x3f55afcba1c79a82, // tab_rail_wrap_500
-        0xbf914340eb892373, // tab_rail_wrap_1180
-        0xfc58e6de433d0405, // tab_picks_later_1180
-        0x199cb93d13d52bba, // tab_picks_running_860
-        0xfb4bd096dfb10963, // tab_model_later_1180
-        0x62a682e3ac59af2c, // tab_model_long_860
-        0x3438282a547855db, // tab_effort_later_1180
-        0xbed06555b4f71132, // tab_milestone_mode_1180
-        0x8558e5114abee364, // tab_milestone_mode_860
-        0xa1e99ad6230c9a1f, // tab_held_860
-        0x0b525c96ff49da3c, // tab_resume_1180
-        0x742e5a01c600e4bd, // tab_resume_860
-        0xc5af43845efbbd0a, // tab_fixing_1180
-        0xc966e31a7fa0001e, // tab_fixed_code_1180
-        0xf78dc852ad22e9e8, // tab_fixed_code_860
-        0x83656450917cc668, // tab_approved_1180
-        0x15d8503806d3b154, // tab_locked_1180
-        0xf7ace1692eb30fd3, // tab_start_over_1180
-        0xd607ef6c8c62344e, // tab_discover_brief_1180
-        0x8734d42aef5541af, // tab_discover_brief_860
-        0x61d8517fd1ab1711, // tab_plan_long_1180
-        0x0e23b2d60cac83bb, // tab_manual_test_1180
-        0x84f84a785822fb5f, // tab_manual_note_860
-        0xe95dc57e85689675, // tab_review_rounds_1180
-        0x82023e42d1098697, // tab_verify_fixes_1180
-        0x1e84c566da94bbb7, // tab_verify_fixes_860
+        0x97c15f48426a8128, // tab_build_860
+        0x2941caa18dcfce02, // tab_build_1180
+        0xcf8ed32f4edca030, // tab_build_1920
+        0x57208ffec357b3da, // tab_plan_ready_1180
+        0x0321401161715f81, // tab_verify_failed_1920
+        0xf0f0fc3cfc78658c, // tab_verify_running_1180
+        0xa2d0aeb3124d68b5, // tab_fix_plan_860
+        0xe46ec7fb9f89d430, // tab_ship_blocked_1180
+        0xe0bc6385f8719b7c, // tab_ship_routes_1180
+        0x80bebd55b390cd9e, // tab_ship_routes_860
+        0xdd1ce1df4553e383, // tab_ship_finish_1180
+        0xea80b66ec6edd7ec, // tab_done_1920
+        0x79641f5559bc9c3c, // tab_later_860
+        0xee0f12d0ecbd162e, // tab_repos_1180
+        0xaa9cf41ad23b4df6, // tab_unfolded_860
+        0x2987f8ba93e029c2, // tab_unfolded_1920
+        0x8e8b0eae807186be, // tab_shipped_1180
+        0x8cd10b7d37cf93a0, // tab_repos_failed_1180
+        0xea92fabdb97d61af, // tab_repos_error_860
+        0xbd5c37ea68fcd6cb, // tab_more_repos_850
+        0x730f84ef7fe9b214, // tab_more_repos_mid_850
+        0xf07c2e8fdf15c944, // tab_rail_wrap_500
+        0x5600c73d5500006d, // tab_rail_wrap_1180
+        0xb9251a691c5de523, // tab_picks_later_1180
+        0x056897ea764064a4, // tab_picks_running_860
+        0x119dba8ba3cb0971, // tab_model_later_1180
+        0xf42132de66cab38e, // tab_model_long_860
+        0xc340217e0c7da675, // tab_effort_later_1180
+        0x6b479e7ce8e719e8, // tab_milestone_mode_1180
+        0x003d40e49ca7e9a2, // tab_milestone_mode_860
+        0x5dd0f4f70ffa7501, // tab_held_860
+        0xd9d2ba7c320da7de, // tab_resume_1180
+        0x92702d1cffe34267, // tab_resume_860
+        0xa3254c129c8ed6fc, // tab_fixing_1180
+        0xff257981640e069c, // tab_fixed_code_1180
+        0x23af0b3c9d74018e, // tab_fixed_code_860
+        0xfa03060d867d9dce, // tab_approved_1180
+        0x6442658b755b4376, // tab_locked_1180
+        0x997e5113a661a9f1, // tab_start_over_1180
+        0x79f74de0fe3f7d9c, // tab_discover_brief_1180
+        0x769655515c218c01, // tab_discover_brief_860
+        0xae6fbd5436d10813, // tab_plan_long_1180
+        0x9b5f4842974f1759, // tab_manual_test_1180
+        0x3cdc7d42283a574c, // tab_manual_note_860
+        0x0aa4c679f87fe657, // tab_review_rounds_1180
+        0x9b3564c7d0588f61, // tab_verify_fixes_1180
+        0xf0039046a7150825, // tab_verify_fixes_860
         0x8410c94efe103491, // tab_review_page_1180
-        0x26c576523bd3cb43, // tab_open_round_1180
-        0x043de5e6d678cf09, // tab_open_round_860
-        0x0e2c01b77cd783a9, // tab_manual_pages_860
-        0xcf66932df97aa1aa, // tab_manual_search_860
-        0xf7368ac002e96423, // tab_manual_select_860
-        0x1d1719f43c1c2b8b, // tab_manual_rounds_1180
-        0x6020c7eccd5a1711, // tab_manual_rounds_860
-        0x1029a022a337b8de, // tab_manual_comment_860
-        0x8a9cd470c6a0a122, // tab_manual_hand_back_1180
-        0xea59ac9925f87be4, // tab_ship_live_1180
-        0xe6283ff4242dc5d7, // tab_ship_live_860
-        0xd130d378b5e235e5, // tab_ship_cards_1180
-        0xa5f85edeba7aa17d, // tab_ship_conflicts_860
-        0xea4308df5eb3d2ef, // tab_ship_after_1180
-        0x3329732fafe9ad49, // tab_ai_review_history_1920
-        0xdb1be6c9d37e5120, // tab_ai_review_history_860
-        0x4208f92c64f08639, // tab_fix_picks_1180
-        0x3b08557cfdb4d766, // tab_fix_picks_860
-        0x3b87a841331d3640, // tab_ship_picks_1180
-        0xe95a027c61b41224, // tab_ship_picks_860
-        0x63d540992bb3c807, // tab_ship_ci_860
-        0xc19d62726306ca17, // tab_ship_base_ci_1180
-        0xe42047e5325b42f5, // tab_ship_stopped_860
-        0x7bf7bd484bd1418c, // tab_ship_checking_1180
-        0xb57df7a155554e8c, // tab_verify_regressed_1180
-        0x6be6e8dccf97d26e, // tab_verify_machine_860
-        0x9f4670a527e0ba62, // tab_discover_decisions_860
-        0x920957666f5e581f, // tab_discover_research_1180
-        0x0c04535be02ce43c, // tab_discover_research_860
+        0x2a69e8dedf06f945, // tab_open_round_1180
+        0xe3229cae90fc6283, // tab_open_round_860
+        0xbf1aad5dca3b5537, // tab_manual_pages_860
+        0x3e80bff6447ffaf1, // tab_manual_search_860
+        0x5d3b9101889cc052, // tab_manual_select_860
+        0x00510479d1c09ab5, // tab_manual_rounds_1180
+        0x3c8f85251f80d0db, // tab_manual_rounds_860
+        0x88bef1bbf33bae29, // tab_manual_comment_860
+        0xf051f94b6e33c024, // tab_manual_hand_back_1180
+        0xf047d39c3868190e, // tab_ship_live_1180
+        0x402294e70fa21459, // tab_ship_live_860
+        0xf604e82299dde38f, // tab_ship_cards_1180
+        0x56900d67649b787b, // tab_ship_conflicts_860
+        0x9c02c02754e2feb9, // tab_ship_after_1180
+        0x134d2a2921847f8f, // tab_ai_review_history_1920
+        0x8b1a90c500a1af06, // tab_ai_review_history_860
+        0x7a902309845e4ae3, // tab_fix_picks_1180
+        0xd7d30839e148d60c, // tab_fix_picks_860
+        0xdc54e2744679204a, // tab_ship_picks_1180
+        0x4b93f4bcc230b1a6, // tab_ship_picks_860
+        0x2cf2ea2ba1869c01, // tab_ship_ci_860
+        0x08b96ffcd848df11, // tab_ship_base_ci_1180
+        0xce559e9f3eef7a6b, // tab_ship_stopped_860
+        0x17a835df5f3bf72a, // tab_ship_checking_1180
+        0xd662d5b702fdd6e6, // tab_verify_regressed_1180
+        0xc530d717444884c0, // tab_verify_machine_860
+        0x418bc9ed5e26eae8, // tab_discover_decisions_860
+        0x034ce30e741dc585, // tab_discover_research_1180
+        0x05360fe64a42d17a, // tab_discover_research_860
     ],
     // Light at 1
     [
-        0x7c5d520851c5248c, // tab_build_860
-        0x4baaf940e0237b31, // tab_build_1180
-        0xb2e5787960f3d663, // tab_build_1920
-        0xb413241c3e523209, // tab_plan_ready_1180
-        0x394ead563935030a, // tab_verify_failed_1920
-        0x0f4fce1e32dd6c6d, // tab_verify_running_1180
-        0xd0aee6c4fe03195b, // tab_fix_plan_860
-        0xb2f52275c86ee89a, // tab_ship_blocked_1180
-        0xde79fa95987b78fb, // tab_ship_routes_1180
-        0xd36f541f3b2e9fda, // tab_ship_routes_860
-        0x7da843de3b6a83f3, // tab_ship_finish_1180
-        0x3a8990383b765f33, // tab_done_1920
-        0x2dd4b2fa567ab130, // tab_later_860
-        0x673029280ac4968d, // tab_repos_1180
-        0x96035cfef6345c60, // tab_unfolded_860
-        0x5dd0c95620055fc3, // tab_unfolded_1920
-        0x7ddfa77e81a2daff, // tab_shipped_1180
-        0xf740e1f2eff62839, // tab_repos_failed_1180
-        0x14c5c00e89700a20, // tab_repos_error_860
-        0x9285f7480f885c27, // tab_more_repos_850
-        0x0663abf7593522ba, // tab_more_repos_mid_850
-        0x5fbc2c65ca1172ca, // tab_rail_wrap_500
-        0x003a65d97d073830, // tab_rail_wrap_1180
-        0x295529f3ebe348c6, // tab_picks_later_1180
-        0x4ba292174c1042dd, // tab_picks_running_860
-        0xf535e318b743105b, // tab_model_later_1180
-        0x75b2eba50b1f533b, // tab_model_long_860
-        0xe703765c8566dba9, // tab_effort_later_1180
-        0xe5e60869ede1ca2e, // tab_milestone_mode_1180
-        0xaa8876850639b563, // tab_milestone_mode_860
-        0xac18edb697ce03e9, // tab_held_860
-        0x641afd71c7a4d716, // tab_resume_1180
-        0x554d0fe73a73a81e, // tab_resume_860
-        0xabe0576b6b74ca5d, // tab_fixing_1180
-        0xa22eb09e76b2f25f, // tab_fixed_code_1180
-        0x870b6ee87270d9c2, // tab_fixed_code_860
-        0x6b2fee3a0eb957a3, // tab_approved_1180
-        0x7bc5951f29a33726, // tab_locked_1180
-        0x4241a094603d640f, // tab_start_over_1180
-        0x8ea8b6f2f02d31a6, // tab_discover_brief_1180
-        0x7fc02400e01437c8, // tab_discover_brief_860
-        0x9b0762bab13f5446, // tab_plan_long_1180
-        0x1b64f6d06930bdb7, // tab_manual_test_1180
-        0xd9031b2f93e41891, // tab_manual_note_860
-        0xb9053095cee7e231, // tab_review_rounds_1180
-        0xff7066fd4ef3652e, // tab_verify_fixes_1180
-        0xfe2f3ff58b9c06bb, // tab_verify_fixes_860
+        0x4ad44fe18b660bfd, // tab_build_860
+        0x0940eb672fa03b6c, // tab_build_1180
+        0x8df60a63fc4d5822, // tab_build_1920
+        0x95d4a7ee1b350318, // tab_plan_ready_1180
+        0x8bfa422aa33a9d0b, // tab_verify_failed_1920
+        0xe288ccb2b7378e00, // tab_verify_running_1180
+        0xb91c7fc839e75c72, // tab_fix_plan_860
+        0xcb4379ccce1c3aaf, // tab_ship_blocked_1180
+        0x77ef3b89c45c7256, // tab_ship_routes_1180
+        0x7cd2061a1d1d4f93, // tab_ship_routes_860
+        0x46d121ec7f6d144e, // tab_ship_finish_1180
+        0x64012e9004e5ee6e, // tab_done_1920
+        0x28417159d43e897d, // tab_later_860
+        0xea1bcc1901e75100, // tab_repos_1180
+        0x19cfb34697aa765d, // tab_unfolded_860
+        0xe64f54dc986b713e, // tab_unfolded_1920
+        0xf11619c26f5caf9a, // tab_shipped_1180
+        0x767a2a968574d9f8, // tab_repos_failed_1180
+        0x6e9cf5ffc096dcd1, // tab_repos_error_860
+        0x7682c8c01e0841aa, // tab_more_repos_850
+        0xdd07b5f8c455f4ff, // tab_more_repos_mid_850
+        0x129c67a8dd5de1c7, // tab_rail_wrap_500
+        0x974ae777ce8c74bd, // tab_rail_wrap_1180
+        0xa29d5221ab9de1ff, // tab_picks_later_1180
+        0x1d3a3e8f2cd23454, // tab_picks_running_860
+        0xb3589ee28cdd500a, // tab_model_later_1180
+        0xd4a9d64e2a7cf582, // tab_model_long_860
+        0xae67f832706087a0, // tab_effort_later_1180
+        0xcb301a439d8f0073, // tab_milestone_mode_1180
+        0x6658c83bef95869a, // tab_milestone_mode_860
+        0x159b4140812ad924, // tab_held_860
+        0x7d373877a26e4b33, // tab_resume_1180
+        0xd3866495937df64b, // tab_resume_860
+        0x6a58fef25eb9829c, // tab_fixing_1180
+        0xc25df7f7706bd2ae, // tab_fixed_code_1180
+        0x855fccfb8c9c9517, // tab_fixed_code_860
+        0x253835908a115c46, // tab_approved_1180
+        0xb9cc49daa11253b3, // tab_locked_1180
+        0xde6df6967322fa06, // tab_start_over_1180
+        0x5aaff7bd9c60e903, // tab_discover_brief_1180
+        0xc217f6e546a9d635, // tab_discover_brief_860
+        0x3e11c78155de8fdf, // tab_plan_long_1180
+        0x646bad6d4545f3ae, // tab_manual_test_1180
+        0x330f1e62cadb5dc7, // tab_manual_note_860
+        0xc00947f036d93120, // tab_review_rounds_1180
+        0x48d38bba0f0b9e37, // tab_verify_fixes_1180
+        0xbf60881b69a0c6ae, // tab_verify_fixes_860
         0x7f34709ee2573d89, // tab_review_page_1180
-        0x7dbaab07b2130b15, // tab_open_round_1180
-        0xa6a17b6752804440, // tab_open_round_860
-        0xc51e68483a2a2f24, // tab_manual_pages_860
-        0x1062750767fde6f5, // tab_manual_search_860
-        0x1de5c09af720ce84, // tab_manual_select_860
-        0x7f83f75e2eef809e, // tab_manual_rounds_1180
-        0xaff4cc7a50a5dab7, // tab_manual_rounds_860
-        0x1d652ad6c6c42b20, // tab_manual_comment_860
-        0x79652b049c011ef3, // tab_manual_hand_back_1180
-        0x8a3b61ac8bc3022f, // tab_ship_live_1180
-        0x15b816f593149cee, // tab_ship_live_860
-        0xda6598725db719d1, // tab_ship_cards_1180
-        0xf0074b4f71eaf798, // tab_ship_conflicts_860
-        0xa7426ac32ad331cb, // tab_ship_after_1180
-        0xa4de3151bd481b40, // tab_ai_review_history_1920
-        0x66b585fc4ecec124, // tab_ai_review_history_860
-        0xfc27f9b4fad020c8, // tab_fix_picks_1180
-        0x157b21d591211027, // tab_fix_picks_860
-        0x3f7cd5fc84f04aae, // tab_ship_picks_1180
-        0xa3f5a4917bc74b18, // tab_ship_picks_860
-        0xe8f404b65e5a2d6a, // tab_ship_ci_860
-        0x9d8df21bd6463d35, // tab_ship_base_ci_1180
-        0xdcd837b221117ba0, // tab_ship_stopped_860
-        0xb095820b01c1f30f, // tab_ship_checking_1180
-        0xfcff387c15772795, // tab_verify_regressed_1180
-        0x5d49ce354f5d4282, // tab_verify_machine_860
-        0x0b32b6f132cdf366, // tab_discover_decisions_860
-        0xaab217e59c9c5d67, // tab_discover_research_1180
-        0x920bfd77e5ad8079, // tab_discover_research_860
+        0x45ece4542274e410, // tab_open_round_1180
+        0x47ec9e3304d41191, // tab_open_round_860
+        0x0c5c01aadee3ec64, // tab_manual_pages_860
+        0x42d18d7a1ccb79a8, // tab_manual_search_860
+        0xa8939e888a700a5d, // tab_manual_select_860
+        0xd5ad6a77973830a7, // tab_manual_rounds_1180
+        0x858c95e8efcd8a92, // tab_manual_rounds_860
+        0x6ad9d385cd56bb86, // tab_manual_comment_860
+        0xf31f65d202015d46, // tab_manual_hand_back_1180
+        0x513ea2f205d0e6e6, // tab_ship_live_1180
+        0x3eae4b345e000a9b, // tab_ship_live_860
+        0x037722c95687507c, // tab_ship_cards_1180
+        0x66e347a1b5ea4c59, // tab_ship_conflicts_860
+        0x6de4998a7122321a, // tab_ship_after_1180
+        0x5943a7c0e689a235, // tab_ai_review_history_1920
+        0xde1bc9e2b5c4fd85, // tab_ai_review_history_860
+        0x76bd0e2924cabf5d, // tab_fix_picks_1180
+        0xff7cf1d3f436c6fe, // tab_fix_picks_860
+        0xdd6424ddab50040f, // tab_ship_picks_1180
+        0xd9688a92f2240b11, // tab_ship_picks_860
+        0x6615a0edfe11000f, // tab_ship_ci_860
+        0x1323f6f90ecfb3c4, // tab_ship_base_ci_1180
+        0x2c54f220263a98b9, // tab_ship_stopped_860
+        0xd8db0acc480ed9c2, // tab_ship_checking_1180
+        0xca3f9137792aa510, // tab_verify_regressed_1180
+        0xbb9844efb5cda28b, // tab_verify_machine_860
+        0x49046703dde4cfeb, // tab_discover_decisions_860
+        0x53872d002c975a36, // tab_discover_research_1180
+        0xc44615bbaacc42b4, // tab_discover_research_860
     ],
     // Light at 2
     [
-        0xc8f3a145a5637723, // tab_build_860
-        0xa72805d3cdc4d744, // tab_build_1180
-        0xb06331943d3ebde2, // tab_build_1920
-        0x0f3d89f973e99881, // tab_plan_ready_1180
-        0x3f8fd57491c0e0fd, // tab_verify_failed_1920
-        0x1d25c46e6dd339c6, // tab_verify_running_1180
-        0x5643b25dc7b39750, // tab_fix_plan_860
-        0x8663da01db073316, // tab_ship_blocked_1180
-        0x1ac933cbb89497db, // tab_ship_routes_1180
-        0x5b12feb7cc7a47a0, // tab_ship_routes_860
-        0x284015889fa794e8, // tab_ship_finish_1180
-        0x5ca66d192a7bc6d6, // tab_done_1920
-        0x8b6774af4d2e9073, // tab_later_860
-        0x147de4e567ce6eef, // tab_repos_1180
-        0x7696b1cad60b7534, // tab_unfolded_860
-        0x458f760efeaca219, // tab_unfolded_1920
-        0x7c3e68dec49dfc6e, // tab_shipped_1180
-        0x2cb9b53766516fa6, // tab_repos_failed_1180
-        0xd91ba6117e26a141, // tab_repos_error_860
-        0x59ab6bb9fe9a90c6, // tab_more_repos_850
-        0x4510ad39c4e22fd6, // tab_more_repos_mid_850
-        0x4dfce6935553426a, // tab_rail_wrap_500
-        0x8db39828b533898a, // tab_rail_wrap_1180
-        0x88185f506c608c2c, // tab_picks_later_1180
-        0xc1539dbd8603c79a, // tab_picks_running_860
-        0x558386a6e1a53356, // tab_model_later_1180
-        0xf686a8524f11512d, // tab_model_long_860
-        0xec435506b607acd0, // tab_effort_later_1180
-        0xb38c98f693b2dbe0, // tab_milestone_mode_1180
-        0x8472bf4f8691653f, // tab_milestone_mode_860
-        0x9bf1bec6d152abc1, // tab_held_860
-        0xe18ba0f05bc026be, // tab_resume_1180
-        0xddd99cdc03b33e53, // tab_resume_860
-        0xe3d9cba5348d3167, // tab_fixing_1180
-        0x5f0fd6dce40be3d0, // tab_fixed_code_1180
-        0xa65d4302ba2e5607, // tab_fixed_code_860
-        0x7db3e24375ebc529, // tab_approved_1180
-        0xce0d768c69b84b4c, // tab_locked_1180
-        0x48cd808f80d85173, // tab_start_over_1180
-        0x4cc8b8ef1eb10e7e, // tab_discover_brief_1180
-        0x162cebd9860c8825, // tab_discover_brief_860
-        0xb9d4ebc8fff801cc, // tab_plan_long_1180
-        0x8394e4a5692e0044, // tab_manual_test_1180
-        0x5778ee0ab01e5928, // tab_manual_note_860
-        0xe6c794c1d80467ba, // tab_review_rounds_1180
-        0x199cd631fc026353, // tab_verify_fixes_1180
-        0x4fa7eb9fa08d15ac, // tab_verify_fixes_860
+        0x012d9e883834fd4d, // tab_build_860
+        0xa66ac5cefbd1bc7e, // tab_build_1180
+        0xe7e6851aec98c63c, // tab_build_1920
+        0x7590559f5f6403cb, // tab_plan_ready_1180
+        0x409d5dd311d4a9a7, // tab_verify_failed_1920
+        0xad66d320dd1310f4, // tab_verify_running_1180
+        0xe3dc98687a0d397e, // tab_fix_plan_860
+        0x0b256b5770d202f0, // tab_ship_blocked_1180
+        0x3488c08c951dccd5, // tab_ship_routes_1180
+        0x82fb9e94c74b4302, // tab_ship_routes_860
+        0xdb84724cc34593ee, // tab_ship_finish_1180
+        0xecab87121212a5b4, // tab_done_1920
+        0xa3140b1b10216bb5, // tab_later_860
+        0xa46e7e52810df3f1, // tab_repos_1180
+        0x05e49814329f27aa, // tab_unfolded_860
+        0xcfad4046be96f997, // tab_unfolded_1920
+        0x42c057cfd85812fc, // tab_shipped_1180
+        0xbd5e93902c0f09b8, // tab_repos_failed_1180
+        0x84450623faf1b38b, // tab_repos_error_860
+        0x8e983ce64894ef64, // tab_more_repos_850
+        0xbc7a7893a8a3ba14, // tab_more_repos_mid_850
+        0x63a4f2d3f80d3898, // tab_rail_wrap_500
+        0xa0d30f1d3de5cf7c, // tab_rail_wrap_1180
+        0x44ca08acda42e01e, // tab_picks_later_1180
+        0x28b8fb834aabd980, // tab_picks_running_860
+        0x2afe0e0a8d1b4f6c, // tab_model_later_1180
+        0xaa295fd76ce3535f, // tab_model_long_860
+        0x409e6b9e3037281a, // tab_effort_later_1180
+        0xcd54e9db69d89872, // tab_milestone_mode_1180
+        0x1024199e15a3c4a1, // tab_milestone_mode_860
+        0x66252098c6893a8f, // tab_held_860
+        0x8cfb0003fbdf9c5c, // tab_resume_1180
+        0x7f8221c743ea9919, // tab_resume_860
+        0x9369678dd89b7515, // tab_fixing_1180
+        0xc40250e31023a042, // tab_fixed_code_1180
+        0x860cafdb3670c6d9, // tab_fixed_code_860
+        0x837aae9f16fd9803, // tab_approved_1180
+        0x8a0ce7989a4c3e5e, // tab_locked_1180
+        0x5df2f3ce43bcf289, // tab_start_over_1180
+        0x408ccd5f0a9cc42c, // tab_discover_brief_1180
+        0x541a71d69d832ddf, // tab_discover_brief_860
+        0x53b57fe1a6189952, // tab_plan_long_1180
+        0x7d41ccd5ff60490d, // tab_manual_test_1180
+        0xed74c89c70b95a2c, // tab_manual_note_860
+        0xfdaaf954ff2594a0, // tab_review_rounds_1180
+        0xe38ba66d5fdfc641, // tab_verify_fixes_1180
+        0x776c35e94d5151d2, // tab_verify_fixes_860
         0x526b52c2624a2972, // tab_review_page_1180
-        0x4421fd3e889dc5ad, // tab_open_round_1180
-        0xe97b00f2b5b51f86, // tab_open_round_860
-        0x2ab565b9f6f8b65d, // tab_manual_pages_860
-        0x70874258ea2ece90, // tab_manual_search_860
-        0xeb2b65721af65fec, // tab_manual_select_860
-        0x61c94277adfe73e7, // tab_manual_rounds_1180
-        0x981d864d7a9c7f3c, // tab_manual_rounds_860
-        0x366055942599ade1, // tab_manual_comment_860
-        0xff541106e7c4e830, // tab_manual_hand_back_1180
-        0xd8367872731903b9, // tab_ship_live_1180
-        0x2ab13b28404068e4, // tab_ship_live_860
-        0x6cbd33c9296883a3, // tab_ship_cards_1180
-        0x27a5f72695ef10aa, // tab_ship_conflicts_860
-        0xa8f5e6f731b3c642, // tab_ship_after_1180
-        0x0eedc23bf52cf115, // tab_ai_review_history_1920
-        0xbd19694b6fdefd08, // tab_ai_review_history_860
-        0x570f6f5da18dc4ee, // tab_fix_picks_1180
-        0x56002719ecef3c98, // tab_fix_picks_860
-        0xb31dfc4e4b93e5cb, // tab_ship_picks_1180
-        0x0190d7fa623a858c, // tab_ship_picks_860
-        0x7b8deae3f8385f48, // tab_ship_ci_860
-        0x72eb82655e5c874a, // tab_ship_base_ci_1180
-        0x14504ee37fc766d1, // tab_ship_stopped_860
-        0xfb149b0388901b80, // tab_ship_checking_1180
-        0x3ffeb089fc4e2b3e, // tab_verify_regressed_1180
-        0x42271a11cd38aa76, // tab_verify_machine_860
-        0xf1f2494afdc1ec8c, // tab_discover_decisions_860
-        0x22e124ca6e06deeb, // tab_discover_research_1180
-        0x4561857028d4d6bd, // tab_discover_research_860
+        0xdc69521694fc6c53, // tab_open_round_1180
+        0x46d320dd1cf10df4, // tab_open_round_860
+        0x12035c3723f66841, // tab_manual_pages_860
+        0x4d08c6c52dfbda1d, // tab_manual_search_860
+        0xd39c7a3d0ae9499c, // tab_manual_select_860
+        0x8c05338530a25b11, // tab_manual_rounds_1180
+        0x5b6beedc91f48c36, // tab_manual_rounds_860
+        0x695aa359b41a6cf1, // tab_manual_comment_860
+        0x5d49d610ab831bad, // tab_manual_hand_back_1180
+        0x1fbdafd26be732d3, // tab_ship_live_1180
+        0x137dd09a53ce58ce, // tab_ship_live_860
+        0x4b9bed6e0340be65, // tab_ship_cards_1180
+        0xff8016d632ddc6a0, // tab_ship_conflicts_860
+        0xce542328158253f4, // tab_ship_after_1180
+        0x439d5d4a8e46d79b, // tab_ai_review_history_1920
+        0x5799dd29e9cbddda, // tab_ai_review_history_860
+        0xf4610417078c676c, // tab_fix_picks_1180
+        0x9cdab40bd33c441a, // tab_fix_picks_860
+        0x238c8058c179b025, // tab_ship_picks_1180
+        0x8169253d57153eb2, // tab_ship_picks_860
+        0xea6e219c01fdab4e, // tab_ship_ci_860
+        0x61367b9cb65350a4, // tab_ship_base_ci_1180
+        0x2dcb66b10cf8631b, // tab_ship_stopped_860
+        0xe5622eae32a1320e, // tab_ship_checking_1180
+        0x3fbed2d34119240c, // tab_verify_regressed_1180
+        0x46267017f237dc10, // tab_verify_machine_860
+        0xc38950ed3bcef1b6, // tab_discover_decisions_860
+        0x713629b6a226b469, // tab_discover_research_1180
+        0xeec068614486918f, // tab_discover_research_860
     ],
 ];
 
@@ -7711,8 +7706,8 @@ fn comment_dialog_pick() -> super::FindingDialogView {
 const GOLDEN_FINDINGS: [[u64; 6]; 4] = [
     // Dark at 1
     [
-        0x84b54b46a4c2057c, // tab_findings_1180
-        0xf64f9689b9ff0c87, // tab_findings_860
+        0x14660fe691866c6d, // tab_findings_1180
+        0x3737b9baae03c632, // tab_findings_860
         0x2555007d04b4af7e, // finding_dialog
         0x1e79da4bfd5d66d3, // finding_dialog_error
         0x639533bebd3c7bac, // comment_dialog_shot
@@ -7720,8 +7715,8 @@ const GOLDEN_FINDINGS: [[u64; 6]; 4] = [
     ],
     // Dark at 2
     [
-        0xb5f8dd1af5860d36, // tab_findings_1180
-        0x5d18cdacd4d30ac4, // tab_findings_860
+        0x1e99adc78f334554, // tab_findings_1180
+        0x86ff08dfea4438a6, // tab_findings_860
         0x7e9374c2a6641134, // finding_dialog
         0x77aa7d0391aee716, // finding_dialog_error
         0x11e4ffbb684e03c7, // comment_dialog_shot
@@ -7729,8 +7724,8 @@ const GOLDEN_FINDINGS: [[u64; 6]; 4] = [
     ],
     // Light at 1
     [
-        0x76b03d0a65a82830, // tab_findings_1180
-        0xe7dcbe2b54dc7de2, // tab_findings_860
+        0x8d23c8d9e0f33e91, // tab_findings_1180
+        0xe853efee026bfd5f, // tab_findings_860
         0x4949b61abf41a328, // finding_dialog
         0x070288f25b66d7df, // finding_dialog_error
         0x012e4e24d396e95e, // comment_dialog_shot
@@ -7738,8 +7733,8 @@ const GOLDEN_FINDINGS: [[u64; 6]; 4] = [
     ],
     // Light at 2
     [
-        0xc9cc226f3d498ef2, // tab_findings_1180
-        0x3498a48112430d88, // tab_findings_860
+        0x21e52b19dc02b62c, // tab_findings_1180
+        0x067865e04113e28a, // tab_findings_860
         0x2c71b3993adbd77c, // finding_dialog
         0x64a0e0763ae02561, // finding_dialog_error
         0x9a4f63e84d760097, // comment_dialog_shot
@@ -8316,46 +8311,46 @@ const PLAN_REVIEW: [&str; 8] = [
 const GOLDEN_PLAN_REVIEW: [[u64; 8]; 4] = [
     // Dark at 1
     [
-        0x24269a8e2d697d06, // tab_plan_review_cards_1180
-        0x0af86ad4096e7aa3, // tab_plan_review_cards_860
-        0x6ccfa4265f165d02, // tab_plan_review_writing_1180
+        0xb06294bc85290773, // tab_plan_review_cards_1180
+        0xf6773c5d587ad232, // tab_plan_review_cards_860
+        0xea780b105f851b8b, // tab_plan_review_writing_1180
         0xf2ed7f905e36a836, // doc_suggestions_1180
         0xa2d01c7198efce5a, // doc_suggestions_850
         0xef29518e2dc79076, // finding_dialog_reject
-        0x9fc7376886be3df9, // tab_plan_review_final_1180
+        0x5cd377705c3a9350, // tab_plan_review_final_1180
         0x24898c7773397449, // doc_chat_plan_1180
     ],
     // Dark at 2
     [
-        0x3be7c5bcd9704564, // tab_plan_review_cards_1180
-        0x2a40b4c0b7d35913, // tab_plan_review_cards_860
-        0x153c19cd64a98b8a, // tab_plan_review_writing_1180
+        0x033fec329f5807b2, // tab_plan_review_cards_1180
+        0x323b5ac89c04bd0d, // tab_plan_review_cards_860
+        0xefeb6a7089c0c408, // tab_plan_review_writing_1180
         0x4a3da7479ece1f73, // doc_suggestions_1180
         0xd0ff3ff64d0737ab, // doc_suggestions_850
         0xb606ef86798ca204, // finding_dialog_reject
-        0x027036ce84f72c2b, // tab_plan_review_final_1180
+        0xf9e9aa49edae7f89, // tab_plan_review_final_1180
         0xe91a16683836648b, // doc_chat_plan_1180
     ],
     // Light at 1
     [
-        0xffeb075c8078ae35, // tab_plan_review_cards_1180
-        0x66ac9b6b468d1d01, // tab_plan_review_cards_860
-        0xaf66d91dc29b33df, // tab_plan_review_writing_1180
+        0x7586658e54f40f60, // tab_plan_review_cards_1180
+        0x491f656312e35f94, // tab_plan_review_cards_860
+        0xa2457faf60aaddea, // tab_plan_review_writing_1180
         0x5fb392f855584e45, // doc_suggestions_1180
         0x2d929b2a87c88b65, // doc_suggestions_850
         0x6b76f1508ea97daa, // finding_dialog_reject
-        0x0a732aca0df03278, // tab_plan_review_final_1180
+        0x2ee3eae3289aad7d, // tab_plan_review_final_1180
         0xdc713deadf09a62a, // doc_chat_plan_1180
     ],
     // Light at 2
     [
-        0x41a5862c355935a5, // tab_plan_review_cards_1180
-        0x84fac7e43dbb6e7e, // tab_plan_review_cards_860
-        0x8dd7af520de60217, // tab_plan_review_writing_1180
+        0xbc60c687d324f99f, // tab_plan_review_cards_1180
+        0x20e1aaa57a6db69c, // tab_plan_review_cards_860
+        0x9399fc206f411105, // tab_plan_review_writing_1180
         0x2d7a66fa40ec984f, // doc_suggestions_1180
         0x99b85378c2ada16f, // doc_suggestions_850
         0x31b7feb26a182cfc, // finding_dialog_reject
-        0x79d32ae44f9ffb86, // tab_plan_review_final_1180
+        0xc7475039bee26c90, // tab_plan_review_final_1180
         0x90f049b49dd93e07, // doc_chat_plan_1180
     ],
 ];
@@ -9209,8 +9204,8 @@ const GOLDEN_REVIEW_VIEWS: [[u64; 6]; 4] = [
     // Dark at 1
     [
         0x62f6f85f3a60b617, // tab_review_code_1180
-        0x43ece3db4a5e5a76, // tab_review_fixes_1180
-        0x1de4c8717d7bf44a, // tab_review_fixes_860
+        0x88d860631d6b964b, // tab_review_fixes_1180
+        0xa732b0a81de556e7, // tab_review_fixes_860
         0xe05245efbb5b11e7, // tab_review_ready_1180
         0xc94990ce159c02a0, // tab_review_code_860
         0x3668bc5f50af56a4, // tab_review_done_1180
@@ -9218,8 +9213,8 @@ const GOLDEN_REVIEW_VIEWS: [[u64; 6]; 4] = [
     // Dark at 2
     [
         0xf7f60c588b7eb13f, // tab_review_code_1180
-        0x60270529af32bbf0, // tab_review_fixes_1180
-        0xd19d9ceab66b641e, // tab_review_fixes_860
+        0xf1d501ebfe0666f2, // tab_review_fixes_1180
+        0xb655f701f8759eb0, // tab_review_fixes_860
         0xf894411f017c2d28, // tab_review_ready_1180
         0xa73fb1716ae29198, // tab_review_code_860
         0x59df8f706350c267, // tab_review_done_1180
@@ -9227,8 +9222,8 @@ const GOLDEN_REVIEW_VIEWS: [[u64; 6]; 4] = [
     // Light at 1
     [
         0xb08db80788540323, // tab_review_code_1180
-        0xaba1aeb92693095a, // tab_review_fixes_1180
-        0x56978570cebfe9b4, // tab_review_fixes_860
+        0xb28bcf2a3135bc97, // tab_review_fixes_1180
+        0x1c06b9137caca5d9, // tab_review_fixes_860
         0xcccc4a32c90995f6, // tab_review_ready_1180
         0x9c31cafd6be51f40, // tab_review_code_860
         0x0713518e4a40ffd4, // tab_review_done_1180
@@ -9236,8 +9231,8 @@ const GOLDEN_REVIEW_VIEWS: [[u64; 6]; 4] = [
     // Light at 2
     [
         0xec449ce8d5e4036d, // tab_review_code_1180
-        0xd4d97d47c88792de, // tab_review_fixes_1180
-        0xbd4fbab3f663a705, // tab_review_fixes_860
+        0x39d7a7c0fedf9ab4, // tab_review_fixes_1180
+        0xde0fa4d91f87bd6b, // tab_review_fixes_860
         0x8b101ecc2f108a00, // tab_review_ready_1180
         0xb458c47bada68cff, // tab_review_code_860
         0xb60e1fe2694fb7ff, // tab_review_done_1180
@@ -9308,23 +9303,23 @@ const CHECK_CARDS: [&str; 2] = ["tab_checks_1180", "tab_checks_860"];
 const GOLDEN_CHECK_CARDS: [[u64; 2]; 4] = [
     // Dark at 1
     [
-        0x774d033f105a04a7, // tab_checks_1180
-        0xb2e27164e9a4b8c5, // tab_checks_860
+        0xfb8b21cb8fa70792, // tab_checks_1180
+        0xfc5855ddc3dc024c, // tab_checks_860
     ],
     // Dark at 2
     [
-        0x7edffdc4eb85b021, // tab_checks_1180
-        0x43296d0e2ff0fc5f, // tab_checks_860
+        0xff6ce3646ca25b97, // tab_checks_1180
+        0x21713662e71d1675, // tab_checks_860
     ],
     // Light at 1
     [
-        0x0f1acca039e10808, // tab_checks_1180
-        0x7fadc0f0d3b7cdc6, // tab_checks_860
+        0x1f345b3e04293d4d, // tab_checks_1180
+        0xdb50821d0a34a53f, // tab_checks_860
     ],
     // Light at 2
     [
-        0x83060c9ab69c2a9b, // tab_checks_1180
-        0x8fcc9a9c3527c826, // tab_checks_860
+        0xca785259110f8c5d, // tab_checks_1180
+        0xc19c7e5f16e244e4, // tab_checks_860
     ],
 ];
 

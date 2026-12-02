@@ -3683,7 +3683,7 @@ impl Gerdr {
         let picked = (self.chat_drawn(view.rect)).and_then(|l| l.picked_text(view.pick.as_ref()));
         let ctx = crate::features::page_text::PickCtx {
             picked: picked.is_some(),
-            criteria: false,
+            search: false,
         };
         match key_table::press(crate::features::page_text::PICK_KEYS, &ctx, mods, sym) {
             Some(crate::features::page_text::PickKey::Copy) => {

@@ -73,8 +73,11 @@ impl FeaturePanel {
     }
 
     /// Hold the Page column's scroll for page `key`, from its top if it
-    /// was for another.
+    /// was for another. Another stage's page closes page search.
     pub(super) fn hold_page(&mut self, key: (Stage, bool)) {
+        if self.page_of.is_some_and(|(stage, _)| stage != key.0) {
+            self.search = None;
+        }
         if self.page_of != Some(key) {
             self.scroll[TabColumn::Page as usize] = Scroll::default();
             self.page_of = Some(key);

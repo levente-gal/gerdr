@@ -64,33 +64,16 @@ fn a_key_onto_the_repositories_reveals_the_one_with_the_keyboard() {
 }
 
 #[test]
-fn a_key_on_the_cards_settles_the_search_the_way_it_went_and_reveals() {
+fn a_key_moving_on_the_cards_reveals_the_one_it_moved_to() {
     let mut panel = FeaturePanel {
         focus: TabArea::Findings,
         finding: 3,
         ..FeaturePanel::default()
     };
     let before = panel.before_key();
-    assert_eq!(
-        panel.after_key(before),
-        vec![KeyEffect::SettleCriteria { back: false }]
-    );
+    assert_eq!(panel.after_key(before), vec![]);
     panel.finding = 2;
-    assert_eq!(
-        panel.after_key(before),
-        vec![
-            KeyEffect::SettleCriteria { back: true },
-            KeyEffect::RevealFinding
-        ]
-    );
-    panel.finding = 4;
-    assert_eq!(
-        panel.after_key(before),
-        vec![
-            KeyEffect::SettleCriteria { back: false },
-            KeyEffect::RevealFinding
-        ]
-    );
+    assert_eq!(panel.after_key(before), vec![KeyEffect::RevealFinding]);
 }
 
 #[test]

@@ -793,12 +793,6 @@ pub struct TestStrip {
     pub untested: usize,
     /// "3 passed · 1 failed · 2 untested".
     pub text: String,
-    /// The search through the criteria, open; closed, its empty field
-    /// opens it. It heads the criteria's list on the page.
-    pub search: Option<super::SearchBar>,
-    /// Under it while it looks for something: "showing 1 of 4 criteria
-    /// saying …".
-    pub shown: Option<String>,
 }
 
 impl TestStrip {
@@ -819,50 +813,6 @@ pub struct TestStripSpots {
     pub bar: Option<Rect>,
     /// The words.
     pub text: Rect,
-}
-
-/// What the criteria's search field says while empty.
-pub const CRITERIA_SEARCH_HINT: &str = "Search the criteria";
-
-/// How wide the criteria's search field is at most, and at least; room for
-/// how many it shows.
-const SEARCH_FIELD_W: i32 = 260;
-const SEARCH_FIELD_MIN: i32 = 120;
-const SEARCH_COUNT_W: i32 = 76;
-
-/// A search's parts, each where it goes, and where its count goes.
-type SearchSpots = (Vec<(super::SearchPart, Rect)>, Option<Rect>);
-
-/// Where the criteria's search goes in `row`, from its left: its field,
-/// then while `open` how many it found and its buttons to the match
-/// before, the next and closing it, each square; and where that count goes.
-/// On a narrow row the count goes before the field gets narrower than its
-/// least, and the field before the buttons run past the row.
-fn criteria_search_parts(row: Rect, open: bool) -> SearchSpots {
-    use super::SearchPart;
-    let (x, y, h) = (row.loc.x, row.loc.y, row.size.h);
-    let buttons = 3 * (h + QUIT_BUTTON_GAP);
-    let counted = row.size.w - buttons - 2 * QUIT_BUTTON_GAP - SEARCH_COUNT_W >= SEARCH_FIELD_MIN;
-    let rest = match (open, counted) {
-        (false, _) => 0,
-        (true, true) => buttons + 2 * QUIT_BUTTON_GAP + SEARCH_COUNT_W,
-        (true, false) => buttons + QUIT_BUTTON_GAP,
-    };
-    let room = (row.size.w - rest).max(0);
-    let field_w = SEARCH_FIELD_W.min(room).max(SEARCH_FIELD_MIN.min(room));
-    let field = Rectangle::new((x, y).into(), (field_w, h).into());
-    let mut parts = vec![(SearchPart::Field, field)];
-    if !open {
-        return (parts, None);
-    }
-    let count_x = x + field_w + QUIT_BUTTON_GAP;
-    let count = counted.then(|| Rectangle::new((count_x, y).into(), (SEARCH_COUNT_W, h).into()));
-    let mut at = count.map_or(count_x, |c| c.loc.x + c.size.w + QUIT_BUTTON_GAP);
-    for part in [SearchPart::Prev, SearchPart::Next, SearchPart::Close] {
-        parts.push((part, Rectangle::new((at, y).into(), (h, h).into())));
-        at += h + QUIT_BUTTON_GAP;
-    }
-    (parts, count)
 }
 
 /// Where `strip` goes in the row at `(x, y)`, `width` wide: the bar, then its
@@ -1240,18 +1190,11 @@ pub struct FindingCard {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SheetRow {
     /// It is open to its steps, as the user left it: its chevron says so.
-    /// The search may show it open without.
+    /// Page search may show it open without.
     pub open: bool,
     /// Its Given, When and Then, each word with its part; one part with no
     /// word when the criterion doesn't split.
     pub steps: Vec<(&'static str, String)>,
-    /// The search hides it.
-    pub hidden: bool,
-    /// What the search looks for, as typed (see `crate::text::find`), tinted
-    /// where it shows; empty for none.
-    pub needle: String,
-    /// It looks for `needle` only as a word of its own (vim's `*`).
-    pub whole: bool,
     /// The screenshots of what went wrong, under its note while open.
     pub shots: Vec<SheetShot>,
 }
@@ -1289,12 +1232,40 @@ impl TextPick {
     }
 }
 
-/// What marks the page's text: the search's match gone to (by its index
-/// in `FeatureTabLayout::matches`), and the text selected.
+/// What marks the page's text: what page search looks for (see
+/// `crate::text::find`; empty for nothing), whether only as a word of its
+/// own (vim's `*`), its match gone to, and the text selected.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub struct PageMarks {
-    pub found_at: Option<usize>,
+    pub needle: String,
+    pub whole: bool,
+    pub found_at: Option<MatchKey>,
     pub pick: Option<TextPick>,
+}
+
+/// A place page search found, as folding cards leaves it: the card it is
+/// in (as `FeatureTabHit::Finding` counts them; none off the cards), and
+/// which of the places in that card (or off them) it is. The same with
+/// every card open and with only its own.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct MatchKey {
+    pub card: Option<usize>,
+    pub nth: usize,
+}
+
+/// The key of each of `matches` (see `MatchKey`), in their order.
+pub fn match_keys(matches: &[PageMatch]) -> Vec<MatchKey> {
+    let mut seen: std::collections::HashMap<Option<usize>, usize> = Default::default();
+    (matches.iter())
+        .map(|m| {
+            let nth = seen.entry(m.card).or_default();
+            *nth += 1;
+            MatchKey {
+                card: m.card,
+                nth: *nth - 1,
+            }
+        })
+        .collect()
 }
 
 /// A line of text on the page: its piece in the page's, the criterion's
@@ -1307,7 +1278,7 @@ pub struct PageText {
     pub joins: bool,
 }
 
-/// A place the search found on the page: its line and chars.
+/// A place page search found on the page: its line and chars.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PageMatch {
     pub line: usize,
@@ -1417,8 +1388,13 @@ pub struct FeatureTabView {
     pub scroll: [f64; 3],
     pub hover: Option<FeatureTabHit>,
     pub hints: Vec<(String, String)>,
-    /// The search's match gone to, and the text selected on the page.
+    /// What page search looks for, its match gone to, and the text
+    /// selected on the page.
     pub marks: PageMarks,
+    /// The page can be searched: its bar has the button opening page search.
+    pub searchable: bool,
+    /// Page search, open: its bar over the page's column.
+    pub search: Option<super::SearchBar>,
 }
 
 impl FeatureTabView {
@@ -1496,7 +1472,8 @@ pub enum FeatureTabHit {
     /// "Copy" on the head of a code block in a file on the page, by the
     /// head's place among the page's pieces: copies the block's lines.
     CopyCode(usize),
-    /// A part of the criteria's search, heading their list on the page.
+    /// A part of page search: the button on the page's bar opening it, or
+    /// one of its bar over the page's column.
     Search(super::SearchPart),
     /// A row of the strip of work running, as `FeatureTabView::running`.
     Running(usize),
@@ -1595,8 +1572,15 @@ pub struct FeatureTabLayout {
     pub(super) pieces: [Vec<(Rect, Piece)>; 3],
     /// The page's lines of text, top to bottom: what can be selected.
     pub texts: Vec<PageText>,
-    /// The places the search found on the page, top to bottom.
+    /// The places page search found on the page, top to bottom.
     pub matches: Vec<PageMatch>,
+    /// The one of `matches` gone to (`PageMarks::found_at`).
+    pub found_at: Option<usize>,
+    /// The button on the page's bar opening page search, at its right end.
+    pub search_button: Option<Rect>,
+    /// Page search's bar over the page's column, while open: its parts and
+    /// where its count goes (see `search_spots`). Not scrolled.
+    pub search: Option<(Vec<(super::SearchPart, Rect)>, Rect)>,
 }
 
 /// The note being written on a card of the tab laid out as `layout`,
@@ -1607,10 +1591,9 @@ pub fn feature_tab_field(
     layout: &FeatureTabLayout,
     scale: f64,
 ) -> Option<FieldSpot> {
-    // The criteria's search, while it has the keys.
-    let search = (view.test_strip.as_ref()).and_then(|s| s.search.as_ref());
-    if let Some(bar) = search.filter(|b| b.focused) {
-        let area = layout.search_part(view, super::SearchPart::Field)?;
+    // Page search's field, while it has the keys.
+    if let Some(bar) = view.search.as_ref().filter(|b| b.focused) {
+        let area = layout.search_part(super::SearchPart::Field)?;
         return Some(FieldSpot {
             area,
             text: super::search_field_text(area, scale),
@@ -1668,6 +1651,9 @@ impl FeatureTabLayout {
         }
         if let Some((i, _)) = self.bar_buttons.iter().find(|(_, r)| on(r)) {
             return Some(FeatureTabHit::PageButton(*i));
+        }
+        if let Some((part, _)) = self.search_parts().find(|(_, r)| on(r)) {
+            return Some(FeatureTabHit::Search(part));
         }
         for (i, spots) in self.running.iter().enumerate() {
             if let Some(b) = spots.buttons.iter().position(on) {
@@ -1736,15 +1722,9 @@ impl FeatureTabLayout {
             let at = Point::from((pos.x, pos.y + down));
             let found = match column {
                 TabColumn::Repos => self.repo_at(at),
-                TabColumn::Page => (self.criteria_search().into_iter())
-                    .flat_map(|(parts, _)| parts)
-                    .find(|(_, r)| r.contains(at))
-                    .map(|(part, _)| FeatureTabHit::Search(part))
-                    .or_else(|| {
-                        (self.page_buttons.iter())
-                            .position(|b| b.is_some_and(|b| b.contains(at)))
-                            .map(FeatureTabHit::PageButton)
-                    })
+                TabColumn::Page => (self.page_buttons.iter())
+                    .position(|b| b.is_some_and(|b| b.contains(at)))
+                    .map(FeatureTabHit::PageButton)
                     .or_else(|| self.agent_pick_at(view, at))
                     .or_else(|| {
                         let (stage, _) = self.agent_model.iter().find(|(_, r)| r.contains(at))?;
@@ -1842,6 +1822,7 @@ impl FeatureTabLayout {
         }
         out.extend(self.buttons.iter().copied());
         out.extend(self.bar_buttons.iter().map(|(_, r)| *r));
+        out.extend(self.search_parts().map(|(_, r)| r));
         for (i, spots) in self.running.iter().enumerate() {
             out.extend(spots.buttons.iter().copied());
             if view.running.get(i).is_some_and(|r| r.node.is_some()) {
@@ -1884,12 +1865,6 @@ impl FeatureTabLayout {
             match column {
                 TabColumn::Repos => here.extend(repos()),
                 _ => {
-                    here.extend(
-                        self.criteria_search()
-                            .into_iter()
-                            .flat_map(|(parts, _)| parts)
-                            .map(|(_, r)| r),
-                    );
                     here.extend(self.page_buttons.iter().flatten().copied());
                     for (stage, _, chips) in &self.agent_picks {
                         let on = chips.iter().enumerate();
@@ -2113,34 +2088,42 @@ impl FeatureTabLayout {
         self.reveal_rect(r, down)
     }
 
-    /// How far down the page to scroll, from `down`, to show the
-    /// criteria's search.
-    pub fn reveal_search(&self, down: f64) -> Option<f64> {
-        let (parts, _) = self.criteria_search()?;
-        self.reveal_rect(parts.first()?.1, down)
+    /// Where page search found on the page, down it from 0 to 1, each with
+    /// whether it is the one gone to: for ticks on its scrollbar. `None`
+    /// with none.
+    pub(super) fn search_ticks(&self) -> Option<Vec<(f64, bool)>> {
+        let page = TabColumn::Page as usize;
+        let (place, h) = (self.columns[page]?, self.content[page]);
+        let pieces = &self.pieces[page];
+        let ticks: Vec<(f64, bool)> = (self.matches.iter().enumerate())
+            .filter_map(|(i, m)| {
+                let r = pieces.get(self.texts.get(m.line)?.piece)?.0;
+                let at = f64::from(r.loc.y - place.loc.y) / f64::from(h.max(1));
+                Some((at.clamp(0.0, 1.0), self.found_at == Some(i)))
+            })
+            .collect();
+        (!ticks.is_empty()).then_some(ticks)
     }
 
-    /// The criteria's search heading their list on the page, if it shows
-    /// one: its parts and its count, unscrolled.
-    fn criteria_search(&self) -> Option<SearchSpots> {
-        (self.pieces[TabColumn::Page as usize].iter()).find_map(|(r, piece)| match piece {
-            Piece::Search { open, .. } => Some(criteria_search_parts(*r, *open)),
-            _ => None,
-        })
+    /// Page search's parts as they show: the button opening it on the
+    /// page's bar, and its bar's while open. Not scrolled.
+    pub fn search_parts(&self) -> impl Iterator<Item = (super::SearchPart, Rect)> + '_ {
+        let open = self
+            .search
+            .iter()
+            .flat_map(|(parts, _)| parts.iter().copied());
+        (self
+            .search_button
+            .map(|r| (super::SearchPart::Open, r))
+            .into_iter())
+        .chain(open)
     }
 
-    /// Where part `part` of the criteria's search shows on the tab,
-    /// scrolled as `view` is: `None` while it is scrolled away.
-    pub fn search_part(&self, view: &FeatureTabView, part: super::SearchPart) -> Option<Rect> {
-        let col = TabColumn::Page as usize;
-        let (parts, _) = self.criteria_search()?;
-        let (_, r) = parts.into_iter().find(|(p, _)| *p == part)?;
-        let down = view.scroll[col].round() as i32;
-        let area = Rectangle::new((r.loc.x, r.loc.y - down).into(), r.size);
-        let place = self.columns[col]?;
-        let inside =
-            area.loc.y >= place.loc.y && area.loc.y + area.size.h <= place.loc.y + place.size.h;
-        inside.then_some(area)
+    /// Where part `part` of page search shows on the tab, if it does.
+    pub fn search_part(&self, part: super::SearchPart) -> Option<Rect> {
+        self.search_parts()
+            .find(|(p, _)| *p == part)
+            .map(|(_, r)| r)
     }
 
     /// How far down the page to scroll, from `down`, to show `r` (as the
@@ -2421,37 +2404,6 @@ const TOOLBAR_PADDING: i32 = 10;
 /// as the scrollback viewer's selection.
 const PICKED_TINT: f32 = 0.35;
 
-/// Where `text` says `needle` (see `crate::text::find`), by char, for
-/// `found_tints`.
-fn found_ranges(text: &str, needle: &str, whole: bool) -> Vec<(std::ops::Range<usize>, bool)> {
-    (crate::text::find::find(text, needle, whole).into_iter())
-        .map(|r| (r, false))
-        .collect()
-}
-
-/// A line of `text`, tinted where it says what `sheet` looks for.
-fn found_piece(text: String, font: Font, ink: Ink, bold: bool, sheet: &SheetRow) -> Piece {
-    let says = !sheet.needle.is_empty()
-        && !crate::text::find::find(&text, &sheet.needle, sheet.whole).is_empty();
-    match says {
-        true => Piece::Found {
-            text,
-            font,
-            ink,
-            bold,
-            needle: sheet.needle.clone(),
-            whole: sheet.whole,
-            current: None,
-        },
-        false => Piece::Text {
-            text,
-            font,
-            ink,
-            bold,
-        },
-    }
-}
-
 /// How wide toolbar `groups` run: their words and buttons, as `Stack::toolbar`
 /// lays them.
 fn toolbar_width(groups: &[(String, Vec<usize>)], page: &StagePage) -> i32 {
@@ -2647,16 +2599,17 @@ pub(super) enum Piece {
     Shot(usize, usize),
     /// The × in its corner deleting it (painted over it).
     ShotDelete(usize, usize),
-    /// A line of text, the places saying `needle` (see `crate::text::find`)
-    /// tinted, the `current`th of them more: the match gone to.
+    /// The ground of a place page search found, the chars `range` of the
+    /// line of text after it, as `Picked`'s; `current`, the match gone to,
+    /// tinted more.
     Found {
         text: String,
         font: Font,
-        ink: Ink,
         bold: bool,
-        needle: String,
-        whole: bool,
-        current: Option<usize>,
+        runs: Vec<(std::ops::Range<usize>, Inline)>,
+        range: std::ops::Range<usize>,
+        code: bool,
+        current: bool,
     },
     /// The ground of the chars `range` of the line of text after it,
     /// selected: `text` in `font`, bold or not, with `runs`, as that line
@@ -2673,10 +2626,6 @@ pub(super) enum Piece {
     YourComment,
     /// The note being written on the card of `StagePage::sections[i]`.
     CardField(usize),
-    /// The criteria's search, heading their list: its field, and while
-    /// `open` how many it found and its buttons (see
-    /// `criteria_search_parts`).
-    Search { bar: super::SearchBar, open: bool },
     /// How a check stands, on its card. It blinks when at work: see
     /// `feature_tab_blinkers`.
     CheckDot(Dot),
@@ -2688,8 +2637,11 @@ pub(super) enum Piece {
     Repo(usize),
     /// `StagePage::buttons[i]`, one acting on the stage as a whole.
     Button(usize),
-    /// `FeatureTabView::activity[row]`, its `what` wrapped in `lines`.
-    Activity { row: usize, lines: Vec<String> },
+    /// `FeatureTabView::activity[row]`: its dot and how long ago; its
+    /// `what` goes in lines of text of their own, to select and search.
+    Activity { row: usize },
+    /// The ground of a line of a check's output on its card, before it.
+    OutputGround,
     /// A line of a check's output on its card: a code block's, on a ground
     /// that shows on the card in either theme.
     OutputLine(String),
@@ -3245,6 +3197,7 @@ impl Stack {
             self.y += FINDING_GAP;
             let line = |s: &mut Self, h: i32, text: &str| {
                 let rect = Rectangle::new((s.x, s.y).into(), (s.w, h).into());
+                s.pieces.push((rect, Piece::OutputGround));
                 s.pieces.push((rect, Piece::OutputLine(text.to_owned())));
                 s.y += h;
             };
@@ -3748,33 +3701,10 @@ impl Stack {
         }
     }
 
-    /// `text` wrapped to the column as `all_text` does, the places saying
-    /// what `sheet` looks for tinted; none while it looks for nothing.
-    #[allow(clippy::too_many_arguments)]
-    fn found_text(
-        &mut self,
-        text: &str,
-        font: Font,
-        ink: Ink,
-        bold: bool,
-        h: i32,
-        sheet: &SheetRow,
-    ) {
-        if sheet.needle.is_empty() {
-            return self.all_text(text, font, ink, bold, h);
-        }
-        let w = if bold { self.w - self.w / 16 } else { self.w };
-        for (i, line) in wrapped(text, font.size(), w).iter().enumerate() {
-            self.join_next(i == 0);
-            let piece = found_piece(line.clone(), font, ink, bold, sheet);
-            self.put(h, piece);
-        }
-    }
-
     /// Criterion card `k` as a row of Manual test's sheet: its chevron, dot
     /// and title, its buttons at the right; open, its steps under them,
     /// each word in a column of its own, and what went wrong. A rule ends
-    /// it. Hidden by the search, it takes no room.
+    /// it.
     fn sheet_row(
         &mut self,
         k: usize,
@@ -3784,9 +3714,6 @@ impl Stack {
         buttons: &mut [Option<Rect>],
     ) -> Rect {
         let (x, w, top) = (self.x, self.w, self.y);
-        if sheet.hidden {
-            return Rectangle::new((x, top).into(), (w, 0).into());
-        }
         let frame_at = self.pieces.len();
         let ink = if card.faded { Ink::Muted } else { Ink::Text };
         self.y += SHEET_PAD;
@@ -3834,7 +3761,12 @@ impl Stack {
             let title = cut_to_width(&card.title, Font::Body.size(), title_room * 8 / 9);
             let title_w =
                 (width_of(&title, Font::Body.size()).ceil() as i32 * 9 / 8 + 1).min(title_room);
-            let piece = |text, font, ink, bold| found_piece(text, font, ink, bold, sheet);
+            let piece = |text, font, ink, bold| Piece::Text {
+                text,
+                font,
+                ink,
+                bold,
+            };
             self.pieces.push((
                 Rectangle::new((text_x, line_y).into(), (title_w, body_line()).into()),
                 piece(title, Font::Body, ink, true),
@@ -3858,8 +3790,8 @@ impl Stack {
             // The title whole, beside the buttons, and its id under it.
             (self.x, self.w) = (text_x, room);
             self.y = line_y;
-            self.found_text(&card.title, Font::Body, ink, true, body_line(), sheet);
-            self.found_text(&tail, Font::Small, Ink::Muted, false, tail_line_px(), sheet);
+            self.all_text(&card.title, Font::Body, ink, true, body_line());
+            self.all_text(&tail, Font::Small, Ink::Muted, false, tail_line_px());
             self.y = self.y.max(head + buttons_h);
             // Its steps, under all that, across the row.
             let word_w = (sheet.steps.iter())
@@ -3887,7 +3819,7 @@ impl Stack {
                     ));
                 }
                 (self.x, self.w) = (text_x + word_room, (right - text_x - word_room).max(1));
-                self.found_text(text, Font::Body, ink, false, body_line(), sheet);
+                self.all_text(text, Font::Body, ink, false, body_line());
             }
             (self.x, self.w) = (text_x, (right - text_x).max(1));
             if !card.body.is_empty() {
@@ -3896,14 +3828,7 @@ impl Stack {
             }
             if !card.note.is_empty() {
                 self.y += FINDING_GAP;
-                self.found_text(
-                    &card.note,
-                    Font::Body,
-                    Ink::Error,
-                    false,
-                    body_line(),
-                    sheet,
-                );
+                self.all_text(&card.note, Font::Body, Ink::Error, false, body_line());
             }
             if !sheet.shots.is_empty() {
                 self.y += FINDING_GAP;
@@ -4160,7 +4085,24 @@ impl Stack {
                 ACTIVITY_LINES,
             );
             let h = lines.len() as i32 * tail_line_px() + 6;
-            self.put(h, Piece::Activity { row, lines });
+            let (x, y) = (self.x, self.y);
+            self.put(h, Piece::Activity { row });
+            let w = (self.w - DOT_ROOM - ago).max(1);
+            for (j, text) in lines.into_iter().enumerate() {
+                let top = y + j as i32 * tail_line_px();
+                let rect = Rectangle::new((x + DOT_ROOM, top).into(), (w, tail_line_px()).into());
+                self.join_next(j == 0);
+                let (font, ink, bold) = (Font::Small, Ink::Text, false);
+                (self.pieces).push((
+                    rect,
+                    Piece::Text {
+                        text,
+                        font,
+                        ink,
+                        bold,
+                    },
+                ));
+            }
         }
     }
 
@@ -4549,13 +4491,10 @@ fn page_stack(
     // The toolbar went at the right of the caption before it.
     let mut beside = None;
     let sheet = |k: usize| matches!(page.sections.get(k), Some(PageSection::Finding(c)) if c.sheet.is_some());
-    let mut searched = false;
     for (k, section) in page.sections.iter().enumerate() {
         if matches!(section, PageSection::Doc { here: false, .. }) || beside == Some(k) {
             continue;
         }
-        // The criteria's search heads their list, over its first row.
-        let search = (view.test_strip.as_ref()).filter(|_| sheet(k) && !searched);
         // A sheet's rows go one under the other, a rule between them; a
         // heading's cards go right under it.
         let under_heading = k > 0
@@ -4563,24 +4502,8 @@ fn page_stack(
             && matches!(page.sections.get(k - 1), Some(PageSection::Heading(_)));
         if under_heading {
             s.y += HEADING_GAP;
-        } else if search.is_some()
-            || !(sheet(k) && k > 0 && (sheet(k - 1) || beside == Some(k - 1)))
-        {
+        } else if !(sheet(k) && k > 0 && (sheet(k - 1) || beside == Some(k - 1))) {
             s.y += PAGE_GAP;
-        }
-        if let Some(strip) = search {
-            searched = true;
-            let bar = (strip.search.clone()).unwrap_or_else(|| super::SearchBar {
-                placeholder: CRITERIA_SEARCH_HINT.into(),
-                ..Default::default()
-            });
-            let open = strip.search.is_some();
-            s.put(review_switch_h(), Piece::Search { bar, open });
-            if let Some(shown) = &strip.shown {
-                s.y += FINDING_GAP;
-                s.text(shown, Font::Body, Ink::Tone(CheckTone::Note), body_line());
-            }
-            s.y += FINDING_GAP;
         }
         match section {
             PageSection::Doc { blocks, .. } => s.doc(blocks),
@@ -5290,13 +5213,26 @@ fn lay_out_tab(view: &FeatureTabView, frame: Rect) -> FeatureTabLayout {
             (width, (frame.loc.y + frame.size.h - body_top).max(0)).into(),
         )
     });
-    let (bar_row, free_on_bar) = bar_row(view, inner);
+    // Page search's button at the bar's right end, where it always is.
+    let searchable = view.searchable && !view.review_page;
+    let search_w = if searchable {
+        row_button() + QUIT_BUTTON_GAP
+    } else {
+        0
+    };
+    let (bar_row, free_on_bar) = bar_row(view, inner - search_w);
     let widths: Vec<i32> = (bar_row.iter())
         .map(|i| button_width(&view.page.buttons[*i].label))
         .collect();
     let bar_y = page_bar.loc.y + (page_bar_px() - row_button()) / 2;
+    let search_button = searchable.then(|| {
+        Rectangle::new(
+            (right - row_button(), bar_y).into(),
+            (row_button(), row_button()).into(),
+        )
+    });
     let bar_buttons = (bar_row.iter().zip(&widths))
-        .zip(rows_from_right(&widths, x, right))
+        .zip(rows_from_right(&widths, x, right - search_w))
         .map(|((i, w), (bx, _))| {
             (
                 *i,
@@ -5305,25 +5241,37 @@ fn lay_out_tab(view: &FeatureTabView, frame: Rect) -> FeatureTabLayout {
         })
         .collect::<Vec<(usize, Rect)>>();
     // The title ends before the first button: cut short, never under it.
-    let first = (bar_buttons.first().map(|(_, r)| r.loc.x)).or_else(|| {
-        let spots = review_switch.as_ref().filter(|_| view.review_page)?;
-        spots.buttons.iter().flatten().next().map(|r| r.loc.x)
-    });
+    let first = (bar_buttons.first().map(|(_, r)| r.loc.x))
+        .or_else(|| {
+            let spots = review_switch.as_ref().filter(|_| view.review_page)?;
+            spots.buttons.iter().flatten().next().map(|r| r.loc.x)
+        })
+        .or(search_button.map(|r| r.loc.x));
     let title_room = first.map_or(inner, |bx| bx - PAGE_GAP - x).max(1);
     let bar_title = Rectangle::new(
         page_bar.loc,
         (title_w.min(title_room), page_bar_px()).into(),
     );
+    let page_x = x;
+    let beside = !view.review_page && width >= ACTIVITY_BELOW;
+    let page_w = match beside {
+        true => inner - ACTIVITY_W - COLUMN_GAP,
+        false => inner,
+    };
+    // Page search's bar, open, over the page's column: the columns go under it.
+    let search = (view.search.as_ref()).filter(|_| searchable).map(|_| {
+        let h = row_button();
+        let spots = super::search::search_spots(page_x, page_x + page_w.max(1), body_top, h);
+        body_top += h + REVIEW_SWITCH_GAP;
+        spots
+    });
     let col_h = (bottom - body_top).max(0);
     let card = |cx: i32, w: i32| Rectangle::new((cx, body_top).into(), (w, col_h).into());
     let mut columns = [None; 3];
-    let page_x = x;
-    let mut page_w = inner;
     columns[TabColumn::Repos as usize] = repos_card;
     if !view.review_page {
-        if width >= ACTIVITY_BELOW {
+        if beside {
             columns[TabColumn::Activity as usize] = Some(card(right - ACTIVITY_W, ACTIVITY_W));
-            page_w -= ACTIVITY_W + COLUMN_GAP;
         }
         columns[TabColumn::Page as usize] = Some(card(page_x, page_w.max(1)));
     }
@@ -5413,9 +5361,13 @@ fn lay_out_tab(view: &FeatureTabView, frame: Rect) -> FeatureTabLayout {
         finding_cards,
         hints,
         hint_spots,
+        found_at: (view.marks.found_at)
+            .and_then(|at| match_keys(&matches).iter().position(|k| *k == at)),
         pieces,
         texts,
         matches,
+        search_button,
+        search,
     }
 }
 
@@ -5535,9 +5487,9 @@ fn running_spots(
     (Some(card), rows, more)
 }
 
-/// The page's `pieces` marked as `view` has it: each place the search
-/// found numbered down the page, the one gone to tinted more, and the
-/// ground of the text selected under it. Gives them, with the page's lines
+/// The page's `pieces` marked as `view` has it: each place page search
+/// found numbered down the page, under it a ground, the one gone to's
+/// tinted more, and the ground of the text selected. Gives them, with the page's lines
 /// of text and those places. `joins` are the pieces going on the line
 /// before them (see `Stack::joins`).
 fn mark_page(
@@ -5559,7 +5511,8 @@ fn mark_page(
     let mut out = Vec::with_capacity(pieces.len() + 4);
     let (mut texts, mut matches) = (Vec::new(), Vec::new());
     let mut card: Option<(usize, Rect)> = None;
-    for (i, (rect, mut piece)) in pieces.into_iter().enumerate() {
+    let mut nth: std::collections::HashMap<Option<usize>, usize> = Default::default();
+    for (i, (rect, piece)) in pieces.into_iter().enumerate() {
         if let Piece::FindingCard(k) = piece {
             let n = (view.page.sections[..k].iter())
                 .filter(|s| matches!(s, PageSection::Finding(_)))
@@ -5572,6 +5525,37 @@ fn mark_page(
         };
         let line = texts.len();
         let in_card = card.filter(|(_, r)| r.contains(rect.loc)).map(|(n, _)| n);
+        // Under the selection's ground: it shows over them.
+        if !view.marks.needle.is_empty() {
+            let (needle, whole) = (&view.marks.needle, view.marks.whole);
+            for range in crate::text::find::find(text, needle, whole) {
+                let n = nth.entry(in_card).or_default();
+                let key = MatchKey {
+                    card: in_card,
+                    nth: *n,
+                };
+                *n += 1;
+                let current = view.marks.found_at == Some(key);
+                matches.push(PageMatch {
+                    line,
+                    card: in_card,
+                    range: range.clone(),
+                });
+                let (text, runs) = (text.to_owned(), runs.to_vec());
+                out.push((
+                    rect,
+                    Piece::Found {
+                        text,
+                        font,
+                        bold,
+                        runs,
+                        range,
+                        code,
+                        current,
+                    },
+                ));
+            }
+        }
         if let Some((from, to)) = pick.filter(|(from, to)| (from.line..=to.line).contains(&line)) {
             let start = if line == from.line { from.ch } else { 0 };
             let end = if line == to.line {
@@ -5594,28 +5578,6 @@ fn mark_page(
                 ));
             }
         }
-        if let Piece::Found {
-            text,
-            needle,
-            whole,
-            current,
-            ..
-        } = &mut piece
-        {
-            for (n, range) in crate::text::find::find(text, needle, *whole)
-                .into_iter()
-                .enumerate()
-            {
-                if view.marks.found_at == Some(matches.len()) {
-                    *current = Some(n);
-                }
-                matches.push(PageMatch {
-                    line,
-                    card: in_card,
-                    range,
-                });
-            }
-        }
         texts.push(PageText {
             piece: out.len(),
             card: in_card,
@@ -5635,10 +5597,11 @@ fn piece_text(piece: &Piece) -> Option<LineText<'_>> {
     match piece {
         Piece::Text {
             text, font, bold, ..
-        }
-        | Piece::Found {
-            text, font, bold, ..
         } => Some((text, *font, *bold, &[], false)),
+        Piece::Caption(text) | Piece::GroupCaption(_, text) => {
+            Some((text, Font::Detail, false, &[], false))
+        }
+        Piece::OutputLine(text) => Some((text, Font::Small, false, &[], true)),
         Piece::Doc(piece) => doc_text(piece),
         _ => None,
     }
@@ -5653,10 +5616,24 @@ pub(super) type LineText<'a> = (&'a str, Font, bool, &'a Runs, bool);
 pub(super) fn picked_ground(
     c: &mut Canvas,
     rect: Rect,
-    (text, font, bold, runs, code): LineText,
+    line: LineText,
     range: std::ops::Range<usize>,
     scale: f64,
     p: &Palette,
+) {
+    let color = mix(p.background, p.accent, PICKED_TINT);
+    text_ground(c, rect, line, range, color, scale);
+}
+
+/// A ground in `color` under chars `range` of a line of text, in its
+/// piece's `rect`.
+fn text_ground(
+    c: &mut Canvas,
+    rect: Rect,
+    (text, font, bold, runs, code): LineText,
+    range: std::ops::Range<usize>,
+    color: Rgb,
+    scale: f64,
 ) {
     let s = scale as f32;
     let (x, end) = phys(rect, scale);
@@ -5672,7 +5649,6 @@ pub(super) fn picked_ground(
     let x0 = x + width(byte(range.start));
     let x1 = (x + width(byte(range.end))).min(end);
     if x1 > x0 {
-        let color = mix(p.background, p.accent, PICKED_TINT);
         c.rounded(x0, y as f32, x1 - x0, h as f32, 2.0 * s, color);
     }
 }
@@ -6004,7 +5980,12 @@ impl FeatureTabLayout {
                     (self.frame.size.w, bottom - self.frame.loc.y).into(),
                 ))
             }
-            TabSlice::Bar => Some(self.page_bar),
+            // With page search's bar under it, open.
+            TabSlice::Bar => Some(self.search.as_ref().map_or(self.page_bar, |(parts, _)| {
+                let bottom = (parts.iter()).fold(0, |b, (_, r)| b.max(r.loc.y + r.size.h));
+                let h = bottom - self.page_bar.loc.y;
+                Rectangle::new(self.page_bar.loc, (self.page_bar.size.w, h).into())
+            })),
             TabSlice::Hints => Some(self.hints),
             TabSlice::Column(column) => {
                 let place = self.columns[column as usize]?;
@@ -6071,6 +6052,9 @@ fn slice_view(view: &FeatureTabView, slice: TabSlice) -> FeatureTabView {
         hover: None,
         hints: Vec::new(),
         marks: PageMarks::default(),
+        // Where it goes moves the columns: every slice lays it out.
+        searchable: view.searchable,
+        search: (view.search.as_ref()).map(|_| super::SearchBar::default()),
     };
     use FeatureTabHit as H;
     let strip = !view.expanded;
@@ -6102,6 +6086,7 @@ fn slice_view(view: &FeatureTabView, slice: TabSlice) -> FeatureTabView {
             | H::AgentPickOff(Stage::Build, _)
             | H::AgentModel(Stage::Build)
             | H::AgentEffort(Stage::Build) => view.review_page,
+            H::Search(_) => true,
             _ => false,
         },
         TabSlice::Column(TabColumn::Repos) => {
@@ -6164,6 +6149,7 @@ fn slice_view(view: &FeatureTabView, slice: TabSlice) -> FeatureTabView {
             if view.review_page {
                 v.review_switch = view.review_switch.clone();
             }
+            v.search = view.search.clone();
         }
         TabSlice::Column(TabColumn::Repos) => {
             repos(&mut v);
@@ -6340,7 +6326,6 @@ fn piece_hovered(
         (Piece::Shot(k, m), H::Shot(n, j)) | (Piece::ShotDelete(k, m), H::ShotDelete(n, j)) => {
             finding(*k) == n && *m == j
         }
-        (Piece::Search { .. }, H::Search(_)) => true,
         (Piece::Repo(i), H::Repo(r) | H::RepoButton(r, _) | H::RepoRemove(r)) => r == *i,
         _ => false,
     }
@@ -6498,6 +6483,9 @@ type SliceKey = (FeatureTabView, Rect, Size<i32, Logical>, super::Theme, f64);
 /// What a column's thumb is drawn from: its size, the theme and the
 /// scale.
 type ThumbKey = (Size<i32, Logical>, super::Theme, f64);
+/// What page search's ticks are drawn from: where they go down the track,
+/// the track's size, the theme and the scale.
+type TicksKey = (Vec<(f64, bool)>, Size<i32, Logical>, super::Theme, f64);
 
 /// The feature tab as the chrome shows it, fading in and out (see
 /// `Overlay`): its ground and cards, then a buffer per slice (see
@@ -6543,6 +6531,8 @@ pub(super) struct FeatureTabLayers {
     hints: super::Cached<SliceKey>,
     /// The thumbs, by their size.
     thumbs: [super::Cached<ThumbKey>; 3],
+    /// Page search's ticks on the page's scrollbar.
+    ticks: super::Cached<TicksKey>,
     /// The glow round the current stage's node, composed over the head
     /// at the pulse's opacity, so the head isn't drawn again for it.
     pulse: super::Cached<(super::Theme, f64)>,
@@ -6597,6 +6587,7 @@ impl FeatureTabLayers {
             &mut self.pulse,
         );
         let (spinner, sweep, clocks) = (&mut self.spinner, &mut self.sweep, &mut self.clocks);
+        let found_ticks = &mut self.ticks;
         let more = |_: &BackKey| {
             let (Some(view), Some(l)) = (&view, &layout) else {
                 return Vec::new();
@@ -6715,6 +6706,16 @@ impl FeatureTabLayers {
                 };
                 let down = view.scroll[i];
                 if let Some(thumb) = l.thumb(column, down) {
+                    // Where page search found, over the track under the thumb.
+                    let found = l.search_ticks().filter(|_| column == TabColumn::Page);
+                    if let Some(found) = found {
+                        let track = thumb.track;
+                        let key = (found, track.size, theme, scale);
+                        let buffer = found_ticks.get(key, |(t, size, ..)| {
+                            painter.search_ticks_buffer(t, *size, p.panel, scale, p)
+                        });
+                        parts.push(Part::new(buffer, at(track), track.size, 1.0));
+                    }
                     let size = Size::from((thumb.track.size.w, thumb.h.round() as i32));
                     let buffer = thumbs[i].get((size, theme, scale), |(size, ..)| {
                         painter.bar_thumb(*size, scale, p)
@@ -7373,6 +7374,17 @@ impl Painter {
         }
         if view.review_page {
             self.review_buttons(c, view, l, scale, p);
+        }
+        let hover = match view.hover {
+            Some(FeatureTabHit::Search(part)) => Some(part),
+            _ => None,
+        };
+        if let Some(button) = l.search_button {
+            let open = [(super::SearchPart::Open, button)];
+            self.search_bar(c, None, &open, None, hover, scale, p);
+        }
+        if let (Some(bar), Some((parts, count))) = (&view.search, &l.search) {
+            self.search_bar(c, Some(bar), parts, Some(*count), hover, scale, p);
         }
     }
 
@@ -8137,10 +8149,13 @@ impl Painter {
                 self.code_head(c, rect, lang, lit, scale, p);
             }
             Piece::Doc(piece) => self.doc_piece(c, rect, piece, scale, p),
-            Piece::OutputLine(text) => {
+            Piece::OutputGround => {
                 let ground = mix(p.background, p.text, OUTPUT_GROUND);
                 let (x, y, w, h) = rect_px(rect, scale);
                 c.fill(x as i32, y as i32, w as i32, h as i32, ground);
+            }
+            Piece::OutputLine(text) => {
+                let ground = mix(p.background, p.text, OUTPUT_GROUND);
                 self.code_line(c, rect, (text, &[]), ground, scale, p);
             }
             Piece::YourComment => {
@@ -8699,23 +8714,15 @@ impl Painter {
             Piece::Found {
                 text,
                 font,
-                ink,
                 bold,
-                needle,
-                whole,
+                runs,
+                range,
+                code,
                 current,
             } => {
-                let (x, end) = phys(rect, scale);
-                let b = band(rect, scale);
-                let size = font.size();
-                let mut found = found_ranges(text, needle, *whole);
-                if let Some(at) = (*current).and_then(|n| found.get_mut(n)) {
-                    at.1 = true;
-                }
-                let width = |t: &str| self.text_width(t, size, scale);
-                self.found_tints(c, text, &found, (x, end), b, width, p.background, scale, p);
-                let at = ((x, end), b);
-                self.page_text(c, text, (size, *bold), at, scale, (ink.color(p), p));
+                let line = (text.as_str(), *font, *bold, runs.as_slice(), *code);
+                let color = super::search::found_color(p.background, *current, p);
+                text_ground(c, rect, line, range.clone(), color, scale);
             }
             Piece::CardField(k) => {
                 let Some(PageSection::Finding(card)) = view.page.sections.get(*k) else {
@@ -8727,20 +8734,12 @@ impl Painter {
                 let hint = card.field_hint;
                 self.wrap_field(c, text, hint, rect, true, scale, p);
             }
-            Piece::Search { bar, open } => {
-                let (parts, count) = criteria_search_parts(rect, *open);
-                let hover = match view.hover {
-                    Some(FeatureTabHit::Search(part)) => Some(part),
-                    _ => None,
-                };
-                self.search_bar(c, Some(bar), &parts, count, hover, scale, p);
-            }
             // A dot at work blinks: it is composed over the tab.
             Piece::CheckDot(dot) => status_dot(c, rect, *dot, scale, p),
             // Composed over the tab (see `card_clock`).
             Piece::Clock(_) => {}
             Piece::Button(i) => self.page_button(c, view, *i, rect, scale, p),
-            Piece::Activity { row, lines } => {
+            Piece::Activity { row } => {
                 let Some(a) = view.activity.get(*row) else {
                     return;
                 };
@@ -8762,18 +8761,6 @@ impl Painter {
                     scale,
                     p.muted,
                 );
-                let room = (w / s).ceil() as i32 + 8;
-                for (j, text) in lines.iter().enumerate() {
-                    let r = Rectangle::new(
-                        (
-                            rect.loc.x + DOT_ROOM,
-                            rect.loc.y + j as i32 * tail_line_px(),
-                        )
-                            .into(),
-                        ((rect.size.w - DOT_ROOM - room).max(1), tail_line_px()).into(),
-                    );
-                    line(c, text, r, Font::Small.size(), p.text);
-                }
             }
         }
     }
@@ -11068,6 +11055,8 @@ mod tests {
     fn a_long_key_on_the_keys_sheet_wraps_whole() {
         let mut view = super::super::golden::feature_tab();
         let what = "word ".repeat(80) + "end";
+        // Its rows' lines would go after the sheet's on a tab this narrow.
+        view.activity.clear();
         view.page.sections = vec![PageSection::Lines {
             label: "Keys".into(),
             lines: vec![CheckLine {
@@ -11564,7 +11553,9 @@ mod tests {
                 // The frame paints first, under what it holds.
                 let held: Vec<&Rect> = page[at + 1..]
                     .iter()
-                    .take_while(|(_, p)| !matches!(p, Piece::FindingCard(_)))
+                    .take_while(|(_, p)| {
+                        !matches!(p, Piece::FindingCard(_) | Piece::Activity { .. })
+                    })
                     .filter(|(_, p)| matches!(p, Piece::Text { .. }))
                     .map(|(r, _)| r)
                     .collect();
@@ -11670,8 +11661,11 @@ mod tests {
         let (i, free) = *l.bar_buttons.last().expect("on the bar");
         assert_eq!(i, 0);
         assert!(l.page_bar.contains_rect(free));
+        // Page search's button ends the bar, after them.
+        let search = l.search_button.expect("searchable");
+        assert_eq!(free.loc.x + free.size.w + QUIT_BUTTON_GAP, search.loc.x);
         assert_eq!(
-            free.loc.x + free.size.w,
+            search.loc.x + search.size.w,
             l.page_bar.loc.x + l.page_bar.size.w
         );
         assert!(l.bar_title.loc.x + l.bar_title.size.w < free.loc.x);
@@ -11738,16 +11732,38 @@ mod tests {
         assert_eq!(button.loc.x + button.size.w + QUIT_BUTTON_GAP, track.loc.x);
     }
 
-    /// On a narrow column the criteria's open search keeps to its row: the
-    /// count goes first, then the field narrows.
+    /// Page search's button ends the page's bar; open, its bar goes over
+    /// the page's column, as wide, and the columns go under it.
     #[test]
-    fn the_criteria_search_keeps_to_a_narrow_row() {
-        for (w, counted) in [(600, true), (320, false), (200, false)] {
-            let row = Rectangle::new((10, 0).into(), (w, 32).into());
-            let (parts, count) = criteria_search_parts(row, true);
-            let end = (parts.iter()).map(|(_, r)| r.loc.x + r.size.w).max();
-            assert!(end <= Some(10 + w), "{w} wide");
-            assert_eq!(count.is_some(), counted, "{w} wide");
+    fn page_search_keeps_over_the_page_column() {
+        for w in [1600, 860, 600] {
+            let mut view = tab_view();
+            view.searchable = true;
+            let closed = tab_at(&view, w);
+            let button = closed.search_button.expect("searchable");
+            assert!(closed.page_bar.contains_rect(button), "{w}");
+            let right = (closed.bar_buttons.iter())
+                .map(|(_, r)| r.loc.x + r.size.w)
+                .max();
+            assert!(right.is_none_or(|r| r < button.loc.x), "{w}");
+            assert!(closed.search.is_none());
+            view.search = Some(super::super::SearchBar::default());
+            let open = tab_at(&view, w);
+            let (parts, count) = open.search.clone().expect("open");
+            let page = open.columns[TabColumn::Page as usize].unwrap();
+            for (_, r) in parts
+                .iter()
+                .chain([(super::super::SearchPart::Open, count)].iter())
+            {
+                assert!(r.loc.x >= page.loc.x && r.loc.x + r.size.w <= page.loc.x + page.size.w);
+                assert!(r.loc.y + r.size.h <= page.loc.y, "{w}");
+            }
+            let was = closed.columns[TabColumn::Page as usize].unwrap();
+            assert!(page.loc.y > was.loc.y && page.size.h < was.size.h, "{w}");
+            // Code review's page under the rail has no page to search.
+            view.review_page = true;
+            let review = tab_at(&view, w);
+            assert!(review.search_button.is_none() && review.search.is_none());
         }
     }
 }

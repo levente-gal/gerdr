@@ -52,6 +52,7 @@
 
 pub(crate) mod doc_tab;
 pub(crate) mod gerdr_graph;
+pub(crate) mod page_search;
 pub(crate) mod page_text;
 pub(crate) mod pr;
 pub(crate) mod prompts;
@@ -1232,8 +1233,8 @@ pub struct FeaturePanel {
     /// The button Left and Right picked on the selected row (see
     /// `FeaturePanel::picked`).
     pub repo_pick: Option<usize>,
-    /// The search through Manual test's criteria, while open.
-    pub search: Option<crate::features::stages::manual_test::Search>,
+    /// Page search, while open.
+    pub search: Option<crate::features::page_search::Search>,
     /// The text selected on the page with the pointer.
     pub pick: Option<chrome::TextPick>,
     /// What the selection on the page goes by (chars, or the words or
