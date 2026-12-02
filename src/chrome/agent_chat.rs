@@ -3444,16 +3444,38 @@ impl Painter {
         };
         let lit = view.hover == Some(ChatHit::Send);
         let label = send_label(view);
-        self.button(&mut c, label, here(parts.send), (lit, false), style, scale, p);
         if let Some(more) = parts.send_more {
-            let lit = view.hover == Some(ChatHit::SendMore);
-            self.button(&mut c, "", here(more), (lit, false), style, scale, p);
+            // One split button: the whole pill drawn into each half, so
+            // the outer corners round and the seam stays straight, each
+            // half lit on its own, a thin rule between them.
+            let (send, more) = (here(parts.send), here(more));
+            let whole_w = more.loc.x + more.size.w - send.loc.x;
+            let whole = rect(send.loc.x, send.loc.y, whole_w, send.size.h);
+            let (x, y, _, h) = rect_px(whole, scale);
+            let (sx, ex) = (x.round() as i32, rect_px(more, scale).0.round() as i32);
+            let end = rect_px(whole, scale).2.round() as i32 + sx;
+            let lit_more = view.hover == Some(ChatHit::SendMore);
+            for (from, to, lit) in [(sx, ex, lit), (ex, end, lit_more)] {
+                c.clipped(from, y.floor() as i32, to - from, h.ceil() as i32 + 1, |c| {
+                    self.button(c, "", whole, (lit, false), style, scale, p);
+                });
+            }
             let ink = match style {
                 ButtonStyle::Primary => p.on_accent,
                 _ => p.muted,
             };
+            let rule = match style {
+                ButtonStyle::Primary => mix(p.accent, p.on_accent, 0.35),
+                _ => p.border,
+            };
+            let inset = (h / 4.0).round() as i32;
+            let b = (scale.round() as i32).max(1);
+            c.fill(ex - b, y.round() as i32 + inset, b, h.round() as i32 - 2 * inset, rule);
+            self.centered(&mut c, label, font_size(), send, scale, ink);
             let s = scale as f32;
-            icon_sdf(&mut c, here(more), scale, ink, |x, y| chevron_down(x, y, s));
+            icon_sdf(&mut c, more, scale, ink, |x, y| chevron_down(x, y, s));
+        } else {
+            self.button(&mut c, label, here(parts.send), (lit, false), style, scale, p);
         }
         if let (Some(rect), Some(said)) = (parts.context, &view.context) {
             let (cx, cend) = phys(here(rect), scale);

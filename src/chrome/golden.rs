@@ -10710,18 +10710,18 @@ const GOLDEN_CHATS: [[u64; 36]; 4] = [
         0x3f4bbf54530fbd8b, // chat_model_menu
         0x19440ed8146a516d, // chat_files
         0x37ba36976d30fc1e, // chat_table
-        0x042a34b2d088d4c9, // chat_effort
+        0xa602ecebee58b84d, // chat_effort
         0xebb78dec45111e71, // chat_list
         0x5eb5845483c79f1f, // chat_turn
-        0xd10ac71130337ade, // chat_composer_full
-        0x74e0dc8d6f44887d, // chat_composer_narrow
+        0xfed09ddd5d101f1a, // chat_composer_full
+        0x2c169f998a508395, // chat_composer_narrow
         0xa978f1825896b482, // chat_waiting_rule
         0x5bfc9c3e5ad7d9bc, // chat_waiting_cursor_question
         0x11547d4c370b6e3b, // chat_waiting_cursor_approval
         0xb6fc8538c43e1cde, // chat_side_wide
-        0xfc7a94041e2f4107, // chat_compact_first
+        0x1c86b389e3359e93, // chat_compact_first
         0x0018d60e6ed5f158, // chat_held
-        0xbd41d42d98324038, // chat_send_list
+        0x48dd5819caa33694, // chat_send_list
     ],
     // Dark at 2
     [
@@ -10749,18 +10749,18 @@ const GOLDEN_CHATS: [[u64; 36]; 4] = [
         0xa5b8c3925b352b1e, // chat_model_menu
         0x87882d644fb6e5b2, // chat_files
         0x490e89bc19de90ed, // chat_table
-        0x3b79ac22fe8b680b, // chat_effort
+        0xb65385d755dcc14b, // chat_effort
         0xb89bdd72fefa2a3f, // chat_list
         0x03c8b4be0f7087b3, // chat_turn
-        0x90e9916a6a8225b3, // chat_composer_full
-        0x545f07b4acdb7ad0, // chat_composer_narrow
+        0x54c072559fe0cbeb, // chat_composer_full
+        0x97c70a75979faae8, // chat_composer_narrow
         0x5c72076db796fa2d, // chat_waiting_rule
         0xf969850262cc8b35, // chat_waiting_cursor_question
         0xfcc86da02e8bf295, // chat_waiting_cursor_approval
         0xe932f510dd015e8c, // chat_side_wide
-        0x32f3f1241262a897, // chat_compact_first
+        0xadc11139312c246b, // chat_compact_first
         0x3abe2d00a8c51ba1, // chat_held
-        0x2b64c3a067ea0f34, // chat_send_list
+        0x1eb5ca9a55687e1c, // chat_send_list
     ],
     // Light at 1
     [
@@ -10788,18 +10788,18 @@ const GOLDEN_CHATS: [[u64; 36]; 4] = [
         0x3dccc3b0d8b90252, // chat_model_menu
         0xba1e58fef3146751, // chat_files
         0x47e8e730359ac2bb, // chat_table
-        0x2fa534cec8da7f72, // chat_effort
+        0x2ad16283729f2956, // chat_effort
         0xd5062f235eca4ed9, // chat_list
         0x6c0f2dd7c83dda13, // chat_turn
-        0x25f0378d9432b297, // chat_composer_full
-        0xcdb50b0e46f491e8, // chat_composer_narrow
+        0xbbf24182ff0626a3, // chat_composer_full
+        0x082381402fb7de24, // chat_composer_narrow
         0x7afbcbf4971319d4, // chat_waiting_rule
         0xde66cb824b17687d, // chat_waiting_cursor_question
         0x6ed8a0103a86d2f5, // chat_waiting_cursor_approval
         0xb119069d8a90ecd7, // chat_side_wide
-        0x6a8c1762652d0c64, // chat_compact_first
+        0xef7d1544446a50dc, // chat_compact_first
         0x2bab0c763f045eda, // chat_held
-        0xda5354e97669986e, // chat_send_list
+        0xdb946d1c81cb457a, // chat_send_list
     ],
     // Light at 2
     [
@@ -10827,18 +10827,18 @@ const GOLDEN_CHATS: [[u64; 36]; 4] = [
         0x1ce946d21253ce16, // chat_model_menu
         0x624357c8fddb2500, // chat_files
         0xaaa77fa779dee4f7, // chat_table
-        0xde4d0a01644c0937, // chat_effort
+        0x5cbd1413881cb52f, // chat_effort
         0xa593996593f2f0f2, // chat_list
         0x6e1983c23e70d97e, // chat_turn
-        0x3dfcd148054b0402, // chat_composer_full
-        0x27b35c3cc410c1f8, // chat_composer_narrow
+        0x104c97d99a46632a, // chat_composer_full
+        0x31de230701dd6fb8, // chat_composer_narrow
         0xebeb884711c98fd5, // chat_waiting_rule
         0x75f392955dc405c2, // chat_waiting_cursor_question
         0x0dd15c1212eea251, // chat_waiting_cursor_approval
         0x07f269af20e862ab, // chat_side_wide
-        0x53b94812fcbda0b7, // chat_compact_first
+        0x59cc1048826bc1d7, // chat_compact_first
         0xb9faf74d1d762e8a, // chat_held
-        0xdf5d55a68d507d59, // chat_send_list
+        0x249913b8af9e9871, // chat_send_list
     ],
 ];
 
