@@ -3932,6 +3932,7 @@ pub(super) mod tests {
                 ),
             ],
             plan: false,
+            tui_prompts: false,
             since: std::time::Instant::now(),
         }
     }
@@ -5396,6 +5397,7 @@ pub(super) mod tests {
             input: input.join("\n"),
             questions: Vec::new(),
             plan: false,
+            tui_prompts: false,
             since: std::time::Instant::now(),
         }
     }
@@ -5419,6 +5421,7 @@ pub(super) mod tests {
             input: format!("# Retry the upload\n\n{steps}"),
             questions: Vec::new(),
             plan: true,
+            tui_prompts: false,
             since: std::time::Instant::now(),
         }
     }

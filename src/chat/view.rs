@@ -4717,6 +4717,7 @@ mod tests {
             input: "# Plan\n\nDo it.".into(),
             questions: Vec::new(),
             plan: true,
+            tui_prompts: false,
             since: Instant::now(),
         });
         chat.focus = ChatFocus::Composer;
@@ -4754,6 +4755,7 @@ mod tests {
             input: "# Plan\n".into(),
             questions: Vec::new(),
             plan: true,
+            tui_prompts: false,
             since: Instant::now(),
         });
         assert!(review(&chat, ask.as_ref()));
@@ -4784,6 +4786,7 @@ mod tests {
             input: "{}".into(),
             questions: Vec::new(),
             plan: false,
+            tui_prompts: false,
             since: Instant::now(),
         });
         let allow = Some(ChatDo::Answer(AskReply::Allow));
@@ -4844,6 +4847,7 @@ mod tests {
                 q("Fruits?", &["Apple", "Pear", "Fig"], true),
             ],
             plan: false,
+            tui_prompts: false,
             since: Instant::now(),
         }
     }

@@ -246,6 +246,7 @@ mod tests {
             input: "# P\n".into(),
             questions: Vec::new(),
             plan: true,
+            tui_prompts: false,
             since: std::time::Instant::now(),
         });
         let ask = ask.as_ref();

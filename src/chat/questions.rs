@@ -192,6 +192,7 @@ mod tests {
             input: String::new(),
             questions,
             plan: false,
+            tui_prompts: false,
             since: std::time::Instant::now(),
         }
     }

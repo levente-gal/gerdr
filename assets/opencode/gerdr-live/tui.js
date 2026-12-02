@@ -217,7 +217,7 @@ function setup(api) {
       asks.set(data.id, data.sessionID);
       const tool = data.action ?? data.permission ?? "permission";
       const what = (data.resources ?? data.patterns ?? []).join(" ") || data.message || "";
-      send({ type: "ask", ask: data.id, tool, gist: firstLine(what), input: shown(data.metadata ?? data) });
+      send({ type: "ask", ask: data.id, tool, gist: firstLine(what), input: shown(data.metadata ?? data), tui_prompts: true });
     },
     "permission.replied": (data) => {
       if (!asks.delete(data.requestID)) return;
@@ -231,7 +231,7 @@ function setup(api) {
       const questions = fields.map(question);
       send({
         type: "ask", ask: form.id, tool: "question", gist: firstLine(questions[0]?.question ?? ""),
-        input: shown(fields), questions,
+        input: shown(fields), questions, tui_prompts: true,
       });
     },
     "form.replied": formGone,

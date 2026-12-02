@@ -87,6 +87,7 @@ pub enum What {
     /// `questions` when it asks the user questions (Claude's
     /// AskUserQuestion): answered with `Answer::answers`. `plan` when it
     /// asks to go ahead with its plan: `input` is the plan's markdown.
+    /// `tui_prompts` when the agent's TUI asks it too, beside the wait.
     Ask {
         ask: String,
         tool: String,
@@ -96,6 +97,8 @@ pub enum What {
         questions: Vec<Question>,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         plan: bool,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        tui_prompts: bool,
     },
     /// An ask was answered elsewhere (in the TUI) or withdrawn.
     AskGone {
@@ -137,10 +140,10 @@ pub struct QuestionOption {
     pub description: String,
 }
 
-/// How long an ask with `questions`, or for a `plan`, waits for its answer
-/// from a card.
-pub fn ask_wait(plan: bool, questions: &[Question]) -> Duration {
-    if questions.is_empty() && !plan {
+/// How long an ask with `questions`, or for a `plan`, or whose TUI asks it
+/// too (`tui_prompts`), waits for its answer from a card.
+pub fn ask_wait(plan: bool, questions: &[Question], tui_prompts: bool) -> Duration {
+    if questions.is_empty() && !plan && !tui_prompts {
         ASK_WAIT
     } else {
         QUESTION_WAIT
@@ -181,7 +184,17 @@ pub struct PendingAsk {
     pub questions: Vec<Question>,
     /// It asks to go ahead with its plan: `input` is the plan's markdown.
     pub plan: bool,
+    /// The agent's TUI asks it too, beside the wait (`What::Ask`).
+    pub tui_prompts: bool,
     pub since: Instant,
+}
+
+impl PendingAsk {
+    /// Whether it waits for a card while nobody sees its chat: its TUI
+    /// asks beside the wait, so the agent never stalls on it.
+    pub fn waits_unseen(&self) -> bool {
+        self.tui_prompts || !self.questions.is_empty()
+    }
 }
 
 /// What a pane's agent said live, for its chat (`PaneChat::live`).
@@ -319,8 +332,11 @@ pub fn send(socket: &Path, event: &LiveEvent) -> Option<Answer> {
     let mut stream = UnixStream::connect(socket).ok()?;
     let wait = match &event.what {
         What::Ask {
-            questions, plan, ..
-        } => Some(ask_wait(*plan, questions)),
+            questions,
+            plan,
+            tui_prompts,
+            ..
+        } => Some(ask_wait(*plan, questions, *tui_prompts)),
         _ => None,
     };
     let _ = stream.set_write_timeout(Some(SEND_WAIT));
@@ -440,8 +456,9 @@ pub(crate) mod tests {
 
     #[test]
     fn a_plan_waits_as_long_as_a_question() {
-        assert_eq!(ask_wait(false, &[]), ASK_WAIT);
-        assert_eq!(ask_wait(true, &[]), QUESTION_WAIT);
+        assert_eq!(ask_wait(false, &[], false), ASK_WAIT);
+        assert_eq!(ask_wait(true, &[], false), QUESTION_WAIT);
+        assert_eq!(ask_wait(false, &[], true), QUESTION_WAIT);
     }
 
     #[test]
@@ -545,6 +562,7 @@ pub(crate) mod tests {
             input: "{}".into(),
             questions: Vec::new(),
             plan: false,
+            tui_prompts: false,
         });
         assert_eq!(send(&path, &ask).map(|a| a.reply), Some(AskReply::Deny));
         server.join().unwrap();
