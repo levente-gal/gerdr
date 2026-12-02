@@ -24,7 +24,9 @@ use std::{
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::{home_dir, panes::layout::Dir, state_dir};
+use crate::{
+    agents::integrations::cursor::launch as cursor_launch, home_dir, panes::layout::Dir, state_dir,
+};
 
 /// Who gerdr's workspace metadata is reported as.
 const SOURCE: &str = "gerdr";
@@ -1154,8 +1156,14 @@ impl Herdr {
     /// The coding agents running in the session's panes.
     pub fn agent_list(&mut self) -> Result<Vec<AgentInfo>, String> {
         let mut agents: Vec<AgentInfo> = self.get("agent.list", json!({}), "agents")?;
-        if crate::agents::integrations::cursor::launch::switched_to_grok() {
-            cursor_is_grok(&mut agents);
+        // herdr names an agent by its program: `cursor-agent` may be Cursor's
+        // CLI or, since Cursor's update, Grok. Its process tells which.
+        for agent in (agents.iter_mut()).filter(|a| a.agent.as_deref() == Some("cursor")) {
+            let info = self.process_info(&agent.pane_id).unwrap_or_default();
+            if runs_grok(&info.foreground_processes).unwrap_or_else(cursor_launch::switched_to_grok)
+            {
+                agent.agent = Some("grok".into());
+            }
         }
         Ok(agents)
     }
@@ -1376,15 +1384,16 @@ fn insert_index(order: &[String], before: Option<&str>) -> usize {
         .unwrap_or(order.len())
 }
 
-/// Name Grok the agents herdr calls Cursor: it knows them by their
-/// process, `cursor-agent`, which Cursor's update leads into Grok.
-fn cursor_is_grok(agents: &mut [AgentInfo]) {
-    for agent in agents
-        .iter_mut()
-        .filter(|a| a.agent.as_deref() == Some("cursor"))
-    {
-        agent.agent = Some("grok".into());
-    }
+/// Whether `processes`, a pane's, run Grok, as where their programs lie
+/// says; `None` when none is a process here (a server on another machine).
+fn runs_grok(processes: &[Process]) -> Option<bool> {
+    processes.iter().find_map(|p| {
+        let proc = PathBuf::from(format!("/proc/{}", p.pid));
+        // The same pid on this machine is this process only where it runs.
+        (std::fs::read_link(proc.join("cwd")).ok() == p.cwd).then_some(())?;
+        let exe = std::fs::read_link(proc.join("exe")).ok()?;
+        Some(cursor_launch::leads_to_grok(&exe))
+    })
 }
 
 /// What the server said about its tabs and agents in one round.
@@ -1575,18 +1584,21 @@ mod tests {
     }
 
     #[test]
-    fn a_cursor_pane_is_grok_after_the_switch() {
-        let agent = |name: &str| -> AgentInfo {
-            serde_json::from_value(json!({
-                "pane_id": "p", "terminal_id": "t", "workspace_id": "w", "tab_id": "w:t",
-                "agent": name,
-            }))
-            .unwrap()
+    fn a_cursor_pane_is_grok_when_its_program_is_groks() {
+        let me = |cwd: Option<PathBuf>| Process {
+            pid: std::process::id() as i32,
+            name: "cursor-agent".into(),
+            argv: Vec::new(),
+            cmdline: String::new(),
+            cwd,
         };
-        let mut agents = [agent("cursor"), agent("cursor-acp"), agent("claude")];
-        cursor_is_grok(&mut agents);
-        let names: Vec<_> = agents.iter().map(|a| a.agent.as_deref().unwrap()).collect();
-        assert_eq!(names, ["grok", "cursor-acp", "claude"]);
+        assert_eq!(runs_grok(&[me(std::env::current_dir().ok())]), Some(false));
+        assert_eq!(
+            runs_grok(&[me(Some("/elsewhere".into()))]),
+            None,
+            "another machine's"
+        );
+        assert_eq!(runs_grok(&[]), None);
     }
 
     #[test]

@@ -54,7 +54,7 @@ pub fn switched_to_grok() -> bool {
 }
 
 /// Whether `real`, where a program's links lead, is in Grok's home.
-fn leads_to_grok(real: &Path) -> bool {
+pub(crate) fn leads_to_grok(real: &Path) -> bool {
     real.components().any(|part| part.as_os_str() == ".grok")
 }
 
