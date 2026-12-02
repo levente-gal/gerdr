@@ -144,3 +144,7 @@ _Avoid_: drag (a `Drag` is a divider), hold; not a client's grab of the pointer 
 **Effect**: what the UI model asks the shell to do, as data (`ui::keys::Effect`, `ui::pointer::Effect`): give a popup the key, paste, run an action, open a menu, drop what was dragged. Run in order: a key's once the keyboard's filter is done. The feature glue's decisions on `Features` and `Feature` return effects the same way (`ProbeEffect`, `KeyEffect`, `TabEffect`), and so do the repositories panel's steps (`RepoEffect`: read diffs or a log, save, replay held keys, run the panel's outcome), though they are not part of the UI model.
 
 **Ask queue**: the asks waiting on a pane's agent (hook asks held on their connections) and which one its card shows: the oldest, on the desktop and the phone alike. Settled by live events, passed back on timeout, or when out of sight unless the agent's TUI asks beside the wait (`tui_prompts`). Owned by `chat::live::Asks`; the shell writes the answers it hands back.
+
+**Golden case**: one picture of a chrome surface that the tests paint, by name, at each theme and scale. Its hash is recorded in `src/chrome/golden/hashes.txt`, and with `GERDR_DUMP_DIR` it is written out as an image.
+
+**Bless**: running the golden tests with `GERDR_BLESS=1` to record the hashes the cases paint now, for a change made on purpose.

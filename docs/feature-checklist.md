@@ -277,10 +277,11 @@ How to use it:
 
 - **G1** `cargo build`, `cargo clippy` and `cargo test --bin gerdr` with 0
   warnings.
-- **G2** A new or changed surface has a golden entry (`GOLDEN`,
-  `GOLDEN_OVERLAYS`, `GOLDEN_STATUS` in `chrome/golden.rs`). Change a hash
-  only after you look at the dump: `GERDR_DUMP_DIR=<dir> cargo test --bin
-  gerdr dump_`.
+- **G2** A new or changed surface has a golden case (a group's cases in
+  `chrome/golden/<area>.rs`, hashes in `chrome/golden/hashes.txt`). Bless
+  a hash (`GERDR_BLESS=1 cargo test --bin gerdr chrome::golden`) only after
+  you look at the dump: `GERDR_DUMP_DIR=<dir> GERDR_DUMP_ONLY=<name>
+  cargo test --bin gerdr dump_cases`.
 - **G3** What tests can't see (pointer focus, popup stacking, notifications,
   real settings files) is tried in a gerdr inside a nested niri, started
   from the host niri's `wayland-1` and never in the live gerdr, or listed
