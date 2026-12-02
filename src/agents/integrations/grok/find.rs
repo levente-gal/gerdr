@@ -82,10 +82,26 @@ fn item(db: &Path, key: &str) -> Option<Value> {
     serde_json::from_str(&text).ok()
 }
 
-/// The model and effort chat database `db` last ran a turn on, as its
-/// `agentHost:turnModel` says.
+/// The model and effort the Grok chat in `db` is on: as picked for it
+/// (`/model`, `/effort`, the TUI's own start), else as its last turn ran.
 pub(super) fn turn_model(db: &Path) -> Option<(String, Option<String>)> {
-    turn_model_of(&item(db, "agentHost:turnModel")?)
+    picked(db.parent()?).or_else(|| turn_model_of(&item(db, "agentHost:turnModel")?))
+}
+
+/// The model and effort picked for the chat in folder `dir`: its
+/// `grok-session-model` holds the model, its `grok-session-effort` a model
+/// and that model's effort, a line each.
+fn picked(dir: &Path) -> Option<(String, Option<String>)> {
+    let read = |name: &str| std::fs::read_to_string(dir.join(name)).ok();
+    let model = read("grok-session-model")?.trim().to_owned();
+    if model.is_empty() {
+        return None;
+    }
+    let effort = read("grok-session-effort").and_then(|text| {
+        let mut lines = text.lines().map(str::trim);
+        (lines.next()? == model).then(|| lines.next())?.map(str::to_owned)
+    });
+    Some((model, effort.filter(|e| !e.is_empty())))
 }
 
 /// `turn`'s model, and its effort: a parameter each model names its own way.
@@ -206,6 +222,13 @@ mod tests {
             turn_model(&db),
             Some(("grok-4.7".into(), Some("high".into())))
         );
+        // A pick since its last turn wins; an effort of another model doesn't.
+        let dir = db.parent().unwrap();
+        std::fs::write(dir.join("grok-session-model"), "grok-4.6").unwrap();
+        std::fs::write(dir.join("grok-session-effort"), "grok-4.6\nlow").unwrap();
+        assert_eq!(turn_model(&db), Some(("grok-4.6".into(), Some("low".into()))));
+        std::fs::write(dir.join("grok-session-effort"), "grok-4.7\nhigh").unwrap();
+        assert_eq!(turn_model(&db), Some(("grok-4.6".into(), None)));
         let _ = std::fs::remove_dir_all(&home);
     }
 

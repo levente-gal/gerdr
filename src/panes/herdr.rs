@@ -1163,6 +1163,7 @@ impl Herdr {
             if runs_grok(&info.foreground_processes).unwrap_or_else(cursor_launch::switched_to_grok)
             {
                 agent.agent = Some("grok".into());
+                agent.display_agent = Some("grok".into());
             }
         }
         Ok(agents)
