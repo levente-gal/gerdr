@@ -31,7 +31,7 @@ use super::{
     mode, model, model_menu, pick,
     questions::Card,
     rows::{rows, unread},
-    screen::{self, Screen, ScreenFacts},
+    screen::{self, Effect, Screen},
     tail::Tail,
 };
 use crate::{
@@ -2046,71 +2046,33 @@ impl Gerdr {
         let Some(agent) = self.chat_agent(&pane_id) else {
             return;
         };
-        let (mut status, kind) = (Some(agent.agent_status), super::source::kind(agent));
-        let facts = rows.as_ref().ok().map(|screen| screen::facts(kind, screen));
-        // A menu herdr doesn't see (Cursor's questions, its plan's) waits
-        // on the user all the same; gone, the agent is idle again.
-        if let Some(facts) = &facts {
-            let shows = facts.waiting.is_some();
-            let ours = chat_of(&self.workspaces, &pane_id).is_some_and(|c| c.screen_wait);
-            if shows && matches!(status, Some(AgentStatus::Idle | AgentStatus::Done)) {
-                if let Some(chat) = chat_mut(&mut self.workspaces, &pane_id) {
-                    chat.screen_wait = true;
-                }
-                self.mark_agent_statuses();
-                self.notify_agents();
-                status = Some(AgentStatus::Blocked);
-            } else if !shows && ours {
-                if let Some(chat) = chat_mut(&mut self.workspaces, &pane_id) {
-                    chat.screen_wait = false;
-                }
-                let agents = self.session.agents.iter_mut();
-                if let Some(agent) = agents.into_iter().find(|a| a.pane_id == pane_id)
-                    && agent.agent_status == AgentStatus::Blocked
-                {
-                    agent.agent_status = AgentStatus::Idle;
-                }
-                status = Some(AgentStatus::Idle);
-            }
-        }
-        let menu = kind.is_some_and(|k| caps(k).model == ModelSwitch::OwnMenu);
-        if let (true, Some(facts)) = (menu, &facts) {
-            self.chat_take_picker(&pane_id, facts);
-        }
-        if status != Some(AgentStatus::Blocked) {
-            match (kind, &facts, &rows) {
-                (Some(_), Some(facts), _) => self.chat_take_mode(&pane_id, facts),
-                // Tried again on herdr's next round.
-                (_, _, Err(err)) => tracing::debug!("the mode of pane {pane_id}: {err}"),
-                _ => {}
-            }
-        }
+        let (status, kind) = (Some(agent.agent_status), super::source::kind(agent));
         let Some(chat) = chat_mut(&mut self.workspaces, &pane_id) else {
             return;
         };
-        if let Some(AgentStatus::Idle | AgentStatus::Done) = status {
-            // A failed read counts too, so a pane herdr can't read isn't
-            // asked again every second for ever.
-            chat.suggest_reads = chat.suggest_reads.saturating_add(1);
-            match (rows, facts) {
-                (Ok(_), Some(facts)) => chat.suggestion = facts.suggestion,
-                (Err(err), _) => tracing::warn!("the suggestion in pane {pane_id}: {err}"),
-                _ => {}
+        for effect in screen::apply(chat, kind, status, rows) {
+            match effect {
+                Effect::Waits => {
+                    self.mark_agent_statuses();
+                    self.notify_agents();
+                }
+                Effect::WaitsNoMore => {
+                    let agents = self.session.agents.iter_mut();
+                    if let Some(agent) = agents.into_iter().find(|a| a.pane_id == pane_id)
+                        && agent.agent_status == AgentStatus::Blocked
+                    {
+                        agent.agent_status = AgentStatus::Idle;
+                    }
+                }
+                Effect::MenuShown => _ = self.chat_jobs.model_asked.remove(&pane_id),
+                // A toast a second would drown the rest.
+                Effect::Unread { err, quiet: true } => {
+                    tracing::debug!("the screen of pane {pane_id}: {err}")
+                }
+                Effect::Unread { err, quiet: false } => {
+                    tracing::warn!("the screen of pane {pane_id}: {err}")
+                }
             }
-            return;
-        }
-        // Too late: its agent waits no more.
-        if status != Some(AgentStatus::Blocked) {
-            return;
-        }
-        match rows.map(Screen::into_rows) {
-            Ok(rows) if chat.waiting.as_deref() != Some(&rows) => {
-                chat.waiting = Some(Arc::new(rows))
-            }
-            Ok(_) => {}
-            // Read again on herdr's next round; a toast a second would
-            // drown the rest. The panel keeps the rows it had.
-            Err(err) => tracing::warn!("the screen of pane {pane_id}: {err}"),
         }
     }
 
@@ -2750,45 +2712,6 @@ impl Gerdr {
         if let Some(f) = self.feature_mut(project, slug) {
             f.log(crate::feature::now(), what);
             self.save_feature(project, slug);
-        }
-    }
-
-    /// The model or effort menu pane `pane_id`'s agent shows on its screen
-    /// (`facts`), if any, and the model and effort it says it is on; one
-    /// that doesn't say keeps the last it said. gerdr's own list (`pick`)
-    /// stays as it is.
-    fn chat_take_picker(&mut self, pane_id: &str, facts: &ScreenFacts) {
-        let (picker, now, effort) = (&facts.own_menu, &facts.model, &facts.effort);
-        if picker.is_some() {
-            self.chat_jobs.model_asked.remove(pane_id);
-        }
-        let Some(chat) = chat_mut(&mut self.workspaces, pane_id) else {
-            return;
-        };
-        if chat.list.is_none() && chat.picker.as_deref() != picker.as_ref() {
-            chat.picker = picker.clone().map(Arc::new);
-        }
-        if now.is_some() {
-            chat.model.clone_from(now);
-        }
-        if effort.is_some() {
-            chat.effort.clone_from(effort);
-        }
-    }
-
-    /// The mode pane `pane_id`'s agent is in, as its screen says
-    /// (`facts`); one that doesn't say keeps the last it said.
-    fn chat_take_mode(&mut self, pane_id: &str, facts: &ScreenFacts) {
-        let Some(chat) = chat_mut(&mut self.workspaces, pane_id) else {
-            return;
-        };
-        if facts.mode.is_some() {
-            chat.mode.clone_from(&facts.mode);
-        }
-        // Its model, till its chat names one: before its first message
-        // (Cursor's), there is no chat yet.
-        if chat.model.is_none() {
-            chat.model.clone_from(&facts.model);
         }
     }
 

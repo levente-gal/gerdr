@@ -1829,10 +1829,10 @@ mod tests {
         let mut text = String::from("  ~/old · main\n  Sonnet 9 · 1% · 1 file edited\n");
         text.push_str(&"● a step of its work\n".repeat(300));
         text.push_str(include_str!("../chat/fixtures/screen/cursor-idle.ansi"));
+        // The page's model is this, when Cursor's own chats name none: not
+        // asked of `pane_models` here, which reads those chats on this machine.
         let said = screen::facts(Some(AgentKind::Cursor), &Screen::parse(&text)).model;
-        let cursor = json!([{ "id": "composer-2.5-fast", "name": "Composer 2.5 Fast" }]);
-        let [_, now, _] = pane_models(Some(AgentKind::Cursor), None, said, &cursor);
-        assert_eq!(now, json!("Composer 2.5 Fast"));
+        assert_eq!(said.as_deref(), Some("Composer 2.5 Fast"));
     }
 
     #[test]

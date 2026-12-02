@@ -4,8 +4,18 @@
 //! what it suggests saying next. The desktop chat, the agent driver and
 //! the phone read them all here, so each agent's rows have one shape.
 
-use super::menu::{self, Menu};
-use crate::{ChatRows, agents::integrations, ai_work::AgentKind, panes::scrollback::Styled};
+use std::sync::Arc;
+
+use super::{
+    PaneChat,
+    menu::{self, Menu},
+};
+use crate::{
+    ChatRows,
+    agents::integrations::{self, ModelSwitch},
+    ai_work::AgentKind,
+    panes::{herdr::AgentStatus, scrollback::Styled},
+};
 
 /// How many of a pane's last rows a screen holds: enough for a menu with
 /// its question.
@@ -100,6 +110,99 @@ pub fn facts(kind: Option<AgentKind>, screen: &Screen) -> ScreenFacts {
         mode: agent.mode_shown(screen),
         suggestion: agent.suggestion(screen),
     }
+}
+
+/// What the shell does after a screen was taken into a chat (`apply`).
+#[derive(Debug, PartialEq)]
+pub enum Effect {
+    /// Its agent waits on a menu herdr takes for idle: mark the agents
+    /// again, and tell the user.
+    Waits,
+    /// That menu went: its agent, marked waiting, is idle again.
+    WaitsNoMore,
+    /// Its own model menu shows: the `/model` asked for was taken.
+    MenuShown,
+    /// Its screen couldn't be read; it is read again on herdr's next round.
+    /// `quiet`: nothing waited on it but its mode or model.
+    Unread { err: String, quiet: bool },
+}
+
+/// Take what a pane's screen says, as `read`, into its chat: its agent is
+/// of `kind`, and herdr says its status is `status`.
+///
+/// A menu herdr doesn't see (Cursor's questions, its plan's) waits on the
+/// user all the same; gone, the agent is idle again. An agent with a model
+/// menu of its own gets its menu, model and effort. One not waiting gets
+/// its mode, and its model till its chat names one. One whose turn ended
+/// gets its suggestion; one waiting, the rows of its waiting panel.
+pub fn apply(
+    chat: &mut PaneChat,
+    kind: Option<AgentKind>,
+    mut status: Option<AgentStatus>,
+    read: Result<Screen, String>,
+) -> Vec<Effect> {
+    use AgentStatus::{Blocked, Done, Idle};
+    let mut effects = Vec::new();
+    let screen = match read {
+        Ok(screen) => screen,
+        Err(err) => {
+            let quiet = !matches!(status, Some(Idle | Done | Blocked));
+            if matches!(status, Some(Idle | Done)) {
+                // A failed read counts too, so a pane herdr can't read isn't
+                // asked again every second for ever.
+                chat.suggest_reads = chat.suggest_reads.saturating_add(1);
+            }
+            // The waiting panel keeps the rows it had.
+            return vec![Effect::Unread { err, quiet }];
+        }
+    };
+    let facts = facts(kind, &screen);
+    let shows = facts.waiting.is_some();
+    if shows && matches!(status, Some(Idle | Done)) {
+        chat.screen_wait = true;
+        effects.push(Effect::Waits);
+        status = Some(Blocked);
+    } else if !shows && chat.screen_wait {
+        chat.screen_wait = false;
+        effects.push(Effect::WaitsNoMore);
+        status = Some(Idle);
+    }
+    if kind.is_some_and(|k| integrations::caps(k).model == ModelSwitch::OwnMenu) {
+        if facts.own_menu.is_some() {
+            effects.push(Effect::MenuShown);
+        }
+        if chat.list.is_none() && chat.picker.as_deref() != facts.own_menu.as_ref() {
+            chat.picker = facts.own_menu.clone().map(Arc::new);
+        }
+        if facts.model.is_some() {
+            chat.model.clone_from(&facts.model);
+        }
+        if facts.effort.is_some() {
+            chat.effort.clone_from(&facts.effort);
+        }
+    }
+    if status != Some(Blocked) && kind.is_some() {
+        if facts.mode.is_some() {
+            chat.mode = facts.mode;
+        }
+        // Its model, till its chat names one: before its first message
+        // (Cursor's), there is no chat yet.
+        if chat.model.is_none() {
+            chat.model = facts.model;
+        }
+    }
+    match status {
+        Some(Idle | Done) => {
+            chat.suggest_reads = chat.suggest_reads.saturating_add(1);
+            chat.suggestion = facts.suggestion;
+        }
+        Some(Blocked) if chat.waiting.as_deref().map(Vec::as_slice) != Some(screen.rows()) => {
+            chat.waiting = Some(Arc::new(screen.into_rows()));
+        }
+        // Too late: its agent waits no more.
+        _ => {}
+    }
+    effects
 }
 
 #[cfg(test)]
@@ -218,5 +321,121 @@ mod tests {
                 ..ScreenFacts::default()
             }
         );
+    }
+
+    const ASKS: &str = "Allow it?\n❯ 1. Yes\n  2. No\n";
+
+    #[test]
+    fn a_menu_herdr_takes_for_idle_waits_till_it_goes() {
+        let mut chat = PaneChat::default();
+        let idle = Some(AgentStatus::Idle);
+        let asks = Ok(Screen::parse(ASKS));
+        let effects = apply(&mut chat, Some(AgentKind::Cursor), idle, asks);
+        assert_eq!(effects, [Effect::Waits]);
+        assert!(chat.screen_wait);
+        assert_eq!(
+            chat.waiting.as_ref().map(|w| w.len()),
+            Some(3),
+            "its panel's rows"
+        );
+        assert_eq!(chat.mode, None, "a menu covers its mode");
+        // herdr still says idle; the menu went.
+        let gone = Ok(Screen::parse(include_str!(
+            "fixtures/screen/cursor-idle.ansi"
+        )));
+        let effects = apply(&mut chat, Some(AgentKind::Cursor), idle, gone);
+        assert_eq!(effects, [Effect::WaitsNoMore]);
+        assert!(!chat.screen_wait);
+        assert_eq!(chat.mode.as_deref(), Some("Plan"));
+        assert_eq!(chat.suggest_reads, 1);
+    }
+
+    #[test]
+    fn an_agents_own_menu_is_its_picker_but_over_gerdrs_list() {
+        let mut chat = PaneChat::default();
+        let menu = || {
+            Ok(Screen::parse(include_str!(
+                "fixtures/model_menu/codex.ansi"
+            )))
+        };
+        let working = Some(AgentStatus::Working);
+        let effects = apply(&mut chat, Some(AgentKind::Codex), working, menu());
+        assert_eq!(effects, [Effect::MenuShown]);
+        assert!(chat.picker.is_some());
+        let mut listed = PaneChat {
+            list: Some(crate::chat::pick::List::new(
+                crate::chat::pick::What::Model,
+                Vec::new(),
+                None,
+            )),
+            ..PaneChat::default()
+        };
+        apply(&mut listed, Some(AgentKind::Codex), working, menu());
+        assert_eq!(listed.picker, None);
+    }
+
+    #[test]
+    fn the_screens_model_stands_in_till_the_chat_names_one() {
+        let screen = || {
+            Ok(Screen::parse(include_str!(
+                "fixtures/screen/cursor-idle.ansi"
+            )))
+        };
+        let working = Some(AgentStatus::Working);
+        let mut chat = PaneChat::default();
+        apply(&mut chat, Some(AgentKind::Cursor), working, screen());
+        assert_eq!(chat.model.as_deref(), Some("Composer 2.5 Fast"));
+        chat.model = Some("GPT-5.2".into());
+        apply(&mut chat, Some(AgentKind::Cursor), working, screen());
+        assert_eq!(chat.model.as_deref(), Some("GPT-5.2"));
+    }
+
+    #[test]
+    fn an_unread_screen_counts_as_a_suggestion_read_and_keeps_the_panel() {
+        let mut chat = PaneChat {
+            waiting: Some(Arc::new(Screen::parse(ASKS).into_rows())),
+            ..PaneChat::default()
+        };
+        let err = || Err::<Screen, _>("gone".to_owned());
+        let effects = apply(&mut chat, None, Some(AgentStatus::Idle), err());
+        let loud = Effect::Unread {
+            err: "gone".into(),
+            quiet: false,
+        };
+        assert_eq!(effects, [loud]);
+        assert_eq!(chat.suggest_reads, 1);
+        let effects = apply(&mut chat, None, Some(AgentStatus::Working), err());
+        assert_eq!(
+            effects,
+            [Effect::Unread {
+                err: "gone".into(),
+                quiet: true
+            }]
+        );
+        assert!(chat.waiting.is_some());
+    }
+
+    #[test]
+    fn claudes_suggestion_shows_once_its_turn_ended() {
+        let mut chat = PaneChat::default();
+        let screen = || {
+            Ok(Screen::parse(include_str!(
+                "fixtures/screen/claude-idle.ansi"
+            )))
+        };
+        apply(
+            &mut chat,
+            Some(AgentKind::Claude),
+            Some(AgentStatus::Working),
+            screen(),
+        );
+        assert_eq!(chat.suggestion, None);
+        apply(
+            &mut chat,
+            Some(AgentKind::Claude),
+            Some(AgentStatus::Done),
+            screen(),
+        );
+        assert_eq!(chat.suggestion.as_deref(), Some("commit this"));
     }
 }
