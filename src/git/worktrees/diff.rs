@@ -1237,8 +1237,15 @@ impl WorktreeDiff {
                 }
                 // A file under review shows as all added: nothing to
                 // restore. It is edited while its agent isn't writing it.
+                // Proposals filed or made features take no comments: Send
+                // back refuses them. Approve still resumes a filing.
+                let comment = match doc.file {
+                    DocFile::Retro | DocFile::Proposal(_) => doc.locked.map_or(Ok(()), Err),
+                    _ => Ok(()),
+                };
                 Permits {
                     edit: doc.locked.map_or(Ok(()), Err),
+                    comment,
                     restore: Err(DOC_NO_RESTORE),
                     open,
                     ..Permits::ALL
@@ -4597,6 +4604,20 @@ pub(crate) mod tests {
         assert!(view.title_buttons.is_empty());
         let all_done = Some(Done::Diff(Outcome::Notice(ALL_DONE)));
         assert_eq!(wd.key(&ctrl, enter, enter, ENV), all_done);
+    }
+
+    #[test]
+    fn a_filed_retro_takes_no_comments_but_approve_still_resumes() {
+        let mut wd = doc();
+        wd.doc_mut().unwrap().file = DocFile::Retro;
+        assert_eq!(wd.permits().comment, Ok(()));
+        let made = crate::features::retro::MADE;
+        wd.doc_mut().unwrap().locked = Some(made);
+        assert_eq!(wd.permits().comment, Err(made));
+        assert_eq!(wd.approve(), Some(Done::Approve));
+        // A stage's file being written still takes comments.
+        wd.doc_mut().unwrap().file = DocFile::Stage(Stage::Discover);
+        assert_eq!(wd.permits().comment, Ok(()));
     }
 
     #[test]
