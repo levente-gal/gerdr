@@ -1464,7 +1464,7 @@ fn drain(fd: &std::os::fd::OwnedFd) -> bool {
 /// Whether events `bytes` (`struct inotify_event`s back to back) say the
 /// watch is gone.
 fn watch_gone(bytes: &[u8]) -> bool {
-    let word = |at: usize| u32::from_ne_bytes(bytes[at..at + 4].try_into().unwrap());
+    let word = |at: usize| u32::from_ne_bytes(bytes[at..at + 4].try_into().expect("4 bytes"));
     let mut at = 0;
     let mut gone = false;
     while at + 16 <= bytes.len() {

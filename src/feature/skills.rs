@@ -97,7 +97,7 @@ pub fn clone_url(source: &str) -> String {
     let github = source.split('/').count() == 2
         && !source.starts_with(['.', '/'])
         && !source.contains(':')
-        && source.split('/').all(|part| plain(part));
+        && source.split('/').all(plain);
     match github {
         true => format!("https://github.com/{source}.git"),
         false => source.to_owned(),

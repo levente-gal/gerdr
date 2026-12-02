@@ -694,6 +694,9 @@ fn stack(blocks: &[DocBlock], w: i32, room: (i32, i32)) -> Column {
     s
 }
 
+/// Where each block of a file went, top and bottom, as its blocks have them.
+pub type BlockSpans = Rc<Vec<(i32, i32)>>;
+
 /// The latest file laid out, with the width: laying one out measures its
 /// every word, and a page is laid out every frame. It holds on to what it
 /// was laid out from, so that can't be another's at the same address.
@@ -702,7 +705,7 @@ struct DocMemo {
     w: i32,
     pieces: Rc<Vec<(Rect, DocPiece)>>,
     h: i32,
-    spans: Rc<Vec<(i32, i32)>>,
+    spans: BlockSpans,
 }
 
 /// How many files `DOC_MEMO` holds: the stages looked between.
@@ -724,7 +727,7 @@ pub(super) struct Laid {
     pub(super) pieces: Rc<Vec<(Rect, DocPiece)>>,
     pub h: i32,
     /// Where each block went, top and bottom, as `blocks` has them.
-    pub spans: Rc<Vec<(i32, i32)>>,
+    pub spans: BlockSpans,
 }
 
 /// `laid_out`, with where each block went.
