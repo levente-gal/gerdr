@@ -157,9 +157,7 @@ impl Gerdr {
             );
             if paused.contains(&agent.pane_id) {
                 agent.agent_status = herdr::AgentStatus::Unknown;
-            } else if asks.values().any(|held| held.pane == agent.pane_id)
-                || (idle && menus.contains(&agent.pane_id))
-            {
+            } else if asks.waits(&agent.pane_id) || (idle && menus.contains(&agent.pane_id)) {
                 agent.agent_status = herdr::AgentStatus::Blocked;
             }
         }

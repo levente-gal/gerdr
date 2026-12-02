@@ -207,8 +207,8 @@ const PLAN_KEYS: &[Binding<(), ()>] = &[Binding {
 }];
 
 /// The plan item whose review Ctrl+Shift+O opens in `chat`: the picked
-/// row's, in the list, else the plan its agent waits on.
-fn review_target(chat: &PaneChat) -> Option<String> {
+/// row's, in the list, else the plan its agent waits on (`ask`, its card's).
+fn review_target(chat: &PaneChat, ask: Option<&PendingAsk>) -> Option<String> {
     let plan = |item: &Item| match item {
         Item::Plan { id, .. } => Some(id.clone()),
         _ => None,
@@ -217,14 +217,14 @@ fn review_target(chat: &PaneChat) -> Option<String> {
     let picked = (chat.picked.filter(|_| chat.focus == ChatFocus::List))
         .and_then(|i| shown.get(i)?.item(&chat.items))
         .and_then(plan);
-    picked.or_else(|| crate::chat::plan_review::asked_plan(chat).map(str::to_owned))
+    picked.or_else(|| crate::chat::plan_review::asked_plan(chat, ask).map(str::to_owned))
 }
 
 /// Open the plan card `chat`'s plan ask is on in the list and pick it,
 /// folding the ask's peek: the list has the room the waiting panel lacks.
 /// The card's row, to scroll to; `None` and nothing changed without one.
-fn show_plan(chat: &mut PaneChat) -> Option<usize> {
-    let asked = crate::chat::plan_review::asked_plan(chat)?.to_owned();
+fn show_plan(chat: &mut PaneChat, ask: Option<&PendingAsk>) -> Option<usize> {
+    let asked = crate::chat::plan_review::asked_plan(chat, ask)?.to_owned();
     let shown = rows(&chat.items, &chat.unfolded);
     let i = (shown.iter()).rposition(
         |row| matches!(row.item(&chat.items), Some(Item::Plan { id, .. }) if *id == asked),
@@ -232,7 +232,7 @@ fn show_plan(chat: &mut PaneChat) -> Option<usize> {
     if let Some(id) = shown[i].fold_key(&chat.items) {
         chat.unfolded.insert(id);
     }
-    if let Some(ask) = &chat.live.ask {
+    if let Some(ask) = ask {
         chat.unfolded.insert(chrome::ask_key(&ask.ask));
     }
     chat.picked = Some(i);
@@ -365,14 +365,15 @@ fn card_footer(card: &Card, ask: &PendingAsk) -> Vec<(String, String)> {
 /// list's.
 fn card_key(
     chat: &mut PaneChat,
+    ask: Option<&PendingAsk>,
     mods: &ModifiersState,
     sym: Keysym,
     typed: Keysym,
 ) -> Option<Option<ChatDo>> {
-    let ask = chat.live.ask.clone()?;
+    let ask = ask?;
     let qs = &ask.questions;
     let card = &mut chat.card;
-    card.sync(&ask);
+    card.sync(ask);
     let ctx = card_ctx(card, qs);
     match key_table::press(CARD_KEYS, &ctx, mods, sym) {
         Some(CardKey::Go) => return Some(card_go(card, qs)),
@@ -417,11 +418,11 @@ fn card_go(card: &mut Card, qs: &[Question]) -> Option<ChatDo> {
 }
 
 /// A press on `hit` of `chat`'s questions' card: what it asks of gerdr.
-fn card_press(chat: &mut PaneChat, hit: CardHit) -> Option<ChatDo> {
-    let ask = chat.live.ask.clone()?;
+fn card_press(chat: &mut PaneChat, ask: Option<&PendingAsk>, hit: CardHit) -> Option<ChatDo> {
+    let ask = ask?;
     let qs = &ask.questions;
     chat.focus = ChatFocus::List;
-    chat.card.sync(&ask);
+    chat.card.sync(ask);
     match hit {
         CardHit::Tab(i) => chat.card.go(qs, i),
         CardHit::Row(i) => chat.card.pick(qs, i),
@@ -886,13 +887,13 @@ pub(crate) fn held_footer(hints: Vec<(String, String)>) -> Vec<(String, String)>
 /// for a key the card took.
 fn chat_footer(
     chat: &PaneChat,
+    ask: Option<&PendingAsk>,
     modes: bool,
     models: bool,
     efforts: bool,
     compacts: bool,
     compact_first: bool,
 ) -> Vec<(String, String)> {
-    let ask = chat.live.ask.as_ref();
     let questions = ask.filter(|a| !a.questions.is_empty());
     let card = questions.filter(|_| chat.focus == ChatFocus::List);
     let mut hints = match (ask, card) {
@@ -951,7 +952,7 @@ fn chat_footer(
         }
     };
     let taken = |chord: &str| card.is_some() && CARD_KEYS.iter().any(|b| b.chord == chord);
-    if card.is_none() && review_target(chat).is_some() {
+    if card.is_none() && review_target(chat, ask).is_some() {
         let review = key_table::hints(PLAN_KEYS, &(), |_| "review plan".to_owned());
         hints.extend(
             review
@@ -1117,14 +1118,14 @@ fn press_hit(
         ChatHit::Side(n) => return Some(ChatDo::ShowSide(n)),
         ChatHit::Answer(reply) => return Some(ChatDo::Answer(reply)),
         ChatHit::Card(hit) => {
-            let answers = card_press(chat, hit);
+            let answers = card_press(chat, view.ask.as_ref(), hit);
             if hit == CardHit::Other {
                 return Some(ChatDo::Field);
             }
             return answers.filter(|act| matches!(act, ChatDo::Answers(_)));
         }
         ChatHit::AskFold => {
-            if let Some(ask) = &chat.live.ask {
+            if let Some(ask) = &view.ask {
                 let key = chrome::ask_key(&ask.ask);
                 if !chat.unfolded.remove(&key) {
                     chat.unfolded.insert(key);
@@ -1132,16 +1133,18 @@ fn press_hit(
             }
         }
         ChatHit::AskPlan => {
-            let i = show_plan(chat)?;
+            let i = show_plan(chat, view.ask.as_ref())?;
             let to = chrome::chat_item_span(view, i).map_or(0, |(y, _)| y)
                 - chrome::chat_pin_room(view, i);
             return Some(ChatDo::ScrollTo(f64::from(to)));
         }
         ChatHit::AskReview => {
-            return Some(match crate::chat::plan_review::asked_plan(chat) {
-                Some(item_id) => ChatDo::Review(item_id.to_owned()),
-                None => ChatDo::Warn("The plan isn't in the chat yet"),
-            });
+            return Some(
+                match crate::chat::plan_review::asked_plan(chat, view.ask.as_ref()) {
+                    Some(item_id) => ChatDo::Review(item_id.to_owned()),
+                    None => ChatDo::Warn("The plan isn't in the chat yet"),
+                },
+            );
         }
         ChatHit::ReviewPlan(i) => {
             chat.picked = Some(i);
@@ -1233,10 +1236,12 @@ fn types(mods: &ModifiersState, typed: Keysym) -> bool {
     !(mods.ctrl || mods.alt || mods.logo) && typed.key_char().is_some_and(|c| !c.is_control())
 }
 
-/// A key for `chat` while it has the keys: `sym` the key's own symbol,
-/// `typed` what Shift and the layout made of it (checklist K8).
+/// A key for `chat` while it has the keys, `ask` on its card: `sym` the
+/// key's own symbol, `typed` what Shift and the layout made of it
+/// (checklist K8).
 fn chat_key(
     chat: &mut PaneChat,
+    ask: Option<&PendingAsk>,
     mods: &ModifiersState,
     sym: Keysym,
     typed: Keysym,
@@ -1250,14 +1255,14 @@ fn chat_key(
                 .flatten(),
         };
     }
-    let questions = (chat.live.ask.as_ref()).is_some_and(|a| !a.questions.is_empty());
+    let questions = ask.is_some_and(|a| !a.questions.is_empty());
     if questions
         && chat.focus == ChatFocus::List
-        && let Some(done) = card_key(chat, mods, sym, typed)
+        && let Some(done) = card_key(chat, ask, mods, sym, typed)
     {
         return done;
     }
-    if let Some(ask) = chat.live.ask.as_ref().filter(|_| !questions) {
+    if let Some(ask) = ask.filter(|_| !questions) {
         match key_table::press(ASK_KEYS, &(), mods, sym) {
             Some(AskKey::Answer(reply)) => return Some(ChatDo::Answer(reply)),
             Some(AskKey::Input) => {
@@ -1271,7 +1276,7 @@ fn chat_key(
         }
     }
     if !questions && key_table::press(PLAN_KEYS, &(), mods, sym).is_some() {
-        return review_target(chat).map(ChatDo::Review);
+        return review_target(chat, ask).map(ChatDo::Review);
     }
     if key_table::press(MODE_KEYS, &(), mods, sym).is_some() {
         return Some(ChatDo::NextMode);
@@ -1879,8 +1884,7 @@ impl Gerdr {
             .collect();
         self.chat_jobs.read_at.retain(|id, _| kept.contains(id));
         self.chats_read_rows(&wanted);
-        self.live_show_held();
-        self.live_release_hidden();
+        self.live_due();
     }
 
     /// Start the thread following the chats, the first time one shows;
@@ -2152,11 +2156,12 @@ impl Gerdr {
     /// The field of the focused chat with the keys: its reply box, or its
     /// questions' card's Other.
     pub(crate) fn chat_field_mut(&mut self) -> Option<&mut TextField> {
-        let (_, chat) = self.focused_chat_mut()?;
+        let pane_id = self.focused_chat()?.herdr.as_ref()?.pane_id.clone();
+        let chat = chat_mut(&mut self.workspaces, &pane_id)?;
         if chat.focus == ChatFocus::Composer {
             return Some(&mut chat.draft);
         }
-        let ask = chat.live.ask.as_ref()?;
+        let ask = self.chats.live.asks.shown(&pane_id)?;
         (chat.card.ask == ask.ask && chat.card.on_other(&ask.questions))
             .then(|| chat.card.field())
             .flatten()
@@ -2177,11 +2182,12 @@ impl Gerdr {
         if self.chat_pick_key(&pane_id, mods, sym) {
             return;
         }
+        let ask = self.chats.live.asks.shown(&pane_id).cloned();
         let Some((pane_id, chat)) = self.focused_chat_mut() else {
             return;
         };
         let picked = chat.picked;
-        match chat_key(chat, mods, sym, typed) {
+        match chat_key(chat, ask.as_ref(), mods, sym, typed) {
             None => self.chat_show_picked(&pane_id, picked),
             Some(act) => self.chat_do(&pane_id, act),
         }
@@ -3170,10 +3176,8 @@ impl Gerdr {
     /// `answers` to its questions. One that waits no more (its hook gone,
     /// its time up) just loses its card.
     fn chat_answer(&mut self, pane_id: &str, reply: AskReply, answers: Option<Answers>) {
-        let Some(ask) = chat_mut(&mut self.workspaces, pane_id)
-            .and_then(|chat| chat.live.ask.as_ref())
-            .map(|ask| ask.ask.clone())
-        else {
+        let ask = self.chats.live.asks.shown(pane_id);
+        let Some(ask) = ask.map(|ask| ask.ask.clone()) else {
             return;
         };
         match answers {
@@ -3249,7 +3253,7 @@ impl Gerdr {
     /// words date the turn when it shows one. For the phone's working row.
     pub(crate) fn turn_took(&self, pane_id: &str) -> Option<u64> {
         let agent = (self.session.agents.iter()).find(|a| a.pane_id == pane_id)?;
-        let asks = (self.chats.live.asks.values()).any(|held| held.pane == pane_id);
+        let asks = self.chats.live.asks.waits(pane_id);
         if agent.agent_status != AgentStatus::Working || asks || self.pane_paused(pane_id) {
             return None;
         }
@@ -3277,7 +3281,7 @@ impl Gerdr {
         let chat = pane.chat.as_ref()?;
         let standing = chrome::chat_standing(
             self.pane_paused(pane_id),
-            chat.live.ask.is_some(),
+            self.chats.live.asks.waits(pane_id),
             agent.agent_status,
         );
         let since = (standing == Some(chrome::Standing::Working))
@@ -3333,6 +3337,7 @@ impl Gerdr {
                     false => chat.context.map(|c| c.said_over(limit)),
                 };
                 let over = !chat.held && chat.context.is_some_and(|c| c.over(limit));
+                let ask = self.chats.live.asks.shown(pane_id).cloned();
                 let mut view = ChatView {
                     rect: tab.window_rect(id, rect),
                     label,
@@ -3353,6 +3358,7 @@ impl Gerdr {
                     suggestion: chat.suggestion.clone(),
                     hints: chat_footer(
                         chat,
+                        ask.as_ref(),
                         !modes.is_empty(),
                         model.is_some(),
                         effort.is_some(),
@@ -3371,10 +3377,10 @@ impl Gerdr {
                     },
                     hover: None,
                     running: unread(&chat.items, &chat.live.running),
-                    ask: chat.live.ask.clone(),
-                    card: (chat.live.ask.as_ref())
+                    card: (ask.as_ref())
                         .filter(|ask| !ask.questions.is_empty())
                         .map(|ask| chat.card.view(ask)),
+                    ask,
                     since: (self.chats.turns.get(pane_id)).and_then(|t| t.since(&chat.items)),
                     modes,
                     mode: chat.mode.clone(),
@@ -4018,8 +4024,18 @@ mod tests {
     /// A key as input sends it: `sym` the key's own, `typed` what Shift made
     /// of it (checklist K8).
     fn press(chat: &mut PaneChat, keys: &str, typed: char) -> Option<ChatDo> {
+        press_on(chat, None, keys, typed)
+    }
+
+    /// `press`, `ask` on the chat's card.
+    fn press_on(
+        chat: &mut PaneChat,
+        ask: Option<&PendingAsk>,
+        keys: &str,
+        typed: char,
+    ) -> Option<ChatDo> {
         let (mods, sym) = crate::keys::hint_key(keys).unwrap();
-        chat_key(chat, &mods, sym, Keysym::from_char(typed))
+        chat_key(chat, ask, &mods, sym, Keysym::from_char(typed))
     }
 
     fn user(id: &str, text: &str) -> Item {
@@ -4178,7 +4194,7 @@ mod tests {
     fn type_in(chat: &mut PaneChat, text: &str, all: &[&str]) {
         for c in text.chars() {
             let sym = Keysym::from_char(c);
-            chat_key(chat, &ModifiersState::default(), sym, sym);
+            chat_key(chat, None, &ModifiersState::default(), sym, sym);
             sync(chat, all);
         }
     }
@@ -4203,7 +4219,7 @@ mod tests {
         let mut chat = with_items(Vec::new());
         for c in "read @mai".chars() {
             let sym = Keysym::from_char(c);
-            chat_key(&mut chat, &ModifiersState::default(), sym, sym);
+            chat_key(&mut chat, None, &ModifiersState::default(), sym, sym);
             slash_sync(&mut chat, Some(&root), Vec::new);
         }
         let menu = chat.slash.as_mut().unwrap();
@@ -4294,7 +4310,7 @@ mod tests {
     }
 
     fn footer_of(chat: &PaneChat) -> Vec<(String, String)> {
-        chat_footer(chat, false, false, false, false, false)
+        chat_footer(chat, None, false, false, false, false, false)
     }
 
     #[test]
@@ -4389,7 +4405,7 @@ mod tests {
         assert_eq!(chat.draft, "kept");
         // Left and Right only where they change its effort.
         assert_eq!(press(&mut chat, "Left", '\0'), None);
-        let hinted = |chat: &PaneChat| chat_footer(chat, true, true, true, true, false);
+        let hinted = |chat: &PaneChat| chat_footer(chat, None, true, true, true, true, false);
         assert!(!hinted(&chat).iter().any(|(_, said)| said == "effort"));
         assert!(!hinted(&chat).iter().any(|(_, said)| said == "send"));
         chat.picker = Some(Arc::new(Menu {
@@ -4481,7 +4497,7 @@ mod tests {
         assert_eq!(chat.draft, "hi");
         // Hinted only where gerdr can switch the agent's effort.
         let has = |chat: &PaneChat, efforts| {
-            (chat_footer(chat, false, false, efforts, false, false).iter())
+            (chat_footer(chat, None, false, false, efforts, false, false).iter())
                 .any(|(k, said)| k == "Alt+Shift+E" && said == "effort")
         };
         assert!(has(&chat, true) && !has(&chat, false));
@@ -4512,7 +4528,7 @@ mod tests {
         assert_eq!(chat.draft, "hi");
         // Hinted only for an agent that compacts.
         let has = |chat: &PaneChat, compacts| {
-            (chat_footer(chat, false, false, false, compacts, false).iter())
+            (chat_footer(chat, None, false, false, false, compacts, false).iter())
                 .any(|(k, said)| k == "Alt+Shift+C" && said == "compact")
         };
         assert!(has(&chat, true) && !has(&chat, false));
@@ -4542,7 +4558,7 @@ mod tests {
         assert_eq!(press(&mut chat, "Alt+Enter", '\r'), Some(ChatDo::SendOther));
         // A reply held for the compact: Esc takes it back, the box keeps the keys.
         chat.held = true;
-        let held = chat_footer(&chat, false, false, false, true, false);
+        let held = chat_footer(&chat, None, false, false, false, true, false);
         assert!(held.contains(&("Esc".into(), "take back".into())));
         assert!(!held.iter().any(|(k, _)| k == "Enter" || k == "Alt+Enter"));
         assert_eq!(press(&mut chat, "Esc", '\u{1b}'), Some(ChatDo::TakeBack));
@@ -4552,7 +4568,8 @@ mod tests {
         assert_eq!(chat.focus, ChatFocus::List);
         // Each hinted with what it does; Alt+Enter only for an agent that compacts.
         chat.focus = ChatFocus::Composer;
-        let hints = |compacts, first| chat_footer(&chat, false, false, false, compacts, first);
+        let hints =
+            |compacts, first| chat_footer(&chat, None, false, false, false, compacts, first);
         let has = |hints: &[(String, String)], key: &str, said: &str| {
             hints.iter().any(|(k, s)| k == key && s == said)
         };
@@ -4588,7 +4605,7 @@ mod tests {
             Some(ChatDo::MenuText("h".into()))
         );
         assert!(
-            chat_footer(&chat, false, true, true, false, false)
+            chat_footer(&chat, None, false, true, true, false, false)
                 .iter()
                 .any(|(_, said)| said == "pick")
         );
@@ -4636,11 +4653,11 @@ mod tests {
     #[test]
     fn show_whole_plan_opens_its_card_in_the_list() {
         let mut chat = with_items(vec![user("u1", "one")]);
-        assert_eq!(show_plan(&mut chat), None);
+        assert_eq!(show_plan(&mut chat, None), None);
         assert!(chat.unfolded.is_empty());
         let plan = crate::chat::parse::plan_item("p".into(), None, "# Plan\n\nDo it.");
         let mut chat = with_items(vec![user("u1", "one"), plan, user("u2", "two")]);
-        chat.live.ask = Some(crate::chat::live::PendingAsk {
+        let ask = Some(crate::chat::live::PendingAsk {
             ask: "a1".into(),
             tool: "ExitPlanMode".into(),
             gist: String::new(),
@@ -4650,29 +4667,26 @@ mod tests {
             since: Instant::now(),
         });
         chat.focus = ChatFocus::Composer;
-        assert_eq!(show_plan(&mut chat), Some(1));
+        assert_eq!(show_plan(&mut chat, ask.as_ref()), Some(1));
         assert!(chat.unfolded.contains("p"));
         // The panel's peek folds: the card shows the plan.
-        assert!(!chrome::ask_open(
-            chat.live.ask.as_ref().unwrap(),
-            &chat.unfolded
-        ));
+        assert!(!chrome::ask_open(ask.as_ref().unwrap(), &chat.unfolded));
         assert_eq!((chat.picked, chat.focus), (Some(1), ChatFocus::List));
     }
 
     #[test]
     fn ctrl_shift_o_reviews_the_picked_plan_or_the_one_waited_on() {
-        let review = |chat: &PaneChat| {
-            (chat_footer(chat, false, false, false, false, false).iter())
+        let review = |chat: &PaneChat, ask: Option<&PendingAsk>| {
+            (chat_footer(chat, ask, false, false, false, false, false).iter())
                 .any(|(k, said)| k == "Ctrl+Shift+O" && said == "review plan")
         };
         let plan = |id: &str| crate::chat::parse::plan_item(id.into(), None, "# Plan\n");
         let mut chat = with_items(vec![plan("p1"), user("u1", "one"), plan("p2")]);
         // Nothing picked, nothing waits: nothing to review.
         assert_eq!(press(&mut chat, "Ctrl+Shift+O", 'O'), None);
-        assert!(!review(&chat));
+        assert!(!review(&chat, None));
         chat.picked = Some(0);
-        assert!(review(&chat));
+        assert!(review(&chat, None));
         assert_eq!(
             press(&mut chat, "Ctrl+Shift+O", 'O'),
             Some(ChatDo::Review("p1".into()))
@@ -4680,7 +4694,7 @@ mod tests {
         // Not a plan's row: none, but the plan waited on.
         chat.picked = Some(1);
         assert_eq!(press(&mut chat, "Ctrl+Shift+O", 'O'), None);
-        chat.live.ask = Some(crate::chat::live::PendingAsk {
+        let ask = Some(crate::chat::live::PendingAsk {
             ask: "a1".into(),
             tool: "ExitPlanMode".into(),
             gist: String::new(),
@@ -4689,16 +4703,16 @@ mod tests {
             plan: true,
             since: Instant::now(),
         });
-        assert!(review(&chat));
+        assert!(review(&chat, ask.as_ref()));
         assert_eq!(
-            press(&mut chat, "Ctrl+Shift+O", 'O'),
+            press_on(&mut chat, ask.as_ref(), "Ctrl+Shift+O", 'O'),
             Some(ChatDo::Review("p2".into()))
         );
         // From the reply box too, its draft kept.
         chat.focus = ChatFocus::Composer;
         chat.draft.set("hi");
         assert_eq!(
-            press(&mut chat, "Ctrl+Shift+O", 'O'),
+            press_on(&mut chat, ask.as_ref(), "Ctrl+Shift+O", 'O'),
             Some(ChatDo::Review("p2".into()))
         );
         assert_eq!(chat.draft, "hi");
@@ -4710,7 +4724,7 @@ mod tests {
         let mut chat = with_items(vec![user("u1", "one")]);
         // No card: no answer.
         assert_eq!(press(&mut chat, "Ctrl+Enter", '\r'), None);
-        chat.live.ask = Some(crate::chat::live::PendingAsk {
+        let ask = Some(crate::chat::live::PendingAsk {
             ask: "q1".into(),
             tool: "Bash".into(),
             gist: "ls".into(),
@@ -4720,15 +4734,18 @@ mod tests {
             since: Instant::now(),
         });
         let allow = Some(ChatDo::Answer(AskReply::Allow));
-        assert_eq!(press(&mut chat, "Ctrl+Enter", '\r'), allow);
+        assert_eq!(press_on(&mut chat, ask.as_ref(), "Ctrl+Enter", '\r'), allow);
         let deny = Some(ChatDo::Answer(AskReply::Deny));
-        assert_eq!(press(&mut chat, "Ctrl+Shift+Enter", '\r'), deny);
+        assert_eq!(
+            press_on(&mut chat, ask.as_ref(), "Ctrl+Shift+Enter", '\r'),
+            deny
+        );
         // From the reply box too, nothing typed into it.
         chat.focus = ChatFocus::Composer;
-        assert_eq!(press(&mut chat, "Ctrl+Enter", '\r'), allow);
-        press(&mut chat, "Alt+Shift+I", 'I');
+        assert_eq!(press_on(&mut chat, ask.as_ref(), "Ctrl+Enter", '\r'), allow);
+        press_on(&mut chat, ask.as_ref(), "Alt+Shift+I", 'I');
         assert!(chat.unfolded.contains(&chrome::ask_key("q1")));
-        press(&mut chat, "Alt+Shift+I", 'I');
+        press_on(&mut chat, ask.as_ref(), "Alt+Shift+I", 'I');
         assert!(chat.unfolded.is_empty());
         assert_eq!(chat.draft, "");
         // The footer says them in the buttons' words.
@@ -4781,65 +4798,69 @@ mod tests {
     #[test]
     fn a_questions_card_takes_the_keys_till_its_answers_go() {
         let mut chat = with_items(vec![user("u1", "one")]);
-        chat.live.ask = Some(questions_ask());
+        let ask = Some(questions_ask());
         // Not a permission: Ctrl+Enter allows nothing.
-        assert_eq!(press(&mut chat, "Ctrl+Enter", '\r'), None);
+        assert_eq!(press_on(&mut chat, ask.as_ref(), "Ctrl+Enter", '\r'), None);
         // A digit picks; one pick goes on to the next question.
-        assert_eq!(press(&mut chat, "2", '2'), None);
+        assert_eq!(press_on(&mut chat, ask.as_ref(), "2", '2'), None);
         assert_eq!(chat.card.at, 1);
         // Space ticks the row the keys are on; Down moves; a digit ticks.
-        press(&mut chat, "Space", ' ');
-        press(&mut chat, "Down", '\0');
-        press(&mut chat, "Space", ' ');
-        press(&mut chat, "3", '3');
-        press(&mut chat, "2", '2');
+        press_on(&mut chat, ask.as_ref(), "Space", ' ');
+        press_on(&mut chat, ask.as_ref(), "Down", '\0');
+        press_on(&mut chat, ask.as_ref(), "Space", ' ');
+        press_on(&mut chat, ask.as_ref(), "3", '3');
+        press_on(&mut chat, ask.as_ref(), "2", '2');
         assert_eq!(
             chat.card.answer(&questions_ask().questions, 1).as_deref(),
             Some("Apple, Fig")
         );
         // On Other the keys write, digits and Space too; Esc steps back.
-        press(&mut chat, "4", '4');
+        press_on(&mut chat, ask.as_ref(), "4", '4');
         for (key, c) in [("K", 'k'), ("Space", ' '), ("2", '2')] {
-            assert_eq!(press(&mut chat, key, c), None);
+            assert_eq!(press_on(&mut chat, ask.as_ref(), key, c), None);
         }
         assert_eq!(chat.card.other[1], "k 2");
         assert_eq!(chat.draft, "", "nothing went to the reply box");
-        press(&mut chat, "Esc", '\x1b');
+        press_on(&mut chat, ask.as_ref(), "Esc", '\x1b');
         assert_eq!(chat.card.row, 2);
         // Left shows the question before; Enter the next again.
-        press(&mut chat, "Left", '\0');
+        press_on(&mut chat, ask.as_ref(), "Left", '\0');
         assert_eq!((chat.card.at, chat.card.row), (0, 1));
-        assert_eq!(press(&mut chat, "Enter", '\r'), None);
+        assert_eq!(press_on(&mut chat, ask.as_ref(), "Enter", '\r'), None);
         assert_eq!(chat.card.at, 1);
         // On the last, Enter submits them all.
-        let Some(ChatDo::Answers(answers)) = press(&mut chat, "Enter", '\r') else {
+        let Some(ChatDo::Answers(answers)) = press_on(&mut chat, ask.as_ref(), "Enter", '\r')
+        else {
             panic!("the answers");
         };
         assert_eq!(answers["Size?"], "Big");
         assert_eq!(answers["Fruits?"], "Apple, Fig, k 2");
         // Esc off Other gives the questions back to the agent's menu.
         let pass = Some(ChatDo::Answer(AskReply::Pass));
-        assert_eq!(press(&mut chat, "Esc", '\x1b'), pass);
+        assert_eq!(press_on(&mut chat, ask.as_ref(), "Esc", '\x1b'), pass);
         // The reply box keeps its keys: Enter sends, a digit is typed.
         chat.focus = ChatFocus::Composer;
-        press(&mut chat, "1", '1');
+        press_on(&mut chat, ask.as_ref(), "1", '1');
         assert_eq!(chat.draft, "1");
-        assert_eq!(press(&mut chat, "Enter", '\r'), Some(ChatDo::Send));
+        assert_eq!(
+            press_on(&mut chat, ask.as_ref(), "Enter", '\r'),
+            Some(ChatDo::Send)
+        );
     }
 
     #[test]
     fn submit_waits_for_every_answer() {
         let mut chat = with_items(Vec::new());
-        chat.live.ask = Some(questions_ask());
-        press(&mut chat, "Right", '\0');
-        press(&mut chat, "1", '1');
+        let ask = Some(questions_ask());
+        press_on(&mut chat, ask.as_ref(), "Right", '\0');
+        press_on(&mut chat, ask.as_ref(), "1", '1');
         // The size has none: Enter shows it, sending nothing.
-        assert_eq!(press(&mut chat, "Enter", '\r'), None);
+        assert_eq!(press_on(&mut chat, ask.as_ref(), "Enter", '\r'), None);
         assert_eq!(chat.card.at, 0);
-        assert!(!chat.card.view(chat.live.ask.as_ref().unwrap()).ready());
-        press(&mut chat, "1", '1');
+        assert!(!chat.card.view(ask.as_ref().unwrap()).ready());
+        press_on(&mut chat, ask.as_ref(), "1", '1');
         assert!(matches!(
-            press(&mut chat, "Enter", '\r'),
+            press_on(&mut chat, ask.as_ref(), "Enter", '\r'),
             Some(ChatDo::Answers(_))
         ));
     }
@@ -4881,9 +4902,8 @@ mod tests {
         });
         key_table::check(CARD_KEYS, &ctxs);
         // While the card has the keys, the list's hints lose its keys.
-        let mut chat = with_items(Vec::new());
-        chat.live.ask = Some(ask);
-        let hints = chat_footer(&chat, false, false, false, false, false);
+        let chat = with_items(Vec::new());
+        let hints = chat_footer(&chat, Some(&ask), false, false, false, false, false);
         assert!(hints.iter().all(|(k, s)| k != "Space" || s != "fold"));
         assert!(hints.iter().any(|(k, _)| k == "Y"));
     }
@@ -4909,16 +4929,28 @@ mod tests {
         assert_eq!(chat.focus, ChatFocus::Composer);
         assert_eq!(press(&mut chat, ChatHit::Send), Some(ChatDo::Send));
         assert_eq!(press(&mut chat, ChatHit::Scrollbar), Some(ChatDo::BarDrag));
-        assert_eq!(press(&mut chat, ChatHit::ShowScreen), Some(ChatDo::ShowScreen));
-        assert_eq!(press(&mut chat, ChatHit::Mode(0)), Some(ChatDo::PickMode("Plan".into())));
+        assert_eq!(
+            press(&mut chat, ChatHit::ShowScreen),
+            Some(ChatDo::ShowScreen)
+        );
+        assert_eq!(
+            press(&mut chat, ChatHit::Mode(0)),
+            Some(ChatDo::PickMode("Plan".into()))
+        );
         assert_eq!(press(&mut chat, ChatHit::Mode(1)), None);
-        assert_eq!(press(&mut chat, ChatHit::Side(2)), Some(ChatDo::ShowSide(2)));
+        assert_eq!(
+            press(&mut chat, ChatHit::Side(2)),
+            Some(ChatDo::ShowSide(2))
+        );
         assert_eq!(
             press(&mut chat, ChatHit::AskReview),
             Some(ChatDo::Warn("The plan isn't in the chat yet"))
         );
         // The bar of the user's words picks its item and scrolls to it.
-        assert!(matches!(press(&mut chat, ChatHit::Pinned(1)), Some(ChatDo::ScrollTo(_))));
+        assert!(matches!(
+            press(&mut chat, ChatHit::Pinned(1)),
+            Some(ChatDo::ScrollTo(_))
+        ));
         assert_eq!((chat.picked, chat.focus), (Some(1), ChatFocus::List));
     }
 

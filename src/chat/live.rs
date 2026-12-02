@@ -26,7 +26,10 @@ use sha2::{Digest, Sha256};
 use super::Item;
 use crate::panes::herdr::AgentSession;
 
+mod asks;
 pub(crate) mod serve;
+
+pub use asks::Asks;
 
 /// How long an ask waits for an answer from the chat before the agent's TUI
 /// asks itself.
@@ -185,7 +188,6 @@ pub struct PendingAsk {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct PaneLive {
     pub running: Vec<Running>,
-    pub ask: Option<PendingAsk>,
     /// How long the calls heard start and end took, in ms, by call: for
     /// the tools a chat gives no time of (Cursor's).
     pub took: HashMap<String, u64>,
@@ -269,31 +271,6 @@ pub struct HeldAsk {
     pub asked: PendingAsk,
 }
 
-/// The running call an ask for `tool` running `gist` is for: the oldest of
-/// those that match, but those other asks wait for (`claimed`). Claude
-/// asks for calls made side by side one after the other, in order.
-pub fn asked_call(
-    running: &[Running],
-    tool: &str,
-    gist: &str,
-    claimed: &[String],
-) -> Option<String> {
-    (running.iter())
-        .find(|r| r.name == tool && r.gist == gist && !claimed.contains(&r.call))
-        .map(|r| r.call.clone())
-}
-
-/// Whether `what`, heard from the pane of ask `held`, says the ask was
-/// answered in the agent's own prompt: Claude shows its prompt beside the
-/// hook's wait, and doesn't end the hook when the user answers there.
-pub fn settled_by(held: &HeldAsk, what: &What) -> bool {
-    match what {
-        What::ToolEnd { call, .. } => held.call.as_ref() == Some(call),
-        What::TurnEnd => true,
-        _ => false,
-    }
-}
-
 /// gerdr's side: what it heard, and the asks waiting on their connections.
 #[derive(Default)]
 pub struct Hub {
@@ -302,10 +279,12 @@ pub struct Hub {
     /// The sessions heard, by pane: laid over herdr's `agent_session` when
     /// herdr names none (see `Gerdr::chats_sync`).
     pub sessions: HashMap<String, AgentSession>,
-    /// The asks waiting, by ask id.
-    pub asks: HashMap<String, HeldAsk>,
+    /// The asks waiting (the ask queue).
+    pub asks: Asks,
     /// The id the next connection gets.
     pub next_conn: u64,
+    /// The timer looking for asks due runs (`Gerdr::live_look`).
+    pub looking: bool,
     /// When a phone last showed each agent pane: its asks wait on the
     /// phone's card too, for `PHONE_SIGHT` after.
     pub phone_seen: HashMap<String, Instant>,
@@ -588,59 +567,5 @@ pub(crate) mod tests {
             path.file_name().unwrap(),
             "gerdr-live-4f2d902ac55aa4a1.sock"
         );
-    }
-
-    #[test]
-    fn an_ask_is_for_the_oldest_matching_call_not_asked_for_yet() {
-        let run = |call: &str, gist: &str| Running {
-            call: call.into(),
-            name: "Bash".into(),
-            gist: gist.into(),
-            since_ms: 0,
-        };
-        let running = [run("a", "ls"), run("b", "rm x"), run("c", "rm x")];
-        assert_eq!(asked_call(&running, "Bash", "rm x", &[]), Some("b".into()));
-        assert_eq!(
-            asked_call(&running, "Bash", "rm x", &["b".into()]),
-            Some("c".into())
-        );
-        assert_eq!(
-            asked_call(&running, "Bash", "rm x", &["b".into(), "c".into()]),
-            None
-        );
-        assert_eq!(asked_call(&running, "Edit", "ls", &[]), None);
-    }
-
-    #[test]
-    fn an_ask_is_settled_by_its_calls_end_or_the_turns() {
-        let held = HeldAsk {
-            pane: "w1:p2".into(),
-            conn: 0,
-            stream: UnixStream::pair().unwrap().0,
-            call: Some("c1".into()),
-            asked: PendingAsk {
-                ask: "q".into(),
-                tool: "Bash".into(),
-                gist: "rm x".into(),
-                input: String::new(),
-                questions: Vec::new(),
-                plan: false,
-                since: Instant::now(),
-            },
-        };
-        let end = |call: &str| What::ToolEnd {
-            call: call.into(),
-            failed: false,
-        };
-        assert!(settled_by(&held, &end("c1")));
-        // Another call, run beside it, ends: still waiting.
-        assert!(!settled_by(&held, &end("c2")));
-        assert!(settled_by(&held, &What::TurnEnd));
-        let start = What::ToolStart {
-            call: "c3".into(),
-            name: "Read".into(),
-            gist: "x".into(),
-        };
-        assert!(!settled_by(&held, &start));
     }
 }
