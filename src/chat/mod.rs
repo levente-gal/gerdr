@@ -203,7 +203,13 @@ pub struct PaneChat {
     /// The pane's last screen rows while its agent waits on the user: the
     /// approval menu, which the transcript doesn't hold. As
     /// `crate::panes::scrollback::parse_ansi` reads them.
-    pub waiting: Option<Vec<(String, crate::panes::scrollback::Styled)>>,
+    pub waiting: Option<std::sync::Arc<crate::ChatRows>>,
+    /// Its agent waits on a menu on its screen that herdr takes for idle
+    /// (Cursor's questions, its plan's and its trust's menus): it counts
+    /// as waiting (`mark_agent_statuses`).
+    pub screen_wait: bool,
+    /// The mode its agent's screen last said it is in (`mode`).
+    pub mode: Option<String>,
     /// What Claude Code suggests the user says next, read off its screen
     /// once its turn ends (`view::suggestion`): the empty reply box shows
     /// it, and Left fills it in.

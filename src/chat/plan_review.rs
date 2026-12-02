@@ -129,15 +129,7 @@ impl Gerdr {
     /// The chat of pane `pane_id`, among the panes and those whose window
     /// is still to come.
     fn plan_chat(&self, pane_id: &str) -> Option<&PaneChat> {
-        let tabs = self.workspaces.iter().flat_map(|ws| &ws.tabs);
-        tabs.flat_map(|tab| {
-            let panes = (tab.panes.iter())
-                .filter_map(|p| Some((p.herdr.as_ref()?.pane_id.as_str(), p.chat.as_deref()?)));
-            let expected = (tab.expected.iter())
-                .filter_map(|e| Some((e.herdr.as_ref()?.pane_id.as_str(), e.chat.as_deref()?)));
-            panes.chain(expected)
-        })
-        .find_map(|(id, chat)| (id == pane_id).then_some(chat))
+        super::view::chat_of(&self.workspaces, pane_id)
     }
 
     /// The text of plan item `item_id` in pane `pane_id`'s chat, if it
@@ -187,11 +179,12 @@ impl Gerdr {
         // Its own menu would take the line's Enter as a choice: Claude's
         // "Ready to code?" given back to its screen would go ahead. Cursor's
         // and Codex's plan menus, shown idle (gerdr counts them as waiting:
-        // `screen_waits`), the line leaves itself.
+        // `PaneChat::screen_wait`), the line leaves itself.
         let blocked = self
             .chat_agent(pane_id)
             .is_some_and(|a| a.agent_status == AgentStatus::Blocked);
-        if blocked && !self.chats.screen_waits.contains(pane_id) {
+        let screen_wait = self.plan_chat(pane_id).is_some_and(|c| c.screen_wait);
+        if blocked && !screen_wait {
             return Err("its agent waits on its own menu: answer it there first".into());
         }
         let file = write_back(key(item_id), comments)

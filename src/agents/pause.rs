@@ -143,7 +143,13 @@ impl Gerdr {
             .map(|p| p.pane.clone())
             .collect();
         let asks = &self.chats.live.asks;
-        let menus = &self.chats.screen_waits;
+        let menus: Vec<String> = (self.session.agents.iter())
+            .filter(|a| {
+                crate::chat::view::chat_of(&self.workspaces, &a.pane_id)
+                    .is_some_and(|c| c.screen_wait)
+            })
+            .map(|a| a.pane_id.clone())
+            .collect();
         for agent in &mut self.session.agents {
             let idle = matches!(
                 agent.agent_status,

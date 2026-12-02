@@ -1639,6 +1639,20 @@ pub(crate) fn chat_mut<'a>(
     chats_mut(workspaces).find_map(|(id, chat)| (id == pane_id).then_some(chat))
 }
 
+/// The chat of pane `pane_id` among `workspaces`' panes and those whose
+/// window is still to come.
+pub(crate) fn chat_of<'a>(workspaces: &'a [Workspace], pane_id: &str) -> Option<&'a PaneChat> {
+    let tabs = workspaces.iter().flat_map(|ws| &ws.tabs);
+    tabs.flat_map(|tab| {
+        let panes = (tab.panes.iter())
+            .filter_map(|p| Some((p.herdr.as_ref()?.pane_id.as_str(), p.chat.as_deref()?)));
+        let expected = (tab.expected.iter())
+            .filter_map(|e| Some((e.herdr.as_ref()?.pane_id.as_str(), e.chat.as_deref()?)));
+        panes.chain(expected)
+    })
+    .find_map(|(id, chat)| (id == pane_id).then_some(chat))
+}
+
 /// Every chat of `workspaces`, by herdr pane id.
 fn chats_mut(workspaces: &mut [Workspace]) -> impl Iterator<Item = (&str, &mut PaneChat)> {
     workspaces
@@ -1824,8 +1838,6 @@ impl Gerdr {
             .map(|(id, _)| id.to_owned())
             .collect();
         self.chat_jobs.read_at.retain(|id, _| kept.contains(id));
-        let agents = &self.session.agents;
-        (self.chats.modes).retain(|id, _| agents.iter().any(|a| a.pane_id == *id));
         self.chats_read_rows(&wanted);
         self.live_show_held();
         self.live_release_hidden();
@@ -1957,9 +1969,6 @@ impl Gerdr {
                 suggesting.push(pane_id.to_owned());
             }
         }
-        self.chats
-            .waiting
-            .retain(|id, _| blocked.contains(id.as_str()));
         // The others with modes, for the one they are in.
         let moded = (wanted.iter())
             .filter(|a| !blocked.contains(a.pane_id.as_str()))
@@ -2052,14 +2061,18 @@ impl Gerdr {
         // on the user all the same; gone, the agent is idle again.
         if let Ok(rows) = &rows {
             let shows = menu::menu(rows).is_some();
-            let ours = self.chats.screen_waits.contains(&pane_id);
+            let ours = chat_of(&self.workspaces, &pane_id).is_some_and(|c| c.screen_wait);
             if shows && matches!(status, Some(AgentStatus::Idle | AgentStatus::Done)) {
-                self.chats.screen_waits.insert(pane_id.clone());
+                if let Some(chat) = chat_mut(&mut self.workspaces, &pane_id) {
+                    chat.screen_wait = true;
+                }
                 self.mark_agent_statuses();
                 self.notify_agents();
                 status = Some(AgentStatus::Blocked);
             } else if !shows && ours {
-                self.chats.screen_waits.remove(&pane_id);
+                if let Some(chat) = chat_mut(&mut self.workspaces, &pane_id) {
+                    chat.screen_wait = false;
+                }
                 let agents = self.session.agents.iter_mut();
                 if let Some(agent) = agents.into_iter().find(|a| a.pane_id == pane_id)
                     && agent.agent_status == AgentStatus::Blocked
@@ -2099,9 +2112,8 @@ impl Gerdr {
             return;
         }
         match rows {
-            Ok(rows) if chat.waiting.as_ref() != Some(&rows) => {
-                self.chats.waiting.insert(pane_id, Arc::new(rows.clone()));
-                chat.waiting = Some(rows);
+            Ok(rows) if chat.waiting.as_deref() != Some(&rows) => {
+                chat.waiting = Some(Arc::new(rows))
             }
             Ok(_) => {}
             // Read again on herdr's next round; a toast a second would
@@ -2781,14 +2793,15 @@ impl Gerdr {
     /// `rows` say; one that doesn't say keeps the last it said.
     fn chat_take_mode(&mut self, pane_id: &str, kind: AgentKind, rows: &ChatRows) {
         let texts: Vec<&str> = rows.iter().map(|(text, _)| text.as_str()).collect();
+        let Some(chat) = chat_mut(&mut self.workspaces, pane_id) else {
+            return;
+        };
         if let Some(now) = mode::shown(kind, &texts) {
-            self.chats.modes.insert(pane_id.to_owned(), now);
+            chat.mode = Some(now);
         }
         // Its model, till its chat names one: before its first message
         // (Cursor's), there is no chat yet.
-        if let Some(chat) = chat_mut(&mut self.workspaces, pane_id)
-            && chat.model.is_none()
-        {
+        if chat.model.is_none() {
             chat.model = model_menu::now(kind, &texts);
         }
     }
@@ -2797,14 +2810,13 @@ impl Gerdr {
     /// by the agent driver, a press of its mode key at a time till its
     /// screen shows it. One switch per pane at a time.
     fn chat_pick_mode(&mut self, pane_id: &str, want: &str) {
-        if self.chat_jobs.switching.contains(pane_id)
-            || self.chats.modes.get(pane_id).is_some_and(|now| now == want)
-        {
+        let was = chat_of(&self.workspaces, pane_id).and_then(|c| c.mode.clone());
+        if self.chat_jobs.switching.contains(pane_id) || was.as_deref() == Some(want) {
             return;
         }
         let act = Act::Mode {
             want: want.to_owned(),
-            was: self.chats.modes.get(pane_id).cloned(),
+            was,
         };
         let facts = self.chat_facts(pane_id);
         match self.drive(pane_id, facts, act, LineFor::Chat) {
@@ -2817,7 +2829,11 @@ impl Gerdr {
     fn mode_switched(&mut self, pane_id: String, want: String, went: Result<(), String>) {
         self.chat_jobs.switching.remove(&pane_id);
         match went {
-            Ok(()) => _ = self.chats.modes.insert(pane_id, want),
+            Ok(()) => {
+                if let Some(chat) = chat_mut(&mut self.workspaces, &pane_id) {
+                    chat.mode = Some(want);
+                }
+            }
             Err(why) => {
                 self.chat_mode_failed(&pane_id, &want, &why);
                 // What it is in now.
@@ -2835,7 +2851,7 @@ impl Gerdr {
             return;
         }
         // The one after the mode shown, as its key would step to.
-        let now = self.chats.modes.get(pane_id).cloned();
+        let now = chat_of(&self.workspaces, pane_id).and_then(|c| c.mode.clone());
         let all = kind.map(|kind| mode::offered(kind, now.as_deref()));
         let at = (all.iter().flatten()).position(|m| Some(m) == now.as_ref());
         let next = (all.as_ref().zip(at)).map(|(all, at)| all[(at + 1) % all.len()].clone());
@@ -3114,8 +3130,11 @@ impl Gerdr {
             let step = list.pick(usize::from(n).wrapping_sub(1));
             return self.chat_list_step(pane_id, step);
         }
-        let picking = chat_mut(&mut self.workspaces, pane_id).is_some_and(|c| c.picker.is_some());
-        if !picking && self.chats.waiting.contains_key(pane_id) {
+        let chat = chat_of(&self.workspaces, pane_id);
+        let (picking, waiting) = chat.map_or((false, false), |c| {
+            (c.picker.is_some(), c.waiting.is_some())
+        });
+        if !picking && waiting {
             return self.chat_pick_waiting(pane_id, n);
         }
         let shown = chat_mut(&mut self.workspaces, pane_id).and_then(|chat| chat.picker.clone());
@@ -3293,9 +3312,7 @@ impl Gerdr {
                     .is_some();
                 let modes = (super::source::kind(agent))
                     .filter(|kind| caps(*kind).modes)
-                    .map_or_else(Vec::new, |kind| {
-                        mode::offered(kind, self.chats.modes.get(pane_id).map(String::as_str))
-                    });
+                    .map_or_else(Vec::new, |kind| mode::offered(kind, chat.mode.as_deref()));
                 let mut view = ChatView {
                     rect: tab.window_rect(id, rect),
                     label,
@@ -3312,9 +3329,7 @@ impl Gerdr {
                     focused: focused == Some(id),
                     draft: chat.draft.line(),
                     // The agent's model menu takes the waiting panel's place.
-                    waiting: (chat.picker.is_none())
-                        .then(|| self.chats.waiting.get(pane_id).cloned())
-                        .flatten(),
+                    waiting: chat.waiting.clone().filter(|_| chat.picker.is_none()),
                     suggestion: chat.suggestion.clone(),
                     hints: chat_footer(
                         chat,
@@ -3341,7 +3356,7 @@ impl Gerdr {
                         .map(|ask| chat.card.view(ask)),
                     since: (self.chats.turns.get(pane_id)).and_then(|t| t.since(&chat.items)),
                     modes,
-                    mode: self.chats.modes.get(pane_id).cloned(),
+                    mode: chat.mode.clone(),
                     model,
                     effort,
                     context: chat.context.map(|c| c.said()),
