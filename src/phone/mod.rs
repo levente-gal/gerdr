@@ -10,6 +10,7 @@
 //! other host is refused, so a web page can't reach it by rebinding a
 //! name of its own to localhost.
 
+mod chat;
 pub(crate) mod control;
 pub(crate) mod devices;
 pub(crate) mod sandbox_lan;
@@ -33,7 +34,6 @@ use crate::{
     ai_work::AgentKind,
     ai_work::panel::chat_and_screen,
     chat::{
-        DiffSide, Item, Source, ToolOut,
         drive::{Act, Done, Driver, Facts, Menu as OwnMenu, Refusal},
         mode, model,
         screen::{self, Screen, ScreenFacts},
@@ -548,7 +548,13 @@ fn pane_ask(project: &str, pane: &str, read: bool) -> (Value, Value, Value, Valu
         ),
         Err(why) => {
             tracing::debug!("phone: the ask of pane {pane}: {why}");
-            (Value::Null, Value::Null, Value::Null, Value::Null, Value::Null)
+            (
+                Value::Null,
+                Value::Null,
+                Value::Null,
+                Value::Null,
+                Value::Null,
+            )
         }
     }
 }
@@ -819,7 +825,8 @@ fn agent_compact_send(project: &str, slug: &str, pane: &str, line: &str) -> Repl
         Ok((project, _)) => project,
         Err(reply) => return reply,
     };
-    let request = json!({ "op": "compact-send", "project": project.id, "pane": pane, "text": line.trim() });
+    let request =
+        json!({ "op": "compact-send", "project": project.id, "pane": pane, "text": line.trim() });
     match gerdr(Some(&project.id), &request) {
         Ok(answer) if answer["error"].is_string() => {
             Reply::error(409, answer["error"].as_str().unwrap_or_default())
@@ -1458,110 +1465,6 @@ fn commands(project: &str, slug: &str, pane: &str) -> Reply {
     Reply::json(&Value::Array(listed))
 }
 
-/// How many of the user's last words the agent page is given.
-const SAID: usize = 30;
-
-/// How many of a chat's last items the agent page is given.
-const CHAT_ITEMS: usize = 80;
-/// How much of a tool's output, and how many of an edit's lines, an item
-/// on the agent page carries: their ends, past which it says how much more.
-const OUT_CHARS: usize = 3000;
-const DIFF_LINES: usize = 120;
-
-/// `agent`'s chat, as its transcript has it; nothing when it can't be
-/// found or read (the page then shows the pane's screen).
-// shortcut: reads the transcript's end on each poll; cache by its file's stamp if the phone server shows load.
-fn pane_chat(pane: &str, source: Result<Source, String>) -> Option<Vec<Item>> {
-    (source.and_then(|source| crate::chat::tail::items(source, CHAT_ITEMS)))
-        .map_err(|why| tracing::debug!("phone: the chat in pane {pane}: {why}"))
-        .ok()
-}
-
-/// What the user said in `items`, oldest first.
-fn said_in(items: &[Item]) -> Vec<String> {
-    let said = items.iter().filter_map(|item| match item {
-        Item::User { text, .. } => Some(text.clone()),
-        _ => None,
-    });
-    said.collect()
-}
-
-/// The end of `text`, `max` chars at most, and how many were left out.
-fn text_end(text: &str, max: usize) -> (String, usize) {
-    let count = text.chars().count();
-    let skip = count.saturating_sub(max);
-    (text.chars().skip(skip).collect(), skip)
-}
-
-/// A tool's result as the agent page shows it.
-fn out_json(out: Option<&ToolOut>) -> Value {
-    out.map_or(Value::Null, |out| {
-        let (text, cut) = text_end(&out.text, OUT_CHARS);
-        json!({ "text": text, "cut": cut, "failed": out.failed })
-    })
-}
-
-/// Chat `items` as the agent page draws them: the agent's words and its
-/// plans as HTML (rendered as a doc is, raw HTML left out), the rest as
-/// text it escapes.
-fn chat_json(items: &[Item]) -> Vec<Value> {
-    let item = |item: &Item| -> Value {
-        match item {
-            Item::User { id, text, .. } => json!({ "kind": "user", "id": id, "text": text }),
-            Item::Assistant { id, blocks, .. } => json!({ "kind": "assistant", "id": id,
-                "html": markdown_html::render(&crate::chat::blocks_markdown(blocks)) }),
-            Item::Thinking { id, text } => {
-                json!({ "kind": "thinking", "id": id, "text": text_end(text, OUT_CHARS).0 })
-            }
-            Item::Tool {
-                id,
-                name,
-                gist,
-                output,
-                ..
-            } => json!({ "kind": "tool", "id": id,
-                "name": name, "gist": gist, "out": out_json(output.as_ref()) }),
-            Item::Edit {
-                id,
-                path,
-                diff,
-                output,
-            } => {
-                let side = |line: &crate::chat::DiffLine| match line.side {
-                    DiffSide::Added => "+",
-                    DiffSide::Removed => "-",
-                    DiffSide::Context => " ",
-                };
-                let shown = diff.iter().take(DIFF_LINES);
-                let lines: Vec<Value> = shown.map(|l| json!([side(l), l.text])).collect();
-                json!({ "kind": "edit", "id": id, "path": path, "lines": lines,
-                    "cut": diff.len().saturating_sub(DIFF_LINES),
-                    "added": diff.iter().filter(|l| l.side == DiffSide::Added).count(),
-                    "removed": diff.iter().filter(|l| l.side == DiffSide::Removed).count(),
-                    "failed": output.as_ref().is_some_and(|o| o.failed) })
-            }
-            Item::Plan {
-                id,
-                path,
-                text,
-                output,
-                ..
-            } => json!({ "kind": "plan", "id": id,
-                "path": path, "html": markdown_html::render(text), "done": output.is_some() }),
-            Item::Subagent {
-                id,
-                title,
-                items,
-                output,
-            } => json!({ "kind": "subagent", "id": id,
-                "title": title, "steps": items.len(), "out": out_json(output.as_ref()) }),
-            Item::Note { id, text } => json!({ "kind": "note", "id": id, "text": text }),
-        }
-    };
-    let from = items.len().saturating_sub(CHAT_ITEMS);
-    items[from..].iter().map(item).collect()
-}
-
 fn pane(project: &str, slug: &str, pane: &str, lines: &str) -> Reply {
     let (project, label) = match agent_of(project, slug, pane) {
         Ok(found) => found,
@@ -1600,14 +1503,22 @@ fn pane(project: &str, slug: &str, pane: &str, lines: &str) -> Reply {
         let homes = crate::ai_work::locate::Homes::here().ok_or("no home folder")?;
         crate::chat::tail::find_or_guess(&mut herdr, agent, &homes)
     });
-    let items = source.clone().and_then(|source| pane_chat(pane, source));
-    let said = items.as_deref().map(said_in).unwrap_or_default();
-    let said = json!(said[said.len().saturating_sub(SAID)..]);
+    let items = source
+        .clone()
+        .and_then(|source| chat::pane_chat(pane, source));
+    let said = items.as_deref().map(chat::said_in).unwrap_or_default();
+    let said = json!(said[said.len().saturating_sub(chat::SAID)..]);
     // Its chat drawn as gerdr's chat view has it: the page shows that in
     // place of the screen, which stays a button away.
-    let chat_items = items
-        .as_deref()
-        .map_or(Value::Null, |items| json!(chat_json(items)));
+    let cwd = agent.as_ref().and_then(|a| a.cwd.clone());
+    let chat_items = items.as_deref().map_or(Value::Null, |items| {
+        json!(chat::chat_json(
+            items,
+            &[],
+            cwd.as_deref(),
+            crate::home_dir().as_deref()
+        ))
+    });
     let all = lines == "all";
     let want = lines
         .parse()
@@ -1698,59 +1609,6 @@ fn pane(project: &str, slug: &str, pane: &str, lines: &str) -> Reply {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_chat_goes_to_the_page_with_long_output_cut_to_its_end() {
-        let long = "x".repeat(OUT_CHARS + 5);
-        let items = vec![
-            Item::User {
-                id: "u".into(),
-                at: None,
-                text: "hi <b>".into(),
-            },
-            Item::Tool {
-                id: "t".into(),
-                name: "Bash".into(),
-                gist: "ls".into(),
-                input: String::new(),
-                output: Some(ToolOut {
-                    text: long,
-                    failed: true,
-                    ms: None,
-                }),
-            },
-            Item::Edit {
-                id: "e".into(),
-                path: "a.rs".into(),
-                diff: vec![crate::chat::DiffLine {
-                    side: DiffSide::Added,
-                    text: "x".into(),
-                }],
-                output: None,
-            },
-        ];
-        let json = chat_json(&items);
-        assert_eq!(json[0]["kind"], "user");
-        assert_eq!(json[0]["text"], "hi <b>", "the page escapes it");
-        assert_eq!(json[1]["out"]["cut"], 5);
-        assert_eq!(json[1]["out"]["failed"], true);
-        assert_eq!(
-            json[1]["out"]["text"].as_str().map(str::len),
-            Some(OUT_CHARS)
-        );
-        assert_eq!(json[2]["lines"], json!([["+", "x"]]));
-        assert_eq!(json[2]["added"], 1);
-        assert_eq!(said_in(&items), ["hi <b>"]);
-        let many: Vec<Item> = (0..CHAT_ITEMS + 3)
-            .map(|n| Item::Note {
-                id: n.to_string(),
-                text: String::new(),
-            })
-            .collect();
-        let last = chat_json(&many);
-        assert_eq!(last.len(), CHAT_ITEMS);
-        assert_eq!(last[0]["id"], "3", "the end of the chat is kept");
-    }
 
     #[test]
     fn a_socket_holds_the_lock_its_gerdr_has_open() {

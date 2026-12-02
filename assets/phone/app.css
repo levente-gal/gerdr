@@ -249,6 +249,7 @@ a.row:active { background: var(--raised); }
 .chat .step summary { color: var(--quiet); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-height: 28px; line-height: 28px; }
 .chat .step summary b { color: var(--text); font-weight: 600; }
 .chat .step code { font: 12px ui-monospace, "SF Mono", Menlo, monospace; }
+.chat .steps { display: flex; flex-direction: column; gap: 2px; padding-bottom: 4px; }
 .chat .out { margin: 4px 0 6px; padding: 8px 10px; max-height: 50vh; overflow: auto; background: var(--term-bg); color: var(--term-text);
   border-radius: 8px; font: 12px/1.35 ui-monospace, "SF Mono", Menlo, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
 .chat .out.failed { color: var(--bad); }

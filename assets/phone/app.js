@@ -736,11 +736,15 @@ const outHtml = (out) => !out ? "" : `<pre class="out${out.failed ? " failed" : 
 // A step: one line, its output folded under it.
 const step = (it, head, body) => `<details class="step${it.out?.failed || it.failed ? " failed" : ""}" data-id="${esc(it.id)}">
   <summary>${head}</summary>${body || `<p class="quiet small">No output yet.</p>`}</details>`;
-// A chat's items, as the server gives them (`chat_json` in phone.rs).
+// How long a steps line's tools took, once it is a second or more.
+const took = (ms) => ms < 1000 ? "" : ms < 60000 ? `${(ms / 1000).toFixed(1)} s` : `${Math.floor(ms / 60000)} min ${Math.floor(ms % 60000 / 1000)} s`;
+// A chat's rows, as the server gives them (`chat_json` in phone/chat.rs).
 function chatHtml(items) {
   if (!items.length) return `<p class="quiet small">No messages yet.</p>`;
   return items.map((it) => {
     switch (it.kind) {
+      case "steps": return step(it, `${esc(it.text)}${it.running ? ` <code>${esc(it.running)}</code> <span class="sdot blink"></span>` : ""}${
+        it.failed ? ` <span class="del">· ${it.failed} failed</span>` : ""}${took(it.ms) ? ` · ${took(it.ms)}` : ""}`, `<div class="steps">${chatHtml(it.items)}</div>`);
       case "user": return `<div class="msg you">${esc(it.text)}</div>`;
       case "assistant": return `<div class="msg agent doc">${it.html}</div>`;
       case "thinking": return step(it, `<span class="quiet">Thinking</span>`, `<pre class="out">${esc(it.text)}</pre>`);
