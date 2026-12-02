@@ -21,7 +21,7 @@ use crate::{
     ai_work::AgentKind,
     chrome::WaitKey,
     panes::{
-        herdr::{self, AgentInfo, AgentStatus, Herdr, ProcessInfo},
+        herdr::{AgentInfo, AgentStatus, Herdr, ProcessInfo},
         prepare::{self, Step},
         scrollback::parse_ansi,
     },
@@ -43,6 +43,9 @@ const LINE_TRIES: u32 = 6;
 const ID_MAX: usize = 100;
 /// The most letters typed into, or taken back from, a menu's search at once.
 const SEARCH_MAX: usize = 100;
+/// How many lines at the screen's end are the agent's input box and what
+/// is around it.
+const LINE_BOX: usize = 14;
 /// How many rows at the screen's end are read for the agent's input box
 /// and the menu it may show.
 const SCREEN_ROWS: usize = 60;
@@ -494,7 +497,7 @@ impl<P: Pane> Driver<P> {
         };
         let free =
             menu::menu(&rows).is_some_and(|m| m.choices.iter().any(|c| c.kind == ChoiceKind::Free));
-        free || herdr::plan_menu_key(&plain(&rows)).is_some()
+        free || plan_menu_key(&plain(&rows)).is_some()
     }
 
     /// Type `line`, then Enter apart from it: Cursor (2026.11.05, probed)
@@ -544,7 +547,7 @@ impl<P: Pane> Driver<P> {
 
     fn plan_menu_key(&mut self, pane: &str) -> Result<Option<&'static str>, String> {
         let rows = parse_ansi(&self.io.screen(pane, SCREEN_ROWS)?);
-        Ok(herdr::plan_menu_key(&plain(&rows)))
+        Ok(plan_menu_key(&plain(&rows)))
     }
 
     /// The panes with a line not seen taken yet.
@@ -554,12 +557,13 @@ impl<P: Pane> Driver<P> {
 
     /// Look at the lines typed that are due at `now`, pressing Enter again
     /// on one still in its input box. An agent at work or asking took its
-    /// line, and an Enter could answer it; a `paused` one takes it once it
-    /// goes on. The panes whose agent ignored every Enter.
-    pub(crate) fn tick(&mut self, now: Instant, paused: impl Fn(&str) -> bool) -> Vec<String> {
+    /// line, and an Enter could answer it. `taken` says what the caller
+    /// knows took it: a paused agent takes it once it goes on, one the
+    /// caller saw at work took it. The panes whose agent ignored every Enter.
+    pub(crate) fn tick(&mut self, now: Instant, taken: impl Fn(&str) -> bool) -> Vec<String> {
         let mut gave_up = Vec::new();
         for pane in self.watched() {
-            let at_work = paused(&pane)
+            let at_work = taken(&pane)
                 || matches!(
                     self.io.agent(&pane),
                     Ok(Some(AgentInfo {
@@ -600,7 +604,7 @@ impl<P: Pane> Driver<P> {
                 return Check::Taken;
             }
         };
-        if !herdr::line_left_in_box(&screen, &line.text) {
+        if !line_left_in_box(&screen, &line.text) {
             return Check::Taken;
         }
         if line.tries >= LINE_TRIES {
@@ -728,6 +732,46 @@ enum Check {
     Pressed,
     /// It still sits there after every try: the user has to look.
     GaveUp,
+}
+
+/// Whether `line` still sits in the input box at the end of `screen`, as
+/// Cursor leaves one whose Enter it read along with it while busy: long ones
+/// as `[Pasted text #1 +1 lines]` behind its `→`. One the agent just answered
+/// may match too, which costs an Enter on an empty box. A side question's
+/// panel (`/btw`) shows the line too, taken: Enter would close it. So does
+/// the history above an agent's model menu (`/model`): Enter would pick the
+/// model under its arrow.
+fn line_left_in_box(screen: &str, line: &str) -> bool {
+    let rows: Vec<&str> = screen.lines().collect();
+    if crate::chat::btw::panel(&rows).is_some() || crate::chat::model_menu::shows(screen) {
+        return false;
+    }
+    let tail: Vec<&str> = screen.lines().filter(|l| !l.trim().is_empty()).collect();
+    let tail = &tail[tail.len().saturating_sub(LINE_BOX)..];
+    if tail
+        .iter()
+        .any(|l| l.trim_start().starts_with("\u{2192} [Pasted text"))
+    {
+        return true;
+    }
+    let bare = |text: &str| -> String { text.chars().filter(|c| !c.is_whitespace()).collect() };
+    let head: String = bare(line).chars().take(30).collect();
+    !head.is_empty() && bare(&tail.join("")).contains(&head)
+}
+
+/// The key that leaves the plan menu `screen` ends on (`plan_menu`), if it
+/// waits on one: Enter there builds the plan as is, and Cursor's letters
+/// pick too (`b` builds). Cursor draws the same menu under the plans of past
+/// turns, but with the agent's later work below, not just its input box.
+fn plan_menu_key(screen: &str) -> Option<&'static str> {
+    let rows: Vec<&str> = screen.lines().filter(|l| !l.trim().is_empty()).collect();
+    let tail = &rows[rows.len().saturating_sub(LINE_BOX)..];
+    let mut menus = (crate::agents::integrations::ALL.iter()).filter_map(|agent| agent.plan_menu());
+    menus.find_map(|(asks, stay, key)| {
+        let at = tail.iter().rposition(|l| l.contains(stay))?;
+        let mut above = tail[..at].iter().rev().take(4);
+        above.any(|l| l.contains(asks)).then_some(key)
+    })
 }
 
 /// The text of screen `rows`, a line each.
@@ -1053,6 +1097,48 @@ mod tests {
         assert_eq!(choice_keys(None, 1), Some(vec![WaitKey::Digit(1)]));
         assert_eq!(wait_key_name(WaitKey::Esc), "esc");
         assert_eq!(wait_key_name(WaitKey::Digit(2)), "2");
+    }
+
+    #[test]
+    fn a_line_left_in_the_input_box_is_told_from_one_taken() {
+        let stuck = "  Cursor Agent\n\n \u{2584}\u{2584}\n  \u{2192} [Pasted text #1 +1 lines]\n \u{2580}\u{2580}\n  Grok 4.7\n";
+        assert!(line_left_in_box(stuck, "Read it and make the fixes"));
+        let wrapped = " \u{2192} The user approved the fix\n   plan: please read it\n";
+        assert!(line_left_in_box(
+            wrapped,
+            "The user approved the fix plan: please read it"
+        ));
+        let empty = "  1042\n \u{2192} Add a follow-up\n  Grok 4.7\n";
+        assert!(!line_left_in_box(empty, "The user approved the fix plan"));
+        // Scrolled far up it isn't the box any more.
+        let far = format!("/summarize\n{}", "row\n".repeat(LINE_BOX));
+        assert!(!line_left_in_box(&far, "/summarize"));
+        assert!(!line_left_in_box("anything", ""));
+        // Antigravity's side panel says the question: it took it.
+        let side =
+            " ┃ /btw list the numbers\n ┃\n ┃ ⣾  Working... (Enter/Esc to cancel)\n────\n>\n";
+        assert!(!line_left_in_box(side, "/btw list the numbers"));
+        // Over a model menu the line opened, as Antigravity keeps it in its
+        // history: an Enter would pick a model.
+        let menu = "> /model\n  \u{23bf}  Exited /model command\n> /model\nSwitch Model\n  Search: son\n> Claude Sonnet 4.6 (Thinking)\nKeyboard: \u{2191}/\u{2193} Navigate  enter Select  esc Clear search\n";
+        assert!(!line_left_in_box(menu, "/model"));
+        assert!(line_left_in_box("> /model\n", "/model"));
+    }
+
+    #[test]
+    fn a_plan_menu_is_read_only_at_the_end() {
+        let menu = "│ Plan body │\n│ Ready to build? │\n│\n│ → 1. Yes, build locally (b) │\n\
+            │   2. No, propose changes (p or Esc) │\n└──────┘\n ▄▄▄▄\n → Plan, search, build anything\n \
+            ▀▀▀▀\n  Plan (shift+tab to cycle)\n  Auto\n  /tmp/x · main\n";
+        assert_eq!(plan_menu_key(menu), Some("p"));
+        let later: String = (0..20).map(|n| format!("working {n}\n")).collect();
+        assert_eq!(plan_menu_key(&format!("{menu}{later}")), None);
+        assert_eq!(plan_menu_key(" → Plan, search, build anything\n"), None);
+        // Codex 0.171, as it drew it.
+        let codex = "  Implement this plan?\n\n\n› 1. Yes, implement this plan          Switch to Default and start coding\n\
+            \x20 2. Yes, clear context and implement  Start a fresh thread\n\
+            \x20 3. No, stay in Plan mode             Continue planning with the model\n\n  enter select · esc back\n";
+        assert_eq!(plan_menu_key(codex), Some("esc"));
     }
 
     #[test]
