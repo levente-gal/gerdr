@@ -753,7 +753,8 @@ function chatHtml(items) {
         `<pre class="out diff">${it.lines.map(([m, t]) => `<span class="${m === "+" ? "add" : m === "-" ? "del" : ""}">${esc(m + t)}</span>`).join("\n")}${
           it.cut ? `\n<span class="quiet">… ${it.cut} more lines</span>` : ""}</pre>`);
       case "plan": return `<div class="msg plan"><div class="what"><b>Plan</b>${it.path ? ` <code>${esc(it.path)}</code>` : ""}</div><div class="doc">${it.html}</div></div>`;
-      case "subagent": return step(it, `<b>Subagent</b> ${esc(it.title)} <span class="quiet">· ${it.steps} steps</span>`, outHtml(it.out));
+      case "subagent": return step(it, `<b>Subagent</b> ${esc(it.title)} <span class="quiet">· ${it.steps} steps</span>`,
+        `${it.items?.length ? `<div class="steps">${chatHtml(it.items)}</div>` : ""}${outHtml(it.out)}`);
       default: return `<p class="note quiet small">${esc(it.text || "")}</p>`;
     }
   }).join("");

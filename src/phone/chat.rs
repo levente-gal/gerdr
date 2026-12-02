@@ -83,15 +83,19 @@ fn rows_json(items: &[Item], cwd: Option<&Path>, home: Option<&Path>) -> Vec<Val
     let rows = rows::rows(items, &HashSet::new());
     let row = |row: &Row| -> Option<Value> {
         if let Some(item) = row.item(items) {
-            return Some(item_json(item));
+            return Some(item_json(item, cwd, home));
         }
         let steps = row.items(items);
         let s = rows::summary(steps);
         let running = s.running.map(|gist| rows::short_gist(&gist, cwd, home));
+        let id = format!("{}:steps", steps.first()?.id());
+        let items: Vec<Value> = steps
+            .iter()
+            .map(|item| item_json(item, cwd, home))
+            .collect();
         Some(
-            json!({ "kind": "steps", "id": format!("{}:steps", steps.first()?.id()),
-            "text": s.text, "ms": s.ms, "failed": s.failed, "running": running,
-            "items": steps.iter().map(item_json).collect::<Vec<_>>() }),
+            json!({ "kind": "steps", "id": id, "text": s.text, "ms": s.ms,
+            "failed": s.failed, "running": running, "items": items }),
         )
     };
     rows.iter().filter_map(row).collect()
@@ -99,8 +103,8 @@ fn rows_json(items: &[Item], cwd: Option<&Path>, home: Option<&Path>) -> Vec<Val
 
 /// One chat item as the agent page draws it: the agent's words and its
 /// plans as HTML (rendered as a doc is, raw HTML left out), the rest as
-/// text it escapes.
-fn item_json(item: &Item) -> Value {
+/// text it escapes; a subagent with its own rows.
+fn item_json(item: &Item, cwd: Option<&Path>, home: Option<&Path>) -> Value {
     match item {
         Item::User { id, text, .. } => json!({ "kind": "user", "id": id, "text": text }),
         Item::Assistant { id, blocks, .. } => json!({ "kind": "assistant", "id": id,
@@ -148,8 +152,12 @@ fn item_json(item: &Item) -> Value {
             title,
             items,
             output,
-        } => json!({ "kind": "subagent", "id": id,
-            "title": title, "steps": items.len(), "out": out_json(output.as_ref()) }),
+        } => {
+            // Its own items, folded as the chat's, their end only.
+            let own = &items[items.len().saturating_sub(CHAT_ITEMS)..];
+            json!({ "kind": "subagent", "id": id, "title": title, "steps": items.len(),
+                "out": out_json(output.as_ref()), "items": rows_json(own, cwd, home) })
+        }
         Item::Note { id, text } => json!({ "kind": "note", "id": id, "text": text }),
     }
 }
@@ -242,6 +250,42 @@ mod tests {
         assert_eq!(last["id"], "new");
         assert_eq!(last["gist"], "make");
         assert_eq!(last["out"], Value::Null);
+    }
+
+    #[test]
+    fn a_subagents_own_items_nest_under_it_folded_their_end_only() {
+        let mut own: Vec<Item> = (0..CHAT_ITEMS)
+            .map(|n| tool(&format!("s{n}"), "Read", "a.rs", Some(("", false, 0))))
+            .collect();
+        own.insert(0, said("first"));
+        own.push(said("last"));
+        let items = vec![
+            said("u"),
+            Item::Subagent {
+                id: "sub".into(),
+                title: "Look around".into(),
+                items: own.into(),
+                output: Some(ToolOut {
+                    text: "found it".into(),
+                    failed: false,
+                    ms: None,
+                }),
+            },
+        ];
+        let json = chat_json(&items, &[], None, None);
+        let sub = &json[1];
+        assert_eq!(sub["kind"], "subagent");
+        assert_eq!(sub["title"], "Look around");
+        assert_eq!(sub["steps"], CHAT_ITEMS + 2);
+        assert_eq!(sub["out"]["text"], "found it");
+        let rows = sub["items"].as_array().unwrap();
+        assert_eq!(rows.len(), 2, "{rows:#?}");
+        assert_eq!(
+            rows[0]["kind"], "steps",
+            "its first words fall past the cap"
+        );
+        assert_eq!(rows[0]["text"], format!("Read {} files", CHAT_ITEMS - 1));
+        assert_eq!(rows[1]["id"], "last");
     }
 
     #[test]
