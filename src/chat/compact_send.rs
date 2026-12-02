@@ -239,6 +239,15 @@ impl Gerdr {
         if held.phone && self.chat_agent(pane).is_some() {
             let before = self.chats.given_back.remove(pane).unwrap_or_default();
             (self.chats.given_back).insert(pane.to_owned(), merged(&before, &held.words));
+            // The phone may be elsewhere: a note opens the pane, whose read
+            // puts the words back in its box.
+            let note = crate::phone::web_push::Note {
+                title: "Your reply wasn't sent".into(),
+                body: held.words.chars().take(120).collect(),
+                tag: format!("given-back:{pane}"),
+                url: format!("/#/go/{pane}"),
+            };
+            self.push_phone(note, false);
             return "your reply is back on the phone".into();
         }
         match chat_mut(&mut self.workspaces, pane) {
