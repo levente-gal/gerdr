@@ -80,7 +80,8 @@ fn live_what(payload: &Value) -> Option<live::What> {
     let text = |key: &str| payload.get(key).and_then(Value::as_str).map(str::to_owned);
     let call = || text("tool_use_id");
     Some(match payload.get("hook_event_name")?.as_str()? {
-        "sessionStart" => live::What::Session {
+        // A chat it resumes starts no session: the prompt names it too.
+        "sessionStart" | "beforeSubmitPrompt" => live::What::Session {
             kind: "id".into(),
             value: text("conversation_id").or_else(|| text("session_id"))?,
         },
@@ -222,6 +223,9 @@ mod tests {
         let mut stop = cli_fixture("sessionEnd");
         stop["hook_event_name"] = "stop".into();
         assert_eq!(live_what(&stop), Some(live::What::TurnEnd));
+        let mut prompt = cli_fixture("sessionStart");
+        prompt["hook_event_name"] = "beforeSubmitPrompt".into();
+        assert_eq!(live_what(&prompt), what("sessionStart"), "a resumed chat's");
         assert_eq!(what("afterAgentThought"), None);
         assert_eq!(what("beforeShellExecution"), None);
     }
