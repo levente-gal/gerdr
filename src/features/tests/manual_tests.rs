@@ -456,8 +456,12 @@ fn page_search_hides_no_criterion_and_opens_the_one_its_match_is_in() {
     view.marks.found_at = Some(at);
     open_found_card(&mut view);
     // Its card opens, the rest stay as they were; drawn so, it is tinted.
+    let sections: Vec<usize> = (view.page.sections.iter().enumerate())
+        .filter(|(_, s)| matches!(s, chrome::PageSection::Finding(_)))
+        .map(|(k, _)| k)
+        .collect();
     for (i, card) in cards_of(&view).iter().enumerate() {
-        let want = folded[i] && Some(i) != at.card;
+        let want = folded[i] && Some(sections[i]) != at.card;
         assert_eq!(card.collapsed, want, "card {i}");
     }
     let layout = chrome::feature_tab_layout(&view, frame);
