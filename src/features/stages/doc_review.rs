@@ -1086,8 +1086,13 @@ impl Gerdr {
             return self.allow_chat_plan_now(&chat.pane_id, &chat.item_id);
         }
         // A project run's proposals: filed for the team, or a feature.
-        if let DocFile::Proposal(id) = doc.file {
-            return self.approve_run(id);
+        // A retro's or a project run's proposals: filed for the team, or a
+        // feature.
+        if matches!(doc.file, DocFile::Proposal(_) | DocFile::Retro) {
+            if let Some(origin) = self.proposals_origin(&doc.project, &doc.slug, doc.file) {
+                self.approve_proposals(origin);
+            }
+            return;
         }
         if doc.file == DocFile::FixPlan {
             let count = wd.diff.review.comments.len();
@@ -1105,10 +1110,6 @@ impl Gerdr {
         // A plan of conflicts approved: resolved as planned.
         if let DocFile::ConflictPlan(_) = doc.file {
             return self.approve_conflict_plan(&doc.project, &doc.slug, doc.file);
-        }
-        // A retro approved: a new feature.
-        if doc.file == DocFile::Retro {
-            return self.approve_retro(&doc.project, &doc.slug);
         }
         self.approve_doc(&doc.project, &doc.slug, doc.file.stage());
     }
@@ -1247,8 +1248,11 @@ impl Gerdr {
         if let DocFile::ChatPlan(_) = file {
             return;
         }
-        if let DocFile::Proposal(id) = file {
-            return self.send_back_run(id, comments);
+        if matches!(file, DocFile::Proposal(_) | DocFile::Retro) {
+            if let Some(origin) = self.proposals_origin(project, slug, file) {
+                self.send_back_proposals(origin, comments);
+            }
+            return;
         }
         if file == DocFile::FixPlan {
             return self.fix_plan_send_back(project, slug, comments);
@@ -1259,9 +1263,6 @@ impl Gerdr {
         }
         if let DocFile::ConflictPlan(_) = file {
             return self.send_back_conflict_plan(project, slug, file, comments);
-        }
-        if file == DocFile::Retro {
-            return self.send_back_retro(project, slug, comments);
         }
         // One no longer waiting is refused there: the comments stay.
         let waiting = self

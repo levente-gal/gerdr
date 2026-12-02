@@ -29,6 +29,7 @@
 pub mod agents;
 pub mod artifacts;
 pub mod drafts;
+pub mod filing;
 pub mod fix_round;
 pub mod graph;
 pub mod hook;
