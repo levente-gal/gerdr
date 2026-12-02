@@ -2495,6 +2495,11 @@ impl crate::Gerdr {
 
     /// What the worktree diff's views and keys need of the chrome.
     pub(crate) fn worktree_env(&self) -> Env {
+        // Code review's page lays its diff out in its own room: clicks,
+        // keys and scrolls must count rows as it is drawn.
+        if self.diff_shown() == Shown::Inline {
+            return self.inline_env();
+        }
         if !self.repos.is_open()
             && let Some(tab) = self.review_tab()
         {
