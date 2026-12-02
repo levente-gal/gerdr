@@ -32,6 +32,12 @@ pub struct Forgetting {
     /// The project's workspaces, by herdr id, that the restarted server
     /// hasn't brought back yet: what ran in them runs again once it does.
     replay_pending: HashSet<String>,
+    /// Since when each record without a herdr workspace has had no
+    /// workspace open, by id (see `keep`).
+    gone_since: HashMap<String, Instant>,
+    /// The records of the workspaces closed on purpose, to forget once
+    /// they are gone (see `keep`).
+    closing_records: HashSet<String>,
 }
 
 /// What a round of herdr's reports did to the records.
@@ -55,6 +61,17 @@ impl Forgetting {
     /// back with it.
     pub fn server_gone(&mut self) {
         self.closed_workspaces.clear();
+    }
+
+    /// Record `id`'s workspace is closed on purpose: once gone, it doesn't
+    /// come back.
+    pub fn closing(&mut self, id: String) {
+        self.closing_records.insert(id);
+    }
+
+    /// Whether record `id`'s workspace is being closed on purpose.
+    pub fn is_closing(&self, id: &str) -> bool {
+        self.closing_records.contains(id)
     }
 
     /// The server was restarted with `workspaces`: those of `project` it
@@ -208,6 +225,81 @@ impl Forgetting {
             replay: late,
         }
     }
+
+    /// Forget the records of `project` whose workspace closed on purpose
+    /// and is no longer `open` in gerdr, and one without a herdr workspace
+    /// once it has had none open for `FORGET_IDLE` (not while `restoring`);
+    /// a quit app's record keeps its place, without what to start. Whether
+    /// the records changed.
+    pub fn keep(
+        &mut self,
+        mut project: Option<&mut Project>,
+        open: &HashSet<&str>,
+        restoring: bool,
+        now: Instant,
+    ) -> bool {
+        let mut changed = false;
+        let closed: Vec<String> = self
+            .closing_records
+            .extract_if(|id| !open.contains(id.as_str()))
+            .collect();
+        if let Some(p) = project.as_deref_mut()
+            && !closed.is_empty()
+        {
+            p.workspaces.retain(|r| !closed.contains(&r.id));
+            changed = true;
+        }
+        let gone: Vec<String> = project.as_deref().map_or(Vec::new(), |p| {
+            p.workspaces
+                .iter()
+                .filter(|r| r.herdr_id.is_none() && !open.contains(r.id.as_str()))
+                .map(|r| r.id.clone())
+                .collect()
+        });
+        self.gone_since.retain(|id, _| gone.contains(id));
+        for id in gone {
+            let since = *self.gone_since.entry(id.clone()).or_insert(now);
+            if now - since >= FORGET_IDLE && !restoring {
+                self.gone_since.remove(&id);
+                if let Some(p) = project.as_deref_mut() {
+                    match p.workspaces.iter_mut().find(|r| r.id == id) {
+                        // Its app quit: keep the place, not what to start.
+                        Some(r) if r.keeps_place() => {
+                            if !r.tabs.is_empty() || !r.panes.is_empty() {
+                                r.tabs.clear();
+                                r.panes.clear();
+                                changed = true;
+                            }
+                        }
+                        _ => {
+                            p.workspaces.retain(|r| r.id != id);
+                            changed = true;
+                        }
+                    }
+                }
+            }
+        }
+        changed
+    }
+}
+
+/// Let go of the herdr workspaces of `project` that a server started with
+/// `herdr_ids` doesn't have, if it is `complete`: their apps come back
+/// without them. Whether the records changed.
+pub fn started(project: &mut Project, herdr_ids: &[&str], complete: bool) -> bool {
+    let mut changed = false;
+    if !complete {
+        return changed;
+    }
+    for record in &mut project.workspaces {
+        if let Some(id) = &record.herdr_id
+            && herdr_ids.iter().all(|ws| *ws != id.as_str())
+        {
+            record.herdr_id = None;
+            changed = true;
+        }
+    }
+    changed
 }
 
 /// What a round of herdr's reports changes in a pane's saved command.
@@ -633,6 +725,83 @@ mod tests {
         );
         assert_eq!(kept, Kept::default());
         assert_eq!(p, before);
+    }
+
+    #[test]
+    fn a_record_without_a_workspace_goes_after_a_while() {
+        let t0 = Instant::now();
+        let mut p = project(vec![
+            record("g1", None, &[]),
+            record("g2", None, &[]),
+            record("w3", Some("w3"), &[]),
+        ]);
+        let mut f = Forgetting::default();
+        let open = HashSet::from(["g2"]);
+        assert!(!f.keep(Some(&mut p), &open, false, t0));
+        assert!(!f.keep(Some(&mut p), &open, true, secs(t0, 10)));
+        assert!(!f.keep(Some(&mut p), &open, false, secs(t0, 9)));
+        assert_eq!(ids(&p), ["g1", "g2", "w3"]);
+        assert!(f.keep(Some(&mut p), &open, false, secs(t0, 10)));
+        assert_eq!(ids(&p), ["g2", "w3"]);
+    }
+
+    #[test]
+    fn a_quit_cursor_record_keeps_its_place_only() {
+        let t0 = Instant::now();
+        let mut cursor = record("g1", None, &[("w1:p1", "make")]);
+        cursor.kind = Kind::Cursor;
+        cursor.tabs.push(crate::projects::TabRecord {
+            herdr_tab: None,
+            layout: crate::panes::layout::SavedNode::Leaf(crate::panes::layout::SavedLeaf::Zed),
+            label: None,
+            doc: None,
+        });
+        let mut p = project(vec![cursor]);
+        let mut f = Forgetting::default();
+        assert!(!f.keep(Some(&mut p), &none(), false, t0));
+        assert!(f.keep(Some(&mut p), &none(), false, secs(t0, 10)));
+        assert_eq!(ids(&p), ["g1"]);
+        assert!(p.workspaces[0].tabs.is_empty());
+        assert!(p.workspaces[0].panes.is_empty());
+        // Nothing more to lose.
+        assert!(!f.keep(Some(&mut p), &none(), false, secs(t0, 20)));
+        assert!(!f.keep(Some(&mut p), &none(), false, secs(t0, 30)));
+    }
+
+    #[test]
+    fn a_record_closed_on_purpose_goes_once_not_open() {
+        let t0 = Instant::now();
+        let mut p = project(vec![
+            record("w1", Some("w1"), &[]),
+            record("w2", Some("w2"), &[]),
+        ]);
+        let mut f = Forgetting::default();
+        f.closing("w2".into());
+        assert!(f.is_closing("w2"));
+        let open = HashSet::from(["w1", "w2"]);
+        assert!(!f.keep(Some(&mut p), &open, false, t0));
+        assert_eq!(ids(&p), ["w1", "w2"]);
+        // Gone from gerdr: forgotten at once, even while restoring.
+        assert!(f.keep(Some(&mut p), &HashSet::from(["w1"]), true, t0));
+        assert_eq!(ids(&p), ["w1"]);
+        assert!(!f.is_closing("w2"));
+    }
+
+    #[test]
+    fn a_started_server_lets_go_of_what_it_lacks_once_complete() {
+        let mut p = project(vec![
+            record("w1", Some("w1"), &[]),
+            record("g2", Some("w2"), &[]),
+            record("g3", None, &[]),
+        ]);
+        let before = p.clone();
+        assert!(!started(&mut p, &["w1"], false));
+        assert_eq!(p, before);
+        assert!(started(&mut p, &["w1"], true));
+        assert_eq!(p.workspaces[0].herdr_id.as_deref(), Some("w1"));
+        assert_eq!(p.workspaces[1].herdr_id, None);
+        assert_eq!(ids(&p), ["w1", "g2", "g3"]);
+        assert!(!started(&mut p, &["w1"], true));
     }
 
     #[test]

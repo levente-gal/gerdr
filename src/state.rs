@@ -508,12 +508,6 @@ pub struct Session {
     pub last_commands: HashMap<String, panes::control::Remembered>,
     /// The panes being stopped or restarted, by herdr pane id.
     pub pane_jobs: HashMap<String, panes::control::Job>,
-    /// Since when each record without a herdr workspace has had no
-    /// workspace open, by id (see `keep_records`).
-    pub gone_since: HashMap<String, Instant>,
-    /// The records of the workspaces closed on purpose, to forget once
-    /// they are gone (see `keep_records`).
-    pub closing_records: HashSet<String>,
     /// When the shown project's server was restarted and brought its
     /// workspaces back, if it was.
     pub restored_at: Option<Instant>,

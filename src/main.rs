@@ -2087,24 +2087,17 @@ impl Gerdr {
             panes::herdr::Start::Attached => !workspaces.is_empty(),
             panes::herdr::Start::Restored => workspaces.len() >= saved,
         };
-        if complete
-            && let Some(project) = self
-                .project
-                .clone()
-                .and_then(|id| self.projects.project_mut(&id))
+        let herdr_ids: Vec<&str> = workspaces
+            .iter()
+            .map(|ws| ws.workspace_id.as_str())
+            .collect();
+        if let Some(project) = self
+            .project
+            .clone()
+            .and_then(|id| self.projects.project_mut(&id))
+            && projects::records::started(project, &herdr_ids, complete)
         {
-            let mut changed = false;
-            for record in &mut project.workspaces {
-                if let Some(id) = &record.herdr_id
-                    && workspaces.iter().all(|ws| ws.workspace_id != *id)
-                {
-                    record.herdr_id = None;
-                    changed = true;
-                }
-            }
-            if changed {
-                self.projects.save();
-            }
+            self.projects.save();
         }
         if complete
             && let Some(id) = self.project.clone()
@@ -2475,8 +2468,7 @@ impl Gerdr {
 
     /// Remember the shown project's tab layouts once they settled and its
     /// workspaces' order; mirror the herdr workspaces they took on; forget
-    /// a record without one once its workspace has been gone `FORGET_IDLE`,
-    /// and any once its workspace closed on purpose is gone.
+    /// and forget the records `projects::records` says to.
     fn keep_records(&mut self) {
         let Some(project) = self.project.clone() else {
             return;
@@ -2504,47 +2496,10 @@ impl Gerdr {
             .iter()
             .map(|ws| ws.record.as_str())
             .collect();
-        let closed: Vec<String> = self
-            .session
-            .closing_records
-            .extract_if(|id| !open.contains(id.as_str()))
-            .collect();
-        if let Some(p) = self.projects.project_mut(&project)
-            && !closed.is_empty()
-        {
-            p.workspaces.retain(|r| !closed.contains(&r.id));
-            changed = true;
-        }
-        let gone: Vec<String> = self.projects.project(&project).map_or(Vec::new(), |p| {
-            p.workspaces
-                .iter()
-                .filter(|r| r.herdr_id.is_none() && !open.contains(r.id.as_str()))
-                .map(|r| r.id.clone())
-                .collect()
-        });
-        self.session.gone_since.retain(|id, _| gone.contains(id));
-        for id in gone {
-            let since = *self.session.gone_since.entry(id.clone()).or_insert(now);
-            if now - since >= projects::records::FORGET_IDLE && !restoring {
-                self.session.gone_since.remove(&id);
-                if let Some(p) = self.projects.project_mut(&project) {
-                    match p.workspaces.iter_mut().find(|r| r.id == id) {
-                        // Its app quit: keep the place, not what to start.
-                        Some(r) if r.keeps_place() => {
-                            if !r.tabs.is_empty() || !r.panes.is_empty() {
-                                r.tabs.clear();
-                                r.panes.clear();
-                                changed = true;
-                            }
-                        }
-                        _ => {
-                            p.workspaces.retain(|r| r.id != id);
-                            changed = true;
-                        }
-                    }
-                }
-            }
-        }
+        changed |=
+            self.session
+                .records
+                .keep(self.projects.project_mut(&project), &open, restoring, now);
         if changed {
             self.projects.save();
             // Its tabs or workspaces changed, and so may its marks.
@@ -3918,7 +3873,7 @@ impl Gerdr {
     pub fn close_workspace_now(&mut self, idx: usize) {
         if let Some(ws) = self.workspaces.get(idx) {
             // Closed on purpose: once gone, it doesn't come back.
-            self.session.closing_records.insert(ws.record.clone());
+            self.session.records.closing(ws.record.clone());
             let tabs: Vec<_> = ws.tabs.iter().map(Self::closing).collect();
             tabs.into_iter().for_each(|panes| self.close_panes(panes));
             for t in 0..self.workspaces[idx].tabs.len() {
@@ -7599,8 +7554,6 @@ fn new_gerdr(
             tabs_changed: None,
             last_commands: HashMap::new(),
             pane_jobs: HashMap::new(),
-            gone_since: HashMap::new(),
-            closing_records: HashSet::new(),
             records: Default::default(),
             restored_at: None,
         },

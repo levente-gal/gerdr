@@ -280,7 +280,7 @@ impl Gerdr {
             .iter()
             .any(|ws| ws.record == record && ws.tabs.iter().any(|t| !t.is_feature()));
         if new && !kept {
-            self.session.closing_records.insert(record.clone());
+            self.session.records.closing(record.clone());
             self.prune();
             self.forget_workspace(&record);
             self.switch_workspace(before);
@@ -309,10 +309,7 @@ impl Gerdr {
     pub(crate) fn pin_feature_tabs(&mut self) -> bool {
         let mut changed = false;
         for w in 0..self.workspaces.len() {
-            let closing = self
-                .session
-                .closing_records
-                .contains(&self.workspaces[w].record);
+            let closing = self.session.records.is_closing(&self.workspaces[w].record);
             let want = !closing && self.workspace_feature(w).is_some();
             // A file's tab goes with its feature: its page's window too.
             if !want {
