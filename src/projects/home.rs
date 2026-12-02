@@ -69,10 +69,13 @@ fn among(dirs: &[&Path], marked: impl Fn(&Path) -> bool) -> Option<PathBuf> {
 /// again only once its workspaces' folders change or `forget` is called
 /// (the file came or went).
 #[derive(Default)]
-pub struct Shown(Option<(Vec<PathBuf>, Option<(PathBuf, bool)>)>);
+pub struct Shown(Option<(Vec<PathBuf>, Option<HomeFile>)>);
+
+/// A Home folder and whether it holds the shared file.
+type HomeFile = (PathBuf, bool);
 
 impl Shown {
-    pub fn get(&mut self, project: &Project) -> Option<(PathBuf, bool)> {
+    pub fn get(&mut self, project: &Project) -> Option<HomeFile> {
         let dirs: Vec<PathBuf> = project.workspaces.iter().map(|w| w.dir.clone()).collect();
         if let Some((of, home)) = &self.0
             && *of == dirs
