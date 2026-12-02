@@ -49,6 +49,8 @@ pub struct Settings {
     pub live_config_reload: bool,
     /// Which agent fix rounds are offered by its context (`[fixes]`).
     pub fixes: config::FixesSettings,
+    /// How the agent chats behave (`[chat]`).
+    pub chat: config::ChatSettings,
     /// When the config file was last read as written (see
     /// `Gerdr::watch_settings`).
     pub settings_modified: Option<std::time::SystemTime>,

@@ -118,10 +118,17 @@ pub struct ChatView {
     /// How full its agent's context is, in words ("context 84k / 1M"),
     /// where its chat says: left of Compact under the reply box.
     pub context: Option<String>,
+    /// Whether the context is past `[chat] compact_above`: its words warn.
+    pub context_over: bool,
     /// Whether its agent compacts its context on a command of its own
     /// (`chat::commands::compact_line`): Compact under the reply box, left
-    /// of the model's button.
+    /// of the model's button, and Send's ▾.
     pub compact: bool,
+    /// Whether Send compacts first ("Compact and send",
+    /// `chat::compact_send`).
+    pub compact_first: bool,
+    /// A reply waits for the compact: Send takes it back.
+    pub held: bool,
     /// The side questions (`/btw …`) asked in its agent's session, in the
     /// order asked: listed right of the column when there is room, else
     /// behind "Side questions" under the reply box.
@@ -206,6 +213,9 @@ impl PartialEq for ChatView {
             && self.effort == other.effort
             && self.context == other.context
             && self.compact == other.compact
+            && self.context_over == other.context_over
+            && self.compact_first == other.compact_first
+            && self.held == other.held
             && self.sides == other.sides
             && self.card == other.card
             && self.picker == other.picker
@@ -247,7 +257,10 @@ pub enum ChatHit {
     Key(WaitKey),
     /// The reply box.
     Composer,
+    /// Send: says what it does (`ChatView::compact_first`, `held`).
     Send,
+    /// The ▾ right of Send: lists the ways to send.
+    SendMore,
     /// The Attach button, left of Send: opens the file picker.
     Attach,
     /// A file attached to the reply, by its chip's place: takes it off.
@@ -378,6 +391,9 @@ impl ChatLayout {
         }
         if on(self.send) {
             return Some(ChatHit::Send);
+        }
+        if self.send_more_at(pos).is_some() {
+            return Some(ChatHit::SendMore);
         }
         if on(parts.attach) {
             return Some(ChatHit::Attach);
@@ -606,6 +622,11 @@ impl ChatLayout {
         self.parts.effort.filter(|rect| rect.to_f64().contains(pos))
     }
 
+    /// Send's ▾, if `pos` is on it.
+    pub fn send_more_at(&self, pos: Point<f64, Logical>) -> Option<Rect> {
+        (self.parts.send_more).filter(|rect| rect.to_f64().contains(pos))
+    }
+
     /// Compact, if `pos` is on it.
     pub fn compact_at(&self, pos: Point<f64, Logical>) -> Option<Rect> {
         self.parts
@@ -648,7 +669,7 @@ impl ChatLayout {
         out.extend(parts.chips.iter().copied());
         out.extend(parts.modes.iter().map(|(_, r)| *r));
         out.extend(
-            [parts.model, parts.effort, parts.compact, parts.sides]
+            [parts.send_more, parts.model, parts.effort, parts.compact, parts.sides]
                 .into_iter()
                 .flatten(),
         );
@@ -1084,8 +1105,9 @@ struct Parts {
     reply: Rect,
     /// Where the words go in it.
     composer: Rect,
-    /// Send, at the right end of the card's row.
+    /// Send, at the right end of the card's row, and its ▾ right of it.
     send: Rect,
+    send_more: Option<Rect>,
     /// The Attach button, after the model's and the effort's.
     attach: Rect,
     /// The chips of the files attached, in rows over the words.
@@ -1115,6 +1137,18 @@ struct Parts {
 
 /// Compact's label.
 const COMPACT: &str = "Compact";
+/// The gap between Send and its ▾, one split button.
+const SEND_SPLIT: i32 = 1;
+
+/// What Send says: what it does now.
+fn send_label(view: &ChatView) -> &'static str {
+    use crate::chat::compact_send::{COMPACT_AND_SEND, SEND, TAKE_BACK};
+    match (view.held, view.compact_first) {
+        (true, _) => TAKE_BACK,
+        (false, true) => COMPACT_AND_SEND,
+        (false, false) => SEND,
+    }
+}
 /// The side questions' button, and their list's title.
 const SIDES: &str = "Side questions";
 
@@ -1188,8 +1222,13 @@ fn parts(view: &ChatView) -> Parts {
     let reply_bottom = hints.loc.y - PART_GAP;
     let y = reply_bottom - inset - row_button();
     let (left, right) = (x + inset, x + w - inset);
-    let send_w = button_width("Send");
-    let send = rect(right - send_w, y, send_w, row_button());
+    // Send says what it does; its ▾ lists the other way, for an agent that
+    // compacts, but while a reply waits for the compact.
+    let more_w = (view.compact && !view.held).then(row_button);
+    let more_x = right - more_w.map_or(0, |mw| mw + SEND_SPLIT);
+    let send_w = button_width(send_label(view));
+    let send = rect(more_x - send_w, y, send_w, row_button());
+    let send_more = more_w.map(|mw| rect(right - mw, y, mw, row_button()));
     let attach_w = key_width(ATTACH);
     // What fits besides Send and Attach, in the order it goes when the card
     // is narrow: the context first, then the modes from the last, the side
@@ -1209,6 +1248,14 @@ fn parts(view: &ChatView) -> Parts {
     let compact_w = (view.compact.then(|| key_width(COMPACT))).filter(|cw| take(&mut room, *cw));
     let sides_button = !view.sides.is_empty() && sides_w(view).is_none();
     let sides_bw = (sides_button.then(|| key_width(SIDES))).filter(|sw| take(&mut room, *sw));
+    let context_width = |said: &String| width_in(said, Face::Ui, small_font_size()).ceil() as i32;
+    // Past the limit, or with a reply held, the context's words matter
+    // more than the modes: they go before them.
+    let urgent = view.held || view.context_over;
+    let early = (view.context.as_ref())
+        .filter(|_| urgent)
+        .map(context_width)
+        .filter(|cw| take(&mut room, *cw));
     let mut shown_modes = Vec::new();
     if !view.modes.is_empty() {
         let mut track = 2 * MODE_INSET;
@@ -1224,9 +1271,12 @@ fn parts(view: &ChatView) -> Parts {
             room -= track + FIELD_GAP;
         }
     }
-    let context_w = (view.context.as_ref())
-        .map(|said| width_in(said, Face::Ui, small_font_size()).ceil() as i32)
-        .filter(|cw| take(&mut room, *cw));
+    let context_w = early.or_else(|| {
+        (view.context.as_ref())
+            .filter(|_| !urgent)
+            .map(context_width)
+            .filter(|cw| take(&mut room, *cw))
+    });
     // Left to right: the modes, the model, the effort, Attach.
     let (mut mode_track, mut modes, mut lx) = (None, Vec::new(), left);
     if !shown_modes.is_empty() {
@@ -1432,6 +1482,7 @@ fn parts(view: &ChatView) -> Parts {
         answers,
         composer,
         send,
+        send_more,
         attach,
         chips,
         hints,
@@ -3385,25 +3436,33 @@ impl Painter {
             }
         }
         let empty = view.draft.text.trim().is_empty() && view.attached.is_empty();
-        let style = match view.paused || empty {
-            true => ButtonStyle::Off,
-            false => ButtonStyle::Primary,
+        let style = match (view.held, view.paused || empty) {
+            (true, _) => ButtonStyle::Quiet,
+            (false, true) => ButtonStyle::Off,
+            (false, false) => ButtonStyle::Primary,
         };
         let lit = view.hover == Some(ChatHit::Send);
-        self.button(
-            &mut c,
-            "Send",
-            here(parts.send),
-            (lit, false),
-            style,
-            scale,
-            p,
-        );
+        let label = send_label(view);
+        self.button(&mut c, label, here(parts.send), (lit, false), style, scale, p);
+        if let Some(more) = parts.send_more {
+            let lit = view.hover == Some(ChatHit::SendMore);
+            self.button(&mut c, "", here(more), (lit, false), style, scale, p);
+            let ink = match style {
+                ButtonStyle::Primary => p.on_accent,
+                _ => p.muted,
+            };
+            let s = scale as f32;
+            icon_sdf(&mut c, here(more), scale, ink, |x, y| chevron_down(x, y, s));
+        }
         if let (Some(rect), Some(said)) = (parts.context, &view.context) {
             let (cx, cend) = phys(here(rect), scale);
             let b = band(here(rect), scale);
             let size = small_font_size();
-            self.text(&mut c, said, size, cx, cend, b, scale, p.muted);
+            let ink = match view.context_over {
+                true => p.warning,
+                false => p.muted,
+            };
+            self.text(&mut c, said, size, cx, cend, b, scale, ink);
         }
 
         if let Some(slash) = &view.slash {
@@ -3762,7 +3821,7 @@ pub(super) mod tests {
             draft: Line::default(),
             waiting: None,
             suggestion: None,
-            hints: crate::chat::footer(ChatFocus::List, true, false, false, false),
+            hints: crate::chat::footer(ChatFocus::List, true, false, false, false, None),
             earlier: None,
             hover: None,
             running: Vec::new(),
@@ -3775,7 +3834,10 @@ pub(super) mod tests {
             model: None,
             effort: None,
             context: None,
+            context_over: false,
             compact: false,
+            compact_first: false,
+            held: false,
             sides: Vec::new(),
             card: None,
             picker: None,
@@ -4345,7 +4407,10 @@ pub(super) mod tests {
             modes: ["Auto", "Manual", "Edits", "Plan"].map(String::from).into(),
             model: Some("Opus 5.5".into()),
             effort: Some("High".into()),
+            context_over: false,
             compact: true,
+            compact_first: false,
+            held: false,
             context: Some("84k / 1M".into()),
             sides: vec!["Why?".into(), "And then?".into()],
             earlier: Some(false),
@@ -4401,6 +4466,27 @@ pub(super) mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn send_is_split_with_its_other_way_for_an_agent_that_compacts() {
+        let mut v = view();
+        assert!(chat_layout(&v).parts.send_more.is_none());
+        v.compact = true;
+        v.compact_first = true;
+        let layout = chat_layout(&v);
+        let more = layout.parts.send_more.expect("a ▾ right of Send");
+        assert!(layout.send.loc.x + layout.send.size.w < more.loc.x);
+        assert_eq!(layout.hit(middle(more)), Some(ChatHit::SendMore));
+        assert_eq!(layout.hit(middle(layout.send)), Some(ChatHit::Send));
+        assert!(layout.controls().contains(&more));
+        assert_eq!(send_label(&v), "Compact and send");
+        // Wider than Send, for its words.
+        assert!(layout.send.size.w > button_width("Send"));
+        // While a reply waits for the compact: Take back, and no ▾.
+        v.held = true;
+        assert!(chat_layout(&v).parts.send_more.is_none());
+        assert_eq!(send_label(&v), "Take back");
     }
 
     #[test]
@@ -5150,7 +5236,7 @@ pub(super) mod tests {
         };
         assert_eq!(keys(&v), ["J / K", "Space", "Y", "I"]);
         v.focus = ChatFocus::Composer;
-        v.hints = crate::chat::footer(ChatFocus::Composer, true, false, false, false);
+        v.hints = crate::chat::footer(ChatFocus::Composer, true, false, false, false, None);
         assert_eq!(chat_hints(&v)[2], ("Esc", "back"));
         assert!(
             !keys(&v)
@@ -5158,7 +5244,7 @@ pub(super) mod tests {
                 .any(|k| k == crate::ui::text_field::DISCARD_KEY)
         );
         v.draft.text = "half a reply".into();
-        v.hints = crate::chat::footer(ChatFocus::Composer, false, false, false, false);
+        v.hints = crate::chat::footer(ChatFocus::Composer, false, false, false, false, None);
         assert_eq!(chat_hints(&v)[2], ("Esc", "keep draft"));
         assert!(
             keys(&v)

@@ -98,6 +98,12 @@
 //! # 50000.
 //! same_below = 30000
 //!
+//! [chat]
+//! # Tokens in an agent's context from which its chat's Send compacts the
+//! # context first (its Compact and send), and the context words warn. 0
+//! # never does. By default 150000.
+//! compact_above = 100000
+//!
 //! [notifications]
 //! # Desktop notifications: of agents that need you, finished test runs and
 //! # the services' errors. On by default.
@@ -181,6 +187,7 @@ struct Config {
     services: ServicesConfig,
     terminal: TerminalConfig,
     fixes: FixesConfig,
+    chat: ChatConfig,
     notifications: NotificationsConfig,
     skills: SkillsConfig,
     effort: EffortConfig,
@@ -276,6 +283,38 @@ pub fn fixes_from_text(text: &str) -> FixesSettings {
     FixesSettings {
         fresh_above: table.fresh_above.unwrap_or(default.fresh_above),
         same_below: table.same_below.unwrap_or(default.same_below),
+    }
+}
+
+/// The `[chat]` table, as written.
+#[derive(Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+struct ChatConfig {
+    compact_above: Option<u64>,
+}
+
+/// The agent chats' settings, from the `[chat]` table.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ChatSettings {
+    /// Tokens in an agent's context from which its chat's Send compacts
+    /// first (`chat::view`); 0 never.
+    pub compact_above: u64,
+}
+
+impl Default for ChatSettings {
+    fn default() -> Self {
+        Self {
+            compact_above: 150_000,
+        }
+    }
+}
+
+/// The `[chat]` settings `text` describes. What is wrong with them is
+/// `from_text`'s to say.
+pub fn chat_from_text(text: &str) -> ChatSettings {
+    let table = Config::read(text, &mut Vec::new()).chat;
+    ChatSettings {
+        compact_above: (table.compact_above).unwrap_or(ChatSettings::default().compact_above),
     }
 }
 
@@ -750,7 +789,7 @@ pub fn services_from_text(text: &str) -> (Services, Vec<String>) {
 const KEYS_PROBLEM: &str = "[keys] ";
 
 /// The tables the file may have.
-const TABLES: [&str; 15] = [
+const TABLES: [&str; 16] = [
     "keys",
     "apps",
     "ui",
@@ -763,6 +802,7 @@ const TABLES: [&str; 15] = [
     "t3",
     "terminal",
     "fixes",
+    "chat",
     "notifications",
     "skills",
     "effort",
@@ -790,7 +830,7 @@ impl Config {
         // T3 Code is gone: its table from before is read as nothing.
         let _ = take("t3");
         let (terminal, machines, fixes) = (take("terminal"), take("machines"), take("fixes"));
-        let (skills, effort) = (take("skills"), take("effort"));
+        let (skills, effort, chat) = (take("skills"), take("effort"), take("chat"));
         Self {
             keys: table("keys", keys, problems),
             apps: table("apps", apps, problems),
@@ -803,6 +843,7 @@ impl Config {
             services: table("services", services, problems),
             terminal: table("terminal", terminal, problems),
             fixes: table("fixes", fixes, problems),
+            chat: table("chat", chat, problems),
             notifications: table("notifications", notifications, problems),
             skills: table("skills", skills, problems),
             effort: table("effort", effort, problems),
@@ -1011,6 +1052,8 @@ pub struct Settings {
     pub terminal: TerminalSettings,
     /// Which agent fix rounds are offered by its context.
     pub fixes: FixesSettings,
+    /// How the agent chats behave.
+    pub chat: ChatSettings,
     /// Whether and how desktop notifications show.
     pub notifications: Notifications,
     /// The sounds of agents that need the user or finish.
@@ -1048,6 +1091,7 @@ pub fn load() -> Settings {
     problems.extend(service_problems);
     let terminal = terminal_from_text(&text);
     let fixes = fixes_from_text(&text);
+    let chat = chat_from_text(&text);
     let notifications = notifications_from_text(&text);
     let sounds = sounds_from_text(&text);
     let skills = skills_from_text(&text, &mut problems);
@@ -1071,6 +1115,7 @@ pub fn load() -> Settings {
         services,
         terminal,
         fixes,
+        chat,
         notifications,
         sounds,
         skills,
@@ -1355,6 +1400,12 @@ const TEMPLATE: &str = "\
 # # 50000.
 # same_below = 30000
 #
+# [chat]
+# # Tokens in an agent's context from which its chat's Send compacts the
+# # context first (its Compact and send), and the context words warn. 0
+# # never does. By default 150000.
+# compact_above = 100000
+#
 # [notifications]
 # # Desktop notifications: of agents that need you, finished test runs and
 # # the services' errors. On by default.
@@ -1592,6 +1643,7 @@ impl Gerdr {
         // Terminals read it when they start: only new ones change.
         self.settings.live_config_reload = settings.terminal.live_config_reload;
         self.settings.fixes = settings.fixes;
+        self.settings.chat = settings.chat;
         self.arrange();
         settings.problems
     }
@@ -1739,6 +1791,9 @@ mod tests {
         );
         let set = super::fixes_from_text("[fixes]\nfresh_above = 90000\n");
         assert_eq!((set.fresh_above, set.same_below), (90_000, 50_000));
+        assert_eq!(super::chat_from_text(TEMPLATE), super::ChatSettings::default());
+        let chat = super::chat_from_text("[chat]\ncompact_above = 0\n");
+        assert_eq!(chat.compact_above, 0);
         let machines = super::Config::read(&examples, &mut Vec::new()).machines;
         assert_eq!(machines["build-box"], "ana@10.0.0.5".into());
         assert_eq!(machines["ZenBook"].0.len(), 2);

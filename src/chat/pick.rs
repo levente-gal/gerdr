@@ -14,6 +14,9 @@ pub enum What {
     Effort,
     /// The side questions (`/btw …`), each by its place among them.
     Side,
+    /// The ways Send goes, behind its ▾: plain, or compact and send
+    /// (`compact_send`).
+    Send,
 }
 
 /// One such list while it shows.
@@ -47,6 +50,8 @@ pub enum Step {
     },
     /// Show side question `n` (its place among them).
     Side(usize),
+    /// Send the reply: compacting first, or plainly.
+    Send { compact: bool },
 }
 
 impl List {
@@ -97,6 +102,7 @@ impl List {
             What::Model => "Select model",
             What::Effort => "Set effort",
             What::Side => "Side questions",
+            What::Send => "Send how",
         };
         let mut ask = asked(title, &self.query, None);
         if let Some(hint) = self.hint.as_ref().filter(|_| self.query.is_empty()) {
@@ -127,7 +133,7 @@ impl List {
             ask,
             choices,
             arrows: true,
-            search: true,
+            search: self.what != What::Send,
             ..Menu::default()
         }
     }
@@ -168,12 +174,28 @@ impl List {
             What::Model => super::drive::Act::Model(o.id.clone()),
             What::Effort => super::drive::Act::Effort(o.id.clone()),
             What::Side => return o.id.parse().map_or(Step::Stay, Step::Side),
+            What::Send => {
+                return Step::Send {
+                    compact: o.id == "compact",
+                };
+            }
         };
         Step::Pick {
             act,
             name: o.name.clone(),
         }
     }
+}
+
+/// The ways Send goes, as its ▾ lists them.
+pub fn sends() -> Vec<Offer> {
+    use super::compact_send::{COMPACT_AND_SEND, SEND};
+    [("send", SEND), ("compact", COMPACT_AND_SEND)]
+        .map(|(id, name)| Offer {
+            id: id.into(),
+            name: name.into(),
+        })
+        .into()
 }
 
 /// What gerdr types to set an agent's effort to `level`.
@@ -211,6 +233,15 @@ mod tests {
         assert_eq!(l.menu().ask[0].0, "Side questions");
         l.typed("blue");
         assert_eq!(l.press("Enter"), Step::Side(0));
+    }
+
+    #[test]
+    fn the_send_list_picks_a_way_to_send() {
+        let mut l = List::new(What::Send, sends(), Some("compact".into()));
+        assert_eq!(labels(&l), ["Send", "Compact and send (current)"]);
+        assert_eq!(l.press("Enter"), Step::Send { compact: true });
+        l.press("Up");
+        assert_eq!(l.press("Enter"), Step::Send { compact: false });
     }
 
     fn labels(l: &List) -> Vec<String> {

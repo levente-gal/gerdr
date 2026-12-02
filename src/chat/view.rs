@@ -124,6 +124,9 @@ enum ListKey {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ComposerKey {
     Send,
+    /// Send the other way: plain where Send compacts first, else compact
+    /// and send (`compact_send`).
+    SendOther,
     Newline,
     /// Back to the list, the reply kept as a draft.
     Back,
@@ -531,7 +534,13 @@ const COMPOSER_KEYS: &[Binding<bool, ComposerKey>] = &[
         chord: "Enter",
         does: |_| Some(ComposerKey::Send),
         footer: true,
-        f1: "send the reply to the agent",
+        f1: "send the reply to the agent (compacting its context first past [chat] compact_above)",
+    },
+    Binding {
+        chord: "Alt+Enter",
+        does: |_| Some(ComposerKey::SendOther),
+        footer: true,
+        f1: "send the reply the other way: plain, or compact and send",
     },
     Binding {
         chord: "Shift+Enter",
@@ -802,13 +811,16 @@ fn slash_sync(chat: &mut PaneChat, root: Option<&Path>, load: impl FnOnce() -> V
 /// The footer's key hints of a chat whose keys are at `focus` (checklist
 /// K3: from the tables the keys are read with), with the mode key's if its
 /// agent has `modes` and the model key's if it `models`. Esc in the list does nothing, so it has none; Esc in
-/// the reply box says what becomes of the draft.
+/// the reply box says what becomes of the draft. Enter says what Send does
+/// with `compact`: none for an agent that can't compact, else whether it
+/// compacts first; Alt+Enter, the other way, shows only for one that can.
 pub(crate) fn footer(
     focus: ChatFocus,
     draft_empty: bool,
     suggested: bool,
     modes: bool,
     models: bool,
+    compact: Option<bool>,
 ) -> Vec<(String, String)> {
     let fill = draft_empty && suggested;
     let mode = (key_table::hints(MODE_KEYS, &(), |_| "mode".to_owned()).into_iter())
@@ -831,9 +843,14 @@ pub(crate) fn footer(
             .to_owned()
         })),
         ChatFocus::Composer => {
+            let send = |compacts: bool| match compacts {
+                true => "compact and send",
+                false => "send",
+            };
             let hints = key_table::hints(COMPOSER_KEYS, &fill, |k| {
                 match k {
-                    ComposerKey::Send => "send",
+                    ComposerKey::Send => send(compact == Some(true)),
+                    ComposerKey::SendOther => send(compact == Some(false)),
                     ComposerKey::Newline => "new line",
                     ComposerKey::Back if draft_empty => "back",
                     ComposerKey::Back => "keep draft",
@@ -843,13 +860,27 @@ pub(crate) fn footer(
                 .to_owned()
             });
             let discard = |chord: &str| chord == text_field::DISCARD_KEY;
+            let other = |chord: &str| chord == "Alt+Enter";
             (hints.into_iter())
                 .filter(|(chord, _)| !(draft_empty && discard(chord)))
+                .filter(|(chord, _)| compact.is_some() || !other(chord))
                 .map(|(chord, said)| (chord.to_owned(), said))
                 .collect()
         }
     };
     keys.into_iter().chain(mode).collect()
+}
+
+/// `hints` while a reply waits for the compact: Esc takes it back, and
+/// Enter sends nothing till then.
+pub(crate) fn held_footer(hints: Vec<(String, String)>) -> Vec<(String, String)> {
+    (hints.into_iter())
+        .filter(|(chord, _)| chord != "Enter" && chord != "Alt+Enter")
+        .map(|(chord, said)| match chord == "Esc" {
+            true => (chord, "take back".to_owned()),
+            false => (chord, said),
+        })
+        .collect()
 }
 
 /// The footer's key hints of `chat` (K3): its ask card's, or its questions'
@@ -861,6 +892,7 @@ fn chat_footer(
     models: bool,
     efforts: bool,
     compacts: bool,
+    compact_first: bool,
 ) -> Vec<(String, String)> {
     let ask = chat.live.ask.as_ref();
     let questions = ask.filter(|a| !a.questions.is_empty());
@@ -896,13 +928,18 @@ fn chat_footer(
             let sides = (key_table::hints(SIDES_KEYS, &(), |_| "side questions".to_owned()))
                 .into_iter()
                 .filter(|_| chat.items.iter().any(|i| btw::is_side(i.id())));
-            footer(
+            let keys = footer(
                 chat.focus,
                 chat.draft.line().text.is_empty(),
                 chat.suggestion.is_some(),
                 modes,
                 models,
-            )
+                compacts.then_some(compact_first),
+            );
+            (match chat.held {
+                true => held_footer(keys),
+                false => keys,
+            })
             .into_iter()
             .chain(
                 (effort
@@ -943,8 +980,14 @@ fn chat_footer(
 /// What a key of the chat asks of gerdr, once the chat took it.
 #[derive(Clone, Debug, PartialEq)]
 enum ChatDo {
-    /// Send the reply to the agent.
+    /// Send the reply to the agent: compacting first where its context is
+    /// past the limit (`compact_send`), or the other way.
     Send,
+    SendOther,
+    /// Open the list behind Send's ▾: send, or compact and send.
+    SendMenu,
+    /// Take back the reply held for the compact.
+    TakeBack,
     /// Answer the ask on the chat's card.
     Answer(AskReply),
     /// Answer the questions on the chat's card.
@@ -1058,7 +1101,9 @@ fn press_hit(
                 chat.slash = None;
             }
         }
+        ChatHit::Send if view.held => return Some(ChatDo::TakeBack),
         ChatHit::Send => return Some(ChatDo::Send),
+        ChatHit::SendMore => return Some(ChatDo::SendMenu),
         ChatHit::Bottom => return Some(ChatDo::Bottom),
         ChatHit::Pinned(i) => {
             chat.picked = Some(i);
@@ -1129,7 +1174,10 @@ fn composer_key(
     }
     match key_table::press(COMPOSER_KEYS, &fillable(chat), mods, sym) {
         Some(ComposerKey::Send) => return Some(ChatDo::Send),
+        Some(ComposerKey::SendOther) => return Some(ChatDo::SendOther),
         Some(ComposerKey::Newline) => _ = chat.draft.newline(),
+        // A reply held for the compact comes back first.
+        Some(ComposerKey::Back) if chat.held => return Some(ChatDo::TakeBack),
         // Never saved nor thrown away (checklist K2).
         Some(ComposerKey::Back) => chat.focus = ChatFocus::List,
         Some(ComposerKey::Discard) => chat.draft.clear(),
@@ -1720,6 +1768,8 @@ impl Gerdr {
                 btw::main_of(sides, &mut agent.agent_session);
             }
         }
+        self.chats_held_step();
+        self.chats_held_sync();
         let shown: HashSet<String> = (self.workspaces.iter().flat_map(|ws| &ws.tabs))
             .flat_map(|tab| &tab.panes)
             .filter(|p| self.chat_shown(p))
@@ -2176,7 +2226,14 @@ impl Gerdr {
     /// or a press. Lays the chat out for a page's scroll bounds.
     fn chat_do(&mut self, pane_id: &str, act: ChatDo) {
         match act {
-            ChatDo::Send => self.chat_send(pane_id),
+            ChatDo::Send => self.chat_send_as(pane_id, false),
+            ChatDo::SendOther => self.chat_send_as(pane_id, true),
+            ChatDo::SendMenu => self.chat_open_send_list(pane_id),
+            ChatDo::TakeBack => {
+                if self.held_take_back(pane_id, false).is_some() {
+                    self.show_success("Took the reply back; nothing was sent".into());
+                }
+            }
             ChatDo::Answer(reply) => self.chat_answer(pane_id, reply, None),
             ChatDo::Answers(answers) => self.chat_answer(pane_id, AskReply::Allow, Some(answers)),
             ChatDo::Copy(text) => {
@@ -2284,6 +2341,36 @@ impl Gerdr {
         }
     }
 
+    /// Send pane `pane_id`'s reply as its Send does (`other`: the other
+    /// way, as its ▾ offers): compacting first where its context is past
+    /// `[chat] compact_above`, else plainly. Refused while a reply waits
+    /// for the compact.
+    fn chat_send_as(&mut self, pane_id: &str, other: bool) {
+        if self.chats.after_compact.contains_key(pane_id) {
+            return self.show_warning("A reply waits for the compact; Esc takes it back".into());
+        }
+        let compacts = (self.chat_agent(pane_id))
+            .and_then(super::source::kind)
+            .and_then(commands::compact_line)
+            .is_some();
+        let first = self.chat_compact_first(pane_id);
+        match (other, first) {
+            (true, _) if !compacts => {}
+            (false, true) | (true, false) => self.chat_compact_send(pane_id),
+            (false, false) | (true, true) => self.chat_send(pane_id),
+        }
+    }
+
+    /// Open the list behind pane `pane_id`'s Send's ▾: Send, or Compact and
+    /// send, the one Send does now marked.
+    fn chat_open_send_list(&mut self, pane_id: &str) {
+        let now = match self.chat_compact_first(pane_id) {
+            true => "compact",
+            false => "send",
+        };
+        self.chat_show_list(pane_id, pick::List::new(pick::What::Send, pick::sends(), Some(now.into())));
+    }
+
     /// Send the focused chat's reply to its agent, as if typed in its pane,
     /// with the paths of the files attached to it. A reply refused keeps
     /// its draft and its files.
@@ -2339,7 +2426,7 @@ impl Gerdr {
 
     /// What gerdr knows of pane `pane_id`'s agent, for the agent driver's
     /// guard: whether it is paused, and answering a side question.
-    fn chat_facts(&self, pane_id: &str) -> Facts {
+    pub(crate) fn chat_facts(&self, pane_id: &str) -> Facts {
         let sides = self
             .chats
             .sides
@@ -2497,7 +2584,7 @@ impl Gerdr {
     /// Do `act` on pane `pane_id`'s agent through the agent driver, off
     /// this thread (`lines_sender`): Ok once it is on its way. How it went
     /// comes back to `lines_done`; `then` says what a line was for.
-    fn drive(
+    pub(crate) fn drive(
         &mut self,
         pane_id: &str,
         facts: Facts,
@@ -2665,7 +2752,10 @@ impl Gerdr {
             (Act::Model(to) | Act::Effort(to), Err(why)) => {
                 format!("Couldn't switch the agent to {to}: {why}")
             }
-            (Act::Compact, Err(why)) => format!("Couldn't compact: {why}"),
+            (Act::Compact, Err(why)) => match self.held_compact_failed(&pane) {
+                Some(went) => format!("Couldn't compact: {why}; {went}"),
+                None => format!("Couldn't compact: {why}"),
+            },
             (Act::Open(_), Err(why)) => format!("Couldn't open the agent's menu: {why}"),
             (Act::Pick(label), Err(why)) => format!("Couldn't pick {label}: {why}"),
             (Act::Answer(_) | Act::Search { .. }, Err(why)) => {
@@ -3087,6 +3177,13 @@ impl Gerdr {
                 close(self);
                 self.chat_show_side(pane_id, n);
             }
+            pick::Step::Send { compact } => {
+                close(self);
+                match compact {
+                    true => self.chat_compact_send(pane_id),
+                    false => self.chat_send(pane_id),
+                }
+            }
             pick::Step::Pick { act, name } => {
                 let effort = matches!(act, Act::Effort(_));
                 let facts = self.chat_facts(pane_id);
@@ -3296,6 +3393,21 @@ impl Gerdr {
                     .map_or_else(Vec::new, |kind| {
                         mode::offered(kind, self.chats.modes.get(pane_id).map(String::as_str))
                     });
+                // Send compacts first past the limit; while a reply waits
+                // for the compact, the context's place says so.
+                let limit = self.settings.chat.compact_above;
+                let draft = chat.draft.line();
+                let compact_first = super::compact_send::compact_first(
+                    chat.context.as_ref(),
+                    limit,
+                    compact,
+                    &draft.text,
+                );
+                let context = match chat.held {
+                    true => Some(super::compact_send::HELD_SAID.to_owned()),
+                    false => chat.context.map(|c| c.said_over(limit)),
+                };
+                let over = !chat.held && chat.context.is_some_and(|c| c.over(limit));
                 let mut view = ChatView {
                     rect: tab.window_rect(id, rect),
                     label,
@@ -3310,7 +3422,7 @@ impl Gerdr {
                     pin_hid: chat.pin_hid,
                     focus: chat.focus,
                     focused: focused == Some(id),
-                    draft: chat.draft.line(),
+                    draft,
                     // The agent's model menu takes the waiting panel's place.
                     waiting: (chat.picker.is_none())
                         .then(|| self.chats.waiting.get(pane_id).cloned())
@@ -3322,6 +3434,7 @@ impl Gerdr {
                         model.is_some(),
                         effort.is_some(),
                         compact,
+                        compact_first,
                     ),
                     slash: (chat.slash.as_ref())
                         .filter(|slash| slash.open())
@@ -3344,8 +3457,11 @@ impl Gerdr {
                     mode: self.chats.modes.get(pane_id).cloned(),
                     model,
                     effort,
-                    context: chat.context.map(|c| c.said()),
+                    context,
+                    context_over: over,
                     compact,
+                    compact_first,
+                    held: chat.held,
                     sides: (self.chats.sides.get(pane_id).into_iter().flatten())
                         .map(|side| side.question.clone())
                         .collect(),
@@ -3438,6 +3554,21 @@ impl Gerdr {
         if let Some(rect) = layout.sides_at(pos) {
             let tip = "List the side questions asked in this session";
             return Some(crate::ui::tooltip::Tooltip::new(tip, rect).key(SIDES_KEYS[0].chord));
+        }
+        if view.compact && layout.send.to_f64().contains(pos) {
+            let (tip, key) = match (view.held, view.compact_first) {
+                (true, _) => ("Take the reply back; nothing was sent", "Esc"),
+                (false, true) => ("Have the agent compact its context, then send this reply", "Enter"),
+                (false, false) => ("Send this reply", "Enter"),
+            };
+            return Some(crate::ui::tooltip::Tooltip::new(tip, layout.send).key(key));
+        }
+        if let Some(rect) = layout.send_more_at(pos) {
+            let tip = match view.compact_first {
+                true => "Send without compacting",
+                false => "Compact the agent's context first, then send",
+            };
+            return Some(crate::ui::tooltip::Tooltip::new(tip, rect).key("Alt+Enter"));
         }
         let button = layout.bottom_button()?;
         (button.to_f64().contains(pos))
@@ -4240,7 +4371,7 @@ mod tests {
     }
 
     fn footer_of(chat: &PaneChat) -> Vec<(String, String)> {
-        chat_footer(chat, false, false, false, false)
+        chat_footer(chat, false, false, false, false, false)
     }
 
     #[test]
@@ -4335,7 +4466,7 @@ mod tests {
         assert_eq!(chat.draft, "kept");
         // Left and Right only where they change its effort.
         assert_eq!(press(&mut chat, "Left", '\0'), None);
-        let hinted = |chat: &PaneChat| chat_footer(chat, true, true, true, true);
+        let hinted = |chat: &PaneChat| chat_footer(chat, true, true, true, true, false);
         assert!(!hinted(&chat).iter().any(|(_, said)| said == "effort"));
         assert!(!hinted(&chat).iter().any(|(_, said)| said == "send"));
         chat.picker = Some(Arc::new(Menu {
@@ -4367,7 +4498,7 @@ mod tests {
         assert_eq!(chat.draft, "/co");
         // Hinted only where the agent has modes.
         let has = |modes| {
-            footer(ChatFocus::List, true, false, modes, false)
+            footer(ChatFocus::List, true, false, modes, false, None)
                 .iter()
                 .any(|(k, _)| k == "Shift+Tab")
         };
@@ -4397,7 +4528,7 @@ mod tests {
         assert_eq!(chat.draft, "hi");
         // Hinted only where gerdr can switch the agent's model.
         let has = |models| {
-            (footer(ChatFocus::List, true, false, false, models).iter())
+            (footer(ChatFocus::List, true, false, false, models, None).iter())
                 .any(|(k, said)| k == "Alt+Shift+A" && said == "model")
         };
         assert!(has(true) && !has(false));
@@ -4427,7 +4558,7 @@ mod tests {
         assert_eq!(chat.draft, "hi");
         // Hinted only where gerdr can switch the agent's effort.
         let has = |chat: &PaneChat, efforts| {
-            (chat_footer(chat, false, false, efforts, false).iter())
+            (chat_footer(chat, false, false, efforts, false, false).iter())
                 .any(|(k, said)| k == "Alt+Shift+E" && said == "effort")
         };
         assert!(has(&chat, true) && !has(&chat, false));
@@ -4458,7 +4589,7 @@ mod tests {
         assert_eq!(chat.draft, "hi");
         // Hinted only for an agent that compacts.
         let has = |chat: &PaneChat, compacts| {
-            (chat_footer(chat, false, false, false, compacts).iter())
+            (chat_footer(chat, false, false, false, compacts, false).iter())
                 .any(|(k, said)| k == "Alt+Shift+C" && said == "compact")
         };
         assert!(has(&chat, true) && !has(&chat, false));
@@ -4480,6 +4611,46 @@ mod tests {
     }
 
     #[test]
+    fn alt_enter_sends_the_other_way_and_esc_takes_a_held_reply_back() {
+        let mut chat = with_items(vec![user("u1", "one")]);
+        chat.focus = ChatFocus::Composer;
+        chat.draft.set("hi");
+        assert_eq!(press(&mut chat, "Enter", '\r'), Some(ChatDo::Send));
+        assert_eq!(press(&mut chat, "Alt+Enter", '\r'), Some(ChatDo::SendOther));
+        // A reply held for the compact: Esc takes it back, the box keeps the keys.
+        chat.held = true;
+        let held = chat_footer(&chat, false, false, false, true, false);
+        assert!(held.contains(&("Esc".into(), "take back".into())));
+        assert!(!held.iter().any(|(k, _)| k == "Enter" || k == "Alt+Enter"));
+        assert_eq!(press(&mut chat, "Esc", '\u{1b}'), Some(ChatDo::TakeBack));
+        assert_eq!((&*chat.draft, chat.focus), ("hi", ChatFocus::Composer));
+        chat.held = false;
+        assert_eq!(press(&mut chat, "Esc", '\u{1b}'), None);
+        assert_eq!(chat.focus, ChatFocus::List);
+        // Each hinted with what it does; Alt+Enter only for an agent that compacts.
+        chat.focus = ChatFocus::Composer;
+        let hints = |compacts, first| chat_footer(&chat, false, false, false, compacts, first);
+        let has = |hints: &[(String, String)], key: &str, said: &str| {
+            hints.iter().any(|(k, s)| k == key && s == said)
+        };
+        assert!(has(&hints(true, true), "Enter", "compact and send"));
+        assert!(has(&hints(true, true), "Alt+Enter", "send"));
+        assert!(has(&hints(true, false), "Enter", "send"));
+        assert!(has(&hints(true, false), "Alt+Enter", "compact and send"));
+        assert!(!hints(false, false).iter().any(|(k, _)| k == "Alt+Enter"));
+        let others: Vec<&str> = (LIST_KEYS.iter().map(|b| b.chord))
+            .chain(SLASH_KEYS.iter().map(|b| b.chord))
+            .chain(ASK_KEYS.iter().map(|b| b.chord))
+            .chain(MODE_KEYS.iter().map(|b| b.chord))
+            .chain(MODEL_KEYS.iter().map(|b| b.chord))
+            .chain(EFFORT_KEYS.iter().map(|b| b.chord))
+            .chain(COMPACT_KEYS.iter().map(|b| b.chord))
+            .chain(ATTACH_KEYS.iter().map(|b| b.chord))
+            .collect();
+        assert!(!others.contains(&"Alt+Enter"));
+    }
+
+    #[test]
     fn gerdrs_list_has_the_keys_and_the_footer_of_an_agents_menu() {
         let mut chat = with_items(vec![user("u1", "one")]);
         let list = pick::List::new(pick::What::Effort, pick::levels(&["low", "high"]), None);
@@ -4494,7 +4665,7 @@ mod tests {
             Some(ChatDo::MenuText("h".into()))
         );
         assert!(
-            chat_footer(&chat, false, true, true, false)
+            chat_footer(&chat, false, true, true, false, false)
                 .iter()
                 .any(|(_, said)| said == "pick")
         );
@@ -4569,7 +4740,7 @@ mod tests {
     #[test]
     fn ctrl_shift_o_reviews_the_picked_plan_or_the_one_waited_on() {
         let review = |chat: &PaneChat| {
-            (chat_footer(chat, false, false, false, false).iter())
+            (chat_footer(chat, false, false, false, false, false).iter())
                 .any(|(k, said)| k == "Ctrl+Shift+O" && said == "review plan")
         };
         let plan = |id: &str| crate::chat::parse::plan_item(id.into(), None, "# Plan\n");
@@ -4789,7 +4960,7 @@ mod tests {
         // While the card has the keys, the list's hints lose its keys.
         let mut chat = with_items(Vec::new());
         chat.live.ask = Some(ask);
-        let hints = chat_footer(&chat, false, false, false, false);
+        let hints = chat_footer(&chat, false, false, false, false, false);
         assert!(hints.iter().all(|(k, s)| k != "Space" || s != "fold"));
         assert!(hints.iter().any(|(k, _)| k == "Y"));
     }

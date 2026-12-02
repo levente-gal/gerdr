@@ -95,6 +95,8 @@ _Avoid_: tracking issue, epic.
 _Avoid_: git helper, git wrapper.
 
 **Agent driver**: the one module that acts on an agent's pane (`chat::drive`): types a line, switches its mode, picks its model or effort, compacts it, opens its own menu and answers what it waits on. One guard runs before every action: the agent in front, not its shell; not paused (when the caller knows); not waiting on an answer, but for an action that answers it. The desktop chat and the phone both act through it, each with its own pane I/O. See ADR 0010.
+
+**Held reply**: a reply waiting for its agent's compact ("Compact and send"): gerdr holds it, one per pane, and sends it once the agent worked through the compact and is idle again, or gives it back to the side that wrote it. Owned by `chat::compact_send`.
 _Avoid_: agent client, agent controller.
 
 **Reach**: what a git command does, as its caller names it to the git runner: a read (asks only, takes no lock), local (writes here) or network (talks to a remote). It sets the time limit and whether the command takes the repository's turn.
