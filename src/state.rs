@@ -387,15 +387,8 @@ pub struct Life {
     /// A project just made from a shared file, by id, and the home folder
     /// holding the file: its workspaces open once it is shown.
     pub open_shared: Option<(String, std::path::PathBuf)>,
-    /// The shown project's workspace folders, its home and whether that
-    /// holds a shared file, as last asked (see `Gerdr::sides_home`).
-    pub sides_home: projects::home::Shown,
-    /// When the shown project's shared file was last set against it.
-    pub shared_watch: Option<projects::shared_sync::Watch>,
-    /// What of the shown project differs from its shared file.
-    pub shared_marks: Vec<projects::shared_sync::SharedMark>,
-    /// The items already marked, so a toast tells only new ones.
-    pub shared_told: std::collections::BTreeSet<String>,
+    /// The shown project's sync with its shared file.
+    pub shared: projects::shared_sync::SharedSync,
     /// The Clone tab at work (see `Gerdr::clone_missing_repos`).
     pub shared_clones: Option<projects::shared_clone::Cloning>,
     /// A new project's home repository being cloned.

@@ -242,6 +242,8 @@ impl Gerdr {
         r.side = Some(side);
         self.projects.save();
         self.prune();
+        // Not left to the reorder: moving the last one changes no order.
+        self.refresh_shared_marks();
     }
 
     /// Whether workspace `w` was folded or unfolded by hand: this run, else

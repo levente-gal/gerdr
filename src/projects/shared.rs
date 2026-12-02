@@ -282,30 +282,19 @@ pub fn export(project: &Project, home: &Path, look: &Look) -> Export {
             }
         });
     }
-    let features = home.join(crate::feature::layout::FEATURES_DIR);
     for ws in &project.workspaces {
         let name = if ws.label.is_empty() {
             ws.dir.display().to_string()
         } else {
             ws.label.clone()
         };
-        if is_side(ws, Some(home)) {
-            out.left_out.push(format!("{name}: a side"));
-            continue;
-        }
-        let Some(rel) = relative(&ws.dir, home) else {
-            out.left_out
-                .push(format!("{name}: outside the home folder"));
-            continue;
+        let rel = match item_dir(ws, home) {
+            Ok(rel) => rel,
+            Err(why) => {
+                out.left_out.push(format!("{name}: {why}"));
+                continue;
+            }
         };
-        if ws.dir.starts_with(&features) {
-            out.left_out.push(format!("{name}: a feature's"));
-            continue;
-        }
-        if ws.kind == Kind::Cursor {
-            out.left_out.push(format!("{name}: the Cursor app"));
-            continue;
-        }
         if rel != Path::new(".")
             && (look.repo)(&ws.dir)
             && !out.shared.repos.iter().any(|r| r.folder == rel)
@@ -643,6 +632,26 @@ fn same_file(a: &Path, b: &Path) -> bool {
 pub fn is_side(ws: &WorkspaceRecord, home: Option<&Path>) -> bool {
     let beside = |home: &Path| ws.kind == Kind::Cursor || !ws.dir.starts_with(home);
     (ws.side).unwrap_or_else(|| home.is_some_and(beside))
+}
+
+/// The folder of workspace `ws` relative to `home` when it is an item of
+/// the shared file; else why not. The one rule for export, marks and Take:
+/// sides, folders outside the home, features' and the Cursor app aren't.
+pub fn item_dir(ws: &WorkspaceRecord, home: &Path) -> Result<PathBuf, &'static str> {
+    if is_side(ws, Some(home)) {
+        return Err("a side");
+    }
+    let rel = relative(&ws.dir, home).ok_or("outside the home folder")?;
+    if ws
+        .dir
+        .starts_with(home.join(crate::feature::layout::FEATURES_DIR))
+    {
+        return Err("a feature's");
+    }
+    if ws.kind == Kind::Cursor {
+        return Err("the Cursor app");
+    }
+    Ok(rel)
 }
 
 /// What writing a shared file did: the project's name, the file, and how

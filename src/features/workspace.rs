@@ -404,12 +404,12 @@ impl Gerdr {
     /// goes (`watch_shared_file`), or `forget_sides_home` was called.
     pub(crate) fn shown_home(&mut self) -> Option<(PathBuf, bool)> {
         let project = self.projects.project(self.project.as_deref()?)?;
-        self.life.sides_home.get(project)
+        self.life.shared.home.get(project)
     }
 
     /// Ask again whether the shown project's home holds a shared file.
     pub(crate) fn forget_sides_home(&mut self) {
-        self.life.sides_home.forget();
+        self.life.shared.home.forget();
     }
 
     /// Put the workspaces in their groups' order (see `groups`), each in
