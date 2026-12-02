@@ -28,6 +28,7 @@ use super::{
     ChatFocus, Event, Item, PaneChat, Reading,
     btw::{self, Follow, Side, SideState},
     commands::{self, Command, Slash},
+    drive::{Act, Driver, Facts},
     files,
     live::{Answers, AskReply, PendingAsk, Question},
     menu::{self, ChoiceKind, Menu},
@@ -1446,10 +1447,9 @@ fn blocks_as(blocks: &[DocBlock], words: &dyn Fn(&Styled) -> String) -> String {
     blocks.iter().map(block).collect::<Vec<_>>().join("\n\n")
 }
 
-/// Whether a line typed into a pane, where herdr says `info` runs, goes to
-/// its agent: with its shell in front, it would run as a command. The
-/// phone asks it too (`phone::agent_input`).
-pub(crate) fn agent_in_front(info: &Result<ProcessInfo, String>) -> Result<(), String> {
+/// Whether a key pressed in a pane, where herdr says `info` runs, goes to
+/// its agent: with its shell in front, it would run as a command.
+fn agent_in_front(info: &Result<ProcessInfo, String>) -> Result<(), String> {
     match prepare::step(info) {
         Step::Busy => Ok(()),
         Step::Drop => Err(match info {
@@ -2391,10 +2391,11 @@ impl Gerdr {
             .get(pane_id)
             .map(Vec::as_slice)
             .unwrap_or_default();
-        if (sides.iter()).any(|side| side.state == SideState::Answering) {
-            return Err("its agent is still answering a side question".into());
-        }
-        self.send_to_agent(pane_id, line)
+        let facts = Facts {
+            paused: Some(self.pane_paused(pane_id)),
+            aside: Some((sides.iter()).any(|side| side.state == SideState::Answering)),
+        };
+        self.type_with(pane_id, line, LineFor::Chat, facts)
     }
 
     /// The side question `line` asks pane `pane_id`'s agent, if it is one
@@ -2515,46 +2516,83 @@ impl Gerdr {
             .collect()
     }
 
-    /// Type `line` into herdr pane `pane_id`, then Enter, if its agent is in
-    /// front: never into its shell, where it would run as a command.
-    fn send_to_agent(&mut self, pane_id: &str, line: &str) -> Result<(), String> {
-        if self.pane_paused(pane_id) {
-            return Err("the agent is paused; resume it first".into());
-        }
-        let herdr = (self.session.herdr.as_mut()).ok_or("herdr isn't connected")?;
-        agent_in_front(&herdr.process_info(pane_id))?;
-        self.type_to_agent(pane_id, line, LineFor::Chat)
-    }
-
     /// Type `line` into the agent CLI in herdr pane `pane_id`, then Enter,
-    /// off this thread (`lines_sender`): Ok once it is on its way. A failure
-    /// comes later, as an error said for `then`. Look first that an agent is
-    /// in front: in a shell the line would run as a command.
+    /// off this thread (`lines_sender`): Ok once it is on its way. A failure,
+    /// the agent driver's guard refusing it too, comes later, as an error
+    /// said for `then`.
     pub(crate) fn type_to_agent(
         &mut self,
         pane_id: &str,
         line: &str,
         then: LineFor,
     ) -> Result<(), String> {
+        self.type_with(pane_id, line, then, Facts::default())
+    }
+
+    /// `type_to_agent`, with what gerdr knows of the agent for the guard.
+    fn type_with(
+        &mut self,
+        pane_id: &str,
+        line: &str,
+        then: LineFor,
+        facts: Facts,
+    ) -> Result<(), String> {
         let herdr = (self.session.herdr.as_ref()).ok_or("herdr isn't connected")?;
         let socket = herdr.socket().to_path_buf();
         let lines = self
             .lines_sender()
             .ok_or("gerdr couldn't start typing to agents")?;
-        (lines.send((socket, pane_id.to_owned(), line.to_owned(), then)))
-            .map_err(|_| "gerdr stopped typing to agents".to_owned())
+        let job = LineJob::Line {
+            socket,
+            pane: pane_id.to_owned(),
+            line: line.to_owned(),
+            facts,
+            then,
+        };
+        (lines.send(job)).map_err(|_| "gerdr stopped typing to agents".to_owned())
+    }
+
+    /// Have the agent driver look at the lines it typed that agents haven't
+    /// taken yet (`Driver::tick`): one left in its input box gets its Enter
+    /// again. A paused agent takes the line once it goes on.
+    pub(crate) fn agent_lines_tick(&mut self) {
+        if self.chat_jobs.lines_watched.is_empty() {
+            return;
+        }
+        let paused = (self.chat_jobs.lines_watched.iter())
+            .filter(|pane| self.pane_paused(pane))
+            .cloned()
+            .collect();
+        if let Some(lines) = self.chat_jobs.lines_tx.as_ref() {
+            // A worker gone said why when it went.
+            let _ = lines.send(LineJob::Tick { paused });
+        }
+    }
+
+    /// Pane `pane`'s agent never took the line typed to it: the user's to see.
+    fn line_ignored(&mut self, pane: &str) {
+        tracing::warn!("pane {pane} never took the line typed to it");
+        let place = (self.herdr_pane_place(pane))
+            .and_then(|(w, _)| self.workspaces.get(w))
+            .map_or_else(
+                || "a tab".to_owned(),
+                |ws| format!("\u{201c}{}\u{201d}", ws.name),
+            );
+        self.show_warning(format!(
+            "An agent in {place} didn't take the line typed to it: press Enter in its tab"
+        ));
     }
 
     /// Where lines for agents are typed, set up the first time: off this
     /// thread, as leaving a plan menu and waiting to press Enter would hold
-    /// up the compositor (`Herdr::send_agent_line`). One thread for every
-    /// pane keeps the lines to each in order.
+    /// up the compositor. One thread, with one agent driver, for every pane
+    /// keeps the lines to each in order.
     fn lines_sender(&mut self) -> Option<std::sync::mpsc::Sender<LineJob>> {
         if self.chat_jobs.lines_tx.is_none() {
             let (done_tx, done_rx) = channel::channel();
             let inserted = self.loop_handle.insert_source(done_rx, |event, _, state| {
-                if let channel::Event::Msg((pane_id, line, then, sent)) = event {
-                    state.line_typed(pane_id, line, then, sent);
+                if let channel::Event::Msg(done) = event {
+                    state.lines_done(done);
                 }
             });
             if let Err(err) = inserted {
@@ -2564,10 +2602,47 @@ impl Gerdr {
             let (tx, rx) = std::sync::mpsc::channel::<LineJob>();
             let spawned =
                 (std::thread::Builder::new().name("agent lines".into())).spawn(move || {
-                    for (socket, pane, line, then) in rx {
-                        let sent = Herdr::on_socket(socket).send_agent_line(&pane, &line);
+                    let mut driver: Option<(PathBuf, Driver<Herdr>)> = None;
+                    for job in rx {
+                        let done = match job {
+                            LineJob::Line {
+                                socket,
+                                pane,
+                                line,
+                                facts,
+                                then,
+                            } => {
+                                if driver.as_ref().is_none_or(|(on, _)| *on != socket) {
+                                    let herdr = Herdr::on_socket(socket.clone());
+                                    driver = Some((socket, Driver::new(herdr)));
+                                }
+                                let Some((_, driver)) = driver.as_mut() else {
+                                    continue;
+                                };
+                                let act = Act::Line(line.clone());
+                                let sent = driver.act(&pane, facts, act).map(drop);
+                                let sent = sent.map_err(|refusal| refusal.said);
+                                let watched = driver.watched();
+                                LinesDone::Typed {
+                                    pane,
+                                    line,
+                                    then,
+                                    sent,
+                                    watched,
+                                }
+                            }
+                            LineJob::Tick { paused } => {
+                                let Some((_, driver)) = driver.as_mut() else {
+                                    continue;
+                                };
+                                let now = Instant::now();
+                                let gave_up = driver.tick(now, |pane| paused.contains(pane));
+                                let watched = driver.watched();
+                                LinesDone::Ticked { gave_up, watched }
+                            }
+                        };
                         // No loop to hear it: gerdr is stopping.
-                        if done_tx.send((pane, line, then, sent)).is_err() {
+                        if done_tx.send(done).is_err() {
                             return;
                         }
                     }
@@ -2581,8 +2656,30 @@ impl Gerdr {
         self.chat_jobs.lines_tx.clone()
     }
 
+    /// What the agent lines' thread did.
+    fn lines_done(&mut self, done: LinesDone) {
+        match done {
+            LinesDone::Typed {
+                pane,
+                line,
+                then,
+                sent,
+                watched,
+            } => {
+                self.chat_jobs.lines_watched = watched.into_iter().collect();
+                self.line_typed(pane, line, then, sent);
+            }
+            LinesDone::Ticked { gave_up, watched } => {
+                self.chat_jobs.lines_watched = watched.into_iter().collect();
+                for pane in gave_up {
+                    self.line_ignored(&pane);
+                }
+            }
+        }
+    }
+
     /// Line `line`, typed to pane `pane_id`'s agent off this thread, as it
-    /// went: one typed is looked at for whether the agent took it.
+    /// went.
     fn line_typed(
         &mut self,
         pane_id: String,
@@ -2594,9 +2691,6 @@ impl Gerdr {
             .then(|| self.side_asked(&pane_id, &line))
             .flatten();
         let Err(why) = sent else {
-            if let Some(herdr) = self.session.herdr.as_mut() {
-                herdr.watch_line(&pane_id, &line);
-            }
             if let LineFor::Said {
                 log,
                 done,
@@ -2997,7 +3091,8 @@ impl Gerdr {
         if chat_mut(&mut self.workspaces, pane_id).is_some_and(|chat| chat.picker.is_some()) {
             return;
         }
-        let sent = (self.mode_key_goes(pane_id)).and_then(|()| self.send_to_agent(pane_id, line));
+        let sent = (self.mode_key_goes(pane_id))
+            .and_then(|()| self.type_to_agent(pane_id, line, LineFor::Chat));
         if let Err(why) = sent {
             tracing::warn!("opening the menu of the agent in pane {pane_id}: {why}");
             return self.show_error(format!("Couldn't open the agent's menu: {why}"));
@@ -3068,8 +3163,8 @@ impl Gerdr {
                 let what = chat_mut(&mut self.workspaces, pane_id)
                     .and_then(|c| c.list.as_ref())
                     .map(|l| l.what);
-                let sent =
-                    (self.mode_key_goes(pane_id)).and_then(|()| self.send_to_agent(pane_id, &line));
+                let sent = (self.mode_key_goes(pane_id))
+                    .and_then(|()| self.type_to_agent(pane_id, &line, LineFor::Chat));
                 if let Err(why) = sent {
                     tracing::warn!("typing {line} to the agent in pane {pane_id}: {why}");
                     return self.show_error(format!("Couldn't switch the agent to {name}: {why}"));
@@ -3889,8 +3984,37 @@ pub(crate) enum LineFor {
     },
 }
 
-/// A line to type: the herdr socket, the pane, the line, and what it is for.
-pub(crate) type LineJob = (PathBuf, String, String, LineFor);
+/// What the agent lines' thread is asked (`Gerdr::lines_sender`).
+pub(crate) enum LineJob {
+    /// Type `line` to pane `pane`'s agent, on the herdr server at `socket`,
+    /// for `then`.
+    Line {
+        socket: PathBuf,
+        pane: String,
+        line: String,
+        facts: Facts,
+        then: LineFor,
+    },
+    /// Look at the lines typed that agents haven't taken yet; the `paused`
+    /// panes' agents take theirs once they go on.
+    Tick { paused: HashSet<String> },
+}
+
+/// What the agent lines' thread did, with the panes whose line it still
+/// looks at (`Driver::watched`).
+enum LinesDone {
+    Typed {
+        pane: String,
+        line: String,
+        then: LineFor,
+        sent: Result<(), String>,
+        watched: Vec<String>,
+    },
+    Ticked {
+        gave_up: Vec<String>,
+        watched: Vec<String>,
+    },
+}
 
 /// What a chat is called: its agent, its title, then its folder (cut first
 /// when narrow); herdr named no chat when it was found by folder and time:

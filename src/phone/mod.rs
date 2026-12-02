@@ -20,8 +20,9 @@ use std::{
     io::{BufRead, BufReader, Read, Write},
     net::{TcpListener, TcpStream},
     os::unix::net::UnixStream,
-    path::Path,
-    time::Duration,
+    path::{Path, PathBuf},
+    sync::{LazyLock, Mutex, Once, PoisonError},
+    time::{Duration, Instant},
 };
 
 use resvg::{tiny_skia, usvg};
@@ -31,7 +32,11 @@ use crate::{
     agents::integrations::{self, ModelSwitch},
     ai_work::AgentKind,
     ai_work::panel::chat_and_screen,
-    chat::{DiffSide, Item, Source, ToolOut, mode, model, model_menu},
+    chat::{
+        DiffSide, Item, Source, ToolOut,
+        drive::{Act, Done, Driver, Facts, Refusal},
+        mode, model, model_menu,
+    },
     feature::{Feature, Stage, Status, layout, setup, store},
     features::stages::agents::{self, Gate},
     features::workspace::feature_on,
@@ -658,6 +663,41 @@ const MENU_ROWS: usize = 60;
 /// The most letters typed into a model menu's search at once.
 const SEARCH_MAX: usize = 100;
 
+/// The agent driver of each herdr session, shared by the requests: each
+/// holds the lines it typed until their agent takes them.
+static DRIVERS: LazyLock<Mutex<HashMap<PathBuf, Driver<Herdr>>>> = LazyLock::new(Mutex::default);
+
+/// How often the drivers look at the lines they typed.
+const LINES_TICK: Duration = Duration::from_secs(1);
+
+/// Do `act` on the agent in pane `pane` of the herdr session at `socket`,
+/// through its agent driver. The phone can't tell whether gerdr paused the
+/// agent or follows a side question of it.
+fn drive(socket: PathBuf, pane: &str, act: Act) -> Result<Done, Refusal> {
+    static TICKER: Once = Once::new();
+    TICKER.call_once(|| {
+        let ticker = std::thread::Builder::new().name("phone agent lines".into());
+        let spawned = ticker.spawn(|| {
+            loop {
+                std::thread::sleep(LINES_TICK);
+                let mut drivers = DRIVERS.lock().unwrap_or_else(PoisonError::into_inner);
+                for driver in drivers.values_mut() {
+                    for pane in driver.tick(Instant::now(), |_| false) {
+                        tracing::warn!("phone: pane {pane} never took the line typed to it");
+                    }
+                }
+            }
+        });
+        if let Err(err) = spawned {
+            tracing::warn!("phone: looking at the lines typed to agents: {err}");
+        }
+    });
+    let mut drivers = DRIVERS.lock().unwrap_or_else(PoisonError::into_inner);
+    let driver =
+        (drivers.entry(socket.clone())).or_insert_with(|| Driver::new(Herdr::on_socket(socket)));
+    driver.act(pane, Facts::default(), act)
+}
+
 /// Type `line` to an agent of feature `slug` (with no `slug`, of a
 /// workspace: see `agent_of`), Enter after it, or press `key`, or type a
 /// menu's number; `close` closes a feature agent's pane, as closing its
@@ -679,15 +719,16 @@ fn agent_input(project: &str, slug: &str, pane: &str, line: &str, key: &str) -> 
             Err(why) => tracing::warn!("phone: a side question through gerdr: {why}"),
         }
     }
-    let mut herdr = Herdr::on_socket(herdr::socket_path(&project.session));
-    let sent = if !line.trim().is_empty() {
-        // Never into the pane's shell, where it would run as a command.
-        if let Err(why) = crate::chat::view::agent_in_front(&herdr.process_info(pane)) {
-            return Reply::error(409, &format!("Not sent: {why}"));
-        }
+    let socket = herdr::socket_path(&project.session);
+    if !line.trim().is_empty() {
         // Line breaks stay: pasted, they don't send it (see `chat_send`).
-        herdr.send_agent_line(pane, line.trim())
-    } else if key == "close" && !slug.is_empty() {
+        return match drive(socket, pane, Act::Line(line.trim().to_owned())) {
+            Ok(_) => Reply::json(&json!({ "said": [] })),
+            Err(refusal) => Reply::error(refusal.status(), &format!("Not sent: {refusal}")),
+        };
+    }
+    let mut herdr = Herdr::on_socket(socket);
+    let sent = if key == "close" && !slug.is_empty() {
         herdr.pane_close(pane)
     } else if AGENT_KEYS.contains(&key)
         || (key.len() == 1 && key.bytes().all(|b| b.is_ascii_digit()))

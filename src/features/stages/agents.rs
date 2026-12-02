@@ -3019,36 +3019,6 @@ impl Gerdr {
         self.features.watch_its_work(project, slug, stage);
     }
 
-    /// See what became of the lines typed to agents: one left in its input
-    /// box gets its Enter again. An agent that won't take it is the user's.
-    fn agent_lines_tick(&mut self) {
-        let Some(mut herdr) = self.session.herdr.take() else {
-            return;
-        };
-        // A paused agent takes the line once it goes on: Enter isn't pressed again.
-        let at_work = |pane: &str| {
-            self.pane_paused(pane)
-                || (self.session.agents.iter()).any(|a| {
-                    a.pane_id == pane
-                        && matches!(a.agent_status, AgentStatus::Working | AgentStatus::Blocked)
-                })
-        };
-        let gave_up = herdr.check_agent_lines(at_work);
-        self.session.herdr = Some(herdr);
-        for pane in gave_up {
-            tracing::warn!("pane {pane} never took the line typed to it");
-            let place = (self.herdr_pane_place(&pane))
-                .and_then(|(w, _)| self.workspaces.get(w))
-                .map_or_else(
-                    || "a tab".to_owned(),
-                    |ws| format!("\u{201c}{}\u{201d}", ws.name),
-                );
-            self.show_warning(format!(
-                "An agent in {place} didn't take the line typed to it: press Enter in its tab"
-            ));
-        }
-    }
-
     /// What agent `key` does, if known, and whether it is still there.
     pub(crate) fn agent_key_state(&self, key: &agents::AgentKey) -> (Option<AgentStatus>, bool) {
         match key {

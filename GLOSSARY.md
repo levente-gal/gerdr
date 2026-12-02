@@ -89,6 +89,9 @@ _Avoid_: tracking issue, epic.
 **Git runner**: the one module that runs gerdr's git commands (`git::runner`: `read`, `run`, `run_bytes`). It never prompts, kills a command that runs past its time limit, takes the repository's turn for a write, and says in one line why a command failed. See ADR 0003.
 _Avoid_: git helper, git wrapper.
 
+**Agent driver**: the one module that acts on an agent's pane (`chat::drive`): types a line, switches its mode, picks its model or effort, compacts it, opens its own menu and answers what it waits on. One guard runs before every action: the agent in front, not its shell; not paused (when the caller knows); not waiting on an answer, but for an action that answers it. The desktop chat and the phone both act through it, each with its own pane I/O. See ADR 0010.
+_Avoid_: agent client, agent controller.
+
 **Reach**: what a git command does, as its caller names it to the git runner: a read (asks only, takes no lock), local (writes here) or network (talks to a remote). It sets the time limit and whether the command takes the repository's turn.
 _Avoid_: kind, mode.
 

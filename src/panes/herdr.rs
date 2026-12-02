@@ -654,7 +654,7 @@ pub enum LineCheck {
 /// panel (`/btw`) shows the line too, taken: Enter would close it. So does
 /// the history above an agent's model menu (`/model`): Enter would pick the
 /// model under its arrow.
-fn line_left_in_box(screen: &str, line: &str) -> bool {
+pub(crate) fn line_left_in_box(screen: &str, line: &str) -> bool {
     let rows: Vec<&str> = screen.lines().collect();
     if crate::chat::btw::panel(&rows).is_some() || crate::chat::model_menu::shows(screen) {
         return false;
@@ -676,7 +676,7 @@ fn line_left_in_box(screen: &str, line: &str) -> bool {
 /// waits on one: Enter there builds the plan as is, and Cursor's letters
 /// pick too (`b` builds). Cursor draws the same menu under the plans of past
 /// turns, but with the agent's later work below, not just its input box.
-fn plan_menu_key(screen: &str) -> Option<&'static str> {
+pub(crate) fn plan_menu_key(screen: &str) -> Option<&'static str> {
     let rows: Vec<&str> = screen.lines().filter(|l| !l.trim().is_empty()).collect();
     let tail = &rows[rows.len().saturating_sub(LINE_BOX)..];
     let mut menus = (crate::agents::integrations::ALL.iter()).filter_map(|agent| agent.plan_menu());
@@ -1144,14 +1144,20 @@ impl Herdr {
     /// compositor's thread hands it on (`Gerdr::type_to_agent`).
     pub fn send_agent_line(&mut self, pane_id: &str, text: &str) -> Result<(), String> {
         self.leave_plan_menu(pane_id)?;
-        self.call(
-            "pane.send_input",
-            json!({"pane_id": pane_id, "text": text, "keys": []}),
-        )?;
+        self.send_input(pane_id, text)?;
         std::thread::sleep(ENTER_AFTER);
         self.send_keys(pane_id, &["Enter"])?;
         self.watch_line(pane_id, text);
         Ok(())
+    }
+
+    /// Paste `text` into pane `pane_id`, nothing pressed after it.
+    pub fn send_input(&mut self, pane_id: &str, text: &str) -> Result<(), String> {
+        self.call(
+            "pane.send_input",
+            json!({"pane_id": pane_id, "text": text, "keys": []}),
+        )
+        .map(drop)
     }
 
     /// Look in a while whether the agent in pane `pane_id` took `text`,
@@ -1188,12 +1194,6 @@ impl Herdr {
             }
         }
         Err("the agent's plan menu didn't close".into())
-    }
-
-    /// Whether a line typed to the agent in pane `pane_id` isn't seen taken
-    /// yet: it would be early to say the agent ignores it.
-    pub fn line_pending(&self, pane_id: &str) -> bool {
-        self.sent_lines.contains_key(pane_id)
     }
 
     /// Look at the lines typed to agents that are due, pressing Enter again

@@ -282,6 +282,8 @@ pub struct ChatJobs {
     /// Where lines for agents go to be typed, off the compositor's thread
     /// (`chat::view`).
     pub(crate) lines_tx: Option<std::sync::mpsc::Sender<chat::LineJob>>,
+    /// The panes whose line the agent driver there hasn't seen taken yet.
+    pub lines_watched: HashSet<String>,
     /// The panes whose agent is being switched to another mode.
     pub switching: HashSet<String>,
     /// The panes whose agent's own model menu was asked for (`/model`
