@@ -637,51 +637,12 @@ fn same_file(a: &Path, b: &Path) -> bool {
     a == b || matches!((a.canonicalize(), b.canonicalize()), (Ok(a), Ok(b)) if a == b)
 }
 
-/// The home folder of `project` (see `hooks::project_dir`), when it has a
-/// workspace.
-pub fn home(project: &Project) -> Option<PathBuf> {
-    (!project.workspaces.is_empty()).then(|| super::hooks::project_dir(project))
-}
-
 /// Whether workspace `ws` is a side: as the user moved it, else whether
 /// it is the Cursor app or its folder is outside `home`, the project's
 /// home when that holds a shared file (`Gerdr::sides_home`).
 pub fn is_side(ws: &WorkspaceRecord, home: Option<&Path>) -> bool {
     let beside = |home: &Path| ws.kind == Kind::Cursor || !ws.dir.starts_with(home);
     (ws.side).unwrap_or_else(|| home.is_some_and(beside))
-}
-
-/// The folder that holds the most of `project`'s workspaces among those
-/// holding a shared file, team settings or a git repository, from each
-/// workspace's folder up; `None` without one. Not the folder all share: a
-/// side elsewhere (`~`) would take that past the project.
-pub fn marked_home(project: &Project) -> Option<PathBuf> {
-    let dirs: Vec<&Path> = project.workspaces.iter().map(|w| w.dir.as_path()).collect();
-    let marked = |dir: &Path| {
-        dir.join(FILE).is_file()
-            || dir.join(super::team::FILE).is_file()
-            || dir.join(".git").exists()
-    };
-    home_among(&dirs, marked)
-}
-
-/// `home`, with what marks a folder as one given.
-fn home_among(dirs: &[&Path], marked: impl Fn(&Path) -> bool) -> Option<PathBuf> {
-    let mut best: Option<(usize, usize, &Path)> = None;
-    for dir in dirs {
-        for up in dir.ancestors().filter(|up| up.parent().is_some()) {
-            if !marked(up) {
-                continue;
-            }
-            let held = dirs.iter().filter(|d| d.starts_with(up)).count();
-            let depth = up.components().count();
-            // More held wins; then the one nearer the root.
-            if best.is_none_or(|(h, d, _)| held > h || (held == h && depth < d)) {
-                best = Some((held, depth, up));
-            }
-        }
-    }
-    best.map(|(_, _, dir)| dir.to_path_buf())
 }
 
 /// What writing a shared file did: the project's name, the file, and how
@@ -794,7 +755,7 @@ impl crate::Gerdr {
         let Some(project) = self.projects.project(id).cloned() else {
             return tracing::warn!("no project {id} to share");
         };
-        let Some(home) = home(&project) else {
+        let Some(home) = super::home::of(&project) else {
             return self.show_warning(format!("{} has no workspace to share", project.name));
         };
         let path = home.join(FILE);
@@ -1161,25 +1122,6 @@ mod tests {
         let err = parse("name = \"x\"\n[[workspace]]\nlabel = \"a\"\ndir = \".\"\ntabs = []\n")
             .unwrap_err();
         assert!(err.contains("tabs"), "{err}");
-    }
-
-    #[test]
-    fn the_home_holds_the_most_workspaces_not_the_side() {
-        let dirs = [
-            Path::new("/h"),
-            Path::new("/h/me/gerdr"),
-            Path::new("/h/w/app/api"),
-            Path::new("/h/w/app/web"),
-            Path::new("/h/w/app"),
-        ];
-        let marked = |d: &Path| {
-            ["/h/me/gerdr", "/h/w/app/api", "/h/w/app/web", "/h/w/app"]
-                .contains(&d.to_str().unwrap())
-        };
-        assert_eq!(home_among(&dirs, marked), Some("/h/w/app".into()));
-        assert_eq!(home_among(&dirs, |_| false), None);
-        // One repo of its own: that one.
-        assert_eq!(home_among(&dirs[1..2], marked), Some("/h/me/gerdr".into()));
     }
 
     #[test]

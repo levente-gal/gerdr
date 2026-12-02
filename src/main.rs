@@ -6456,7 +6456,7 @@ impl Gerdr {
         let canon = |dir: PathBuf| dir.canonicalize().unwrap_or(dir);
         let folder = canon(folder.to_path_buf());
         let project = (self.projects.projects.iter())
-            .find(|p| projects::shared::home(p).is_some_and(|home| canon(home) == folder))?;
+            .find(|p| projects::home::of(p).is_some_and(|home| canon(home) == folder))?;
         Some((project.id.clone(), project.name.clone()))
     }
 
@@ -6691,7 +6691,7 @@ impl Gerdr {
         {
             let line = Hook::AfterStop.line(project);
             if !line.is_empty() {
-                let dir = projects::hooks::project_dir(project);
+                let dir = projects::home::dir(project);
                 projects::hooks::spawn_detached(&project.id, Hook::AfterStop, line, &dir);
             }
         }
@@ -6826,7 +6826,7 @@ impl Gerdr {
         let dir = (self.life.open_shared.as_ref())
             .filter(|(of, _)| of == id)
             .map_or_else(
-                || projects::hooks::project_dir(project),
+                || projects::home::dir(project),
                 |(_, home)| home.clone(),
             );
         if self.life.hook_status.is_none() {
@@ -7746,7 +7746,7 @@ fn new_gerdr(
             starting: HashSet::new(),
             pending_enter: None,
             open_shared: None,
-            sides_home: None,
+            sides_home: Default::default(),
             shared_watch: None,
             shared_marks: Vec::new(),
             shared_told: std::collections::BTreeSet::new(),

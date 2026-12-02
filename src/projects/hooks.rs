@@ -15,7 +15,7 @@ use std::{
 
 use smithay::reexports::calloop::channel;
 
-use crate::{common_dir, home_dir, panes::herdr, projects::Project};
+use crate::{home_dir, panes::herdr, projects::Project};
 
 /// How long the start commands may take: pulling images is slow.
 pub const BEFORE_START_TIMEOUT: Duration = Duration::from_secs(5 * 60);
@@ -67,26 +67,6 @@ impl Hook {
 
 /// A finished run: the project's id, which commands, and why they failed.
 pub type Done = (String, Hook, Result<(), String>);
-
-/// Where `project`'s commands run, its home folder: the repository or
-/// shared file's folder holding the most of its workspaces (see
-/// `shared::marked_home`), else the folder holding all its workspaces,
-/// else its first workspace's, else the user's home.
-pub fn project_dir(project: &Project) -> PathBuf {
-    if let Some(home) = super::shared::marked_home(project) {
-        return home;
-    }
-    let dirs: Vec<&Path> = project
-        .workspaces
-        .iter()
-        .map(|ws| ws.dir.as_path())
-        .collect();
-    common_dir(&dirs)
-        .filter(|dir| dir.parent().is_some() && dir.is_dir())
-        .or_else(|| dirs.first().map(|dir| dir.to_path_buf()))
-        .or_else(home_dir)
-        .unwrap_or_else(|| PathBuf::from("/"))
-}
 
 /// The log file of project `id`'s `hook`.
 pub fn log_file(id: &str, hook: Hook) -> PathBuf {
@@ -191,7 +171,7 @@ pub fn spawn_detached(id: &str, hook: Hook, line: &str, dir: &Path) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     use super::*;
@@ -199,10 +179,10 @@ mod tests {
 
     /// A folder of its own under the system's temporary one, removed when
     /// dropped.
-    struct TempDir(PathBuf);
+    pub(crate) struct TempDir(pub(crate) PathBuf);
 
     impl TempDir {
-        fn new() -> Self {
+        pub(crate) fn new() -> Self {
             static NEXT: AtomicUsize = AtomicUsize::new(0);
             let dir = std::env::temp_dir().join(format!(
                 "gerdr-hooks-{}-{}",
@@ -257,7 +237,7 @@ mod tests {
         assert!(started.elapsed() < Duration::from_secs(5));
     }
 
-    fn project(dirs: &[&Path]) -> Project {
+    pub(crate) fn project(dirs: &[&Path]) -> Project {
         let workspaces = dirs
             .iter()
             .map(|dir| WorkspaceRecord {
@@ -288,25 +268,6 @@ mod tests {
             workflow: Default::default(),
             shared_base: None,
         }
-    }
-
-    #[test]
-    fn commands_run_in_the_folder_holding_the_workspaces() {
-        let tmp = TempDir::new();
-        let (api, web) = (tmp.0.join("api"), tmp.0.join("web"));
-        std::fs::create_dir_all(&api).unwrap();
-        std::fs::create_dir_all(&web).unwrap();
-        assert_eq!(project_dir(&project(&[&api, &web])), tmp.0);
-        assert_eq!(project_dir(&project(&[&api])), api);
-        // Nothing in common but the root: the first workspace's.
-        let elsewhere = Path::new("/");
-        assert_eq!(project_dir(&project(&[&api, elsewhere])), api);
-        // A repository holding most of them wins over the folder all share.
-        std::fs::create_dir_all(tmp.0.join("app/.git")).unwrap();
-        let (one, two) = (tmp.0.join("app/one"), tmp.0.join("app/two"));
-        let side = tmp.0.join("side");
-        let all = [&side, &one, &two].map(|p| p.as_path());
-        assert_eq!(project_dir(&project(&all)), tmp.0.join("app"));
     }
 
     #[test]

@@ -961,15 +961,12 @@ impl Gerdr {
         repos
     }
 
-    /// The shown project's ticket repositories.
-    /// The shown project's home folder: the nearest holding its team
-    /// settings (`team::FILE`) from its home (`shared::home`) up, else that
-    /// folder.
+    /// The folder of the shown project's team settings (see
+    /// `home::team_dir`), else its Home.
     pub(crate) fn project_home(&self) -> Option<std::path::PathBuf> {
         let id = self.project.as_deref()?;
-        let home = crate::projects::shared::home(self.projects.project(id)?)?;
-        let team = (home.ancestors()).find(|dir| dir.join(crate::projects::team::FILE).is_file());
-        Some(team.map_or(home.clone(), std::path::Path::to_path_buf))
+        let home = crate::projects::home::of(self.projects.project(id)?)?;
+        Some(crate::projects::home::team_dir(&home))
     }
 
     fn ticket_repos(&self) -> &[TicketRepo] {

@@ -213,7 +213,7 @@ pub fn files(feature: &Feature, data: &Path, author: &str, now: u64) -> Vec<(Str
 /// feature changed it. `None` for a project of no team, or one whose home
 /// the feature doesn't hold.
 pub fn home_repo(feature: &Feature) -> Option<String> {
-    let team = match crate::projects::team::read(&feature.root) {
+    let team = match crate::projects::team::read(&crate::projects::home::team_dir(&feature.root)) {
         Ok(team) => team?,
         Err(err) => {
             tracing::warn!("no record of {}: {err}", feature.slug);

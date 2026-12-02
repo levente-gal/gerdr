@@ -167,10 +167,11 @@ impl Gerdr {
             Some(true) => return self.file_retro(project, slug),
             Some(false) => {}
         }
-        let team = match crate::projects::team::read(&feature.root) {
-            Ok(team) => team,
-            Err(why) => return self.show_warning(why),
-        };
+        let team =
+            match crate::projects::team::read(&crate::projects::home::team_dir(&feature.root)) {
+                Ok(team) => team,
+                Err(why) => return self.show_warning(why),
+            };
         let Some(team) = team else {
             return self.retro_feature(project, slug);
         };
@@ -238,8 +239,12 @@ impl Gerdr {
             crate::ui::toast::Level::Info,
         );
         self.feature_work(None, move |_| {
-            let (filed, failed) =
-                file_proposals(&feature.root, linear.as_ref(), &proposals, &footer);
+            let (filed, failed) = file_proposals(
+                &crate::projects::home::team_dir(&feature.root),
+                linear.as_ref(),
+                &proposals,
+                &footer,
+            );
             Done::RetroFiled {
                 project: p,
                 slug: s,
