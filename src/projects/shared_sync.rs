@@ -22,7 +22,7 @@ use std::{
 use serde_json::Value;
 
 use super::{
-    Kind,
+    Kind, Project, WorkspaceRecord,
     shared::{self, FILE, Shared, SharedTab, SharedWorkflow, SharedWorkspace},
 };
 use crate::ui::{menu::MenuAction, toast::Level};
@@ -395,7 +395,7 @@ pub struct SharedMark {
 
 /// When the shown project's shared file was last set against it.
 #[derive(Debug)]
-pub struct Watch {
+struct Watch {
     project: String,
     since: Instant,
     /// The file's change time then; `None` before the first time.
@@ -403,53 +403,40 @@ pub struct Watch {
 }
 
 /// The shown project and its shared file, set side by side.
-struct Now {
-    id: String,
+pub struct Now {
+    pub id: String,
     name: String,
-    home: PathBuf,
+    pub home: PathBuf,
     shared: Shared,
     base: Option<Shared>,
     mine: Shared,
 }
 
 impl Now {
-    fn items(&self) -> (Items, Items, Items) {
-        let base = items(self.base.as_ref().unwrap_or(&self.shared));
-        (items(&self.shared), base, items(&self.mine))
-    }
-}
-
-impl crate::Gerdr {
-    /// The shown project beside its shared file, if it has one; an error
-    /// says what in the file is wrong.
-    fn shared_now(&mut self) -> Option<Result<Now, String>> {
-        let id = self.project.clone()?;
-        let home = self.sides_home()?;
-        if self.record_tabs() {
-            self.projects.save();
-        }
+    /// `project` beside its shared file in `home`, `None` without one; an
+    /// error says what in the file is wrong. Its panes as the file has
+    /// them, then or now, are its leaves from here: the bool says whether
+    /// that changed `project`.
+    pub fn read(
+        project: &mut Project,
+        home: PathBuf,
+        agents: &BTreeMap<String, String>,
+    ) -> Option<Result<(Now, bool), String>> {
         let shared = match shared::read(&home) {
             Ok(shared) => shared?,
             Err(err) => return Some(Err(err)),
         };
-        // Panes as the file has them, then or now, are its leaves from here.
-        let base = (self.projects.project(&id)?.shared_base.as_deref().cloned())
-            .unwrap_or_else(|| shared.clone());
-        let agents = self.settings.agent_config.clone();
-        let project = self.projects.project_mut(&id)?;
-        let pinned = shared::with_look(&agents, false, |look| {
+        let base = (project.shared_base.as_deref().cloned()).unwrap_or_else(|| shared.clone());
+        let pinned = shared::with_look(agents, false, |look| {
             let mut pinned = false;
             for r in &mut project.workspaces {
-                let rel = shared::relative(&r.dir, &home);
-                let Some(rel) = rel.filter(|_| !shared::is_side(r, Some(&home))) else {
+                let Ok(rel) = shared::item_dir(r, &home) else {
                     continue;
                 };
                 let key = workspace_key(&rel, r.kind);
                 for of in [&base, &shared] {
-                    let ws = of
-                        .workspaces
-                        .iter()
-                        .find(|ws| workspace_key(&ws.dir, ws.kind) == key);
+                    let ws =
+                        (of.workspaces.iter()).find(|ws| workspace_key(&ws.dir, ws.kind) == key);
                     if let Some(ws) = ws {
                         pinned |= shared::pin(r, ws, &home, look);
                     }
@@ -457,126 +444,100 @@ impl crate::Gerdr {
             }
             pinned
         });
-        if pinned {
-            self.projects.save();
-        }
-        let project = self.projects.project(&id)?;
-        let mine = shared::mine(project, &home, &agents);
-        Some(Ok(Now {
-            id,
+        let now = Now {
+            id: project.id.clone(),
             name: project.name.clone(),
             base: project.shared_base.as_deref().cloned(),
+            mine: shared::mine(project, &home, agents),
             home,
             shared,
-            mine,
-        }))
+        };
+        Some(Ok((now, pinned)))
     }
 
-    /// Set the shown project against its shared file once it shows, and
-    /// again each time the file changes: every `RECORDS_INTERVAL`.
-    pub(crate) fn watch_shared_file(&mut self) {
-        let Some(id) = self.project.clone() else {
-            return;
-        };
-        let home = self.shown_home();
-        let file = (home.as_ref()).and_then(|(home, _)| home.join(FILE).metadata().ok());
-        let file = file.filter(|m| m.is_file());
-        // A file a pull brought, or took away: the sides change with it.
-        if home.is_some_and(|(_, had)| had != file.is_some()) {
-            self.forget_sides_home();
-            self.prune();
-        }
-        let stamp = file.and_then(|m| m.modified().ok());
-        let watch = match &mut self.life.shared_watch {
+    fn items(&self) -> (Items, Items, Items) {
+        let base = items(self.base.as_ref().unwrap_or(&self.shared));
+        (items(&self.shared), base, items(&self.mine))
+    }
+}
+
+/// The key of item workspace `r` of a project whose home is `home`.
+pub fn item_key(r: &WorkspaceRecord, home: &Path) -> Option<String> {
+    let rel = shared::item_dir(r, home).ok()?;
+    Some(workspace_key(&rel, r.kind))
+}
+
+/// What the shell does after a sync step, in order.
+#[derive(Debug, PartialEq)]
+pub enum Effect {
+    /// Make the shown project's workspace `key` as the file says
+    /// (`shared`), `base` as it said before: opened, closed, its tabs
+    /// changed.
+    Workspace {
+        key: String,
+        shared: Option<Box<SharedWorkspace>>,
+        base: Option<Box<SharedWorkspace>>,
+    },
+    Notice(String),
+    Error(String),
+}
+
+/// The shown project's sync with its shared file: its Home, when the file
+/// was last set against it, what of it differs, and what the user was
+/// told. The shell runs the effects it returns and saves the project.
+#[derive(Default)]
+pub struct SharedSync {
+    /// The shown project's Home, asked again as its workspaces change.
+    pub home: super::home::Shown,
+    watch: Option<Watch>,
+    marks: Vec<SharedMark>,
+    /// The items already marked, so a toast tells only new ones.
+    told: BTreeSet<String>,
+}
+
+impl SharedSync {
+    /// Whether project `id`, shown, is to be set against its file, whose
+    /// change time is `stamp`: once it shows, then each time the file
+    /// changes. Another project shown starts over, told nothing yet.
+    pub fn due(&mut self, id: &str, stamp: Option<SystemTime>) -> bool {
+        let watch = match &mut self.watch {
             Some(watch) if watch.project == id => watch,
-            watch => watch.insert(Watch {
-                project: id,
-                since: Instant::now(),
-                stamp: None,
-            }),
+            watch => {
+                self.told.clear();
+                watch.insert(Watch {
+                    project: id.to_owned(),
+                    since: Instant::now(),
+                    stamp: None,
+                })
+            }
         };
         if watch.since.elapsed() < SHOWN_SETTLE || watch.stamp == Some(stamp) {
-            return;
+            return false;
         }
         watch.stamp = Some(stamp);
-        self.sync_shared();
+        true
     }
 
-    /// Take what only the team changed in the shown project's shared
-    /// file, quietly; mark what both changed, and say so.
-    fn sync_shared(&mut self) {
-        let now = match self.shared_now() {
-            None => return self.life.shared_marks.clear(),
-            Some(Err(err)) => {
-                tracing::warn!("{err}");
-                return self.show_error(err);
-            }
-            Some(Ok(now)) => now,
-        };
-        let Some(mut base) = now.base.clone() else {
-            // It meets its shared file: what differs from it is the user's.
-            tracing::info!("project {} takes its shared file as its base", now.id);
-            self.set_shared_base(&now.id, now.shared.clone());
-            return self.refresh_shared_marks();
-        };
-        let (shared, old, mine) = now.items();
-        let mut taken = Vec::new();
-        for (key, step) in plan(&shared, &old, &mine) {
-            if step == Step::Take {
-                if let Err(err) = self.take_item(&now, &key) {
-                    tracing::warn!("taking {key} of the shared file: {err}");
-                    continue;
-                }
-                taken.push(label(&key, &[shared.get(&key), old.get(&key)]));
-            } else if step != Step::Rebase {
-                continue;
-            }
-            if let Err(err) = put(&mut base, &key, shared.get(&key).cloned()) {
-                tracing::warn!("{err}");
-            }
-        }
-        if Some(&base) != now.base.as_ref() {
-            self.set_shared_base(&now.id, base);
-        }
-        if !taken.is_empty() {
-            let text = format!("Took {} from {}'s shared file", taken.join(", "), now.name);
-            tracing::info!("{text}");
-            self.show_notice(text);
-        }
-        self.refresh_shared_marks();
-        let told = &mut self.life.shared_told;
-        let new: Vec<String> = (self.life.shared_marks.iter())
-            .filter(|m| m.mark == Mark::SharedChanged && !told.contains(&m.key))
-            .map(|m| m.label.clone())
-            .collect();
-        told.extend(self.life.shared_marks.iter().map(|m| m.key.clone()));
-        if !new.is_empty() {
-            let text = format!(
-                "{}'s shared file changed {}, which you changed too: yours kept",
-                now.name,
-                new.join(", ")
-            );
-            tracing::info!("{text}");
-            let review = ("Review".to_owned(), MenuAction::SharedReview);
-            self.toast_with(text, Level::Info, Some(review));
-        }
+    pub fn marks(&self) -> &[SharedMark] {
+        &self.marks
     }
 
-    /// Mark again what of the shown project differs from its shared file.
-    pub(crate) fn refresh_shared_marks(&mut self) {
-        let Some(Ok(now)) = self.shared_now() else {
-            return self.life.shared_marks.clear();
-        };
+    /// The mark of workspace `record`, if it has one.
+    pub fn mark_of(&self, record: &str) -> Option<&SharedMark> {
+        (self.marks.iter()).find(|m| m.record.as_deref() == Some(record))
+    }
+
+    pub fn clear(&mut self) {
+        self.marks.clear();
+    }
+
+    /// Mark again what of `project` differs from its shared file (`now`).
+    pub fn mark(&mut self, project: &Project, now: &Now) {
         let (shared, base, mine) = now.items();
-        let records: BTreeMap<String, String> = (self.projects.project(&now.id))
-            .into_iter()
-            .flat_map(|p| &p.workspaces)
-            .filter_map(|r| {
-                let rel = shared::relative(&r.dir, &now.home)?;
-                Some((workspace_key(&rel, r.kind), r.id.clone()))
-            })
+        let records: BTreeMap<String, String> = (project.workspaces.iter())
+            .filter_map(|r| Some((item_key(r, &now.home)?, r.id.clone())))
             .collect();
-        self.life.shared_marks = plan(&shared, &base, &mine)
+        self.marks = plan(&shared, &base, &mine)
             .into_iter()
             .filter_map(|(key, step)| {
                 let mark = match step {
@@ -595,47 +556,256 @@ impl crate::Gerdr {
             .collect();
     }
 
-    /// The mark of workspace `record` of the shown project, if it has one.
-    pub(crate) fn shared_mark(&self, record: &str) -> Option<&SharedMark> {
-        (self.life.shared_marks.iter()).find(|m| m.record.as_deref() == Some(record))
+    /// The items marked Shared changed not told yet, by label; told from
+    /// here.
+    pub fn news(&mut self) -> Vec<String> {
+        let new = (self.marks.iter())
+            .filter(|m| m.mark == Mark::SharedChanged && !self.told.contains(&m.key))
+            .map(|m| m.label.clone())
+            .collect();
+        (self.told).extend(self.marks.iter().map(|m| m.key.clone()));
+        new
     }
 
-    fn set_shared_base(&mut self, id: &str, base: Shared) {
-        if let Some(project) = self.projects.project_mut(id) {
+    /// Take what only the team changed in `project`'s shared file
+    /// (`now`), quietly. A project meeting its file for the first time
+    /// takes it as its base: what differs from it is the user's.
+    pub fn sync(&mut self, project: &mut Project, now: &Now) -> Vec<Effect> {
+        let Some(mut base) = now.base.clone() else {
+            tracing::info!("project {} takes its shared file as its base", now.id);
+            project.shared_base = Some(Box::new(now.shared.clone()));
+            return Vec::new();
+        };
+        let (shared, old, mine) = now.items();
+        let (mut effects, mut taken) = (Vec::new(), Vec::new());
+        for (key, step) in plan(&shared, &old, &mine) {
+            if step == Step::Take {
+                match take_item(project, now, &key) {
+                    Ok(effect) => effects.extend(effect),
+                    Err(err) => {
+                        tracing::warn!("taking {key} of the shared file: {err}");
+                        continue;
+                    }
+                }
+                taken.push(label(&key, &[shared.get(&key), old.get(&key)]));
+            } else if step != Step::Rebase {
+                continue;
+            }
+            if let Err(err) = put(&mut base, &key, shared.get(&key).cloned()) {
+                tracing::warn!("{err}");
+            }
+        }
+        if Some(&base) != now.base.as_ref() {
             project.shared_base = Some(Box::new(base));
+        }
+        if !taken.is_empty() {
+            let text = format!("Took {} from {}'s shared file", taken.join(", "), now.name);
+            effects.push(Effect::Notice(text));
+        }
+        effects
+    }
+
+    /// Take item `key` of `project`'s shared file (`now`), or each one
+    /// marked Shared changed (`None`), over the user's.
+    pub fn take(&mut self, project: &mut Project, now: &Now, key: Option<String>) -> Vec<Effect> {
+        let keys: Vec<String> = match key {
+            Some(key) => vec![key],
+            None => (self.marks.iter())
+                .filter(|m| m.mark == Mark::SharedChanged)
+                .map(|m| m.key.clone())
+                .collect(),
+        };
+        let shared = items(&now.shared);
+        let mut base = now.base.clone().unwrap_or_else(|| now.shared.clone());
+        let (mut effects, mut taken) = (Vec::new(), Vec::new());
+        for key in &keys {
+            match take_item(project, now, key) {
+                Ok(effect) => effects.extend(effect),
+                Err(err) => {
+                    let name = label(key, &[shared.get(key)]);
+                    effects.push(Effect::Error(format!(
+                        "Couldn't take {name} from the shared file: {err}"
+                    )));
+                    continue;
+                }
+            }
+            if let Err(err) = put(&mut base, key, shared.get(key).cloned()) {
+                tracing::warn!("{err}");
+            }
+            taken.push(label(key, &[shared.get(key)]));
+        }
+        project.shared_base = Some(Box::new(base));
+        if !taken.is_empty() {
+            let text = format!("Took {} from {}'s shared file", taken.join(", "), now.name);
+            effects.push(Effect::Notice(text));
+        }
+        effects
+    }
+}
+
+/// Write the user's item `key` of `project` into its shared file (`now`),
+/// and make it the base. Gives the file and what the item is called.
+pub fn port(project: &mut Project, now: &Now, key: &str) -> Result<(PathBuf, String), String> {
+    let mine = items(&now.mine).remove(key);
+    let name = label(key, &[mine.as_ref()]);
+    let path = now.home.join(FILE);
+    let text = std::fs::read_to_string(&path)
+        .map_err(|err| format!("Couldn't read {}: {err}", path.display()))?;
+    let text = ported(&text, key, mine.as_ref())?;
+    // What gerdr reads back has to be a shared file still.
+    shared::parse(&text).map_err(|err| format!("{}: {err}", path.display()))?;
+    std::fs::write(&path, text)
+        .map_err(|err| format!("Couldn't write {}: {err}", path.display()))?;
+    let mut base = now.base.clone().unwrap_or_else(|| now.shared.clone());
+    if let Err(err) = put(&mut base, key, mine) {
+        tracing::warn!("{err}");
+    }
+    project.shared_base = Some(Box::new(base));
+    Ok((path, name))
+}
+
+/// Take item `key` of the shared file (`now`) into `project`: a field at
+/// once, a workspace as an effect. A workspace one of the user's sides
+/// holds isn't taken: sides aren't shared.
+fn take_item(project: &mut Project, now: &Now, key: &str) -> Result<Option<Effect>, String> {
+    let value = items(&now.shared).remove(key);
+    if key.starts_with(WORKSPACE) {
+        let side = (project.workspaces.iter()).any(|r| {
+            shared::is_side(r, Some(&now.home))
+                && shared::relative(&r.dir, &now.home)
+                    .is_some_and(|rel| workspace_key(&rel, r.kind) == key)
+        });
+        if side {
+            return Err("it is one of your sides".into());
+        }
+        // One that doesn't read is no workspace dropped: nothing closes.
+        let decode = |v: Option<Value>| {
+            v.map(serde_json::from_value::<SharedWorkspace>)
+                .transpose()
+                .map_err(|err| format!("{key}: {err}"))
+        };
+        let base = now.base.as_ref().map(items).and_then(|mut b| b.remove(key));
+        return Ok(Some(Effect::Workspace {
+            key: key.to_owned(),
+            shared: decode(value)?.map(Box::new),
+            base: decode(base)?.map(Box::new),
+        }));
+    }
+    let mut held = Shared {
+        before_start: project.before_start.clone(),
+        after_stop: project.after_stop.clone(),
+        tickets: project.tickets.clone(),
+        workflow: SharedWorkflow::of(&project.workflow),
+        ..Default::default()
+    };
+    put(&mut held, key, value)?;
+    project.before_start = held.before_start;
+    project.after_stop = held.after_stop;
+    project.tickets = held.tickets;
+    held.workflow.apply(&mut project.workflow);
+    Ok(None)
+}
+
+impl crate::Gerdr {
+    /// The shown project beside its shared file, if it has one; an error
+    /// says what in the file is wrong.
+    fn shared_now(&mut self) -> Option<Result<Now, String>> {
+        let id = self.project.clone()?;
+        let home = self.sides_home()?;
+        if self.record_tabs() {
             self.projects.save();
         }
+        let agents = self.settings.agent_config.clone();
+        let read = Now::read(self.projects.project_mut(&id)?, home, &agents)?;
+        if read.as_ref().is_ok_and(|(_, pinned)| *pinned) {
+            self.projects.save();
+        }
+        Some(read.map(|(now, _)| now))
     }
 
-    /// Take item `key` of the shared file into the shown project.
-    fn take_item(&mut self, now: &Now, key: &str) -> Result<(), String> {
-        let value = items(&now.shared).remove(key);
-        if key.starts_with(WORKSPACE) {
-            // One that doesn't read is no workspace dropped: nothing closes.
-            let decode = |v: Option<Value>| {
-                v.map(serde_json::from_value::<SharedWorkspace>)
-                    .transpose()
-                    .map_err(|err| format!("{key}: {err}"))
-            };
-            let base = now.base.as_ref().map(items).and_then(|mut b| b.remove(key));
-            self.take_workspace(&now.home, key, decode(value)?, decode(base)?);
-            return Ok(());
-        }
-        let project = (self.projects.project_mut(&now.id)).ok_or("no project")?;
-        let mut held = Shared {
-            before_start: project.before_start.clone(),
-            after_stop: project.after_stop.clone(),
-            tickets: project.tickets.clone(),
-            workflow: SharedWorkflow::of(&project.workflow),
-            ..Default::default()
+    /// Set the shown project against its shared file once it shows, and
+    /// again each time the file changes: every `RECORDS_INTERVAL`.
+    pub(crate) fn watch_shared_file(&mut self) {
+        let Some(id) = self.project.clone() else {
+            return;
         };
-        put(&mut held, key, value)?;
-        project.before_start = held.before_start;
-        project.after_stop = held.after_stop;
-        project.tickets = held.tickets;
-        held.workflow.apply(&mut project.workflow);
+        let home = self.shown_home();
+        let file = (home.as_ref()).and_then(|(home, _)| home.join(FILE).metadata().ok());
+        let file = file.filter(|m| m.is_file());
+        // A file a pull brought, or took away: the sides change with it.
+        if home.is_some_and(|(_, had)| had != file.is_some()) {
+            self.forget_sides_home();
+            self.prune();
+        }
+        let stamp = file.and_then(|m| m.modified().ok());
+        if self.life.shared.due(&id, stamp) {
+            self.sync_shared();
+        }
+    }
+
+    /// Take what only the team changed in the shown project's shared
+    /// file, quietly; mark what both changed, and say so.
+    fn sync_shared(&mut self) {
+        let now = match self.shared_now() {
+            None => return self.life.shared.clear(),
+            Some(Err(err)) => {
+                tracing::warn!("{err}");
+                return self.show_error(err);
+            }
+            Some(Ok(now)) => now,
+        };
+        let Some(project) = self.projects.project_mut(&now.id) else {
+            return;
+        };
+        let effects = self.life.shared.sync(project, &now);
         self.projects.save();
-        Ok(())
+        self.run_shared(&now.home, effects);
+        self.refresh_shared_marks();
+        let new = self.life.shared.news();
+        if !new.is_empty() {
+            let text = format!(
+                "{}'s shared file changed {}, which you changed too: yours kept",
+                now.name,
+                new.join(", ")
+            );
+            tracing::info!("{text}");
+            let review = ("Review".to_owned(), MenuAction::SharedReview);
+            self.toast_with(text, Level::Info, Some(review));
+        }
+    }
+
+    /// Run what a sync step of the project whose home is `home` returned.
+    fn run_shared(&mut self, home: &Path, effects: Vec<Effect>) {
+        for effect in effects {
+            match effect {
+                Effect::Workspace { key, shared, base } => {
+                    self.take_workspace(home, &key, shared.map(|s| *s), base.map(|b| *b));
+                }
+                Effect::Notice(text) => {
+                    tracing::info!("{text}");
+                    self.show_notice(text);
+                }
+                Effect::Error(text) => {
+                    tracing::warn!("{text}");
+                    self.show_error(text);
+                }
+            }
+        }
+    }
+
+    /// Mark again what of the shown project differs from its shared file.
+    pub(crate) fn refresh_shared_marks(&mut self) {
+        let Some(Ok(now)) = self.shared_now() else {
+            return self.life.shared.clear();
+        };
+        if let Some(project) = self.projects.project(&now.id) {
+            self.life.shared.mark(project, &now);
+        }
+    }
+
+    /// The mark of workspace `record` of the shown project, if it has one.
+    pub(crate) fn shared_mark(&self, record: &str) -> Option<&SharedMark> {
+        self.life.shared.mark_of(record)
     }
 
     /// Make the shown project's workspace `key` as `shared` says (`base`:
@@ -651,10 +821,8 @@ impl crate::Gerdr {
     ) {
         let find = |g: &Self| {
             g.workspaces.iter().position(|ws| {
-                g.record(&ws.record).is_some_and(|r| {
-                    shared::relative(&r.dir, home)
-                        .is_some_and(|rel| workspace_key(&rel, r.kind) == key)
-                })
+                g.record(&ws.record)
+                    .is_some_and(|r| item_key(r, home).as_deref() == Some(key))
             })
         };
         let Some(shared) = shared else {
@@ -723,37 +891,13 @@ impl crate::Gerdr {
             }
             None => return self.show_warning("This project has no shared file now".into()),
         };
-        let keys: Vec<String> = match key {
-            Some(key) => vec![key],
-            None => (self.life.shared_marks.iter())
-                .filter(|m| m.mark == Mark::SharedChanged)
-                .map(|m| m.key.clone())
-                .collect(),
+        let Some(project) = self.projects.project_mut(&now.id) else {
+            return;
         };
-        let shared = items(&now.shared);
-        let mut base = now.base.clone().unwrap_or_else(|| now.shared.clone());
-        let mut taken = Vec::new();
-        for key in &keys {
-            if let Err(err) = self.take_item(&now, key) {
-                tracing::warn!("taking {key} of the shared file: {err}");
-                self.show_error(format!(
-                    "Couldn't take {} from the shared file: {err}",
-                    label(key, &[shared.get(key)])
-                ));
-                continue;
-            }
-            if let Err(err) = put(&mut base, key, shared.get(key).cloned()) {
-                tracing::warn!("{err}");
-            }
-            taken.push(label(key, &[shared.get(key)]));
-        }
-        self.set_shared_base(&now.id, base);
+        let effects = self.life.shared.take(project, &now, key);
+        self.projects.save();
+        self.run_shared(&now.home, effects);
         self.refresh_shared_marks();
-        if !taken.is_empty() {
-            let text = format!("Took {} from {}'s shared file", taken.join(", "), now.name);
-            tracing::info!("{text}");
-            self.show_notice(text);
-        }
     }
 
     /// Ask to write the user's item `key` into the shown project's shared
@@ -797,27 +941,17 @@ impl crate::Gerdr {
             }
             _ => return self.show_warning("That project isn't shown now: nothing ported".into()),
         };
-        let mine = items(&now.mine).remove(key);
-        let name = label(key, &[mine.as_ref()]);
-        let path = now.home.join(FILE);
-        let written = std::fs::read_to_string(&path)
-            .map_err(|err| format!("Couldn't read {}: {err}", path.display()))
-            .and_then(|text| ported(&text, key, mine.as_ref()))
-            .and_then(|text| {
-                // What gerdr reads back has to be a shared file still.
-                shared::parse(&text).map_err(|err| format!("{}: {err}", path.display()))?;
-                std::fs::write(&path, text)
-                    .map_err(|err| format!("Couldn't write {}: {err}", path.display()))
-            });
-        if let Err(err) = written {
-            tracing::warn!("{err}");
-            return self.show_error(err);
-        }
-        let mut base = now.base.clone().unwrap_or_else(|| now.shared.clone());
-        if let Err(err) = put(&mut base, key, mine) {
-            tracing::warn!("{err}");
-        }
-        self.set_shared_base(&now.id, base);
+        let Some(project) = self.projects.project_mut(&now.id) else {
+            return;
+        };
+        let (path, name) = match port(project, &now, key) {
+            Ok(done) => done,
+            Err(err) => {
+                tracing::warn!("{err}");
+                return self.show_error(err);
+            }
+        };
+        self.projects.save();
         self.refresh_shared_marks();
         let file = crate::sys::paths::tilde(&path, crate::home_dir().as_deref());
         let text = format!("Ported {name} to {file}: commit it for the team");
@@ -834,7 +968,7 @@ impl crate::Gerdr {
         let Some(home) = self.sides_home() else {
             return self.show_warning("This project has no shared file now".into());
         };
-        let marks = self.life.shared_marks.clone();
+        let marks = self.life.shared.marks().to_vec();
         let theirs: Vec<&SharedMark> = marks
             .iter()
             .filter(|m| m.mark == Mark::SharedChanged)
@@ -1011,6 +1145,119 @@ mod tests {
             p,
             "- before_start = \"make db\"\n+ before_start = \"make up\""
         );
+    }
+
+    use crate::projects::hooks::tests::{TempDir, project};
+
+    /// A home holding `text` as its shared file.
+    fn home(text: &str) -> TempDir {
+        let tmp = TempDir::new();
+        std::fs::create_dir_all(tmp.0.join(".gerdr")).unwrap();
+        std::fs::write(tmp.0.join(FILE), text).unwrap();
+        tmp
+    }
+
+    fn now(p: &mut Project, home: &Path) -> Now {
+        Now::read(p, home.to_path_buf(), &BTreeMap::new())
+            .unwrap()
+            .unwrap()
+            .0
+    }
+
+    #[test]
+    fn a_ported_change_stays_when_the_team_changes_something_else() {
+        let tmp =
+            home("name = \"app\"\nbefore_start = \"make db\"\n\n[workflow]\nignore = [\"dist\"]\n");
+        let mut p = project(&[]);
+        let mut sync = SharedSync::default();
+        // It meets its file: the file is its base, the user's are marked.
+        let mut workflow = SharedWorkflow::of(&p.workflow);
+        workflow.ignore = vec!["dist".into()];
+        workflow.apply(&mut p.workflow);
+        p.before_start = "make up".into();
+        let n = now(&mut p, &tmp.0);
+        assert_eq!(sync.sync(&mut p, &n), []);
+        let n = now(&mut p, &tmp.0);
+        sync.mark(&p, &n);
+        let marks: Vec<(&str, Mark)> = (sync.marks().iter())
+            .map(|m| (m.key.as_str(), m.mark))
+            .collect();
+        assert_eq!(marks, [("before_start", Mark::Changed)]);
+        // The user ports theirs.
+        let n = now(&mut p, &tmp.0);
+        port(&mut p, &n, "before_start").unwrap();
+        let n = now(&mut p, &tmp.0);
+        sync.mark(&p, &n);
+        assert_eq!(sync.marks(), []);
+        // A pull brings the team's other change: taken, the port kept.
+        let text = std::fs::read_to_string(tmp.0.join(FILE)).unwrap();
+        let text = ported(&text, "after_stop", Some(&json!("make down"))).unwrap();
+        std::fs::write(tmp.0.join(FILE), text).unwrap();
+        let n = now(&mut p, &tmp.0);
+        let effects = sync.sync(&mut p, &n);
+        assert_eq!(
+            effects,
+            [Effect::Notice(
+                "Took stop commands from A's shared file".into()
+            )]
+        );
+        assert_eq!(
+            (p.before_start.as_str(), p.after_stop.as_str()),
+            ("make up", "make down")
+        );
+        let n = now(&mut p, &tmp.0);
+        sync.mark(&p, &n);
+        assert_eq!(sync.marks(), []);
+    }
+
+    #[test]
+    fn take_leaves_a_side_alone() {
+        let tmp = home("name = \"app\"\n\n[[workspace]]\nlabel = \"API\"\ndir = \"api\"\n");
+        let api = tmp.0.join("api");
+        std::fs::create_dir_all(&api).unwrap();
+        let mut p = project(&[&api]);
+        p.workspaces[0].side = Some(true);
+        p.before_start = String::new();
+        let mut base =
+            shared::parse("name = \"app\"\n\n[[workspace]]\nlabel = \"api\"\ndir = \"api\"\n")
+                .unwrap();
+        base.name = "app".into();
+        p.shared_base = Some(Box::new(base));
+        let mut sync = SharedSync::default();
+        let n = now(&mut p, &tmp.0);
+        // The team changed it: nothing taken quietly, marked for no record.
+        assert_eq!(sync.sync(&mut p, &n), []);
+        sync.mark(&p, &n);
+        assert_eq!(sync.marks()[0].mark, Mark::SharedChanged);
+        assert_eq!(sync.marks()[0].record, None);
+        // Nor when asked.
+        let effects = sync.take(&mut p, &n, None);
+        assert_eq!(
+            effects,
+            [Effect::Error(
+                "Couldn't take workspace API from the shared file: it is one of your sides".into()
+            )]
+        );
+    }
+
+    #[test]
+    fn another_project_shown_is_told_its_news_again() {
+        let mut sync = SharedSync {
+            marks: vec![SharedMark {
+                key: "before_start".into(),
+                label: "start commands".into(),
+                mark: Mark::SharedChanged,
+                record: None,
+            }],
+            ..Default::default()
+        };
+        sync.due("a", None);
+        assert_eq!(sync.news(), ["start commands"]);
+        assert!(sync.news().is_empty());
+        sync.due("a", None);
+        assert!(sync.news().is_empty());
+        sync.due("b", None);
+        assert_eq!(sync.news(), ["start commands"]);
     }
 
     #[test]
