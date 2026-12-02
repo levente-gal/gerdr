@@ -404,12 +404,6 @@ pub trait Integration: Sync {
     fn add_dirs(&self, line: String, dirs: &[PathBuf]) -> String {
         common::launch::add_dirs(line, dirs)
     }
-    /// Whether it takes `--add-dir` beside `--resume`, for one that
-    /// `adds_dirs`: one that doesn't goes back to its chat in the folders
-    /// the chat began with.
-    fn resume_adds_dirs(&self) -> bool {
-        true
-    }
     /// Whether its `command` now starts another agent, which took its name:
     /// then it counts as not installed.
     fn replaced(&self) -> bool {
@@ -820,10 +814,6 @@ mod tests {
                 yes(agent.models_read()),
             ),
             ("`resumes`: its chat is gone back to", yes(agent.resumes())),
-            (
-                "`resume_adds_dirs`: `--add-dir` beside `--resume`",
-                yes(agent.resumes() && agent.adds_dirs() && agent.resume_adds_dirs()),
-            ),
             (
                 "`retells_model`: told its model again then",
                 yes(agent.retells_model()),

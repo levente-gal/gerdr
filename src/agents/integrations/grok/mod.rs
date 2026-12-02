@@ -154,16 +154,11 @@ impl Integration for Grok {
         true
     }
 
-    /// It is Cursor's agent underneath, which sees a root's git status only
-    /// for a root that is a repository.
-    fn adds_roots(&self) -> bool {
-        true
-    }
-
-    /// It refuses `--add-dir` with `--resume`: a resumed chat keeps the
-    /// folders it began with.
-    fn resume_adds_dirs(&self) -> bool {
-        false
+    /// It refuses `--add-dir` (2.0.7: "a session works only in its cwd"):
+    /// it reaches the feature's files through `layout::DOCS_LINK`. It still
+    /// takes its first message after `--`.
+    fn add_dirs(&self, line: String, _dirs: &[std::path::PathBuf]) -> String {
+        line
     }
 
     fn takes_model(&self) -> bool {

@@ -102,14 +102,13 @@ its `command` (`cursor-acp`), and no `adds_roots` or `asks_trust`.
 |---|---|---|---|---|---|---|---|
 | `command`: its program and `[agents]` key | `claude` | `codex` | `opencode` | `cursor-agent` | `grok` | `pi` | `agy` |
 | `adds_dirs`: `--add-dir`, told its first message | ✓ | ✓ | — | ✓ | ✓ | — | — |
-| `adds_roots`: each repository a folder of its own | — | — | — | ✓ | ✓ | — | — |
+| `adds_roots`: each repository a folder of its own | — | — | — | ✓ | — | — | — |
 | `asks_trust`: started with `--trust` | — | — | — | ✓ | ✓ | — | — |
 | `takes_model`: started on `--model` | ✓ | — | — | ✓ | ✓ | — | — |
 | `picks_model`: a stage's model is picked | ✓ | — | — | ✓ | ✓ | — | — |
 | `takes_effort`: started on `--effort` | ✓ | — | — | — | ✓ | — | — |
 | `models_read`: its CLI lists its models | — | — | — | ✓ | ✓ | — | — |
 | `resumes`: its chat is gone back to | ✓ | — | — | ✓ | ✓ | — | — |
-| `resume_adds_dirs`: `--add-dir` beside `--resume` | ✓ | — | — | ✓ | — | — | — |
 | `retells_model`: told its model again then | — | — | — | ✓ | ✓ | — | — |
 | `runs_stages`: offered for a feature's stages | ✓ | — | — | ✓ | ✓ | — | — |
 <!-- launch:end -->
@@ -118,7 +117,7 @@ its `command` (`cursor-acp`), and no `adds_roots` or `asks_trust`.
 |---|---|---|---|---|---|---|---|
 | Offered by the launcher once installed | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | Can run Discover (told what to do as it starts) | ✓ | ✓ | — | ✓ | ✓ | — | — |
-| Allowed into a feature's folders | `--settings` folders | `--add-dir` | docs link | `--add-dir`, plus each repository | `--add-dir`, plus each repository (not on resume) | docs link | docs link |
+| Allowed into a feature's folders | `--settings` folders | `--add-dir` | docs link | `--add-dir`, plus each repository | docs link (it refuses `--add-dir`) | docs link | docs link |
 | How its chat's id is kept | `--session-id` of a new uuid | — | — | `create-chat` | `--session-id` of a new uuid | — | — |
 | Stage card names the model its chat ran on | ✓ (transcript) | — | — | ✓ (`store.db`) | ✓ (`session.sqlite`) | — | — |
 | Stage model picker offers | the aliases (Fable, Opus, Sonnet, Haiku) | — | — | `cursor-agent --list-models` | `grok models` | — | — |
@@ -160,7 +159,7 @@ agent's folder, and `common/` the code they share.
 | Context | `has_context`, `context_in`, `context` | `<agent>/stats.rs` | `src/ai_work/context.rs` |
 | Launcher | `command`, `label`, `replaced` | `<agent>/mod.rs` | `src/agents/cli.rs` (`known`) |
 | Command line of a stage | `adds_dirs`, `add_dirs`, `adds_roots`, `asks_trust`, `takes_model`, `takes_effort`, `new_chat` | `claude/launch.rs`, `cursor/launch.rs` | `src/feature/agents.rs` (`command_line`, `allowed_into`), `common/launch.rs` |
-| Going back to a chat | `resumes`, `resume_adds_dirs`, `retells_model`, `takes_effort`, `launcher_script` | `cursor/launch.rs` | `src/feature/agents.rs` (`resume_base`, `rerun_argv`) |
+| Going back to a chat | `resumes`, `retells_model`, `takes_effort`, `launcher_script` | `cursor/launch.rs` | `src/feature/agents.rs` (`resume_base`, `rerun_argv`) |
 | Stage chips and Discover | `runs_stages`, `picks_model`, `adds_dirs` | | `src/features/stages/agents.rs` |
 | Stage model and effort pickers | `offers`, `models_read`, `list_models`, `model_hint`, `reading_hint`, `run_model`, `takes_effort`, `efforts` | `claude/launch.rs`, `cursor/launch.rs` | `src/nav/switcher.rs`, `src/features/stages/models.rs` |
 
@@ -188,6 +187,8 @@ agent's folder, and `common/` the code they share.
   agents' approval menus may not read cleanly.
 - **Grok:** its subagents, modes, plan cards and menu, `/btw` and screen
   check aren't read yet. Approvals stay on its screen: it has no
-  `PermissionRequest` hook. Its effort list is the levels most of its models
+  `PermissionRequest` hook. It refuses `--add-dir` (2.0.7), so its
+  `add_dirs` adds nothing and it reads a feature's files through the docs
+  link. Its effort list is the levels most of its models
   take; each model has its own. A `cursor-agent` started by hand runs Grok
   but herdr may call it Cursor; then its pane gets no chat.
