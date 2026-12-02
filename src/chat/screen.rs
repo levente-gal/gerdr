@@ -31,6 +31,7 @@ pub struct Screen {
 
 impl Screen {
     pub fn new(mut rows: ChatRows) -> Self {
+        cut_side_panel(&mut rows);
         while rows.last().is_some_and(|(text, _)| text.trim().is_empty()) {
             rows.pop();
         }
@@ -73,6 +74,47 @@ impl Screen {
             .filter(|text| !text.is_empty())
             .take(n)
             .collect()
+    }
+}
+
+/// The fewest rows a side panel's border runs down.
+const PANEL_ROWS: usize = 8;
+
+/// Cut off a panel the agent draws on the right of its screen, behind a
+/// `│` many rows share (Claude's `/diff` panel, in a wide pane): read on,
+/// each row would join the agent's words to the panel's. A table's `│`s
+/// don't count: its rows start with a border of their own.
+fn cut_side_panel(rows: &mut ChatRows) {
+    let mut count = std::collections::HashMap::<usize, usize>::new();
+    for (text, _) in rows.iter() {
+        let first = text.trim_start().chars().next();
+        if matches!(first, Some('│' | '├' | '┌' | '└' | '╭' | '╰' | '|')) {
+            continue;
+        }
+        for (col, c) in text.chars().enumerate() {
+            if c == '│' && col > 0 {
+                *count.entry(col).or_default() += 1;
+            }
+        }
+    }
+    let Some((col, _)) = (count.into_iter())
+        .filter(|&(_, n)| n >= PANEL_ROWS)
+        .max_by_key(|&(col, n)| (n, col))
+    else {
+        return;
+    };
+    for (text, styles) in rows.iter_mut() {
+        if text.chars().nth(col) != Some('│') {
+            continue;
+        }
+        let kept = text.chars().take(col).collect::<String>();
+        let kept = kept.trim_end();
+        let end = kept.chars().count();
+        styles.retain_mut(|(r, _)| {
+            r.end = r.end.min(end);
+            r.start < r.end
+        });
+        *text = kept.to_owned();
     }
 }
 
@@ -248,6 +290,27 @@ mod tests {
             screen.last(8),
             ["b", "a"],
             "trimmed, the empty ones left out"
+        );
+    }
+
+    #[test]
+    fn a_side_panel_on_the_right_is_cut_off_but_a_table_stays() {
+        let panel: String = (0..PANEL_ROWS)
+            .map(|n| format!("Do you want to proceed? {n}   │ 3460 + }});\n"))
+            .collect();
+        let screen = Screen::parse(&format!("{panel}❯ 1. Yes\n  2. No\n"));
+        assert_eq!(screen.texts()[0], "Do you want to proceed? 0");
+        assert_eq!(screen.texts()[PANEL_ROWS], "❯ 1. Yes");
+        let table: String = (0..PANEL_ROWS).map(|_| "│ a   │ b   │\n").collect();
+        let screen = Screen::parse(&table);
+        assert_eq!(screen.texts()[0], "│ a   │ b   │");
+        let screen = Screen::parse(include_str!("fixtures/screen/claude-diff-panel.ansi"));
+        assert!(
+            screen
+                .texts()
+                .iter()
+                .all(|row| !row.contains("/diff to close")),
+            "Claude's /diff panel, read off a live pane, is cut off"
         );
     }
 
