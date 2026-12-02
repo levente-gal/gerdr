@@ -415,7 +415,18 @@ fn exec_fed(dir: &Path, args: &[&str], reach: Reach, input: Option<&[u8]>) -> Ou
             }
         }
     };
-    finish(stdout.finish(), stderr.finish(), code, timed_out, stopped)
+    let (out, out_whole) = stdout.finish();
+    let (mut err, err_whole) = stderr.finish();
+    // A read's output is its answer: one cut short (a reader thread that
+    // couldn't start, or lagged past `GRACE` on a loaded machine) isn't
+    // one, though git ended well.
+    let code = if reach == Reach::Read && !(out_whole && err_whole) {
+        err.extend_from_slice(b"(its output couldn't all be read)\n");
+        None
+    } else {
+        code
+    };
+    finish(out, err, code, timed_out, stopped)
 }
 
 /// A pipe read to its end on a thread of its own, so that a command never
@@ -423,12 +434,15 @@ fn exec_fed(dir: &Path, args: &[&str], reach: Reach, input: Option<&[u8]>) -> Ou
 struct Drain {
     read: Arc<Mutex<Vec<u8>>>,
     done: mpsc::Receiver<()>,
+    /// Whether there was a pipe to read.
+    piped: bool,
 }
 
 impl Drain {
     fn new(pipe: Option<impl Read + Send + 'static>) -> Self {
         let read = Arc::<Mutex<Vec<u8>>>::default();
         let (tx, done) = mpsc::channel();
+        let piped = pipe.is_some();
         if let Some(mut pipe) = pipe {
             let read = read.clone();
             let _ = std::thread::Builder::new()
@@ -449,13 +463,15 @@ impl Drain {
                     let _ = tx.send(());
                 });
         }
-        Self { read, done }
+        Self { read, done, piped }
     }
 
-    /// What was read, once the pipe is closed or after `GRACE`.
-    fn finish(self) -> Vec<u8> {
-        let _ = self.done.recv_timeout(GRACE);
-        std::mem::take(&mut *self.read.lock().expect("read lock poisoned"))
+    /// What was read, once the pipe is closed or after `GRACE`, and whether
+    /// that is all of it: false when the pipe wasn't read to its end.
+    fn finish(self) -> (Vec<u8>, bool) {
+        let whole = !self.piped || self.done.recv_timeout(GRACE).is_ok();
+        let read = std::mem::take(&mut *self.read.lock().expect("read lock poisoned"));
+        (read, whole)
     }
 }
 
@@ -2433,6 +2449,19 @@ pub(crate) mod tests {
         os::unix::fs::PermissionsExt,
         sync::atomic::{AtomicUsize, Ordering},
     };
+
+    #[test]
+    fn output_left_unread_is_told_apart() {
+        let (read, mut write) = std::io::pipe().unwrap();
+        std::io::Write::write_all(&mut write, b"half").unwrap();
+        // Still open: the reader never reaches the end.
+        let (bytes, whole) = Drain::new(Some(read)).finish();
+        assert_eq!((bytes.as_slice(), whole), (&b"half"[..], false));
+        drop(write);
+        let (read, write) = std::io::pipe().unwrap();
+        drop(write);
+        assert!(Drain::new(Some(read)).finish().1);
+    }
 
     /// A folder of its own under the system's temporary folder, outside
     /// any repository, removed when dropped: the one fixture of every test
