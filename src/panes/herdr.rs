@@ -1153,7 +1153,11 @@ impl Herdr {
 
     /// The coding agents running in the session's panes.
     pub fn agent_list(&mut self) -> Result<Vec<AgentInfo>, String> {
-        self.get("agent.list", json!({}), "agents")
+        let mut agents: Vec<AgentInfo> = self.get("agent.list", json!({}), "agents")?;
+        if crate::agents::integrations::cursor::launch::switched_to_grok() {
+            cursor_is_grok(&mut agents);
+        }
+        Ok(agents)
     }
 
     /// The text of pane `pane_id`, its last `lines` lines of `source`:
@@ -1372,6 +1376,17 @@ fn insert_index(order: &[String], before: Option<&str>) -> usize {
         .unwrap_or(order.len())
 }
 
+/// Name Grok the agents herdr calls Cursor: it knows them by their
+/// process, `cursor-agent`, which Cursor's update leads into Grok.
+fn cursor_is_grok(agents: &mut [AgentInfo]) {
+    for agent in agents
+        .iter_mut()
+        .filter(|a| a.agent.as_deref() == Some("cursor"))
+    {
+        agent.agent = Some("grok".into());
+    }
+}
+
 /// What the server said about its tabs and agents in one round.
 pub struct Round {
     pub tabs: HashMap<String, TabDetail>,
@@ -1557,6 +1572,21 @@ mod tests {
         assert!(capped.contains(&format!("--slice={SERVER_SLICE}")));
         assert_eq!(capped[capped.len() - 2..], ["--", "herdr"]);
         assert_eq!(args(&in_slice(false)), ["herdr"]);
+    }
+
+    #[test]
+    fn a_cursor_pane_is_grok_after_the_switch() {
+        let agent = |name: &str| -> AgentInfo {
+            serde_json::from_value(json!({
+                "pane_id": "p", "terminal_id": "t", "workspace_id": "w", "tab_id": "w:t",
+                "agent": name,
+            }))
+            .unwrap()
+        };
+        let mut agents = [agent("cursor"), agent("cursor-acp"), agent("claude")];
+        cursor_is_grok(&mut agents);
+        let names: Vec<_> = agents.iter().map(|a| a.agent.as_deref().unwrap()).collect();
+        assert_eq!(names, ["grok", "cursor-acp", "claude"]);
     }
 
     #[test]
