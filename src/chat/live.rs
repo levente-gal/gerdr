@@ -31,16 +31,10 @@ pub(crate) mod serve;
 
 pub use asks::Asks;
 
-/// How long an ask waits for an answer from the chat before the agent's TUI
-/// asks itself.
-pub const ASK_WAIT: Duration = Duration::from_secs(60);
-/// How long a question (Claude's AskUserQuestion) or a plan waits for its
-/// answer from a card: its TUI shows its own menu beside the wait, so it may
-/// wait long, and a plan takes reading.
-pub const QUESTION_WAIT: Duration = Duration::from_secs(600);
-/// How long after a phone last read an agent pane (it reads a shown one
-/// every 2 s) its asks still wait on the phone's card.
-pub const PHONE_SIGHT: Duration = Duration::from_secs(5);
+/// How long an ask waits for its answer from a card before it goes back to
+/// the agent's TUI: it waits with its chat out of sight too, and a plan
+/// takes reading.
+pub const ASK_WAIT: Duration = Duration::from_secs(600);
 /// How long a hook waits on gerdr for anything but an ask's answer.
 const SEND_WAIT: Duration = Duration::from_millis(500);
 /// The most of one line gerdr reads from a connection.
@@ -140,16 +134,6 @@ pub struct QuestionOption {
     pub description: String,
 }
 
-/// How long an ask with `questions`, or for a `plan`, or whose TUI asks it
-/// too (`tui_prompts`), waits for its answer from a card.
-pub fn ask_wait(plan: bool, questions: &[Question], tui_prompts: bool) -> Duration {
-    if questions.is_empty() && !plan && !tui_prompts {
-        ASK_WAIT
-    } else {
-        QUESTION_WAIT
-    }
-}
-
 /// gerdr's answer to an ask, one line on its connection.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Answer {
@@ -190,8 +174,8 @@ pub struct PendingAsk {
 }
 
 impl PendingAsk {
-    /// Whether it waits for a card while nobody sees its chat: its TUI
-    /// asks beside the wait, so the agent never stalls on it.
+    /// Whether it waits for a card while its pane's screen shows: its TUI
+    /// asks beside the wait there, so the agent never stalls on it.
     pub fn waits_unseen(&self) -> bool {
         self.tui_prompts || !self.questions.is_empty()
     }
@@ -298,9 +282,6 @@ pub struct Hub {
     pub next_conn: u64,
     /// The timer looking for asks due runs (`Gerdr::live_look`).
     pub looking: bool,
-    /// When a phone last showed each agent pane: its asks wait on the
-    /// phone's card too, for `PHONE_SIGHT` after.
-    pub phone_seen: HashMap<String, Instant>,
     /// The files gerdr changed to be told (`install`), this run: the hooks
     /// are added once a run, the first time a chat shows.
     pub installed: bool,
@@ -326,19 +307,11 @@ pub fn from_env() -> Option<(PathBuf, String)> {
 }
 
 /// Tell gerdr at `socket` `event`. For an ask, its answer, waited for up
-/// to `ask_wait` and a little: `None` when no gerdr listens or it said
+/// to `ASK_WAIT` and a little: `None` when no gerdr listens or it said
 /// nothing. Never fails: a hook must not get in its agent's way.
 pub fn send(socket: &Path, event: &LiveEvent) -> Option<Answer> {
     let mut stream = UnixStream::connect(socket).ok()?;
-    let wait = match &event.what {
-        What::Ask {
-            questions,
-            plan,
-            tui_prompts,
-            ..
-        } => Some(ask_wait(*plan, questions, *tui_prompts)),
-        _ => None,
-    };
+    let wait = matches!(event.what, What::Ask { .. }).then_some(ASK_WAIT);
     let _ = stream.set_write_timeout(Some(SEND_WAIT));
     let mut line = serde_json::to_vec(event).ok()?;
     line.push(b'\n');
@@ -452,13 +425,6 @@ pub(crate) mod tests {
         assert_eq!(events, vec![a, b]);
         assert!(!too_long);
         assert_eq!(buf, b"{\"pane\":");
-    }
-
-    #[test]
-    fn a_plan_waits_as_long_as_a_question() {
-        assert_eq!(ask_wait(false, &[], false), ASK_WAIT);
-        assert_eq!(ask_wait(true, &[], false), QUESTION_WAIT);
-        assert_eq!(ask_wait(false, &[], true), QUESTION_WAIT);
     }
 
     #[test]

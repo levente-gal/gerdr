@@ -4,7 +4,7 @@
 
 use std::{collections::HashMap, time::Instant};
 
-use super::{HeldAsk, PendingAsk, Running, What, ask_wait};
+use super::{ASK_WAIT, HeldAsk, PendingAsk, Running, What};
 
 /// The asks waiting, by ask id.
 #[derive(Default)]
@@ -14,17 +14,17 @@ pub struct Asks {
 
 impl Asks {
     /// Hold `held`, for the call of `running` (its pane's) it asks for.
-    /// Given back when nobody sees its pane (`in_sight`) and its TUI
-    /// doesn't ask beside the wait: its TUI asks, at once. The others wait
-    /// out of sight too (`PendingAsk::waits_unseen`), so the card shows
-    /// when the chat does again.
+    /// Given back when its pane's screen shows (`screen_shown`) and its TUI
+    /// doesn't ask beside the wait: its TUI asks there, at once. Else it
+    /// waits, its chat out of sight too, so the card shows when the chat
+    /// does again.
     pub fn ask(
         &mut self,
         mut held: HeldAsk,
         running: &[Running],
-        in_sight: bool,
+        screen_shown: bool,
     ) -> Option<HeldAsk> {
-        if !in_sight && !held.asked.waits_unseen() {
+        if screen_shown && !held.asked.waits_unseen() {
             return Some(held);
         }
         let claimed: Vec<String> = self.held.values().filter_map(|h| h.call.clone()).collect();
@@ -54,15 +54,13 @@ impl Asks {
     }
 
     /// The asks to give back to their TUIs at `now`: those that waited
-    /// `ask_wait`, and those whose pane isn't `in_sight` (its chat flipped
-    /// to its screen, closed, in a tab out of sight or under a panel, and
-    /// no phone on it) but those whose TUI asks beside them.
-    pub fn due(&mut self, now: Instant, in_sight: impl Fn(&str) -> bool) -> Vec<HeldAsk> {
+    /// `ASK_WAIT`, and those whose pane's screen shows (`screen_shown`: its
+    /// chat flipped to it, or closed) but those whose TUI asks beside them.
+    pub fn due(&mut self, now: Instant, screen_shown: impl Fn(&str) -> bool) -> Vec<HeldAsk> {
         self.take_all(|held| {
             let asked = &held.asked;
-            now.duration_since(asked.since)
-                >= ask_wait(asked.plan, &asked.questions, asked.tui_prompts)
-                || (!asked.waits_unseen() && !in_sight(&held.pane))
+            now.duration_since(asked.since) >= ASK_WAIT
+                || (!asked.waits_unseen() && screen_shown(&held.pane))
         })
     }
 
@@ -122,7 +120,7 @@ fn settled_by(held: &HeldAsk, what: &What) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::chat::live::{QUESTION_WAIT, Question};
+    use crate::chat::live::Question;
     use std::{os::unix::net::UnixStream, time::Duration};
 
     fn held(ask: &str, pane: &str, conn: u64, since: Instant) -> HeldAsk {
@@ -177,10 +175,10 @@ mod tests {
         let t = Instant::now();
         let mut asks = Asks::default();
         assert!(
-            asks.ask(held("b", P, 0, t + Duration::from_millis(5)), &[], true)
+            asks.ask(held("b", P, 0, t + Duration::from_millis(5)), &[], false)
                 .is_none()
         );
-        assert!(asks.ask(held("a", P, 0, t), &[], true).is_none());
+        assert!(asks.ask(held("a", P, 0, t), &[], false).is_none());
         assert_eq!(asks.shown(P).map(|a| a.ask.as_str()), Some("a"));
         assert!(asks.take("a").is_some());
         assert_eq!(asks.shown(P).map(|a| a.ask.as_str()), Some("b"));
@@ -194,9 +192,9 @@ mod tests {
         let t = Instant::now();
         let running = [run("a", "ls"), run("b", "rm x"), run("c", "rm x")];
         let mut asks = Asks::default();
-        asks.ask(held("q1", P, 0, t), &running, true);
-        asks.ask(held("q2", P, 0, t), &running, true);
-        asks.ask(held("q3", P, 0, t), &running, true);
+        asks.ask(held("q1", P, 0, t), &running, false);
+        asks.ask(held("q2", P, 0, t), &running, false);
+        asks.ask(held("q3", P, 0, t), &running, false);
         assert_eq!(asks.get("q1").unwrap().call.as_deref(), Some("b"));
         assert_eq!(asks.get("q2").unwrap().call.as_deref(), Some("c"));
         assert_eq!(asks.get("q3").unwrap().call, None);
@@ -207,8 +205,8 @@ mod tests {
         let t = Instant::now();
         let running = [run("c1", "rm x")];
         let mut asks = Asks::default();
-        asks.ask(held("q", P, 0, t), &running, true);
-        asks.ask(held("other", "w1:p3", 0, t), &[], true);
+        asks.ask(held("q", P, 0, t), &running, false);
+        asks.ask(held("other", "w1:p3", 0, t), &[], false);
         let end = |call: &str| What::ToolEnd {
             call: call.into(),
             failed: false,
@@ -226,7 +224,7 @@ mod tests {
         assert_eq!(ids(asks.hear(P, &end("c1"))), ["q"]);
         assert!(!asks.waits(P));
 
-        asks.ask(held("r", P, 0, t), &[], true);
+        asks.ask(held("r", P, 0, t), &[], false);
         assert_eq!(ids(asks.hear(P, &What::TurnEnd)), ["r"]);
         assert!(asks.waits("w1:p3"), "another pane's turn");
     }
@@ -235,35 +233,38 @@ mod tests {
     fn an_ask_goes_back_once_it_waited_its_time() {
         let t = Instant::now();
         let mut asks = Asks::default();
-        asks.ask(held("a", P, 0, t), &[], true);
-        asks.ask(question("q", P, t), &[], true);
-        let seen = |_: &str| true;
-        assert!(asks.due(t + Duration::from_secs(59), seen).is_empty());
-        assert_eq!(ids(asks.due(t + Duration::from_secs(60), seen)), ["a"]);
-        assert!(asks.due(t + Duration::from_secs(61), seen).is_empty());
-        assert_eq!(ids(asks.due(t + QUESTION_WAIT, seen)), ["q"]);
+        asks.ask(held("a", P, 0, t), &[], false);
+        asks.ask(question("q", P, t), &[], false);
+        let hidden = |_: &str| false;
+        assert!(
+            asks.due(t + ASK_WAIT - Duration::from_secs(1), hidden)
+                .is_empty()
+        );
+        assert_eq!(ids(asks.due(t + ASK_WAIT, hidden)), ["a", "q"]);
         assert!(asks.is_empty());
     }
 
     #[test]
-    fn asks_go_back_once_their_chat_is_out_of_sight_but_questions() {
+    fn asks_go_back_once_their_screen_shows_but_questions() {
         let t = Instant::now();
         let mut asks = Asks::default();
-        asks.ask(held("a", "w1:p1", 0, t), &[], true);
-        asks.ask(held("b", P, 0, t), &[], true);
-        asks.ask(question("q", P, t), &[], true);
-        assert_eq!(ids(asks.due(t, |pane| pane == "w1:p1")), ["b"]);
-        assert_eq!(ids(asks.due(t, |_| false)), ["a"]);
+        asks.ask(held("a", "w1:p1", 0, t), &[], false);
+        asks.ask(held("b", P, 0, t), &[], false);
+        asks.ask(question("q", P, t), &[], false);
+        assert_eq!(ids(asks.due(t, |pane| pane == P)), ["b"]);
+        assert_eq!(ids(asks.due(t, |_| true)), ["a"]);
         assert_eq!(asks.shown(P).map(|a| a.ask.as_str()), Some("q"));
     }
 
     #[test]
-    fn an_ask_nobody_sees_goes_back_at_once_but_a_question() {
+    fn an_ask_whose_screen_shows_goes_back_at_once_but_a_question() {
         let t = Instant::now();
         let mut asks = Asks::default();
-        let back = asks.ask(held("a", P, 0, t), &[], false);
+        let back = asks.ask(held("a", P, 0, t), &[], true);
         assert_eq!(back.map(|h| h.asked.ask).as_deref(), Some("a"));
-        assert!(asks.ask(question("q", P, t), &[], false).is_none());
+        assert!(asks.ask(question("q", P, t), &[], true).is_none());
+        // Its chat out of sight, its screen too: it waits for the card.
+        assert!(asks.ask(held("b", P, 0, t), &[], false).is_none());
         assert!(asks.waits(P));
     }
 
@@ -274,22 +275,22 @@ mod tests {
     }
 
     #[test]
-    fn an_ask_its_tui_prompts_too_waits_out_of_sight_its_long_wait() {
+    fn an_ask_its_tui_prompts_too_waits_with_its_screen_shown() {
         let t = Instant::now();
         let mut asks = Asks::default();
-        assert!(asks.ask(prompted("a", P, t), &[], false).is_none());
-        asks.ask(held("b", P, 0, t), &[], true);
-        assert_eq!(ids(asks.due(t, |_| false)), ["b"]);
-        assert!(asks.due(t + Duration::from_secs(61), |_| false).is_empty());
-        assert_eq!(ids(asks.due(t + QUESTION_WAIT, |_| true)), ["a"]);
+        assert!(asks.ask(prompted("a", P, t), &[], true).is_none());
+        asks.ask(held("b", P, 0, t), &[], false);
+        assert_eq!(ids(asks.due(t, |_| true)), ["b"]);
+        assert!(asks.due(t + Duration::from_secs(61), |_| true).is_empty());
+        assert_eq!(ids(asks.due(t + ASK_WAIT, |_| false)), ["a"]);
     }
 
     #[test]
     fn a_closed_connection_takes_its_asks() {
         let t = Instant::now();
         let mut asks = Asks::default();
-        asks.ask(held("a", P, 1, t), &[], true);
-        asks.ask(held("b", P, 2, t + Duration::from_millis(1)), &[], true);
+        asks.ask(held("a", P, 1, t), &[], false);
+        asks.ask(held("b", P, 2, t + Duration::from_millis(1)), &[], false);
         asks.closed(1);
         assert!(asks.get("a").is_none());
         assert_eq!(asks.shown(P).map(|a| a.ask.as_str()), Some("b"));
