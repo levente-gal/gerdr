@@ -353,8 +353,6 @@ pub struct Procs {
     pub old_zed_until: Option<Instant>,
 }
 
-/// A project's home, and whether it holds a shared file.
-pub type HomeFile = (std::path::PathBuf, bool);
 
 /// The project's start, stop and attach (see `projects`).
 #[derive(Default)]
@@ -391,7 +389,7 @@ pub struct Life {
     pub open_shared: Option<(String, std::path::PathBuf)>,
     /// The shown project's workspace folders, its home and whether that
     /// holds a shared file, as last asked (see `Gerdr::sides_home`).
-    pub sides_home: Option<(Vec<std::path::PathBuf>, Option<HomeFile>)>,
+    pub sides_home: projects::home::Shown,
     /// When the shown project's shared file was last set against it.
     pub shared_watch: Option<projects::shared_sync::Watch>,
     /// What of the shown project differs from its shared file.

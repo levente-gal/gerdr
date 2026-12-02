@@ -404,23 +404,12 @@ impl Gerdr {
     /// goes (`watch_shared_file`), or `forget_sides_home` was called.
     pub(crate) fn shown_home(&mut self) -> Option<(PathBuf, bool)> {
         let project = self.projects.project(self.project.as_deref()?)?;
-        let dirs: Vec<PathBuf> = project.workspaces.iter().map(|w| w.dir.clone()).collect();
-        if let Some((of, home)) = &self.life.sides_home
-            && *of == dirs
-        {
-            return home.clone();
-        }
-        let home = crate::projects::shared::home(project).map(|home| {
-            let file = home.join(crate::projects::shared::FILE).is_file();
-            (home, file)
-        });
-        self.life.sides_home = Some((dirs, home.clone()));
-        home
+        self.life.sides_home.get(project)
     }
 
     /// Ask again whether the shown project's home holds a shared file.
     pub(crate) fn forget_sides_home(&mut self) {
-        self.life.sides_home = None;
+        self.life.sides_home.forget();
     }
 
     /// Put the workspaces in their groups' order (see `groups`), each in

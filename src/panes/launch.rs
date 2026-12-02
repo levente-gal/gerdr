@@ -38,8 +38,8 @@ use smithay::reexports::calloop::channel;
 
 use crate::{
     Expected, Gerdr, Tab, Workspace, WorkspaceKind, agents::cli, home_dir,
-    panes::app_icons::AppIcon, panes::desktop, panes::layout, panes::web_control, projects::hooks,
-    state_dir, sys::keyring,
+    panes::app_icons::AppIcon, panes::desktop, panes::layout, panes::web_control, state_dir,
+    sys::keyring,
 };
 
 /// The start of the class of the Ghostty gerdr keeps (see `Gerdr::shared_name`),
@@ -324,7 +324,7 @@ impl Gerdr {
             .project
             .as_deref()
             .and_then(|id| self.projects.project(id))
-            .map(hooks::project_dir)
+            .map(crate::projects::home::dir)
             .or_else(home_dir)
             .unwrap_or_default();
         let mut ws = Workspace::new(dir, WorkspaceKind::Cursor);

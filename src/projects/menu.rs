@@ -31,7 +31,6 @@ use crate::{
     },
     home_dir,
     overlay::Overlay,
-    projects::hooks,
     projects::list::{self, PATH_CHARS, RowTops},
     sys::paths::{display, tilde},
     text::fuzzy,
@@ -1803,7 +1802,7 @@ impl Gerdr {
             Outcome::Stop(id) => self.stop_project(&id, crate::projects::Stops::ALL),
             Outcome::Settings(id) => {
                 let found = self.projects.project(&id).map(|p| {
-                    let dir = hooks::project_dir(p);
+                    let dir = super::home::dir(p);
                     (p.before_start.clone(), p.after_stop.clone(), dir)
                 });
                 if let (Some((before, after, dir)), Some(menu)) =
