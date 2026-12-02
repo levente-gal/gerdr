@@ -501,24 +501,13 @@ pub struct Session {
     pub sources: Vec<RegistrationToken>,
     /// Asks the thread polling the project's herdr session for a round now.
     pub poke: Option<std::sync::mpsc::Sender<()>>,
-    /// Since when each herdr pane's shell has been idle, by pane id: its
-    /// command is forgotten only after a while, so panes dying on shutdown
-    /// don't count.
-    pub idle_since: HashMap<String, Instant>,
     /// Since when the tab layouts differ from what was saved of them.
     pub tabs_changed: Option<Instant>,
-    /// The process leading each herdr pane's foreground when its command was
-    /// last noted, by pane id: a command is noted once per process, as
-    /// some rewrite their command line once running.
-    pub pane_leaders: HashMap<String, i32>,
     /// The last command run in each herdr pane, by pane id, to run again
     /// from its bar.
     pub last_commands: HashMap<String, panes::control::Remembered>,
     /// The panes being stopped or restarted, by herdr pane id.
     pub pane_jobs: HashMap<String, panes::control::Job>,
-    /// Since when each workspace herdr said closed has been, by herdr id:
-    /// forgotten only after a while, so a server going down doesn't count.
-    pub closed_workspaces: HashMap<String, Instant>,
     /// Since when each record without a herdr workspace has had no
     /// workspace open, by id (see `keep_records`).
     pub gone_since: HashMap<String, Instant>,
@@ -528,7 +517,7 @@ pub struct Session {
     /// When the shown project's server was restarted and brought its
     /// workspaces back, if it was.
     pub restored_at: Option<Instant>,
-    /// The project's workspaces, by herdr id, that the restarted server
-    /// hasn't brought back yet: what ran in them runs again once it does.
-    pub replay_pending: HashSet<String>,
+    /// What the rules for forgetting the shown project's workspace records
+    /// keep between rounds.
+    pub records: projects::records::Forgetting,
 }

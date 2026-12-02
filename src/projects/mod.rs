@@ -16,6 +16,7 @@ pub(crate) mod list;
 pub(crate) mod lock;
 pub(crate) mod menu;
 pub(crate) mod quit;
+pub(crate) mod records;
 pub(crate) mod reload;
 pub(crate) mod rename;
 pub(crate) mod restart;
