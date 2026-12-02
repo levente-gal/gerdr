@@ -54,9 +54,9 @@ _Avoid_: team config, workflow settings (those are each user's, but for the port
 **Home folder**: the folder a project's start and stop commands run in, and where its shared project file is: the repository (or folder with a shared file or team settings) holding the most of its workspaces, else the folder they all share. Its team settings, and those of a feature under it, are the nearest `team.toml` from that folder up. Decided in `projects::home`. See ADR 0008.
 
 **Shared project file**: `.gerdr/project.toml` in a project's home folder, in git: its name, workspaces and tabs, start and stop commands, tickets, repositories (`[[repo]]`) and portable workflow keys. A base, not the project: a teammate's project starts from it, what the team changes in it later is taken where the user didn't change it too, and what the user changes stays in their own project file until Port to shared. See ADR 0008.
+_Avoid_: team project, project config.
 
 **Shared sync**: setting the shown project against its shared project file: taking what only the team changed, marking what the user changed (Port to shared) or both did (Take shared). Its items are the workspaces in the home folder but for sides, features' and the Cursor app, plus the commands, tickets and portable workflow keys. One module, `projects::shared_sync::SharedSync`; the shell runs the effects it returns.
-_Avoid_: team project, project config.
 
 **Side**: a workspace a user opens beside a project that isn't the project's: gerdr's own repository, `~`, the Cursor app, anything else of the user's. Shown under the sidebar's Sides heading: one the user moved there (Move to sides), else, when the home holds a shared file, the Cursor app or one whose folder is outside the home; Move to project keeps one out. Never in the shared project file.
 _Avoid_: extra workspace, scratch workspace.
