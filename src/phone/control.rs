@@ -112,6 +112,16 @@ pub enum Request {
         pane: String,
         text: String,
     },
+    /// Have agent pane `pane` compact its context, `text` sent once it did
+    /// ("Compact and send", `chat::compact_send`): held by gerdr meanwhile.
+    CompactSend {
+        project: String,
+        pane: String,
+        text: String,
+    },
+    /// Take back the reply held for pane `pane`'s compact: answered with
+    /// its words when the phone wrote it.
+    TakeBack { project: String, pane: String },
     /// Answer ask `ask` of agent pane `pane`: allow or deny it, and for
     /// one with questions, allow it with what the user answered.
     Answer {
@@ -345,8 +355,28 @@ impl Gerdr {
                     .filter(|_| read_models)
                     .map(|o| json!({ "id": o.id, "name": o.name }))
                     .collect();
-                json!({ "ask": asked, "working": self.turn_took(&pane), "sides": sides, "read_models": listed })
+                // A reply held for the compact, the words given back to the
+                // phone (taken by this read), and the limit Send compacts from.
+                let held = self.chats.after_compact.contains_key(&pane);
+                let given_back = self.chats.given_back.remove(&pane);
+                let compact_above = self.settings.chat.compact_above;
+                json!({
+                    "ask": asked, "working": self.turn_took(&pane), "sides": sides,
+                    "read_models": listed, "held": held, "given_back": given_back,
+                    "compact_above": compact_above,
+                })
             }
+            Request::CompactSend { pane, text, .. } => {
+                let held = crate::chat::compact_send::Held::new(text.clone(), text, Vec::new(), true);
+                match self.compact_and_send(&pane, held) {
+                    Ok(()) => json!({ "ok": true }),
+                    Err(why) => json!({ "error": format!("Couldn't compact: {why}") }),
+                }
+            }
+            Request::TakeBack { pane, .. } => match self.held_take_back(&pane, true) {
+                Some(words) => json!({ "ok": true, "text": words }),
+                None => json!({ "error": "No reply waits for the compact" }),
+            },
             Request::Side { pane, text, .. } => match self.send_line(&pane, &text) {
                 Ok(()) => json!({ "ok": true }),
                 Err(why) => json!({ "error": format!("Couldn't send it: {why}") }),

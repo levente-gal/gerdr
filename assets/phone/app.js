@@ -684,11 +684,16 @@ async function pane(p, s, id) {
     + (d.menu && !d.models?.length ? opener("model", d.model || "Model", "data-model-menu") : "")
     + (d.efforts?.length ? opener("effort", d.effort || "Effort", `data-list="effort"`) : "")
     + (d.effort_menu ? opener("effort", d.effort || "Effort", "data-effort-menu") : "");
-  // How full its context is, as gerdr's chat head says it.
-  const context = d.context ? `<span class="context">${esc(d.context)}</span>` : "";
+  // How full its context is, as gerdr's chat head says it, in the warning's tone past
+  // [chat] compact_above; while a reply waits for the compact, that, and Cancel.
+  const context = d.held ? `<span class="context">Sends after compacting</span><button type="button" class="quiet-chip compact" data-take-back>Cancel</button>`
+    : d.context ? `<span class="context${d.context_over ? " over" : ""}">${esc(d.context)}</span>` : "";
   // Compact: the agent's own /compact (Cursor's /summarize), as gerdr's chat has.
-  const compact = d.compact ? `<button type="button" class="quiet-chip compact" data-compact>Compact</button>` : "";
-  const modes = group || model || context || compact ? `<div class="modes-row">${group}${context}${compact}${model}</div>` : "";
+  const compact = d.compact && !d.held ? `<button type="button" class="quiet-chip compact" data-compact>Compact</button>` : "";
+  // What Send does, and the other way behind its ▾: past the limit it compacts first.
+  const sendHow = !d.compact || d.held ? "" : `<details class="menu send-how"><summary class="quiet-chip" aria-label="Send how">${d.compact_first ? "Compact and send" : "Send"} <span aria-hidden="true">▾</span></summary>
+    <div class="menu-list"><button type="button" data-send-how="send">Send</button><button type="button" data-send-how="compact">Compact and send</button></div></details>`;
+  const modes = group || model || context || compact || sendHow ? `<div class="modes-row">${group}${context}${compact}${sendHow}${model}</div>` : "";
   // Its ⋯ menu: Chat or Screen, in reach however long the chat; then its side
   // questions by what they ask, the latest first, each opening its card again.
   const viewItem = !Array.isArray(d.chat) ? "" : asChat
@@ -702,7 +707,8 @@ async function pane(p, s, id) {
   return { title: d.title ? `${d.label} · ${d.title}` : d.label, back: s ? href("f", p, s) : "#/", headMenu, html: `${above}${asChat ? `<div class="chat">${chatHtml(d.chat)}${working}</div>`
       : `<div class="term-box"><pre class="term">${text}</pre>${working}</div>`}`, pane: true, since,
     screen: !asChat, said: d.said || [], ask, askId: a?.ask || "", asking: !!a?.questions?.length, suggestion: d.suggestion || "",
-    modes, modesKey: JSON.stringify([d.modes, d.mode, d.models, d.model, d.model_id, d.menu, d.context, d.efforts, d.effort, d.effort_menu, d.compact]),
+    modes, modesKey: JSON.stringify([d.modes, d.mode, d.models, d.model, d.model_id, d.menu, d.context, d.efforts, d.effort, d.effort_menu, d.compact, d.compact_first, d.held, d.context_over]),
+    compactFirst: !!d.compact_first, held: !!d.held, givenBack: d.given_back || "",
     picker: d.picker || listMenu(), pickerKey: JSON.stringify(d.picker || listMenu()),
     sides: sideCard(id, d.sides),
     bar: `<div id="picker"></div><div id="asked"></div><div id="sides"></div><button type="button" id="suggest" hidden></button><div id="files" hidden></div><form id="say"><ul id="slash" hidden></ul>
@@ -1043,6 +1049,17 @@ async function render(fresh, force, keepBottom) {
       document.getElementById("say")?.insertAdjacentHTML("afterend", v.modes);
       bar.dataset.modes = v.modesKey;
     }
+    // What Send does, and a reply held for the compact (gerdr's, as its chat has).
+    if (v.pane) {
+      bar.dataset.compactFirst = v.compactFirst ? "1" : "";
+      bar.dataset.held = v.held ? "1" : "";
+      document.getElementById("send")?.setAttribute("aria-label", v.compactFirst ? "Compact and send" : "Send");
+      // A reply written here that couldn't go after the compact: back in the box.
+      if (v.givenBack) {
+        giveBack(v.givenBack);
+        say([{ text: "Couldn't send the reply after the compact; it is back in the box" }], true);
+      }
+    }
     // The agent's model menu shows while its screen does; its keys and
     // replies would land in it.
     const picking = v.pane && document.getElementById("picker");
@@ -1183,7 +1200,7 @@ document.addEventListener("pointerdown", (e) => {
 });
 
 document.addEventListener("click", async (e) => {
-  const b = e.target.closest("button[data-press], button[data-sendback], button[data-key], button[data-push], button[data-answer], button[data-mode], button[data-hide-sides], button[data-show-side], button[data-menu-pick], button[data-model-menu], button[data-effort-menu], button[data-compact], button[data-list], button[data-list-pick], button[data-list-close]");
+  const b = e.target.closest("button[data-press], button[data-sendback], button[data-key], button[data-push], button[data-answer], button[data-mode], button[data-hide-sides], button[data-show-side], button[data-menu-pick], button[data-model-menu], button[data-effort-menu], button[data-compact], button[data-take-back], button[data-list], button[data-list-pick], button[data-list-close]");
   if (!b || b.disabled) return;
   const [, p, s, pane] = here();
   if (b.dataset.hideSides) {
@@ -1257,6 +1274,11 @@ document.addEventListener("click", async (e) => {
       if (a.error) say([{ text: a.error }], true);
       else { listOpen = null; listShow(); }
       setTimeout(() => render(false, true), 400);
+    } else if (b.dataset.takeBack !== undefined) {
+      const a = await post("/api/agent", { p, s, pane, take_back: "1" });
+      if (a.error) say([{ text: a.error }], true);
+      else if (a.text) giveBack(a.text);
+      setTimeout(() => render(false, true), 300);
     } else if (b.dataset.compact !== undefined) {
       const a = await post("/api/agent", { p, s, pane, compact: "1" });
       say([{ text: a.error || "Compacting the agent's context" }], !!a.error);
@@ -1288,6 +1310,24 @@ document.addEventListener("click", async (e) => {
   }
 });
 
+// The way the ▾ beside the reply picked to send it, for the submit it starts.
+let sendHow = null;
+document.addEventListener("click", (e) => {
+  const b = e.target.closest("button[data-send-how]");
+  if (!b) return;
+  sendHow = b.dataset.sendHow;
+  b.closest("details")?.removeAttribute("open");
+  document.getElementById("say")?.requestSubmit();
+});
+
+// Words of a reply given back, ahead of those written since.
+function giveBack(words) {
+  const line = document.getElementById("line");
+  if (!line) return;
+  line.value = line.value.trim() ? `${words}\n\n${line.value}` : words;
+  fit(line);
+}
+
 document.addEventListener("submit", async (e) => {
   if (e.target.id === "newf") {
     e.preventDefault();
@@ -1309,9 +1349,16 @@ document.addEventListener("submit", async (e) => {
     opens.click();
     return;
   }
+  // A reply waiting for the compact goes first: this one would join its turn.
+  if (bar.dataset.held) return say([{ text: "A reply waits for the compact; Cancel takes it back" }], true);
   // The files' paths go after the words: the agent reads each from its path.
   const text = [line.value.trim(), ...files.map((f) => f.path)].filter(Boolean).join(" ");
-  const a = await post("/api/agent", { p, s, pane, text });
+  // Past the limit Send compacts first, a command never; the ▾ picks the other way.
+  const how = sendHow;
+  sendHow = null;
+  const compact = how ? how === "compact" : !!bar.dataset.compactFirst && !text.startsWith("/");
+  const a = await post("/api/agent", compact ? { p, s, pane, text, compact_send: "1" } : { p, s, pane, text });
+  if (compact && !a.error) say([{ text: "Compacting, then sending your reply" }]);
   if (a.error) say([{ text: a.error }], true);
   else {
     line.value = "";

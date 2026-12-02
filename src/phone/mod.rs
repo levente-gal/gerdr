@@ -503,6 +503,12 @@ fn act(target: &str, body: &[u8], host: &str, from: &str) -> Reply {
             if !text("compact").is_empty() {
                 return agent_compact(&project, &slug, &pane);
             }
+            if !text("compact_send").is_empty() {
+                return agent_compact_send(&project, &slug, &pane, &line);
+            }
+            if !text("take_back").is_empty() {
+                return agent_take_back(&project, &slug, &pane);
+            }
             let (row, typed) = (text("pick"), text("type"));
             if !row.is_empty() || !typed.is_empty() || erase > 0 {
                 return agent_menu(&project, &slug, &pane, &row, &typed, erase);
@@ -530,7 +536,7 @@ fn act(target: &str, body: &[u8], host: &str, from: &str) -> Reply {
 /// the pane. And how long its turn has run, in seconds, while it works,
 /// and the side questions asked of it this run; with `read`, the models
 /// read from its CLI. None without a gerdr to ask.
-fn pane_ask(project: &str, pane: &str, read: bool) -> (Value, Value, Value, Value) {
+fn pane_ask(project: &str, pane: &str, read: bool) -> (Value, Value, Value, Value, Value) {
     let request = json!({ "op": "ask", "project": project, "pane": pane, "read_models": read });
     match gerdr(Some(project), &request) {
         Ok(answer) => (
@@ -538,12 +544,34 @@ fn pane_ask(project: &str, pane: &str, read: bool) -> (Value, Value, Value, Valu
             answer["working"].clone(),
             answer["sides"].clone(),
             answer["read_models"].clone(),
+            answer,
         ),
         Err(why) => {
             tracing::debug!("phone: the ask of pane {pane}: {why}");
-            (Value::Null, Value::Null, Value::Null, Value::Null)
+            (Value::Null, Value::Null, Value::Null, Value::Null, Value::Null)
         }
     }
+}
+
+/// `reply` with what the phone's Send does (`compact_first`, as gerdr's
+/// chat decides it from `context` and gerdr's limit in `answer`, its `ask`
+/// read), whether a reply waits for the compact, and words given back.
+fn with_compact_send(
+    mut reply: Value,
+    answer: &Value,
+    context: Option<&crate::ai_work::context::Context>,
+    compact: bool,
+) -> Value {
+    let limit = answer["compact_above"].as_u64().unwrap_or(0);
+    let first = crate::chat::compact_send::compact_first(context, limit, compact, "");
+    reply["compact_first"] = json!(first);
+    reply["held"] = json!(answer["held"].as_bool().unwrap_or(false));
+    reply["given_back"] = answer["given_back"].clone();
+    if let Some(context) = context {
+        reply["context"] = json!(context.said_over(limit));
+        reply["context_over"] = json!(context.over(limit));
+    }
+    reply
 }
 
 /// The models the agent of `kind` in a pane can be switched to, as the
@@ -781,6 +809,44 @@ fn agent_effort(project: &str, slug: &str, pane: &str, level: &str) -> Reply {
 /// Compact does (`chat::commands::compact_now`).
 fn agent_compact(project: &str, slug: &str, pane: &str) -> Reply {
     agent_act(project, slug, pane, Act::Compact, "Couldn't compact")
+}
+
+/// Have the agent in `pane` compact its context, then send `line` ("Compact
+/// and send"): gerdr holds the line till the compact is done.
+fn agent_compact_send(project: &str, slug: &str, pane: &str, line: &str) -> Reply {
+    if line.trim().is_empty() {
+        return Reply::error(400, "Nothing to send");
+    }
+    let project = match agent_of(project, slug, pane) {
+        Ok((project, _)) => project,
+        Err(reply) => return reply,
+    };
+    let request = json!({ "op": "compact-send", "project": project.id, "pane": pane, "text": line.trim() });
+    match gerdr(Some(&project.id), &request) {
+        Ok(answer) if answer["error"].is_string() => {
+            Reply::error(409, answer["error"].as_str().unwrap_or_default())
+        }
+        Ok(_) => Reply::json(&json!({ "said": [] })),
+        Err(why) => Reply::error(502, &format!("Couldn't compact: {why}")),
+    }
+}
+
+/// Take back the reply held for the compact of the agent in `pane`: its
+/// words when the phone wrote it (`text`), else they go back to gerdr's
+/// chat.
+fn agent_take_back(project: &str, slug: &str, pane: &str) -> Reply {
+    let project = match agent_of(project, slug, pane) {
+        Ok((project, _)) => project,
+        Err(reply) => return reply,
+    };
+    let request = json!({ "op": "take-back", "project": project.id, "pane": pane });
+    match gerdr(Some(&project.id), &request) {
+        Ok(answer) if answer["error"].is_string() => {
+            Reply::error(409, answer["error"].as_str().unwrap_or_default())
+        }
+        Ok(answer) => Reply::json(&json!({ "said": [], "text": answer["text"] })),
+        Err(why) => Reply::error(502, &format!("Couldn't take it back: {why}")),
+    }
 }
 
 /// Open the effort menu of the agent in `pane`, for one with a menu of its
@@ -1588,19 +1654,20 @@ fn pane(project: &str, slug: &str, pane: &str, lines: &str) -> Reply {
     };
     // How full its context is, as gerdr's chat head says it.
     let context = (source.as_ref().and_then(|s| s.as_ref().ok()))
-        .and_then(|source| crate::ai_work::context::read(source.agent, &source.path, &source.id))
-        .map(|context| context.said());
+        .and_then(|source| crate::ai_work::context::read(source.agent, &source.path, &source.id));
+    let context_said = context.map(|c| c.said());
     if let Some(path) = &chat
         && (all || want > PANE_LINES)
     {
         return match herdr.pane_read(pane, "visible", PANE_LINES) {
             Ok(screen) => {
                 let text = chat_and_screen(path, &screen);
-                let (ask, working, sides, listed) = pane_ask(&project.id, pane, read);
+                let (ask, working, sides, listed, answer) = pane_ask(&project.id, pane, read);
                 let [models, model, model_id] =
                     pane_models(agent_kind, transcript.as_deref(), facts.model, &listed);
-                let reply = json!({ "label": label, "title": title, "text": text, "more": false, "ask": ask, "working": working, "sides": sides, "suggestion": suggestion, "modes": modes, "mode": mode, "models": models, "model": model, "model_id": model_id, "said": said, "context": context });
-                Reply::json(&with_menu(reply))
+                let reply = json!({ "label": label, "title": title, "text": text, "more": false, "ask": ask, "working": working, "sides": sides, "suggestion": suggestion, "modes": modes, "mode": mode, "models": models, "model": model, "model_id": model_id, "said": said, "context": context_said });
+                let reply = with_compact_send(with_menu(reply), &answer, context.as_ref(), compact);
+                Reply::json(&reply)
             }
             Err(err) => Reply::error(502, &format!("Couldn't read the pane: {err}")),
         };
@@ -1619,11 +1686,12 @@ fn pane(project: &str, slug: &str, pane: &str, lines: &str) -> Reply {
             // The rows above its screen, wrapped: at worst one more read, of all.
             let more = chat.is_some()
                 || (!all && rows.is_some_and(|rows| rows > text.lines().count() as u64));
-            let (ask, working, sides, listed) = pane_ask(&project.id, pane, read);
+            let (ask, working, sides, listed, answer) = pane_ask(&project.id, pane, read);
             let [models, model, model_id] =
                 pane_models(agent_kind, transcript.as_deref(), facts.model, &listed);
-            let reply = json!({ "label": label, "title": title, "text": text, "more": more, "ask": ask, "working": working, "sides": sides, "suggestion": suggestion, "modes": modes, "mode": mode, "models": models, "model": model, "model_id": model_id, "said": said, "context": context });
-            Reply::json(&with_menu(reply))
+            let reply = json!({ "label": label, "title": title, "text": text, "more": more, "ask": ask, "working": working, "sides": sides, "suggestion": suggestion, "modes": modes, "mode": mode, "models": models, "model": model, "model_id": model_id, "said": said, "context": context_said });
+            let reply = with_compact_send(with_menu(reply), &answer, context.as_ref(), compact);
+            Reply::json(&reply)
         }
         Err(err) => Reply::error(502, &format!("Couldn't read the pane: {err}")),
     }

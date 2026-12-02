@@ -10,6 +10,7 @@ use crate::{ai_work::AgentKind, text::markdown::DocBlock, ui::text_field::TextFi
 
 pub mod btw;
 pub mod commands;
+pub mod compact_send;
 pub(crate) mod drive;
 pub mod files;
 pub mod images;
@@ -30,7 +31,7 @@ pub(crate) mod view;
 
 pub(crate) use view::{LineFor, LineJob, blocks_markdown, suggests};
 #[cfg(test)]
-pub(crate) use view::{footer, picker_footer, slash_footer};
+pub(crate) use view::{footer, held_footer, picker_footer, slash_footer};
 
 /// One thing said or done in a chat, in order.
 #[derive(Clone, Debug, PartialEq)]
@@ -238,6 +239,9 @@ pub struct PaneChat {
     pub list: Option<pick::List>,
     /// How full its agent's context is, as its chat last said.
     pub context: Option<crate::ai_work::context::Context>,
+    /// A reply waits for its agent's compact (`compact_send`): Send takes
+    /// it back, and so does Esc in the reply box.
+    pub held: bool,
     /// Its words selected with the pointer (`chrome::ChatLayout::text_at`), and
     /// what the press selected by, kept for a drag or Shift+click.
     pub(crate) pick: Option<crate::chrome::TextPick>,

@@ -43,6 +43,24 @@ impl Context {
         }
         said
     }
+
+    /// Whether it holds `limit` tokens or more (`[chat] compact_above`);
+    /// never with a `limit` of 0.
+    pub fn over(&self, limit: u64) -> bool {
+        limit > 0 && self.used >= limit
+    }
+
+    /// `said`, or past `limit`: "context 180k / 1M, over 150k".
+    pub fn said_over(&self, limit: u64) -> String {
+        if !self.over(limit) {
+            return self.said();
+        }
+        let said = match self.window {
+            Some(window) => format!("context {} / {}", short(self.used), short(window)),
+            None => format!("context {}", short(self.used)),
+        };
+        format!("{said}, over {}", short(limit))
+    }
 }
 
 /// How much of a transcript's end is read: a turn's usage is near its end.
@@ -108,6 +126,17 @@ pub fn read(agent: AgentKind, path: &Path, id: &str) -> Option<Context> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_context_past_the_limit_says_so_and_a_limit_of_0_never_is() {
+        let c = Context {
+            used: 180_000,
+            window: Some(1_000_000),
+        };
+        assert!(c.over(150_000) && c.over(180_000) && !c.over(200_000) && !c.over(0));
+        assert_eq!(c.said_over(150_000), "context 180k / 1M, over 150k");
+        assert_eq!(c.said_over(0), c.said());
+    }
 
     #[test]
     fn a_codex_chat_counts_its_last_turn_in_its_window() {

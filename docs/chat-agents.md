@@ -74,6 +74,7 @@ paste.
 | Mode switcher (Shift+Tab) | Auto / Manual / Edits / Plan | Build / Plan | Build / Plan, plus the user's own agents | Agent / Plan / Debug / Ask | — (not read yet) | — | Auto / Plan / Default / Edits |
 | Context "84k / 1M" | ✓ | ✓ | ✓ (window from `models.json`, else "context 76k") | ✓ | ✓ | ✓ | ✓ (no window) |
 | Compact button (Alt+Shift+C) | `/compact` | `/compact` | `/compact` | `/summarize` | `/compact` | `/compact` | `/compact` |
+| Compact and send (past `[chat] compact_above`, Alt+Enter the other way) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ (once its context is read) |
 
 These work the same for all seven: image paste, file attach, pinned prompt, the
 ↓ button, the working row with its turn clock, lines sent with Enter apart,

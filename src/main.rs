@@ -241,6 +241,12 @@ pub struct Chats {
     /// The side questions asked of each pane's agent this run, as followed
     /// (`chat::btw`): kept for the chat's rows and the phone's card.
     pub sides: HashMap<String, Vec<chat::btw::Side>>,
+    /// The reply waiting for each agent's compact ("Compact and send"), by
+    /// pane (`chat::compact_send`).
+    pub after_compact: HashMap<String, chat::compact_send::Held>,
+    /// The words of replies written on the phone and given back, by pane,
+    /// till its next read of the pane takes them.
+    pub given_back: HashMap<String, String>,
 }
 
 /// The chats' threads and what is in flight with them: the readers, the
@@ -7568,6 +7574,7 @@ fn new_gerdr(
         services: service_settings,
         terminal,
         fixes,
+        chat: chat_settings,
         notifications,
         sounds,
         skills,
@@ -7673,6 +7680,7 @@ fn new_gerdr(
             sounds,
             live_config_reload: terminal.live_config_reload,
             fixes,
+            chat: chat_settings,
             settings_modified: config::modified(),
             show_footer: ui.footer,
             agent_config,

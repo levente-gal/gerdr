@@ -10007,7 +10007,7 @@ fn dump_ship_squash() {
 /// top of a list scrolled up past them, and an agent's own model menu in
 /// the waiting panel's place, a row hovered, and the agent's tables in a
 /// wide pane: one as wide as its words, one reaching out of the column.
-const CHATS: [&str; 33] = [
+const CHATS: [&str; 36] = [
     "chat_finding",
     "chat_missing",
     "chat",
@@ -10041,6 +10041,9 @@ const CHATS: [&str; 33] = [
     "chat_waiting_cursor_question",
     "chat_waiting_cursor_approval",
     "chat_side_wide",
+    "chat_compact_first",
+    "chat_held",
+    "chat_send_list",
 ];
 
 fn chat_view(i: usize) -> super::ChatView {
@@ -10066,7 +10069,10 @@ fn chat_view(i: usize) -> super::ChatView {
         },
         2 => super::ChatView {
             context: Some("context 84k / 1M".into()),
+            context_over: false,
             compact: true,
+            compact_first: false,
+            held: false,
             ..v
         },
         3 => super::ChatView {
@@ -10080,7 +10086,7 @@ fn chat_view(i: usize) -> super::ChatView {
             super::ChatView {
                 status: AgentStatus::Idle,
                 focus: ChatFocus::Composer,
-                hints: crate::chat::footer(ChatFocus::Composer, false, false, false, false),
+                hints: crate::chat::footer(ChatFocus::Composer, false, false, false, false, None),
                 draft: Line {
                     text: text.into(),
                     caret: text.len(),
@@ -10192,13 +10198,13 @@ fn chat_view(i: usize) -> super::ChatView {
             status: AgentStatus::Idle,
             focus: ChatFocus::Composer,
             suggestion: Some("commit this and run the tests".into()),
-            hints: crate::chat::footer(ChatFocus::Composer, true, true, false, false),
+            hints: crate::chat::footer(ChatFocus::Composer, true, true, false, false, None),
             ..v
         },
         // Claude's modes, in plan mode, another one hovered.
         13 => super::ChatView {
             status: AgentStatus::Idle,
-            hints: crate::chat::footer(ChatFocus::List, true, false, true, false),
+            hints: crate::chat::footer(ChatFocus::List, true, false, true, false, None),
             modes: ["Auto", "Manual", "Edits", "Plan"].map(String::from).into(),
             mode: Some("Plan".into()),
             hover: Some(ChatHit::Mode(0)),
@@ -10285,7 +10291,7 @@ fn chat_view(i: usize) -> super::ChatView {
         // The model's button right of Claude's modes, hovered.
         18 => super::ChatView {
             status: AgentStatus::Idle,
-            hints: crate::chat::footer(ChatFocus::List, true, false, true, true),
+            hints: crate::chat::footer(ChatFocus::List, true, false, true, true, None),
             modes: ["Auto", "Manual", "Edits", "Plan"].map(String::from).into(),
             mode: Some("Auto".into()),
             model: Some("Opus 5.5".into()),
@@ -10415,13 +10421,16 @@ fn chat_view(i: usize) -> super::ChatView {
         // and the context left of them.
         24 => super::ChatView {
             status: AgentStatus::Idle,
-            hints: crate::chat::footer(ChatFocus::List, true, false, true, true),
+            hints: crate::chat::footer(ChatFocus::List, true, false, true, true, Some(false)),
             modes: ["Auto", "Manual", "Edits", "Plan"].map(String::from).into(),
             mode: Some("Auto".into()),
             model: Some("Opus 5.5".into()),
             effort: Some("high".into()),
             context: Some("context 84k / 1M".into()),
+            context_over: false,
             compact: true,
+            compact_first: false,
+            held: false,
             hover: Some(ChatHit::Effort),
             ..v
         },
@@ -10521,7 +10530,7 @@ fn chat_view(i: usize) -> super::ChatView {
                 rect: super::Rect::new(v.rect.loc, (w, v.rect.size.h).into()),
                 status: AgentStatus::Idle,
                 focus: ChatFocus::Composer,
-                hints: crate::chat::footer(ChatFocus::Composer, true, false, true, true),
+                hints: crate::chat::footer(ChatFocus::Composer, true, false, true, true, Some(false)),
                 draft: Line {
                     text: text.into(),
                     caret: text.len(),
@@ -10534,7 +10543,10 @@ fn chat_view(i: usize) -> super::ChatView {
                 model: Some("Opus 5.5".into()),
                 effort: Some("high".into()),
                 context: Some("context 84k / 1M".into()),
+                context_over: false,
                 compact: true,
+                compact_first: false,
+                held: false,
                 ..v
             }
         }
@@ -10592,6 +10604,68 @@ fn chat_view(i: usize) -> super::ChatView {
                 ..v
             }
         }
+        // Past [chat] compact_above: Send compacts first, the context
+        // words warn, Send's ▾ under the pointer.
+        33 | 35 => {
+            let line = |text: &str| Line {
+                text: text.into(),
+                caret: text.len(),
+                anchor: text.len(),
+                scroll: 0,
+            };
+            let view = super::ChatView {
+                // Wide enough for the context's words beside the buttons.
+                rect: super::Rect::new(v.rect.loc, (900, v.rect.size.h).into()),
+                status: AgentStatus::Idle,
+                focus: ChatFocus::Composer,
+                hints: crate::chat::footer(ChatFocus::Composer, false, false, true, true, Some(true)),
+                draft: line("Now add the retry test"),
+                modes: ["Auto", "Manual", "Edits", "Plan"].map(String::from).into(),
+                mode: Some("Auto".into()),
+                model: Some("Opus 5.5".into()),
+                effort: Some("high".into()),
+                context: Some("context 180k / 1M, over 150k".into()),
+                context_over: true,
+                compact: true,
+                compact_first: true,
+                held: false,
+                hover: Some(ChatHit::SendMore),
+                ..v
+            };
+            if i == 33 {
+                return view;
+            }
+            // Its ▾'s list: the other way to send.
+            use crate::chat::pick::{List, What};
+            let list = List::new(What::Send, crate::chat::pick::sends(), Some("compact".into()));
+            super::ChatView {
+                hints: crate::chat::picker_footer(false),
+                picker: Some(std::sync::Arc::new(list.menu())),
+                hover: None,
+                ..view
+            }
+        }
+        // A reply held for the compact: Send takes it back.
+        34 => super::ChatView {
+            status: AgentStatus::Working,
+            focus: ChatFocus::Composer,
+            hints: crate::chat::held_footer(crate::chat::footer(
+                ChatFocus::Composer,
+                true,
+                false,
+                true,
+                true,
+                Some(false),
+            )),
+            modes: ["Auto", "Manual", "Edits", "Plan"].map(String::from).into(),
+            mode: Some("Auto".into()),
+            model: Some("Opus 5.5".into()),
+            effort: Some("high".into()),
+            context: Some(crate::chat::compact_send::HELD_SAID.into()),
+            compact: true,
+            held: true,
+            ..v
+        },
         // A shorter pane, for the list to scroll.
         _ => super::ChatView {
             rect: super::Rect::new(v.rect.loc, (v.rect.size.w, 460).into()),
@@ -10609,12 +10683,12 @@ fn paint_chats(painter: &Painter, theme: Theme, scale: f64) -> Vec<u64> {
 }
 
 /// The recorded hashes of `CHATS`, per case in `CASES`.
-const GOLDEN_CHATS: [[u64; 33]; 4] = [
+const GOLDEN_CHATS: [[u64; 36]; 4] = [
     // Dark at 1
     [
         0xde7c89cfad7fb8a7, // chat_finding
         0xfac106a760d6a901, // chat_missing
-        0xc689af89331e5503, // chat
+        0x385418299af1e313, // chat
         0xa140dc22b1089412, // chat_waiting
         0x397d2c1d1fd4f3fb, // chat_composer
         0x82f2f90a42263aa7, // chat_picked
@@ -10636,21 +10710,24 @@ const GOLDEN_CHATS: [[u64; 33]; 4] = [
         0x3f4bbf54530fbd8b, // chat_model_menu
         0x19440ed8146a516d, // chat_files
         0x37ba36976d30fc1e, // chat_table
-        0xc26f21376c5eaf4e, // chat_effort
+        0x042a34b2d088d4c9, // chat_effort
         0xebb78dec45111e71, // chat_list
         0x5eb5845483c79f1f, // chat_turn
-        0x36418358fbedfd1f, // chat_composer_full
-        0xb1cc5553f4199265, // chat_composer_narrow
+        0xd10ac71130337ade, // chat_composer_full
+        0x74e0dc8d6f44887d, // chat_composer_narrow
         0xa978f1825896b482, // chat_waiting_rule
         0x5bfc9c3e5ad7d9bc, // chat_waiting_cursor_question
         0x11547d4c370b6e3b, // chat_waiting_cursor_approval
         0xb6fc8538c43e1cde, // chat_side_wide
+        0xfc7a94041e2f4107, // chat_compact_first
+        0x0018d60e6ed5f158, // chat_held
+        0xbd41d42d98324038, // chat_send_list
     ],
     // Dark at 2
     [
         0x37c22656417f52d7, // chat_finding
         0x3f7b11753fd54e4a, // chat_missing
-        0x12101dfede0fbf37, // chat
+        0x258358fe4d9de9eb, // chat
         0x8b79a18aa7002bd6, // chat_waiting
         0xc95eca254ced568b, // chat_composer
         0xec3578f797623248, // chat_picked
@@ -10672,21 +10749,24 @@ const GOLDEN_CHATS: [[u64; 33]; 4] = [
         0xa5b8c3925b352b1e, // chat_model_menu
         0x87882d644fb6e5b2, // chat_files
         0x490e89bc19de90ed, // chat_table
-        0x5ff52fdf9b9501c9, // chat_effort
+        0x3b79ac22fe8b680b, // chat_effort
         0xb89bdd72fefa2a3f, // chat_list
         0x03c8b4be0f7087b3, // chat_turn
-        0x3a3df234de2b2cad, // chat_composer_full
-        0x400c02213dd28344, // chat_composer_narrow
+        0x90e9916a6a8225b3, // chat_composer_full
+        0x545f07b4acdb7ad0, // chat_composer_narrow
         0x5c72076db796fa2d, // chat_waiting_rule
         0xf969850262cc8b35, // chat_waiting_cursor_question
         0xfcc86da02e8bf295, // chat_waiting_cursor_approval
         0xe932f510dd015e8c, // chat_side_wide
+        0x32f3f1241262a897, // chat_compact_first
+        0x3abe2d00a8c51ba1, // chat_held
+        0x2b64c3a067ea0f34, // chat_send_list
     ],
     // Light at 1
     [
         0x3677610212aa3668, // chat_finding
         0x728832c59aeb4138, // chat_missing
-        0x2d68df1d08193ce9, // chat
+        0x35090ff1a8221ce9, // chat
         0x732a8930012de93e, // chat_waiting
         0x83cd32f9981c202b, // chat_composer
         0xf1e683f69a554892, // chat_picked
@@ -10708,21 +10788,24 @@ const GOLDEN_CHATS: [[u64; 33]; 4] = [
         0x3dccc3b0d8b90252, // chat_model_menu
         0xba1e58fef3146751, // chat_files
         0x47e8e730359ac2bb, // chat_table
-        0x762176385b2c7fa9, // chat_effort
+        0x2fa534cec8da7f72, // chat_effort
         0xd5062f235eca4ed9, // chat_list
         0x6c0f2dd7c83dda13, // chat_turn
-        0x9997a33f5bd8fa2c, // chat_composer_full
-        0x9c1e1ed3099a04a3, // chat_composer_narrow
+        0x25f0378d9432b297, // chat_composer_full
+        0xcdb50b0e46f491e8, // chat_composer_narrow
         0x7afbcbf4971319d4, // chat_waiting_rule
         0xde66cb824b17687d, // chat_waiting_cursor_question
         0x6ed8a0103a86d2f5, // chat_waiting_cursor_approval
         0xb119069d8a90ecd7, // chat_side_wide
+        0x6a8c1762652d0c64, // chat_compact_first
+        0x2bab0c763f045eda, // chat_held
+        0xda5354e97669986e, // chat_send_list
     ],
     // Light at 2
     [
         0xf21c4fd034ee3866, // chat_finding
         0xdec6a6f1447618e2, // chat_missing
-        0x8056da02b0c3df56, // chat
+        0x5ef4f42d9beb1196, // chat
         0xa30906a0041ffe4b, // chat_waiting
         0x9479b1e7e6884279, // chat_composer
         0xb00b15f6d5bb24c1, // chat_picked
@@ -10744,15 +10827,18 @@ const GOLDEN_CHATS: [[u64; 33]; 4] = [
         0x1ce946d21253ce16, // chat_model_menu
         0x624357c8fddb2500, // chat_files
         0xaaa77fa779dee4f7, // chat_table
-        0x2a8deb0fa4443305, // chat_effort
+        0xde4d0a01644c0937, // chat_effort
         0xa593996593f2f0f2, // chat_list
         0x6e1983c23e70d97e, // chat_turn
-        0x6cd36eae053f99fa, // chat_composer_full
-        0xaa54c412ef5251e1, // chat_composer_narrow
+        0x3dfcd148054b0402, // chat_composer_full
+        0x27b35c3cc410c1f8, // chat_composer_narrow
         0xebeb884711c98fd5, // chat_waiting_rule
         0x75f392955dc405c2, // chat_waiting_cursor_question
         0x0dd15c1212eea251, // chat_waiting_cursor_approval
         0x07f269af20e862ab, // chat_side_wide
+        0x53b94812fcbda0b7, // chat_compact_first
+        0xb9faf74d1d762e8a, // chat_held
+        0xdf5d55a68d507d59, // chat_send_list
     ],
 ];
 
