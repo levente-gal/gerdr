@@ -2815,7 +2815,6 @@ impl Gerdr {
         }
         let act = Act::Mode {
             want: want.to_owned(),
-            was,
         };
         let facts = self.chat_facts(pane_id);
         match self.drive(pane_id, facts, act, LineFor::Chat) {

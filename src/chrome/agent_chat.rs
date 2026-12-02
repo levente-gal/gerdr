@@ -1375,7 +1375,10 @@ fn parts(view: &ChatView) -> Parts {
         waiting = Some(panel);
         end = panel.loc.y - PART_GAP;
     } else if view.waiting.is_some() || view.picker.is_some() {
-        let room = (end - list_top - 3 * card_row() - frame - PART_GAP).max(0);
+        // The list keeps three card rows, but not before the panel has
+        // three rows of its own: what the agent asks matters more.
+        let full = (end - list_top - frame - PART_GAP).max(0);
+        let room = (full - 3 * card_row()).max(full.min(3 * styled_row()));
         let laid = match (&view.picker, &view.waiting) {
             (Some(m), _) => picker_laid(m, inner, room),
             (None, Some(waiting)) => {
@@ -4027,11 +4030,12 @@ pub(super) mod tests {
             layout.hit(middle(p.keys[2].1)),
             Some(ChatHit::Key(WaitKey::Digit(2)))
         );
-        // A short pane keeps its list three card rows: the rows give way.
+        // A short pane: the rows give way, but keep three; then the list
+        // gives way.
         v.rect.size.h = 260;
         let p = parts(&v);
-        assert!(p.list.size.h >= 3 * card_row(), "{:?}", p.list);
-        assert!(p.rows.size.h < shown.len() as i32 * styled_row());
+        assert_eq!(p.rows.size.h, 3 * styled_row(), "{:?}", p.list);
+        assert!(p.list.size.h < 3 * card_row(), "{:?}", p.list);
         // Too narrow for all keys: those that fit.
         v.rect.size.w = 260;
         let p = parts(&v);

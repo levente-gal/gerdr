@@ -38,17 +38,19 @@ pub trait Switched {
 
 /// Switch `agent`, of `n` modes, to mode `want`: a press of its mode key at
 /// a time, each once the last one showed (read `every` so often), till its
-/// screen shows `want`. It begins from the mode its screen shows, else from
-/// `was`, the one shown to the user. Blocks till then; why not, if it
-/// doesn't get there.
+/// screen shows `want`. It begins from the mode its screen shows; it
+/// presses nothing while its screen shows none, as each press would be
+/// blind. Blocks till then; why not, if it doesn't get there.
 pub fn switch(
     agent: &mut impl Switched,
     n: usize,
-    was: Option<&str>,
     want: &str,
     every: Duration,
 ) -> Result<(), String> {
-    let from = agent.shown()?.or_else(|| was.map(str::to_owned));
+    let Some(from) = agent.shown()? else {
+        return Err("its screen doesn't show its mode".to_owned());
+    };
+    let from = Some(from);
     if from.as_deref() == Some(want) {
         return Ok(());
     }
@@ -236,7 +238,8 @@ mod tests {
                 true => self.at + self.modes.len() - 1,
                 false => self.at,
             };
-            Ok(Some(self.modes[at % self.modes.len()].to_owned()))
+            let mode = self.modes[at % self.modes.len()];
+            Ok(Some(mode.to_owned()).filter(|m| !m.is_empty()))
         }
 
         fn press(&mut self) -> Result<(), String> {
@@ -259,16 +262,21 @@ mod tests {
     #[test]
     fn switching_presses_till_the_mode_shows_or_says_why_not() {
         let mut cursor = fake(&["Agent", "Plan", "Debug", "Ask"]);
-        assert_eq!(switch(&mut cursor, 4, None, "Ask", Duration::ZERO), Ok(()));
+        assert_eq!(switch(&mut cursor, 4, "Ask", Duration::ZERO), Ok(()));
         assert_eq!((cursor.pressed, cursor.at), (3, 3));
         // Already there: no press.
-        assert_eq!(switch(&mut cursor, 4, None, "Ask", Duration::ZERO), Ok(()));
+        assert_eq!(switch(&mut cursor, 4, "Ask", Duration::ZERO), Ok(()));
         assert_eq!(cursor.pressed, 3);
         // Claude without Auto: round once, and back where it was.
         let mut claude = fake(&["Manual", "Edits", "Plan"]);
-        let not = switch(&mut claude, 4, None, "Auto", Duration::ZERO);
+        let not = switch(&mut claude, 4, "Auto", Duration::ZERO);
         assert!(not.unwrap_err().contains("doesn't offer it"));
         assert_eq!(claude.at % 3, 0);
+        // A screen too short to show its mode: no blind press.
+        let mut hidden = fake(&[""]);
+        let not = switch(&mut hidden, 4, "Plan", Duration::ZERO);
+        assert_eq!(not, Err("its screen doesn't show its mode".to_owned()));
+        assert_eq!(hidden.pressed, 0);
     }
 
     #[test]
