@@ -9,9 +9,7 @@ use smithay::reexports::calloop::{
     timer::{TimeoutAction, Timer},
 };
 
-use super::{
-    Answer, Answers, AskReply, HeldAsk, LiveEvent, PHONE_SIGHT, PendingAsk, SOURCE, What, ask_wait,
-};
+use super::{Answer, Answers, AskReply, HeldAsk, LiveEvent, PHONE_SIGHT, PendingAsk, SOURCE, What};
 use crate::{
     Gerdr,
     agents::integrations::common::install::{Changed, undo},
@@ -22,7 +20,7 @@ use crate::{
     ui::menu::MenuAction,
 };
 
-/// How often a waiting ask looks whether its chat is still in sight.
+/// How often, while any ask waits, gerdr looks for those due (`Asks::due`).
 const ASK_LOOK: std::time::Duration = std::time::Duration::from_secs(1);
 
 impl Gerdr {
@@ -142,7 +140,6 @@ impl Gerdr {
                 let Some(stream) = stream else {
                     return;
                 };
-                let question = !questions.is_empty();
                 let held = HeldAsk {
                     pane: pane.clone(),
                     conn,
@@ -158,7 +155,6 @@ impl Gerdr {
                         since: std::time::Instant::now(),
                     },
                 };
-                let wait = ask_wait(held.asked.plan, &held.asked.questions);
                 let in_sight = self.ask_in_sight(&pane);
                 let running = (chat_mut(&mut self.workspaces, &pane))
                     .map(|chat| chat.live.running.clone())
@@ -167,24 +163,7 @@ impl Gerdr {
                 if let Some(held) = self.chats.live.asks.ask(held, &running, in_sight) {
                     return live_pass(held);
                 }
-                // Looked at every `ASK_LOOK`: one that waited `ask_wait`, or
-                // (no question) whose chat a panel came over, goes back to
-                // the TUI.
-                let since = std::time::Instant::now();
-                let timer = Timer::from_duration(ASK_LOOK);
-                let waited = self.loop_handle.insert_source(timer, move |_, _, state| {
-                    let Some(pane) = state.chats.live.asks.get(&ask).map(|h| h.pane.clone()) else {
-                        return TimeoutAction::Drop;
-                    };
-                    if since.elapsed() < wait && (question || state.ask_in_sight(&pane)) {
-                        return TimeoutAction::ToDuration(ASK_LOOK);
-                    }
-                    state.live_answer(&ask, AskReply::Pass);
-                    TimeoutAction::Drop
-                });
-                if let Err(err) = waited {
-                    tracing::warn!("agent live: {err}");
-                }
+                self.live_look();
                 // The sidebar and the tab say it waits too (X1).
                 self.mark_agent_statuses();
                 self.notify_agents();
@@ -255,13 +234,34 @@ impl Gerdr {
         self.chats.live.asks.closed(conn);
     }
 
-    /// The asks of chats no longer in sight go back to their TUIs (called
-    /// as `chats_sync` ends).
-    pub(crate) fn live_release_hidden(&mut self) {
+    /// The asks due go back to their TUIs: those that waited `ask_wait`,
+    /// and (no question) those whose chat went out of sight. Called every
+    /// `ASK_LOOK` while any waits (`live_look`), and as `chats_sync` ends.
+    pub(crate) fn live_due(&mut self) {
         let mut asks = std::mem::take(&mut self.chats.live.asks);
         let due = asks.due(std::time::Instant::now(), |pane| self.ask_in_sight(pane));
         self.chats.live.asks = asks;
         due.into_iter().for_each(live_pass);
+    }
+
+    /// Look for the asks due every `ASK_LOOK`, till none waits.
+    fn live_look(&mut self) {
+        if std::mem::replace(&mut self.chats.live.looking, true) {
+            return;
+        }
+        let timer = Timer::from_duration(ASK_LOOK);
+        let inserted = self.loop_handle.insert_source(timer, |_, _, state| {
+            state.live_due();
+            if state.chats.live.asks.is_empty() {
+                state.chats.live.looking = false;
+                return TimeoutAction::Drop;
+            }
+            TimeoutAction::ToDuration(ASK_LOOK)
+        });
+        if let Err(err) = inserted {
+            self.chats.live.looking = false;
+            tracing::warn!("agent live: {err}");
+        }
     }
 
     /// Whether an ask of agent pane `pane` can be answered on a card: its

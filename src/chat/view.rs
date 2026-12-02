@@ -1884,7 +1884,7 @@ impl Gerdr {
             .collect();
         self.chat_jobs.read_at.retain(|id, _| kept.contains(id));
         self.chats_read_rows(&wanted);
-        self.live_release_hidden();
+        self.live_due();
     }
 
     /// Start the thread following the chats, the first time one shows;

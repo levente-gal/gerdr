@@ -283,6 +283,8 @@ pub struct Hub {
     pub asks: Asks,
     /// The id the next connection gets.
     pub next_conn: u64,
+    /// The timer looking for asks due runs (`Gerdr::live_look`).
+    pub looking: bool,
     /// When a phone last showed each agent pane: its asks wait on the
     /// phone's card too, for `PHONE_SIGHT` after.
     pub phone_seen: HashMap<String, Instant>,

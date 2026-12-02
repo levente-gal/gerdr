@@ -142,3 +142,5 @@ _Avoid_: drag (a `Drag` is a divider), hold; not a client's grab of the pointer 
 **Shell**: the compositor side of gerdr: smithay, the windows, the backend, the seat. It feeds the UI model and runs its effects.
 
 **Effect**: what the UI model asks the shell to do, as data (`ui::keys::Effect`, `ui::pointer::Effect`): give a popup the key, paste, run an action, open a menu, drop what was dragged. Run in order: a key's once the keyboard's filter is done. The feature glue's decisions on `Features` and `Feature` return effects the same way (`ProbeEffect`, `KeyEffect`, `TabEffect`), and so do the repositories panel's steps (`RepoEffect`: read diffs or a log, save, replay held keys, run the panel's outcome), though they are not part of the UI model.
+
+**Ask queue**: the asks waiting on a pane's agent (hook asks held on their connections) and which one its card shows: the oldest, on the desktop and the phone alike. Settled by live events, passed back on timeout or when out of sight. Owned by `chat::live::Asks`; the shell writes the answers it hands back.
