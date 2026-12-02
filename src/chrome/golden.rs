@@ -10688,7 +10688,7 @@ const GOLDEN_CHATS: [[u64; 36]; 4] = [
     [
         0xde7c89cfad7fb8a7, // chat_finding
         0xfac106a760d6a901, // chat_missing
-        0x385418299af1e313, // chat
+        0x9a56fac4e2e746eb, // chat
         0xa140dc22b1089412, // chat_waiting
         0x397d2c1d1fd4f3fb, // chat_composer
         0x82f2f90a42263aa7, // chat_picked
@@ -10727,7 +10727,7 @@ const GOLDEN_CHATS: [[u64; 36]; 4] = [
     [
         0x37c22656417f52d7, // chat_finding
         0x3f7b11753fd54e4a, // chat_missing
-        0x258358fe4d9de9eb, // chat
+        0x642b7baf6660f84b, // chat
         0x8b79a18aa7002bd6, // chat_waiting
         0xc95eca254ced568b, // chat_composer
         0xec3578f797623248, // chat_picked
@@ -10766,7 +10766,7 @@ const GOLDEN_CHATS: [[u64; 36]; 4] = [
     [
         0x3677610212aa3668, // chat_finding
         0x728832c59aeb4138, // chat_missing
-        0x35090ff1a8221ce9, // chat
+        0x82145d7b57703a9d, // chat
         0x732a8930012de93e, // chat_waiting
         0x83cd32f9981c202b, // chat_composer
         0xf1e683f69a554892, // chat_picked
@@ -10805,7 +10805,7 @@ const GOLDEN_CHATS: [[u64; 36]; 4] = [
     [
         0xf21c4fd034ee3866, // chat_finding
         0xdec6a6f1447618e2, // chat_missing
-        0x5ef4f42d9beb1196, // chat
+        0x1bd66511f462b14e, // chat
         0xa30906a0041ffe4b, // chat_waiting
         0x9479b1e7e6884279, // chat_composer
         0xb00b15f6d5bb24c1, // chat_picked
