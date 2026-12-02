@@ -136,6 +136,7 @@ impl Gerdr {
                 input,
                 questions,
                 plan,
+                tui_prompts,
             } => {
                 let Some(stream) = stream else {
                     return;
@@ -152,6 +153,7 @@ impl Gerdr {
                         input,
                         questions,
                         plan,
+                        tui_prompts,
                         since: std::time::Instant::now(),
                     },
                 };
@@ -159,7 +161,8 @@ impl Gerdr {
                 let running = (chat_mut(&mut self.workspaces, &pane))
                     .map(|chat| chat.live.running.clone())
                     .unwrap_or_default();
-                // Nobody sees the chat, here or on a phone: the TUI asks, at once.
+                // Nobody sees the chat, here or on a phone, and only a card
+                // asks it: the TUI asks, at once.
                 if let Some(held) = self.chats.live.asks.ask(held, &running, in_sight) {
                     return live_pass(held);
                 }

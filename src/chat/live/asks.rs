@@ -14,17 +14,17 @@ pub struct Asks {
 
 impl Asks {
     /// Hold `held`, for the call of `running` (its pane's) it asks for.
-    /// Given back when nobody sees its pane (`in_sight`) and it is no
-    /// question: its TUI asks, at once. Questions wait out of sight too:
-    /// their TUI shows its own menu beside the wait, and a card may show
-    /// them later.
+    /// Given back when nobody sees its pane (`in_sight`) and its TUI
+    /// doesn't ask beside the wait: its TUI asks, at once. The others wait
+    /// out of sight too (`PendingAsk::waits_unseen`), so the card shows
+    /// when the chat does again.
     pub fn ask(
         &mut self,
         mut held: HeldAsk,
         running: &[Running],
         in_sight: bool,
     ) -> Option<HeldAsk> {
-        if !in_sight && held.asked.questions.is_empty() {
+        if !in_sight && !held.asked.waits_unseen() {
             return Some(held);
         }
         let claimed: Vec<String> = self.held.values().filter_map(|h| h.call.clone()).collect();
@@ -56,12 +56,13 @@ impl Asks {
     /// The asks to give back to their TUIs at `now`: those that waited
     /// `ask_wait`, and those whose pane isn't `in_sight` (its chat flipped
     /// to its screen, closed, in a tab out of sight or under a panel, and
-    /// no phone on it) but questions, whose TUI asks beside them.
+    /// no phone on it) but those whose TUI asks beside them.
     pub fn due(&mut self, now: Instant, in_sight: impl Fn(&str) -> bool) -> Vec<HeldAsk> {
         self.take_all(|held| {
             let asked = &held.asked;
-            now.duration_since(asked.since) >= ask_wait(asked.plan, &asked.questions)
-                || (asked.questions.is_empty() && !in_sight(&held.pane))
+            now.duration_since(asked.since)
+                >= ask_wait(asked.plan, &asked.questions, asked.tui_prompts)
+                || (!asked.waits_unseen() && !in_sight(&held.pane))
         })
     }
 
@@ -137,6 +138,7 @@ mod tests {
                 input: String::new(),
                 questions: Vec::new(),
                 plan: false,
+                tui_prompts: false,
                 since,
             },
         }
@@ -263,6 +265,23 @@ mod tests {
         assert_eq!(back.map(|h| h.asked.ask).as_deref(), Some("a"));
         assert!(asks.ask(question("q", P, t), &[], false).is_none());
         assert!(asks.waits(P));
+    }
+
+    fn prompted(ask: &str, pane: &str, since: Instant) -> HeldAsk {
+        let mut held = held(ask, pane, 0, since);
+        held.asked.tui_prompts = true;
+        held
+    }
+
+    #[test]
+    fn an_ask_its_tui_prompts_too_waits_out_of_sight_its_long_wait() {
+        let t = Instant::now();
+        let mut asks = Asks::default();
+        assert!(asks.ask(prompted("a", P, t), &[], false).is_none());
+        asks.ask(held("b", P, 0, t), &[], true);
+        assert_eq!(ids(asks.due(t, |_| false)), ["b"]);
+        assert!(asks.due(t + Duration::from_secs(61), |_| false).is_empty());
+        assert_eq!(ids(asks.due(t + QUESTION_WAIT, |_| true)), ["a"]);
     }
 
     #[test]

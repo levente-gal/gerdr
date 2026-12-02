@@ -740,6 +740,7 @@ impl Host {
             input,
             questions: Vec::new(),
             plan: false,
+            tui_prompts: true,
         });
     }
 
@@ -758,6 +759,7 @@ impl Host {
                 input: String::new(),
                 questions,
                 plan: false,
+                tui_prompts: true,
             }
         });
     }
@@ -779,6 +781,7 @@ impl Host {
             input: plan,
             questions: Vec::new(),
             plan: true,
+            tui_prompts: true,
         });
     }
 

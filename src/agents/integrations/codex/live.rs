@@ -125,6 +125,9 @@ fn what_of(payload: &Value, ask: &str) -> Option<What> {
                 gist: tool_gist(input).unwrap_or_default(),
                 input: shown,
                 questions: Vec::new(),
+                // shortcut: Codex not probed for a prompt beside the hook's
+                // wait, so its asks go back when out of sight; probe it.
+                tui_prompts: false,
             }
         }
         _ => return None,

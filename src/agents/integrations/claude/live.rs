@@ -112,6 +112,8 @@ pub(crate) fn what_of(payload: &Value, ask: &str) -> Option<What> {
                 gist: tool_gist(input).unwrap_or_default(),
                 input: shown,
                 questions: questions_of(input),
+                // Claude shows its prompt beside the hook's wait.
+                tui_prompts: true,
             }
         }
         _ => return None,
