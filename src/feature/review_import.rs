@@ -381,6 +381,27 @@ impl AiReview {
         self.findings.iter().filter(|f| f.fix_made()).count()
     }
 
+    /// The code reads `heads` (by `Repo::key`), as the last run read it: no
+    /// run comes to check the fixes made since (one outside the repositories,
+    /// say), so each counts as fixed, or kept as its agent said. The ids of
+    /// those settled.
+    pub fn settle_unread(&mut self, heads: &BTreeMap<String, String>) -> Vec<String> {
+        let unread = !self.reviewed.is_empty()
+            && (self.reviewed.iter()).all(|(repo, head)| heads.get(repo) == Some(head));
+        if !unread {
+            return Vec::new();
+        }
+        let made = self.findings.iter_mut().filter(|f| f.fix_made());
+        made.map(|f| {
+            f.state = match f.kept {
+                true => FindingState::Kept,
+                false => FindingState::Fixed,
+            };
+            f.id.clone()
+        })
+        .collect()
+    }
+
     /// The first finding not decided yet, as the page lists them.
     pub fn first_open(&self) -> Option<&Finding> {
         (self.in_order().into_iter()).find(|f| f.state == FindingState::Open)
@@ -1741,6 +1762,32 @@ mod tests {
         assert!(!f.state.holds_up());
         // The user can still send it to be fixed.
         assert!(decide(&mut review, "r1-1", &Decision::Fix).is_ok());
+    }
+
+    #[test]
+    fn fixes_made_on_the_code_the_review_read_settle_with_no_run() {
+        let mut review = AiReview::default();
+        let three = vec![
+            raw(None, "src/a.rs", None, "one"),
+            raw(None, "src/a.rs", None, "two"),
+            raw(None, "src/a.rs", None, "three"),
+        ];
+        import(&mut review, 1, three, &repos(), &diff());
+        let read = BTreeMap::from([("api".to_owned(), "a1".to_owned())]);
+        review.reviewed = read.clone();
+        let made = [(true, false), (true, true), (false, false)];
+        for (f, (made, kept)) in review.findings.iter_mut().zip(made) {
+            (f.state, f.made, f.kept) = (FindingState::Sent, made, kept);
+        }
+        // Other code: the next run checks them.
+        let other = BTreeMap::from([("api".to_owned(), "a2".to_owned())]);
+        assert!(review.settle_unread(&other).is_empty());
+        assert_eq!(review.settle_unread(&read), ["r1-1", "r1-2"]);
+        let state = |id| review.finding(id).unwrap().state;
+        assert_eq!(state("r1-1"), FindingState::Fixed);
+        assert_eq!(state("r1-2"), FindingState::Kept);
+        // Not made yet: it waits for its fix.
+        assert_eq!(state("r1-3"), FindingState::Sent);
     }
 
     #[test]

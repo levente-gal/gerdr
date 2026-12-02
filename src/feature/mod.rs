@@ -1519,6 +1519,17 @@ impl Feature {
         for round in rounds {
             changed |= round.code_read(heads, at);
         }
+        // Fixes made with no code changed: no AI review run comes for them.
+        if self.fix_round.is_none()
+            && let Some(review) = self.review.as_mut()
+        {
+            let ids = review.settle_unread(heads);
+            if !ids.is_empty() {
+                let what = format!("{} fixed with no code changed", ids.join(", "));
+                self.log(at, format!("{what}: no AI review run to check"));
+                changed = true;
+            }
+        }
         changed
     }
 
