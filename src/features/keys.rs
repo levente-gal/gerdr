@@ -1942,14 +1942,25 @@ pub(super) fn tab_hints(
         offered: page_actions(feature, stage, ctx),
     };
     let mut hints = page_hints(&f, choices);
-    // Text selected on the page goes first: what it is for is copying.
+    // Page search open, the keys on the page: its keys first, its Esc the
+    // page's (`Gerdr::page_search_key` takes them before it).
     let typing = panel.search.as_ref().is_some_and(|s| s.typing);
+    if panel.search.is_some() && !typing && !panel.keys && panel.note.is_none() {
+        hints.retain(|(k, _)| k != "Esc");
+        hints.splice(
+            0..0,
+            crate::features::page_search::search_hints(panel.search.as_ref()),
+        );
+    }
+    // Text selected on the page goes first: what it is for is copying.
     let picked = panel.pick.as_ref().is_some_and(|p| p.anchor != p.cursor);
     if picked && !panel.keys && panel.note.is_none() && !typing {
         hints.retain(|(k, _)| k != "Esc");
         hints.splice(
             0..0,
-            crate::features::page_text::pick_hints(shows_criteria(feature, stage)),
+            crate::features::page_text::pick_hints(
+                !crate::features::stages::code_review::review_page(panel, feature),
+            ),
         );
     }
     let quiet = panel.keys || panel.note.is_some();
@@ -1997,8 +2008,8 @@ fn page_hints(f: &Footer, choices: AgentChoices) -> Vec<(String, String)> {
         return crate::features::stages::manual_test::note_hints(on, field.trim().is_empty());
     }
     let typing = panel.search.as_ref().is_some_and(|s| s.typing);
-    if typing && shows_criteria(feature, stage) {
-        return crate::features::stages::manual_test::search_hints(panel.search.as_ref());
+    if typing {
+        return crate::features::page_search::search_hints(panel.search.as_ref());
     }
     let mut hints = Vec::new();
     let h = &mut hints;
@@ -2086,9 +2097,6 @@ fn page_hints(f: &Footer, choices: AgentChoices) -> Vec<(String, String)> {
                 _ => String::new(),
             }));
             h.extend(f.says("c", "add issue\u{2026}", is(TabKey::Out(O::AddComment))));
-            h.extend(crate::features::stages::manual_test::search_hints(
-                panel.search.as_ref(),
-            ));
             h.extend(f.manual_gate());
             h.extend(f.reopen(None));
             h.extend(f.tab());
@@ -2099,9 +2107,6 @@ fn page_hints(f: &Footer, choices: AgentChoices) -> Vec<(String, String)> {
                 "Left / Right",
                 "fold / open",
                 outs(|o| matches!(o, O::FoldCriterion(..))),
-            ));
-            h.extend(crate::features::stages::manual_test::search_hints(
-                panel.search.as_ref(),
             ));
             h.extend(f.reopen(Some("reopen")));
             h.extend(f.tab());
@@ -2504,11 +2509,11 @@ pub(super) fn keys_page() -> StagePage {
     add(STAGES, key_table::f1_rows(SHIP_KEYS));
     add(STAGES, key_table::f1_rows(SUBMIT_KEYS));
     add(
-        CRITERIA,
-        key_table::f1_rows(crate::features::stages::manual_test::SEARCH_KEYS),
+        ANYWHERE,
+        key_table::f1_rows(crate::features::page_search::SEARCH_KEYS),
     );
     add(
-        CRITERIA,
+        ANYWHERE,
         key_table::f1_rows(crate::features::page_text::PICK_KEYS),
     );
     add(ANYWHERE, key_table::f1_rows(PRE_KEYS));

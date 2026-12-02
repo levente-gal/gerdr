@@ -3,11 +3,9 @@
 //! hand and mark passed or failed, a failure with a note saying what went
 //! wrong, written on its row. Each row folds to its line or opens to its
 //! steps; they start folded, one folds as it passes, and what is open and
-//! read is kept in `state.json` (`manual::Folds`). A search over them hides
-//! those not saying what is typed and opens the rest; `n` and `N` go
-//! through the places it found, as the page lays them out (`next_match`),
-//! and `*` / `#` search for text selected on the page (`page_text`). The
-//! results save as they are given (`Feature::manual`, see
+//! read is kept in `state.json` (`manual::Folds`). Page search finds in
+//! them as on any page (`page_search`), opening the one its match gone to
+//! is in. The results save as they are given (`Feature::manual`, see
 //! `feature::manual`) and stay as the code changes. Plan fixes starts a fix
 //! round on the failures found so far (see `feature_fix`): the user goes on
 //! trying the rest while the Build agent fixes them, the feature stays on
@@ -29,7 +27,7 @@ use smithay::input::keyboard::{Keysym, ModifiersState};
 
 use crate::{
     Gerdr,
-    chrome::{TabArea, TabColumn},
+    chrome::TabArea,
     feature::{
         self, Feature, Stage, Status, artifacts,
         manual::{self, Criterion, Verdict},
@@ -38,7 +36,7 @@ use crate::{
     },
     features::{CardNote, plural},
     ui::key_table::{self, Binding},
-    ui::text_field::{Edit, TextField},
+    ui::text_field::TextField,
 };
 
 /// What Enter says with no note written.
@@ -120,123 +118,6 @@ pub struct Row {
     /// It is a comment of the user's own: its text is what should change,
     /// passed means done.
     pub comment: bool,
-}
-
-impl Row {
-    /// Whether it says `query` anywhere the page shows: its id, title,
-    /// steps or note, as `crate::text::find` finds it (any case for one in lower
-    /// case; a `whole` word only as a word of its own).
-    pub fn says(&self, query: &str, whole: bool) -> bool {
-        [&self.id, &self.title, &self.text, &self.note]
-            .iter()
-            .any(|t| !crate::text::find::find(t, query, whole).is_empty())
-    }
-}
-
-/// The search through the criteria on Manual test's page: a field over
-/// them, the criteria not saying what it holds hidden. It stays with the
-/// panel while other pages show.
-#[derive(Debug, Default)]
-pub struct Search {
-    pub query: TextField,
-    /// The field has the keys, not the criteria.
-    pub typing: bool,
-    /// It finds the query only as a word of its own: `*` and `#` searched
-    /// for the word under the pointer. Typing ends it.
-    pub whole: bool,
-    /// The match gone to, by its index down the page
-    /// (`chrome::FeatureTabLayout::matches`); `None` before any.
-    pub at: Option<usize>,
-}
-
-impl Search {
-    /// What it looks for, as typed (see `crate::text::find`); empty for nothing.
-    pub fn needle(&self) -> String {
-        self.query.trim().to_owned()
-    }
-
-    /// Esc with something typed: nothing is, the field with the keys.
-    pub(crate) fn clear(&mut self) {
-        self.query.clear();
-        (self.typing, self.whole, self.at) = (true, false, None);
-    }
-
-    /// Its field has the keys.
-    pub(crate) fn type_in(&mut self) {
-        self.typing = true;
-    }
-
-    /// A key while its field has the keys: `to_list` gives them to the
-    /// criteria, else the field takes it. What it did to the field.
-    pub(crate) fn key(
-        &mut self,
-        mods: &ModifiersState,
-        sym: Keysym,
-        typed: Keysym,
-        to_list: bool,
-    ) -> Edit {
-        let edit = match to_list {
-            true => Edit::Moved,
-            false => self.query.key(mods, sym, typed),
-        };
-        if to_list {
-            self.typing = false;
-        }
-        if edit == Edit::Changed {
-            // What is typed is found anywhere, not as a word of its own.
-            (self.whole, self.at) = (false, None);
-        }
-        edit
-    }
-}
-
-/// Which of `rows` show while searching for `needle` (see `Row::says`):
-/// all with nothing typed.
-pub fn shown(rows: &[Row], needle: &str, whole: bool) -> Vec<bool> {
-    rows.iter()
-        .map(|r| needle.is_empty() || r.says(needle, whole))
-        .collect()
-}
-
-/// The match to go to of `matches` (each with the criterion it is in),
-/// from `at` with `selected` the criterion selected: the next (`back`:
-/// the one before), round the ends; with the selection moved off `at`'s
-/// criterion, the first in or after it (`back`: the last in or before
-/// it), as vim's `n` goes from the cursor. `None` with none.
-pub fn next_match(
-    matches: &[Option<usize>],
-    at: Option<usize>,
-    selected: usize,
-    back: bool,
-) -> Option<usize> {
-    let n = matches.len();
-    if n == 0 {
-        return None;
-    }
-    let on = at.filter(|a| *a < n && matches[*a] == Some(selected));
-    if let Some(a) = on {
-        return Some(if back { (a + n - 1) % n } else { (a + 1) % n });
-    }
-    let card = |i: usize| matches[i].unwrap_or(0);
-    match back {
-        false => (0..n).find(|&i| card(i) >= selected).or(Some(0)),
-        true => (0..n).rev().find(|&i| card(i) <= selected).or(Some(n - 1)),
-    }
-}
-
-/// The criterion to select of those `shown` instead of hidden `at`: the
-/// next one shown on from it (`back`: before it), else the nearest the
-/// other way; `None` with none shown.
-pub fn settle(at: usize, back: bool, shown: &[bool]) -> Option<usize> {
-    if shown.get(at).copied().unwrap_or(false) {
-        return Some(at);
-    }
-    let on = (at..shown.len()).find(|i| shown[*i]);
-    let before = (0..at.min(shown.len())).rev().find(|i| shown[*i]);
-    match back {
-        true => before.or(on),
-        false => on.or(before),
-    }
 }
 
 /// The key `state.json` keeps feature `slug`'s folds under.
@@ -416,161 +297,6 @@ pub(crate) fn criteria_in(data: &std::path::Path) -> Vec<Criterion> {
             Vec::new()
         }
     }
-}
-
-/// Where `Gerdr::go_to_match` looks from.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum MatchFrom {
-    /// The place the search is at.
-    Here,
-    /// What was just typed: the first in or after the criterion selected.
-    Fresh,
-}
-
-/// What a key does to the criteria's search (`SEARCH_KEYS`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum SearchKey {
-    /// Open it, the keys in its field.
-    Open,
-    /// Give its field the keys again.
-    Type,
-    /// Empty its field.
-    Clear,
-    Close,
-    /// Go to the next place found, or (`true`) the one before.
-    Next(bool),
-    /// Give the keys to the criteria it shows.
-    ToList,
-    /// Take the key and do nothing: Ctrl+F in its field.
-    Hold,
-}
-
-/// The criteria's search as its keys read it.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct SearchCtx {
-    /// It is open.
-    open: bool,
-    /// Its field has the keys.
-    typing: bool,
-    /// Its field holds nothing.
-    empty: bool,
-    /// It looks for something (`Search::needle`).
-    finds: bool,
-    /// A card's note is being written.
-    writing: bool,
-}
-
-impl SearchCtx {
-    pub(crate) fn of(search: Option<&Search>, writing: bool) -> Self {
-        Self {
-            open: search.is_some(),
-            typing: search.is_some_and(|s| s.typing),
-            empty: search.is_none_or(|s| s.query.is_empty()),
-            finds: search.is_some_and(|s| !s.needle().is_empty()),
-            writing,
-        }
-    }
-
-    /// `/` and Ctrl+F: open it, or give its field the keys again.
-    fn opens(&self) -> Option<SearchKey> {
-        match (self.open, self.typing) {
-            (false, _) if !self.writing => Some(SearchKey::Open),
-            (true, false) => Some(SearchKey::Type),
-            _ => None,
-        }
-    }
-
-    /// `n` and Shift+N, as vim's: through what it found.
-    fn steps(&self, back: bool) -> Option<SearchKey> {
-        (self.open && !self.typing && self.finds).then_some(SearchKey::Next(back))
-    }
-}
-
-/// The keys of the criteria's search, before the page's. Down and Tab in
-/// its field go to the criteria too (`criteria_search_key`).
-pub(crate) const SEARCH_KEYS: &[Binding<SearchCtx, SearchKey>] = &[
-    Binding {
-        chord: "/",
-        does: |c| c.opens().filter(|k| *k == SearchKey::Open),
-        footer: true,
-        f1: "search them: only those saying it show, open; Enter goes to them",
-    },
-    Binding {
-        chord: "/",
-        does: SearchCtx::opens,
-        footer: false,
-        f1: "",
-    },
-    Binding {
-        chord: "Shift+/",
-        does: SearchCtx::opens,
-        footer: false,
-        f1: "",
-    },
-    Binding {
-        chord: "Super+/",
-        does: SearchCtx::opens,
-        footer: false,
-        f1: "",
-    },
-    Binding {
-        chord: "Ctrl+F",
-        does: |c| match c.typing {
-            true => Some(SearchKey::Hold),
-            false => c.opens(),
-        },
-        footer: false,
-        f1: "search them, as /",
-    },
-    Binding {
-        chord: "n",
-        does: |c| c.steps(false),
-        footer: true,
-        f1: "go to the next place found",
-    },
-    Binding {
-        chord: "Shift+N",
-        does: |c| c.steps(true),
-        footer: true,
-        f1: "go to the place found before",
-    },
-    Binding {
-        chord: "Enter",
-        does: |c| c.typing.then_some(SearchKey::ToList),
-        footer: true,
-        f1: "searching: to the criteria it shows",
-    },
-    Binding {
-        chord: "Esc",
-        does: |c| {
-            c.open.then_some(match c.empty {
-                true => SearchKey::Close,
-                false => SearchKey::Clear,
-            })
-        },
-        footer: true,
-        f1: "clear the search, then close it",
-    },
-];
-
-/// The footer's hints of the criteria's search `search`, as it stands:
-/// its field's while it has the keys, else the page's.
-pub(crate) fn search_hints(search: Option<&Search>) -> Vec<(String, String)> {
-    let ctx = SearchCtx::of(search, false);
-    let label = |k: &SearchKey| {
-        match k {
-            SearchKey::Open => "search",
-            SearchKey::Next(_) => "next / previous match",
-            SearchKey::ToList => "to the criteria",
-            SearchKey::Close if ctx.typing => "close",
-            SearchKey::Clear if ctx.typing => "clear",
-            SearchKey::Close => "close search",
-            SearchKey::Clear => "clear search",
-            SearchKey::Type | SearchKey::Hold => "",
-        }
-        .to_owned()
-    };
-    crate::features::page_text::paired(key_table::hints(SEARCH_KEYS, &ctx, label))
 }
 
 /// What a key does while a card's note is written (`NOTE_KEYS`): a
@@ -877,189 +603,12 @@ impl Gerdr {
         if panel.page_stage(feature) != Stage::ManualTest {
             return;
         }
-        let searching = (panel.search.as_ref()).is_some_and(|s| !s.needle().is_empty());
         let rows = self.criterion_rows(feature);
-        let Some(row) = rows.get(i).filter(|r| (r.open || searching) && !r.seen) else {
+        let Some(row) = rows.get(i).filter(|r| r.open && !r.seen) else {
             return;
         };
         let text = row.text.clone();
         self.change_folds(&project, &slug, |folds, _| folds.see(&text));
-    }
-
-    /// Whether the page with the criteria shows, so their search can.
-    pub(crate) fn criteria_search_shows(&self) -> bool {
-        let Some(panel) = &self.ui.overlays.feature_tab.panel else {
-            return false;
-        };
-        let Some(feature) = self.feature(&panel.project, &panel.slug) else {
-            return false;
-        };
-        !panel.keys
-            && !panel.expanded
-            && crate::features::shows_criteria(feature, panel.page_stage(feature))
-            && !self
-                .features
-                .criteria(&panel.project, &panel.slug)
-                .is_empty()
-    }
-
-    /// Open the criteria's search, the keys in its field.
-    pub(crate) fn open_criteria_search(&mut self) {
-        if !self.criteria_search_shows() {
-            return;
-        }
-        if let Some(panel) = self.ui.overlays.feature_tab.panel.as_mut() {
-            panel.open_search();
-        }
-        self.stop_key_repeat();
-        // Its field heads the list: it shows, however far down the page was.
-        let Some((_, layout)) = self.feature_tab_parts() else {
-            return;
-        };
-        if let Some(panel) = self.ui.overlays.feature_tab.panel.as_mut() {
-            panel.reveal(TabColumn::Page, |pos| layout.reveal_search(pos));
-        }
-    }
-
-    /// Close the criteria's search: they all show again.
-    pub(crate) fn close_criteria_search(&mut self) {
-        if let Some(panel) = self.ui.overlays.feature_tab.panel.as_mut() {
-            panel.close_search();
-        }
-        self.sync_feature_page();
-        self.reveal_feature_finding();
-    }
-
-    /// The criterion selected is one the search shows: the nearest, `back`
-    /// before it first.
-    pub(crate) fn settle_criteria(&mut self, back: bool) {
-        let Some(panel) = self.ui.overlays.feature_tab.panel.as_ref() else {
-            return;
-        };
-        let Some((needle, whole)) = (panel.search.as_ref()).map(|s| (s.needle(), s.whole)) else {
-            return;
-        };
-        let Some(feature) = self.feature(&panel.project, &panel.slug) else {
-            return;
-        };
-        if !crate::features::shows_criteria(feature, panel.page_stage(feature)) {
-            return;
-        }
-        let shown = shown(&self.criterion_rows(feature), &needle, whole);
-        if let Some(panel) = self.ui.overlays.feature_tab.panel.as_mut()
-            && let Some(at) = settle(panel.finding, back, &shown)
-        {
-            panel.keep_card(at);
-        }
-    }
-
-    /// A key for the criteria's search; false when it isn't the search's.
-    /// `/` and Ctrl+F open it; while its field has the keys, what is typed
-    /// goes there, Enter, Tab and Down give the keys to the criteria it
-    /// shows, and Esc clears it, then closes it. With the keys on the
-    /// criteria, Esc does the same.
-    pub(crate) fn criteria_search_key(
-        &mut self,
-        mods: &ModifiersState,
-        sym: Keysym,
-        typed: Keysym,
-    ) -> bool {
-        if !self.criteria_search_shows() {
-            // Away from the criteria, the keys are the page's.
-            if let Some(panel) = self.ui.overlays.feature_tab.panel.as_mut() {
-                panel.stop_search_typing();
-            }
-            return false;
-        }
-        let Some(panel) = self.ui.overlays.feature_tab.panel.as_mut() else {
-            return false;
-        };
-        let ctx = SearchCtx::of(panel.search.as_ref(), panel.note.is_some());
-        let pressed = key_table::press(SEARCH_KEYS, &ctx, mods, sym);
-        let Some(search) = panel.search_mut() else {
-            if pressed == Some(SearchKey::Open) {
-                self.open_criteria_search();
-                return true;
-            }
-            return false;
-        };
-        match pressed {
-            Some(SearchKey::Close) => {
-                self.close_criteria_search();
-                return true;
-            }
-            Some(SearchKey::Clear) => {
-                search.clear();
-                self.sync_feature_page();
-                return true;
-            }
-            Some(SearchKey::Type) => {
-                search.type_in();
-                self.stop_key_repeat();
-                return true;
-            }
-            Some(SearchKey::Next(back)) => {
-                self.go_to_match(back, MatchFrom::Here);
-                return true;
-            }
-            Some(SearchKey::Hold) => return true,
-            Some(SearchKey::Open | SearchKey::ToList) | None => {}
-        }
-        if !search.typing {
-            return false;
-        }
-        // Down and Tab, and Enter with Shift, go to the criteria too, as
-        // a list's moves: not hinted.
-        let to_list = pressed == Some(SearchKey::ToList)
-            || (matches!(
-                sym,
-                Keysym::Return | Keysym::KP_Enter | Keysym::Down | Keysym::KP_Down | Keysym::Tab
-            ) && !(mods.ctrl || mods.alt || mods.logo));
-        let edit = search.key(mods, sym, typed, to_list);
-        // Chords not the field's are the tab's: Ctrl+Enter marks passed.
-        if edit == Edit::Ignored && (mods.ctrl || mods.alt || mods.logo) {
-            return false;
-        }
-        if to_list || edit == Edit::Changed {
-            panel.focus_findings();
-            self.settle_criteria(false);
-            self.sync_feature_page();
-            self.reveal_feature_finding();
-            if edit == Edit::Changed {
-                self.go_to_match(false, MatchFrom::Fresh);
-            }
-        }
-        true
-    }
-
-    /// Go to the next place the criteria's search found (`back`: the one
-    /// before), as `n` and `N` do, its criterion selected and the page
-    /// scrolled to it, looking `from` where it is or afresh.
-    pub(crate) fn go_to_match(&mut self, back: bool, from: MatchFrom) {
-        self.sync_feature_page();
-        let Some((_, layout)) = self.feature_tab_parts() else {
-            return;
-        };
-        let cards: Vec<Option<usize>> = layout.matches.iter().map(|m| m.card).collect();
-        let Some(panel) = self.ui.overlays.feature_tab.panel.as_mut() else {
-            return;
-        };
-        let Some(at) = panel.next_match(&cards, from == MatchFrom::Here, back) else {
-            return;
-        };
-        self.sync_feature_page();
-        self.reveal_page_line(layout.matches[at].line);
-    }
-
-    /// Scroll the page to show line `line` of its text, as laid out now.
-    pub(crate) fn reveal_page_line(&mut self, line: usize) {
-        let Some((_, layout)) = self.feature_tab_parts() else {
-            return;
-        };
-        let Some(panel) = self.ui.overlays.feature_tab.panel.as_mut() else {
-            return;
-        };
-        panel.reveal(TabColumn::Page, |pos| layout.reveal_line(line, pos));
     }
 
     /// Give the keyboard to the criteria of the feature on the tab, at the
@@ -1783,118 +1332,12 @@ mod tests {
     }
 
     #[test]
-    fn a_search_finds_any_text_a_criterion_shows_and_steps_over_the_rest() {
-        let mut rows = vec![
-            row("AC-1", None),
-            row("AC-2", Some(Verdict::Fail)),
-            row("AC-3", None),
-        ];
-        rows[1].note = "Save stays ON".into();
-        rows[2].title = "Exports".into();
-        assert_eq!(shown(&rows, "", false), [true, true, true]);
-        assert_eq!(shown(&rows, "save stays", false), [false, true, false]);
-        assert_eq!(shown(&rows, "export", false), [false, false, true]);
-        assert_eq!(shown(&rows, "ac-1", false), [true, false, false]);
-        assert_eq!(shown(&rows, "when b", false), [true, true, true]);
-        // One with a capital finds only that case; a whole word only alone.
-        assert_eq!(shown(&rows, "Save", false), [false, true, false]);
-        assert_eq!(shown(&rows, "ON", false), [false, true, false]);
-        assert_eq!(shown(&rows, "Export", true), [false, false, false]);
-        assert_eq!(shown(&rows, "Exports", true), [false, false, true]);
-        // Hidden, the selection goes on the way it went, else back.
-        let some = [true, false, true];
-        assert_eq!(settle(1, false, &some), Some(2));
-        assert_eq!(settle(1, true, &some), Some(0));
-        assert_eq!(settle(0, false, &some), Some(0));
-        assert_eq!(settle(2, false, &[true, false, false]), Some(0));
-        assert_eq!(settle(1, false, &[false, false, false]), None);
-    }
-
-    #[test]
-    fn n_goes_on_from_the_match_and_from_the_criterion_the_selection_moved_to() {
-        // Two matches in criterion 0, one in 2, one in 3.
-        let cards = [Some(0), Some(0), Some(2), Some(3)];
-        assert_eq!(next_match(&cards, None, 0, false), Some(0));
-        assert_eq!(next_match(&cards, Some(0), 0, false), Some(1));
-        assert_eq!(next_match(&cards, Some(1), 0, false), Some(2));
-        // Round the ends, both ways.
-        assert_eq!(next_match(&cards, Some(3), 3, false), Some(0));
-        assert_eq!(next_match(&cards, Some(0), 0, true), Some(3));
-        // The selection moved to criterion 1: on from there, or back.
-        assert_eq!(next_match(&cards, Some(0), 1, false), Some(2));
-        assert_eq!(next_match(&cards, Some(0), 1, true), Some(1));
-        // Past the last criterion found, `n` goes round to the first.
-        assert_eq!(next_match(&cards, None, 5, false), Some(0));
-        assert_eq!(next_match(&[], None, 0, false), None);
-    }
-
-    #[test]
     fn only_a_criterions_own_outcomes_name_it() {
         assert_eq!(Outcome::Toggle(1).criterion(), Some(1));
         assert_eq!(Outcome::Write(2).criterion(), Some(2));
         assert_eq!(Outcome::Clear(3).criterion(), Some(3));
         assert_eq!(Outcome::MarkPassed.criterion(), None);
         assert_eq!(Outcome::SendFailures.criterion(), None);
-    }
-
-    /// The search closed, open and typing (empty or not), and open with
-    /// the keys on the criteria (empty, finding or holding only spaces).
-    fn searches() -> Vec<Option<Search>> {
-        let with = |text: &str, typing: bool| {
-            let mut search = Search {
-                typing,
-                ..Search::default()
-            };
-            search.query.set(text);
-            Some(search)
-        };
-        vec![
-            None,
-            with("", true),
-            with("login", true),
-            with("", false),
-            with("login", false),
-            with("  ", false),
-        ]
-    }
-
-    #[test]
-    fn the_searchs_keys_are_one_table_its_footer_reads() {
-        let mut ctxs = Vec::new();
-        for search in searches() {
-            for writing in [false, true] {
-                ctxs.push(SearchCtx::of(search.as_ref(), writing));
-            }
-        }
-        key_table::check(SEARCH_KEYS, &ctxs);
-        let hints = |search: Option<Search>| -> Vec<String> {
-            (search_hints(search.as_ref()).into_iter())
-                .map(|(k, w)| format!("{k} {w}"))
-                .collect()
-        };
-        let [closed, typing, typed, open, found, spaces] = searches().try_into().unwrap();
-        assert_eq!(hints(closed), ["/ search"]);
-        assert_eq!(hints(typing), ["Enter to the criteria", "Esc close"]);
-        assert_eq!(hints(typed), ["Enter to the criteria", "Esc clear"]);
-        assert_eq!(hints(open), ["Esc close search"]);
-        assert_eq!(
-            hints(found),
-            ["n / Shift+N next / previous match", "Esc clear search"]
-        );
-        // Nothing to look for: n and Shift+N would do nothing.
-        assert_eq!(hints(spaces), ["Esc clear search"]);
-        let press = |search: Option<Search>, writing, chord: &str| {
-            let (mods, sym) = crate::keys::hint_key(chord).unwrap();
-            let ctx = SearchCtx::of(search.as_ref(), writing);
-            key_table::press(SEARCH_KEYS, &ctx, &mods, sym)
-        };
-        let [closed, typing, _, open, found, _] = searches().try_into().unwrap();
-        assert_eq!(press(closed, true, "/"), None);
-        assert_eq!(press(typing, false, "/"), None);
-        let closed = searches().swap_remove(0);
-        assert_eq!(press(closed, false, "Super+/"), Some(SearchKey::Open));
-        assert_eq!(press(open, false, "Ctrl+F"), Some(SearchKey::Type));
-        assert_eq!(press(found, false, "Shift+N"), Some(SearchKey::Next(true)));
     }
 
     #[test]

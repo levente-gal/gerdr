@@ -149,12 +149,11 @@ impl Gerdr {
         let (outcome, effects) = panel.click(hit, &feature, facts);
         for effect in &effects {
             match effect {
-                TabEffect::Search(chrome::SearchPart::Close) => self.close_criteria_search(),
+                TabEffect::Search(chrome::SearchPart::Close) => self.close_page_search(),
                 TabEffect::Search(part @ (chrome::SearchPart::Prev | chrome::SearchPart::Next)) => {
-                    let back = *part == chrome::SearchPart::Prev;
-                    self.go_to_match(back, crate::features::stages::manual_test::MatchFrom::Here);
+                    self.go_to_match(Some(*part == chrome::SearchPart::Prev));
                 }
-                TabEffect::Search(_) => self.open_criteria_search(),
+                TabEffect::Search(_) => self.open_page_search(),
                 TabEffect::ReviewButton(i) => {
                     let button = (self.feature_tab_drawn())
                         .and_then(|(view, _)| Some(view.review_switch?.buttons.get(*i)?.button));
@@ -739,16 +738,18 @@ impl Gerdr {
         if self.grabbing_overlay().is_some() {
             view.hints.clear();
         }
-        // The search counts the places it found as the page shows them.
-        let typed = (panel.search.as_ref()).is_some_and(|s| !s.needle().is_empty());
-        if typed {
-            let layout = chrome::feature_tab_layout(&view, self.content_rect());
-            let n = layout.matches.len();
-            let count = chrome::search_count(true, n, view.marks.found_at.filter(|a| *a < n));
-            if let Some(bar) = view.test_strip.as_mut().and_then(|s| s.search.as_mut()) {
-                bar.count = count;
-                bar.found = n > 0;
+        // Page search counts what it finds with every card open, and opens
+        // the one its match gone to is in.
+        if !view.marks.needle.is_empty() {
+            let mut open = view.clone();
+            crate::features::page_search::open_every_card(&mut open);
+            let layout = chrome::feature_tab_layout(&open, self.content_rect());
+            let keys = chrome::match_keys(&layout.matches);
+            if let Some(bar) = view.search.as_mut() {
+                bar.count = crate::features::page_search::count(&keys, view.marks.found_at);
+                bar.found = !keys.is_empty();
             }
+            crate::features::page_search::open_found_card(&mut view);
         }
         Some(view)
     }
@@ -876,7 +877,7 @@ fn tip_spot(
         | FeatureTabHit::ShotDelete(..)
         | FeatureTabHit::Shot(..)
         | FeatureTabHit::Fold(_) => point,
-        FeatureTabHit::Search(part) => layout.search_part(view, part)?,
+        FeatureTabHit::Search(part) => layout.search_part(part)?,
         // On the page's bar, not scrolled; a card may show it too, so the
         // one under the pointer.
         FeatureTabHit::PageButton(i) => {

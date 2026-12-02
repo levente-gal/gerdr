@@ -348,11 +348,7 @@ fn criteria_show_their_steps_as_left_with_a_row_folding_them() {
             ("Then", "it lists".to_owned()),
         ]
     );
-    assert!(
-        cards
-            .iter()
-            .all(|c| c.sheet.as_ref().is_some_and(|s| !s.hidden))
-    );
+    assert!(cards.iter().all(|c| c.sheet.is_some()));
     // The row over them: Fold all, passed and read; Open all.
     let groups = (page.sections.iter())
         .find_map(|s| match s {
@@ -432,39 +428,41 @@ fn left_and_right_fold_a_criterion_and_alt_folds_them_all() {
 }
 
 #[test]
-fn a_search_shows_only_the_criteria_saying_it_open_and_tinted() {
+fn page_search_hides_no_criterion_and_opens_the_one_its_match_is_in() {
+    use crate::features::page_search::{open_every_card, open_found_card};
     let (f, rows, ctx) = sheet_rows();
     let state = PanelState {
         ctx,
         criteria: rows,
         ..PanelState::default()
     };
-    let mut search = crate::features::stages::manual_test::Search::default();
+    let mut search = crate::features::page_search::Search::default();
     search.query.set("CSV");
     let panel = FeaturePanel {
         search: Some(search),
         ..FeaturePanel::default()
     };
     let view = tab_view(&panel, &f, &["m".to_owned()], &state, 2_060);
-    let cards = cards_of(&view);
-    let hidden: Vec<bool> = (cards.iter())
-        .map(|c| c.sheet.as_ref().unwrap().hidden)
-        .collect();
-    assert_eq!(hidden, [true, false, true]);
-    // Folded, it opens while it is found.
-    assert!(!cards[1].collapsed);
-    assert_eq!(cards[1].sheet.as_ref().unwrap().needle, "CSV");
-    // What it found, as laid out, is all in the criterion shown; the
-    // count of those is `Gerdr::feature_tab_view`'s.
+    assert_eq!(view.marks.needle, "CSV");
+    let folded: Vec<bool> = cards_of(&view).iter().map(|c| c.collapsed).collect();
+    assert_eq!(folded.len(), 3, "none hidden");
+    // Counted with every card open: the last match is gone to.
     let frame = smithay::utils::Rectangle::from_size((1180, 900).into());
-    let layout = chrome::feature_tab_layout(&view, frame);
-    assert!(!layout.matches.is_empty());
-    assert!(layout.matches.iter().all(|m| m.card == Some(1)));
-    // A match gone to is the one tinted more.
+    let mut open = view.clone();
+    open_every_card(&mut open);
+    let keys = chrome::match_keys(&chrome::feature_tab_layout(&open, frame).matches);
+    let at = *keys.last().expect("CSV is found");
     let mut view = view;
-    view.marks.found_at = Some(0);
+    view.marks.found_at = Some(at);
+    open_found_card(&mut view);
+    // Its card opens, the rest stay as they were; drawn so, it is tinted.
+    for (i, card) in cards_of(&view).iter().enumerate() {
+        let want = folded[i] && Some(i) != at.card;
+        assert_eq!(card.collapsed, want, "card {i}");
+    }
     let layout = chrome::feature_tab_layout(&view, frame);
-    assert_eq!(layout.matches.len(), 1 + (layout.matches.len() - 1));
+    let i = layout.found_at.expect("the match gone to shows");
+    assert_eq!(chrome::match_keys(&layout.matches)[i], at);
 }
 
 #[test]

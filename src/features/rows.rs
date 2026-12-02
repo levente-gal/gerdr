@@ -1212,9 +1212,6 @@ pub(super) fn criterion_card(
         sheet: Some(Box::new(chrome::SheetRow {
             open: row.open,
             steps: criterion_steps(row),
-            hidden: false,
-            needle: String::new(),
-            whole: false,
             shots: (row.shots.iter())
                 .map(|path| chrome::SheetShot {
                     size: crate::features::stages::shot_images::size(path),
@@ -1663,8 +1660,6 @@ pub(super) fn test_strip(rows: &[Row]) -> Option<chrome::TestStrip> {
         failed: n.failed - n.comments_open,
         untested: n.untested - n.comments_untested,
         text: crate::features::stages::manual_test::strip_text(n),
-        search: None,
-        shown: None,
     })
 }
 

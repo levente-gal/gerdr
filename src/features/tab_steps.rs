@@ -7,10 +7,10 @@ use std::time::Instant;
 use smithay::utils::{Logical, Point};
 
 use super::{Asked, CardNote, FeaturePanel, FeatureTab, RepoSource};
-use crate::chrome::{self, FeatureTabHit, TabArea, TabColumn, TextSpot};
+use crate::chrome::{self, FeatureTabHit, MatchKey, TabArea, TabColumn, TextSpot};
 use crate::feature::AfterStep;
+use crate::features::page_search::Search;
 use crate::features::page_text::{drag_pick, press_pick};
-use crate::features::stages::manual_test::Search;
 use crate::ui::scroll::{Bounds, Motion};
 use crate::ui::text_field::TextField;
 
@@ -159,11 +159,6 @@ impl FeaturePanel {
         self.tab_hover = hit;
     }
 
-    /// The cards have the keyboard.
-    pub(crate) fn focus_findings(&mut self) {
-        self.focus = TabArea::Findings;
-    }
-
     /// Card `i` has the keyboard.
     pub(crate) fn select_card(&mut self, i: usize) {
         self.focus = TabArea::Findings;
@@ -262,62 +257,31 @@ impl FeaturePanel {
         self.pick = None;
     }
 
-    /// The criteria's search open, its field with the keys.
+    /// Page search open, its field with the keys.
     pub(crate) fn open_search(&mut self) {
         self.search.get_or_insert_with(Search::default).typing = true;
     }
 
-    /// The criteria's search closed: they all show again.
+    /// Page search closed.
     pub(crate) fn close_search(&mut self) {
         self.search = None;
     }
 
-    /// The criteria's field lets the keys go, to the criteria or the page.
+    /// Page search's field lets the keys go, to the page.
     pub(crate) fn stop_search_typing(&mut self) {
         if let Some(search) = self.search.as_mut() {
             search.typing = false;
         }
     }
 
-    /// Search the criteria for `query` (`whole`: as a word of its own), as
-    /// `*` and `#` do from the page's text: the criteria have the keys, at
-    /// card `card` if given.
-    pub(crate) fn search_for(&mut self, query: &str, whole: bool, card: Option<usize>) {
+    /// Search the page for `query` (`whole`: as a word of its own), as `*`
+    /// and `#` do from the page's text, from match `at`: the page keeps the
+    /// keys.
+    pub(crate) fn search_for(&mut self, query: &str, whole: bool, at: Option<MatchKey>) {
         let search = self.search.get_or_insert_with(Default::default);
         search.query.set(query);
-        (search.typing, search.whole, search.at) = (false, whole, None);
+        (search.typing, search.whole, search.at) = (false, whole, at);
         self.pick = None;
-        self.focus = TabArea::Findings;
-        if let Some(card) = card {
-            self.finding = card;
-        }
-    }
-
-    /// The criteria's search stands at match `here`.
-    pub(crate) fn search_at(&mut self, here: Option<usize>) {
-        if let Some(search) = self.search.as_mut() {
-            search.at = here;
-        }
-    }
-
-    /// Go on to the next of the search's matches, whose cards are `cards`,
-    /// from the one gone to (`here`) or afresh; `back`: the one before.
-    /// The match gone to, its card selected.
-    pub(crate) fn next_match(
-        &mut self,
-        cards: &[Option<usize>],
-        here: bool,
-        back: bool,
-    ) -> Option<usize> {
-        let selected = self.finding;
-        let search = self.search.as_mut()?;
-        let from = if here { search.at } else { None };
-        search.at = crate::features::stages::manual_test::next_match(cards, from, selected, back);
-        let at = search.at?;
-        if let Some(card) = cards[at] {
-            self.select_card(card);
-        }
-        Some(at)
     }
 
     /// The note being written goes, saved or not.
@@ -335,13 +299,13 @@ impl FeaturePanel {
         self.note.as_mut()
     }
 
-    /// The criteria's search, to take a key.
+    /// Page search, to take a key.
     pub(crate) fn search_mut(&mut self) -> Option<&mut Search> {
         self.search.as_mut()
     }
 
-    /// The field typed in on the page: the note being written, else the
-    /// criteria's search while it has the keys.
+    /// The field typed in on the page: the note being written, else page
+    /// search's while it has the keys.
     pub(crate) fn typed_field_mut(&mut self) -> Option<&mut TextField> {
         match &mut self.note {
             Some((_, field)) => Some(field),
@@ -355,7 +319,6 @@ impl FeaturePanel {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::chrome::TabArea;
 
     fn panel(project: &str, slug: &str) -> FeaturePanel {
         FeaturePanel {
@@ -412,30 +375,6 @@ mod tests {
     }
 
     #[test]
-    fn going_to_a_match_selects_its_card() {
-        use crate::features::stages::manual_test::next_match;
-        let mut p = panel("p", "a");
-        let cards = [Some(0), None, Some(2)];
-        assert_eq!(p.next_match(&cards, false, false), None, "no search open");
-        p.open_search();
-        p.select_card(2);
-        let want = next_match(&cards, None, 2, false);
-        assert_eq!(p.next_match(&cards, false, false), want);
-        let at = want.expect("a match");
-        assert_eq!(p.search.as_ref().and_then(|s| s.at), Some(at));
-        assert_eq!(p.finding, cards[at].unwrap_or(2));
-        // A match in no card leaves the selection where it is.
-        let mut q = panel("p", "a");
-        q.open_search();
-        q.search_at(Some(0));
-        let want = next_match(&cards, Some(0), 0, false);
-        assert_eq!(q.next_match(&cards, true, false), want);
-        if want == Some(1) {
-            assert_eq!(q.finding, 0);
-        }
-    }
-
-    #[test]
     fn the_typed_field_is_the_note_then_the_search_while_it_types() {
         let mut p = panel("p", "a");
         assert!(p.typed_field_mut().is_none());
@@ -443,12 +382,15 @@ mod tests {
         assert!(p.typed_field_mut().is_some());
         p.stop_search_typing();
         assert!(p.typed_field_mut().is_none());
-        p.search_for("csv", true, Some(3));
+        let at = MatchKey {
+            card: Some(3),
+            nth: 0,
+        };
+        p.search_for("csv", true, Some(at));
         let s = p.search.as_ref().expect("a search");
         assert_eq!(
-            (s.needle().as_str(), s.whole, s.typing),
-            ("csv", true, false)
+            (s.needle().as_str(), s.whole, s.typing, s.at),
+            ("csv", true, false, Some(at))
         );
-        assert_eq!((p.focus, p.finding), (TabArea::Findings, 3));
     }
 }

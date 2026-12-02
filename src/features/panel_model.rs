@@ -71,8 +71,6 @@ pub(crate) struct KeyBefore {
 pub(crate) enum KeyEffect {
     /// Scroll the repositories' column to the one with the keyboard.
     RevealRepo,
-    /// Step off a criterion the search hides, `back` the way the key went.
-    SettleCriteria { back: bool },
     /// Scroll the page to the card with the keyboard.
     RevealFinding,
     /// Read again what repositories can be offered: they unfolded.
@@ -113,8 +111,6 @@ impl FeaturePanel {
 
     /// What a key that moved the panel from `before` asks of the shell.
     /// Walking the rail, a stop at the review's page doesn't take the keys.
-    /// The card is compared before the search settles it: one settled back
-    /// where it was only reveals again what shows.
     pub(crate) fn after_key(&mut self, before: KeyBefore) -> Vec<KeyEffect> {
         let mut effects = Vec::new();
         let moved =
@@ -122,13 +118,10 @@ impl FeaturePanel {
         if self.focus == TabArea::Repos && moved {
             effects.push(KeyEffect::RevealRepo);
         }
-        if self.focus == TabArea::Findings {
-            effects.push(KeyEffect::SettleCriteria {
-                back: self.finding < before.finding,
-            });
-            if self.focus != before.focus || self.finding != before.finding {
-                effects.push(KeyEffect::RevealFinding);
-            }
+        if self.focus == TabArea::Findings
+            && (self.focus != before.focus || self.finding != before.finding)
+        {
+            effects.push(KeyEffect::RevealFinding);
         }
         if self.expanded && !before.expanded {
             effects.push(KeyEffect::FindSources);

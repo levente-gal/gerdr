@@ -64,7 +64,7 @@ impl FeaturePanel {
         facts: ClickFacts,
     ) -> (Option<PanelOutcome>, Vec<TabEffect>) {
         let mut effects = Vec::new();
-        // A press off the search gives the keys back to the page.
+        // A press off page search gives the keys back to the page.
         if !matches!(hit, FeatureTabHit::Search(_))
             && let Some(search) = self.search.as_mut()
         {
@@ -292,9 +292,9 @@ impl FeaturePanel {
             FeatureTabHit::Search(part) => match part {
                 chrome::SearchPart::Close => "Close the search (Esc)",
                 chrome::SearchPart::Field => return None,
-                chrome::SearchPart::Prev => "Previous match (Shift+N)",
-                chrome::SearchPart::Next => "Next match (N)",
-                _ => "Search the criteria (/ or Ctrl+F)",
+                chrome::SearchPart::Prev => "Previous match (Shift+Enter, Shift+N)",
+                chrome::SearchPart::Next => "Next match (Enter, n)",
+                chrome::SearchPart::Open => "Search the page (/ or Ctrl+F)",
             }
             .to_owned(),
             // The fold buttons over the criteria: what they fold, and the key.

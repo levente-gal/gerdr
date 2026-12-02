@@ -1,10 +1,10 @@
 //! Text on the feature tab's page, selected with the pointer and copied,
 //! as in the scrollback viewer: a press on it and a drag select from
 //! char to char, a double click selects a word, and Ctrl+C or `y` copies
-//! what is selected. On Manual test's page `*` and `#` search the
-//! criteria for it (with nothing selected, for the word under the
-//! pointer, as a word of its own), and go to the place found after it or
-//! before it, as vim's do.
+//! what is selected. `*` and `#` search the page for it (with nothing
+//! selected, for the word under the pointer, as a word of its own), and
+//! go to the place found after it or before it, as vim's do
+//! (`page_search`).
 
 use smithay::input::keyboard::{Keysym, ModifiersState};
 use smithay::utils::{Logical, Point};
@@ -104,7 +104,7 @@ pub(crate) enum PickKey {
     Copy,
     /// Let it go.
     Unselect,
-    /// Search the criteria for it, going to the place found after it, or
+    /// Search the page for it, going to the place found after it, or
     /// (`true`) before it.
     Star(bool),
 }
@@ -114,12 +114,12 @@ pub(crate) enum PickKey {
 pub(crate) struct PickCtx {
     /// Text is selected.
     pub picked: bool,
-    /// Manual test's criteria show, to search.
-    pub criteria: bool,
+    /// The page can be searched (`Gerdr::page_searchable`).
+    pub search: bool,
 }
 
 /// The keys of the text selected on the feature tab's page; `*` and `#`
-/// search the criteria with nothing selected too.
+/// search the page with nothing selected too.
 pub(crate) const PICK_KEYS: &[Binding<PickCtx, PickKey>] = &[
     Binding {
         chord: "Ctrl+C",
@@ -135,13 +135,13 @@ pub(crate) const PICK_KEYS: &[Binding<PickCtx, PickKey>] = &[
     },
     Binding {
         chord: "*",
-        does: |c| c.criteria.then_some(PickKey::Star(false)),
+        does: |c| c.search.then_some(PickKey::Star(false)),
         footer: true,
         f1: "search for the text selected, else the word under the pointer",
     },
     Binding {
         chord: "#",
-        does: |c| c.criteria.then_some(PickKey::Star(true)),
+        does: |c| c.search.then_some(PickKey::Star(true)),
         footer: true,
         f1: "the same, going to the place found before it",
     },
@@ -153,12 +153,12 @@ pub(crate) const PICK_KEYS: &[Binding<PickCtx, PickKey>] = &[
     },
 ];
 
-/// The footer's hints for text selected on the page, `criteria` showing
-/// or not: "Ctrl+C / y" copy, "* / #" search it, Esc unselect.
-pub(crate) fn pick_hints(criteria: bool) -> Vec<(String, String)> {
+/// The footer's hints for text selected on the page, which can be
+/// searched or not: "Ctrl+C / y" copy, "* / #" search it, Esc unselect.
+pub(crate) fn pick_hints(search: bool) -> Vec<(String, String)> {
     let ctx = PickCtx {
         picked: true,
-        criteria,
+        search,
     };
     let label = |k: &PickKey| match k {
         PickKey::Copy => "copy",
@@ -340,7 +340,7 @@ impl Gerdr {
     }
 
     /// A key for the text selected on the feature tab's page: Ctrl+C and
-    /// `y` copy it, Esc lets it go; and `*` and `#`, searching the criteria
+    /// `y` copy it, Esc lets it go; and `*` and `#`, searching the page
     /// for it. False when the key isn't one of those.
     pub(crate) fn page_text_key(
         &mut self,
@@ -366,7 +366,7 @@ impl Gerdr {
         }
         let ctx = PickCtx {
             picked: picked.is_some(),
-            criteria: self.criteria_search_shows(),
+            search: self.page_searchable(),
         };
         match key_table::press(PICK_KEYS, &ctx, mods, sym) {
             Some(PickKey::Copy) => {
@@ -384,7 +384,7 @@ impl Gerdr {
                 self.sync_feature_page();
                 return true;
             }
-            Some(PickKey::Star(back)) => return self.star_criteria(back, picked),
+            Some(PickKey::Star(back)) => return self.star_search(back, picked),
             None => {}
         }
         // The keypad's `*`, and a `*` or `#` typed with AltGr, which no
@@ -394,17 +394,16 @@ impl Gerdr {
             .any(|k| matches!(*k, Keysym::asterisk | Keysym::KP_Multiply));
         let hash = [sym, typed].contains(&Keysym::numbersign);
         if (star || hash) && !(mods.ctrl || mods.alt || mods.logo) {
-            return self.star_criteria(hash, picked);
+            return self.star_search(hash, picked);
         }
         false
     }
 
-    /// `*` (`back`: `#`) on Manual test's page: search the criteria for
-    /// `picked`, else for the word under the pointer as a word of its own,
-    /// and go to the place found after it (`back`: before it). False off
-    /// that page.
-    fn star_criteria(&mut self, back: bool, picked: Option<String>) -> bool {
-        if !self.criteria_search_shows() {
+    /// `*` (`back`: `#`) on the page: search it for `picked`, else for the
+    /// word under the pointer as a word of its own, and go to the match
+    /// after it (`back`: before it). False where the page can't be searched.
+    fn star_search(&mut self, back: bool, picked: Option<String>) -> bool {
+        if !self.page_searchable() {
             return false;
         }
         let Some((view, layout)) = self.feature_tab_parts() else {
@@ -432,32 +431,22 @@ impl Gerdr {
             self.show_notice("No word under the pointer: point at one, or select text".into());
             return true;
         };
-        let card = layout.texts.get(spot.line).and_then(|t| t.card);
-        let said = layout.line_text(spot.line).map(str::to_owned);
         let Some(panel) = self.ui.overlays.feature_tab.panel.as_mut() else {
             return true;
         };
-        panel.search_for(&query, whole, card);
-        self.settle_criteria(false);
-        self.sync_feature_page();
-        // Where it is now that the search shows it: the place it was
-        // found from, to go on from.
+        panel.search_for(&query, whole, None);
+        // The match it was found from, as the page shows now it searches:
+        // to go on from.
         let Some((_, layout)) = self.feature_tab_parts() else {
             return true;
         };
-        let here = layout.matches.iter().position(|m| {
-            m.card == card
-                && m.range.start == spot.ch
-                && layout.line_text(m.line).map(str::to_owned) == said
-        });
-        if let Some(panel) = self.ui.overlays.feature_tab.panel.as_mut() {
-            panel.search_at(here);
+        let here = crate::features::page_search::match_at(&layout.matches, spot.line, spot.ch);
+        if let Some(search) =
+            (self.ui.overlays.feature_tab.panel.as_mut()).and_then(|p| p.search_mut())
+        {
+            search.at = here;
         }
-        let from = match here {
-            Some(_) => crate::features::stages::manual_test::MatchFrom::Here,
-            None => crate::features::stages::manual_test::MatchFrom::Fresh,
-        };
-        self.go_to_match(back, from);
+        self.go_to_match(Some(back));
         true
     }
 }
@@ -520,7 +509,10 @@ mod tests {
     fn the_selections_keys_are_one_table_its_footer_reads() {
         let ctxs: Vec<PickCtx> = [(false, false), (false, true), (true, false), (true, true)]
             .into_iter()
-            .map(|(picked, criteria)| PickCtx { picked, criteria })
+            .map(|(picked, criteria)| PickCtx {
+                picked,
+                search: criteria,
+            })
             .collect();
         key_table::check(PICK_KEYS, &ctxs);
         let said = |hints: Vec<(String, String)>| -> Vec<String> {

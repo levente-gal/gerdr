@@ -1144,36 +1144,13 @@ pub(super) fn tab_view(
     };
     let fix_mode =
         (page.sections.iter()).any(|s| matches!(s, PageSection::MilestoneMode { fixes: true, .. }));
-    // The search hides the criteria not saying what it looks for, and opens
-    // those that do, the places tinted.
-    let search = (panel.search.as_ref()).filter(|_| !panel.keys && shows_criteria(feature, stage));
-    let whole = search.is_some_and(|s| s.whole);
+    // Page search, open on a page it can search: what it looks for.
+    let searchable =
+        !panel.keys && !crate::features::stages::code_review::review_page(panel, feature);
+    let search = (panel.search.as_ref()).filter(|_| searchable);
     let needle = search
-        .map(crate::features::stages::manual_test::Search::needle)
+        .map(crate::features::page_search::Search::needle)
         .filter(|n| !n.is_empty());
-    let mut said = None;
-    if let Some(needle) = &needle {
-        let shown = crate::features::stages::manual_test::shown(&state.criteria, needle, whole);
-        // Under the field, how many of the list show: the count by the field
-        // is of the places found, more than one in a criterion as may be.
-        let k = shown.iter().filter(|s| **s).count();
-        said = Some(format!(
-            "showing {k} of {} saying \u{201c}{needle}\u{201d}",
-            plural(shown.len(), "criterion").replace("criterions", "criteria")
-        ));
-        let sheets = (page.sections.iter_mut()).filter_map(|s| match s {
-            PageSection::Finding(card) if card.sheet.is_some() => Some(card),
-            _ => None,
-        });
-        for (card, shown) in sheets.zip(shown) {
-            card.collapsed = !shown;
-            if let Some(sheet) = card.sheet.as_mut() {
-                sheet.hidden = !shown;
-                sheet.needle = needle.clone();
-                sheet.whole = whole;
-            }
-        }
-    }
     if panel.focus == TabArea::Findings && !panel.expanded {
         let cards = (page.sections.iter_mut()).filter_map(|s| match s {
             PageSection::Finding(card) => Some(card),
@@ -1244,11 +1221,8 @@ pub(super) fn tab_view(
             CardNote::Criterion(i) => {
                 let card = cards.nth(*i);
                 if let Some(card) = card.filter(|_| marks_criteria(feature, stage)) {
-                    // Opened to write in, and shown, whatever the search says.
+                    // Opened to write in.
                     card.collapsed = false;
-                    if let Some(sheet) = card.sheet.as_mut() {
-                        sheet.hidden = false;
-                    }
                     card.field = Some(field.line());
                     card.note = String::new();
                     card.buttons.extend(note_buttons(&page.buttons));
@@ -1342,21 +1316,7 @@ pub(super) fn tab_view(
     });
     let test_strip = (!panel.keys && shows_criteria(feature, stage))
         .then(|| test_strip(&state.criteria))
-        .flatten()
-        .map(|mut strip| {
-            strip.shown = said;
-            // Its count is of the places found, as the page lays them out:
-            // `Gerdr::feature_tab_view` gives it.
-            strip.search = panel.search.as_ref().map(|search| chrome::SearchBar {
-                query: search.query.line(),
-                placeholder: chrome::CRITERIA_SEARCH_HINT.into(),
-                count: String::new(),
-                found: needle.is_none(),
-                focused: search.typing,
-                whole: search.whole,
-            });
-            strip
-        });
+        .flatten();
     let mut view = FeatureTabView {
         review_page: crate::features::stages::code_review::review_page(panel, feature),
         review_switch,
@@ -1417,9 +1377,22 @@ pub(super) fn tab_view(
             &ships,
         ),
         marks: chrome::PageMarks {
+            whole: search.is_some_and(|s| s.whole) && needle.is_some(),
             found_at: search.and_then(|s| s.at).filter(|_| needle.is_some()),
+            needle: needle.clone().unwrap_or_default(),
             pick: panel.pick.clone(),
         },
+        searchable,
+        // Its count is of the places found with every card open:
+        // `Gerdr::feature_tab_view` gives it.
+        search: search.map(|search| chrome::SearchBar {
+            query: search.query.line(),
+            placeholder: crate::features::page_search::PLACEHOLDER.into(),
+            count: String::new(),
+            found: false,
+            focused: search.typing,
+            whole: search.whole,
+        }),
     };
     // The review under the rail has its own keys and footer.
     if view.review_page {
