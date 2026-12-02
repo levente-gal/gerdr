@@ -45,6 +45,9 @@ _Avoid_: preview, staging, test environment.
 **Proposal**: one `## Proposal N: <title>` section of a retro or a project run, with Outcome, In scope, Out of scope, Acceptance criteria and Evidence. Approved, it becomes an issue or a feature.
 _Avoid_: suggestion (that is Plan review's), finding (that is AI review's).
 
+**Filing**: what became of a retro's or a project run's proposals so far: the issues they were filed as, the umbrella issue, the features made. Filing stops at the first issue that fails; approved again, it files only the rest, then a run's umbrella issue if it is missing (`feature::filing`).
+_Avoid_: filed state, approval state.
+
 **Feature record**: what a team's feature leaves in its home repository at ship, under `.gerdr/features/<slug>/`: its brief, its decision log and `record.json`. The retro across features reads them. No prompts, logs or chats.
 _Avoid_: feature log, history (that is `history.jsonl`, kept by each gerdr).
 
@@ -85,7 +88,7 @@ _Avoid_: ACP client (gerdr's chat isn't one), bridge.
 **Grok**: the agent CLI (`grok`) Cursor's update switched `cursor-agent` to: Cursor's agent underneath, signed in to Cursor, its chats in `~/.grok/agent-host/sessions/<id>/session.sqlite`. An agent of its own in gerdr (`AgentKind::Grok`), beside Cursor; while `cursor-agent` leads into `~/.grok`, Cursor counts as not installed.
 _Avoid_: Grok CLI as a name for xAI's own CLI, Cursor (for a chat Grok ran).
 
-**Project run**: an agent's work for a team's project, of no one feature: the retro across features (the team's feature records since the last one) or the architecture review (the whole codebase, every so many days, nudging only its owner). It writes proposals; approved, they become issues on the team's tracker or one feature.
+**Project run**: an agent's work for a team's project, of no one feature: the retro across features (the team's feature records since the last one) or the architecture review (the whole codebase, every so many days, nudging only its owner). It writes proposals; approved, they become issues on the team's tracker, or features, one per proposal.
 _Avoid_: team retro, scheduled run (nothing starts on its own).
 
 **Umbrella issue**: the issue a project run files last, labelled `gerdr-retro` or `gerdr-architecture`, assigned to whoever ran it, listing what it read and the issues it filed. The newest one says when the next run of its kind starts from or falls due.
