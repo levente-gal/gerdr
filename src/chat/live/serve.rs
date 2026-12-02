@@ -1,7 +1,7 @@
 //! gerdr's side of live word (see `super`): the socket, what each event
 //! changes, the asks and their answers, and adding the hooks.
 
-use std::{collections::HashMap, io::Read, os::unix::net::UnixStream, path::Path};
+use std::{io::Read, os::unix::net::UnixStream, path::Path};
 
 use smithay::reexports::calloop::{
     Interest, Mode, PostAction,
@@ -31,7 +31,7 @@ impl Gerdr {
     /// source goes with the session's.
     pub(crate) fn listen_live(&mut self, herdr_socket: &Path) {
         self.chats.live.sessions.clear();
-        for (_, mut held) in self.chats.live.asks.drain() {
+        for mut held in self.chats.live.asks.drain() {
             let ask = String::new();
             super::answer(
                 &mut held.stream,
@@ -139,58 +139,37 @@ impl Gerdr {
                 questions,
                 plan,
             } => {
-                let Some(mut stream) = stream else {
+                let Some(stream) = stream else {
                     return;
                 };
-                // Questions wait out of sight too: their TUI shows its own
-                // menu beside the wait, and a card may show them later.
                 let question = !questions.is_empty();
-                // Nobody sees the chat, here or on a phone: the TUI asks, at once.
-                if !question && !self.ask_in_sight(&pane) {
-                    let reply = AskReply::Pass;
-                    let answers = None;
-                    return super::answer(
-                        &mut stream,
-                        &Answer {
-                            ask,
-                            reply,
-                            answers,
-                            message: None,
-                        },
-                    );
-                }
-                let claimed: Vec<String> = (self.chats.live.asks.values())
-                    .filter_map(|held| held.call.clone())
-                    .collect();
-                let asked = PendingAsk {
-                    ask: ask.clone(),
-                    tool,
-                    gist,
-                    input,
-                    questions,
-                    plan,
-                    since: std::time::Instant::now(),
-                };
-                let mut call = None;
-                if let Some(chat) = chat_mut(&mut self.workspaces, &pane) {
-                    call =
-                        super::asked_call(&chat.live.running, &asked.tool, &asked.gist, &claimed);
-                    // One asked while another shows waits its turn (`live_clear_card`).
-                    let shown = (chat.live.ask.as_ref())
-                        .is_some_and(|a| self.chats.live.asks.contains_key(&a.ask));
-                    if !shown {
-                        chat.live.ask = Some(asked.clone());
-                    }
-                }
                 let held = HeldAsk {
                     pane: pane.clone(),
                     conn,
                     stream,
-                    call,
-                    asked,
+                    call: None,
+                    asked: PendingAsk {
+                        ask: ask.clone(),
+                        tool,
+                        gist,
+                        input,
+                        questions,
+                        plan,
+                        since: std::time::Instant::now(),
+                    },
                 };
                 let wait = ask_wait(held.asked.plan, &held.asked.questions);
-                self.chats.live.asks.insert(ask.clone(), held);
+                let in_sight = self.ask_in_sight(&pane);
+                let running = (chat_mut(&mut self.workspaces, &pane))
+                    .map(|chat| chat.live.running.clone())
+                    .unwrap_or_default();
+                // Nobody sees the chat, here or on a phone: the TUI asks, at once.
+                if let Some(held) = self.chats.live.asks.ask(held, &running, in_sight) {
+                    return live_pass(held);
+                }
+                if let Some(chat) = chat_mut(&mut self.workspaces, &pane) {
+                    chat.live.ask = self.chats.live.asks.shown(&pane).cloned();
+                }
                 // Looked at every `ASK_LOOK`: one that waited `ask_wait`, or
                 // (no question) whose chat a panel came over, goes back to
                 // the TUI.
@@ -215,12 +194,10 @@ impl Gerdr {
             }
             What::AskGone { ask } => self.live_drop_ask(&ask),
             what => {
-                let settled: Vec<String> = (self.chats.live.asks.iter())
-                    .filter(|(_, held)| held.pane == pane && super::settled_by(held, &what))
-                    .map(|(ask, _)| ask.clone())
-                    .collect();
-                for ask in settled {
-                    self.live_answer(&ask, AskReply::Pass);
+                for held in self.chats.live.asks.hear(&pane, &what) {
+                    let ask = held.asked.ask.clone();
+                    live_pass(held);
+                    self.live_clear_card(&pane, &ask);
                 }
                 if let Some(chat) = chat_mut(&mut self.workspaces, &pane)
                     && chat.live.hear(&what, event.at_ms)
@@ -262,7 +239,7 @@ impl Gerdr {
         answers: Option<Answers>,
         message: Option<String>,
     ) {
-        let Some(mut held) = self.chats.live.asks.remove(ask) else {
+        let Some(mut held) = self.chats.live.asks.take(ask) else {
             // It waits no more (its hook gone, its time up): just its card goes.
             return self.live_drop_ask(ask);
         };
@@ -281,7 +258,7 @@ impl Gerdr {
 
     /// Forget ask `ask`, answered elsewhere: its card goes.
     fn live_drop_ask(&mut self, ask: &str) {
-        if let Some(held) = self.chats.live.asks.remove(ask) {
+        if let Some(held) = self.chats.live.asks.take(ask) {
             self.live_clear_card(&held.pane, ask);
         }
         // An ask that waits on no connection has only its card.
@@ -302,10 +279,7 @@ impl Gerdr {
     /// pane still waiting shows in its place (an agent may ask several at
     /// once: Cursor over ACP runs tools side by side).
     fn live_clear_card(&mut self, pane: &str, ask: &str) {
-        let next = (self.chats.live.asks.values())
-            .filter(|held| held.pane == pane)
-            .min_by_key(|held| held.asked.since)
-            .map(|held| held.asked.clone());
+        let next = self.chats.live.asks.shown(pane).cloned();
         if let Some(chat) = chat_mut(&mut self.workspaces, pane)
             && chat.live.ask.as_ref().is_some_and(|a| a.ask == ask)
         {
@@ -315,27 +289,42 @@ impl Gerdr {
 
     /// Connection `conn` closed: its asks wait no more.
     fn live_closed(&mut self, conn: u64) {
-        let gone: Vec<String> = (self.chats.live.asks.iter())
-            .filter(|(_, held)| held.conn == conn)
-            .map(|(ask, _)| ask.clone())
-            .collect();
-        for ask in gone {
-            self.live_drop_ask(&ask);
+        self.chats.live.asks.closed(conn);
+        let asks = &self.chats.live.asks;
+        for ws in &mut self.workspaces {
+            for tab in &mut ws.tabs {
+                for pane in &mut tab.panes {
+                    let id = pane.herdr.as_ref().map(|h| h.pane_id.clone());
+                    if let (Some(id), Some(chat)) = (id, pane.chat.as_deref_mut())
+                        && chat
+                            .live
+                            .ask
+                            .as_ref()
+                            .is_some_and(|a| asks.get(&a.ask).is_none())
+                    {
+                        chat.live.ask = asks.shown(&id).cloned();
+                    }
+                }
+            }
         }
     }
 
     /// Held questions show on their chat's card, a chat opened after they
     /// came too (called as `chats_sync` ends).
     pub(crate) fn live_show_held(&mut self) {
-        let held: Vec<(String, PendingAsk)> = (self.chats.live.asks.values())
-            .filter(|held| !held.asked.questions.is_empty())
-            .map(|held| (held.pane.clone(), held.asked.clone()))
-            .collect();
-        for (pane, asked) in held {
-            if let Some(chat) = chat_mut(&mut self.workspaces, &pane)
-                && chat.live.ask.is_none()
-            {
-                chat.live.ask = Some(asked);
+        let asks = &self.chats.live.asks;
+        for ws in &mut self.workspaces {
+            for tab in &mut ws.tabs {
+                for pane in &mut tab.panes {
+                    let id = pane.herdr.as_ref().map(|h| h.pane_id.clone());
+                    if let (Some(id), Some(chat)) = (id, pane.chat.as_deref_mut())
+                        && chat.live.ask.is_none()
+                    {
+                        chat.live.ask = (asks.shown(&id))
+                            .filter(|a| !a.questions.is_empty())
+                            .cloned();
+                    }
+                }
             }
         }
     }
@@ -343,9 +332,13 @@ impl Gerdr {
     /// The asks of chats no longer in sight go back to their TUIs (called
     /// as `chats_sync` ends).
     pub(crate) fn live_release_hidden(&mut self) {
-        let hidden = hidden_asks(&self.chats.live.asks, |pane| self.ask_in_sight(pane));
-        for ask in hidden {
-            self.live_answer(&ask, AskReply::Pass);
+        let mut asks = std::mem::take(&mut self.chats.live.asks);
+        let due = asks.due(std::time::Instant::now(), |pane| self.ask_in_sight(pane));
+        self.chats.live.asks = asks;
+        for held in due {
+            let (pane, ask) = (held.pane.clone(), held.asked.ask.clone());
+            live_pass(held);
+            self.live_clear_card(&pane, &ask);
         }
     }
 
@@ -367,9 +360,7 @@ impl Gerdr {
         let seen = &mut self.chats.live.phone_seen;
         seen.retain(|_, at| now.duration_since(*at) < PHONE_SIGHT);
         seen.insert(pane.to_owned(), now);
-        (self.chats.live.asks.values())
-            .find(|held| held.pane == pane)
-            .map(|held| held.asked.clone())
+        self.chats.live.asks.shown(pane).cloned()
     }
 
     /// The phone answered ask `ask` of agent pane `pane` with `reply`, and
@@ -467,14 +458,18 @@ impl Gerdr {
     }
 }
 
-/// The asks of `asks` whose pane isn't `in_sight`: its chat flipped to its
-/// screen, closed, in a tab out of sight or under a panel, and no phone on
-/// it. Questions stay: their TUI asks beside them.
-fn hidden_asks(asks: &HashMap<String, HeldAsk>, in_sight: impl Fn(&str) -> bool) -> Vec<String> {
-    (asks.iter())
-        .filter(|(_, held)| held.asked.questions.is_empty() && !in_sight(&held.pane))
-        .map(|(ask, _)| ask.clone())
-        .collect()
+/// Give ask `held` back to its TUI: it asks as it always does.
+fn live_pass(mut held: HeldAsk) {
+    let ask = held.asked.ask.clone();
+    super::answer(
+        &mut held.stream,
+        &Answer {
+            ask,
+            reply: AskReply::Pass,
+            answers: None,
+            message: None,
+        },
+    );
 }
 
 /// The session heard live for `agent`'s pane, `heard`, if it is that
@@ -524,30 +519,5 @@ mod tests {
             live_session(&none, Some(&heard("claude"))),
             Some(&heard("claude"))
         );
-    }
-
-    #[test]
-    fn asks_go_back_once_their_chat_is_out_of_sight() {
-        let held = |pane: &str| HeldAsk {
-            pane: pane.into(),
-            conn: 0,
-            stream: UnixStream::pair().unwrap().0,
-            call: None,
-            asked: PendingAsk {
-                ask: "q".into(),
-                tool: "Bash".into(),
-                gist: "ls".into(),
-                input: String::new(),
-                questions: Vec::new(),
-                plan: false,
-                since: std::time::Instant::now(),
-            },
-        };
-        let asks = HashMap::from([
-            ("a".to_owned(), held("w1:p1")),
-            ("b".to_owned(), held("w1:p2")),
-        ]);
-        assert_eq!(hidden_asks(&asks, |pane| pane == "w1:p1"), ["b"]);
-        assert_eq!(hidden_asks(&asks, |_| false).len(), 2);
     }
 }

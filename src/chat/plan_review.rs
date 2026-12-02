@@ -170,7 +170,7 @@ impl Gerdr {
                 .and_then(|chat| chat.live.ask.clone());
             // Its hook still holding on: else the deny would go nowhere.
             let held =
-                |ask: &crate::chat::live::PendingAsk| self.chats.live.asks.contains_key(&ask.ask);
+                |ask: &crate::chat::live::PendingAsk| self.chats.live.asks.get(&ask.ask).is_some();
             if let Some(ask) = ask.filter(held) {
                 self.live_deny(&ask.ask, comments.to_owned());
                 return Ok(());

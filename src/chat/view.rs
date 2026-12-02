@@ -3249,7 +3249,7 @@ impl Gerdr {
     /// words date the turn when it shows one. For the phone's working row.
     pub(crate) fn turn_took(&self, pane_id: &str) -> Option<u64> {
         let agent = (self.session.agents.iter()).find(|a| a.pane_id == pane_id)?;
-        let asks = (self.chats.live.asks.values()).any(|held| held.pane == pane_id);
+        let asks = self.chats.live.asks.waits(pane_id);
         if agent.agent_status != AgentStatus::Working || asks || self.pane_paused(pane_id) {
             return None;
         }
