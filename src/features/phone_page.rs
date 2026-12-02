@@ -523,7 +523,7 @@ impl Gerdr {
         let others = self.other_projects_dirs(&project);
         let slug = self.new_feature_slug(&project, &title);
         let key = (project.clone(), slug.clone());
-        if self.features.phone_new.contains_key(&key) {
+        if self.feature_jobs.phone_new.contains_key(&key) {
             return refuse(format!("\u{201c}{title}\u{201d} is being made already"));
         }
         let asked = PhoneNew {
@@ -531,7 +531,7 @@ impl Gerdr {
             idea,
             agent,
         };
-        self.features.phone_new.insert(key, asked);
+        self.feature_jobs.phone_new.insert(key, asked);
         let busy = Busy {
             project: project.clone(),
             slug: slug.clone(),

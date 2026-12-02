@@ -245,7 +245,7 @@ impl Gerdr {
                 // No code check: let go of it, or it reads "checking" for good.
                 tracing::warn!("no code check for {project}/{slug}'s {}", stage.label());
                 let key = (project.to_owned(), slug.to_owned(), stage);
-                if let Some(watch) = self.features.agents.get_mut(&key) {
+                if let Some(watch) = self.feature_jobs.agents.get_mut(&key) {
                     watch.check.landed(Instant::now());
                 }
                 return;
@@ -279,7 +279,7 @@ impl Gerdr {
         result: Result<Read, String>,
     ) {
         let key = (project.to_owned(), slug.to_owned(), stage);
-        let Some(watch) = self.features.agents.get_mut(&key).filter(|w| w.n == n) else {
+        let Some(watch) = self.feature_jobs.agents.get_mut(&key).filter(|w| w.n == n) else {
             return;
         };
         watch.check.landed(Instant::now());
@@ -313,7 +313,7 @@ impl Gerdr {
         match taken {
             Ok(()) => {
                 // Taking it may have ended the watch, or started another run.
-                let watch = self.features.agents.get_mut(&key).filter(|w| w.n == n);
+                let watch = self.feature_jobs.agents.get_mut(&key).filter(|w| w.n == n);
                 if let Some(watch) = watch {
                     watch.check.clear();
                 }
@@ -351,7 +351,7 @@ impl Gerdr {
         refusal: Refusal,
     ) {
         let key = (project.to_owned(), slug.to_owned(), stage);
-        let Some(watch) = self.features.agents.get_mut(&key) else {
+        let Some(watch) = self.feature_jobs.agents.get_mut(&key) else {
             return;
         };
         let Refusal {

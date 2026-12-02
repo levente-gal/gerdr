@@ -365,14 +365,14 @@ impl Gerdr {
         let now = SetupNow {
             has_commands: setup::has_work(feature),
             run: setup::standing(feature, place.as_deref()),
-            running: self.features.build.setting_up.contains(&key),
+            running: self.feature_jobs.build.setting_up.contains(&key),
         };
         let first = setup_first(now, fresh);
         let title = feature.title.clone();
         if first == SetupFirst::No {
             return false;
         }
-        self.features.build.pending.insert(key);
+        self.feature_jobs.build.pending.insert(key);
         // A fresh agent takes over once the setup ends, carrying on from
         // build.md: the old agent's milestone stop is over, so the row
         // stops offering Continue meanwhile.
@@ -395,7 +395,7 @@ impl Gerdr {
 
     /// Whether feature `slug` is being set up.
     pub(crate) fn setting_up(&self, project: &str, slug: &str) -> bool {
-        self.features.build.setting_up(project, slug)
+        self.feature_jobs.build.setting_up(project, slug)
     }
 
     /// Set up feature `slug`'s worktrees off the thread, unless it is being
@@ -407,7 +407,7 @@ impl Gerdr {
     /// Whether feature `slug`'s checks are being started or run.
     pub(crate) fn checks_under_way(&self, project: &str, slug: &str) -> bool {
         let key = (project.to_owned(), slug.to_owned());
-        self.features.build.verifying.contains(&key)
+        self.feature_jobs.build.verifying.contains(&key)
             || (self.feature(project, slug)).is_some_and(checks_running)
     }
 
@@ -415,7 +415,8 @@ impl Gerdr {
     /// its setup to end.
     pub(crate) fn checks_busy(&self, project: &str, slug: &str) -> bool {
         let key = (project.to_owned(), slug.to_owned());
-        self.features.build.pending_verify.contains(&key) || self.checks_under_way(project, slug)
+        self.feature_jobs.build.pending_verify.contains(&key)
+            || self.checks_under_way(project, slug)
     }
 
     /// Why the code of feature `slug` can't be changed now: its checks run on
@@ -469,7 +470,7 @@ impl Gerdr {
         };
         let title = feature.title.clone();
         let key = (project.to_owned(), slug.to_owned());
-        self.show_warning(if self.features.build.setting_up.contains(&key) {
+        self.show_warning(if self.feature_jobs.build.setting_up.contains(&key) {
             format!("\u{201c}{title}\u{201d} is being set up")
         } else {
             format!("\u{201c}{title}\u{201d} has no worktree to set up")
@@ -530,7 +531,7 @@ impl Gerdr {
         let extras = self.projects.workflows(&feature, |w| w.copy.clone());
         let venv = self.feature_venv(project, slug);
         let key = (project.to_owned(), slug.to_owned());
-        if !self.features.build.setting_up.insert(key) {
+        if !self.feature_jobs.build.setting_up.insert(key) {
             return false;
         }
         let now = feature::now();
@@ -613,10 +614,10 @@ impl Gerdr {
     /// on it starts.
     pub(crate) fn setup_done(&mut self, project: &str, slug: &str, report: setup::Report) {
         let key = (project.to_owned(), slug.to_owned());
-        self.features.build.setting_up.remove(&key);
-        let pending = self.features.build.pending.remove(&key);
-        let checks = self.features.build.pending_verify.remove(&key);
-        let sandbox = self.features.build.pending_sandbox.remove(&key);
+        self.feature_jobs.build.setting_up.remove(&key);
+        let pending = self.feature_jobs.build.pending.remove(&key);
+        let checks = self.feature_jobs.build.pending_verify.remove(&key);
+        let sandbox = self.feature_jobs.build.pending_sandbox.remove(&key);
         let now = feature::now();
         let Some(feature) = self.feature_mut(project, slug) else {
             return;
@@ -716,7 +717,7 @@ impl Gerdr {
         ));
         // Checks running already run again on this code once they end.
         let key = (project.to_owned(), slug.to_owned());
-        if !self.features.build.verifying.contains(&key) {
+        if !self.feature_jobs.build.verifying.contains(&key) {
             self.recheck(project, slug);
         }
     }
@@ -772,7 +773,7 @@ impl Gerdr {
         self.feature_cursor_to_current_of(project, slug);
         self.show_stage_page(project, slug);
         let key = (project.to_owned(), slug.to_owned());
-        if !self.features.build.verifying.contains(&key) {
+        if !self.feature_jobs.build.verifying.contains(&key) {
             self.recheck(project, slug);
         }
     }
@@ -859,7 +860,7 @@ impl Gerdr {
             let mut watch = Watch::of(n);
             watch.went_on = Some(stop.done);
             let key = (project.to_owned(), slug.to_owned(), stage);
-            self.features.agents.insert(key, watch);
+            self.feature_jobs.agents.insert(key, watch);
             // The one before has done its milestone: its idle chat goes,
             // or a tab would pile up per milestone. One at work stays.
             let working = matches!(
@@ -898,7 +899,7 @@ impl Gerdr {
         let key = (project.to_owned(), slug.to_owned(), stage);
         let mut watch = Watch::of(run.n);
         watch.went_on = Some(stop.done);
-        self.features.agents.insert(key, watch);
+        self.feature_jobs.agents.insert(key, watch);
         if asked {
             self.show_success(format!(
                 "{} of \u{201c}{title}\u{201d} goes on with milestone {} of {}",
@@ -947,7 +948,7 @@ impl Gerdr {
             feature,
             self.fixing(project, slug),
             self.project.as_deref() == Some(project),
-            self.features.build.verifying.contains(&key),
+            self.feature_jobs.build.verifying.contains(&key),
             verify::checks(feature, &config).len(),
         );
         if now == DueChecks::Wait {
@@ -973,7 +974,7 @@ impl Gerdr {
             .map(verify::Check::skipped_line)
             .collect();
         let key = (project.to_owned(), slug.to_owned());
-        let running = self.features.build.verifying.contains(&key);
+        let running = self.feature_jobs.build.verifying.contains(&key);
         if let Err(why) = verify_refusal(&feature, running, checks.len()) {
             // Fine with a check to run: setting some is the way on.
             let fix = verify_refusal(&feature, running, 1).is_ok();
@@ -1006,7 +1007,7 @@ impl Gerdr {
         let now = SetupNow {
             has_commands: setup::has_work(&feature),
             run: setup::standing(&feature, machine.as_deref()),
-            running: self.features.build.setting_up.contains(&key),
+            running: self.feature_jobs.build.setting_up.contains(&key),
         };
         let first = setup_first(now, false);
         let waits = match first {
@@ -1015,7 +1016,7 @@ impl Gerdr {
             SetupFirst::Run => self.start_setup_on(project, slug, None, machine.clone()),
         };
         if waits {
-            self.features.build.pending_verify.insert(key);
+            self.feature_jobs.build.pending_verify.insert(key);
             let title = &feature.title;
             return self.show_warning(format!(
                 "Setting up \u{201c}{title}\u{201d}; its checks run once it is done"
@@ -1043,8 +1044,8 @@ impl Gerdr {
             f.log(now, format!("Verify run {n} started"));
             self.save_feature(project, slug);
         }
-        self.features.build.scopes.insert(key.clone(), scope);
-        self.features.build.verifying.insert(key);
+        self.feature_jobs.build.scopes.insert(key.clone(), scope);
+        self.feature_jobs.build.verifying.insert(key);
         let title = feature.title.clone();
         let busy = Busy {
             project: project.to_owned(),
@@ -1076,9 +1077,9 @@ impl Gerdr {
     /// Build agent.
     pub(crate) fn verify_done(&mut self, project: &str, slug: &str, n: u32, evidence: Evidence) {
         let key = (project.to_owned(), slug.to_owned());
-        self.features.build.verifying.remove(&key);
-        self.features.build.stops.remove(&key);
-        self.features.build.scopes.remove(&key);
+        self.feature_jobs.build.verifying.remove(&key);
+        self.feature_jobs.build.stops.remove(&key);
+        self.feature_jobs.build.scopes.remove(&key);
         let now = feature::now();
         let passed = evidence.passed();
         let failures = evidence.failures();
@@ -1226,7 +1227,7 @@ impl Gerdr {
             return None;
         }
         let key = (feature.project.clone(), feature.slug.clone(), Stage::Build);
-        let sent = (self.features.agents.get(&key))
+        let sent = (self.feature_jobs.agents.get(&key))
             .filter(|w| w.agent.work() == Work::Fixes && !w.probed)
             .is_some_and(|w| {
                 w.agent.worked() || w.agent.since(Instant::now()) < Work::Fixes.starts()

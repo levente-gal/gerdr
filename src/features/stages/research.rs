@@ -132,7 +132,7 @@ impl Gerdr {
             return;
         };
         // Read once per change, so one that can't be read is said once.
-        if self.features.research_read.insert(key, now) == Some(now) {
+        if self.feature_jobs.research_read.insert(key, now) == Some(now) {
             return;
         }
         let text = match std::fs::read_to_string(&path) {
@@ -185,11 +185,11 @@ impl Gerdr {
                     .is_ok_and(|text| artifacts::check_research(&text).is_ok());
             let came = seen(answered, alive, status);
             if came == Seen::Going {
-                self.features.research_seen.remove(&pane);
+                self.feature_jobs.research_seen.remove(&pane);
                 continue;
             }
             let since = *self
-                .features
+                .feature_jobs
                 .research_seen
                 .entry(pane.clone())
                 .or_insert(now);
@@ -200,7 +200,7 @@ impl Gerdr {
             if now.duration_since(since) < settle {
                 continue;
             }
-            self.features.research_seen.remove(&pane);
+            self.feature_jobs.research_seen.remove(&pane);
             match came {
                 Seen::Answered => self.research_answered(project, slug, id, alive.then_some(pane)),
                 _ => self.research_stopped(project, slug, id, "its tab closed".into()),

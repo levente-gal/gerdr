@@ -346,10 +346,10 @@ impl Gerdr {
         let title = retro_title(&feature.title);
         let new = self.new_feature_slug(project, &title);
         let key = (project.to_owned(), new.clone());
-        if self.features.retro_new.contains_key(&key) {
+        if self.feature_jobs.retro_new.contains_key(&key) {
             return self.show_warning(format!("\u{201c}{title}\u{201d} is being made already"));
         }
-        self.features.retro_new.insert(key, slug.to_owned());
+        self.feature_jobs.retro_new.insert(key, slug.to_owned());
         self.doc_done(project, slug, DocFile::Retro);
         let busy = Busy {
             project: project.to_owned(),

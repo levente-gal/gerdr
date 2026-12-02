@@ -1698,7 +1698,7 @@ impl Gerdr {
             format!("{} agent runs on {name}, in {cwd}", stage.label()),
         );
         self.save_feature(project, slug);
-        self.features.agents.remove(&key);
+        self.feature_jobs.agents.remove(&key);
         match kind {
             StartKind::Sent => {
                 self.show_success(format!("{agent} is on {} on {name}", stage.label()));

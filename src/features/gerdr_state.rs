@@ -16,11 +16,11 @@ impl Gerdr {
             .map(|p| (p.id.clone(), p.name.clone()))
             .collect();
         let mut all = BTreeMap::new();
-        self.features.kept.clear();
+        self.feature_jobs.kept.clear();
         for (id, name) in ids {
             crate::machines::lease::restore_left_records(&id);
             for kept in crate::machines::lease::load_kept(&id) {
-                (self.features.kept).insert((kept.project.clone(), kept.slug.clone()), kept);
+                (self.feature_jobs.kept).insert((kept.project.clone(), kept.slug.clone()), kept);
             }
             match store::load_all(None, &id) {
                 Ok(features) => {
@@ -662,14 +662,15 @@ impl Gerdr {
                 result,
             } => {
                 self.unbusy(&project, &slug, Job::Create);
-                match (self.features.phone_new).remove(&(project.clone(), slug.clone())) {
+                match (self.feature_jobs.phone_new).remove(&(project.clone(), slug.clone())) {
                     Some(asked) => self.phone_created(asked, project, title, slug, root, result),
                     None => {
-                        match (self.features.retro_new).remove(&(project.clone(), slug.clone())) {
+                        match (self.feature_jobs.retro_new).remove(&(project.clone(), slug.clone()))
+                        {
                             Some(from) => {
                                 self.retro_created(from, project, title, slug, root, result)
                             }
-                            None => match (self.features.seeded)
+                            None => match (self.feature_jobs.seeded)
                                 .remove(&(project.clone(), slug.clone()))
                             {
                                 Some(seed) => {
@@ -1047,7 +1048,7 @@ impl Gerdr {
             written,
             away,
             fixing: self.build_agent_fixing(feature),
-            sandbox_busy: (self.features.build.sandbox_stops)
+            sandbox_busy: (self.feature_jobs.build.sandbox_stops)
                 .contains_key(&(feature.project.clone(), feature.slug.clone()))
                 || (feature.writer.is_some()
                     && (feature.sandbox.as_ref()).is_some_and(|run| {
@@ -1068,7 +1069,7 @@ impl Gerdr {
             setting_up: self.setting_up(&feature.project, &feature.slug),
             feature_busy: self.feature_busy(&feature.project, &feature.slug),
             comments,
-            lan_open: (self.features.build.sandbox_lan)
+            lan_open: (self.feature_jobs.build.sandbox_lan)
                 .contains_key(&(feature.project.clone(), feature.slug.clone())),
             on_head: on_head(feature, last.map(|p| &p.reading)),
             decisions: docs.map_or(0, |d| d.decisions),
