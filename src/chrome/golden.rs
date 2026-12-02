@@ -780,6 +780,12 @@ fn surface_cases() -> Vec<Case> {
         case("project_form", |painter, theme, scale| {
             project_menu_surface(painter, &form(), theme, scale)
         }),
+        case("project_menu_id", |painter, theme, scale| {
+            project_menu_surface(painter, &project_menu_id(), theme, scale)
+        }),
+        case("project_menu_clone", |painter, theme, scale| {
+            project_menu_surface(painter, &project_menu_clone(), theme, scale)
+        }),
         case("toast", |painter, theme, scale| {
             let notice = toast(None, Level::Info);
             let buffer = painter.toast(&notice, 360, false, scale, theme.palette());
@@ -800,6 +806,198 @@ fn surface_cases() -> Vec<Case> {
             (buffer, shadowed(66, scale))
         }),
     ]
+}
+
+/// A confirm dialog for closing a working agent's pane.
+fn confirm() -> super::ConfirmView {
+    super::ConfirmView {
+        title: "Close \u{201c}claude\u{201d}?".into(),
+        body: "It is working: closing its pane stops it".into(),
+        go: "Close pane",
+        other: None,
+        selected: 1,
+        hover: None,
+        loses: true,
+    }
+}
+
+/// Finishing a feature without shipping it.
+fn confirm_finish() -> super::ConfirmView {
+    super::ConfirmView {
+        title: "Finish \u{201c}Bulk export\u{201d} without shipping?".into(),
+        body: "Nothing gets pushed or merged\nfeature/bulk-export and its worktree stay\n\
+               api has uncommitted changes"
+            .into(),
+        go: "Finish",
+        loses: false,
+        ..confirm()
+    }
+}
+
+/// Closing a feature's old agent tabs, more than it lists.
+fn confirm_old_agents() -> super::ConfirmView {
+    super::ConfirmView {
+        title: "Close 6 old agent tabs?".into(),
+        body: "Their agents are done; closing the tabs ends their sessions:\n\
+               claude \u{b7} Discover\nclaude \u{b7} Plan\nclaude \u{b7} Plan review\n\
+               codex \u{b7} Build\nand 2 more"
+            .into(),
+        go: "Close tabs",
+        ..confirm()
+    }
+}
+
+/// A third, plain button between Cancel and the one doing it.
+fn confirm_fix_agent() -> super::ConfirmView {
+    super::ConfirmView {
+        title: "Fix with a fresh agent?".into(),
+        body: "The Build agent is at context 162k / 1M, past the 150k set for fixes: a fresh one starts clean"
+            .into(),
+        go: "Fresh agent",
+        other: Some("Keep this agent"),
+        selected: 2,
+        loses: false,
+        ..confirm()
+    }
+}
+
+/// The dialog checking a branch out in a new worktree, bringing the main
+/// worktree's untracked files along; with `clash`, one already there.
+fn checkout(clash: bool) -> super::CheckoutView {
+    let row = |path: &str, files, link, clash| super::CheckoutRow {
+        path: path.into(),
+        files,
+        link,
+        clash,
+    };
+    let rows = if clash {
+        vec![
+            row("dev/measure.py", 1, false, false),
+            row("venv", 1, true, true),
+        ]
+    } else {
+        vec![
+            row("dev/measure_optimize_detail.py", 1, false, false),
+            row("dev/measure_optimize_tree.py", 1, false, false),
+            row("app/services/new/", 3, false, false),
+            row("venv", 1, true, false),
+        ]
+    };
+    super::CheckoutView {
+        branch: "feature/optimization-performance".into(),
+        main: "services-api".into(),
+        worktree: "services-api-perf".into(),
+        rows,
+        can_bring: true,
+        selected: 2,
+        hover: None,
+    }
+}
+
+/// The sidebar with many agents, its first workspace with a blocked agent
+/// and errors of its services: both pills on its header.
+fn sidebar_agents() -> SidebarView {
+    let mut erring = workspaces();
+    erring[0].errors = 3;
+    SidebarView {
+        workspaces: erring,
+        agents: many_agents(),
+        active: Some(0),
+        project: Some("aft".into()),
+        header_lit: false,
+        features: Vec::new(),
+        state: SidebarState::default(),
+    }
+}
+
+/// A header under the pointer, on its git marks: lit, as they open the
+/// repositories panel.
+fn sidebar_git_marks() -> SidebarView {
+    SidebarView {
+        workspaces: workspaces(),
+        state: SidebarState {
+            rows: vec![RowState {
+                hover: 16,
+                git: true,
+                ..RowState::default()
+            }],
+            ..SidebarState::default()
+        },
+        ..sidebar_agents()
+    }
+}
+
+/// A header under the pointer, on its agent button.
+fn sidebar_hover() -> SidebarView {
+    SidebarView {
+        workspaces: workspaces(),
+        state: SidebarState {
+            rows: vec![RowState {
+                hover: 16,
+                agent: true,
+                ..RowState::default()
+            }],
+            ..SidebarState::default()
+        },
+        ..sidebar_agents()
+    }
+}
+
+/// The same, its AI button's strip of agents open, one lit, with an
+/// errors pill and a worktree count it must leave in sight.
+fn sidebar_agent_strip() -> SidebarView {
+    use crate::agents::icons::AgentIcon;
+    let mut picking = workspaces();
+    picking[0].picks = vec![
+        AgentIcon::Claude,
+        AgentIcon::Codex,
+        AgentIcon::Cursor,
+        AgentIcon::OpenCode,
+    ];
+    picking[0].errors = 1;
+    if let Some(git) = picking[0].git.as_mut().map(Arc::make_mut) {
+        git.worktrees = vec![crate::git::Worktree::default(); 2];
+    }
+    SidebarView {
+        workspaces: picking,
+        state: SidebarState {
+            rows: vec![RowState {
+                hover: 16,
+                pick: Some(1),
+                ..RowState::default()
+            }],
+            ..SidebarState::default()
+        },
+        ..sidebar_agents()
+    }
+}
+
+/// The project menu with the selected project's id being changed.
+fn project_menu_id() -> ProjectMenuView {
+    let mut changing = project_menu();
+    if let Some(MenuEntry::Project { renaming, .. }) = changing.entries.get_mut(3) {
+        *renaming = Some(crate::ui::text_field::TextField::from("gerdr-app").line());
+    }
+    changing.hints = vec![
+        ("Enter".into(), "change id".into()),
+        ("Esc".into(), "cancel".into()),
+    ];
+    changing
+}
+
+/// A repository in the add form's folder field: where to clone it, not
+/// what it opens as.
+fn project_menu_clone() -> ProjectMenuView {
+    let mut cloning = form();
+    if let Some(f) = cloning.form.as_mut() {
+        f.folder = "o/dev-setup".into();
+        f.into = Some("~/Work".into());
+        f.focus = FormField::Into;
+        f.suggestions.clear();
+        f.suggestion = None;
+        f.error = Some((FormField::Into, "~/Work/dev-setup is there already.".into()));
+    }
+    cloning
 }
 
 /// The project menu showing `view`, on an 800 by 600 output.
@@ -872,6 +1070,61 @@ fn overlay_cases() -> Vec<Case> {
             let bar = bar();
             let buffer = painter.pane_bar(&bar, scale, theme.palette());
             (buffer, px(bar.rect.size.w, scale))
+        }));
+    }
+    for (name, hover) in [
+        ("help_hover_row", HelpHit::Row(0)),
+        ("help_hover_key", HelpHit::Key(2, 1)),
+    ] {
+        cases.push(case(name, move |painter, theme, scale| {
+            help_pinned(painter, Some(hover), theme, scale)
+        }));
+    }
+    cases.push(case("switcher_hint", |painter, theme, scale| {
+        let view = SwitcherView {
+            hint_hover: Some(1),
+            ..switcher()
+        };
+        let buffer = painter.switcher(&view, 640, scale, theme.palette());
+        (buffer, shadowed(640, scale))
+    }));
+    for (name, view) in [
+        ("confirm", confirm as fn() -> super::ConfirmView),
+        ("confirm_finish", confirm_finish),
+        ("confirm_old_agents", confirm_old_agents),
+        ("confirm_fix_agent", confirm_fix_agent),
+    ] {
+        cases.push(case(name, move |painter, theme, scale| {
+            let size = (800, 600).into();
+            let panel = super::confirm_layout(size).panel;
+            let buffer = painter.confirm_dialog(&view(), size, scale, theme.palette());
+            (buffer, shadowed(panel.size.w, scale))
+        }));
+    }
+    for (name, clash) in [("checkout", false), ("checkout_clash", true)] {
+        cases.push(case(name, move |painter, theme, scale| {
+            let size = (800, 600).into();
+            let view = checkout(clash);
+            let panel = super::checkout_layout(size, view.rows.len()).panel;
+            let buffer = painter.checkout_dialog(&view, size, scale, theme.palette());
+            (buffer, shadowed(panel.size.w, scale))
+        }));
+    }
+    cases.push(case("inbox", |painter, theme, scale| {
+        let size = (1200, 760).into();
+        let panel = super::inbox_layout(&inbox(), size).panel;
+        let buffer = painter.inbox(&inbox(), size, scale, theme.palette());
+        (buffer, shadowed(panel.size.w, scale))
+    }));
+    for (name, view) in [
+        ("sidebar_agents", sidebar_agents as fn() -> SidebarView),
+        ("sidebar_git_marks", sidebar_git_marks),
+        ("sidebar_hover", sidebar_hover),
+        ("sidebar_agent_strip", sidebar_agent_strip),
+    ] {
+        cases.push(case(name, move |painter, theme, scale| {
+            let buffer = painter.sidebar_view(&view(), (260, 520).into(), scale, theme.palette());
+            (buffer, px(260, scale))
         }));
     }
     cases
@@ -6042,14 +6295,14 @@ fn feature_tab_cases() -> Vec<Case> {
         ("tab_plan_long", &[1180]),
         ("tab_manual_test", &[1180]),
         ("tab_manual_note", &[860]),
-        ("tab_review_rounds", &[1180]),
+        ("tab_review_rounds", &[1180, 1920, 860]),
         ("tab_verify_fixes", &[1180, 860]),
         ("tab_review_page", &[1180]),
         ("tab_open_round", &[1180, 860]),
         ("tab_manual_pages", &[860]),
         ("tab_manual_search", &[860]),
         ("tab_manual_select", &[860]),
-        ("tab_manual_rounds", &[1180, 860]),
+        ("tab_manual_rounds", &[1180, 860, 1920]),
         ("tab_manual_comment", &[860]),
         ("tab_manual_hand_back", &[1180]),
         ("tab_ship_live", &[1180, 860]),
