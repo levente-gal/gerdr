@@ -16,7 +16,7 @@ const SENT: &str = "retro-comments.md";
 /// What its review says while its agent hasn't written it.
 pub(crate) const NONE_YET: &str = "No retro yet: press Retro on the feature's Ship page";
 /// Why a retro made into a feature, or filed as issues, can't change.
-const MADE: &str = "This retro is a feature or issues already";
+pub(crate) const MADE: &str = "This retro is a feature or issues already";
 
 /// Whether `feature`'s retro was approved: made into a feature or filed,
 /// all or some of it.

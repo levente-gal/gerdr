@@ -58,7 +58,7 @@ impl RunKind {
     }
 
     /// The label of its umbrella issues.
-    fn label(self) -> &'static str {
+    pub(crate) fn label(self) -> &'static str {
         match self {
             RunKind::Retro => RETRO_LABEL,
             RunKind::Architecture => ARCHITECTURE_LABEL,
