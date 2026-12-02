@@ -1276,6 +1276,8 @@ document.addEventListener("click", async (e) => {
           !(await sheetAsk({ title: `Close ${titleEl.textContent}?`, body: "Its tab closes, as on the desktop.", go: "Close" }))) return;
       const a = await post("/api/agent", { p, s, pane, key: b.dataset.key });
       if (a.error) say([{ text: a.error }], true);
+      // The menu's own-answer row: its words go in the reply box.
+      if (a.write) document.getElementById("line")?.focus();
       if (b.dataset.key === "close" && !a.error) { location.hash = href("f", p, s); return; }
       setTimeout(() => render(false, true), 400);
     }

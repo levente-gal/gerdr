@@ -34,7 +34,7 @@ use crate::{
     ai_work::panel::chat_and_screen,
     chat::{
         DiffSide, Item, Source, ToolOut,
-        drive::{Act, Done, Driver, Facts, Refusal},
+        drive::{Act, Done, Driver, Facts, Menu as OwnMenu, Refusal},
         mode, model, model_menu,
     },
     feature::{Feature, Stage, Status, layout, setup, store},
@@ -654,14 +654,8 @@ fn socket_holds(socket: &Path, lock: &Path) -> bool {
     fds.any(|fd| std::fs::read_link(fd.path()).is_ok_and(|to| to == lock))
 }
 
-/// The keys the phone may press in an agent's pane: herdr's names. Left
-/// and Right move what a menu has sideways (`Menu::sideways`).
-const AGENT_KEYS: [&str; 6] = ["Enter", "esc", "Up", "Down", "Left", "Right"];
-
 /// How many of a pane's last screen rows are read for its model menu.
 const MENU_ROWS: usize = 60;
-/// The most letters typed into a model menu's search at once.
-const SEARCH_MAX: usize = 100;
 
 /// The agent driver of each herdr session, shared by the requests: each
 /// holds the lines it typed until their agent takes them.
@@ -727,21 +721,27 @@ fn agent_input(project: &str, slug: &str, pane: &str, line: &str, key: &str) -> 
             Err(refusal) => Reply::error(refusal.status(), &format!("Not sent: {refusal}")),
         };
     }
-    let mut herdr = Herdr::on_socket(socket);
-    let sent = if key == "close" && !slug.is_empty() {
-        herdr.pane_close(pane)
-    } else if AGENT_KEYS.contains(&key)
-        || (key.len() == 1 && key.bytes().all(|b| b.is_ascii_digit()))
-    {
-        // A digit goes as a key press: as text, Claude types it into its
-        // menu's own-answer row.
-        herdr.send_keys(pane, &[key])
-    } else {
+    if key == "close" && !slug.is_empty() {
+        return match Herdr::on_socket(socket).pane_close(pane) {
+            Ok(()) => Reply::json(&json!({ "said": [] })),
+            Err(err) => Reply::error(502, &format!("Couldn't reach the agent: {err}")),
+        };
+    }
+    let Some(key) = crate::chat::drive::key_named(key) else {
         return Reply::error(400, "Nothing to send");
     };
-    match sent {
-        Ok(()) => Reply::json(&json!({ "said": [] })),
-        Err(err) => Reply::error(502, &format!("Couldn't reach the agent: {err}")),
+    match drive(socket, pane, Act::Answer(key)) {
+        Ok(done) => done_reply(done),
+        Err(refusal) => Reply::error(refusal.status(), &format!("Not sent: {refusal}")),
+    }
+}
+
+/// What the phone is told an action did: `write` when the agent's
+/// free-answer row was picked, for the reply box to take the answer.
+fn done_reply(done: Done) -> Reply {
+    match done {
+        Done::Sent => Reply::json(&json!({ "said": [] })),
+        Done::WriteIt => Reply::json(&json!({ "said": [], "write": true })),
     }
 }
 
@@ -775,22 +775,8 @@ fn agent_act(project: &str, slug: &str, pane: &str, act: Act, failed: &str) -> R
         Err(reply) => return reply,
     };
     match drive(herdr::socket_path(&project.session), pane, act) {
-        Ok(_) => Reply::json(&json!({ "said": [] })),
+        Ok(done) => done_reply(done),
         Err(refusal) => Reply::error(refusal.status(), &format!("{failed}: {refusal}")),
-    }
-}
-
-/// The agent in `pane` of `project`, by what herdr says runs there, and
-/// herdr to reach it by.
-fn pane_agent(project: &str, slug: &str, pane: &str) -> Result<(Herdr, Option<AgentInfo>), Reply> {
-    let (project, _) = agent_of(project, slug, pane)?;
-    let mut herdr = Herdr::on_socket(herdr::socket_path(&project.session));
-    match herdr.agent_list() {
-        Ok(agents) => Ok((herdr, agents.into_iter().find(|a| a.pane_id == pane))),
-        Err(err) => Err(Reply::error(
-            502,
-            &format!("Couldn't reach the agent: {err}"),
-        )),
     }
 }
 
@@ -805,122 +791,34 @@ fn agent_effort(project: &str, slug: &str, pane: &str, level: &str) -> Reply {
 /// Have the agent in `pane` compact its context, as the desktop chat's
 /// Compact does (`chat::commands::compact_now`).
 fn agent_compact(project: &str, slug: &str, pane: &str) -> Reply {
-    let (mut herdr, agent) = match pane_agent(project, slug, pane) {
-        Ok(found) => found,
-        Err(reply) => return reply,
-    };
-    let Some(agent) = agent else {
-        return Reply::error(404, "No agent runs there");
-    };
-    let line = match crate::chat::commands::compact_now(&agent) {
-        Ok(line) => line,
-        Err(why) => return Reply::error(409, &format!("Couldn't compact: {why}")),
-    };
-    match herdr.send_agent_line(pane, &line) {
-        Ok(()) => Reply::json(&json!({ "said": [] })),
-        Err(err) => Reply::error(502, &format!("Couldn't reach the agent: {err}")),
-    }
+    agent_act(project, slug, pane, Act::Compact, "Couldn't compact")
 }
 
 /// Open the effort menu of the agent in `pane`, for one with a menu of its
 /// own: its line typed, and where that is its model menu (Codex), Enter on
 /// the model it is on once the menu shows.
 fn agent_effort_menu(project: &str, slug: &str, pane: &str) -> Reply {
-    let (mut herdr, agent) = match pane_agent(project, slug, pane) {
-        Ok(found) => found,
-        Err(reply) => return reply,
-    };
-    let kind = agent.as_ref().and_then(crate::chat::source::kind);
-    let Some((kind, (line, in_model))) =
-        kind.and_then(|k| Some((k, integrations::of(k).effort_line()?)))
-    else {
-        return Reply::error(404, "No agent with an effort menu runs there");
-    };
-    if agent.is_some_and(|a| a.agent_status == AgentStatus::Blocked) {
-        return Reply::error(
-            409,
-            "Couldn't open its efforts: the agent waits on an answer first",
-        );
-    }
-    if let Err(err) = herdr.send_agent_line(pane, line) {
-        return Reply::error(502, &format!("Couldn't reach the agent: {err}"));
-    }
-    if !in_model {
-        return Reply::json(&json!({ "said": [] }));
-    }
-    // Its model menu takes a moment to show.
-    for _ in 0..20 {
-        std::thread::sleep(crate::chat::mode::READ_EVERY);
-        let Ok(rows) = crate::chat::screen_rows(&mut herdr, pane, MENU_ROWS) else {
-            continue;
-        };
-        let Some(m) = model_menu::read(kind, &rows) else {
-            continue;
-        };
-        let current = (m.choices.iter()).find(|c| c.label.ends_with("(current)"));
-        let Some(keys) = current.and_then(|c| model_menu::keys_to(&m, &c.label)) else {
-            return Reply::error(
-                409,
-                "Couldn't open its efforts: its menu shows no current model",
-            );
-        };
-        return match herdr.send_keys(pane, &keys) {
-            Ok(()) => Reply::json(&json!({ "said": [] })),
-            Err(err) => Reply::error(502, &format!("Couldn't reach the agent: {err}")),
-        };
-    }
-    Reply::error(504, "Couldn't open its efforts: its menu didn't show")
+    let act = Act::Open(OwnMenu::Effort);
+    agent_act(project, slug, pane, act, "Couldn't open its efforts")
 }
 
 /// In the model menu of the agent in `pane` (`model_menu`): pick the row
 /// labelled `row`, its arrow moved onto it on the screen as it is now, then
 /// Enter; or take back `erase` letters of its search and type `typed`.
 fn agent_menu(project: &str, slug: &str, pane: &str, row: &str, typed: &str, erase: u64) -> Reply {
-    // Letters only: they go to the agent's terminal as typed.
-    if typed.chars().count() > SEARCH_MAX
-        || typed.chars().any(char::is_control)
-        || erase > SEARCH_MAX as u64
-    {
+    let Ok(erase) = u8::try_from(erase) else {
         return Reply::error(400, "Not a search");
-    }
-    let project = match agent_of(project, slug, pane) {
-        Ok((project, _)) => project,
-        Err(reply) => return reply,
     };
-    let mut herdr = Herdr::on_socket(herdr::socket_path(&project.session));
-    let agent = match herdr.agent_list() {
-        Ok(agents) => agents.into_iter().find(|a| a.pane_id == pane),
-        Err(err) => return Reply::error(502, &format!("Couldn't reach the agent: {err}")),
-    };
-    let menu = |k: &AgentKind| integrations::caps(*k).model == ModelSwitch::OwnMenu;
-    let Some(kind) = (agent.as_ref().and_then(crate::chat::source::kind)).filter(menu) else {
-        return Reply::error(404, "No agent with a model menu runs there");
-    };
-    let sent = match row.is_empty() {
+    match row.is_empty() {
         true => {
-            let erased = vec!["backspace"; erase as usize];
-            (if erased.is_empty() {
-                Ok(())
-            } else {
-                herdr.send_keys(pane, &erased)
-            })
-            .and_then(|()| match typed.is_empty() {
-                true => Ok(()),
-                false => herdr.send_text(pane, typed),
-            })
+            let typed = typed.to_owned();
+            let act = Act::Search { erase, typed };
+            agent_act(project, slug, pane, act, "Couldn't search")
         }
-        false => crate::chat::screen_rows(&mut herdr, pane, MENU_ROWS).and_then(|rows| {
-            let now = model_menu::read(kind, &rows).ok_or("the agent's menu closed")?;
-            let keys = model_menu::keys_to(&now, row).ok_or("the agent's menu doesn't show it")?;
-            herdr.send_keys(pane, &keys)
-        }),
-    };
-    match sent {
-        Ok(()) => Reply::json(&json!({ "said": [] })),
-        Err(why) if row.is_empty() => {
-            Reply::error(502, &format!("Couldn't reach the agent: {why}"))
+        false => {
+            let failed = format!("Couldn't pick {row}");
+            agent_act(project, slug, pane, Act::Pick(row.to_owned()), &failed)
         }
-        Err(why) => Reply::error(409, &format!("Couldn't pick {row}: {why}")),
     }
 }
 

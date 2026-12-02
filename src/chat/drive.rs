@@ -11,12 +11,15 @@ use std::{
 };
 
 use super::{
+    commands,
     menu::{self, ChoiceKind},
-    mode, model, pick,
+    mode, model, model_menu, pick,
 };
 use crate::{
-    agents::integrations::{self, caps},
+    ChatRows,
+    agents::integrations::{self, ModelSwitch, caps},
     ai_work::AgentKind,
+    chrome::WaitKey,
     panes::{
         herdr::{self, AgentInfo, AgentStatus, Herdr, ProcessInfo},
         prepare::{self, Step},
@@ -38,6 +41,8 @@ const LINE_CHECK: Duration = Duration::from_secs(2);
 const LINE_TRIES: u32 = 6;
 /// The longest model id taken: it goes on the agent's command line.
 const ID_MAX: usize = 100;
+/// The most letters typed into, or taken back from, a menu's search at once.
+const SEARCH_MAX: usize = 100;
 /// How many rows at the screen's end are read for the agent's input box
 /// and the menu it may show.
 const SCREEN_ROWS: usize = 60;
@@ -55,10 +60,15 @@ pub(crate) trait Pane {
     fn keys(&mut self, pane: &str, keys: &[&str]) -> Result<(), String>;
     /// Paste `text` into `pane`: its line breaks don't send it.
     fn paste(&mut self, pane: &str, text: &str) -> Result<(), String>;
+    /// Type `text` into `pane`, as keys: a menu's search takes no paste
+    /// (Antigravity 1.5.17, probed).
+    fn typed(&mut self, pane: &str, text: &str) -> Result<(), String>;
     /// Wait `time` before the next look or key.
     fn wait(&mut self, time: Duration);
 }
 
+/// herdr, as the chat reads a pane: the end of its scrollback, or for an
+/// app on the alternate screen, which has none, its screen.
 impl Pane for Herdr {
     fn agent(&mut self, pane: &str) -> Result<Option<AgentInfo>, String> {
         Ok(self.agent_list()?.into_iter().find(|a| a.pane_id == pane))
@@ -69,7 +79,11 @@ impl Pane for Herdr {
     }
 
     fn screen(&mut self, pane: &str, rows: usize) -> Result<String, String> {
-        self.pane_screen_styled(pane, rows)
+        let text = self.pane_styled(pane, rows)?;
+        match text.trim().is_empty() {
+            true => self.pane_screen_styled(pane, rows),
+            false => Ok(text),
+        }
     }
 
     fn keys(&mut self, pane: &str, keys: &[&str]) -> Result<(), String> {
@@ -78,6 +92,10 @@ impl Pane for Herdr {
 
     fn paste(&mut self, pane: &str, text: &str) -> Result<(), String> {
         self.send_input(pane, text)
+    }
+
+    fn typed(&mut self, pane: &str, text: &str) -> Result<(), String> {
+        self.send_text(pane, text)
     }
 
     fn wait(&mut self, time: Duration) {
@@ -110,12 +128,40 @@ pub enum Act {
     Model(String),
     /// Set its effort to `level`, one it offers: its `/effort` line typed.
     Effort(String),
+    /// Compact its context: its own command typed (`commands::compact_now`),
+    /// refused while it works.
+    Compact,
+    /// Open its own model or effort menu: its line typed; where its efforts
+    /// are its model menu's second step (Codex), Enter on the model it is
+    /// on once that shows.
+    Open(Menu),
+    /// Pick the row labelled so in its own model or effort menu: the arrow
+    /// moved onto it on the screen as it is now, then Enter.
+    Pick(String),
+    /// Take back `erase` letters of its own menu's search, then type
+    /// `typed`.
+    Search { erase: u8, typed: String },
+    /// Press this key in what it waits on: a choice's digit, after Up while
+    /// the arrow is on the free-answer row (a digit there is its text); a
+    /// row, the arrow moved onto it then Enter. On the free-answer row
+    /// itself: `Done::WriteIt`.
+    Answer(WaitKey),
+}
+
+/// An agent's own menu.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Menu {
+    Model,
+    Effort,
 }
 
 /// What an action did.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Done {
     Sent,
+    /// The free-answer row was picked: nothing was sent, the caller's reply
+    /// box takes the answer, sent as a line.
+    WriteIt,
 }
 
 /// Why an action was refused.
@@ -210,6 +256,14 @@ impl<P: Pane> Driver<P> {
             };
             kind.filter(|k| does(*k)).ok_or_else(no)
         };
+        let agent_of = || {
+            let no = || Refusal::new(Why::Unsupported, "no agent runs there");
+            kind.ok_or_else(no)
+        };
+        let own_menu = |k: AgentKind| {
+            caps(k).model == ModelSwitch::OwnMenu || caps(k).effort == ModelSwitch::OwnMenu
+        };
+        // The line it types, checked before the guard.
         let line = match &act {
             Act::Line(line) => Some(line.clone()),
             Act::Mode { .. } => {
@@ -227,13 +281,136 @@ impl<P: Pane> Driver<P> {
                 }
                 Some(pick::effort_line(level))
             }
+            Act::Compact => {
+                let agent = agent.as_ref().ok_or_else(|| agent_of().unwrap_err())?;
+                let line =
+                    commands::compact_now(agent).map_err(|why| Refusal::new(Why::Guard, why));
+                Some(line?)
+            }
+            Act::Open(Menu::Model) => {
+                can(|k| caps(k).model == ModelSwitch::OwnMenu, "model menu")?;
+                Some(model_menu::LINE.to_owned())
+            }
+            Act::Open(Menu::Effort) => {
+                let has = |k| caps(k).effort == ModelSwitch::OwnMenu && effort_line(k).is_some();
+                let kind = can(has, "effort menu")?;
+                effort_line(kind).map(|(line, _)| line.to_owned())
+            }
+            Act::Pick(_) | Act::Search { .. } => {
+                can(own_menu, "menu of its own")?;
+                None
+            }
+            Act::Answer(_) => None,
         };
         self.guard(pane, facts, agent.as_ref(), &act)?;
-        match (act, line, kind) {
-            (_, Some(line), _) => self.line(pane, &line),
-            (Act::Mode { want, was }, None, Some(kind)) => self.mode(pane, kind, &want, was),
-            _ => Err(Refusal::new(Why::Unsupported, "no agent runs there")),
+        match act {
+            Act::Mode { want, was } => self.mode(pane, agent_of()?, &want, was),
+            Act::Pick(label) => self.pick(pane, agent_of()?, &label),
+            Act::Search { erase, typed } => self.search(pane, erase, &typed),
+            Act::Answer(key) => self.answer(pane, key),
+            Act::Open(Menu::Effort) if effort_line(agent_of()?).is_some_and(|(_, m)| m) => {
+                self.line(pane, line.as_deref().unwrap_or_default())?;
+                self.efforts_in_model(pane, agent_of()?)
+            }
+            _ => match line {
+                Some(line) => self.line(pane, &line),
+                None => Err(agent_of().unwrap_err()),
+            },
         }
+    }
+
+    /// The screen rows of pane `pane`, its empty ones at the end left out:
+    /// a menu is read at the end.
+    fn rows(&mut self, pane: &str) -> Result<ChatRows, Refusal> {
+        let screen = self.io.screen(pane, SCREEN_ROWS).map_err(herdr_failed)?;
+        let mut rows = parse_ansi(&screen);
+        while rows.last().is_some_and(|(text, _)| text.trim().is_empty()) {
+            rows.pop();
+        }
+        Ok(rows)
+    }
+
+    /// Press `keys` in pane `pane` one at a time, `POLL` apart: Cursor
+    /// takes only the first of keys sent together (probed, 2026.11.22).
+    fn press(&mut self, pane: &str, keys: &[&str]) -> Result<Done, Refusal> {
+        for (i, key) in keys.iter().enumerate() {
+            if i > 0 {
+                self.io.wait(POLL);
+            }
+            self.io.keys(pane, &[key]).map_err(herdr_failed)?;
+        }
+        Ok(Done::Sent)
+    }
+
+    /// Pick the row labelled `label` in the own menu of the agent of `kind`
+    /// in pane `pane`, as its screen is now.
+    fn pick(&mut self, pane: &str, kind: AgentKind, label: &str) -> Result<Done, Refusal> {
+        let rows = self.rows(pane)?;
+        let menu_closed = || Refusal::new(Why::NoMenu, "the agent's menu closed");
+        let now = model_menu::read(kind, &rows).ok_or_else(menu_closed)?;
+        let keys = model_menu::keys_to(&now, label)
+            .ok_or_else(|| Refusal::new(Why::NoMenu, "the agent's menu doesn't show it"))?;
+        self.press(pane, &keys)
+    }
+
+    /// Take back `erase` letters of the search of the menu pane `pane`
+    /// shows, then type `typed`.
+    fn search(&mut self, pane: &str, erase: u8, typed: &str) -> Result<Done, Refusal> {
+        if erase > 0 {
+            let erased = vec!["backspace"; usize::from(erase)];
+            self.io.keys(pane, &erased).map_err(herdr_failed)?;
+        }
+        if !typed.is_empty() {
+            self.io.typed(pane, typed).map_err(herdr_failed)?;
+        }
+        Ok(Done::Sent)
+    }
+
+    /// Press `key` in what the agent in pane `pane` waits on.
+    fn answer(&mut self, pane: &str, key: WaitKey) -> Result<Done, Refusal> {
+        let keys = match key {
+            WaitKey::Digit(n) => {
+                let rows = self.rows(pane)?;
+                match choice_keys(menu::menu(&rows).as_ref(), n) {
+                    Some(keys) => keys,
+                    None => return Ok(Done::WriteIt),
+                }
+            }
+            WaitKey::Row(n) => {
+                let rows = self.rows(pane)?;
+                let menu_closed = || Refusal::new(Why::NoMenu, "the agent's menu closed");
+                let m = menu::menu(&rows).ok_or_else(menu_closed)?;
+                let free = |c: &menu::Choice| c.n == n && c.kind == ChoiceKind::Free;
+                if m.choices.iter().any(free) {
+                    return Ok(Done::WriteIt);
+                }
+                let keys = menu::keys_to(&m, n)
+                    .ok_or_else(|| Refusal::new(Why::NoMenu, "the agent's menu doesn't show it"))?;
+                return self.press(pane, &keys);
+            }
+            key => vec![key],
+        };
+        // A digit goes as a key press: as text, Claude types it into its
+        // menu's own-answer row (probed with 2.1.332).
+        let names: Vec<String> = keys.into_iter().map(wait_key_name).collect();
+        let names: Vec<&str> = names.iter().map(String::as_str).collect();
+        self.press(pane, &names)
+    }
+
+    /// Once the model menu of the agent of `kind` in pane `pane` shows, Enter
+    /// on the model it is on: its efforts show.
+    fn efforts_in_model(&mut self, pane: &str, kind: AgentKind) -> Result<Done, Refusal> {
+        for _ in 0..POLLS {
+            self.io.wait(POLL);
+            let Some(m) = model_menu::read(kind, &self.rows(pane)?) else {
+                continue;
+            };
+            let current = (m.choices.iter()).find(|c| c.label.ends_with("(current)"));
+            let keys = current.and_then(|c| model_menu::keys_to(&m, &c.label));
+            let no_current = || Refusal::new(Why::NoMenu, "its menu shows no current model");
+            return self.press(pane, &keys.ok_or_else(no_current)?);
+        }
+        Err(Refusal::new(Why::NoMenu, "its menu didn't show"))
     }
 
     /// Switch the agent of `kind` in pane `pane` to mode `want`.
@@ -293,7 +470,10 @@ impl<P: Pane> Driver<P> {
                 "its agent is still answering a side question",
             ));
         }
-        if agent.is_some_and(|a| a.agent_status == AgentStatus::Blocked) && !self.answers(pane, act)
+        let answers = matches!(act, Act::Answer(_) | Act::Pick(_) | Act::Search { .. });
+        if agent.is_some_and(|a| a.agent_status == AgentStatus::Blocked)
+            && !answers
+            && !self.answers(pane, act)
         {
             return Err(Refusal::new(
                 Why::Guard,
@@ -309,10 +489,9 @@ impl<P: Pane> Driver<P> {
         if !matches!(act, Act::Line(_)) {
             return false;
         }
-        let Ok(screen) = self.io.screen(pane, SCREEN_ROWS) else {
+        let Ok(rows) = self.rows(pane) else {
             return false;
         };
-        let rows = parse_ansi(&screen);
         let free =
             menu::menu(&rows).is_some_and(|m| m.choices.iter().any(|c| c.kind == ChoiceKind::Free));
         free || herdr::plan_menu_key(&plain(&rows)).is_some()
@@ -453,7 +632,67 @@ pub(crate) fn given(act: &Act) -> Result<(), Refusal> {
         Act::Model(id) if id.len() > ID_MAX || id.split_whitespace().count() != 1 => {
             wrong("not a model's id")
         }
+        // Letters only: they go to the agent's terminal as typed.
+        Act::Search { erase, typed }
+            if typed.chars().count() > SEARCH_MAX
+                || typed.chars().any(char::is_control)
+                || usize::from(*erase) > SEARCH_MAX =>
+        {
+            wrong("not a search")
+        }
         _ => Ok(()),
+    }
+}
+
+/// The line that opens agent `kind`'s own effort menu, and whether that is
+/// its model menu (`Integration::effort_line`).
+fn effort_line(kind: AgentKind) -> Option<(&'static str, bool)> {
+    integrations::of(kind).effort_line()
+}
+
+/// What a press on choice `n` of the menu `m` read off the screen sends:
+/// its digit, after Up while the menu's arrow is on the user's own answer
+/// (a digit typed there is its text); none for that row itself, whose words
+/// go in the reply box.
+fn choice_keys(m: Option<&menu::Menu>, n: u8) -> Option<Vec<WaitKey>> {
+    let choices = m.map_or(&[][..], |m| &m.choices);
+    let free = |c: &&menu::Choice| c.kind == ChoiceKind::Free;
+    if choices.iter().filter(free).any(|c| c.n == n) {
+        return None;
+    }
+    let up = choices.iter().filter(free).any(|c| c.picked);
+    Some(
+        up.then_some(WaitKey::Up)
+            .into_iter()
+            .chain([WaitKey::Digit(n)])
+            .collect(),
+    )
+}
+
+/// The key herdr names `name`, or a menu's digit, as the chat and the
+/// phone press it.
+pub(crate) fn key_named(name: &str) -> Option<WaitKey> {
+    Some(match name {
+        "esc" => WaitKey::Esc,
+        "Up" => WaitKey::Up,
+        "Down" => WaitKey::Down,
+        "Left" => WaitKey::Left,
+        "Right" => WaitKey::Right,
+        "Enter" => WaitKey::Enter,
+        _ => WaitKey::Digit(name.parse().ok().filter(|d| *d <= 9)?),
+    })
+}
+
+/// herdr's name of `key`, for `pane.send_keys`.
+fn wait_key_name(key: WaitKey) -> String {
+    match key {
+        WaitKey::Esc => "esc".into(),
+        WaitKey::Up => "Up".into(),
+        WaitKey::Down => "Down".into(),
+        WaitKey::Left => "Left".into(),
+        WaitKey::Right => "Right".into(),
+        WaitKey::Enter => "Enter".into(),
+        WaitKey::Digit(d) | WaitKey::Row(d) => d.to_string(),
     }
 }
 
@@ -507,6 +746,7 @@ mod tests {
     /// A pane that shows `screens` in turn, the next on each wait, and
     /// keeps what was sent to it.
     struct Fake {
+        agent: &'static str,
         status: Option<&'static str>,
         front: &'static str,
         screens: Vec<String>,
@@ -517,6 +757,7 @@ mod tests {
     impl Fake {
         fn new(status: &'static str, screens: &[&str]) -> Self {
             Self {
+                agent: "claude",
                 status: Some(status),
                 front: "claude",
                 screens: screens.iter().map(|s| (*s).to_owned()).collect(),
@@ -532,7 +773,7 @@ mod tests {
                 return Ok(None);
             };
             let info = json!({"pane_id": pane, "terminal_id": "t", "workspace_id": "w",
-                "tab_id": "b", "agent": "claude", "display_agent": "Claude", "name": null,
+                "tab_id": "b", "agent": self.agent, "display_agent": "A", "name": null,
                 "agent_status": status, "agent_session": null, "cwd": null,
                 "foreground_cwd": null, "title": null, "terminal_title": null,
                 "terminal_title_stripped": null});
@@ -574,6 +815,11 @@ mod tests {
             Ok(())
         }
 
+        fn typed(&mut self, _: &str, text: &str) -> Result<(), String> {
+            self.sent.push(format!("typed {text}"));
+            Ok(())
+        }
+
         fn wait(&mut self, _: Duration) {
             self.at = (self.at + 1).min(self.screens.len().saturating_sub(1));
         }
@@ -586,6 +832,127 @@ mod tests {
 
     fn line(text: &str) -> Act {
         Act::Line(text.to_owned())
+    }
+
+    /// A question Claude asks, the arrow on choice `at`.
+    fn question(at: u8) -> String {
+        let rows = ["Switcher", "Keys", "Type something."];
+        let mut screen = "Which one?\n".to_owned();
+        for (n, label) in (1u8..).zip(rows) {
+            let arrow = if n == at { '\u{276f}' } else { ' ' };
+            screen.push_str(&format!("{arrow} {n}. {label}\n"));
+        }
+        screen + "\u{2500}\u{2500}\u{2500}\u{2500}\n  4. Chat about this\n\n\n"
+    }
+
+    fn pane_of(agent: &'static str, status: &'static str, screens: &[&str]) -> Driver<Fake> {
+        let mut fake = Fake::new(status, screens);
+        fake.agent = agent;
+        Driver::new(fake)
+    }
+
+    #[test]
+    fn a_digit_steps_off_the_free_answer_row_first_and_never_types_into_it() {
+        let on_free = question(3);
+        let mut driver = Driver::new(Fake::new("blocked", &[&on_free]));
+        let two = Act::Answer(WaitKey::Digit(2));
+        assert_eq!(driver.act("p", Facts::default(), two), Ok(Done::Sent));
+        assert_eq!(driver.io.sent, ["keys Up", "keys 2"]);
+        let three = Act::Answer(WaitKey::Digit(3));
+        assert_eq!(driver.act("p", Facts::default(), three), Ok(Done::WriteIt));
+        assert_eq!(driver.io.sent.len(), 2, "nothing more sent");
+    }
+
+    #[test]
+    fn a_row_is_picked_with_the_arrow_a_key_at_a_time() {
+        let on_one = question(1);
+        let mut driver = Driver::new(Fake::new("blocked", &[&on_one]));
+        let two = Act::Answer(WaitKey::Row(2));
+        assert_eq!(driver.act("p", Facts::default(), two), Ok(Done::Sent));
+        assert_eq!(driver.io.sent, ["keys Down", "keys Enter"]);
+        let free = Act::Answer(WaitKey::Row(3));
+        assert_eq!(driver.act("p", Facts::default(), free), Ok(Done::WriteIt));
+    }
+
+    #[test]
+    fn an_own_menus_row_is_picked_by_its_label() {
+        let menu = include_str!("fixtures/model_menu/pi-thinking.ansi");
+        let mut driver = pane_of("pi", "blocked", &[menu]);
+        let max = Act::Pick("max".into());
+        assert_eq!(driver.act("p", Facts::default(), max), Ok(Done::Sent));
+        assert_eq!(
+            driver.io.sent,
+            ["keys Down", "keys Down", "keys Down", "keys Enter"]
+        );
+        let gone = Act::Pick("huge".into());
+        assert_eq!(
+            driver
+                .act("p", Facts::default(), gone)
+                .unwrap_err()
+                .status(),
+            504
+        );
+    }
+
+    #[test]
+    fn a_search_is_letters_only() {
+        let menu = include_str!("fixtures/model_menu/pi-thinking.ansi");
+        let mut driver = pane_of("pi", "idle", &[menu]);
+        let act = Act::Search {
+            erase: 2,
+            typed: "op".into(),
+        };
+        assert_eq!(driver.act("p", Facts::default(), act), Ok(Done::Sent));
+        assert_eq!(driver.io.sent, ["keys backspace backspace", "typed op"]);
+        let act = Act::Search {
+            erase: 0,
+            typed: "\x1b[A".into(),
+        };
+        assert_eq!(
+            driver.act("p", Facts::default(), act).unwrap_err().status(),
+            400
+        );
+        let claude = Act::Search {
+            erase: 0,
+            typed: "op".into(),
+        };
+        let mut driver = Driver::new(Fake::new("idle", &[""]));
+        assert_eq!(
+            driver
+                .act("p", Facts::default(), claude)
+                .unwrap_err()
+                .status(),
+            404
+        );
+    }
+
+    #[test]
+    fn codexs_efforts_open_on_the_model_it_is_on() {
+        let idle = include_str!("fixtures/model_menu/codex-idle.ansi");
+        let menu = include_str!("fixtures/model_menu/codex.ansi");
+        let mut driver = pane_of("codex", "idle", &[idle, idle, idle, menu]);
+        let open = Act::Open(Menu::Effort);
+        assert_eq!(driver.act("p", Facts::default(), open), Ok(Done::Sent));
+        assert_eq!(driver.io.sent[..2], ["paste /model", "keys Enter"]);
+        assert_eq!(
+            driver.io.sent.last().map(String::as_str),
+            Some("keys Enter")
+        );
+        assert!(driver.io.sent.len() > 2, "Enter on its current model too");
+    }
+
+    #[test]
+    fn compact_waits_till_the_agent_is_done() {
+        let mut driver = Driver::new(Fake::new("idle", &["> \n"]));
+        assert_eq!(
+            driver.act("p", Facts::default(), Act::Compact),
+            Ok(Done::Sent)
+        );
+        assert_eq!(driver.io.sent[0], "paste /compact");
+        let mut driver = Driver::new(Fake::new("working", &["> \n"]));
+        let refused = driver.act("p", Facts::default(), Act::Compact).unwrap_err();
+        assert_eq!(refused.status(), 409);
+        assert!(driver.io.sent.is_empty());
     }
 
     #[test]
@@ -650,6 +1017,42 @@ mod tests {
             409
         );
         assert!(driver.io.sent.is_empty());
+    }
+
+    #[test]
+    fn a_press_on_the_screens_menu_steps_off_the_users_own_answer_first() {
+        let choice = |n: u8, picked, kind| menu::Choice {
+            n,
+            label: String::new(),
+            detail: String::new(),
+            picked,
+            checked: Some(false),
+            kind,
+        };
+        let m = |free_picked: bool| menu::Menu {
+            choices: vec![
+                choice(1, !free_picked, ChoiceKind::Pick),
+                choice(2, false, ChoiceKind::Pick),
+                choice(3, free_picked, ChoiceKind::Free),
+                choice(4, false, ChoiceKind::Chat),
+            ],
+            multi: true,
+            ..menu::Menu::default()
+        };
+        assert_eq!(
+            choice_keys(Some(&m(false)), 2),
+            Some(vec![WaitKey::Digit(2)])
+        );
+        // The arrow on the user's own answer: a digit would be its text.
+        assert_eq!(
+            choice_keys(Some(&m(true)), 2),
+            Some(vec![WaitKey::Up, WaitKey::Digit(2)])
+        );
+        // That row itself: its words go in the reply box.
+        assert_eq!(choice_keys(Some(&m(false)), 3), None);
+        assert_eq!(choice_keys(None, 1), Some(vec![WaitKey::Digit(1)]));
+        assert_eq!(wait_key_name(WaitKey::Esc), "esc");
+        assert_eq!(wait_key_name(WaitKey::Digit(2)), "2");
     }
 
     #[test]
