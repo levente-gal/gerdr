@@ -1309,7 +1309,7 @@ mod tests {
 
     #[test]
     fn checks_tab_goes_by_repository_and_command() {
-        let (root, conn) = fixture("checks");
+        let (root, conn) = fixture("stats-checks");
         let view = query(&conn, &scope(Tab::Checks, None)).unwrap();
         let log = |run: &str, i: usize| {
             BlobRef::of(format!("{run}{i}").as_bytes()).path(&root.join("p").join("a"))
