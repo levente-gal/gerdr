@@ -3169,8 +3169,8 @@ fn the_stage_at_warns_of_missing_skills_with_a_button_to_install_them() {
 }
 
 /// A done feature's Ship page offers its retro, then its review once it is
-/// written; none once it became a feature, while open, or with its
-/// project's `retro` off.
+/// written, then only opens it once it became a feature or issues; none
+/// while open, or with its project's `retro` off.
 #[test]
 fn a_done_feature_offers_its_retro_then_its_review() {
     let mut f = feature("s", vec![repo("api", true)], 0);
@@ -3193,7 +3193,9 @@ fn a_done_feature_offers_its_retro_then_its_review() {
     assert_eq!(labels(&f, written), ["Review retro", "Retro again"]);
     assert!(labels(&f, RowCtx::default()).is_empty());
     f.retro_into = Some("retro-s".into());
-    assert!(labels(&f, written).is_empty());
+    // Approved, it is only opened again, its tab closed.
+    assert_eq!(labels(&f, written), ["Open retro"]);
+    assert!(labels(&f, ctx).is_empty());
     assert!(crate::features::retro::locked(Some(&f)).is_some());
     assert_eq!(
         crate::features::retro::state(Some(&f)),
@@ -3202,7 +3204,7 @@ fn a_done_feature_offers_its_retro_then_its_review() {
     f.retro_into = None;
     // Filed for the team, it is done with too.
     f.retro_filed = vec!["#20".into(), "#21".into()];
-    assert!(labels(&f, written).is_empty());
+    assert_eq!(labels(&f, written), ["Open retro"]);
     assert!(crate::features::retro::locked(Some(&f)).is_some());
     assert_eq!(
         crate::features::retro::state(Some(&f)),

@@ -314,6 +314,15 @@ pub fn page_actions(
                 PanelOutcome::StartRetro,
             )),
         }
+    } else if stage == Stage::Ship && ctx.retro_written && super::retro::retro_filed(feature, ctx) {
+        // Its tab closed, the way back to what it filed, or to file the rest.
+        out.push((
+            PageButton {
+                label: "Open retro".to_owned(),
+                style: ButtonStyle::Plain,
+            },
+            PanelOutcome::ReviewRetro,
+        ));
     }
     if stage == Stage::Discover {
         out.extend(research_actions(feature));
