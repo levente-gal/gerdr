@@ -2297,6 +2297,7 @@ impl Gerdr {
             }
             // Forgotten if it stays closed (see `capture_commands`).
             panes::herdr::Event::WorkspaceClosed { workspace_id } => {
+                self.forget_closed_workspace(&workspace_id);
                 self.session.records.closed(workspace_id, Instant::now());
             }
             panes::herdr::Event::WorkspaceRenamed {
@@ -3128,6 +3129,38 @@ impl Gerdr {
             self.arrange();
         }
         found
+    }
+
+    /// Forget the panes of herdr workspace `workspace_id` once herdr no
+    /// longer lists it. A close through herdr's CLI ends its panes without
+    /// one PaneGone, and a tab left holding them keeps the dead id on its
+    /// workspace's record. Events replay when the subscription opens and a
+    /// restarted server hands ids out again, so herdr is asked first.
+    fn forget_closed_workspace(&mut self, workspace_id: &str) {
+        let Some(herdr) = self.session.herdr.as_mut() else {
+            return;
+        };
+        let Ok(open) = herdr.workspace_list() else {
+            return;
+        };
+        if open.iter().any(|w| w.workspace_id == workspace_id) {
+            return;
+        }
+        let gone: Vec<String> = self
+            .workspaces
+            .iter()
+            .flat_map(|ws| &ws.tabs)
+            .flat_map(Tab::herdr_panes)
+            .filter(|p| p.workspace_id == workspace_id)
+            .map(|p| p.pane_id.clone())
+            .collect();
+        for pane_id in &gone {
+            self.forget_service_pane(pane_id);
+            self.forget_herdr_pane(pane_id);
+        }
+        if !gone.is_empty() {
+            self.session.poke_herdr();
+        }
     }
 
     /// Show the panes of herdr workspace `workspace_id` that gerdr doesn't
