@@ -457,7 +457,11 @@ impl Gerdr {
 /// What a selection from `from` to `to` holds of line `line`, where it
 /// starts: a selection across lines, its first line's part.
 fn first_line_picked(line: &str, from: TextSpot, to: TextSpot) -> String {
-    let end = if to.line == from.line { to.ch } else { usize::MAX };
+    let end = if to.line == from.line {
+        to.ch
+    } else {
+        usize::MAX
+    };
     let picked: String = line.chars().take(end).skip(from.ch).collect();
     picked.trim_end().to_owned()
 }
@@ -583,6 +587,9 @@ mod picked_tests {
         let spot = |line, ch| TextSpot { line, ch };
         let line = "could drop the header unseen. ";
         assert_eq!(first_line_picked(line, spot(4, 15), spot(4, 21)), "header");
-        assert_eq!(first_line_picked(line, spot(4, 15), spot(6, 3)), "header unseen.");
+        assert_eq!(
+            first_line_picked(line, spot(4, 15), spot(6, 3)),
+            "header unseen."
+        );
     }
 }

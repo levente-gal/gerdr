@@ -2572,7 +2572,6 @@ pub(super) enum Piece {
         done: bool,
         next: bool,
         running: bool,
-        text: String,
     },
     /// The agent card of `StagePage::sections[i]`.
     Agent(usize),
@@ -2935,6 +2934,35 @@ impl Stack {
             self.y = self.y.max(start + body_line());
             (self.x, self.w) = (x, w);
         }
+    }
+
+    /// A milestone's row, or a fix's: its mark, then `text` as text to
+    /// select and search, muted while still to come.
+    fn milestone(&mut self, done: bool, next: bool, running: bool, text: &str) {
+        let row = self.put(
+            milestone_row(),
+            Piece::Milestone {
+                done,
+                next,
+                running,
+            },
+        );
+        let at = DOT_ROOM + 4;
+        let spot = Rectangle::new(
+            (row.loc.x + at, row.loc.y).into(),
+            ((row.size.w - at).max(1), row.size.h).into(),
+        );
+        let ink = match done || next || running {
+            true => Ink::Text,
+            false => Ink::Tone(CheckTone::Note),
+        };
+        let text = Piece::Text {
+            text: text.to_owned(),
+            font: Font::Small,
+            ink,
+            bold: false,
+        };
+        self.pieces.push((spot, text));
     }
 
     /// A card head's words on its row `head`, from `at` right of its left
@@ -3666,15 +3694,8 @@ impl Stack {
                     .position(|(d, _)| !d)
                     .filter(|_| card.running.is_empty() && card.dot == Dot::Working);
                 for (i, (done, text)) in card.fixes.iter().enumerate() {
-                    self.put(
-                        milestone_row(),
-                        Piece::Milestone {
-                            done: *done,
-                            next: next == Some(i),
-                            running: card.running.contains(&i),
-                            text: text.clone(),
-                        },
-                    );
+                    let running = card.running.contains(&i);
+                    self.milestone(*done, next == Some(i), running, text);
                 }
             }
             if !card.changed.is_empty() {
@@ -4814,15 +4835,7 @@ fn page_stack(
                     .position(|(d, _)| !d)
                     .filter(|_| running.is_empty());
                 for (i, (done, text)) in items.iter().enumerate() {
-                    s.put(
-                        milestone_row(),
-                        Piece::Milestone {
-                            done: *done,
-                            next: next == Some(i),
-                            running: running.contains(&i),
-                            text: text.clone(),
-                        },
-                    );
+                    s.milestone(*done, next == Some(i), running.contains(&i), text);
                 }
             }
         }
@@ -8253,8 +8266,8 @@ impl Painter {
                 done,
                 next,
                 running,
-                text,
             } => {
+                // Its words are a text piece of their own.
                 let mark = milestone_mark(rect);
                 let (stage, color) = match (done, next) {
                     (true, _) => (StageMark::Done, p.success),
@@ -8269,16 +8282,6 @@ impl Painter {
                         stage_dot(stage, x, y, 9.0 * s)
                     }),
                 }
-                let text_rect = Rectangle::new(
-                    (rect.loc.x + DOT_ROOM + 4, rect.loc.y).into(),
-                    (rect.size.w - DOT_ROOM - 4, rect.size.h).into(),
-                );
-                let color = if *done || *next || *running {
-                    p.text
-                } else {
-                    p.muted
-                };
-                line(c, text, text_rect, Font::Small.size(), color);
             }
             Piece::MilestoneMode { fresh, fixes } => {
                 let Some((track, segments)) = l.milestone_mode.as_ref() else {

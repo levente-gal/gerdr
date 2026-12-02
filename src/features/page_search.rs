@@ -392,7 +392,10 @@ impl Gerdr {
         };
         // A finding's card is selected; a fix round's has no selection.
         let view = key.card.and_then(|_| self.feature_tab_view());
-        let finding = key.card.zip(view).and_then(|(k, view)| finding_of(&view, k));
+        let finding = key
+            .card
+            .zip(view)
+            .and_then(|(k, view)| finding_of(&view, k));
         if let (Some(n), Some(panel)) = (finding, self.ui.overlays.feature_tab.panel.as_mut()) {
             panel.select_card(n);
         }
