@@ -15,6 +15,7 @@ use std::{
 };
 
 use super::{Integration, ModelSwitch, Parser, Store};
+use crate::chat::screen::Screen;
 use crate::{
     agents::integrations::common::install::Changed,
     ai_work::{
@@ -24,7 +25,6 @@ use crate::{
         usage::Message,
     },
     chat::{commands::Command, menu::Menu, source},
-    panes::scrollback::Styled,
 };
 
 pub struct Pi;
@@ -101,12 +101,12 @@ impl Integration for Pi {
         ModelSwitch::OwnMenu
     }
 
-    fn model_menu(&self, rows: &[(String, Styled)]) -> Option<Menu> {
-        screen::model_menu(rows)
+    fn model_menu(&self, on: &Screen) -> Option<Menu> {
+        screen::model_menu(on.rows())
     }
 
-    fn model_on_screen<'a>(&self, rows: &[&'a str]) -> Option<&'a str> {
-        screen::model_now(rows)
+    fn model_on_screen<'a>(&self, on: &'a Screen) -> Option<&'a str> {
+        screen::model_now(&on.last(6))
     }
 
     fn effort_switch(&self) -> ModelSwitch {
@@ -117,8 +117,8 @@ impl Integration for Pi {
         Some(("/thinking", false))
     }
 
-    fn effort_on_screen<'a>(&self, rows: &[&'a str]) -> Option<&'a str> {
-        screen::effort_now(rows)
+    fn effort_on_screen<'a>(&self, on: &'a Screen) -> Option<&'a str> {
+        screen::effort_now(&on.last(6))
     }
 
     fn builtins(&self) -> &'static [(&'static str, &'static str)] {

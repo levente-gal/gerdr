@@ -36,14 +36,14 @@ use super::{
     soft_rows, status_dot, suggestion_row, wrap_field_height,
 };
 use crate::{
-    ChatRows,
     chat::{
         ChatFocus, DiffSide, Item, Reading, ToolOut, btw,
         commands::Slash,
         live::{AskReply, PendingAsk, Question, Running},
-        menu::{self, Menu},
+        menu::Menu,
         questions::CardView,
         rows::{self, Row, Summary},
+        screen::Waiting,
         source::NOT_YET,
     },
     panes::herdr::AgentStatus,
@@ -78,7 +78,7 @@ pub struct ChatView {
     /// This pane has the keys.
     pub focused: bool,
     pub draft: Line,
-    pub waiting: Option<Arc<Vec<(String, crate::panes::scrollback::Styled)>>>,
+    pub waiting: Option<Arc<Waiting>>,
     /// What its agent suggests saying next: the empty reply box shows it
     /// in place of its placeholder.
     pub suggestion: Option<String>,
@@ -172,7 +172,7 @@ impl SlashView {
 
 impl PartialEq for ChatView {
     fn eq(&self, other: &Self) -> bool {
-        let rows = |w: &Option<Arc<Vec<_>>>, v: &Option<Arc<Vec<_>>>| match (w, v) {
+        let rows = |w: &Option<Arc<Waiting>>, v: &Option<Arc<Waiting>>| match (w, v) {
             (Some(a), Some(b)) => Arc::ptr_eq(a, b),
             (a, b) => a.is_none() && b.is_none(),
         };
@@ -1328,10 +1328,12 @@ fn parts(view: &ChatView) -> Parts {
         let room = (end - list_top - 3 * card_row() - frame - PART_GAP).max(0);
         let laid = match (&view.picker, &view.waiting) {
             (Some(m), _) => picker_laid(m, inner, room),
-            (None, Some(screen)) => menu_laid(screen, inner, room),
+            (None, Some(waiting)) => {
+                (waiting.menu.as_ref()).and_then(|m| menu_laid(m, inner, room))
+            }
             (None, None) => None,
         };
-        let screen = view.waiting.as_deref().map_or(&[][..], Vec::as_slice);
+        let screen = (view.waiting.as_deref()).map_or(&[][..], |w| w.rows.as_slice());
         let (body, shown_keys) = match &laid {
             Some((laid, tabs)) => {
                 let keys = MENU_KEYS.iter().copied();
@@ -1449,33 +1451,29 @@ fn parts(view: &ChatView) -> Parts {
     }
 }
 
-/// The menu at the bottom of `screen` laid out `w` wide, if it has one
-/// and it fits `room` high (without what its choices say more, if need
-/// be), and whether it has tabs; else the panel shows the screen rows.
-/// Laid out once while they stay.
-fn menu_laid(screen: &Arc<ChatRows>, w: i32, room: i32) -> Option<(Rc<Laid>, bool)> {
-    type Kept = (Arc<ChatRows>, i32, i32, Option<(Rc<Laid>, bool)>);
+/// The menu `m` at the bottom of the waiting panel's screen laid out `w`
+/// wide, if it fits `room` high (without what its choices say more, if
+/// need be), and whether it has tabs; else the panel shows the screen
+/// rows. Laid out once while it stays.
+fn menu_laid(m: &Arc<Menu>, w: i32, room: i32) -> Option<(Rc<Laid>, bool)> {
+    type Kept = (Arc<Menu>, i32, i32, Option<(Rc<Laid>, bool)>);
     thread_local! {
         static MENU: RefCell<(u32, Option<Kept>)> = const { RefCell::new((0, None)) };
     }
     let kept = MENU.with_borrow_mut(|memo| {
         (super::sized(memo).as_ref())
-            .filter(|(rows, mw, mr, _)| Arc::ptr_eq(rows, screen) && *mw == w && *mr == room)
+            .filter(|(menu, mw, mr, _)| Arc::ptr_eq(menu, m) && *mw == w && *mr == room)
             .map(|(.., laid)| laid.clone())
     });
     if let Some(laid) = kept {
         return laid;
     }
-    let laid = menu::menu(screen).and_then(|m| {
-        let fits = |laid: &Laid| laid.h <= room;
-        let laid = Some(lay_menu(&m, w, true))
-            .filter(fits)
-            .or_else(|| Some(lay_menu(&m, w, false)).filter(fits))?;
-        Some((Rc::new(laid), !m.tabs.is_empty()))
-    });
-    MENU.with_borrow_mut(|memo| {
-        *super::sized(memo) = Some((screen.clone(), w, room, laid.clone()))
-    });
+    let fits = |laid: &Laid| laid.h <= room;
+    let laid = Some(lay_menu(m, w, true))
+        .filter(fits)
+        .or_else(|| Some(lay_menu(m, w, false)).filter(fits))
+        .map(|laid| (Rc::new(laid), !m.tabs.is_empty()));
+    MENU.with_borrow_mut(|memo| *super::sized(memo) = Some((m.clone(), w, room, laid.clone())));
     laid
 }
 
@@ -3301,7 +3299,7 @@ impl Painter {
                 let screen = view
                     .waiting
                     .as_deref()
-                    .map_or(&[][..], |rows| screen_rows(rows));
+                    .map_or(&[][..], |w| screen_rows(&w.rows));
                 let n = (parts.rows.size.h / styled_row()) as usize;
                 let area = here(parts.rows);
                 let line = scale.round().max(1.0) as i32;
@@ -3783,16 +3781,16 @@ pub(super) mod tests {
     }
 
     /// A pane's screen rows of an approval menu, as herdr gives them.
-    pub(in crate::chrome) fn screen() -> Arc<Vec<(String, crate::panes::scrollback::Styled)>> {
+    pub(in crate::chrome) fn screen() -> Arc<Waiting> {
         let ansi = "\x1b[1mBash command\x1b[0m\n\n  rm -rf target\n\n\x1b[33mDo you want to proceed?\x1b[0m\n\x1b[36m❯ 1. Yes\x1b[0m\n  2. Yes, and don't ask again\n  3. No\n\n\n";
-        Arc::new(crate::panes::scrollback::parse_ansi(ansi))
+        Arc::new(Waiting::of(crate::panes::scrollback::parse_ansi(ansi)))
     }
 
     /// Claude Code asking the second of its questions, as herdr reads the
     /// screen: the current tab in reverse.
-    pub(in crate::chrome) fn question() -> Arc<Vec<(String, crate::panes::scrollback::Styled)>> {
+    pub(in crate::chrome) fn question() -> Arc<Waiting> {
         let ansi = "←  ☒ Size  \x1b[7m☐ Where\x1b[27m  ✔ Submit  →\n\n\x1b[1mWhere should the size be changed from? The switcher has rows for it already, keys are quicker.\x1b[0m\n\n❯ 1. Switcher\n     Rows 'Bigger UI', 'Smaller UI' and 'Reset UI size' in the switcher, in steps of 10%.\n  2. Keys\n     Prefix keys only.\n  3. Type something.\n\nEnter to select · Tab/Arrow keys to navigate · Esc to cancel\n";
-        Arc::new(crate::panes::scrollback::parse_ansi(ansi))
+        Arc::new(Waiting::of(crate::panes::scrollback::parse_ansi(ansi)))
     }
 
     /// Claude asking three questions on its card: a size (one pick, with
@@ -3854,7 +3852,7 @@ pub(super) mod tests {
     /// Claude Code asking a question of several picks, as herdr read the
     /// user's screen: an edge at the end of every row, its arrow on the
     /// user's own answer.
-    pub(in crate::chrome) fn ticks() -> Arc<Vec<(String, crate::panes::scrollback::Styled)>> {
+    pub(in crate::chrome) fn ticks() -> Arc<Waiting> {
         let rule = "─".repeat(50);
         let rows = [
             "←  ☒ Languages  ☐ Fruits  ☐ Places  ✔ Submit  →".to_owned(),
@@ -3872,7 +3870,7 @@ pub(super) mod tests {
             String::new(),
         ];
         let ansi: String = rows.iter().map(|row| format!("{row:<70}│\n")).collect();
-        Arc::new(crate::panes::scrollback::parse_ansi(&ansi))
+        Arc::new(Waiting::of(crate::panes::scrollback::parse_ansi(&ansi)))
     }
 
     fn middle(r: Rect) -> Point<f64, Logical> {
@@ -3941,14 +3939,15 @@ pub(super) mod tests {
         let mut v = view();
         // No menu on it: a prompt asking for a word.
         let ansi = "\x1b[1mTrust this folder?\x1b[0m\n\n  /home/u/api\n\n  Type yes or no\n\n\n";
-        v.waiting = Some(Arc::new(crate::panes::scrollback::parse_ansi(ansi)));
+        let rows = crate::panes::scrollback::parse_ansi(ansi);
+        v.waiting = Some(Arc::new(Waiting::of(rows)));
         let p = parts(&v);
         let panel = p.waiting.expect("a waiting panel");
         assert!(p.menu.is_none());
         assert!(panel.loc.y > p.list.loc.y + p.list.size.h);
         assert!(panel.loc.y + panel.size.h < p.composer.loc.y);
         // The rows up to the last with words on them.
-        let shown = screen_rows(v.waiting.as_deref().unwrap());
+        let shown = screen_rows(&v.waiting.as_deref().unwrap().rows);
         assert_eq!(shown.last().unwrap().0.trim(), "Type yes or no");
         assert_eq!(p.rows.size.h, shown.len() as i32 * styled_row());
         assert_eq!(p.keys.len(), WAIT_KEYS.len());
@@ -3986,8 +3985,8 @@ pub(super) mod tests {
     /// screen: its effort slider shows, the arrow on the second row.
     pub(in crate::chrome) fn model_menu() -> Arc<Menu> {
         let ansi = include_str!("../chat/fixtures/model_menu/agy.ansi");
-        let rows = crate::panes::scrollback::parse_ansi(ansi);
-        let m = crate::chat::model_menu::read(crate::ai_work::AgentKind::Antigravity, &rows);
+        let screen = crate::chat::screen::Screen::parse(ansi);
+        let m = crate::chat::model_menu::read(crate::ai_work::AgentKind::Antigravity, &screen);
         Arc::new(m.expect("its model menu"))
     }
 

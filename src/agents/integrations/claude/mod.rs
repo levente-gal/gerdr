@@ -21,6 +21,7 @@ use super::{
     Integration, ModelSwitch, Parser, PickedFor, SidePanel, Store,
     common::{files::SubFiles, install::Changed},
 };
+use crate::chat::screen::Screen;
 use crate::{
     ai_work::{
         AgentKind, Chat,
@@ -31,7 +32,6 @@ use crate::{
     chat::{Source, commands::Command, parse::Reader},
     features::stages::models::Offer,
     panes::herdr::Herdr,
-    panes::scrollback::Styled,
 };
 
 pub struct Claude;
@@ -118,8 +118,8 @@ impl Integration for Claude {
         &["Auto", "Manual", "Edits", "Plan"]
     }
 
-    fn mode_shown(&self, rows: &[&str]) -> Option<String> {
-        screen::mode_shown(rows)
+    fn mode_shown(&self, on: &Screen) -> Option<String> {
+        screen::mode_shown(&on.last(8))
     }
 
     fn model_switch(&self) -> ModelSwitch {
@@ -151,8 +151,8 @@ impl Integration for Claude {
         true
     }
 
-    fn suggestion(&self, rows: &[(String, Styled)]) -> Option<String> {
-        screen::suggestion(rows)
+    fn suggestion(&self, on: &Screen) -> Option<String> {
+        screen::suggestion(on.rows())
     }
 
     fn side_panel(&self) -> Option<SidePanel> {
