@@ -411,9 +411,12 @@ impl Gerdr {
         };
         let pointer = self.seat.get_pointer().map(|p| p.current_location());
         let from = match (&picked, view.marks.pick.as_ref()) {
-            (Some(text), Some(pick)) => {
-                let query = text.split_whitespace().collect::<Vec<_>>().join(" ");
-                Some((query, false, pick.ends().0))
+            // Matches are found within a line: a selection across lines
+            // searches its first line's part.
+            (Some(_), Some(pick)) => {
+                let (from, to) = pick.ends();
+                let line = layout.line_text(from.line).unwrap_or_default();
+                Some((first_line_picked(line, from, to), false, from))
             }
             _ => pointer.and_then(|pos| {
                 let at = layout.text_at(&view, pos.to_i32_round(), false)?;
@@ -449,6 +452,14 @@ impl Gerdr {
         self.go_to_match(Some(back));
         true
     }
+}
+
+/// What a selection from `from` to `to` holds of line `line`, where it
+/// starts: a selection across lines, its first line's part.
+fn first_line_picked(line: &str, from: TextSpot, to: TextSpot) -> String {
+    let end = if to.line == from.line { to.ch } else { usize::MAX };
+    let picked: String = line.chars().take(end).skip(from.ch).collect();
+    picked.trim_end().to_owned()
 }
 
 #[cfg(test)]
@@ -560,5 +571,18 @@ mod tests {
         tab.panel.as_mut().unwrap().pick = Some(pick(0));
         tab.release_page_text();
         assert!(tab.panel.as_ref().unwrap().pick.is_none());
+    }
+}
+
+#[cfg(test)]
+mod picked_tests {
+    use super::*;
+
+    #[test]
+    fn a_selection_across_lines_searches_its_first_lines_part() {
+        let spot = |line, ch| TextSpot { line, ch };
+        let line = "could drop the header unseen. ";
+        assert_eq!(first_line_picked(line, spot(4, 15), spot(4, 21)), "header");
+        assert_eq!(first_line_picked(line, spot(4, 15), spot(6, 3)), "header unseen.");
     }
 }

@@ -390,8 +390,11 @@ impl Gerdr {
         let Some(key) = search.at else {
             return self.sync_feature_page();
         };
-        if let Some(card) = key.card {
-            panel.select_card(card);
+        // A finding's card is selected; a fix round's has no selection.
+        let view = key.card.and_then(|_| self.feature_tab_view());
+        let finding = key.card.zip(view).and_then(|(k, view)| finding_of(&view, k));
+        if let (Some(n), Some(panel)) = (finding, self.ui.overlays.feature_tab.panel.as_mut()) {
+            panel.select_card(n);
         }
         self.sync_feature_page();
         let Some((_, layout)) = self.feature_tab_parts() else {
@@ -418,25 +421,36 @@ impl Gerdr {
 /// Every card of `view`'s page open, as page search counts its matches.
 pub(crate) fn open_every_card(view: &mut chrome::FeatureTabView) {
     for section in &mut view.page.sections {
-        if let PageSection::Finding(card) = section {
-            card.collapsed = false;
-        }
+        open_card(section);
     }
 }
 
 /// The card of `view`'s page that the match gone to (`marks.found_at`) is
 /// in opened, if folded: the others stay as they are.
 pub(crate) fn open_found_card(view: &mut chrome::FeatureTabView) {
-    let Some(card) = view.marks.found_at.and_then(|k| k.card) else {
-        return;
-    };
-    let cards = (view.page.sections.iter_mut()).filter_map(|s| match s {
-        PageSection::Finding(card) => Some(card),
-        _ => None,
-    });
-    if let Some(card) = cards.into_iter().nth(card) {
-        card.collapsed = false;
+    let k = view.marks.found_at.and_then(|k| k.card);
+    if let Some(section) = k.and_then(|k| view.page.sections.get_mut(k)) {
+        open_card(section);
     }
+}
+
+/// `section` open, if a card that folds: a finding's or a fix round's.
+fn open_card(section: &mut PageSection) {
+    match section {
+        PageSection::Finding(card) => card.collapsed = false,
+        PageSection::Round(card) => card.open = true,
+        _ => {}
+    }
+}
+
+/// Which of the page's finding cards section `k` is, if one.
+fn finding_of(view: &chrome::FeatureTabView, k: usize) -> Option<usize> {
+    let sections = &view.page.sections;
+    matches!(sections.get(k)?, PageSection::Finding(_)).then(|| {
+        (sections[..k].iter())
+            .filter(|s| matches!(s, PageSection::Finding(_)))
+            .count()
+    })
 }
 
 /// How many of `matches` the bar counts, and which it is at: "3 of 17".

@@ -1243,10 +1243,11 @@ pub struct PageMarks {
     pub pick: Option<TextPick>,
 }
 
-/// A place page search found, as folding cards leaves it: the card it is
-/// in (as `FeatureTabHit::Finding` counts them; none off the cards), and
-/// which of the places in that card (or off them) it is. The same with
-/// every card open and with only its own.
+/// A place page search found, as folding cards leaves it: the card that
+/// folds it is in (a finding's or a fix round's, by its index in
+/// `StagePage::sections`; none off them), and which of the places in that
+/// card (or off them) it is. The same with every card open and with only
+/// its own.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct MatchKey {
     pub card: Option<usize>,
@@ -1278,7 +1279,8 @@ pub struct PageText {
     pub joins: bool,
 }
 
-/// A place page search found on the page: its line and chars.
+/// A place page search found on the page: its line, the card that folds
+/// it (as `MatchKey` has it) and its chars.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PageMatch {
     pub line: usize,
@@ -2512,6 +2514,8 @@ pub(super) enum Ink {
     Text,
     Muted,
     Error,
+    /// What an agent card waits for, in the colour of its frame.
+    Warning,
     Tone(CheckTone),
 }
 
@@ -2523,6 +2527,7 @@ impl Ink {
             // chrome's: it is read, not only glanced at.
             Self::Muted => mix(p.muted, p.text, 0.3),
             Self::Error => p.error,
+            Self::Warning => p.warning,
             Self::Tone(tone) => tone.color(p),
         }
     }
@@ -2930,6 +2935,43 @@ impl Stack {
             self.y = self.y.max(start + body_line());
             (self.x, self.w) = (x, w);
         }
+    }
+
+    /// A card head's words on its row `head`, from `at` right of its left
+    /// to `end_x` (else its end): `name` in bold, `name_w` wide, then its
+    /// status, in `ink`, bold or not, cut where it runs out of room.
+    fn head_text(
+        &mut self,
+        head: Rect,
+        at: i32,
+        end_x: Option<i32>,
+        (name, name_w): (&str, i32),
+        (status, ink, bold): (&str, Ink, bool),
+    ) {
+        let x = head.loc.x + at;
+        let end = end_x.unwrap_or(head.loc.x + head.size.w);
+        let status_x = x + name_w + 8;
+        let spot = |x: i32, end: i32| {
+            Rectangle::new(
+                (x, head.loc.y).into(),
+                ((end - x).max(1), head.size.h).into(),
+            )
+        };
+        let text = |text: &str, font, ink, bold| Piece::Text {
+            text: text.to_owned(),
+            font,
+            ink,
+            bold,
+        };
+        let name_spot = spot(x, end.min(status_x));
+        self.pieces
+            .push((name_spot, text(name, Font::Body, Ink::Text, true)));
+        if status.is_empty() || status_x >= end {
+            return;
+        }
+        self.join_next(false);
+        self.pieces
+            .push((spot(status_x, end), text(status, Font::Small, ink, bold)));
     }
 
     /// `text` wrapped to the column, all of it, a line `h` high each.
@@ -4520,6 +4562,7 @@ fn page_stack(
                 picks,
                 model,
                 effort,
+                waits,
                 ..
             } => {
                 let stage = *stage;
@@ -4612,6 +4655,24 @@ fn page_stack(
                     let rect = Rectangle::new(spot(place).into(), (w, row_button()).into());
                     push(rect);
                 }
+                // Its name and status, as text to select and search, up to
+                // what shares the head's row.
+                let end_x = match fits {
+                    true => placed.iter().map(|(x, _)| x - QUIT_BUTTON_GAP).min(),
+                    false => None,
+                };
+                let status_ink = if *waits {
+                    Ink::Warning
+                } else {
+                    Ink::Tone(CheckTone::Note)
+                };
+                s.head_text(
+                    agent_card_head(card),
+                    AGENT_TEXT_AT,
+                    end_x,
+                    (name, name_w),
+                    (status, status_ink, *waits),
+                );
             }
             PageSection::MilestoneMode { fresh, fixes } => {
                 let piece = Piece::MilestoneMode {
@@ -4647,17 +4708,33 @@ fn page_stack(
                 }
                 s.ship_steps(k, group, (page, buttons), ship, finding_cards);
             }
-            PageSection::File { buttons: held, .. } => {
+            PageSection::File {
+                name,
+                state,
+                buttons: held,
+            } => {
                 let card = s.put(AGENT_PAD * 2 + agent_head(), Piece::File(k));
                 // Its buttons from the card's right, in their order.
                 let mut bx = card.loc.x + card.size.w - AGENT_PAD;
                 let by = card.loc.y + AGENT_PAD + (agent_head() - row_button()) / 2;
+                let mut first = None;
                 for &b in held.iter().rev().filter(|b| **b < page.buttons.len()) {
                     let w = button_width(&page.buttons[b].label);
                     bx -= w;
                     buttons[b] = Some(Rectangle::new((bx, by).into(), (w, row_button()).into()));
+                    first = Some(bx - QUIT_BUTTON_GAP);
                     bx -= QUIT_BUTTON_GAP;
                 }
+                let name_w = measure_bold(name, Font::Body.size())
+                    .unwrap_or_else(|| width_of(name, Font::Body.size()))
+                    .ceil() as i32;
+                s.head_text(
+                    agent_card_head(card),
+                    0,
+                    first,
+                    (name, name_w),
+                    (&state.text, Ink::Tone(state.tone), false),
+                );
             }
             PageSection::Finding(card) => {
                 let frame = s.finding(k, card, page, buttons);
@@ -5510,35 +5587,41 @@ fn mark_page(
         .filter(|(from, to)| from != to);
     let mut out = Vec::with_capacity(pieces.len() + 4);
     let (mut texts, mut matches) = (Vec::new(), Vec::new());
-    let mut card: Option<(usize, Rect)> = None;
+    // The card the text is in: its section, the finding's count among
+    // the findings (none for a fix round's) and its frame.
+    let mut card: Option<(usize, Option<usize>, Rect)> = None;
     let mut nth: std::collections::HashMap<Option<usize>, usize> = Default::default();
     for (i, (rect, piece)) in pieces.into_iter().enumerate() {
         if let Piece::FindingCard(k) = piece {
             let n = (view.page.sections[..k].iter())
                 .filter(|s| matches!(s, PageSection::Finding(_)))
                 .count();
-            card = Some((n, rect));
+            card = Some((k, Some(n), rect));
+        }
+        if let Piece::RoundCard(k) = piece {
+            card = Some((k, None, rect));
         }
         let Some((text, font, bold, runs, code)) = piece_text(&piece) else {
             out.push((rect, piece));
             continue;
         };
         let line = texts.len();
-        let in_card = card.filter(|(_, r)| r.contains(rect.loc)).map(|(n, _)| n);
+        let in_card = card.filter(|(.., r)| r.contains(rect.loc));
+        let (folds, in_card) = (in_card.map(|c| c.0), in_card.and_then(|c| c.1));
         // Under the selection's ground: it shows over them.
         if !view.marks.needle.is_empty() {
             let (needle, whole) = (&view.marks.needle, view.marks.whole);
             for range in crate::text::find::find(text, needle, whole) {
-                let n = nth.entry(in_card).or_default();
+                let n = nth.entry(folds).or_default();
                 let key = MatchKey {
-                    card: in_card,
+                    card: folds,
                     nth: *n,
                 };
                 *n += 1;
                 let current = view.marks.found_at == Some(key);
                 matches.push(PageMatch {
                     line,
-                    card: in_card,
+                    card: folds,
                     range: range.clone(),
                 });
                 let (text, runs) = (text.to_owned(), runs.to_vec());
@@ -8367,12 +8450,6 @@ impl Painter {
                     let lit = view.hover == Some(FeatureTabHit::AgentEffort(*stage));
                     self.button(c, label, r, (lit, false), ButtonStyle::Plain, scale, p);
                 }
-                let held: Vec<Rect> = (buttons.iter())
-                    .filter_map(|i| l.page_buttons.get(*i).copied().flatten())
-                    .map(at)
-                    .chain(model_spot)
-                    .chain(effort_spot)
-                    .collect();
                 for (i, r) in (buttons.iter())
                     .filter_map(|i| Some((*i, l.page_buttons.get(*i).copied().flatten()?)))
                 {
@@ -8385,44 +8462,6 @@ impl Painter {
                 agent_icon(c, icon_spot, 16, *icon, p.text, scale);
                 // A dot at work blinks: it is composed over the tab.
                 status_dot(c, agent_card_dot(rect), *dot, scale, p);
-                let track = spots.map(|(_, track, _)| at(*track));
-                // What shares the head's row ends its text.
-                let end_x = (held.iter().chain(&track))
-                    .filter(|r| r.loc.y < head.loc.y + agent_head())
-                    .map(|r| r.loc.x - QUIT_BUTTON_GAP)
-                    .min()
-                    .unwrap_or(head.loc.x + head.size.w);
-                let text = Rectangle::new(
-                    (head.loc.x + AGENT_TEXT_AT, head.loc.y).into(),
-                    ((end_x - head.loc.x - AGENT_TEXT_AT).max(1), agent_head()).into(),
-                );
-                let (tx, tend) = phys(text, scale);
-                let hb = band(text, scale);
-                let after = self.bold_text(c, name, Font::Body.size(), tx, tend, hb, scale, p.text);
-                let status_at = after + (8.0 * s).round();
-                match *waits {
-                    // What it waits for, in the colour of its frame.
-                    true => self.bold_text(
-                        c,
-                        status,
-                        Font::Small.size(),
-                        status_at,
-                        tend,
-                        hb,
-                        scale,
-                        p.warning,
-                    ),
-                    false => self.text(
-                        c,
-                        status,
-                        Font::Small.size(),
-                        status_at,
-                        tend,
-                        hb,
-                        scale,
-                        p.muted,
-                    ),
-                };
                 // What it asks is in its last lines: they read, on its tint.
                 let tail_ink = if *waits { p.text } else { p.muted };
                 // From the card's foot: rows of buttons may come before it.
@@ -8516,29 +8555,11 @@ impl Painter {
                 }
             }
             Piece::File(k) => {
-                let Some(PageSection::File {
-                    name,
-                    state,
-                    buttons,
-                }) = view.page.sections.get(*k)
-                else {
+                // Its words are text pieces of their own.
+                let Some(PageSection::File { buttons, .. }) = view.page.sections.get(*k) else {
                     return;
                 };
                 cards::card_frame(c, rect, scale, p);
-                let head = agent_card_head(rect);
-                let first = buttons
-                    .iter()
-                    .find_map(|i| l.page_buttons.get(*i).copied().flatten());
-                let end_x = first.map_or(head.loc.x + head.size.w, |r| r.loc.x - QUIT_BUTTON_GAP);
-                let text =
-                    Rectangle::new(head.loc, ((end_x - head.loc.x).max(1), agent_head()).into());
-                let (tx, tend) = phys(text, scale);
-                let hb = band(text, scale);
-                let after = self.bold_text(c, name, Font::Body.size(), tx, tend, hb, scale, p.text);
-                let ink = Ink::Tone(state.tone).color(p);
-                let from = after + (8.0 * s).round();
-                let small = Font::Small.size();
-                self.text(c, &state.text, small, from, tend, hb, scale, ink);
                 for &i in buttons {
                     if let Some(r) = l.page_buttons.get(i).copied().flatten() {
                         self.page_button(c, view, i, at(r), scale, p);
