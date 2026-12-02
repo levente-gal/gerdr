@@ -278,12 +278,19 @@ pub(super) fn archive(
             .map(|(i, _)| i)
             .collect(),
     }];
-    if state.rounds_open.contains(&round.n) {
-        let mut cards: Vec<&ReviewFinding> = round.findings.iter().collect();
-        cards.sort_by_key(|f| review_import::list_rank(f));
-        let multi = feature.many_repos();
-        sections.extend((cards.into_iter()).map(|f| PageSection::Finding(round_card(f, multi))));
-    }
+    // Folded, its findings stay on the page unseen: page search finds in
+    // them.
+    let open = state.rounds_open.contains(&round.n);
+    let mut cards: Vec<&ReviewFinding> = round.findings.iter().collect();
+    cards.sort_by_key(|f| review_import::list_rank(f));
+    let multi = feature.many_repos();
+    sections.extend((cards.into_iter()).map(|f| {
+        let card = PageSection::Finding(round_card(f, multi));
+        match open {
+            true => card,
+            false => PageSection::Folded(Box::new(card)),
+        }
+    }));
     sections
 }
 

@@ -860,6 +860,10 @@ fn count_bar(
 /// A part of a stage's page, under its title and what it says.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PageSection {
+    /// A section folded away under the row that shows it, as an earlier
+    /// review run's findings: not drawn, but page search finds in it, and
+    /// shows it when the match gone to is in it.
+    Folded(Box<PageSection>),
     /// A stage's agent: its logo and name, its dot, where it runs, and
     /// the last lines of its pane (empty until Inc 2 reads them).
     Agent {
@@ -4555,7 +4559,11 @@ fn page_stack(
     let mut beside = None;
     let sheet = |k: usize| matches!(page.sections.get(k), Some(PageSection::Finding(c)) if c.sheet.is_some());
     for (k, section) in page.sections.iter().enumerate() {
-        if matches!(section, PageSection::Doc { here: false, .. }) || beside == Some(k) {
+        let hidden = matches!(
+            section,
+            PageSection::Doc { here: false, .. } | PageSection::Folded(_)
+        );
+        if hidden || beside == Some(k) {
             continue;
         }
         // A sheet's rows go one under the other, a rule between them; a
@@ -4569,6 +4577,8 @@ fn page_stack(
             s.y += PAGE_GAP;
         }
         match section {
+            // Not drawn: skipped above.
+            PageSection::Folded(_) => {}
             PageSection::Doc { blocks, .. } => s.doc(blocks),
             PageSection::Toolbar { groups } => {
                 let row = s.put(row_button(), Piece::Caption(String::new()));

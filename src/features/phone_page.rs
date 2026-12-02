@@ -262,7 +262,8 @@ fn section_json(section: &chrome::PageSection) -> Option<Value> {
             "running": r.running,
             "changed": r.changed,
         }),
-        S::Toolbar { .. } => return None,
+        // Folded away on the desktop too, until its row shows it.
+        S::Toolbar { .. } | S::Folded(_) => return None,
         S::Lines { label, lines } => {
             json!({ "kind": "lines", "label": label, "lines": checks(lines) })
         }
