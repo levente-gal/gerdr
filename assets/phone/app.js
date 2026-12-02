@@ -713,7 +713,7 @@ async function pane(p, s, id) {
     sides: sideCard(id, d.sides),
     bar: `<div id="picker"></div><div id="asked"></div><div id="sides"></div><button type="button" id="suggest" hidden></button><div id="files" hidden></div><form id="say"><ul id="slash" hidden></ul>
       <button type="button" id="attach" class="icon" aria-label="Attach files"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11.5l-7.8 7.8a5 5 0 0 1-7.1-7.1l8.2-8.2a3.3 3.3 0 0 1 4.7 4.7l-8.2 8.2a1.7 1.7 0 0 1-2.4-2.4L15 6.9"/></svg></button><input type="file" id="attachFile" multiple hidden><textarea id="line" rows="1" enterkeyhint="enter" autocomplete="off" aria-label="Reply to the agent" placeholder="Reply to the agent"></textarea>
-      <button id="send" aria-label="Send"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M5.5 11.5L12 5l6.5 6.5"/></svg></button></form>${modes}
+      <button id="send" aria-label="Send"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="send-up" d="M12 19V5M5.5 11.5L12 5l6.5 6.5"/><path class="send-compact" d="M12 3v6M8.5 6L12 9l3.5-3M12 21v-6M8.5 18l3.5-3 3.5 3M5 12h14"/></svg></button></form>${modes}
       <div class="keys-line"><button type="button" class="quiet-chip" data-keys-toggle aria-expanded="${keysOpen()}" aria-controls="keys">Keys</button></div>
       <div class="keys" id="keys">${KEYS.map(([k, l, name]) => `<button data-key="${k}" aria-label="${name}">${l}</button>`).join("")}</div>` };
 }
@@ -1053,7 +1053,10 @@ async function render(fresh, force, keepBottom) {
     if (v.pane) {
       bar.dataset.compactFirst = v.compactFirst ? "1" : "";
       bar.dataset.held = v.held ? "1" : "";
-      document.getElementById("send")?.setAttribute("aria-label", v.compactFirst ? "Compact and send" : "Send");
+      // Past the limit Send looks it: the compact's arrows, in the warning's tone.
+      const send = document.getElementById("send");
+      send?.setAttribute("aria-label", v.compactFirst ? "Compact and send" : "Send");
+      send?.classList.toggle("compact-first", v.compactFirst);
       // A reply written here that couldn't go after the compact: back in the box.
       if (v.givenBack) {
         giveBack(v.givenBack);
