@@ -359,6 +359,11 @@ impl Gerdr {
                 // phone (taken by this read), and the limit Send compacts from.
                 let held = self.chats.after_compact.contains_key(&pane);
                 let given_back = self.chats.given_back.remove(&pane);
+                if given_back.is_some() {
+                    // Seen here: its note, if still held, has nothing to say.
+                    let tag = format!("given-back:{pane}");
+                    self.notices.held.retain(|(n, _)| n.tag != tag);
+                }
                 let compact_above = self.settings.chat.compact_above;
                 json!({
                     "ask": asked, "working": self.turn_took(&pane), "sides": sides,

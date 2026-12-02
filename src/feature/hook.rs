@@ -214,7 +214,12 @@ fn common_dir(dir: &Path) -> Result<PathBuf, String> {
         &["rev-parse", "--path-format=absolute", "--git-common-dir"],
         Reach::Read,
     )?;
-    Ok(PathBuf::from(out.trim()))
+    // Never relative: a guard file would land in gerdr's own folder.
+    let common = PathBuf::from(out.trim());
+    if !common.is_absolute() {
+        return Err(format!("git named no git folder for {}", shown(dir)));
+    }
+    Ok(common)
 }
 
 /// The guard file of `branch` of the repository `dir` is in.
