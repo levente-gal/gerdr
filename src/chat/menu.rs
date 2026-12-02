@@ -96,7 +96,7 @@ pub fn menu(rows: &[(String, Styled)]) -> Option<Menu> {
         }
     }
     if run.len() < 2 || !run.iter().any(|(_, row)| row.picked) {
-        return arrow_menu(rows, width);
+        return radio_menu(rows, width).or_else(|| arrow_menu(rows, width));
     }
     let ends: Vec<usize> = (run.iter().skip(1).map(|(at, _)| *at))
         .chain([rows.len()])
@@ -233,6 +233,106 @@ fn arrow_menu(rows: &[(String, Styled)], width: usize) -> Option<Menu> {
             arrows: true,
             ..Menu::default()
         })
+    })
+}
+
+// shortcut: the looks are as Grok 2.0.7 drew them (probed 2026-12-02);
+// recheck when `check_screens` says Grok updated.
+/// A menu of radio buttons in a "┃" gutter, as Grok draws its questions
+/// ("1 (○) Red", "z (○) Type your answer here") and its approvals
+/// ("2 (●) Yes, proceed", "  (○) Yes, and don't ask again"). A digit
+/// picks and sends its choice; the letter's row is the user's own answer,
+/// which a paste fills. An approval's arrow (●) moves with Up and Down,
+/// and its unnumbered rows are reached only so (`Menu::arrows`).
+fn radio_menu(rows: &[(String, Styled)], width: usize) -> Option<Menu> {
+    let end = rows.iter().rposition(|(t, _)| radio(t).is_some())? + 1;
+    let first = (0..end)
+        .rev()
+        .take_while(|&i| radio(&rows[i].0).is_some())
+        .last()?;
+    if end - first < 2 {
+        return None;
+    }
+    let read: Vec<Radio> = rows[first..end]
+        .iter()
+        .filter_map(|(t, _)| radio(t))
+        .collect();
+    let mut spare = read.iter().filter_map(|r| r.n).max().unwrap_or(0);
+    let choices: Vec<Choice> = (read.into_iter())
+        .map(|r| Choice {
+            n: r.n.unwrap_or_else(|| {
+                spare = spare.saturating_add(1);
+                spare
+            }),
+            label: r.label,
+            detail: String::new(),
+            picked: r.picked,
+            checked: None,
+            kind: if r.free {
+                ChoiceKind::Free
+            } else {
+                ChoiceKind::Pick
+            },
+        })
+        .collect();
+    let in_gutter = |t: &str| t.trim_start().starts_with(GUTTER);
+    let ask = match in_gutter(&rows[first].0) {
+        true => {
+            let mut top = first;
+            while top > 0 && first - top < ASK_ROWS && in_gutter(&rows[top - 1].0) {
+                top -= 1;
+            }
+            let above = rows[top..first].iter();
+            joined(above.map(|(t, s)| (t.as_str(), bold(t, s))), width)
+        }
+        false => asked(rows, first, width).0,
+    };
+    Some(Menu {
+        ask,
+        arrows: choices.iter().any(|c| c.picked),
+        choices,
+        ..Menu::default()
+    })
+}
+
+/// The bar down the left of Grok's menus.
+const GUTTER: char = '┃';
+
+/// A radio button's row.
+struct Radio {
+    /// The digit that picks it; none for a letter's row or a row of none.
+    n: Option<u8>,
+    label: String,
+    /// Its button is on (●): the menu's arrow is on it.
+    picked: bool,
+    /// A letter picks it: it is the user's own answer.
+    free: bool,
+}
+
+fn radio(text: &str) -> Option<Radio> {
+    let rest = text.trim_start_matches(is_edge);
+    let (key, rest) = match rest.split_once(' ') {
+        Some((key, after))
+            if !rest.starts_with('(')
+                && key.chars().count() <= 2
+                && key.chars().all(|c| c.is_ascii_alphanumeric()) =>
+        {
+            (Some(key), after.trim_start())
+        }
+        _ => (None, rest),
+    };
+    let (picked, label) = match (rest.strip_prefix("(●)"), rest.strip_prefix("(○)")) {
+        (Some(after), _) => (true, after),
+        (None, Some(after)) => (false, after),
+        (None, None) => return None,
+    };
+    // Its own answer's row, being typed: "z (●) ❯ Mango".
+    let label = trimmed(label).trim_start_matches(ARROWS).trim();
+    Some(Radio {
+        n: key.and_then(|k| k.parse().ok()),
+        label: label.to_owned(),
+        picked,
+        free: key.is_some_and(|k| k.chars().all(|c| c.is_ascii_alphabetic())),
     })
 }
 
@@ -737,5 +837,85 @@ mod tests {
             menu(&parse_ansi("  → Add a follow-up\n  Composer 2.5 · 11%\n")),
             None
         );
+    }
+
+    /// What Grok 2.0.7's screen showed (probed 2026-12-02).
+    fn grok(rows: &[&str], footer: &str) -> Vec<(String, Styled)> {
+        let text: String = rows.iter().map(|r| format!("  ┃  {r}\n")).collect();
+        parse_ansi(&format!(
+            "   ◆ Waiting for answers: 2 questions…   9.0s ⇣26.0k [stop]\n\n{text}\n  {footer}\n"
+        ))
+    }
+
+    #[test]
+    fn groks_questions_are_picked_by_digit_its_letter_row_is_typed() {
+        let rows = grok(
+            &[
+                "",
+                "What is your favourite colour?",
+                "",
+                "1 (○) Red",
+                "2 (○) Blue",
+                "z (○) Type your answer here",
+                "",
+                "[1/2] ↑/↓ navigate · ←/→ question · y copy    Enter:select",
+            ],
+            "Tab:next answer  │  Esc:scrollback  │  Shift+x:dismiss",
+        );
+        let m = menu(&rows).expect("a menu");
+        assert!(!m.arrows);
+        assert_eq!(
+            m.ask,
+            [("What is your favourite colour?".to_owned(), false)]
+        );
+        let got: Vec<(u8, &str, ChoiceKind)> = (m.choices.iter())
+            .map(|c| (c.n, c.label.as_str(), c.kind))
+            .collect();
+        use ChoiceKind::*;
+        assert_eq!(
+            got,
+            [
+                (1, "Red", Pick),
+                (2, "Blue", Pick),
+                (3, "Type your answer here", Free)
+            ]
+        );
+    }
+
+    #[test]
+    fn groks_approval_moves_its_button_and_keeps_its_unnumbered_row() {
+        let rows = grok(
+            &[
+                "›  Push commit to origin main",
+                "│ git push origin HEAD",
+                "e edit pattern",
+                "",
+                "1 (○) Always allow: git push origin HEAD",
+                "3 (●) Yes, proceed",
+                "4 (○) No, reject (type to add feedback)",
+                "5 (○) Never allow: git push",
+                "  (○) Yes, and don't ask again for anything (always-approve mode)",
+            ],
+            "1/5:select  │  Tab:next option  │  Ctrl+c:cancel",
+        );
+        let m = menu(&rows).expect("a menu");
+        assert!(m.arrows);
+        let got: Vec<(u8, &str, bool)> = (m.choices.iter())
+            .map(|c| (c.n, c.label.as_str(), c.picked))
+            .collect();
+        assert_eq!(got[1], (3, "Yes, proceed", true));
+        assert_eq!(
+            got[4],
+            (
+                6,
+                "Yes, and don't ask again for anything (always-approve mode)",
+                false
+            )
+        );
+        assert!(m.ask.iter().any(|(a, _)| a == "git push origin HEAD"));
+        assert_eq!(keys_to(&m, 1), Some(vec!["Up", "Enter"]));
+        assert_eq!(keys_to(&m, 6), Some(vec!["Down", "Down", "Down", "Enter"]));
+        // One row of a button is no menu.
+        assert_eq!(menu(&parse_ansi("  2 (●) Yes, proceed\n")), None);
     }
 }
