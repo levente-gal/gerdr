@@ -126,12 +126,11 @@ pub enum Then {
     /// Ship this project's feature as its Ship check said (see
     /// `Gerdr::ship_feature`).
     ShipFeature { project: String, slug: String },
-    /// File a shipped feature's retro's proposals as issues for the team.
-    FileRetro { project: String, slug: String },
+    /// File a shipped feature's retro's or a project run's proposals as
+    /// issues for the team.
+    FileProposals(crate::feature::filing::Origin),
     /// Make a shipped feature's retro one new feature.
     RetroFeature { project: String, slug: String },
-    /// File a project run's proposals as issues for the team.
-    FileRun(u64),
     /// Make a project run's proposals one new feature.
     RunFeature(u64),
     /// Start a project run of this kind without the skills it names.
@@ -277,9 +276,8 @@ impl Then {
                 | Then::ChangeProjectId(..)
                 | Then::ImportProfile(..)
                 | Then::ShipFeature { .. }
-                | Then::FileRetro { .. }
+                | Then::FileProposals(_)
                 | Then::RetroFeature { .. }
-                | Then::FileRun(_)
                 | Then::RunFeature(_)
                 | Then::StartRun(_)
                 | Then::StartRetro { .. }
@@ -937,9 +935,8 @@ impl Gerdr {
                 self.remove_repos(&project, &slug, &keys, how)
             }
             Then::ShipFeature { project, slug } => self.ship_feature(&project, &slug, None),
-            Then::FileRetro { project, slug } => self.file_retro(&project, &slug),
+            Then::FileProposals(origin) => self.file_proposals(origin),
             Then::RetroFeature { project, slug } => self.retro_feature(&project, &slug),
-            Then::FileRun(id) => self.file_run(id),
             Then::RunFeature(id) => self.run_feature(id),
             Then::StartRun(kind) => self.start_run_without_skills(kind),
             Then::StartRetro { project, slug } => self.start_retro(&project, &slug, None),

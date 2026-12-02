@@ -4,8 +4,9 @@
 //! what repeats in them. Like a feature's retro, it writes proposals
 //! (`feature::proposals`), reviewed in a file's tab (`DocFile::Proposal`):
 //! approved, a team files them as issues, with an umbrella issue saying
-//! what the run read, which is also where the next run starts from; or they
-//! become one feature.
+//! what the run read, which is also where the next run starts from; or each
+//! becomes a feature. Approving, filing and sending back are shared with a
+//! feature's retro (`gerdr_filing`).
 //!
 //! The architecture review looks over the whole codebase instead, for the
 //! modules a deeper one would make simpler, and ends the same way. It falls
@@ -23,8 +24,9 @@ use serde::{Deserialize, Serialize};
 use super::*;
 use crate::git::runner::{self, Reach};
 use crate::{
+    feature::filing::{Filing, Origin},
     feature::proposals::{self, Proposal},
-    inbox::tracker::{ARCHITECTURE_LABEL, Conn, Filed, RETRO_LABEL},
+    inbox::tracker::{ARCHITECTURE_LABEL, Conn, RETRO_LABEL},
 };
 
 /// The proposals, in a run's folder.
@@ -32,7 +34,7 @@ pub(crate) const FILE: &str = "proposals.md";
 /// Their review comments.
 const COMMENTS: &str = "proposals-comments.json";
 /// The comments they were last sent back with, for its agent.
-const SENT: &str = "proposals-sent.md";
+pub(super) const SENT: &str = "proposals-sent.md";
 const RUN: &str = "run.json";
 /// How many records the first retro across features reads, and the most
 /// any reads.
@@ -146,24 +148,30 @@ impl Run {
         self.umbrella.is_some() || self.made.is_some()
     }
 
-    /// No more of its proposals can be made features: done, or some
-    /// filed already.
-    pub fn locked(&self) -> bool {
-        self.done() || !self.filed.is_empty()
+    /// What became of its proposals so far.
+    pub fn filing(&self) -> Filing {
+        Filing {
+            filed: self.filed.clone(),
+            umbrella: self.umbrella.clone(),
+            made: self.features_made.clone(),
+            made_all: self.made.clone(),
+        }
     }
 
-    /// Its proposals can't be written again: locked, or some made
-    /// features already.
-    pub fn kept(&self) -> bool {
-        self.locked() || !self.features_made.is_empty()
+    /// Keep `filing` as what became of its proposals.
+    pub fn keep_filing(&mut self, filing: &Filing) {
+        self.filed = filing.filed.clone();
+        self.umbrella = filing.umbrella.clone();
+        self.features_made = filing.made.clone();
+        self.made = filing.made_all.clone();
     }
 
-    /// Of `found` its proposals, those not made features, with their
-    /// place among them all.
-    pub fn open(&self, found: Vec<Proposal>) -> Vec<(usize, Proposal)> {
-        (found.into_iter().enumerate())
-            .filter(|(n, _)| !self.features_made.contains_key(n))
-            .collect()
+    /// Its origin, for the steps of filing.
+    pub fn origin(&self) -> Origin {
+        Origin::Run {
+            kind: self.kind,
+            id: self.id,
+        }
     }
 
     /// What it is, as titles say it.
@@ -208,7 +216,7 @@ pub(crate) fn load(id: u64) -> Option<Run> {
     serde_json::from_str(&text).ok()
 }
 
-fn save(run: &Run) -> Result<(), String> {
+pub(super) fn save(run: &Run) -> Result<(), String> {
     let path = dir(run.id).join(RUN);
     let json = serde_json::to_vec_pretty(run).map_err(|e| e.to_string())?;
     (path.parent().map_or(Ok(()), std::fs::create_dir_all))
@@ -271,7 +279,7 @@ fn made_list(run: &Run) -> String {
 
 /// Why run `id`'s proposals can't be edited now. None: they can.
 pub(crate) fn locked(id: u64) -> Option<&'static str> {
-    load(id).filter(Run::kept).map(|_| MADE)
+    load(id).filter(|r| r.filing().kept()).map(|_| MADE)
 }
 
 /// The home's changed files, as `git status --porcelain` lists them.
@@ -521,7 +529,7 @@ fn waiting(project: &str, kind: RunKind) -> Option<Run> {
 
 /// The umbrella issue of `run`, `filed` its proposals' issues (key,
 /// title): its title and body.
-fn umbrella(run: &Run, filed: &[(String, String)]) -> (String, String) {
+pub(super) fn umbrella(run: &Run, filed: &[(String, String)]) -> (String, String) {
     let days = (run.id / 86_400) as i64;
     let (y, m, d) = crate::ai_work::locate::civil(days);
     let title = format!("{} {y}-{m:02}-{d:02}", run.what());
@@ -634,7 +642,7 @@ impl Gerdr {
     /// Start an agent for `run` on the project's AI review agent CLI, in a
     /// tab of the project's workspace on its home, else its first;
     /// `sent`: the comments its proposals were sent back with.
-    fn start_run_agent(&mut self, mut run: Run, sent: Option<PathBuf>) {
+    pub(super) fn start_run_agent(&mut self, mut run: Run, sent: Option<PathBuf>) {
         if self.project.as_deref() != Some(run.project.as_str()) {
             let name = (self.projects.project(&run.project)).map_or(&run.project, |p| &p.name);
             return self.show_warning(format!(
@@ -784,204 +792,27 @@ impl Gerdr {
         self.refresh_pointer_focus();
     }
 
-    /// Approve run `id`'s proposals: a team's are filed as issues, or made
-    /// one of them made a feature, as the user picks; else one is.
-    pub(crate) fn approve_run(&mut self, id: u64) {
-        let Some(run) = load(id) else {
-            return self.show_warning("That run is gone".into());
-        };
-        if run.done() {
-            return self.show_warning(MADE.into());
-        }
-        // Some filed before one failed, or the umbrella did: the rest are.
-        if !run.filed.is_empty() {
-            return self.file_run(id);
-        }
-        let Some(found) = self.run_proposals(id) else {
-            return;
-        };
-        let found = run.open(found);
-        let team = match crate::projects::team::read(&run.home) {
-            Ok(team) => team,
-            Err(why) => return self.show_warning(why),
-        };
-        let Some(team) = team else {
-            return self.run_feature(id);
-        };
-        let n = found.len();
-        // Nothing proposed: its umbrella alone says what it read, so the
-        // next run starts after it.
-        if n == 0 {
-            return self.ask_or(
-                format!("File the {} umbrella issue?", run.what().to_lowercase()),
-                match run.kind {
-                    RunKind::Retro => {
-                        "Its agent proposes nothing. The umbrella issue says what \
-                                       the run read, so the next one starts after it."
-                    }
-                    RunKind::Architecture => {
-                        "Its agent proposes nothing. The next review falls \
-                                              due counted from the umbrella issue."
-                    }
-                }
-                .to_owned(),
-                None,
-                "File umbrella",
-                crate::ui::confirm::Then::FileRun(id),
-            );
-        }
-        let issues = proposals::issues(n);
-        self.ask_or(
-            format!("File {issues} for the team?"),
-            format!(
-                "Each proposal becomes an issue labelled {}, for any teammate to start, with an \
-                 umbrella issue saying what the run read. Make feature makes one of them a feature \
-                 here instead.",
-                team.ready_label
-            ),
-            Some(("Make feature", crate::ui::confirm::Then::RunFeature(id))),
-            "File issues",
-            crate::ui::confirm::Then::FileRun(id),
-        );
-    }
-
     /// Run `id`'s proposals, or `None`, said why.
-    fn run_proposals(&mut self, id: u64) -> Option<Vec<Proposal>> {
-        let Ok(text) = std::fs::read_to_string(path(id)) else {
-            self.show_warning("Its agent hasn't written the proposals yet".into());
+    fn run_proposals(&mut self, id: u64) -> Option<(Run, Vec<Proposal>)> {
+        let Some(run) = load(id) else {
+            self.show_warning("That run is gone".into());
             return None;
         };
-        if text.trim() == proposals::NONE {
-            return Some(Vec::new());
-        }
-        match proposals::parse(&text) {
-            Ok(found) => Some(found),
-            Err(lacks) => {
-                let lacks = lacks.join(", ");
-                self.show_warning(format!("The proposals aren't whole yet: {lacks}"));
-                None
-            }
-        }
-    }
-
-    /// File run `id`'s proposals for the team, those not filed yet, then
-    /// its umbrella issue, assigned to me, off the thread.
-    pub(crate) fn file_run(&mut self, id: u64) {
-        let Some(run) = load(id) else {
-            return self.show_warning("That run is gone".into());
-        };
-        if run.done() {
-            return self.show_warning(MADE.into());
-        }
-        let Some(found) = self.run_proposals(id) else {
-            return;
-        };
-        let found: Vec<Proposal> = run.open(found).into_iter().map(|(_, p)| p).collect();
-        let rest = found.len().saturating_sub(run.filed.len());
-        let linear = self.inbox.linear.clone();
-        let what = match rest {
-            0 => "its umbrella issue".to_owned(),
-            n => proposals::issues(n),
-        };
-        self.toast(
-            format!("Filing {what} for the team\u{2026}"),
-            crate::ui::toast::Level::Info,
-        );
-        self.feature_work(None, move |_| {
-            let footer = format!(
-                "From gerdr's {} (run {}).",
-                run.what().to_lowercase(),
-                run.id
-            );
-            let before = run.filed.len().min(found.len());
-            let (filed, mut failed) =
-                super::retro::file_proposals(&run.home, linear.as_ref(), &found[before..], &footer);
-            let mut umbrella_key = None;
-            if failed.is_none() {
-                let keys = (run.filed.iter().cloned()).chain(filed.iter().map(|f| f.key.clone()));
-                let titled: Vec<(String, String)> =
-                    keys.zip(found.iter().map(|p| p.title.clone())).collect();
-                let (title, body) = umbrella(&run, &titled);
-                match crate::projects::team::read(&run.home) {
-                    Ok(Some(team)) => {
-                        let conn = Conn {
-                            tracker: &team.tracker,
-                            root: &run.home,
-                            linear: linear.as_ref(),
-                        };
-                        match conn.file(&title, &body, &[run.kind.label()], true) {
-                            Ok(u) => umbrella_key = Some(u.key),
-                            Err(why) => failed = Some(format!("the umbrella issue: {why}")),
-                        }
-                    }
-                    Ok(None) => failed = Some("the project has no team settings".into()),
-                    Err(why) => failed = Some(why),
-                }
-            }
-            Done::RunFiled {
-                id,
-                filed,
-                umbrella: umbrella_key,
-                failed,
-            }
-        });
-    }
-
-    /// Run `id`'s proposals were filed, all or up to the one that failed:
-    /// kept after those filed before, so asked again only the rest are.
-    pub(super) fn run_filed(
-        &mut self,
-        id: u64,
-        filed: Vec<Filed>,
-        umbrella: Option<String>,
-        failed: Option<String>,
-    ) {
-        let keys: Vec<String> = filed.iter().map(|f| f.key.clone()).collect();
-        let Some(mut run) = load(id) else {
-            return;
-        };
-        run.filed.extend(keys.iter().cloned());
-        run.umbrella = umbrella.clone();
-        if let Err(why) = save(&run) {
-            self.show_error(why);
-        }
-        // The review just filed isn't due any more.
-        if run.umbrella.is_some() && run.kind == RunKind::Architecture {
-            self.inbox.issues.last.due = None;
-        }
-        match failed {
-            None => {
-                self.doc_done(&run.project, "", DocFile::Proposal(id));
-                let under = umbrella.map_or(String::new(), |u| format!(" under {u}"));
-                let text = match run.filed.is_empty() {
-                    true => format!("Filed the umbrella issue{under}: nothing was proposed"),
-                    false => format!("Filed {}{under} for the team", run.filed.join(", ")),
-                };
-                self.toast(text, crate::ui::toast::Level::Success);
-            }
-            Some(why) if run.filed.is_empty() => {
-                self.show_warning(format!("Couldn't file the proposals: {why}"))
-            }
-            Some(why) => self.show_warning(format!(
-                "Filed {}, then couldn't file the rest: {why}. Approve files the rest",
-                run.filed.join(", ")
-            )),
-        }
+        let found = self.proposals_read(&run.origin(), &path(id))?;
+        Some((run, found))
     }
 
     /// Make one of run `id`'s proposals a feature: picked from a menu when
     /// it has more than one.
     pub(crate) fn run_feature(&mut self, id: u64) {
-        let Some(run) = load(id) else {
-            return self.show_warning("That run is gone".into());
-        };
-        if run.locked() {
-            return self.show_warning(MADE.into());
-        }
-        let Some(found) = self.run_proposals(id) else {
+        let Some((run, found)) = self.run_proposals(id) else {
             return;
         };
-        let found = run.open(found);
+        let filing = run.filing();
+        if filing.locked() {
+            return self.show_warning(MADE.into());
+        }
+        let found = filing.open(found);
         if let [(n, _)] = found[..] {
             return self.run_proposal_feature(id, n);
         }
@@ -1005,15 +836,12 @@ impl Gerdr {
     /// Make proposal `n` of run `id` a feature: the new feature dialog
     /// opens seeded with it as its brief.
     pub(crate) fn run_proposal_feature(&mut self, id: u64, n: usize) {
-        let Some(run) = load(id) else {
-            return self.show_warning("That run is gone".into());
-        };
-        if run.locked() {
-            return self.show_warning(MADE.into());
-        }
-        let Some(found) = self.run_proposals(id) else {
+        let Some((run, found)) = self.run_proposals(id) else {
             return;
         };
+        if run.filing().locked() {
+            return self.show_warning(MADE.into());
+        }
         let Some(one) = found.get(n).filter(|_| !run.features_made.contains_key(&n)) else {
             return self.show_warning("That proposal is gone or a feature already".into());
         };
@@ -1033,56 +861,17 @@ impl Gerdr {
         let Some(mut run) = load(id) else {
             return;
         };
-        run.features_made.insert(n, slug.to_owned());
         // Proposals it can't read now stay open: Approve says why.
-        let none_left = (std::fs::read_to_string(path(id)).ok())
-            .and_then(|text| proposals::parse(&text).ok())
-            .is_some_and(|found| run.open(found).is_empty());
-        if none_left {
-            run.made = Some(made_list(&run));
-        }
+        let found =
+            (std::fs::read_to_string(path(id)).ok()).and_then(|text| proposals::parse(&text).ok());
+        let mut filing = run.filing();
+        filing.made_one(n, slug, found);
+        run.keep_filing(&filing);
         if let Err(why) = save(&run) {
             self.show_error(why);
         }
         if run.done() {
             self.doc_done(&run.project, "", DocFile::Proposal(id));
-        }
-    }
-
-    /// Send run `id`'s proposals back with `comments` (Markdown), kept in
-    /// its folder: pasted into its agent while that still runs, else a new
-    /// agent writes them again.
-    pub(crate) fn send_back_run(&mut self, id: u64, comments: String) {
-        let Some(run) = load(id) else {
-            return self.show_warning("That run is gone".into());
-        };
-        if run.kept() {
-            return self.show_warning(MADE.into());
-        }
-        let sent = dir(id).join(SENT);
-        if let Err(err) = std::fs::write(&sent, comments) {
-            return self.show_error(format!("Couldn't keep the comments: {err}"));
-        }
-        let told = run.pane.clone().and_then(|pane| {
-            let values = [
-                ("artifact.path", path(id).display().to_string()),
-                ("comments.path", sent.display().to_string()),
-            ];
-            let values = values.into_iter().map(|(k, v)| (k.to_owned(), v)).collect();
-            let line = crate::features::prompts::render_builtin("send-back", &values).ok()?;
-            let what = run.what();
-            let then = crate::chat::LineFor::Said {
-                log: None,
-                done: format!("{what} sent back"),
-                failed: format!("{what} couldn't be sent back"),
-                success: Some(format!("Sent the {} back", what.to_lowercase())),
-                doc: Some(DocFile::Proposal(id)),
-            };
-            self.tell_own_agent(&pane, line.trim(), then).ok()
-        });
-        if told.is_none() {
-            self.doc_done(&run.project, "", DocFile::Proposal(id));
-            self.start_run_agent(run, Some(sent));
         }
     }
 }
@@ -1132,13 +921,13 @@ mod tests {
             none.contains("- csv\n\nIssues:\n- none: it proposed nothing\n"),
             "{none}"
         );
-        assert!(!run.done() && !run.locked());
+        assert!(!run.done() && !run.filing().locked());
         // Filed in part, it waits for the rest, its proposals kept as they are.
         let part = Run {
             filed: vec!["#20".into()],
             ..run.clone()
         };
-        assert!(!part.done() && part.locked());
+        assert!(!part.done() && part.filing().locked());
         let all = Run {
             umbrella: Some("#22".into()),
             ..part
@@ -1168,11 +957,13 @@ mod tests {
         )
         .unwrap();
         run.features_made.insert(1, "merge-readers".into());
-        let open = run.open(vec![proposal("A"), proposal("B"), proposal("C")]);
+        let open = run
+            .filing()
+            .open(vec![proposal("A"), proposal("B"), proposal("C")]);
         let left: Vec<(usize, &str)> = open.iter().map(|(n, p)| (*n, &*p.title)).collect();
         assert_eq!(left, [(0, "A"), (2, "C")]);
         // The rest can still be made features or filed, but not written again.
-        assert!(!run.done() && !run.locked() && run.kept());
+        assert!(!run.done() && !run.filing().locked() && run.filing().kept());
         assert!(stands(Some(run.clone())).starts_with("made into feature merge-readers so far"));
         let (_, body) = umbrella(&run, &[("#30".into(), "A".into())]);
         assert!(body.contains("- #30 A\n"), "{body}");

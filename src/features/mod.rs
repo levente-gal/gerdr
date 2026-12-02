@@ -81,6 +81,7 @@ mod cards;
 mod dialog;
 mod from_issue;
 pub(crate) mod gerdr_dialog;
+mod gerdr_filing;
 mod gerdr_panel;
 mod gerdr_ship;
 mod gerdr_state;
@@ -445,21 +446,12 @@ pub(crate) enum Done {
     RunReady {
         result: Result<project_run::Run, String>,
     },
-    /// A project run's proposals were filed, then its umbrella issue, up to
-    /// what failed, if anything did.
-    RunFiled {
-        id: u64,
-        filed: Vec<crate::inbox::tracker::Filed>,
-        umbrella: Option<String>,
-        failed: Option<String>,
-    },
-    /// A retro's proposals were filed as issues, up to the one that
-    /// failed, if one did (see `retro::file_proposals`).
-    RetroFiled {
-        project: String,
-        slug: String,
-        filed: Vec<crate::inbox::tracker::Filed>,
-        failed: Option<String>,
+    /// A retro's or a project run's proposals were filed as issues, then a
+    /// run's umbrella issue, up to what failed, if anything did (see
+    /// `feature::filing`).
+    ProposalsFiled {
+        origin: crate::feature::filing::Origin,
+        went: crate::feature::filing::Went,
     },
     /// An issue's text was read and, on the team's tracker, the issue
     /// taken, to start a feature from (see `from_issue`); or not.
