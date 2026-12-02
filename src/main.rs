@@ -165,10 +165,6 @@ const PARK_AFTER: Duration = Duration::from_secs(60);
 /// How long a parked terminal's window has to close: one going later went
 /// for another reason, and closes its leaf as any would.
 const PARK_CLOSE: Duration = Duration::from_secs(5);
-/// How long a pane's shell must stay idle (or the pane gone) before the
-/// command it ran is forgotten: panes dying while the machine shuts down
-/// mustn't count.
-const FORGET_IDLE: Duration = Duration::from_secs(10);
 /// How long the tab layouts must differ from what was saved of them before
 /// they are saved again: windows closing as the machine shuts down mustn't
 /// count.
@@ -1005,86 +1001,6 @@ fn find_pane_record<'a>(
             .iter()
             .find(|r| r.tab == tab && r.index == index && !live.contains(r.pane_id.as_str()))
     })
-}
-
-/// What a round of herdr's reports changes in a pane's saved command.
-#[derive(Clone, Debug, PartialEq)]
-enum Note {
-    /// Nothing.
-    Keep,
-    /// This, if it has none.
-    Fill(projects::Captured),
-    /// This instead.
-    Set(projects::Captured),
-    /// It runs nothing worth running again.
-    Clear,
-}
-
-/// What `foreground` (`None`: herdr couldn't tell) changes in a pane's
-/// saved command, given the process `leader` that led its foreground when
-/// it was last noted, and whether its shell has been idle long enough to
-/// forget its command (`idle_long`); and the leader to remember now.
-/// A command is noted once per process: some rewrite their command line
-/// once running (setproctitle). One that can't be read back then keeps
-/// what was noted, as it may be the same program run again; one never run
-/// again (see `projects::DENY`) is another program, and clears it.
-fn leader_note(
-    foreground: Option<projects::Foreground>,
-    leader: Option<i32>,
-    idle_long: bool,
-) -> (Note, Option<i32>) {
-    use projects::Foreground::{Busy, Idle, Untracked};
-    match foreground {
-        None => (Note::Keep, leader),
-        Some(Idle) if idle_long => (Note::Clear, None),
-        Some(Idle) => (Note::Keep, None),
-        Some(Busy { pid, captured }) if leader == Some(pid) => (Note::Fill(captured), leader),
-        Some(Busy { pid, captured }) => (Note::Set(captured), Some(pid)),
-        Some(Untracked { pid, .. }) if leader == Some(pid) => (Note::Keep, leader),
-        Some(Untracked { pid, denied: true }) => (Note::Clear, Some(pid)),
-        Some(Untracked { pid, denied: false }) => (Note::Keep, Some(pid)),
-    }
-}
-
-/// Bring the record of herdr pane `pane_id` (tab `tab`, pane `index` in it)
-/// up to date with what runs in it, as `note` says. Returns whether it
-/// changed.
-fn note_pane(
-    records: &mut Vec<PaneRecord>,
-    pane_id: &str,
-    (tab, index): (usize, usize),
-    note: Note,
-) -> bool {
-    let existing = records.iter_mut().find(|r| r.pane_id == pane_id);
-    let record = match (existing, &note) {
-        (Some(record), _) => record,
-        (None, Note::Fill(_) | Note::Set(_)) => {
-            records.push(PaneRecord {
-                pane_id: pane_id.to_owned(),
-                ..Default::default()
-            });
-            records.last_mut().expect("just pushed")
-        }
-        (None, Note::Keep | Note::Clear) => return false,
-    };
-    let before = record.clone();
-    record.tab = tab;
-    record.index = index;
-    match note {
-        Note::Fill(_) if record.command.is_some() => {}
-        Note::Fill(captured) | Note::Set(captured) => {
-            record.command = Some(captured.command);
-            record.cwd = captured.cwd;
-            record.env = captured.env;
-        }
-        Note::Clear => {
-            record.command = None;
-            record.cwd = None;
-            record.env.clear();
-        }
-        Note::Keep => {}
-    }
-    *record != before
 }
 
 /// Whether process group `group` still has processes.
@@ -2171,24 +2087,17 @@ impl Gerdr {
             panes::herdr::Start::Attached => !workspaces.is_empty(),
             panes::herdr::Start::Restored => workspaces.len() >= saved,
         };
-        if complete
-            && let Some(project) = self
-                .project
-                .clone()
-                .and_then(|id| self.projects.project_mut(&id))
+        let herdr_ids: Vec<&str> = workspaces
+            .iter()
+            .map(|ws| ws.workspace_id.as_str())
+            .collect();
+        if let Some(project) = self
+            .project
+            .clone()
+            .and_then(|id| self.projects.project_mut(&id))
+            && projects::records::started(project, &herdr_ids, complete)
         {
-            let mut changed = false;
-            for record in &mut project.workspaces {
-                if let Some(id) = &record.herdr_id
-                    && workspaces.iter().all(|ws| ws.workspace_id != *id)
-                {
-                    record.herdr_id = None;
-                    changed = true;
-                }
-            }
-            if changed {
-                self.projects.save();
-            }
+            self.projects.save();
         }
         if complete
             && let Some(id) = self.project.clone()
@@ -2209,17 +2118,11 @@ impl Gerdr {
         self.restore_saved(false);
         if start == panes::herdr::Start::Restored {
             self.session.restored_at = Some(Instant::now());
-            self.session.replay_pending = self
+            let project = self
                 .project
                 .as_deref()
-                .and_then(|id| self.projects.project(id))
-                .map_or_else(HashSet::new, |p| {
-                    p.workspaces
-                        .iter()
-                        .filter_map(|r| r.herdr_id.clone())
-                        .filter(|id| workspaces.iter().all(|ws| ws.workspace_id != *id))
-                        .collect()
-                });
+                .and_then(|id| self.projects.project(id));
+            self.session.records.restored(project, &workspaces);
             self.replay(&workspaces);
         }
         self.refresh_agents();
@@ -2261,7 +2164,7 @@ impl Gerdr {
                     state.session.tabs.clear();
                     state.services_server_gone();
                     // Closed as it went down: they come back with it.
-                    state.session.closed_workspaces.clear();
+                    state.session.records.server_gone();
                     // This source is the last one and removes itself.
                     state.session.sources.pop();
                     for token in std::mem::take(&mut state.session.sources) {
@@ -2394,10 +2297,7 @@ impl Gerdr {
             }
             // Forgotten if it stays closed (see `capture_commands`).
             panes::herdr::Event::WorkspaceClosed { workspace_id } => {
-                self.session
-                    .closed_workspaces
-                    .entry(workspace_id)
-                    .or_insert_with(Instant::now);
+                self.session.records.closed(workspace_id, Instant::now());
             }
             panes::herdr::Event::WorkspaceRenamed {
                 workspace_id,
@@ -2435,7 +2335,7 @@ impl Gerdr {
             .filter_map(|id| herdr.workspace_get(id).ok())
             .collect();
         for ws in &workspaces {
-            self.session.replay_pending.remove(&ws.workspace_id);
+            self.session.records.replayed(&ws.workspace_id);
         }
         if !workspaces.is_empty() {
             self.replay(&workspaces);
@@ -2493,12 +2393,10 @@ impl Gerdr {
     }
 
     /// Remember what runs in each pane of the shown project, to run it again
-    /// after a server restart, and the layout of its tabs. A command is
-    /// forgotten once its shell has been idle (or its pane gone) for
-    /// `FORGET_IDLE`, a workspace once it has been closed that long. A round
-    /// with no tabs at all says nothing: the server may be on its way down.
-    /// Nothing is forgotten while the server is being restored, and the
-    /// workspaces it brings back late have their commands run again.
+    /// after a server restart or from its bar; what is forgotten when is
+    /// `projects::records`' to say. A round with no tabs at all says
+    /// nothing: the server may be on its way down. The workspaces a
+    /// restarted server brings back late have their commands run again.
     fn capture_commands(&mut self) {
         if self.session.tabs.is_empty() {
             return;
@@ -2506,18 +2404,12 @@ impl Gerdr {
         let Some(project) = self.project.clone() else {
             return;
         };
-        let restoring = self.session.restoring();
-        if !restoring {
-            self.session.replay_pending.clear();
-        }
         let now = Instant::now();
-        let mut changed = false;
         let mut live: HashSet<&str> = HashSet::new();
-        let mut seen_workspaces: HashSet<&str> = HashSet::new();
+        let mut foregrounds = HashMap::new();
         for detail in self.session.tabs.values() {
-            for (index, pane) in detail.panes.iter().enumerate() {
+            for pane in &detail.panes {
                 live.insert(&pane.pane_id);
-                seen_workspaces.insert(&pane.workspace_id);
                 // Without an answer about the process, nothing is known.
                 let foreground = pane
                     .process
@@ -2530,125 +2422,34 @@ impl Gerdr {
                     pane.cwd.as_deref(),
                     now,
                 );
-                let idle_long = match foreground {
-                    Some(projects::Foreground::Idle) => {
-                        let since = self
-                            .session
-                            .idle_since
-                            .entry(pane.pane_id.clone())
-                            .or_insert(now);
-                        now - *since >= FORGET_IDLE && !restoring
-                    }
-                    _ => {
-                        self.session.idle_since.remove(&pane.pane_id);
-                        false
-                    }
-                };
-                let leader = self.session.pane_leaders.get(&pane.pane_id).copied();
-                let (mut note, leader) = leader_note(foreground, leader, idle_long);
-                match leader {
-                    Some(pid) => self.session.pane_leaders.insert(pane.pane_id.clone(), pid),
-                    None => self.session.pane_leaders.remove(&pane.pane_id),
-                };
-                if restoring && note == Note::Clear {
-                    note = Note::Keep;
-                }
-                if let Some(record) = self.projects.herdr_record_mut(&project, &pane.workspace_id) {
-                    let place = (detail.index, index);
-                    changed |= note_pane(&mut record.panes, &pane.pane_id, place, note);
+                if let Some(foreground) = foreground {
+                    foregrounds.insert(pane.pane_id.clone(), foreground);
                 }
             }
         }
         self.session
-            .pane_leaders
-            .retain(|id, _| live.contains(id.as_str()));
-        self.session
             .last_commands
             .retain(|id, _| live.contains(id.as_str()));
-        let late: Vec<String> = self
-            .session
-            .replay_pending
-            .iter()
-            .filter(|id| seen_workspaces.contains(id.as_str()))
-            .cloned()
-            .collect();
-        // Closed for a while, and not back.
-        let closed: Vec<String> = self
-            .session
-            .closed_workspaces
-            .iter()
-            .filter(|(_, since)| now - **since >= FORGET_IDLE && !restoring)
-            .map(|(id, _)| id.clone())
-            .collect();
-        for id in &closed {
-            self.session.closed_workspaces.remove(id);
-        }
-        let closed: HashSet<&str> = closed
-            .iter()
-            .map(String::as_str)
-            .filter(|id| !seen_workspaces.contains(id))
-            .collect();
+        let restoring = self.session.restoring();
         // A workspace still open in gerdr, with its apps, keeps its record.
         let open: HashSet<&str> = self
             .workspaces
             .iter()
             .map(|ws| ws.record.as_str())
             .collect();
-        // Panes gone from a workspace still there.
-        if let Some(p) = self.projects.project_mut(&project) {
-            let before = p.workspaces.len();
-            p.workspaces.retain(|r| {
-                !r.herdr_id
-                    .as_deref()
-                    .is_some_and(|id| closed.contains(id) && !open.contains(r.id.as_str()))
-            });
-            changed |= p.workspaces.len() != before;
-            for record in &mut p.workspaces {
-                if record
-                    .herdr_id
-                    .as_deref()
-                    .is_some_and(|id| closed.contains(id))
-                {
-                    record.herdr_id = None;
-                    record.panes.clear();
-                    changed = true;
-                }
-                let seen = record
-                    .herdr_id
-                    .as_deref()
-                    .is_some_and(|id| seen_workspaces.contains(id));
-                if !seen || restoring {
-                    continue;
-                }
-                let before = record.panes.len();
-                record.panes.retain(|r| {
-                    if live.contains(r.pane_id.as_str()) {
-                        return true;
-                    }
-                    let since = self
-                        .session
-                        .idle_since
-                        .entry(r.pane_id.clone())
-                        .or_insert(now);
-                    now - *since < FORGET_IDLE
-                });
-                changed |= record.panes.len() != before;
-            }
-            let recorded: HashSet<&str> = p
-                .workspaces
-                .iter()
-                .flat_map(|r| &r.panes)
-                .map(|r| r.pane_id.as_str())
-                .collect();
-            self.session
-                .idle_since
-                .retain(|id, _| live.contains(id.as_str()) || recorded.contains(id.as_str()));
-        }
-        if changed {
+        let kept = self.session.records.capture(
+            self.projects.project_mut(&project),
+            &self.session.tabs,
+            foregrounds,
+            &open,
+            restoring,
+            now,
+        );
+        if kept.changed {
             self.projects.save();
         }
-        if !late.is_empty() {
-            self.replay_late(late);
+        if !kept.replay.is_empty() {
+            self.replay_late(kept.replay);
         }
     }
 
@@ -2667,8 +2468,7 @@ impl Gerdr {
 
     /// Remember the shown project's tab layouts once they settled and its
     /// workspaces' order; mirror the herdr workspaces they took on; forget
-    /// a record without one once its workspace has been gone `FORGET_IDLE`,
-    /// and any once its workspace closed on purpose is gone.
+    /// and forget the records `projects::records` says to.
     fn keep_records(&mut self) {
         let Some(project) = self.project.clone() else {
             return;
@@ -2696,47 +2496,10 @@ impl Gerdr {
             .iter()
             .map(|ws| ws.record.as_str())
             .collect();
-        let closed: Vec<String> = self
-            .session
-            .closing_records
-            .extract_if(|id| !open.contains(id.as_str()))
-            .collect();
-        if let Some(p) = self.projects.project_mut(&project)
-            && !closed.is_empty()
-        {
-            p.workspaces.retain(|r| !closed.contains(&r.id));
-            changed = true;
-        }
-        let gone: Vec<String> = self.projects.project(&project).map_or(Vec::new(), |p| {
-            p.workspaces
-                .iter()
-                .filter(|r| r.herdr_id.is_none() && !open.contains(r.id.as_str()))
-                .map(|r| r.id.clone())
-                .collect()
-        });
-        self.session.gone_since.retain(|id, _| gone.contains(id));
-        for id in gone {
-            let since = *self.session.gone_since.entry(id.clone()).or_insert(now);
-            if now - since >= FORGET_IDLE && !restoring {
-                self.session.gone_since.remove(&id);
-                if let Some(p) = self.projects.project_mut(&project) {
-                    match p.workspaces.iter_mut().find(|r| r.id == id) {
-                        // Its app quit: keep the place, not what to start.
-                        Some(r) if r.keeps_place() => {
-                            if !r.tabs.is_empty() || !r.panes.is_empty() {
-                                r.tabs.clear();
-                                r.panes.clear();
-                                changed = true;
-                            }
-                        }
-                        _ => {
-                            p.workspaces.retain(|r| r.id != id);
-                            changed = true;
-                        }
-                    }
-                }
-            }
-        }
+        changed |=
+            self.session
+                .records
+                .keep(self.projects.project_mut(&project), &open, restoring, now);
         if changed {
             self.projects.save();
             // Its tabs or workspaces changed, and so may its marks.
@@ -4110,7 +3873,7 @@ impl Gerdr {
     pub fn close_workspace_now(&mut self, idx: usize) {
         if let Some(ws) = self.workspaces.get(idx) {
             // Closed on purpose: once gone, it doesn't come back.
-            self.session.closing_records.insert(ws.record.clone());
+            self.session.records.closing(ws.record.clone());
             let tabs: Vec<_> = ws.tabs.iter().map(Self::closing).collect();
             tabs.into_iter().for_each(|panes| self.close_panes(panes));
             for t in 0..self.workspaces[idx].tabs.len() {
@@ -7788,16 +7551,11 @@ fn new_gerdr(
             agent_statuses: HashMap::new(),
             sources: Vec::new(),
             poke: None,
-            idle_since: HashMap::new(),
             tabs_changed: None,
-            pane_leaders: HashMap::new(),
             last_commands: HashMap::new(),
             pane_jobs: HashMap::new(),
-            closed_workspaces: HashMap::new(),
-            gone_since: HashMap::new(),
-            closing_records: HashSet::new(),
+            records: Default::default(),
             restored_at: None,
-            replay_pending: HashSet::new(),
         },
     };
     state.x11.ensure(&socket_name);
@@ -8408,105 +8166,6 @@ mod tests {
         assert_eq!(found("w1:p9", 0, 0), Some("w1:p1"));
         assert_eq!(found("w1:p9", 0, 1), None);
         assert_eq!(found("w1:p9", 1, 0), None);
-    }
-
-    fn captured(command: &str) -> projects::Captured {
-        projects::Captured {
-            command: command.into(),
-            cwd: Some("/src/app".into()),
-            env: vec![("MISE_NODE_VERSION".into(), "20".into())],
-        }
-    }
-
-    #[test]
-    fn commands_are_kept_until_forgotten() {
-        let mut records = Vec::new();
-        assert!(!note_pane(&mut records, "w1:p1", (0, 0), Note::Clear));
-        assert!(!note_pane(&mut records, "w1:p1", (0, 0), Note::Keep));
-        assert!(records.is_empty());
-
-        let busy = Note::Set(captured("npm run dev"));
-        assert!(note_pane(&mut records, "w1:p1", (1, 2), busy.clone()));
-        assert_eq!(records[0].command.as_deref(), Some("npm run dev"));
-        assert_eq!(records[0].cwd, Some("/src/app".into()));
-        assert_eq!((records[0].tab, records[0].index), (1, 2));
-        assert!(!note_pane(&mut records, "w1:p1", (1, 2), busy));
-
-        // Filled only if empty.
-        let fill = Note::Fill(captured("gunicorn: master"));
-        assert!(!note_pane(&mut records, "w1:p1", (1, 2), fill.clone()));
-        assert_eq!(records[0].command.as_deref(), Some("npm run dev"));
-
-        // Idle for a moment: kept, though its place is followed.
-        assert!(note_pane(&mut records, "w1:p1", (0, 0), Note::Keep));
-        assert_eq!(records[0].command.as_deref(), Some("npm run dev"));
-
-        records[0].skip.push("npm run dev".into());
-        assert!(note_pane(&mut records, "w1:p1", (0, 0), Note::Clear));
-        assert_eq!(records[0].command, None);
-        assert_eq!(records[0].cwd, None);
-        assert!(records[0].env.is_empty());
-        assert_eq!(records[0].skip, ["npm run dev"]);
-
-        assert!(note_pane(&mut records, "w1:p1", (0, 0), fill));
-        assert_eq!(records[0].command.as_deref(), Some("gunicorn: master"));
-        assert!(note_pane(
-            &mut records,
-            "w1:p2",
-            (0, 1),
-            Note::Fill(captured("x"))
-        ));
-        assert_eq!(records.len(), 2);
-    }
-
-    #[test]
-    fn a_command_is_noted_once_per_process() {
-        use projects::Foreground::{Busy, Idle, Untracked};
-        let busy = |pid, command: &str| {
-            Some(Busy {
-                pid,
-                captured: captured(command),
-            })
-        };
-        // herdr couldn't tell: nothing changes, the leader is kept.
-        assert_eq!(leader_note(None, Some(7), true), (Note::Keep, Some(7)));
-        // Idle: forgotten only once idle for long.
-        assert_eq!(leader_note(Some(Idle), Some(7), false), (Note::Keep, None));
-        assert_eq!(leader_note(Some(Idle), Some(7), true), (Note::Clear, None));
-        // A new process: noted.
-        assert_eq!(
-            leader_note(busy(8, "gunicorn app.wsgi"), Some(7), false),
-            (Note::Set(captured("gunicorn app.wsgi")), Some(8))
-        );
-        // The same one again: only if nothing was noted.
-        assert_eq!(
-            leader_note(busy(8, "gunicorn app.wsgi"), Some(8), false),
-            (Note::Fill(captured("gunicorn app.wsgi")), Some(8))
-        );
-        // It rewrote its command line: what was noted of it stays.
-        let rewritten = Some(Untracked {
-            pid: 8,
-            denied: false,
-        });
-        assert_eq!(
-            leader_note(rewritten.clone(), Some(8), false),
-            (Note::Keep, Some(8))
-        );
-        // Unreadable from the start: whatever was noted stays.
-        assert_eq!(
-            leader_note(rewritten, Some(7), false),
-            (Note::Keep, Some(8))
-        );
-        // Another program, never run again: what ran before is gone.
-        let editor = Some(Untracked {
-            pid: 9,
-            denied: true,
-        });
-        assert_eq!(
-            leader_note(editor.clone(), Some(8), false),
-            (Note::Clear, Some(9))
-        );
-        assert_eq!(leader_note(editor, Some(9), false), (Note::Keep, Some(9)));
     }
 
     #[test]
