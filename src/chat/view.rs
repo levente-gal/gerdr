@@ -1042,6 +1042,24 @@ enum ChatDo {
 /// A left press on `hit` of `chat`, shown as `view` and laid out as
 /// `layout`: what changes in the chat, and what it asks of gerdr. Off the
 /// words, what was selected goes.
+/// A left press on a chat while gerdr's own list shows: off the panel it
+/// shows in (`on_panel` false), the list closes, as a panel does on a press
+/// outside. Whether the press stops there: on the button that opened that
+/// list, which toggles it, rather than opening it again.
+fn press_off_list(chat: &mut PaneChat, on_panel: bool, hit: Option<ChatHit>) -> bool {
+    let Some(list) = chat.list.as_ref().filter(|_| !on_panel) else {
+        return false;
+    };
+    let opener = match list.what {
+        pick::What::Model => ChatHit::Model,
+        pick::What::Effort => ChatHit::Effort,
+        pick::What::Side => ChatHit::Sides,
+        pick::What::Send => ChatHit::SendMore,
+    };
+    (chat.list, chat.picker) = (None, None);
+    hit == Some(opener)
+}
+
 fn press_hit(
     chat: &mut PaneChat,
     hit: ChatHit,
@@ -3530,6 +3548,12 @@ impl Gerdr {
             self.press_hint(crate::overlay::Overlay::Chat, &keys, pos);
             return true;
         }
+        let on_panel = layout.waiting.is_some_and(|panel| panel.to_f64().contains(pos));
+        if let Some(chat) = chat_mut(&mut self.workspaces, &pane_id)
+            && press_off_list(chat, on_panel, layout.hit(pos))
+        {
+            return true;
+        }
         let Some(hit) = layout.hit(pos) else {
             return true;
         };
@@ -4036,6 +4060,35 @@ mod tests {
     ) -> Option<ChatDo> {
         let (mods, sym) = crate::keys::hint_key(keys).unwrap();
         chat_key(chat, ask, &mods, sym, Keysym::from_char(typed))
+    }
+
+    #[test]
+    fn a_press_off_gerdrs_list_closes_it_and_its_button_toggles_it() {
+        let open = || {
+            let mut chat = *PaneChat::opened();
+            let list = pick::List::new(pick::What::Send, pick::sends(), None);
+            chat.picker = Some(Arc::new(list.menu()));
+            chat.list = Some(list);
+            chat
+        };
+        // On its panel: it stays, the press goes on.
+        let mut chat = open();
+        assert!(!press_off_list(&mut chat, true, Some(ChatHit::SendMore)));
+        assert!(chat.list.is_some() && chat.picker.is_some());
+        // Off it: it closes, the press goes on to what is there.
+        let mut chat = open();
+        assert!(!press_off_list(&mut chat, false, Some(ChatHit::Composer)));
+        assert!(chat.list.is_none() && chat.picker.is_none());
+        let mut chat = open();
+        assert!(!press_off_list(&mut chat, false, None));
+        assert!(chat.list.is_none());
+        // On the ▾ that opened it: it closes and the press stops.
+        let mut chat = open();
+        assert!(press_off_list(&mut chat, false, Some(ChatHit::SendMore)));
+        assert!(chat.list.is_none());
+        // No list of gerdr's own: nothing changes.
+        let mut chat = *PaneChat::opened();
+        assert!(!press_off_list(&mut chat, false, Some(ChatHit::SendMore)));
     }
 
     fn user(id: &str, text: &str) -> Item {
