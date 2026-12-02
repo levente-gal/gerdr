@@ -437,8 +437,12 @@ pub(crate) fn open_found_card(view: &mut chrome::FeatureTabView) {
     }
 }
 
-/// `section` open, if a card that folds: a finding's or a fix round's.
+/// `section` open, if a card that folds: a finding's or a fix round's,
+/// shown if folded away under its run's row.
 fn open_card(section: &mut PageSection) {
+    if let PageSection::Folded(inner) = section {
+        *section = std::mem::replace(&mut **inner, PageSection::Heading(String::new()));
+    }
     match section {
         PageSection::Finding(card) => card.collapsed = false,
         PageSection::Round(card) => card.open = true,

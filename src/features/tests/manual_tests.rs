@@ -470,6 +470,41 @@ fn page_search_hides_no_criterion_and_opens_the_one_its_match_is_in() {
 }
 
 #[test]
+fn page_search_finds_in_an_earlier_runs_folded_findings_and_shows_the_one() {
+    use crate::features::page_search::{open_every_card, open_found_card};
+    let mut f = history_feature();
+    let review = f.review.as_mut().unwrap();
+    let mut finding = review.findings[0].clone();
+    finding.title = "The output file is left half written".into();
+    review.rounds[0].findings = vec![finding];
+    let mut view = view_of(&f, &PanelState::default());
+    view.marks.needle = "half written".into();
+    let frame = smithay::utils::Rectangle::from_size((1180, 900).into());
+    // Folded under its run's row: not drawn, but counted.
+    assert!(chrome::feature_tab_layout(&view, frame).matches.is_empty());
+    let mut open = view.clone();
+    open_every_card(&mut open);
+    let keys = chrome::match_keys(&chrome::feature_tab_layout(&open, frame).matches);
+    assert_eq!(keys.len(), 1);
+    let k = keys[0].card.expect("in a card");
+    assert!(matches!(
+        view.page.sections[k],
+        chrome::PageSection::Folded(_)
+    ));
+    // Gone to, its card shows under the row; the page keeps its sections.
+    let n = view.page.sections.len();
+    view.marks.found_at = Some(keys[0]);
+    open_found_card(&mut view);
+    assert_eq!(view.page.sections.len(), n);
+    assert!(matches!(
+        view.page.sections[k],
+        chrome::PageSection::Finding(_)
+    ));
+    let layout = chrome::feature_tab_layout(&view, frame);
+    assert!(layout.found_at.is_some(), "the match gone to shows");
+}
+
+#[test]
 fn a_criterions_card_holds_its_keys_and_buttons() {
     use crate::{chrome::FindingTag, features::stages::manual_test::Outcome};
     let f = feature("m", vec![repo("api", true)], 7);
