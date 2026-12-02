@@ -6,7 +6,7 @@
 
 use std::time::{Duration, Instant};
 
-use crate::{ai_work::AgentKind, panes::herdr::Herdr};
+use crate::ai_work::AgentKind;
 
 /// The key every agent CLI here goes to its next mode with, as herdr names
 /// it (`pane.send_keys`).
@@ -17,9 +17,6 @@ const PRESS_TAKES: Duration = Duration::from_secs(2);
 /// How often the screen is read for the mode while switching: a press
 /// showed within 150 ms in each agent tried.
 pub const READ_EVERY: Duration = Duration::from_millis(150);
-/// How many of a pane's last rows are read for its mode.
-const SCREEN_ROWS: usize = 40;
-
 // shortcut: the modes and their words on screen are as each CLI was when
 // its `screen.rs` says; refresh them with its `commands.rs` list.
 /// The modes agent `kind` steps through on `NEXT_KEY`, in its order; none
@@ -49,37 +46,13 @@ pub fn shown_in(kind: AgentKind, ansi: &str) -> Option<String> {
     shown(kind, &texts)
 }
 
-/// The mode agent `kind` in herdr pane `pane` shows now.
-pub fn read(herdr: &mut Herdr, pane: &str, kind: AgentKind) -> Result<Option<String>, String> {
-    let text = herdr.pane_styled(pane, SCREEN_ROWS)?;
-    // An app on the alternate screen has no scrollback: its screen.
-    let text = match text.trim().is_empty() {
-        true => herdr.pane_screen_styled(pane, SCREEN_ROWS)?,
-        false => text,
-    };
-    Ok(shown_in(kind, &text))
-}
-
 /// An agent to switch the mode of: what it is in, and its mode key.
 pub trait Switched {
     fn shown(&mut self) -> Result<Option<String>, String>;
     fn press(&mut self) -> Result<(), String>;
-}
-
-/// Agent `kind` in herdr pane `pane`.
-pub struct InPane<'a> {
-    pub herdr: &'a mut Herdr,
-    pub pane: &'a str,
-    pub kind: AgentKind,
-}
-
-impl Switched for InPane<'_> {
-    fn shown(&mut self) -> Result<Option<String>, String> {
-        read(self.herdr, self.pane, self.kind)
-    }
-
-    fn press(&mut self) -> Result<(), String> {
-        self.herdr.send_keys(self.pane, &[NEXT_KEY])
+    /// Wait `time` before reading its screen again.
+    fn wait(&mut self, time: Duration) {
+        std::thread::sleep(time);
     }
 }
 
@@ -103,7 +76,7 @@ pub fn switch(
     let mut goal = Goal::new(want, from.as_deref(), n, Instant::now());
     let mut last = from;
     loop {
-        std::thread::sleep(every);
+        agent.wait(every);
         let now = agent.shown()?;
         if now.is_some() {
             last.clone_from(&now);

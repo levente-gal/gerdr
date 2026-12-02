@@ -2385,17 +2385,23 @@ impl Gerdr {
     /// its answer. Nothing goes while its side panel shows: that would take
     /// the keys (Cursor's closes on any).
     pub(crate) fn send_line(&mut self, pane_id: &str, line: &str) -> Result<(), String> {
+        let facts = self.chat_facts(pane_id);
+        self.type_with(pane_id, line, LineFor::Chat, facts)
+    }
+
+    /// What gerdr knows of pane `pane_id`'s agent, for the agent driver's
+    /// guard: whether it is paused, and answering a side question.
+    fn chat_facts(&self, pane_id: &str) -> Facts {
         let sides = self
             .chats
             .sides
             .get(pane_id)
             .map(Vec::as_slice)
             .unwrap_or_default();
-        let facts = Facts {
+        Facts {
             paused: Some(self.pane_paused(pane_id)),
             aside: Some((sides.iter()).any(|side| side.state == SideState::Answering)),
-        };
-        self.type_with(pane_id, line, LineFor::Chat, facts)
+        }
     }
 
     /// The side question `line` asks pane `pane_id`'s agent, if it is one
@@ -2537,16 +2543,29 @@ impl Gerdr {
         then: LineFor,
         facts: Facts,
     ) -> Result<(), String> {
+        self.drive(pane_id, facts, Act::Line(line.to_owned()), then)
+    }
+
+    /// Do `act` on pane `pane_id`'s agent through the agent driver, off
+    /// this thread (`lines_sender`): Ok once it is on its way. How it went
+    /// comes back to `lines_done`; `then` says what a line was for.
+    fn drive(
+        &mut self,
+        pane_id: &str,
+        facts: Facts,
+        act: Act,
+        then: LineFor,
+    ) -> Result<(), String> {
         let herdr = (self.session.herdr.as_ref()).ok_or("herdr isn't connected")?;
         let socket = herdr.socket().to_path_buf();
         let lines = self
             .lines_sender()
             .ok_or("gerdr couldn't start typing to agents")?;
-        let job = LineJob::Line {
+        let job = LineJob::Act {
             socket,
             pane: pane_id.to_owned(),
-            line: line.to_owned(),
             facts,
+            act,
             then,
         };
         (lines.send(job)).map_err(|_| "gerdr stopped typing to agents".to_owned())
@@ -2605,11 +2624,11 @@ impl Gerdr {
                     let mut driver: Option<(PathBuf, Driver<Herdr>)> = None;
                     for job in rx {
                         let done = match job {
-                            LineJob::Line {
+                            LineJob::Act {
                                 socket,
                                 pane,
-                                line,
                                 facts,
+                                act,
                                 then,
                             } => {
                                 if driver.as_ref().is_none_or(|(on, _)| *on != socket) {
@@ -2619,13 +2638,12 @@ impl Gerdr {
                                 let Some((_, driver)) = driver.as_mut() else {
                                     continue;
                                 };
-                                let act = Act::Line(line.clone());
-                                let sent = driver.act(&pane, facts, act).map(drop);
+                                let sent = driver.act(&pane, facts, act.clone()).map(drop);
                                 let sent = sent.map_err(|refusal| refusal.said);
                                 let watched = driver.watched();
-                                LinesDone::Typed {
+                                LinesDone::Acted {
                                     pane,
-                                    line,
+                                    act,
                                     then,
                                     sent,
                                     watched,
@@ -2659,15 +2677,23 @@ impl Gerdr {
     /// What the agent lines' thread did.
     fn lines_done(&mut self, done: LinesDone) {
         match done {
-            LinesDone::Typed {
+            LinesDone::Acted {
                 pane,
-                line,
+                act,
                 then,
                 sent,
                 watched,
             } => {
                 self.chat_jobs.lines_watched = watched.into_iter().collect();
-                self.line_typed(pane, line, then, sent);
+                match (act, sent) {
+                    (Act::Line(line), sent) => self.line_typed(pane, line, then, sent),
+                    (Act::Mode { want, .. }, went) => self.mode_switched(pane, want, went),
+                    (_, Ok(())) => {}
+                    (Act::Model(to) | Act::Effort(to), Err(why)) => {
+                        tracing::warn!("switching the agent in pane {pane} to {to}: {why}");
+                        self.show_error(format!("Couldn't switch the agent to {to}: {why}"));
+                    }
+                }
             }
             LinesDone::Ticked { gave_up, watched } => {
                 self.chat_jobs.lines_watched = watched.into_iter().collect();
@@ -2815,64 +2841,23 @@ impl Gerdr {
     }
 
     /// Switch pane `pane_id`'s agent to mode `want`, picked in its chat:
-    /// on a thread, a press of its mode key at a time till its screen shows
-    /// it (`mode::switch`). One switch per pane at a time.
+    /// by the agent driver, a press of its mode key at a time till its
+    /// screen shows it. One switch per pane at a time.
     fn chat_pick_mode(&mut self, pane_id: &str, want: &str) {
-        let Some(kind) = self.chat_agent(pane_id).and_then(super::source::kind) else {
-            return;
-        };
         if self.chat_jobs.switching.contains(pane_id)
             || self.chats.modes.get(pane_id).is_some_and(|now| now == want)
         {
             return;
         }
-        if let Err(why) = self.mode_key_goes(pane_id) {
-            return self.chat_mode_failed(pane_id, want, &why);
-        }
-        let (Some(socket), Some(tx)) = (
-            (self.session.herdr.as_ref()).map(|h| h.socket().to_path_buf()),
-            self.mode_sender(),
-        ) else {
-            return self.chat_mode_failed(pane_id, want, "herdr isn't connected");
+        let act = Act::Mode {
+            want: want.to_owned(),
+            was: self.chats.modes.get(pane_id).cloned(),
         };
-        let was = self.chats.modes.get(pane_id).cloned();
-        let (pane, wanted) = (pane_id.to_owned(), want.to_owned());
-        let spawned = std::thread::Builder::new()
-            .name("chat mode".into())
-            .spawn(move || {
-                let mut herdr = Herdr::on_socket(socket);
-                let mut agent = mode::InPane {
-                    herdr: &mut herdr,
-                    pane: &pane,
-                    kind,
-                };
-                let n = mode::modes(kind).len();
-                let went = mode::switch(&mut agent, n, was.as_deref(), &wanted, mode::READ_EVERY);
-                // The loop is gone only as gerdr quits.
-                let _ = tx.send((pane, wanted, went));
-            });
-        match spawned {
-            Ok(_) => _ = self.chat_jobs.switching.insert(pane_id.to_owned()),
-            Err(err) => self.chat_mode_failed(pane_id, want, &err.to_string()),
+        let facts = self.chat_facts(pane_id);
+        match self.drive(pane_id, facts, act, LineFor::Chat) {
+            Ok(()) => _ = self.chat_jobs.switching.insert(pane_id.to_owned()),
+            Err(why) => self.chat_mode_failed(pane_id, want, &why),
         }
-    }
-
-    /// Where the mode switches come back; set up the first time.
-    fn mode_sender(&mut self) -> Option<channel::Sender<crate::ModeSwitched>> {
-        if self.chat_jobs.mode_tx.is_none() {
-            let (tx, rx) = channel::channel();
-            let inserted = self.loop_handle.insert_source(rx, |event, _, state| {
-                if let channel::Event::Msg((pane_id, want, went)) = event {
-                    state.mode_switched(pane_id, want, went);
-                }
-            });
-            if let Err(err) = inserted {
-                tracing::warn!("agent chats' mode switches: {err}");
-                return None;
-            }
-            self.chat_jobs.mode_tx = Some(tx);
-        }
-        self.chat_jobs.mode_tx.clone()
     }
 
     /// Pane `pane_id`'s agent was switched to `want`, or `went` says why not.
@@ -2896,17 +2881,17 @@ impl Gerdr {
         if kind.is_none_or(|kind| !caps(kind).modes) || self.chat_jobs.switching.contains(pane_id) {
             return;
         }
-        let pressed = self.mode_key_goes(pane_id).and_then(|()| {
-            let herdr = (self.session.herdr.as_mut()).ok_or("herdr isn't connected")?;
-            herdr.send_keys(pane_id, &[mode::NEXT_KEY])
-        });
-        match pressed {
-            Ok(()) => self.read_rows(pane_id.to_owned(), mode::READ_EVERY),
-            Err(why) => {
-                tracing::warn!("the next mode of the agent in pane {pane_id}: {why}");
-                self.show_error(format!("Couldn't switch the agent's mode: {why}"));
-            }
-        }
+        // The one after the mode shown, as its key would step to.
+        let now = self.chats.modes.get(pane_id).cloned();
+        let all = kind.map(|kind| mode::offered(kind, now.as_deref()));
+        let at = (all.iter().flatten()).position(|m| Some(m) == now.as_ref());
+        let next = (all.as_ref().zip(at)).map(|(all, at)| all[(at + 1) % all.len()].clone());
+        let Some(next) = next else {
+            return self.show_error(
+                "Couldn't switch the agent's mode: its screen doesn't show its mode".into(),
+            );
+        };
+        self.chat_pick_mode(pane_id, &next);
     }
 
     /// Whether the mode key would reach pane `pane_id`'s agent: it is in
@@ -3159,22 +3144,19 @@ impl Gerdr {
                 close(self);
                 self.chat_show_side(pane_id, n);
             }
-            pick::Step::Pick { line, name } => {
-                let what = chat_mut(&mut self.workspaces, pane_id)
-                    .and_then(|c| c.list.as_ref())
-                    .map(|l| l.what);
-                let sent = (self.mode_key_goes(pane_id))
-                    .and_then(|()| self.type_to_agent(pane_id, &line, LineFor::Chat));
-                if let Err(why) = sent {
-                    tracing::warn!("typing {line} to the agent in pane {pane_id}: {why}");
+            pick::Step::Pick { act, name } => {
+                let effort = matches!(act, Act::Effort(_));
+                let facts = self.chat_facts(pane_id);
+                if let Err(why) = self.drive(pane_id, facts, act, LineFor::Chat) {
+                    tracing::warn!("switching the agent in pane {pane_id} to {name}: {why}");
                     return self.show_error(format!("Couldn't switch the agent to {name}: {why}"));
                 }
                 close(self);
                 // Its button says it till its chat says what it is on.
                 if let Some(chat) = chat_mut(&mut self.workspaces, pane_id) {
-                    match what {
-                        Some(pick::What::Effort) => chat.effort = Some(name),
-                        _ => chat.model = Some(name),
+                    match effort {
+                        true => chat.effort = Some(name),
+                        false => chat.model = Some(name),
                     }
                 }
             }
@@ -3986,13 +3968,13 @@ pub(crate) enum LineFor {
 
 /// What the agent lines' thread is asked (`Gerdr::lines_sender`).
 pub(crate) enum LineJob {
-    /// Type `line` to pane `pane`'s agent, on the herdr server at `socket`,
-    /// for `then`.
-    Line {
+    /// Do `act` on pane `pane`'s agent, on the herdr server at `socket`; a
+    /// line for `then`.
+    Act {
         socket: PathBuf,
         pane: String,
-        line: String,
         facts: Facts,
+        act: Act,
         then: LineFor,
     },
     /// Look at the lines typed that agents haven't taken yet; the `paused`
@@ -4003,9 +3985,9 @@ pub(crate) enum LineJob {
 /// What the agent lines' thread did, with the panes whose line it still
 /// looks at (`Driver::watched`).
 enum LinesDone {
-    Typed {
+    Acted {
         pane: String,
-        line: String,
+        act: Act,
         then: LineFor,
         sent: Result<(), String>,
         watched: Vec<String>,

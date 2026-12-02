@@ -746,77 +746,37 @@ fn agent_input(project: &str, slug: &str, pane: &str, line: &str, key: &str) -> 
 }
 
 /// Switch the agent in `pane` to mode `want`, as the desktop chat does
-/// (`chat::mode::switch`); `from` is the mode the phone showed. Answers
-/// once its screen shows it, or why not.
+/// (the agent driver); `from` is the mode the phone showed. Answers once
+/// its screen shows it, or why not.
 fn agent_mode(project: &str, slug: &str, pane: &str, want: &str, from: &str) -> Reply {
-    let project = match agent_of(project, slug, pane) {
-        Ok((project, _)) => project,
-        Err(reply) => return reply,
+    let act = Act::Mode {
+        want: want.to_owned(),
+        was: Some(from).filter(|f| !f.is_empty()).map(str::to_owned),
     };
-    let mut herdr = Herdr::on_socket(herdr::socket_path(&project.session));
-    let agent = match herdr.agent_list() {
-        Ok(agents) => agents.into_iter().find(|a| a.pane_id == pane),
-        Err(err) => return Reply::error(502, &format!("Couldn't reach the agent: {err}")),
-    };
-    let Some(kind) = agent.as_ref().and_then(crate::chat::source::kind) else {
-        return Reply::error(404, "No agent runs there any more");
-    };
-    // The key would answer its menu.
-    let waits = agent
-        .as_ref()
-        .is_some_and(|a| a.agent_status == AgentStatus::Blocked);
-    let went = match waits {
-        true => Err("the agent waits on an answer first".to_owned()),
-        false => {
-            let mut agent = mode::InPane {
-                herdr: &mut herdr,
-                pane,
-                kind,
-            };
-            let n = mode::modes(kind).len();
-            let was = Some(from).filter(|f| !f.is_empty());
-            mode::switch(&mut agent, n, was, want, mode::READ_EVERY)
-        }
-    };
-    match went {
-        Ok(()) => Reply::json(&json!({ "said": [] })),
-        Err(why) => Reply::error(409, &format!("Couldn't switch the agent to {want}: {why}")),
-    }
+    let failed = format!("Couldn't switch the agent to {want}");
+    agent_act(project, slug, pane, act, &failed)
 }
 
 /// Switch the agent in `pane` to model `id`, as the desktop chat does: its
-/// own `/model` line typed (`chat::model`).
+/// own `/model` line typed.
 fn agent_model(project: &str, slug: &str, pane: &str, id: &str) -> Reply {
-    // One word: it goes on the agent's command line as typed.
-    if id.len() > 100 || id.split_whitespace().count() != 1 {
-        return Reply::error(400, "Not a model's id");
+    let failed = format!("Couldn't switch the agent to {id}");
+    agent_act(project, slug, pane, Act::Model(id.to_owned()), &failed)
+}
+
+/// Do `act` on the agent in `pane` through the agent driver; a refusal
+/// said after `failed`.
+fn agent_act(project: &str, slug: &str, pane: &str, act: Act, failed: &str) -> Reply {
+    if let Err(refusal) = crate::chat::drive::given(&act) {
+        return Reply::error(refusal.status(), &format!("{failed}: {refusal}"));
     }
     let project = match agent_of(project, slug, pane) {
         Ok((project, _)) => project,
         Err(reply) => return reply,
     };
-    let mut herdr = Herdr::on_socket(herdr::socket_path(&project.session));
-    let agent = match herdr.agent_list() {
-        Ok(agents) => agents.into_iter().find(|a| a.pane_id == pane),
-        Err(err) => return Reply::error(502, &format!("Couldn't reach the agent: {err}")),
-    };
-    let typed = |kind| integrations::caps(kind).model.typed();
-    if !(agent.as_ref().and_then(crate::chat::source::kind)).is_some_and(typed) {
-        return Reply::error(404, "No agent whose model gerdr can switch runs there");
-    }
-    // The line would answer its menu.
-    if agent
-        .as_ref()
-        .is_some_and(|a| a.agent_status == AgentStatus::Blocked)
-    {
-        return Reply::error(
-            409,
-            &format!("Couldn't switch the agent to {id}: the agent waits on an answer first"),
-        );
-    }
-    match herdr.send_agent_line(pane, &model::line(id)) {
-        Ok(()) => Reply::json(&json!({ "said": [] })),
-        Err(err) => Reply::error(502, &format!("Couldn't reach the agent: {err}")),
+    match drive(herdr::socket_path(&project.session), pane, act) {
+        Ok(_) => Reply::json(&json!({ "said": [] })),
+        Err(refusal) => Reply::error(refusal.status(), &format!("{failed}: {refusal}")),
     }
 }
 
@@ -838,28 +798,8 @@ fn pane_agent(project: &str, slug: &str, pane: &str) -> Result<(Herdr, Option<Ag
 /// does: its `/effort <level>` typed, for one that takes it so; `level`
 /// one of those it offers.
 fn agent_effort(project: &str, slug: &str, pane: &str, level: &str) -> Reply {
-    let (mut herdr, agent) = match pane_agent(project, slug, pane) {
-        Ok(found) => found,
-        Err(reply) => return reply,
-    };
-    let Some(kind) = (agent.as_ref().and_then(crate::chat::source::kind))
-        .filter(|k| integrations::caps(*k).effort.typed())
-    else {
-        return Reply::error(404, "No agent whose effort gerdr can set runs there");
-    };
-    if !integrations::of(kind).efforts().contains(&level) {
-        return Reply::error(400, "Not an effort the agent offers");
-    }
-    if agent.is_some_and(|a| a.agent_status == AgentStatus::Blocked) {
-        return Reply::error(
-            409,
-            "Couldn't set the effort: the agent waits on an answer first",
-        );
-    }
-    match herdr.send_agent_line(pane, &crate::chat::pick::effort_line(level)) {
-        Ok(()) => Reply::json(&json!({ "said": [] })),
-        Err(err) => Reply::error(502, &format!("Couldn't reach the agent: {err}")),
-    }
+    let act = Act::Effort(level.to_owned());
+    agent_act(project, slug, pane, act, "Couldn't set the effort")
 }
 
 /// Have the agent in `pane` compact its context, as the desktop chat's

@@ -30,5 +30,6 @@ The desktop runs its driver on its lines worker, in order, and asks it to tick f
 - Out of the driver: side questions (`chat::btw`), closing a pane, the desktop's picker views, a bare `/model` opening the picker, a failed line back in the draft.
 - Desktop actions wait on each other: a mode switch holds up a line to another pane for up to 5 s.
 - `Facts` are read when the action is queued; a pause pressed after that isn't seen.
+- The chat's next-mode key is a switch to the mode after the one shown: with no mode shown, it says so and presses nothing.
 - Until the machines hold drivers of their own, `Herdr` keeps its own watch for their lines.
 - A stage's line to an agent waiting on an approval is refused, and kept as not told, where its Enter once answered the approval.

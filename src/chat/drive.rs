@@ -10,11 +10,18 @@ use std::{
     time::{Duration, Instant},
 };
 
-use super::menu::{self, ChoiceKind};
-use crate::panes::{
-    herdr::{self, AgentInfo, AgentStatus, Herdr, ProcessInfo},
-    prepare::{self, Step},
-    scrollback::parse_ansi,
+use super::{
+    menu::{self, ChoiceKind},
+    mode, model, pick,
+};
+use crate::{
+    agents::integrations::{self, caps},
+    ai_work::AgentKind,
+    panes::{
+        herdr::{self, AgentInfo, AgentStatus, Herdr, ProcessInfo},
+        prepare::{self, Step},
+        scrollback::parse_ansi,
+    },
 };
 
 /// How often the driver looks at a pane it waits on.
@@ -29,6 +36,8 @@ const ENTER_AFTER: Duration = Duration::from_millis(50);
 const LINE_CHECK: Duration = Duration::from_secs(2);
 /// How many times Enter is pressed again before the caller is told.
 const LINE_TRIES: u32 = 6;
+/// The longest model id taken: it goes on the agent's command line.
+const ID_MAX: usize = 100;
 /// How many rows at the screen's end are read for the agent's input box
 /// and the menu it may show.
 const SCREEN_ROWS: usize = 60;
@@ -89,10 +98,18 @@ pub(crate) struct Facts {
 
 /// An action on an agent's pane.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum Act {
+pub enum Act {
     /// Type a line, then Enter apart from it; on a plan menu, after leaving
     /// it to keep planning.
     Line(String),
+    /// Switch its mode to `want`: a press of its mode key at a time till
+    /// its screen shows it (`mode::switch`); `was` is the mode last seen,
+    /// for a screen that doesn't say.
+    Mode { want: String, was: Option<String> },
+    /// Switch its model to `id`, one word: its `/model` line typed.
+    Model(String),
+    /// Set its effort to `level`, one it offers: its `/effort` line typed.
+    Effort(String),
 }
 
 /// What an action did.
@@ -108,6 +125,8 @@ pub(crate) enum Why {
     Guard,
     /// What it was given is wrong.
     Input,
+    /// The agent there can't do it, or no agent runs there.
+    Unsupported,
     /// herdr failed or didn't answer.
     Herdr,
     /// A menu the action needs didn't show, or didn't close.
@@ -134,6 +153,7 @@ impl Refusal {
         match self.why {
             Why::Guard => 409,
             Why::Input => 400,
+            Why::Unsupported => 404,
             Why::Herdr => 502,
             Why::NoMenu => 504,
         }
@@ -178,15 +198,61 @@ impl<P: Pane> Driver<P> {
     /// Do `act` on the agent in pane `pane`, if the checks let it. Blocks
     /// while it waits on the pane: 5 s at most for a menu.
     pub(crate) fn act(&mut self, pane: &str, facts: Facts, act: Act) -> Result<Done, Refusal> {
-        let Act::Line(line) = &act;
-        if line.trim().is_empty() {
-            return Err(Refusal::new(Why::Input, "there is nothing to send"));
-        }
+        given(&act)?;
         let agent = self.io.agent(pane).map_err(herdr_failed)?;
+        let kind = agent.as_ref().and_then(super::source::kind);
+        let can = |does: fn(AgentKind) -> bool, what: &str| {
+            let no = || {
+                Refusal::new(
+                    Why::Unsupported,
+                    format!("no agent whose {what} runs there"),
+                )
+            };
+            kind.filter(|k| does(*k)).ok_or_else(no)
+        };
+        let line = match &act {
+            Act::Line(line) => Some(line.clone()),
+            Act::Mode { .. } => {
+                can(|k| caps(k).modes, "mode gerdr can switch")?;
+                None
+            }
+            Act::Model(id) => {
+                can(|k| caps(k).model.typed(), "model gerdr can switch")?;
+                Some(model::line(id))
+            }
+            Act::Effort(level) => {
+                let kind = can(|k| caps(k).effort.typed(), "effort gerdr can set")?;
+                if !integrations::of(kind).efforts().contains(&level.as_str()) {
+                    return Err(Refusal::new(Why::Input, "not an effort the agent offers"));
+                }
+                Some(pick::effort_line(level))
+            }
+        };
         self.guard(pane, facts, agent.as_ref(), &act)?;
-        match act {
-            Act::Line(line) => self.line(pane, &line),
+        match (act, line, kind) {
+            (_, Some(line), _) => self.line(pane, &line),
+            (Act::Mode { want, was }, None, Some(kind)) => self.mode(pane, kind, &want, was),
+            _ => Err(Refusal::new(Why::Unsupported, "no agent runs there")),
         }
+    }
+
+    /// Switch the agent of `kind` in pane `pane` to mode `want`.
+    fn mode(
+        &mut self,
+        pane: &str,
+        kind: AgentKind,
+        want: &str,
+        was: Option<String>,
+    ) -> Result<Done, Refusal> {
+        let mut agent = Moded {
+            io: &mut self.io,
+            pane,
+            kind,
+        };
+        let n = mode::modes(kind).len();
+        mode::switch(&mut agent, n, was.as_deref(), want, POLL)
+            .map(|()| Done::Sent)
+            .map_err(|why| Refusal::new(Why::NoMenu, why))
     }
 
     /// The one guard before every action.
@@ -240,7 +306,9 @@ impl<P: Pane> Driver<P> {
     /// Whether `act` answers what the agent in pane `pane` waits on: a line
     /// to a plan menu, which it leaves, or to a menu's free-answer row.
     fn answers(&mut self, pane: &str, act: &Act) -> bool {
-        let Act::Line(_) = act;
+        if !matches!(act, Act::Line(_)) {
+            return false;
+        }
         let Ok(screen) = self.io.screen(pane, SCREEN_ROWS) else {
             return false;
         };
@@ -375,6 +443,44 @@ impl<P: Pane> Driver<P> {
     }
 }
 
+/// Whether what `act` was given can go at all, before the agent is asked:
+/// `act` asks it first too.
+pub(crate) fn given(act: &Act) -> Result<(), Refusal> {
+    let wrong = |said: &str| Err(Refusal::new(Why::Input, said));
+    match act {
+        Act::Line(line) if line.trim().is_empty() => wrong("there is nothing to send"),
+        // One word: it goes on the agent's command line as typed.
+        Act::Model(id) if id.len() > ID_MAX || id.split_whitespace().count() != 1 => {
+            wrong("not a model's id")
+        }
+        _ => Ok(()),
+    }
+}
+
+/// The agent of `kind` in pane `pane`, its mode switched through pane I/O.
+struct Moded<'a, P> {
+    io: &'a mut P,
+    pane: &'a str,
+    kind: AgentKind,
+}
+
+impl<P: Pane> mode::Switched for Moded<'_, P> {
+    fn shown(&mut self) -> Result<Option<String>, String> {
+        Ok(mode::shown_in(
+            self.kind,
+            &self.io.screen(self.pane, SCREEN_ROWS)?,
+        ))
+    }
+
+    fn press(&mut self) -> Result<(), String> {
+        self.io.keys(self.pane, &[mode::NEXT_KEY])
+    }
+
+    fn wait(&mut self, time: Duration) {
+        self.io.wait(time);
+    }
+}
+
 /// What became of a line typed to an agent, looked at once it was due.
 enum Check {
     /// It is out of the input box: nothing more to do.
@@ -480,6 +586,70 @@ mod tests {
 
     fn line(text: &str) -> Act {
         Act::Line(text.to_owned())
+    }
+
+    #[test]
+    fn a_model_or_effort_is_its_line_typed() {
+        let mut driver = Driver::new(Fake::new("idle", &["> \n"]));
+        let model = Act::Model("opus".into());
+        assert_eq!(driver.act("p", Facts::default(), model), Ok(Done::Sent));
+        let effort = Act::Effort("high".into());
+        assert_eq!(driver.act("p", Facts::default(), effort), Ok(Done::Sent));
+        let typed = [
+            "paste /model opus",
+            "keys Enter",
+            "paste /effort high",
+            "keys Enter",
+        ];
+        assert_eq!(driver.io.sent, typed);
+    }
+
+    #[test]
+    fn a_wrong_model_or_effort_never_reaches_the_agent() {
+        let mut driver = Driver::new(Fake::new("idle", &["> \n"]));
+        for act in [
+            Act::Model("opus; rm".into()),
+            Act::Model("x".repeat(ID_MAX + 1)),
+            Act::Effort("huge".into()),
+        ] {
+            let refused = driver.act("p", Facts::default(), act).unwrap_err();
+            assert_eq!(refused.status(), 400);
+        }
+        let mut fake = Fake::new("idle", &["> \n"]);
+        fake.status = None;
+        let mut driver = Driver::new(fake);
+        let refused = driver.act("p", Facts::default(), Act::Effort("high".into()));
+        assert_eq!(refused.unwrap_err().status(), 404);
+        assert!(driver.io.sent.is_empty());
+    }
+
+    #[test]
+    fn a_mode_is_stepped_to_till_the_screen_shows_it() {
+        let manual = "> \n  \u{23f5} manual mode on\n";
+        let edits = "> \n  \u{23f5}\u{23f5} accept edits on\n";
+        let plan = "> \n  \u{23f8} plan mode on\n";
+        let screens = [manual, manual, edits, edits, plan];
+        let mut driver = Driver::new(Fake::new("idle", &screens));
+        let act = Act::Mode {
+            want: "Plan".into(),
+            was: None,
+        };
+        assert_eq!(driver.act("p", Facts::default(), act), Ok(Done::Sent));
+        assert_eq!(driver.io.sent, ["keys shift+tab", "keys shift+tab"]);
+    }
+
+    #[test]
+    fn a_mode_key_never_answers_a_menu() {
+        let mut driver = Driver::new(Fake::new("blocked", &["\u{276f} 1. Yes\n  2. No\n"]));
+        let act = Act::Mode {
+            want: "Plan".into(),
+            was: None,
+        };
+        assert_eq!(
+            driver.act("p", Facts::default(), act).unwrap_err().status(),
+            409
+        );
+        assert!(driver.io.sent.is_empty());
     }
 
     #[test]
