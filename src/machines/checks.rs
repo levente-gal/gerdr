@@ -383,7 +383,7 @@ impl Remote {
     ) -> Vec<(usize, Result<String, String>)> {
         let dir = self.run_dir(n);
         let mut scripts = format!(
-            "d={dir}\nmkdir -p \"$d\" || exit 1\nfor old in \"$(dirname \"$d\")\"/*; do [ \"$old\" = \"$d\" ] || rm -rf \"$old\"; done\n",
+            "d={dir}\nrm -rf \"$d\" && mkdir -p \"$d\" || exit 1\nfor old in \"$(dirname \"$d\")\"/*; do [ \"$old\" = \"$d\" ] || rm -rf \"$old\"; done\n",
             dir = shell_quote(&dir),
         );
         for i in pending {

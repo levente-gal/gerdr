@@ -277,7 +277,7 @@ impl Gerdr {
                 rows[*i].outcome = Some(not_started(&rows[*i], why.clone()));
             }
         };
-        if let Err(err) = std::fs::create_dir_all(dir) {
+        if let Err(err) = verify::fresh_run_dir(dir) {
             return refuse(
                 rows,
                 &pending,
