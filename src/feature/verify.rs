@@ -508,6 +508,17 @@ pub fn run_dir(data: &Path, n: u32) -> PathBuf {
     data.join("checks").join(n.to_string())
 }
 
+/// Make run folder `dir` there and empty. A run of the same number before
+/// left its pids and exit codes in it, as Verify's run numbers start again
+/// when it starts over: `watch` would take them for this run's.
+pub fn fresh_run_dir(dir: &Path) -> std::io::Result<()> {
+    match std::fs::remove_dir_all(dir) {
+        Err(err) if err.kind() != std::io::ErrorKind::NotFound => return Err(err),
+        _ => {}
+    }
+    std::fs::create_dir_all(dir)
+}
+
 /// Remove what runs before `n` left. A script of one still running writes
 /// nowhere, and is noticed by nobody.
 pub fn prune_runs(data: &Path, n: u32) {
@@ -2744,6 +2755,31 @@ mod tests {
             .map(|dir| dir.join(tool))
             .find(|path| path.exists())
             .unwrap()
+    }
+
+    #[test]
+    fn a_run_numbered_as_one_before_doesnt_take_its_exit_codes() {
+        let t = Temp::new();
+        let f = feature_over(&t, &["api"], &[]);
+        let c = checks(&f, &config(&[("api", &["sleep 0.5; exit 3"])]));
+        let dir = run_folder();
+        // What run 1 left, before Verify started over and numbered from 1 again.
+        std::fs::write(dir.join("0.exit"), "0\n").unwrap();
+        fresh_run_dir(&dir).unwrap();
+        let (mut panes, waited) = start(&f, &c, &dir);
+        let stops = [AtomicBool::new(false)];
+        let mut ended = Vec::new();
+        watch(
+            waited,
+            &dir,
+            TIMEOUT,
+            &stops,
+            &mut panes,
+            &mut |_, _| {},
+            &mut |_, o| ended.push(o),
+        );
+        assert_eq!(ended[0].exit, Some(3), "{:?}", ended[0]);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
