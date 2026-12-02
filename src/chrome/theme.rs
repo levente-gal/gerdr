@@ -90,6 +90,16 @@ impl Theme {
         }
     }
 
+    /// `COLORFGBG` for this look, as terminals set it ("fg;bg", 15 white,
+    /// 0 black): how agents tell light from dark, as herdr's attach
+    /// doesn't answer their OSC 11 query.
+    pub fn colorfgbg(self) -> &'static str {
+        match self {
+            Theme::Dark => "15;0",
+            Theme::Light => "0;15",
+        }
+    }
+
     /// What shows between and behind the apps: Zed's workspace background.
     pub fn clear_color(self) -> [f32; 4] {
         let [r, g, b] = self.palette().background;

@@ -1880,7 +1880,7 @@ impl Gerdr {
             .session
             .herdr
             .as_ref()?
-            .pane_env(&self.socket_name, self.x11.display());
+            .pane_env(&self.socket_name, self.x11.display(), self.settings.theme());
         let ws = &self.workspaces[w];
         let workspace_id = ws.herdr_id().map(str::to_owned);
         let (dir, name, kind) = (ws.dir.clone(), ws.name.clone(), ws.kind);

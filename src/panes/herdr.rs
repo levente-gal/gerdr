@@ -25,7 +25,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::{
-    agents::integrations::cursor::launch as cursor_launch, home_dir, panes::layout::Dir, state_dir,
+    Theme, agents::integrations::cursor::launch as cursor_launch, home_dir, panes::layout::Dir,
+    state_dir,
 };
 
 /// Who gerdr's workspace metadata is reported as.
@@ -628,9 +629,18 @@ impl Herdr {
     /// user's config folder in place of the short one the server runs
     /// with, which lives in the runtime folder and only stands in for the
     /// socket's sake. Shells the server starts on its own (restoring its
-    /// layout) still get the short one: a link to the same folder.
-    pub fn pane_env(&self, wayland_display: &OsStr, x_display: Option<&OsStr>) -> Value {
-        let mut env = json!({"WAYLAND_DISPLAY": wayland_display.to_string_lossy()});
+    /// layout) still get the short one: a link to the same folder. Its
+    /// `COLORFGBG` is `theme`'s, so agents started there take gerdr's look.
+    pub fn pane_env(
+        &self,
+        wayland_display: &OsStr,
+        x_display: Option<&OsStr>,
+        theme: Theme,
+    ) -> Value {
+        let mut env = json!({
+            "WAYLAND_DISPLAY": wayland_display.to_string_lossy(),
+            "COLORFGBG": theme.colorfgbg(),
+        });
         if let Some(x_display) = x_display {
             env["DISPLAY"] = x_display.to_string_lossy().into();
         }
@@ -732,6 +742,13 @@ impl Herdr {
         if short {
             server.env("XDG_CONFIG_HOME", config);
         }
+        // Grok's agents follow gerdr's theme as the others do; a running
+        // server keeps what it started with.
+        server.envs(
+            crate::agents::integrations::grok::theme_env()
+                .into_iter()
+                .flatten(),
+        );
         match open_server_log() {
             Ok(log) => {
                 server.stdout(log.try_clone().map_or(Stdio::null(), Stdio::from));

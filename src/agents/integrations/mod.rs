@@ -32,7 +32,7 @@ pub(crate) mod codex;
 pub mod common;
 pub(crate) mod cursor;
 mod cursor_acp;
-mod grok;
+pub(crate) mod grok;
 pub(crate) mod opencode;
 mod pi;
 mod plain;

@@ -203,3 +203,46 @@ impl Integration for Grok {
         }
     }
 }
+
+/// What sets Grok's theme on every pane of a herdr server gerdr starts:
+/// `terminal` draws in the terminal's own colours, which gerdr's theme
+/// sets. Grok's own default is a dark theme it can't tell is wrong there.
+/// None when the user picked a theme: theirs wins (`GROK_THEME` would
+/// override the one in their `config.toml`).
+pub(crate) fn theme_env() -> Option<[(&'static str, &'static str); 2]> {
+    let set = ["GROK_THEME", "LC_GROK_THEME"]
+        .iter()
+        .any(|var| std::env::var_os(var).is_some());
+    let home = std::env::var_os("GROK_HOME")
+        .map(std::path::PathBuf::from)
+        .or_else(|| crate::home_dir().map(|home| home.join(".grok")));
+    let config = home.and_then(|home| std::fs::read_to_string(home.join("config.toml")).ok());
+    // shortcut: drop `GROK_TERMINAL_THEME` once the terminal theme leaves Grok's rollout.
+    (!set && !config.as_deref().is_some_and(picks_theme))
+        .then_some([("GROK_THEME", "terminal"), ("GROK_TERMINAL_THEME", "1")])
+}
+
+/// Whether Grok's `config.toml` picks a theme: `[ui] theme`, or its older
+/// name `[ui] ui_theme`. A file that doesn't parse picks none.
+fn picks_theme(config: &str) -> bool {
+    let Ok(table) = config.parse::<toml::Table>() else {
+        return false;
+    };
+    let ui = table.get("ui").and_then(|ui| ui.as_table());
+    ui.is_some_and(|ui| ui.contains_key("theme") || ui.contains_key("ui_theme"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::picks_theme;
+
+    #[test]
+    fn a_theme_the_user_set_keeps_gerdrs_off() {
+        assert!(!picks_theme(""));
+        assert!(!picks_theme("[ui]\npermission_mode = \"always-approve\"\n"));
+        assert!(!picks_theme("[ui]\nauto_light_theme = \"grokday\"\n"));
+        assert!(picks_theme("[ui]\ntheme = \"tokyonight\"\n"));
+        assert!(picks_theme("[ui]\nui_theme = \"grokday\"\n"));
+        assert!(!picks_theme("[ui\ntheme = 1"));
+    }
+}
