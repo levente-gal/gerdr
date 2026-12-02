@@ -365,10 +365,13 @@ impl Gerdr {
                     self.notices.held.retain(|(n, _)| n.tag != tag);
                 }
                 let compact_above = self.settings.chat.compact_above;
+                // The tools its hooks say run, for the chat's rows.
+                let running = crate::chat::view::chat_of(&self.workspaces, &pane)
+                    .map_or(&[][..], |chat| &chat.live.running);
                 json!({
                     "ask": asked, "working": self.turn_took(&pane), "sides": sides,
                     "read_models": listed, "held": held, "given_back": given_back,
-                    "compact_above": compact_above,
+                    "compact_above": compact_above, "running": running,
                 })
             }
             Request::CompactSend { pane, text, .. } => {
