@@ -112,6 +112,24 @@ pub fn facts(kind: Option<AgentKind>, screen: &Screen) -> ScreenFacts {
     }
 }
 
+/// What a chat's waiting panel shows while its agent waits: its screen's
+/// rows, and the menu at their bottom (`ScreenFacts::waiting`), if any.
+#[derive(Debug, PartialEq)]
+pub struct Waiting {
+    pub rows: ChatRows,
+    pub menu: Option<Arc<Menu>>,
+}
+
+impl Waiting {
+    /// The panel of `rows`, its menu read off them.
+    pub fn of(rows: ChatRows) -> Self {
+        Self {
+            menu: menu::menu(&rows).map(Arc::new),
+            rows,
+        }
+    }
+}
+
 /// What the shell does after a screen was taken into a chat (`apply`).
 #[derive(Debug, PartialEq)]
 pub enum Effect {
@@ -196,8 +214,13 @@ pub fn apply(
             chat.suggest_reads = chat.suggest_reads.saturating_add(1);
             chat.suggestion = facts.suggestion;
         }
-        Some(Blocked) if chat.waiting.as_deref().map(Vec::as_slice) != Some(screen.rows()) => {
-            chat.waiting = Some(Arc::new(screen.into_rows()));
+        Some(Blocked)
+            if chat.waiting.as_ref().map(|w| w.rows.as_slice()) != Some(screen.rows()) =>
+        {
+            chat.waiting = Some(Arc::new(Waiting {
+                menu: facts.waiting.map(Arc::new),
+                rows: screen.into_rows(),
+            }));
         }
         // Too late: its agent waits no more.
         _ => {}
@@ -333,11 +356,9 @@ mod tests {
         let effects = apply(&mut chat, Some(AgentKind::Cursor), idle, asks);
         assert_eq!(effects, [Effect::Waits]);
         assert!(chat.screen_wait);
-        assert_eq!(
-            chat.waiting.as_ref().map(|w| w.len()),
-            Some(3),
-            "its panel's rows"
-        );
+        let waiting = chat.waiting.as_ref().expect("its panel");
+        assert_eq!(waiting.rows.len(), 3);
+        assert!(waiting.menu.is_some(), "read once, for the painter");
         assert_eq!(chat.mode, None, "a menu covers its mode");
         // herdr still says idle; the menu went.
         let gone = Ok(Screen::parse(include_str!(
@@ -393,7 +414,7 @@ mod tests {
     #[test]
     fn an_unread_screen_counts_as_a_suggestion_read_and_keeps_the_panel() {
         let mut chat = PaneChat {
-            waiting: Some(Arc::new(Screen::parse(ASKS).into_rows())),
+            waiting: Some(Arc::new(Waiting::of(Screen::parse(ASKS).into_rows()))),
             ..PaneChat::default()
         };
         let err = || Err::<Screen, _>("gone".to_owned());

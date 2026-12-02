@@ -97,6 +97,12 @@ _Avoid_: git helper, git wrapper.
 **Agent driver**: the one module that acts on an agent's pane (`chat::drive`): types a line, switches its mode, picks its model or effort, compacts it, opens its own menu and answers what it waits on. One guard runs before every action: the agent in front, not its shell; not paused (when the caller knows); not waiting on an answer, but for an action that answers it. The desktop chat and the phone both act through it, each with its own pane I/O. See ADR 0010.
 _Avoid_: agent client, agent controller.
 
+**Screen**: one read of an agent pane's screen (`chat::screen::Screen`): its last 60 rows with their colours, in screen order, the empty ones at the bottom left out. It also gives the plain view the readers under the reply box take: its last rows that aren't empty, trimmed, last first.
+_Avoid_: rows (for a Screen), screen state.
+
+**Screen facts**: what an agent's integration reads off a Screen (`chat::screen::facts`): the menu it waits on, its own model or effort menu, and the model, effort, mode and suggestion it shows. The desktop chat, the agent driver and the phone all read them there; `screen::apply` takes them into a pane's chat and returns the effects the shell runs.
+_Avoid_: screen state, screen info.
+
 **Reach**: what a git command does, as its caller names it to the git runner: a read (asks only, takes no lock), local (writes here) or network (talks to a remote). It sets the time limit and whether the command takes the repository's turn.
 _Avoid_: kind, mode.
 

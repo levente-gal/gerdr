@@ -204,7 +204,7 @@ pub struct PaneChat {
     /// The pane's last screen rows while its agent waits on the user: the
     /// approval menu, which the transcript doesn't hold. As
     /// `crate::panes::scrollback::parse_ansi` reads them.
-    pub waiting: Option<std::sync::Arc<crate::ChatRows>>,
+    pub waiting: Option<std::sync::Arc<screen::Waiting>>,
     /// Its agent waits on a menu on its screen that herdr takes for idle
     /// (Cursor's questions, its plan's and its trust's menus): it counts
     /// as waiting (`mark_agent_statuses`).
