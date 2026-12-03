@@ -2246,6 +2246,8 @@ impl DiffView {
         if let Some(i) = self.drafts.iter().position(|d| d.same_place(&editing)) {
             editing.field = self.drafts.remove(i).field;
         }
+        // The lines it is on are taken: selecting them is done.
+        self.visual = None;
         self.editing = Some(editing);
     }
 

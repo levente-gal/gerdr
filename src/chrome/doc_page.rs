@@ -57,6 +57,9 @@ pub struct DocPageView {
     /// The block its review's caret is in, and those with comments, by
     /// their index in `blocks`.
     pub caret: Option<usize>,
+    /// The part of the caret's block it is on, top and bottom as shares of
+    /// its height: a line of a code block or table; none, all of it.
+    pub caret_part: Option<(f64, f64)>,
     pub said: Vec<usize>,
     /// The review's comment cards, in the order its rows have them.
     pub cards: Vec<PageCard>,
@@ -72,6 +75,7 @@ impl PartialEq for DocPageView {
             && self.rect == other.rect
             && self.top == other.top
             && self.caret == other.caret
+            && self.caret_part == other.caret_part
             && self.said == other.said
             && self.cards == other.cards
             && self.row_h == other.row_h
@@ -192,6 +196,7 @@ pub fn doc_page_spans(
         was: None,
         top: 0.0,
         caret: None,
+        caret_part: None,
         said: Vec::new(),
         cards: cards.to_vec(),
         row_h,
@@ -217,6 +222,7 @@ pub fn doc_card_spans(
         was: None,
         top: 0.0,
         caret: None,
+        caret_part: None,
         said: Vec::new(),
         cards: cards.to_vec(),
         row_h,
@@ -332,7 +338,10 @@ impl Painter {
         }
         if let Some((top, h)) = view.caret.filter(|_| marks).and_then(span) {
             let bar = f64::from(cx - CARET_GAP - CARET_BAR);
-            let (w, h) = (f64::from(CARET_BAR), f64::from(h));
+            let (a, b) = view.caret_part.unwrap_or((0.0, 1.0));
+            let (top, h) = (f64::from(top) + a * f64::from(h), (b - a) * f64::from(h));
+            let top = top.round() as i32;
+            let (w, h) = (f64::from(CARET_BAR), h);
             let (x, y) = (px(bar), px(f64::from(top)));
             c.rounded(
                 x as f32,
@@ -370,6 +379,7 @@ mod tests {
             was: None,
             top: 0.0,
             caret: None,
+            caret_part: None,
             said: vec![1],
             cards: Vec::new(),
             row_h: 20,

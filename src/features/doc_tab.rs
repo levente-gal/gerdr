@@ -237,8 +237,14 @@ impl ReviewTab {
                 blocks.get(b),
                 Some(DocBlock::Code { .. } | DocBlock::Table { .. })
             );
+            // Not a code block's fences, nor a table's rule under its head.
+            let skip = |n: usize| match blocks.get(b) {
+                Some(DocBlock::Code { .. }) => last > first && (n == first || n == last),
+                Some(DocBlock::Table { .. }) => n == first + 1,
+                _ => false,
+            };
             match each {
-                true => (first..=last).map(|n| (n, n)).collect(),
+                true => (first..=last).filter(|&n| !skip(n)).map(|n| (n, n)).collect(),
                 false => vec![(first, last)],
             }
         });
@@ -360,6 +366,22 @@ fn page_marks(tab: &ReviewTab) -> (Option<usize>, Vec<(usize, String)>) {
         }
     }
     (caret, said)
+}
+
+/// The part of block `caret` of `tab`'s page the caret is on, top and
+/// bottom as shares of its height: in a code block or table, its line (by
+/// its place among the block's lines); elsewhere none, the whole block.
+fn caret_part(tab: &ReviewTab, caret: Option<usize>) -> Option<(f64, f64)> {
+    let b = caret?;
+    let each = matches!(
+        tab.doc.blocks.get(b),
+        Some(DocBlock::Code { .. } | DocBlock::Table { .. })
+    );
+    let &(first, last) = tab.doc.lines.get(b).filter(|_| each)?;
+    let line = tab.wd.diff.cursor_line()?;
+    let n = (last + 1 - first) as f64;
+    let at = line.clamp(first, last) - first;
+    Some((at as f64 / n, (at + 1) as f64 / n))
 }
 
 impl Gerdr {
@@ -866,6 +888,7 @@ impl Gerdr {
             was: tab.doc.was.clone(),
             top: tab.doc.top(),
             caret,
+            caret_part: caret_part(tab, caret),
             // Its cards show what they say.
             said: match tab.mode {
                 DocMode::Preview => Vec::new(),

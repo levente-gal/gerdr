@@ -549,6 +549,7 @@ pub(super) fn doc_pages() -> [(&'static str, crate::chrome::DocPageView); 4] {
         was: None,
         top,
         caret: Some(1),
+        caret_part: None,
         said: vec![1, 3],
         cards: Vec::new(),
         row_h: 20,
@@ -605,6 +606,7 @@ pub(super) fn doc_pages() -> [(&'static str, crate::chrome::DocPageView); 4] {
     ];
     let with_cards = crate::chrome::DocPageView {
         caret: None,
+        caret_part: None,
         said: Vec::new(),
         cards,
         row_h: crate::chrome::repos_detail_line(crate::chrome::Density::Comfortable),
