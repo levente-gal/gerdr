@@ -1030,6 +1030,35 @@ fn a_tick_said_with_its_reason_shows_once() {
 }
 
 #[test]
+fn the_same_activity_line_in_a_row_shows_once_with_how_many_times() {
+    let mut f = feature("a", vec![repo("api", true)], 0);
+    for (at, what) in [
+        (1_000, "workspace reopened"),
+        (1_100, "Ship approved"),
+        (1_200, "workspace reopened"),
+        (1_300, "workspace reopened"),
+        (1_400, "workspace reopened"),
+    ] {
+        f.history.push(Event {
+            at,
+            what: what.into(),
+        });
+    }
+    let rows = activity(&f, 1_460);
+    let got: Vec<(&str, &str)> = (rows.iter())
+        .map(|r| (r.what.as_str(), r.ago.as_str()))
+        .collect();
+    assert_eq!(
+        got,
+        [
+            ("Workspace reopened \u{b7} 3 times", "1m ago"),
+            ("Ship approved", "6m ago"),
+            ("Workspace reopened", "7m ago"),
+        ]
+    );
+}
+
+#[test]
 fn the_activity_is_newest_first_in_its_tones() {
     let mut f = feature("a", vec![repo("api", true)], 0);
     for (at, what) in [
