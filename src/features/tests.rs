@@ -146,6 +146,7 @@ fn root(names: &[&str]) -> Root {
                 base: "main".into(),
             })
             .collect(),
+        home: None,
     }
 }
 

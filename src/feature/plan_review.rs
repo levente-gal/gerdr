@@ -952,8 +952,10 @@ fn normal(text: &str) -> String {
 pub fn locate<'a>(evidence: &Evidence, repos: &'a [(String, PathBuf)]) -> Option<&'a Path> {
     let file = Path::new(&evidence.file);
     if file.is_absolute() {
+        // The deepest: a home repository's worktree holds the others'.
         return (repos.iter())
-            .find(|(_, worktree)| file.starts_with(worktree))
+            .filter(|(_, worktree)| file.starts_with(worktree))
+            .max_by_key(|(_, worktree)| worktree.components().count())
             .map(|(_, worktree)| worktree.as_path());
     }
     let repo = evidence.repo.as_str();

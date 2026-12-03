@@ -1040,6 +1040,10 @@ fn repo_row(
             if let Some(repo) = feature.repos.get(i) {
                 row.name = state.names.label(repo);
                 row.line = repo_line(feature, repo, state.probe);
+                // The others' worktrees are in its: it stays, and says so.
+                if feature.is_home(repo) {
+                    row.line = format!("home \u{b7} {}", row.line);
+                }
                 row.kind = match repo.touched {
                     true => RepoKind::Active,
                     false => RepoKind::Context,

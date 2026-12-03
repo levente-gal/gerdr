@@ -19,6 +19,11 @@ This feature spans several repositories, each checked out in its own folder
 under {{feature.dir}}:
 
 {{repos}}
+{{#if home_repo}}
+
+{{home_repo}} is the home repository: its checkout is {{feature.dir}} itself,
+and the others' are inside it, ignored by it. Change it like any other.
+{{/if}}
 {{else}}
 The code is the repository in {{feature.dir}}: {{repos}}
 {{/if}}

@@ -51,9 +51,12 @@ Your job: find what is wrong with the change before a person reviews it.
      code that will be hard to change: the same logic copied, a module that
      only passes calls on, a test that only repeats the code.
 {{#if multi_repo}}
+{{#if home_repo}}
+{{else}}
      Read what Build kept for the project's home folder under
      {{memory.path}}, where there: a wrong term or decision there is a
      finding, with `file` its path there and no `repo`.
+{{/if}}
 {{/if}}
    Leave out style nits and matters of taste.
 

@@ -427,8 +427,12 @@ pub(crate) fn validate(
         }
     }
     if matches!(stage, Stage::Plan | Stage::PlanReview) && feature.many_repos() {
-        // By plain name: a plan's `web:api` names `api` too.
-        let mut touched: Vec<&str> = feature.touched().map(|r| r.name.as_str()).collect();
+        // By plain name: a plan's `web:api` names `api` too. The home
+        // repository is in every feature, so a plan need not name it.
+        let mut touched: Vec<&str> = (feature.touched())
+            .filter(|r| !feature.is_home(r))
+            .map(|r| r.name.as_str())
+            .collect();
         touched.sort_unstable();
         touched.dedup();
         for repo in artifacts::unnamed_repos(text, &touched) {
@@ -1143,6 +1147,9 @@ pub(crate) fn vars(
                         name_of(r.project.as_deref()),
                         r.worktree.display()
                     )
+                } else if feature.is_home(r) {
+                    let w = r.worktree.display();
+                    format!("- {}: {w} ({what}; the home repository)", r.name)
                 } else {
                     format!("- {}: {} ({what})", r.name, r.worktree.display())
                 }
@@ -1242,6 +1249,15 @@ pub(crate) fn vars(
         (
             "memory.path",
             data.join(feature::memory::DIR).display().to_string(),
+        ),
+        // The home repository, whose worktree is the feature folder: Build
+        // keeps the memory that spans repositories in it.
+        (
+            "home_repo",
+            (feature.repos_of(None))
+                .find(|r| feature.is_home(r))
+                .map(|r| r.name.clone())
+                .unwrap_or_default(),
         ),
         ("branch", feature.branch()),
         (
@@ -4338,6 +4354,14 @@ mod tests {
         );
         let both = PLAN.replace("- api\n", "- api\n- web\n");
         assert_eq!(validate(&f, Stage::Plan, &both, Path::new("")), Ok(()));
+    }
+
+    #[test]
+    fn a_plan_need_not_name_the_home_repository() {
+        let mut app = repo("app", true);
+        app.worktree = "/work/.features/a".into();
+        let f = feature("a", vec![repo("api", true), app], 1);
+        assert_eq!(validate(&f, Stage::Plan, PLAN, Path::new("")), Ok(()));
     }
 
     fn agent(name: &str, command: &str) -> CliAgent {

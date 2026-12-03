@@ -599,7 +599,9 @@ impl Gerdr {
         let unshipped = (feature.marks.get(&Stage::Ship))
             .is_some_and(|m| m.note == super::ship_page::FINISHED_UNSHIPPED);
         let data = feature::store::dir(None, project, slug);
-        if !feature.multi || unshipped || !data.join(feature::memory::DIR).is_dir() {
+        // A home repository took it in its own commits, shipped with it.
+        let home = feature.repos_of(None).any(|r| feature.is_home(r));
+        if !feature.multi || home || unshipped || !data.join(feature::memory::DIR).is_dir() {
             return;
         }
         // Read now: the worktrees may go before the work runs.

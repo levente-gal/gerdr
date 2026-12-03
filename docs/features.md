@@ -63,6 +63,11 @@ in the new worktrees (`workflow.setup`) and copies the ignored files they
 need (`.env` and the like, `workflow.copy`). The feature tab opens on
 Discover: pick its agent there and press Start agent.
 
+When the root is itself a repository holding the others (a home repository,
+which ignores them), every feature holds it too, marked **home** on the
+repository strip: its worktree is the feature's folder, the others' inside
+it, and it ships last with the rest. It can't be taken out of a feature.
+
 On the feature tab's repository strip (Ctrl+Shift+L shows them all), a
 repository can be brought in later (**Feature**), or made **context only**
 (**Context**): agents read its main checkout, it gets no worktree, and they

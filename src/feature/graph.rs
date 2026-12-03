@@ -80,6 +80,14 @@ pub struct Folder {
     pub repos: Vec<Tree>,
 }
 
+impl Folder {
+    /// Whether the folder is a repository's worktree: the one of a single
+    /// repository, or a home repository's holding the others.
+    fn is_worktree(&self) -> bool {
+        self.repos.iter().any(|r| r.worktree == self.dir)
+    }
+}
+
 /// A repository of a feature folder.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Tree {
@@ -191,7 +199,7 @@ fn build_with(command: &str, folders: &[Folder], slug: &str, log: &Path, run: &R
         if run.stop.load(Ordering::Relaxed) {
             break;
         }
-        if !folder.dir.is_dir() || (!folder.multi && tracked(&folder.dir)) {
+        if !folder.dir.is_dir() || (folder.is_worktree() && tracked(&folder.dir)) {
             continue;
         }
         if let Err(why) = keep_out_of_git(folder, &mut built.excludes) {
@@ -289,7 +297,8 @@ fn link_ignore_files(folder: &Folder, linked: &mut Vec<PathBuf>) -> Result<(), S
         linked.push(to.to_path_buf());
         Ok::<(), String>(())
     };
-    if folder.multi && folder.dir.is_dir() {
+    // A home repository's worktree has its own, as the repositories below.
+    if folder.multi && folder.dir.is_dir() && !folder.is_worktree() {
         link(
             &folder.root.join(IGNORE_FILE),
             &folder.dir.join(IGNORE_FILE),

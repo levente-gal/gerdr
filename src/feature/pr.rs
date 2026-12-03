@@ -1144,6 +1144,7 @@ mod tests {
             path: PathBuf::from("/r"),
             multi: false,
             repos: Vec::new(),
+            home: None,
         };
         let created = Created {
             repos: vec![Repo {
