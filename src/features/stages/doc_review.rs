@@ -1332,16 +1332,9 @@ impl Gerdr {
                     self.show_herdr_pane(&chat.pane_id);
                 }
                 // A run's proposals have no feature to go back to: their tab closes.
-                // Back on the tab the user came from, not the close's neighbour.
                 None if !self.show_feature_tab(project, slug) => {
-                    let Some(ws) = self.workspace() else { return };
-                    let t = ws.active_tab;
-                    let Some(id) = ws.tabs.get(t).map(|tab| tab.id) else {
-                        return;
-                    };
-                    self.close_tab(t);
-                    if self.tab_place(id).is_none() {
-                        self.show_came_from();
+                    if let Some(t) = self.workspace().map(|ws| ws.active_tab) {
+                        self.close_tab(t);
                     }
                 }
                 None => {}

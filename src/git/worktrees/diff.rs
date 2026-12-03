@@ -2909,21 +2909,17 @@ impl crate::Gerdr {
                 let writing = self.wd().is_some_and(|wd| wd.diff.editing.is_some());
                 let id = self.tab().map(|tab| tab.id).filter(|_| !writing);
                 // A chat's plan: back to the tab of its agent's pane.
-                let shown = match of.as_ref().map(|of| (of, of.chat.as_ref())) {
+                match of.as_ref().map(|of| (of, of.chat.as_ref())) {
                     Some((_, Some(chat))) => {
                         self.show_herdr_pane(&chat.pane_id);
-                        true
                     }
-                    Some((of, None)) => self.show_feature_tab(&of.project, &of.slug),
-                    None => true,
-                };
+                    Some((of, None)) => {
+                        self.show_feature_tab(&of.project, &of.slug);
+                    }
+                    None => {}
+                }
                 if let Some((w, t)) = id.and_then(|id| self.tab_place(id)) {
                     self.close_tab_in(w, t);
-                    // A run's proposals, of no feature: back on the tab the
-                    // user came from, not the close's neighbour.
-                    if !shown && id.and_then(|id| self.tab_place(id)).is_none() {
-                        self.show_came_from();
-                    }
                 }
                 None
             }

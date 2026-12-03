@@ -4209,14 +4209,25 @@ impl Gerdr {
 
     /// Close tab `idx` of workspace `w` without asking.
     pub(crate) fn close_tab_in(&mut self, w: usize, idx: usize) {
-        if let Some(tab) = self.workspaces.get(w).and_then(|ws| ws.tabs.get(idx))
+        if let Some(ws) = self.workspaces.get(w)
+            && let Some(tab) = ws.tabs.get(idx)
             && tab.closes()
         {
+            // A run's proposals, of no feature, shown: they give way to the
+            // tab the user came from, not the close's neighbour.
+            let doc = tab.review().and_then(|r| r.wd.doc());
+            let came_back = w == self.active_workspace
+                && ws.active_tab == idx
+                && doc.is_some_and(|d| d.slug.is_empty() && d.chat.is_none());
+            let id = tab.id;
             self.close_panes(Self::closing(tab));
             self.doc_tab_closing(w, idx);
             self.drop_unstarted(w, idx);
             self.prune();
             self.arrange();
+            if came_back && self.tab_place(id).is_none() {
+                self.show_came_from();
+            }
         }
     }
 
