@@ -14,7 +14,9 @@ use smithay::{
 
 use super::doc_layout::{self, DocPiece};
 use super::features::body_line;
-use super::{Canvas, DetailRow, Hint, Painter, Palette, Rect, ReposButton, RowMark, physical};
+use super::{
+    Canvas, DetailRow, Hint, MatchKey, Painter, Palette, Rect, ReposButton, RowMark, physical,
+};
 use crate::text::markdown::DocBlock;
 
 /// The widest the page's column goes, as the agent chat's.
@@ -72,6 +74,26 @@ pub struct DocPageView {
     pub row_h: i32,
     /// It has the keys beside its review (Split): an edge says so.
     pub focused: bool,
+    /// What its search looks for (`crate::text::find`), whether only as a
+    /// word of its own, and the match gone to: none while it is closed.
+    pub find: Option<(String, bool, Option<MatchKey>)>,
+}
+
+/// A place the page's search found: in its text, a line laid out (by
+/// index into its pieces); on a card, its row. By char index.
+#[derive(Clone, Debug, PartialEq)]
+struct Found {
+    key: MatchKey,
+    on: FoundOn,
+    range: Range<usize>,
+    /// How far down the page, cards' room and all.
+    y: i32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum FoundOn {
+    Piece(usize),
+    Card(usize, usize),
 }
 
 impl PartialEq for DocPageView {
@@ -86,6 +108,7 @@ impl PartialEq for DocPageView {
             && self.chips == other.chips
             && self.row_h == other.row_h
             && self.focused == other.focused
+            && self.find == other.find
     }
 }
 
@@ -216,6 +239,67 @@ fn chip_spots(view: &DocPageView, x: i32, laid: &doc_layout::Laid, room: &Room) 
     super::repos::page_chips(row, &view.chips)
 }
 
+/// What `view`'s search finds, laid out by `laid` and moved by `room`, top
+/// to bottom: in its text and in its cards' comments. Keyed by the card
+/// each is on (none: the page's text) and which of that one's it is.
+fn found(view: &DocPageView, laid: &doc_layout::Laid, room: &Room) -> Vec<Found> {
+    let Some((needle, whole, _)) = view.find.as_ref().filter(|f| !f.0.is_empty()) else {
+        return Vec::new();
+    };
+    let mut found: Vec<(FoundOn, Range<usize>, i32)> = Vec::new();
+    for (i, (rect, piece)) in laid.pieces.iter().enumerate() {
+        let Some((text, ..)) = super::features::doc_text(piece) else {
+            continue;
+        };
+        let y = rect.loc.y + room.by(rect.loc.y);
+        for range in crate::text::find::find(text, needle, *whole) {
+            found.push((FoundOn::Piece(i), range, y));
+        }
+    }
+    for (k, (card, &top)) in view.cards.iter().zip(&room.tops).enumerate() {
+        for (i, (row, _)) in card.rows.iter().enumerate() {
+            let DetailRow::Comment { text, .. } = row else {
+                continue;
+            };
+            let y = top + i as i32 * view.row_h;
+            for range in crate::text::find::find(text, needle, *whole) {
+                found.push((FoundOn::Card(k, i), range, y));
+            }
+        }
+    }
+    // Stable: a line's in their order along it.
+    found.sort_by_key(|(_, _, y)| *y);
+    let mut nth: std::collections::HashMap<Option<usize>, usize> = Default::default();
+    (found.into_iter())
+        .map(|(on, range, y)| {
+            let card = match on {
+                FoundOn::Piece(_) => None,
+                FoundOn::Card(k, _) => Some(k),
+            };
+            let n = nth.entry(card).or_default();
+            *n += 1;
+            Found {
+                key: MatchKey { card, nth: *n - 1 },
+                on,
+                range,
+                y,
+            }
+        })
+        .collect()
+}
+
+/// What `view`'s search finds, top to bottom, each by its key and how far
+/// down the page it is, cards' room and all: none till it is laid out.
+pub fn doc_page_found(view: &DocPageView) -> Vec<(MatchKey, f64)> {
+    let PageLaid { laid, room, .. } = laid(view);
+    let Ok(laid) = laid else {
+        return Vec::new();
+    };
+    (found(view, &laid, &room).into_iter())
+        .map(|f| (f.key, f64::from(f.y)))
+        .collect()
+}
+
 /// On `card`'s row `i`, a row of the comment being written, which of its
 /// rows it is and the char at `x`, the column's left at `col_x`.
 fn editor_at(card: &PageCard, i: usize, col_x: i32, x: f64) -> Option<(usize, usize)> {
@@ -231,11 +315,17 @@ fn editor_at(card: &PageCard, i: usize, col_x: i32, x: f64) -> Option<(usize, us
 /// Where a press on the comment being written on `view`, held, is at
 /// `pos`: the row of it nearest (above its rows the first, below the
 /// last) and the char at `pos.x` there; none with it on no card.
-pub fn doc_page_editor_char(view: &DocPageView, pos: Point<f64, Logical>) -> Option<(usize, usize)> {
+pub fn doc_page_editor_char(
+    view: &DocPageView,
+    pos: Point<f64, Logical>,
+) -> Option<(usize, usize)> {
     let PageLaid { x, room, .. } = laid(view);
     let y = page_y(view, pos.y);
-    let (k, card) = (view.cards.iter().enumerate())
-        .find(|(_, c)| c.rows.iter().any(|(r, _)| matches!(r, DetailRow::Editor { .. })))?;
+    let (k, card) = (view.cards.iter().enumerate()).find(|(_, c)| {
+        c.rows
+            .iter()
+            .any(|(r, _)| matches!(r, DetailRow::Editor { .. }))
+    })?;
     let rows: Vec<usize> = (card.rows.iter().enumerate())
         .filter(|(_, (r, _))| matches!(r, DetailRow::Editor { .. }))
         .map(|(i, _)| i)
@@ -287,6 +377,7 @@ pub fn doc_page_spans(
         said: Vec::new(),
         cards: cards.to_vec(),
         chips: Vec::new(),
+        find: None,
         row_h,
         focused: false,
     };
@@ -314,6 +405,7 @@ pub fn doc_card_spans(
         said: Vec::new(),
         cards: cards.to_vec(),
         chips: Vec::new(),
+        find: None,
         row_h,
         focused: false,
     };
@@ -340,12 +432,16 @@ pub fn doc_page_hit(view: &DocPageView, pos: Point<f64, Logical>) -> Option<DocP
     let laid = laid.ok()?;
     let y = page_y(view, pos.y);
     let at = Point::from(((pos.x - f64::from(x)) as i32, y.floor() as i32));
-    let chip = (view.chips.iter().zip(chip_spots(view, x, &laid, &room))).find(|(_, r)| r.contains(at));
+    let chip =
+        (view.chips.iter().zip(chip_spots(view, x, &laid, &room))).find(|(_, r)| r.contains(at));
     if let Some((hint, _)) = chip {
         return Some(DocPageHit::Button(hint.button));
     }
     for (rect, piece) in laid.pieces.iter() {
-        let rect = Rectangle::new((rect.loc.x, rect.loc.y + room.by(rect.loc.y)).into(), rect.size);
+        let rect = Rectangle::new(
+            (rect.loc.x, rect.loc.y + room.by(rect.loc.y)).into(),
+            rect.size,
+        );
         if !rect.contains(at) {
             continue;
         }
@@ -423,22 +519,36 @@ impl Painter {
         // The column's top, in the buffer's logical pixels.
         let (cx, cy) = (x - r.loc.x, PAGE_PAD - view.top.round() as i32);
         let shown: Range<i32> = -cy..r.size.h - cy;
-        for (rect, piece) in laid.pieces.iter() {
+        let found = match marks {
+            true => found(view, &laid, &room),
+            false => Vec::new(),
+        };
+        let at_key = view.find.as_ref().and_then(|f| f.2);
+        for (i, (rect, piece)) in laid.pieces.iter().enumerate() {
             let y = rect.loc.y + room.by(rect.loc.y);
             if y + rect.size.h < shown.start || y > shown.end {
                 continue;
             }
             let at = Rectangle::new((rect.loc.x + cx, y + cy).into(), rect.size);
+            // What the search found on it, tinted under its text.
+            if let Some(line) = super::features::doc_text(piece) {
+                for f in found.iter().filter(|f| f.on == FoundOn::Piece(i)) {
+                    let color = super::search::found_color(p.elevated, at_key == Some(f.key), p);
+                    super::features::text_ground(&mut c, at, line, f.range.clone(), color, scale);
+                }
+            }
             self.doc_piece(&mut c, at, piece, scale, p);
         }
         let spans = room.spans(&laid.spans);
-        let span = |b: usize| {
-            spans
-                .get(b)
-                .map(|&(top, bottom)| (top + cy, bottom - top))
-        };
+        let span = |b: usize| spans.get(b).map(|&(top, bottom)| (top + cy, bottom - top));
         let w = r_w(view, x);
-        for (card, &top) in view.cards.iter().zip(&room.tops).filter(|_| marks) {
+        for (k, (card, &top)) in view
+            .cards
+            .iter()
+            .zip(&room.tops)
+            .enumerate()
+            .filter(|_| marks)
+        {
             for (i, (row, mark)) in card.rows.iter().enumerate() {
                 let y = top + cy + i as i32 * view.row_h;
                 if y + view.row_h < 0 || y > r.size.h {
@@ -449,7 +559,11 @@ impl Painter {
                     .filter(|(j, _)| *j == i)
                     .map(|(_, h)| h.clone())
                     .collect();
-                self.page_card_row(&mut c, (row, *mark), &hints, at, scale, p);
+                let on = |f: &&Found| matches!(f.on, FoundOn::Card(a, b) if (a, b) == (k, i));
+                let tints = (found.iter().filter(on))
+                    .map(|f| (f.range.clone(), at_key == Some(f.key)))
+                    .collect();
+                self.page_card_row(&mut c, (row, *mark), (&hints, tints), at, scale, p);
             }
         }
         let caret = view.caret.filter(|_| marks);
@@ -510,6 +624,7 @@ mod tests {
             chips: Vec::new(),
             row_h: 20,
             focused: false,
+            find: None,
         }
     }
 
@@ -560,9 +675,15 @@ mod tests {
         assert_eq!(moved[0], spans[0]);
         assert_eq!(moved[1], (spans[1].0 + room, spans[1].1 + room));
         let cards = doc_card_spans(&v.blocks, v.rect, &v.cards, v.row_h).unwrap();
-        assert_eq!(cards, [(spans[0].1 + CARD_GAP, spans[0].1 + CARD_GAP + 2 * v.row_h)]);
+        assert_eq!(
+            cards,
+            [(spans[0].1 + CARD_GAP, spans[0].1 + CARD_GAP + 2 * v.row_h)]
+        );
         let y = f64::from(50 + PAGE_PAD + cards[0].0 + 2);
-        assert_eq!(doc_page_hit(&v, Point::from((300.0, y))), Some(DocPageHit::Card(0, 0, None)));
+        assert_eq!(
+            doc_page_hit(&v, Point::from((300.0, y))),
+            Some(DocPageHit::Card(0, 0, None))
+        );
         let y = f64::from(50 + PAGE_PAD + moved[1].0 + 2);
         assert!(matches!(
             doc_page_hit(&v, Point::from((300.0, y))),
@@ -615,7 +736,9 @@ mod tests {
         v.caret = Some(1);
         v.chips = vec![hint(ReposButton::Comment), hint(ReposButton::CopyLines)];
         let PageLaid { x, laid, room } = laid(&v);
-        let Ok(laid) = laid else { panic!("not laid out") };
+        let Ok(laid) = laid else {
+            panic!("not laid out")
+        };
         let spots = chip_spots(&v, x, &laid, &room);
         assert_eq!(spots.len(), 2);
         let (_, spans) = doc_page_spans(&v.blocks, v.rect, &v.cards, v.row_h).unwrap();
@@ -626,12 +749,21 @@ mod tests {
             let c = (r.loc.x + r.size.w / 2, r.loc.y + r.size.h / 2);
             Point::from((f64::from(x + c.0), f64::from(50 + PAGE_PAD + c.1)))
         };
-        assert_eq!(doc_page_hit(&v, at(spots[0])), Some(DocPageHit::Button(ReposButton::Comment)));
-        assert_eq!(doc_page_hit(&v, at(spots[1])), Some(DocPageHit::Button(ReposButton::CopyLines)));
+        assert_eq!(
+            doc_page_hit(&v, at(spots[0])),
+            Some(DocPageHit::Button(ReposButton::Comment))
+        );
+        assert_eq!(
+            doc_page_hit(&v, at(spots[1])),
+            Some(DocPageHit::Button(ReposButton::CopyLines))
+        );
         // Inside the page, wide or narrow.
         assert!(x + spots[1].loc.x + spots[1].size.w <= v.rect.loc.x + v.rect.size.w);
         v.chips.clear();
-        assert!(matches!(doc_page_hit(&v, at(spots[0])), Some(DocPageHit::Block(1, _)) | None));
+        assert!(matches!(
+            doc_page_hit(&v, at(spots[0])),
+            Some(DocPageHit::Block(1, _)) | None
+        ));
     }
 
     #[test]
@@ -670,10 +802,53 @@ mod tests {
         let hit = doc_page_hit(&v, Point::from((f64::from(x), y(1))));
         assert_eq!(hit, Some(DocPageHit::Card(0, 1, Some((0, 0)))));
         // Off its rows, on its card: no char.
-        assert_eq!(doc_page_hit(&v, Point::from((far, y(0)))), Some(DocPageHit::Card(0, 0, None)));
+        assert_eq!(
+            doc_page_hit(&v, Point::from((far, y(0)))),
+            Some(DocPageHit::Card(0, 0, None))
+        );
         // Held below it, the last row; above it, the first.
-        assert_eq!(doc_page_editor_char(&v, Point::from((f64::from(x), y(9)))), Some((1, 0)));
-        assert_eq!(doc_page_editor_char(&v, Point::from((f64::from(x), y(-3)))), Some((0, 0)));
+        assert_eq!(
+            doc_page_editor_char(&v, Point::from((f64::from(x), y(9)))),
+            Some((1, 0))
+        );
+        assert_eq!(
+            doc_page_editor_char(&v, Point::from((f64::from(x), y(-3)))),
+            Some((0, 0))
+        );
+    }
+
+    #[test]
+    fn the_search_finds_down_the_page_in_its_text_and_its_cards() {
+        let mut v = view("one cat\n\ntwo cat cat\n");
+        let row = |text: &str| {
+            let comment = DetailRow::Comment {
+                text: text.into(),
+                first: false,
+                last: true,
+                tone: None,
+                within: None,
+            };
+            (comment, RowMark::default())
+        };
+        v.cards = vec![PageCard {
+            block: Some(0),
+            rows: vec![
+                (DetailRow::Note("Your comment".into()), RowMark::default()),
+                row("a Cat"),
+            ],
+            buttons: Vec::new(),
+        }];
+        v.find = Some(("cat".into(), false, None));
+        let found = doc_page_found(&v);
+        let keys: Vec<_> = found.iter().map(|(k, _)| (k.card, k.nth)).collect();
+        // The first block's, its card's, then the second block's two.
+        assert_eq!(keys, [(None, 0), (Some(0), 0), (None, 1), (None, 2)]);
+        assert!(found.windows(2).all(|w| w[0].1 <= w[1].1));
+        // Smart case: a capital finds only capitals.
+        v.find = Some(("Cat".into(), false, None));
+        assert_eq!(doc_page_found(&v).len(), 1);
+        v.find = None;
+        assert!(doc_page_found(&v).is_empty());
     }
 
     #[test]

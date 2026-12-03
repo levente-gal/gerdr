@@ -566,7 +566,12 @@ pub(crate) type PageCardRows = (Option<usize>, usize, Vec<(DetailRow, RowMark)>)
 /// A card `DiffView::hidden_cards` gives: the line it comes after, its
 /// comment (none for one being written new), its rows, and whether it
 /// heads the comments on lines gone.
-pub(crate) type HiddenCard = (Option<usize>, Option<usize>, Vec<(DetailRow, RowMark)>, bool);
+pub(crate) type HiddenCard = (
+    Option<usize>,
+    Option<usize>,
+    Vec<(DetailRow, RowMark)>,
+    bool,
+);
 
 /// A diff row by who it is, to find it again as the rows change.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1800,17 +1805,37 @@ impl DiffView {
     pub(crate) fn hidden_cards(&self, side: review::MadeIn, ctx: &Ctx) -> Vec<HiddenCard> {
         let draw = |rows: Vec<DiffRow>| -> Vec<(DetailRow, RowMark)> {
             (rows.into_iter())
-                .map(|row| (self.row_view(row, usize::MAX, false, ctx), RowMark::default()))
+                .map(|row| {
+                    (
+                        self.row_view(row, usize::MAX, false, ctx),
+                        RowMark::default(),
+                    )
+                })
                 .collect()
         };
         let mine = (self.review.comments.iter().enumerate())
             .filter(|(_, c)| c.flag.is_none() && c.made_in == side);
         let (gone, placed): (Vec<_>, Vec<_>) = mine.partition(|(c, _)| self.outdated.contains(c));
+        // The one being written again is written where its card is: the
+        // review, which hides it, draws no editor for it.
+        let push = |rows: &mut Vec<DiffRow>, c: usize| match self
+            .editing
+            .as_ref()
+            .is_some_and(|e| e.at == Some(c))
+        {
+            true => self.push_editor_rows(rows, None),
+            false => self.push_comment_rows(rows, None, c),
+        };
         let mut cards: Vec<HiddenCard> = (placed.into_iter())
             .map(|(c, comment)| {
                 let mut rows = Vec::new();
-                self.push_comment_rows(&mut rows, None, c);
-                (comment.lines.last().map(|q| q.number), Some(c), draw(rows), false)
+                push(&mut rows, c);
+                (
+                    comment.lines.last().map(|q| q.number),
+                    Some(c),
+                    draw(rows),
+                    false,
+                )
             })
             .collect();
         for (k, (c, comment)) in gone.into_iter().enumerate() {
@@ -1821,14 +1846,19 @@ impl DiffView {
             if !is_note(comment) {
                 rows.push(DiffRow::Outdated(Some(c)));
             }
-            self.push_comment_rows(&mut rows, None, c);
+            push(&mut rows, c);
             cards.push((None, Some(c), draw(rows), k == 0));
         }
         let new = self.editing.as_ref().filter(|e| e.at.is_none());
         if let Some(editing) = new.filter(|_| self.editing_side() == Some(side)) {
             let mut rows = Vec::new();
             self.push_editor_rows(&mut rows, None);
-            cards.push((editing.lines.last().map(|q| q.number), None, draw(rows), false));
+            cards.push((
+                editing.lines.last().map(|q| q.number),
+                None,
+                draw(rows),
+                false,
+            ));
         }
         cards
     }
@@ -2881,9 +2911,8 @@ impl DiffView {
     /// or sent one, which can't change.
     pub(crate) fn click_card(&mut self, r: usize, ctx: &Ctx) {
         self.caret_to(r, 0, ctx);
-        let own = (self.comment_at(r)).filter(|&c| {
-            (self.review.comments.get(c)).is_some_and(|x| x.flag.is_none())
-        });
+        let own = (self.comment_at(r))
+            .filter(|&c| (self.review.comments.get(c)).is_some_and(|x| x.flag.is_none()));
         if let Some(c) = own {
             self.edit_comment(c, ctx);
         }
@@ -3771,7 +3800,11 @@ impl DiffView {
 
     /// The buttons on a page card of the diff's `rows`, by index among
     /// them: those the review puts on the same rows.
-    pub(crate) fn card_buttons(&self, rows: std::ops::Range<usize>, permits: &Permits) -> Vec<(usize, Hint)> {
+    pub(crate) fn card_buttons(
+        &self,
+        rows: std::ops::Range<usize>,
+        permits: &Permits,
+    ) -> Vec<(usize, Hint)> {
         self.row_buttons(&rows.collect::<Vec<_>>(), permits)
     }
 
@@ -4438,7 +4471,6 @@ impl DiffView {
             tab: DetailTab::Diff,
             title: self.title(ctx),
             search: self.search_bar(ctx),
-            no_search: false,
             found,
             chosen,
             caret,
@@ -4957,9 +4989,31 @@ mod tests {
         diff.made_in = review::MadeIn::Preview;
         diff.caret_to(diff.row_of_line(1).unwrap(), 0, &ctx);
         diff.comment_here(&ctx);
-        assert!(!diff.rows.iter().any(|r| matches!(r, DiffRow::Editor { .. })));
+        assert!(
+            !diff
+                .rows
+                .iter()
+                .any(|r| matches!(r, DiffRow::Editor { .. }))
+        );
         let cards = diff.hidden_cards(review::MadeIn::Preview, &ctx);
         assert_eq!((cards.len(), cards[1].1), (2, None));
+        // The page's own written again: its editor on its card, there.
+        diff.save_editing(&ctx);
+        diff.edit_comment(1, &ctx);
+        assert!(
+            !diff
+                .rows
+                .iter()
+                .any(|r| matches!(r, DiffRow::Editor { .. }))
+        );
+        let cards = diff.hidden_cards(review::MadeIn::Preview, &ctx);
+        let page = cards.iter().find(|c| c.1 == Some(1)).unwrap();
+        assert!(
+            page.2
+                .iter()
+                .any(|(r, _)| matches!(r, DetailRow::Editor { .. }))
+        );
+        diff.save_editing(&ctx);
         diff.set_hidden(None, &ctx);
         assert_eq!(diff.comment_heads().len(), 2);
     }
@@ -5036,16 +5090,27 @@ mod tests {
             }
             // Each shown comment once, round; back the same way.
             let shown = if hidden.is_some() { 2 } else { 4 };
-            assert_eq!(seen.iter().collect::<HashSet<_>>().len(), shown, "{hidden:?} {seen:?}");
+            assert_eq!(
+                seen.iter().collect::<HashSet<_>>().len(),
+                shown,
+                "{hidden:?} {seen:?}"
+            );
             assert_eq!(seen[shown], seen[0], "{hidden:?} {seen:?}");
-            assert_eq!(back.iter().collect::<HashSet<_>>().len(), shown, "{hidden:?} {back:?}");
+            assert_eq!(
+                back.iter().collect::<HashSet<_>>().len(),
+                shown,
+                "{hidden:?} {back:?}"
+            );
             // From any row, the next goes on to another comment.
             for r in 0..diff.rows.len() {
                 diff.set_cursor(r, None);
                 let was = diff.comment_at(r);
                 assert!(diff.jump_comment(1, &ctx), "{hidden:?} from {r}");
                 let now = diff.comment_at(diff.cursor_row().unwrap());
-                assert!(now.is_some() && now != was, "{hidden:?} from {r}: {was:?} {now:?}");
+                assert!(
+                    now.is_some() && now != was,
+                    "{hidden:?} from {r}: {was:?} {now:?}"
+                );
             }
         }
     }

@@ -5735,7 +5735,7 @@ pub(super) fn picked_ground(
 
 /// A ground in `color` under chars `range` of a line of text, in its
 /// piece's `rect`.
-fn text_ground(
+pub(super) fn text_ground(
     c: &mut Canvas,
     rect: Rect,
     (text, font, bold, runs, code): LineText,
@@ -8353,7 +8353,9 @@ impl Painter {
                 let Some(step) = group.steps.get(*j) else {
                     return;
                 };
-                let hovered = !step.done && !step.bare && view.hover == Some(FeatureTabHit::ShipRow(step.row));
+                let hovered = !step.done
+                    && !step.bare
+                    && view.hover == Some(FeatureTabHit::ShipRow(step.row));
                 let selected = !step.done && !step.bare && group.selected == Some(step.row);
                 let lit = if hovered { 1.0 } else { 0.0 };
                 self.row_highlight(c, rect, (selected, lit), scale, p);

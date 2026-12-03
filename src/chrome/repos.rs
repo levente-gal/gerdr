@@ -669,9 +669,6 @@ pub struct DetailView {
     /// The diff's search, in the title row in place of the title while
     /// open.
     pub search: Option<SearchBar>,
-    /// No search button in the title row: a page shown alone (Preview)
-    /// can't be searched yet.
-    pub no_search: bool,
     /// Per row of `rows`, the places the search found on it, by char
     /// index into what it shows, each with whether it is the one gone to.
     /// Empty for none.
@@ -2490,7 +2487,7 @@ fn parts(view: &ReposView, panel: Rect) -> Parts {
     let square =
         |x: i32| Rectangle::new((x, tab_y).into(), (row_button_px(), row_button_px()).into());
     let left = detail.loc.x + HELP_PADDING;
-    if view.detail.tab == DetailTab::Diff && !view.detail.no_search {
+    if view.detail.tab == DetailTab::Diff {
         match &view.detail.search {
             None if right - row_button_px() >= detail.loc.x + detail.size.w / 3 => {
                 detail_search.push((SearchPart::Open, square(right - row_button_px())));
@@ -3014,7 +3011,11 @@ pub fn repos_editor_char(
 /// `x`: the char boundary nearest, as `detail_row` lays its text out
 /// (inside a finding's card, a step further in).
 fn editor_char(view: &ReposView, layout: &ReposLayout, i: usize, x: f64) -> Option<(usize, usize)> {
-    let col = editor_col(view.detail.rows.get(i)?, layout.detail_rows.get(i)?.loc.x, x)?;
+    let col = editor_col(
+        view.detail.rows.get(i)?,
+        layout.detail_rows.get(i)?.loc.x,
+        x,
+    )?;
     Some((i, col))
 }
 
@@ -4234,7 +4235,7 @@ impl Painter {
         &self,
         c: &mut Canvas,
         (row, mark): (&DetailRow, RowMark),
-        buttons: &[Hint],
+        (buttons, found): (&[Hint], Vec<(Range<usize>, bool)>),
         rect: Rect,
         scale: f64,
         p: &Palette,
@@ -4245,7 +4246,7 @@ impl Painter {
             buttons: buttons.to_vec(),
             hover: None,
             focused: true,
-            found: Vec::new(),
+            found,
             chosen: None,
             caret: None,
             word: None,
@@ -5889,7 +5890,6 @@ fn frame_view(view: &ReposView) -> ReposView {
             title_buttons: detail.title_buttons.clone(),
             focused: detail.focused,
             search: detail.search.clone(),
-            no_search: detail.no_search,
             ..DetailView::default()
         },
         sheet: None,

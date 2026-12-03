@@ -1467,6 +1467,10 @@ impl WorktreeDiff {
                 ("Home / End", "in Preview, the page's top or end"),
                 ("Space / Shift+Space", "in Preview, a page down, up"),
                 ("Ctrl+D / Ctrl+U", "in Preview, half a page down, up"),
+                (
+                    "/ / Ctrl+F",
+                    "in Preview, search the page as drawn, its comments too",
+                ),
             ],
             false => &[],
         };
@@ -3009,7 +3013,7 @@ impl crate::Gerdr {
             return None;
         }
         // In Preview the file's page moves by the keys.
-        if self.doc_page_key(mods, sym) {
+        if self.doc_page_key(mods, sym, typed) {
             return None;
         }
         let env = self.worktree_env();
