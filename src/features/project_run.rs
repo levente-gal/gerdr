@@ -80,6 +80,12 @@ impl RunKind {
         .collect()
     }
 
+    /// The skills a feature made from its proposals works by, on every
+    /// stage: its agent's, but for its method.
+    pub(crate) fn kept(self) -> Vec<String> {
+        self.skills().split_off(1)
+    }
+
     /// The skill whose method its agent works by (`method.md`).
     fn method(self) -> &'static str {
         match self {
@@ -888,6 +894,12 @@ impl Gerdr {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_feature_from_proposals_keeps_the_skills_but_the_method() {
+        assert_eq!(RunKind::Retro.kept(), ["writing-for-agents"]);
+        assert_eq!(RunKind::Architecture.kept(), ["codebase-design"]);
+    }
 
     #[test]
     fn a_retro_across_reads_whats_new_since_the_last() {

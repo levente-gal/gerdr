@@ -568,6 +568,7 @@ impl Gerdr {
             effort_defaults: true,
             retro_into: None,
             retro_filed: Vec::new(),
+            skills: Vec::new(),
             issue: None,
             // A fresh agent per milestone keeps each one's context small;
             // Ctrl+Shift+B on its page turns it off.
