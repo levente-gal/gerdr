@@ -3881,6 +3881,10 @@ impl Gerdr {
             return;
         };
         let running = self.workspace_running(idx);
+        let done = (self.workspace_feature(idx)).is_some_and(|f| f.status == feature::Status::Done);
+        if running.is_empty() && done {
+            return self.close_workspace_asked(idx);
+        }
         if running.is_empty() {
             // A feature's closes at once, nothing lost: saying so, with the
             // way back, as its card stays and only looks quieter.
@@ -4170,6 +4174,13 @@ impl Gerdr {
             return;
         };
         if !tab.closes() {
+            // A done feature's last tab: closing it closes the workspace, kept
+            // to reopen from History like the Close button's.
+            let w = self.active_workspace;
+            let done = (self.workspace_feature(w)).is_some_and(|f| f.status == feature::Status::Done);
+            if done && self.workspaces[w].tabs.len() == 1 {
+                return self.close_workspace_asked(w);
+            }
             return self.refuse_pinned_close();
         }
         // A draft isn't saved: it is for the user to save or drop.

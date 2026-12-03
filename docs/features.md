@@ -336,11 +336,16 @@ go to an agent that resolves them; Alt+M has it plan first, for you to
 review. The feature then goes through Verify again. A `pre-push` hook
 refuses a push of the feature's branch gerdr didn't clear.
 
-**Afterwards** ticks close the feature's workspace and remove its
-worktrees and branches (running `workflow.cleanup` first). Removing them
+Shipping leaves the feature's workspace open, for its pull request and
+its retro. **Close** on its Ship page closes it (the page's main button
+unless a retro waits for review); closing it from the sidebar does the
+same, and so does closing its feature tab once it is the last tab. The
+**Afterwards** tick removes its worktrees and branches (running
+`workflow.cleanup` first), which closes the workspace too. Removing them
 needs every repository to merge into its base, and leaves no retro: its
 page goes with them. Each can be undone. A shipped feature leaves the
-list; it is under History… in the Features menu.
+list once its workspace closes; it is under History… in the Features
+menu, newest first.
 
 **Abandon** (⋯ menu, Alt+Shift+Del) gives a feature up: its worktrees and
 branches go, its commits and uncommitted changes are kept. Restore, on its

@@ -254,22 +254,23 @@ pub(crate) fn state(id: u64) -> String {
 }
 
 fn stands(run: Option<Run>) -> String {
+    use crate::feature::filing::{features_named, issues_named};
     match run {
         Some(Run {
             umbrella: Some(u),
             filed,
             ..
-        }) => format!("filed as issues {} under {u}", filed.join(", ")),
+        }) => format!("filed as {} under {u}", issues_named(&filed)),
         Some(run) if !run.filed.is_empty() => format!(
-            "filed as issues {} so far: Approve files the rest",
-            run.filed.join(", ")
+            "filed as {} so far: Approve files the rest",
+            issues_named(&run.filed)
         ),
         Some(Run {
             made: Some(slug), ..
-        }) => format!("made into feature {slug}"),
+        }) => format!("made into {}", features_named(&slug)),
         Some(run) if !run.features_made.is_empty() => format!(
-            "made into feature {} so far: Approve files the rest or makes another one a feature",
-            made_list(&run)
+            "made into {} so far: Approve files the rest or makes another one a feature",
+            features_named(&made_list(&run))
         ),
         _ => "Approve files its proposals as issues for the team, or makes a feature".into(),
     }

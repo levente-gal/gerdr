@@ -404,7 +404,7 @@ pub(super) fn stage_page(
     // A stage with nothing run yet says what happens on it: under its
     // agent's card, where the page is otherwise empty.
     // A stage no agent runs has it last, under what its page already holds.
-    if let Some(next) = next_section(feature, stage, mark) {
+    if let Some(next) = next_section(feature, stage, mark, state.ctx.has_file(stage)) {
         // The page's own agent's, else, on a stage with one, the agent's
         // its fixes go to.
         let agent = (sections.iter())
@@ -497,13 +497,23 @@ pub(super) fn stage_page(
 /// "What happens next" on `stage`'s page of `feature`, while it is the
 /// current one and nothing ran on it yet: what its agent or the user does
 /// there, and what follows. One place for every stage's page to say it; a
-/// stage with more to say adds its lines here.
-fn next_section(feature: &Feature, stage: Stage, mark: StageMark) -> Option<PageSection> {
+/// stage with more to say adds its lines here. `written`: its file is there.
+fn next_section(
+    feature: &Feature,
+    stage: Stage,
+    mark: StageMark,
+    written: bool,
+) -> Option<PageSection> {
     if mark != StageMark::Current || feature.status != Status::Open {
         return None;
     }
     let fresh = !feature.runs.contains_key(&stage);
     let says: &[&str] = match stage {
+        // Written with no agent, as a retro's brief: it waits to be read.
+        Stage::Discover | Stage::Plan if fresh && written => &[
+            "Its file was written without an agent: Review reads it, then approve it",
+            "Start agent opens a chat with an agent about it, if you want one",
+        ],
         Stage::Discover if fresh => &[
             "Start agent opens a chat with an agent: it asks what the feature is for, then writes brief.md",
             "You then read the brief here, and approve it or send it back with comments",

@@ -448,7 +448,6 @@ fn the_ship_rows_follow_the_ticks_and_shut_once_a_squash_runs() {
                 repo: api(),
                 step: ShipStep::OpenPr
             },
-            ShipRow::After(ShipAfter::Close),
             ShipRow::After(ShipAfter::Remove),
         ]
     );
@@ -464,7 +463,7 @@ fn the_ship_rows_follow_the_ticks_and_shut_once_a_squash_runs() {
     f.ship_plan
         .repos
         .insert(api(), feature::RepoPlan::new(Route::Nothing));
-    assert_eq!(keys(&f).len(), 3);
+    assert_eq!(keys(&f).len(), 2);
     f.shipping.squash_at = Some(5);
     assert!(keys(&f).is_empty());
 }

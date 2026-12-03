@@ -898,10 +898,13 @@ fn writers_page_actions(
     undos.sort_by_key(|(at, ..)| std::cmp::Reverse(*at));
     out.extend(undos.into_iter().map(|(_, b, o)| (b, o)));
     if stage == after_stage(feature) && close_left(feature) {
-        out.push((
-            button("Close", ButtonStyle::Plain),
-            PanelOutcome::CloseShipped,
-        ));
+        // The way out once done, unless a retro waits for review.
+        let reviewing = ctx.retro_written && super::retro::offers_retro(feature, ctx);
+        let style = match reviewing {
+            true => ButtonStyle::Quiet,
+            false => ButtonStyle::Primary,
+        };
+        out.push((button("Close", style), PanelOutcome::CloseShipped));
     }
     if stage == Stage::Ship {
         // On its repository's card while it can ship, once the cards show;

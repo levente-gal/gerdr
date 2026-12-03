@@ -189,10 +189,15 @@ fn a_workspace_shipping_left_open_can_still_close() {
         row.map(|row| actions[row.button.expect("its button")].1.clone())
     };
     assert_eq!(close(&f), Some(PanelOutcome::CloseShipped));
-    // Kept open by its tick, or closed once already: nothing to offer.
-    f.ship_plan.keep_workspace = true;
-    assert_eq!(close(&f), None);
-    f.ship_plan.keep_workspace = false;
+    // The way out: primary.
+    let style = |f: &Feature| {
+        let actions = page_actions(f, Stage::Ship, RowCtx::default());
+        (actions.iter())
+            .find(|(_, o)| *o == PanelOutcome::CloseShipped)
+            .map(|(b, _)| b.style)
+    };
+    assert_eq!(style(&f), Some(ButtonStyle::Primary));
+    // Closed once and reopened: it closes again.
     f.after_ran(crate::feature::AfterDone {
         at: 1_950,
         step: crate::feature::AfterStep::Close,
@@ -200,7 +205,7 @@ fn a_workspace_shipping_left_open_can_still_close() {
         heads: Vec::new(),
         undone: Some(1_960),
     });
-    assert_eq!(close(&f), None);
+    assert_eq!(close(&f), Some(PanelOutcome::CloseShipped));
     f.shipping.after.clear();
     std::fs::remove_dir_all(&f.dir).unwrap();
     // Its folder gone: no workspace to close.

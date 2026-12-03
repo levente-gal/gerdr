@@ -26,14 +26,15 @@ fn approved(feature: &Feature) -> bool {
 
 /// Where the retro of `feature` stands, as its review's header says it.
 pub(crate) fn state(feature: Option<&Feature>) -> String {
+    use crate::feature::filing::{features_named, issues_named};
     match feature {
         Some(f) if !f.retro_filed.is_empty() => {
-            format!("filed as issues {}", f.retro_filed.join(", "))
+            format!("filed as {}", issues_named(&f.retro_filed))
         }
         Some(Feature {
             retro_into: Some(slug),
             ..
-        }) => format!("made into feature {slug}"),
+        }) => format!("made into {}", features_named(slug)),
         _ => "Approve makes its proposals issues or a new feature".into(),
     }
 }

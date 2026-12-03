@@ -1241,8 +1241,6 @@ pub struct FeaturePanel {
 /// What follows shipping, as the Ship page ticks it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ShipAfter {
-    /// The workspace closes.
-    Close,
     /// The worktrees and branches go.
     Remove,
 }
@@ -1505,7 +1503,7 @@ pub enum PanelOutcome {
     /// Move repository `.0`'s base on to origin's, which its branch took
     /// in already: what its squash waits for.
     PullBase(String),
-    /// Close the workspace that shipping left open (see `close_left`).
+    /// Close the workspace of a feature that ended (see `close_left`).
     CloseShipped,
     /// Have an agent take on the conflicts of repository `.0` with its
     /// base: plan their resolution (`.1`), or resolve them.
