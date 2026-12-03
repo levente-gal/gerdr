@@ -537,7 +537,7 @@ pub(super) fn doc_tab_buffer(
 /// A file's page in its tab (`DocPageView`): across a 1180 wide tab with
 /// the caret's bar and a comment's dot, and beside its review in Split,
 /// scrolled.
-pub(super) fn doc_pages() -> [(&'static str, crate::chrome::DocPageView); 3] {
+pub(super) fn doc_pages() -> [(&'static str, crate::chrome::DocPageView); 4] {
     let md = "# Log in with a password\n\nPeople sign in with an **email** and a password, and stay \
               signed in. See [the plan](plan.md#L3).\n\n- [x] A wrong password says so\n- [ ] Five \
               tries wait a minute\n\n```rust\nfn wait() -> Duration {\n    MINUTE\n}\n```\n\n> [!NOTE]\n> \
@@ -552,6 +552,7 @@ pub(super) fn doc_pages() -> [(&'static str, crate::chrome::DocPageView); 3] {
         said: vec![1, 3],
         cards: Vec::new(),
         row_h: 20,
+        focused: false,
     };
     use crate::chrome::{DetailRow, PageCard, RowMark};
     let plain = RowMark::default();
@@ -612,6 +613,13 @@ pub(super) fn doc_pages() -> [(&'static str, crate::chrome::DocPageView); 3] {
     [
         ("doc_page_1180", page(1180, 0.0)),
         ("doc_page_split", page(560, 60.0)),
+        (
+            "doc_page_split_focused",
+            crate::chrome::DocPageView {
+                focused: true,
+                ..page(560, 60.0)
+            },
+        ),
         ("doc_page_cards", with_cards),
     ]
 }

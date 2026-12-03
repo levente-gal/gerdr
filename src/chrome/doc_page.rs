@@ -28,6 +28,8 @@ const CARET_BAR: i32 = 3;
 const CARET_GAP: i32 = 10;
 const SAID_DOT: i32 = 6;
 const SAID_GAP: i32 = 22;
+/// How wide the edge of a page with the keys is.
+const FOCUS_EDGE: i32 = 2;
 /// The room above and below a comment card on the page.
 const CARD_GAP: i32 = 6;
 
@@ -60,6 +62,8 @@ pub struct DocPageView {
     pub cards: Vec<PageCard>,
     /// How high a card's row is: the review's.
     pub row_h: i32,
+    /// It has the keys beside its review (Split): an edge says so.
+    pub focused: bool,
 }
 
 impl PartialEq for DocPageView {
@@ -71,6 +75,7 @@ impl PartialEq for DocPageView {
             && self.said == other.said
             && self.cards == other.cards
             && self.row_h == other.row_h
+            && self.focused == other.focused
     }
 }
 
@@ -190,6 +195,7 @@ pub fn doc_page_spans(
         said: Vec::new(),
         cards: cards.to_vec(),
         row_h,
+        focused: false,
     };
     let PageLaid { laid, room, .. } = laid(&view);
     let laid = laid.ok()?;
@@ -214,6 +220,7 @@ pub fn doc_card_spans(
         said: Vec::new(),
         cards: cards.to_vec(),
         row_h,
+        focused: false,
     };
     let PageLaid { laid, room, .. } = laid(&view);
     laid.ok()?;
@@ -342,7 +349,11 @@ impl Painter {
             let x = f64::from(cx - SAID_GAP);
             let y = f64::from(top) + (f64::from(body_line()) - d) / 2.0;
             let (x, y, d) = (px(x) as f32, px(y) as f32, px(d) as f32);
-            c.rounded(x, y, d, d, d / 2.0, p.warning);
+            // The other pane's: its card is there.
+            c.rounded(x, y, d, d, d / 2.0, p.muted);
+        }
+        if view.focused {
+            c.fill(0, 0, px(f64::from(FOCUS_EDGE)).max(1), c.h, p.accent);
         }
         c.into_buffer(true)
     }
@@ -362,6 +373,7 @@ mod tests {
             said: vec![1],
             cards: Vec::new(),
             row_h: 20,
+            focused: false,
         }
     }
 

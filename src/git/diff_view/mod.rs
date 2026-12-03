@@ -442,6 +442,9 @@ pub struct DiffView {
     /// The pane of a file's tab a comment written now is written in
     /// (`Comment::made_in`), as its host says.
     pub(crate) made_in: review::MadeIn,
+    /// The user's comments written in this pane have no rows: another
+    /// pane shows them (`set_hidden`).
+    hidden: Option<review::MadeIn>,
     /// Each checkout's diff read, by root: what it was read from (a read
     /// seeing the same reads no diff), and its files.
     pub(crate) diffs: HashMap<PathBuf, (Option<Seen>, Vec<FileDiff>)>,
@@ -1309,13 +1312,14 @@ impl DiffView {
             .filter(|c| !placed.contains(c))
             .collect();
         let lost = self.editing.as_ref().is_some_and(|e| e.at.is_none())
-            && !rows.iter().any(|r| matches!(r, DiffRow::Editor { .. }));
-        if !gone.is_empty() || lost {
+            && !rows.iter().any(|r| matches!(r, DiffRow::Editor { .. }))
+            && self.hidden != self.editing_side();
+        if gone.iter().any(|&c| !self.is_hidden(c)) || lost {
             if !rows.is_empty() {
                 rows.push(DiffRow::Gap);
             }
             rows.push(DiffRow::Outdated(None));
-            for &c in &gone {
+            for &c in gone.iter().filter(|&&c| !self.is_hidden(c)) {
                 order.push((c, rows.len()));
                 // A comment on a finding goes under the finding's place.
                 if !comments.get(c).is_some_and(is_note) {
@@ -1358,6 +1362,14 @@ impl DiffView {
     /// Comment `c`'s rows, in file `at`; the editor's in its place while
     /// it is edited.
     fn push_comment(&self, rows: &mut Vec<DiffRow>, at: Option<(usize, usize)>, c: usize) {
+        if self.is_hidden(c) {
+            return;
+        }
+        self.push_comment_rows(rows, at, c);
+    }
+
+    /// `push_comment`, hidden or not.
+    fn push_comment_rows(&self, rows: &mut Vec<DiffRow>, at: Option<(usize, usize)>, c: usize) {
         let edited = self.editing.as_ref().filter(|e| e.at == Some(c));
         // Under it: a finding's dismissal, or a first comment on a finding.
         let on_finding = (self.review.comments.get(c)).is_some_and(|c| !is_note(c));
@@ -1376,6 +1388,14 @@ impl DiffView {
 
     /// The editor's rows, in file `at`, and the line saying its keys.
     fn push_editor(&self, rows: &mut Vec<DiffRow>, at: Option<(usize, usize)>) {
+        if self.hidden.is_some() && self.hidden == self.editing_side() {
+            return;
+        }
+        self.push_editor_rows(rows, at);
+    }
+
+    /// `push_editor`, hidden or not.
+    fn push_editor_rows(&self, rows: &mut Vec<DiffRow>, at: Option<(usize, usize)>) {
         rows.extend((0..self.editor_wrap.len().max(1)).map(|i| DiffRow::Editor { at, i }));
         rows.push(DiffRow::EditorHint { at });
     }
@@ -1671,13 +1691,14 @@ impl DiffView {
     }
 
     /// Each comment's text by the number of its last line (none for one
-    /// on the whole file), the user's only.
-    pub(crate) fn comment_lines(&self) -> Vec<(usize, String)> {
+    /// on the whole file), the user's only; of those written in pane
+    /// `side` only, if one.
+    pub(crate) fn comment_lines(&self, side: Option<review::MadeIn>) -> Vec<(usize, String)> {
         let mut lines: Vec<(usize, String)> = self
             .review
             .comments
             .iter()
-            .filter(|c| c.flag.is_none())
+            .filter(|c| c.flag.is_none() && side.is_none_or(|s| c.made_in == s))
             .filter_map(|c| Some((c.lines.last()?.number, c.text.clone())))
             .collect();
         lines.sort();
@@ -1742,6 +1763,60 @@ impl DiffView {
     pub(crate) fn cursor_range(&self) -> Option<(usize, usize)> {
         let c = self.cursor.as_ref()?;
         Some((c.row.min(c.from), c.row.max(c.from)))
+    }
+
+    /// Whether comment `c` is the user's, written in the pane whose
+    /// comments this one doesn't show.
+    fn is_hidden(&self, c: usize) -> bool {
+        (self.review.comments.get(c))
+            .is_some_and(|x| x.flag.is_none() && self.hidden == Some(x.made_in))
+    }
+
+    /// The pane the comment being written is of: the comment's own when
+    /// written before, else the pane it is written in now.
+    fn editing_side(&self) -> Option<review::MadeIn> {
+        let editing = self.editing.as_ref()?;
+        let was = editing.at.and_then(|c| self.review.comments.get(c));
+        Some(was.map_or(self.made_in, |c| c.made_in))
+    }
+
+    /// Show the user's comments written in pane `hidden` or not: the rows
+    /// worked out again when that changes.
+    pub(crate) fn set_hidden(&mut self, hidden: Option<review::MadeIn>, ctx: &Ctx) {
+        if self.hidden != hidden {
+            self.hidden = hidden;
+            self.build_rows(ctx.sections, self.diff_anchor());
+        }
+    }
+
+    /// The cards of the user's comments written in pane `side`, which the
+    /// rows don't show, for the page that does: as `page_cards`, but by
+    /// comment, with none for the comment being written new.
+    pub(crate) fn hidden_cards(
+        &self,
+        side: review::MadeIn,
+        ctx: &Ctx,
+    ) -> Vec<(Option<usize>, Option<usize>, Vec<(DetailRow, RowMark)>)> {
+        let draw = |rows: Vec<DiffRow>| -> Vec<(DetailRow, RowMark)> {
+            (rows.into_iter())
+                .map(|row| (self.row_view(row, usize::MAX, false, ctx), RowMark::default()))
+                .collect()
+        };
+        let mut cards: Vec<_> = (self.review.comments.iter().enumerate())
+            .filter(|(_, c)| c.flag.is_none() && c.made_in == side)
+            .map(|(c, comment)| {
+                let mut rows = Vec::new();
+                self.push_comment_rows(&mut rows, None, c);
+                (comment.lines.last().map(|q| q.number), Some(c), draw(rows))
+            })
+            .collect();
+        let new = self.editing.as_ref().filter(|e| e.at.is_none());
+        if let Some(editing) = new.filter(|_| self.editing_side() == Some(side)) {
+            let mut rows = Vec::new();
+            self.push_editor_rows(&mut rows, None);
+            cards.push((editing.lines.last().map(|q| q.number), None, draw(rows)));
+        }
+        cards
     }
 
     /// Whether lines are being selected (vim's `V`).
@@ -2048,7 +2123,7 @@ impl DiffView {
     }
 
     /// Edit comment `c`, in its place.
-    fn edit_comment(&mut self, c: usize, ctx: &Ctx) {
+    pub(crate) fn edit_comment(&mut self, c: usize, ctx: &Ctx) {
         let Some(comment) = self.review.comments.get(c) else {
             return;
         };
@@ -3171,13 +3246,18 @@ impl DiffView {
     /// Diff row `r` as the detail pane shows it; a file's header `pinned`
     /// at the top says its repository too.
     fn diff_row_view(&self, r: usize, pinned: bool, ctx: &Ctx) -> DetailRow {
+        self.row_view(self.rows[r], r, pinned, ctx)
+    }
+
+    /// `row`, diff row `r` (a comment's row may have none), as the detail
+    /// pane shows it.
+    fn row_view(&self, row: DiffRow, r: usize, pinned: bool, ctx: &Ctx) -> DetailRow {
         let blank = || DetailRow::Text(detail_line("", DiffTone::Plain));
         let item = |k: usize| {
             ctx.sections
                 .get(k)
                 .filter(|i| self.roots.get(k).is_some_and(|r| r == i.root))
         };
-        let row = self.rows[r];
         let file = row
             .file()
             .and_then(|(k, f)| Some((item(k)?, self.diff_file(k, f)?.1)));
@@ -4719,6 +4799,40 @@ mod tests {
             assert!(!rows.is_empty());
             assert!(!matches!(diff.rows[*row], DiffRow::Line(..)));
         }
+        assert_eq!(diff.comment_heads().len(), 2);
+    }
+
+    #[test]
+    fn a_pane_hides_the_comments_written_in_the_other_and_the_page_gets_them() {
+        let changes = changes();
+        let sections = sections(&changes);
+        let ctx = ctx(&sections);
+        let mut on_page = comment(Some((LineKind::Context, 3, "d")), "page's", None);
+        on_page.made_in = review::MadeIn::Preview;
+        let mut diff = view(
+            vec![
+                comment(Some((LineKind::Context, 1, "a")), "review's", None),
+                on_page,
+            ],
+            &changes,
+        );
+        assert_eq!(diff.comment_heads().len(), 2);
+        diff.set_hidden(Some(review::MadeIn::Preview), &ctx);
+        assert_eq!(diff.comment_heads().len(), 1);
+        // Its line still says a comment is on it.
+        let d = diff.row_of_line(3).unwrap();
+        assert!(diff.row_mark(d).noted);
+        let cards = diff.hidden_cards(review::MadeIn::Preview, &ctx);
+        assert_eq!(cards.len(), 1);
+        assert_eq!((cards[0].0, cards[0].1), (Some(3), Some(1)));
+        // Written on the page again, the new comment's editor goes there.
+        diff.made_in = review::MadeIn::Preview;
+        diff.caret_to(diff.row_of_line(1).unwrap(), 0, &ctx);
+        diff.comment_here(&ctx);
+        assert!(!diff.rows.iter().any(|r| matches!(r, DiffRow::Editor { .. })));
+        let cards = diff.hidden_cards(review::MadeIn::Preview, &ctx);
+        assert_eq!((cards.len(), cards[1].1), (2, None));
+        diff.set_hidden(None, &ctx);
         assert_eq!(diff.comment_heads().len(), 2);
     }
 

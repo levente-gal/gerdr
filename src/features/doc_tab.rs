@@ -149,6 +149,25 @@ pub struct DocRecord {
     pub mode: DocMode,
 }
 
+/// Which of a file's tab's panes has the keys in Split: the one pressed
+/// on last.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Pane {
+    #[default]
+    Review,
+    Page,
+}
+
+/// What a page's card is of: a row of the review, or a comment the review
+/// doesn't show (in Split, one written on the page).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CardOf {
+    Row(usize),
+    Comment(usize),
+    /// The comment being written.
+    Draft,
+}
+
 /// What a file's tab holds beyond any tab's own.
 pub struct ReviewTab {
     pub mode: DocMode,
@@ -169,8 +188,10 @@ pub struct ReviewTab {
     cards: Vec<PageCard>,
     /// How high a card's row is.
     row_h: i32,
-    /// The diff row each card starts on.
-    card_rows: Vec<usize>,
+    /// What each card is of.
+    card_of: Vec<CardOf>,
+    /// The pane with the keys, in Split.
+    pub focus: Pane,
 }
 
 impl ReviewTab {
@@ -185,7 +206,17 @@ impl ReviewTab {
             goto: None,
             cards: Vec::new(),
             row_h: 0,
-            card_rows: Vec::new(),
+            card_of: Vec::new(),
+            focus: Pane::Review,
+        }
+    }
+
+    /// Whether its page has the keys: in Preview, or in Split pressed on.
+    fn on_page(&self) -> bool {
+        match self.mode {
+            DocMode::Preview => true,
+            DocMode::Split => self.focus == Pane::Page,
+            DocMode::Review => false,
         }
     }
 
@@ -218,7 +249,11 @@ impl ReviewTab {
                 let b = (first..=last).rev().find_map(|n| diff.row_of_line(n));
                 Some((a, b.unwrap_or(a).max(a)))
             })
-            .chain(diff.comment_heads().into_iter().map(|r| (r, r)))
+            // In Split the review shows its own comments, not the page.
+            .chain(match self.mode {
+                DocMode::Preview => diff.comment_heads().into_iter().map(|r| (r, r)).collect(),
+                _ => Vec::new(),
+            })
             .collect();
         stops.sort_unstable();
         stops.dedup();
@@ -304,9 +339,12 @@ pub fn mode_switch(file: DocFile, mode: DocMode, wide: bool) -> Option<ModeSwitc
 fn page_marks(tab: &ReviewTab) -> (Option<usize>, Vec<(usize, String)>) {
     let lines = &tab.doc.lines;
     let caret = (tab.wd.diff.cursor_line()).and_then(|line| doc_page::pick_block(lines, line));
+    // In Split, the page's dots are for the review's own comments: its
+    // cards show its.
+    let side = (tab.mode == DocMode::Split).then_some(MadeIn::Source);
     let comments = match tab.wd.doc().is_some_and(DocOf::only_read) {
         true => Vec::new(),
-        false => tab.wd.diff.comment_lines(),
+        false => tab.wd.diff.comment_lines(side),
     };
     let mut said: Vec<(usize, String)> = Vec::new();
     for (line, text) in comments {
@@ -392,6 +430,9 @@ impl Gerdr {
         if tab.mode == DocMode::Preview {
             view.detail = DetailView::default();
         }
+        if tab.on_page() {
+            view.detail.focused = false;
+        }
         Some(view)
     }
 
@@ -421,12 +462,17 @@ impl Gerdr {
         let row_h = chrome::repos_detail_line(self.settings.density);
         let review = self.review_tab_mut()?;
         review.wd.workspace = workspace;
-        review.wd.diff.made_in = match review.mode {
-            DocMode::Preview => MadeIn::Preview,
-            _ => MadeIn::Source,
+        review.wd.diff.made_in = match review.on_page() {
+            true => MadeIn::Preview,
+            false => MadeIn::Source,
         };
+        // In Split each pane shows the comments written in it.
+        let hidden = (review.mode == DocMode::Split).then_some(MadeIn::Preview);
         // Its lines wrap at the width it shows in, as the gap is dragged too.
-        review.wd.with_diff(env, |diff, ctx| diff.rewrap(ctx));
+        review.wd.with_diff(env, |diff, ctx| {
+            diff.set_hidden(hidden, ctx);
+            diff.rewrap(ctx);
+        });
         let view = self.doc_tab_view()?;
         let page = chrome::repos_layout(&view, self.content_rect()).page;
         let review = self.review_tab_mut()?;
@@ -435,13 +481,21 @@ impl Gerdr {
         let text = doc.text.as_deref().ok_or("The file can't be read");
         let dir = doc.path.parent().map(Path::to_path_buf);
         review.doc.set_text(text, dir.as_deref());
-        // In Split its review shows them.
-        let cards = match review.mode {
-            DocMode::Preview => review.wd.with_diff(env, |diff, ctx| diff.page_cards(ctx)),
-            _ => Vec::new(),
+        // In Split, those written on the page; the review shows its own.
+        let cards: Vec<(Option<usize>, CardOf, _)> = match review.mode {
+            DocMode::Preview => (review.wd.with_diff(env, |diff, ctx| diff.page_cards(ctx)))
+                .into_iter()
+                .map(|(line, row, rows)| (line, CardOf::Row(row), rows))
+                .collect(),
+            DocMode::Split => (review.wd)
+                .with_diff(env, |diff, ctx| diff.hidden_cards(MadeIn::Preview, ctx))
+                .into_iter()
+                .map(|(line, c, rows)| (line, c.map_or(CardOf::Draft, CardOf::Comment), rows))
+                .collect(),
+            DocMode::Review => Vec::new(),
         };
         let lines = review.doc.lines.clone();
-        review.card_rows = cards.iter().map(|(_, row, _)| *row).collect();
+        review.card_of = cards.iter().map(|(_, of, _)| *of).collect();
         review.cards = (cards.into_iter())
             .map(|(line, _, rows)| PageCard {
                 block: line.and_then(|line| doc_page::pick_block(&lines, line)),
@@ -451,6 +505,17 @@ impl Gerdr {
         review.row_h = row_h;
         self.sync_doc_scroll(env);
         Some(view)
+    }
+
+    /// Give pane `pane` of the shown file's tab the keys, in Split: not
+    /// while a comment is being written, which stays in its pane.
+    pub(crate) fn doc_focus(&mut self, pane: Pane) {
+        if let Some(tab) = self.review_tab_mut()
+            && tab.mode == DocMode::Split
+            && tab.wd.diff.editing.is_none()
+        {
+            tab.focus = pane;
+        }
     }
 
     /// Show `mode` in the shown file's tab: not while a comment is being
@@ -808,6 +873,7 @@ impl Gerdr {
             },
             cards: tab.cards.clone(),
             row_h: tab.row_h,
+            focused: tab.mode == DocMode::Split && tab.focus == Pane::Page,
         })
     }
 
@@ -863,9 +929,16 @@ impl Gerdr {
         };
         tab.doc.stood = Some((page, review));
         // On a card, the caret is the card's: past the blocks.
-        let card = (tab.wd.diff.cursor_row())
-            .and_then(|row| tab.card_rows.iter().rposition(|&r| r <= row))
-            .filter(|_| page_marks(tab).0.is_none());
+        let card = match tab.mode {
+            DocMode::Preview => (tab.wd.diff.cursor_row())
+                .and_then(|row| {
+                    (tab.card_of.iter())
+                        .rposition(|of| matches!(of, CardOf::Row(r) if *r <= row))
+                })
+                .filter(|_| page_marks(tab).0.is_none()),
+            // The comment being written, written on the page.
+            _ => tab.card_of.iter().position(|of| *of == CardOf::Draft),
+        };
         let caret = match card {
             Some(k) => Some(spans.len() + k),
             None => page_marks(tab).0,
@@ -942,8 +1015,7 @@ impl Gerdr {
             return false;
         };
         // A comment being written takes every key.
-        if tab.mode != DocMode::Preview || tab.wd.sheet(env).is_some() || tab.wd.diff.editing.is_some()
-        {
+        if !tab.on_page() || tab.wd.sheet(env).is_some() || tab.wd.diff.editing.is_some() {
             return false;
         }
         let Some(rect) = tab.page else {
@@ -1018,17 +1090,33 @@ impl Gerdr {
                 return true;
             }
             DocPageHit::Card(k) => {
-                let env = self.doc_env(DocMode::Preview);
+                let env = self.doc_env(self.review_tab().map_or(DocMode::Review, |t| t.mode));
+                self.doc_focus(Pane::Page);
                 if let Some(tab) = self.review_tab_mut()
                     && tab.wd.diff.editing.is_none()
-                    && let Some(&row) = tab.card_rows.get(k)
                 {
-                    tab.wd.with_diff(env, |diff, ctx| diff.caret_to(row, 0, ctx));
+                    match tab.card_of.get(k) {
+                        Some(&CardOf::Row(row)) => {
+                            tab.wd.with_diff(env, |diff, ctx| diff.caret_to(row, 0, ctx));
+                        }
+                        // Not a row the caret can go to: written in place.
+                        Some(&CardOf::Comment(c)) => {
+                            tab.wd.with_diff(env, |diff, ctx| diff.edit_comment(c, ctx));
+                        }
+                        _ => {}
+                    }
                 }
                 return true;
             }
-            DocPageHit::Said(b) => (b, None),
-            DocPageHit::Block(b, y) => (b, Some(y)),
+            // The review's own comment: the review takes the keys there.
+            DocPageHit::Said(b) => {
+                self.doc_focus(Pane::Review);
+                (b, None)
+            }
+            DocPageHit::Block(b, y) => {
+                self.doc_focus(Pane::Page);
+                (b, Some(y))
+            }
         };
         let env = self.doc_env(self.review_tab().map_or(DocMode::Review, |t| t.mode));
         let rect = view.rect;

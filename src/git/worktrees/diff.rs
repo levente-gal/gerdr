@@ -4274,7 +4274,7 @@ pub(crate) mod tests {
         key(&mut wd, Keysym::c);
         key(&mut wd, Keysym::o);
         wd.key(&ctrl, enter, enter, ENV);
-        assert_eq!(wd.diff.comment_lines(), [(2, "o".to_owned())]);
+        assert_eq!(wd.diff.comment_lines(None), [(2, "o".to_owned())]);
         // The caret goes where a preview's block starts.
         let third = wd.diff.row_of_line(3).unwrap();
         wd.with_diff(ENV, |diff, ctx| diff.caret_to(third, 0, ctx));

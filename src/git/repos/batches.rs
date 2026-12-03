@@ -1224,6 +1224,7 @@ impl Gerdr {
         if self.doc_page_click(pos) {
             return;
         }
+        self.doc_focus(crate::features::doc_tab::Pane::Review);
         let Some(layout) = self.repos_drawn().cloned() else {
             return;
         };
