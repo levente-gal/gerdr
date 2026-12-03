@@ -1311,7 +1311,7 @@ impl Gerdr {
     /// `file` of feature `slug` is approved or sent back: its comments
     /// deleted, in the file and in its tab if it has one, and that tab, if
     /// it shows, gives way to the feature's. The tab stays, for the next
-    /// look at the file.
+    /// look at the file; a run's proposals, of no feature, close theirs.
     pub(crate) fn doc_done(&mut self, project: &str, slug: &str, file: DocFile) {
         let dir = store::dir(None, project, slug);
         self.doc_write_review(&file.comments(&dir), &Review::default());
@@ -1331,9 +1331,13 @@ impl Gerdr {
                 Some(chat) => {
                     self.show_herdr_pane(&chat.pane_id);
                 }
-                None => {
-                    self.show_feature_tab(project, slug);
+                // A run's proposals have no feature to go back to: their tab closes.
+                None if !self.show_feature_tab(project, slug) => {
+                    if let Some(t) = self.workspace().map(|ws| ws.active_tab) {
+                        self.close_tab(t);
+                    }
                 }
+                None => {}
             }
         }
     }
