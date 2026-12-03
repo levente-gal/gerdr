@@ -1695,13 +1695,12 @@ impl DiffView {
     }
 
     /// Each comment's text by the number of its last line (none for one
-    /// on the whole file), the user's only; of those written in pane
-    /// `side` only, if one.
+    /// on the whole file, nor for one on lines gone), the user's only; of
+    /// those written in pane `side` only, if one.
     pub(crate) fn comment_lines(&self, side: Option<review::MadeIn>) -> Vec<(usize, String)> {
-        let mut lines: Vec<(usize, String)> = self
-            .review
-            .comments
-            .iter()
+        let mut lines: Vec<(usize, String)> = (self.review.comments.iter().enumerate())
+            .filter(|(c, _)| !self.outdated.contains(c))
+            .map(|(_, c)| c)
             .filter(|c| c.flag.is_none() && side.is_none_or(|s| c.made_in == s))
             .filter_map(|c| Some((c.lines.last()?.number, c.text.clone())))
             .collect();
@@ -2685,7 +2684,13 @@ impl DiffView {
                 .is_some_and(|flag| !flag.yours)
         };
         let kind = finding(c);
-        let like = self.comment_order.iter().map(|&(x, _)| x);
+        // Those on lines gone the other pane shows, which the rows have no
+        // place for, come after.
+        let mut gone: Vec<usize> = (self.outdated.iter().copied())
+            .filter(|&x| self.is_hidden(x))
+            .collect();
+        gone.sort();
+        let like = self.comment_order.iter().map(|&(x, _)| x).chain(gone);
         let like: Vec<usize> = like.filter(|&x| finding(x) == kind).collect();
         let at = like.iter().position(|&x| x == c).map_or(0, |at| at + 1);
         (at, like.len())
@@ -4905,6 +4910,10 @@ mod tests {
         );
         assert!(matches!(&cards[1].2[0].0, DetailRow::Hunk { context, .. }
             if context == "Comments on lines no longer in the diff"));
+        // Numbered among all the comments, as in Preview.
+        assert_eq!(diff.comment_place(2), (3, 3));
+        // Only the comment still on its line marks the page.
+        assert_eq!(diff.comment_lines(None), [(3, "kept".to_owned())]);
     }
 
     #[test]
