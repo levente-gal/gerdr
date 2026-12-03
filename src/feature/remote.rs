@@ -198,10 +198,13 @@ pub struct Place {
     pub commit_ref: String,
 }
 
-/// Where `feature`'s repositories are there.
+/// Where `feature`'s repositories are there: a home repository first, as
+/// the others' main checkouts and worktrees go inside its.
 pub fn places(feature: &Feature, paths: &Paths) -> Vec<Place> {
     let slug = &feature.slug;
-    let repos = feature.repos.iter().map(|r| Place {
+    let mut repos: Vec<&super::Repo> = feature.repos.iter().collect();
+    repos.sort_by_key(|r| !feature.is_home(r));
+    let repos = repos.into_iter().map(|r| Place {
         key: r.key(),
         local_main: r.main.clone(),
         local_worktree: Some(r.worktree.clone()),
@@ -507,7 +510,8 @@ context() {{
 /// goes.
 pub fn forget_script(places: &[Place], docs: &[String], data: &str) -> String {
     let mut script = String::new();
-    for place in places {
+    // Last to first: a home repository's worktree holds the others'.
+    for place in places.iter().rev() {
         let main = shell_quote(&place.main);
         if let Some(worktree) = &place.worktree {
             script.push_str(&format!(
@@ -1970,5 +1974,39 @@ mod tests {
         assert_eq!(places[0].branch.as_deref(), Some("feature/f"));
         assert_eq!(places[1].main, "/home/ana/docs");
         assert_eq!(places[1].worktree, None);
+    }
+
+    #[test]
+    fn a_home_repository_is_placed_first_and_forgotten_last() {
+        let p = paths();
+        let mut f = crate::feature::tests::feature("f", 0);
+        f.multi = true;
+        f.root = "/home/lg/app".into();
+        f.dir = "/home/lg/app/.features/f".into();
+        let repo = |name: &str, main: &str, worktree: &str| Repo {
+            name: name.into(),
+            main: main.into(),
+            base: "main".into(),
+            base_commit: "c".into(),
+            worktree: worktree.into(),
+            touched: true,
+            branch: Some("feature/f".into()),
+            project: None,
+        };
+        f.repos = vec![
+            repo("api", "/home/lg/app/api", "/home/lg/app/.features/f/api"),
+            repo("app", "/home/lg/app", "/home/lg/app/.features/f"),
+        ];
+        let places = places(&f, &p);
+        let keys: Vec<&str> = places.iter().map(|p| p.key.as_str()).collect();
+        assert_eq!(keys, ["app", "api"]);
+        let script = forget_script(&places, &[], "/d");
+        let removes: Vec<&str> = (script.lines())
+            .filter(|l| l.contains("worktree remove"))
+            .collect();
+        assert!(
+            removes[0].contains("f/api") && !removes[1].contains("f/api"),
+            "{script}"
+        );
     }
 }
