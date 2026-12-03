@@ -1252,6 +1252,18 @@ impl Gerdr {
         let at = Rect::new(pos.to_i32_round(), (1, 1).into());
         Some(Some(Tooltip::new(&text, at)))
     }
+
+    /// Whether what is at `pos` on the file's page does something when
+    /// pressed: a link, a code block's Copy, a card or its button, the
+    /// review's comment's dot. Not under a sheet, which takes the clicks.
+    pub(crate) fn doc_page_control_at(&self, pos: Point<f64, Logical>) -> bool {
+        let env = self.doc_env(DocMode::Preview);
+        if self.review_tab().is_none_or(|t| t.wd.sheet(env).is_some()) {
+            return false;
+        }
+        let hit = self.doc_page_view().and_then(|view| chrome::doc_page_hit(&view, pos));
+        !matches!(hit, None | Some(DocPageHit::Block(..)))
+    }
 }
 
 /// Its glue to the popup router (see `crate::overlay::Popup`).
@@ -1284,7 +1296,7 @@ impl crate::overlay::Popup for DocPopup {
     }
 
     fn control_at(&self, g: &crate::Gerdr, pos: Point<f64, Logical>) -> bool {
-        g.repos_control_at(pos)
+        g.repos_control_at(pos) || g.doc_page_control_at(pos)
     }
 
     fn hover(

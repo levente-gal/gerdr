@@ -1254,6 +1254,13 @@ impl DiffView {
                         noted.extend(lines.map(|(h, l)| (k, f, h, l)));
                     }
                 }
+                // A new comment Esc put away marks its lines as one saved does.
+                for draft in self.drafts.iter().filter(|d| d.at.is_none()) {
+                    if draft.root == item.root && draft.path == file.path {
+                        let lines = draft.lines.iter().filter_map(|q| review::find(file, q));
+                        noted.extend(lines.map(|(h, l)| (k, f, h, l)));
+                    }
+                }
                 let new_at = self
                     .editing
                     .as_ref()
@@ -1696,7 +1703,7 @@ impl DiffView {
 
     /// Each comment's text by the number of its last line (none for one
     /// on the whole file, nor for one on lines gone), the user's only; of
-    /// those written in pane `side` only, if one.
+    /// those written in pane `side` only, if one; and each new one's draft.
     pub(crate) fn comment_lines(&self, side: Option<review::MadeIn>) -> Vec<(usize, String)> {
         let mut lines: Vec<(usize, String)> = (self.review.comments.iter().enumerate())
             .filter(|(c, _)| !self.outdated.contains(c))
@@ -1704,6 +1711,11 @@ impl DiffView {
             .filter(|c| c.flag.is_none() && side.is_none_or(|s| c.made_in == s))
             .filter_map(|c| Some((c.lines.last()?.number, c.text.clone())))
             .collect();
+        // New comments Esc put away, in either pane.
+        lines.extend((self.drafts.iter().filter(|d| d.at.is_none())).filter_map(|d| {
+            let text = format!("Draft, not saved: {}", d.field.trim());
+            Some((d.lines.last()?.number, text))
+        }));
         lines.sort();
         lines
     }
@@ -4979,6 +4991,31 @@ mod tests {
         diff.submit_comment(&ctx);
         let made: Vec<_> = diff.review.comments.iter().map(|c| c.made_in).collect();
         assert_eq!(made, [review::MadeIn::Preview]);
+    }
+
+    #[test]
+    fn a_draft_esc_put_away_marks_its_line_and_the_page() {
+        let changes = changes();
+        let sections = sections(&changes);
+        let ctx = ctx(&sections);
+        let mut diff = view(Vec::new(), &changes);
+        let row = diff.row_of_line(3).unwrap();
+        diff.caret_to(row, 0, &ctx);
+        diff.comment_here(&ctx);
+        diff.editing.as_mut().unwrap().field = TextField::multiline("half");
+        diff.park_comment(&ctx);
+        assert!(diff.editing.is_none());
+        let row = diff.row_of_line(3).unwrap();
+        assert!(diff.row_mark(row).noted);
+        assert_eq!(
+            diff.comment_lines(None),
+            [(3, "Draft, not saved: half".to_owned())]
+        );
+        // Saved, it marks as a comment, its draft gone.
+        diff.caret_to(row, 0, &ctx);
+        diff.comment_here(&ctx);
+        diff.submit_comment(&ctx);
+        assert_eq!(diff.comment_lines(None), [(3, "half".to_owned())]);
     }
 
     #[test]

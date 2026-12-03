@@ -1947,7 +1947,11 @@ impl WorktreeDiff {
         // On the plan, comments go on the suggestions alone.
         let on_flag = self.diff.on_finding();
         let permits = self.permits();
-        if permits.comment.is_ok() && (permits.own_comment.is_ok() || on_flag) {
+        // While one is written, `c` types: its editor says its own keys.
+        if permits.comment.is_ok()
+            && (permits.own_comment.is_ok() || on_flag)
+            && self.diff.editing.is_none()
+        {
             buttons.push(B::Comment);
         }
         buttons.push(B::CopyLines);
@@ -4069,6 +4073,8 @@ pub(crate) mod tests {
         };
         wd.key(&shift, Keysym::c, Keysym::C, ENV);
         assert!(wd.diff.editing.is_some());
+        // While it is written, `c` types: the footer offers no comment.
+        assert!(!wd.hints().iter().any(|h| h.button == ReposButton::Comment));
     }
 
     #[test]

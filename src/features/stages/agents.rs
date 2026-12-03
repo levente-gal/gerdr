@@ -3541,6 +3541,18 @@ impl Gerdr {
         gates(&self.features.all, manual)
     }
 
+    /// Why `stage` of feature `slug` can't be approved now, as
+    /// `approve_stage` says it: asked first, so nothing is asked in vain.
+    pub(crate) fn approve_refusal(&self, project: &str, slug: &str, stage: Stage) -> Option<String> {
+        let feature = self.feature(project, slug)?;
+        let data = store::dir(None, project, slug);
+        let path = artifacts::path(&data, stage);
+        let text = path
+            .as_deref()
+            .and_then(|p| std::fs::read_to_string(p).ok());
+        approval(feature, stage, text.as_deref(), &data).err()
+    }
+
     /// Approve `stage` of feature `slug`: its file as it is now. Marks
     /// the stage done. False when it isn't approved, the user told why.
     ///
@@ -3548,18 +3560,15 @@ impl Gerdr {
     /// as if the agent were done, and gerdr marks it done if it holds (see
     /// `code_checked`); false.
     pub fn approve_stage(&mut self, project: &str, slug: &str, stage: Stage) -> bool {
+        if let Some(why) = self.approve_refusal(project, slug, stage) {
+            self.show_warning(why);
+            return false;
+        }
         let Some(feature) = self.feature(project, slug) else {
             return false;
         };
         let data = store::dir(None, project, slug);
         let path = artifacts::path(&data, stage);
-        let text = path
-            .as_deref()
-            .and_then(|p| std::fs::read_to_string(p).ok());
-        if let Err(why) = approval(feature, stage, text.as_deref(), &data) {
-            self.show_warning(why);
-            return false;
-        }
         if stage == Stage::Build {
             let n = feature.runs.get(&stage).map_or(0, |r| r.n);
             let title = feature.title.clone();
