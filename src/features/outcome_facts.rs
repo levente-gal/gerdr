@@ -160,6 +160,7 @@ impl PanelOutcome {
             O::OpenSandboxPage(_) | O::NextSandboxPage => desk("open page"),
             O::SandboxLan => desk("network"),
             O::ShowSandbox => desk("show terminals"),
+            O::SandboxShell => desk("shell in sandbox"),
             O::RestartSandbox => desk("restart sandbox"),
             O::ResetSandbox => desk("reset data\u{2026}"),
             O::StopSandbox => desk("stop sandbox\u{2026}"),

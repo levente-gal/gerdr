@@ -45,12 +45,16 @@ use crate::{
         stages::sandbox_model::{StartRefusal, sandbox_start_refusal},
     },
     machines::work::Placed,
+    panes::desktop::shell_quote,
     panes::prepare::{Prep, Tools, background_command, spawn_prepare},
     ui::menu::MenuAction,
 };
 
 /// What a tab of a sandbox's terminals is called.
 const TAB_LABEL: &str = "Sandbox";
+
+/// What a tab of a shell inside a sandbox is called, before its number.
+pub(crate) const SHELL_LABEL: &str = "Sandbox shell";
 
 /// What stopping a sandbox is for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -578,7 +582,7 @@ impl Gerdr {
             };
             let pages = sandbox_pages::settled(&set_pages, set_url.as_deref(), &guessed);
             if let Some(there) = there {
-                let (mut run, missing) = there.run(&stop, &mut progress);
+                let (mut run, missing) = there.run(&stop, &pages, &mut progress);
                 run.pages = pages;
                 run.guessed = guessed;
                 return Done::Sandbox {
@@ -614,6 +618,7 @@ impl Gerdr {
                 prepare: &prepare,
                 env: &env,
                 taken: &taken,
+                pages: &pages,
                 outside: &outside,
                 stop: &stop,
             };
@@ -838,6 +843,65 @@ impl Gerdr {
         }
         self.save_feature(project, slug);
         self.say_sandbox_opened(&feature.title, &missing);
+    }
+
+    /// Open a shell inside feature `slug`'s running sandbox, in a tab of its
+    /// own in front, in the feature's folder: `RUN_SCRIPT` with nothing to
+    /// run. Each opens one more; they close as the sandbox stops.
+    pub(crate) fn open_sandbox_shell(&mut self, project: &str, slug: &str) {
+        let Some(feature) = self.feature(project, slug).cloned() else {
+            return;
+        };
+        if !feature.sandbox.as_ref().is_some_and(|run| run.alive()) {
+            return self.show_warning("The sandbox isn't running: start it first".to_owned());
+        }
+        if let Some(id) = feature.sandbox.as_ref().and_then(|run| run.machine.clone()) {
+            return self.open_sandbox_shell_there(&feature, &id);
+        }
+        let data = store::dir(None, project, slug);
+        if let Err(why) = sandbox_run::write_script(&data, slug) {
+            return self.show_error(format!("Couldn't open a shell in the sandbox: {why}"));
+        }
+        let Some(opened) = self.in_feature_workspace(project, slug, |gerdr, w| {
+            let n = 1
+                + (gerdr.workspaces[w].tabs.iter())
+                    .filter_map(|t| {
+                        t.label
+                            .as_deref()?
+                            .strip_prefix(SHELL_LABEL)?
+                            .trim()
+                            .parse::<u32>()
+                            .ok()
+                    })
+                    .max()
+                    .unwrap_or(0);
+            let label = format!("{SHELL_LABEL} {n}");
+            gerdr.open_terminal_tabs(w, &label, std::slice::from_ref(&feature.dir))
+        }) else {
+            return;
+        };
+        let Some(pane) = opened.into_iter().next() else {
+            return self.show_error("Couldn't open a shell in the sandbox".to_owned());
+        };
+        let script = data.join(sandbox_run::RUN_SCRIPT);
+        let command = format!("exec {}", shell_quote(&script.to_string_lossy()));
+        let prep = Prep::new_pane(
+            pane.clone(),
+            feature.dir.clone(),
+            feature.dir.clone(),
+            self.feature_venv(project, slug),
+            Some((feature.dir.clone(), Some(command))),
+        );
+        if let Some(socket) = (self.session.herdr.as_ref()).map(|h| h.socket().to_path_buf()) {
+            spawn_prepare(socket, vec![prep]);
+        }
+        if let Some(f) = self.feature_mut(project, slug)
+            && let Some(run) = f.sandbox.as_mut()
+        {
+            run.panes.push(pane.clone());
+        }
+        self.save_feature(project, slug);
+        self.show_herdr_pane(&pane);
     }
 
     /// A sandbox is up, with all its terminals but those for `missing`.

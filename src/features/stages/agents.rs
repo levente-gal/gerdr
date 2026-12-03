@@ -930,6 +930,23 @@ fn with_picks(feature: &Feature, stage: Stage, agent: &str, base: &str) -> Strin
 }
 
 impl Gerdr {
+    /// Set `sandbox.run` in `values` for an agent of `feature`: the path of
+    /// its `sandbox_run::RUN_SCRIPT`, when its projects run commands in a
+    /// sandbox (`workflow.run`).
+    pub(crate) fn sandbox_var(&self, feature: &Feature, values: &mut Vars) {
+        let runs = self.projects.workflows(feature, |w| w.run.clone());
+        let none = |run: &BTreeMap<String, Vec<String>>| run.values().all(Vec::is_empty);
+        if none(&runs.home) && runs.links.values().all(none) {
+            return;
+        }
+        let data = feature::store::dir(None, &feature.project, &feature.slug);
+        if let Err(why) = feature::sandbox_run::write_script(&data, &feature.slug) {
+            // The agent is only not told of it.
+            return tracing::warn!("writing {}: {why}", feature::sandbox_run::RUN_SCRIPT);
+        }
+        let script = data.join(feature::sandbox_run::RUN_SCRIPT);
+        values.insert("sandbox.run".to_owned(), script.display().to_string());
+    }
     /// The folder gerdr keeps the `[skills]` source's skills in, here.
     pub(crate) fn skills_home(&self) -> PathBuf {
         feature::skills::home(&crate::projects::data_dir(), &self.settings.skills.source)
@@ -1291,6 +1308,8 @@ pub(crate) fn vars(
             if stage == Stage::Build { "yes" } else { "" }.to_owned(),
         ),
         ("checks", String::new()),
+        // Set where a sandbox runs the projects' commands (`sandbox_var`).
+        ("sandbox.run", String::new()),
         ("comments", String::new()),
         ("comments.path", String::new()),
         ("missing", String::new()),
@@ -1866,6 +1885,7 @@ impl Gerdr {
         let stage = feature.current().unwrap_or(Stage::Ship);
         let names = self.projects.names(feature);
         let mut values = vars(feature, &names, &data, stage);
+        self.sandbox_var(feature, &mut values);
         values.insert("stage".into(), stage.label().to_owned());
         let template = task.as_ref().map_or("agent", |t| t.template);
         values.extend(task.into_iter().flat_map(|t| t.vars));
@@ -2400,6 +2420,7 @@ impl Gerdr {
         let data = store::dir(None, project, slug);
         let names = self.projects.names(feature);
         let mut values = vars(feature, &names, &data, stage);
+        self.sandbox_var(feature, &mut values);
         values.insert("prompt.path".into(), prompt.display().to_string());
         let line = prompts::render_builtin("start", &values).map_err(|e| e.to_string())?;
         Ok(line.trim().to_owned())
@@ -2554,6 +2575,7 @@ impl Gerdr {
         let last = feature.runs.get(&stage);
         let n = feature.next_run(stage);
         let mut values = vars(&feature, &names, &data, stage);
+        self.sandbox_var(&feature, &mut values);
         if stage == Stage::AiReview {
             let heads = self.feature_reading(project, slug).map(|r| &r.heads);
             values.extend(crate::features::stages::review::review_vars(
@@ -3386,6 +3408,7 @@ impl Gerdr {
         let names = self.projects.names(feature);
         let data = store::dir(None, &project, &slug);
         let mut values = vars(feature, &names, &data, stage);
+        self.sandbox_var(feature, &mut values);
         values.insert(
             "absent".into(),
             if absent { "yes".into() } else { String::new() },
@@ -3660,6 +3683,7 @@ impl Gerdr {
                 .and_then(|file| {
                     let names = self.projects.names(&feature);
                     let mut values = vars(&feature, &names, &data, stage);
+                    self.sandbox_var(&feature, &mut values);
                     values.insert("comments".into(), comments.clone());
                     values.insert("comments.path".into(), file.display().to_string());
                     prompts::render_builtin("send-back", &values).map_err(|e| e.to_string())
