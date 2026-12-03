@@ -473,6 +473,10 @@ fn sandbox_actions(
             };
             out.push((button(label, ButtonStyle::Quiet), PanelOutcome::SandboxLan));
         }
+        out.push((
+            button("Shell in sandbox", ButtonStyle::Quiet),
+            PanelOutcome::SandboxShell,
+        ));
         // Here they are in a tab of their own already.
         if sandbox_elsewhere(feature) {
             out.push((

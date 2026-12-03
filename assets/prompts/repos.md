@@ -74,6 +74,15 @@ If the feature has to change one of them, say so: the user adds it to the
 feature under Repositories on the feature tab (Ctrl+Shift+L).
 {{/if}}
 
+{{#if sandbox.run}}
+To run something against this feature's sandbox (its own copy of the
+project's services and data, started on the Manual test page), use
+`{{sandbox.run}} <command>`, as in `{{sandbox.run}} python manage.py shell`.
+Inside its containers: `{{sandbox.run}} compose exec <service> <command>`.
+It fails when no sandbox runs, and never runs the command outside it.
+`{{sandbox.run}} --help` says more.
+
+{{/if}}
 {{> bounds}}
 
 {{> memory}}

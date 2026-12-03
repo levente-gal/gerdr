@@ -129,9 +129,10 @@ impl ThereJob {
     pub(crate) fn run(
         self,
         stop: &AtomicBool,
+        pages: &[crate::feature::sandbox_pages::Page],
         progress: &mut dyn FnMut(String),
     ) -> (SandboxRun, Vec<String>) {
-        let mut run = self.start(stop, progress);
+        let mut run = self.start(stop, pages, progress);
         run.machine = Some(self.remote.id.clone());
         run.elsewhere = Some(Elsewhere {
             asked: true,
@@ -170,7 +171,12 @@ impl ThereJob {
         (run, missing)
     }
 
-    fn start(&self, stop: &AtomicBool, progress: &mut dyn FnMut(String)) -> SandboxRun {
+    fn start(
+        &self,
+        stop: &AtomicBool,
+        pages: &[crate::feature::sandbox_pages::Page],
+        progress: &mut dyn FnMut(String),
+    ) -> SandboxRun {
         let Remote { paths, reach, .. } = &self.remote;
         progress("Bringing its code there".to_owned());
         if let Err(trouble) = self.remote.place_code(&self.feature, stop) {
@@ -204,6 +210,7 @@ impl ThereJob {
             prepare: &prepare,
             env: &self.env,
             taken: &self.taken,
+            pages,
             outside: &self.outside,
             stop,
         };
@@ -1365,6 +1372,63 @@ impl Gerdr {
         }
         self.sandbox_shown(project, slug);
         self.open_feature_page(project, slug, url);
+    }
+
+    /// Open a shell inside `feature`'s sandbox, which runs on machine `id`,
+    /// in a tab of that machine's own, then show it here: `RUN_SCRIPT` there
+    /// with nothing to run.
+    pub(crate) fn open_sandbox_shell_there(&mut self, feature: &Feature, id: &str) {
+        let Some(remote) = self.machine_remote(id, feature) else {
+            let name = self.machine_name(id);
+            return self.show_warning(format!(
+                "{name} can't be reached: connect it to open a shell in its sandbox"
+            ));
+        };
+        let (project, slug) = (feature.project.clone(), feature.slug.clone());
+        let cwd = remote.paths.there(&feature.dir);
+        self.feature_work(None, move |_| {
+            let stop = AtomicBool::new(false);
+            let script = format!("{}/{}", remote.data, sandbox_run::RUN_SCRIPT);
+            let mut herdr = Herdr::on_socket(remote.socket.clone());
+            let result = open_there(&mut herdr, &project, &cwd, &stop)
+                .map_err(|t| format!("{}: {}", remote.name, t.text()))
+                .and_then(|(pane, _, info)| {
+                    let line = format!("{}exec {}", remote::ACTIVATE, shell_quote(&script));
+                    let line = prepare::line_there(&info, &cwd, &line);
+                    (herdr.send_shell_line(&pane, &line))
+                        .map_err(|err| format!("{}: {err}", remote.name))
+                        .map(|()| qualified(&remote.id, &pane))
+                });
+            Done::SandboxShellThere {
+                project,
+                slug,
+                result,
+            }
+        });
+    }
+
+    /// A shell inside the sandbox of feature `slug` opened on another machine
+    /// as `result`'s pane: it closes with the sandbox, and shows here.
+    pub(crate) fn sandbox_shell_there(
+        &mut self,
+        project: &str,
+        slug: &str,
+        result: Result<String, String>,
+    ) {
+        let pane = match result {
+            Ok(pane) => pane,
+            Err(why) => {
+                tracing::warn!("a shell in the sandbox there: {why}");
+                return self.show_error(format!("Couldn't open a shell in the sandbox: {why}"));
+            }
+        };
+        if let Some(f) = self.feature_mut(project, slug)
+            && let Some(run) = f.sandbox.as_mut()
+        {
+            run.panes.push(pane.clone());
+        }
+        self.save_feature(project, slug);
+        self.show_machine_pane(&pane);
     }
 
     /// Show the terminals of feature `slug`'s sandbox, which runs on another

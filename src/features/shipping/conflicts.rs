@@ -259,6 +259,7 @@ impl Gerdr {
         };
         let names_vars = self.projects.names(&feature);
         let mut values = vars(&feature, &names_vars, &data, Stage::Ship);
+        self.sandbox_var(&feature, &mut values);
         values.insert(
             "conflicts.repos".into(),
             listed(&resolving.repos, &dirs, planning),

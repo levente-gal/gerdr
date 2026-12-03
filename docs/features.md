@@ -300,6 +300,20 @@ the page, Remove sandbox… in the ⋯ menu. **Open to network…**
 (Ctrl+Shift+N) lets a phone reach it. When its Prepare step fails, **Fix
 with agent** (Alt+Shift+T) has an agent look into it.
 
+**Shell in sandbox** (Alt+Shift+K) opens a shell inside the running sandbox,
+in a new tab "Sandbox shell N" in the feature's folder: what runs there sees
+the sandbox's network, its copies of the services and `workflow.sandbox_env`
+(say a Django shell, or Cypress against its app). Each press opens one more;
+they close when the sandbox stops. The shell is the feature's `sandbox-run`
+script (in gerdr's data folder for the feature, rewritten at each start):
+`sandbox-run <command>` runs one command inside from any terminal,
+`sandbox-run compose [<stack>] exec <service> <command>` reaches its
+containers (only `exec`, `logs`, `ps`, `cp`, `top` and `port`), and
+`sandbox-run --help` says more. It refuses when the sandbox isn't running on
+that machine, and never runs the command outside it. Agents of a project with
+`workflow.run` are told its path in their prompt; they still ask before they
+run it.
+
 Over the sandbox's app, a **criteria strip** shows one criterion at a time
 to Pass or Fail… there, with **Screenshot** for what went wrong. Prefix
 `Shift+C` gives it the keys. Its results are the page's.

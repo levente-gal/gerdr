@@ -564,6 +564,13 @@ pub(crate) enum Done {
         what: crate::features::stages::gerdr_sandbox::StopFor,
         result: Result<(), String>,
     },
+    /// A shell inside a sandbox on another machine opened there, as that
+    /// machine's pane; or why not.
+    SandboxShellThere {
+        project: String,
+        slug: String,
+        result: Result<String, String>,
+    },
     /// What a removed feature left on a machine went, or still can't.
     SandboxLeftGone {
         file: PathBuf,
@@ -1327,6 +1334,8 @@ pub enum PanelOutcome {
     SandboxLan,
     /// Show the terminals of a sandbox on another machine.
     ShowSandbox,
+    /// Open a shell inside the running sandbox, in a tab of its own.
+    SandboxShell,
     /// Start the sandbox again on the same data.
     RestartSandbox,
     /// Start the sandbox again on a new copy of main's data, asking.
@@ -1626,6 +1635,7 @@ impl PanelOutcome {
                 | Self::NextSandboxPage
                 | Self::SandboxLan
                 | Self::ShowSandbox
+                | Self::SandboxShell
                 | Self::OpenDoc(_)
                 | Self::OpenBlocked
                 | Self::ReviewFixPlan

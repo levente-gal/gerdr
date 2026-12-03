@@ -1563,6 +1563,14 @@ pub(super) fn chain<'a>() -> &'a [Link<'a>] {
                         .then_some(TabKey::Out(PanelOutcome::FixSandbox))
                     }
                 ),
+                row!(
+                    "Alt+Shift+K",
+                    "Manual test: open a shell inside the running sandbox, in a new tab",
+                    |t| {
+                        (offers_sandbox(t.feature, t.stage) && sandbox_alive(t.feature))
+                            .then_some(TabKey::Out(PanelOutcome::SandboxShell))
+                    }
+                ),
                 row!("Ctrl+Shift+Y", "Manual test: open the sandbox's app", |t| {
                     (offers_sandbox(t.feature, t.stage) && sandbox_alive(t.feature))
                         .then_some(TabKey::Out(PanelOutcome::OpenSandbox))
@@ -2276,6 +2284,7 @@ fn page_hints(f: &Footer, choices: AgentChoices) -> Vec<(String, String)> {
                 } else if sandbox_alive(feature) {
                     h.extend(f.says("Ctrl+Shift+Y", "open app", is(TabKey::Out(O::OpenSandbox))));
                     h.extend(f.says("Alt+Y", "next page", is(TabKey::Out(O::NextSandboxPage))));
+                    h.extend(f.said_key("Alt+Shift+K", |o| *o == O::SandboxShell));
                     if elsewhere {
                         h.extend(f.key("Ctrl+Shift+T", sandbox));
                     } else {
