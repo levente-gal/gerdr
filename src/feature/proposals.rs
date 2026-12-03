@@ -102,8 +102,10 @@ pub fn parse(text: &str) -> Result<Vec<Proposal>, Vec<String>> {
 }
 
 /// `proposals` as one feature's brief: each section of the brief holds that
-/// section of every proposal, under its title when there are several.
-pub fn brief(proposals: &[Proposal]) -> String {
+/// section of every proposal, under its title when there are several. Their
+/// citations, `(D7)`, are of `from`'s decisions, not the new feature's: they
+/// are kept as words, `(D7 of from)`, which cite none.
+pub fn brief(proposals: &[Proposal], from: &str) -> String {
     let mut out = String::new();
     for name in SECTIONS {
         out.push_str(&format!("## {name}\n\n"));
@@ -118,7 +120,34 @@ pub fn brief(proposals: &[Proposal]) -> String {
             }
         }
     }
-    out.trim_end().to_owned() + "\n"
+    cited_from(out.trim_end(), from) + "\n"
+}
+
+/// `text` with each parenthesis made only of citations, outside fenced
+/// code, said to be `from`'s: `(D7, R2)` is `(D7, R2 of from)`.
+fn cited_from(text: &str, from: &str) -> String {
+    let mut fenced = false;
+    let lines = text.lines().map(|line| {
+        if line.trim_start().starts_with("```") {
+            fenced = !fenced;
+        }
+        if fenced {
+            return line.to_owned();
+        }
+        let mut parts = line.split('(');
+        let mut out = parts.next().unwrap_or_default().to_owned();
+        for group in parts {
+            out.push('(');
+            match group.split_once(')') {
+                Some((inside, rest)) if super::artifacts::citation_ids(inside).is_some() => {
+                    out.push_str(&format!("{inside} of {from}){rest}"));
+                }
+                _ => out.push_str(group),
+            }
+        }
+        out
+    });
+    lines.collect::<Vec<_>>().join("\n")
 }
 
 #[cfg(test)]
@@ -171,7 +200,7 @@ mod tests {
     #[test]
     fn proposals_merge_into_one_brief() {
         let ps = parse(&format!("{}\n{}", one(1, "A lint"), one(2, "A hook"))).unwrap();
-        let brief = brief(&ps);
+        let brief = brief(&ps, "old");
         assert!(
             brief.starts_with("## Outcome\n\n**A lint**\n\nGains 1.\n\n**A hook**\n\nGains 2."),
             "{brief}"
@@ -181,7 +210,7 @@ mod tests {
             "{brief}"
         );
         // One alone needs no title over its sections.
-        let single = super::brief(&ps[..1]);
+        let single = super::brief(&ps[..1], "old");
         assert!(
             single.starts_with("## Outcome\n\nGains 1.\n\n## In scope"),
             "{single}"
@@ -190,5 +219,19 @@ mod tests {
             crate::feature::artifacts::check(crate::feature::Stage::Discover, &single),
             Ok(())
         );
+    }
+
+    #[test]
+    fn citations_of_the_old_feature_cite_none_in_the_new_brief() {
+        let text = one(1, "A lint").replace(
+            "Gains 1.",
+            "Gains 1 (D7). Open (D24, a question). Both (D1, R2).\n\n```\nf(D3)\n```",
+        );
+        let brief = brief(&parse(&text).unwrap(), "old-feature");
+        assert!(brief.contains("Gains 1 (D7 of old-feature)."), "{brief}");
+        assert!(brief.contains("Open (D24, a question)."), "{brief}");
+        assert!(brief.contains("Both (D1, R2 of old-feature)."), "{brief}");
+        assert!(brief.contains("f(D3)"), "{brief}");
+        assert_eq!(crate::feature::artifacts::cited(&brief), Default::default());
     }
 }

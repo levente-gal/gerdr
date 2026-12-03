@@ -1504,3 +1504,30 @@ fn an_agent_out_of_reach_offers_only_what_needs_no_agent() {
         .insert(Stage::Plan, agent_run(Some("m1/p1"), Some(1_500)));
     assert_eq!(row(&f), Some(PanelOutcome::OpenDoc(Stage::Plan)));
 }
+
+/// A retro's brief is written before any agent ran: the row reviews it,
+/// its page approves it, and its agent is still there to start.
+#[test]
+fn a_brief_written_with_no_agent_is_reviewed_first() {
+    let f = feature("r", vec![repo("api", true)], 0);
+    let row = |ctx| row_action(&f, PanelRow::Stage(Stage::Discover), ctx);
+    let none = RowCtx::default();
+    assert_eq!(
+        row(none),
+        Some(PanelOutcome::StartAgent(Stage::Discover, false))
+    );
+    assert_eq!(agent_button(&f, Stage::Discover, none), None);
+    let ctx = RowCtx {
+        written: Stage::ALL.map(|s| s == Stage::Discover),
+        ..RowCtx::default()
+    };
+    assert_eq!(row(ctx), Some(PanelOutcome::OpenDoc(Stage::Discover)));
+    assert!(approves_doc(&f, Stage::Discover, ctx));
+    assert_eq!(
+        agent_button(&f, Stage::Discover, ctx),
+        Some((
+            "Start agent",
+            PanelOutcome::StartAgent(Stage::Discover, false)
+        ))
+    );
+}

@@ -191,7 +191,9 @@ impl Gerdr {
         let Some(found) = self.proposals_read(&feature.retro_origin(), &path) else {
             return;
         };
-        if let Err(lacks) = feature::artifacts::check(Stage::Discover, &proposals::brief(&found)) {
+        if let Err(lacks) =
+            feature::artifacts::check(Stage::Discover, &proposals::brief(&found, slug))
+        {
             return self.show_warning(format!(
                 "The retro can't be a brief yet: {}",
                 lacks.join(", ")
@@ -312,8 +314,9 @@ impl Gerdr {
         let Some(brief) = feature::artifacts::path(&new, Stage::Discover) else {
             return;
         };
-        let merged = std::fs::read_to_string(old.join(FILE))
-            .map(|text| proposals::parse(&text).map_or(text, |found| proposals::brief(&found)));
+        let merged = std::fs::read_to_string(old.join(FILE)).map(|text| {
+            proposals::parse(&text).map_or(text, |found| proposals::brief(&found, &from))
+        });
         let copied = merged.and_then(|text| crate::projects::write_atomic(&brief, text.as_bytes()));
         if let Err(err) = copied {
             tracing::warn!("writing {}: {err}", brief.display());

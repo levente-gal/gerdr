@@ -551,14 +551,7 @@ pub fn cited(text: &str) -> (BTreeSet<u32>, BTreeSet<u32>) {
             let Some((inside, _)) = group.split_once(')') else {
                 continue;
             };
-            let ids: Option<Vec<(char, u32)>> = (inside.split(','))
-                .map(|id| {
-                    let id = id.trim();
-                    let mark = id.chars().next().filter(|c| matches!(c, 'D' | 'R'))?;
-                    Some((mark, id[1..].parse().ok()?))
-                })
-                .collect();
-            for (mark, n) in ids.unwrap_or_default() {
+            for (mark, n) in citation_ids(inside).unwrap_or_default() {
                 match mark {
                     'D' => decisions.insert(n),
                     _ => research.insert(n),
@@ -567,6 +560,18 @@ pub fn cited(text: &str) -> (BTreeSet<u32>, BTreeSet<u32>) {
         }
     }
     (decisions, research)
+}
+
+/// The ids a parenthesis holding `inside` cites, as (`D` or `R`, number):
+/// none unless it is made only of such ids.
+pub fn citation_ids(inside: &str) -> Option<Vec<(char, u32)>> {
+    (inside.split(','))
+        .map(|id| {
+            let id = id.trim();
+            let mark = id.chars().next().filter(|c| matches!(c, 'D' | 'R'))?;
+            Some((mark, id[1..].parse().ok()?))
+        })
+        .collect()
 }
 
 /// What is wrong with what brief `text` cites, in feature data dir `dir`: a

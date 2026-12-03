@@ -852,11 +852,12 @@ impl Gerdr {
         let Some(one) = found.get(n).filter(|_| !run.features_made.contains_key(&n)) else {
             return self.show_warning("That proposal is gone or a feature already".into());
         };
+        let from = format!("the {}", run.what().to_lowercase());
         let seed = Seed {
-            from: format!("the {}", run.what().to_lowercase()),
+            from: from.clone(),
             idea: String::new(),
             issue: None,
-            brief: Some(proposals::brief(std::slice::from_ref(one))),
+            brief: Some(proposals::brief(std::slice::from_ref(one), &from)),
             run: Some((id, n)),
         };
         self.open_seeded(Some(run.home.clone()), &one.title, seed);
