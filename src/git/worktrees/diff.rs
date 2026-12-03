@@ -412,7 +412,7 @@ const KEYS: &[Binding<WorktreeDiff, WtKey>] = &[
         footer: true,
         f1: "",
     },
-    key_table::alias(SEND_BACK_KEY, |w| w.all_made().then_some(WtKey::SendBack)),
+    key_table::alias(SEND_BACK_KEY, |w| w.made().then_some(WtKey::SendBack)),
     // Evidence's refuse, unsaid.
     Binding {
         chord: SEND_BACK_KEY,
@@ -1181,6 +1181,15 @@ impl WorktreeDiff {
             .is_some_and(|d| matches!(d.locked, Some(retro::ALL_MADE | project_run::ALL_MADE)))
     }
 
+    /// Whether it is a retro's or run's proposals some or all of which are
+    /// filed: Send back would only refuse.
+    fn made(&self) -> bool {
+        use crate::features::{project_run, retro};
+        self.all_made()
+            || (self.doc())
+                .is_some_and(|d| matches!(d.locked, Some(retro::MADE | project_run::MADE)))
+    }
+
     /// What its keys and clicks may do, as its kind says: each allowed, or
     /// refused with the words saying why. The diff's keys, its clicks, the
     /// footer and F1 all go by it.
@@ -1306,12 +1315,8 @@ impl WorktreeDiff {
         if let Some(closed) = self.closed_notice() {
             return Some(closed);
         }
-        // Nothing is left to send back: it says so, not to comment first.
-        if let Some(why) = self
-            .doc()
-            .and_then(|d| d.locked)
-            .filter(|_| self.all_made())
-        {
+        // Filed, all or some: it says so, not to comment first.
+        if let Some(why) = self.doc().and_then(|d| d.locked).filter(|_| self.made()) {
             return Some(Done::Diff(Outcome::Notice(why)));
         }
         if self.diff.editing.is_some() {
@@ -1795,7 +1800,7 @@ impl WorktreeDiff {
         }
         // The one to press goes rightmost, filled: Send back once a comment
         // is written, else Approve.
-        let back = (!stopped).then(|| hint(ReposButton::SendBack, SEND_BACK_KEY));
+        let back = (!stopped && !self.made()).then(|| hint(ReposButton::SendBack, SEND_BACK_KEY));
         match back {
             Some(back) if self.diff.review.own() > 0 => {
                 view.title_buttons.extend(go.into_iter().chain([back]))
@@ -1937,6 +1942,11 @@ impl WorktreeDiff {
                 self.help = None;
                 None
             }
+            // As Esc in the editor: the comment put away as a draft.
+            ReposButton::Close if self.diff.editing.is_some() => {
+                self.with_diff(env, |diff, ctx| diff.park_comment(ctx));
+                None
+            }
             ReposButton::Close => Some(Done::Close),
             button => self.click(ReposHit::Button(button), env),
         }
@@ -1951,7 +1961,11 @@ impl WorktreeDiff {
         // On the plan, comments go on the suggestions alone.
         let on_flag = self.diff.on_finding();
         let permits = self.permits();
-        if permits.comment.is_ok() && (permits.own_comment.is_ok() || on_flag) {
+        // While one is written, `c` types: its editor says its own keys.
+        if permits.comment.is_ok()
+            && (permits.own_comment.is_ok() || on_flag)
+            && self.diff.editing.is_none()
+        {
             buttons.push(B::Comment);
         }
         buttons.push(B::CopyLines);
@@ -1967,7 +1981,7 @@ impl WorktreeDiff {
             if self.chat_plan().is_none_or(|c| c.waits) {
                 buttons.push(B::Approve);
             }
-            if flagged.is_none_or(|of| of.asks()) {
+            if flagged.is_none_or(|of| of.asks()) && !self.made() {
                 buttons.push(B::SendBack);
             }
         }
@@ -2001,6 +2015,8 @@ impl WorktreeDiff {
                     B::Comment if self.diff.on_yours() => "edit the comment".into(),
                     B::Comment if self.diff.on_finding() => "edit the finding".into(),
                     B::Comment => "comment on the lines".into(),
+                    // Esc in the editor puts the comment away as a draft.
+                    B::Close if self.diff.editing.is_some() => "keep as draft".into(),
                     B::Close if self.commit().is_some() || self.doc().is_some() => "back".into(),
                     B::Close if self.feature().is_some_and(|f| f.inline) => "back".into(),
                     B::Close if self.feature().is_some_and(|f| f.back) => "back".into(),
@@ -4073,6 +4089,13 @@ pub(crate) mod tests {
         };
         wd.key(&shift, Keysym::c, Keysym::C, ENV);
         assert!(wd.diff.editing.is_some());
+        // While it is written, `c` types: the footer offers no comment,
+        // and Esc keeps it as a draft.
+        assert!(!wd.hints().iter().any(|h| h.button == ReposButton::Comment));
+        let close = wd.hints().into_iter().find(|h| h.button == ReposButton::Close);
+        assert_eq!(close.unwrap().label, "keep as draft");
+        assert_eq!(wd.press(ReposButton::Close, ENV), None);
+        assert!(wd.diff.editing.is_none());
     }
 
     #[test]
@@ -4692,6 +4715,34 @@ pub(crate) mod tests {
             assert_eq!(
                 wd.key(&shift, enter, enter, ENV),
                 Some(Done::Diff(Outcome::Notice(all)))
+            );
+        }
+    }
+
+    #[test]
+    fn a_retro_partly_filed_offers_approve_but_no_send_back() {
+        let shift_ctrl = ModifiersState {
+            ctrl: true,
+            shift: true,
+            ..Default::default()
+        };
+        for (file, made) in [
+            (DocFile::Retro, crate::features::retro::MADE),
+            (DocFile::Proposal(7), crate::features::project_run::MADE),
+        ] {
+            let mut wd = doc();
+            wd.doc_mut().unwrap().file = file;
+            wd.doc_mut().unwrap().locked = Some(made);
+            let buttons: Vec<_> = (wd.view(ENV).title_buttons.iter())
+                .map(|h| h.button)
+                .collect();
+            assert!(buttons.contains(&ReposButton::Approve), "{buttons:?}");
+            assert!(!buttons.contains(&ReposButton::SendBack), "{buttons:?}");
+            assert!(!wd.hints().iter().any(|h| h.button == ReposButton::SendBack));
+            // The key says why, not to comment first.
+            assert_eq!(
+                wd.key(&shift_ctrl, Keysym::Return, Keysym::Return, ENV),
+                Some(Done::Diff(Outcome::Notice(made)))
             );
         }
     }

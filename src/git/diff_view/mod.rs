@@ -1259,6 +1259,13 @@ impl DiffView {
                         noted.extend(lines.map(|(h, l)| (k, f, h, l)));
                     }
                 }
+                // A new comment Esc put away marks its lines as one saved does.
+                for draft in self.drafts.iter().filter(|d| d.at.is_none()) {
+                    if draft.root == item.root && draft.path == file.path {
+                        let lines = draft.lines.iter().filter_map(|q| review::find(file, q));
+                        noted.extend(lines.map(|(h, l)| (k, f, h, l)));
+                    }
+                }
                 let new_at = self
                     .editing
                     .as_ref()
@@ -1699,18 +1706,42 @@ impl DiffView {
         self.stand_at(row as f64 + past * self.part_count(row) as f64, ctx);
     }
 
-    /// Each comment's text by the number of its last line (none for one
-    /// on the whole file, nor for one on lines gone), the user's only; of
-    /// those written in pane `side` only, if one.
+    /// Each comment's text by the number of its last line as the file is
+    /// now (none for one on the whole file, nor for one on lines gone),
+    /// the user's only; of those written in pane `side` only, if one; and
+    /// each new one's draft.
     pub(crate) fn comment_lines(&self, side: Option<review::MadeIn>) -> Vec<(usize, String)> {
         let mut lines: Vec<(usize, String)> = (self.review.comments.iter().enumerate())
             .filter(|(c, _)| !self.outdated.contains(c))
             .map(|(_, c)| c)
             .filter(|c| c.flag.is_none() && side.is_none_or(|s| c.made_in == s))
-            .filter_map(|c| Some((c.lines.last()?.number, c.text.clone())))
+            .filter_map(|c| Some((self.line_now(&c.root, &c.path, c.lines.last()?), c.text.clone())))
             .collect();
+        lines.extend(self.draft_lines());
         lines.sort();
         lines
+    }
+
+    /// Each new comment Esc put away, by the number of its last line as
+    /// the file is now, saying it is a draft.
+    pub(crate) fn draft_lines(&self) -> Vec<(usize, String)> {
+        (self.drafts.iter().filter(|d| d.at.is_none()))
+            .filter_map(|d| {
+                let text = format!("Draft, not saved: {}", d.field.trim());
+                Some((self.line_now(&d.root, &d.path, d.lines.last()?), text))
+            })
+            .collect()
+    }
+
+    /// The number line `q` of file `path` in `root` has now, found by what
+    /// it says as the rows find it; the one it had while its diff is unread.
+    fn line_now(&self, root: &Path, path: &str, q: &Quoted) -> usize {
+        let file = (self.diffs.get(root)).and_then(|(_, files)| files.iter().find(|f| f.path == path));
+        file.and_then(|file| {
+            let (h, l) = review::find(file, q)?;
+            Some(file.hunks.get(h)?.lines.get(l)?.number)
+        })
+        .unwrap_or(q.number)
     }
 
     /// Its comment cards for a file's page: each run of a card's rows (its
@@ -1830,12 +1861,8 @@ impl DiffView {
             .map(|(c, comment)| {
                 let mut rows = Vec::new();
                 push(&mut rows, c);
-                (
-                    comment.lines.last().map(|q| q.number),
-                    Some(c),
-                    draw(rows),
-                    false,
-                )
+                let line = (comment.lines.last()).map(|q| self.line_now(&comment.root, &comment.path, q));
+                (line, Some(c), draw(rows), false)
             })
             .collect();
         for (k, (c, comment)) in gone.into_iter().enumerate() {
@@ -1853,12 +1880,8 @@ impl DiffView {
         if let Some(editing) = new.filter(|_| self.editing_side() == Some(side)) {
             let mut rows = Vec::new();
             self.push_editor_rows(&mut rows, None);
-            cards.push((
-                editing.lines.last().map(|q| q.number),
-                None,
-                draw(rows),
-                false,
-            ));
+            let line = (editing.lines.last()).map(|q| self.line_now(&editing.root, &editing.path, q));
+            cards.push((line, None, draw(rows), false));
         }
         cards
     }
@@ -2297,7 +2320,7 @@ impl DiffView {
 
     /// Esc in the editor: put what is written away unsaved, as a draft for
     /// the next comment on the same lines; nothing written, it just closes.
-    fn park_comment(&mut self, ctx: &Ctx) {
+    pub(crate) fn park_comment(&mut self, ctx: &Ctx) {
         if let Some(editing) = self.editing.take() {
             self.drafts.retain(|d| !d.same_place(&editing));
             if !editing.field.trim().is_empty() {
@@ -5129,6 +5152,46 @@ mod tests {
         diff.submit_comment(&ctx);
         let made: Vec<_> = diff.review.comments.iter().map(|c| c.made_in).collect();
         assert_eq!(made, [review::MadeIn::Preview]);
+    }
+
+    #[test]
+    fn a_comment_marks_the_line_it_is_on_now_not_the_one_it_was_on() {
+        let changes = changes();
+        let sections = sections(&changes);
+        let ctx = ctx(&sections);
+        // Written when "d" was line 9: the file moved it to 3 since.
+        let mut moved = comment(Some((LineKind::Context, 9, "d")), "on d", None);
+        moved.made_in = review::MadeIn::Preview;
+        let mut diff = view(vec![moved], &changes);
+        assert_eq!(diff.comment_lines(None), [(3, "on d".to_owned())]);
+        diff.set_hidden(Some(review::MadeIn::Preview), &ctx);
+        assert_eq!(diff.hidden_cards(review::MadeIn::Preview, &ctx)[0].0, Some(3));
+    }
+
+    #[test]
+    fn a_draft_esc_put_away_marks_its_line_and_the_page() {
+        let changes = changes();
+        let sections = sections(&changes);
+        let ctx = ctx(&sections);
+        let mut diff = view(Vec::new(), &changes);
+        let row = diff.row_of_line(3).unwrap();
+        diff.caret_to(row, 0, &ctx);
+        diff.comment_here(&ctx);
+        diff.editing.as_mut().unwrap().field = TextField::multiline("half");
+        diff.park_comment(&ctx);
+        assert!(diff.editing.is_none());
+        let row = diff.row_of_line(3).unwrap();
+        assert!(diff.row_mark(row).noted);
+        assert_eq!(
+            diff.comment_lines(None),
+            [(3, "Draft, not saved: half".to_owned())]
+        );
+        assert_eq!(diff.draft_lines(), [(3, "Draft, not saved: half".to_owned())]);
+        // Saved, it marks as a comment, its draft gone.
+        diff.caret_to(row, 0, &ctx);
+        diff.comment_here(&ctx);
+        diff.submit_comment(&ctx);
+        assert_eq!(diff.comment_lines(None), [(3, "half".to_owned())]);
     }
 
     #[test]

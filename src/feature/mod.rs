@@ -939,6 +939,11 @@ pub struct Feature {
     /// it has none to approve again.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub retro_filed: Vec<String>,
+    /// Skills each of its stages works by, after the stage's own: a
+    /// feature made from a retro's or run's proposals has the ones they
+    /// were written by, which its brief may name.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub skills: Vec<String>,
     /// The team's tracker issue it was started from (see `tracker`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub issue: Option<IssueRef>,
@@ -2322,6 +2327,7 @@ pub(crate) mod tests {
             effort_defaults: false,
             retro_into: None,
             retro_filed: Vec::new(),
+            skills: Vec::new(),
             issue: None,
             fresh_milestones: false,
             milestone_tokens: Vec::new(),
@@ -2433,6 +2439,7 @@ pub(crate) mod tests {
             effort_defaults: false,
             retro_into: None,
             retro_filed: Vec::new(),
+            skills: Vec::new(),
             issue: None,
             fresh_milestones: false,
             milestone_tokens: Vec::new(),

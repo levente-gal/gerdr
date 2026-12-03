@@ -1109,6 +1109,9 @@ impl Gerdr {
         }
         if doc.file == DocFile::FixPlan {
             let count = wd.diff.review.comments.len();
+            if let Some(why) = self.fixes_refusal(&doc.project, &doc.slug) {
+                return self.show_warning(why);
+            }
             if count > 0 {
                 let back = !doc.state.contains(STOPPED);
                 return self.ask_make_fixes_unsent(doc.project, doc.slug, count, back);
@@ -1156,6 +1159,10 @@ impl Gerdr {
             Ok(review) => review.comments.len(),
             Err(why) => return self.show_warning(why.into()),
         };
+        // Not ready: said before its comments are asked about.
+        if let Some(why) = self.approve_refusal(project, slug, stage) {
+            return self.show_warning(why);
+        }
         if count > 0 {
             let name = artifacts::name(stage).unwrap_or("its file");
             let (project, slug) = (project.to_owned(), slug.to_owned());
@@ -1200,6 +1207,19 @@ impl Gerdr {
     /// comments are deleted and its review closed; the agent shows only if
     /// it waits for its prompt (`show_build_agent`). A refusal keeps them all.
     pub(crate) fn make_fixes_now(&mut self, project: &str, slug: &str) {
+        if let Some(why) = self.fixes_refusal(project, slug) {
+            return self.show_warning(why);
+        }
+        if self.make_fixes(project, slug) {
+            self.doc_done(project, slug, DocFile::FixPlan);
+            self.close_done_doc_tabs(project, slug, |file| file == DocFile::FixPlan);
+            self.show_build_agent(project, slug);
+        }
+    }
+
+    /// Why feature `slug`'s fixes can't be made now, as `make_fixes_now`
+    /// says it: asked first, so nothing is asked in vain.
+    fn fixes_refusal(&self, project: &str, slug: &str) -> Option<String> {
         // Planned while the checks run: what they fail later goes in first.
         let planned_early = (self.feature(project, slug)).is_some_and(|f| {
             (f.fix_round.as_ref()).is_some_and(|r| {
@@ -1208,18 +1228,11 @@ impl Gerdr {
         });
         if planned_early && self.checks_under_way(project, slug) {
             let title = (self.feature(project, slug)).map_or("", |f| f.title.as_str());
-            return self.show_warning(format!(
+            return Some(format!(
                 "The checks of \u{201c}{title}\u{201d} still run: make the fixes once they end, as what fails later joins the plan"
             ));
         }
-        if let Some(why) = self.checks_refusal(project, slug) {
-            return self.show_warning(why);
-        }
-        if self.make_fixes(project, slug) {
-            self.doc_done(project, slug, DocFile::FixPlan);
-            self.close_done_doc_tabs(project, slug, |file| file == DocFile::FixPlan);
-            self.show_build_agent(project, slug);
-        }
+        self.checks_refusal(project, slug)
     }
 
     /// Send the file under review back to its agent with `comments`
@@ -1298,7 +1311,7 @@ impl Gerdr {
     /// `file` of feature `slug` is approved or sent back: its comments
     /// deleted, in the file and in its tab if it has one, and that tab, if
     /// it shows, gives way to the feature's. The tab stays, for the next
-    /// look at the file.
+    /// look at the file; a run's proposals, of no feature, close theirs.
     pub(crate) fn doc_done(&mut self, project: &str, slug: &str, file: DocFile) {
         let dir = store::dir(None, project, slug);
         self.doc_write_review(&file.comments(&dir), &Review::default());
@@ -1318,9 +1331,20 @@ impl Gerdr {
                 Some(chat) => {
                     self.show_herdr_pane(&chat.pane_id);
                 }
-                None => {
-                    self.show_feature_tab(project, slug);
+                // A run's proposals have no feature to go back to: their tab closes.
+                // Back on the tab the user came from, not the close's neighbour.
+                None if !self.show_feature_tab(project, slug) => {
+                    let Some(ws) = self.workspace() else { return };
+                    let t = ws.active_tab;
+                    let Some(id) = ws.tabs.get(t).map(|tab| tab.id) else {
+                        return;
+                    };
+                    self.close_tab(t);
+                    if self.tab_place(id).is_none() {
+                        self.show_came_from();
+                    }
                 }
+                None => {}
             }
         }
     }

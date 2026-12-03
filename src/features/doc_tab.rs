@@ -357,9 +357,11 @@ fn page_marks(tab: &ReviewTab) -> (Option<usize>, Vec<(usize, String)>) {
     // In Split, the page's dots are for the review's own comments: its
     // cards show its.
     let side = (tab.mode == DocMode::Split).then_some(MadeIn::Source);
-    let comments = match tab.wd.doc().is_some_and(DocOf::only_read) {
-        true => Vec::new(),
-        false => tab.wd.diff.comment_lines(side),
+    // In Preview, its cards show the comments: only drafts get a dot.
+    let comments = match (tab.wd.doc().is_some_and(DocOf::only_read), tab.mode) {
+        (true, _) => Vec::new(),
+        (false, DocMode::Preview) => tab.wd.diff.draft_lines(),
+        (false, _) => tab.wd.diff.comment_lines(side),
     };
     let mut said: Vec<(usize, String)> = Vec::new();
     for (line, text) in comments {
@@ -975,11 +977,7 @@ impl Gerdr {
             top: tab.doc.top(),
             caret,
             caret_row: caret_row(tab, caret),
-            // Its cards show what they say.
-            said: match tab.mode {
-                DocMode::Preview => Vec::new(),
-                _ => said.into_iter().map(|(b, _)| b).collect(),
-            },
+            said: said.into_iter().map(|(b, _)| b).collect(),
             cards: tab.cards.clone(),
             chips: tab.chips.clone(),
             row_h: tab.row_h,
@@ -1519,6 +1517,18 @@ impl Gerdr {
         let at = Rect::new(pos.to_i32_round(), (1, 1).into());
         Some(Some(Tooltip::new(&text, at)))
     }
+
+    /// Whether what is at `pos` on the file's page does something when
+    /// pressed: a link, a code block's Copy, a card or its button, the
+    /// review's comment's dot. Not under a sheet, which takes the clicks.
+    pub(crate) fn doc_page_control_at(&self, pos: Point<f64, Logical>) -> bool {
+        let env = self.doc_env(DocMode::Preview);
+        if self.review_tab().is_none_or(|t| t.wd.sheet(env).is_some()) {
+            return false;
+        }
+        let hit = self.doc_page_view().and_then(|view| chrome::doc_page_hit(&view, pos));
+        !matches!(hit, None | Some(DocPageHit::Block(..)))
+    }
 }
 
 /// Its glue to the popup router (see `crate::overlay::Popup`).
@@ -1551,7 +1561,7 @@ impl crate::overlay::Popup for DocPopup {
     }
 
     fn control_at(&self, g: &crate::Gerdr, pos: Point<f64, Logical>) -> bool {
-        g.repos_control_at(pos)
+        g.repos_control_at(pos) || g.doc_page_control_at(pos)
     }
 
     fn hover(
