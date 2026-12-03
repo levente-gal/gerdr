@@ -1606,8 +1606,9 @@ impl Gerdr {
             ));
         }
         // The history: what was shipped or abandoned, to bring back: its
-        // removed worktrees, else its closed workspace.
+        // removed worktrees, else its closed workspace; newest first.
         use crate::feature::{AfterStep, Status};
+        let mut history = Vec::new();
         let now = crate::feature::now();
         let all = self
             .features
@@ -1647,13 +1648,16 @@ impl Gerdr {
                     format!("history \u{b7} shipped, removed {when}"),
                 ),
             };
-            items.push(Item::new(
+            let item = Item::new(
                 ItemIcon::Command,
                 label,
                 detail,
                 Target::UndoAfter(feature.slug.clone(), step),
-            ));
+            );
+            history.push((done.at, item));
         }
+        history.sort_by_key(|(at, _)| std::cmp::Reverse(*at));
+        items.extend(history.into_iter().map(|(_, item)| item));
         items
     }
 
