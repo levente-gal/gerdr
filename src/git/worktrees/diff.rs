@@ -333,7 +333,7 @@ const KEYS: &[Binding<WorktreeDiff, WtKey>] = &[
         chord: PREVIEW_KEY,
         does: |w| (w.doc().is_some() && w.suggestions().is_none()).then_some(WtKey::Mode),
         footer: false,
-        f1: "go between Review and Split",
+        f1: "go to the next of Preview, Review and Split",
     },
     Binding {
         chord: PREVIEW_KEY,
