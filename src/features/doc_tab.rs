@@ -33,14 +33,16 @@ use crate::{
     chat::plan_review,
     chrome::{
         self, DOCK_MIN_WIDTH, DOCK_SHARE_MAX, DOCK_SHARE_MIN, DetailView, DocPageHit, DocPageView,
-        ModeSwitch, PageCard, Rect, ReposView,
+        Hint, ModeSwitch, PageCard, Rect, ReposView,
     },
+    features::page_search::{self, SEARCH_KEYS, SearchCtx, SearchKey},
     features::stages::doc_review::{self, DocFile, Failed},
     git::repos::review::{self, MadeIn, Review},
     git::worktrees::diff::{ChatPlanOf, DRAFT_OPEN, DocOf, Env, Shown, WorktreeDiff},
     text::doc_page::{self, DocPage},
     text::markdown::DocBlock,
     ui::scroll::Motion,
+    ui::text_field::Edit,
     ui::tooltip::Tooltip,
 };
 
@@ -190,8 +192,14 @@ pub struct ReviewTab {
     row_h: i32,
     /// What each card is of.
     card_of: Vec<CardOf>,
+    /// What can be done to the caret's block, on it at the right: as the
+    /// review offers on its cursor's lines. None while the review has
+    /// the keys or a comment is being written.
+    chips: Vec<Hint>,
     /// The pane with the keys, in Split.
     pub focus: Pane,
+    /// The page's search, open: Review's is the review's own.
+    pub search: Option<page_search::Search>,
 }
 
 impl ReviewTab {
@@ -207,7 +215,9 @@ impl ReviewTab {
             cards: Vec::new(),
             row_h: 0,
             card_of: Vec::new(),
+            chips: Vec::new(),
             focus: Pane::Review,
+            search: None,
         }
     }
 
@@ -240,7 +250,10 @@ impl ReviewTab {
             // Not a code block's fences, nor a table's rule under its head.
             let skip = |n: usize| block_row(blocks.get(b), (first, last), n).is_none();
             match each {
-                true => (first..=last).filter(|&n| !skip(n)).map(|n| (n, n)).collect(),
+                true => (first..=last)
+                    .filter(|&n| !skip(n))
+                    .map(|n| (n, n))
+                    .collect(),
                 false => vec![(first, last)],
             }
         });
@@ -288,7 +301,9 @@ pub enum PageKey {
 
 /// What `sym` does in Preview: the caret goes block by block, the page
 /// scrolls by the keys a browser's does, and the rest act on the file as in
-/// its review, but for its search, which has no place on the page.
+/// its review, but for its search: the page has its own, which takes its
+/// keys first (`Gerdr::doc_search_key`); with it closed, its `n` and Tab
+/// do nothing here.
 pub fn page_key(mods: &ModifiersState, sym: Keysym) -> PageKey {
     let shift = mods.shift;
     let plain = !mods.ctrl && !mods.alt && !mods.logo;
@@ -306,9 +321,7 @@ pub fn page_key(mods: &ModifiersState, sym: Keysym) -> PageKey {
         Keysym::space => PageKey::Pages(if shift { -1.0 } else { 1.0 }),
         Keysym::Home | Keysym::KP_Home => PageKey::End(false),
         Keysym::End | Keysym::KP_End => PageKey::End(true),
-        Keysym::slash | Keysym::n | Keysym::Tab | Keysym::ISO_Left_Tab => {
-            PageKey::Nothing
-        }
+        Keysym::slash | Keysym::n | Keysym::Tab | Keysym::ISO_Left_Tab => PageKey::Nothing,
         _ => PageKey::Review,
     }
 }
@@ -433,7 +446,10 @@ impl Gerdr {
             DocMode::Preview => area,
             _ => right,
         };
-        let column = Rect::new(page.loc, (chrome::doc_column_w(page.size.w), page.size.h).into());
+        let column = Rect::new(
+            page.loc,
+            (chrome::doc_column_w(page.size.w), page.size.h).into(),
+        );
         let cols = match mode {
             DocMode::Review => chrome::diff_only_cols(left),
             DocMode::Preview => chrome::diff_only_cols(column),
@@ -460,11 +476,24 @@ impl Gerdr {
         view.flat = true;
         view.detail_share = detail_share(tab.mode, wide, self.doc_share);
         view.modes = mode_switch(file, tab.mode, wide);
+        // Preview keeps the review's title row over the page, with its
+        // buttons: Approve and Send back are had there as in Review.
         if tab.mode == DocMode::Preview {
-            view.detail = DetailView::default();
+            let detail = std::mem::take(&mut view.detail);
+            view.detail = DetailView {
+                title: detail.title,
+                title_buttons: detail.title_buttons,
+                // The page's search, where the review's goes.
+                search: self.doc_search_bar(tab),
+                ..DetailView::default()
+            };
         }
         if tab.on_page() {
             view.detail.focused = false;
+        }
+        // In Split, the page with the keys shows its search there instead.
+        if tab.mode == DocMode::Split && tab.on_page() && tab.search.is_some() {
+            view.detail.search = self.doc_search_bar(tab);
         }
         Some(view)
     }
@@ -539,10 +568,29 @@ impl Gerdr {
         };
         let lines = review.doc.lines.clone();
         let hint = review.wd.diff.drop_hint();
+        let permits = review.wd.permits();
+        let diff = &review.wd.diff;
         review.card_of = cards.iter().map(|(_, of, _, _)| *of).collect();
         review.cards = (cards.into_iter())
-            .map(|(line, _, rows, at)| {
-                let buttons = at.map(|at| (at, hint.clone())).into_iter().collect();
+            .map(|(line, of, rows, at)| {
+                // The review's buttons on the same rows; on the comment being
+                // written in a card the review doesn't show (Split), its own,
+                // under it.
+                let mut buttons: Vec<(usize, Hint)> = match of {
+                    CardOf::Row(r) => diff.card_buttons(r..r + rows.len(), &permits),
+                    _ if rows
+                        .iter()
+                        .any(|(r, _)| matches!(r, chrome::DetailRow::Editor { .. })) =>
+                    {
+                        let last = rows.len().saturating_sub(1);
+                        diff.editor_buttons()
+                            .into_iter()
+                            .map(|h| (last, h))
+                            .collect()
+                    }
+                    _ => Vec::new(),
+                };
+                buttons.extend(at.map(|at| (at, hint.clone())));
                 PageCard {
                     block: line.and_then(|line| doc_page::pick_block(&lines, line)),
                     rows,
@@ -551,6 +599,17 @@ impl Gerdr {
             })
             .collect();
         review.row_h = row_h;
+        // Putting lines back only makes sense on the source.
+        review.chips = match review.on_page() && review.wd.diff.editing.is_none() {
+            true => (review
+                .wd
+                .diff
+                .cursor_buttons(&review.wd.permits())
+                .into_iter())
+            .filter(|h| h.button != chrome::ReposButton::Restore)
+            .collect(),
+            false => Vec::new(),
+        };
         self.sync_doc_scroll(env);
         Some(view)
     }
@@ -920,8 +979,10 @@ impl Gerdr {
             caret_row: caret_row(tab, caret),
             said: said.into_iter().map(|(b, _)| b).collect(),
             cards: tab.cards.clone(),
+            chips: tab.chips.clone(),
             row_h: tab.row_h,
             focused: tab.mode == DocMode::Split && tab.focus == Pane::Page,
+            find: (tab.search.as_ref()).map(|s| (s.needle(), s.whole, s.at)),
         })
     }
 
@@ -980,8 +1041,7 @@ impl Gerdr {
         let card = match tab.mode {
             DocMode::Preview => (tab.wd.diff.cursor_row())
                 .and_then(|row| {
-                    (tab.card_of.iter())
-                        .rposition(|of| matches!(of, CardOf::Row(r) if *r <= row))
+                    (tab.card_of.iter()).rposition(|of| matches!(of, CardOf::Row(r) if *r <= row))
                 })
                 .filter(|_| page_marks(tab).0.is_none()),
             // The comment being written, written on the page.
@@ -1057,7 +1117,29 @@ impl Gerdr {
     /// A key in Preview: the page moves by it, or it goes on to the review
     /// (only what acts on the file), or it does nothing. Whether the page
     /// took it.
-    pub(crate) fn doc_page_key(&mut self, mods: &ModifiersState, sym: Keysym) -> bool {
+    pub(crate) fn doc_page_key(
+        &mut self,
+        mods: &ModifiersState,
+        sym: Keysym,
+        typed: Keysym,
+    ) -> bool {
+        if self.doc_search_key(mods, sym, typed) {
+            return true;
+        }
+        // `*` and `#` search the source's word at the caret: not on the page.
+        let plain = !(mods.ctrl || mods.alt || mods.logo);
+        let star = matches!(
+            typed,
+            Keysym::asterisk | Keysym::KP_Multiply | Keysym::numbersign
+        );
+        if plain
+            && star
+            && self
+                .review_tab()
+                .is_some_and(|t| t.on_page() && t.wd.diff.editing.is_none())
+        {
+            return true;
+        }
         let env = self.doc_env(DocMode::Preview);
         let Some(tab) = self.review_tab_mut() else {
             return false;
@@ -1087,15 +1169,16 @@ impl Gerdr {
                     (false, Some((lo, _))) => stops.iter().rev().find(|&&(_, b)| b < lo),
                 };
                 if let Some(&(a, b)) = to {
-                    tab.wd.with_diff(env, |diff, ctx| match diff.selecting_lines() {
-                        // Selecting, the range reaches on to it.
-                        true => diff.caret_to(if n > 0 { b } else { a }, 0, ctx),
-                        // Else it is on the whole block: `c` comments on it.
-                        false => {
-                            diff.caret_to(a, 0, ctx);
-                            diff.set_cursor(b, Some(a));
-                        }
-                    });
+                    tab.wd
+                        .with_diff(env, |diff, ctx| match diff.selecting_lines() {
+                            // Selecting, the range reaches on to it.
+                            true => diff.caret_to(if n > 0 { b } else { a }, 0, ctx),
+                            // Else it is on the whole block: `c` comments on it.
+                            false => {
+                                diff.caret_to(a, 0, ctx);
+                                diff.set_cursor(b, Some(a));
+                            }
+                        });
                 }
                 return true;
             }
@@ -1109,6 +1192,140 @@ impl Gerdr {
             .scroll
             .glide_to(to.clamp(0.0, b.max), Instant::now(), b);
         true
+    }
+
+    /// A key for the page's search, while the page has the keys (see
+    /// `page_search::SEARCH_KEYS`): `/` and Ctrl+F open it, what is typed
+    /// goes to its field, Enter, `n` and their Shift go through its
+    /// matches, Esc clears it, then closes it. Whether it took the key.
+    fn doc_search_key(&mut self, mods: &ModifiersState, sym: Keysym, typed: Keysym) -> bool {
+        let env = self.doc_env(DocMode::Preview);
+        let Some(tab) = self.review_tab_mut() else {
+            return false;
+        };
+        if !tab.on_page() || tab.wd.sheet(env).is_some() {
+            return false;
+        }
+        let ctx = SearchCtx::of(tab.search.as_ref(), tab.wd.diff.editing.is_some());
+        let pressed = crate::ui::key_table::press(SEARCH_KEYS, &ctx, mods, sym);
+        let Some(search) = tab.search.as_mut() else {
+            if pressed == Some(SearchKey::Open) {
+                tab.search = Some(page_search::Search {
+                    typing: true,
+                    ..Default::default()
+                });
+                self.stop_key_repeat();
+                return true;
+            }
+            return false;
+        };
+        match pressed {
+            Some(SearchKey::Close) => tab.search = None,
+            Some(SearchKey::Clear) => search.clear(),
+            Some(SearchKey::Type) => {
+                search.typing = true;
+                self.stop_key_repeat();
+            }
+            Some(SearchKey::Next(back)) => self.doc_go_to_match(Some(back)),
+            Some(SearchKey::ToPage) => search.typing = false,
+            Some(SearchKey::Hold) => {}
+            Some(SearchKey::Open) | None => {
+                if !search.typing {
+                    return false;
+                }
+                let edit = search.key(mods, sym, typed);
+                // Chords not the field's are the tab's: Ctrl+Enter, say.
+                if edit == Edit::Ignored && (mods.ctrl || mods.alt || mods.logo) {
+                    return false;
+                }
+                if edit == Edit::Changed {
+                    self.doc_go_to_match(None);
+                }
+            }
+        }
+        true
+    }
+
+    /// Go to the page search's next match (`Some(back)`: the one before),
+    /// or with `None` to the first, as typing does: the page scrolled to
+    /// show it, a third of the way down. Nothing moves with no match.
+    pub(crate) fn doc_go_to_match(&mut self, back: Option<bool>) {
+        let Some(view) = self.doc_page_view() else {
+            return;
+        };
+        let found = chrome::doc_page_found(&view);
+        let keys: Vec<chrome::MatchKey> = found.iter().map(|(k, _)| *k).collect();
+        let Some(tab) = self.review_tab_mut() else {
+            return;
+        };
+        let Some(search) = tab.search.as_mut() else {
+            return;
+        };
+        let to = match back {
+            Some(back) => page_search::step(&keys, search.at, back),
+            None => (!keys.is_empty()).then_some(0),
+        };
+        search.at = to.map(|i| keys[i]);
+        let (Some(i), Some(rect)) = (to, tab.page) else {
+            return;
+        };
+        let Some((h, _)) = tab.spans(rect) else {
+            return;
+        };
+        let b = doc_page::bounds(h, f64::from(rect.size.h));
+        let (y, top) = (found[i].1, tab.doc.scroll.pos());
+        let page = f64::from(rect.size.h);
+        if y < top || y > top + page - 2.0 * f64::from(tab.row_h) {
+            let to = (y - page / 3.0).clamp(0.0, b.max);
+            tab.doc.scroll.glide_to(to, Instant::now(), b);
+        }
+    }
+
+    /// A press on the search in the title row while the page has the keys
+    /// (Preview, or Split's page pressed on last): whether it was the
+    /// page's; else the bar is the review's.
+    pub(crate) fn doc_search_click(&mut self, part: chrome::SearchPart) -> bool {
+        use chrome::SearchPart as P;
+        let Some(tab) = self.review_tab_mut().filter(|t| t.on_page()) else {
+            return false;
+        };
+        match (part, tab.search.as_mut()) {
+            (P::Open, None) => {
+                tab.search = Some(page_search::Search {
+                    typing: true,
+                    ..Default::default()
+                });
+            }
+            // The page's closed, Split's title row shows the review's.
+            (_, None) => return false,
+            (P::Close, _) => tab.search = None,
+            (P::Field, Some(search)) => search.typing = true,
+            (P::Next | P::Prev, Some(_)) => self.doc_go_to_match(Some(part == P::Prev)),
+            _ => {}
+        }
+        true
+    }
+
+    /// What the page's search says in the title row, as the review's says
+    /// there: none while it is closed.
+    fn doc_search_bar(&self, tab: &ReviewTab) -> Option<chrome::SearchBar> {
+        let search = tab.search.as_ref()?;
+        let view = self.doc_page_view()?;
+        let keys: Vec<chrome::MatchKey> = (chrome::doc_page_found(&view).into_iter())
+            .map(|(k, _)| k)
+            .collect();
+        Some(chrome::SearchBar {
+            query: search.query.line(),
+            placeholder: page_search::PLACEHOLDER.into(),
+            // Nothing typed, nothing counted, as on a stage's page.
+            count: match search.needle().is_empty() {
+                true => String::new(),
+                false => page_search::count(&keys, search.at),
+            },
+            found: !keys.is_empty(),
+            focused: search.typing,
+            whole: search.whole,
+        })
     }
 
     /// A press at `pos` on the shown file's page, if it is on it: a link
@@ -1131,6 +1348,20 @@ impl Gerdr {
         let Some(hit) = chrome::doc_page_hit(&view, pos) else {
             return true;
         };
+        // A click off the comment being written keeps it, as in the review;
+        // its card's own rows and buttons are on it.
+        let on_editor = match &hit {
+            DocPageHit::Card(k, ..) => (view.cards.get(*k)).is_some_and(|card| {
+                (card.rows.iter()).any(|(r, _)| matches!(r, chrome::DetailRow::Editor { .. }))
+            }),
+            DocPageHit::Button(_) => true,
+            _ => false,
+        };
+        let mode = self.review_tab().map_or(DocMode::Review, |t| t.mode);
+        let env = self.doc_env(mode);
+        if !on_editor && let Some(tab) = self.review_tab_mut() {
+            tab.wd.with_diff(env, |diff, ctx| diff.save_editing(ctx));
+        }
         let (b, y) = match hit {
             DocPageHit::Link(url) => {
                 self.doc_page_link(url);
@@ -1142,15 +1373,28 @@ impl Gerdr {
                 self.show_success(note);
                 return true;
             }
-            DocPageHit::Card(k) => {
-                let env = self.doc_env(self.review_tab().map_or(DocMode::Review, |t| t.mode));
+            DocPageHit::Card(k, i, at) => {
                 self.doc_focus(Pane::Page);
-                if let Some(tab) = self.review_tab_mut()
-                    && tab.wd.diff.editing.is_none()
-                {
+                let count = self.ui.mouse.press_count.max(1);
+                let mods = self.seat.get_keyboard().map(|k| k.modifier_state());
+                let shift = mods.is_some_and(|m| m.shift);
+                let Some(tab) = self.review_tab_mut() else {
+                    return true;
+                };
+                // On the comment being written, the caret goes there; held,
+                // it selects.
+                if let Some((w, col)) = at {
+                    let pressed = tab
+                        .wd
+                        .with_diff(env, |diff, _| diff.press_editor_wrap(w, col, shift, count));
+                    self.ui.mouse.hold_diff(false, pressed && count == 1);
+                    return true;
+                }
+                if tab.wd.diff.editing.is_none() {
                     match tab.card_of.get(k) {
                         Some(&CardOf::Row(row)) => {
-                            tab.wd.with_diff(env, |diff, ctx| diff.caret_to(row, 0, ctx));
+                            tab.wd
+                                .with_diff(env, |diff, ctx| diff.click_card(row + i, ctx));
                         }
                         // Not a row the caret can go to: written in place.
                         Some(&CardOf::Comment(c)) => {
@@ -1162,14 +1406,19 @@ impl Gerdr {
                 return true;
             }
             // Asked about first, on the sheet the review's title button opens.
-            DocPageHit::Button(button) => {
+            DocPageHit::Button(chrome::ReposButton::DropOutdated) => {
                 if let Some(tab) = self.review_tab_mut()
-                    && button == chrome::ReposButton::DropOutdated
                     && tab.wd.diff.outdated_count() > 0
                 {
                     tab.wd.clearing = Some(0);
                     tab.wd.clearing_outdated = true;
                 }
+                return true;
+            }
+            // The caret block's: as on the review's cursor line.
+            DocPageHit::Button(button) => {
+                let click = crate::git::worktrees::diff::DiffClick::default();
+                self.worktree_diff_hit(chrome::ReposHit::Button(button), click);
                 return true;
             }
             // The review's own comment: the review takes the keys there.
@@ -1218,6 +1467,24 @@ impl Gerdr {
         let page = doc_page::y_line(&lines, &spans, tab.doc.top());
         tab.doc.stood = top.map(|top| (page, top));
         tab.caret = page_marks(tab).0;
+        true
+    }
+
+    /// A press on the comment being written on the shown file's page held
+    /// to `pos`: its selection reaches the char there. False with it
+    /// drawn on no card of the page (in Split, in the review).
+    pub(crate) fn doc_page_drag(&mut self, pos: Point<f64, Logical>) -> bool {
+        let Some(view) = self.doc_page_view() else {
+            return false;
+        };
+        let Some((w, col)) = chrome::doc_page_editor_char(&view, pos) else {
+            return false;
+        };
+        let env = self.doc_env(self.review_tab().map_or(DocMode::Review, |t| t.mode));
+        if let Some(tab) = self.review_tab_mut() {
+            tab.wd
+                .with_diff(env, |diff, _| diff.drag_editor_wrap(w, col));
+        }
         true
     }
 
@@ -1455,7 +1722,13 @@ mod tests {
         assert_eq!(page_key(&plain, Keysym::End), PageKey::End(true));
         assert_eq!(page_key(&mods(true, false), Keysym::d), PageKey::Pages(0.5));
         // What acts on the file, as in its review.
-        for sym in [Keysym::c, Keysym::v, Keysym::Delete, Keysym::y, Keysym::Escape] {
+        for sym in [
+            Keysym::c,
+            Keysym::v,
+            Keysym::Delete,
+            Keysym::y,
+            Keysym::Escape,
+        ] {
             assert_eq!(page_key(&plain, sym), PageKey::Review, "{sym:?}");
         }
         // Shift+C and Shift+V come as `c` and `v` with Shift (K8).
@@ -1463,9 +1736,13 @@ mod tests {
         assert_eq!(page_key(&shift, Keysym::v), PageKey::Review);
         assert_eq!(page_key(&mods(true, false), Keysym::c), PageKey::Review);
         assert_eq!(page_key(&mods(true, true), Keysym::v), PageKey::Review);
-        assert_eq!(page_key(&mods(true, false), Keysym::Return), PageKey::Review);
-        // Its search has no place on the page.
+        assert_eq!(
+            page_key(&mods(true, false), Keysym::Return),
+            PageKey::Review
+        );
+        // The review's search isn't the page's: its keys reach no further.
         assert_eq!(page_key(&plain, Keysym::slash), PageKey::Nothing);
+        assert_eq!(page_key(&plain, Keysym::n), PageKey::Nothing);
         assert_eq!(page_key(&mods(true, false), Keysym::f), PageKey::Nothing);
     }
 
@@ -1509,7 +1786,10 @@ mod tests {
         let still = mode_switch(brief, DocMode::Split, NARROW).unwrap();
         assert_eq!(still.labels, ["Preview", "Review", "Split"]);
         // A list of changes has its review only: no switch.
-        assert_eq!(mode_switch(DocFile::PlanChanges, DocMode::Review, WIDE), None);
+        assert_eq!(
+            mode_switch(DocFile::PlanChanges, DocMode::Review, WIDE),
+            None
+        );
     }
 
     #[test]

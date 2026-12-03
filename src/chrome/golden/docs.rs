@@ -43,10 +43,19 @@ pub(super) fn doc_tab(on: usize, share: f64, wide: bool) -> crate::chrome::Repos
         hint(ReposButton::Close, "Esc"),
     ];
     let mut detail = match on {
-        // Preview: the page has it all, comments take a line to go on.
+        // Preview: the page has it all, comments take a line to go on;
+        // the title row with its buttons stays over it.
         0 => {
             hints.retain(|h| h.button != ReposButton::Comment);
-            DetailView::default()
+            DetailView {
+                title: "brief.md \u{b7} 4 lines".into(),
+                title_buttons: vec![
+                    hint(ReposButton::CommentFile, "Shift+C"),
+                    hint(ReposButton::SendBack, "Ctrl+Shift+Enter"),
+                    hint(ReposButton::Approve, "Ctrl+Enter"),
+                ],
+                ..Default::default()
+            }
         }
         _ => DetailView {
             title: "brief.md \u{b7} 4 lines".into(),
@@ -537,7 +546,7 @@ pub(super) fn doc_tab_buffer(
 /// A file's page in its tab (`DocPageView`): across a 1180 wide tab with
 /// the caret's bar and a comment's dot, and beside its review in Split,
 /// scrolled.
-pub(super) fn doc_pages() -> [(&'static str, crate::chrome::DocPageView); 4] {
+pub(super) fn doc_pages() -> [(&'static str, crate::chrome::DocPageView); 5] {
     let md = "# Log in with a password\n\nPeople sign in with an **email** and a password, and stay \
               signed in. See [the plan](plan.md#L3).\n\n- [x] A wrong password says so\n- [ ] Five \
               tries wait a minute\n\n```rust\nfn wait() -> Duration {\n    MINUTE\n}\n```\n\n> [!NOTE]\n> \
@@ -552,8 +561,21 @@ pub(super) fn doc_pages() -> [(&'static str, crate::chrome::DocPageView); 4] {
         caret_row: None,
         said: vec![1, 3],
         cards: Vec::new(),
+        chips: ["Comment", "Copy"]
+            .map(|label| crate::chrome::Hint {
+                button: match label {
+                    "Comment" => crate::chrome::ReposButton::Comment,
+                    _ => crate::chrome::ReposButton::CopyLines,
+                },
+                label: label.into(),
+                key: String::new(),
+                disabled: None,
+                style: Default::default(),
+            })
+            .to_vec(),
         row_h: 20,
         focused: false,
+        find: None,
     };
     use crate::chrome::{DetailRow, PageCard, RowMark};
     let plain = RowMark::default();
@@ -582,7 +604,13 @@ pub(super) fn doc_pages() -> [(&'static str, crate::chrome::DocPageView); 4] {
         PageCard {
             block: Some(1),
             rows: vec![
-                (head("comment 2 of 3"), RowMark { selected: true, ..plain }),
+                (
+                    head("comment 2 of 3"),
+                    RowMark {
+                        selected: true,
+                        ..plain
+                    },
+                ),
                 (said("Stay signed in for how long?", false), plain),
                 (said("A day, or until the browser closes?", true), plain),
             ],
@@ -602,9 +630,28 @@ pub(super) fn doc_pages() -> [(&'static str, crate::chrome::DocPageView); 4] {
                     },
                     plain,
                 ),
-                (DetailRow::Note("Enter saves · Esc keeps a draft".into()), plain),
+                (
+                    DetailRow::Note("Enter saves · Esc keeps a draft".into()),
+                    plain,
+                ),
             ],
-            buttons: Vec::new(),
+            buttons: [
+                crate::chrome::ReposButton::SaveComment,
+                crate::chrome::ReposButton::DiscardComment,
+            ]
+            .map(|button| {
+                (
+                    1,
+                    crate::chrome::Hint {
+                        button,
+                        label: button.label().into(),
+                        key: String::new(),
+                        disabled: None,
+                        style: Default::default(),
+                    },
+                )
+            })
+            .to_vec(),
         },
     ];
     let with_cards = crate::chrome::DocPageView {
@@ -612,6 +659,7 @@ pub(super) fn doc_pages() -> [(&'static str, crate::chrome::DocPageView); 4] {
         caret_row: None,
         said: Vec::new(),
         cards,
+        chips: Vec::new(),
         row_h: crate::chrome::repos_detail_line(crate::chrome::Density::Comfortable),
         ..page(1180, 0.0)
     };
@@ -623,6 +671,17 @@ pub(super) fn doc_pages() -> [(&'static str, crate::chrome::DocPageView); 4] {
             crate::chrome::DocPageView {
                 focused: true,
                 ..page(560, 60.0)
+            },
+        ),
+        (
+            "doc_page_found",
+            crate::chrome::DocPageView {
+                find: Some((
+                    "pass".into(),
+                    false,
+                    Some(crate::chrome::MatchKey { card: None, nth: 1 }),
+                )),
+                ..with_cards.clone()
             },
         ),
         ("doc_page_cards", with_cards),

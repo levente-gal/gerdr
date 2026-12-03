@@ -31,8 +31,8 @@ use crate::ui::pointer::Grab;
 use crate::{
     Drag, Gerdr,
     chrome::{
-        self, DetailTab, Hint, RepoMark, ReposButton, ReposHit, ReposView, SearchPart,
-        Tone, TreeLine, TreeTool,
+        self, DetailTab, Hint, RepoMark, ReposButton, ReposHit, ReposView, SearchPart, Tone,
+        TreeLine, TreeTool,
     },
     feature::hook,
     git::diff_read::{self as diff_read, Got, Seen},
@@ -752,12 +752,7 @@ impl crate::git::repos::Repos {
 
     /// A batch running in the background is done: told in a toast, as
     /// the result bar shows another.
-    fn background_finished(
-        &mut self,
-        ui: &mut crate::ui::toast::Ui,
-        jobs: &mut RepoJobs,
-        id: u64,
-    ) {
+    fn background_finished(&mut self, ui: &mut crate::ui::toast::Ui, jobs: &mut RepoJobs, id: u64) {
         let Some(at) = (self.background.iter()).position(|b| b.id == id && b.finished()) else {
             return;
         };
@@ -1230,6 +1225,12 @@ impl Gerdr {
         let Some(hit) = chrome::repos_hit(&layout, pos) else {
             return self.close_repos();
         };
+        // In Preview the search in the title row is the page's.
+        if let ReposHit::Search(part) = hit
+            && self.doc_search_click(part)
+        {
+            return;
+        }
         // The review's own rows give it the keys; the footer and a sheet don't.
         if matches!(
             hit,
@@ -1448,7 +1449,12 @@ impl Gerdr {
         let Some(layout) = self.repos_drawn().cloned() else {
             return;
         };
-        let editor = match matches!(self.ui.mouse.grab, Some(Grab::DiffEditor(_))) {
+        let on_editor = matches!(self.ui.mouse.grab, Some(Grab::DiffEditor(_)));
+        // The comment being written on a file's page.
+        if on_editor && self.doc_page_drag(pos) {
+            return;
+        }
+        let editor = match on_editor {
             true => match chrome::repos_editor_char(&view, &layout, pos) {
                 Some(at) => Some(at),
                 None => return,

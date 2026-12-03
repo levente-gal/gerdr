@@ -141,7 +141,7 @@ const PIN_SHADOW: i32 = 5;
 /// A button on a diff row: its padding, the gap between two, and how far
 /// in from the row's ends and edges it sits.
 const ROW_CHIP_PAD: i32 = 8;
-const ROW_CHIP_GAP: i32 = 4;
+pub(super) const ROW_CHIP_GAP: i32 = 4;
 const ROW_CHIP_INSET: i32 = 2;
 /// How strongly an added or removed line is tinted, and its changed
 /// words.
@@ -1513,7 +1513,7 @@ fn without_key(hint: &Hint) -> Hint {
 }
 
 /// How wide a button on a diff row is: its label with room either side.
-fn row_chip_width(hint: &Hint) -> i32 {
+pub(super) fn row_chip_width(hint: &Hint) -> i32 {
     2 * ROW_CHIP_PAD + text_extent(&hint.label, small_font_size(), SMALL_CHAR)
 }
 
@@ -1548,6 +1548,11 @@ fn page_card_rect(rect: Rect) -> Rect {
         (rect.loc.x - DIFF_INSET, rect.loc.y).into(),
         (rect.size.w + 2 * DIFF_INSET, rect.size.h).into(),
     )
+}
+
+/// Where `buttons` go right-aligned on `row`, as on a diff row.
+pub(super) fn page_chips(row: Rect, buttons: &[Hint]) -> Vec<Rect> {
+    chip_rects(row, buttons.iter().map(row_chip_width))
 }
 
 /// Where `buttons` go on page card row `row` on `rect` (`page_card_row`).
@@ -2334,13 +2339,24 @@ fn parts(view: &ReposView, panel: Rect) -> Parts {
     // The detail pane, its tabs at the right of its title row; the line
     // between it and the tree can be dragged.
     // A file's page takes what the view leaves of it.
-    let (detail, page_gap, page) = split_rects(
-        Rectangle::new(
-            (x + tree_w, middle_y).into(),
-            ((w - tree_w).max(0), middle_h).into(),
-        ),
-        view.detail_share,
+    let middle = Rectangle::new(
+        (x + tree_w, middle_y).into(),
+        ((w - tree_w).max(0), middle_h).into(),
     );
+    let (detail, page_gap, page) = split_rects(middle, view.detail_share);
+    // A page alone (Preview) keeps the detail's title row over it, for
+    // its buttons.
+    let (detail, page) = match view.detail_share <= 0.0 {
+        true => {
+            let title = repos_detail_title().min(middle_h);
+            let under = (middle.loc.x, middle_y + title);
+            (
+                Rectangle::new(middle.loc, (middle.size.w, title).into()),
+                Rectangle::new(under.into(), (middle.size.w, middle_h - title).into()),
+            )
+        }
+        false => (detail, page),
+    };
     let (page, page_gap) = match view.detail_share < 1.0 {
         true => (Some(page), Some(page_gap).filter(|g| g.size.w > 0)),
         false => (None, None),
@@ -2995,15 +3011,29 @@ pub fn repos_editor_char(
 /// `x`: the char boundary nearest, as `detail_row` lays its text out
 /// (inside a finding's card, a step further in).
 fn editor_char(view: &ReposView, layout: &ReposLayout, i: usize, x: f64) -> Option<(usize, usize)> {
-    let DetailRow::Editor { within, .. } = view.detail.rows.get(i)? else {
+    let col = editor_col(
+        view.detail.rows.get(i)?,
+        layout.detail_rows.get(i)?.loc.x,
+        x,
+    )?;
+    Some((i, col))
+}
+
+/// The char at `x` on `row`, a row of the comment being written drawn
+/// on a row starting at `row_x`: none for another row.
+pub(super) fn editor_col(row: &DetailRow, row_x: i32, x: f64) -> Option<usize> {
+    let DetailRow::Editor { within, .. } = row else {
         return None;
     };
     let advance = measure_mono("0", code_font_size()).filter(|a| *a > 0.0)? as f64;
-    let card = layout.detail_rows.get(i)?.loc.x
-        + DIFF_INSET
-        + if within.is_some() { COMMENT_INDENT } else { 0 };
+    let card = row_x + DIFF_INSET + if within.is_some() { COMMENT_INDENT } else { 0 };
     let x = x - (card + 1 + COMMENT_INDENT) as f64;
-    Some((i, (x / advance).round().max(0.0) as usize))
+    Some((x / advance).round().max(0.0) as usize)
+}
+
+/// The row a page card's row on `rect` is drawn on (`page_card_row`).
+pub(super) fn page_card_x(rect: Rect) -> i32 {
+    page_card_rect(rect).loc.x
 }
 
 /// The panel's field, for the caret and selection, in `panel`.
@@ -4070,7 +4100,6 @@ impl Painter {
         scale: f64,
         p: &Palette,
     ) {
-        // Preview gives the detail no width: an ellipsis would be all it fits.
         if rect.size.w <= 0 {
             return;
         }
@@ -4206,7 +4235,7 @@ impl Painter {
         &self,
         c: &mut Canvas,
         (row, mark): (&DetailRow, RowMark),
-        buttons: &[Hint],
+        (buttons, found): (&[Hint], Vec<(Range<usize>, bool)>),
         rect: Rect,
         scale: f64,
         p: &Palette,
@@ -4217,7 +4246,7 @@ impl Painter {
             buttons: buttons.to_vec(),
             hover: None,
             focused: true,
-            found: Vec::new(),
+            found,
             chosen: None,
             caret: None,
             word: None,
@@ -4230,6 +4259,33 @@ impl Painter {
         let (x0, x1) = phys(rect, scale);
         self.detail_row(c, &look, rect, (x0 as i32, x1 as i32), scale, p);
         self.row_chips(c, &look, &chips, scale, p);
+    }
+
+    /// `buttons` on `rects` (`page_chips`), as a diff row's: the first
+    /// filled.
+    pub(super) fn page_chips(
+        &self,
+        c: &mut Canvas,
+        buttons: &[Hint],
+        rects: &[Rect],
+        scale: f64,
+        p: &Palette,
+    ) {
+        let look = DetailLook {
+            row: DetailRow::Note(String::new()),
+            mark: RowMark::default(),
+            buttons: buttons.to_vec(),
+            hover: None,
+            focused: true,
+            found: Vec::new(),
+            chosen: None,
+            caret: None,
+            word: None,
+            gutter: 0,
+            plain: true,
+            skipped: false,
+        };
+        self.row_chips(c, &look, rects, scale, p);
     }
 
     /// A detail row across a pane `size` big, in a buffer of its own.
