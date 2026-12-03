@@ -65,6 +65,9 @@ pub struct DocPageView {
     pub said: Vec<usize>,
     /// The review's comment cards, in the order its rows have them.
     pub cards: Vec<PageCard>,
+    /// What can be done to the caret's block, on its first line at the
+    /// right, the first filled (`Comment`).
+    pub chips: Vec<Hint>,
     /// How high a card's row is: the review's.
     pub row_h: i32,
     /// It has the keys beside its review (Split): an edge says so.
@@ -80,6 +83,7 @@ impl PartialEq for DocPageView {
             && self.caret_row == other.caret_row
             && self.said == other.said
             && self.cards == other.cards
+            && self.chips == other.chips
             && self.row_h == other.row_h
             && self.focused == other.focused
     }
@@ -186,6 +190,30 @@ fn r_w(view: &DocPageView, x: i32) -> i32 {
     view.rect.size.w - 2 * (x - view.rect.loc.x)
 }
 
+/// Where `view`'s caret chips go, laid out by `laid` and moved by `room`,
+/// in the column's coordinates (`x` its left): on the caret's row of its
+/// block, right of the column where the page has room, else over its end.
+fn chip_spots(view: &DocPageView, x: i32, laid: &doc_layout::Laid, room: &Room) -> Vec<Rect> {
+    let Some(&(top, bottom)) = view.caret.and_then(|b| laid.spans.get(b)) else {
+        return Vec::new();
+    };
+    if view.chips.is_empty() {
+        return Vec::new();
+    }
+    let rows = block_rows(&laid.pieces, (top, bottom));
+    let (y, _) = (view.caret_row.and_then(|i| rows.get(i).copied())).unwrap_or((top, 0));
+    let w = r_w(view, x);
+    let widths: i32 = (view.chips.iter())
+        .map(|h| super::repos::row_chip_width(h) + super::repos::ROW_CHIP_GAP)
+        .sum();
+    let margin = view.rect.loc.x + view.rect.size.w - (x + w);
+    let end = w + (CARET_GAP + widths).min(margin - CARET_GAP);
+    // Centred on the block's first line of text.
+    let y = y + room.by(top) + (body_line() - view.row_h) / 2;
+    let row = Rectangle::new((0, y).into(), (end, view.row_h).into());
+    super::repos::page_chips(row, &view.chips)
+}
+
 /// How wide the column is on a page `w` wide.
 pub fn doc_column_w(w: i32) -> i32 {
     (w - 2 * PAGE_PAD).clamp(1, PAGE_MAX_W)
@@ -224,6 +252,7 @@ pub fn doc_page_spans(
         caret_row: None,
         said: Vec::new(),
         cards: cards.to_vec(),
+        chips: Vec::new(),
         row_h,
         focused: false,
     };
@@ -250,6 +279,7 @@ pub fn doc_card_spans(
         caret_row: None,
         said: Vec::new(),
         cards: cards.to_vec(),
+        chips: Vec::new(),
         row_h,
         focused: false,
     };
@@ -276,6 +306,10 @@ pub fn doc_page_hit(view: &DocPageView, pos: Point<f64, Logical>) -> Option<DocP
     let laid = laid.ok()?;
     let y = page_y(view, pos.y);
     let at = Point::from(((pos.x - f64::from(x)) as i32, y.floor() as i32));
+    let chip = (view.chips.iter().zip(chip_spots(view, x, &laid, &room))).find(|(_, r)| r.contains(at));
+    if let Some((hint, _)) = chip {
+        return Some(DocPageHit::Button(hint.button));
+    }
     for (rect, piece) in laid.pieces.iter() {
         let rect = Rectangle::new((rect.loc.x, rect.loc.y + room.by(rect.loc.y)).into(), rect.size);
         if !rect.contains(at) {
@@ -402,6 +436,13 @@ impl Painter {
                 p.accent,
             );
         }
+        if marks {
+            let spots = chip_spots(view, x, &laid, &room);
+            let spots: Vec<Rect> = (spots.into_iter())
+                .map(|r| Rectangle::new((r.loc.x + cx, r.loc.y + cy).into(), r.size))
+                .collect();
+            self.page_chips(&mut c, &view.chips, &spots, scale, p);
+        }
         let said = view.said.iter().filter(|_| marks);
         for (top, _) in said.filter_map(|&b| span(b)) {
             let d = f64::from(SAID_DOT);
@@ -432,6 +473,7 @@ mod tests {
             caret_row: None,
             said: vec![1],
             cards: Vec::new(),
+            chips: Vec::new(),
             row_h: 20,
             focused: false,
         }
@@ -524,6 +566,38 @@ mod tests {
             Some(DocPageHit::Button(ReposButton::DropOutdated))
         );
         assert_eq!(on(2, cy), Some(DocPageHit::Card(0)));
+    }
+
+    #[test]
+    fn the_carets_chips_are_pressed_where_drawn_right_of_its_block() {
+        let mut v = view("one\n\ntwo\n");
+        let hint = |button: ReposButton| Hint {
+            button,
+            label: button.label().into(),
+            key: String::new(),
+            disabled: None,
+            style: Default::default(),
+        };
+        v.caret = Some(1);
+        v.chips = vec![hint(ReposButton::Comment), hint(ReposButton::CopyLines)];
+        let PageLaid { x, laid, room } = laid(&v);
+        let Ok(laid) = laid else { panic!("not laid out") };
+        let spots = chip_spots(&v, x, &laid, &room);
+        assert_eq!(spots.len(), 2);
+        let (_, spans) = doc_page_spans(&v.blocks, v.rect, &v.cards, v.row_h).unwrap();
+        // On the caret's block, past the column's text.
+        assert!(spots[0].loc.y >= spans[1].0 && spots[0].loc.y < spans[1].1);
+        assert!(spots[0].loc.x < spots[1].loc.x);
+        let at = |r: Rect| {
+            let c = (r.loc.x + r.size.w / 2, r.loc.y + r.size.h / 2);
+            Point::from((f64::from(x + c.0), f64::from(50 + PAGE_PAD + c.1)))
+        };
+        assert_eq!(doc_page_hit(&v, at(spots[0])), Some(DocPageHit::Button(ReposButton::Comment)));
+        assert_eq!(doc_page_hit(&v, at(spots[1])), Some(DocPageHit::Button(ReposButton::CopyLines)));
+        // Inside the page, wide or narrow.
+        assert!(x + spots[1].loc.x + spots[1].size.w <= v.rect.loc.x + v.rect.size.w);
+        v.chips.clear();
+        assert!(matches!(doc_page_hit(&v, at(spots[0])), Some(DocPageHit::Block(1, _)) | None));
     }
 
     #[test]

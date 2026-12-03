@@ -33,7 +33,7 @@ use crate::{
     chat::plan_review,
     chrome::{
         self, DOCK_MIN_WIDTH, DOCK_SHARE_MAX, DOCK_SHARE_MIN, DetailView, DocPageHit, DocPageView,
-        ModeSwitch, PageCard, Rect, ReposView,
+        Hint, ModeSwitch, PageCard, Rect, ReposView,
     },
     features::stages::doc_review::{self, DocFile, Failed},
     git::repos::review::{self, MadeIn, Review},
@@ -190,6 +190,10 @@ pub struct ReviewTab {
     row_h: i32,
     /// What each card is of.
     card_of: Vec<CardOf>,
+    /// What can be done to the caret's block, on it at the right: as the
+    /// review offers on its cursor's lines. None while the review has
+    /// the keys or a comment is being written.
+    chips: Vec<Hint>,
     /// The pane with the keys, in Split.
     pub focus: Pane,
 }
@@ -207,6 +211,7 @@ impl ReviewTab {
             cards: Vec::new(),
             row_h: 0,
             card_of: Vec::new(),
+            chips: Vec::new(),
             focus: Pane::Review,
         }
     }
@@ -557,6 +562,13 @@ impl Gerdr {
             })
             .collect();
         review.row_h = row_h;
+        // Putting lines back only makes sense on the source.
+        review.chips = match review.on_page() && review.wd.diff.editing.is_none() {
+            true => (review.wd.diff.cursor_buttons(&review.wd.permits()).into_iter())
+                .filter(|h| h.button != chrome::ReposButton::Restore)
+                .collect(),
+            false => Vec::new(),
+        };
         self.sync_doc_scroll(env);
         Some(view)
     }
@@ -930,6 +942,7 @@ impl Gerdr {
                 _ => said.into_iter().map(|(b, _)| b).collect(),
             },
             cards: tab.cards.clone(),
+            chips: tab.chips.clone(),
             row_h: tab.row_h,
             focused: tab.mode == DocMode::Split && tab.focus == Pane::Page,
         })
@@ -1172,14 +1185,19 @@ impl Gerdr {
                 return true;
             }
             // Asked about first, on the sheet the review's title button opens.
-            DocPageHit::Button(button) => {
+            DocPageHit::Button(chrome::ReposButton::DropOutdated) => {
                 if let Some(tab) = self.review_tab_mut()
-                    && button == chrome::ReposButton::DropOutdated
                     && tab.wd.diff.outdated_count() > 0
                 {
                     tab.wd.clearing = Some(0);
                     tab.wd.clearing_outdated = true;
                 }
+                return true;
+            }
+            // The caret block's: as on the review's cursor line.
+            DocPageHit::Button(button) => {
+                let click = crate::git::worktrees::diff::DiffClick::default();
+                self.worktree_diff_hit(chrome::ReposHit::Button(button), click);
                 return true;
             }
             // The review's own comment: the review takes the keys there.

@@ -3701,31 +3701,50 @@ impl DiffView {
             }
             return buttons;
         }
-        let picked = self.cursor_lines().map_or(0, |(_, _, l)| l.len());
-        let lines = picked > 0;
         // Under the line's last row: it covers text less there, and rows
         // of a line on many are what the chips would hide.
         let last = cursor.row + self.part_count(cursor.row) - 1;
-        if let Some(i) = at(last).or_else(|| at(cursor.row))
-            && lines
-            && self.comment_at(cursor.row).is_none()
-        {
-            // Over several lines they say how many: what the frame round
-            // them is for.
-            let many = |button: B, what: &str| Hint {
-                label: match picked {
-                    1 => button.label().into(),
-                    n => format!("{what} {n} lines"),
-                },
-                ..hint(button)
-            };
-            if permits.own_comment.is_ok() {
-                buttons.push((i, many(B::Comment, "Comment on")));
-            }
-            buttons.push((i, many(B::CopyLines, "Copy")));
-            if self.changed_row(cursor.row) {
-                buttons.push((i, hint(B::Restore)));
-            }
+        if let Some(i) = at(last).or_else(|| at(cursor.row)) {
+            buttons.extend(self.cursor_buttons(permits).into_iter().map(|h| (i, h)));
+        }
+        buttons
+    }
+
+    /// What can be done to the lines at the cursor, picked and with no
+    /// comment there: comment on them, copy them, put them back. A file's
+    /// page shows them on its caret's block too.
+    pub(crate) fn cursor_buttons(&self, permits: &Permits) -> Vec<Hint> {
+        use ReposButton as B;
+        let Some(cursor) = &self.cursor else {
+            return Vec::new();
+        };
+        let picked = self.cursor_lines().map_or(0, |(_, _, l)| l.len());
+        if picked == 0 || self.comment_at(cursor.row).is_some() {
+            return Vec::new();
+        }
+        let hint = |button: B| Hint {
+            button,
+            label: button.label().into(),
+            key: key_name(button).into(),
+            disabled: None,
+            style: Default::default(),
+        };
+        // Over several lines they say how many: what the frame round
+        // them is for.
+        let many = |button: B, what: &str| Hint {
+            label: match picked {
+                1 => button.label().into(),
+                n => format!("{what} {n} lines"),
+            },
+            ..hint(button)
+        };
+        let mut buttons = Vec::new();
+        if permits.own_comment.is_ok() {
+            buttons.push(many(B::Comment, "Comment on"));
+        }
+        buttons.push(many(B::CopyLines, "Copy"));
+        if self.changed_row(cursor.row) {
+            buttons.push(hint(B::Restore));
         }
         buttons
     }

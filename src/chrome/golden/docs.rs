@@ -562,6 +562,18 @@ pub(super) fn doc_pages() -> [(&'static str, crate::chrome::DocPageView); 4] {
         caret_row: None,
         said: vec![1, 3],
         cards: Vec::new(),
+        chips: ["Comment", "Copy"]
+            .map(|label| crate::chrome::Hint {
+                button: match label {
+                    "Comment" => crate::chrome::ReposButton::Comment,
+                    _ => crate::chrome::ReposButton::CopyLines,
+                },
+                label: label.into(),
+                key: String::new(),
+                disabled: None,
+                style: Default::default(),
+            })
+            .to_vec(),
         row_h: 20,
         focused: false,
     };
@@ -622,6 +634,7 @@ pub(super) fn doc_pages() -> [(&'static str, crate::chrome::DocPageView); 4] {
         caret_row: None,
         said: Vec::new(),
         cards,
+        chips: Vec::new(),
         row_h: crate::chrome::repos_detail_line(crate::chrome::Density::Comfortable),
         ..page(1180, 0.0)
     };

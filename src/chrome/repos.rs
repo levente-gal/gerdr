@@ -141,7 +141,7 @@ const PIN_SHADOW: i32 = 5;
 /// A button on a diff row: its padding, the gap between two, and how far
 /// in from the row's ends and edges it sits.
 const ROW_CHIP_PAD: i32 = 8;
-const ROW_CHIP_GAP: i32 = 4;
+pub(super) const ROW_CHIP_GAP: i32 = 4;
 const ROW_CHIP_INSET: i32 = 2;
 /// How strongly an added or removed line is tinted, and its changed
 /// words.
@@ -1516,7 +1516,7 @@ fn without_key(hint: &Hint) -> Hint {
 }
 
 /// How wide a button on a diff row is: its label with room either side.
-fn row_chip_width(hint: &Hint) -> i32 {
+pub(super) fn row_chip_width(hint: &Hint) -> i32 {
     2 * ROW_CHIP_PAD + text_extent(&hint.label, small_font_size(), SMALL_CHAR)
 }
 
@@ -1551,6 +1551,11 @@ fn page_card_rect(rect: Rect) -> Rect {
         (rect.loc.x - DIFF_INSET, rect.loc.y).into(),
         (rect.size.w + 2 * DIFF_INSET, rect.size.h).into(),
     )
+}
+
+/// Where `buttons` go right-aligned on `row`, as on a diff row.
+pub(super) fn page_chips(row: Rect, buttons: &[Hint]) -> Vec<Rect> {
+    chip_rects(row, buttons.iter().map(row_chip_width))
 }
 
 /// Where `buttons` go on page card row `row` on `rect` (`page_card_row`).
@@ -4243,6 +4248,33 @@ impl Painter {
         let (x0, x1) = phys(rect, scale);
         self.detail_row(c, &look, rect, (x0 as i32, x1 as i32), scale, p);
         self.row_chips(c, &look, &chips, scale, p);
+    }
+
+    /// `buttons` on `rects` (`page_chips`), as a diff row's: the first
+    /// filled.
+    pub(super) fn page_chips(
+        &self,
+        c: &mut Canvas,
+        buttons: &[Hint],
+        rects: &[Rect],
+        scale: f64,
+        p: &Palette,
+    ) {
+        let look = DetailLook {
+            row: DetailRow::Note(String::new()),
+            mark: RowMark::default(),
+            buttons: buttons.to_vec(),
+            hover: None,
+            focused: true,
+            found: Vec::new(),
+            chosen: None,
+            caret: None,
+            word: None,
+            gutter: 0,
+            plain: true,
+            skipped: false,
+        };
+        self.row_chips(c, &look, rects, scale, p);
     }
 
     /// A detail row across a pane `size` big, in a buffer of its own.
