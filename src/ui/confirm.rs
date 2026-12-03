@@ -1028,7 +1028,7 @@ impl Gerdr {
                         .any(|p| panes.contains(&p.id))
                 });
                 if let Some(idx) = found {
-                    self.close_workspace_now(idx);
+                    self.close_workspace_asked(idx);
                 }
             }
             Then::CloseOldAgentTabs(ids) => self.close_old_agent_tabs_now(&ids),

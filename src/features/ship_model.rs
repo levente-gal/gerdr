@@ -273,12 +273,7 @@ impl Feature {
         let removable = check.is_some_and(|c| ship::removable(self, c));
         let removing = removable && self.ship_plan.remove_worktrees;
         match after {
-            ShipAfter::Close if removing => Err(REMOVING_CLOSES),
             ShipAfter::Remove if !removable => Err(ONLY_ONCE_MERGING),
-            ShipAfter::Close => {
-                self.ship_plan.keep_workspace ^= true;
-                Ok(())
-            }
             ShipAfter::Remove => {
                 self.ship_plan.remove_worktrees = !removing;
                 Ok(())
@@ -294,7 +289,7 @@ pub(super) fn ship_steps(
     feature: &Feature,
     asked: &Asked,
     check: Option<&ship::ShipCheck>,
-    running: &[String],
+    running: Option<&[String]>,
     retro_on: bool,
 ) -> (Vec<String>, bool) {
     let branch = feature.branch();

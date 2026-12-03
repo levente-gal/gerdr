@@ -3881,6 +3881,10 @@ impl Gerdr {
             return;
         };
         let running = self.workspace_running(idx);
+        let done = (self.workspace_feature(idx)).is_some_and(|f| f.status == feature::Status::Done);
+        if running.is_empty() && done {
+            return self.close_workspace_asked(idx);
+        }
         if running.is_empty() {
             // A feature's closes at once, nothing lost: saying so, with the
             // way back, as its card stays and only looks quieter.

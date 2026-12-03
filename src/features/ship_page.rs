@@ -472,7 +472,6 @@ pub(super) fn ship_rows(feature: &Feature, probe: Option<&Probe>) -> Vec<ShipRow
     }
     // Once shipped, what followed it is past.
     if feature.status == Status::Open {
-        rows.push(ShipRow::After(ShipAfter::Close));
         rows.push(ShipRow::After(ShipAfter::Remove));
     }
     rows
@@ -894,41 +893,28 @@ pub(super) fn ship_sections(
         card: None,
         route: None,
         note: None,
-        steps: vec![
-            after(
-                ShipAfter::Close,
-                "Close the workspace",
-                remove || !feature.ship_plan.keep_workspace,
-                remove.then_some(REMOVING_CLOSES),
-            ),
-            chrome::ShipStepRow {
-                // Not why it can't be: a note on what ticking it costs.
-                detail: (remove && state.ctx.retro_offered).then(|| CheckLine {
-                    text: NO_RETRO.to_owned(),
-                    tone: CheckTone::Note,
-                }),
-                ..after(
-                    ShipAfter::Remove,
-                    remove_label,
-                    remove,
-                    (!removable).then_some(ONLY_ONCE_MERGING),
-                )
-            },
-        ],
+        steps: vec![chrome::ShipStepRow {
+            // Not why it can't be: a note on what ticking it costs.
+            detail: (remove && state.ctx.retro_offered).then(|| CheckLine {
+                text: NO_RETRO.to_owned(),
+                tone: CheckTone::Note,
+            }),
+            ..after(
+                ShipAfter::Remove,
+                remove_label,
+                remove,
+                (!removable).then_some(ONLY_ONCE_MERGING),
+            )
+        }],
         selected: None,
     }));
     out
 }
 
-/// Whether shipped `feature`'s Afterwards tick to close its workspace never
-/// ran, as something ran in it when it shipped: its Ship page offers it then.
-/// What shows the page has its workspace open.
+/// Whether ended `feature`'s page offers to close its workspace: shipping
+/// leaves it open. What shows the page has its workspace open.
 pub(super) fn close_left(feature: &Feature) -> bool {
-    feature.status == Status::Done
-        && feature.writer.is_none()
-        && feature.dir.exists()
-        && !feature.ship_plan.keep_workspace
-        && feature.shipping.after.is_empty()
+    feature.status == Status::Done && feature.writer.is_none() && feature.dir.exists()
 }
 
 /// The page holding what follows `feature`'s end (Close, Undo): Ship, or
@@ -951,11 +937,12 @@ pub(super) fn shipped_after_group(
     if feature.status == Status::Open {
         return None;
     }
-    // Ticked, it didn't close for what ran in it: it still can.
+    // Shipping leaves it open: it closes from here.
     let left = close_left(feature).then(|| chrome::ShipStepRow {
         row: 0,
         label: "Close the workspace".to_owned(),
-        detail: Some(line("Shipping left it open".to_owned(), CheckTone::Note)),
+        detail: (feature.shipping.after.is_empty())
+            .then(|| line("Shipping left it open".to_owned(), CheckTone::Note)),
         ticked: true,
         off: false,
         done: false,
@@ -1017,13 +1004,14 @@ pub(super) fn after_undo_words(step: feature::AfterStep) -> &'static str {
 }
 
 /// What the Ship confirm says follows shipping `feature`, as its Afterwards
-/// ticks have it (`removable`: what is ticked merges everything), naming
-/// what `running` in its workspace stops; none when it is shipped already
-/// and ships more.
+/// ticks have it (`removable`: what is ticked merges everything): its
+/// worktrees going, or its other tabs closing for the retro that starts as
+/// it ships, naming what `running` there stops (`None`: no retro starts);
+/// none when it is shipped already and ships more, or nothing follows.
 pub(super) fn ship_after_line(
     feature: &Feature,
     removable: bool,
-    running: &[String],
+    running: Option<&[String]>,
 ) -> Option<String> {
     if feature.status != Status::Open {
         return None;
@@ -1035,7 +1023,7 @@ pub(super) fn ship_after_line(
             false => "Then its worktree and branch go".to_owned(),
         });
     }
-    let ending = crate::features::workspace::ending_text(plan.keep_workspace, running);
+    let ending = crate::features::workspace::ending_text(true, running?);
     Some(format!("Then {ending}"))
 }
 
@@ -1056,8 +1044,6 @@ pub(super) fn pull_first_of(
     Some((repo.key.clone(), repo.base.clone(), said.clone()))
 }
 
-/// Why the workspace's tick can't go with the worktrees' on.
-pub(super) const REMOVING_CLOSES: &str = "Removing the worktrees closes it";
 /// What removing a shipped feature's worktrees costs where its project
 /// offers retros: the page that offers it goes with them (ADR 0001).
 pub(super) const NO_RETRO: &str = "No retro then: its page goes with them";

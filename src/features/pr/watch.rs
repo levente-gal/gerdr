@@ -446,8 +446,10 @@ impl Gerdr {
             }
         };
         let title = f.title.clone();
-        let then = self.ending_said(project, slug);
-        let body = format!("{how}\n{then}; its worktree stays");
+        let body = match self.ending_said(project, slug) {
+            Some(then) => format!("{how}\n{then}; its worktree stays"),
+            None => format!("{how}\nIts workspace and worktree stay"),
+        };
         let then = Then::FinishPrReview {
             project: project.to_owned(),
             slug: slug.to_owned(),

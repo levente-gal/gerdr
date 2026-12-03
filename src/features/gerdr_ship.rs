@@ -473,7 +473,7 @@ impl Gerdr {
                     (&title, &branch),
                     (feature.repos.len(), removing),
                     &dirty,
-                    (!removing).then(|| self.ending_said(project, slug)),
+                    self.ending_said(project, slug).filter(|_| !removing),
                 );
             }
             ShipAsk::AllRan if feature.status == Status::Done => self.show_notice(format!(
@@ -482,9 +482,11 @@ impl Gerdr {
             ShipAsk::AllRan => self.finish_ship(project, slug, false),
             ShipAsk::Ready(asked) => {
                 let check = probe.and_then(|p| p.ship.as_ref());
-                let running = self.ending_running(project, slug);
+                let running =
+                    (self.retro_due(project, slug)).then(|| self.ending_running(project, slug));
                 let retro_on = self.retro_setting(&feature) != crate::projects::Retro::Off;
-                let (steps, squashes) = ship_steps(&feature, &asked, check, &running, retro_on);
+                let (steps, squashes) =
+                    ship_steps(&feature, &asked, check, running.as_deref(), retro_on);
                 self.ui.overlays.feature_tab.keep_asked(key, asked);
                 if !squashes {
                     return self.ask_ship(
@@ -581,9 +583,9 @@ impl Gerdr {
             self.start_retro(project, slug, None);
         }
         match closes {
-            Closes::Worktrees => self.check_removing_after_ship(project, slug),
-            Closes::Tabs => self.close_feature_tabs(project, slug, open),
-            Closes::Workspace => self.close_shipped_now(project, slug),
+            Some(Closes::Worktrees) => self.check_removing_after_ship(project, slug),
+            Some(Closes::Tabs) => self.close_feature_tabs(project, slug, open),
+            None => {}
         }
     }
 
@@ -927,26 +929,23 @@ impl Gerdr {
 
 /// What the feature's log and a toast say of a commit hook changing the
 /// squash into repository `key`'s base, as `hooked` found.
-/// What goes once a feature ships: its worktrees, the tabs of its workspace
-/// or the workspace.
+/// What goes once a feature ships: its worktrees, or the other tabs of its
+/// workspace.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Closes {
     Worktrees,
     Tabs,
-    Workspace,
 }
 
 /// What goes once a feature ships by `plan`, and whether its retro starts
-/// first (`retro_due`: its project runs one as it ships). The retro runs in
-/// its worktrees and workspace: removed, it doesn't start; it keeps the
-/// workspace open.
-fn after_ship_closes(plan: &feature::ShipPlan, retro_due: bool) -> (bool, Closes) {
+/// first (`retro_due`: its project runs one as it ships). The workspace
+/// stays open: its page closes it. The retro runs in its worktrees and
+/// workspace: removed, it doesn't start; it takes the other tabs' place.
+fn after_ship_closes(plan: &feature::ShipPlan, retro_due: bool) -> (bool, Option<Closes>) {
     if plan.remove_worktrees {
-        (false, Closes::Worktrees)
-    } else if plan.keep_workspace || retro_due {
-        (retro_due, Closes::Tabs)
+        (false, Some(Closes::Worktrees))
     } else {
-        (false, Closes::Workspace)
+        (retro_due, retro_due.then_some(Closes::Tabs))
     }
 }
 
@@ -955,23 +954,17 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_retro_due_as_it_ships_keeps_its_workspace_unless_the_worktrees_go() {
-        let plan = |keep_workspace, remove_worktrees| feature::ShipPlan {
-            keep_workspace,
+    fn shipping_keeps_the_workspace_unless_the_worktrees_go() {
+        let plan = |remove_worktrees| feature::ShipPlan {
             remove_worktrees,
             ..Default::default()
         };
         let closes = |p: &feature::ShipPlan, retro| after_ship_closes(p, retro);
-        assert_eq!(
-            closes(&plan(false, false), false),
-            (false, Closes::Workspace)
-        );
-        assert_eq!(closes(&plan(true, false), false), (false, Closes::Tabs));
-        // The retro needs the workspace: its tabs close, not it.
-        assert_eq!(closes(&plan(false, false), true), (true, Closes::Tabs));
-        assert_eq!(closes(&plan(true, false), true), (true, Closes::Tabs));
+        assert_eq!(closes(&plan(false), false), (false, None));
+        // The retro's tab takes the others' place.
+        assert_eq!(closes(&plan(false), true), (true, Some(Closes::Tabs)));
         // The worktrees gone, no retro runs.
-        assert_eq!(closes(&plan(false, true), true), (false, Closes::Worktrees));
-        assert_eq!(closes(&plan(true, true), true), (false, Closes::Worktrees));
+        assert_eq!(closes(&plan(true), true), (false, Some(Closes::Worktrees)));
+        assert_eq!(closes(&plan(true), false), (false, Some(Closes::Worktrees)));
     }
 }

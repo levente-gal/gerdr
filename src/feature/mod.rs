@@ -682,9 +682,6 @@ pub struct ShipPlan {
     /// its ticks as `RepoPlan::new` has them.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub repos: BTreeMap<String, RepoPlan>,
-    /// The workspace stays open once shipped.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub keep_workspace: bool,
     /// Its worktrees and branches go once shipped.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub remove_worktrees: bool,
