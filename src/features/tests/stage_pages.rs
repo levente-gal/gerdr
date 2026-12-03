@@ -3228,6 +3228,13 @@ fn a_done_feature_offers_its_retro_then_its_review() {
     assert_eq!(locked_as(Some(&f), Some(&two)), Some(ALL_MADE));
     assert_eq!(locked_as(Some(&f), Some(&three)), Some(MADE));
     assert_eq!(locked_as(Some(&f), None), Some(MADE));
+    // Some left to file: its header says Approve files the rest.
+    use crate::features::retro::state_as;
+    assert_eq!(state_as(Some(&f), Some(&two)), "filed as issues #20, #21");
+    assert_eq!(
+        state_as(Some(&f), Some(&three)),
+        "filed as issues #20, #21 so far: Approve files the rest"
+    );
     f.retro_filed.clear();
     assert_eq!(locked_as(Some(&f), Some(&two)), None);
     f.status = Status::Open;

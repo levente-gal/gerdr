@@ -39,6 +39,18 @@ pub(crate) fn state(feature: Option<&Feature>) -> String {
     }
 }
 
+/// Where the retro of `feature`, written as `text`, stands: as `state`,
+/// saying what Approve still does while some of it is left to file.
+pub(crate) fn state_as(feature: Option<&Feature>, text: Option<&str>) -> String {
+    let state = state(feature);
+    let some_left = (feature.zip(text))
+        .is_some_and(|(f, text)| !f.retro_filed.is_empty() && !all_made(f, text));
+    match some_left {
+        true => format!("{state} so far: Approve files the rest"),
+        false => state,
+    }
+}
+
 /// Why the retro of `feature` can't be edited now. None: it can.
 pub(crate) fn locked(feature: Option<&Feature>) -> Option<&'static str> {
     feature.filter(|f| approved(f)).map(|_| MADE)
