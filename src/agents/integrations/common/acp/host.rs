@@ -233,6 +233,8 @@ struct Host {
     /// Whether it approves every tool itself, as last read; `None` before
     /// that, or when the read failed.
     auto: Option<bool>,
+    /// Whether it was read once: before, the status row doesn't say.
+    auto_read: bool,
     /// What the status row last said of the agent (`idle`, `working`, …).
     state: String,
 }
@@ -291,6 +293,7 @@ impl Host {
             n: 0,
             offers_auto: false,
             auto: None,
+            auto_read: false,
             state: String::new(),
             modes: Vec::new(),
             mode: String::new(),
@@ -455,7 +458,12 @@ impl Host {
             }
             Some(Wait::Model(id)) => self.model_now(&id),
             Some(Wait::Auto) => {
-                self.auto = auto_of(result, self.session.as_deref());
+                let auto = auto_of(result, self.session.as_deref());
+                // Said once as it turns unread, for gerdr's toast to point at.
+                if auto.is_none() && (self.auto.is_some() || !self.auto_read) {
+                    self.say("Couldn't read whether the agent approves by itself: its session list doesn't say");
+                }
+                (self.auto, self.auto_read) = (auto, true);
                 self.status(&self.state.clone());
             }
             None => {}
@@ -474,7 +482,7 @@ impl Host {
                 self.turn_ended("error");
             }
             Some(Wait::Auto) => {
-                self.auto = None;
+                (self.auto, self.auto_read) = (None, true);
                 self.say(&format!(
                     "Couldn't read whether the agent approves by itself: {why}"
                 ));
@@ -1195,7 +1203,7 @@ impl Host {
     fn status(&mut self, state: &str) {
         let model = self.model_name(&self.model).to_owned();
         let mut row = format!("{STATUS}{} · {model} · {state}", self.mode_name());
-        if self.offers_auto {
+        if self.offers_auto && self.auto_read {
             let auto = match self.auto {
                 Some(true) => "on",
                 Some(false) => "off",
@@ -1704,7 +1712,7 @@ impl Screen {
     /// The status and input rows drawn again, the cursor at the input's end.
     fn bottom(&mut self) {
         let width = usize::from(self.cols.max(4));
-        let status: String = self.status.chars().take(width).collect();
+        let status = fit_status(&self.status, width);
         let shown = self.input.replace('\n', "⏎");
         let room = width - 2;
         let count = shown.chars().count();
@@ -1728,6 +1736,22 @@ impl Screen {
             unsafe { libc::tcsetattr(0, libc::TCSANOW, &saved) };
         }
     }
+}
+
+/// `status` cut to `width` characters: its model part shortened first, so
+/// the parts gerdr reads past it (state, auto-approve) stay whole.
+fn fit_status(status: &str, width: usize) -> String {
+    let over = status.chars().count().saturating_sub(width);
+    if over == 0 {
+        return status.to_owned();
+    }
+    let mut parts: Vec<String> = status.split(" · ").map(str::to_owned).collect();
+    // The first part is `── ACP`, then the mode, then the model.
+    if let Some(model) = parts.get_mut(2) {
+        let keep = model.chars().count().saturating_sub(over + 1).max(1);
+        *model = model.chars().take(keep).chain(['…']).collect();
+    }
+    parts.join(" · ").chars().take(width).collect()
 }
 
 /// The pane's terminal set to give each key as it comes, unechoed, Ctrl+C
@@ -1761,6 +1785,17 @@ fn size() -> (u16, u16) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_narrow_status_row_shortens_its_model_first() {
+        let row = "── ACP · Agent · Grok 4.7 · idle · auto-approve off";
+        assert_eq!(super::fit_status(row, 60), row);
+        assert_eq!(
+            super::fit_status(row, 48),
+            "── ACP · Agent · Grok… · idle · auto-approve off"
+        );
+        assert_eq!(super::fit_status(row, 10).chars().count(), 10);
+    }
+
     use super::*;
 
     #[test]
