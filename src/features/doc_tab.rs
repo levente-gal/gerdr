@@ -489,6 +489,10 @@ impl Gerdr {
         if tab.on_page() {
             view.detail.focused = false;
         }
+        // In Split, the page with the keys shows its search there instead.
+        if tab.mode == DocMode::Split && tab.on_page() && tab.search.is_some() {
+            view.detail.search = self.doc_search_bar(tab);
+        }
         Some(view)
     }
 
@@ -1279,11 +1283,12 @@ impl Gerdr {
         }
     }
 
-    /// A press on the page's search in the title row, in Preview: whether
-    /// it was the page's (in Split and Review the bar is the review's).
+    /// A press on the search in the title row while the page has the keys
+    /// (Preview, or Split's page pressed on last): whether it was the
+    /// page's; else the bar is the review's.
     pub(crate) fn doc_search_click(&mut self, part: chrome::SearchPart) -> bool {
         use chrome::SearchPart as P;
-        let Some(tab) = self.review_tab_mut().filter(|t| t.mode == DocMode::Preview) else {
+        let Some(tab) = self.review_tab_mut().filter(|t| t.on_page()) else {
             return false;
         };
         match (part, tab.search.as_mut()) {
