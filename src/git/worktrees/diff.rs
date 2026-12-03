@@ -353,6 +353,8 @@ const KEYS: &[Binding<WorktreeDiff, WtKey>] = &[
         footer: true,
         f1: "",
     },
+    // A filed retro's or run's refuse, unsaid.
+    key_table::alias(APPROVE_KEY, |w| w.all_made().then_some(WtKey::Approve)),
     // Evidence's refuse, unsaid.
     Binding {
         chord: APPROVE_KEY,
@@ -410,6 +412,7 @@ const KEYS: &[Binding<WorktreeDiff, WtKey>] = &[
         footer: true,
         f1: "",
     },
+    key_table::alias(SEND_BACK_KEY, |w| w.all_made().then_some(WtKey::SendBack)),
     // Evidence's refuse, unsaid.
     Binding {
         chord: SEND_BACK_KEY,
@@ -1170,6 +1173,14 @@ impl WorktreeDiff {
         self.doc()?.chat.as_ref()
     }
 
+    /// Whether it is a retro's or run's proposals none of which is left to
+    /// file: Approve and Send back would only refuse.
+    fn all_made(&self) -> bool {
+        use crate::features::{project_run, retro};
+        (self.doc())
+            .is_some_and(|d| matches!(d.locked, Some(retro::ALL_MADE | project_run::ALL_MADE)))
+    }
+
     /// What its keys and clicks may do, as its kind says: each allowed, or
     /// refused with the words saying why. The diff's keys, its clicks, the
     /// footer and F1 all go by it.
@@ -1294,6 +1305,14 @@ impl WorktreeDiff {
         }
         if let Some(closed) = self.closed_notice() {
             return Some(closed);
+        }
+        // Nothing is left to send back: it says so, not to comment first.
+        if let Some(why) = self
+            .doc()
+            .and_then(|d| d.locked)
+            .filter(|_| self.all_made())
+        {
+            return Some(Done::Diff(Outcome::Notice(why)));
         }
         if self.diff.editing.is_some() {
             return Some(Done::Diff(Outcome::Notice(DRAFT_OPEN)));
@@ -1746,7 +1765,7 @@ impl WorktreeDiff {
                 )
             )
         };
-        if self.fix_plan() && self.doc().is_some_and(fixing) {
+        if (self.fix_plan() && self.doc().is_some_and(fixing)) || self.all_made() {
             return;
         }
         // Its agent stopped with fixes left: they go on, not back to be planned.
@@ -1938,7 +1957,8 @@ impl WorktreeDiff {
         if self.diff.comments_to_visit().is_some() {
             buttons.push(B::NextComment);
         }
-        if self.reviewed() {
+        // As on the header: none of a filed retro's left to approve.
+        if self.reviewed() && !self.all_made() {
             // As on the header: a chat's plan nothing waits on has no Approve.
             if self.chat_plan().is_none_or(|c| c.waits) {
                 buttons.push(B::Approve);
@@ -2746,7 +2766,12 @@ impl crate::Gerdr {
     /// diff alone across it.
     pub(crate) fn worktree_diff_view(&self) -> Option<crate::chrome::ReposView> {
         match self.diff_shown() {
-            Shown::Worktree => Some(self.repos.worktree.as_ref()?.repos_view(self.worktree_env())),
+            Shown::Worktree => Some(
+                self.repos
+                    .worktree
+                    .as_ref()?
+                    .repos_view(self.worktree_env()),
+            ),
             Shown::Panel => None,
             Shown::ReviewTab | Shown::Inline | Shown::None => self.doc_tab_view(),
         }
@@ -4631,6 +4656,40 @@ pub(crate) mod tests {
         // A stage's file being written still takes comments.
         wd.doc_mut().unwrap().file = DocFile::Stage(Stage::Discover);
         assert_eq!(wd.permits().comment, Ok(()));
+    }
+
+    #[test]
+    fn a_retro_all_filed_offers_no_approve_nor_send_back() {
+        let (ctrl, enter) = (
+            ModifiersState {
+                ctrl: true,
+                ..Default::default()
+            },
+            Keysym::Return,
+        );
+        for (file, all) in [
+            (DocFile::Retro, crate::features::retro::ALL_MADE),
+            (DocFile::Proposal(7), crate::features::project_run::ALL_MADE),
+        ] {
+            let mut wd = doc();
+            wd.doc_mut().unwrap().file = file;
+            wd.doc_mut().unwrap().locked = Some(all);
+            assert_eq!(wd.permits().comment, Err(all));
+            assert!(wd.view(ENV).title_buttons.is_empty());
+            let offered =
+                |h: &Hint| matches!(h.button, ReposButton::Approve | ReposButton::SendBack);
+            assert!(!wd.hints().iter().any(offered));
+            // The key still says why.
+            assert_eq!(wd.key(&ctrl, enter, enter, ENV), wd.approve());
+            let shift = ModifiersState {
+                shift: true,
+                ..ctrl
+            };
+            assert_eq!(
+                wd.key(&shift, enter, enter, ENV),
+                Some(Done::Diff(Outcome::Notice(all)))
+            );
+        }
     }
 
     #[test]

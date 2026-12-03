@@ -826,16 +826,26 @@ struct DocStands {
 }
 
 impl Gerdr {
-    /// How `file` of feature `slug` stands now, by the latest probe of its
-    /// files.
-    fn doc_stands(&self, project: &str, slug: &str, file: DocFile) -> DocStands {
+    /// How `file` of feature `slug`, as `text` when read, stands now, by the
+    /// latest probe of its files.
+    fn doc_stands(
+        &self,
+        project: &str,
+        slug: &str,
+        file: DocFile,
+        text: Option<&str>,
+    ) -> DocStands {
         let feature = self.feature(project, slug);
         let none = Docs::default();
         let docs = self.feature_docs(project, slug).unwrap_or(&none);
         let running = self.busy_with(project, slug, Job::Verify).is_some();
         DocStands {
             state: file.state(feature, running, docs, crate::feature::now()),
-            locked: file.locked(feature, docs),
+            // A retro's text says whether any of it is left to file.
+            locked: match file {
+                DocFile::Retro => crate::features::retro::locked_as(feature, text),
+                _ => file.locked(feature, docs),
+            },
             standing: file.standing(feature, docs),
             current: feature.and_then(Feature::current),
         }
@@ -859,7 +869,7 @@ impl Gerdr {
             }
             return;
         }
-        let stands = self.doc_stands(&doc.project, &doc.slug, doc.file);
+        let stands = self.doc_stands(&doc.project, &doc.slug, doc.file, doc.text.as_deref());
         if let Some(doc) = self.wd_mut().and_then(|wd| wd.doc_mut()) {
             doc.state = stands.state;
             doc.locked = stands.locked;
@@ -948,7 +958,7 @@ impl Gerdr {
                 return Err(Failed::Error(format!("Couldn't read {name}: {err}")));
             }
         };
-        let stands = self.doc_stands(project, slug, file);
+        let stands = self.doc_stands(project, slug, file, Some(&text));
         let base = match file {
             DocFile::PlanChanges => Some(read_base(&dir)?),
             DocFile::DraftChanges(stage, k) => Some(read_draft(&dir, stage, k - 1)?),
