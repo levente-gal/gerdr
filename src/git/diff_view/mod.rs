@@ -2671,8 +2671,11 @@ impl DiffView {
             (None, None) if by > 0 => order.partition_point(|&(_, r)| r < top) as i64,
             (None, None) => order.partition_point(|&(_, r)| r < top) as i64 - 1,
         };
-        let c = order[to.rem_euclid(n) as usize].0;
-        self.show_comment(c, ctx)
+        // Those the other pane shows have no row here: past them.
+        (0..n).any(|k| {
+            let c = self.comment_order[(to + k * by.signum()).rem_euclid(n) as usize].0;
+            !self.is_hidden(c) && self.show_comment(c, ctx)
+        })
     }
 
     /// Where comment `c` is among those of its kind, findings or the
@@ -4914,6 +4917,52 @@ mod tests {
         assert_eq!(diff.comment_place(2), (3, 3));
         // Only the comment still on its line marks the page.
         assert_eq!(diff.comment_lines(None), [(3, "kept".to_owned())]);
+    }
+
+    #[test]
+    fn next_comment_goes_through_all_with_some_on_lines_gone() {
+        let changes = changes();
+        let sections = sections(&changes);
+        let ctx = ctx(&sections);
+        let mut on_page = comment(Some((LineKind::Added, 8, "gone too")), "old page", None);
+        on_page.made_in = review::MadeIn::Preview;
+        let mut kept_page = comment(Some((LineKind::Context, 3, "d")), "kept page", None);
+        kept_page.made_in = review::MadeIn::Preview;
+        let mut diff = view(
+            vec![
+                comment(Some((LineKind::Context, 1, "a")), "kept", None),
+                kept_page,
+                comment(Some((LineKind::Added, 7, "gone")), "old", None),
+                on_page,
+            ],
+            &changes,
+        );
+        for hidden in [None, Some(review::MadeIn::Preview)] {
+            diff.set_hidden(hidden, &ctx);
+            let mut seen = Vec::new();
+            for _ in 0..6 {
+                assert!(diff.jump_comment(1, &ctx), "{hidden:?} {seen:?}");
+                seen.push(diff.cursor_row().unwrap());
+            }
+            let mut back = Vec::new();
+            for _ in 0..6 {
+                assert!(diff.jump_comment(-1, &ctx), "{hidden:?} {back:?}");
+                back.push(diff.cursor_row().unwrap());
+            }
+            // Each shown comment once, round; back the same way.
+            let shown = if hidden.is_some() { 2 } else { 4 };
+            assert_eq!(seen.iter().collect::<HashSet<_>>().len(), shown, "{hidden:?} {seen:?}");
+            assert_eq!(seen[shown], seen[0], "{hidden:?} {seen:?}");
+            assert_eq!(back.iter().collect::<HashSet<_>>().len(), shown, "{hidden:?} {back:?}");
+            // From any row, the next goes on to another comment.
+            for r in 0..diff.rows.len() {
+                diff.set_cursor(r, None);
+                let was = diff.comment_at(r);
+                assert!(diff.jump_comment(1, &ctx), "{hidden:?} from {r}");
+                let now = diff.comment_at(diff.cursor_row().unwrap());
+                assert!(now.is_some() && now != was, "{hidden:?} from {r}: {was:?} {now:?}");
+            }
+        }
     }
 
     #[test]
