@@ -57,8 +57,10 @@ impl Integration for Codex {
     /// In a folder it doesn't trust, and each feature's folder is new, it
     /// runs read-only and refuses to start on `--add-dir` (0.171: "the
     /// effective permissions do not allow additional writable roots").
-    /// `--sandbox workspace-write` is what a trusted folder gets, and skips
-    /// the trust question too. A command that picks its own sandbox keeps it.
+    /// `--sandbox workspace-write` is what a trusted folder gets. A command
+    /// that picks its own sandbox keeps it. In a repository it doesn't trust
+    /// it still asks to trust it once, then saves the answer for the
+    /// repository's root, and `-c projects…` doesn't count (probed, 0.171).
     fn add_dirs(&self, line: String, dirs: &[PathBuf]) -> String {
         let own = line.split_whitespace().any(|word| {
             matches!(
