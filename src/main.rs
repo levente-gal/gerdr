@@ -4217,7 +4217,17 @@ impl Gerdr {
             .filter_map(|p| self.running_in(p))
             .collect();
         if running.is_empty() {
-            return self.close_tab_now(idx);
+            // A feature's shown doc tab gives way to the feature's tab, as
+            // Esc does. Not in close_tab_in: bulk closes run through it.
+            let shown = self.workspace().is_some_and(|ws| ws.active_tab == idx);
+            let feature = (tab.review().and_then(|r| r.wd.doc()))
+                .filter(|d| shown && !d.slug.is_empty() && d.chat.is_none())
+                .map(|d| (d.project.clone(), d.slug.clone()));
+            self.close_tab_now(idx);
+            if let Some((project, slug)) = feature {
+                self.show_feature_tab(&project, &slug);
+            }
+            return;
         }
         let panes = tab.panes.iter().map(|p| p.id).collect();
         self.ask_close_tab(idx, panes, &running);
