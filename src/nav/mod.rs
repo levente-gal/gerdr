@@ -213,6 +213,17 @@ impl Gerdr {
         }
     }
 
+    /// Show again the last tab of the shown project shown before this one,
+    /// if one is still there: where a closed tab's user came from, not the
+    /// neighbour the close picked. A new visit, not a step back.
+    pub fn show_came_from(&mut self) {
+        let came = (self.nav.history.backs(|v| self.can_visit(v)).into_iter())
+            .find(|v| matches!(v, Visit::Tab(_)));
+        if let Some(came) = came {
+            self.show_visit(&came);
+        }
+    }
+
     /// Undo a step back.
     pub fn go_forward(&mut self) {
         if let Some(to) = self
