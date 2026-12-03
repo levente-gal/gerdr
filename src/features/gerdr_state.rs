@@ -346,7 +346,10 @@ impl Gerdr {
         };
         if let Some(b) = &busy {
             let key = (b.project.clone(), b.slug.clone(), b.job);
-            self.feature_jobs.since.entry(key).or_insert_with(Instant::now);
+            self.feature_jobs
+                .since
+                .entry(key)
+                .or_insert_with(Instant::now);
         }
         let waits = (busy.as_ref()).map(|b| (b.project.clone(), b.slug.clone(), b.job));
         self.feature_jobs.busy.extend(busy);
@@ -1068,7 +1071,8 @@ impl Gerdr {
                 .is_some_and(|r| !r.dirty.is_empty()),
             skills_missing: last.is_some_and(|p| !p.skills.missing.is_empty()),
             retro_offered: self.retro_setting(feature) != crate::projects::Retro::Off,
-            retro_written: docs.is_some_and(|d| d.retro),
+            retro_written: docs.is_some_and(|d| d.retro.is_some()),
+            retro_agent: self.retro_agent(feature, docs.and_then(|d| d.retro)),
         }
     }
 }

@@ -289,7 +289,10 @@ pub fn page_actions(
     }
     // Done, what it taught: proposed by its retro agent, then reviewed.
     if stage == Stage::Ship && super::retro::offers_retro(feature, ctx) {
+        // While its agent works on it, its card says so: nothing to start or
+        // review until it is quiet.
         match ctx.retro_written {
+            _ if ctx.retro_agent.busy() => {}
             true => {
                 out.push((
                     PageButton {
@@ -898,8 +901,10 @@ fn writers_page_actions(
     undos.sort_by_key(|(at, ..)| std::cmp::Reverse(*at));
     out.extend(undos.into_iter().map(|(_, b, o)| (b, o)));
     if stage == after_stage(feature) && close_left(feature) {
-        // The way out once done, unless a retro waits for review.
-        let reviewing = ctx.retro_written && super::retro::offers_retro(feature, ctx);
+        // The way out once done, unless a retro waits for review or is
+        // being written.
+        let reviewing = (ctx.retro_written || ctx.retro_agent.busy())
+            && super::retro::offers_retro(feature, ctx);
         let style = match reviewing {
             true => ButtonStyle::Quiet,
             false => ButtonStyle::Primary,

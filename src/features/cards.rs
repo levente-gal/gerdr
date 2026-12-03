@@ -127,6 +127,8 @@ fn agent_card_at(
 
 /// The cards of `feature`'s own agents whose tab is there, on the page of
 /// the stage it is at (`own_page`), each with its Show agent in `actions`.
+/// One started for a task is named by it; the retro's says how its retro
+/// stands, with Review retro once it is written.
 pub(super) fn own_cards(
     feature: &Feature,
     stage: Stage,
@@ -137,33 +139,55 @@ pub(super) fn own_cards(
     if stage != own_page(feature) {
         return Vec::new();
     }
+    let retro = super::retro::live_retro(feature).map(|a| a.n);
+    let last_retro = state.probe.and_then(|p| p.docs.retro);
     let live = feature.own_agents.iter().filter(|a| a.pane.is_some());
     live.map(|own| {
         let status = (state.own_status.iter())
             .find(|(n, _)| *n == own.n)
             .and_then(|(_, s)| *s);
         let started = format!("started {}", crate::sys::clock::ago(now, own.started));
-        let words = match status {
-            Some(AgentStatus::Working) => "working",
-            Some(AgentStatus::Blocked) => "asks you",
-            Some(AgentStatus::Idle | AgentStatus::Done) => "your turn",
+        let standing = (retro == Some(own.n))
+            .then(|| super::retro::standing(status, own.started, last_retro.max(own.written), now));
+        use super::retro::RetroAgent as R;
+        let words = match (standing, status) {
+            (Some(R::Writing), _) => "writing the retro",
+            (Some(R::Written), _) => "retro written \u{b7} review it",
+            (Some(R::Stopped), _) if last_retro.is_some() => {
+                "stopped without a new retro \u{b7} the last one stays"
+            }
+            (Some(R::Stopped), _) => "stopped without a retro",
+            (_, Some(AgentStatus::Working)) => "working",
+            (_, Some(AgentStatus::Blocked)) => "asks you",
+            (_, Some(AgentStatus::Idle | AgentStatus::Done)) => "your turn",
             _ => "",
         };
-        let status_line = match words {
-            "" => format!("agent {} \u{b7} {started}", own.n),
-            words => format!("agent {} \u{b7} {words} \u{b7} {started}", own.n),
-        };
+        // One started for a task is named by it, not by its number.
+        let mut parts = Vec::new();
+        if own.task.is_none() {
+            parts.push(format!("agent {}", own.n));
+        }
+        parts.extend((!words.is_empty()).then(|| words.to_owned()));
+        parts.push(started);
+        let review = standing == Some(R::Written);
         let buttons = (actions.iter().enumerate())
-            .filter(|(_, (_, o))| *o == PanelOutcome::ShowOwnAgent(own.n))
+            .filter(|(_, (_, o))| {
+                *o == PanelOutcome::ShowOwnAgent(own.n)
+                    || (review && *o == PanelOutcome::ReviewRetro)
+            })
             .map(|(i, _)| i)
             .collect();
         let waits = status == Some(AgentStatus::Blocked);
+        let dot = match standing {
+            Some(R::Written) => Dot::Blocked,
+            _ => status.map_or(Dot::Unknown, Dot::of_status),
+        };
         PageSection::Agent {
             stage,
             icon: AgentIcon::from_agent(&own.agent),
-            name: own.agent.clone(),
-            dot: status.map_or(Dot::Unknown, Dot::of_status),
-            status: status_line,
+            name: own.name(),
+            dot,
+            status: parts.join(" \u{b7} "),
             tail: Vec::new(),
             buttons,
             picks: Vec::new(),

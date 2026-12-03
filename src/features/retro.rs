@@ -17,6 +17,71 @@ pub(crate) const MADE: &str = "This retro is a feature or issues already";
 /// Why it can't, with none of it left to file: Approve and Send back would
 /// only refuse, so its review offers neither.
 pub(crate) const ALL_MADE: &str = "All of this retro is a feature or issues already";
+/// Why it can't be approved, sent back or edited now: its agent works on it.
+pub(crate) const WRITING: &str = "The retro agent is writing it again";
+/// How long a retro agent quiet since it started, with nothing written,
+/// still counts as starting: in seconds.
+const STARTING: u64 = 30;
+
+/// How a done feature's retro agent stands, while its tab is there.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum RetroAgent {
+    /// No retro agent's tab is there.
+    #[default]
+    None,
+    /// It works: on the retro, or on the comments it was sent back with.
+    Writing,
+    /// It asks the user something.
+    Asks,
+    /// Quiet, the retro written since it started: the user's to review.
+    Written,
+    /// Quiet, with nothing written since it started.
+    Stopped,
+}
+
+impl RetroAgent {
+    /// Whether it works on the retro or asks: nothing starts it again, or
+    /// reviews what it writes, then.
+    pub(crate) fn busy(self) -> bool {
+        matches!(self, RetroAgent::Writing | RetroAgent::Asks)
+    }
+}
+
+/// How a retro agent started at `started` stands at `now`: herdr sees it
+/// `status`, and the retro was last written at `written`.
+pub(crate) fn standing(
+    status: Option<AgentStatus>,
+    started: u64,
+    written: Option<u64>,
+    now: u64,
+) -> RetroAgent {
+    let wrote = written.is_some_and(|at| at >= started);
+    let quiet = matches!(status, Some(AgentStatus::Idle | AgentStatus::Done));
+    match status {
+        Some(AgentStatus::Blocked) => RetroAgent::Asks,
+        _ if quiet && wrote => RetroAgent::Written,
+        _ if quiet && now.saturating_sub(started) >= STARTING => RetroAgent::Stopped,
+        _ => RetroAgent::Writing,
+    }
+}
+
+/// `feature`'s retro agent whose tab is there: the newest.
+pub(crate) fn live_retro(feature: &Feature) -> Option<&feature::agents::OwnRun> {
+    (feature.own_agents.iter().rev())
+        .find(|a| a.task.as_deref() == Some("retro") && a.pane.is_some())
+}
+
+/// When the retro in feature data dir `data` was last written, in Unix
+/// seconds; none while it isn't there.
+pub(crate) fn written_at(data: &Path) -> Option<u64> {
+    let meta = std::fs::metadata(data.join(FILE))
+        .ok()
+        .filter(|m| m.is_file())?;
+    let at = (meta.modified().ok())
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map_or(0, |d| d.as_secs());
+    Some(at)
+}
 
 /// Whether `feature`'s retro was approved: made into a feature or filed,
 /// all or some of it.
@@ -40,8 +105,12 @@ pub(crate) fn state(feature: Option<&Feature>) -> String {
 }
 
 /// Where the retro of `feature`, written as `text`, stands: as `state`,
-/// saying what Approve still does while some of it is left to file.
-pub(crate) fn state_as(feature: Option<&Feature>, text: Option<&str>) -> String {
+/// saying what Approve still does while some of it is left to file, and
+/// that it is being written again while its agent works on it (`writing`).
+pub(crate) fn state_as(feature: Option<&Feature>, text: Option<&str>, writing: bool) -> String {
+    if writing && locked(feature).is_none() {
+        return "being written again".into();
+    }
     let state = state(feature);
     let some_left = (feature.zip(text))
         .is_some_and(|(f, text)| !f.retro_filed.is_empty() && !all_made(f, text));
@@ -57,9 +126,16 @@ pub(crate) fn locked(feature: Option<&Feature>) -> Option<&'static str> {
 }
 
 /// Why the retro of `feature`, written as `text`, can't be edited now: as
-/// `locked`, and `ALL_MADE` once none of it is left to file.
-pub(crate) fn locked_as(feature: Option<&Feature>, text: Option<&str>) -> Option<&'static str> {
-    let why = locked(feature)?;
+/// `locked`, `ALL_MADE` once none of it is left to file, and `WRITING`
+/// while its agent works on it (`writing`).
+pub(crate) fn locked_as(
+    feature: Option<&Feature>,
+    text: Option<&str>,
+    writing: bool,
+) -> Option<&'static str> {
+    let Some(why) = locked(feature) else {
+        return writing.then_some(WRITING);
+    };
     let all = (feature.zip(text)).is_some_and(|(f, text)| all_made(f, text));
     Some(if all { ALL_MADE } else { why })
 }
@@ -127,7 +203,10 @@ impl Gerdr {
         for (project, slug, into) in abandoned_retros(&self.features.all) {
             if let Some(f) = self.feature_mut(&project, &slug) {
                 f.retro_into = None;
-                f.log(now, format!("Retro open again: feature {into} was abandoned"));
+                f.log(
+                    now,
+                    format!("Retro open again: feature {into} was abandoned"),
+                );
             }
             self.save_feature(&project, &slug);
         }
@@ -138,9 +217,56 @@ impl Gerdr {
         self.projects.workflows(feature, |w| w.retro).home
     }
 
-    /// Start done feature `slug`'s retro as its page's button asks: first
-    /// asking to install the skills it works by where they aren't.
+    /// Start done feature `slug`'s retro as its page's button asks: its
+    /// retro agent still there is closed first, once asked; it waits while
+    /// that one works.
     pub(crate) fn ask_retro(&mut self, project: &str, slug: &str) {
+        let Some(feature) = self.feature(project, slug) else {
+            return self.show_warning("That feature is gone".into());
+        };
+        if live_retro(feature).is_none() {
+            return self.retro_with_skills(project, slug);
+        }
+        if self.retro_agent(feature, None).busy() {
+            return self.show_warning(WRITING.into());
+        }
+        self.ask_retro_again(project, slug);
+    }
+
+    /// Close done feature `slug`'s retro agent, then start its retro again,
+    /// as the user said.
+    pub(crate) fn retro_again(&mut self, project: &str, slug: &str) {
+        self.close_retro_agent(project, slug);
+        self.retro_with_skills(project, slug);
+    }
+
+    /// Close the tab of feature `slug`'s retro agent, unless it works or
+    /// asks: its record forgets it at once, so the page shows it gone.
+    pub(crate) fn close_retro_agent(&mut self, project: &str, slug: &str) {
+        let Some(feature) = self.feature(project, slug) else {
+            return;
+        };
+        let Some((n, pane)) = live_retro(feature).and_then(|a| Some((a.n, a.pane.clone()?))) else {
+            return;
+        };
+        if self.retro_agent(feature, None).busy() {
+            return;
+        }
+        self.close_herdr_pane(&pane);
+        let now = feature::now();
+        if let Some(f) = self.feature_mut(project, slug)
+            && let Some(own) = f.own_agents.iter_mut().find(|a| a.n == n)
+        {
+            own.pane = None;
+            let what = format!("Retro agent's tab closed: {} (agent {n})", own.agent);
+            f.log(now, what);
+            self.save_feature(project, slug);
+        }
+    }
+
+    /// Start done feature `slug`'s retro: first asking to install the
+    /// skills it works by where they aren't.
+    fn retro_with_skills(&mut self, project: &str, slug: &str) {
         let wanted: Vec<String> = (super::project_run::RETRO_SKILLS.iter())
             .map(|n| (*n).to_owned())
             .collect();
@@ -150,6 +276,87 @@ impl Gerdr {
         };
         if !self.ask_skills(&wanted, "retro", without) {
             self.start_retro(project, slug, None);
+        }
+    }
+
+    /// How `feature`'s retro agent stands now, its retro last written at
+    /// `written` as its files were read (or as its agent's record says).
+    pub(crate) fn retro_agent(&self, feature: &Feature, written: Option<u64>) -> RetroAgent {
+        let Some(own) = live_retro(feature) else {
+            return RetroAgent::None;
+        };
+        let Some(pane) = own.pane.clone() else {
+            return RetroAgent::None;
+        };
+        let status = self
+            .agent_key_state(&crate::agents::AgentKey::Herdr(pane))
+            .0;
+        let written = written.max(own.written);
+        standing(status, own.started, written, feature::now())
+    }
+
+    /// Whether `pane` is a retro agent's whose retro waits on the user, as
+    /// its card says: the sidebar's row, "Needs you" and its tab say so too.
+    pub(crate) fn retro_turn_at(&self, pane: &str) -> bool {
+        (self.features.all.values().flatten()).any(|f| {
+            live_retro(f).is_some_and(|a| a.pane.as_deref() == Some(pane))
+                && self.retro_agent(f, None) == RetroAgent::Written
+        })
+    }
+
+    /// Tell the user once each time a retro agent of `project` has gone
+    /// quiet with its retro written anew: noted, with a Review button.
+    pub(crate) fn retro_agents_tick(&mut self, project: &str) {
+        let Some(all) = self.features.all.get(project) else {
+            return;
+        };
+        let live: Vec<(String, u32, String, u64, Option<u64>)> = (all.iter())
+            .filter(|f| f.writer.is_none())
+            .filter_map(|f| {
+                let own = live_retro(f)?;
+                Some((
+                    f.slug.clone(),
+                    own.n,
+                    own.pane.clone()?,
+                    own.started,
+                    own.written,
+                ))
+            })
+            .collect();
+        for (slug, n, pane, started, told) in live {
+            let status = self
+                .agent_key_state(&crate::agents::AgentKey::Herdr(pane.clone()))
+                .0;
+            if !matches!(status, Some(AgentStatus::Idle | AgentStatus::Done)) {
+                continue;
+            }
+            let data = store::dir(None, project, &slug);
+            let Some(at) = written_at(&data).filter(|at| *at >= started) else {
+                continue;
+            };
+            if told.is_some_and(|told| told >= at) {
+                continue;
+            }
+            let now = feature::now();
+            let Some(f) = self.feature_mut(project, &slug) else {
+                continue;
+            };
+            let Some(own) = f.own_agents.iter_mut().find(|a| a.n == n) else {
+                continue;
+            };
+            own.written = Some(at);
+            f.log(now, "Retro written".to_owned());
+            let title = f.title.clone();
+            self.save_feature(project, &slug);
+            let summary = format!("Retro of \u{201c}{title}\u{201d} is ready for review");
+            self.notify_feature(project, &slug, Some(pane), &summary);
+            let review = crate::ui::menu::MenuAction::ReviewDoc(
+                project.to_owned(),
+                slug.clone(),
+                DocFile::Retro,
+            );
+            let button = Some(("Review".into(), review));
+            self.toast_with(summary, crate::ui::toast::Level::Warning, button);
         }
     }
 
@@ -377,6 +584,8 @@ impl Gerdr {
             f.keep_retro_filing(&filing);
             f.log(now, format!("Retro approved: it is feature {slug}"));
             self.save_feature(&project, &from);
+            // Its work is done: its tab goes, unless it still works.
+            self.close_retro_agent(&project, &from);
         }
         if let Some(f) = self.feature_mut(&project, &slug) {
             f.log(now, format!("Made from the retro of feature {from}"));

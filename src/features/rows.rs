@@ -208,6 +208,8 @@ pub struct RowCtx {
     pub retro_offered: bool,
     /// Its retro's agent wrote it (`retro::FILE`), as last probed.
     pub retro_written: bool,
+    /// How its retro's agent stands, while its tab is there.
+    pub retro_agent: super::retro::RetroAgent,
 }
 
 impl RowCtx {

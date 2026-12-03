@@ -137,6 +137,9 @@ pub enum Then {
     StartRun(crate::features::project_run::RunKind),
     /// Start a shipped feature's retro without the skills it works by.
     StartRetro { project: String, slug: String },
+    /// Close a shipped feature's quiet retro agent and start its retro
+    /// again (see `Gerdr::retro_again`).
+    RetroAgain { project: String, slug: String },
     /// Start this stage's agent of this project's feature without the
     /// skills it works by.
     StartStage {
@@ -622,6 +625,21 @@ impl Gerdr {
         self.ask(title, body, "Close workspace", then);
     }
 
+    /// Ask before closing feature `slug`'s retro agent to write its retro
+    /// again: what it was told since is lost with its chat.
+    pub fn ask_retro_again(&mut self, project: &str, slug: &str) {
+        let then = Then::RetroAgain {
+            project: project.to_owned(),
+            slug: slug.to_owned(),
+        };
+        self.ask(
+            "Write the retro again?".into(),
+            "The retro agent closes with its chat, and a new one writes it again".into(),
+            "Retro again",
+            then,
+        );
+    }
+
     /// Stop what `stops` says of project `id` (see `stop_project_now`):
     /// asked first when any of it runs; nothing to stop says so.
     pub fn stop_project(&mut self, id: &str, stops: Stops) {
@@ -940,6 +958,7 @@ impl Gerdr {
             Then::RunFeature(id) => self.run_feature(id),
             Then::StartRun(kind) => self.start_run_without_skills(kind),
             Then::StartRetro { project, slug } => self.start_retro(&project, &slug, None),
+            Then::RetroAgain { project, slug } => self.retro_again(&project, &slug),
             Then::StartStage {
                 project,
                 slug,

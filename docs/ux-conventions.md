@@ -291,7 +291,16 @@ is a hand over every control that takes a press and nowhere else
   agent while that still runs, else a new retro agent writes it again with
   them; Approve makes it a new feature, "Retro: <title>", of
   the repositories the feature touched, in its project and the projects it
-  links, its brief the retro and Discover approved (ADR 0001). Retro again writes it afresh. A retro made into a
+  links, its brief the retro and Discover approved (ADR 0001). Retro again writes it afresh: it asks first,
+  then closes the retro agent still there, and the last `retro.md` stays until
+  the new one is written. While the retro agent works or asks, the Ship page
+  offers neither Retro nor Review retro, and an open review greys Approve and
+  Send back ("being written again"); comments wait as drafts. Its card, named
+  "Retro · <agent>" as any own agent started for a task is named by it, says
+  "writing the retro", "retro written · review it" (with Review retro),
+  "asks you" or "stopped without a retro". Written, it is the user's turn:
+  a toast with Review, a notification, and the sidebar's mark. Approved, its
+  tab closes unless it still works. A retro made into a
   feature only reads. The project's `retro` is `offer` by default; `auto`
   starts it as the feature ships (its workspace opens again for it), unless
   its worktrees are removed then; `off` offers none. Its page is its

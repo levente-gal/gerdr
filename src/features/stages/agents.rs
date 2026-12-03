@@ -1355,9 +1355,13 @@ pub(crate) fn run_name(feature: &Feature, stage: Stage) -> &'static str {
 }
 
 /// The name an own agent's tab goes by, and so its sidebar row: its agent
-/// and which of the feature's own agents it is ("Claude Code · Agent 2").
-pub(crate) fn own_tab_label(agent: &str, n: u32) -> String {
-    format!("{agent} \u{b7} Agent {n}")
+/// and its task ("claude · Retro"), or which of the feature's own agents it
+/// is ("Claude Code · Agent 2").
+pub(crate) fn own_tab_label(agent: &str, n: u32, task: Option<&str>) -> String {
+    match task {
+        Some(task) => format!("{agent} \u{b7} {task}"),
+        None => format!("{agent} \u{b7} Agent {n}"),
+    }
 }
 
 /// The name the tab of the agent writing a feature's summary goes by:
@@ -1816,6 +1820,14 @@ impl Gerdr {
         }
         let called = task.as_ref().map_or("Own agent", |t| t.called);
         let template = task.as_ref().map(|t| t.template.to_owned());
+        let run = feature::agents::OwnRun {
+            n,
+            agent: agent.clone(),
+            pane: None,
+            started: feature::now(),
+            task: template,
+            written: None,
+        };
         let line = match told {
             true => match self.own_agent_prompt(&feature, project, slug, n, task) {
                 Ok(start) => with_prompt(&line, &start),
@@ -1833,18 +1845,16 @@ impl Gerdr {
             return true;
         };
         if let Some((w, t)) = self.herdr_pane_place(&pane) {
-            self.rename_tab(w, t, own_tab_label(&agent, n));
+            let task = run.task_label();
+            self.rename_tab(w, t, own_tab_label(&agent, n, task.as_deref()));
         }
-        let now = feature::now();
+        let now = run.started;
         let Some(f) = self.feature_mut(project, slug) else {
             return true;
         };
         f.own_agents.push(feature::agents::OwnRun {
-            n,
-            agent: agent.clone(),
             pane: Some(pane),
-            started: now,
-            task: template,
+            ..run
         });
         f.log(now, format!("{called} started: {agent} (agent {n})"));
         self.save_feature(project, slug);
@@ -2783,6 +2793,7 @@ impl Gerdr {
         self.adopt_checks(&project);
         self.conflicts_agents_tick(&project);
         self.own_agents_tick(&project);
+        self.retro_agents_tick(&project);
         self.research_tick(&project);
         self.idle_runs_tick(&project);
         let Some(all) = self.features.all.get(&project) else {
@@ -3090,7 +3101,7 @@ impl Gerdr {
                 .and_then(|stage| f.runs.get(&stage))
                 .is_some_and(|r| r.pane.as_deref() == Some(pane))
                 && self.agent_standing_of(f) == Some(Standing::Yours)
-        })
+        }) || self.retro_turn_at(pane)
     }
 
     /// What herdr says of `run`'s agent now, unless it is paused or on a
@@ -3499,8 +3510,11 @@ impl Gerdr {
         self.notify_feature(project, slug, pane, &summary);
         // The user's turn: yellow, as the rail and the card say it; its
         // button opens the file to review.
-        let review =
-            crate::ui::menu::MenuAction::ReviewDoc(project.to_owned(), slug.to_owned(), stage);
+        let review = crate::ui::menu::MenuAction::ReviewDoc(
+            project.to_owned(),
+            slug.to_owned(),
+            crate::features::stages::doc_review::DocFile::Stage(stage),
+        );
         let button = Some(("Review".into(), review));
         self.toast_with(summary, crate::ui::toast::Level::Warning, button);
     }
@@ -3560,7 +3574,12 @@ impl Gerdr {
 
     /// Why `stage` of feature `slug` can't be approved now, as
     /// `approve_stage` says it: asked first, so nothing is asked in vain.
-    pub(crate) fn approve_refusal(&self, project: &str, slug: &str, stage: Stage) -> Option<String> {
+    pub(crate) fn approve_refusal(
+        &self,
+        project: &str,
+        slug: &str,
+        stage: Stage,
+    ) -> Option<String> {
         let feature = self.feature(project, slug)?;
         let data = store::dir(None, project, slug);
         let path = artifacts::path(&data, stage);
@@ -4838,7 +4857,7 @@ mod tests {
         assert!(text.contains("it is at\nPlan now") && text.contains("/data/a/brief.md"));
         assert!(text.contains("wait for the user") && !text.contains("{{"));
         assert_eq!(
-            own_tab_label("Claude Code", 2),
+            own_tab_label("Claude Code", 2, None),
             "Claude Code \u{b7} Agent 2"
         );
     }

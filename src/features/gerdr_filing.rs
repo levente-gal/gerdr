@@ -194,6 +194,8 @@ impl Gerdr {
                     }
                     f.keep_retro_filing(&filing);
                     self.save_feature(project, slug);
+                    // Its work is done: its tab goes, unless it still works.
+                    self.close_retro_agent(project, slug);
                 }
             }
             Origin::Run { kind, id } => {
@@ -263,8 +265,7 @@ impl Gerdr {
         match origin {
             Origin::Retro { project, slug, .. } => {
                 let f = self.feature(project, slug)?;
-                let (n, agent, pane) = (f.own_agents.iter().rev())
-                    .find(|a| a.task.as_deref() == Some("retro"))
+                let (n, agent, pane) = super::retro::live_retro(f)
                     .and_then(|a| Some((a.n, a.agent.clone(), a.pane.clone()?)))?;
                 // Said once typed: typing can still fail.
                 let then = crate::chat::LineFor::Said {

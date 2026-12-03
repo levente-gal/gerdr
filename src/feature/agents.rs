@@ -302,6 +302,29 @@ pub struct OwnRun {
     /// the user's to direct.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub task: Option<String>,
+    /// When the file of its task was last found written with it quiet, in
+    /// Unix seconds: the user is told once for each.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub written: Option<u64>,
+}
+
+impl OwnRun {
+    /// What its task is called: "Retro" for `retro`, "Ship fix" for
+    /// `ship-fix`; none for the user's own.
+    pub fn task_label(&self) -> Option<String> {
+        let task = self.task.as_deref()?.replace('-', " ");
+        let mut chars = task.chars();
+        let first = chars.next()?;
+        Some(first.to_uppercase().chain(chars).collect())
+    }
+
+    /// What its card calls it: its task first, then its agent.
+    pub fn name(&self) -> String {
+        match self.task_label() {
+            Some(task) => format!("{task} \u{b7} {}", self.agent),
+            None => self.agent.clone(),
+        }
+    }
 }
 
 /// A question Discover's agent asked to have researched (`research.md`),
@@ -756,8 +779,14 @@ mod tests {
             "grok --model grok-4.7 --trust \
              --session-id \"$(tee /p.session </proc/sys/kernel/random/uuid)\""
         );
-        assert_eq!(with_prompt("grok --trust", "Do it"), "grok --trust -- 'Do it'");
-        assert_eq!(resume_line("grok", "abc-1", &dirs), "grok --trust --resume abc-1");
+        assert_eq!(
+            with_prompt("grok --trust", "Do it"),
+            "grok --trust -- 'Do it'"
+        );
+        assert_eq!(
+            resume_line("grok", "abc-1", &dirs),
+            "grok --trust --resume abc-1"
+        );
         let argv = ["/b/grok", "--trust", "--session-id", "id", "--", "Do it"];
         assert_eq!(rerun_argv(&argv), ["/b/grok", "--trust", "--resume", "id"]);
     }

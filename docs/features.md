@@ -367,7 +367,10 @@ feature. It changes no code. See ADR 0001: a retro is not a stage.
 `workflow.retro` says when: `"off"`, `"offer"` (the default: press Retro on
 the feature's Ship page) or `"auto"` (as soon as it has shipped). It runs on
 AI review's agent. Its proposals are reviewed like a brief: Review retro,
-Send back, Retro again. Approved, they become a new feature "Retro:
+Send back, Retro again. Its card on the Ship page says how it stands, and
+gerdr tells you once the retro is written. Retro again asks before closing
+the retro agent, and keeps the last retro until the new one is written.
+Approved, they become a new feature "Retro:
 <title>" that starts at Plan. In a team gerdr asks first: **File issues**
 (one per proposal, with the ready label) or **Make feature**.
 

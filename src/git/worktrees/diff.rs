@@ -1258,9 +1258,12 @@ impl WorktreeDiff {
                 // A file under review shows as all added: nothing to
                 // restore. It is edited while its agent isn't writing it.
                 // Proposals filed or made features take no comments: Send
-                // back refuses them. Approve still resumes a filing.
+                // back refuses them. Approve still resumes a filing. While
+                // their agent writes them again, comments wait as drafts.
                 let comment = match doc.file {
-                    DocFile::Retro | DocFile::Proposal(_) => doc.locked.map_or(Ok(()), Err),
+                    DocFile::Retro | DocFile::Proposal(_) if self.made() => {
+                        doc.locked.map_or(Ok(()), Err)
+                    }
                     _ => Ok(()),
                 };
                 Permits {
@@ -1291,6 +1294,11 @@ impl WorktreeDiff {
         }
     }
 
+    /// Why Approve and Send back wait: its agent writes it again.
+    fn writing(&self) -> Option<&'static str> {
+        (self.doc()?.locked).filter(|why| *why == crate::features::retro::WRITING)
+    }
+
     /// Approve the file under review, unless a comment is being written.
     /// A feature's code review is checked further by its host.
     fn approve(&self) -> Option<Done> {
@@ -1299,6 +1307,9 @@ impl WorktreeDiff {
         }
         if let Some(closed) = self.closed_notice() {
             return Some(closed);
+        }
+        if let Some(why) = self.writing() {
+            return Some(Done::Diff(Outcome::Notice(why)));
         }
         if self.diff.editing.is_some() {
             return Some(Done::Diff(Outcome::Notice(DRAFT_OPEN)));
@@ -1317,6 +1328,9 @@ impl WorktreeDiff {
         }
         // Filed, all or some: it says so, not to comment first.
         if let Some(why) = self.doc().and_then(|d| d.locked).filter(|_| self.made()) {
+            return Some(Done::Diff(Outcome::Notice(why)));
+        }
+        if let Some(why) = self.writing() {
             return Some(Done::Diff(Outcome::Notice(why)));
         }
         if self.diff.editing.is_some() {
@@ -1792,6 +1806,12 @@ impl WorktreeDiff {
         };
         // A chat's plan is approved only while its agent waits on it.
         let go = (self.chat_plan()).is_none_or(|c| c.waits).then_some(go);
+        // Greyed, saying why, while its agent writes it again.
+        let writing = self.writing().map(str::to_owned);
+        let go = go.map(|go| Hint {
+            disabled: writing.clone(),
+            ..go
+        });
         if self.permits().comment.is_ok() {
             view.title_buttons.push(hint(
                 ReposButton::CommentFile,
@@ -1800,7 +1820,10 @@ impl WorktreeDiff {
         }
         // The one to press goes rightmost, filled: Send back once a comment
         // is written, else Approve.
-        let back = (!stopped && !self.made()).then(|| hint(ReposButton::SendBack, SEND_BACK_KEY));
+        let back = (!stopped && !self.made()).then(|| Hint {
+            disabled: writing,
+            ..hint(ReposButton::SendBack, SEND_BACK_KEY)
+        });
         match back {
             Some(back) if self.diff.review.own() > 0 => {
                 view.title_buttons.extend(go.into_iter().chain([back]))
@@ -4092,7 +4115,10 @@ pub(crate) mod tests {
         // While it is written, `c` types: the footer offers no comment,
         // and Esc keeps it as a draft.
         assert!(!wd.hints().iter().any(|h| h.button == ReposButton::Comment));
-        let close = wd.hints().into_iter().find(|h| h.button == ReposButton::Close);
+        let close = wd
+            .hints()
+            .into_iter()
+            .find(|h| h.button == ReposButton::Close);
         assert_eq!(close.unwrap().label, "keep as draft");
         assert_eq!(wd.press(ReposButton::Close, ENV), None);
         assert!(wd.diff.editing.is_none());
@@ -4683,6 +4709,30 @@ pub(crate) mod tests {
         // A stage's file being written still takes comments.
         wd.doc_mut().unwrap().file = DocFile::Stage(Stage::Discover);
         assert_eq!(wd.permits().comment, Ok(()));
+    }
+
+    #[test]
+    fn a_retro_written_again_takes_comments_but_waits_to_approve_or_send_back() {
+        let mut wd = doc();
+        wd.doc_mut().unwrap().file = DocFile::Retro;
+        let writing = crate::features::retro::WRITING;
+        wd.doc_mut().unwrap().locked = Some(writing);
+        // Comments wait as drafts; its text isn't edited under its agent.
+        assert_eq!(wd.permits().comment, Ok(()));
+        assert_eq!(wd.permits().edit, Err(writing));
+        let refused = Some(Done::Diff(Outcome::Notice(writing)));
+        assert_eq!(wd.approve(), refused);
+        assert_eq!(wd.send_back(ENV), refused);
+        // Both buttons stay, greyed with why.
+        let view = wd.view(ENV);
+        for button in [ReposButton::Approve, ReposButton::SendBack] {
+            let hint = (view.title_buttons.iter()).find(|h| h.button == button);
+            assert_eq!(
+                hint.and_then(|h| h.disabled.as_deref()),
+                Some(writing),
+                "{button:?}"
+            );
+        }
     }
 
     #[test]

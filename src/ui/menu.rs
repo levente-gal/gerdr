@@ -348,9 +348,9 @@ pub enum MenuAction {
     /// Go back (`true`) or forward to tab `id`, as the back or forward
     /// button's menu lists it (see `nav_history`).
     GoToVisited(crate::nav::history::Visit, bool),
-    /// Open the file stage `.2` of feature `.1` of project `.0` wrote, in its
-    /// tab, to review it: a toast's button once it is ready.
-    ReviewDoc(String, String, crate::feature::Stage),
+    /// Open file `.2` of feature `.1` of project `.0` in its tab, to review
+    /// it: a toast's button once it is ready.
+    ReviewDoc(String, String, crate::features::stages::doc_review::DocFile),
     /// Do what a button of the feature tab does, from its `⋯` menu (see
     /// `Gerdr::apply_feature_panel`).
     FeatureOutcome(Box<crate::features::PanelOutcome>),
@@ -581,10 +581,7 @@ impl Gerdr {
         match action {
             MenuAction::NewTerminal => self.run_action(Action::NewTerminal),
             MenuAction::UndoLiveHooks(changed) => self.undo_live_hooks(&changed),
-            MenuAction::ReviewDoc(project, slug, stage) => {
-                let file = crate::features::stages::doc_review::DocFile::Stage(stage);
-                self.open_doc_tab(&project, &slug, file);
-            }
+            MenuAction::ReviewDoc(project, slug, file) => self.open_doc_tab(&project, &slug, file),
             MenuAction::FeatureOutcome(outcome) => {
                 self.apply_feature_panel(*outcome);
                 self.sync_feature_page();

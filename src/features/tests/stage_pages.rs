@@ -3225,6 +3225,22 @@ fn a_done_feature_offers_its_retro_then_its_review() {
         ..ctx
     };
     assert_eq!(labels(&f, written), ["Review retro", "Retro again"]);
+    // While its agent writes it or asks, nothing to start or review.
+    use crate::features::retro::RetroAgent;
+    for busy in [RetroAgent::Writing, RetroAgent::Asks] {
+        let at = |ctx: RowCtx| RowCtx {
+            retro_agent: busy,
+            ..ctx
+        };
+        assert!(labels(&f, at(ctx)).is_empty());
+        assert!(labels(&f, at(written)).is_empty());
+    }
+    // Quiet, written or not, it is offered again.
+    let quiet = RowCtx {
+        retro_agent: RetroAgent::Stopped,
+        ..written
+    };
+    assert_eq!(labels(&f, quiet), ["Review retro", "Retro again"]);
     assert!(labels(&f, RowCtx::default()).is_empty());
     f.retro_into = Some("retro-s".into());
     // Approved, it is only opened again, its tab closed.
@@ -3254,18 +3270,21 @@ fn a_done_feature_offers_its_retro_then_its_review() {
     };
     let (two, three) = (one(1) + &one(2), one(1) + &one(2) + &one(3));
     use crate::features::retro::{ALL_MADE, MADE, locked_as};
-    assert_eq!(locked_as(Some(&f), Some(&two)), Some(ALL_MADE));
-    assert_eq!(locked_as(Some(&f), Some(&three)), Some(MADE));
-    assert_eq!(locked_as(Some(&f), None), Some(MADE));
+    assert_eq!(locked_as(Some(&f), Some(&two), false), Some(ALL_MADE));
+    assert_eq!(locked_as(Some(&f), Some(&three), false), Some(MADE));
+    assert_eq!(locked_as(Some(&f), None, false), Some(MADE));
     // Some left to file: its header says Approve files the rest.
     use crate::features::retro::state_as;
-    assert_eq!(state_as(Some(&f), Some(&two)), "filed as issues #20, #21");
     assert_eq!(
-        state_as(Some(&f), Some(&three)),
+        state_as(Some(&f), Some(&two), false),
+        "filed as issues #20, #21"
+    );
+    assert_eq!(
+        state_as(Some(&f), Some(&three), false),
         "filed as issues #20, #21 so far: Approve files the rest"
     );
     f.retro_filed.clear();
-    assert_eq!(locked_as(Some(&f), Some(&two)), None);
+    assert_eq!(locked_as(Some(&f), Some(&two), false), None);
     f.status = Status::Open;
     assert!(labels(&f, ctx).is_empty());
 }

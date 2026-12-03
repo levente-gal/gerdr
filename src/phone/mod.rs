@@ -1194,7 +1194,7 @@ fn agent_panes(f: &Feature) -> impl Iterator<Item = (String, &str, u64)> {
     let own = f
         .own_agents
         .iter()
-        .filter_map(|run| Some((run.agent.clone(), run.pane.as_deref()?, run.started)));
+        .filter_map(|run| Some((run.name(), run.pane.as_deref()?, run.started)));
     let research = f.research.iter().filter_map(|r| {
         let label = format!("Research R{} · {}", r.id, r.agent);
         Some((label, r.pane.as_deref()?, r.started.unwrap_or_default()))

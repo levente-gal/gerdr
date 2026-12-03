@@ -839,14 +839,17 @@ impl Gerdr {
         let none = Docs::default();
         let docs = self.feature_docs(project, slug).unwrap_or(&none);
         let running = self.busy_with(project, slug, Job::Verify).is_some();
+        // Its agent working on it again: nothing to approve or send back yet.
+        let writing = file == DocFile::Retro
+            && feature.is_some_and(|f| self.retro_agent(f, docs.retro).busy());
         DocStands {
             // A retro's text says whether any of it is left to file.
             state: match file {
-                DocFile::Retro => crate::features::retro::state_as(feature, text),
+                DocFile::Retro => crate::features::retro::state_as(feature, text, writing),
                 _ => file.state(feature, running, docs, crate::feature::now()),
             },
             locked: match file {
-                DocFile::Retro => crate::features::retro::locked_as(feature, text),
+                DocFile::Retro => crate::features::retro::locked_as(feature, text, writing),
                 _ => file.locked(feature, docs),
             },
             standing: file.standing(feature, docs),
