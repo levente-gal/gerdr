@@ -552,11 +552,14 @@ impl Gerdr {
     }
 
     /// Give pane `pane` of the shown file's tab the keys, in Split: not
-    /// while a comment is being written, which stays in its pane.
+    /// while a comment is being written, which stays in its pane, nor while
+    /// a sheet is over the tab, whose clicks are its own.
     pub(crate) fn doc_focus(&mut self, pane: Pane) {
+        let env = self.doc_env(DocMode::Split);
         if let Some(tab) = self.review_tab_mut()
             && tab.mode == DocMode::Split
             && tab.wd.diff.editing.is_none()
+            && tab.wd.sheet(env).is_none()
         {
             tab.focus = pane;
         }
