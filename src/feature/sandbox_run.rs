@@ -66,6 +66,81 @@ const PATH_THERE: &str =
 /// keeps them from running again outside it (see `PaneRecord::restart_command`).
 pub const SANDBOX_VAR: &str = "GERDR_SANDBOX";
 
+/// The script, in a feature's folder, that runs a command inside its sandbox:
+/// for the user's shells and for agents.
+pub const RUN_SCRIPT: &str = "sandbox-run";
+
+/// The text of `RUN_SCRIPT` for feature `slug`.
+pub fn script_text(slug: &str) -> String {
+    include_str!("../../assets/sandbox-run.sh").replacen("__SLUG__", &shell_quote(slug), 1)
+}
+
+/// Write `RUN_SCRIPT` into feature folder `feature_dir` on this machine, as
+/// a program, unless it is there as it should be.
+pub fn write_script(feature_dir: &Path, slug: &str) -> Result<(), String> {
+    let path = feature_dir.join(RUN_SCRIPT);
+    let text = script_text(slug);
+    let runnable = fs::metadata(&path).is_ok_and(|m| {
+        use std::os::unix::fs::PermissionsExt;
+        m.permissions().mode() & 0o100 != 0
+    });
+    if runnable && fs::read_to_string(&path).is_ok_and(|had| had == text) {
+        return Ok(());
+    }
+    Host::Here.write_script(&path, &text)
+}
+
+/// Where sandbox folder `dir` tells `RUN_SCRIPT` what runs it: there only
+/// while it runs.
+fn holder_file(dir: &Path) -> PathBuf {
+    dir.join("holder")
+}
+
+/// A stack as `RUN_SCRIPT` reaches it: main's name of it, and its services.
+struct Listed {
+    short: String,
+    services: Vec<String>,
+}
+
+/// The text of `holder_file`, which `RUN_SCRIPT` reads as shell: the holder
+/// process, the variables it sets, its stacks and its pages.
+fn holder_text(
+    run: &SandboxRun,
+    holder: &Proc,
+    slug: &str,
+    env: &[(String, String)],
+    listed: &[Listed],
+    pages: &[super::sandbox_pages::Page],
+) -> String {
+    let mut args = format!("{SANDBOX_VAR}={}", shell_quote(slug));
+    for (key, value) in env {
+        args.push_str(&format!(" {key}={}", shell_quote(value)));
+    }
+    let stacks: Vec<String> = (run.stacks.iter().zip(listed))
+        .map(|(stack, listed)| {
+            let file = stack.file.to_string_lossy();
+            let program = stack.engine.program();
+            let services = listed.services.join(" ");
+            format!(
+                "{}|{program}|{}|{file}|{services}",
+                listed.short, stack.name
+            )
+        })
+        .collect();
+    let pages: Vec<String> = (pages.iter())
+        .map(|page| format!("{}|{}", page.name, page.url))
+        .collect();
+    format!(
+        "PID={}\nSTART={}\nSTARTED={}\nENV_ARGS={}\nSTACKS={}\nPAGES={}\n",
+        holder.pid,
+        holder.start,
+        run.started,
+        shell_quote(&args),
+        shell_quote(&stacks.join("\n")),
+        shell_quote(&pages.join("\n")),
+    )
+}
+
 /// The sandbox of a feature: kept in its record, so a restarted gerdr finds it.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SandboxRun {
@@ -639,6 +714,37 @@ impl Host {
             .map_err(|why| format!("couldn't write {shown}: {why}"))
     }
 
+    /// `write`, and make the file a program.
+    fn write_script(&self, path: &Path, text: &str) -> Result<(), String> {
+        self.write(path, text)?;
+        let shown = path.display();
+        let Self::There(reach) = self else {
+            use std::os::unix::fs::PermissionsExt;
+            return fs::set_permissions(path, fs::Permissions::from_mode(0o755))
+                .map_err(|e| format!("couldn't make {shown} a program: {e}"));
+        };
+        let script = format!("chmod 755 {}\n", shell_quote(&path.to_string_lossy()));
+        Self::said(reach, &script, &NEVER)
+            .map(drop)
+            .map_err(|why| format!("couldn't make {shown} a program: {why}"))
+    }
+
+    /// Remove file `path`; one that isn't there needs nothing.
+    fn remove_file(&self, path: &Path) -> Result<(), String> {
+        let shown = path.display();
+        let Self::There(reach) = self else {
+            return match fs::remove_file(path) {
+                Ok(()) => Ok(()),
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(()),
+                Err(err) => Err(format!("couldn't remove {shown}: {err}")),
+            };
+        };
+        let script = format!("rm -f -- {}\n", shell_quote(&path.to_string_lossy()));
+        Self::said(reach, &script, &NEVER)
+            .map(drop)
+            .map_err(|why| format!("couldn't remove {shown}: {why}"))
+    }
+
     fn make_dir(&self, path: &Path) -> Result<(), String> {
         let shown = path.display();
         let Self::There(reach) = self else {
@@ -1067,6 +1173,8 @@ pub struct Job<'a> {
     pub env: &'a [(String, String)],
     /// Ports other sandboxes hold, though stopped.
     pub taken: &'a [u16],
+    /// Its app's pages, for `RUN_SCRIPT` to name.
+    pub pages: &'a [super::sandbox_pages::Page],
     /// TCP ports leading out to the machine itself: `workflow.sandbox_outside`.
     pub outside: &'a [u16],
     pub stop: &'a AtomicBool,
@@ -1115,6 +1223,8 @@ fn start_into(
     }
     let engines = engines(job.host)?;
     job.host.make_dir(job.dir)?;
+    // What a start that failed left would have `RUN_SCRIPT` find it running.
+    job.host.remove_file(&holder_file(job.dir))?;
     // Paused, main's containers would be left out of the copy.
     unpause_left(job.host, job.dir)?;
     let containers = running_containers(job.host, &engines, job.stop)?;
@@ -1145,6 +1255,7 @@ fn start_into(
     let mut taken: std::collections::BTreeSet<u16> =
         job.taken.iter().chain(job.outside).copied().collect();
     let mut starting: Vec<Vec<String>> = Vec::new();
+    let mut listed: Vec<Listed> = Vec::new();
     for stack in &stacks {
         progress(format!("Reading {}", stack.project));
         let config = compose_config(stack, job)?;
@@ -1180,9 +1291,13 @@ fn start_into(
         job.host.write(&file, &text)?;
         copy_data(stack, &generated, &config, job, run, progress)?;
         run.forwards.extend(generated.forwards);
-        let services = (compose["services"].as_object().into_iter().flatten())
+        let services: Vec<String> = (compose["services"].as_object().into_iter().flatten())
             .map(|(service, _)| service.clone())
             .collect();
+        listed.push(Listed {
+            short: stack.project.clone(),
+            services: Vec::clone(&services),
+        });
         starting.push(services);
         run.stacks.push(StackRun { name, file, engine });
     }
@@ -1251,6 +1366,13 @@ fn start_into(
             }
         })?;
     }
+    // Now `RUN_SCRIPT` may enter it.
+    let text = holder_text(run, &holder, job.slug, job.env, &listed, job.pages);
+    job.host.write(&holder_file(job.dir), &text)?;
+    let feature_dir = job.dir.parent().unwrap_or(job.dir);
+    let script = feature_dir.join(RUN_SCRIPT);
+    (job.host.write_script(&script, &script_text(job.slug)))
+        .map_err(|why| format!("Couldn't write {RUN_SCRIPT}: {why}"))?;
     Ok(())
 }
 
@@ -2220,6 +2342,10 @@ pub fn stop(run: &SandboxRun, dir: &Path, remove: bool, host: &Host) -> Result<(
     }
     let never = AtomicBool::new(false);
     let mut problems = Vec::new();
+    // `RUN_SCRIPT` enters it no more.
+    if let Err(why) = host.remove_file(&holder_file(dir)) {
+        problems.push(why);
+    }
     // Before its folder can go, with the note of what to unpause.
     if let Err(why) = unpause_left(host, dir) {
         problems.push(why);
@@ -2400,6 +2526,113 @@ fn read_labelled(text: &str, engine: Engine) -> Vec<Labelled> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A feature folder holding `RUN_SCRIPT` for feature `my-f`, its sandbox
+    /// held by this test's own process, with one stack and one page.
+    fn script_folder(name: &str, holder: Option<&Proc>) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("gerdr-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        write_script(&dir, "my-f").unwrap();
+        if let Some(holder) = holder {
+            let run = SandboxRun {
+                started: 1_700_000_000,
+                stacks: vec![StackRun {
+                    name: "gerdr-x-app-abc123".into(),
+                    file: PathBuf::from("/tmp/x it.json"),
+                    engine: Engine::Podman,
+                }],
+                ..SandboxRun::default()
+            };
+            let listed = [Listed {
+                short: "app".into(),
+                services: vec!["web".into(), "db".into()],
+            }];
+            let pages = [super::super::sandbox_pages::Page {
+                name: "App".into(),
+                url: "http://localhost:8000/".into(),
+                guess: false,
+            }];
+            let env = [("API_URL".to_owned(), "it's here".to_owned())];
+            let text = holder_text(&run, holder, "my-f", &env, &listed, &pages);
+            Host::Here.write(&holder_file(&dir.join("sandbox")), &text).unwrap();
+        }
+        dir
+    }
+
+    /// What the script in `dir` does with `args`, `GERDR_SANDBOX` set to `inside`:
+    /// its exit code, what it printed and what it said.
+    fn run_script(dir: &Path, inside: Option<&str>, args: &[&str]) -> (i32, String, String) {
+        let mut command = Command::new(dir.join(RUN_SCRIPT));
+        command.args(args).env_remove(SANDBOX_VAR);
+        if let Some(slug) = inside {
+            command.env(SANDBOX_VAR, slug);
+        }
+        let out = command.output().unwrap();
+        let text = |b: &[u8]| String::from_utf8_lossy(b).into_owned();
+        (out.status.code().unwrap_or(-1), text(&out.stdout), text(&out.stderr))
+    }
+
+    #[test]
+    fn the_script_refuses_when_no_sandbox_runs() {
+        let dir = script_folder("script-off", None);
+        let (code, out, said) = run_script(&dir, None, &["echo", "outside"]);
+        assert_eq!(code, 1);
+        assert!(!out.contains("outside"), "{out}");
+        assert!(said.contains("the sandbox of my-f isn't running"), "{said}");
+        // Help still works, and says how it stands.
+        let (code, out, _) = run_script(&dir, None, &["--help"]);
+        assert_eq!(code, 0);
+        assert!(out.starts_with("The sandbox of my-f isn't running"), "{out}");
+        // A holder that isn't the process that started is no sandbox.
+        let gone = Proc { pid: std::process::id() as i32, start: 1 };
+        let dir = script_folder("script-gone", Some(&gone));
+        assert_eq!(run_script(&dir, None, &["echo", "outside"]).0, 1);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn inside_its_sandbox_the_script_runs_the_command_with_its_variables() {
+        let me = Proc::of(std::process::id() as i32).unwrap();
+        let dir = script_folder("script-in", Some(&me));
+        let (code, out, said) = run_script(&dir, Some("my-f"), &["sh", "-c", "echo ran"]);
+        assert_eq!((code, out.as_str()), (0, "ran\n"), "{said}");
+        // Another sandbox's shell isn't this one's.
+        let (code, _, said) = run_script(&dir, Some("other"), &["true"]);
+        assert_eq!(code, 1);
+        assert!(said.contains("inside the sandbox of other"), "{said}");
+        // Its holder file reads back as written, quotes and all.
+        let holder = holder_file(&dir.join("sandbox"));
+        let script = format!(
+            ". {}; eval \"set -- $ENV_ARGS\"; printf '%s\\n' \"$@\" \"$STACKS\" \"$PAGES\"",
+            shell_quote(&holder.to_string_lossy())
+        );
+        let out = Command::new("sh").args(["-c", &script]).output().unwrap();
+        assert_eq!(
+            String::from_utf8_lossy(&out.stdout),
+            "GERDR_SANDBOX=my-f\nAPI_URL=it's here\napp|podman|gerdr-x-app-abc123|/tmp/x it.json|web db\nApp|http://localhost:8000/\n"
+        );
+        let (code, out, _) = run_script(&dir, None, &["-h"]);
+        assert_eq!(code, 0);
+        assert!(out.starts_with("The sandbox of my-f is running, since"), "{out}");
+        assert!(out.contains("Services: web db"), "{out}");
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn the_script_runs_only_compose_commands_that_leave_the_sandbox_as_it_is() {
+        let me = Proc::of(std::process::id() as i32).unwrap();
+        let dir = script_folder("script-compose", Some(&me));
+        let (code, _, said) = run_script(&dir, Some("my-f"), &["compose", "down"]);
+        assert_eq!(code, 2);
+        assert!(said.contains("compose down isn't run here"), "{said}");
+        let (code, _, said) = run_script(&dir, Some("my-f"), &["compose", "app"]);
+        assert_eq!(code, 2);
+        assert!(said.contains("say what to do"), "{said}");
+        // `--` runs a command called so.
+        let (code, _, _) = run_script(&dir, Some("my-f"), &["--", "compose"]);
+        assert_eq!(code, 127);
+        fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn what_carries_the_label_is_read_with_or_without_an_owner() {
@@ -2898,6 +3131,7 @@ To fix them run 'python manage.py makemigrations --merge'\n";
             prepare: &[],
             env: &[],
             taken: &[],
+            pages: &[],
             outside: &[],
             stop: &stop,
         };
@@ -2931,6 +3165,7 @@ To fix them run 'python manage.py makemigrations --merge'\n";
             prepare: &[],
             env: &[],
             taken: &[],
+            pages: &[],
             outside: &[8080],
             stop: &stop,
         };
@@ -2971,6 +3206,7 @@ To fix them run 'python manage.py makemigrations --merge'\n";
             prepare: &[],
             env: &[],
             taken: &[],
+            pages: &[],
             outside: &[],
             stop: &stop,
         };
@@ -3144,6 +3380,7 @@ To fix them run 'python manage.py makemigrations --merge'\n";
             prepare: &[],
             env: &[],
             taken: &[],
+            pages: &[],
             outside: &[],
             stop: &stop,
         };

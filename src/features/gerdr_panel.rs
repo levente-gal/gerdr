@@ -440,6 +440,7 @@ impl Gerdr {
             PanelOutcome::NextSandboxPage => self.open_sandbox_app(&project, &slug, None),
             PanelOutcome::SandboxLan => self.ask_sandbox_lan(&project, &slug),
             PanelOutcome::ShowSandbox => self.show_sandbox_terminals(&project, &slug),
+            PanelOutcome::SandboxShell => self.open_sandbox_shell(&project, &slug),
             PanelOutcome::RestartSandbox => {
                 let what = crate::features::stages::gerdr_sandbox::StopFor::Restart;
                 self.finish_stop(&project, &slug, what);

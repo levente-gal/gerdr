@@ -762,6 +762,35 @@ fn the_sandbox_is_offered_on_manual_test_only_and_by_its_state() {
 }
 
 #[test]
+fn a_shell_in_the_sandbox_is_offered_while_it_runs_and_alt_shift_k_opens_one() {
+    let mut f = at_manual_test();
+    let mut panel = FeaturePanel {
+        slug: f.slug.clone(),
+        ..FeaturePanel::default()
+    };
+    let mods = ModifiersState {
+        alt: true,
+        shift: true,
+        ..ModifiersState::default()
+    };
+    let mut press =
+        |f: &Feature, sym| panel.key(&mods, sym, f, &[], RowCtx::default(), &[], &[], &[]);
+    let offered =
+        |f: &Feature| page_outcomes(f, Stage::ManualTest).contains(&PanelOutcome::SandboxShell);
+    assert!(!offered(&f));
+    assert_eq!(press(&f, Keysym::K), None);
+    f.sandbox = Some(running_run());
+    assert!(offered(&f));
+    assert_eq!(press(&f, Keysym::K), Some(PanelOutcome::SandboxShell));
+    assert_eq!(press(&f, Keysym::k), Some(PanelOutcome::SandboxShell));
+    f.sandbox = Some(feature::sandbox_run::SandboxRun {
+        stopped: true,
+        ..running_run()
+    });
+    assert!(!offered(&f));
+}
+
+#[test]
 fn each_page_of_the_sandbox_has_its_button_and_alt_y_goes_on_through_them() {
     use feature::sandbox_pages::Page;
     let mut f = at_manual_test();

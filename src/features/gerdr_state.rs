@@ -436,6 +436,11 @@ impl Gerdr {
                 self.unbusy(&project, &slug, Job::Sandbox);
                 self.sandbox_asked(&project, &slug, result);
             }
+            Done::SandboxShellThere {
+                project,
+                slug,
+                result,
+            } => self.sandbox_shell_there(&project, &slug, result),
             Done::SandboxLeftGone {
                 file,
                 title,
