@@ -107,6 +107,14 @@ impl Origin {
         }
     }
 
+    /// Why Approve does nothing: none of its proposals is left to file.
+    pub fn all_made(&self) -> &'static str {
+        match self {
+            Origin::Retro { .. } => crate::features::retro::ALL_MADE,
+            Origin::Run { .. } => crate::features::project_run::ALL_MADE,
+        }
+    }
+
     /// Why it can't be filed: its feature or run is gone.
     pub fn gone(&self) -> &'static str {
         match self {

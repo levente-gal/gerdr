@@ -103,7 +103,7 @@ impl Gerdr {
         };
         let open = of.filing.open(found).len();
         match of.filing.approve(&origin, open) {
-            Approve::Done => return self.show_warning(origin.made().into()),
+            Approve::Done => return self.show_warning(origin.all_made().into()),
             Approve::Resume => return self.file_proposals(origin),
             Approve::Ask => {}
         }
@@ -151,7 +151,7 @@ impl Gerdr {
             .approve(&origin, of.filing.open(found.clone()).len())
             == Approve::Done
         {
-            return self.show_warning(origin.made().into());
+            return self.show_warning(origin.all_made().into());
         }
         let what = filing::filing_what(&of.filing, &origin, &found);
         self.toast(
