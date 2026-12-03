@@ -840,8 +840,11 @@ impl Gerdr {
         let docs = self.feature_docs(project, slug).unwrap_or(&none);
         let running = self.busy_with(project, slug, Job::Verify).is_some();
         DocStands {
-            state: file.state(feature, running, docs, crate::feature::now()),
             // A retro's text says whether any of it is left to file.
+            state: match file {
+                DocFile::Retro => crate::features::retro::state_as(feature, text),
+                _ => file.state(feature, running, docs, crate::feature::now()),
+            },
             locked: match file {
                 DocFile::Retro => crate::features::retro::locked_as(feature, text),
                 _ => file.locked(feature, docs),

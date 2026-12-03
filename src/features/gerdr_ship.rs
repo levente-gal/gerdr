@@ -921,6 +921,9 @@ impl Gerdr {
             false => format!("Removed the worktrees of \u{201c}{title}\u{201d}"),
         };
         self.show_removed(project, slug, text, abandon);
+        if abandon {
+            self.free_abandoned_retros();
+        }
         if let Some(feature) = self.feature(project, slug).cloned() {
             self.forget_on_machines(&feature);
         }

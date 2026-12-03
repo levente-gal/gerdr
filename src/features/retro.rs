@@ -39,6 +39,18 @@ pub(crate) fn state(feature: Option<&Feature>) -> String {
     }
 }
 
+/// Where the retro of `feature`, written as `text`, stands: as `state`,
+/// saying what Approve still does while some of it is left to file.
+pub(crate) fn state_as(feature: Option<&Feature>, text: Option<&str>) -> String {
+    let state = state(feature);
+    let some_left = (feature.zip(text))
+        .is_some_and(|(f, text)| !f.retro_filed.is_empty() && !all_made(f, text));
+    match some_left {
+        true => format!("{state} so far: Approve files the rest"),
+        false => state,
+    }
+}
+
 /// Why the retro of `feature` can't be edited now. None: it can.
 pub(crate) fn locked(feature: Option<&Feature>) -> Option<&'static str> {
     feature.filter(|f| approved(f)).map(|_| MADE)
@@ -88,7 +100,39 @@ pub(super) fn retro_filed(feature: &Feature, ctx: RowCtx) -> bool {
         && approved(feature)
 }
 
+/// Of `features` (by project), those whose retro became a feature since
+/// abandoned: (project, the retro's feature, the abandoned one).
+pub(super) fn abandoned_retros(
+    features: &BTreeMap<String, Vec<Feature>>,
+) -> Vec<(String, String, String)> {
+    let gone = |fs: &[Feature], slug: &str| {
+        (fs.iter()).any(|f| f.slug == slug && f.status == Status::Abandoned)
+    };
+    (features.iter())
+        .flat_map(|(project, fs)| {
+            (fs.iter()).filter_map(move |f| {
+                let into = f.retro_into.as_deref().filter(|into| gone(fs, into))?;
+                Some((project.clone(), f.slug.clone(), into.to_owned()))
+            })
+        })
+        .collect()
+}
+
 impl Gerdr {
+    /// Give back the retros made into a feature since abandoned: Approve
+    /// makes their proposals a feature or issues again. Restoring that
+    /// feature leaves the retro open.
+    pub(crate) fn free_abandoned_retros(&mut self) {
+        let now = feature::now();
+        for (project, slug, into) in abandoned_retros(&self.features.all) {
+            if let Some(f) = self.feature_mut(&project, &slug) {
+                f.retro_into = None;
+                f.log(now, format!("Retro open again: feature {into} was abandoned"));
+            }
+            self.save_feature(&project, &slug);
+        }
+    }
+
     /// When `feature`'s retro runs, by its project's `retro`.
     pub(crate) fn retro_setting(&self, feature: &Feature) -> Retro {
         self.projects.workflows(feature, |w| w.retro).home
@@ -360,5 +404,30 @@ impl Gerdr {
             return Err(crate::features::stages::build::AGENT_QUIT.into());
         }
         self.type_to_agent(pane, line, then)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::features::tests::{feature, repo};
+
+    #[test]
+    fn a_retro_whose_feature_was_abandoned_is_given_back() {
+        let mut from = feature("shipped", vec![repo("api", true)], 0);
+        from.retro_into = Some("retro-shipped".into());
+        let mut into = feature("retro-shipped", vec![repo("api", true)], 0);
+        let mut other = feature("other", vec![repo("api", true)], 0);
+        other.retro_into = Some("kept".into());
+        let kept = feature("kept", vec![repo("api", true)], 0);
+        let mut all = BTreeMap::from([("p".to_owned(), vec![from, into.clone(), other, kept])]);
+        // Still open: the retro stays made.
+        assert_eq!(abandoned_retros(&all), Vec::new());
+        into.status = Status::Abandoned;
+        all.get_mut("p").unwrap()[1] = into;
+        assert_eq!(
+            abandoned_retros(&all),
+            [("p".into(), "shipped".into(), "retro-shipped".into())]
+        );
     }
 }

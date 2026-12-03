@@ -918,15 +918,26 @@ pub(super) fn activity(feature: &Feature, now: u64) -> Vec<ActivityRow> {
         };
         ticked(i) && ((i > 0 && near(i - 1)) || near(i + 1))
     };
-    (0..history.len())
+    let kept: Vec<&Event> = (0..history.len())
         .rev()
         .filter(|&i| !doubled(i))
         .map(|i| &history[i])
-        .map(|e| ActivityRow {
+        .collect();
+    // The same line over and over (a workspace closed and reopened again
+    // and again) shows once, saying how many times, as of the newest.
+    (kept.chunk_by(|a, b| a.what == b.what))
+        .map(|run| {
+            let e = run[0];
             // Capitalised as every line is, older records' "created" too.
-            what: capitalised(&e.what),
-            ago: crate::sys::clock::ago(now, e.at),
-            tone: event_tone(&e.what),
+            let what = capitalised(&e.what);
+            ActivityRow {
+                what: match run.len() {
+                    1 => what,
+                    n => format!("{what} \u{b7} {n} times"),
+                },
+                ago: crate::sys::clock::ago(now, e.at),
+                tone: event_tone(&e.what),
+            }
         })
         .collect()
 }
