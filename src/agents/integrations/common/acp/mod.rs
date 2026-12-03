@@ -61,6 +61,11 @@ pub fn commands(dir: &Path, cwd: &Path) -> Option<Vec<(String, String)>> {
 /// How the host's status row begins: `── ACP · <mode> · <model> · <state>`.
 pub const STATUS: &str = "── ACP · ";
 
+/// How the host's status row says, as its part 3, whether the agent
+/// approves every tool itself: `auto-approve on`, `off` or `unknown`; not
+/// there for an agent that can't.
+pub const AUTO: &str = "auto-approve ";
+
 /// Part `n` of the host's status row among a screen's `rows` (last ones not
 /// empty, trimmed, last first): 0 its mode, 1 its model.
 pub fn shown<'a>(rows: &[&'a str], n: usize) -> Option<&'a str> {
@@ -112,5 +117,7 @@ mod tests {
         assert_eq!(shown(&rows, 0), Some("Plan"));
         assert_eq!(shown(&rows, 1), Some("composer-2.5"));
         assert_eq!(shown(&["some text"], 0), None);
+        let rows = ["── ACP · Agent · grok-4.7 · idle · auto-approve on"];
+        assert_eq!(shown(&rows, 3), Some("auto-approve on"));
     }
 }

@@ -155,6 +155,10 @@ _Avoid_: drag (a `Drag` is a divider), hold; not a client's grab of the pointer 
 
 **Ask queue**: the asks waiting on a pane's agent (hook asks held on their connections) and which one its card shows: the oldest, on the desktop and the phone alike. Settled by live events, passed back on timeout, or once the pane's screen shows unless the agent's TUI asks beside the wait (`tui_prompts`). Owned by `chat::live::Asks`; the shell writes the answers it hands back.
 
+**Choice** (of an ask): one of the answers an ACP agent names for its permission ask, in its own words, with its kind (`allow_once`, `allow_always`, `reject_once`, `reject_always`). The card offers each; the answer goes back as its place among them (`AskReply::Choice`). Owned by `chat::live::Choice`.
+
+**Auto-approve**: an agent's own setting that runs every tool without asking (Grok's `/always-approve`). gerdr only types the command and shows what the agent says; it never stores it.
+
 **Golden case**: one picture of a chrome surface that the tests paint, by name, at each theme and scale. Its hash is recorded in `src/chrome/golden/hashes.txt`, and with `GERDR_DUMP_DIR` it is written out as an image.
 
 **Bless**: running the golden tests with `GERDR_BLESS=1` to record the hashes the cases paint now, for a change made on purpose.

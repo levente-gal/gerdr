@@ -191,6 +191,7 @@ mod tests {
             gist: String::new(),
             input: String::new(),
             questions,
+            choices: Vec::new(),
             plan: false,
             tui_prompts: false,
             since: std::time::Instant::now(),

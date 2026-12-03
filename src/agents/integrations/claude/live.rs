@@ -112,6 +112,7 @@ pub(crate) fn what_of(payload: &Value, ask: &str) -> Option<What> {
                 gist: tool_gist(input).unwrap_or_default(),
                 input: shown,
                 questions: questions_of(input),
+                choices: Vec::new(),
                 // Claude shows its prompt beside the hook's wait.
                 tui_prompts: true,
             }
@@ -158,7 +159,8 @@ fn decision(answer: Answer, input: &Value) -> Option<String> {
         (AskReply::Deny, _) => {
             json!({ "behavior": "deny", "message": message })
         }
-        (AskReply::Pass, _) => return None,
+        // It asks with no choices: none can be picked.
+        (AskReply::Pass | AskReply::Choice(_), _) => return None,
     };
     let out = json!({
         "hookSpecificOutput": { "hookEventName": "PermissionRequest", "decision": decision }

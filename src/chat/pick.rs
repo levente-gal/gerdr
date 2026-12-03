@@ -17,6 +17,9 @@ pub enum What {
     /// The ways Send goes, behind its ▾: plain, or compact and send
     /// (`compact_send`).
     Send,
+    /// The agent's own answers to its ask, behind the card's "›": each by
+    /// its place among the ask's choices.
+    Answer,
 }
 
 /// One such list while it shows.
@@ -51,7 +54,11 @@ pub enum Step {
     /// Show side question `n` (its place among them).
     Side(usize),
     /// Send the reply: compacting first, or plainly.
-    Send { compact: bool },
+    Send {
+        compact: bool,
+    },
+    /// Answer the ask with its choice `n` (its place among them).
+    Choice(usize),
 }
 
 impl List {
@@ -103,6 +110,7 @@ impl List {
             What::Effort => "Set effort",
             What::Side => "Side questions",
             What::Send => "Send how",
+            What::Answer => "Answer how",
         };
         let mut ask = asked(title, &self.query, None);
         if let Some(hint) = self.hint.as_ref().filter(|_| self.query.is_empty()) {
@@ -133,7 +141,7 @@ impl List {
             ask,
             choices,
             arrows: true,
-            search: self.what != What::Send,
+            search: !matches!(self.what, What::Send | What::Answer),
             ..Menu::default()
         }
     }
@@ -174,6 +182,7 @@ impl List {
             What::Model => super::drive::Act::Model(o.id.clone()),
             What::Effort => super::drive::Act::Effort(o.id.clone()),
             What::Side => return o.id.parse().map_or(Step::Stay, Step::Side),
+            What::Answer => return o.id.parse().map_or(Step::Stay, Step::Choice),
             What::Send => {
                 return Step::Send {
                     compact: o.id == "compact",

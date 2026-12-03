@@ -128,6 +128,8 @@ pub struct ScreenFacts {
     pub model: Option<String>,
     pub effort: Option<String>,
     pub mode: Option<String>,
+    /// Whether it approves every tool itself: `on`, `off` or `unknown`.
+    pub auto_approve: Option<String>,
     /// What the agent suggests the user says next.
     pub suggestion: Option<String>,
 }
@@ -150,6 +152,7 @@ pub fn facts(kind: Option<AgentKind>, screen: &Screen) -> ScreenFacts {
         model: said(agent.model_on_screen(screen)),
         effort: said(agent.effort_on_screen(screen)),
         mode: agent.mode_shown(screen),
+        auto_approve: said(agent.auto_approve_on_screen(screen)),
         suggestion: agent.suggestion(screen),
     }
 }
@@ -182,6 +185,9 @@ pub enum Effect {
     WaitsNoMore,
     /// Its own model menu shows: the `/model` asked for was taken.
     MenuShown,
+    /// Whether it approves every tool itself couldn't be read any more:
+    /// its pane says why.
+    AutoUnknown,
     /// Its screen couldn't be read; it is read again on herdr's next round.
     /// `quiet`: nothing waited on it but its mode or model.
     Unread { err: String, quiet: bool },
@@ -245,6 +251,11 @@ pub fn apply(
         if facts.mode.is_some() {
             chat.mode = facts.mode;
         }
+        let unknown = |state: &Option<String>| state.as_deref() == Some("unknown");
+        if unknown(&facts.auto_approve) && !unknown(&chat.auto_approve) {
+            effects.push(Effect::AutoUnknown);
+        }
+        chat.auto_approve = facts.auto_approve;
         // Its model, till its chat names one: before its first message
         // (Cursor's), there is no chat yet.
         if chat.model.is_none() {
@@ -432,6 +443,31 @@ mod tests {
         assert!(!chat.screen_wait);
         assert_eq!(chat.mode.as_deref(), Some("Plan"));
         assert_eq!(chat.suggest_reads, 1);
+    }
+
+    #[test]
+    fn an_acp_hosts_status_row_says_whether_its_agent_auto_approves() {
+        let mut chat = PaneChat::default();
+        let row = |auto: &str| {
+            Ok(Screen::parse(&format!(
+                "done\r\n── ACP · Agent · grok-4.7 · idle · auto-approve {auto}\r\n"
+            )))
+        };
+        let idle = Some(AgentStatus::Idle);
+        let kind = Some(AgentKind::CursorAcp);
+        assert_eq!(apply(&mut chat, kind, idle, row("on")), []);
+        assert_eq!(chat.auto_approve.as_deref(), Some("on"));
+        // Unread: the shell says so once.
+        assert_eq!(
+            apply(&mut chat, kind, idle, row("unknown")),
+            [Effect::AutoUnknown]
+        );
+        assert_eq!(apply(&mut chat, kind, idle, row("unknown")), []);
+        // An agent that can't has none.
+        assert_eq!(
+            facts_of(AgentKind::CursorAcp, "done\r\n").auto_approve,
+            None
+        );
     }
 
     #[test]

@@ -337,9 +337,17 @@ impl Gerdr {
                 let asked = self.phone_ask(&pane).map(|a| {
                     // A plan reads as its markdown, rendered here.
                     let plan = a.plan.then(|| crate::text::markdown_html::render(&a.input));
+                    // The agent's own answers, from the left as the desktop
+                    // card has them: each by its place among them.
+                    let choices: Vec<Value> = (crate::chrome::choice_order(&a.choices).into_iter())
+                        .map(|i| {
+                            let c = &a.choices[i];
+                            json!({ "n": i, "label": c.label, "kind": c.kind })
+                        })
+                        .collect();
                     json!({
                         "ask": a.ask, "tool": a.tool, "gist": a.gist, "input": a.input,
-                        "questions": a.questions, "plan": plan,
+                        "questions": a.questions, "plan": plan, "choices": choices,
                     })
                 });
                 let sides = self.phone_sides(&pane);
@@ -375,7 +383,8 @@ impl Gerdr {
                 })
             }
             Request::CompactSend { pane, text, .. } => {
-                let held = crate::chat::compact_send::Held::new(text.clone(), text, Vec::new(), true);
+                let held =
+                    crate::chat::compact_send::Held::new(text.clone(), text, Vec::new(), true);
                 match self.compact_and_send(&pane, held) {
                     Ok(()) => json!({ "ok": true }),
                     Err(why) => json!({ "error": format!("Couldn't compact: {why}") }),
@@ -514,6 +523,18 @@ mod tests {
             answer,
             Request::Answer {
                 reply: crate::chat::live::AskReply::Deny,
+                ..
+            }
+        ));
+        // An ACP agent's own answer, by its place among them.
+        let choice: Request = serde_json::from_str(
+            r#"{"op":"answer","project":"p","pane":"w1:p2","ask":"q1","reply":{"choice":2}}"#,
+        )
+        .expect("choice");
+        assert!(matches!(
+            choice,
+            Request::Answer {
+                reply: crate::chat::live::AskReply::Choice(2),
                 ..
             }
         ));

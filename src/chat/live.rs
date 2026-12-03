@@ -82,6 +82,8 @@ pub enum What {
     /// AskUserQuestion): answered with `Answer::answers`. `plan` when it
     /// asks to go ahead with its plan: `input` is the plan's markdown.
     /// `tui_prompts` when the agent's TUI asks it too, beside the wait.
+    /// `choices` when the agent names its own ways to answer (an ACP
+    /// agent's permission options): answered with `AskReply::Choice`.
     Ask {
         ask: String,
         tool: String,
@@ -89,6 +91,8 @@ pub enum What {
         input: String,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         questions: Vec<Question>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        choices: Vec<Choice>,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         plan: bool,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -107,6 +111,31 @@ pub enum AskReply {
     Deny,
     /// No answer from the chat: the agent's TUI asks as it always does.
     Pass,
+    /// The ask's choice at this index (`What::Ask::choices`, the agent's
+    /// order).
+    Choice(usize),
+}
+
+/// One way an agent offers to answer its permission ask, in its own
+/// words: an ACP `session/request_permission` option.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Choice {
+    pub label: String,
+    /// ACP's option kind: `allow_once`, `allow_always`, `reject_once` or
+    /// `reject_always`.
+    pub kind: String,
+}
+
+impl Choice {
+    /// The one Allow (Ctrl+Enter) picks.
+    pub fn allows_once(&self) -> bool {
+        self.kind == "allow_once"
+    }
+
+    /// The one that refuses and lets the user say what to do instead.
+    pub fn rejects_once(&self) -> bool {
+        self.kind == "reject_once"
+    }
 }
 
 /// The answers to an ask's questions, by each one's text
@@ -166,6 +195,8 @@ pub struct PendingAsk {
     pub input: String,
     /// What it asks the user, when it is questions, not a permission.
     pub questions: Vec<Question>,
+    /// The agent's own ways to answer it, when it names them.
+    pub choices: Vec<Choice>,
     /// It asks to go ahead with its plan: `input` is the plan's markdown.
     pub plan: bool,
     /// The agent's TUI asks it too, beside the wait (`What::Ask`).
@@ -527,6 +558,7 @@ pub(crate) mod tests {
             gist: "rm x".into(),
             input: "{}".into(),
             questions: Vec::new(),
+            choices: Vec::new(),
             plan: false,
             tui_prompts: false,
         });

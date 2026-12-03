@@ -245,6 +245,7 @@ mod tests {
             gist: String::new(),
             input: "# P\n".into(),
             questions: Vec::new(),
+            choices: Vec::new(),
             plan: true,
             tui_prompts: false,
             since: std::time::Instant::now(),

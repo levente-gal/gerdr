@@ -129,6 +129,7 @@ fn what_of(payload: &Value, ask: &str) -> Option<What> {
                 gist: tool_gist(input).unwrap_or_default(),
                 input: shown,
                 questions: Vec::new(),
+                choices: Vec::new(),
                 // Codex 0.171 shows "Running hook" while the hook waits, and
                 // its own prompt only once the hook ends (probed).
                 tui_prompts: false,
@@ -147,7 +148,8 @@ fn decision(answer: Answer) -> Option<String> {
             "behavior": "deny",
             "message": answer.message.unwrap_or_else(|| "Denied from gerdr's chat".into()),
         }),
-        AskReply::Pass => return None,
+        // It asks with no choices: none can be picked.
+        AskReply::Pass | AskReply::Choice(_) => return None,
     };
     let out = json!({
         "hookSpecificOutput": { "hookEventName": "PermissionRequest", "decision": decision }

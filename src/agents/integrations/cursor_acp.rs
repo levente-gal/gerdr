@@ -100,6 +100,12 @@ impl Integration for CursorAcp {
         acp::shown(&on.last(6), 1)
     }
 
+    /// Its host's status row says it where the agent can (Grok's
+    /// `/always-approve`).
+    fn auto_approve_on_screen<'a>(&self, on: &'a Screen) -> Option<&'a str> {
+        acp::shown(&on.last(6), 3)?.strip_prefix(acp::AUTO)
+    }
+
     /// The host takes `/model <id>`.
     fn model_switch(&self) -> ModelSwitch {
         ModelSwitch::Typed

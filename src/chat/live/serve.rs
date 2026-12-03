@@ -135,6 +135,7 @@ impl Gerdr {
                 gist,
                 input,
                 questions,
+                choices,
                 plan,
                 tui_prompts,
             } => {
@@ -152,6 +153,7 @@ impl Gerdr {
                         gist,
                         input,
                         questions,
+                        choices,
                         plan,
                         tui_prompts,
                         since: std::time::Instant::now(),
