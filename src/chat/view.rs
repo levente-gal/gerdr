@@ -34,6 +34,7 @@ use super::{
     screen::{self, Effect, Screen},
     tail::Tail,
 };
+use crate::features::lower_first;
 use crate::{
     ChatRows, Gerdr, Pane, Workspace,
     agents::integrations::{ModelSwitch, PickedFor, caps},
@@ -213,7 +214,7 @@ fn choice_of(choices: &[Choice], reply: AskReply) -> Option<usize> {
 fn ask_footer(ask: &PendingAsk, open: bool, what: &str) -> Vec<(String, String)> {
     let choices = &ask.choices;
     let said = |reply: AskReply| match choice_of(choices, reply) {
-        Some(i) if !choices.is_empty() => chrome::choice_label(&choices[i].label).to_lowercase(),
+        Some(i) if !choices.is_empty() => lower_first(&chrome::choice_label(&choices[i].label)),
         _ => (chrome::ASK_BUTTONS.iter())
             .find(|(h, _)| *h == ChatHit::Answer(reply))
             .map_or("", |(_, label)| label)
@@ -229,7 +230,7 @@ fn ask_footer(ask: &PendingAsk, open: bool, what: &str) -> Vec<(String, String)>
     .collect();
     let order = chrome::choice_order(choices);
     let picks = (CHOICE_KEYS.iter().zip(order)).map(|(b, i)| {
-        let label = chrome::choice_label(&choices[i].label).to_lowercase();
+        let label = lower_first(&chrome::choice_label(&choices[i].label));
         (b.chord.to_owned(), label)
     });
     hints.extend(picks);
@@ -2819,8 +2820,8 @@ impl Gerdr {
             }
             (Act::AutoApprove(on), Ok(Done::Sent)) => {
                 return self.show_success(match on {
-                    true => "Auto-approve on: the agent runs every tool without asking".into(),
-                    false => "Auto-approve off: the agent asks before tools".into(),
+                    true => "Asked the agent to auto-approve every tool".into(),
+                    false => "Asked the agent to stop auto-approving tools".into(),
                 });
             }
             (_, Ok(Done::WriteIt)) => {
@@ -3560,6 +3561,7 @@ impl Gerdr {
                     model,
                     effort,
                     auto_approve: chat.auto_approve.clone(),
+                    zoomed: tab.zoomed() == Some(id),
                     context,
                     context_over: over,
                     compact,
@@ -5044,7 +5046,7 @@ mod tests {
             footer[1],
             (
                 "Ctrl+Shift+Enter".into(),
-                "no, and tell grok what to do…".into()
+                "no, and tell Grok what to do…".into()
             )
         );
         assert_eq!(footer[3].0, "Alt+Shift+1");
