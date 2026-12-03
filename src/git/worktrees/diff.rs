@@ -1442,10 +1442,12 @@ impl WorktreeDiff {
         let page: &[(&str, &str)] = match preview {
             true => &[
                 (
-                    "Up / Down, Home / End",
-                    "in Preview, scroll the page, to its top or end",
+                    "Up / Down, j / k",
+                    "in Preview, the next or last block or comment (V selects on)",
                 ),
+                ("Home / End", "in Preview, the page's top or end"),
                 ("Space / Shift+Space", "in Preview, a page down, up"),
+                ("Ctrl+D / Ctrl+U", "in Preview, half a page down, up"),
             ],
             false => &[],
         };
@@ -4010,9 +4012,12 @@ pub(crate) mod tests {
             (wd.help_lines().iter()).any(|(_, what, _)| what == "in Preview, a page down, up")
         };
         let mut wd = doc();
+        if let Some(d) = wd.doc_mut() {
+            d.file = DocFile::PlanChanges;
+        }
         assert!(!scrolls(&wd));
         if let Some(d) = wd.doc_mut() {
-            d.file = DocFile::Research(1);
+            d.file = DocFile::Stage(crate::feature::Stage::Plan);
         }
         assert!(scrolls(&wd));
     }

@@ -445,6 +445,7 @@ fn note(path: &str, text: &str) -> Comment {
             ..crate::git::repos::review::Quoted::default()
         }],
         text: text.into(),
+        made_in: Default::default(),
         flag: None,
     }
 }

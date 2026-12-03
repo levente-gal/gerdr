@@ -2,7 +2,8 @@
 //! the place the tab's flat panel leaves it (`ReposLayout::page`): its
 //! blocks laid out by `doc_layout` in a column, scrolled; a bar left of the
 //! block its review's caret is in, and a dot further left of each block
-//! with comments.
+//! with comments. The review's comment cards go under the block they are
+//! on (`PageCard`), the blocks after them moved down by as much (`Room`).
 
 use std::{ops::Range, sync::Arc};
 
@@ -13,7 +14,7 @@ use smithay::{
 
 use super::doc_layout::{self, DocPiece};
 use super::features::body_line;
-use super::{Canvas, Painter, Palette, Rect, physical};
+use super::{Canvas, DetailRow, Painter, Palette, Rect, RowMark, physical};
 use crate::text::markdown::DocBlock;
 
 /// The widest the page's column goes, as the agent chat's.
@@ -27,6 +28,18 @@ const CARET_BAR: i32 = 3;
 const CARET_GAP: i32 = 10;
 const SAID_DOT: i32 = 6;
 const SAID_GAP: i32 = 22;
+/// The room above and below a comment card on the page.
+const CARD_GAP: i32 = 6;
+
+/// A comment's card on a file's page, as its review draws it: the rows of
+/// its heading and its text, or of the comment being written.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PageCard {
+    /// The block it goes under, by index; none: in the group at the page's
+    /// top (comments on the whole file, or on lines no longer in it).
+    pub block: Option<usize>,
+    pub rows: Vec<(DetailRow, RowMark)>,
+}
 
 /// What a file's page shows.
 #[derive(Clone, Debug)]
@@ -43,6 +56,10 @@ pub struct DocPageView {
     /// their index in `blocks`.
     pub caret: Option<usize>,
     pub said: Vec<usize>,
+    /// The review's comment cards, in the order its rows have them.
+    pub cards: Vec<PageCard>,
+    /// How high a card's row is: the review's.
+    pub row_h: i32,
 }
 
 impl PartialEq for DocPageView {
@@ -52,6 +69,61 @@ impl PartialEq for DocPageView {
             && self.top == other.top
             && self.caret == other.caret
             && self.said == other.said
+            && self.cards == other.cards
+            && self.row_h == other.row_h
+    }
+}
+
+/// How far the page's cards move what is laid out below them: from each
+/// place down the column as laid out with no cards, by how much, and
+/// where each card goes.
+struct Room {
+    /// `(from, by)`, `from` going down.
+    moved: Vec<(i32, i32)>,
+    /// Each card's top, in the order of `PageCard`s.
+    tops: Vec<i32>,
+    /// All the cards' room.
+    total: i32,
+}
+
+impl Room {
+    fn of(cards: &[PageCard], row_h: i32, spans: &[(i32, i32)]) -> Room {
+        let mut at: Vec<(i32, usize)> = (cards.iter().enumerate())
+            .filter_map(|(k, card)| {
+                let from = match card.block {
+                    None => 0,
+                    Some(b) => spans.get(b)?.1,
+                };
+                Some((from, k))
+            })
+            .collect();
+        // Stable: a block's cards stay in their order.
+        at.sort_by_key(|&(from, _)| from);
+        let mut room = Room {
+            moved: Vec::new(),
+            tops: vec![i32::MIN; cards.len()],
+            total: 0,
+        };
+        for (from, k) in at {
+            room.tops[k] = from + room.total + CARD_GAP;
+            room.total += cards[k].rows.len() as i32 * row_h + 2 * CARD_GAP;
+            room.moved.push((from, room.total));
+        }
+        room
+    }
+
+    /// How far what was laid out at `y` moves down.
+    fn by(&self, y: i32) -> i32 {
+        let after = self.moved.partition_point(|&(from, _)| from <= y);
+        after.checked_sub(1).map_or(0, |i| self.moved[i].1)
+    }
+
+    fn spans(&self, spans: &[(i32, i32)]) -> doc_layout::BlockSpans {
+        let moved = spans.iter().map(|&(top, bottom)| {
+            let by = self.by(top);
+            (top + by, bottom + by)
+        });
+        std::rc::Rc::new(moved.collect())
     }
 }
 
@@ -64,6 +136,8 @@ pub enum DocPageHit {
     Copy(String),
     /// The dot of the block with comments, by index.
     Said(usize),
+    /// A comment's card, by index into `DocPageView::cards`.
+    Card(usize),
     /// A block, by index, and how far down the page the place is.
     Block(usize, f64),
 }
@@ -74,14 +148,27 @@ pub enum DocPageHit {
 struct PageLaid {
     x: i32,
     laid: Result<doc_layout::Laid, doc_layout::Laid>,
+    /// Moving what `laid` has down for the cards: none till it is laid out.
+    room: Room,
+}
+
+/// How wide the column is on a page `w` wide.
+pub fn doc_column_w(w: i32) -> i32 {
+    (w - 2 * PAGE_PAD).clamp(1, PAGE_MAX_W)
 }
 
 fn laid(view: &DocPageView) -> PageLaid {
     let r = view.rect;
-    let w = (r.size.w - 2 * PAGE_PAD).clamp(1, PAGE_MAX_W);
+    let w = doc_column_w(r.size.w);
+    let laid = doc_layout::laid_later(&view.blocks, view.was.as_ref(), w);
+    let room = match &laid {
+        Ok(laid) => Room::of(&view.cards, view.row_h, &laid.spans),
+        Err(_) => Room::of(&[], 0, &[]),
+    };
     PageLaid {
         x: r.loc.x + (r.size.w - w) / 2,
-        laid: doc_layout::laid_later(&view.blocks, view.was.as_ref(), w),
+        laid,
+        room,
     }
 }
 
@@ -91,6 +178,8 @@ fn laid(view: &DocPageView) -> PageLaid {
 pub fn doc_page_spans(
     blocks: &Arc<Vec<DocBlock>>,
     rect: Rect,
+    cards: &[PageCard],
+    row_h: i32,
 ) -> Option<(f64, doc_layout::BlockSpans)> {
     let view = DocPageView {
         rect,
@@ -99,9 +188,39 @@ pub fn doc_page_spans(
         top: 0.0,
         caret: None,
         said: Vec::new(),
+        cards: cards.to_vec(),
+        row_h,
     };
-    let laid = laid(&view).laid.ok()?;
-    Some((f64::from(laid.h + 2 * PAGE_PAD), laid.spans))
+    let PageLaid { laid, room, .. } = laid(&view);
+    let laid = laid.ok()?;
+    let h = laid.h + room.total + 2 * PAGE_PAD;
+    Some((f64::from(h), room.spans(&laid.spans)))
+}
+
+/// Where each of `cards` is down a page `rect`, top and bottom, as
+/// `doc_page_spans` has its blocks: none till it is laid out.
+pub fn doc_card_spans(
+    blocks: &Arc<Vec<DocBlock>>,
+    rect: Rect,
+    cards: &[PageCard],
+    row_h: i32,
+) -> Option<Vec<(i32, i32)>> {
+    let view = DocPageView {
+        rect,
+        blocks: blocks.clone(),
+        was: None,
+        top: 0.0,
+        caret: None,
+        said: Vec::new(),
+        cards: cards.to_vec(),
+        row_h,
+    };
+    let PageLaid { laid, room, .. } = laid(&view);
+    laid.ok()?;
+    let spans = (room.tops.iter().zip(cards))
+        .map(|(&top, card)| (top, top + card.rows.len() as i32 * row_h))
+        .collect();
+    Some(spans)
 }
 
 /// How far down the page, from its content's top, output place `y` is.
@@ -114,17 +233,18 @@ pub fn doc_page_hit(view: &DocPageView, pos: Point<f64, Logical>) -> Option<DocP
     if !view.rect.to_f64().contains(pos) {
         return None;
     }
-    let PageLaid { x, laid } = laid(view);
+    let PageLaid { x, laid, room } = laid(view);
     // What shows till the file is laid out is another's: nothing to press.
     let laid = laid.ok()?;
     let y = page_y(view, pos.y);
     let at = Point::from(((pos.x - f64::from(x)) as i32, y.floor() as i32));
     for (rect, piece) in laid.pieces.iter() {
+        let rect = Rectangle::new((rect.loc.x, rect.loc.y + room.by(rect.loc.y)).into(), rect.size);
         if !rect.contains(at) {
             continue;
         }
         match piece {
-            DocPiece::CodeHead { text, .. } if doc_layout::copy_spot(*rect).contains(at) => {
+            DocPiece::CodeHead { text, .. } if doc_layout::copy_spot(rect).contains(at) => {
                 return Some(DocPageHit::Copy(text.clone()));
             }
             DocPiece::Text {
@@ -143,7 +263,12 @@ pub fn doc_page_hit(view: &DocPageView, pos: Point<f64, Logical>) -> Option<DocP
         }
     }
     let y_in = |&(top, bottom): &(i32, i32)| f64::from(top) <= y && y < f64::from(bottom);
-    let block = laid.spans.iter().position(y_in)?;
+    let card = (room.tops.iter().zip(&view.cards))
+        .position(|(&top, card)| y_in(&(top, top + card.rows.len() as i32 * view.row_h)));
+    if let Some(k) = card {
+        return Some(DocPageHit::Card(k));
+    }
+    let block = room.spans(&laid.spans).iter().position(y_in)?;
     let left = pos.x < f64::from(x);
     match left && view.said.contains(&block) {
         true => Some(DocPageHit::Said(block)),
@@ -162,7 +287,7 @@ impl Painter {
         let r = view.rect;
         let mut c = Canvas::new(physical(r.size, scale));
         c.fill(0, 0, c.w, c.h, p.elevated);
-        let PageLaid { x, laid } = laid(view);
+        let PageLaid { x, laid, room } = laid(view);
         // What shows till the file is laid out is another's: its blocks
         // aren't the ones the marks are on.
         let (laid, marks) = match laid {
@@ -174,17 +299,30 @@ impl Painter {
         let (cx, cy) = (x - r.loc.x, PAGE_PAD - view.top.round() as i32);
         let shown: Range<i32> = -cy..r.size.h - cy;
         for (rect, piece) in laid.pieces.iter() {
-            if rect.loc.y + rect.size.h < shown.start || rect.loc.y > shown.end {
+            let y = rect.loc.y + room.by(rect.loc.y);
+            if y + rect.size.h < shown.start || y > shown.end {
                 continue;
             }
-            let at = Rectangle::new((rect.loc.x + cx, rect.loc.y + cy).into(), rect.size);
+            let at = Rectangle::new((rect.loc.x + cx, y + cy).into(), rect.size);
             self.doc_piece(&mut c, at, piece, scale, p);
         }
+        let spans = room.spans(&laid.spans);
         let span = |b: usize| {
-            laid.spans
+            spans
                 .get(b)
                 .map(|&(top, bottom)| (top + cy, bottom - top))
         };
+        let w = r.size.w - 2 * (x - r.loc.x);
+        for (card, &top) in view.cards.iter().zip(&room.tops).filter(|_| marks) {
+            for (i, (row, mark)) in card.rows.iter().enumerate() {
+                let y = top + cy + i as i32 * view.row_h;
+                if y + view.row_h < 0 || y > r.size.h {
+                    continue;
+                }
+                let at = Rectangle::new((cx, y).into(), (w, view.row_h).into());
+                self.page_card_row(&mut c, row, *mark, at, scale, p);
+            }
+        }
         if let Some((top, h)) = view.caret.filter(|_| marks).and_then(span) {
             let bar = f64::from(cx - CARET_GAP - CARET_BAR);
             let (w, h) = (f64::from(CARET_BAR), f64::from(h));
@@ -222,13 +360,15 @@ mod tests {
             top: 0.0,
             caret: None,
             said: vec![1],
+            cards: Vec::new(),
+            row_h: 20,
         }
     }
 
     #[test]
     fn a_place_on_the_page_is_a_block_its_dot_or_a_link() {
         let v = view("# Head\n\nSee [the site](https://x.y) now.\n");
-        let (_, spans) = doc_page_spans(&v.blocks, v.rect).unwrap();
+        let (_, spans) = doc_page_spans(&v.blocks, v.rect, &v.cards, v.row_h).unwrap();
         let x = 100.0 + 32.0;
         let y = |b: usize, off: i32| f64::from(50 + PAGE_PAD + spans[b].0 + off);
         assert!(matches!(
@@ -249,9 +389,47 @@ mod tests {
     #[test]
     fn a_page_scrolled_down_finds_what_is_under_it_then() {
         let mut v = view("one\n\ntwo\n");
-        let (_, spans) = doc_page_spans(&v.blocks, v.rect).unwrap();
+        let (_, spans) = doc_page_spans(&v.blocks, v.rect, &v.cards, v.row_h).unwrap();
         v.top = f64::from(spans[1].0);
         let hit = doc_page_hit(&v, Point::from((300.0, f64::from(50 + PAGE_PAD + 2))));
         assert!(matches!(hit, Some(DocPageHit::Block(1, _))));
+    }
+
+    #[test]
+    fn a_card_under_a_block_moves_those_after_it_down_and_is_pressed_on() {
+        let mut v = view("one\n\ntwo\n");
+        v.said.clear();
+        let (h, spans) = doc_page_spans(&v.blocks, v.rect, &v.cards, v.row_h).unwrap();
+        let row = (DetailRow::Note("said".into()), RowMark::default());
+        v.cards = vec![PageCard {
+            block: Some(0),
+            rows: vec![row.clone(), row],
+        }];
+        let room = 2 * v.row_h + 2 * CARD_GAP;
+        let (h2, moved) = doc_page_spans(&v.blocks, v.rect, &v.cards, v.row_h).unwrap();
+        assert_eq!(h2, h + f64::from(room));
+        assert_eq!(moved[0], spans[0]);
+        assert_eq!(moved[1], (spans[1].0 + room, spans[1].1 + room));
+        let cards = doc_card_spans(&v.blocks, v.rect, &v.cards, v.row_h).unwrap();
+        assert_eq!(cards, [(spans[0].1 + CARD_GAP, spans[0].1 + CARD_GAP + 2 * v.row_h)]);
+        let y = f64::from(50 + PAGE_PAD + cards[0].0 + 2);
+        assert_eq!(doc_page_hit(&v, Point::from((300.0, y))), Some(DocPageHit::Card(0)));
+        let y = f64::from(50 + PAGE_PAD + moved[1].0 + 2);
+        assert!(matches!(
+            doc_page_hit(&v, Point::from((300.0, y))),
+            Some(DocPageHit::Block(1, _))
+        ));
+    }
+
+    #[test]
+    fn cards_on_no_block_go_first_and_move_every_block() {
+        let mut v = view("one\n");
+        let (_, spans) = doc_page_spans(&v.blocks, v.rect, &v.cards, v.row_h).unwrap();
+        v.cards = vec![PageCard {
+            block: None,
+            rows: vec![(DetailRow::Note("file".into()), RowMark::default())],
+        }];
+        let (_, moved) = doc_page_spans(&v.blocks, v.rect, &v.cards, v.row_h).unwrap();
+        assert_eq!(moved[0].0, spans[0].0 + v.row_h + 2 * CARD_GAP);
     }
 }

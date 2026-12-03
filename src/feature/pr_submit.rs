@@ -425,6 +425,7 @@ mod tests {
             path: path.into(),
             lines,
             text: "Rename this".into(),
+            made_in: Default::default(),
             flag: None,
         };
         let own = review::Review {

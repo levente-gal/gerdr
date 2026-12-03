@@ -212,6 +212,7 @@ pub fn suggestion_comments(
             path: name.to_owned(),
             lines: on.map(Quoted::of).into_iter().collect(),
             text: suggestion_text(s, on.is_some()),
+            made_in: Default::default(),
             flag: Some(flag.clone()),
         };
         let note = (!s.note.is_empty() && s.source != Source::You).then(|| Comment {

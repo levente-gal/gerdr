@@ -850,6 +850,7 @@ pub fn finding_comment(f: &Finding, root: PathBuf, file: Option<&FileDiff>) -> C
         path: f.file.clone(),
         lines: on.map(Quoted::of).into_iter().collect(),
         text,
+        made_in: Default::default(),
         flag: Some(Flag {
             id: f.id.clone(),
             severity: f.severity,
@@ -876,6 +877,7 @@ fn finding_note(f: &Finding, comment: &Comment) -> Option<Comment> {
         path: comment.path.clone(),
         lines: comment.lines.clone(),
         text: f.note.clone(),
+        made_in: Default::default(),
         flag: Some(Flag {
             id: f.id.clone(),
             severity: f.severity,
@@ -1900,6 +1902,7 @@ impl Gerdr {
             path: String::new(),
             lines: Vec::new(),
             text: text.trim().to_owned(),
+            made_in: Default::default(),
             flag: None,
         };
         let env = self.worktree_env();
@@ -2248,6 +2251,7 @@ mod tests {
                 text: "one".into(),
             }],
             text: "Why?".into(),
+            made_in: Default::default(),
             flag: None,
         };
         assert_eq!(lines(fe.shown_files(&fe.repos[0], &[comment])), 3);

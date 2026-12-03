@@ -4185,6 +4185,41 @@ impl Painter {
         self.row_chips(c, look, &rects, scale, p);
     }
 
+    /// Row `row` of a comment's card on a file's page, the card's edges
+    /// on `rect`'s (`doc_page`): as the review draws it, with no buttons.
+    pub(super) fn page_card_row(
+        &self,
+        c: &mut Canvas,
+        row: &DetailRow,
+        mark: RowMark,
+        rect: Rect,
+        scale: f64,
+        p: &Palette,
+    ) {
+        let look = DetailLook {
+            row: row.clone(),
+            mark,
+            buttons: Vec::new(),
+            hover: None,
+            focused: true,
+            found: Vec::new(),
+            chosen: None,
+            caret: None,
+            word: None,
+            gutter: 0,
+            plain: true,
+            skipped: false,
+        };
+        // The review insets its cards: out by as much, they line up with
+        // the page's text.
+        let rect = Rectangle::new(
+            (rect.loc.x - DIFF_INSET, rect.loc.y).into(),
+            (rect.size.w + 2 * DIFF_INSET, rect.size.h).into(),
+        );
+        let (x0, x1) = phys(rect, scale);
+        self.detail_row(c, &look, rect, (x0 as i32, x1 as i32), scale, p);
+    }
+
     /// A detail row across a pane `size` big, in a buffer of its own.
     fn detail_row_buffer(
         &self,

@@ -439,6 +439,9 @@ pub enum Place<'a> {
 pub struct DiffView {
     /// Where it stands, in rows.
     pub(crate) scroll: Scroll,
+    /// The pane of a file's tab a comment written now is written in
+    /// (`Comment::made_in`), as its host says.
+    pub(crate) made_in: review::MadeIn,
     /// Each checkout's diff read, by root: what it was read from (a read
     /// seeing the same reads no diff), and its files.
     pub(crate) diffs: HashMap<PathBuf, (Option<Seen>, Vec<FileDiff>)>,
@@ -553,6 +556,10 @@ impl Editing {
             && self.dismiss == other.dismiss
     }
 }
+
+/// A comment card's rows for a file's page (`DiffView::page_cards`): the
+/// line it comes after, the row it starts on, its rows drawn.
+pub(crate) type PageCardRows = (Option<usize>, usize, Vec<(DetailRow, RowMark)>);
 
 /// A diff row by who it is, to find it again as the rows change.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1677,6 +1684,71 @@ impl DiffView {
         lines
     }
 
+    /// Its comment cards for a file's page: each run of a card's rows (its
+    /// heading, its text, the comment being written), drawn as the review
+    /// draws them and marked as it marks them, with the number of the line
+    /// they come after and the row they start on. None for those above or after every line: on the
+    /// whole file, or on lines no longer in it.
+    pub(crate) fn page_cards(&self, ctx: &Ctx) -> Vec<PageCardRows> {
+        let mut cards: Vec<PageCardRows> = Vec::new();
+        let mut line = None;
+        let mut open = false;
+        for (r, &row) in self.rows.iter().enumerate() {
+            let on = match row {
+                DiffRow::CommentHead { .. }
+                | DiffRow::Comment { .. }
+                | DiffRow::Editor { .. }
+                | DiffRow::EditorHint { .. } => true,
+                // Their group's heading: off any line.
+                DiffRow::General | DiffRow::Outdated(_) => {
+                    line = None;
+                    true
+                }
+                _ => {
+                    if let Some(n) = self.kept_line(row) {
+                        line = Some(n);
+                    }
+                    false
+                }
+            };
+            if !on {
+                open = false;
+                continue;
+            }
+            let drawn = (self.diff_row_view(r, false, ctx), self.row_mark(r));
+            match (open, cards.last_mut()) {
+                (true, Some((_, _, rows))) => rows.push(drawn),
+                _ => cards.push((line, r, vec![drawn])),
+            }
+            open = true;
+        }
+        cards
+    }
+
+    /// The rows of its comments' headings.
+    pub(crate) fn comment_heads(&self) -> Vec<usize> {
+        (self.rows.iter().enumerate())
+            .filter(|(_, row)| matches!(row, DiffRow::CommentHead { .. }))
+            .map(|(r, _)| r)
+            .collect()
+    }
+
+    /// The row the cursor is on.
+    pub(crate) fn cursor_row(&self) -> Option<usize> {
+        self.cursor.as_ref().map(|c| c.row)
+    }
+
+    /// The rows the cursor's range reaches, first and last.
+    pub(crate) fn cursor_range(&self) -> Option<(usize, usize)> {
+        let c = self.cursor.as_ref()?;
+        Some((c.row.min(c.from), c.row.max(c.from)))
+    }
+
+    /// Whether lines are being selected (vim's `V`).
+    pub(crate) fn selecting_lines(&self) -> bool {
+        matches!(self.visual, Some(vim::Visual::Lines))
+    }
+
     /// Put the caret on char `col` of diff row `row`, the diff scrolled
     /// to show it and its file selected in the tree.
     pub(crate) fn caret_to(&mut self, row: usize, col: usize, ctx: &Ctx) {
@@ -2180,6 +2252,7 @@ impl DiffView {
                     path: editing.path,
                     lines: editing.lines,
                     text,
+                    made_in: self.made_in,
                     flag: None,
                 };
                 self.review.comments.insert(at, comment);
@@ -4560,6 +4633,7 @@ mod tests {
                 })
                 .collect(),
             text: text.into(),
+            made_in: Default::default(),
             flag,
         }
     }
@@ -4623,6 +4697,45 @@ mod tests {
             .position(|r| matches!(r, DiffRow::CommentHead { c: x, .. } if *x == c))
             .unwrap_or_else(|| panic!("comment {c} not shown"));
         diff.rows[head - 1]
+    }
+
+    #[test]
+    fn a_page_gets_each_card_with_the_line_it_comes_after() {
+        let changes = changes();
+        let diff = view(
+            vec![
+                comment(Some((LineKind::Context, 3, "d")), "on d", None),
+                comment(None, "on the file", None),
+            ],
+            &changes,
+        );
+        let sections = sections(&changes);
+        let cards = diff.page_cards(&ctx(&sections));
+        let on: Vec<Option<usize>> = cards.iter().map(|(line, ..)| *line).collect();
+        assert!(on.contains(&Some(3)), "{on:?}");
+        // The whole file's is on no line.
+        assert!(on.contains(&None), "{on:?}");
+        for (_, row, rows) in &cards {
+            assert!(!rows.is_empty());
+            assert!(!matches!(diff.rows[*row], DiffRow::Line(..)));
+        }
+        assert_eq!(diff.comment_heads().len(), 2);
+    }
+
+    #[test]
+    fn a_comment_written_on_the_page_says_so() {
+        let changes = changes();
+        let sections = sections(&changes);
+        let ctx = ctx(&sections);
+        let mut diff = view(Vec::new(), &changes);
+        diff.made_in = review::MadeIn::Preview;
+        let row = diff.row_of_line(3).unwrap();
+        diff.caret_to(row, 0, &ctx);
+        diff.comment_here(&ctx);
+        diff.editing.as_mut().unwrap().field = TextField::multiline("why d");
+        diff.submit_comment(&ctx);
+        let made: Vec<_> = diff.review.comments.iter().map(|c| c.made_in).collect();
+        assert_eq!(made, [review::MadeIn::Preview]);
     }
 
     #[test]

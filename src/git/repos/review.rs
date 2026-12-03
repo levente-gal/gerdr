@@ -57,10 +57,31 @@ pub struct Comment {
     pub lines: Vec<Quoted>,
     /// What it says; lines broken with `\n`.
     pub text: String,
+    /// Which of a file's tab's panes it was written in: in Split, each pane
+    /// shows its own comments whole and the other's as a dim dot.
+    #[serde(default, skip_serializing_if = "MadeIn::is_source")]
+    pub made_in: MadeIn,
     /// An AI review finding shown as a comment (see `feature_diff`): not
     /// the user's, never saved or copied, decided with its own keys.
     #[serde(skip)]
     pub flag: Option<Flag>,
+}
+
+/// The pane of a file's tab a comment was written in (`Comment::made_in`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum MadeIn {
+    /// The review of its text, or anywhere but a file's tab.
+    #[default]
+    Source,
+    /// The file's rendered page.
+    Preview,
+}
+
+impl MadeIn {
+    pub fn is_source(&self) -> bool {
+        *self == MadeIn::Source
+    }
 }
 
 /// What makes a comment an AI review finding (`Comment::flag`).
@@ -596,6 +617,21 @@ mod numbered_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_comment_saved_before_made_in_reads_as_written_in_the_source() {
+        let old = r#"{"root":"/r","path":"a.md","lines":[],"text":"why"}"#;
+        let c: Comment = serde_json::from_str(old).unwrap();
+        assert_eq!(c.made_in, MadeIn::Source);
+        // Written in the source, it saves as before: no new field.
+        assert_eq!(serde_json::to_string(&c).unwrap(), old);
+        let page = Comment {
+            made_in: MadeIn::Preview,
+            ..c
+        };
+        let back: Comment = serde_json::from_str(&serde_json::to_string(&page).unwrap()).unwrap();
+        assert_eq!(back.made_in, MadeIn::Preview);
+    }
     use crate::git::diff::{Hunk, Line};
 
     fn line(kind: LineKind, number: usize, text: &str) -> Line {
@@ -629,6 +665,7 @@ mod tests {
             path: "src/a.rs".into(),
             lines: lines.iter().map(Quoted::of).collect(),
             text: text.into(),
+            made_in: Default::default(),
             flag: None,
         }
     }

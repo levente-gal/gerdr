@@ -537,7 +537,7 @@ pub(super) fn doc_tab_buffer(
 /// A file's page in its tab (`DocPageView`): across a 1180 wide tab with
 /// the caret's bar and a comment's dot, and beside its review in Split,
 /// scrolled.
-pub(super) fn doc_pages() -> [(&'static str, crate::chrome::DocPageView); 2] {
+pub(super) fn doc_pages() -> [(&'static str, crate::chrome::DocPageView); 3] {
     let md = "# Log in with a password\n\nPeople sign in with an **email** and a password, and stay \
               signed in. See [the plan](plan.md#L3).\n\n- [x] A wrong password says so\n- [ ] Five \
               tries wait a minute\n\n```rust\nfn wait() -> Duration {\n    MINUTE\n}\n```\n\n> [!NOTE]\n> \
@@ -550,10 +550,69 @@ pub(super) fn doc_pages() -> [(&'static str, crate::chrome::DocPageView); 2] {
         top,
         caret: Some(1),
         said: vec![1, 3],
+        cards: Vec::new(),
+        row_h: 20,
+    };
+    use crate::chrome::{DetailRow, PageCard, RowMark};
+    let plain = RowMark::default();
+    let head = |place: &str| DetailRow::CommentHead {
+        who: "Your comment",
+        finding: None,
+        place: place.into(),
+        within: None,
+    };
+    let said = |text: &str, last: bool| DetailRow::Comment {
+        text: text.into(),
+        first: false,
+        last,
+        tone: None,
+        within: None,
+    };
+    let cards = vec![
+        PageCard {
+            block: None,
+            rows: vec![
+                (head("comment 1 of 3"), plain),
+                (said("Say who can reset a password.", true), plain),
+            ],
+        },
+        PageCard {
+            block: Some(1),
+            rows: vec![
+                (head("comment 2 of 3"), RowMark { selected: true, ..plain }),
+                (said("Stay signed in for how long?", false), plain),
+                (said("A day, or until the browser closes?", true), plain),
+            ],
+        },
+        PageCard {
+            block: Some(3),
+            rows: vec![
+                (
+                    DetailRow::Editor {
+                        text: "Why a minute".into(),
+                        caret: Some(12),
+                        selection: 0..0,
+                        first: true,
+                        last: true,
+                        within: None,
+                    },
+                    plain,
+                ),
+                (DetailRow::Note("Enter saves · Esc keeps a draft".into()), plain),
+            ],
+        },
+    ];
+    let with_cards = crate::chrome::DocPageView {
+        caret: None,
+        said: Vec::new(),
+        cards,
+        row_h: crate::chrome::repos_detail_line(crate::chrome::Density::Comfortable),
+        ..page(1180, 0.0)
     };
     [
         ("doc_page_1180", page(1180, 0.0)),
         ("doc_page_split", page(560, 60.0)),
+        ("doc_page_cards", with_cards),
     ]
 }
 

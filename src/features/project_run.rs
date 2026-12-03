@@ -784,7 +784,7 @@ impl Gerdr {
         self.close_panels_for_tab();
         let t = open.unwrap_or_else(|| {
             let doc = crate::features::stages::doc_review::proposal_doc(&run);
-            let mode = crate::features::doc_tab::DocMode::opens_on(file, self.doc_wide());
+            let mode = crate::features::doc_tab::DocMode::default_for(file);
             self.insert_doc_tab(w, doc, text, mode)
         });
         self.switch_workspace(w);

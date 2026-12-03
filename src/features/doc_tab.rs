@@ -1,8 +1,7 @@
 //! A feature stage's file in a tab of its own: flat across the tab, not a
-//! popup. The tab (`TabKind::Review`) shows its review, or that and the file
-//! rendered side by side; Verify's evidence, only read, the file rendered
-//! too on its own (`DocMode::choices`). A stage's own page shows its file to
-//! read, so its tab is for working on it. The switch in the header and
+//! popup. The tab (`TabKind::Review`) shows the file rendered, its review,
+//! or the two side by side (`DocMode::choices`); it opens on the page, where
+//! the file is read and commented on as drawn. The switch in the header and
 //! Ctrl+Shift+V move between them. It is the same review as ever
 //! (`WorktreeDiff`, painted by the repositories panel's own `ReposLayers`),
 //! and the file's page (`doc_page`) is painted by gerdr where the flat panel
@@ -34,12 +33,13 @@ use crate::{
     chat::plan_review,
     chrome::{
         self, DOCK_MIN_WIDTH, DOCK_SHARE_MAX, DOCK_SHARE_MIN, DetailView, DocPageHit, DocPageView,
-        ModeSwitch, Rect, ReposButton, ReposView,
+        ModeSwitch, PageCard, Rect, ReposView,
     },
     features::stages::doc_review::{self, DocFile, Failed},
-    git::repos::review::{self, Review},
+    git::repos::review::{self, MadeIn, Review},
     git::worktrees::diff::{ChatPlanOf, DRAFT_OPEN, DocOf, Env, Shown, WorktreeDiff},
     text::doc_page::{self, DocPage},
+    text::markdown::DocBlock,
     ui::scroll::Motion,
     ui::tooltip::Tooltip,
 };
@@ -79,15 +79,14 @@ impl DocMode {
         }
     }
 
-    /// What `file`'s tab can show, in the order the switch shows them. A
-    /// stage's file is read on its page, so its tab has no Preview; the
-    /// evidence and the fix plan have no page but this, so theirs have all.
+    /// What `file`'s tab can show, in the order the switch shows them: a
+    /// file the user reads or comments on has all, a list of changes only
+    /// its review.
     pub fn choices(file: DocFile) -> &'static [DocMode] {
         match file {
-            // A chat's plan reads as a card in its chat: Split shows its
-            // page beside its comments.
-            DocFile::Stage(_) | DocFile::ChatPlan(_) => &[DocMode::Review, DocMode::Split],
-            DocFile::Evidence
+            DocFile::Stage(_)
+            | DocFile::ChatPlan(_)
+            | DocFile::Evidence
             | DocFile::Decisions
             | DocFile::BuildLog
             | DocFile::Research(_)
@@ -112,8 +111,8 @@ impl DocMode {
         at.map_or(round[0], |at| round[(at + 1) % round.len()])
     }
 
-    /// What a file's tab opens on when nothing asked for more: a stage's
-    /// file is reviewed, the evidence is read.
+    /// What a new tab of `file` opens on: its page, read and commented on
+    /// as it is drawn; a list of changes, its review.
     pub fn default_for(file: DocFile) -> DocMode {
         match file {
             DocFile::Stage(_)
@@ -121,8 +120,8 @@ impl DocMode {
             | DocFile::ConflictPlan(_)
             | DocFile::Retro
             | DocFile::Proposal(_)
-            | DocFile::ChatPlan(_) => DocMode::Review,
-            DocFile::Evidence
+            | DocFile::ChatPlan(_)
+            | DocFile::Evidence
             | DocFile::Decisions
             | DocFile::BuildLog
             | DocFile::Research(_)
@@ -130,25 +129,6 @@ impl DocMode {
             DocFile::PlanChanges | DocFile::DraftChanges(..) | DocFile::Suggestions => {
                 DocMode::Review
             }
-        }
-    }
-
-    /// What a new tab of `file` opens on, on an output `wide` enough for
-    /// Split or not: a stage's file or a plan beside its page, so it is read
-    /// as it is reviewed. Too narrow, no page starts unseen.
-    pub fn opens_on(file: DocFile, wide: bool) -> DocMode {
-        match file {
-            DocFile::Stage(_)
-            | DocFile::FixPlan
-            | DocFile::ConflictPlan(_)
-            | DocFile::Retro
-            | DocFile::Proposal(_)
-            | DocFile::ChatPlan(_)
-                if wide =>
-            {
-                DocMode::Split
-            }
-            _ => Self::default_for(file),
         }
     }
 
@@ -184,6 +164,13 @@ pub struct ReviewTab {
     pub closing: bool,
     /// The line of the file to show first, once its page is laid out.
     pub goto: Option<f64>,
+    /// Its review's comment cards on the page, as they were last drawn:
+    /// none in Review.
+    cards: Vec<PageCard>,
+    /// How high a card's row is.
+    row_h: i32,
+    /// The diff row each card starts on.
+    card_rows: Vec<usize>,
 }
 
 impl ReviewTab {
@@ -196,7 +183,46 @@ impl ReviewTab {
             caret: None,
             closing: false,
             goto: None,
+            cards: Vec::new(),
+            row_h: 0,
+            card_rows: Vec::new(),
         }
+    }
+
+    /// How high its page is, and where each block is down it, with the
+    /// cards' room: none till it is laid out.
+    fn spans(&self, rect: Rect) -> Option<(f64, std::rc::Rc<Vec<(i32, i32)>>)> {
+        chrome::doc_page_spans(&self.doc.blocks, rect, &self.cards, self.row_h)
+    }
+
+    /// The diff rows Up and Down go between on its page, first and last:
+    /// each block's lines, each line of a code block or table on its own,
+    /// and each comment's heading.
+    fn page_stops(&self) -> Vec<(usize, usize)> {
+        let diff = &self.wd.diff;
+        let blocks = &self.doc.blocks;
+        let lines = (self.doc.lines.iter().enumerate()).flat_map(|(b, &(first, last))| {
+            let each = matches!(
+                blocks.get(b),
+                Some(DocBlock::Code { .. } | DocBlock::Table { .. })
+            );
+            match each {
+                true => (first..=last).map(|n| (n, n)).collect(),
+                false => vec![(first, last)],
+            }
+        });
+        let mut stops: Vec<(usize, usize)> = lines
+            .filter_map(|(first, last)| {
+                let a = diff.row_of_line(first)?;
+                // Its last line that is a row, else its first.
+                let b = (first..=last).rev().find_map(|n| diff.row_of_line(n));
+                Some((a, b.unwrap_or(a).max(a)))
+            })
+            .chain(diff.comment_heads().into_iter().map(|r| (r, r)))
+            .collect();
+        stops.sort_unstable();
+        stops.dedup();
+        stops
     }
 }
 
@@ -213,8 +239,8 @@ impl std::fmt::Debug for ReviewTab {
 /// what acts on the file), or nothing.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum PageKey {
-    /// By as many lines (`LINE_STEP`), down positive.
-    Lines(f64),
+    /// The caret to the next block or card, down positive.
+    Step(i32),
     /// By as many pages.
     Pages(f64),
     /// To its top, or (`true`) its end.
@@ -223,25 +249,30 @@ pub enum PageKey {
     Nothing,
 }
 
-/// What `sym` does in Preview: the keys a browser's page scrolls by, and
-/// what acts on the file.
+/// What `sym` does in Preview: the caret goes block by block, the page
+/// scrolls by the keys a browser's does, and the rest act on the file as in
+/// its review, but for its search, which has no place on the page.
 pub fn page_key(mods: &ModifiersState, sym: Keysym) -> PageKey {
     let shift = mods.shift;
     let plain = !mods.ctrl && !mods.alt && !mods.logo;
-    let ctrl = mods.ctrl && !mods.alt && !mods.logo;
     match sym {
-        Keysym::Escape | Keysym::F1 if plain && !shift => PageKey::Review,
-        Keysym::v | Keysym::V if ctrl && shift => PageKey::Review,
-        Keysym::Return | Keysym::KP_Enter if ctrl => PageKey::Review,
-        _ if !plain => PageKey::Nothing,
-        Keysym::Up | Keysym::KP_Up => PageKey::Lines(-1.0),
-        Keysym::Down | Keysym::KP_Down => PageKey::Lines(1.0),
+        _ if !plain => match (mods.ctrl, sym) {
+            (true, Keysym::f | Keysym::F) => PageKey::Nothing,
+            (true, Keysym::d) if !shift => PageKey::Pages(0.5),
+            (true, Keysym::u) if !shift => PageKey::Pages(-0.5),
+            _ => PageKey::Review,
+        },
+        Keysym::Up | Keysym::KP_Up | Keysym::k if !shift => PageKey::Step(-1),
+        Keysym::Down | Keysym::KP_Down | Keysym::j if !shift => PageKey::Step(1),
         Keysym::Page_Up | Keysym::KP_Page_Up => PageKey::Pages(-1.0),
         Keysym::Page_Down | Keysym::KP_Page_Down => PageKey::Pages(1.0),
         Keysym::space => PageKey::Pages(if shift { -1.0 } else { 1.0 }),
         Keysym::Home | Keysym::KP_Home => PageKey::End(false),
         Keysym::End | Keysym::KP_End => PageKey::End(true),
-        _ => PageKey::Nothing,
+        Keysym::slash | Keysym::n | Keysym::N | Keysym::Tab | Keysym::ISO_Left_Tab => {
+            PageKey::Nothing
+        }
+        _ => PageKey::Review,
     }
 }
 
@@ -325,10 +356,21 @@ impl Gerdr {
             DocMode::Preview => 1.0,
             _ => detail_share(mode, self.doc_wide(), self.doc_share),
         };
-        let (left, ..) = chrome::split_rects(area, share);
+        let (left, _, right) = chrome::split_rects(area, share);
+        // Its comments show on the page too: they wrap to fit its column.
+        let page = match mode {
+            DocMode::Preview => area,
+            _ => right,
+        };
+        let column = Rect::new(page.loc, (chrome::doc_column_w(page.size.w), page.size.h).into());
+        let cols = match mode {
+            DocMode::Review => chrome::diff_only_cols(left),
+            DocMode::Preview => chrome::diff_only_cols(column),
+            DocMode::Split => chrome::diff_only_cols(left).min(chrome::diff_only_cols(column)),
+        };
         Env {
             page: chrome::diff_only_page(area, self.settings.density),
-            cols: chrome::diff_only_cols(left),
+            cols,
             density: self.settings.density,
             sheet_rows: chrome::repos_sheet_rows(area, true),
             tree_page: chrome::diff_tree_page(area, self.settings.density),
@@ -349,8 +391,6 @@ impl Gerdr {
         view.modes = mode_switch(file, tab.mode, wide);
         if tab.mode == DocMode::Preview {
             view.detail = DetailView::default();
-            (view.hints)
-                .retain(|h| !matches!(h.button, ReposButton::Comment | ReposButton::CopyLines));
         }
         Some(view)
     }
@@ -378,8 +418,13 @@ impl Gerdr {
         self.doc_stand();
         let workspace = self.active_workspace;
         let env = self.doc_env(self.review_tab()?.mode);
+        let row_h = chrome::repos_detail_line(self.settings.density);
         let review = self.review_tab_mut()?;
         review.wd.workspace = workspace;
+        review.wd.diff.made_in = match review.mode {
+            DocMode::Preview => MadeIn::Preview,
+            _ => MadeIn::Source,
+        };
         // Its lines wrap at the width it shows in, as the gap is dragged too.
         review.wd.with_diff(env, |diff, ctx| diff.rewrap(ctx));
         let view = self.doc_tab_view()?;
@@ -390,11 +435,26 @@ impl Gerdr {
         let text = doc.text.as_deref().ok_or("The file can't be read");
         let dir = doc.path.parent().map(Path::to_path_buf);
         review.doc.set_text(text, dir.as_deref());
+        // In Split its review shows them.
+        let cards = match review.mode {
+            DocMode::Preview => review.wd.with_diff(env, |diff, ctx| diff.page_cards(ctx)),
+            _ => Vec::new(),
+        };
+        let lines = review.doc.lines.clone();
+        review.card_rows = cards.iter().map(|(_, row, _)| *row).collect();
+        review.cards = (cards.into_iter())
+            .map(|(line, _, rows)| PageCard {
+                block: line.and_then(|line| doc_page::pick_block(&lines, line)),
+                rows,
+            })
+            .collect();
+        review.row_h = row_h;
         self.sync_doc_scroll(env);
         Some(view)
     }
 
-    /// Show `mode` in the shown file's tab: a draft comment stays on show.
+    /// Show `mode` in the shown file's tab: not while a comment is being
+    /// written, so its draft never moves between panes.
     pub(crate) fn set_doc_mode(&mut self, mode: DocMode) {
         let Some(review) = self.review_tab() else {
             return;
@@ -402,7 +462,7 @@ impl Gerdr {
         if review.mode == mode {
             return;
         }
-        if mode == DocMode::Preview && review.wd.diff.editing.is_some() {
+        if review.wd.diff.editing.is_some() {
             return self.show_warning(DRAFT_OPEN.into());
         }
         if let Some(review) = self.review_tab_mut() {
@@ -457,7 +517,7 @@ impl Gerdr {
     }
 
     /// Show `file` of feature `slug` in its tab: one already open as it
-    /// stands, a new one as `DocMode::opens_on` it.
+    /// stands, a new one as `DocMode::default_for` it.
     pub fn open_doc_tab(&mut self, project: &str, slug: &str, file: DocFile) {
         self.open_doc_tab_at(project, slug, file, None);
     }
@@ -471,7 +531,7 @@ impl Gerdr {
         self.close_panels_for_tab();
         self.in_feature_workspace(project, slug, |gerdr, w| {
             let t = gerdr.doc_tab_in(w, file).unwrap_or_else(|| {
-                let shown = DocMode::opens_on(file, gerdr.doc_wide());
+                let shown = DocMode::default_for(file);
                 gerdr.insert_doc_tab(w, doc, text, shown)
             });
             gerdr.switch_workspace(w);
@@ -510,7 +570,7 @@ impl Gerdr {
             };
             let project = self.project.clone().unwrap_or_default();
             let doc = doc_review::chat_plan_doc(&project, key, chat, &text, &dir);
-            self.insert_doc_tab(w, doc, text, DocMode::opens_on(file, self.doc_wide()))
+            self.insert_doc_tab(w, doc, text, DocMode::default_for(file))
         });
         self.switch_workspace(w);
         self.switch_tab(t);
@@ -741,7 +801,13 @@ impl Gerdr {
             was: tab.doc.was.clone(),
             top: tab.doc.top(),
             caret,
-            said: said.into_iter().map(|(b, _)| b).collect(),
+            // Its cards show what they say.
+            said: match tab.mode {
+                DocMode::Preview => Vec::new(),
+                _ => said.into_iter().map(|(b, _)| b).collect(),
+            },
+            cards: tab.cards.clone(),
+            row_h: tab.row_h,
         })
     }
 
@@ -760,7 +826,7 @@ impl Gerdr {
             return;
         };
         // Not laid out yet, they stand together once it is.
-        let Some((h, spans)) = chrome::doc_page_spans(&tab.doc.blocks, rect) else {
+        let Some((h, spans)) = tab.spans(rect) else {
             return;
         };
         let b = doc_page::bounds(h, f64::from(rect.size.h));
@@ -796,11 +862,23 @@ impl Gerdr {
             (_, None) => (page_line(&tab.doc), 1.0),
         };
         tab.doc.stood = Some((page, review));
-        let caret = page_marks(tab).0;
+        // On a card, the caret is the card's: past the blocks.
+        let card = (tab.wd.diff.cursor_row())
+            .and_then(|row| tab.card_rows.iter().rposition(|&r| r <= row))
+            .filter(|_| page_marks(tab).0.is_none());
+        let caret = match card {
+            Some(k) => Some(spans.len() + k),
+            None => page_marks(tab).0,
+        };
         if std::mem::replace(&mut tab.caret, caret) == caret {
             return;
         }
-        let Some(&(top, bottom)) = caret.and_then(|c| spans.get(c)) else {
+        let span = match card {
+            Some(k) => chrome::doc_card_spans(&tab.doc.blocks, rect, &tab.cards, tab.row_h)
+                .and_then(|cards| cards.get(k).copied()),
+            None => caret.and_then(|c| spans.get(c).copied()),
+        };
+        let Some((top, bottom)) = span else {
             return;
         };
         // The page's content starts this far down it.
@@ -827,7 +905,7 @@ impl Gerdr {
             return false;
         };
         // Not laid out yet, it moves on once it is.
-        let Some((h, _)) = chrome::doc_page_spans(&tab.doc.blocks, rect) else {
+        let Some((h, _)) = tab.spans(rect) else {
             return true;
         };
         tab.doc
@@ -844,7 +922,7 @@ impl Gerdr {
         let Some(rect) = tab.page.filter(|r| r.to_f64().contains(pos)) else {
             return false;
         };
-        let Some((h, _)) = chrome::doc_page_spans(&tab.doc.blocks, rect) else {
+        let Some((h, _)) = tab.spans(rect) else {
             return true;
         };
         doc_page::scroll(
@@ -863,13 +941,15 @@ impl Gerdr {
         let Some(tab) = self.review_tab_mut() else {
             return false;
         };
-        if tab.mode != DocMode::Preview || tab.wd.sheet(env).is_some() {
+        // A comment being written takes every key.
+        if tab.mode != DocMode::Preview || tab.wd.sheet(env).is_some() || tab.wd.diff.editing.is_some()
+        {
             return false;
         }
         let Some(rect) = tab.page else {
             return false;
         };
-        let Some((h, _)) = chrome::doc_page_spans(&tab.doc.blocks, rect) else {
+        let Some((h, _)) = tab.spans(rect) else {
             return true;
         };
         let b = doc_page::bounds(h, f64::from(rect.size.h));
@@ -878,7 +958,27 @@ impl Gerdr {
         let to = match page_key(mods, sym) {
             PageKey::Review => return false,
             PageKey::Nothing => return true,
-            PageKey::Lines(n) => top + n * LINE_STEP,
+            PageKey::Step(n) => {
+                let stops = tab.page_stops();
+                let at = tab.wd.diff.cursor_range();
+                let to = match (n > 0, at) {
+                    (_, None) => stops.first(),
+                    (true, Some((_, hi))) => stops.iter().find(|&&(a, _)| a > hi),
+                    (false, Some((lo, _))) => stops.iter().rev().find(|&&(_, b)| b < lo),
+                };
+                if let Some(&(a, b)) = to {
+                    tab.wd.with_diff(env, |diff, ctx| match diff.selecting_lines() {
+                        // Selecting, the range reaches on to it.
+                        true => diff.caret_to(if n > 0 { b } else { a }, 0, ctx),
+                        // Else it is on the whole block: `c` comments on it.
+                        false => {
+                            diff.caret_to(a, 0, ctx);
+                            diff.set_cursor(b, Some(a));
+                        }
+                    });
+                }
+                return true;
+            }
             PageKey::Pages(n) => top + n * page,
             PageKey::End(end) => match end {
                 true => b.max,
@@ -917,6 +1017,16 @@ impl Gerdr {
                 self.show_success(note);
                 return true;
             }
+            DocPageHit::Card(k) => {
+                let env = self.doc_env(DocMode::Preview);
+                if let Some(tab) = self.review_tab_mut()
+                    && tab.wd.diff.editing.is_none()
+                    && let Some(&row) = tab.card_rows.get(k)
+                {
+                    tab.wd.with_diff(env, |diff, ctx| diff.caret_to(row, 0, ctx));
+                }
+                return true;
+            }
             DocPageHit::Said(b) => (b, None),
             DocPageHit::Block(b, y) => (b, Some(y)),
         };
@@ -925,7 +1035,7 @@ impl Gerdr {
         let Some(tab) = self.review_tab_mut() else {
             return true;
         };
-        let Some((_, spans)) = chrome::doc_page_spans(&tab.doc.blocks, rect) else {
+        let Some((_, spans)) = tab.spans(rect) else {
             return true;
         };
         let lines = tab.doc.lines.clone();
@@ -933,9 +1043,16 @@ impl Gerdr {
             Some(y) => doc_page::clicked_line(&lines, &spans, b, y),
             None => lines.get(b).map_or(1, |l| l.0),
         };
+        // On a block of text, the cursor takes it all, as Down does.
+        let stop = (tab.page_stops().into_iter()).find(|&(a, b)| {
+            (tab.wd.diff.row_of_line(line)).is_some_and(|row| a <= row && row <= b)
+        });
         let top = tab.wd.with_diff(env, |diff, ctx| {
             if let Some(row) = diff.row_of_line(line) {
                 diff.caret_to(row, 0, ctx);
+            }
+            if let Some((a, b)) = stop.filter(|_| !diff.selecting_lines()) {
+                diff.set_cursor(b, Some(a));
             }
             diff.top_line()
         });
@@ -1082,85 +1199,67 @@ mod tests {
     }
 
     #[test]
-    fn a_stage_files_modes_go_round_with_no_preview() {
+    fn a_stage_files_modes_go_round_from_its_preview() {
         let plan = DocFile::Stage(Stage::Plan);
+        assert_eq!(DocMode::Preview.next(plan, true), DocMode::Review);
         assert_eq!(DocMode::Review.next(plan, true), DocMode::Split);
-        assert_eq!(DocMode::Split.next(plan, true), DocMode::Review);
-        // Too narrow for Split: nowhere else to go.
-        assert_eq!(DocMode::Review.next(plan, false), DocMode::Review);
-        assert_eq!(DocMode::Split.next(plan, false), DocMode::Review);
+        assert_eq!(DocMode::Split.next(plan, true), DocMode::Preview);
+        // Too narrow for Split: it is left out of the round.
+        assert_eq!(DocMode::Review.next(plan, false), DocMode::Preview);
     }
 
     #[test]
-    fn a_tab_saved_on_preview_of_a_stage_file_comes_back_on_its_review() {
+    fn a_tab_saved_on_any_mode_of_a_stage_file_comes_back_on_it() {
         let brief = DocFile::Stage(Stage::Discover);
-        assert_eq!(DocMode::Preview.of(brief), DocMode::Review);
-        assert_eq!(DocMode::Split.of(brief), DocMode::Split);
-        assert_eq!(DocMode::Preview.of(DocFile::Evidence), DocMode::Preview);
-    }
-
-    #[test]
-    fn a_new_stage_file_tab_opens_split_when_wide_enough() {
-        let brief = DocFile::Stage(Stage::Discover);
-        let plan = DocFile::Stage(Stage::Plan);
-        for file in [brief, plan, DocFile::FixPlan, DocFile::ConflictPlan(1)] {
-            assert_eq!(DocMode::opens_on(file, true), DocMode::Split);
-            assert_eq!(DocMode::opens_on(file, false), DocMode::Review);
+        for mode in DocMode::ALL {
+            assert_eq!(mode.of(brief), mode);
         }
-        assert_eq!(DocMode::opens_on(DocFile::Evidence, true), DocMode::Preview);
-        assert_eq!(
-            DocMode::opens_on(DocFile::Evidence, false),
-            DocMode::Preview
-        );
+        assert_eq!(DocMode::Preview.of(DocFile::PlanChanges), DocMode::Review);
     }
 
     #[test]
-    fn a_chat_plan_has_review_and_split_and_opens_beside_its_page() {
-        let plan = DocFile::ChatPlan(7);
-        assert_eq!(DocMode::choices(plan), [DocMode::Review, DocMode::Split]);
-        assert_eq!(DocMode::opens_on(plan, true), DocMode::Split);
-        assert_eq!(DocMode::opens_on(plan, false), DocMode::Review);
-        assert_eq!(DocMode::Preview.of(plan), DocMode::Review);
+    fn a_new_tab_of_a_file_to_read_or_comment_on_opens_on_its_page() {
+        for file in [
+            DocFile::Stage(Stage::Discover),
+            DocFile::Stage(Stage::Plan),
+            DocFile::FixPlan,
+            DocFile::ConflictPlan(1),
+            DocFile::Retro,
+            DocFile::ChatPlan(7),
+            DocFile::Evidence,
+        ] {
+            assert_eq!(DocMode::choices(file), DocMode::ALL);
+            assert_eq!(DocMode::default_for(file), DocMode::Preview);
+        }
+        assert_eq!(DocMode::default_for(DocFile::PlanChanges), DocMode::Review);
     }
 
     #[test]
-    fn a_stage_file_opens_on_its_review_and_the_evidence_on_its_preview() {
-        assert_eq!(
-            DocMode::default_for(DocFile::Stage(Stage::Discover)),
-            DocMode::Review
-        );
-        assert_eq!(
-            DocMode::default_for(DocFile::Stage(Stage::Plan)),
-            DocMode::Review
-        );
-        assert_eq!(DocMode::default_for(DocFile::Evidence), DocMode::Preview);
-    }
-
-    #[test]
-    fn preview_scrolls_by_a_pages_keys_and_passes_on_what_acts_on_the_file() {
+    fn preview_steps_scrolls_and_passes_on_what_acts_on_the_file() {
         let plain = mods(false, false);
         let shift = ModifiersState {
             shift: true,
             ..plain
         };
-        assert_eq!(page_key(&plain, Keysym::Escape), PageKey::Review);
-        assert_eq!(page_key(&plain, Keysym::F1), PageKey::Review);
-        assert_eq!(page_key(&mods(true, true), Keysym::V), PageKey::Review);
-        assert_eq!(
-            page_key(&mods(true, false), Keysym::Return),
-            PageKey::Review
-        );
-        assert_eq!(page_key(&mods(true, true), Keysym::Return), PageKey::Review);
+        // The caret, block by block.
+        assert_eq!(page_key(&plain, Keysym::Down), PageKey::Step(1));
+        assert_eq!(page_key(&plain, Keysym::k), PageKey::Step(-1));
         // The page's own.
-        assert_eq!(page_key(&plain, Keysym::Down), PageKey::Lines(1.0));
         assert_eq!(page_key(&plain, Keysym::Page_Up), PageKey::Pages(-1.0));
         assert_eq!(page_key(&shift, Keysym::space), PageKey::Pages(-1.0));
         assert_eq!(page_key(&plain, Keysym::End), PageKey::End(true));
-        // What would act on the hidden review does nothing.
-        assert_eq!(page_key(&plain, Keysym::v), PageKey::Nothing);
-        assert_eq!(page_key(&plain, Keysym::Return), PageKey::Nothing);
-        assert_eq!(page_key(&mods(true, false), Keysym::v), PageKey::Nothing);
-        assert_eq!(page_key(&mods(true, false), Keysym::Down), PageKey::Nothing);
+        assert_eq!(page_key(&mods(true, false), Keysym::d), PageKey::Pages(0.5));
+        // What acts on the file, as in its review.
+        for sym in [Keysym::c, Keysym::V, Keysym::Delete, Keysym::y, Keysym::Escape] {
+            assert_eq!(page_key(&plain, sym), PageKey::Review, "{sym:?}");
+        }
+        assert_eq!(page_key(&shift, Keysym::C), PageKey::Review);
+        assert_eq!(page_key(&mods(true, false), Keysym::c), PageKey::Review);
+        assert_eq!(page_key(&mods(true, true), Keysym::V), PageKey::Review);
+        assert_eq!(page_key(&mods(true, false), Keysym::Return), PageKey::Review);
+        // Its search has no place on the page.
+        assert_eq!(page_key(&plain, Keysym::slash), PageKey::Nothing);
+        assert_eq!(page_key(&mods(true, false), Keysym::f), PageKey::Nothing);
     }
 
     #[test]
@@ -1192,16 +1291,18 @@ mod tests {
     }
 
     #[test]
-    fn a_stage_files_switch_has_only_review_and_split() {
+    fn a_stage_files_switch_has_all_three_split_only_when_wide() {
         let brief = DocFile::Stage(Stage::Discover);
-        let wide = mode_switch(brief, DocMode::Review, WIDE).unwrap();
-        assert_eq!(wide.labels, ["Review", "Split"]);
+        let wide = mode_switch(brief, DocMode::Preview, WIDE).unwrap();
+        assert_eq!(wide.labels, ["Preview", "Review", "Split"]);
         assert_eq!(wide.on, 0);
-        // Nothing to go to, so no switch.
-        assert_eq!(mode_switch(brief, DocMode::Review, NARROW), None);
+        let narrow = mode_switch(brief, DocMode::Review, NARROW).unwrap();
+        assert_eq!(narrow.labels, ["Preview", "Review"]);
         // Split showing when the output narrowed: the way back stays.
         let still = mode_switch(brief, DocMode::Split, NARROW).unwrap();
-        assert_eq!(still.labels, ["Review", "Split"]);
+        assert_eq!(still.labels, ["Preview", "Review", "Split"]);
+        // A list of changes has its review only: no switch.
+        assert_eq!(mode_switch(DocFile::PlanChanges, DocMode::Review, WIDE), None);
     }
 
     #[test]

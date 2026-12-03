@@ -1298,7 +1298,7 @@ pub enum PanelOutcome {
     /// Go back to the chat of this agent stage's agent, its tab closed.
     ResumeAgent(Stage),
     /// Show the stage's file in its tab: one already open as it stands, a
-    /// new one as `DocMode::opens_on` it.
+    /// new one as `DocMode::default_for` it.
     OpenDoc(Stage),
     /// Show Build's log at the line where its agent says why it is blocked.
     OpenBlocked,

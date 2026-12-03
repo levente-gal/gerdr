@@ -11119,6 +11119,7 @@ mod tests {
                 path: "src/git.rs".into(),
                 lines: vec![crate::git::repos::review::Quoted::default()],
                 text: "why".into(),
+                made_in: Default::default(),
                 flag: None,
             });
         let f = file(&panel);
