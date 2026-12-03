@@ -1933,6 +1933,11 @@ impl WorktreeDiff {
                 self.help = None;
                 None
             }
+            // As Esc in the editor: the comment put away as a draft.
+            ReposButton::Close if self.diff.editing.is_some() => {
+                self.with_diff(env, |diff, ctx| diff.park_comment(ctx));
+                None
+            }
             ReposButton::Close => Some(Done::Close),
             button => self.click(ReposHit::Button(button), env),
         }
@@ -2001,6 +2006,8 @@ impl WorktreeDiff {
                     B::Comment if self.diff.on_yours() => "edit the comment".into(),
                     B::Comment if self.diff.on_finding() => "edit the finding".into(),
                     B::Comment => "comment on the lines".into(),
+                    // Esc in the editor puts the comment away as a draft.
+                    B::Close if self.diff.editing.is_some() => "keep as draft".into(),
                     B::Close if self.commit().is_some() || self.doc().is_some() => "back".into(),
                     B::Close if self.feature().is_some_and(|f| f.inline) => "back".into(),
                     B::Close if self.feature().is_some_and(|f| f.back) => "back".into(),
@@ -4073,8 +4080,13 @@ pub(crate) mod tests {
         };
         wd.key(&shift, Keysym::c, Keysym::C, ENV);
         assert!(wd.diff.editing.is_some());
-        // While it is written, `c` types: the footer offers no comment.
+        // While it is written, `c` types: the footer offers no comment,
+        // and Esc keeps it as a draft.
         assert!(!wd.hints().iter().any(|h| h.button == ReposButton::Comment));
+        let close = wd.hints().into_iter().find(|h| h.button == ReposButton::Close);
+        assert_eq!(close.unwrap().label, "keep as draft");
+        assert_eq!(wd.press(ReposButton::Close, ENV), None);
+        assert!(wd.diff.editing.is_none());
     }
 
     #[test]

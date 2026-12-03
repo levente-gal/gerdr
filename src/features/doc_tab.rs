@@ -344,9 +344,11 @@ fn page_marks(tab: &ReviewTab) -> (Option<usize>, Vec<(usize, String)>) {
     // In Split, the page's dots are for the review's own comments: its
     // cards show its.
     let side = (tab.mode == DocMode::Split).then_some(MadeIn::Source);
-    let comments = match tab.wd.doc().is_some_and(DocOf::only_read) {
-        true => Vec::new(),
-        false => tab.wd.diff.comment_lines(side),
+    // In Preview, its cards show the comments: only drafts get a dot.
+    let comments = match (tab.wd.doc().is_some_and(DocOf::only_read), tab.mode) {
+        (true, _) => Vec::new(),
+        (false, DocMode::Preview) => tab.wd.diff.draft_lines(),
+        (false, _) => tab.wd.diff.comment_lines(side),
     };
     let mut said: Vec<(usize, String)> = Vec::new();
     for (line, text) in comments {
@@ -916,11 +918,7 @@ impl Gerdr {
             top: tab.doc.top(),
             caret,
             caret_row: caret_row(tab, caret),
-            // Its cards show what they say.
-            said: match tab.mode {
-                DocMode::Preview => Vec::new(),
-                _ => said.into_iter().map(|(b, _)| b).collect(),
-            },
+            said: said.into_iter().map(|(b, _)| b).collect(),
             cards: tab.cards.clone(),
             row_h: tab.row_h,
             focused: tab.mode == DocMode::Split && tab.focus == Pane::Page,
