@@ -746,7 +746,16 @@ fn line_left_in_box(screen: &Screen, line: &str) -> bool {
     if crate::chat::btw::panel(&rows).is_some() || crate::chat::model_menu::shows(screen) {
         return false;
     }
-    let tail: Vec<&str> = rows.into_iter().filter(|l| !l.trim().is_empty()).collect();
+    let mut tail: Vec<&str> = rows.into_iter().filter(|l| !l.trim().is_empty()).collect();
+    // gerdr's ACP host echoes each prompt above its status row: only its
+    // input row, under it, holds a line not taken.
+    let status = crate::agents::integrations::common::acp::STATUS;
+    if let Some(at) = tail
+        .iter()
+        .rposition(|l| l.trim_start().starts_with(status))
+    {
+        tail.drain(..=at);
+    }
     let tail = &tail[tail.len().saturating_sub(LINE_BOX)..];
     if tail
         .iter()
@@ -1118,6 +1127,12 @@ mod tests {
         let side =
             " ┃ /btw list the numbers\n ┃\n ┃ ⣾  Working... (Enter/Esc to cancel)\n────\n>\n";
         assert!(!line_left_in_box(side, "/btw list the numbers"));
+        // gerdr's ACP host echoes a prompt it sent above its status row;
+        // under it, its input row.
+        let acp = "› /always-approve on\n── ACP · Agent · grok-4.7 · idle · auto-approve on\n› \n";
+        assert!(!line_left_in_box(acp, "/always-approve on"));
+        let typed = "── ACP · Agent · grok-4.7 · idle\n› /always-approve on\n";
+        assert!(line_left_in_box(typed, "/always-approve on"));
         // Over a model menu the line opened, as Antigravity keeps it in its
         // history: an Enter would pick a model.
         let menu = "> /model\n  \u{23bf}  Exited /model command\n> /model\nSwitch Model\n  Search: son\n> Claude Sonnet 4.6 (Thinking)\nKeyboard: \u{2191}/\u{2193} Navigate  enter Select  esc Clear search\n";

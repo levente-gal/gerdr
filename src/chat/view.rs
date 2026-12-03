@@ -2817,6 +2817,12 @@ impl Gerdr {
             (Act::Mode { want, .. }, done) => {
                 return self.mode_switched(pane, want, done.map(drop));
             }
+            (Act::AutoApprove(on), Ok(Done::Sent)) => {
+                return self.show_success(match on {
+                    true => "Auto-approve on: the agent runs every tool without asking".into(),
+                    false => "Auto-approve off: the agent asks before tools".into(),
+                });
+            }
             (_, Ok(Done::WriteIt)) => {
                 if let Some(chat) = chat_mut(&mut self.workspaces, &pane) {
                     chat.focus = ChatFocus::Composer;
@@ -3012,10 +3018,10 @@ impl Gerdr {
         };
         let on = now == "off";
         let facts = self.chat_facts(pane_id);
+        // Its toast comes once the line is typed (`acted`): the agent
+        // driver may still refuse it.
         match self.drive(pane_id, facts, Act::AutoApprove(on), LineFor::Chat) {
-            Ok(()) if on => self
-                .show_success("Auto-approve on: the agent runs every tool without asking".into()),
-            Ok(()) => self.show_success("Auto-approve off: the agent asks before tools".into()),
+            Ok(()) => {}
             Err(why) => {
                 tracing::warn!("switching auto-approve in pane {pane_id}: {why}");
                 self.show_error(format!("Couldn't switch auto-approve: {why}"));
