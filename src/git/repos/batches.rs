@@ -1224,13 +1224,24 @@ impl Gerdr {
         if self.doc_page_click(pos) {
             return;
         }
-        self.doc_focus(crate::features::doc_tab::Pane::Review);
         let Some(layout) = self.repos_drawn().cloned() else {
             return;
         };
         let Some(hit) = chrome::repos_hit(&layout, pos) else {
             return self.close_repos();
         };
+        // The review's own rows give it the keys; the footer and a sheet don't.
+        if matches!(
+            hit,
+            ReposHit::Detail
+                | ReposHit::DiffRow(_)
+                | ReposHit::DiffCheck(_)
+                | ReposHit::DiffFold(_)
+                | ReposHit::DiffRestore(_)
+                | ReposHit::Search(_)
+        ) {
+            self.doc_focus(crate::features::doc_tab::Pane::Review);
+        }
         match hit {
             ReposHit::Mode(i) => {
                 if let Some(mode) = self.doc_mode_at(i) {
