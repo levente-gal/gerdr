@@ -1114,6 +1114,11 @@ impl Gerdr {
     /// the review: a double click or a drag would land on what moved under
     /// it. Whether it was on the page.
     pub(crate) fn doc_page_click(&mut self, pos: Point<f64, Logical>) -> bool {
+        // A sheet over the tab takes the clicks, as it takes the keys.
+        let env = self.doc_env(DocMode::Preview);
+        if self.review_tab().is_some_and(|t| t.wd.sheet(env).is_some()) {
+            return false;
+        }
         let Some(view) = self.doc_page_view() else {
             return false;
         };
