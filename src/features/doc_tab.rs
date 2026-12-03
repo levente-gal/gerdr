@@ -1298,6 +1298,8 @@ impl Gerdr {
                     ..Default::default()
                 });
             }
+            // The page's closed, Split's title row shows the review's.
+            (_, None) => return false,
             (P::Close, _) => tab.search = None,
             (P::Field, Some(search)) => search.typing = true,
             (P::Next | P::Prev, Some(_)) => self.doc_go_to_match(Some(part == P::Prev)),
@@ -1317,7 +1319,11 @@ impl Gerdr {
         Some(chrome::SearchBar {
             query: search.query.line(),
             placeholder: page_search::PLACEHOLDER.into(),
-            count: page_search::count(&keys, search.at),
+            // Nothing typed, nothing counted, as on a stage's page.
+            count: match search.needle().is_empty() {
+                true => String::new(),
+                false => page_search::count(&keys, search.at),
+            },
             found: !keys.is_empty(),
             focused: search.typing,
             whole: search.whole,
