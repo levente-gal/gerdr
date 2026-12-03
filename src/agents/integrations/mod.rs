@@ -643,9 +643,15 @@ pub fn of(kind: AgentKind) -> &'static dyn Integration {
 pub fn by_command(command: &str) -> &'static dyn Integration {
     let program = crate::feature::agents::program(command);
     let name = program.rsplit('/').next().unwrap_or(program);
-    (ALL.iter().copied())
+    let found = (ALL.iter().copied())
         .find(|agent| agent.command() == Some(name))
-        .unwrap_or(&plain::Plain)
+        .unwrap_or(&plain::Plain);
+    // A `cursor-agent` command saved before Cursor's switch starts Grok now:
+    // Cursor's words (`create-chat`, `--add-dir`) would fail in it.
+    match found.kind() == AgentKind::Cursor && !cfg!(test) && cursor::launch::starts_grok(program) {
+        true => &grok::Grok,
+        false => found,
+    }
 }
 
 #[cfg(test)]

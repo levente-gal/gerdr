@@ -53,6 +53,15 @@ pub fn switched_to_grok() -> bool {
         .is_some_and(|real| leads_to_grok(&real))
 }
 
+/// Whether `program`, a command's first word, starts Grok: a path by where
+/// it leads, a bare name as `cursor-agent` on `PATH` does.
+pub fn starts_grok(program: &str) -> bool {
+    match program.contains('/') {
+        true => std::fs::canonicalize(program).is_ok_and(|real| leads_to_grok(&real)),
+        false => switched_to_grok(),
+    }
+}
+
 /// Whether `real`, where a program's links lead, is in Grok's home.
 pub(crate) fn leads_to_grok(real: &Path) -> bool {
     real.components().any(|part| part.as_os_str() == ".grok")
