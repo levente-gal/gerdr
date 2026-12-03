@@ -14,7 +14,7 @@ use smithay::{
 
 use super::doc_layout::{self, DocPiece};
 use super::features::body_line;
-use super::{Canvas, DetailRow, Painter, Palette, Rect, RowMark, physical};
+use super::{Canvas, DetailRow, Hint, Painter, Palette, Rect, ReposButton, RowMark, physical};
 use crate::text::markdown::DocBlock;
 
 /// The widest the page's column goes, as the agent chat's.
@@ -41,6 +41,8 @@ pub struct PageCard {
     /// top (comments on the whole file, or on lines no longer in it).
     pub block: Option<usize>,
     pub rows: Vec<(DetailRow, RowMark)>,
+    /// The buttons on its rows, by the row's index in `rows`.
+    pub buttons: Vec<(usize, Hint)>,
 }
 
 /// What a file's page shows.
@@ -57,9 +59,9 @@ pub struct DocPageView {
     /// The block its review's caret is in, and those with comments, by
     /// their index in `blocks`.
     pub caret: Option<usize>,
-    /// The part of the caret's block it is on, top and bottom as shares of
-    /// its height: a line of a code block or table; none, all of it.
-    pub caret_part: Option<(f64, f64)>,
+    /// The row of the caret's block it is on: a code block's line or a
+    /// table's row, as `block_rows` has them; none, all of it.
+    pub caret_row: Option<usize>,
     pub said: Vec<usize>,
     /// The review's comment cards, in the order its rows have them.
     pub cards: Vec<PageCard>,
@@ -75,7 +77,7 @@ impl PartialEq for DocPageView {
             && self.rect == other.rect
             && self.top == other.top
             && self.caret == other.caret
-            && self.caret_part == other.caret_part
+            && self.caret_row == other.caret_row
             && self.said == other.said
             && self.cards == other.cards
             && self.row_h == other.row_h
@@ -147,6 +149,8 @@ pub enum DocPageHit {
     Said(usize),
     /// A comment's card, by index into `DocPageView::cards`.
     Card(usize),
+    /// A button on a card's row.
+    Button(ReposButton),
     /// A block, by index, and how far down the page the place is.
     Block(usize, f64),
 }
@@ -159,6 +163,27 @@ struct PageLaid {
     laid: Result<doc_layout::Laid, doc_layout::Laid>,
     /// Moving what `laid` has down for the cards: none till it is laid out.
     room: Room,
+}
+
+/// The rows of the block laid out from `top` to `bottom`, top and height
+/// each: a code block's lines, a table's rows; none for other blocks.
+fn block_rows(pieces: &[(Rect, DocPiece)], (top, bottom): (i32, i32)) -> Vec<(i32, i32)> {
+    let mut rows: Vec<(i32, i32)> = (pieces.iter())
+        .filter(|(r, piece)| {
+            (top..bottom).contains(&r.loc.y)
+                && matches!(piece, DocPiece::CodeLine(..) | DocPiece::Cell { .. })
+        })
+        .map(|(r, _)| (r.loc.y, r.size.h))
+        .collect();
+    rows.sort_unstable();
+    // A row's cells, one row.
+    rows.dedup_by_key(|r| r.0);
+    rows
+}
+
+/// How wide the column of page `view` is, its left at `x`.
+fn r_w(view: &DocPageView, x: i32) -> i32 {
+    view.rect.size.w - 2 * (x - view.rect.loc.x)
 }
 
 /// How wide the column is on a page `w` wide.
@@ -196,7 +221,7 @@ pub fn doc_page_spans(
         was: None,
         top: 0.0,
         caret: None,
-        caret_part: None,
+        caret_row: None,
         said: Vec::new(),
         cards: cards.to_vec(),
         row_h,
@@ -222,7 +247,7 @@ pub fn doc_card_spans(
         was: None,
         top: 0.0,
         caret: None,
-        caret_part: None,
+        caret_row: None,
         said: Vec::new(),
         cards: cards.to_vec(),
         row_h,
@@ -279,7 +304,26 @@ pub fn doc_page_hit(view: &DocPageView, pos: Point<f64, Logical>) -> Option<DocP
     let card = (room.tops.iter().zip(&view.cards))
         .position(|(&top, card)| y_in(&(top, top + card.rows.len() as i32 * view.row_h)));
     if let Some(k) = card {
-        return Some(DocPageHit::Card(k));
+        let card = &view.cards[k];
+        let i = ((y - f64::from(room.tops[k])) / f64::from(view.row_h.max(1))) as usize;
+        let w = r_w(view, x);
+        let row = Rectangle::new(
+            (0, room.tops[k] + i as i32 * view.row_h).into(),
+            (w, view.row_h).into(),
+        );
+        let hints: Vec<Hint> = card
+            .buttons
+            .iter()
+            .filter(|(j, _)| *j == i)
+            .map(|(_, h)| h.clone())
+            .collect();
+        let pressed = (card.rows.get(i))
+            .map(|(detail, _)| super::repos::page_card_chips(detail, row, &hints))
+            .and_then(|chips| (hints.iter().zip(chips)).find(|(_, chip)| chip.contains(at)));
+        return Some(match pressed {
+            Some((hint, _)) => DocPageHit::Button(hint.button),
+            None => DocPageHit::Card(k),
+        });
     }
     let block = room.spans(&laid.spans).iter().position(y_in)?;
     let left = pos.x < f64::from(x);
@@ -325,7 +369,7 @@ impl Painter {
                 .get(b)
                 .map(|&(top, bottom)| (top + cy, bottom - top))
         };
-        let w = r.size.w - 2 * (x - r.loc.x);
+        let w = r_w(view, x);
         for (card, &top) in view.cards.iter().zip(&room.tops).filter(|_| marks) {
             for (i, (row, mark)) in card.rows.iter().enumerate() {
                 let y = top + cy + i as i32 * view.row_h;
@@ -333,15 +377,21 @@ impl Painter {
                     continue;
                 }
                 let at = Rectangle::new((cx, y).into(), (w, view.row_h).into());
-                self.page_card_row(&mut c, row, *mark, at, scale, p);
+                let hints: Vec<Hint> = (card.buttons.iter())
+                    .filter(|(j, _)| *j == i)
+                    .map(|(_, h)| h.clone())
+                    .collect();
+                self.page_card_row(&mut c, (row, *mark), &hints, at, scale, p);
             }
         }
-        if let Some((top, h)) = view.caret.filter(|_| marks).and_then(span) {
+        let caret = view.caret.filter(|_| marks);
+        if let Some(&(top, bottom)) = caret.and_then(|b| laid.spans.get(b)) {
             let bar = f64::from(cx - CARET_GAP - CARET_BAR);
-            let (a, b) = view.caret_part.unwrap_or((0.0, 1.0));
-            let (top, h) = (f64::from(top) + a * f64::from(h), (b - a) * f64::from(h));
-            let top = top.round() as i32;
-            let (w, h) = (f64::from(CARET_BAR), h);
+            let rows = block_rows(&laid.pieces, (top, bottom));
+            let (y, h) =
+                (view.caret_row.and_then(|i| rows.get(i).copied())).unwrap_or((top, bottom - top));
+            let top = y + room.by(top) + cy;
+            let (w, h) = (f64::from(CARET_BAR), f64::from(h));
             let (x, y) = (px(bar), px(f64::from(top)));
             c.rounded(
                 x as f32,
@@ -379,7 +429,7 @@ mod tests {
             was: None,
             top: 0.0,
             caret: None,
-            caret_part: None,
+            caret_row: None,
             said: vec![1],
             cards: Vec::new(),
             row_h: 20,
@@ -426,6 +476,7 @@ mod tests {
         v.cards = vec![PageCard {
             block: Some(0),
             rows: vec![row.clone(), row],
+            buttons: Vec::new(),
         }];
         let room = 2 * v.row_h + 2 * CARD_GAP;
         let (h2, moved) = doc_page_spans(&v.blocks, v.rect, &v.cards, v.row_h).unwrap();
@@ -444,12 +495,45 @@ mod tests {
     }
 
     #[test]
+    fn a_cards_button_is_pressed_where_it_is_drawn() {
+        let mut v = view("one\n");
+        let hint = Hint {
+            button: ReposButton::DropOutdated,
+            label: "Drop 1 outdated".into(),
+            key: String::new(),
+            disabled: None,
+            style: Default::default(),
+        };
+        let head = DetailRow::Note("Comments on lines no longer in the file".into());
+        v.cards = vec![PageCard {
+            block: None,
+            rows: vec![(head.clone(), RowMark::default())],
+            buttons: vec![(0, hint.clone())],
+        }];
+        let PageLaid { x, room, .. } = laid(&v);
+        let w = r_w(&v, x);
+        let row = Rectangle::new((0, room.tops[0]).into(), (w, v.row_h).into());
+        let chip = super::super::repos::page_card_chips(&head, row, &[hint])[0];
+        let on = |px: i32, py: i32| {
+            let pos = Point::from((f64::from(x + px), f64::from(50 + PAGE_PAD + py)));
+            doc_page_hit(&v, pos)
+        };
+        let (cx, cy) = (chip.loc.x + chip.size.w / 2, chip.loc.y + chip.size.h / 2);
+        assert_eq!(
+            on(cx, cy),
+            Some(DocPageHit::Button(ReposButton::DropOutdated))
+        );
+        assert_eq!(on(2, cy), Some(DocPageHit::Card(0)));
+    }
+
+    #[test]
     fn cards_on_no_block_go_first_and_move_every_block() {
         let mut v = view("one\n");
         let (_, spans) = doc_page_spans(&v.blocks, v.rect, &v.cards, v.row_h).unwrap();
         v.cards = vec![PageCard {
             block: None,
             rows: vec![(DetailRow::Note("file".into()), RowMark::default())],
+            buttons: Vec::new(),
         }];
         let (_, moved) = doc_page_spans(&v.blocks, v.rect, &v.cards, v.row_h).unwrap();
         assert_eq!(moved[0].0, spans[0].0 + v.row_h + 2 * CARD_GAP);

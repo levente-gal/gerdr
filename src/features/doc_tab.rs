@@ -238,11 +238,7 @@ impl ReviewTab {
                 Some(DocBlock::Code { .. } | DocBlock::Table { .. })
             );
             // Not a code block's fences, nor a table's rule under its head.
-            let skip = |n: usize| match blocks.get(b) {
-                Some(DocBlock::Code { .. }) => last > first && (n == first || n == last),
-                Some(DocBlock::Table { .. }) => n == first + 1,
-                _ => false,
-            };
+            let skip = |n: usize| block_row(blocks.get(b), (first, last), n).is_none();
             match each {
                 true => (first..=last).filter(|&n| !skip(n)).map(|n| (n, n)).collect(),
                 false => vec![(first, last)],
@@ -368,20 +364,33 @@ fn page_marks(tab: &ReviewTab) -> (Option<usize>, Vec<(usize, String)>) {
     (caret, said)
 }
 
-/// The part of block `caret` of `tab`'s page the caret is on, top and
-/// bottom as shares of its height: in a code block or table, its line (by
-/// its place among the block's lines); elsewhere none, the whole block.
-fn caret_part(tab: &ReviewTab, caret: Option<usize>) -> Option<(f64, f64)> {
+/// The row of block `caret` of `tab`'s page its caret is on: a code
+/// block's line or a table's row; none, all of it.
+fn caret_row(tab: &ReviewTab, caret: Option<usize>) -> Option<usize> {
     let b = caret?;
-    let each = matches!(
-        tab.doc.blocks.get(b),
-        Some(DocBlock::Code { .. } | DocBlock::Table { .. })
-    );
-    let &(first, last) = tab.doc.lines.get(b).filter(|_| each)?;
-    let line = tab.wd.diff.cursor_line()?;
-    let n = (last + 1 - first) as f64;
-    let at = line.clamp(first, last) - first;
-    Some((at as f64 / n, (at + 1) as f64 / n))
+    let &(first, last) = tab.doc.lines.get(b)?;
+    let line = tab.wd.diff.cursor_line()?.clamp(first, last);
+    block_row(tab.doc.blocks.get(b), (first, last), line)
+}
+
+/// Which row source line `n` of `block`, on lines `first` to `last`, is
+/// painted as: a code block's line, a table's row. `None` for a code
+/// block's fence, a table's rule, and other blocks' lines.
+fn block_row(block: Option<&DocBlock>, (first, last): (usize, usize), n: usize) -> Option<usize> {
+    match block? {
+        DocBlock::Code { lines, .. } => {
+            // Fenced: more lines in the file than the code has.
+            let fenced = usize::from(last + 1 - first > lines.len());
+            let i = n.checked_sub(first + fenced)?;
+            (i < lines.len()).then_some(i)
+        }
+        DocBlock::Table { .. } => match n - first {
+            0 => Some(0),
+            1 => None,
+            k => Some(k - 1),
+        },
+        _ => None,
+    }
 }
 
 impl Gerdr {
@@ -517,11 +526,24 @@ impl Gerdr {
             DocMode::Review => Vec::new(),
         };
         let lines = review.doc.lines.clone();
+        // The review's title has the button: Preview has none.
+        let drop = (review.wd.diff.outdated_button()).filter(|_| review.mode == DocMode::Preview);
         review.card_of = cards.iter().map(|(_, of, _)| *of).collect();
         review.cards = (cards.into_iter())
-            .map(|(line, _, rows)| PageCard {
-                block: line.and_then(|line| doc_page::pick_block(&lines, line)),
-                rows,
+            .map(|(line, of, rows)| {
+                let buttons = match (&drop, of) {
+                    (Some((at, hint)), CardOf::Row(row))
+                        if (row..row + rows.len()).contains(at) =>
+                    {
+                        vec![(at - row, hint.clone())]
+                    }
+                    _ => Vec::new(),
+                };
+                PageCard {
+                    block: line.and_then(|line| doc_page::pick_block(&lines, line)),
+                    rows,
+                    buttons,
+                }
             })
             .collect();
         review.row_h = row_h;
@@ -888,7 +910,7 @@ impl Gerdr {
             was: tab.doc.was.clone(),
             top: tab.doc.top(),
             caret,
-            caret_part: caret_part(tab, caret),
+            caret_row: caret_row(tab, caret),
             // Its cards show what they say.
             said: match tab.mode {
                 DocMode::Preview => Vec::new(),
@@ -1131,6 +1153,17 @@ impl Gerdr {
                 }
                 return true;
             }
+            // Asked about first, on the sheet the review's title button opens.
+            DocPageHit::Button(button) => {
+                if let Some(tab) = self.review_tab_mut()
+                    && button == chrome::ReposButton::DropOutdated
+                    && tab.wd.diff.outdated_count() > 0
+                {
+                    tab.wd.clearing = Some(0);
+                    tab.wd.clearing_outdated = true;
+                }
+                return true;
+            }
             // The review's own comment: the review takes the keys there.
             DocPageHit::Said(b) => {
                 self.doc_focus(Pane::Review);
@@ -1152,12 +1185,19 @@ impl Gerdr {
         let lines = tab.doc.lines.clone();
         let line = match y {
             Some(y) => doc_page::clicked_line(&lines, &spans, b, y),
-            None => lines.get(b).map_or(1, |l| l.0),
+            // A dot: the line its first comment is on, which its card is under.
+            None => (tab.wd.diff.comment_lines(Some(MadeIn::Source)).into_iter())
+                .map(|(line, _)| line)
+                .find(|&line| doc_page::pick_block(&lines, line) == Some(b))
+                .unwrap_or_else(|| lines.get(b).map_or(1, |l| l.0)),
         };
-        // On a block of text, the cursor takes it all, as Down does.
-        let stop = (tab.page_stops().into_iter()).find(|&(a, b)| {
-            (tab.wd.diff.row_of_line(line)).is_some_and(|row| a <= row && row <= b)
-        });
+        // On a block of text, the cursor takes it all, as Down does; not
+        // for a dot's comment, on its line.
+        let stop = (tab.page_stops().into_iter())
+            .filter(|_| y.is_some())
+            .find(|&(a, b)| {
+                (tab.wd.diff.row_of_line(line)).is_some_and(|row| a <= row && row <= b)
+            });
         let top = tab.wd.with_diff(env, |diff, ctx| {
             if let Some(row) = diff.row_of_line(line) {
                 diff.caret_to(row, 0, ctx);
@@ -1290,6 +1330,40 @@ impl crate::overlay::Popup for DocPopup {
 mod tests {
     use super::*;
     use crate::feature::Stage;
+
+    #[test]
+    fn a_code_blocks_fences_and_a_tables_rule_are_no_rows() {
+        let code = |n: usize| DocBlock::Code {
+            lang: None,
+            lines: (0..n).map(|i| i.to_string()).collect(),
+            syntax: Vec::new(),
+        };
+        // Fenced on lines 10 and 14: code on 11 to 13.
+        let fenced = code(3);
+        let rows: Vec<_> = (10..=14)
+            .map(|n| block_row(Some(&fenced), (10, 14), n))
+            .collect();
+        assert_eq!(rows, [None, Some(0), Some(1), Some(2), None]);
+        // Not closed at the file's end: only its opening fence.
+        let rows: Vec<_> = (10..=13)
+            .map(|n| block_row(Some(&fenced), (10, 13), n))
+            .collect();
+        assert_eq!(rows, [None, Some(0), Some(1), Some(2)]);
+        // Indented: every line is code.
+        let rows: Vec<_> = (10..=11)
+            .map(|n| block_row(Some(&code(2)), (10, 11), n))
+            .collect();
+        assert_eq!(rows, [Some(0), Some(1)]);
+        let table = DocBlock::Table {
+            align: Vec::new(),
+            rows: Vec::new(),
+        };
+        let rows: Vec<_> = (18..=21)
+            .map(|n| block_row(Some(&table), (18, 21), n))
+            .collect();
+        assert_eq!(rows, [Some(0), None, Some(1), Some(2)]);
+        assert_eq!(block_row(Some(&DocBlock::Rule), (1, 1), 1), None);
+    }
 
     fn mods(ctrl: bool, shift: bool) -> ModifiersState {
         ModifiersState {

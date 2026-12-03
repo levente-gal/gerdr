@@ -1541,6 +1541,21 @@ fn chip_rects(row: Rect, widths: impl DoubleEndedIterator<Item = i32>) -> Vec<Re
 /// (numbers of `gutter`'s digits and `plain` before it), right after its
 /// text when they fit there, so a line's actions sit beside what they act
 /// on, not across a wide pane.
+/// Where a page card's row on `rect` is drawn: the review insets its
+/// cards, so out by as much they line up with the page's text.
+fn page_card_rect(rect: Rect) -> Rect {
+    Rectangle::new(
+        (rect.loc.x - DIFF_INSET, rect.loc.y).into(),
+        (rect.size.w + 2 * DIFF_INSET, rect.size.h).into(),
+    )
+}
+
+/// Where `buttons` go on page card row `row` on `rect` (`page_card_row`).
+pub(super) fn page_card_chips(row: &DetailRow, rect: Rect, buttons: &[Hint]) -> Vec<Rect> {
+    let widths = buttons.iter().map(row_chip_width);
+    line_chip_rects(page_card_rect(rect), Some(row), (0, true), widths)
+}
+
 fn line_chip_rects(
     rect: Rect,
     row: Option<&DetailRow>,
@@ -4186,12 +4201,12 @@ impl Painter {
     }
 
     /// Row `row` of a comment's card on a file's page, the card's edges
-    /// on `rect`'s (`doc_page`): as the review draws it, with no buttons.
+    /// on `rect`'s (`doc_page`): as the review draws it, `buttons` on it.
     pub(super) fn page_card_row(
         &self,
         c: &mut Canvas,
-        row: &DetailRow,
-        mark: RowMark,
+        (row, mark): (&DetailRow, RowMark),
+        buttons: &[Hint],
         rect: Rect,
         scale: f64,
         p: &Palette,
@@ -4199,7 +4214,7 @@ impl Painter {
         let look = DetailLook {
             row: row.clone(),
             mark,
-            buttons: Vec::new(),
+            buttons: buttons.to_vec(),
             hover: None,
             focused: true,
             found: Vec::new(),
@@ -4210,14 +4225,11 @@ impl Painter {
             plain: true,
             skipped: false,
         };
-        // The review insets its cards: out by as much, they line up with
-        // the page's text.
-        let rect = Rectangle::new(
-            (rect.loc.x - DIFF_INSET, rect.loc.y).into(),
-            (rect.size.w + 2 * DIFF_INSET, rect.size.h).into(),
-        );
+        let chips = page_card_chips(row, rect, buttons);
+        let rect = page_card_rect(rect);
         let (x0, x1) = phys(rect, scale);
         self.detail_row(c, &look, rect, (x0 as i32, x1 as i32), scale, p);
+        self.row_chips(c, &look, &chips, scale, p);
     }
 
     /// A detail row across a pane `size` big, in a buffer of its own.

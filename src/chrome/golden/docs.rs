@@ -549,7 +549,7 @@ pub(super) fn doc_pages() -> [(&'static str, crate::chrome::DocPageView); 4] {
         was: None,
         top,
         caret: Some(1),
-        caret_part: None,
+        caret_row: None,
         said: vec![1, 3],
         cards: Vec::new(),
         row_h: 20,
@@ -577,6 +577,7 @@ pub(super) fn doc_pages() -> [(&'static str, crate::chrome::DocPageView); 4] {
                 (head("comment 1 of 3"), plain),
                 (said("Say who can reset a password.", true), plain),
             ],
+            buttons: Vec::new(),
         },
         PageCard {
             block: Some(1),
@@ -585,6 +586,7 @@ pub(super) fn doc_pages() -> [(&'static str, crate::chrome::DocPageView); 4] {
                 (said("Stay signed in for how long?", false), plain),
                 (said("A day, or until the browser closes?", true), plain),
             ],
+            buttons: Vec::new(),
         },
         PageCard {
             block: Some(3),
@@ -602,11 +604,12 @@ pub(super) fn doc_pages() -> [(&'static str, crate::chrome::DocPageView); 4] {
                 ),
                 (DetailRow::Note("Enter saves · Esc keeps a draft".into()), plain),
             ],
+            buttons: Vec::new(),
         },
     ];
     let with_cards = crate::chrome::DocPageView {
         caret: None,
-        caret_part: None,
+        caret_row: None,
         said: Vec::new(),
         cards,
         row_h: crate::chrome::repos_detail_line(crate::chrome::Density::Comfortable),

@@ -3716,6 +3716,24 @@ impl DiffView {
             .is_some_and(|(_, file)| file.hunks[h].lines[l].kind != LineKind::Context)
     }
 
+    /// The button dropping the comments on lines gone (after a commit,
+    /// say) on their own, with the row heading them: none while there
+    /// are none.
+    pub(crate) fn outdated_button(&self) -> Option<(usize, Hint)> {
+        if self.outdated.is_empty() {
+            return None;
+        }
+        let row = (self.rows.iter()).position(|r| matches!(r, DiffRow::Outdated(None)))?;
+        let hint = Hint {
+            button: ReposButton::DropOutdated,
+            label: format!("Drop {} outdated", self.outdated.len()),
+            key: String::new(),
+            disabled: None,
+            style: Default::default(),
+        };
+        Some((row, hint))
+    }
+
     /// The title row's button copying the review, while there is one.
     fn title_buttons(&self) -> Vec<Hint> {
         let hint = |button: ReposButton, label: String| Hint {
@@ -3740,11 +3758,7 @@ impl DiffView {
             n => format!("Copy {n} comments"),
         };
         buttons.push(hint(ReposButton::CopyReview, label));
-        // Those on lines gone (after a commit, say) dropped on their own.
-        if !self.outdated.is_empty() {
-            let label = format!("Drop {} outdated", self.outdated.len());
-            buttons.push(hint(ReposButton::DropOutdated, label));
-        }
+        buttons.extend(self.outdated_button().map(|(_, b)| b));
         buttons.push(hint(
             ReposButton::ClearReview,
             ReposButton::ClearReview.label().into(),
@@ -4910,6 +4924,10 @@ mod tests {
         // Only the user's own gone comment is theirs to drop.
         assert_eq!(diff.outdated, HashSet::from([5]));
         assert_eq!(diff.outdated_count(), 1);
+        // Its button goes on the heading of those gone.
+        let (row, hint) = diff.outdated_button().unwrap();
+        assert_eq!(diff.rows[row], DiffRow::Outdated(None));
+        assert_eq!(hint.label, "Drop 1 outdated");
         // Its diff not read: its comments wait with it, none gone.
         let mut reading = DiffView::default();
         reading.review.comments = diff.review.comments.clone();
