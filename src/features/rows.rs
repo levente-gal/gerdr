@@ -309,9 +309,14 @@ pub(super) fn agent_button(
     if needs(stage).is_none() || stage_mark(feature, stage) == StageMark::Later {
         return None;
     }
-    let run = feature.runs.get(&stage)?;
-    let locked = chat_locked(feature, stage, ctx);
     let open = feature.status == Status::Open;
+    // A file written with no agent, as a retro's brief: its row reviews it.
+    let Some(run) = feature.runs.get(&stage) else {
+        let first =
+            open && written_alone(stage, ctx) && stage_mark(feature, stage) == StageMark::Current;
+        return first.then_some(("Start agent", PanelOutcome::StartAgent(stage, false)));
+    };
+    let locked = chat_locked(feature, stage, ctx);
     match run.to_agent(presence(run, ctx.away(stage)), locked)? {
         Next::Show => Some(("Show agent", PanelOutcome::ShowAgent(stage))),
         // Its prompt is still to send, also from a done Build: fixes wait so.
@@ -559,10 +564,12 @@ pub(super) fn agent_key(
 
 /// What an agent stage's row does: start its agent, show it while its
 /// tab is there, review its file once ready. Build has no file to review:
-/// stopped after a milestone, it is let go on.
+/// stopped after a milestone, it is let go on. A file written with no agent,
+/// as a retro's brief, is reviewed too: its agent is still a press away.
 fn agent_action(feature: &Feature, stage: Stage, ctx: RowCtx) -> Option<PanelOutcome> {
     let locked = chat_locked(feature, stage, ctx);
     match feature.runs.get(&stage) {
+        None if written_alone(stage, ctx) => Some(PanelOutcome::OpenDoc(stage)),
         Some(run) => outcome(
             run.next(
                 presence(run, ctx.away(stage)),
@@ -573,6 +580,12 @@ fn agent_action(feature: &Feature, stage: Stage, ctx: RowCtx) -> Option<PanelOut
         ),
         None => Some(PanelOutcome::StartAgent(stage, false)),
     }
+}
+
+/// Whether Discover's or Plan's file is there to review although no agent
+/// of `stage` ran, as a retro's brief: `stage`'s runs are to be looked at.
+fn written_alone(stage: Stage, ctx: RowCtx) -> bool {
+    matches!(stage, Stage::Discover | Stage::Plan) && ctx.wrote(stage)
 }
 
 /// Whether `stage`'s file can be approved from its page: it is there and
