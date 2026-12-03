@@ -304,6 +304,11 @@ pub trait Integration: Sync {
     fn effort_on_screen<'a>(&self, _on: &'a Screen) -> Option<&'a str> {
         None
     }
+    /// Whether it approves every tool itself, as its screen `on` says:
+    /// `on`, `off` or `unknown`; `None` for an agent that can't.
+    fn auto_approve_on_screen<'a>(&self, _on: &'a Screen) -> Option<&'a str> {
+        None
+    }
     /// Its own model or effort menu, as its screen `on` shows it at its
     /// bottom.
     fn model_menu(&self, _on: &Screen) -> Option<Menu> {

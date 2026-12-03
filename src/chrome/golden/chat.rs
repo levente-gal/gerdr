@@ -640,6 +640,49 @@ pub(super) fn chat_view(i: usize) -> crate::chrome::ChatView {
             held: true,
             ..v
         },
+        // Grok's shell ask on gerdr's card: its own answers in its words,
+        // allowing once rightmost; those that don't fit behind "›",
+        // hovered. Under the reply box, Auto-approve off.
+        36 | 37 => {
+            let c = |label: &str, kind: &str| crate::chat::live::Choice {
+                label: label.into(),
+                kind: kind.into(),
+            };
+            let ask = crate::chat::live::PendingAsk {
+                ask: "acp-1".into(),
+                tool: "Shell".into(),
+                gist: "python3 -c \"print(1+1)\"".into(),
+                input: "python3 -c \"print(1+1)\"".into(),
+                questions: Vec::new(),
+                choices: vec![
+                    c("Yes, and don't ask again for bash commands", "allow_always"),
+                    c("Yes, proceed", "allow_once"),
+                    c("No, and tell Grok what to do differently", "reject_once"),
+                    c("No, and don't ask again for this command", "reject_always"),
+                ],
+                plan: false,
+                tui_prompts: true,
+                since: std::time::Instant::now(),
+            };
+            let wide = i == 37;
+            let w = if wide { 1100 } else { v.rect.size.w };
+            crate::chrome::ChatView {
+                rect: crate::chrome::Rect::new(v.rect.loc, (w, v.rect.size.h).into()),
+                status: AgentStatus::Blocked,
+                ask: Some(ask),
+                model: Some("grok-4.7".into()),
+                auto_approve: Some("off".into()),
+                hover: (!wide).then_some(ChatHit::AskMore),
+                ..v
+            }
+        }
+        // Auto-approve on: it warns.
+        38 => crate::chrome::ChatView {
+            status: AgentStatus::Idle,
+            model: Some("grok-4.7".into()),
+            auto_approve: Some("on".into()),
+            ..v
+        },
         // A shorter pane, for the list to scroll.
         _ => crate::chrome::ChatView {
             rect: crate::chrome::Rect::new(v.rect.loc, (v.rect.size.w, 460).into()),
@@ -702,6 +745,9 @@ pub(super) fn chat_cases() -> Vec<Case> {
         "chat_compact_first",
         "chat_held",
         "chat_send_list",
+        "chat_acp_choices",
+        "chat_acp_choices_wide",
+        "chat_auto_approve_on",
     ];
     (names.into_iter().enumerate())
         .map(|(i, name)| {

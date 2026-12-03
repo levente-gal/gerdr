@@ -229,6 +229,9 @@ pub struct PaneChat {
     /// The effort its agent is on, as its chat or its screen last said,
     /// or as last picked here.
     pub effort: Option<String>,
+    /// Whether its agent approves every tool itself, as its screen last
+    /// said (`on`, `off`, `unknown`); `None` for one that can't.
+    pub auto_approve: Option<String>,
     /// The agent's own model or effort menu while its screen shows it
     /// (`model_menu`), or gerdr's list of them (`list`): the chat shows
     /// it, and its keys go to it.

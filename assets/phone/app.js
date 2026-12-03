@@ -658,7 +658,11 @@ async function pane(p, s, id) {
   const above = depth.more ? `<div class="above quiet small">Scroll up for earlier output</div>` : "";
   // A permission its agent asks for on gerdr's card, or its questions: answered here too.
   const a = d.ask;
-  const answers = !a ? "" : `<div class="buttons"><button class="primary" data-answer="allow" data-ask="${esc(a.ask)}">Allow</button><button data-answer="deny" data-ask="${esc(a.ask)}">Deny</button></div>`;
+  // An ACP agent names its own answers ("Yes, and don't ask again…"): each a button,
+  // in the order gerdr's card has them, the one allowing once last and primary.
+  const answers = !a ? "" : a.choices?.length
+    ? `<div class="buttons choices">${a.choices.map((c) => `<button${c.kind === "allow_once" ? ` class="primary"` : ""} data-choice="${c.n}" data-kind="${esc(c.kind)}" data-ask="${esc(a.ask)}">${esc(c.label)}</button>`).join("")}</div>`
+    : `<div class="buttons"><button class="primary" data-answer="allow" data-ask="${esc(a.ask)}">Allow</button><button data-answer="deny" data-ask="${esc(a.ask)}">Deny</button></div>`;
   // Plan mode's plan: rendered by gerdr (no raw HTML), shown whole, as it is what Allow approves.
   const ask = !a ? "" : a.questions?.length ? quizCard(a)
     : a.plan ? `<div class="ask"><div class="what"><b>Plan</b></div><div class="plan doc">${a.plan}</div>${answers}</div>`
@@ -690,10 +694,13 @@ async function pane(p, s, id) {
     : d.context ? `<span class="context${d.context_over ? " over" : ""}">${esc(d.context)}</span>` : "";
   // Compact: the agent's own /compact (Cursor's /summarize), as gerdr's chat has.
   const compact = d.compact && !d.held ? `<button type="button" class="quiet-chip compact" data-compact>Compact</button>` : "";
+  // Auto-approve, for an agent that can run every tool unasked (Grok's /always-approve):
+  // what it says it is, warning while on; a press turns it on from off, else off.
+  const auto = !d.auto_approve ? "" : `<button type="button" class="quiet-chip auto${d.auto_approve === "on" ? " over" : ""}" data-auto="${d.auto_approve === "off" ? "on" : "off"}">Auto-approve ${d.auto_approve === "unknown" ? "?" : esc(d.auto_approve)}</button>`;
   // What Send does, and the other way behind its ▾: past the limit it compacts first.
   const sendHow = !d.compact || d.held ? "" : `<details class="menu send-how"><summary class="quiet-chip" aria-label="Send how">${d.compact_first ? "Compact and send" : "Send"} <span aria-hidden="true">▾</span></summary>
     <div class="menu-list"><button type="button" data-send-how="send">Send</button><button type="button" data-send-how="compact">Compact and send</button></div></details>`;
-  const modes = group || model || context || compact || sendHow ? `<div class="modes-row">${group}${context}${compact}${sendHow}${model}</div>` : "";
+  const modes = group || model || context || compact || sendHow || auto ? `<div class="modes-row">${group}${context}${compact}${sendHow}${model}${auto}</div>` : "";
   // Its ⋯ menu: Chat or Screen, in reach however long the chat; then its side
   // questions by what they ask, the latest first, each opening its card again.
   const viewItem = !Array.isArray(d.chat) ? "" : asChat
@@ -707,7 +714,7 @@ async function pane(p, s, id) {
   return { title: d.title ? `${d.label} · ${d.title}` : d.label, back: s ? href("f", p, s) : "#/", headMenu, html: `${above}${asChat ? `<div class="chat">${chatHtml(d.chat)}${working}</div>`
       : `<div class="term-box"><pre class="term">${text}</pre>${working}</div>`}`, pane: true, since,
     screen: !asChat, said: d.said || [], ask, askId: a?.ask || "", asking: !!a?.questions?.length, suggestion: d.suggestion || "",
-    modes, modesKey: JSON.stringify([d.modes, d.mode, d.models, d.model, d.model_id, d.menu, d.context, d.efforts, d.effort, d.effort_menu, d.compact, d.compact_first, d.held, d.context_over]),
+    modes, modesKey: JSON.stringify([d.modes, d.mode, d.models, d.model, d.model_id, d.menu, d.context, d.efforts, d.effort, d.effort_menu, d.compact, d.compact_first, d.held, d.context_over, d.auto_approve]),
     compactFirst: !!d.compact_first, held: !!d.held, givenBack: d.given_back || "",
     picker: d.picker || listMenu(), pickerKey: JSON.stringify(d.picker || listMenu()),
     sides: sideCard(id, d.sides),
@@ -1214,7 +1221,7 @@ document.addEventListener("pointerdown", (e) => {
 });
 
 document.addEventListener("click", async (e) => {
-  const b = e.target.closest("button[data-press], button[data-sendback], button[data-key], button[data-push], button[data-answer], button[data-mode], button[data-hide-sides], button[data-show-side], button[data-menu-pick], button[data-model-menu], button[data-effort-menu], button[data-compact], button[data-take-back], button[data-list], button[data-list-pick], button[data-list-close]");
+  const b = e.target.closest("button[data-press], button[data-sendback], button[data-key], button[data-push], button[data-answer], button[data-mode], button[data-hide-sides], button[data-show-side], button[data-menu-pick], button[data-model-menu], button[data-effort-menu], button[data-compact], button[data-auto], button[data-choice], button[data-take-back], button[data-list], button[data-list-pick], button[data-list-close]");
   if (!b || b.disabled) return;
   const [, p, s, pane] = here();
   if (b.dataset.hideSides) {
@@ -1270,6 +1277,17 @@ document.addEventListener("click", async (e) => {
       const a = await post("/api/answer", { p, s, pane, ask: b.dataset.ask, reply: b.dataset.answer, answers });
       if (a.error) say([{ text: a.error }], true);
       setTimeout(() => render(false, true), 400);
+    } else if (b.dataset.choice !== undefined) {
+      const a = await post("/api/answer", { p, s, pane, ask: b.dataset.ask, reply: { choice: Number(b.dataset.choice) } });
+      if (a.error) say([{ text: a.error }], true);
+      // Refused once, the agent asks what to do instead: the reply box takes it.
+      else if (b.dataset.kind === "reject_once") document.getElementById("line")?.focus();
+      setTimeout(() => render(false, true), 400);
+    } else if (b.dataset.auto) {
+      const on = b.dataset.auto === "on";
+      const a = await post("/api/agent", { p, s, pane, auto_approve: b.dataset.auto });
+      say([{ text: a.error || (on ? "Auto-approve on: the agent runs every tool without asking" : "Auto-approve off: the agent asks before tools") }], !!a.error);
+      setTimeout(() => render(false, true), 800);
     } else if (b.dataset.menuPick !== undefined) {
       const a = await post("/api/agent", { p, s, pane, pick: b.dataset.menuPick });
       if (a.error) say([{ text: a.error }], true);

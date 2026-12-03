@@ -135,6 +135,9 @@ pub enum Act {
     /// Compact its context: its own command typed (`commands::compact_now`),
     /// refused while it works.
     Compact,
+    /// Have it approve every tool itself, or ask again: its
+    /// `/always-approve on|off` typed (Grok's), refused while it works.
+    AutoApprove(bool),
     /// Open its own model or effort menu: its line typed; where its efforts
     /// are its model menu's second step (Codex), Enter on the model it is
     /// on once that shows.
@@ -299,6 +302,14 @@ impl<P: Pane> Driver<P> {
             Act::Pick(_) | Act::Search { .. } => {
                 can(own_menu, "with a menu of its own")?;
                 None
+            }
+            Act::AutoApprove(on) => {
+                let agent = agent.as_ref().ok_or_else(no_agent)?;
+                if agent.agent_status == AgentStatus::Working {
+                    let why = "the agent is still working; switch once it is done";
+                    return Err(Refusal::new(Why::Guard, why));
+                }
+                Some(auto_line(*on))
             }
             Act::Answer(_) => None,
         };
@@ -613,6 +624,12 @@ impl<P: Pane> Driver<P> {
 
 /// Whether what `act` was given can go at all, before the agent is asked:
 /// `act` asks it first too.
+/// What gerdr types to have an agent approve every tool itself, or not.
+pub(crate) fn auto_line(on: bool) -> String {
+    let on = if on { "on" } else { "off" };
+    format!("/always-approve {on}")
+}
+
 pub(crate) fn given(act: &Act) -> Result<(), Refusal> {
     let wrong = |said: &str| Err(Refusal::new(Why::Input, said));
     match act {

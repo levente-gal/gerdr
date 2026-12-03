@@ -37,7 +37,9 @@ use crate::{
     agents::integrations::Integration,
     agents::integrations::common::build,
     ai_work::locate::Homes,
-    chat::live::{self, Answer, Answers, AskReply, LiveEvent, Question, QuestionOption, What},
+    chat::live::{
+        self, Answer, Answers, AskReply, Choice, LiveEvent, Question, QuestionOption, What,
+    },
 };
 
 /// The source gerdr's host reports to herdr as.
@@ -139,6 +141,8 @@ enum Wait {
     Prompt,
     Mode(String),
     Model(String),
+    /// Whether the agent approves every tool itself (`_x.ai/sessions/list`).
+    Auto,
 }
 
 /// What goes to gerdr and herdr, in order, off the host's thread.
@@ -223,6 +227,14 @@ struct Host {
     told: Instant,
     quit_armed: bool,
     keys: Keys,
+    /// The agent offers `/always-approve` (Grok's): the status row says
+    /// whether it is on.
+    offers_auto: bool,
+    /// Whether it approves every tool itself, as last read; `None` before
+    /// that, or when the read failed.
+    auto: Option<bool>,
+    /// What the status row last said of the agent (`idle`, `working`, …).
+    state: String,
 }
 
 impl Host {
@@ -277,6 +289,9 @@ impl Host {
             tools: HashMap::new(),
             plan_id: None,
             n: 0,
+            offers_auto: false,
+            auto: None,
+            state: String::new(),
             modes: Vec::new(),
             mode: String::new(),
             models: Vec::new(),
@@ -439,6 +454,10 @@ impl Host {
                 }
             }
             Some(Wait::Model(id)) => self.model_now(&id),
+            Some(Wait::Auto) => {
+                self.auto = auto_of(result, self.session.as_deref());
+                self.status(&self.state.clone());
+            }
             None => {}
         }
     }
@@ -453,6 +472,13 @@ impl Host {
             Some(Wait::Prompt) => {
                 self.note(&format!("The agent failed: {why}"));
                 self.turn_ended("error");
+            }
+            Some(Wait::Auto) => {
+                self.auto = None;
+                self.say(&format!(
+                    "Couldn't read whether the agent approves by itself: {why}"
+                ));
+                self.status(&self.state.clone());
             }
             Some(Wait::Mode(_) | Wait::Model(_)) => {
                 self.after_mode = None;
@@ -497,17 +523,32 @@ impl Host {
         self.tell_session();
         self.report("idle");
         self.status("idle");
+        self.read_auto();
+    }
+
+    /// Read whether the agent approves every tool itself, where it offers
+    /// `/always-approve`: at the start and after each turn, which is how
+    /// the command is sent. Grok tells no one when it changes.
+    fn read_auto(&mut self) {
+        if self.offers_auto {
+            self.request("_x.ai/sessions/list", json!({}), Wait::Auto);
+        }
     }
 
     /// The slash commands offered here, for gerdr's `/` menu
     /// (`acp::commands`).
-    fn keep_commands(&self, offered: &Value) {
+    fn keep_commands(&mut self, offered: &Value) {
         let listed: Vec<(String, String)> = (offered.as_array().into_iter().flatten())
             .filter_map(|c| {
                 let about = c["description"].as_str().unwrap_or_default();
                 Some((c["name"].as_str()?.to_owned(), about.to_owned()))
             })
             .collect();
+        let offers_auto = listed.iter().any(|(name, _)| name == AUTO_COMMAND);
+        if offers_auto != std::mem::replace(&mut self.offers_auto, offers_auto) {
+            self.read_auto();
+            self.status(&self.state.clone());
+        }
         let mut kept = super::kept_commands(&self.dir);
         let cwd = self.cwd.to_string_lossy().into_owned();
         if kept.get(&cwd) == Some(&listed) {
@@ -733,12 +774,14 @@ impl Host {
             .cloned()
             .unwrap_or(Value::Null);
         let (tool, input) = (tool_name(&tool), build::input_text(&input));
+        let choices = options.iter().map(choice).collect();
         self.ask(rpc, AskKind::Permission(options), |ask| What::Ask {
             ask,
             tool,
             gist: title,
             input,
             questions: Vec::new(),
+            choices,
             plan: false,
             tui_prompts: true,
         });
@@ -758,6 +801,7 @@ impl Host {
                 gist: title,
                 input: String::new(),
                 questions,
+                choices: Vec::new(),
                 plan: false,
                 tui_prompts: true,
             }
@@ -780,6 +824,7 @@ impl Host {
             gist: name,
             input: plan,
             questions: Vec::new(),
+            choices: Vec::new(),
             plan: true,
             tui_prompts: true,
         });
@@ -832,15 +877,7 @@ impl Host {
         };
         let allowed = answer.reply == AskReply::Allow;
         let (result, said) = match &self.asks[at].1.kind {
-            AskKind::Permission(options) => {
-                let pick = match allowed {
-                    true => &["allow_once", "allow_always"][..],
-                    false => &["reject_once", "reject_always"][..],
-                };
-                let option =
-                    (pick.iter()).find_map(|kind| options.iter().find(|o| o["kind"] == *kind));
-                permission_outcome(option)
-            }
+            AskKind::Permission(options) => permission_outcome(picked(options, answer.reply)),
             AskKind::Questions(asked, _) => match (allowed, &answer.answers) {
                 (true, Some(answers)) => answered(asked, answers),
                 _ => skipped("The user skipped the questions."),
@@ -1019,6 +1056,7 @@ impl Host {
         if why == "cancelled" {
             self.screen.print("\x1b[2mStopped.\x1b[0m\n");
         }
+        self.read_auto();
         if std::mem::take(&mut self.build) && why == "end_turn" {
             self.build_plan();
         } else if let Some(next) = self.queue.pop_front() {
@@ -1156,7 +1194,17 @@ impl Host {
 
     fn status(&mut self, state: &str) {
         let model = self.model_name(&self.model).to_owned();
-        self.screen.status = format!("{STATUS}{} · {model} · {state}", self.mode_name());
+        let mut row = format!("{STATUS}{} · {model} · {state}", self.mode_name());
+        if self.offers_auto {
+            let auto = match self.auto {
+                Some(true) => "on",
+                Some(false) => "off",
+                None => "unknown",
+            };
+            row.push_str(&format!(" · {}{auto}", super::AUTO));
+        }
+        self.state = state.to_owned();
+        self.screen.status = row;
         self.screen.bottom();
     }
 
@@ -1205,6 +1253,39 @@ fn permission_outcome(option: Option<&Value>) -> (Value, String) {
             name.unwrap_or(id).to_owned(),
         ),
         None => (cancelled(), "Cancelled".into()),
+    }
+}
+
+/// The option of `options` that `reply` picks: a choice by its index,
+/// Allow the first that allows (once, before always), Deny the first that
+/// rejects.
+fn picked(options: &[Value], reply: AskReply) -> Option<&Value> {
+    let kinds = match reply {
+        AskReply::Choice(i) => return options.get(i),
+        AskReply::Allow => ["allow_once", "allow_always"],
+        AskReply::Deny | AskReply::Pass => ["reject_once", "reject_always"],
+    };
+    (kinds.iter()).find_map(|kind| options.iter().find(|o| o["kind"] == *kind))
+}
+
+/// The command that turns the agent's own approving on or off (Grok's).
+const AUTO_COMMAND: &str = "always-approve";
+
+/// Whether session `id` approves every tool itself, as Grok's
+/// `_x.ai/sessions/list` `result` says (`yolo`); `None` when it doesn't.
+fn auto_of(result: &Value, id: Option<&str>) -> Option<bool> {
+    let id = id?;
+    let sessions = (result["sessions"].as_array()).or(result["result"]["sessions"].as_array())?;
+    let mine = |s: &&Value| s["sessionId"].as_str().or(s["id"].as_str()) == Some(id);
+    sessions.iter().find(mine)?["yolo"].as_bool()
+}
+
+/// ACP permission option `o` as gerdr's cards offer it.
+fn choice(o: &Value) -> Choice {
+    let text = |key: &str| o[key].as_str().unwrap_or_default().to_owned();
+    Choice {
+        label: text("name"),
+        kind: text("kind"),
     }
 }
 
@@ -1712,6 +1793,65 @@ mod tests {
                 .unwrap()
                 .contains("Colour? teal")
         );
+    }
+
+    /// Grok's shell ask (agent-host 2.0.9): its allow-always comes first.
+    fn grok_shell_options() -> Vec<Value> {
+        let o =
+            |id: &str, name: &str, kind: &str| json!({"optionId": id, "name": name, "kind": kind});
+        vec![
+            o(
+                "always-allow",
+                "Yes, and don't ask again for bash commands",
+                "allow_always",
+            ),
+            o("allow-once", "Yes, proceed", "allow_once"),
+            o(
+                "reject-once",
+                "No, and tell Grok what to do differently",
+                "reject_once",
+            ),
+            o(
+                "reject-always",
+                "No, and don't ask again for this command",
+                "reject_always",
+            ),
+        ]
+    }
+
+    #[test]
+    fn a_permission_answer_picks_its_option_by_kind_or_index() {
+        let options = grok_shell_options();
+        let id =
+            |reply| permission_outcome(picked(&options, reply)).0["outcome"]["optionId"].clone();
+        // Allow never takes the first by place: it allows once.
+        assert_eq!(id(AskReply::Allow), "allow-once");
+        assert_eq!(id(AskReply::Deny), "reject-once");
+        assert_eq!(id(AskReply::Choice(0)), "always-allow");
+        assert_eq!(id(AskReply::Choice(3)), "reject-always");
+        // A choice past the list cancels, never picks another.
+        let (result, said) = permission_outcome(picked(&options, AskReply::Choice(4)));
+        assert_eq!((result, said.as_str()), (cancelled(), "Cancelled"));
+        // The card offers them in the agent's order and words.
+        let choices: Vec<Choice> = options.iter().map(choice).collect();
+        assert_eq!(
+            choices[0].label,
+            "Yes, and don't ask again for bash commands"
+        );
+        assert!(choices[1].allows_once() && choices[2].rejects_once());
+    }
+
+    #[test]
+    fn whether_the_agent_approves_itself_is_its_sessions_yolo() {
+        let listed = json!({"sessions": [
+            {"sessionId": "a", "yolo": true},
+            {"sessionId": "b", "yolo": false},
+        ]});
+        assert_eq!(auto_of(&listed, Some("a")), Some(true));
+        assert_eq!(auto_of(&listed, Some("b")), Some(false));
+        assert_eq!(auto_of(&json!({"result": listed}), Some("a")), Some(true));
+        assert_eq!(auto_of(&listed, Some("c")), None);
+        assert_eq!(auto_of(&listed, None), None);
     }
 
     #[test]

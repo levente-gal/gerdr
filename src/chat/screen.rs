@@ -128,6 +128,8 @@ pub struct ScreenFacts {
     pub model: Option<String>,
     pub effort: Option<String>,
     pub mode: Option<String>,
+    /// Whether it approves every tool itself: `on`, `off` or `unknown`.
+    pub auto_approve: Option<String>,
     /// What the agent suggests the user says next.
     pub suggestion: Option<String>,
 }
@@ -150,6 +152,7 @@ pub fn facts(kind: Option<AgentKind>, screen: &Screen) -> ScreenFacts {
         model: said(agent.model_on_screen(screen)),
         effort: said(agent.effort_on_screen(screen)),
         mode: agent.mode_shown(screen),
+        auto_approve: said(agent.auto_approve_on_screen(screen)),
         suggestion: agent.suggestion(screen),
     }
 }
@@ -245,6 +248,7 @@ pub fn apply(
         if facts.mode.is_some() {
             chat.mode = facts.mode;
         }
+        chat.auto_approve = facts.auto_approve;
         // Its model, till its chat names one: before its first message
         // (Cursor's), there is no chat yet.
         if chat.model.is_none() {

@@ -27,7 +27,7 @@ use super::{
     commands::{self, Command, Slash},
     drive::{Act, Done, Driver, Facts, Menu as OwnMenu},
     files,
-    live::{Answers, AskReply, PendingAsk, Question},
+    live::{Answers, AskReply, Choice, PendingAsk, Question},
     mode, model, model_menu, pick,
     questions::Card,
     rows::{rows, unread},
@@ -177,23 +177,63 @@ const ASK_KEYS: &[Binding<(), AskKey>] = &[
     },
 ];
 
-/// The footer's hints of the ask card's keys, its input shown (`open`) or
-/// not: Allow and Deny in their buttons' words (checklist K3).
-fn ask_footer(open: bool, what: &str) -> Vec<(String, String)> {
-    let said = |hit: ChatHit| {
-        (chrome::ASK_BUTTONS.iter())
-            .find(|(h, _)| *h == hit)
-            .map_or("", |(_, label)| label)
-            .to_lowercase()
+/// Alt+Shift+1…9: the ask's choice at that place on its card, from the
+/// left (`chrome::choice_order`); `ctx` is how many it has.
+const CHOICE_KEYS: &[Binding<usize, usize>] = &[
+    Binding {
+        chord: "Alt+Shift+1",
+        does: |n| (*n > 0).then_some(0),
+        footer: false,
+        f1: "pick the agent's own answer by its place on the ask's card",
+    },
+    key_table::alias("Alt+Shift+2", |n| (*n > 1).then_some(1)),
+    key_table::alias("Alt+Shift+3", |n| (*n > 2).then_some(2)),
+    key_table::alias("Alt+Shift+4", |n| (*n > 3).then_some(3)),
+    key_table::alias("Alt+Shift+5", |n| (*n > 4).then_some(4)),
+    key_table::alias("Alt+Shift+6", |n| (*n > 5).then_some(5)),
+    key_table::alias("Alt+Shift+7", |n| (*n > 6).then_some(6)),
+    key_table::alias("Alt+Shift+8", |n| (*n > 7).then_some(7)),
+    key_table::alias("Alt+Shift+9", |n| (*n > 8).then_some(8)),
+];
+
+/// The place in `choices` Allow or Deny picks, as the ACP host does: the
+/// first that allows (once, before always), or rejects.
+fn choice_of(choices: &[Choice], reply: AskReply) -> Option<usize> {
+    let kinds = match reply {
+        AskReply::Choice(i) => return Some(i).filter(|&i| i < choices.len()),
+        AskReply::Allow => ["allow_once", "allow_always"],
+        AskReply::Deny | AskReply::Pass => ["reject_once", "reject_always"],
     };
-    (key_table::hints(ASK_KEYS, &(), |k| match k {
-        AskKey::Answer(reply) => said(ChatHit::Answer(*reply)),
+    (kinds.iter()).find_map(|kind| choices.iter().position(|c| c.kind == *kind))
+}
+
+/// The footer's hints of `ask`'s card's keys, its input shown (`open`) or
+/// not: Allow and Deny in their buttons' words (checklist K3), and where
+/// the agent names its own answers, each in its button's words.
+fn ask_footer(ask: &PendingAsk, open: bool, what: &str) -> Vec<(String, String)> {
+    let choices = &ask.choices;
+    let said = |reply: AskReply| match choice_of(choices, reply) {
+        Some(i) if !choices.is_empty() => chrome::choice_label(&choices[i].label).to_lowercase(),
+        _ => (chrome::ASK_BUTTONS.iter())
+            .find(|(h, _)| *h == ChatHit::Answer(reply))
+            .map_or("", |(_, label)| label)
+            .to_lowercase(),
+    };
+    let mut hints: Vec<(String, String)> = (key_table::hints(ASK_KEYS, &(), |k| match k {
+        AskKey::Answer(reply) => said(*reply),
         AskKey::Input if open => format!("fold {what}"),
         AskKey::Input => format!("show {what}"),
     })
     .into_iter())
     .map(|(chord, said)| (chord.to_owned(), said))
-    .collect()
+    .collect();
+    let order = chrome::choice_order(choices);
+    let picks = (CHOICE_KEYS.iter().zip(order)).map(|(b, i)| {
+        let label = chrome::choice_label(&choices[i].label).to_lowercase();
+        (b.chord.to_owned(), label)
+    });
+    hints.extend(picks);
+    hints
 }
 
 /// The key that opens a plan's review (`docs/ux-conventions.md`:
@@ -601,6 +641,15 @@ pub(crate) const COMPACT_KEYS: &[Binding<(), ()>] = &[Binding {
     f1: "have the agent compact its context (its /compact; Cursor's /summarize)",
 }];
 
+/// The auto-approve key, from the list and the reply box alike, for an
+/// agent that can switch it (also Auto-approve under the reply box).
+pub(crate) const AUTO_KEYS: &[Binding<(), ()>] = &[Binding {
+    chord: "Alt+Shift+Y",
+    does: |_| Some(()),
+    footer: true,
+    f1: "have the agent approve every tool itself, or ask again (Grok's /always-approve)",
+}];
+
 /// The side questions' key, from the list and the reply box alike (also
 /// their list right of the column, or "Side questions" under the reply box).
 pub(crate) const SIDES_KEYS: &[Binding<(), ()>] = &[Binding {
@@ -903,7 +952,7 @@ fn chat_footer(
                 true => "plan",
                 false => "input",
             };
-            ask_footer(chrome::ask_open(ask, &chat.unfolded), what)
+            ask_footer(ask, chrome::ask_open(ask, &chat.unfolded), what)
         }
         _ => Vec::new(),
     };
@@ -924,6 +973,9 @@ fn chat_footer(
             let compact = (key_table::hints(COMPACT_KEYS, &(), |_| "compact".to_owned()))
                 .into_iter()
                 .filter(|_| compacts);
+            let auto = (key_table::hints(AUTO_KEYS, &(), |_| "auto-approve".to_owned()))
+                .into_iter()
+                .filter(|_| chat.auto_approve.is_some());
             let sides = (key_table::hints(SIDES_KEYS, &(), |_| "side questions".to_owned()))
                 .into_iter()
                 .filter(|_| chat.items.iter().any(|i| btw::is_side(i.id())));
@@ -943,6 +995,7 @@ fn chat_footer(
             .chain(
                 (effort
                     .chain(compact)
+                    .chain(auto)
                     .chain(sides)
                     .chain(unattach)
                     .chain(attach))
@@ -989,6 +1042,8 @@ enum ChatDo {
     TakeBack,
     /// Answer the ask on the chat's card.
     Answer(AskReply),
+    /// List the ask's choices ("›"), where they don't all fit on its card.
+    Choices,
     /// Answer the questions on the chat's card.
     Answers(Answers),
     /// Give the clipboard this text.
@@ -1005,6 +1060,8 @@ enum ChatDo {
     PickEffort,
     /// Have the agent compact its context.
     Compact,
+    /// Turn the agent's own approving of every tool on or off.
+    AutoApprove,
     /// List the side questions asked.
     Sides,
     /// Open plan item `.0`'s review.
@@ -1055,6 +1112,7 @@ fn press_off_list(chat: &mut PaneChat, on_panel: bool, hit: Option<ChatHit>) -> 
         pick::What::Effort => ChatHit::Effort,
         pick::What::Side => ChatHit::Sides,
         pick::What::Send => ChatHit::SendMore,
+        pick::What::Answer => ChatHit::AskMore,
     };
     (chat.list, chat.picker) = (None, None);
     hit == Some(opener)
@@ -1132,9 +1190,11 @@ fn press_hit(
         ChatHit::Model => return Some(ChatDo::PickModel),
         ChatHit::Effort => return Some(ChatDo::PickEffort),
         ChatHit::Compact => return Some(ChatDo::Compact),
+        ChatHit::AutoApprove => return Some(ChatDo::AutoApprove),
         ChatHit::Sides => return Some(ChatDo::Sides),
         ChatHit::Side(n) => return Some(ChatDo::ShowSide(n)),
         ChatHit::Answer(reply) => return Some(ChatDo::Answer(reply)),
+        ChatHit::AskMore => return Some(ChatDo::Choices),
         ChatHit::Card(hit) => {
             let answers = card_press(chat, view.ask.as_ref(), hit);
             if hit == CardHit::Other {
@@ -1281,6 +1341,10 @@ fn chat_key(
         return done;
     }
     if let Some(ask) = ask.filter(|_| !questions) {
+        if let Some(at) = key_table::press(CHOICE_KEYS, &ask.choices.len(), mods, sym) {
+            let order = chrome::choice_order(&ask.choices);
+            return order.get(at).map(|&i| ChatDo::Answer(AskReply::Choice(i)));
+        }
         match key_table::press(ASK_KEYS, &(), mods, sym) {
             Some(AskKey::Answer(reply)) => return Some(ChatDo::Answer(reply)),
             Some(AskKey::Input) => {
@@ -1307,6 +1371,9 @@ fn chat_key(
     }
     if key_table::press(COMPACT_KEYS, &(), mods, sym).is_some() {
         return Some(ChatDo::Compact);
+    }
+    if chat.auto_approve.is_some() && key_table::press(AUTO_KEYS, &(), mods, sym).is_some() {
+        return Some(ChatDo::AutoApprove);
     }
     if key_table::press(SIDES_KEYS, &(), mods, sym).is_some() {
         return Some(ChatDo::Sides);
@@ -1859,7 +1926,8 @@ impl Gerdr {
                 self.chat_jobs.followed.remove(&pane_id);
             }
             for agent in follow {
-                (self.chat_jobs.followed).insert(agent.pane_id.clone(), agent.agent_session.clone());
+                (self.chat_jobs.followed)
+                    .insert(agent.pane_id.clone(), agent.agent_session.clone());
                 tail.follow(agent);
             }
         }
@@ -2048,8 +2116,9 @@ impl Gerdr {
             .map(|a| (a.pane_id.as_str(), MODE_EVERY));
         // Those that pick their model in a menu of their own, for the model
         // they are on; often while the menu shows or was just asked for.
-        let asked =
-            |id: &str| (self.chat_jobs.model_asked.get(id)).is_some_and(|at| at.elapsed() < MENU_TAKES);
+        let asked = |id: &str| {
+            (self.chat_jobs.model_asked.get(id)).is_some_and(|at| at.elapsed() < MENU_TAKES)
+        };
         let menus = (wanted.iter())
             .filter(|a| {
                 super::source::kind(a).is_some_and(|k| caps(k).model == ModelSwitch::OwnMenu)
@@ -2086,7 +2155,9 @@ impl Gerdr {
             return;
         };
         self.chat_jobs.reading.insert(pane_id.clone());
-        self.chat_jobs.read_at.insert(pane_id.clone(), Instant::now());
+        self.chat_jobs
+            .read_at
+            .insert(pane_id.clone(), Instant::now());
         let id = pane_id.clone();
         let spawned = std::thread::Builder::new()
             .name("chat rows".into())
@@ -2235,6 +2306,7 @@ impl Gerdr {
                 }
             }
             ChatDo::Answer(reply) => self.chat_answer(pane_id, reply, None),
+            ChatDo::Choices => self.chat_open_choice_list(pane_id),
             ChatDo::Answers(answers) => self.chat_answer(pane_id, AskReply::Allow, Some(answers)),
             ChatDo::Copy(text) => {
                 let lines = text.lines().count().max(1);
@@ -2252,6 +2324,7 @@ impl Gerdr {
             ChatDo::PickModel => self.chat_open_model_picker(pane_id),
             ChatDo::PickEffort => self.chat_open_effort_picker(pane_id),
             ChatDo::Compact => self.chat_compact(pane_id),
+            ChatDo::AutoApprove => self.chat_auto_approve(pane_id),
             ChatDo::Sides => self.chat_open_side_list(pane_id),
             ChatDo::ShowSide(n) => self.chat_show_side(pane_id, n),
             ChatDo::Review(item_id) => self.open_chat_plan(pane_id, &item_id),
@@ -2368,7 +2441,10 @@ impl Gerdr {
             true => "compact",
             false => "send",
         };
-        self.chat_show_list(pane_id, pick::List::new(pick::What::Send, pick::sends(), Some(now.into())));
+        self.chat_show_list(
+            pane_id,
+            pick::List::new(pick::What::Send, pick::sends(), Some(now.into())),
+        );
     }
 
     /// Send the focused chat's reply to its agent, as if typed in its pane,
@@ -2757,6 +2833,7 @@ impl Gerdr {
                 None => format!("Couldn't compact: {why}"),
             },
             (Act::Open(_), Err(why)) => format!("Couldn't open the agent's menu: {why}"),
+            (Act::AutoApprove(_), Err(why)) => format!("Couldn't switch auto-approve: {why}"),
             (Act::Pick(label), Err(why)) => format!("Couldn't pick {label}: {why}"),
             (Act::Answer(_) | Act::Search { .. }, Err(why)) => {
                 format!("Couldn't press the key in the agent's pane: {why}")
@@ -2917,6 +2994,28 @@ impl Gerdr {
             Err(why) => {
                 tracing::warn!("compacting the agent in pane {pane_id}: {why}");
                 self.show_error(format!("Couldn't compact: {why}"));
+            }
+        }
+    }
+
+    /// Turn pane `pane_id`'s agent's own approving of every tool on, or
+    /// off; off where it isn't known to be off. The chip says what the
+    /// agent says once the line is taken (`acp::AUTO`).
+    pub(crate) fn chat_auto_approve(&mut self, pane_id: &str) {
+        let Some(now) =
+            chat_mut(&mut self.workspaces, pane_id).and_then(|c| c.auto_approve.clone())
+        else {
+            return;
+        };
+        let on = now == "off";
+        let facts = self.chat_facts(pane_id);
+        match self.drive(pane_id, facts, Act::AutoApprove(on), LineFor::Chat) {
+            Ok(()) if on => self
+                .show_success("Auto-approve on: the agent runs every tool without asking".into()),
+            Ok(()) => self.show_success("Auto-approve off: the agent asks before tools".into()),
+            Err(why) => {
+                tracing::warn!("switching auto-approve in pane {pane_id}: {why}");
+                self.show_error(format!("Couldn't switch auto-approve: {why}"));
             }
         }
     }
@@ -3135,6 +3234,10 @@ impl Gerdr {
                 close(self);
                 self.chat_show_side(pane_id, n);
             }
+            pick::Step::Choice(i) => {
+                close(self);
+                self.chat_answer(pane_id, AskReply::Choice(i), None);
+            }
             pick::Step::Send { compact } => {
                 close(self);
                 match compact {
@@ -3203,15 +3306,38 @@ impl Gerdr {
     /// Answer what pane `pane_id`'s agent asks, from its chat's card, with
     /// `answers` to its questions. One that waits no more (its hook gone,
     /// its time up) just loses its card.
+    /// An answer that refuses once, where the agent asks what to do
+    /// instead, gives the keys to the reply box.
     fn chat_answer(&mut self, pane_id: &str, reply: AskReply, answers: Option<Answers>) {
         let ask = self.chats.live.asks.shown(pane_id);
-        let Some(ask) = ask.map(|ask| ask.ask.clone()) else {
+        let Some((ask, choices)) = ask.map(|ask| (ask.ask.clone(), ask.choices.clone())) else {
             return;
         };
         match answers {
             Some(answers) => self.live_answers(&ask, answers),
             None => self.live_answer(&ask, reply),
         }
+        let picked = choice_of(&choices, reply).map(|i| &choices[i]);
+        if picked.is_some_and(Choice::rejects_once)
+            && let Some(chat) = chat_mut(&mut self.workspaces, pane_id)
+        {
+            chat.focus = ChatFocus::Composer;
+        }
+    }
+
+    /// Open the list of the choices pane `pane_id`'s ask offers, as its
+    /// card has them from the left ("›").
+    fn chat_open_choice_list(&mut self, pane_id: &str) {
+        let Some(ask) = self.chats.live.asks.shown(pane_id) else {
+            return;
+        };
+        let offers = (chrome::choice_order(&ask.choices).into_iter())
+            .map(|i| crate::features::stages::models::Offer {
+                id: i.to_string(),
+                name: ask.choices[i].label.clone(),
+            })
+            .collect();
+        self.chat_show_list(pane_id, pick::List::new(pick::What::Answer, offers, None));
     }
 
     /// Press `key` in pane `pane_id`, from its waiting panel's button, by the
@@ -3424,6 +3550,7 @@ impl Gerdr {
                     mode: chat.mode.clone(),
                     model,
                     effort,
+                    auto_approve: chat.auto_approve.clone(),
                     context,
                     context_over: over,
                     compact,
@@ -3514,6 +3641,10 @@ impl Gerdr {
             let tip = "Pick the effort the agent reasons with";
             return Some(crate::ui::tooltip::Tooltip::new(tip, rect).key(EFFORT_KEYS[0].chord));
         }
+        if let Some(rect) = layout.auto_at(pos) {
+            let tip = "Have the agent run every tool without asking, or ask again";
+            return Some(crate::ui::tooltip::Tooltip::new(tip, rect).key(AUTO_KEYS[0].chord));
+        }
         if let Some(rect) = layout.compact_at(pos) {
             let tip = "Have the agent compact its context, keeping a summary";
             return Some(crate::ui::tooltip::Tooltip::new(tip, rect).key(COMPACT_KEYS[0].chord));
@@ -3525,7 +3656,10 @@ impl Gerdr {
         if view.compact && layout.send.to_f64().contains(pos) {
             let (tip, key) = match (view.held, view.compact_first) {
                 (true, _) => ("Take the reply back; nothing was sent", "Esc"),
-                (false, true) => ("Have the agent compact its context, then send this reply", "Enter"),
+                (false, true) => (
+                    "Have the agent compact its context, then send this reply",
+                    "Enter",
+                ),
                 (false, false) => ("Send this reply", "Enter"),
             };
             return Some(crate::ui::tooltip::Tooltip::new(tip, layout.send).key(key));
@@ -3568,7 +3702,9 @@ impl Gerdr {
             self.press_hint(crate::overlay::Overlay::Chat, &keys, pos);
             return true;
         }
-        let on_panel = layout.waiting.is_some_and(|panel| panel.to_f64().contains(pos));
+        let on_panel = layout
+            .waiting
+            .is_some_and(|panel| panel.to_f64().contains(pos));
         if let Some(chat) = chat_mut(&mut self.workspaces, &pane_id)
             && press_off_list(chat, on_panel, layout.hit(pos))
         {
@@ -4743,6 +4879,7 @@ mod tests {
             gist: String::new(),
             input: "# Plan\n\nDo it.".into(),
             questions: Vec::new(),
+            choices: Vec::new(),
             plan: true,
             tui_prompts: false,
             since: Instant::now(),
@@ -4781,6 +4918,7 @@ mod tests {
             gist: String::new(),
             input: "# Plan\n".into(),
             questions: Vec::new(),
+            choices: Vec::new(),
             plan: true,
             tui_prompts: false,
             since: Instant::now(),
@@ -4812,6 +4950,7 @@ mod tests {
             gist: "ls".into(),
             input: "{}".into(),
             questions: Vec::new(),
+            choices: Vec::new(),
             plan: false,
             tui_prompts: false,
             since: Instant::now(),
@@ -4832,6 +4971,7 @@ mod tests {
         assert!(chat.unfolded.is_empty());
         assert_eq!(chat.draft, "");
         // The footer says them in the buttons' words.
+        let asked = ask.as_ref().unwrap();
         let hints: Vec<(String, String)> = [
             ("Ctrl+Enter", "allow"),
             ("Ctrl+Shift+Enter", "deny"),
@@ -4839,15 +4979,117 @@ mod tests {
         ]
         .map(|(k, s)| (k.to_owned(), s.to_owned()))
         .into();
-        assert_eq!(ask_footer(false, "input"), hints);
-        assert_eq!(ask_footer(true, "input")[2].1, "fold input");
-        assert_eq!(ask_footer(true, "plan")[2].1, "fold plan");
+        assert_eq!(ask_footer(asked, false, "input"), hints);
+        assert_eq!(ask_footer(asked, true, "input")[2].1, "fold input");
+        assert_eq!(ask_footer(asked, true, "plan")[2].1, "fold plan");
         // Their chords parse and mean nothing else in the chat (K1).
         key_table::check(ASK_KEYS, &[()]);
         let others: Vec<&str> = (LIST_KEYS.iter().map(|b| b.chord))
             .chain(COMPOSER_KEYS.iter().map(|b| b.chord))
             .collect();
         assert!(ASK_KEYS.iter().all(|b| !others.contains(&b.chord)));
+    }
+
+    #[test]
+    fn an_acp_asks_own_answers_are_picked_by_their_place_on_its_card() {
+        let mut chat = with_items(vec![user("u1", "one")]);
+        let c = |label: &str, kind: &str| Choice {
+            label: label.into(),
+            kind: kind.into(),
+        };
+        // Grok's shell ask, in its order: always first, once second.
+        let ask = crate::chat::live::PendingAsk {
+            ask: "q1".into(),
+            tool: "Bash".into(),
+            gist: "python3 -c".into(),
+            input: "{}".into(),
+            questions: Vec::new(),
+            choices: vec![
+                c("Yes, and don't ask again for bash commands", "allow_always"),
+                c("Yes, proceed", "allow_once"),
+                c("No, and tell Grok what to do differently", "reject_once"),
+                c("No, and don't ask again for this command", "reject_always"),
+            ],
+            plan: false,
+            tui_prompts: true,
+            since: Instant::now(),
+        };
+        // From the left: the agent's order, allow once last (rightmost).
+        assert_eq!(chrome::choice_order(&ask.choices), [0, 2, 3, 1]);
+        let pick = |chat: &mut PaneChat, keys| press_on(chat, Some(&ask), keys, '!');
+        let choice = |i| Some(ChatDo::Answer(AskReply::Choice(i)));
+        assert_eq!(pick(&mut chat, "Alt+Shift+1"), choice(0));
+        assert_eq!(pick(&mut chat, "Alt+Shift+4"), choice(1));
+        assert_eq!(pick(&mut chat, "Alt+Shift+5"), None);
+        // Allow and Deny still go once.
+        assert_eq!(
+            pick(&mut chat, "Ctrl+Enter"),
+            Some(ChatDo::Answer(AskReply::Allow))
+        );
+        assert_eq!(choice_of(&ask.choices, AskReply::Allow), Some(1));
+        assert_eq!(choice_of(&ask.choices, AskReply::Deny), Some(2));
+        // The footer says each in its button's words, cut short.
+        let footer = ask_footer(&ask, false, "input");
+        assert_eq!(footer[0], ("Ctrl+Enter".into(), "yes, proceed".into()));
+        assert_eq!(
+            footer[1],
+            (
+                "Ctrl+Shift+Enter".into(),
+                "no, and tell grok what to do…".into()
+            )
+        );
+        assert_eq!(footer[3].0, "Alt+Shift+1");
+        assert_eq!(footer.len(), 3 + 4);
+        // Their chords parse and mean nothing else in the chat (K1).
+        key_table::check(CHOICE_KEYS, &[0, 9]);
+        let others: Vec<&str> = (LIST_KEYS.iter().map(|b| b.chord))
+            .chain(COMPOSER_KEYS.iter().map(|b| b.chord))
+            .chain(ASK_KEYS.iter().map(|b| b.chord))
+            .chain(MODE_KEYS.iter().map(|b| b.chord))
+            .chain(MODEL_KEYS.iter().map(|b| b.chord))
+            .chain(EFFORT_KEYS.iter().map(|b| b.chord))
+            .chain(COMPACT_KEYS.iter().map(|b| b.chord))
+            .collect();
+        assert!(CHOICE_KEYS.iter().all(|b| !others.contains(&b.chord)));
+    }
+
+    #[test]
+    fn auto_approve_switches_only_for_an_agent_that_can() {
+        let mut chat = with_items(vec![user("u1", "one")]);
+        let hinted = |chat: &PaneChat| {
+            (chat_footer(chat, None, false, false, false, false, false).iter())
+                .any(|(k, said)| k == "Alt+Shift+Y" && said == "auto-approve")
+        };
+        assert_eq!(press(&mut chat, "Alt+Shift+Y", 'Y'), None);
+        assert!(!hinted(&chat));
+        chat.auto_approve = Some("off".into());
+        assert_eq!(
+            press(&mut chat, "Alt+Shift+Y", 'Y'),
+            Some(ChatDo::AutoApprove)
+        );
+        assert!(hinted(&chat));
+        chat.focus = ChatFocus::Composer;
+        assert_eq!(
+            press(&mut chat, "Alt+Shift+Y", 'Y'),
+            Some(ChatDo::AutoApprove)
+        );
+        assert_eq!(crate::chat::drive::auto_line(true), "/always-approve on");
+        assert_eq!(chrome::auto_label("unknown"), "Auto-approve ?");
+        // Its chord means nothing else in the chat (K1).
+        let others: Vec<&str> = (LIST_KEYS.iter().map(|b| b.chord))
+            .chain(COMPOSER_KEYS.iter().map(|b| b.chord))
+            .chain(SLASH_KEYS.iter().map(|b| b.chord))
+            .chain(ASK_KEYS.iter().map(|b| b.chord))
+            .chain(MODE_KEYS.iter().map(|b| b.chord))
+            .chain(MODEL_KEYS.iter().map(|b| b.chord))
+            .chain(EFFORT_KEYS.iter().map(|b| b.chord))
+            .chain(COMPACT_KEYS.iter().map(|b| b.chord))
+            .chain(SIDES_KEYS.iter().map(|b| b.chord))
+            .chain(ATTACH_KEYS.iter().map(|b| b.chord))
+            .chain(CHOICE_KEYS.iter().map(|b| b.chord))
+            .collect();
+        assert!(!others.contains(&AUTO_KEYS[0].chord));
+        key_table::check(AUTO_KEYS, &[()]);
     }
 
     /// Two questions: a size, one pick; fruits, several.
@@ -4873,6 +5115,7 @@ mod tests {
                 q("Size?", &["Small", "Big"], false),
                 q("Fruits?", &["Apple", "Pear", "Fig"], true),
             ],
+            choices: Vec::new(),
             plan: false,
             tui_prompts: false,
             since: Instant::now(),

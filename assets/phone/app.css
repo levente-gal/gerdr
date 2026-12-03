@@ -379,6 +379,8 @@ body.with-bar #note { bottom: calc(var(--kb, 0px) + var(--bar-h, calc(104px + en
 #bar .ask .plan > :last-child { margin-bottom: 0; }
 #bar .ask .buttons { display: flex; gap: 8px; margin-top: 8px; }
 #bar .ask .buttons button { flex: 1; min-height: 44px; }
+#bar .ask .buttons.choices { flex-direction: column; }
+#bar .modes-row .auto.over { color: var(--wait); }
 #bar .side { border: 1px solid var(--line-soft); border-radius: 10px; padding: 10px 12px; margin-bottom: 8px;
   max-height: calc(var(--seen-h, 100vh) * .4); overflow: auto; }
 #bar .side .question { overflow-wrap: anywhere; }

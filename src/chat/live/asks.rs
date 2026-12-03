@@ -135,6 +135,7 @@ mod tests {
                 gist: "rm x".into(),
                 input: String::new(),
                 questions: Vec::new(),
+                choices: Vec::new(),
                 plan: false,
                 tui_prompts: false,
                 since,

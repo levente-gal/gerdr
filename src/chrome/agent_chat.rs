@@ -39,7 +39,7 @@ use crate::{
     chat::{
         ChatFocus, DiffSide, Item, Reading, ToolOut, btw,
         commands::Slash,
-        live::{AskReply, PendingAsk, Question, Running},
+        live::{AskReply, Choice, PendingAsk, Question, Running},
         menu::Menu,
         questions::CardView,
         rows::{self, Row, Summary},
@@ -115,6 +115,10 @@ pub struct ChatView {
     /// agent whose effort gerdr can switch: the effort it is on, else
     /// "Effort".
     pub effort: Option<String>,
+    /// Whether its agent approves every tool itself (`on`, `off`,
+    /// `unknown`), for one that can switch it: its button right of the
+    /// effort's.
+    pub auto_approve: Option<String>,
     /// How full its agent's context is, in words ("context 84k / 1M"),
     /// where its chat says: left of Compact under the reply box.
     pub context: Option<String>,
@@ -268,8 +272,10 @@ pub enum ChatHit {
     /// "Show screen", where the chat couldn't be found or read, and on the
     /// ask's card.
     ShowScreen,
-    /// Allow or Deny on the ask's card.
+    /// Allow or Deny on the ask's card, or one of the agent's own choices.
     Answer(AskReply),
+    /// "›" on the ask's card, where its choices don't all fit: lists them.
+    AskMore,
     /// The ask's head row: shows or folds what it would run.
     AskFold,
     /// "Show whole plan" under a plan ask's peek: opens the plan's card in
@@ -299,6 +305,9 @@ pub enum ChatHit {
     Effort,
     /// Compact under the reply box: has the agent compact its context.
     Compact,
+    /// Auto-approve under the reply box: turns the agent's own approving
+    /// of every tool on or off.
+    AutoApprove,
     /// "Side questions" under the reply box: lists them.
     Sides,
     /// A side question in the list right of the column, by its place in
@@ -412,6 +421,9 @@ impl ChatLayout {
         }
         if self.effort_at(pos).is_some() {
             return Some(ChatHit::Effort);
+        }
+        if self.auto_at(pos).is_some() {
+            return Some(ChatHit::AutoApprove);
         }
         if self.compact_at(pos).is_some() {
             return Some(ChatHit::Compact);
@@ -622,6 +634,11 @@ impl ChatLayout {
         self.parts.effort.filter(|rect| rect.to_f64().contains(pos))
     }
 
+    /// Auto-approve's button, if `pos` is on it.
+    pub fn auto_at(&self, pos: Point<f64, Logical>) -> Option<Rect> {
+        self.parts.auto.filter(|rect| rect.to_f64().contains(pos))
+    }
+
     /// Send's ▾, if `pos` is on it.
     pub fn send_more_at(&self, pos: Point<f64, Logical>) -> Option<Rect> {
         (self.parts.send_more).filter(|rect| rect.to_f64().contains(pos))
@@ -669,9 +686,15 @@ impl ChatLayout {
         out.extend(parts.chips.iter().copied());
         out.extend(parts.modes.iter().map(|(_, r)| *r));
         out.extend(
-            [parts.send_more, parts.model, parts.effort, parts.compact, parts.sides]
-                .into_iter()
-                .flatten(),
+            [
+                parts.send_more,
+                parts.model,
+                parts.effort,
+                parts.compact,
+                parts.sides,
+            ]
+            .into_iter()
+            .flatten(),
         );
         out.extend(parts.keys.iter().map(|(_, r)| *r));
         out.extend(parts.answers.iter().map(|(_, r)| *r));
@@ -1009,13 +1032,66 @@ pub fn question_buttons(last: bool) -> [(ChatHit, &'static str); 2] {
     ]
 }
 
-/// The buttons under `view`'s ask: the questions' card's, else Allow,
-/// Deny and Show screen.
-fn ask_buttons(view: &ChatView) -> Vec<(ChatHit, &'static str)> {
-    match (&view.card, &view.ask) {
-        (Some(card), Some(ask)) => question_buttons(card.at + 1 >= ask.questions.len()).to_vec(),
-        _ => ASK_BUTTONS.to_vec(),
+/// The most characters a choice's button says of the agent's words.
+const CHOICE_CHARS: usize = 28;
+/// The button listing an ask's choices where they don't all fit.
+pub const ASK_MORE: &str = "›";
+
+/// The places in `choices` from left to right on the ask's card: the
+/// agent's order, but the one that allows once last, as every bar's
+/// primary (Alt+Shift+1… number them so).
+pub fn choice_order(choices: &[Choice]) -> Vec<usize> {
+    let (once, rest): (Vec<usize>, Vec<usize>) =
+        (0..choices.len()).partition(|&i| choices[i].allows_once());
+    rest.into_iter().chain(once).collect()
+}
+
+/// What a choice's button says: the agent's words, cut short.
+pub fn choice_label(label: &str) -> String {
+    match label.char_indices().nth(CHOICE_CHARS) {
+        Some((cut, _)) => format!("{}…", label[..cut].trim_end()),
+        None => label.to_owned(),
     }
+}
+
+/// The buttons under `view`'s ask, the primary first (laid from the
+/// right): the questions' card's; else the agent's choices and Show
+/// screen; else Allow, Deny and Show screen.
+fn ask_buttons(view: &ChatView) -> Vec<(ChatHit, String)> {
+    let owned = |(hit, label): (ChatHit, &str)| (hit, label.to_owned());
+    match (&view.card, &view.ask) {
+        (Some(card), Some(ask)) => (question_buttons(card.at + 1 >= ask.questions.len()))
+            .map(owned)
+            .to_vec(),
+        (None, Some(ask)) if !ask.choices.is_empty() => {
+            let choices = (choice_order(&ask.choices).into_iter().rev()).map(|i| {
+                let label = choice_label(&ask.choices[i].label);
+                (ChatHit::Answer(AskReply::Choice(i)), label)
+            });
+            choices
+                .chain([owned((ChatHit::ShowScreen, SHOW_SCREEN))])
+                .collect()
+        }
+        _ => ASK_BUTTONS.map(owned).to_vec(),
+    }
+}
+
+/// `widths` of the ask's buttons (`ask_buttons`) that fit in `room`; where
+/// an ask's choices don't all fit, those that do, then "›" listing them
+/// all, then Show screen (the last).
+fn ask_fitting(widths: Vec<(ChatHit, i32)>, room: i32, choices: bool) -> Vec<(ChatHit, i32)> {
+    let fit = fitting(widths.clone(), room);
+    if !choices || fit.len() == widths.len() {
+        return fit;
+    }
+    let Some((&last, firsts)) = widths.split_last() else {
+        return fit;
+    };
+    let more = (ChatHit::AskMore, button_width(ASK_MORE));
+    let room = room - last.1 - more.1 - PART_GAP;
+    let mut fit = fitting(firsts.iter().copied(), room);
+    fit.extend([more, last]);
+    fit
 }
 
 /// What the questions' card's Other field says while it is empty.
@@ -1124,6 +1200,8 @@ struct Parts {
     /// The model's button right of the modes, the effort's right of it.
     model: Option<Rect>,
     effort: Option<Rect>,
+    /// Auto-approve's button, right of the effort's.
+    auto: Option<Rect>,
     /// Compact, left of Send, and how full the context is, left of it.
     compact: Option<Rect>,
     context: Option<Rect>,
@@ -1137,6 +1215,15 @@ struct Parts {
 
 /// Compact's label.
 const COMPACT: &str = "Compact";
+
+/// What Auto-approve's button says while the agent's approving is `state`
+/// (`on`, `off`, `unknown`).
+pub fn auto_label(state: &str) -> String {
+    match state {
+        "unknown" => "Auto-approve ?".to_owned(),
+        state => format!("Auto-approve {state}"),
+    }
+}
 /// The gap between Send and its ▾, one split button.
 const SEND_SPLIT: i32 = 1;
 
@@ -1245,6 +1332,8 @@ fn parts(view: &ChatView) -> Parts {
     let model_w = model_w.filter(|mw| take(&mut room, *mw));
     let effort_w = (view.effort.as_ref()).map(|label| key_width(label).min(w / 4));
     let effort_w = effort_w.filter(|ew| take(&mut room, *ew));
+    let auto_w = (view.auto_approve.as_deref()).map(|state| key_width(&auto_label(state)));
+    let auto_w = auto_w.filter(|aw| take(&mut room, *aw));
     let compact_w = (view.compact.then(|| key_width(COMPACT))).filter(|cw| take(&mut room, *cw));
     let sides_button = !view.sides.is_empty() && sides_w(view).is_none();
     let sides_bw = (sides_button.then(|| key_width(SIDES))).filter(|sw| take(&mut room, *sw));
@@ -1298,6 +1387,7 @@ fn parts(view: &ChatView) -> Parts {
     };
     let model = model_w.map(&mut place);
     let effort = effort_w.map(&mut place);
+    let auto = auto_w.map(&mut place);
     let attach = place(attach_w);
     // Right to left from Send: Compact, the side questions, then how full
     // the context is.
@@ -1341,7 +1431,8 @@ fn parts(view: &ChatView) -> Parts {
     let (mut card, mut answers) = (None, Vec::new());
     let frame = 3 * PART_GAP + row_button();
     let inner = (w - 2 * PART_GAP).max(0);
-    if let Some(ask) = &view.ask {
+    // A list over the ask (its choices, "›") shows in its place.
+    if let Some(ask) = view.ask.as_ref().filter(|_| view.picker.is_none()) {
         // As many lines of what it would run as leave the list three card
         // rows; the options' descriptions go when they don't fit.
         let mut laid = match &view.card {
@@ -1360,13 +1451,14 @@ fn parts(view: &ChatView) -> Parts {
         let panel = Rectangle::new((x, end - h).into(), (w, h).into());
         let at = Point::from((x + PART_GAP, panel.loc.y + PART_GAP));
         let by = at.y + laid.h + PART_GAP;
-        let widths = ask_buttons(view)
-            .into_iter()
-            .map(|(hit, label)| (hit, button_width(label)));
+        let widths = (ask_buttons(view).into_iter())
+            .map(|(hit, label)| (hit, button_width(&label)))
+            .collect();
+        let choices = view.card.is_none() && !ask.choices.is_empty();
         // The answer to give at the right end, as every bar's primary; the
         // others left of it.
         let mut bx = at.x + inner;
-        for (hit, bw) in fitting(widths, inner) {
+        for (hit, bw) in ask_fitting(widths, inner, choices) {
             bx -= bw;
             answers.push((hit, rect(bx, by, bw, row_button())));
             bx -= PART_GAP / 2;
@@ -1497,6 +1589,7 @@ fn parts(view: &ChatView) -> Parts {
         modes,
         model,
         effort,
+        auto,
         compact,
         context,
         sides,
@@ -3324,9 +3417,17 @@ impl Painter {
                 for (hit, rect) in &parts.answers {
                     let label = (buttons.iter())
                         .find(|(h, _)| h == hit)
-                        .map_or("", |(_, l)| l);
+                        .map_or(ASK_MORE, |(_, l)| l);
+                    let allows_once = |i: &usize| {
+                        (view.ask.as_ref())
+                            .and_then(|a| a.choices.get(*i))
+                            .is_some_and(Choice::allows_once)
+                    };
                     let style = match hit {
                         ChatHit::Answer(AskReply::Allow) => ButtonStyle::Primary,
+                        ChatHit::Answer(AskReply::Choice(i)) if allows_once(i) => {
+                            ButtonStyle::Primary
+                        }
                         // Submit waits for every answer.
                         ChatHit::Card(CardHit::Go) if label == "Submit" && !ready => {
                             ButtonStyle::Off
@@ -3422,9 +3523,11 @@ impl Painter {
         // The card's own buttons say their words on it, framed under the
         // pointer; Send, the one filled, dimmed while there is nothing to
         // send or the agent is paused.
+        let auto = view.auto_approve.as_deref().map(auto_label);
         let buttons = [
             (parts.model, view.model.as_deref(), ChatHit::Model),
             (parts.effort, view.effort.as_deref(), ChatHit::Effort),
+            (parts.auto, auto.as_deref(), ChatHit::AutoApprove),
             (Some(parts.attach), Some(ATTACH), ChatHit::Attach),
             (parts.compact, Some(COMPACT), ChatHit::Compact),
             (parts.sides, Some(SIDES), ChatHit::Sides),
@@ -3432,7 +3535,13 @@ impl Painter {
         for (rect, label, hit) in buttons {
             if let (Some(rect), Some(label)) = (rect, label) {
                 let lit = view.hover == Some(hit);
-                let style = ButtonStyle::Quiet;
+                // While the agent runs every tool unasked, it warns.
+                let style = match hit {
+                    ChatHit::AutoApprove if view.auto_approve.as_deref() == Some("on") => {
+                        ButtonStyle::Danger
+                    }
+                    _ => ButtonStyle::Quiet,
+                };
                 self.button(&mut c, label, here(rect), (lit, false), style, scale, p);
             }
         }
@@ -3456,9 +3565,15 @@ impl Painter {
             let end = rect_px(whole, scale).2.round() as i32 + sx;
             let lit_more = view.hover == Some(ChatHit::SendMore);
             for (from, to, lit) in [(sx, ex, lit), (ex, end, lit_more)] {
-                c.clipped(from, y.floor() as i32, to - from, h.ceil() as i32 + 1, |c| {
-                    self.button(c, "", whole, (lit, false), style, scale, p);
-                });
+                c.clipped(
+                    from,
+                    y.floor() as i32,
+                    to - from,
+                    h.ceil() as i32 + 1,
+                    |c| {
+                        self.button(c, "", whole, (lit, false), style, scale, p);
+                    },
+                );
             }
             let ink = match style {
                 ButtonStyle::Primary => p.on_accent,
@@ -3470,12 +3585,26 @@ impl Painter {
             };
             let inset = (h / 4.0).round() as i32;
             let b = (scale.round() as i32).max(1);
-            c.fill(ex - b, y.round() as i32 + inset, b, h.round() as i32 - 2 * inset, rule);
+            c.fill(
+                ex - b,
+                y.round() as i32 + inset,
+                b,
+                h.round() as i32 - 2 * inset,
+                rule,
+            );
             self.centered(&mut c, label, font_size(), send, scale, ink);
             let s = scale as f32;
             icon_sdf(&mut c, more, scale, ink, |x, y| chevron_down(x, y, s));
         } else {
-            self.button(&mut c, label, here(parts.send), (lit, false), style, scale, p);
+            self.button(
+                &mut c,
+                label,
+                here(parts.send),
+                (lit, false),
+                style,
+                scale,
+                p,
+            );
         }
         if let (Some(rect), Some(said)) = (parts.context, &view.context) {
             let (cx, cend) = phys(here(rect), scale);
@@ -3856,6 +3985,7 @@ pub(super) mod tests {
             mode: None,
             model: None,
             effort: None,
+            auto_approve: None,
             context: None,
             context_over: false,
             compact: false,
@@ -3931,6 +4061,7 @@ pub(super) mod tests {
                     true,
                 ),
             ],
+            choices: Vec::new(),
             plan: false,
             tui_prompts: false,
             since: std::time::Instant::now(),
@@ -5396,6 +5527,7 @@ pub(super) mod tests {
             gist: "rm -rf target".into(),
             input: input.join("\n"),
             questions: Vec::new(),
+            choices: Vec::new(),
             plan: false,
             tui_prompts: false,
             since: std::time::Instant::now(),
@@ -5420,6 +5552,7 @@ pub(super) mod tests {
             gist: String::new(),
             input: format!("# Retry the upload\n\n{steps}"),
             questions: Vec::new(),
+            choices: Vec::new(),
             plan: true,
             tui_prompts: false,
             since: std::time::Instant::now(),

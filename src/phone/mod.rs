@@ -504,6 +504,10 @@ fn act(target: &str, body: &[u8], host: &str, from: &str) -> Reply {
             if !text("compact").is_empty() {
                 return agent_compact(&project, &slug, &pane);
             }
+            let auto = text("auto_approve");
+            if !auto.is_empty() {
+                return agent_auto_approve(&project, &slug, &pane, auto == "on");
+            }
             if !text("compact_send").is_empty() {
                 return agent_compact_send(&project, &slug, &pane, &line);
             }
@@ -814,6 +818,18 @@ fn agent_effort(project: &str, slug: &str, pane: &str, level: &str) -> Reply {
 /// Compact does (`chat::commands::compact_now`).
 fn agent_compact(project: &str, slug: &str, pane: &str) -> Reply {
     agent_act(project, slug, pane, Act::Compact, "Couldn't compact")
+}
+
+/// Have the agent in `pane` approve every tool itself (`on`), or ask again,
+/// as the desktop chat's Auto-approve does.
+fn agent_auto_approve(project: &str, slug: &str, pane: &str, on: bool) -> Reply {
+    agent_act(
+        project,
+        slug,
+        pane,
+        Act::AutoApprove(on),
+        "Couldn't switch auto-approve",
+    )
 }
 
 /// Have the agent in `pane` compact its context, then send `line` ("Compact
@@ -1551,6 +1567,8 @@ fn pane(project: &str, slug: &str, pane: &str, lines: &str) -> Reply {
     let compact = agent_kind
         .and_then(crate::chat::commands::compact_line)
         .is_some();
+    // Whether it approves every tool itself, for one that can switch it.
+    let auto_approve = facts.auto_approve.clone();
     let effort = match agent_of_kind {
         Some(a) if a.effort_switch().typed() => a.effort_now(transcript.as_deref()),
         _ => effort_on,
@@ -1566,6 +1584,7 @@ fn pane(project: &str, slug: &str, pane: &str, lines: &str) -> Reply {
         reply["effort_menu"] = json!(effort_menu);
         reply["effort"] = json!(effort);
         reply["compact"] = json!(compact);
+        reply["auto_approve"] = json!(auto_approve);
         reply
     };
     // How full its context is, as gerdr's chat head says it.
