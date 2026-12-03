@@ -14,6 +14,9 @@ pub(super) const SENT: &str = "retro-comments.md";
 pub(crate) const NONE_YET: &str = "No retro yet: press Retro on the feature's Ship page";
 /// Why a retro made into a feature, or filed as issues, can't change.
 pub(crate) const MADE: &str = "This retro is a feature or issues already";
+/// Why it can't, with none of it left to file: Approve and Send back would
+/// only refuse, so its review offers neither.
+pub(crate) const ALL_MADE: &str = "All of this retro is a feature or issues already";
 
 /// Whether `feature`'s retro was approved: made into a feature or filed,
 /// all or some of it.
@@ -38,6 +41,27 @@ pub(crate) fn state(feature: Option<&Feature>) -> String {
 /// Why the retro of `feature` can't be edited now. None: it can.
 pub(crate) fn locked(feature: Option<&Feature>) -> Option<&'static str> {
     feature.filter(|f| approved(f)).map(|_| MADE)
+}
+
+/// Why the retro of `feature`, written as `text`, can't be edited now: as
+/// `locked`, and `ALL_MADE` once none of it is left to file.
+pub(crate) fn locked_as(feature: Option<&Feature>, text: Option<&str>) -> Option<&'static str> {
+    let why = locked(feature)?;
+    let all = (feature.zip(text)).is_some_and(|(f, text)| all_made(f, text));
+    Some(if all { ALL_MADE } else { why })
+}
+
+/// Whether none of `feature`'s retro, written as `text`, is left to file,
+/// as Approve finds it.
+fn all_made(feature: &Feature, text: &str) -> bool {
+    let filing = feature.retro_filing();
+    match feature.retro_origin().read(text) {
+        Ok(found) => {
+            let open = filing.open(found).len();
+            filing.approve(&feature.retro_origin(), open) == crate::feature::filing::Approve::Done
+        }
+        Err(_) => filing.made_all.is_some(),
+    }
 }
 
 /// The title of the feature the retro of feature `title` becomes.

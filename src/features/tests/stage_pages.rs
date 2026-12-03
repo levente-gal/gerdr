@@ -3210,7 +3210,21 @@ fn a_done_feature_offers_its_retro_then_its_review() {
         crate::features::retro::state(Some(&f)),
         "filed as issues #20, #21"
     );
+    // Two proposals, two filed: none is left, so nothing to approve.
+    let one = |n: u32| {
+        format!(
+            "## Proposal {n}: P{n}\n\n### Outcome\n\nx\n\n### In scope\n\n- x\n\n\
+             ### Out of scope\n\n- x\n\n### Acceptance criteria\n\n- **C{n}**: Given x, \
+             when y, then z.\n\n### Evidence\n\n- e\n"
+        )
+    };
+    let (two, three) = (one(1) + &one(2), one(1) + &one(2) + &one(3));
+    use crate::features::retro::{ALL_MADE, MADE, locked_as};
+    assert_eq!(locked_as(Some(&f), Some(&two)), Some(ALL_MADE));
+    assert_eq!(locked_as(Some(&f), Some(&three)), Some(MADE));
+    assert_eq!(locked_as(Some(&f), None), Some(MADE));
     f.retro_filed.clear();
+    assert_eq!(locked_as(Some(&f), Some(&two)), None);
     f.status = Status::Open;
     assert!(labels(&f, ctx).is_empty());
 }

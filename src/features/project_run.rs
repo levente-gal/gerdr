@@ -42,6 +42,8 @@ const FIRST: usize = 5;
 const MOST: usize = 10;
 /// Why a run's proposals filed or made into a feature can't change.
 pub(crate) const MADE: &str = "These proposals are issues or a feature already";
+/// Why they can't, with none left to file: as `retro::ALL_MADE`.
+pub(crate) const ALL_MADE: &str = "All these proposals are issues or a feature already";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -282,7 +284,8 @@ fn made_list(run: &Run) -> String {
 
 /// Why run `id`'s proposals can't be edited now. None: they can.
 pub(crate) fn locked(id: u64) -> Option<&'static str> {
-    load(id).filter(|r| r.filing().kept()).map(|_| MADE)
+    let run = load(id).filter(|r| r.filing().kept())?;
+    Some(if run.done() { ALL_MADE } else { MADE })
 }
 
 /// The home's changed files, as `git status --porcelain` lists them.
