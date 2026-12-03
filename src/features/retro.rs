@@ -379,6 +379,7 @@ impl Gerdr {
         }
         if let Some(f) = self.feature_mut(&project, &slug) {
             f.log(now, format!("Made from the retro of feature {from}"));
+            f.skills = super::project_run::RunKind::Retro.kept();
             self.save_feature(&project, &slug);
         }
         self.approve_stage(&project, &slug, Stage::Discover);

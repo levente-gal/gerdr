@@ -117,6 +117,10 @@ impl Gerdr {
         if let Some(f) = self.feature_mut(&project, &slug) {
             f.log(feature::now(), format!("Started from {}", seed.from));
             f.issue = seed.issue;
+            // A run's proposal brings the skills it was written by.
+            if let Some(run) = seed.run.and_then(|(id, _)| super::project_run::load(id)) {
+                f.skills = run.kind.kept();
+            }
             self.save_feature(&project, &slug);
         }
         if let Some((id, n)) = seed.run {
@@ -144,10 +148,15 @@ impl Gerdr {
             }
         }
         // Started on its own: asked first where its skills aren't here.
-        let set = (self.feature(&project, &slug))
-            .map(|f| self.projects.workflows(f, |w| w.skills.clone()).home)
+        let (set, own) = (self.feature(&project, &slug))
+            .map(|f| {
+                (
+                    self.projects.workflows(f, |w| w.skills.clone()).home,
+                    f.skills.clone(),
+                )
+            })
             .unwrap_or_default();
-        let wanted = feature::skills::wanted(&set, &self.settings.skills, Stage::Discover);
+        let wanted = feature::skills::wanted(&set, &self.settings.skills, Stage::Discover, &own);
         let without = crate::ui::confirm::Then::StartStage {
             project: project.clone(),
             slug: slug.clone(),

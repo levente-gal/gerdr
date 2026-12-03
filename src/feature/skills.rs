@@ -59,15 +59,23 @@ impl Settings {
 }
 
 /// The skills `stage` names: the project's `set` for it where it has an
-/// entry (an empty one for none), else `settings`'.
+/// entry (an empty one for none), else `settings`'; then the feature's
+/// `own` (`Feature::skills`), each once.
 pub fn wanted(
     set: &BTreeMap<Stage, Vec<String>>,
     settings: &Settings,
     stage: Stage,
+    own: &[String],
 ) -> Vec<String> {
-    (set.get(&stage).or_else(|| settings.stages.get(&stage)))
+    let mut names = (set.get(&stage).or_else(|| settings.stages.get(&stage)))
         .cloned()
-        .unwrap_or_default()
+        .unwrap_or_default();
+    for name in own {
+        if !names.contains(name) {
+            names.push(name.clone());
+        }
+    }
+    names
 }
 
 /// The folder gerdr keeps `source`'s skills in, under data folder `data`:
@@ -480,16 +488,26 @@ mod tests {
         let config = Settings::with(None, BTreeMap::from([(Stage::Plan, names(&["mine"]))]));
         assert_eq!(config.source, SOURCE);
         assert_eq!(
-            wanted(&set, &config, Stage::Build),
+            wanted(&set, &config, Stage::Build, &[]),
             names(&["tdd", "diagnosing-bugs"])
         );
-        assert_eq!(wanted(&set, &config, Stage::Plan), names(&["mine"]));
-        assert!(wanted(&set, &config, Stage::Verify).is_empty());
+        assert_eq!(wanted(&set, &config, Stage::Plan, &[]), names(&["mine"]));
+        assert!(wanted(&set, &config, Stage::Verify, &[]).is_empty());
         set.insert(Stage::Build, names(&["tests-first"]));
         set.insert(Stage::Discover, Vec::new());
-        assert_eq!(wanted(&set, &config, Stage::Build), names(&["tests-first"]));
+        assert_eq!(
+            wanted(&set, &config, Stage::Build, &[]),
+            names(&["tests-first"])
+        );
         // An empty entry names none, over the defaults.
-        assert!(wanted(&set, &config, Stage::Discover).is_empty());
+        assert!(wanted(&set, &config, Stage::Discover, &[]).is_empty());
+        // The feature's own come after, each once, on every stage.
+        let own = names(&["writing-for-agents", "tests-first"]);
+        assert_eq!(
+            wanted(&set, &config, Stage::Build, &own),
+            names(&["tests-first", "writing-for-agents"])
+        );
+        assert_eq!(wanted(&set, &config, Stage::Discover, &own), own);
     }
 
     #[test]

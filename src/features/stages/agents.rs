@@ -939,7 +939,8 @@ impl Gerdr {
         (Stage::ALL.into_iter())
             .filter(|stage| fires(feature, *stage))
             .filter_map(|stage| {
-                let names = feature::skills::wanted(&set, &self.settings.skills, stage);
+                let names =
+                    feature::skills::wanted(&set, &self.settings.skills, stage, &feature.skills);
                 let picked = stage_pick(feature, stage, workflow, &self.launcher.cli_agents);
                 if names.is_empty() || !matches!(picked, Pick::Agent(..)) {
                     return None;
@@ -2549,7 +2550,7 @@ impl Gerdr {
             checks_list(&verify::checks(&feature, &config)),
         );
         let set = self.projects.workflows(&feature, |w| w.skills.clone()).home;
-        let wanted = feature::skills::wanted(&set, &self.settings.skills, stage);
+        let wanted = feature::skills::wanted(&set, &self.settings.skills, stage, &feature.skills);
         // Named by their files in gerdr's folder here: on another machine the
         // prompt's paths are made its own, as its data folder holds them.
         let skills_home = self.skills_home();
