@@ -513,32 +513,34 @@ impl Gerdr {
         let dir = doc.path.parent().map(Path::to_path_buf);
         review.doc.set_text(text, dir.as_deref());
         // In Split, those written on the page; the review shows its own.
-        let cards: Vec<(Option<usize>, CardOf, _)> = match review.mode {
+        // The row in each card the button dropping those on lines gone
+        // goes on, if on one.
+        let drop = review.wd.diff.outdated_button();
+        let cards: Vec<(Option<usize>, CardOf, _, Option<usize>)> = match review.mode {
             DocMode::Preview => (review.wd.with_diff(env, |diff, ctx| diff.page_cards(ctx)))
                 .into_iter()
-                .map(|(line, row, rows)| (line, CardOf::Row(row), rows))
+                .map(|(line, row, rows)| {
+                    let at = drop.as_ref().map(|(at, _)| *at);
+                    let at = at.filter(|at| (row..row + rows.len()).contains(at));
+                    (line, CardOf::Row(row), rows, at.map(|at| at - row))
+                })
                 .collect(),
             DocMode::Split => (review.wd)
                 .with_diff(env, |diff, ctx| diff.hidden_cards(MadeIn::Preview, ctx))
                 .into_iter()
-                .map(|(line, c, rows)| (line, c.map_or(CardOf::Draft, CardOf::Comment), rows))
+                .map(|(line, c, rows, heads)| {
+                    let of = c.map_or(CardOf::Draft, CardOf::Comment);
+                    (line, of, rows, heads.then_some(0))
+                })
                 .collect(),
             DocMode::Review => Vec::new(),
         };
         let lines = review.doc.lines.clone();
-        // The review's title has the button: Preview has none.
-        let drop = (review.wd.diff.outdated_button()).filter(|_| review.mode == DocMode::Preview);
-        review.card_of = cards.iter().map(|(_, of, _)| *of).collect();
+        let hint = review.wd.diff.drop_hint();
+        review.card_of = cards.iter().map(|(_, of, _, _)| *of).collect();
         review.cards = (cards.into_iter())
-            .map(|(line, of, rows)| {
-                let buttons = match (&drop, of) {
-                    (Some((at, hint)), CardOf::Row(row))
-                        if (row..row + rows.len()).contains(at) =>
-                    {
-                        vec![(at - row, hint.clone())]
-                    }
-                    _ => Vec::new(),
-                };
+            .map(|(line, _, rows, at)| {
+                let buttons = at.map(|at| (at, hint.clone())).into_iter().collect();
                 PageCard {
                     block: line.and_then(|line| doc_page::pick_block(&lines, line)),
                     rows,

@@ -563,6 +563,10 @@ impl Editing {
 /// A comment card's rows for a file's page (`DiffView::page_cards`): the
 /// line it comes after, the row it starts on, its rows drawn.
 pub(crate) type PageCardRows = (Option<usize>, usize, Vec<(DetailRow, RowMark)>);
+/// A card `DiffView::hidden_cards` gives: the line it comes after, its
+/// comment (none for one being written new), its rows, and whether it
+/// heads the comments on lines gone.
+pub(crate) type HiddenCard = (Option<usize>, Option<usize>, Vec<(DetailRow, RowMark)>, bool);
 
 /// A diff row by who it is, to find it again as the rows change.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1791,30 +1795,41 @@ impl DiffView {
 
     /// The cards of the user's comments written in pane `side`, which the
     /// rows don't show, for the page that does: as `page_cards`, but by
-    /// comment, with none for the comment being written new.
-    pub(crate) fn hidden_cards(
-        &self,
-        side: review::MadeIn,
-        ctx: &Ctx,
-    ) -> Vec<(Option<usize>, Option<usize>, Vec<(DetailRow, RowMark)>)> {
+    /// comment, with none for the comment being written new. Those on
+    /// lines gone come last, off any line, the first under their group's
+    /// heading: the last field says which.
+    pub(crate) fn hidden_cards(&self, side: review::MadeIn, ctx: &Ctx) -> Vec<HiddenCard> {
         let draw = |rows: Vec<DiffRow>| -> Vec<(DetailRow, RowMark)> {
             (rows.into_iter())
                 .map(|row| (self.row_view(row, usize::MAX, false, ctx), RowMark::default()))
                 .collect()
         };
-        let mut cards: Vec<_> = (self.review.comments.iter().enumerate())
-            .filter(|(_, c)| c.flag.is_none() && c.made_in == side)
+        let mine = (self.review.comments.iter().enumerate())
+            .filter(|(_, c)| c.flag.is_none() && c.made_in == side);
+        let (gone, placed): (Vec<_>, Vec<_>) = mine.partition(|(c, _)| self.outdated.contains(c));
+        let mut cards: Vec<HiddenCard> = (placed.into_iter())
             .map(|(c, comment)| {
                 let mut rows = Vec::new();
                 self.push_comment_rows(&mut rows, None, c);
-                (comment.lines.last().map(|q| q.number), Some(c), draw(rows))
+                (comment.lines.last().map(|q| q.number), Some(c), draw(rows), false)
             })
             .collect();
+        for (k, (c, comment)) in gone.into_iter().enumerate() {
+            let mut rows = Vec::new();
+            if k == 0 {
+                rows.push(DiffRow::Outdated(None));
+            }
+            if !is_note(comment) {
+                rows.push(DiffRow::Outdated(Some(c)));
+            }
+            self.push_comment_rows(&mut rows, None, c);
+            cards.push((None, Some(c), draw(rows), k == 0));
+        }
         let new = self.editing.as_ref().filter(|e| e.at.is_none());
         if let Some(editing) = new.filter(|_| self.editing_side() == Some(side)) {
             let mut rows = Vec::new();
             self.push_editor_rows(&mut rows, None);
-            cards.push((editing.lines.last().map(|q| q.number), None, draw(rows)));
+            cards.push((editing.lines.last().map(|q| q.number), None, draw(rows), false));
         }
         cards
     }
@@ -3724,14 +3739,18 @@ impl DiffView {
             return None;
         }
         let row = (self.rows.iter()).position(|r| matches!(r, DiffRow::Outdated(None)))?;
-        let hint = Hint {
+        Some((row, self.drop_hint()))
+    }
+
+    /// The button dropping the comments on lines gone, wherever it goes.
+    pub(crate) fn drop_hint(&self) -> Hint {
+        Hint {
             button: ReposButton::DropOutdated,
             label: format!("Drop {} outdated", self.outdated.len()),
             key: String::new(),
             disabled: None,
             style: Default::default(),
-        };
-        Some((row, hint))
+        }
     }
 
     /// The title row's button copying the review, while there is one.
@@ -4850,6 +4869,42 @@ mod tests {
         assert_eq!((cards.len(), cards[1].1), (2, None));
         diff.set_hidden(None, &ctx);
         assert_eq!(diff.comment_heads().len(), 2);
+    }
+
+    #[test]
+    fn the_pages_comments_on_lines_gone_go_in_their_group_with_its_button() {
+        let changes = changes();
+        let sections = sections(&changes);
+        let ctx = ctx(&sections);
+        let on_page = |at, text| {
+            let mut c = comment(Some(at), text, None);
+            c.made_in = review::MadeIn::Preview;
+            c
+        };
+        let mut diff = view(
+            vec![
+                on_page((LineKind::Context, 3, "d"), "kept"),
+                on_page((LineKind::Added, 7, "gone"), "old"),
+                on_page((LineKind::Added, 8, "gone too"), "older"),
+            ],
+            &changes,
+        );
+        diff.set_hidden(Some(review::MadeIn::Preview), &ctx);
+        // The review shows none of them, so has no group of its own.
+        assert!(diff.outdated_button().is_none());
+        assert_eq!(diff.drop_hint().label, "Drop 2 outdated");
+        let cards = diff.hidden_cards(review::MadeIn::Preview, &ctx);
+        let at: Vec<_> = cards.iter().map(|c| (c.0, c.1, c.3)).collect();
+        assert_eq!(
+            at,
+            [
+                (Some(3), Some(0), false),
+                (None, Some(1), true),
+                (None, Some(2), false)
+            ]
+        );
+        assert!(matches!(&cards[1].2[0].0, DetailRow::Hunk { context, .. }
+            if context == "Comments on lines no longer in the diff"));
     }
 
     #[test]
