@@ -151,8 +151,10 @@ pub enum DocPageHit {
     Copy(String),
     /// The dot of the block with comments, by index.
     Said(usize),
-    /// A comment's card, by index into `DocPageView::cards`.
-    Card(usize),
+    /// A comment's card, by index into `DocPageView::cards`, its row
+    /// there, and on the comment being written, which of its rows (by
+    /// index into its wrapped rows) and the char there.
+    Card(usize, usize, Option<(usize, usize)>),
     /// A button on a card's row.
     Button(ReposButton),
     /// A block, by index, and how far down the page the place is.
@@ -212,6 +214,38 @@ fn chip_spots(view: &DocPageView, x: i32, laid: &doc_layout::Laid, room: &Room) 
     let y = y + room.by(top) + (body_line() - view.row_h) / 2;
     let row = Rectangle::new((0, y).into(), (end, view.row_h).into());
     super::repos::page_chips(row, &view.chips)
+}
+
+/// On `card`'s row `i`, a row of the comment being written, which of its
+/// rows it is and the char at `x`, the column's left at `col_x`.
+fn editor_at(card: &PageCard, i: usize, col_x: i32, x: f64) -> Option<(usize, usize)> {
+    let (row, _) = card.rows.get(i)?;
+    let row_x = super::repos::page_card_x(Rectangle::new((col_x, 0).into(), (0, 0).into()));
+    let col = super::repos::editor_col(row, row_x, x)?;
+    let w = (card.rows[..i].iter())
+        .filter(|(r, _)| matches!(r, DetailRow::Editor { .. }))
+        .count();
+    Some((w, col))
+}
+
+/// Where a press on the comment being written on `view`, held, is at
+/// `pos`: the row of it nearest (above its rows the first, below the
+/// last) and the char at `pos.x` there; none with it on no card.
+pub fn doc_page_editor_char(view: &DocPageView, pos: Point<f64, Logical>) -> Option<(usize, usize)> {
+    let PageLaid { x, room, .. } = laid(view);
+    let y = page_y(view, pos.y);
+    let (k, card) = (view.cards.iter().enumerate())
+        .find(|(_, c)| c.rows.iter().any(|(r, _)| matches!(r, DetailRow::Editor { .. })))?;
+    let rows: Vec<usize> = (card.rows.iter().enumerate())
+        .filter(|(_, (r, _))| matches!(r, DetailRow::Editor { .. }))
+        .map(|(i, _)| i)
+        .collect();
+    let top = f64::from(room.tops[k]);
+    let h = f64::from(view.row_h.max(1));
+    let i = (rows.iter().copied())
+        .find(|&i| y < top + (i + 1) as f64 * h)
+        .or(rows.last().copied())?;
+    editor_at(card, i, x, pos.x)
 }
 
 /// How wide the column is on a page `w` wide.
@@ -356,7 +390,7 @@ pub fn doc_page_hit(view: &DocPageView, pos: Point<f64, Logical>) -> Option<DocP
             .and_then(|chips| (hints.iter().zip(chips)).find(|(_, chip)| chip.contains(at)));
         return Some(match pressed {
             Some((hint, _)) => DocPageHit::Button(hint.button),
-            None => DocPageHit::Card(k),
+            None => DocPageHit::Card(k, i, editor_at(card, i, x, pos.x)),
         });
     }
     let block = room.spans(&laid.spans).iter().position(y_in)?;
@@ -528,7 +562,7 @@ mod tests {
         let cards = doc_card_spans(&v.blocks, v.rect, &v.cards, v.row_h).unwrap();
         assert_eq!(cards, [(spans[0].1 + CARD_GAP, spans[0].1 + CARD_GAP + 2 * v.row_h)]);
         let y = f64::from(50 + PAGE_PAD + cards[0].0 + 2);
-        assert_eq!(doc_page_hit(&v, Point::from((300.0, y))), Some(DocPageHit::Card(0)));
+        assert_eq!(doc_page_hit(&v, Point::from((300.0, y))), Some(DocPageHit::Card(0, 0, None)));
         let y = f64::from(50 + PAGE_PAD + moved[1].0 + 2);
         assert!(matches!(
             doc_page_hit(&v, Point::from((300.0, y))),
@@ -565,7 +599,7 @@ mod tests {
             on(cx, cy),
             Some(DocPageHit::Button(ReposButton::DropOutdated))
         );
-        assert_eq!(on(2, cy), Some(DocPageHit::Card(0)));
+        assert_eq!(on(2, cy), Some(DocPageHit::Card(0, 0, None)));
     }
 
     #[test]
@@ -598,6 +632,48 @@ mod tests {
         assert!(x + spots[1].loc.x + spots[1].size.w <= v.rect.loc.x + v.rect.size.w);
         v.chips.clear();
         assert!(matches!(doc_page_hit(&v, at(spots[0])), Some(DocPageHit::Block(1, _)) | None));
+    }
+
+    #[test]
+    fn a_press_on_the_comment_being_written_finds_its_row_and_char() {
+        let mut v = view("one\n");
+        v.said.clear();
+        let editor = |text: &str, first: bool| DetailRow::Editor {
+            text: text.into(),
+            caret: None,
+            selection: 0..0,
+            first,
+            last: !first,
+            within: None,
+        };
+        let plain = RowMark::default();
+        v.cards = vec![PageCard {
+            block: Some(0),
+            rows: vec![
+                (DetailRow::Note("Your comment".into()), plain),
+                (editor("abcdef", true), plain),
+                (editor("ghijkl", false), plain),
+                (DetailRow::Note("Enter saves".into()), plain),
+            ],
+            buttons: Vec::new(),
+        }];
+        let PageLaid { x, room, .. } = laid(&v);
+        let y = |i: i32| f64::from(50 + PAGE_PAD + room.tops[0] + i * v.row_h + 2);
+        let far = f64::from(x + 400);
+        // Its second row, past its text: the end.
+        let hit = doc_page_hit(&v, Point::from((far, y(2))));
+        let Some(DocPageHit::Card(0, 2, Some((1, col)))) = hit else {
+            panic!("{hit:?}");
+        };
+        assert!(col >= 6);
+        // Its start, on the first.
+        let hit = doc_page_hit(&v, Point::from((f64::from(x), y(1))));
+        assert_eq!(hit, Some(DocPageHit::Card(0, 1, Some((0, 0)))));
+        // Off its rows, on its card: no char.
+        assert_eq!(doc_page_hit(&v, Point::from((far, y(0)))), Some(DocPageHit::Card(0, 0, None)));
+        // Held below it, the last row; above it, the first.
+        assert_eq!(doc_page_editor_char(&v, Point::from((f64::from(x), y(9)))), Some((1, 0)));
+        assert_eq!(doc_page_editor_char(&v, Point::from((f64::from(x), y(-3)))), Some((0, 0)));
     }
 
     #[test]

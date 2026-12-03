@@ -3014,15 +3014,25 @@ pub fn repos_editor_char(
 /// `x`: the char boundary nearest, as `detail_row` lays its text out
 /// (inside a finding's card, a step further in).
 fn editor_char(view: &ReposView, layout: &ReposLayout, i: usize, x: f64) -> Option<(usize, usize)> {
-    let DetailRow::Editor { within, .. } = view.detail.rows.get(i)? else {
+    let col = editor_col(view.detail.rows.get(i)?, layout.detail_rows.get(i)?.loc.x, x)?;
+    Some((i, col))
+}
+
+/// The char at `x` on `row`, a row of the comment being written drawn
+/// on a row starting at `row_x`: none for another row.
+pub(super) fn editor_col(row: &DetailRow, row_x: i32, x: f64) -> Option<usize> {
+    let DetailRow::Editor { within, .. } = row else {
         return None;
     };
     let advance = measure_mono("0", code_font_size()).filter(|a| *a > 0.0)? as f64;
-    let card = layout.detail_rows.get(i)?.loc.x
-        + DIFF_INSET
-        + if within.is_some() { COMMENT_INDENT } else { 0 };
+    let card = row_x + DIFF_INSET + if within.is_some() { COMMENT_INDENT } else { 0 };
     let x = x - (card + 1 + COMMENT_INDENT) as f64;
-    Some((i, (x / advance).round().max(0.0) as usize))
+    Some((x / advance).round().max(0.0) as usize)
+}
+
+/// The row a page card's row on `rect` is drawn on (`page_card_row`).
+pub(super) fn page_card_x(rect: Rect) -> i32 {
+    page_card_rect(rect).loc.x
 }
 
 /// The panel's field, for the caret and selection, in `panel`.
@@ -5879,6 +5889,7 @@ fn frame_view(view: &ReposView) -> ReposView {
             title_buttons: detail.title_buttons.clone(),
             focused: detail.focused,
             search: detail.search.clone(),
+            no_search: detail.no_search,
             ..DetailView::default()
         },
         sheet: None,

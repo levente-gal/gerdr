@@ -626,7 +626,17 @@ pub(super) fn doc_pages() -> [(&'static str, crate::chrome::DocPageView); 4] {
                 ),
                 (DetailRow::Note("Enter saves · Esc keeps a draft".into()), plain),
             ],
-            buttons: Vec::new(),
+            buttons: [crate::chrome::ReposButton::SaveComment, crate::chrome::ReposButton::DiscardComment]
+                .map(|button| {
+                    (1, crate::chrome::Hint {
+                        button,
+                        label: button.label().into(),
+                        key: String::new(),
+                        disabled: None,
+                        style: Default::default(),
+                    })
+                })
+                .to_vec(),
         },
     ];
     let with_cards = crate::chrome::DocPageView {

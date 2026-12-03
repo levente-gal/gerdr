@@ -2854,6 +2854,48 @@ impl DiffView {
         true
     }
 
+    /// A press on char `col` of row `w` of the comment being written (by
+    /// index into its wrapped rows), wherever it is drawn (a file's page):
+    /// as `press_editor`. False with none being written.
+    pub fn press_editor_wrap(&mut self, w: usize, col: usize, extend: bool, count: u32) -> bool {
+        let Some(at) = self.wrap_byte(w, col) else {
+            return false;
+        };
+        self.signals.focus = true;
+        if let Some(editing) = self.editing.as_mut() {
+            editing.field.click(at, extend, count);
+        }
+        true
+    }
+
+    /// That press dragged to char `col` of its row `w`: as `drag_editor`.
+    pub fn drag_editor_wrap(&mut self, w: usize, col: usize) {
+        if let (Some(at), Some(editing)) = (self.wrap_byte(w, col), self.editing.as_mut()) {
+            editing.field.drag_to(at);
+        }
+    }
+
+    /// A click on a comment's card on a file's page, on its row `r`:
+    /// the user's own comment there is written again; any other the
+    /// caret goes to (a finding's buttons decide it), as does a frozen
+    /// or sent one, which can't change.
+    pub(crate) fn click_card(&mut self, r: usize, ctx: &Ctx) {
+        self.caret_to(r, 0, ctx);
+        let own = (self.comment_at(r)).filter(|&c| {
+            (self.review.comments.get(c)).is_some_and(|x| x.flag.is_none())
+        });
+        if let Some(c) = own {
+            self.edit_comment(c, ctx);
+        }
+    }
+
+    /// Keep the comment being written, if one is: a click off it.
+    pub(crate) fn save_editing(&mut self, ctx: &Ctx) {
+        if self.editing.is_some() {
+            self.save_comment(ctx);
+        }
+    }
+
     /// A press on the comment being written dragged to char `col` of
     /// detail row `i`, one of its rows: the selection reaches there.
     pub fn drag_editor(&mut self, i: usize, col: usize, ctx: &Ctx) {
@@ -3636,7 +3678,7 @@ impl DiffView {
                 .map(|i| (i, hint(B::CopyLines)))
                 .collect();
         }
-        if let Some(editing) = &self.editing {
+        if self.editing.is_some() {
             let Some(i) = self
                 .rows
                 .iter()
@@ -3645,22 +3687,7 @@ impl DiffView {
             else {
                 return Vec::new();
             };
-            if editing.dismiss.is_some() {
-                let dismiss = Hint {
-                    key: "Enter".into(),
-                    label: review_items::words(self.editing_of()).refuse_verb.into(),
-                    ..hint(B::DismissFinding)
-                };
-                return vec![(i, dismiss), (i, hint(B::DiscardComment))];
-            }
-            let mut buttons = vec![(i, hint(B::SaveComment)), (i, hint(B::DiscardComment))];
-            // A first comment on a finding has nothing to delete.
-            let on = editing.at.and_then(|c| self.review.comments.get(c));
-            let new_note = editing.note_on.is_some() && !on.is_some_and(is_note);
-            if editing.at.is_some() && !new_note {
-                buttons.push((i, hint(B::DeleteComment)));
-            }
-            return buttons;
+            return self.editor_buttons().into_iter().map(|h| (i, h)).collect();
         }
         // Every hunk's header in view puts the hunk back: no key does
         // that, R putting back the change at the caret.
@@ -3708,6 +3735,44 @@ impl DiffView {
             buttons.extend(self.cursor_buttons(permits).into_iter().map(|h| (i, h)));
         }
         buttons
+    }
+
+    /// The buttons of the comment being written, under it: keep it (or
+    /// dismiss the finding it gives the reason for), drop it, delete it.
+    pub(crate) fn editor_buttons(&self) -> Vec<Hint> {
+        use ReposButton as B;
+        let Some(editing) = &self.editing else {
+            return Vec::new();
+        };
+        let hint = |button: B| Hint {
+            button,
+            label: button.label().into(),
+            key: key_name(button).into(),
+            disabled: None,
+            style: Default::default(),
+        };
+        if editing.dismiss.is_some() {
+            let dismiss = Hint {
+                key: "Enter".into(),
+                label: review_items::words(self.editing_of()).refuse_verb.into(),
+                ..hint(B::DismissFinding)
+            };
+            return vec![dismiss, hint(B::DiscardComment)];
+        }
+        let mut buttons = vec![hint(B::SaveComment), hint(B::DiscardComment)];
+        // A first comment on a finding has nothing to delete.
+        let on = editing.at.and_then(|c| self.review.comments.get(c));
+        let new_note = editing.note_on.is_some() && !on.is_some_and(is_note);
+        if editing.at.is_some() && !new_note {
+            buttons.push(hint(B::DeleteComment));
+        }
+        buttons
+    }
+
+    /// The buttons on a page card of the diff's `rows`, by index among
+    /// them: those the review puts on the same rows.
+    pub(crate) fn card_buttons(&self, rows: std::ops::Range<usize>, permits: &Permits) -> Vec<(usize, Hint)> {
+        self.row_buttons(&rows.collect::<Vec<_>>(), permits)
     }
 
     /// What can be done to the lines at the cursor, picked and with no

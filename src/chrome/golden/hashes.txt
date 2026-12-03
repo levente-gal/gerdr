@@ -234,10 +234,10 @@ doc_page_1180 dark 1 0x11d53e9f48e41b6b
 doc_page_1180 dark 2 0xfe3b32f39d6bfc9d
 doc_page_1180 light 1 0x254ebeb1ebcfc6de
 doc_page_1180 light 2 0xafb8ed44e46e7811
-doc_page_cards dark 1 0x27b459f4590c636c
-doc_page_cards dark 2 0x2edcd6e9418bfe0d
-doc_page_cards light 1 0x677a8e2142c054a0
-doc_page_cards light 2 0x18900e377b64ea36
+doc_page_cards dark 1 0x0e0e0a1944da55c4
+doc_page_cards dark 2 0xe3cb679f2f7a395d
+doc_page_cards light 1 0x13e7f4c8edeb8263
+doc_page_cards light 2 0xe19a6787f216a969
 doc_page_split dark 1 0xcf66f050b53b10d1
 doc_page_split dark 2 0x1b676ca656470956
 doc_page_split light 1 0xb37630b6fb52e7fd

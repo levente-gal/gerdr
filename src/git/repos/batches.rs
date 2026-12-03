@@ -1448,7 +1448,12 @@ impl Gerdr {
         let Some(layout) = self.repos_drawn().cloned() else {
             return;
         };
-        let editor = match matches!(self.ui.mouse.grab, Some(Grab::DiffEditor(_))) {
+        let on_editor = matches!(self.ui.mouse.grab, Some(Grab::DiffEditor(_)));
+        // The comment being written on a file's page.
+        if on_editor && self.doc_page_drag(pos) {
+            return;
+        }
+        let editor = match on_editor {
             true => match chrome::repos_editor_char(&view, &layout, pos) {
                 Some(at) => Some(at),
                 None => return,

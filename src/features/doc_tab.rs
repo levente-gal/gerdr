@@ -550,10 +550,23 @@ impl Gerdr {
         };
         let lines = review.doc.lines.clone();
         let hint = review.wd.diff.drop_hint();
+        let permits = review.wd.permits();
+        let diff = &review.wd.diff;
         review.card_of = cards.iter().map(|(_, of, _, _)| *of).collect();
         review.cards = (cards.into_iter())
-            .map(|(line, _, rows, at)| {
-                let buttons = at.map(|at| (at, hint.clone())).into_iter().collect();
+            .map(|(line, of, rows, at)| {
+                // The review's buttons on the same rows; on the comment being
+                // written in a card the review doesn't show (Split), its own,
+                // under it.
+                let mut buttons: Vec<(usize, Hint)> = match of {
+                    CardOf::Row(r) => diff.card_buttons(r..r + rows.len(), &permits),
+                    _ if rows.iter().any(|(r, _)| matches!(r, chrome::DetailRow::Editor { .. })) => {
+                        let last = rows.len().saturating_sub(1);
+                        diff.editor_buttons().into_iter().map(|h| (last, h)).collect()
+                    }
+                    _ => Vec::new(),
+                };
+                buttons.extend(at.map(|at| (at, hint.clone())));
                 PageCard {
                     block: line.and_then(|line| doc_page::pick_block(&lines, line)),
                     rows,
@@ -1154,6 +1167,20 @@ impl Gerdr {
         let Some(hit) = chrome::doc_page_hit(&view, pos) else {
             return true;
         };
+        // A click off the comment being written keeps it, as in the review;
+        // its card's own rows and buttons are on it.
+        let on_editor = match &hit {
+            DocPageHit::Card(k, ..) => (view.cards.get(*k)).is_some_and(|card| {
+                (card.rows.iter()).any(|(r, _)| matches!(r, chrome::DetailRow::Editor { .. }))
+            }),
+            DocPageHit::Button(_) => true,
+            _ => false,
+        };
+        let mode = self.review_tab().map_or(DocMode::Review, |t| t.mode);
+        let env = self.doc_env(mode);
+        if !on_editor && let Some(tab) = self.review_tab_mut() {
+            tab.wd.with_diff(env, |diff, ctx| diff.save_editing(ctx));
+        }
         let (b, y) = match hit {
             DocPageHit::Link(url) => {
                 self.doc_page_link(url);
@@ -1165,15 +1192,26 @@ impl Gerdr {
                 self.show_success(note);
                 return true;
             }
-            DocPageHit::Card(k) => {
-                let env = self.doc_env(self.review_tab().map_or(DocMode::Review, |t| t.mode));
+            DocPageHit::Card(k, i, at) => {
                 self.doc_focus(Pane::Page);
-                if let Some(tab) = self.review_tab_mut()
-                    && tab.wd.diff.editing.is_none()
-                {
+                let count = self.ui.mouse.press_count.max(1);
+                let mods = self.seat.get_keyboard().map(|k| k.modifier_state());
+                let shift = mods.is_some_and(|m| m.shift);
+                let Some(tab) = self.review_tab_mut() else {
+                    return true;
+                };
+                // On the comment being written, the caret goes there; held,
+                // it selects.
+                if let Some((w, col)) = at {
+                    let pressed =
+                        tab.wd.with_diff(env, |diff, _| diff.press_editor_wrap(w, col, shift, count));
+                    self.ui.mouse.hold_diff(false, pressed && count == 1);
+                    return true;
+                }
+                if tab.wd.diff.editing.is_none() {
                     match tab.card_of.get(k) {
                         Some(&CardOf::Row(row)) => {
-                            tab.wd.with_diff(env, |diff, ctx| diff.caret_to(row, 0, ctx));
+                            tab.wd.with_diff(env, |diff, ctx| diff.click_card(row + i, ctx));
                         }
                         // Not a row the caret can go to: written in place.
                         Some(&CardOf::Comment(c)) => {
@@ -1246,6 +1284,23 @@ impl Gerdr {
         let page = doc_page::y_line(&lines, &spans, tab.doc.top());
         tab.doc.stood = top.map(|top| (page, top));
         tab.caret = page_marks(tab).0;
+        true
+    }
+
+    /// A press on the comment being written on the shown file's page held
+    /// to `pos`: its selection reaches the char there. False with it
+    /// drawn on no card of the page (in Split, in the review).
+    pub(crate) fn doc_page_drag(&mut self, pos: Point<f64, Logical>) -> bool {
+        let Some(view) = self.doc_page_view() else {
+            return false;
+        };
+        let Some((w, col)) = chrome::doc_page_editor_char(&view, pos) else {
+            return false;
+        };
+        let env = self.doc_env(self.review_tab().map_or(DocMode::Review, |t| t.mode));
+        if let Some(tab) = self.review_tab_mut() {
+            tab.wd.with_diff(env, |diff, _| diff.drag_editor_wrap(w, col));
+        }
         true
     }
 
