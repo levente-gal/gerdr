@@ -1868,6 +1868,16 @@ impl Feature {
             .map_or(self.dir.as_path(), |l| l.dir.as_path())
     }
 
+    /// Whether `repo` is a home repository: one holding the other
+    /// repositories of its project, whose worktree is the feature folder
+    /// theirs are in (`layout::Root::home`).
+    pub fn is_home(&self, repo: &Repo) -> bool {
+        let multi = (repo.project.as_deref())
+            .and_then(|p| self.link(p))
+            .map_or(self.multi, |l| l.multi);
+        multi && repo.worktree == self.dir_of(repo)
+    }
+
     /// Every project it spans with its feature folder: the home one
     /// (`None`) first, then each link in link order.
     pub fn folders(&self) -> Vec<(Option<&str>, &Path)> {
@@ -1901,7 +1911,8 @@ impl Feature {
                 at.map_or(self.links.len() + 1, |i| i + 1)
             })
         };
-        repos.sort_by_cached_key(|r| (rank(r), r.name.clone()));
+        // A home repository last: it ships once the others are in.
+        repos.sort_by_cached_key(|r| (rank(r), self.is_home(r), r.name.clone()));
         self.repos = repos;
     }
 

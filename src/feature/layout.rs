@@ -27,6 +27,10 @@ pub struct Root {
     /// Its repositories in name order: only main worktrees count (a
     /// secondary worktree such as `services-api-perf` is not one).
     pub repos: Vec<Found>,
+    /// The repository `path` is, when it holds the others: a home
+    /// repository. Every feature holds it, and its worktree is the
+    /// feature's folder, the others' worktrees inside it.
+    pub home: Option<Found>,
 }
 
 /// A repository found under a root.
@@ -56,7 +60,8 @@ pub struct Found {
 ///
 /// A repository with repositories right under it (a "home" repository of
 /// the team's agent files, the others ignored in it) is such a folder, not
-/// one of the repositories.
+/// one of the repositories: it is the root's `home`, and its root is one of
+/// several even with one repository in it.
 pub fn find_root(
     dir: &Path,
     workspace_dirs: &[PathBuf],
@@ -80,7 +85,7 @@ pub fn find_root(
     tops.sort();
     tops.dedup();
     let count = |p: &Path| tops.iter().filter(|t| t.parent() == Some(p)).count();
-    let shared = |p: &Path| count(p) >= 2 || folders.iter().any(|f| f == p);
+    let shared = |p: &Path| count(p) >= 2 || folders.iter().any(|f| f == p) || is_home(p);
     let here_parent = here.as_deref().and_then(Path::parent);
     let home = tops
         .iter()
@@ -106,6 +111,7 @@ pub fn find_root(
                 main: top.clone(),
                 base,
             }],
+            home: None,
         });
     }
     let mut repos = if shared(home) {
@@ -205,11 +211,32 @@ fn root_of(
             shown(path)
         ));
     }
+    let home = match is_home(path) {
+        true => {
+            let name = folder_name(path);
+            let base = base_of(&name, path, bases)?;
+            Some(Found {
+                name,
+                main: path.to_path_buf(),
+                base,
+            })
+        }
+        false => None,
+    };
     Ok(Root {
         path: path.to_path_buf(),
         multi: true,
         repos,
+        home,
     })
+}
+
+/// Whether `dir` is a home repository: the top of a repository holding
+/// others. Not the user's home folder, whose repository is of dotfiles.
+fn is_home(dir: &Path) -> bool {
+    Some(dir) != crate::home_dir().as_deref()
+        && !child_repos(dir).is_empty()
+        && main_top(dir).is_some_and(|top| top == dir)
 }
 
 /// The repositories right under `dir`, by name: folders whose `.git` is a
@@ -389,7 +416,7 @@ fn create_in(
         return Err(format!("{} has no repository {name}", shown(&root.path)));
     }
     let chosen = chosen(root, touched, project);
-    if chosen.is_empty() && project.is_some() {
+    if chosen.len() == usize::from(root.home.is_some()) && project.is_some() {
         return Err(format!("no repository of {} was picked", shown(&root.path)));
     }
     let features = root.path.join(FEATURES_DIR);
@@ -419,12 +446,17 @@ fn create_in(
     }
 }
 
-/// The repositories of `root` a new feature folder holds: those named in
-/// `touched`, and the home project's single one whatever it says.
+/// The repositories of `root` a new feature folder holds: its home one
+/// first, then those named in `touched`, and the home project's single one
+/// whatever it says.
 fn chosen<'a>(root: &'a Root, touched: &[String], project: Option<&str>) -> Vec<&'a Found> {
     let all = !root.multi && project.is_none();
-    (root.repos.iter())
-        .filter(|r| all || touched.contains(&r.name))
+    (root.home.iter())
+        .chain(
+            root.repos
+                .iter()
+                .filter(|r| all || touched.contains(&r.name)),
+        )
         .collect()
 }
 
@@ -615,7 +647,8 @@ fn build(
     project: Option<&str>,
     made: &mut Made,
 ) -> Result<Created, String> {
-    if root.multi {
+    // A home repository's worktree is the folder: git makes it.
+    if root.multi && root.home.is_none() {
         std::fs::create_dir_all(dir)
             .map_err(|err| format!("couldn't make {}: {err}", shown(dir)))?;
     } else if let Some(parent) = dir.parent() {
@@ -623,15 +656,21 @@ fn build(
             .map_err(|err| format!("couldn't make {}: {err}", shown(parent)))?;
     }
     let mut repos = Vec::new();
+    // `chosen` has the home first: the others' worktrees go inside its.
     for found in chosen {
-        let path = if root.multi {
+        let home = root.home.as_ref() == Some(*found);
+        let path = if root.multi && !home {
             dir.join(&found.name)
         } else {
             dir.to_path_buf()
         };
         repos.push(add_worktree(found, path, project, made)?);
     }
-    let links = if root.multi {
+    // The home last, as a feature keeps it (`Feature::insert_repos`).
+    if root.home.is_some() {
+        repos.rotate_left(1);
+    }
+    let links = if root.multi && root.home.is_none() {
         link_root(&root.path, dir)?
     } else {
         Vec::new()
@@ -1448,9 +1487,9 @@ pub(super) fn exclude_line(repo: &Path, line: &str) -> Result<Option<PathBuf>, S
 
 /// Link feature folder `dir` to the feature's data folder `data` as
 /// `DOCS_LINK`, so any agent started in it can name the stage files. It is
-/// kept out of git for a single repository, where the folder is a worktree;
-/// a multi-repository folder is no repository. The exclude file, when it
-/// changed. Runs git: off the UI thread.
+/// kept out of git where the folder is a worktree: a single repository's or
+/// a home repository's; another multi-repository folder is no repository.
+/// The exclude file, when it changed. Runs git: off the UI thread.
 pub fn link_docs(dir: &Path, multi: bool, data: &Path) -> Result<Option<PathBuf>, String> {
     let link = dir.join(DOCS_LINK);
     let there = link.symlink_metadata().is_ok();
@@ -1462,7 +1501,7 @@ pub fn link_docs(dir: &Path, multi: bool, data: &Path) -> Result<Option<PathBuf>
         return Ok(None);
     }
     // In this order: a link git could see is never made.
-    let exclude = if multi {
+    let exclude = if multi && dir.join(".git").symlink_metadata().is_err() {
         None
     } else {
         exclude_line(dir, &format!("/{DOCS_LINK}"))?
@@ -1488,6 +1527,7 @@ pub fn settle_taken(feature: &Feature, data: &Path) {
         }
     }
     if feature.multi
+        && !feature.repos_of(None).any(|r| feature.is_home(r))
         && let Err(why) = link_root(&feature.root, &feature.dir)
     {
         tracing::warn!("{}: {why}", feature.slug);
@@ -1986,10 +2026,13 @@ fn restore_into(
         if repos.is_empty() {
             continue;
         }
-        // `.features`, then the feature's folder when it holds several.
+        // `.features`, then the feature's folder when it holds several,
+        // unless a home repository's worktree is that folder: it comes
+        // first, and git makes it.
         let new_dir = dir.symlink_metadata().is_err();
+        let home = repos.iter().any(|(r, _)| feature.is_home(r));
         let mut wanted: Vec<&Path> = dir.parent().into_iter().collect();
-        if multi {
+        if multi && !home {
             wanted.push(dir);
         }
         for folder in wanted {
@@ -2000,12 +2043,14 @@ fn restore_into(
                 .map_err(|err| format!("couldn't make {}: {err}", shown(folder)))?;
             made.dirs.push(folder.to_path_buf());
         }
+        let mut repos = repos;
+        repos.sort_by_key(|(r, _)| !feature.is_home(r));
         for (repo, head) in repos {
             if repo.worktree.symlink_metadata().is_err() {
                 restore_worktree(repo, head, branch, made)?;
             }
         }
-        if multi && new_dir {
+        if multi && new_dir && !feature.repos_of(project).any(|r| feature.is_home(r)) {
             link_root(root, dir)?;
         }
     }
@@ -2094,6 +2139,16 @@ pub fn removal_refusal(feature: &Feature, keys: &[String]) -> Option<String> {
     {
         return Some(format!("{} is the feature's own folder", home.name));
     }
+    // A home repository's worktree holds the others': a linked project's
+    // goes only with all of them, the home project's never.
+    if let Some(home) = (feature.repos.iter()).find(|r| goes(r) && feature.is_home(r))
+        && (home.project.is_none() || !feature.repos_of(home.project.as_deref()).all(goes))
+    {
+        return Some(format!(
+            "{} is the home repository: the others are in its worktree",
+            home.key()
+        ));
+    }
     let left = feature.touched().any(|r| !goes(r));
     let any = feature.touched().any(goes);
     (any && !left).then(|| "a feature needs a repository to change".to_owned())
@@ -2139,6 +2194,9 @@ pub fn remove_repos(
 ) -> Vec<(String, Result<(), String>)> {
     let branch = feature.branch();
     let mut results: Vec<(String, Result<(), String>)> = Vec::new();
+    // A home repository after those in its worktree.
+    let mut keys: Vec<&String> = keys.iter().collect();
+    keys.sort_by_key(|k| feature.repo(k).is_some_and(|r| feature.is_home(r)));
     for key in keys {
         let result = match feature.repo(key) {
             None => Err(format!("{} has no repository {key}", feature.title)),
@@ -2197,7 +2255,15 @@ fn take_down(
     pulls: &[PullRef],
 ) {
     let mut left = false;
-    for repo in repos {
+    // A worktree that is the folder (a home repository's) goes last, and
+    // only once those inside it are gone: removing it removes them.
+    let (home, inside): (Vec<&Repo>, Vec<&Repo>) =
+        repos.iter().copied().partition(|r| r.worktree == dir);
+    for repo in inside.into_iter().chain(home) {
+        if left && repo.worktree == dir {
+            failed.push(format!("{}: left, as worktrees inside it are", repo.key()));
+            break;
+        }
         let pull = pulls
             .iter()
             .find(|p| p.repo == repo.key() || p.repo.is_empty());
@@ -3038,18 +3104,25 @@ mod tests {
         assert_eq!(refs.trim(), "", "kept refs go once restored");
     }
 
-    #[test]
-    fn a_home_repository_holding_the_others_is_their_root() {
-        let t = Temp::new();
-        let api = t.repo("api", "main");
-        let web = t.repo("web", "main");
-        std::fs::write(t.0.join(".gitignore"), "/api/\n/web/\n").unwrap();
+    /// A home repository at `t`'s folder holding `children`, which it
+    /// ignores, with a committed agent file and an ignored one.
+    fn home_with(t: &Temp, children: &[&str]) -> Vec<PathBuf> {
+        let made: Vec<PathBuf> = children.iter().map(|c| t.repo(c, "main")).collect();
+        let ignored: String = children.iter().map(|c| format!("/{c}/\n")).collect();
+        std::fs::write(t.0.join(".gitignore"), ignored + "/.claude/\n").unwrap();
         std::fs::create_dir_all(t.0.join(".claude")).unwrap();
         std::fs::write(t.0.join(".claude/settings.json"), "{}").unwrap();
         run(&t.0, &["init", "-q", "-b", "main"]);
         commit(&t.0, "AGENTS.md", "home");
         run(&t.0, &["add", "-A"]);
         run(&t.0, &["commit", "-q", "-m", "home"]);
+        made
+    }
+
+    #[test]
+    fn a_home_repository_holding_the_others_is_their_root() {
+        let t = Temp::new();
+        let [api, web] = home_with(&t, &["api", "web"]).try_into().unwrap();
         let home = t.0.canonicalize().unwrap();
         let both = [api.clone(), web.clone()];
         // From the home, from a repository, or with the home as a workspace.
@@ -3067,29 +3140,46 @@ mod tests {
                 "{dir:?} {workspaces:?}"
             );
             assert_eq!(names(&root), ["api", "web"], "{dir:?} {workspaces:?}");
+            let found = root
+                .home
+                .as_ref()
+                .map(|h| (h.main.as_path(), h.base.as_str()));
+            assert_eq!(found, Some((home.as_path(), "main")), "{dir:?}");
         }
+    }
+
+    #[test]
+    fn a_home_repository_is_a_feature_repository_whose_worktree_is_the_folder() {
+        let t = Temp::new();
+        home_with(&t, &["api", "web"]);
         let root = find_root(&t.0, &[], &[], &[]).unwrap();
-        let created = create(&root, "x", &["api".into(), "web".into()]).unwrap();
-        for link in [".claude", "AGENTS.md"] {
-            assert!(
-                created
-                    .dir
-                    .join(link)
-                    .symlink_metadata()
-                    .unwrap()
-                    .is_symlink(),
-                "{link}"
-            );
-        }
-        assert!(created.dir.join(".git").symlink_metadata().is_err());
+        let created = create(&root, "x", &["api".into()]).unwrap();
+        let home = &created.repos[1];
+        assert_eq!(
+            (created.repos[0].name.as_str(), home.main.as_path()),
+            ("api", root.path.as_path()),
+            "the home last"
+        );
+        assert_eq!(home.worktree, created.dir);
+        assert_eq!(home.branch.as_deref(), Some("feature/x"));
+        assert_eq!(created.repos[0].worktree, created.dir.join("api"));
+        assert!(created.links.is_empty(), "nothing linked: the home has it");
+        let agents = created.dir.join("AGENTS.md").symlink_metadata().unwrap();
+        assert!(agents.is_file(), "the home's own file, on its branch");
+        assert!(!created.dir.join("web").exists());
         assert_eq!(
             run(&t.0, &["status", "--porcelain"]),
             "",
             "the home stays clean"
         );
-        assert!(
-            run(&t.0, &["branch", "--list"]).trim() == "* main",
-            "no branch in the home"
+        let data = t.0.join("data");
+        link_docs(&created.dir, true, &data).unwrap();
+        std::fs::create_dir_all(created.dir.join(super::super::graph::OUT_DIR)).unwrap();
+        exclude_line(&created.dir, "/graphify-out/").unwrap();
+        assert_eq!(
+            run(&created.dir, &["status", "--porcelain"]),
+            "",
+            "the feature folder's own files and the worktrees in it stay out"
         );
         // From inside the feature, the same root.
         assert_eq!(
@@ -3097,6 +3187,84 @@ mod tests {
             root
         );
         assert_eq!(find_root(&created.dir, &[], &[], &[]).unwrap(), root);
+        let feature = feature_of(&root, created, "x");
+        assert!(feature.is_home(&feature.repos[1]) && !feature.is_home(&feature.repos[0]));
+        let keys = ["api".to_owned()];
+        let home_key = [feature.repos[1].key()];
+        assert!(
+            removal_refusal(&feature, &home_key).is_some(),
+            "the home stays"
+        );
+        assert!(removal_refusal(&feature, &keys).is_none());
+        let heads = heads(&feature);
+        remove(&feature, false).unwrap();
+        assert!(!feature.dir.exists());
+        assert_eq!(run(&t.0, &["branch", "--list"]).trim(), "* main");
+        restore(&feature, &heads).unwrap();
+        assert!(feature.dir.join("api/.git").is_file() && feature.dir.join(".git").is_file());
+        assert_eq!(
+            run(&feature.dir, &["branch", "--show-current"]).trim(),
+            "feature/x"
+        );
+        remove(&feature, false).unwrap();
+        assert!(!feature.dir.exists());
+    }
+
+    #[test]
+    fn a_home_with_one_repository_still_holds_it_in_its_worktree() {
+        let t = Temp::new();
+        let [api] = home_with(&t, &["api"]).try_into().unwrap();
+        let root = find_root(&api, &[], &[], &[]).unwrap();
+        assert!(root.multi && root.home.is_some());
+        let created = create(&root, "x", &["api".into()]).unwrap();
+        assert_eq!(created.repos[0].worktree, created.dir.join("api"));
+        assert_eq!(created.repos[1].worktree, created.dir);
+    }
+
+    #[test]
+    fn a_repository_joining_later_goes_inside_the_home_and_before_it() {
+        let t = Temp::new();
+        home_with(&t, &["api", "web"]);
+        let root = find_root(&t.0, &[], &[], &[]).unwrap();
+        let created = create(&root, "x", &["api".into()]).unwrap();
+        let mut feature = feature_of(&root, created, "x");
+        let added = add_repos(&feature, None, &root, &["web".into()]).unwrap();
+        assert_eq!(added[0].worktree, feature.dir.join("web"));
+        feature.insert_repos(added);
+        let names: Vec<&str> = feature.repos.iter().map(|r| r.name.as_str()).collect();
+        let home = folder_name(&root.path);
+        assert_eq!(names, ["api", "web", home.as_str()]);
+        remove(&feature, false).unwrap();
+        assert!(!feature.dir.exists());
+    }
+
+    #[test]
+    fn the_home_goes_last_and_stays_while_a_worktree_inside_it_does() {
+        let t = Temp::new();
+        home_with(&t, &["api", "web"]);
+        let root = find_root(&t.0, &[], &[], &[]).unwrap();
+        let created = create(&root, "x", &["api".into(), "web".into()]).unwrap();
+        let feature = feature_of(&root, created, "x");
+        std::fs::write(feature.dir.join("web/new.txt"), "work").unwrap();
+        let repos: Vec<&Repo> = feature.repos.iter().collect();
+        let mut failed = Vec::new();
+        take_down(
+            &feature.branch(),
+            &repos,
+            &feature.dir,
+            false,
+            &mut failed,
+            &[],
+        );
+        assert!(failed.iter().any(|f| f.starts_with("web")), "{failed:?}");
+        assert!(!feature.dir.join("api").exists(), "api went");
+        assert!(feature.dir.join("web/new.txt").exists(), "web's work stays");
+        assert!(
+            feature.dir.join(".git").is_file(),
+            "and the home's worktree round it"
+        );
+        remove(&feature, true).unwrap();
+        assert!(!feature.dir.exists());
     }
 
     #[test]

@@ -1143,6 +1143,9 @@ pub(crate) fn vars(
                         name_of(r.project.as_deref()),
                         r.worktree.display()
                     )
+                } else if feature.is_home(r) {
+                    let w = r.worktree.display();
+                    format!("- {}: {w} ({what}; the home repository)", r.name)
                 } else {
                     format!("- {}: {} ({what})", r.name, r.worktree.display())
                 }
@@ -1242,6 +1245,15 @@ pub(crate) fn vars(
         (
             "memory.path",
             data.join(feature::memory::DIR).display().to_string(),
+        ),
+        // The home repository, whose worktree is the feature folder: Build
+        // keeps the memory that spans repositories in it.
+        (
+            "home_repo",
+            (feature.repos_of(None))
+                .find(|r| feature.is_home(r))
+                .map(|r| r.name.clone())
+                .unwrap_or_default(),
         ),
         ("branch", feature.branch()),
         (

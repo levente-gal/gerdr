@@ -551,6 +551,7 @@ impl Gerdr {
                         path: from,
                         multi: false,
                         repos: Vec::new(),
+                        home: None,
                     };
                     (root, Err(why))
                 }
@@ -1189,12 +1190,14 @@ mod tests {
             path: "/w/gerdr".into(),
             multi: false,
             repos: vec![repo("gerdr")],
+            home: None,
         };
         assert_eq!(phone_touched(&single, &[]), Ok(Vec::new()));
         let multi = layout::Root {
             path: "/w".into(),
             multi: true,
             repos: vec![repo("api"), repo("web")],
+            home: None,
         };
         assert!(phone_touched(&multi, &[]).is_err());
         assert!(phone_touched(&multi, &["nope".into()]).is_err());

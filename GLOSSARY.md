@@ -56,6 +56,9 @@ _Avoid_: team config, workflow settings (those are each user's, but for the port
 
 **Home folder**: the folder a project's start and stop commands run in, and where its shared project file is: the repository (or folder with a shared file or team settings) holding the most of its workspaces, else the folder they all share. Its team settings, and those of a feature under it, are the nearest `team.toml` from that folder up. Decided in `projects::home`. See ADR 0008.
 
+**Home repository**: a repository holding a project's other repositories, which it ignores (ao-app). It is a root's `home`, not one of its repositories: every feature holds it, on the feature's branch, and its worktree is the feature folder, the others' worktrees inside it. It ships last. See ADR 0011.
+_Avoid_: root repository, parent repository.
+
 **Workspace record**: what a project remembers of a workspace: its kind, folder, herdr id, tabs and the commands its panes ran, to bring it back. `projects::records` decides when each is forgotten.
 
 **Shared project file**: `.gerdr/project.toml` in a project's home folder, in git: its name, workspaces and tabs, start and stop commands, tickets, repositories (`[[repo]]`) and portable workflow keys. A base, not the project: a teammate's project starts from it, what the team changes in it later is taken where the user didn't change it too, and what the user changes stays in their own project file until Port to shared. See ADR 0008.

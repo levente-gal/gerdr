@@ -42,12 +42,18 @@ How to work, every time:
   When a repository gets its first glossary or decision, add a short
   `## Project memory` section naming them to its guidance file (CLAUDE.md,
   else AGENTS.md), if it has none.
+{{#if home_repo}}
+- A term or decision that is about more than one repository belongs to the
+  home repository, {{home_repo}}: put it in its `GLOSSARY.md` and
+  `docs/adr/`, and commit it there like any other change.
+{{else}}
 {{#if multi_repo}}
 - A term or decision that is about more than one repository belongs to the
   project's home folder, which isn't yours to change: write it under
   {{memory.path}} instead, the terms in its `GLOSSARY.md` (the same entries)
   and each decision as `adr/<slug>.md` (no number), with the same
   `Source:` line. gerdr puts them in the home folder once the feature ships.
+{{/if}}
 {{/if}}
 {{#if checks}}
 - Before you commit, run only the tests of what you changed, with the

@@ -653,10 +653,12 @@ pub struct Imported {
 /// taken as that repository's; without a repository, a feature over one
 /// takes it.
 fn place(repo: Option<String>, file: &str, repos: &[(String, PathBuf)]) -> (String, String) {
-    for (name, worktree) in repos {
-        if let Ok(rest) = Path::new(file).strip_prefix(worktree) {
-            return (name.clone(), rest.display().to_string());
-        }
+    // The deepest: a home repository's worktree holds the others'.
+    let under = (repos.iter())
+        .filter_map(|(name, w)| Some((name, Path::new(file).strip_prefix(w).ok()?)))
+        .min_by_key(|(_, rest)| rest.components().count());
+    if let Some((name, rest)) = under {
+        return (name.clone(), rest.display().to_string());
     }
     let file = file.trim_start_matches("./").to_owned();
     match repo {

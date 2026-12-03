@@ -322,6 +322,7 @@ impl Gerdr {
                         path: from,
                         multi: false,
                         repos: Vec::new(),
+                        home: None,
                     };
                     (root, Err(why))
                 }
