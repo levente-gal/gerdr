@@ -1530,4 +1530,22 @@ fn a_brief_written_with_no_agent_is_reviewed_first() {
             PanelOutcome::StartAgent(Stage::Discover, false)
         ))
     );
+    // What happens next says it is there to read, not that an agent writes it.
+    let next = |ctx| {
+        let state = PanelState {
+            ctx,
+            ..PanelState::default()
+        };
+        let page = stage_page(&f, Stage::Discover, &state, &[], 2_000);
+        (page.sections.into_iter())
+            .find_map(|s| match s {
+                PageSection::Lines { label, lines } if label == "What happens next" => {
+                    Some(lines.into_iter().map(|l| l.text).collect::<Vec<_>>())
+                }
+                _ => None,
+            })
+            .unwrap()
+    };
+    assert!(next(none)[0].starts_with("Start agent opens a chat"));
+    assert!(next(ctx)[0].starts_with("Its file was written without an agent"));
 }
