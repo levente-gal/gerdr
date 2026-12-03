@@ -427,6 +427,8 @@ impl Gerdr {
                     if (self.feature_mut(project, slug)).is_some_and(|f| f.rounds_read(&heads, at))
                     {
                         self.save_feature(project, slug);
+                        // Fixes made with no code changed may have settled.
+                        self.feature_findings_changed(project, slug);
                     }
                 }
                 ProbeEffect::CodeIs(patch) => {

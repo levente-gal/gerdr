@@ -54,6 +54,15 @@ pub(super) fn offers_retro(feature: &Feature, ctx: RowCtx) -> bool {
         && !approved(feature)
 }
 
+/// Whether `feature`'s Ship page opens its retro, made into a feature or
+/// filed: as [`offers_retro`] would, but approved.
+pub(super) fn retro_filed(feature: &Feature, ctx: RowCtx) -> bool {
+    ctx.retro_offered
+        && feature.status == Status::Done
+        && feature.writer.is_none()
+        && approved(feature)
+}
+
 impl Gerdr {
     /// When `feature`'s retro runs, by its project's `retro`.
     pub(crate) fn retro_setting(&self, feature: &Feature) -> Retro {

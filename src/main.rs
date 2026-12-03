@@ -2052,6 +2052,7 @@ impl Gerdr {
             session,
             &self.socket_name,
             self.x11.display(),
+            self.settings.theme(),
         ) {
             Ok(connected) => connected,
             Err(err) => {

@@ -630,7 +630,8 @@ impl Herdr {
     /// with, which lives in the runtime folder and only stands in for the
     /// socket's sake. Shells the server starts on its own (restoring its
     /// layout) still get the short one: a link to the same folder. Its
-    /// `COLORFGBG` is `theme`'s, so agents started there take gerdr's look.
+    /// `COLORFGBG` is `theme`'s, so agents started there take gerdr's look;
+    /// restored shells get the one the server started with.
     pub fn pane_env(
         &self,
         wayland_display: &OsStr,
@@ -646,6 +647,9 @@ impl Herdr {
         }
         if let Some(config) = &self.shell_config_home {
             env["XDG_CONFIG_HOME"] = config.to_string_lossy().into();
+        }
+        if let Some((var, value)) = crate::agents::integrations::opencode::theme_env(theme) {
+            env[var] = value.into();
         }
         env
     }
@@ -668,6 +672,7 @@ impl Herdr {
         session: &str,
         wayland_display: &OsStr,
         x_display: Option<&OsStr>,
+        theme: Theme,
     ) -> Result<(Self, Start), String> {
         let (config, short) = config_home_for(session);
         let socket = socket_path(session);
@@ -678,6 +683,7 @@ impl Herdr {
             &config,
             short,
             &socket,
+            theme,
         )?;
         let shell_config_home = short.then(config_home);
         Ok((
@@ -716,6 +722,7 @@ impl Herdr {
         config: &Path,
         short: bool,
         socket: &Path,
+        theme: Theme,
     ) -> Result<(Self, Start), String> {
         if let Ok(herdr) = Self::connect(socket) {
             return Ok((herdr, Start::Attached));
@@ -733,8 +740,12 @@ impl Herdr {
             Some(x_display) => server.env("DISPLAY", x_display),
             None => server.env_remove("DISPLAY"),
         };
+        // What panes the server brings back by itself get; `pane_env`
+        // gives those gerdr creates the theme of the moment.
         server
             .env("WAYLAND_DISPLAY", wayland_display)
+            .env("COLORFGBG", theme.colorfgbg())
+            .envs(crate::agents::integrations::opencode::theme_env(theme))
             .stdin(Stdio::null())
             .stdout(Stdio::null());
         // The server puts its socket under its config folder (see

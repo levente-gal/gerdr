@@ -141,3 +141,13 @@ impl Integration for OpenCode {
             .collect()
     }
 }
+
+/// What locks OpenCode's light or dark colours to `theme` in a new pane:
+/// inline settings it merges over the user's `cli.json`. It can't see the
+/// terminal's background in herdr, so it would guess dark. None when the
+/// user sets that variable themselves.
+pub(crate) fn theme_env(theme: crate::Theme) -> Option<(&'static str, String)> {
+    const VAR: &str = "OPENCODE_CLI_CONFIG_CONTENT";
+    (std::env::var_os(VAR).is_none())
+        .then(|| (VAR, format!(r#"{{"theme":{{"mode":"{}"}}}}"#, theme.name())))
+}
