@@ -2,6 +2,7 @@
 //! with the key doing the same at its right (see `crate::ui::menu` for what
 //! opens one and what its items do).
 
+use super::glyphs::{self, Face};
 use super::{
     MENU_PADDING, MENU_WIDTH, PADDING, POPUP_RADIUS, Painter, Palette, Rect, SHADOW, font_size,
     line, menu_item_height, small_font_size,
@@ -58,15 +59,36 @@ pub struct MenuView {
 }
 
 /// How wide a menu of `rows` is: wider when any row has a key hint, and
-/// wider still when it says a message.
+/// wider still when it says a message; wider again, up to a message's
+/// width, for a row that wouldn't fit whole.
 pub fn menu_width(rows: &[MenuRow]) -> i32 {
     if rows.iter().any(|row| row.note && !row.label.is_empty()) {
         MENU_NOTE_WIDTH
-    } else if rows.iter().any(|row| row.hint.is_some()) {
-        MENU_WIDTH + MENU_HINT_ROOM
     } else {
-        MENU_WIDTH
+        let base = match rows.iter().any(|row| row.hint.is_some()) {
+            true => MENU_WIDTH + MENU_HINT_ROOM,
+            false => MENU_WIDTH,
+        };
+        base.max(widest_row(rows).min(MENU_NOTE_WIDTH))
     }
+}
+
+/// How wide the panel must be for `rows`' widest label and its key hint
+/// to show whole, as `Painter::menu_in` places them; 0 with no fonts.
+fn widest_row(rows: &[MenuRow]) -> i32 {
+    if !glyphs::available() {
+        return 0;
+    }
+    let row_width = |row: &MenuRow| {
+        let hint = (row.hint.as_deref()).map_or(0.0, |hint| {
+            glyphs::width(hint, Face::Ui, small_font_size()) + MENU_HINT_GAP as f32
+        });
+        glyphs::width(&row.label, Face::Ui, font_size()) + hint
+    };
+    let widest = (rows.iter().filter(|row| !row.note))
+        .map(row_width)
+        .fold(0.0, f32::max);
+    (widest + 2.0 * PADDING).ceil() as i32 + 2 * MENU_PADDING
 }
 
 /// How high a menu of `rows` is: what it takes above a button to open
@@ -274,6 +296,19 @@ mod tests {
         // A rule between groups says nothing.
         said[0].label.clear();
         assert_eq!(menu_width(&said), MENU_WIDTH + MENU_HINT_ROOM);
+    }
+
+    #[test]
+    fn a_long_label_widens_the_menu_to_show_it_whole() {
+        if !crate::chrome::glyphs::available() {
+            return;
+        }
+        let mut long = rows(2, false);
+        long[1].label = "Review architecture proposals across every feature".into();
+        let w = menu_width(&long);
+        assert!(w > MENU_WIDTH && w <= MENU_NOTE_WIDTH, "{w}");
+        long[1].label = "x".repeat(400);
+        assert_eq!(menu_width(&long), MENU_NOTE_WIDTH);
     }
 
     #[test]
