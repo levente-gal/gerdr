@@ -339,7 +339,8 @@ refuses a push of the feature's branch gerdr didn't clear.
 Shipping leaves the feature's workspace open, for its pull request and
 its retro. **Close** on its Ship page closes it (the page's main button
 unless a retro waits for review); closing it from the sidebar does the
-same. The **Afterwards** tick removes its worktrees and branches (running
+same, and so does closing its feature tab once it is the last tab. The
+**Afterwards** tick removes its worktrees and branches (running
 `workflow.cleanup` first), which closes the workspace too. Removing them
 needs every repository to merge into its base, and leaves no retro: its
 page goes with them. Each can be undone. A shipped feature leaves the
