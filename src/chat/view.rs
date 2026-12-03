@@ -2218,6 +2218,9 @@ impl Gerdr {
                     }
                 }
                 Effect::MenuShown => _ = self.chat_jobs.model_asked.remove(&pane_id),
+                Effect::AutoUnknown => self.show_warning(
+                    "Couldn't read whether the agent auto-approves; its screen says why".into(),
+                ),
                 // A toast a second would drown the rest.
                 Effect::Unread { err, quiet: true } => {
                     tracing::debug!("the screen of pane {pane_id}: {err}")
