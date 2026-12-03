@@ -36,6 +36,8 @@ impl Gerdr {
             }
         }
         self.features.all = all;
+        // Abandoned before this check was made, or on another machine.
+        self.free_abandoned_retros();
         match store::take_moved() {
             0 => {}
             1 => self.show_success("Moved the activity of 1 feature to files of its own".into()),
