@@ -295,6 +295,23 @@ pub fn filing_what(before: &Filing, origin: &Origin, found: &[Proposal]) -> Stri
     }
 }
 
+/// Issues `keys` as a header says them: "issue #4", "issues #4, #5".
+pub fn issues_named(keys: &[String]) -> String {
+    let word = if keys.len() == 1 { "issue" } else { "issues" };
+    format!("{word} {}", keys.join(", "))
+}
+
+/// Features `slugs`, joined by ", " as `made_all` keeps them, as a header
+/// says them: "feature a", "features a, b".
+pub fn features_named(slugs: &str) -> String {
+    let word = if slugs.contains(", ") {
+        "features"
+    } else {
+        "feature"
+    };
+    format!("{word} {slugs}")
+}
+
 /// File the proposals of `found` not made features and not filed `before`,
 /// each an issue labelled `ready` with `origin`'s footer, then its umbrella
 /// issue, assigned to me, if it files one and hasn't: `umbrella` gives its
@@ -390,6 +407,14 @@ mod tests {
     fn umbrella(titled: &[(String, String)]) -> (String, String) {
         let lines: Vec<String> = titled.iter().map(|(k, t)| format!("{k} {t}")).collect();
         ("Umbrella".into(), lines.join("\n"))
+    }
+
+    #[test]
+    fn a_header_names_one_issue_or_feature_singular() {
+        assert_eq!(issues_named(&["#4".into()]), "issue #4");
+        assert_eq!(issues_named(&["#4".into(), "#5".into()]), "issues #4, #5");
+        assert_eq!(features_named("csv"), "feature csv");
+        assert_eq!(features_named("a, b"), "features a, b");
     }
 
     #[test]
