@@ -1124,7 +1124,7 @@ pub(super) fn ship_row(
 /// What follows shipping, from row `row` on; `removable`: all of it merges.
 pub(super) fn ship_afterwards(row: usize, removable: bool) -> crate::chrome::ShipGroup {
     let mut remove = ship_row(
-        row + 1,
+        row,
         "Remove the worktree and branch",
         (!removable).then_some(("Only when every repository merges into its base", false)),
         false,
@@ -1136,7 +1136,7 @@ pub(super) fn ship_afterwards(row: usize, removable: bool) -> crate::chrome::Shi
         card: None,
         route: None,
         note: None,
-        steps: vec![ship_row(row, "Close the workspace", None, true), remove],
+        steps: vec![remove],
         selected: None,
     }
 }
