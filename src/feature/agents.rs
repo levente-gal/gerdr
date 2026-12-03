@@ -611,7 +611,11 @@ mod tests {
         );
         assert_eq!(
             command_line("codex", prompt, &dirs),
-            "codex --add-dir '/d/my feature'"
+            "codex --sandbox workspace-write --add-dir '/d/my feature'"
+        );
+        assert_eq!(
+            command_line("codex -s danger-full-access", prompt, &dirs),
+            "codex -s danger-full-access --add-dir '/d/my feature'"
         );
         assert_eq!(command_line("aider --yes", prompt, &dirs), "aider --yes");
         assert_eq!(
@@ -914,9 +918,10 @@ mod tests {
     #[test]
     fn an_agent_started_by_hand_is_allowed_into_the_dirs() {
         let dirs = [PathBuf::from("/d/my feature"), PathBuf::from("/e")];
-        for base in ["codex", "cursor-agent"] {
+        for base in ["codex --sandbox workspace-write", "cursor-agent"] {
+            let program = base.split(' ').next().unwrap();
             assert_eq!(
-                allowed_into(base, &dirs),
+                allowed_into(program, &dirs),
                 format!("{base} --add-dir '/d/my feature' --add-dir /e")
             );
         }

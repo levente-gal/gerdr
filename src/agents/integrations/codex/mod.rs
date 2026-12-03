@@ -54,6 +54,25 @@ impl Integration for Codex {
         true
     }
 
+    /// In a folder it doesn't trust, and each feature's folder is new, it
+    /// runs read-only and refuses to start on `--add-dir` (0.171: "the
+    /// effective permissions do not allow additional writable roots").
+    /// `--sandbox workspace-write` is what a trusted folder gets, and skips
+    /// the trust question too. A command that picks its own sandbox keeps it.
+    fn add_dirs(&self, line: String, dirs: &[PathBuf]) -> String {
+        let own = line.split_whitespace().any(|word| {
+            matches!(
+                word.split('=').next(),
+                Some("-s" | "--sandbox" | "--dangerously-bypass-approvals-and-sandbox")
+            )
+        });
+        let line = match own {
+            true => line,
+            false => format!("{line} --sandbox workspace-write"),
+        };
+        super::common::launch::add_dirs(line, dirs)
+    }
+
     fn hook_command(&self) -> Option<&'static str> {
         Some(live::HOOK_COMMAND)
     }
