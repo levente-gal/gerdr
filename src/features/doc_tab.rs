@@ -458,8 +458,16 @@ impl Gerdr {
         view.flat = true;
         view.detail_share = detail_share(tab.mode, wide, self.doc_share);
         view.modes = mode_switch(file, tab.mode, wide);
+        // Preview keeps the review's title row over the page, with its
+        // buttons: Approve and Send back are had there as in Review.
         if tab.mode == DocMode::Preview {
-            view.detail = DetailView::default();
+            let detail = std::mem::take(&mut view.detail);
+            view.detail = DetailView {
+                title: detail.title,
+                title_buttons: detail.title_buttons,
+                no_search: true,
+                ..DetailView::default()
+            };
         }
         if tab.on_page() {
             view.detail.focused = false;

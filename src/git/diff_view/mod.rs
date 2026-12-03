@@ -4354,6 +4354,7 @@ impl DiffView {
             tab: DetailTab::Diff,
             title: self.title(ctx),
             search: self.search_bar(ctx),
+            no_search: false,
             found,
             chosen,
             caret,

@@ -43,10 +43,20 @@ pub(super) fn doc_tab(on: usize, share: f64, wide: bool) -> crate::chrome::Repos
         hint(ReposButton::Close, "Esc"),
     ];
     let mut detail = match on {
-        // Preview: the page has it all, comments take a line to go on.
+        // Preview: the page has it all, comments take a line to go on;
+        // the title row with its buttons stays over it.
         0 => {
             hints.retain(|h| h.button != ReposButton::Comment);
-            DetailView::default()
+            DetailView {
+                title: "brief.md \u{b7} 4 lines".into(),
+                title_buttons: vec![
+                    hint(ReposButton::CommentFile, "Shift+C"),
+                    hint(ReposButton::SendBack, "Ctrl+Shift+Enter"),
+                    hint(ReposButton::Approve, "Ctrl+Enter"),
+                ],
+                no_search: true,
+                ..Default::default()
+            }
         }
         _ => DetailView {
             title: "brief.md \u{b7} 4 lines".into(),

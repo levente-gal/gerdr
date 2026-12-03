@@ -669,6 +669,9 @@ pub struct DetailView {
     /// The diff's search, in the title row in place of the title while
     /// open.
     pub search: Option<SearchBar>,
+    /// No search button in the title row: a page shown alone (Preview)
+    /// can't be searched yet.
+    pub no_search: bool,
     /// Per row of `rows`, the places the search found on it, by char
     /// index into what it shows, each with whether it is the one gone to.
     /// Empty for none.
@@ -2334,13 +2337,24 @@ fn parts(view: &ReposView, panel: Rect) -> Parts {
     // The detail pane, its tabs at the right of its title row; the line
     // between it and the tree can be dragged.
     // A file's page takes what the view leaves of it.
-    let (detail, page_gap, page) = split_rects(
-        Rectangle::new(
-            (x + tree_w, middle_y).into(),
-            ((w - tree_w).max(0), middle_h).into(),
-        ),
-        view.detail_share,
+    let middle = Rectangle::new(
+        (x + tree_w, middle_y).into(),
+        ((w - tree_w).max(0), middle_h).into(),
     );
+    let (detail, page_gap, page) = split_rects(middle, view.detail_share);
+    // A page alone (Preview) keeps the detail's title row over it, for
+    // its buttons.
+    let (detail, page) = match view.detail_share <= 0.0 {
+        true => {
+            let title = repos_detail_title().min(middle_h);
+            let under = (middle.loc.x, middle_y + title);
+            (
+                Rectangle::new(middle.loc, (middle.size.w, title).into()),
+                Rectangle::new(under.into(), (middle.size.w, middle_h - title).into()),
+            )
+        }
+        false => (detail, page),
+    };
     let (page, page_gap) = match view.detail_share < 1.0 {
         true => (Some(page), Some(page_gap).filter(|g| g.size.w > 0)),
         false => (None, None),
@@ -2471,7 +2485,7 @@ fn parts(view: &ReposView, panel: Rect) -> Parts {
     let square =
         |x: i32| Rectangle::new((x, tab_y).into(), (row_button_px(), row_button_px()).into());
     let left = detail.loc.x + HELP_PADDING;
-    if view.detail.tab == DetailTab::Diff {
+    if view.detail.tab == DetailTab::Diff && !view.detail.no_search {
         match &view.detail.search {
             None if right - row_button_px() >= detail.loc.x + detail.size.w / 3 => {
                 detail_search.push((SearchPart::Open, square(right - row_button_px())));
@@ -4070,7 +4084,6 @@ impl Painter {
         scale: f64,
         p: &Palette,
     ) {
-        // Preview gives the detail no width: an ellipsis would be all it fits.
         if rect.size.w <= 0 {
             return;
         }
