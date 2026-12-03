@@ -4234,20 +4234,25 @@ impl Gerdr {
             && let Some(tab) = ws.tabs.get(idx)
             && tab.closes()
         {
-            // A run's proposals, of no feature, shown: they give way to the
-            // tab the user came from, not the close's neighbour.
-            let doc = tab.review().and_then(|r| r.wd.doc());
-            let came_back = w == self.active_workspace
-                && ws.active_tab == idx
-                && doc.is_some_and(|d| d.slug.is_empty() && d.chat.is_none());
+            // A shown doc tab gives way to where it belongs, not the close's
+            // neighbour: a chat's plan to its agent's tab, a run's proposals
+            // (of no feature) to the tab the user came from.
+            let shown = w == self.active_workspace && ws.active_tab == idx;
+            let doc = tab.review().and_then(|r| r.wd.doc()).filter(|_| shown);
+            let agent = doc.and_then(|d| Some(d.chat.as_ref()?.pane_id.clone()));
+            let came_back = doc.is_some_and(|d| d.slug.is_empty() && d.chat.is_none());
             let id = tab.id;
             self.close_panes(Self::closing(tab));
             self.doc_tab_closing(w, idx);
             self.drop_unstarted(w, idx);
             self.prune();
             self.arrange();
-            if came_back && self.tab_place(id).is_none() {
-                self.show_came_from();
+            if self.tab_place(id).is_none() {
+                if let Some(pane) = agent {
+                    self.show_herdr_pane(&pane);
+                } else if came_back {
+                    self.show_came_from();
+                }
             }
         }
     }
