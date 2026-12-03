@@ -403,6 +403,17 @@ pub trait Integration: Sync {
     fn add_dirs(&self, line: String, dirs: &[PathBuf]) -> String {
         common::launch::add_dirs(line, dirs)
     }
+    /// Before shell command `line` starts it in folder `cwd`: let it in
+    /// there without asking, for a line gerdr allowed into a feature's
+    /// folders. Each file changed, or why not.
+    fn trust_folder(
+        &self,
+        _line: &str,
+        _cwd: &Path,
+        _homes: &Homes,
+    ) -> Result<Option<Changed>, String> {
+        Ok(None)
+    }
     /// Whether its `command` now starts another agent, which took its name:
     /// then it counts as not installed.
     fn replaced(&self) -> bool {

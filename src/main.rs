@@ -1844,6 +1844,27 @@ impl Gerdr {
             Some((cd, _)) => cd.clone(),
             None => self.workspaces[w].dir.clone(),
         };
+        if let Some((cd, Some(line))) = &run
+            && let Some(homes) = ai_work::locate::Homes::here()
+        {
+            let agent = agents::integrations::by_command(line);
+            match agent.trust_folder(line, cd, &homes) {
+                Ok(None) => {}
+                // Not undone: it would ask again at the next start (D1).
+                Ok(Some(changed)) => self.show_success(format!(
+                    "{} won't ask to trust this repository: gerdr trusted it in {}",
+                    agent.label(),
+                    sys::paths::tilde(&changed.path, crate::home_dir().as_deref()),
+                )),
+                Err(err) => {
+                    tracing::warn!("trusting {} for {line}: {err}", cd.display());
+                    self.show_warning(format!(
+                        "{} may ask to trust this repository: {err}",
+                        agent.label()
+                    ));
+                }
+            }
+        }
         let pane = self.new_herdr_pane(w, t, split, run.clone());
         let pid = match &pane {
             Some(pane) => self.attach(pane, &dir),

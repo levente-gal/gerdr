@@ -10,6 +10,7 @@ mod parse;
 mod screen;
 mod stats;
 mod subagents;
+mod trust;
 
 use std::{
     collections::HashSet,
@@ -58,9 +59,8 @@ impl Integration for Codex {
     /// runs read-only and refuses to start on `--add-dir` (0.171: "the
     /// effective permissions do not allow additional writable roots").
     /// `--sandbox workspace-write` is what a trusted folder gets. A command
-    /// that picks its own sandbox keeps it. In a repository it doesn't trust
-    /// it still asks to trust it once, then saves the answer for the
-    /// repository's root, and `-c projects…` doesn't count (probed, 0.171).
+    /// that picks its own sandbox keeps it. It still asks to trust a
+    /// repository it doesn't know: `trust_folder` answers for it.
     fn add_dirs(&self, line: String, dirs: &[PathBuf]) -> String {
         let own = line.split_whitespace().any(|word| {
             matches!(
@@ -73,6 +73,20 @@ impl Integration for Codex {
             false => format!("{line} --sandbox workspace-write"),
         };
         super::common::launch::add_dirs(line, dirs)
+    }
+
+    /// Its answer is kept for the repository's root, and only its
+    /// `config.toml` counts: `-c projects…` doesn't (probed, 0.171).
+    fn trust_folder(
+        &self,
+        line: &str,
+        cwd: &Path,
+        homes: &Homes,
+    ) -> Result<Option<Changed>, String> {
+        match line.split_whitespace().any(|word| word == "--add-dir") {
+            true => trust::trust(&homes.codex, cwd),
+            false => Ok(None),
+        }
     }
 
     fn hook_command(&self) -> Option<&'static str> {
