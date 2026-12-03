@@ -1610,6 +1610,17 @@ impl Feature {
         }
     }
 
+    /// The commit its squash made on repository `key`'s base: one going, or
+    /// the last one shipping ran, not undone.
+    pub fn squash_sha(&self, key: &str) -> Option<&str> {
+        if let Some(sha) = self.shipping.squash_shas.get(key) {
+            return Some(sha);
+        }
+        (self.shipping.steps.iter().rev())
+            .find(|d| d.repo == key && d.step == ShipStep::Merge && d.undone.is_none())
+            .and_then(|d| d.sha.as_deref())
+    }
+
     /// Every step shipping ran, oldest first: `Shipping::steps`, or for a
     /// record from before they were kept, what its other fields say, at the
     /// time Ship was done (0 while it isn't).
