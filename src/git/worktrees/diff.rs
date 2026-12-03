@@ -1306,6 +1306,14 @@ impl WorktreeDiff {
         if let Some(closed) = self.closed_notice() {
             return Some(closed);
         }
+        // Nothing is left to send back: it says so, not to comment first.
+        if let Some(why) = self
+            .doc()
+            .and_then(|d| d.locked)
+            .filter(|_| self.all_made())
+        {
+            return Some(Done::Diff(Outcome::Notice(why)));
+        }
         if self.diff.editing.is_some() {
             return Some(Done::Diff(Outcome::Notice(DRAFT_OPEN)));
         }
@@ -4673,6 +4681,14 @@ pub(crate) mod tests {
             assert!(!wd.hints().iter().any(offered));
             // The key still says why.
             assert_eq!(wd.key(&ctrl, enter, enter, ENV), wd.approve());
+            let shift = ModifiersState {
+                shift: true,
+                ..ctrl
+            };
+            assert_eq!(
+                wd.key(&shift, enter, enter, ENV),
+                Some(Done::Diff(Outcome::Notice(all)))
+            );
         }
     }
 
