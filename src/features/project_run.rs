@@ -761,8 +761,8 @@ impl Gerdr {
     }
 
     /// Show the shown project's last run of `kind`'s proposals in a file's
-    /// tab to review, one already open as it stands. What its agent changed
-    /// in the home is looked at again first.
+    /// tab to review, one already open in any workspace as it stands. What
+    /// its agent changed in the home is looked at again first.
     pub(crate) fn review_run(&mut self, kind: RunKind) {
         let Some(project) = self.project.clone() else {
             return;
@@ -793,13 +793,14 @@ impl Gerdr {
                 return self.show_warning("Its agent hasn't written the proposals yet".into());
             }
         };
-        let w = self.active_workspace;
-        let open = self.doc_tab_in(w, file);
+        // One tab per run, in whichever workspace it was opened.
+        let open = (0..self.workspaces.len()).find_map(|w| Some((w, self.doc_tab_in(w, file)?)));
         self.close_panels_for_tab();
-        let t = open.unwrap_or_else(|| {
+        let (w, t) = open.unwrap_or_else(|| {
+            let w = self.active_workspace;
             let doc = crate::features::stages::doc_review::proposal_doc(&run);
             let mode = crate::features::doc_tab::DocMode::default_for(file);
-            self.insert_doc_tab(w, doc, text, mode)
+            (w, self.insert_doc_tab(w, doc, text, mode))
         });
         self.switch_workspace(w);
         self.switch_tab(t);
