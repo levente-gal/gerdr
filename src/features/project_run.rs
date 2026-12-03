@@ -86,11 +86,14 @@ impl RunKind {
         }
     }
 
-    /// The Features menu's row that reviews its last proposals.
-    fn review_label(self) -> &'static str {
-        match self {
-            RunKind::Retro => "Review retro across features",
-            RunKind::Architecture => "Review architecture proposals",
+    /// The Features menu's row that shows its last proposals: Review while
+    /// they wait, Open once `done`, the way back to what they became.
+    fn review_label(self, done: bool) -> &'static str {
+        match (self, done) {
+            (RunKind::Retro, false) => "Review retro across features",
+            (RunKind::Retro, true) => "Open retro across features",
+            (RunKind::Architecture, false) => "Review architecture proposals",
+            (RunKind::Architecture, true) => "Open architecture proposals",
         }
     }
 }
@@ -563,8 +566,8 @@ pub(super) fn umbrella(run: &Run, filed: &[(String, String)]) -> (String, String
 
 impl Gerdr {
     /// The Features menu's rows of the project runs: there only for a
-    /// project of a team; a kind's Review once its last one has proposals
-    /// not filed nor made a feature.
+    /// project of a team; a kind's Review once its last one has proposals,
+    /// Open once they were filed or made a feature.
     pub(crate) fn project_run_items(&self) -> Vec<crate::ui::menu::MenuItem> {
         use crate::ui::menu::{MenuAction, MenuItem};
         let (Some(project), Some(home)) = (self.project.as_deref(), self.project_home()) else {
@@ -576,9 +579,10 @@ impl Gerdr {
         let mut items = Vec::new();
         for kind in [RunKind::Retro, RunKind::Architecture] {
             items.push(MenuItem::new(kind.what(), MenuAction::StartRun(kind)));
-            if waiting(project, kind).is_some() {
+            // Filed or made a feature too: its tab closed, the way back.
+            if let Some(run) = latest(project, kind).filter(|run| path(run.id).is_file()) {
                 items.push(MenuItem::new(
-                    kind.review_label(),
+                    kind.review_label(run.done()),
                     MenuAction::ReviewRun(kind),
                 ));
             }
@@ -989,6 +993,22 @@ mod tests {
         assert_eq!(
             due(&arch, &alice, Some(80 * day), 100 * day),
             Some(94 * day)
+        );
+    }
+
+    #[test]
+    fn a_runs_filed_proposals_stay_in_the_menu_to_open() {
+        assert_eq!(
+            RunKind::Retro.review_label(false),
+            "Review retro across features"
+        );
+        assert_eq!(
+            RunKind::Retro.review_label(true),
+            "Open retro across features"
+        );
+        assert_eq!(
+            RunKind::Architecture.review_label(true),
+            "Open architecture proposals"
         );
     }
 
