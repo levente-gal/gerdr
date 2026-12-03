@@ -22,26 +22,25 @@ fn a_pull_request_merged_on_github_offers_no_undo() {
 #[test]
 fn the_ship_confirm_says_what_follows_shipping() {
     let mut f = feature("s", vec![repo("api", true)], 8);
-    let said = |f: &Feature, removable| ship_after_line(f, removable, &[]);
-    let closes = Some("Then its workspace closes".to_owned());
-    assert_eq!(said(&f, true), closes);
+    let said = |f: &Feature, removable| ship_after_line(f, removable, None);
+    // The workspace stays open: nothing follows.
+    assert_eq!(said(&f, true), None);
     f.ship_plan.remove_worktrees = true;
     let go = Some("Then its worktree and branch go".to_owned());
     assert_eq!(said(&f, true), go);
     // What is ticked no longer merges everything: they stay.
-    assert_eq!(said(&f, false), closes);
+    assert_eq!(said(&f, false), None);
     f.ship_plan = Default::default();
-    f.ship_plan.keep_workspace = true;
+    // A retro starts as it ships: its other tabs close.
     let stops = Some("Then its other tabs close".to_owned());
-    assert_eq!(said(&f, true), stops);
+    assert_eq!(ship_after_line(&f, true, Some(&[])), stops);
     let running = ["claude".to_owned(), "npm".to_owned()];
     assert_eq!(
-        ship_after_line(&f, true, &running),
+        ship_after_line(&f, true, Some(&running)),
         Some("Then its other tabs close, and the 2 commands running in them stop".to_owned())
     );
-    f.ship_plan.keep_workspace = false;
     f.status = Status::Done;
-    assert_eq!(said(&f, true), None);
+    assert_eq!(ship_after_line(&f, true, Some(&[])), None);
 }
 
 #[test]

@@ -5,7 +5,7 @@ use super::*;
 use crate::feature::{ShipDone, ship};
 use crate::features::ship_model::{Shipped, SquashEnd, ship_steps, split_ship};
 use crate::features::ship_page::{
-    FINISHED_UNSHIPPED, NO_RETRO, ONLY_ONCE_MERGING, REMOVING_CLOSES,
+    FINISHED_UNSHIPPED, NO_RETRO, ONLY_ONCE_MERGING,
 };
 
 fn at_ship() -> Feature {
@@ -301,22 +301,6 @@ fn removing_worktrees_unticks_once_not_all_merge() {
 }
 
 #[test]
-fn close_is_refused_while_removing() {
-    let mut f = at_ship();
-    f.ship_plan.remove_worktrees = true;
-    let keep = f.ship_plan.keep_workspace;
-    let check = merges_all();
-    assert_eq!(
-        f.tick_ship_after(ShipAfter::Close, Some(&check)),
-        Err(REMOVING_CLOSES)
-    );
-    assert_eq!(f.ship_plan.keep_workspace, keep);
-    // Not removable: the worktrees' tick holds nothing, Close flips.
-    assert_eq!(f.tick_ship_after(ShipAfter::Close, None), Ok(()));
-    assert_eq!(f.ship_plan.keep_workspace, !keep);
-}
-
-#[test]
 fn remove_is_refused_until_everything_merges() {
     let mut f = at_ship();
     let check = unread();
@@ -351,21 +335,21 @@ fn no_retro_is_said_when_the_worktrees_go() {
         patch: None,
     };
     let check = merges_all();
-    let (steps, squashes) = ship_steps(&f(), &asked, Some(&check), &[], true);
+    let (steps, squashes) = ship_steps(&f(), &asked, Some(&check), None, true);
     assert!(squashes);
     assert_eq!(steps.last().map(String::as_str), Some(NO_RETRO));
     assert!(steps.iter().any(|s| s.starts_with("Then its worktrees")));
     // Retro off, or worktrees not going: none said.
-    let (steps, _) = ship_steps(&f(), &asked, Some(&check), &[], false);
+    let (steps, _) = ship_steps(&f(), &asked, Some(&check), None, false);
     assert!(!steps.iter().any(|s| s == NO_RETRO));
-    let (steps, _) = ship_steps(&f(), &asked, Some(&unread()), &[], true);
+    let (steps, _) = ship_steps(&f(), &asked, Some(&unread()), None, true);
     assert!(!steps.iter().any(|s| s == NO_RETRO));
     // One repository: its steps don't name it.
     let pr = Asked {
         actions: vec![Action::Push { repo: "api".into() }],
         patch: None,
     };
-    let (steps, squashes) = ship_steps(&f(), &pr, None, &[], true);
+    let (steps, squashes) = ship_steps(&f(), &pr, None, None, true);
     assert!(!squashes);
     assert!(!steps[0].contains(" of api"));
 }

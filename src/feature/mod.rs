@@ -682,9 +682,6 @@ pub struct ShipPlan {
     /// its ticks as `RepoPlan::new` has them.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub repos: BTreeMap<String, RepoPlan>,
-    /// The workspace stays open once shipped.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub keep_workspace: bool,
     /// Its worktrees and branches go once shipped.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub remove_worktrees: bool,
@@ -1611,6 +1608,17 @@ impl Feature {
             Kind::Feature => &Stage::ALL,
             Kind::PrReview(_) => &pr::STAGES,
         }
+    }
+
+    /// The commit its squash made on repository `key`'s base: one going, or
+    /// the last one shipping ran, not undone.
+    pub fn squash_sha(&self, key: &str) -> Option<&str> {
+        if let Some(sha) = self.shipping.squash_shas.get(key) {
+            return Some(sha);
+        }
+        (self.shipping.steps.iter().rev())
+            .find(|d| d.repo == key && d.step == ShipStep::Merge && d.undone.is_none())
+            .and_then(|d| d.sha.as_deref())
     }
 
     /// Every step shipping ran, oldest first: `Shipping::steps`, or for a

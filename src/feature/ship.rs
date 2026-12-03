@@ -747,15 +747,18 @@ fn merged(feature: &Feature, reading: &Reading) -> bool {
     if shipped.peek().is_none() {
         return false;
     }
-    shipped.all(|repo| {
-        squashed_into_base(repo, feature.shipping.squash_shas.get(&repo.key()))
-            || merged_into_base(repo, &branch)
-    })
+    shipped.all(|repo| repo_merged(feature, repo, &branch))
+}
+
+/// Whether `feature`'s repository `repo` is merged into its base: by the
+/// commit its squash made there, or `branch` (or a commit) by content.
+pub(crate) fn repo_merged(feature: &Feature, repo: &Repo, branch: &str) -> bool {
+    squashed_into_base(repo, feature.squash_sha(&repo.key())) || merged_into_base(repo, branch)
 }
 
 /// Whether `repo`'s base holds commit `sha`, the squash made of it: a commit
 /// hook may have changed what that holds, so its content can't tell.
-fn squashed_into_base(repo: &Repo, sha: Option<&String>) -> bool {
+fn squashed_into_base(repo: &Repo, sha: Option<&str>) -> bool {
     let Some(sha) = sha else {
         return false;
     };
@@ -816,7 +819,7 @@ fn check(feature: &Feature, reading: &Result<Reading, String>, modes: &Modes) ->
         let head = reading.heads.get(&repo.key()).cloned();
         // Put back first, the branch is where its worktree is: read that.
         let at = (head.as_deref()).filter(|_| reattach).unwrap_or(&branch);
-        let merged = merged_into_base(repo, at);
+        let merged = repo_merged(feature, repo, at);
         out.repos.push(RepoCheck {
             key: repo.key(),
             base: repo.base.clone(),
@@ -1190,7 +1193,7 @@ pub fn read_bases(feature: &Feature, fetch: bool) -> BTreeMap<String, BaseState>
     let branch = feature.branch();
     let mut out = BTreeMap::new();
     for repo in feature.touched().filter(|r| r.worktree.is_dir()) {
-        if merged_into_base(repo, &branch) {
+        if repo_merged(feature, repo, &branch) {
             continue;
         }
         let dir = &repo.worktree;
@@ -2681,6 +2684,42 @@ esac
         // Taken back off the base, it isn't.
         run(&main, &["reset", "-q", "--hard", "HEAD~1"]);
         assert!(!probe(&f, &Modes::default()).merged);
+    }
+
+    #[test]
+    fn a_shipped_squash_a_hook_changed_reads_merged_with_no_conflicts() {
+        let t = Temp::new();
+        let mut f = feature_over(&t, &["api"], &[]);
+        commit(&wt(&f, "api"), "x", "feature");
+        mark_all(&mut f);
+        let main = f.repos[0].main.clone();
+        let hook = main.join(".git/hooks/pre-commit");
+        std::fs::write(&hook, "#!/bin/sh\necho formatted >> x && git add x\n").unwrap();
+        std::fs::set_permissions(&hook, PermissionsExt::from_mode(0o755)).unwrap();
+        let check = planned(&f, &Modes::default());
+        let done = squash(&f, &squash_trees(&f, &check.actions, None), "Hooked");
+        assert!(done.failed.is_none(), "{:?}", done.failed);
+        // Shipped: the squash's commit kept only in its record.
+        let (repo, sha) = done.went[0].clone();
+        f.status = Status::Done;
+        f.shipping.steps.push(ShipDone {
+            at: 5,
+            repo,
+            step: ShipStep::Merge,
+            sha: Some(sha),
+            url: None,
+            undone: None,
+        });
+        let no_merge = |f: &Feature| {
+            let ship = probe(f, &Modes::default()).ship.unwrap();
+            ship.repos[0].no_merge.clone()
+        };
+        assert_eq!(no_merge(&f), None);
+        assert!(read_bases(&f, false).is_empty());
+        // By content alone, the hook's change reads as a conflict.
+        f.shipping.steps.clear();
+        assert!(no_merge(&f).is_some());
+        assert!(!read_bases(&f, false).is_empty());
     }
 
     #[test]

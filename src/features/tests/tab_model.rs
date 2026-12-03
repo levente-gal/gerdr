@@ -167,7 +167,7 @@ fn a_ship_row_takes_the_keyboard_and_a_route_row_acts_only_on_its_segments() {
                 repo: "api".into(),
                 route: Route::ALL[0],
             },
-            ShipRow::After(ShipAfter::Close),
+            ShipRow::After(ShipAfter::Remove),
         ],
         ..ClickFacts::default()
     };
@@ -183,7 +183,7 @@ fn a_ship_row_takes_the_keyboard_and_a_route_row_acts_only_on_its_segments() {
         Some(PanelOutcome::ShipRoute("api".into(), Route::ALL[2]))
     );
     let after = click(&mut panel, &f, FeatureTabHit::ShipRow(1), ship()).0;
-    assert_eq!(after, Some(PanelOutcome::ShipAfter(ShipAfter::Close)));
+    assert_eq!(after, Some(PanelOutcome::ShipAfter(ShipAfter::Remove)));
     assert_eq!(panel.finding, 1);
     // A row gone: nothing, the keyboard where it was.
     assert_eq!(

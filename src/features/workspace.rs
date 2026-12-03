@@ -688,10 +688,11 @@ impl Gerdr {
     }
 
     /// What ending feature `slug` does to its workspace, as a confirm says
-    /// it: what closes, and what running there stops.
-    pub(crate) fn ending_said(&self, project: &str, slug: &str) -> String {
-        let keep = (self.feature(project, slug)).is_some_and(|f| f.ship_plan.keep_workspace);
-        capitalized(&ending_text(keep, &self.ending_running(project, slug)))
+    /// it: its other tabs close for the retro that starts, and what running
+    /// there stops. None when it stays as it is: its page closes it.
+    pub(crate) fn ending_said(&self, project: &str, slug: &str) -> Option<String> {
+        let running = self.ending_running(project, slug);
+        (self.retro_due(project, slug)).then(|| capitalized(&ending_text(true, &running)))
     }
 
     /// What ending feature `slug` stops in its workspace, if open: what its
@@ -735,6 +736,19 @@ impl Gerdr {
             return self.close_shipped_said(project, slug);
         }
         self.ask_close_shipped_workspace(project, slug, w, &running);
+    }
+
+    /// Close workspace `w` as the user asked, without asking: a done
+    /// feature's is kept to reopen with its tabs, from its toast or History
+    /// (see `close_shipped_said`).
+    pub(crate) fn close_workspace_asked(&mut self, w: usize) {
+        let done = (self.workspace_feature(w))
+            .filter(|f| f.status == Status::Done)
+            .map(|f| (f.project.clone(), f.slug.clone()));
+        match done {
+            Some((project, slug)) => self.close_shipped_said(&project, &slug),
+            None => self.close_workspace_now(w),
+        }
     }
 
     /// `close_shipped_now`, saying so with a Reopen button.
