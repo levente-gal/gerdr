@@ -304,7 +304,7 @@ pub fn page_key(mods: &ModifiersState, sym: Keysym) -> PageKey {
         Keysym::space => PageKey::Pages(if shift { -1.0 } else { 1.0 }),
         Keysym::Home | Keysym::KP_Home => PageKey::End(false),
         Keysym::End | Keysym::KP_End => PageKey::End(true),
-        Keysym::slash | Keysym::n | Keysym::N | Keysym::Tab | Keysym::ISO_Left_Tab => {
+        Keysym::slash | Keysym::n | Keysym::Tab | Keysym::ISO_Left_Tab => {
             PageKey::Nothing
         }
         _ => PageKey::Review,
@@ -1338,12 +1338,14 @@ mod tests {
         assert_eq!(page_key(&plain, Keysym::End), PageKey::End(true));
         assert_eq!(page_key(&mods(true, false), Keysym::d), PageKey::Pages(0.5));
         // What acts on the file, as in its review.
-        for sym in [Keysym::c, Keysym::V, Keysym::Delete, Keysym::y, Keysym::Escape] {
+        for sym in [Keysym::c, Keysym::v, Keysym::Delete, Keysym::y, Keysym::Escape] {
             assert_eq!(page_key(&plain, sym), PageKey::Review, "{sym:?}");
         }
-        assert_eq!(page_key(&shift, Keysym::C), PageKey::Review);
+        // Shift+C and Shift+V come as `c` and `v` with Shift (K8).
+        assert_eq!(page_key(&shift, Keysym::c), PageKey::Review);
+        assert_eq!(page_key(&shift, Keysym::v), PageKey::Review);
         assert_eq!(page_key(&mods(true, false), Keysym::c), PageKey::Review);
-        assert_eq!(page_key(&mods(true, true), Keysym::V), PageKey::Review);
+        assert_eq!(page_key(&mods(true, true), Keysym::v), PageKey::Review);
         assert_eq!(page_key(&mods(true, false), Keysym::Return), PageKey::Review);
         // Its search has no place on the page.
         assert_eq!(page_key(&plain, Keysym::slash), PageKey::Nothing);
