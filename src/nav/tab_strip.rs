@@ -721,9 +721,15 @@ impl Gerdr {
                 let tab = self.workspace()?.tabs.get(t)?;
                 let mut items = tab_menu_items(w, t, pane, tab.zoomed(), &hints);
                 // A feature's panel tab has no panes, no name of its own,
-                // and doesn't close: only a new tab is left to ask for.
+                // and doesn't close, but as a done feature's last tab: its
+                // workspace closes with it (see `close_tab`).
                 if tab.is_feature() {
+                    let done = (self.workspace_feature(w))
+                        .is_some_and(|f| f.status == crate::feature::Status::Done);
+                    let last = self.workspace()?.tabs.len() == 1;
+                    let close = items.pop().filter(|_| done && last);
                     items.truncate(1);
+                    items.extend(close);
                 }
                 // A file's tab has its page only, and closes.
                 if tab.review().is_some() {

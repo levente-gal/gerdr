@@ -1093,6 +1093,7 @@ pub(super) fn ship_ran(label: &str, when: &str) -> crate::chrome::ShipStepRow {
         ticked: true,
         off: false,
         done: true,
+        bare: false,
         button: None,
     }
 }
@@ -1117,6 +1118,7 @@ pub(super) fn ship_row(
         ticked,
         off: detail.is_some_and(|(_, blocks)| blocks),
         done: false,
+        bare: false,
         button: None,
     }
 }

@@ -659,6 +659,7 @@ fn ship_step_row(
             ticked: true,
             off: false,
             done: true,
+            bare: false,
             button: undo,
         };
     }
@@ -675,6 +676,7 @@ fn ship_step_row(
             ticked: plan.ticked(step),
             off: false,
             done: false,
+            bare: false,
             button: None,
         };
     }
@@ -715,6 +717,7 @@ fn ship_step_row(
         ticked: plan.ticked(step),
         off: why.is_some(),
         done: false,
+        bare: false,
         button: undo,
     }
 }
@@ -881,6 +884,7 @@ pub(super) fn ship_sections(
         ticked,
         off: why.is_some(),
         done: false,
+        bare: false,
         button: None,
     };
     let remove_label = match feature.touched().count() > 1 {
@@ -943,9 +947,10 @@ pub(super) fn shipped_after_group(
         label: "Close the workspace".to_owned(),
         detail: (feature.shipping.after.is_empty())
             .then(|| line("Shipping left it open".to_owned(), CheckTone::Note)),
-        ticked: true,
+        ticked: false,
         off: false,
         done: false,
+        bare: true,
         button: (actions.iter()).position(|(_, o)| *o == PanelOutcome::CloseShipped),
     });
     let all = [AfterStep::Close, AfterStep::CloseTabs, AfterStep::Remove];
@@ -977,6 +982,7 @@ pub(super) fn shipped_after_group(
                 ticked: true,
                 off: false,
                 done: true,
+                bare: false,
                 button,
             })
         })

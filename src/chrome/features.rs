@@ -461,6 +461,8 @@ pub struct ShipStepRow {
     /// It ran: a done dot in place of its tick box, `detail` saying when.
     /// No key or click reaches it, and `row` means nothing.
     pub done: bool,
+    /// No tick box: a row only for its button, as Close is.
+    pub bare: bool,
     /// The index in `StagePage::buttons` of the button at its end: Undo.
     pub button: Option<usize>,
 }
@@ -3464,7 +3466,7 @@ impl Stack {
         for (j, step) in group.steps.iter().enumerate() {
             let detail = step.detail.as_ref().map_or(0, |_| small_line());
             let row = self.put(checkbox_row() + detail, Piece::ShipStep(k, j));
-            if !step.done {
+            if !step.done && !step.bare {
                 ship.rows.push((step.row, row));
                 finding_cards.push(row);
             }
@@ -8351,8 +8353,8 @@ impl Painter {
                 let Some(step) = group.steps.get(*j) else {
                     return;
                 };
-                let hovered = !step.done && view.hover == Some(FeatureTabHit::ShipRow(step.row));
-                let selected = !step.done && group.selected == Some(step.row);
+                let hovered = !step.done && !step.bare && view.hover == Some(FeatureTabHit::ShipRow(step.row));
+                let selected = !step.done && !step.bare && group.selected == Some(step.row);
                 let lit = if hovered { 1.0 } else { 0.0 };
                 self.row_highlight(c, rect, (selected, lit), scale, p);
                 let tick = Rectangle::new(
@@ -8370,7 +8372,7 @@ impl Painter {
                         (DOT, DOT).into(),
                     );
                     status_dot(c, dot, Dot::Done, scale, p);
-                } else {
+                } else if !step.bare {
                     let state = if step.ticked { Check::On } else { Check::Off };
                     self.checkbox(c, tick, state, hovered, scale, p);
                 }
