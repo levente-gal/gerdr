@@ -639,3 +639,26 @@ fn each_pull_request_with_commits_here_has_its_push() {
         ]
     );
 }
+
+#[test]
+fn a_finished_review_reopens_at_ship_for_new_commits() {
+    let mut f = at_ship();
+    // Finished before Ship was marked: read again, it is.
+    f.status = Status::Done;
+    f.version = 4;
+    assert!(f.migrate(9));
+    assert!(f.is_done(Stage::Ship));
+    let head = RowCtx {
+        on_head: true,
+        ..RowCtx::default()
+    };
+    assert_eq!(stage_button(&f, Stage::Ship, head), Some("Reopen"));
+    assert!(f.untick(Stage::Ship, 10));
+    assert_eq!(f.status, Status::Open);
+    // New commits on GitHub: the review moves to them.
+    github(&mut f, "def5678901", "OPEN");
+    assert_eq!(
+        page_enter(&f, Stage::Ship, RowCtx::default()),
+        Some(PanelOutcome::UpdatePrHead)
+    );
+}

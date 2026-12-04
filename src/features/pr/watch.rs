@@ -436,7 +436,9 @@ impl Gerdr {
         let how = match (ended, submitted) {
             (Some(end), _) if end.merged() => "It was merged on GitHub".to_owned(),
             (Some(_), _) => "It was closed on GitHub".to_owned(),
-            (None, Some(done)) => format!("You {done} on GitHub; new commits won't come up here"),
+            (None, Some(done)) => {
+                format!("You {done} on GitHub; reopen Ship to review new commits")
+            }
             (None, None) if own_at_ship => "The pull request stays open on GitHub".to_owned(),
             (None, None) => {
                 return self.show_warning(format!(
@@ -472,8 +474,13 @@ impl Gerdr {
             (None, Some(r)) => format!("{} on GitHub", r.event.done()),
             (None, None) => "nothing posted".to_owned(),
         };
+        let now = feature::now();
+        // Ship marked done, its Reopen brings the review back for new commits.
+        if f.current() == Some(feature::Stage::Ship) {
+            f.tick(now, "you", None);
+        }
         f.status = Status::Done;
-        f.log(feature::now(), format!("Finished: {how}"));
+        f.log(now, format!("Finished: {how}"));
         let text = format!("“{}” finished", f.title);
         self.save_feature(project, slug);
         self.after_ship(project, slug);

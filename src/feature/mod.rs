@@ -71,8 +71,8 @@ use serde::{Deserialize, Serialize};
 
 /// The record's format; bumped when a field changes meaning. 3: its history
 /// and its AI review's earlier rounds are kept in files of their own beside
-/// it (see `store`).
-pub const VERSION: u32 = 4;
+/// it (see `store`). 5: a finished pull request's review has Ship marked.
+pub const VERSION: u32 = 5;
 
 /// The stages, in order. Every one has to be done; only Plan review can be
 /// done by skipping it.
@@ -1114,6 +1114,8 @@ impl Feature {
     /// that stage marked done, at Plan's time, so it stays where it was.
     /// Nothing changes for 3: saving it moves its history out (see `store`).
     /// From 4 a run keeps its phase, worked out once from its old flags.
+    /// From 5 a pull request's review finished at Ship has Ship marked, so
+    /// it can be reopened.
     pub fn migrate(&mut self, now: u64) -> bool {
         if self.version >= VERSION {
             return false;
@@ -1139,6 +1141,23 @@ impl Feature {
             for run in self.runs.values_mut().chain(parked) {
                 run.migrate();
             }
+        }
+        if self.version < 5
+            && self.pull().is_some()
+            && self.status == Status::Done
+            && self.current() == Some(Stage::Ship)
+        {
+            let at = self.shipping.reviews.last().map_or(now, |r| r.at);
+            self.marks.insert(
+                Stage::Ship,
+                Mark {
+                    at,
+                    by: "you".to_owned(),
+                    note: "finished".to_owned(),
+                    patch: None,
+                },
+            );
+            self.log(now, "Ship marked done: the review was finished");
         }
         self.version = VERSION;
         true
