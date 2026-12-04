@@ -246,13 +246,22 @@ impl Gerdr {
         let Some(feature) = self.feature(project, slug) else {
             return;
         };
-        let Some((n, pane)) = live_retro(feature).and_then(|a| Some((a.n, a.pane.clone()?))) else {
-            return;
-        };
-        if self.retro_agent(feature, None).busy() {
-            return;
+        if let Some((n, pane)) = self.quiet_retro(feature) {
+            self.close_retro_run(project, slug, n, &pane);
         }
-        self.close_herdr_pane(&pane);
+    }
+
+    /// The number and pane of `feature`'s retro agent, when it neither
+    /// works nor asks.
+    fn quiet_retro(&self, feature: &Feature) -> Option<(u32, String)> {
+        let own = live_retro(feature)?;
+        let pane = own.pane.clone()?;
+        (!self.retro_agent(feature, None).busy()).then_some((own.n, pane))
+    }
+
+    /// Close own agent `n` of feature `slug`, a retro agent in `pane`.
+    fn close_retro_run(&mut self, project: &str, slug: &str, n: u32, pane: &str) {
+        self.close_herdr_pane(pane);
         let now = feature::now();
         if let Some(f) = self.feature_mut(project, slug)
             && let Some(own) = f.own_agents.iter_mut().find(|a| a.n == n)
@@ -416,9 +425,13 @@ impl Gerdr {
         let Some((w, _)) = self.ensure_feature_workspace(project, slug) else {
             return;
         };
-        // One retro agent at a time: a quiet one gives way to the new one.
-        self.close_retro_agent(project, slug);
+        // One retro agent at a time: a quiet one gives way to the new one,
+        // closed after it starts: herdr ends a workspace with its last tab.
+        let old = self.quiet_retro(&feature);
         self.start_own_agent(w, project, slug, &command, Some(task));
+        if let Some((n, pane)) = old {
+            self.close_retro_run(project, slug, n, &pane);
+        }
     }
 
     /// Whether shipped feature `slug`'s retro starts as it ships: its
