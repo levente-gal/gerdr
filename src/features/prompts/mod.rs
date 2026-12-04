@@ -21,7 +21,7 @@ pub fn builtin(name: &str) -> Option<(&'static str, u32)> {
         "ai-review" => (include_str!("../../../assets/prompts/ai-review.md"), 9),
         "pr-review" => (include_str!("../../../assets/prompts/pr-review.md"), 2),
         "fix-plan" => (include_str!("../../../assets/prompts/fix-plan.md"), 3),
-        "fix-go" => (include_str!("../../../assets/prompts/fix-go.md"), 6),
+        "fix-go" => (include_str!("../../../assets/prompts/fix-go.md"), 7),
         "fix-on" => (include_str!("../../../assets/prompts/fix-on.md"), 5),
         "continue" => (include_str!("../../../assets/prompts/continue.md"), 3),
         "nudge" => (include_str!("../../../assets/prompts/nudge.md"), 1),
@@ -512,6 +512,17 @@ mod tests {
         // Every fix in one go, in its own section: no milestones of them.
         assert!(go.contains("`## Fix round 1`") && go.contains("every one is ticked"));
         assert!(go.contains("Do not add them under `## Milestones`"));
+        assert!(go.starts_with("The user approved the fix plan"), "{go}");
+        // A round sent with no plan doesn't say it was approved.
+        v.insert("fixes.unplanned".into(), "yes".into());
+        let go = render_builtin("fix-go", &v).unwrap();
+        assert!(!go.trim_end().contains('\n'), "{go}");
+        assert!(
+            go.starts_with("The user sent these fixes with no plan to review"),
+            "{go}"
+        );
+        assert!(go.contains("/d/bulk-edit/fix-plan.md") && !go.contains("approved"));
+        v.remove("fixes.unplanned");
         let on = render_builtin("fix-on", &v).unwrap();
         assert!(!on.trim_end().contains('\n'), "{on}");
         assert!(on.starts_with("Please "), "{on}");

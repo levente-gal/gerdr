@@ -118,6 +118,27 @@ fn ai_review_shows_its_agent_then_its_findings_never_mark_done() {
     assert!(labels(&open).contains(&"Fix all open".to_owned()));
     assert!(!labels(&open).contains(&"Plan fixes".to_owned()));
     assert!(!labels(&open).contains(&"Make fixes".to_owned()));
+    // Their keys still say to decide first, not press Review in diff.
+    let mut waiting = FeaturePanel {
+        slug: open.slug.clone(),
+        stage: Some(Stage::AiReview),
+        focus: TabArea::Stages,
+        ..FeaturePanel::default()
+    };
+    for (shift, sent) in [
+        (false, PanelOutcome::MakeFindingFixes),
+        (true, PanelOutcome::SendFixes),
+    ] {
+        let mods = ModifiersState {
+            ctrl: true,
+            shift,
+            ..ModifiersState::default()
+        };
+        assert_eq!(
+            press(&mut waiting, &open, (mods, Keysym::Return)),
+            Some(sent)
+        );
+    }
     // The fixes are planned first; taken as they are, they can also go
     // with no plan.
     let fix = reviewing(&[S::Fix, S::Dismissed], true);
