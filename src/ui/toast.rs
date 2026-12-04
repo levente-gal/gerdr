@@ -308,9 +308,14 @@ impl Gerdr {
     /// was done another way (the page's button), so the button would only
     /// do it again.
     pub fn drop_toast_actions(&mut self, used: impl Fn(&MenuAction) -> bool) {
+        self.drop_toasts(|t| t.action.as_ref().is_some_and(|(_, a)| used(a)));
+    }
+
+    /// Send the toasts `stale` says no longer hold on their way.
+    pub fn drop_toasts(&mut self, stale: impl Fn(&Toast) -> bool) {
         let now = Instant::now();
         for toast in self.ui.toasts.iter_mut() {
-            if toast.action.as_ref().is_some_and(|(_, a)| used(a)) && !toast.leaving(now) {
+            if stale(toast) && !toast.leaving(now) {
                 toast.paused = None;
                 toast.until = now;
             }

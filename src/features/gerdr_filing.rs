@@ -23,6 +23,9 @@ struct Of {
     run: Option<project_run::Run>,
 }
 
+/// How a toast says the proposals couldn't be read, before why.
+const UNREAD: &str = "Couldn't read the proposals";
+
 impl Gerdr {
     /// The origin of the proposals under review in file `file` of feature
     /// `slug`, or `None`, said why.
@@ -86,10 +89,12 @@ impl Gerdr {
             }
             Err(err) => {
                 tracing::warn!("reading {}: {err}", path.display());
-                self.show_error(format!("Couldn't read the proposals: {err}"));
+                self.show_error(format!("{UNREAD}: {err}"));
                 return None;
             }
         };
+        // Read now: an earlier failure to is stale.
+        self.drop_toasts(|t| t.text.starts_with(UNREAD));
         match origin.read(&text) {
             Ok(found) => Some(found),
             Err(why) => {
