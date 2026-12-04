@@ -11,6 +11,8 @@ impl FeaturePanel {
             None => field,
         };
         self.note = Some((on, field));
+        // The note has the keys, not the search.
+        self.stop_search_typing();
     }
 
     /// Esc on the note being written: put away unsaved, as a draft when

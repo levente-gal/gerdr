@@ -392,5 +392,9 @@ mod tests {
             (s.needle().as_str(), s.whole, s.typing, s.at),
             ("csv", true, false, Some(at))
         );
+        // A note opened while the search types takes the keys from it.
+        p.open_search();
+        p.open_note(CardNote::Criterion(0), TextField::multiline(""));
+        assert!(!p.search.as_ref().expect("a search").typing);
     }
 }

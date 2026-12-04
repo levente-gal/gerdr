@@ -1205,8 +1205,6 @@ impl Gerdr {
         let field = TextField::multiline(note);
         if let Some(panel) = self.ui.overlays.feature_tab.panel.as_mut() {
             panel.open_note(CardNote::Criterion(i), field);
-            // The note has the keys, not the search.
-            panel.stop_search_typing();
         }
         self.stop_key_repeat();
         self.select_criterion(i);

@@ -110,25 +110,22 @@ pub(crate) struct SearchCtx {
     empty: bool,
     /// It looks for something (`Search::needle`).
     finds: bool,
-    /// A card's note is being written.
-    writing: bool,
 }
 
 impl SearchCtx {
-    pub(crate) fn of(search: Option<&Search>, writing: bool) -> Self {
+    pub(crate) fn of(search: Option<&Search>) -> Self {
         Self {
             open: search.is_some(),
             typing: search.is_some_and(|s| s.typing),
             empty: search.is_none_or(|s| s.query.is_empty()),
             finds: search.is_some_and(|s| !s.needle().is_empty()),
-            writing,
         }
     }
 
     /// `/` and Ctrl+F: open it, or give its field the keys again.
     fn opens(&self) -> Option<SearchKey> {
         match (self.open, self.typing) {
-            (false, _) if !self.writing => Some(SearchKey::Open),
+            (false, _) => Some(SearchKey::Open),
             (true, false) => Some(SearchKey::Type),
             _ => None,
         }
@@ -237,7 +234,7 @@ pub(crate) const SEARCH_KEYS: &[Binding<SearchCtx, SearchKey>] = &[
 /// The footer's hints of page search `search`, as it stands: its field's
 /// while it has the keys, else those it adds to the page's.
 pub(crate) fn search_hints(search: Option<&Search>) -> Vec<(String, String)> {
-    let ctx = SearchCtx::of(search, false);
+    let ctx = SearchCtx::of(search);
     let label = |k: &SearchKey| {
         match k {
             SearchKey::Next(_) => "next / previous match",
@@ -306,7 +303,12 @@ impl Gerdr {
         let Some(panel) = self.ui.overlays.feature_tab.panel.as_mut() else {
             return false;
         };
-        let ctx = SearchCtx::of(panel.search.as_ref(), panel.note.is_some());
+        // A note being written has the keys, Esc and Enter too: not the search.
+        if panel.note.is_some() {
+            panel.stop_search_typing();
+            return false;
+        }
+        let ctx = SearchCtx::of(panel.search.as_ref());
         let pressed = key_table::press(SEARCH_KEYS, &ctx, mods, sym);
         let Some(search) = panel.search_mut() else {
             if pressed == Some(SearchKey::Open) {
@@ -547,25 +549,24 @@ mod tests {
             ["n / Shift+N next / previous match", "Esc clear search"]
         );
         assert_eq!(hints(spaces), ["Esc clear search"]);
-        let press = |search: Option<Search>, writing, chord: &str| {
+        let press = |search: Option<Search>, chord: &str| {
             let (mods, sym) = crate::keys::hint_key(chord).unwrap();
-            let ctx = SearchCtx::of(search.as_ref(), writing);
+            let ctx = SearchCtx::of(search.as_ref());
             key_table::press(SEARCH_KEYS, &ctx, &mods, sym)
         };
-        let [closed, typing, typed, open, found, _] = searches().try_into().unwrap();
-        assert_eq!(press(closed, true, "/"), None, "a note is written");
-        assert_eq!(press(typing, false, "Ctrl+F"), Some(SearchKey::Hold));
+        let [_, typing, typed, open, found, _] = searches().try_into().unwrap();
+        assert_eq!(press(typing, "Ctrl+F"), Some(SearchKey::Hold));
         assert_eq!(
-            press(typed, false, "Shift+Enter"),
+            press(typed, "Shift+Enter"),
             Some(SearchKey::Next(true))
         );
-        assert_eq!(press(open, false, "Ctrl+F"), Some(SearchKey::Type));
-        assert_eq!(press(found, false, "Shift+N"), Some(SearchKey::Next(true)));
+        assert_eq!(press(open, "Ctrl+F"), Some(SearchKey::Type));
+        assert_eq!(press(found, "Shift+N"), Some(SearchKey::Next(true)));
         let [closed, typing, ..]: [Option<Search>; 6] = searches().try_into().unwrap();
-        assert_eq!(press(closed, false, "Super+/"), Some(SearchKey::Open));
-        assert_eq!(press(typing, false, "Tab"), Some(SearchKey::ToPage));
+        assert_eq!(press(closed, "Super+/"), Some(SearchKey::Open));
+        assert_eq!(press(typing, "Tab"), Some(SearchKey::ToPage));
         // Enter with the keys on the page is the page's primary.
         let [.., found, _]: [Option<Search>; 6] = searches().try_into().unwrap();
-        assert_eq!(press(found, false, "Enter"), None);
+        assert_eq!(press(found, "Enter"), None);
     }
 }

@@ -1206,7 +1206,14 @@ impl Gerdr {
         if !tab.on_page() || tab.wd.sheet(env).is_some() {
             return false;
         }
-        let ctx = SearchCtx::of(tab.search.as_ref(), tab.wd.diff.editing.is_some());
+        // A comment being written has the keys, Esc and Enter too: not the search.
+        if tab.wd.diff.editing.is_some() {
+            if let Some(search) = tab.search.as_mut() {
+                search.typing = false;
+            }
+            return false;
+        }
+        let ctx = SearchCtx::of(tab.search.as_ref());
         let pressed = crate::ui::key_table::press(SEARCH_KEYS, &ctx, mods, sym);
         let Some(search) = tab.search.as_mut() else {
             if pressed == Some(SearchKey::Open) {
@@ -1323,7 +1330,8 @@ impl Gerdr {
                 false => page_search::count(&keys, search.at),
             },
             found: !keys.is_empty(),
-            focused: search.typing,
+            // A comment being written has the keys (`doc_search_key`).
+            focused: search.typing && tab.wd.diff.editing.is_none(),
             whole: search.whole,
         })
     }
