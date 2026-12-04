@@ -10,7 +10,7 @@
 use crate::{
     Gerdr,
     feature::{self, Feature, Stage, Status, artifacts, store},
-    features::lock_why,
+    features::{Busy, Done, Job, lock_why},
     git::repos::review::Review,
     git::worktrees::diff::DocOf,
     ui::confirm::Then,
@@ -136,6 +136,47 @@ impl Gerdr {
         if let Some(why) = self.stage_lock_warning(project, slug, stage) {
             return self.show_warning(why);
         }
+        // A review reopened for new commits: its CI is its Verify, so one
+        // whose checks fail isn't reviewed again. Read off the thread.
+        if let Some(pull) = feature.pull().filter(|_| stage == Stage::Ship) {
+            let reads = crate::feature::pr::ci_reads(feature);
+            let busy = Busy {
+                project: project.to_owned(),
+                slug: slug.to_owned(),
+                job: Job::PrHead,
+                repo: None,
+                what: format!("Reading the checks of #{}", pull.number),
+            };
+            let (project, slug) = (project.to_owned(), slug.to_owned());
+            return self.feature_work(Some(busy), move |_| Done::ReopenChecked {
+                refusal: crate::feature::pr::ci_refusals(&reads),
+                project,
+                slug,
+                stage,
+            });
+        }
+        self.reopen_checked(project, slug, stage);
+    }
+
+    /// `reopen_stage` past its checks of the pull requests' CI, refused
+    /// for `refusal`.
+    pub(crate) fn reopen_ci_read(
+        &mut self,
+        project: &str,
+        slug: &str,
+        stage: Stage,
+        refusal: Option<String>,
+    ) {
+        self.unbusy(project, slug, Job::PrHead);
+        match refusal {
+            Some(why) => self.show_warning(why),
+            None => self.reopen_checked(project, slug, stage),
+        }
+    }
+
+    /// `reopen_stage`, its checks done: ask first when the next stage's
+    /// agent runs.
+    fn reopen_checked(&mut self, project: &str, slug: &str, stage: Stage) {
         let running = stage
             .next()
             .filter(|next| self.live_stage_pane(project, slug, *next).is_some());

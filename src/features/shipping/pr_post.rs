@@ -70,7 +70,7 @@ impl Gerdr {
             return Some(match pull.works_here() {
                 true => "The code here isn't on GitHub yet: push it first".into(),
                 false => format!(
-                    "The code here isn't #{}'s head: update it first",
+                    "The code here isn't #{}'s head: push your fixes (Push\u{2026}) or update to its head",
                     pull.number
                 ),
             });
@@ -620,6 +620,17 @@ fn post(
     items: Vec<pr_submit::Item>,
     own: &str,
 ) -> Result<Submitted, String> {
+    // Its CI is its Verify: no approval while its checks fail. Comments go.
+    if event == Event::Approve {
+        match feature::pr::required_ci(&repo.worktree, &pull.repo_arg(), pull.number) {
+            Ok((_, failed)) if !failed.is_empty() => {
+                let why = feature::pr::ci_failed(pull.number, &failed).unwrap_or_default();
+                return Err(format!("{why}: approve it once its CI passes"));
+            }
+            Ok(_) => {}
+            Err(err) => tracing::warn!("reading the checks of #{}: {err}", pull.number),
+        }
+    }
     let range = format!("{}...{}", repo.base, pull.head_sha);
     let diff = runner::run(
         &repo.worktree,

@@ -283,6 +283,8 @@ pub(super) fn stage_page(
             Stage::Ship if feature.pull().is_some() => {
                 sections.extend(card());
                 sections.push(PageSection::Recap(recap_card(feature, state, now)));
+                // Its CI is its Verify: how GitHub's checks stand, above what goes.
+                sections.extend(ci_sections(feature, state.ctx, actions));
                 sections.extend(submit_sections(feature, state, actions, now));
                 sections.extend(shipped_after_group(feature, actions, now));
             }

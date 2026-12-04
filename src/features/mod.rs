@@ -516,6 +516,14 @@ pub(crate) enum Done {
         repo: RepoKey,
         result: Result<Vec<feature::pr::OpenPull>, String>,
     },
+    /// The checks of review `slug`'s pull requests were read before
+    /// reopening its `stage`: `refusal` when one failed.
+    ReopenChecked {
+        project: String,
+        slug: String,
+        stage: Stage,
+        refusal: Option<String>,
+    },
     /// A pull request's review was made, or not (see `pr_review`).
     PrReview {
         project: String,
@@ -1483,9 +1491,6 @@ pub enum PanelOutcome {
     /// A pull request's review whose pull request ended: finish it, after
     /// asking.
     FinishReview,
-    /// A pull request's review: run its failed GitHub Actions runs again on
-    /// GitHub (see `pr_watch::rerun_ci`).
-    RerunCi,
     /// A pull request's review: submit it to GitHub as this, after asking
     /// (see `pr_post`).
     SubmitReview(feature::pr_submit::Event),

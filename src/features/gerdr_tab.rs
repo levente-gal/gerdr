@@ -797,6 +797,11 @@ impl Gerdr {
             Some(id) => format!("{}: {text}", self.machine_name(id)),
             None => text,
         };
+        // A review's CI is its Verify: its failing says so first.
+        let text = match crate::features::status_lines::pr_ci_failed(f) {
+            true => format!("CI failed \u{b7} {text}"),
+            false => text,
+        };
         chrome::FeatureCard {
             marks: (Stage::ALL.iter())
                 .map(|s| node_mark(f, *s, ctx, &line))

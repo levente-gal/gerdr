@@ -148,6 +148,52 @@ fn a_review_changes_its_pull_requests_in_the_dialog() {
 }
 
 #[test]
+fn a_pull_request_whose_checks_failed_isnt_picked_for_a_review() {
+    use crate::github::ci::CiState;
+    let mut d = NewFeatureDialog::new("acme".into(), 1, "/work/api".into());
+    d.review = Some(Reviewing::default());
+    d.found(Ok(root(&["api"])));
+    d.unlisted();
+    let pull = feature::pr::OpenPull {
+        number: 12,
+        url: "https://github.com/o/r/pull/12".into(),
+        ci: CiState::Failed,
+        failed: vec!["build".into()],
+        ..Default::default()
+    };
+    d.pulls_listed(&(None, "api".into()), Ok(vec![pull]));
+    d.pick_pull_of(&(None, "api".into()), 12);
+    // Its row shows its CI mark; Enter says why on the error line.
+    let view = new_feature_view(&d, "Acme".into());
+    assert_eq!(view.repos[0].ci, Some(CiState::Failed));
+    assert!(dkey(&mut d, key(Keysym::Return)).is_none());
+    assert_eq!(
+        d.error.as_deref(),
+        Some("#12's checks failed (build): review it once its CI passes.")
+    );
+    // One the review holds already stays, whatever its CI says.
+    let mut f = feature("pr-12", vec![repo("api", true)], 5);
+    f.kind = feature::Kind::PrReview(vec![feature::pr::PullRef {
+        repo: "api".into(),
+        number: 12,
+        url: "https://github.com/o/r/pull/12".into(),
+        ..Default::default()
+    }]);
+    d.edit(&f);
+    let failing = feature::pr::OpenPull {
+        number: 12,
+        url: "https://github.com/o/r/pull/12".into(),
+        failed: vec!["build".into()],
+        ..Default::default()
+    };
+    d.pulls_listed(&(None, "api".into()), Ok(vec![failing]));
+    assert!(matches!(
+        dkey(&mut d, key(Keysym::Return)),
+        Some(DialogOutcome::Review { .. })
+    ));
+}
+
+#[test]
 fn a_new_review_picks_its_reviewer_in_the_dialog() {
     let chip = |name: &str, lit| AgentChip {
         icon: AgentIcon::from_agent(name),

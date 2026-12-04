@@ -1757,7 +1757,8 @@ pub(super) fn ship_base_actions(
             PanelOutcome::FixShipProblem(false),
         ));
     }
-    if !feature.ships() || feature.squash_going() {
+    // A pull request's review takes no base in: its author's branch is theirs.
+    if !feature.ships() || feature.squash_going() || feature.pull().is_some() {
         return out;
     }
     let button = |label: &str, style| PageButton {
