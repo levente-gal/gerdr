@@ -4,9 +4,9 @@ use crate::feature::{
     pr::{PullRef, Remote},
 };
 
-/// A review of pull request 12 at Verify, its worktree at `abc1234…`.
+/// A review of pull request 12 at AI review, its worktree at `abc1234…`.
 fn review() -> Feature {
-    let mut f = feature("pr-12", vec![repo("api", true)], 4);
+    let mut f = feature("pr-12", vec![repo("api", true)], 5);
     f.kind = Kind::PrReview(vec![PullRef {
         repo: "api".into(),
         host: "github.com".into(),
@@ -63,13 +63,13 @@ fn page_of(f: &Feature, stage: Stage) -> chrome::StagePage {
 #[test]
 fn its_card_says_whose_it_is_and_opens_it() {
     let f = review();
-    let page = page_of(&f, Stage::Verify);
+    let page = page_of(&f, Stage::AiReview);
     let (state, buttons) = card(&page);
     assert_eq!(state.text, "by @bob · fix into main · at abc1234");
     assert_eq!(buttons, vec![FIX_HERE, EDIT_PULLS, OPEN_PULL]);
     let ctx = RowCtx::default();
     assert_ne!(
-        page_enter(&f, Stage::Verify, ctx),
+        page_enter(&f, Stage::AiReview, ctx),
         Some(PanelOutcome::UpdatePrHead)
     );
     assert_eq!(feature_agents_gate(&f), None);
@@ -90,7 +90,7 @@ fn each_pull_request_has_its_card() {
         head_sha: "abc1234567".into(),
         ..PullRef::default()
     });
-    let page = page_of(&f, Stage::Verify);
+    let page = page_of(&f, Stage::AiReview);
     let cards: Vec<(&str, Vec<&str>)> = (page.sections.iter())
         .filter_map(|s| match s {
             PageSection::File { name, buttons, .. } if name.starts_with("Pull request") => {
@@ -122,7 +122,7 @@ fn each_pull_request_has_its_card() {
     });
     let ctx = RowCtx::default();
     assert_eq!(
-        page_enter(&f, Stage::Verify, ctx),
+        page_enter(&f, Stage::AiReview, ctx),
         Some(PanelOutcome::UpdatePrHead)
     );
 }
@@ -133,10 +133,10 @@ fn new_commits_on_github_wait_for_enter() {
     github(&mut f, "fff0000999", "OPEN");
     let ctx = RowCtx::default();
     assert_eq!(
-        page_enter(&f, Stage::Verify, ctx),
+        page_enter(&f, Stage::AiReview, ctx),
         Some(PanelOutcome::UpdatePrHead)
     );
-    let page = page_of(&f, Stage::Verify);
+    let page = page_of(&f, Stage::AiReview);
     let (state, buttons) = card(&page);
     assert_eq!(state.tone, CheckTone::Blocker);
     assert!(
@@ -149,7 +149,7 @@ fn new_commits_on_github_wait_for_enter() {
     assert_eq!(page.primary, Some(0));
     assert_eq!(page.buttons[0].label, UPDATE_HEAD);
     assert_eq!(
-        pull_tip(&f, Stage::Verify, &page, 0).as_deref(),
+        pull_tip(&f, Stage::AiReview, &page, 0).as_deref(),
         Some("Fetch the new commits and review them, from Verify on (Enter)")
     );
     // A done stage's page only says so: Enter there goes elsewhere.
@@ -158,7 +158,7 @@ fn new_commits_on_github_wait_for_enter() {
     assert_eq!(
         feature_agents_gate(&f),
         Some((
-            Stage::Verify,
+            Stage::AiReview,
             1_900,
             crate::features::stages::agents::GateKind::NewHead
         ))
@@ -171,10 +171,10 @@ fn a_merged_one_is_to_finish() {
     github(&mut f, "fff0000999", "MERGED");
     let ctx = RowCtx::default();
     assert_eq!(
-        page_enter(&f, Stage::Verify, ctx),
+        page_enter(&f, Stage::AiReview, ctx),
         Some(PanelOutcome::FinishReview)
     );
-    let page = page_of(&f, Stage::Verify);
+    let page = page_of(&f, Stage::AiReview);
     let (state, buttons) = card(&page);
     assert!(state.text.starts_with("merged on GitHub"), "{}", state.text);
     // Finish, the primary, is on the page's bar.
@@ -182,13 +182,13 @@ fn a_merged_one_is_to_finish() {
     let primary = page.primary.map(|i| page.buttons[i].label.as_str());
     assert_eq!(primary, Some("Finish\u{2026}"));
     assert_eq!(
-        pull_tip(&f, Stage::Verify, &page, page.primary.unwrap_or(0)).as_deref(),
+        pull_tip(&f, Stage::AiReview, &page, page.primary.unwrap_or(0)).as_deref(),
         Some("Finish the review: nothing is posted (Enter)")
     );
     assert_eq!(
         feature_agents_gate(&f),
         Some((
-            Stage::Verify,
+            Stage::AiReview,
             1_900,
             crate::features::stages::agents::GateKind::PrEnded { merged: true }
         ))
@@ -216,57 +216,41 @@ fn with_checks(f: &mut Feature, states: &[crate::github::ci::CiState]) {
 }
 
 #[test]
-fn at_its_head_verify_goes_by_githubs_checks() {
+fn its_ci_is_its_verify_shown_on_ship_and_its_card() {
     use crate::github::ci::CiState::{Failed, Passed, Running};
     let mut f = review();
-    let here = RowCtx {
-        checks: true,
-        ..RowCtx::default()
-    };
-    // Not read at its head: its checks run here, as for a feature.
-    assert_eq!(
-        page_enter(&f, Stage::Verify, here),
-        Some(PanelOutcome::RunChecks)
-    );
     let ctx = RowCtx {
         on_head: true,
-        ..here
+        ..RowCtx::default()
     };
-    let checks = PanelOutcome::OpenPr("https://github.com/o/api/pull/12/checks".into());
-    assert_eq!(page_enter(&f, Stage::Verify, ctx), Some(checks.clone()));
-    assert_eq!(
-        ci_line(&f, ctx).as_deref(),
-        Some("reading its checks on GitHub")
-    );
+    let verify = |f: &Feature| {
+        node_mark(
+            f,
+            Stage::Verify,
+            ctx,
+            &LineState::from(&PanelState::default()),
+        )
+    };
     with_checks(&mut f, &[Passed, Running]);
-    assert_eq!(page_enter(&f, Stage::Verify, ctx), Some(checks));
-    assert_eq!(
-        verify_line(&f, ctx, None).as_deref(),
-        Some("GitHub's checks running: 1 of 2 done")
-    );
+    assert!(!pr_ci_failed(&f));
+    assert_eq!(verify(&f), NodeMark::Done);
     with_checks(&mut f, &[Passed, Failed]);
-    assert_eq!(
-        page_enter(&f, Stage::Verify, ctx),
-        Some(PanelOutcome::RerunCi)
-    );
-    assert_eq!(
-        ci_line(&f, ctx).as_deref(),
-        Some("1 of 2 failed on GitHub: job 1")
-    );
-    // Its checks can run here too, asked: held over its list.
-    let mut actions = page_actions(&f, Stage::Verify, ctx);
-    with_pull_actions(&mut actions, &f, Stage::Verify, ctx, None);
-    let run = actions
-        .iter()
-        .position(|(b, _)| b.label == RUN_HERE)
-        .unwrap();
-    assert_eq!(actions[run].1, PanelOutcome::RunChecks);
-    let sections = ci_sections(&f, ctx, &actions);
+    assert!(pr_ci_failed(&f));
+    assert_eq!(verify(&f), NodeMark::Failed);
+    let sections = ci_sections(&f, ctx, &[]);
     assert!(matches!(&sections[0], PageSection::Lines { label, lines }
         if label == "GitHub checks" && lines[1].text == "job 1: failed"));
-    assert!(matches!(&sections[1], PageSection::Toolbar { groups } if groups[0].1 == vec![run]));
-    with_checks(&mut f, &[]);
-    assert_eq!(page_enter(&f, Stage::Verify, ctx), Some(PanelOutcome::Tick));
+    // Ship's page lists them above what goes.
+    while f.current() != Some(Stage::Ship) {
+        f.tick(1, "you", None);
+    }
+    let page = stage_page(&f, Stage::Ship, &PanelState::default(), &[], 2_000);
+    assert!(
+        page.sections
+            .iter()
+            .any(|s| matches!(s, PageSection::Lines { label, .. }
+        if label == "GitHub checks"))
+    );
 }
 
 #[test]
@@ -336,7 +320,7 @@ fn its_findings_are_to_comment_on_github() {
 fn its_manual_test_failures_go_with_the_review() {
     use crate::features::stages::manual_test::Outcome;
     let mut f = review();
-    for stage in [Stage::Verify, Stage::AiReview, Stage::CodeReview] {
+    for stage in [Stage::AiReview, Stage::CodeReview] {
         f.tick(1, "you", None);
         assert!(f.is_done(stage));
     }
@@ -505,8 +489,8 @@ fn someone_elses_can_be_fixed_here_and_pushed() {
         ..RowCtx::default()
     };
     // Commented: the card offers to fix it here.
-    let mut actions = page_actions(&f, Stage::Verify, head);
-    with_pull_actions(&mut actions, &f, Stage::Verify, head, None);
+    let mut actions = page_actions(&f, Stage::AiReview, head);
+    with_pull_actions(&mut actions, &f, Stage::AiReview, head, None);
     assert!(
         actions
             .iter()
@@ -519,7 +503,7 @@ fn someone_elses_can_be_fixed_here_and_pushed() {
     pull.fix_here = true;
     pull.head_repo = "o/api".into();
     assert!(!f.posts_review());
-    let page = page_of(&f, Stage::Verify);
+    let page = page_of(&f, Stage::AiReview);
     let (state, buttons) = card(&page);
     assert!(state.text.ends_with("fixing here"), "{}", state.text);
     assert_eq!(buttons, vec![COMMENT_INSTEAD, EDIT_PULLS, OPEN_PULL]);
@@ -661,4 +645,24 @@ fn a_finished_review_reopens_at_ship_for_new_commits() {
         page_enter(&f, Stage::Ship, RowCtx::default()),
         Some(PanelOutcome::UpdatePrHead)
     );
+}
+
+#[test]
+fn a_review_from_before_at_verify_goes_on_at_ai_review() {
+    let mut f = feature("pr-12", vec![repo("api", true)], 4);
+    f.kind = review().kind;
+    if let Some(build) = f.marks.get_mut(&Stage::Build) {
+        build.patch = Some("p1".into());
+    }
+    f.version = 5;
+    assert_eq!(f.current(), Some(Stage::Verify));
+    assert!(f.migrate(9));
+    assert_eq!(f.current(), Some(Stage::AiReview));
+    assert_eq!(f.marks[&Stage::Verify].patch.as_deref(), Some("p1"));
+    assert_eq!(f.stale("p1"), None);
+    // A feature keeps its Verify.
+    let mut plain = feature("x", vec![repo("api", true)], 4);
+    plain.version = 5;
+    plain.migrate(9);
+    assert_eq!(plain.current(), Some(Stage::Verify));
 }

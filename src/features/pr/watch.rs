@@ -6,11 +6,9 @@
 //! the user says so (`update_pr_head`); a merged or closed one raises
 //! `PrEnded`, and the review can be finished (`finish_pr_review`).
 //!
-//! Its checks on the head reviewed are Verify's while the worktree is at
-//! that head, nothing changed (`RowCtx::on_head`): once they all passed,
-//! Verify is marked done by "GitHub CI" (`verify_from_ci`); failed ones run
-//! again on GitHub from its page (`rerun_ci`). Local checks run only on
-//! code changed here, or when asked to ("Run checks here").
+//! Its checks on the head reviewed are kept too: its CI is its Verify, so
+//! the card and Ship's page show how they stand (`pr::required_ci` gates
+//! starting, reopening, updating and approving it).
 
 use std::{path::PathBuf, time::Duration};
 
@@ -26,12 +24,9 @@ use crate::{
 };
 
 /// How often the pull requests under review are read; while checks of one
-/// at Verify run, `BUSY`.
+/// run, `BUSY`.
 const INTERVAL: Duration = Duration::from_secs(60);
 const BUSY: Duration = Duration::from_secs(20);
-
-/// Who marks Verify done once GitHub's checks passed.
-pub const BY_CI: &str = "GitHub CI";
 
 /// Where a pull request watch can't read GitHub goes (see `problems`).
 pub const PROBLEMS: &str = "pull requests";
@@ -42,11 +37,10 @@ type Asked = (String, String, PathBuf, pr::PullRef);
 
 impl crate::features::Features {
     /// How long until the pull requests under review are read again: soon
-    /// while one at Verify waits for its checks.
+    /// while one's checks run.
     pub(crate) fn pr_interval(&self) -> Duration {
         let waits = (self.all.values().flatten()).any(|f| {
             f.status == Status::Open
-                && f.current() == Some(feature::Stage::Verify)
                 && (f.pulls().iter())
                     .filter_map(pr::PullRef::ci)
                     .any(|ci| ci.verdict() == pr::Verdict::Running)
@@ -137,19 +131,14 @@ impl Gerdr {
             };
             let first = pull.remote.is_none();
             match pull.take_remote(read) {
-                pr::Change::Nothing => {
-                    self.verify_from_ci(&project, &slug);
-                    continue;
-                }
+                pr::Change::Nothing => continue,
                 pr::Change::Checks => {
                     self.save_feature(&project, &slug);
-                    self.verify_from_ci(&project, &slug);
                     continue;
                 }
                 // Read the first time as it was reviewed: nothing to tell.
                 pr::Change::Pull if first && pull.ended().is_none() && pull.moved().is_none() => {
                     self.save_feature(&project, &slug);
-                    self.verify_from_ci(&project, &slug);
                     continue;
                 }
                 pr::Change::Pull => {}
@@ -171,7 +160,6 @@ impl Gerdr {
             let moved = pull.moved().is_some();
             f.log(feature::now(), what);
             self.save_feature(&project, &slug);
-            self.verify_from_ci(&project, &slug);
             let Some(text) = tell else { continue };
             let button = match moved {
                 true => ("Update".to_owned(), MenuAction::UpdatePrHead(project, slug)),
@@ -186,77 +174,6 @@ impl Gerdr {
             ),
             None => crate::problems::clear(PROBLEMS),
         }
-    }
-
-    /// Mark Verify of review `slug` done once GitHub's checks of the head
-    /// reviewed all passed, while its worktree is at that head, nothing
-    /// changed, as its code was last read; then AI review starts, as after
-    /// checks passing here.
-    pub(crate) fn verify_from_ci(&mut self, project: &str, slug: &str) {
-        let Some(f) = self.feature(project, slug) else {
-            return;
-        };
-        if f.status != Status::Open
-            || f.writer.is_some()
-            || f.current() != Some(feature::Stage::Verify)
-            || self.feature_busy(project, slug)
-            || !self.row_ctx(f).on_head
-        {
-            return;
-        }
-        let Some(ci) = f.pr_ci().filter(|ci| ci.verdict() == pr::Verdict::Passed) else {
-            return;
-        };
-        let patch = (f.marks.get(&feature::Stage::Build)).and_then(|m| m.patch.clone());
-        let Some(patch) = patch else {
-            return;
-        };
-        let heads: Vec<String> = (f.pulls().iter())
-            .map(|p| format!("#{} at {}", p.number, p.short_head()))
-            .collect();
-        let note = format!("{} checks passed on GitHub: {}", ci.total, heads.join(", "));
-        let title = f.title.clone();
-        let now = feature::now();
-        let Some(f) = self.feature_mut(project, slug) else {
-            return;
-        };
-        if f.tick_said(now, BY_CI, Some(&patch), &format!("done: {note}"))
-            .is_none()
-        {
-            return;
-        }
-        if let Some(mark) = f.marks.get_mut(&feature::Stage::Verify) {
-            mark.note = note.clone();
-        }
-        self.save_feature(project, slug);
-        self.feature_cursor_to_current_of(project, slug);
-        self.start_reviewer(project, slug, &title);
-    }
-
-    /// Run the GitHub Actions runs whose checks failed on the head of review
-    /// `slug` again, on GitHub, off the thread. Other checks can't be.
-    pub(crate) fn rerun_ci(&mut self, project: &str, slug: &str) {
-        let Some(f) = self.feature(project, slug) else {
-            return;
-        };
-        // Each pull request's runs, in its own repository.
-        let runs: Vec<(String, String, std::path::PathBuf, Vec<u64>)> = (f.pulls().iter())
-            .filter_map(|p| {
-                let ids = p.checks().map(pr::rerun_ids).unwrap_or_default();
-                let dir = f.repo(&p.repo).or(f.repos.first())?.main.clone();
-                (!ids.is_empty()).then(|| (format!("#{}", p.number), p.repo_arg(), dir, ids))
-            })
-            .collect();
-        let Some(pull) = f.pull() else {
-            return;
-        };
-        if runs.is_empty() {
-            return self.show_warning(format!(
-                "The failed checks of #{} aren't GitHub Actions runs: run them again where they ran",
-                pull.number
-            ));
-        }
-        self.rerun_failed_runs(project, slug, runs);
     }
 
     /// Run the failed jobs of `runs` again on GitHub, off the thread: each
@@ -333,7 +250,8 @@ impl Gerdr {
     }
 
     /// Move the worktree of pull request review `slug` to the head and base
-    /// GitHub has now, off the thread; then it is reviewed from Verify on.
+    /// GitHub has now, off the thread, unless its checks failed; then it is
+    /// reviewed from AI review on.
     pub(crate) fn update_pr_head(&mut self, project: &str, slug: &str) {
         let Some(f) = self.feature(project, slug) else {
             return self.show_warning("That review is gone".into());
@@ -368,17 +286,29 @@ impl Gerdr {
             what: format!("Updating #{number} to its new head"),
         };
         let (project, slug) = (project.to_owned(), slug.to_owned());
-        self.feature_work(Some(busy), move |_| Done::PrMoved {
-            results: (moves.iter())
-                .map(|(repo, pull, to)| (repo.key(), layout::update_pr(repo, pull, to)))
-                .collect(),
-            project,
-            slug,
+        let reads = pr::ci_reads(f);
+        self.feature_work(Some(busy), move |_| {
+            // Its CI is its Verify: a head whose checks failed isn't reviewed.
+            let refused = pr::ci_refusals(&reads);
+            let results = (moves.iter())
+                .map(|(repo, pull, to)| {
+                    let moved = match &refused {
+                        Some(why) => Err(why.clone()),
+                        None => layout::update_pr(repo, pull, to),
+                    };
+                    (repo.key(), moved)
+                })
+                .collect();
+            Done::PrMoved {
+                results,
+                project,
+                slug,
+            }
         });
     }
 
     /// The worktree of review `slug` moved, or not: keep where it is now and
-    /// read its code, which sends it back to Verify.
+    /// read its code, which sends it back to AI review.
     pub(crate) fn pr_head_moved(
         &mut self,
         project: &str,
@@ -419,7 +349,7 @@ impl Gerdr {
         }
         self.save_feature(project, slug);
         self.show_success(done.join(", "));
-        // Its code is read: new code sends it back to Verify.
+        // Its code is read: new code sends it back to AI review.
         self.probe_feature(project, slug);
         self.feature_cursor_to_current_of(project, slug);
     }

@@ -1,9 +1,10 @@
 //! A pull request on GitHub reviewed the way a feature is: a `Feature` of
 //! `Kind::PrReview`, its worktree at the pull request's head
 //! (`layout::create_pr`), in `<root>/.features/pr-<n>/`. It is born with
-//! Discover, Plan, Plan review and Build marked by "pull request", as its
-//! author did those, Build on the code of its head; its review goes
-//! through the stages from Verify on (`STAGES`). Its brief is the pull
+//! Discover, Plan, Plan review, Build and Verify marked by "pull request",
+//! as its author did those and its CI verifies it, Build and Verify on the
+//! code of its head; its review goes through the stages from AI review on
+//! (`STAGES`). Its brief is the pull
 //! request's title and description (`brief`), so the stages that read one
 //! (an agent's prompt, Manual test's criteria) read that.
 //!
@@ -26,8 +27,9 @@ use super::{
 };
 
 /// The stages a pull request's review goes through, in order.
-pub const STAGES: [Stage; 5] = [
-    Stage::Verify,
+/// Verify isn't one: the pull request's CI verifies it, and one whose
+/// required checks failed isn't reviewed (`ci_refusal`).
+pub const STAGES: [Stage; 4] = [
     Stage::AiReview,
     Stage::CodeReview,
     Stage::ManualTest,
@@ -776,6 +778,11 @@ pub struct OpenPull {
     pub url: String,
     /// The user wrote it.
     pub mine: bool,
+    /// How its checks stand, the required ones when its repository
+    /// requires some (see `required_ci`).
+    pub ci: CiState,
+    /// Its checks that failed, by name: its review is refused (`ci_refusal`).
+    pub failed: Vec<String>,
 }
 
 /// What `gh pr list --json LIST_FIELDS` prints of one.
@@ -793,6 +800,147 @@ struct ListView {
     is_draft: bool,
     #[serde(default)]
     url: String,
+    #[serde(default)]
+    status_check_rollup: serde_json::Value,
+}
+
+/// What `gh pr checks --json name,bucket` prints of one check.
+#[derive(Debug, Deserialize)]
+struct CheckView {
+    name: String,
+    /// `pass`, `fail`, `pending`, `skipping` or `cancel`.
+    bucket: String,
+}
+
+/// How the checks of pull request `number` of `arg` (`repo_arg`) stand,
+/// read with gh in `dir`: the ones its repository requires, or all of them
+/// when it requires none; with the names of those that failed or were
+/// cancelled. A pull request whose checks failed isn't reviewed here: its
+/// CI is its Verify (`ci_refusal`).
+pub fn required_ci(dir: &Path, arg: &str, number: u64) -> Result<(CiState, Vec<String>), String> {
+    let n = number.to_string();
+    let required = [
+        "pr",
+        "checks",
+        &n,
+        "--repo",
+        arg,
+        "--required",
+        "--json",
+        "name,bucket",
+    ];
+    let none = |err: &str| err.starts_with("no checks") || err.starts_with("no required checks");
+    let checks: Vec<CheckView> = match crate::github::ci::gh_json(dir, &required) {
+        Err(err) if err.starts_with("no required checks") => {
+            let all = ["pr", "checks", &n, "--repo", arg, "--json", "name,bucket"];
+            match crate::github::ci::gh_json(dir, &all) {
+                Err(err) if none(&err) => Vec::new(),
+                read => read?,
+            }
+        }
+        Err(err) if none(&err) => Vec::new(),
+        read => read?,
+    };
+    Ok(ci_of(checks))
+}
+
+/// How `checks` stand, all told, and the names of those that failed or
+/// were cancelled.
+fn ci_of(checks: Vec<CheckView>) -> (CiState, Vec<String>) {
+    let any = |bucket: &str| checks.iter().any(|c| c.bucket == bucket);
+    let state = match () {
+        _ if any("fail") || any("cancel") => CiState::Failed,
+        _ if any("pending") => CiState::Running,
+        _ if any("pass") || any("skipping") => CiState::Passed,
+        _ => CiState::Unknown,
+    };
+    let failed = (checks.into_iter())
+        .filter(|c| matches!(c.bucket.as_str(), "fail" | "cancel"))
+        .map(|c| c.name)
+        .collect();
+    (state, failed)
+}
+
+/// What failed of pull request `number`'s checks, `failed` by name:
+/// "#12's checks failed (build, lint and 2 more)". None when none did.
+pub fn ci_failed(number: u64, failed: &[String]) -> Option<String> {
+    const SHOWN: usize = 3;
+    let (first, rest) = failed.split_at(failed.len().min(SHOWN));
+    let names = match rest.len() {
+        0 => first.join(", "),
+        n => format!("{} and {n} more", first.join(", ")),
+    };
+    (!failed.is_empty()).then(|| format!("#{number}'s checks failed ({names})"))
+}
+
+/// Why pull request `number`, its checks `failed` failed, isn't reviewed
+/// here: its CI is its Verify. None when none failed.
+pub fn ci_refusal(number: u64, failed: &[String]) -> Option<String> {
+    ci_failed(number, failed).map(|what| format!("{what}: review it once its CI passes"))
+}
+
+/// Why pull requests `pulls` aren't reviewed, their checks read now side
+/// by side (`required_ci`): each with a folder of its repository, its
+/// `repo_arg` and number. None when none failed; one gh can't read is let
+/// through, logged.
+pub fn ci_refusals(pulls: &[(std::path::PathBuf, String, u64)]) -> Option<String> {
+    let read = |(dir, arg, number): &(std::path::PathBuf, String, u64)| match required_ci(
+        dir, arg, *number,
+    ) {
+        Ok((_, failed)) => ci_refusal(*number, &failed),
+        Err(err) => {
+            tracing::warn!("reading the checks of #{number} of {arg}: {err}");
+            None
+        }
+    };
+    let refusals: Vec<String> = std::thread::scope(|scope| {
+        let reads: Vec<_> = pulls.iter().map(|p| scope.spawn(move || read(p))).collect();
+        reads
+            .into_iter()
+            .filter_map(|r| r.join().ok().flatten())
+            .collect()
+    });
+    (!refusals.is_empty()).then(|| refusals.join("; "))
+}
+
+/// The pull requests of `feature` as `ci_refusals` reads them.
+pub fn ci_reads(feature: &Feature) -> Vec<(std::path::PathBuf, String, u64)> {
+    (feature.pulls().iter())
+        .filter_map(|p| {
+            let repo = feature.repo(&p.repo).or(feature.repos.first())?;
+            Some((repo.main.clone(), p.repo_arg(), p.number))
+        })
+        .collect()
+}
+
+/// Read the required checks of those of `pulls` of `arg` whose checks
+/// rolled up as failed, side by side, with gh in `main`: a failed check
+/// its repository doesn't require doesn't fail it. One gh can't read is
+/// of an unknown CI.
+fn settle_ci(main: &Path, arg: &str, pulls: &mut [OpenPull]) {
+    std::thread::scope(|scope| {
+        let reads: Vec<_> = (pulls.iter())
+            .enumerate()
+            .filter(|(_, p)| p.ci == CiState::Failed)
+            .map(|(i, p)| {
+                let number = p.number;
+                (i, scope.spawn(move || required_ci(main, arg, number)))
+            })
+            .collect();
+        for (i, read) in reads {
+            let read = read
+                .join()
+                .unwrap_or_else(|_| Err("its read panicked".into()));
+            let pull = &mut pulls[i];
+            match read {
+                Ok((ci, failed)) => (pull.ci, pull.failed) = (ci, failed),
+                Err(err) => {
+                    tracing::warn!("reading the checks of #{} of {arg}: {err}", pull.number);
+                    pull.ci = CiState::Unknown;
+                }
+            }
+        }
+    });
 }
 
 /// The open pull requests of the repository whose main worktree is `main`,
@@ -807,7 +955,7 @@ pub fn open_pulls(
         .and_then(crate::github::ci::github_repository)
         .ok_or_else(|| "its origin isn't on GitHub".to_owned())?;
     let arg = repo_arg(&host, &slug);
-    let fields = "number,title,headRefName,author,isDraft,url";
+    let fields = "number,title,headRefName,author,isDraft,url,statusCheckRollup";
     let args = [
         "pr", "list", "--repo", &arg, "--state", "open", "-L", "100", "--json", fields,
     ];
@@ -823,6 +971,7 @@ pub fn open_pulls(
             Err(err) => tracing::warn!("reading #{number} of {slug}: {err}"),
         }
     }
+    settle_ci(main, &arg, &mut pulls);
     Ok(pulls)
 }
 
@@ -853,6 +1002,7 @@ fn listed_from(d: Details) -> OpenPull {
         draft: d.draft,
         url: d.pull.url,
         mine: d.pull.mine,
+        ..OpenPull::default()
     }
 }
 
@@ -869,6 +1019,10 @@ fn listed_pulls(listed: Vec<ListView>, me: &str) -> Vec<OpenPull> {
                 author,
                 draft: v.is_draft,
                 url: v.url,
+                ci: crate::github::ci::row_state(&crate::github::ci::rollup_checks(
+                    v.status_check_rollup,
+                )),
+                failed: Vec::new(),
             }
         })
         .collect();
@@ -943,6 +1097,58 @@ pub fn record(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Against GitHub itself, by gh: `GERDR_CI_PROBE="dir repo n want"`
+    /// lines, `;` apart, want one of failed/passed/running/unknown.
+    #[test]
+    #[ignore = "reads GitHub"]
+    fn required_ci_reads_githubs_checks() {
+        let probe = std::env::var("GERDR_CI_PROBE").unwrap_or_default();
+        for line in probe.split(';').filter(|l| !l.trim().is_empty()) {
+            let [dir, repo, n, want] = line.split_whitespace().collect::<Vec<_>>()[..] else {
+                panic!("bad probe line {line}")
+            };
+            let (state, failed) = required_ci(Path::new(dir), repo, n.parse().unwrap()).unwrap();
+            println!(
+                "{repo}#{n}: {state:?} {failed:?} {:?}",
+                ci_refusal(n.parse().unwrap(), &failed)
+            );
+            assert_eq!(format!("{state:?}").to_lowercase(), want, "{repo}#{n}");
+        }
+    }
+
+    #[test]
+    fn checks_fail_on_a_failed_or_cancelled_one_and_say_which() {
+        let check = |name: &str, bucket: &str| CheckView {
+            name: name.into(),
+            bucket: bucket.into(),
+        };
+        let ci = |checks: Vec<CheckView>| ci_of(checks);
+        assert_eq!(ci(vec![]), (CiState::Unknown, vec![]));
+        assert_eq!(
+            ci(vec![check("a", "pass"), check("b", "skipping")]),
+            (CiState::Passed, vec![])
+        );
+        assert_eq!(
+            ci(vec![check("a", "pass"), check("b", "pending")]),
+            (CiState::Running, vec![])
+        );
+        let (state, failed) = ci(vec![
+            check("a", "fail"),
+            check("b", "pending"),
+            check("c", "cancel"),
+        ]);
+        assert_eq!(
+            (state, failed.clone()),
+            (CiState::Failed, vec!["a".into(), "c".into()])
+        );
+        assert_eq!(ci_refusal(7, &[]), None);
+        let many: Vec<String> = ["a", "b", "c", "d", "e"].map(String::from).to_vec();
+        assert_eq!(
+            ci_refusal(7, &many).as_deref(),
+            Some("#7's checks failed (a, b, c and 2 more): review it once its CI passes")
+        );
+    }
     use crate::feature::{Repo, Status};
     use std::path::PathBuf;
 
@@ -1138,7 +1344,7 @@ mod tests {
     }
 
     #[test]
-    fn record_starts_at_verify() {
+    fn record_starts_at_ai_review() {
         let d = details_of(view("bob", false), "github.com", "o/r", "ann");
         let root = Root {
             path: PathBuf::from("/r"),
@@ -1164,16 +1370,19 @@ mod tests {
         let mut f = record("p", &root, created, std::slice::from_ref(&d), Some("p1"), 5);
         assert_eq!(f.slug, "pr-12");
         assert_eq!(f.branch(), "gerdr/pr-12");
-        assert_eq!(f.current(), Some(Stage::Verify));
+        assert_eq!(f.current(), Some(Stage::AiReview));
         assert_eq!(f.stages(), &STAGES);
         assert_eq!(f.marks[&Stage::Build].patch.as_deref(), Some("p1"));
+        assert_eq!(f.marks[&Stage::Verify].patch.as_deref(), Some("p1"));
         assert_eq!(f.marks[&Stage::Plan].patch, None);
-        // New code: its author built it, so only the review goes again.
+        // New code: its author built it and its CI verifies it, so only the
+        // review goes again.
         f.tick(6, "you", Some("p1"));
+        assert_eq!(f.current(), Some(Stage::CodeReview));
+        assert_eq!(f.invalidate("p2", 7), Some(Stage::AiReview));
         assert_eq!(f.current(), Some(Stage::AiReview));
-        assert_eq!(f.invalidate("p2", 7), Some(Stage::Verify));
-        assert_eq!(f.current(), Some(Stage::Verify));
         assert_eq!(f.marks[&Stage::Build].patch.as_deref(), Some("p2"));
+        assert_eq!(f.marks[&Stage::Verify].patch.as_deref(), Some("p2"));
         assert_eq!(f.stale("p2"), None);
         assert_eq!(f.status, Status::Open);
         // Saved and read back, it is still a review.

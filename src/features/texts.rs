@@ -429,6 +429,7 @@ pub(super) fn new_feature_view(dialog: &NewFeatureDialog, project: String) -> Ne
             base: Some(
                 pull.map_or_else(|| "Pick\u{2026}".to_owned(), |p| format!("#{}", p.number)),
             ),
+            ci: pull.map(|p| p.ci),
         }
     };
     let current = chosen.and_then(|repo| dialog.repo_found(repo).map(|r| r.base.clone()));
@@ -461,6 +462,7 @@ pub(super) fn new_feature_view(dialog: &NewFeatureDialog, project: String) -> Ne
                         touched: picked == Some(p.number),
                         fixed: false,
                         base: None,
+                        ci: Some(p.ci),
                     }
                 }
                 DialogRow::Home(i) => {
@@ -475,6 +477,7 @@ pub(super) fn new_feature_view(dialog: &NewFeatureDialog, project: String) -> Ne
                         touched,
                         fixed,
                         base,
+                        ci: None,
                     }
                 }
                 DialogRow::Linked(k, i) => {
@@ -490,6 +493,7 @@ pub(super) fn new_feature_view(dialog: &NewFeatureDialog, project: String) -> Ne
                         touched,
                         fixed: false,
                         base,
+                        ci: None,
                     }
                 }
                 DialogRow::Project(k) => {
@@ -505,6 +509,7 @@ pub(super) fn new_feature_view(dialog: &NewFeatureDialog, project: String) -> Ne
                         touched: other.linked,
                         fixed,
                         base: None,
+                        ci: None,
                     }
                 }
                 DialogRow::Branch(i) => {
@@ -518,6 +523,7 @@ pub(super) fn new_feature_view(dialog: &NewFeatureDialog, project: String) -> Ne
                         fixed: false,
                         base: None,
                         name,
+                        ci: None,
                     }
                 }
             })

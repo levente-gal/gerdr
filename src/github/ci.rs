@@ -1051,7 +1051,7 @@ fn state_of(status: &str, conclusion: &str) -> CiState {
 }
 
 /// Where a row with `checks` stands (see `CiRow::state`).
-fn row_state(checks: &[Check]) -> CiState {
+pub(crate) fn row_state(checks: &[Check]) -> CiState {
     let any = |state| checks.iter().any(|check| check.state == state);
     if any(CiState::Failed) {
         CiState::Failed

@@ -1076,26 +1076,10 @@ pub(super) fn chain<'a>() -> &'a [Link<'a>] {
                     })
                 }),
                 // All of them, from anywhere on the page.
-                row!(
-                    "Alt+R",
-                    "Verify: run the failed checks; reviewing a pull request at its head, run the checks here",
-                    |t| {
-                        (t.page() && has_failed_checks(t.feature, t.stage))
-                            .then_some(TabKey::Out(PanelOutcome::RunFailed))
-                    }
-                ),
-                // A review at its head: the project's checks, here.
-                row!(
-                    "Alt+R",
-                    "Verify: run the failed checks; reviewing a pull request at its head, run the checks here",
-                    |t| {
-                        let here = t.stage == Stage::Verify
-                            && t.ctx.on_head
-                            && t.ctx.checks
-                            && t.feature.current() == Some(Stage::Verify);
-                        (t.page() && here).then_some(TabKey::Out(PanelOutcome::RunChecks))
-                    }
-                ),
+                row!("Alt+R", "Verify: run the failed checks", |t| {
+                    (t.page() && has_failed_checks(t.feature, t.stage))
+                        .then_some(TabKey::Out(PanelOutcome::RunFailed))
+                }),
                 row!("Shift+S", "Verify: stop all checks", |t| {
                     (t.page() && t.stage == Stage::Verify && can_stop_checks(t.feature))
                         .then_some(TabKey::Out(PanelOutcome::StopChecks))

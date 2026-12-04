@@ -440,6 +440,7 @@ fn add_pulls(
         details.pull.repo = feature::repo_key(pick.project.as_deref(), &pick.repo);
         all.push(details);
     }
+    refuse_failed_ci(adds)?;
     let mut groups: Vec<layout::PrAdd> = Vec::new();
     for (pick, details) in adds.iter().zip(&all) {
         let at = groups.iter().position(|g| g.project == pick.project);
@@ -501,6 +502,7 @@ fn make_review(
         details.pull.repo = feature::repo_key(pick.project.as_deref(), &pick.repo);
         all.push(details);
     }
+    refuse_failed_ci(picks)?;
     let of = |project: Option<&str>| -> Vec<(String, pr::PullRef)> {
         (picks.iter().zip(&all))
             .filter(|(p, _)| p.project.as_deref() == project)
@@ -542,16 +544,28 @@ fn make_review(
         feature.links.push(link);
         feature.repos.extend(created.repos);
     }
-    // Unread, Build's mark waits for the first reading to bind it.
+    // Unread, the marks of its author's and CI's stages wait for the first
+    // reading to bind them.
     match feature::patch::read(&feature) {
         Ok(reading) => {
-            if let Some(mark) = feature.marks.get_mut(&feature::Stage::Build) {
-                mark.patch = Some(reading.patch);
+            for (stage, mark) in feature.marks.range_mut(..pr::STAGES[0]) {
+                if stage.bound() {
+                    mark.patch = Some(reading.patch.clone());
+                }
             }
         }
         Err(err) => tracing::warn!("reading the code of {feature_slug}: {err}"),
     }
     Ok((feature, ignores))
+}
+
+/// Refuse `picks` when the checks of one failed (`pr::ci_refusals`): its
+/// CI is its Verify.
+fn refuse_failed_ci(picks: &[Pick]) -> Result<(), String> {
+    let reads: Vec<(PathBuf, String, u64)> = (picks.iter())
+        .map(|p| (p.main.clone(), pr::repo_arg(&p.host, &p.slug), p.number))
+        .collect();
+    pr::ci_refusals(&reads).map_or(Ok(()), Err)
 }
 
 /// Review `feature`, just made, with its AI review's agent `reviewer` if

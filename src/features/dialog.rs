@@ -426,6 +426,7 @@ impl NewFeatureDialog {
                 draft: false,
                 url: pull.url.clone(),
                 mine: pull.mine,
+                ..Default::default()
             };
             let entry = RepoPulls {
                 picked: Some(pull.number),
@@ -454,9 +455,23 @@ impl NewFeatureDialog {
             let Some(key) = self.row_repo(row) else {
                 continue;
             };
-            let Some(pull) = review.pulls.get(&key).and_then(RepoPulls::picked_pull) else {
+            let Some(entry) = review.pulls.get(&key) else {
                 continue;
             };
+            let Some(pull) = entry.picked_pull() else {
+                continue;
+            };
+            // One the review holds already stays, whatever its CI says.
+            let held = entry
+                .known
+                .as_ref()
+                .is_some_and(|k| k.number == pull.number);
+            if let Some(why) = (!held)
+                .then(|| feature::pr::ci_refusal(pull.number, &pull.failed))
+                .flatten()
+            {
+                return Err(format!("{why}."));
+            }
             let (Some(found), Some((host, slug, number))) = (
                 self.repo_found(&key),
                 crate::github::ci::pull_request_of(&pull.url),

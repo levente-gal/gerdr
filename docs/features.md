@@ -220,9 +220,13 @@ changes in a repository the feature doesn't touch, or when a check changed
 the code. A failure stops the feature at Verify. **Plan fixes** sends the
 failures to [fixes](#fixes).
 
-A pull request under review uses GitHub's checks as its Verify instead:
-marked done "by GitHub CI" once they all pass. Run checks here (Alt+R)
-runs the project's checks here too.
+A pull request under review has no Verify: its CI is its Verify (ADR
+0012). One whose required checks failed (all of its checks, when its
+repository requires none) isn't reviewed: the review dialog shows each
+pull request's CI mark and refuses it, and so do adding it to a review,
+updating a review to its new head, reopening a review's Ship and Approve.
+Running checks don't hold it up. The card's Verify dot goes red while its
+checks fail, and Ship's page lists them.
 
 ## AI review
 

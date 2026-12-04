@@ -246,7 +246,6 @@ impl PanelOutcome {
             O::OpenRepos(_) => desk(""),
             O::UpdatePrHead => desk("update to new head"),
             O::FinishReview => desk("finish\u{2026}"),
-            O::RerunCi => phone("rerun on GitHub", CONFIRM),
             O::SubmitReview(Event::Comment) => desk("comment\u{2026}"),
             O::SubmitReview(Event::Approve) => desk("approve\u{2026}"),
             O::SubmitReview(Event::RequestChanges) => desk("request changes\u{2026}"),

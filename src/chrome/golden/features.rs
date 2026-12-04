@@ -1,6 +1,7 @@
 //! The new feature and review dialogs, and the sidebar's feature cards.
 
 use super::*;
+use crate::github::ci::CiState;
 
 /// The new feature and review dialogs, and the sidebar's feature cards.
 pub(super) fn feature_cases() -> Vec<Case> {
@@ -43,6 +44,7 @@ pub(super) fn new_feature() -> crate::chrome::NewFeatureView {
         touched,
         fixed: false,
         base: Some(format!("from {base}")),
+        ci: None,
     };
     crate::chrome::NewFeatureView {
         heading: "New feature in \u{201c}aft\u{201d}".into(),
@@ -87,6 +89,7 @@ pub(super) fn new_feature_bases() -> crate::chrome::NewFeatureView {
         touched,
         fixed: false,
         base: None,
+        ci: None,
     };
     crate::chrome::NewFeatureView {
         title: Line::from("de"),
@@ -120,6 +123,7 @@ pub(super) fn new_review() -> crate::chrome::NewFeatureView {
         touched,
         fixed: false,
         base: Some(button.into()),
+        ci: None,
     };
     crate::chrome::NewFeatureView {
         heading: "Review pull requests in \u{201c}aft\u{201d}".into(),
@@ -142,6 +146,7 @@ pub(super) fn new_review() -> crate::chrome::NewFeatureView {
         reviewers: agent_chips(0, false),
         ..new_feature()
     }
+    .with_ci(&[Some(CiState::Passed), None, Some(CiState::Running), None])
 }
 
 /// The review dialog's list of a repository's open pull requests, the
@@ -153,6 +158,7 @@ pub(super) fn new_review_pulls() -> crate::chrome::NewFeatureView {
         touched,
         fixed: false,
         base: None,
+        ci: None,
     };
     crate::chrome::NewFeatureView {
         title: Line::default(),
@@ -180,6 +186,17 @@ pub(super) fn new_review_pulls() -> crate::chrome::NewFeatureView {
             ("Esc", "back"),
         ],
         ..new_review()
+    }
+    .with_ci(&[Some(CiState::Passed), Some(CiState::Failed)])
+}
+
+impl crate::chrome::NewFeatureView {
+    /// Its rows' CI marks, `ci` in order.
+    fn with_ci(mut self, ci: &[Option<CiState>]) -> Self {
+        for (repo, ci) in self.repos.iter_mut().zip(ci) {
+            repo.ci = *ci;
+        }
+        self
     }
 }
 

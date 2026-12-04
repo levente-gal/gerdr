@@ -72,7 +72,7 @@ use serde::{Deserialize, Serialize};
 /// The record's format; bumped when a field changes meaning. 3: its history
 /// and its AI review's earlier rounds are kept in files of their own beside
 /// it (see `store`). 5: a finished pull request's review has Ship marked.
-pub const VERSION: u32 = 5;
+pub const VERSION: u32 = 6;
 
 /// The stages, in order. Every one has to be done; only Plan review can be
 /// done by skipping it.
@@ -1159,6 +1159,21 @@ impl Feature {
             );
             self.log(now, "Ship marked done: the review was finished");
         }
+        // A pull request's CI verifies it: its review no longer has Verify.
+        if self.version < 6
+            && self.pull().is_some()
+            && !self.marks.contains_key(&Stage::Verify)
+            && let Some(build) = self.marks.get(&Stage::Build)
+        {
+            let mark = Mark {
+                at: now,
+                by: pr::BY.to_owned(),
+                note: "its CI verifies it".to_owned(),
+                patch: build.patch.clone(),
+            };
+            self.marks.insert(Stage::Verify, mark);
+            self.log(now, "Verify marked done: a pull request's CI verifies it");
+        }
         self.version = VERSION;
         true
     }
@@ -1305,15 +1320,17 @@ impl Feature {
             return None;
         }
         let mut stage = self.stale(patch)?;
-        // A pull request's author built it: its marks up to Build go with
-        // the code, and its review goes back no further than Verify.
-        if self.pull().is_some() && stage <= Stage::Build {
-            for (s, mark) in self.marks.range_mut(..=Stage::Build) {
+        // A pull request's author built it and its CI verified it: those
+        // marks go with the code, and its review goes back no further than
+        // its first stage.
+        let first = self.stages()[0];
+        if self.pull().is_some() && stage < first {
+            for (s, mark) in self.marks.range_mut(..first) {
                 if s.bound() {
                     mark.patch = Some(patch.to_owned());
                 }
             }
-            stage = Stage::Verify;
+            stage = first;
         }
         self.clear_marks_from(stage, now);
         // The code went its own way: what Manual test fixed is gone over again.
@@ -1625,8 +1642,8 @@ impl Feature {
     }
 
     /// The stages it goes through, in order: all of them for a feature;
-    /// from Verify on for a pull request's review, the others marked when
-    /// it was made.
+    /// from AI review on for a pull request's review, the others marked when
+    /// it was made (Verify is its CI's).
     pub fn stages(&self) -> &'static [Stage] {
         match self.kind {
             Kind::Feature => &Stage::ALL,

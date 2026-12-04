@@ -162,12 +162,6 @@ pub(super) fn verify_line(feature: &Feature, ctx: RowCtx, running: Option<&str>)
     if let Some(what) = running {
         return Some(inline(what));
     }
-    if feature.status == Status::Open
-        && feature.current() == Some(Stage::Verify)
-        && let Some(said) = ci_line(feature, ctx)
-    {
-        return Some(said);
-    }
     let current = feature.status == Status::Open && feature.current() == Some(Stage::Verify);
     if current && !ctx.checks {
         return Some(match ctx.all_skipped {
@@ -616,6 +610,12 @@ pub(super) fn node_mark(
     if let Some(back) = at_work.filter(|_| stage == Stage::Build) {
         return back.node().0;
     }
+    // A pull request's CI is its Verify: done, it fails as GitHub's checks do.
+    // shortcut: every check counts here, not only the required ones the
+    // gates read; read those in the watch if the two disagree in use.
+    if stage == Stage::Verify && pr_ci_failed(feature) {
+        return NodeMark::Failed;
+    }
     let turned = turned_back(feature, ctx);
     match stage_mark(feature, stage) {
         // Code changing is what's expected now: "code changed" says so once
@@ -936,14 +936,6 @@ pub(super) fn with_pull_actions(
             PanelOutcome::OpenPr(p.url.clone()),
         ));
     }
-    if stage == Stage::Verify
-        && ctx.on_head
-        && ctx.checks
-        && feature.current() == Some(Stage::Verify)
-        && feature.status == Status::Open
-    {
-        more.push((RUN_HERE, ButtonStyle::Plain, PanelOutcome::RunChecks));
-    }
     for (label, style, outcome) in more {
         if !actions.iter().any(|(_, o)| *o == outcome) {
             let label = label.to_owned();
@@ -951,9 +943,6 @@ pub(super) fn with_pull_actions(
         }
     }
 }
-
-/// The label of the button running a review's checks here at its head.
-pub(super) const RUN_HERE: &str = "Run checks here";
 
 /// Whether `feature`, a pull request's review, is at the head reviewed with
 /// nothing changed, as `reading` found its code: every worktree at it,
@@ -974,59 +963,10 @@ pub(super) fn on_head(
         })
 }
 
-/// What Enter does at Verify of `feature`, a pull request's review at the
-/// head reviewed: run the failed checks again on GitHub, open them there
-/// while they go (or when they can't run again from here), or mark it done
-/// by hand when GitHub has none (it is marked by itself once they pass).
-pub(super) fn ci_action(feature: &Feature) -> PanelOutcome {
-    use crate::github::ci::CiState;
-    let Some(first) = feature.pull() else {
-        return PanelOutcome::Tick;
-    };
-    // The checks page of the first pull request whose checks hold it up.
-    let held = (feature.pulls().iter()).find(|p| {
-        p.checks()
-            .is_none_or(|c| c.iter().any(|c| c.state != CiState::Passed))
-    });
-    let open = PanelOutcome::OpenPr(held.unwrap_or(first).checks_url());
-    let Some(ci) = feature.pr_ci() else {
-        return open;
-    };
-    let rerun = (feature.pulls().iter())
-        .any(|p| !feature::pr::rerun_ids(p.checks().unwrap_or_default()).is_empty());
-    match ci.verdict() {
-        feature::pr::Verdict::Failed if rerun => PanelOutcome::RerunCi,
-        feature::pr::Verdict::Failed | feature::pr::Verdict::Running => open,
-        feature::pr::Verdict::None | feature::pr::Verdict::Passed => PanelOutcome::Tick,
-    }
-}
-
-/// What Verify's line says of `feature`'s checks on GitHub, a pull
-/// request's review at the head reviewed.
-pub(super) fn ci_line(feature: &Feature, ctx: RowCtx) -> Option<String> {
-    feature.pull().filter(|_| ctx.on_head)?;
-    let Some(ci) = feature.pr_ci() else {
-        return Some("reading its checks on GitHub".into());
-    };
-    let checks: Vec<&feature::pr::CiCheck> =
-        feature.pr_checks().into_iter().map(|(_, c)| c).collect();
-    Some(match ci.verdict() {
-        feature::pr::Verdict::None => {
-            "no checks on GitHub: Mark done by hand, or run checks here".into()
-        }
-        feature::pr::Verdict::Running => format!(
-            "GitHub's checks running: {} of {} done",
-            ci.total - ci.running,
-            ci.total
-        ),
-        feature::pr::Verdict::Failed => {
-            let first = (checks.iter())
-                .find(|c| c.state != crate::github::ci::CiState::Passed)
-                .map_or("", |c| c.name.as_str());
-            format!("{} of {} failed on GitHub: {first}", ci.failed, ci.total)
-        }
-        feature::pr::Verdict::Passed => format!("all {} passed on GitHub", ci.total),
-    })
+/// Whether GitHub's checks of the heads `feature` reviews failed: a pull
+/// request's review.
+pub(super) fn pr_ci_failed(feature: &Feature) -> bool {
+    (feature.pr_ci()).is_some_and(|ci| ci.verdict() == feature::pr::Verdict::Failed)
 }
 
 /// GitHub's checks of `feature`'s head, a pull request's review, on
@@ -1065,7 +1005,7 @@ pub(super) fn ci_sections(
     }
     if !ctx.on_head {
         let text = format!(
-            "of #{} at {}: the code here isn't that, so its checks run here",
+            "of #{} at {}: the code here isn't that",
             pull.number,
             pull.short_head()
         );
@@ -1077,7 +1017,6 @@ pub(super) fn ci_sections(
             PanelOutcome::OpenPr(url) => {
                 *url == pull.checks_url() && b.style != ButtonStyle::Primary
             }
-            PanelOutcome::RunChecks => b.label == RUN_HERE,
             _ => false,
         })
         .map(|(i, _)| i)

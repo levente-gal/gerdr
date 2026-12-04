@@ -905,7 +905,7 @@ fn ci_chip_width(label: &str) -> i32 {
 /// The colour of the mark of a CI run standing at `state`: a done agent's
 /// when it passed, the error colour when it failed, a working agent's
 /// while it runs.
-fn ci_color(state: CiState, p: &Palette) -> Rgb {
+pub(super) fn ci_color(state: CiState, p: &Palette) -> Rgb {
     match state {
         CiState::Passed => p.success,
         CiState::Failed => p.error,

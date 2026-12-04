@@ -167,6 +167,13 @@ impl Gerdr {
     /// Why feature's fix work can't go to its Build agent now. None: it can.
     pub(crate) fn fix_round_refusal(&self, feature: &Feature) -> Option<String> {
         let title = &feature.title;
+        // Someone else's pull request is fixed on GitHub unless asked here.
+        if let Some(pull) = feature.pulls().iter().find(|p| !p.works_here()) {
+            return Some(format!(
+                "Fixes here are off for #{}: Alt+W turns them on",
+                pull.number
+            ));
+        }
         if feature.fix_round.is_some() {
             return Some(format!(
                 "\u{201c}{title}\u{201d} has a fix plan open: make the fixes or drop it first"

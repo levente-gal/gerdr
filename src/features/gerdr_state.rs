@@ -644,6 +644,12 @@ impl Gerdr {
                 slug,
                 results,
             } => self.pr_head_moved(&project, &slug, results),
+            Done::ReopenChecked {
+                project,
+                slug,
+                stage,
+                refusal,
+            } => self.reopen_ci_read(&project, &slug, stage, refusal),
             Done::PrReview {
                 project,
                 slug,
