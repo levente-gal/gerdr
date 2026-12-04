@@ -18,6 +18,8 @@ _Avoid_: ADR (that is the project's own, in `docs/adr/`).
 **Stage pick**: the agent, model, effort or machine a stage runs with, picked on its page and saved on the feature. A model or effort is kept per agent (`PickKind`).
 _Avoid_: stage setting (settings are gerdr's own).
 
+**Effort level**: how hard an agent reasons, under one set of names for every agent: none, minimal, low, medium, high, xhigh, max, ultra (`effort::LEVELS`). Each integration says which levels its agent has on a model (`Integration::efforts`) and spells them in its own words (`effort_word`: pi's `off`, `extra-high`). A level an agent lacks is fitted to its nearest, the higher on a tie (`effort::fit`), so no agent is told one it doesn't take.
+
 **Stage run**: one run of a stage's agent, kept in the feature record: its agent, model, pane, prompt and phase. A fresh agent makes run 2.
 _Avoid_: job, session (a session is an agent's chat).
 

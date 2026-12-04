@@ -113,13 +113,19 @@ Approve or Send back. An approved file can't be edited until it is reopened.
 
 On each agent stage's page you pick its agent (Claude Code, Cursor or
 another agent CLI; Ctrl+Shift+A), its model (Alt+Shift+A), the machine it
-runs on (Ctrl+Shift+W) and, for Claude Code, its effort (Alt+Shift+E). A
+runs on (Ctrl+Shift+W) and, for an agent whose model is picked there, its
+effort (Alt+Shift+E): the levels that model has. A
 pick holds from the agent's next start: one at work goes on. An agent
 starts on gerdr's prompt in a tab behind the page; one started while
 Verify's checks run waits for Send prompt. Without a pick a stage starts
 the project's `workflow.agents` choice, else the first agent CLI
 installed. `[effort]` in `config.toml` sets the effort with none picked:
-high for Plan review, AI review and fix rounds, medium for the rest.
+high for Plan review, AI review and fix rounds, medium for the rest. Every
+agent that can be is started on it, fitted to the nearest level it has:
+Claude Code, Grok and Antigravity CLI with `--effort`, pi with
+`--thinking`, Codex with `-c model_reasoning_effort=…` (and Plan mode's);
+OpenCode starts first, then gerdr picks the level in its `/variants`
+before the prompt goes.
 
 A feature another machine writes shows here to read: **Take over**
 (Ctrl+Shift+E) makes it this machine's, and **Hand back** returns it. An

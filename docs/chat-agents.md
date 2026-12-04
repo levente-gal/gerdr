@@ -42,7 +42,7 @@ paste.
 | `earlier`: earlier messages on ask | ✓ | ✓ | — | — | ✓ | — | ✓ | ✓ |
 | `modes`: mode switcher | ✓ | ✓ | ✓ | ✓ | ✓ | — | — | ✓ |
 | `model`: model picker | typed | own menu | own menu | typed | typed | typed | own menu | own menu |
-| `effort`: effort picker | typed | own menu | own menu | — | — | typed | own menu | own menu |
+| `effort`: effort picker | typed | own menu | own menu | — | — | typed | own menu | typed |
 | `side`: `/btw` side panel | ✓ | — | ✓ | ✓ | — | — | — | ✓ |
 | `suggests`: prompt suggestion | ✓ | — | — | — | — | — | — | — |
 | `context`: context size | ✓ | ✓ | ✓ | ✓ | — | ✓ | ✓ | ✓ |
@@ -70,7 +70,7 @@ paste.
 | `/btw` side questions, listed on Alt+Shift+B | ✓ | — (CLI has no `/btw`) | ✓ | ✓ | — (not read yet) | — (CLI has no `/btw`) | ✓ |
 | Prompt suggestion (Left fills it) | ✓ | — | — | — | — | — | — |
 | Model picker (Alt+Shift+A) | gerdr's list, types `/model id` | agent's own menu, mirrored | agent's own menu, mirrored | gerdr's list, types `/model id` | gerdr's list (`grok models`), types `/model id` | agent's own menu, mirrored | agent's own menu, mirrored |
-| Effort picker (Alt+Shift+E) | gerdr's list, types `/effort level` (low … max) | `/model`, then Enter on the current model: its effort step, mirrored | `/variants`, mirrored | — (the effort is part of the model's name) | gerdr's list, types `/effort level` (low … xhigh) | `/thinking`, mirrored | `/effort` slider, mirrored as a list (← →) |
+| Effort picker (Alt+Shift+E): gerdr's list of the model's levels | types `/effort level` (low … max) | `/model`, Enter on the current model, then the level in its effort step (`models_cache.json`) | `/variants`, then the level | — (the effort is part of the model's name) | types `/effort level` (`models_cache.json`) | `/thinking`, then the level (none … max) | types `/effort level` (`agy models`) |
 | Mode switcher (Shift+Tab) | Auto / Manual / Edits / Plan | Build / Plan | Build / Plan, plus the user's own agents | Agent / Plan / Debug / Ask | — (not read yet) | — | Auto / Plan / Default / Edits |
 | Context "84k / 1M" | ✓ | ✓ | ✓ (window from `models.json`, else "context 76k") | ✓ | ✓ | ✓ | ✓ (no window) |
 | Compact button (Alt+Shift+C) | `/compact` | `/compact` | `/compact` | `/summarize` | `/compact` | `/compact` | `/compact` |
@@ -81,7 +81,10 @@ These work the same for all seven: image paste, file attach, pinned prompt, the
 and markdown with tables, code blocks headed by their language with Copy,
 italic, strike, alerts, file links and images. Both pickers show in the same
 panel over the reply box for every agent, desktop and phone: gerdr's own
-list or the agent's menu read off its screen. A bare `/model` sent from the
+list or the agent's menu read off its screen. The effort picker is always
+gerdr's list, of the levels the agent's model has; a pick is typed, or
+gerdr opens the agent's own effort menu and moves its arrow onto the level
+of it nearest the one picked. A bare `/model` sent from the
 reply box opens the model picker, as its button does, and the agent's bare
 effort line (`/effort`, `/variants`, `/thinking`) the effort picker. The
 Compact button sends the agent's own `/compact` or `/summarize`, whichever
@@ -107,7 +110,7 @@ its `command` (`cursor-acp`), and no `adds_roots` or `asks_trust`.
 | `asks_trust`: started with `--trust` | — | — | — | ✓ | ✓ | — | — |
 | `takes_model`: started on `--model` | ✓ | — | — | ✓ | ✓ | — | — |
 | `picks_model`: a stage's model is picked | ✓ | — | — | ✓ | ✓ | — | — |
-| `takes_effort`: started on `--effort` | ✓ | — | — | — | ✓ | — | — |
+| `takes_effort`: started on an effort | ✓ | ✓ | ✓ | — | ✓ | ✓ | ✓ |
 | `models_read`: its CLI lists its models | — | — | — | ✓ | ✓ | — | — |
 | `resumes`: its chat is gone back to | ✓ | — | — | ✓ | ✓ | — | — |
 | `retells_model`: told its model again then | — | — | — | ✓ | ✓ | — | — |
@@ -155,11 +158,11 @@ agent's folder, and `common/` the code they share.
 | `/btw` | `side_panel` (sets `Caps::side`) | `<agent>/screen.rs` | `src/chat/btw.rs`, `src/chat/pick.rs` (the list) |
 | Prompt suggestion | `suggests`, `suggestion` | `claude/screen.rs` | `src/chat/view.rs` |
 | Model picker | `model_switch`, `offers`, `own_model`, `models_read`, `model_menu`, `model_on_screen`, `model_in_chat` | `<agent>/screen.rs` | `src/chat/model.rs`, `src/chat/model_menu.rs`, `src/chat/pick.rs`, `common/screen.rs` |
-| Effort picker | `effort_switch`, `efforts`, `effort_line`, `effort_on_screen`, `effort_in_chat`, `model_menu` | `<agent>/mod.rs`, `<agent>/screen.rs` | `src/chat/view.rs` (`chat_open_effort_picker`), `src/chat/model_menu.rs`, `src/chat/pick.rs` |
+| Effort picker | `effort_switch`, `efforts`, `effort_word`, `effort_line`, `effort_on_screen`, `effort_in_chat`, `model_menu` | `<agent>/mod.rs`, `<agent>/screen.rs`, `codex/efforts.rs`, `antigravity/efforts.rs`, `grok/launch.rs` | `src/chat/view.rs` (`chat_open_effort_picker`), `src/chat/drive.rs` (`effort_in_menu`), `src/agents/integrations/effort.rs` |
 | Modes | `modes`, `mode_shown` | `<agent>/screen.rs` | `src/chat/mode.rs` |
 | Context | `has_context`, `context_in`, `context` | `<agent>/stats.rs` | `src/ai_work/context.rs` |
 | Launcher | `command`, `label`, `replaced` | `<agent>/mod.rs` | `src/agents/cli.rs` (`known`) |
-| Command line of a stage | `adds_dirs`, `add_dirs`, `adds_roots`, `asks_trust`, `takes_model`, `takes_effort`, `new_chat` | `claude/launch.rs`, `cursor/launch.rs` | `src/feature/agents.rs` (`command_line`, `allowed_into`), `common/launch.rs` |
+| Command line of a stage | `adds_dirs`, `add_dirs`, `adds_roots`, `asks_trust`, `takes_model`, `takes_effort`, `efforts`, `effort_args`, `new_chat` | `claude/launch.rs`, `cursor/launch.rs` | `src/feature/agents.rs` (`command_line`, `allowed_into`), `common/launch.rs` |
 | Going back to a chat | `resumes`, `retells_model`, `takes_effort`, `launcher_script` | `cursor/launch.rs` | `src/feature/agents.rs` (`resume_base`, `rerun_argv`) |
 | Stage chips and Discover | `runs_stages`, `picks_model`, `adds_dirs` | | `src/features/stages/agents.rs` |
 | Stage model and effort pickers | `offers`, `models_read`, `list_models`, `model_hint`, `reading_hint`, `run_model`, `takes_effort`, `efforts` | `claude/launch.rs`, `cursor/launch.rs` | `src/nav/switcher.rs`, `src/features/stages/models.rs` |

@@ -2835,7 +2835,14 @@ impl Gerdr {
                 return self.read_rows(pane, mode::READ_EVERY);
             }
             (_, Ok(Done::Sent)) => return,
-            (Act::Model(to) | Act::Effort(to), Err(why)) => {
+            (Act::Effort(to), Err(why)) => {
+                // Its button said the pick: what the agent is on is read again.
+                if let Some(chat) = chat_mut(&mut self.workspaces, &pane) {
+                    chat.effort = None;
+                }
+                format!("Couldn't switch the agent's effort to {to}: {why}")
+            }
+            (Act::Model(to), Err(why)) => {
                 format!("Couldn't switch the agent to {to}: {why}")
             }
             (Act::Compact, Err(why)) => match self.held_compact_failed(&pane) {
@@ -3057,21 +3064,24 @@ impl Gerdr {
         }
     }
 
-    /// Open the picker of pane `pane_id`'s agent's effort, as the model's.
+    /// Open the picker of pane `pane_id`'s agent's effort: gerdr's list of
+    /// the levels its model has, for every agent that has any. A pick is
+    /// typed as its `/effort`, or picked in its own effort menu.
     pub(crate) fn chat_open_effort_picker(&mut self, pane_id: &str) {
+        use crate::agents::integrations::effort;
         let Some(kind) = self.chat_agent(pane_id).and_then(super::source::kind) else {
             return;
         };
         let agent = crate::agents::integrations::of(kind);
-        match (agent.effort_switch(), agent.effort_line()) {
-            (ModelSwitch::OwnMenu, Some(_)) => self.chat_open_own_menu(pane_id, OwnMenu::Effort),
-            (ModelSwitch::Typed, _) => {
-                let now = chat_mut(&mut self.workspaces, pane_id).and_then(|c| c.effort.clone());
-                let list = pick::List::new(pick::What::Effort, pick::levels(agent.efforts()), now);
-                self.chat_show_list(pane_id, list);
-            }
-            _ => {}
+        if agent.effort_switch() == ModelSwitch::None {
+            return;
         }
+        let chat = chat_mut(&mut self.workspaces, pane_id);
+        let (model, now) = chat.map_or((None, None), |c| (c.model.clone(), c.effort.clone()));
+        let now = now.and_then(|e| effort::named(&e)).map(str::to_owned);
+        let levels = agent.efforts(model.as_deref());
+        let list = pick::List::new(pick::What::Effort, pick::levels(&levels), now);
+        self.chat_show_list(pane_id, list);
     }
 
     /// The models pane chats offer for agent `kind`: its own choice first.
@@ -3257,12 +3267,21 @@ impl Gerdr {
             }
             pick::Step::Pick { act, name } => {
                 let effort = matches!(act, Act::Effort(_));
+                let in_menu = self
+                    .chat_agent(pane_id)
+                    .and_then(super::source::kind)
+                    .is_some_and(|k| {
+                        crate::agents::integrations::caps(k).effort == ModelSwitch::OwnMenu
+                    });
                 let facts = self.chat_facts(pane_id);
                 if let Err(why) = self.drive(pane_id, facts, act, LineFor::Chat) {
                     tracing::warn!("switching the agent in pane {pane_id} to {name}: {why}");
                     return self.show_error(format!("Couldn't switch the agent to {name}: {why}"));
                 }
                 close(self);
+                if effort && in_menu {
+                    self.show_notice(format!("Switching the agent's effort to {name}"));
+                }
                 // Its button says it till its chat says what it is on.
                 if let Some(chat) = chat_mut(&mut self.workspaces, pane_id) {
                     match effort {

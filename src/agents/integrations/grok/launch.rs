@@ -50,6 +50,60 @@ pub(super) fn disk_commands(cwd: &Path, homes: &Homes, found: &mut Vec<commands:
     }
 }
 
+/// The effort words model `model` takes (none: its `[models] default` in
+/// `config.toml`), as its `agent-host/models_cache.json` lists them: the
+/// values of its effort parameter (`reasoning_effort`, `effort` or
+/// `reasoning`, by model). Empty for a model with none.
+pub(super) fn effort_words(model: Option<&str>) -> Result<Vec<String>, String> {
+    let grok = Homes::here().ok_or("no home folder")?.grok;
+    let model = match model {
+        Some(model) => model.to_owned(),
+        None => default_model(&grok.join("config.toml"))?,
+    };
+    let cache = grok.join("agent-host/models_cache.json");
+    let text = std::fs::read_to_string(&cache).map_err(|e| format!("{}: {e}", cache.display()))?;
+    efforts_in_cache(&text, &model)
+}
+
+/// The model `[models] default` names in Grok's config file `path`.
+fn default_model(path: &Path) -> Result<String, String> {
+    let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let config: toml::Value =
+        toml::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))?;
+    (config.get("models").and_then(|m| m.get("default")))
+        .and_then(toml::Value::as_str)
+        .map(str::to_owned)
+        .ok_or_else(|| format!("{} names no default model", path.display()))
+}
+
+/// The effort words of model `model` (its name or one of its aliases) in
+/// `models_cache.json` text `text`.
+fn efforts_in_cache(text: &str, model: &str) -> Result<Vec<String>, String> {
+    let cache: serde_json::Value = serde_json::from_str(text).map_err(|e| e.to_string())?;
+    let models = cache["models"].as_object().ok_or("it lists no models")?;
+    let named = |m: &&serde_json::Value| {
+        m["name"] == model
+            || (m["idAliases"].as_array()).is_some_and(|a| a.iter().any(|x| x == model))
+    };
+    let found = models
+        .values()
+        .find(named)
+        .ok_or_else(|| format!("no model {model}"))?;
+    let params = found["parameterDefinitions"]
+        .as_array()
+        .map_or(&[][..], Vec::as_slice);
+    let effort = (params.iter()).find(|p| {
+        matches!(
+            p["id"].as_str(),
+            Some("reasoning_effort" | "effort" | "reasoning")
+        )
+    });
+    let values = effort.and_then(|p| p["parameterType"]["enumParameter"]["values"].as_array());
+    Ok((values.into_iter().flatten())
+        .filter_map(|v| v["value"].as_str().map(str::to_owned))
+        .collect())
+}
+
 /// How long `grok models` may take: it asks over the network.
 const READ_LIMIT: Duration = Duration::from_secs(30);
 
@@ -93,6 +147,25 @@ fn parse_models(text: &str) -> Vec<Offer> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_models_efforts_are_its_effort_parameters_values() {
+        let cache = r#"{"models": {
+            "0000": {"name": "default", "parameterDefinitions": []},
+            "0001": {"name": "grok-4.7", "parameterDefinitions": [
+                {"id": "context", "parameterType": {"enumParameter": {"values": [{"value": "256k"}]}}},
+                {"id": "reasoning_effort", "parameterType": {"enumParameter": {"values": [{"value": "low"}, {"value": "xhigh"}]}}}]},
+            "0002": {"name": "gpt-5.2", "idAliases": ["gpt"], "parameterDefinitions": [
+                {"id": "reasoning", "parameterType": {"enumParameter": {"values": [{"value": "extra-high"}]}}}]}
+        }}"#;
+        assert_eq!(
+            efforts_in_cache(cache, "grok-4.7").unwrap(),
+            ["low", "xhigh"]
+        );
+        assert_eq!(efforts_in_cache(cache, "gpt").unwrap(), ["extra-high"]);
+        assert!(efforts_in_cache(cache, "default").unwrap().is_empty());
+        assert!(efforts_in_cache(cache, "nope").is_err());
+    }
 
     #[test]
     fn groks_list_gives_its_rows_only() {

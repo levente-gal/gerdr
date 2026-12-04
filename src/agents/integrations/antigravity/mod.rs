@@ -4,6 +4,7 @@
 //! in `~/.gemini/config/hooks.json` that run `gerdr agy-hook`.
 
 mod commands;
+mod efforts;
 pub(crate) mod find;
 pub(crate) mod live;
 mod parse;
@@ -138,12 +139,18 @@ impl Integration for Antigravity {
         screen::model_now(&on.last(6))
     }
 
+    /// `/effort <level>` typed sets it (1.5.23).
     fn effort_switch(&self) -> ModelSwitch {
-        ModelSwitch::OwnMenu
+        ModelSwitch::Typed
     }
 
-    fn effort_line(&self) -> Option<(&'static str, bool)> {
-        Some(("/effort", false))
+    fn efforts(&self, model: Option<&str>) -> Vec<&'static str> {
+        efforts::of(model)
+    }
+
+    /// It refuses a level its model lacks: `efforts` fits it first.
+    fn effort_args(&self, word: &str) -> Vec<String> {
+        vec!["--effort".into(), word.into()]
     }
 
     fn effort_on_screen<'a>(&self, on: &'a Screen) -> Option<&'a str> {

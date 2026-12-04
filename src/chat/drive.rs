@@ -130,7 +130,9 @@ pub enum Act {
     Mode { want: String },
     /// Switch its model to `id`, one word: its `/model` line typed.
     Model(String),
-    /// Set its effort to `level`, one it offers: its `/effort` line typed.
+    /// Set its effort to `level` (one of `effort::LEVELS`): its `/effort`
+    /// line typed, or its own effort menu opened and the arrow moved onto
+    /// the level of it nearest `level`, then Enter.
     Effort(String),
     /// Compact its context: its own command typed (`commands::compact_now`),
     /// refused while it works.
@@ -138,11 +140,9 @@ pub enum Act {
     /// Have it approve every tool itself, or ask again: its
     /// `/always-approve on|off` typed (Grok's), refused while it works.
     AutoApprove(bool),
-    /// Open its own model or effort menu: its line typed; where its efforts
-    /// are its model menu's second step (Codex), Enter on the model it is
-    /// on once that shows.
+    /// Open its own model menu: its line typed.
     Open(Menu),
-    /// Pick the row labelled so in its own model or effort menu: the arrow
+    /// Pick the row labelled so in its own model menu: the arrow
     /// moved onto it on the screen as it is now, then Enter.
     Pick(String),
     /// Take back `erase` letters of its own menu's search, then type
@@ -159,7 +159,6 @@ pub enum Act {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Menu {
     Model,
-    Effort,
 }
 
 /// What an action did.
@@ -275,11 +274,19 @@ impl<P: Pane> Driver<P> {
                 Some(model::line(id))
             }
             Act::Effort(level) => {
-                let kind = can(|k| caps(k).effort.typed(), "whose effort gerdr can set")?;
-                if !integrations::of(kind).efforts().contains(&level.as_str()) {
-                    return Err(Refusal::new(Why::Input, "not an effort the agent offers"));
+                let sets = |k| caps(k).effort != ModelSwitch::None;
+                let kind = can(sets, "whose effort gerdr can set")?;
+                if integrations::effort::named(level) != Some(level.as_str()) {
+                    return Err(Refusal::new(Why::Input, "not an effort level"));
                 }
-                Some(pick::effort_line(level))
+                match caps(kind).effort {
+                    // The picker's levels are those of the model it is on.
+                    ModelSwitch::Typed => {
+                        let word = integrations::of(kind).effort_word(None, level);
+                        Some(pick::effort_line(&word))
+                    }
+                    _ => effort_line(kind).map(|(line, _)| line.to_owned()),
+                }
             }
             Act::Compact => {
                 let agent = agent.as_ref().ok_or_else(no_agent)?;
@@ -293,11 +300,6 @@ impl<P: Pane> Driver<P> {
                     "with a model menu",
                 )?;
                 Some(model_menu::LINE.to_owned())
-            }
-            Act::Open(Menu::Effort) => {
-                let has = |k| caps(k).effort == ModelSwitch::OwnMenu && effort_line(k).is_some();
-                let kind = can(has, "with an effort menu")?;
-                effort_line(kind).map(|(line, _)| line.to_owned())
             }
             Act::Pick(_) | Act::Search { .. } => {
                 can(own_menu, "with a menu of its own")?;
@@ -319,9 +321,14 @@ impl<P: Pane> Driver<P> {
             Act::Pick(label) => self.pick(pane, agent_of()?, &label),
             Act::Search { erase, typed } => self.search(pane, erase, &typed),
             Act::Answer(key) => self.answer(pane, key),
-            Act::Open(Menu::Effort) if effort_line(agent_of()?).is_some_and(|(_, m)| m) => {
-                self.line(pane, line.as_deref().unwrap_or_default())?;
-                self.efforts_in_model(pane, agent_of()?)
+            Act::Effort(level) if kind.is_some_and(|k| caps(k).effort == ModelSwitch::OwnMenu) => {
+                let kind = agent_of()?;
+                let opens = line.ok_or_else(|| Refusal::new(Why::Unsupported, "no effort menu"))?;
+                self.line(pane, &opens)?;
+                if effort_line(kind).is_some_and(|(_, in_model)| in_model) {
+                    self.efforts_in_model(pane, kind)?;
+                }
+                self.effort_in_menu(pane, kind, &level)
             }
             _ => match line {
                 Some(line) => self.line(pane, &line),
@@ -416,6 +423,34 @@ impl<P: Pane> Driver<P> {
             return self.press(pane, &keys.ok_or_else(no_current)?);
         }
         Err(Refusal::new(Why::NoMenu, "its menu didn't show"))
+    }
+
+    /// Once the effort menu of the agent of `kind` in pane `pane` shows,
+    /// pick the level of it nearest `level` (`effort::fit`): one the agent
+    /// lacks is never asked of it.
+    fn effort_in_menu(
+        &mut self,
+        pane: &str,
+        kind: AgentKind,
+        level: &str,
+    ) -> Result<Done, Refusal> {
+        use integrations::effort;
+        for _ in 0..POLLS {
+            self.io.wait(POLL);
+            let Some(m) = model_menu::read(kind, &self.screen(pane)?) else {
+                continue;
+            };
+            // Codex's model menu shows first: its rows name no level.
+            let have = effort::levels(m.choices.iter().map(|c| c.label.as_str()));
+            let Some(to) = effort::fit(level, &have) else {
+                continue;
+            };
+            let row = (m.choices.iter()).find(|c| effort::named(&c.label) == Some(to));
+            let keys = row.and_then(|c| model_menu::keys_to(&m, &c.label));
+            let no_arrow = || Refusal::new(Why::NoMenu, "its effort menu shows no arrow");
+            return self.press(pane, &keys.ok_or_else(no_arrow)?);
+        }
+        Err(Refusal::new(Why::NoMenu, "its effort menu didn't show"))
     }
 
     /// Switch the agent of `kind` in pane `pane` to mode `want`.
@@ -980,17 +1015,40 @@ mod tests {
     }
 
     #[test]
+    fn an_effort_in_its_own_menu_goes_to_the_nearest_level_it_shows() {
+        let idle = include_str!("fixtures/model_menu/pi-idle.ansi");
+        let menu = include_str!("fixtures/model_menu/pi-thinking.ansi");
+        // Its levels: low, medium (current), high, xhigh, max.
+        let mut driver = pane_of("pi", "idle", &[idle, idle, menu]);
+        let ultra = Act::Effort("ultra".into());
+        assert_eq!(driver.act("p", Facts::default(), ultra), Ok(Done::Sent));
+        assert_eq!(
+            driver.io.sent,
+            [
+                "paste /thinking",
+                "keys Enter",
+                "keys Down",
+                "keys Down",
+                "keys Down",
+                "keys Enter"
+            ]
+        );
+        let mut driver = pane_of("pi", "idle", &[idle]);
+        let huge = Act::Effort("huge".into());
+        let refused = driver.act("p", Facts::default(), huge).unwrap_err();
+        assert_eq!(refused.status(), 400);
+        assert!(driver.io.sent.is_empty());
+    }
+
+    #[test]
     fn codexs_efforts_open_on_the_model_it_is_on() {
         let idle = include_str!("fixtures/model_menu/codex-idle.ansi");
         let menu = include_str!("fixtures/model_menu/codex.ansi");
         let mut driver = pane_of("codex", "idle", &[idle, idle, idle, menu]);
-        let open = Act::Open(Menu::Effort);
-        assert_eq!(driver.act("p", Facts::default(), open), Ok(Done::Sent));
+        let high = Act::Effort("high".into());
+        // Its effort step never shows here: it is the model menu's.
+        assert!(driver.act("p", Facts::default(), high).is_err());
         assert_eq!(driver.io.sent[..2], ["paste /model", "keys Enter"]);
-        assert_eq!(
-            driver.io.sent.last().map(String::as_str),
-            Some("keys Enter")
-        );
         assert!(driver.io.sent.len() > 2, "Enter on its current model too");
     }
 

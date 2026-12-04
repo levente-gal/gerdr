@@ -32,6 +32,7 @@ pub(crate) mod codex;
 pub mod common;
 pub(crate) mod cursor;
 mod cursor_acp;
+pub(crate) mod effort;
 pub(crate) mod grok;
 pub(crate) mod opencode;
 mod pi;
@@ -291,9 +292,22 @@ pub trait Integration: Sync {
     fn effort_switch(&self) -> ModelSwitch {
         ModelSwitch::None
     }
-    /// The efforts a chat offers, for one switched by a typed line.
-    fn efforts(&self) -> &'static [&'static str] {
-        &[]
+    /// The effort levels it offers on `model` (none: the one it starts on
+    /// by itself), named as `effort::LEVELS` are, least first: those a
+    /// stage, a chat or the `[effort]` default is fitted to
+    /// (`effort::fit`). Read as asked, from its own list of models where
+    /// it keeps one, else its fixed levels.
+    fn efforts(&self, _model: Option<&str>) -> Vec<&'static str> {
+        Vec::new()
+    }
+    /// Effort level `level` (one of `efforts`) as it spells it on `model`.
+    fn effort_word(&self, _model: Option<&str>, level: &str) -> String {
+        level.to_owned()
+    }
+    /// The words that start it on effort `word` (`effort_word`), for that
+    /// session only; none for an agent that can't be started on one.
+    fn effort_args(&self, _word: &str) -> Vec<String> {
+        Vec::new()
     }
     /// The line that opens its own effort menu, and whether that is its
     /// model menu, the effort its second step (Enter on the current model).
@@ -433,10 +447,10 @@ pub trait Integration: Sync {
     fn picks_model(&self) -> bool {
         self.takes_model()
     }
-    /// Whether gerdr can start it on one of its `efforts`, with
-    /// `--effort <level>` (for that session only, its default kept).
+    /// Whether gerdr can start it on one of its `efforts`: with
+    /// `effort_args` (for that session only, its default kept).
     fn takes_effort(&self) -> bool {
-        false
+        !self.effort_args("medium").is_empty()
     }
     /// Whether a feature's stages are offered to it: one gerdr can go back
     /// to the chat of.
@@ -827,7 +841,7 @@ mod tests {
                 yes(agent.picks_model()),
             ),
             (
-                "`takes_effort`: started on `--effort`",
+                "`takes_effort`: started on an effort",
                 yes(agent.takes_effort()),
             ),
             (

@@ -117,6 +117,22 @@ impl Integration for Pi {
         Some(("/thinking", false))
     }
 
+    /// `--thinking`'s levels: pi fits one its model lacks itself (1.6.0).
+    fn efforts(&self, _model: Option<&str>) -> Vec<&'static str> {
+        vec!["none", "minimal", "low", "medium", "high", "xhigh", "max"]
+    }
+
+    fn effort_word(&self, _model: Option<&str>, level: &str) -> String {
+        match level {
+            "none" => "off".to_owned(),
+            level => level.to_owned(),
+        }
+    }
+
+    fn effort_args(&self, word: &str) -> Vec<String> {
+        vec!["--thinking".into(), word.into()]
+    }
+
     fn effort_on_screen<'a>(&self, on: &'a Screen) -> Option<&'a str> {
         screen::effort_now(&on.last(6))
     }

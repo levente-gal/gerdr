@@ -122,12 +122,19 @@ pub fn with_model(base: &str, model: Option<&str>) -> String {
     }
 }
 
-/// `line` started on `effort`, for a CLI that can be told one.
-pub fn with_effort(line: &str, effort: Option<&str>) -> String {
+/// `line` started on `effort`, for a CLI that can be told one as it
+/// starts: fitted to the levels it has on `model` (none: the one it starts
+/// on by itself), in its own words (`Integration::effort_args`).
+pub fn with_effort(line: &str, model: Option<&str>, effort: Option<&str>) -> String {
     let agent = by_command(line);
-    match effort.filter(|e| agent.takes_effort() && agent.efforts().contains(e)) {
-        Some(effort) => format!("{} --effort {effort}", line.trim()),
-        None => line.trim().to_owned(),
+    let level = effort.and_then(|e| integrations::effort::fit(e, &agent.efforts(model)));
+    let args = level.map(|l| agent.effort_args(&agent.effort_word(model, l)));
+    let quoted: Vec<String> = (args.into_iter().flatten())
+        .map(|a| crate::panes::desktop::shell_quote(&a))
+        .collect();
+    match quoted.is_empty() {
+        true => line.trim().to_owned(),
+        false => format!("{} {}", line.trim(), quoted.join(" ")),
     }
 }
 
@@ -201,7 +208,11 @@ pub fn resume_base(run: &StageRun) -> String {
         true => with_model(&run.base, run.asked_model.as_deref()),
         false => run.base.clone(),
     };
-    with_effort(&base, run.asked_effort.as_deref())
+    with_effort(
+        &base,
+        run.asked_model.as_deref(),
+        run.asked_effort.as_deref(),
+    )
 }
 
 /// The shell command that goes back to chat `session` of `base`, in the
@@ -672,13 +683,25 @@ mod tests {
 
     #[test]
     fn a_picked_effort_goes_on_the_command_of_a_cli_that_takes_one() {
-        let line = with_effort(&with_model("claude", Some("opus")), Some("high"));
+        let opus = Some("opus");
+        let line = with_effort(&with_model("claude", opus), opus, Some("high"));
         assert_eq!(line, "claude --model opus --effort high");
-        assert_eq!(with_effort("claude", None), "claude");
-        // A level the CLI doesn't offer, or a CLI that takes none, gets none.
-        assert_eq!(with_effort("claude", Some("huge")), "claude");
-        assert_eq!(with_effort("cursor-agent", Some("high")), "cursor-agent");
-        assert_eq!(with_effort("codex", Some("high")), "codex");
+        assert_eq!(with_effort("claude", None, None), "claude");
+        // A level the CLI lacks is fitted to its nearest; no level, or a CLI
+        // that takes none, gets none.
+        assert_eq!(
+            with_effort("claude", None, Some("ultra")),
+            "claude --effort max"
+        );
+        assert_eq!(with_effort("claude", None, Some("huge")), "claude");
+        let cursor = with_effort("cursor-agent", None, Some("high"));
+        assert_eq!(cursor, "cursor-agent");
+        // Each CLI in its own words.
+        assert_eq!(with_effort("pi", None, Some("none")), "pi --thinking off");
+        assert_eq!(
+            with_effort("codex", None, Some("high")),
+            "codex -c model_reasoning_effort=high -c plan_mode_reasoning_effort=high"
+        );
         // A rerun keeps it, as it keeps the model.
         let line = command_line(&line, Path::new("/p.md"), &[]);
         let argv: Vec<&str> = line.split_whitespace().collect();

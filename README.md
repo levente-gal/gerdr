@@ -155,7 +155,7 @@ The other sections:
 - `[notifications]`: desktop notifications, how long they stay, and sounds.
 - `[skills]`: the skills each feature stage's agent is told to work by, and
   the repository Install skills clones them from into gerdr's own folder.
-- `[effort]`: the effort a new feature's stages start Claude Code on.
+- `[effort]`: the effort a new feature's stages start their agents on.
 
 The example above and the comments at the top of `src/config.rs` and
 `src/keys.rs` describe every key.

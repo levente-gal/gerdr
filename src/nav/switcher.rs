@@ -1363,8 +1363,16 @@ impl Gerdr {
             return Vec::new();
         };
         let agent = integrations::by_command(&slot.base);
-        if matches!(pick.of, ModelFor::StageEffort { .. }) {
-            return effort_rows(slot, pick, agent.efforts());
+        if let ModelFor::StageEffort {
+            project,
+            slug,
+            stage,
+        } = &pick.of
+        {
+            // The levels of the model picked beside it.
+            let model = self.slot_of(project, slug, *stage, PickKind::Model);
+            let levels = agent.efforts(model.as_ref().and_then(|m| m.picked.as_deref()));
+            return effort_rows(slot, pick, &levels);
         }
         let listed = match agent.models_read() {
             true => self.features.listed_models.offers.clone(),

@@ -132,9 +132,10 @@
 //! source = "mattpocock/skills"
 //!
 //! [effort]
-//! # The effort a new feature's stage starts its agent on (Claude Code's
-//! # low, medium, high, xhigh or max) while none is picked on its page;
-//! # "" leaves it to the agent. By default plan-review and ai-review high,
+//! # The effort a new feature's stage starts its agent on while none is
+//! # picked on its page: none, minimal, low, medium, high, xhigh, max or
+//! # ultra, each agent fitted to its nearest level; "" leaves it to the
+//! # agent. By default plan-review and ai-review high,
 //! # fix (Build in a fix round) high, every other stage medium.
 //! default = "medium"
 //! ai-review = "xhigh"
@@ -617,14 +618,16 @@ pub fn skills_from_text(
     crate::feature::skills::Settings::with(source, stages)
 }
 
-/// The efforts `text`'s `[effort]` gives, over the defaults; a level the
-/// agents don't have goes to `problems`, the default standing for it.
+/// The efforts `text`'s `[effort]` gives, over the defaults; a word that
+/// isn't an effort level (`effort::LEVELS`) goes to `problems`, the
+/// default standing for it. Each agent is fitted to its nearest as it
+/// starts.
 pub fn effort_from_text(
     text: &str,
     problems: &mut Vec<String>,
 ) -> crate::feature::agents::EffortDefaults {
     let table = Config::read(text, &mut Vec::new()).effort;
-    let levels = crate::agents::integrations::by_command("claude").efforts();
+    let levels = crate::agents::integrations::effort::LEVELS;
     let mut fine = |key: &str, level: String| {
         let level = level.trim().to_owned();
         let known = level.is_empty() || levels.contains(&level.as_str());
@@ -1434,9 +1437,10 @@ const TEMPLATE: &str = "\
 # source = \"mattpocock/skills\"
 #
 # [effort]
-# # The effort a new feature's stage starts its agent on (Claude Code's
-# # low, medium, high, xhigh or max) while none is picked on its page;
-# # \"\" leaves it to the agent. By default plan-review and ai-review high,
+# # The effort a new feature's stage starts its agent on while none is
+# # picked on its page: none, minimal, low, medium, high, xhigh, max or
+# # ultra, each agent fitted to its nearest level; \"\" leaves it to the
+# # agent. By default plan-review and ai-review high,
 # # fix (Build in a fix round) high, every other stage medium.
 # default = \"medium\"
 # ai-review = \"xhigh\"
@@ -1855,10 +1859,10 @@ mod tests {
         assert_eq!(none.of(Stage::Plan, false), "medium");
         assert_eq!(none.of(Stage::Build, true), "high");
         let text =
-            "[effort]\ndefault = \"low\"\nai-review = \"max\"\nplan = \"\"\nfix = \"huge\"\n";
+            "[effort]\ndefault = \"low\"\nai-review = \"ultra\"\nplan = \"\"\nfix = \"huge\"\n";
         let (set, problems) = read(text);
         assert_eq!(set.of(Stage::Verify, false), "low");
-        assert_eq!(set.of(Stage::AiReview, false), "max");
+        assert_eq!(set.of(Stage::AiReview, false), "ultra");
         assert_eq!(set.of(Stage::Plan, false), "");
         assert_eq!(set.of(Stage::PlanReview, false), "high");
         // Not a level: told, and the default stands.

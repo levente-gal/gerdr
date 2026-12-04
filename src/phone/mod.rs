@@ -34,7 +34,7 @@ use crate::{
     ai_work::AgentKind,
     ai_work::panel::chat_and_screen,
     chat::{
-        drive::{Act, Done, Driver, Facts, Menu as OwnMenu, Refusal},
+        drive::{Act, Done, Driver, Facts, Refusal},
         live::Running,
         mode, model,
         screen::{self, Screen, ScreenFacts},
@@ -498,9 +498,6 @@ fn act(target: &str, body: &[u8], host: &str, from: &str) -> Reply {
             if !effort.is_empty() {
                 return agent_effort(&project, &slug, &pane, &effort);
             }
-            if !text("effort_menu").is_empty() {
-                return agent_effort_menu(&project, &slug, &pane);
-            }
             if !text("compact").is_empty() {
                 return agent_compact(&project, &slug, &pane);
             }
@@ -869,14 +866,6 @@ fn agent_take_back(project: &str, slug: &str, pane: &str) -> Reply {
         Ok(answer) => Reply::json(&json!({ "said": [], "text": answer["text"] })),
         Err(why) => Reply::error(502, &format!("Couldn't take it back: {why}")),
     }
-}
-
-/// Open the effort menu of the agent in `pane`, for one with a menu of its
-/// own: its line typed, and where that is its model menu (Codex), Enter on
-/// the model it is on once the menu shows.
-fn agent_effort_menu(project: &str, slug: &str, pane: &str) -> Reply {
-    let act = Act::Open(OwnMenu::Effort);
-    agent_act(project, slug, pane, act, "Couldn't open its efforts")
 }
 
 /// In the model menu of the agent in `pane` (`model_menu`): pick the row
@@ -1558,11 +1547,17 @@ fn pane(project: &str, slug: &str, pane: &str, lines: &str) -> Reply {
     // shows, the model it is on, a button that opens the menu.
     let (picker, on, effort_on) = pane_menu(agent_kind, &facts);
     let menu = agent_kind.is_some_and(|k| integrations::caps(k).model == ModelSwitch::OwnMenu);
-    // Its effort: the levels a typed one offers, or that it has a menu of
-    // its own; and the one it is on, by its transcript or its screen.
+    // Its effort: the levels its model has, for one gerdr can switch (typed
+    // or in its own menu); and the one it is on, by its transcript or its
+    // screen.
     let agent_of_kind = agent_kind.map(integrations::of);
-    let efforts = agent_of_kind.map_or(&[][..], |a| a.efforts());
-    let effort_menu = agent_of_kind.is_some_and(|a| a.effort_line().is_some());
+    let efforts = agent_of_kind
+        .filter(|a| a.effort_switch() != ModelSwitch::None)
+        .map(|a| {
+            let model = on.clone().or_else(|| a.model_now(transcript.as_deref()));
+            a.efforts(model.as_deref())
+        })
+        .unwrap_or_default();
     // Compact, for an agent with a command for it.
     let compact = agent_kind
         .and_then(crate::chat::commands::compact_line)
@@ -1573,6 +1568,7 @@ fn pane(project: &str, slug: &str, pane: &str, lines: &str) -> Reply {
         Some(a) if a.effort_switch().typed() => a.effort_now(transcript.as_deref()),
         _ => effort_on,
     };
+    let effort = effort.map(|e| integrations::effort::named(&e).map_or(e, str::to_owned));
     let with_menu = |mut reply: Value, answer: &Value| {
         reply["chat"] = chat_rows(answer);
         reply["picker"] = picker.clone();
@@ -1581,7 +1577,6 @@ fn pane(project: &str, slug: &str, pane: &str, lines: &str) -> Reply {
             reply["model"] = json!(on);
         }
         reply["efforts"] = json!(efforts);
-        reply["effort_menu"] = json!(effort_menu);
         reply["effort"] = json!(effort);
         reply["compact"] = json!(compact);
         reply["auto_approve"] = json!(auto_approve);
