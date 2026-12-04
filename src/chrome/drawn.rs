@@ -11,6 +11,8 @@ pub struct Drawn {
     /// The repositories panel, and the review laid flat into a tab.
     pub repos: Option<ReposLayout>,
     pub doc: Option<ReposLayout>,
+    /// A file's page, under the review laid flat into its tab.
+    pub file_page: Option<DrawnPage>,
     /// The sidebar, scrolled as the pointer meets it.
     pub sidebar: Option<SidebarLayout>,
     /// The feature tab: the view it showed, its hover left out (its hits

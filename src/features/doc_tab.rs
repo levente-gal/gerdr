@@ -33,14 +33,14 @@ use crate::{
     chat::plan_review,
     chrome::{
         self, DOCK_MIN_WIDTH, DOCK_SHARE_MAX, DOCK_SHARE_MIN, DetailView, DocPageHit, DocPageView,
-        Hint, ModeSwitch, PageCard, Rect, ReposView,
+        ModeSwitch, Rect, ReposView,
     },
+    features::file_page::{self, CardOf, Page, Shows, Spot},
     features::page_search::{self, SEARCH_KEYS, SearchCtx, SearchKey},
     features::stages::doc_review::{self, DocFile, Failed},
     git::repos::review::{self, MadeIn, Review},
     git::worktrees::diff::{ChatPlanOf, DRAFT_OPEN, DocOf, Env, Shown, WorktreeDiff},
     text::doc_page::{self, DocPage},
-    text::markdown::DocBlock,
     ui::scroll::Motion,
     ui::text_field::Edit,
     ui::tooltip::Tooltip,
@@ -160,16 +160,6 @@ pub enum Pane {
     Page,
 }
 
-/// What a page's card is of: a row of the review, or a comment the review
-/// doesn't show (in Split, one written on the page).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum CardOf {
-    Row(usize),
-    Comment(usize),
-    /// The comment being written.
-    Draft,
-}
-
 /// What a file's tab holds beyond any tab's own.
 pub struct ReviewTab {
     pub mode: DocMode,
@@ -178,24 +168,16 @@ pub struct ReviewTab {
     /// Review, where it hides.
     pub page: Option<Rect>,
     pub doc: DocPage,
-    /// The block of the page the review's caret was in last: the page shows
-    /// one it moved to.
-    caret: Option<usize>,
+    /// What the page kept in view last, the caret's block or card: the
+    /// page shows one it moved to.
+    followed: Option<Spot>,
     /// Closed by the user: it goes with its panes (see `Gerdr::prune`).
     pub closing: bool,
     /// The line of the file to show first, once its page is laid out.
     pub goto: Option<f64>,
-    /// Its review's comment cards on the page, as they were last drawn:
-    /// none in Review.
-    cards: Vec<PageCard>,
-    /// How high a card's row is.
-    row_h: i32,
-    /// What each card is of.
-    card_of: Vec<CardOf>,
-    /// What can be done to the caret's block, on it at the right: as the
-    /// review offers on its cursor's lines. None while the review has
-    /// the keys or a comment is being written.
-    chips: Vec<Hint>,
+    /// What its page shows, worked out every frame (`file_page::project`):
+    /// nothing in Review.
+    shows: Page,
     /// The pane with the keys, in Split.
     pub focus: Pane,
     /// The page's search, open: Review's is the review's own.
@@ -209,13 +191,10 @@ impl ReviewTab {
             wd,
             page: None,
             doc: DocPage::default(),
-            caret: None,
+            followed: None,
             closing: false,
             goto: None,
-            cards: Vec::new(),
-            row_h: 0,
-            card_of: Vec::new(),
-            chips: Vec::new(),
+            shows: Page::default(),
             focus: Pane::Review,
             search: None,
         }
@@ -233,46 +212,22 @@ impl ReviewTab {
     /// How high its page is, and where each block is down it, with the
     /// cards' room: none till it is laid out.
     fn spans(&self, rect: Rect) -> Option<(f64, std::rc::Rc<Vec<(i32, i32)>>)> {
-        chrome::doc_page_spans(&self.doc.blocks, rect, &self.cards, self.row_h)
+        let shows = &self.shows;
+        chrome::doc_page_spans(&self.doc.blocks, rect, &shows.cards, shows.row_h)
     }
 
-    /// The diff rows Up and Down go between on its page, first and last:
-    /// each block's lines, each line of a code block or table on its own,
-    /// and each comment's heading.
+    /// How it shows its file now.
+    fn shows(&self) -> Shows {
+        Shows {
+            mode: self.mode,
+            on_page: self.on_page(),
+            only_read: self.wd.doc().is_some_and(DocOf::only_read),
+        }
+    }
+
+    /// The diff rows Up and Down go between on its page.
     fn page_stops(&self) -> Vec<(usize, usize)> {
-        let diff = &self.wd.diff;
-        let blocks = &self.doc.blocks;
-        let lines = (self.doc.lines.iter().enumerate()).flat_map(|(b, &(first, last))| {
-            let each = matches!(
-                blocks.get(b),
-                Some(DocBlock::Code { .. } | DocBlock::Table { .. })
-            );
-            // Not a code block's fences, nor a table's rule under its head.
-            let skip = |n: usize| block_row(blocks.get(b), (first, last), n).is_none();
-            match each {
-                true => (first..=last)
-                    .filter(|&n| !skip(n))
-                    .map(|n| (n, n))
-                    .collect(),
-                false => vec![(first, last)],
-            }
-        });
-        let mut stops: Vec<(usize, usize)> = lines
-            .filter_map(|(first, last)| {
-                let a = diff.row_of_line(first)?;
-                // Its last line that is a row, else its first.
-                let b = (first..=last).rev().find_map(|n| diff.row_of_line(n));
-                Some((a, b.unwrap_or(a).max(a)))
-            })
-            // In Split the review shows its own comments, not the page.
-            .chain(match self.mode {
-                DocMode::Preview => diff.comment_heads().into_iter().map(|r| (r, r)).collect(),
-                _ => Vec::new(),
-            })
-            .collect();
-        stops.sort_unstable();
-        stops.dedup();
-        stops
+        file_page::stops(&self.wd.diff, &self.doc, self.mode)
     }
 }
 
@@ -347,65 +302,6 @@ pub fn mode_switch(file: DocFile, mode: DocMode, wide: bool) -> Option<ModeSwitc
         labels: shown.iter().map(|m| m.label().to_owned()).collect(),
         on: shown.iter().position(|m| *m == mode).unwrap_or(0),
     })
-}
-
-/// The block of `tab`'s page its review's caret is in, and those with
-/// comments with what they say, by their index among its blocks.
-fn page_marks(tab: &ReviewTab) -> (Option<usize>, Vec<(usize, String)>) {
-    let lines = &tab.doc.lines;
-    let caret = (tab.wd.diff.cursor_line()).and_then(|line| doc_page::pick_block(lines, line));
-    // In Split, the page's dots are for the review's own comments: its
-    // cards show its.
-    let side = (tab.mode == DocMode::Split).then_some(MadeIn::Source);
-    // In Preview, its cards show the comments: only drafts get a dot.
-    let comments = match (tab.wd.doc().is_some_and(DocOf::only_read), tab.mode) {
-        (true, _) => Vec::new(),
-        (false, DocMode::Preview) => tab.wd.diff.draft_lines(),
-        (false, _) => tab.wd.diff.comment_lines(side),
-    };
-    let mut said: Vec<(usize, String)> = Vec::new();
-    for (line, text) in comments {
-        let Some(b) = doc_page::pick_block(lines, line) else {
-            continue;
-        };
-        match said.iter_mut().find(|(at, _)| *at == b) {
-            Some((_, all)) => {
-                all.push_str("\n\n");
-                all.push_str(&text);
-            }
-            None => said.push((b, text)),
-        }
-    }
-    (caret, said)
-}
-
-/// The row of block `caret` of `tab`'s page its caret is on: a code
-/// block's line or a table's row; none, all of it.
-fn caret_row(tab: &ReviewTab, caret: Option<usize>) -> Option<usize> {
-    let b = caret?;
-    let &(first, last) = tab.doc.lines.get(b)?;
-    let line = tab.wd.diff.cursor_line()?.clamp(first, last);
-    block_row(tab.doc.blocks.get(b), (first, last), line)
-}
-
-/// Which row source line `n` of `block`, on lines `first` to `last`, is
-/// painted as: a code block's line, a table's row. `None` for a code
-/// block's fence, a table's rule, and other blocks' lines.
-fn block_row(block: Option<&DocBlock>, (first, last): (usize, usize), n: usize) -> Option<usize> {
-    match block? {
-        DocBlock::Code { lines, .. } => {
-            // Fenced: more lines in the file than the code has.
-            let fenced = usize::from(last + 1 - first > lines.len());
-            let i = n.checked_sub(first + fenced)?;
-            (i < lines.len()).then_some(i)
-        }
-        DocBlock::Table { .. } => match n - first {
-            0 => Some(0),
-            1 => None,
-            k => Some(k - 1),
-        },
-        _ => None,
-    }
 }
 
 impl Gerdr {
@@ -524,12 +420,9 @@ impl Gerdr {
         let row_h = chrome::repos_detail_line(self.settings.density);
         let review = self.review_tab_mut()?;
         review.wd.workspace = workspace;
-        review.wd.diff.made_in = match review.on_page() {
-            true => MadeIn::Preview,
-            false => MadeIn::Source,
-        };
-        // In Split each pane shows the comments written in it.
-        let hidden = (review.mode == DocMode::Split).then_some(MadeIn::Preview);
+        let shows = review.shows();
+        let (made_in, hidden) = file_page::sides(shows);
+        review.wd.diff.made_in = made_in;
         // Its lines wrap at the width it shows in, as the gap is dragged too.
         review.wd.with_diff(env, |diff, ctx| {
             diff.set_hidden(hidden, ctx);
@@ -543,73 +436,10 @@ impl Gerdr {
         let text = doc.text.as_deref().ok_or("The file can't be read");
         let dir = doc.path.parent().map(Path::to_path_buf);
         review.doc.set_text(text, dir.as_deref());
-        // In Split, those written on the page; the review shows its own.
-        // The row in each card the button dropping those on lines gone
-        // goes on, if on one.
-        let drop = review.wd.diff.outdated_button();
-        let cards: Vec<(Option<usize>, CardOf, _, Option<usize>)> = match review.mode {
-            DocMode::Preview => (review.wd.with_diff(env, |diff, ctx| diff.page_cards(ctx)))
-                .into_iter()
-                .map(|(line, row, rows)| {
-                    let at = drop.as_ref().map(|(at, _)| *at);
-                    let at = at.filter(|at| (row..row + rows.len()).contains(at));
-                    (line, CardOf::Row(row), rows, at.map(|at| at - row))
-                })
-                .collect(),
-            DocMode::Split => (review.wd)
-                .with_diff(env, |diff, ctx| diff.hidden_cards(MadeIn::Preview, ctx))
-                .into_iter()
-                .map(|(line, c, rows, heads)| {
-                    let of = c.map_or(CardOf::Draft, CardOf::Comment);
-                    (line, of, rows, heads.then_some(0))
-                })
-                .collect(),
-            DocMode::Review => Vec::new(),
-        };
-        let lines = review.doc.lines.clone();
-        let hint = review.wd.diff.drop_hint();
-        let permits = review.wd.permits();
-        let diff = &review.wd.diff;
-        review.card_of = cards.iter().map(|(_, of, _, _)| *of).collect();
-        review.cards = (cards.into_iter())
-            .map(|(line, of, rows, at)| {
-                // The review's buttons on the same rows; on the comment being
-                // written in a card the review doesn't show (Split), its own,
-                // under it.
-                let mut buttons: Vec<(usize, Hint)> = match of {
-                    CardOf::Row(r) => diff.card_buttons(r..r + rows.len(), &permits),
-                    _ if rows
-                        .iter()
-                        .any(|(r, _)| matches!(r, chrome::DetailRow::Editor { .. })) =>
-                    {
-                        let last = rows.len().saturating_sub(1);
-                        diff.editor_buttons()
-                            .into_iter()
-                            .map(|h| (last, h))
-                            .collect()
-                    }
-                    _ => Vec::new(),
-                };
-                buttons.extend(at.map(|at| (at, hint.clone())));
-                PageCard {
-                    block: line.and_then(|line| doc_page::pick_block(&lines, line)),
-                    rows,
-                    buttons,
-                }
-            })
-            .collect();
-        review.row_h = row_h;
-        // Putting lines back only makes sense on the source.
-        review.chips = match review.on_page() && review.wd.diff.editing.is_none() {
-            true => (review
-                .wd
-                .diff
-                .cursor_buttons(&review.wd.permits())
-                .into_iter())
-            .filter(|h| h.button != chrome::ReposButton::Restore)
-            .collect(),
-            false => Vec::new(),
-        };
+        let ReviewTab { wd, doc, .. } = review;
+        review.shows = wd.with_diff(env, |diff, ctx| {
+            file_page::project(diff, doc, shows, ctx, row_h)
+        });
         self.sync_doc_scroll(env);
         Some(view)
     }
@@ -965,22 +795,29 @@ impl Gerdr {
         (on_page.and_then(|panel| panel.review_rect)).unwrap_or_else(|| self.content_rect())
     }
 
+    /// The shown file's page as the last frame drew it: what presses, the
+    /// pointer and drags on it answer from (ADR 0007).
+    pub(crate) fn file_page_drawn(&self) -> Option<&chrome::DrawnPage> {
+        self.review_tab()?;
+        self.chrome.drawn().file_page.as_ref()
+    }
+
     /// The shown file's tab's page, as the chrome paints it: none in
     /// Review, where it hides.
     pub(crate) fn doc_page_view(&self) -> Option<DocPageView> {
         let tab = self.review_tab()?;
-        let (caret, said) = page_marks(tab);
+        let shows = &tab.shows;
         Some(DocPageView {
             rect: tab.page?,
             blocks: tab.doc.blocks.clone(),
             was: tab.doc.was.clone(),
             top: tab.doc.top(),
-            caret,
-            caret_row: caret_row(tab, caret),
-            said: said.into_iter().map(|(b, _)| b).collect(),
-            cards: tab.cards.clone(),
-            chips: tab.chips.clone(),
-            row_h: tab.row_h,
+            caret: shows.caret,
+            caret_row: shows.caret_row,
+            said: shows.said.iter().map(|(b, _)| *b).collect(),
+            cards: shows.cards.clone(),
+            chips: shows.chips.clone(),
+            row_h: shows.row_h,
             focused: tab.mode == DocMode::Split && tab.focus == Pane::Page,
             find: (tab.search.as_ref()).map(|s| (s.needle(), s.whole, s.at)),
         })
@@ -997,7 +834,7 @@ impl Gerdr {
         };
         let Some(rect) = tab.page else {
             tab.doc.stood = None;
-            tab.caret = None;
+            tab.followed = None;
             return;
         };
         // Not laid out yet, they stand together once it is.
@@ -1037,27 +874,18 @@ impl Gerdr {
             (_, None) => (page_line(&tab.doc), 1.0),
         };
         tab.doc.stood = Some((page, review));
-        // On a card, the caret is the card's: past the blocks.
-        let card = match tab.mode {
-            DocMode::Preview => (tab.wd.diff.cursor_row())
-                .and_then(|row| {
-                    (tab.card_of.iter()).rposition(|of| matches!(of, CardOf::Row(r) if *r <= row))
-                })
-                .filter(|_| page_marks(tab).0.is_none()),
-            // The comment being written, written on the page.
-            _ => tab.card_of.iter().position(|of| *of == CardOf::Draft),
-        };
-        let caret = match card {
-            Some(k) => Some(spans.len() + k),
-            None => page_marks(tab).0,
-        };
-        if std::mem::replace(&mut tab.caret, caret) == caret {
+        let follow = tab.shows.follow;
+        if std::mem::replace(&mut tab.followed, follow) == follow {
             return;
         }
-        let span = match card {
-            Some(k) => chrome::doc_card_spans(&tab.doc.blocks, rect, &tab.cards, tab.row_h)
-                .and_then(|cards| cards.get(k).copied()),
-            None => caret.and_then(|c| spans.get(c).copied()),
+        let shows = &tab.shows;
+        let span = match follow {
+            Some(Spot::Card(k)) => {
+                chrome::doc_card_spans(&tab.doc.blocks, rect, &shows.cards, shows.row_h)
+                    .and_then(|cards| cards.get(k).copied())
+            }
+            Some(Spot::Block(b)) => spans.get(b).copied(),
+            None => None,
         };
         let Some((top, bottom)) = span else {
             return;
@@ -1288,7 +1116,7 @@ impl Gerdr {
         let b = doc_page::bounds(h, f64::from(rect.size.h));
         let (y, top) = (found[i].1, tab.doc.scroll.pos());
         let page = f64::from(rect.size.h);
-        if y < top || y > top + page - 2.0 * f64::from(tab.row_h) {
+        if y < top || y > top + page - 2.0 * f64::from(tab.shows.row_h) {
             let to = (y - page / 3.0).clamp(0.0, b.max);
             tab.doc.scroll.glide_to(to, Instant::now(), b);
         }
@@ -1353,13 +1181,15 @@ impl Gerdr {
         if self.review_tab().is_some_and(|t| t.wd.sheet(env).is_some()) {
             return false;
         }
-        let Some(view) = self.doc_page_view() else {
+        let Some(drawn) = self.file_page_drawn() else {
             return false;
         };
+        let view = &drawn.view;
         if !view.rect.to_f64().contains(pos) {
             return false;
         }
-        let Some(hit) = chrome::doc_page_hit(&view, pos) else {
+        let rect = view.rect;
+        let Some(hit) = chrome::doc_page_hit(drawn, pos) else {
             return true;
         };
         // A click off the comment being written keeps it, as in the review;
@@ -1405,7 +1235,7 @@ impl Gerdr {
                     return true;
                 }
                 if tab.wd.diff.editing.is_none() {
-                    match tab.card_of.get(k) {
+                    match tab.shows.card_of.get(k) {
                         Some(&CardOf::Row(row)) => {
                             tab.wd
                                 .with_diff(env, |diff, ctx| diff.click_card(row + i, ctx));
@@ -1446,7 +1276,6 @@ impl Gerdr {
             }
         };
         let env = self.doc_env(self.review_tab().map_or(DocMode::Review, |t| t.mode));
-        let rect = view.rect;
         let Some(tab) = self.review_tab_mut() else {
             return true;
         };
@@ -1480,7 +1309,7 @@ impl Gerdr {
         });
         let page = doc_page::y_line(&lines, &spans, tab.doc.top());
         tab.doc.stood = top.map(|top| (page, top));
-        tab.caret = page_marks(tab).0;
+        tab.followed = file_page::caret(&tab.wd.diff, &tab.doc).map(Spot::Block);
         true
     }
 
@@ -1488,10 +1317,10 @@ impl Gerdr {
     /// to `pos`: its selection reaches the char there. False with it
     /// drawn on no card of the page (in Split, in the review).
     pub(crate) fn doc_page_drag(&mut self, pos: Point<f64, Logical>) -> bool {
-        let Some(view) = self.doc_page_view() else {
+        let Some(drawn) = self.file_page_drawn() else {
             return false;
         };
-        let Some((w, col)) = chrome::doc_page_editor_char(&view, pos) else {
+        let Some((w, col)) = chrome::doc_page_editor_char(drawn, pos) else {
             return false;
         };
         let env = self.doc_env(self.review_tab().map_or(DocMode::Review, |t| t.mode));
@@ -1516,18 +1345,19 @@ impl Gerdr {
     /// What the pointer at `pos` over the shown file's page offers: a dot's
     /// comments. `None` when it isn't on the page.
     pub(crate) fn doc_page_hover(&mut self, pos: Point<f64, Logical>) -> Option<Option<Tooltip>> {
-        let view = self.doc_page_view()?;
-        if !view.rect.to_f64().contains(pos) {
+        let drawn = self.file_page_drawn()?;
+        if !drawn.view.rect.to_f64().contains(pos) {
             return None;
         }
+        let hit = chrome::doc_page_hit(drawn, pos);
         if let Some(tab) = self.review_tab_mut() {
             tab.wd.hover = None;
         }
-        let Some(DocPageHit::Said(b)) = chrome::doc_page_hit(&view, pos) else {
+        let Some(DocPageHit::Said(b)) = hit else {
             return Some(None);
         };
-        let said = page_marks(self.review_tab()?).1;
-        let text = said.into_iter().find(|(at, _)| *at == b)?.1;
+        let said = &self.review_tab()?.shows.said;
+        let text = said.iter().find(|(at, _)| *at == b)?.1.clone();
         let at = Rect::new(pos.to_i32_round(), (1, 1).into());
         Some(Some(Tooltip::new(&text, at)))
     }
@@ -1540,7 +1370,7 @@ impl Gerdr {
         if self.review_tab().is_none_or(|t| t.wd.sheet(env).is_some()) {
             return false;
         }
-        let hit = self.doc_page_view().and_then(|view| chrome::doc_page_hit(&view, pos));
+        let hit = (self.file_page_drawn()).and_then(|drawn| chrome::doc_page_hit(drawn, pos));
         !matches!(hit, None | Some(DocPageHit::Block(..)))
     }
 }
@@ -1631,40 +1461,6 @@ impl crate::overlay::Popup for DocPopup {
 mod tests {
     use super::*;
     use crate::feature::Stage;
-
-    #[test]
-    fn a_code_blocks_fences_and_a_tables_rule_are_no_rows() {
-        let code = |n: usize| DocBlock::Code {
-            lang: None,
-            lines: (0..n).map(|i| i.to_string()).collect(),
-            syntax: Vec::new(),
-        };
-        // Fenced on lines 10 and 14: code on 11 to 13.
-        let fenced = code(3);
-        let rows: Vec<_> = (10..=14)
-            .map(|n| block_row(Some(&fenced), (10, 14), n))
-            .collect();
-        assert_eq!(rows, [None, Some(0), Some(1), Some(2), None]);
-        // Not closed at the file's end: only its opening fence.
-        let rows: Vec<_> = (10..=13)
-            .map(|n| block_row(Some(&fenced), (10, 13), n))
-            .collect();
-        assert_eq!(rows, [None, Some(0), Some(1), Some(2)]);
-        // Indented: every line is code.
-        let rows: Vec<_> = (10..=11)
-            .map(|n| block_row(Some(&code(2)), (10, 11), n))
-            .collect();
-        assert_eq!(rows, [Some(0), Some(1)]);
-        let table = DocBlock::Table {
-            align: Vec::new(),
-            rows: Vec::new(),
-        };
-        let rows: Vec<_> = (18..=21)
-            .map(|n| block_row(Some(&table), (18, 21), n))
-            .collect();
-        assert_eq!(rows, [Some(0), None, Some(1), Some(2)]);
-        assert_eq!(block_row(Some(&DocBlock::Rule), (1, 1), 1), None);
-    }
 
     fn mods(ctrl: bool, shift: bool) -> ModifiersState {
         ModifiersState {

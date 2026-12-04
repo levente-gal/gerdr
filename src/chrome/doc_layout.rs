@@ -723,6 +723,7 @@ pub(super) fn laid_out(blocks: &Arc<Vec<DocBlock>>, w: i32) -> (Rc<Vec<(Rect, Do
 }
 
 /// A file laid out (see `laid_out`).
+#[derive(Clone)]
 pub(super) struct Laid {
     pub(super) pieces: Rc<Vec<(Rect, DocPiece)>>,
     pub h: i32,

@@ -115,6 +115,7 @@ impl PartialEq for DocPageView {
 /// How far the page's cards move what is laid out below them: from each
 /// place down the column as laid out with no cards, by how much, and
 /// where each card goes.
+#[derive(Clone)]
 struct Room {
     /// `(from, by)`, `from` going down.
     moved: Vec<(i32, i32)>,
@@ -187,6 +188,7 @@ pub enum DocPageHit {
 /// A file's page `view` laid out: its column's left and width in output
 /// coordinates, and the blocks laid out for it: `Err` with what is shown
 /// till they are (`doc_layout::laid_later`).
+#[derive(Clone)]
 struct PageLaid {
     x: i32,
     laid: Result<doc_layout::Laid, doc_layout::Laid>,
@@ -315,11 +317,10 @@ fn editor_at(card: &PageCard, i: usize, col_x: i32, x: f64) -> Option<(usize, us
 /// Where a press on the comment being written on `view`, held, is at
 /// `pos`: the row of it nearest (above its rows the first, below the
 /// last) and the char at `pos.x` there; none with it on no card.
-pub fn doc_page_editor_char(
-    view: &DocPageView,
-    pos: Point<f64, Logical>,
-) -> Option<(usize, usize)> {
-    let PageLaid { x, room, .. } = laid(view);
+pub fn doc_page_editor_char(page: &DrawnPage, pos: Point<f64, Logical>) -> Option<(usize, usize)> {
+    let view = &page.view;
+    let PageLaid { x, room, .. } = &page.laid;
+    let x = *x;
     let y = page_y(view, pos.y);
     let (k, card) = (view.cards.iter().enumerate()).find(|(_, c)| {
         c.rows
@@ -344,17 +345,64 @@ pub fn doc_column_w(w: i32) -> i32 {
 }
 
 fn laid(view: &DocPageView) -> PageLaid {
-    let r = view.rect;
+    lay(
+        view.rect,
+        &view.blocks,
+        view.was.as_ref(),
+        &view.cards,
+        view.row_h,
+    )
+}
+
+/// `blocks` laid out on a page `rect` with `cards`, their rows `row_h`
+/// high; `was` shown till they are.
+fn lay(
+    r: Rect,
+    blocks: &Arc<Vec<DocBlock>>,
+    was: Option<&Arc<Vec<DocBlock>>>,
+    cards: &[PageCard],
+    row_h: i32,
+) -> PageLaid {
     let w = doc_column_w(r.size.w);
-    let laid = doc_layout::laid_later(&view.blocks, view.was.as_ref(), w);
+    let laid = doc_layout::laid_later(blocks, was, w);
     let room = match &laid {
-        Ok(laid) => Room::of(&view.cards, view.row_h, &laid.spans),
+        Ok(laid) => Room::of(cards, row_h, &laid.spans),
         Err(_) => Room::of(&[], 0, &[]),
     };
     PageLaid {
         x: r.loc.x + (r.size.w - w) / 2,
         laid,
         room,
+    }
+}
+
+/// A file's page as the last frame drew it, laid out: what a press, the
+/// pointer over it, or a drag on it answer from (ADR 0007).
+#[derive(Clone)]
+pub struct DrawnPage {
+    pub view: DocPageView,
+    laid: PageLaid,
+}
+
+impl DrawnPage {
+    pub fn of(view: DocPageView) -> DrawnPage {
+        let laid = laid(&view);
+        DrawnPage { view, laid }
+    }
+}
+
+// What it was laid out from says what it is: its layout is too much to print.
+impl PartialEq for DrawnPage {
+    fn eq(&self, other: &Self) -> bool {
+        self.view == other.view
+    }
+}
+
+impl std::fmt::Debug for DrawnPage {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("DrawnPage")
+            .field("view", &self.view)
+            .finish_non_exhaustive()
     }
 }
 
@@ -367,21 +415,7 @@ pub fn doc_page_spans(
     cards: &[PageCard],
     row_h: i32,
 ) -> Option<(f64, doc_layout::BlockSpans)> {
-    let view = DocPageView {
-        rect,
-        blocks: blocks.clone(),
-        was: None,
-        top: 0.0,
-        caret: None,
-        caret_row: None,
-        said: Vec::new(),
-        cards: cards.to_vec(),
-        chips: Vec::new(),
-        find: None,
-        row_h,
-        focused: false,
-    };
-    let PageLaid { laid, room, .. } = laid(&view);
+    let PageLaid { laid, room, .. } = lay(rect, blocks, None, cards, row_h);
     let laid = laid.ok()?;
     let h = laid.h + room.total + 2 * PAGE_PAD;
     Some((f64::from(h), room.spans(&laid.spans)))
@@ -395,21 +429,7 @@ pub fn doc_card_spans(
     cards: &[PageCard],
     row_h: i32,
 ) -> Option<Vec<(i32, i32)>> {
-    let view = DocPageView {
-        rect,
-        blocks: blocks.clone(),
-        was: None,
-        top: 0.0,
-        caret: None,
-        caret_row: None,
-        said: Vec::new(),
-        cards: cards.to_vec(),
-        chips: Vec::new(),
-        find: None,
-        row_h,
-        focused: false,
-    };
-    let PageLaid { laid, room, .. } = laid(&view);
+    let PageLaid { laid, room, .. } = lay(rect, blocks, None, cards, row_h);
     laid.ok()?;
     let spans = (room.tops.iter().zip(cards))
         .map(|(&top, card)| (top, top + card.rows.len() as i32 * row_h))
@@ -423,17 +443,19 @@ fn page_y(view: &DocPageView, y: f64) -> f64 {
 }
 
 /// What is at `pos` on `view`.
-pub fn doc_page_hit(view: &DocPageView, pos: Point<f64, Logical>) -> Option<DocPageHit> {
+pub fn doc_page_hit(page: &DrawnPage, pos: Point<f64, Logical>) -> Option<DocPageHit> {
+    let view = &page.view;
     if !view.rect.to_f64().contains(pos) {
         return None;
     }
-    let PageLaid { x, laid, room } = laid(view);
+    let PageLaid { x, laid, room } = &page.laid;
+    let x = *x;
     // What shows till the file is laid out is another's: nothing to press.
-    let laid = laid.ok()?;
+    let laid = laid.as_ref().ok()?;
     let y = page_y(view, pos.y);
     let at = Point::from(((pos.x - f64::from(x)) as i32, y.floor() as i32));
     let chip =
-        (view.chips.iter().zip(chip_spots(view, x, &laid, &room))).find(|(_, r)| r.contains(at));
+        (view.chips.iter().zip(chip_spots(view, x, laid, room))).find(|(_, r)| r.contains(at));
     if let Some((hint, _)) = chip {
         return Some(DocPageHit::Button(hint.button));
     }
@@ -635,18 +657,26 @@ mod tests {
         let x = 100.0 + 32.0;
         let y = |b: usize, off: i32| f64::from(50 + PAGE_PAD + spans[b].0 + off);
         assert!(matches!(
-            doc_page_hit(&v, Point::from((x + 4.0, y(0, 2)))),
+            doc_page_hit(&DrawnPage::of(v.clone()), Point::from((x + 4.0, y(0, 2)))),
             Some(DocPageHit::Block(0, _))
         ));
         assert_eq!(
-            doc_page_hit(&v, Point::from((x - 20.0, y(1, 2)))),
+            doc_page_hit(&DrawnPage::of(v.clone()), Point::from((x - 20.0, y(1, 2)))),
             Some(DocPageHit::Said(1))
         );
         let link = (1..400)
-            .map(|dx| doc_page_hit(&v, Point::from((x + f64::from(dx), y(1, 4)))))
+            .map(|dx| {
+                doc_page_hit(
+                    &DrawnPage::of(v.clone()),
+                    Point::from((x + f64::from(dx), y(1, 4))),
+                )
+            })
             .find(|hit| matches!(hit, Some(DocPageHit::Link(_))));
         assert_eq!(link, Some(Some(DocPageHit::Link("https://x.y".into()))));
-        assert_eq!(doc_page_hit(&v, Point::from((10.0, 10.0))), None);
+        assert_eq!(
+            doc_page_hit(&DrawnPage::of(v.clone()), Point::from((10.0, 10.0))),
+            None
+        );
     }
 
     #[test]
@@ -654,7 +684,10 @@ mod tests {
         let mut v = view("one\n\ntwo\n");
         let (_, spans) = doc_page_spans(&v.blocks, v.rect, &v.cards, v.row_h).unwrap();
         v.top = f64::from(spans[1].0);
-        let hit = doc_page_hit(&v, Point::from((300.0, f64::from(50 + PAGE_PAD + 2))));
+        let hit = doc_page_hit(
+            &DrawnPage::of(v.clone()),
+            Point::from((300.0, f64::from(50 + PAGE_PAD + 2))),
+        );
         assert!(matches!(hit, Some(DocPageHit::Block(1, _))));
     }
 
@@ -681,12 +714,12 @@ mod tests {
         );
         let y = f64::from(50 + PAGE_PAD + cards[0].0 + 2);
         assert_eq!(
-            doc_page_hit(&v, Point::from((300.0, y))),
+            doc_page_hit(&DrawnPage::of(v.clone()), Point::from((300.0, y))),
             Some(DocPageHit::Card(0, 0, None))
         );
         let y = f64::from(50 + PAGE_PAD + moved[1].0 + 2);
         assert!(matches!(
-            doc_page_hit(&v, Point::from((300.0, y))),
+            doc_page_hit(&DrawnPage::of(v.clone()), Point::from((300.0, y))),
             Some(DocPageHit::Block(1, _))
         ));
     }
@@ -713,7 +746,7 @@ mod tests {
         let chip = super::super::repos::page_card_chips(&head, row, &[hint])[0];
         let on = |px: i32, py: i32| {
             let pos = Point::from((f64::from(x + px), f64::from(50 + PAGE_PAD + py)));
-            doc_page_hit(&v, pos)
+            doc_page_hit(&DrawnPage::of(v.clone()), pos)
         };
         let (cx, cy) = (chip.loc.x + chip.size.w / 2, chip.loc.y + chip.size.h / 2);
         assert_eq!(
@@ -750,18 +783,18 @@ mod tests {
             Point::from((f64::from(x + c.0), f64::from(50 + PAGE_PAD + c.1)))
         };
         assert_eq!(
-            doc_page_hit(&v, at(spots[0])),
+            doc_page_hit(&DrawnPage::of(v.clone()), at(spots[0])),
             Some(DocPageHit::Button(ReposButton::Comment))
         );
         assert_eq!(
-            doc_page_hit(&v, at(spots[1])),
+            doc_page_hit(&DrawnPage::of(v.clone()), at(spots[1])),
             Some(DocPageHit::Button(ReposButton::CopyLines))
         );
         // Inside the page, wide or narrow.
         assert!(x + spots[1].loc.x + spots[1].size.w <= v.rect.loc.x + v.rect.size.w);
         v.chips.clear();
         assert!(matches!(
-            doc_page_hit(&v, at(spots[0])),
+            doc_page_hit(&DrawnPage::of(v.clone()), at(spots[0])),
             Some(DocPageHit::Block(1, _)) | None
         ));
     }
@@ -793,26 +826,29 @@ mod tests {
         let y = |i: i32| f64::from(50 + PAGE_PAD + room.tops[0] + i * v.row_h + 2);
         let far = f64::from(x + 400);
         // Its second row, past its text: the end.
-        let hit = doc_page_hit(&v, Point::from((far, y(2))));
+        let hit = doc_page_hit(&DrawnPage::of(v.clone()), Point::from((far, y(2))));
         let Some(DocPageHit::Card(0, 2, Some((1, col)))) = hit else {
             panic!("{hit:?}");
         };
         assert!(col >= 6);
         // Its start, on the first.
-        let hit = doc_page_hit(&v, Point::from((f64::from(x), y(1))));
+        let hit = doc_page_hit(&DrawnPage::of(v.clone()), Point::from((f64::from(x), y(1))));
         assert_eq!(hit, Some(DocPageHit::Card(0, 1, Some((0, 0)))));
         // Off its rows, on its card: no char.
         assert_eq!(
-            doc_page_hit(&v, Point::from((far, y(0)))),
+            doc_page_hit(&DrawnPage::of(v.clone()), Point::from((far, y(0)))),
             Some(DocPageHit::Card(0, 0, None))
         );
         // Held below it, the last row; above it, the first.
         assert_eq!(
-            doc_page_editor_char(&v, Point::from((f64::from(x), y(9)))),
+            doc_page_editor_char(&DrawnPage::of(v.clone()), Point::from((f64::from(x), y(9)))),
             Some((1, 0))
         );
         assert_eq!(
-            doc_page_editor_char(&v, Point::from((f64::from(x), y(-3)))),
+            doc_page_editor_char(
+                &DrawnPage::of(v.clone()),
+                Point::from((f64::from(x), y(-3)))
+            ),
             Some((0, 0))
         );
     }

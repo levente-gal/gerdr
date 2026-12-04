@@ -51,6 +51,7 @@
 //! squash merged makes it done.
 
 pub(crate) mod doc_tab;
+pub(crate) mod file_page;
 pub(crate) mod gerdr_graph;
 pub(crate) mod page_search;
 pub(crate) mod page_text;
