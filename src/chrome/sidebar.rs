@@ -422,7 +422,7 @@ pub struct AgentView {
     /// Stopped where it was until resumed (see `agent_pause`): its status
     /// is herdr's from before.
     pub paused: bool,
-    /// A stage agent whose turn is the user's, as its feature's card says:
+    /// A stage or retro agent whose turn is the user's, as its card says:
     /// shown as blocked, but nothing was asked (see `stage_turn_at`).
     pub turn: bool,
 }
@@ -667,7 +667,7 @@ impl AgentView {
         Rectangle::new((x, y).into(), (w, card_line_px()).into())
     }
 
-    /// What its status means, said in full: a stage agent's turn says so
+    /// What its status means, said in full: a stage or retro agent's turn says so
     /// in place of "blocked".
     pub fn meaning(&self) -> &'static str {
         if self.turn && self.status == AgentStatus::Blocked {
@@ -732,8 +732,9 @@ pub fn status_label(status: AgentStatus) -> &'static str {
     }
 }
 
-/// What a stage agent waiting on the user means, said in full for a tooltip.
-pub const YOUR_TURN: &str = "Your turn, its stage waits on you";
+/// What a stage or retro agent waiting on the user means, said in full for
+/// a tooltip.
+pub const YOUR_TURN: &str = "Your turn, its work waits on you";
 
 /// What `status` means, said in full for a tooltip.
 pub fn status_meaning(status: AgentStatus) -> &'static str {
