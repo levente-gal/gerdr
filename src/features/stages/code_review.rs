@@ -1920,7 +1920,7 @@ impl Gerdr {
             // With no diff open its file is what counts them.
             self.probe_feature(project, slug);
         }
-        self.show_success("Comment added, to go to Build when you plan fixes".into());
+        self.show_success("Comment added, to go to Build when you make or plan fixes".into());
     }
 
     /// The findings of `project`'s `slug` changed: the open code review, if

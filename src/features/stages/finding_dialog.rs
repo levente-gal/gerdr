@@ -604,7 +604,7 @@ impl Gerdr {
             .and_then(crate::feature::Feature::current);
         let about = match stage {
             Some(Stage::PlanReview) => return self.ask_add_suggestion(project, slug),
-            Some(Stage::CodeReview) => "It goes to the Build agent when you plan fixes",
+            Some(Stage::CodeReview) => "It goes to the Build agent when you make or plan fixes",
             Some(Stage::ManualTest) => {
                 "It goes to the Build agent with the failures, and stays open until you mark it done"
             }
