@@ -3205,8 +3205,14 @@ fn the_stage_at_warns_of_missing_skills_with_a_button_to_install_them() {
 /// A done feature's Ship page offers its retro, then its review once it is
 /// written, then only opens it once it became a feature or issues; none
 /// while open, or with its project's `retro` off.
+/// How far `f`'s retro, written as `text`, is filed.
+fn progress(f: &Feature, text: Option<&str>) -> crate::feature::filing::Progress {
+    f.retro_filing().progress(&f.retro_origin(), text)
+}
+
 #[test]
 fn a_done_feature_offers_its_retro_then_its_review() {
+    use crate::feature::filing::Progress;
     let mut f = feature("s", vec![repo("api", true)], 0);
     f.status = Status::Done;
     let labels = |f: &Feature, ctx: RowCtx| {
@@ -3246,7 +3252,7 @@ fn a_done_feature_offers_its_retro_then_its_review() {
     // Approved, it is only opened again, its tab closed.
     assert_eq!(labels(&f, written), ["Open retro"]);
     assert!(labels(&f, ctx).is_empty());
-    assert!(crate::features::retro::locked(Some(&f)).is_some());
+    assert_ne!(progress(&f, None), Progress::Open);
     assert_eq!(
         crate::features::retro::state(Some(&f)),
         "made into feature retro-s"
@@ -3255,7 +3261,7 @@ fn a_done_feature_offers_its_retro_then_its_review() {
     // Filed for the team, it is done with too.
     f.retro_filed = vec!["#20".into(), "#21".into()];
     assert_eq!(labels(&f, written), ["Open retro"]);
-    assert!(crate::features::retro::locked(Some(&f)).is_some());
+    assert_ne!(progress(&f, None), Progress::Open);
     assert_eq!(
         crate::features::retro::state(Some(&f)),
         "filed as issues #20, #21"
@@ -3269,22 +3275,21 @@ fn a_done_feature_offers_its_retro_then_its_review() {
         )
     };
     let (two, three) = (one(1) + &one(2), one(1) + &one(2) + &one(3));
-    use crate::features::retro::{ALL_MADE, MADE, locked_as};
-    assert_eq!(locked_as(Some(&f), Some(&two), false), Some(ALL_MADE));
-    assert_eq!(locked_as(Some(&f), Some(&three), false), Some(MADE));
-    assert_eq!(locked_as(Some(&f), None, false), Some(MADE));
+    assert_eq!(progress(&f, Some(&two)), Progress::All);
+    assert_eq!(progress(&f, Some(&three)), Progress::Partly);
+    assert_eq!(progress(&f, None), Progress::Partly);
     // Some left to file: its header says Approve files the rest.
     use crate::features::retro::state_as;
     assert_eq!(
-        state_as(Some(&f), Some(&two), false),
+        state_as(Some(&f), Some(progress(&f, Some(&two))), false),
         "filed as issues #20, #21"
     );
     assert_eq!(
-        state_as(Some(&f), Some(&three), false),
+        state_as(Some(&f), Some(progress(&f, Some(&three))), false),
         "filed as issues #20, #21 so far: Approve files the rest"
     );
     f.retro_filed.clear();
-    assert_eq!(locked_as(Some(&f), Some(&two), false), None);
+    assert_eq!(progress(&f, Some(&two)), Progress::Open);
     f.status = Status::Open;
     assert!(labels(&f, ctx).is_empty());
 }

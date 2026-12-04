@@ -4,7 +4,10 @@
 //! it becomes a new feature with that brief, at Plan.
 
 use super::*;
-use crate::{feature::proposals, projects::Retro};
+use crate::{
+    feature::{filing::Progress, proposals},
+    projects::Retro,
+};
 
 /// The retro, in the feature's data folder.
 pub(crate) const FILE: &str = "retro.md";
@@ -104,52 +107,22 @@ pub(crate) fn state(feature: Option<&Feature>) -> String {
     }
 }
 
-/// Where the retro of `feature`, written as `text`, stands: as `state`,
-/// saying what Approve still does while some of it is left to file, and
-/// that it is being written again while its agent works on it (`writing`).
-pub(crate) fn state_as(feature: Option<&Feature>, text: Option<&str>, writing: bool) -> String {
-    if writing && locked(feature).is_none() {
+/// Where the retro of `feature` stands, its filing gone as far as
+/// `progress`: as `state`, saying what Approve still does while some of it
+/// is left to file, and that it is being written again while its agent
+/// works on it (`writing`) with none of it filed.
+pub(crate) fn state_as(
+    feature: Option<&Feature>,
+    progress: Option<Progress>,
+    writing: bool,
+) -> String {
+    if writing && progress.is_none_or(|p| p == Progress::Open) {
         return "being written again".into();
     }
     let state = state(feature);
-    let some_left = (feature.zip(text))
-        .is_some_and(|(f, text)| !f.retro_filed.is_empty() && !all_made(f, text));
-    match some_left {
-        true => format!("{state} so far: Approve files the rest"),
-        false => state,
-    }
-}
-
-/// Why the retro of `feature` can't be edited now. None: it can.
-pub(crate) fn locked(feature: Option<&Feature>) -> Option<&'static str> {
-    feature.filter(|f| approved(f)).map(|_| MADE)
-}
-
-/// Why the retro of `feature`, written as `text`, can't be edited now: as
-/// `locked`, `ALL_MADE` once none of it is left to file, and `WRITING`
-/// while its agent works on it (`writing`).
-pub(crate) fn locked_as(
-    feature: Option<&Feature>,
-    text: Option<&str>,
-    writing: bool,
-) -> Option<&'static str> {
-    let Some(why) = locked(feature) else {
-        return writing.then_some(WRITING);
-    };
-    let all = (feature.zip(text)).is_some_and(|(f, text)| all_made(f, text));
-    Some(if all { ALL_MADE } else { why })
-}
-
-/// Whether none of `feature`'s retro, written as `text`, is left to file,
-/// as Approve finds it.
-fn all_made(feature: &Feature, text: &str) -> bool {
-    let filing = feature.retro_filing();
-    match feature.retro_origin().read(text) {
-        Ok(found) => {
-            let open = filing.open(found).len();
-            filing.approve(&feature.retro_origin(), open) == crate::feature::filing::Approve::Done
-        }
-        Err(_) => filing.made_all.is_some(),
+    match progress {
+        Some(Progress::Partly) => format!("{state} so far: Approve files the rest"),
+        _ => state,
     }
 }
 

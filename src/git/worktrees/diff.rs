@@ -37,6 +37,7 @@ use smithay::input::keyboard::{Keysym, ModifiersState};
 
 use crate::{
     chrome::{Density, DetailView, Hint, ReposButton, ReposHit, SheetView, TreeTool},
+    feature::filing::Progress,
     feature::fix_round::FixPhase,
     feature::review_import::Decision,
     feature::review_items::ItemOf,
@@ -169,6 +170,9 @@ pub struct DocOf {
     /// Why it can't be edited now (`doc_review::locked`): its agent is
     /// writing it, it's approved. None: the diff's edits change it.
     pub locked: Option<&'static str>,
+    /// How far a retro's or run's proposals are filed; none for any other
+    /// file.
+    pub filing: Option<Progress>,
     /// Whether its stage is done, and can still be reopened.
     pub standing: Standing,
     /// The stage the feature is at.
@@ -1189,18 +1193,13 @@ impl WorktreeDiff {
     /// Whether it is a retro's or run's proposals none of which is left to
     /// file: Approve and Send back would only refuse.
     fn all_made(&self) -> bool {
-        use crate::features::{project_run, retro};
-        (self.doc())
-            .is_some_and(|d| matches!(d.locked, Some(retro::ALL_MADE | project_run::ALL_MADE)))
+        (self.doc()).is_some_and(|d| d.filing == Some(Progress::All))
     }
 
     /// Whether it is a retro's or run's proposals some or all of which are
     /// filed: Send back would only refuse.
     fn made(&self) -> bool {
-        use crate::features::{project_run, retro};
-        self.all_made()
-            || (self.doc())
-                .is_some_and(|d| matches!(d.locked, Some(retro::MADE | project_run::MADE)))
+        (self.doc()).is_some_and(|d| matches!(d.filing, Some(Progress::Partly | Progress::All)))
     }
 
     /// What its keys and clicks may do, as its kind says: each allowed, or
@@ -3759,6 +3758,7 @@ pub(crate) mod tests {
             state: "ready for review".into(),
             text: None,
             locked: None,
+            filing: None,
             standing: Standing::Open,
             current: Some(Stage::Discover),
             base: None,
@@ -3782,6 +3782,7 @@ pub(crate) mod tests {
             state: "draft 2 against draft 1".into(),
             text: None,
             locked: None,
+            filing: None,
             standing: Standing::Open,
             current: Some(Stage::Discover),
             base: Some("# Brief\nOld.\nGone.\n".into()),
@@ -4711,6 +4712,7 @@ pub(crate) mod tests {
         assert_eq!(wd.permits().comment, Ok(()));
         let made = crate::features::retro::MADE;
         wd.doc_mut().unwrap().locked = Some(made);
+        wd.doc_mut().unwrap().filing = Some(Progress::Partly);
         assert_eq!(wd.permits().comment, Err(made));
         assert_eq!(wd.approve(), Some(Done::Approve));
         // Nor through its header: no button, and a click opens no editor.
@@ -4764,6 +4766,7 @@ pub(crate) mod tests {
             let mut wd = doc();
             wd.doc_mut().unwrap().file = file;
             wd.doc_mut().unwrap().locked = Some(all);
+            wd.doc_mut().unwrap().filing = Some(Progress::All);
             assert_eq!(wd.permits().comment, Err(all));
             assert!(wd.view(ENV).title_buttons.is_empty());
             let offered =
@@ -4796,6 +4799,7 @@ pub(crate) mod tests {
             let mut wd = doc();
             wd.doc_mut().unwrap().file = file;
             wd.doc_mut().unwrap().locked = Some(made);
+            wd.doc_mut().unwrap().filing = Some(Progress::Partly);
             let buttons: Vec<_> = (wd.view(ENV).title_buttons.iter())
                 .map(|h| h.button)
                 .collect();
@@ -4836,6 +4840,7 @@ pub(crate) mod tests {
             state: "run 2 failed".into(),
             text: None,
             locked: None,
+            filing: None,
             standing: Standing::Open,
             current: Some(Stage::Verify),
             base: None,
