@@ -1151,13 +1151,19 @@ impl Gerdr {
         let Some(rect) = tab.page else {
             return false;
         };
+        // What isn't the page's (Ctrl+Enter, say) goes on before its layout
+        // is asked for: none yet, while its worker lays it out.
+        let key = page_key(mods, sym);
+        if key == PageKey::Review {
+            return false;
+        }
         let Some((h, _)) = tab.spans(rect) else {
             return true;
         };
         let b = doc_page::bounds(h, f64::from(rect.size.h));
         let page = (f64::from(rect.size.h) - LINE_STEP).max(LINE_STEP);
         let top = tab.doc.scroll.pos();
-        let to = match page_key(mods, sym) {
+        let to = match key {
             PageKey::Review => return false,
             PageKey::Nothing => return true,
             PageKey::Step(n) => {
