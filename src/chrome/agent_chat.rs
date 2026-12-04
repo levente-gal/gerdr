@@ -1303,9 +1303,11 @@ fn parts(view: &ChatView) -> Parts {
         true => PAD.max(super::pane_bar::UNZOOM_BUTTON + super::pane_bar::UNZOOM_MARGIN + PAD / 2),
         false => PAD,
     };
-    let full = (r.size.w - PAD - right).max(0);
-    let w = full.min(CHAT_MAX_W);
-    let x = r.loc.x + PAD + (full - w) / 2;
+    // In the middle, unless that reaches the unzoom button.
+    let w = (r.size.w - PAD - right).clamp(0, CHAT_MAX_W);
+    // Where the column may reach, the scrollbar's place right of it.
+    let edge = r.loc.x + r.size.w - right;
+    let x = (r.loc.x + (r.size.w - w) / 2).min(edge - w);
     let bottom = r.loc.y + r.size.h;
     let hints = Rectangle::new(
         (r.loc.x, bottom - hints_height()).into(),
@@ -1338,10 +1340,12 @@ fn parts(view: &ChatView) -> Parts {
     };
     let model_w = (view.model.as_ref()).map(|label| key_width(label).min(w / 2));
     let model_w = model_w.filter(|mw| take(&mut room, *mw));
-    let effort_w = (view.effort.as_ref()).map(|label| key_width(label).min(w / 4));
-    let effort_w = effort_w.filter(|ew| take(&mut room, *ew));
+    // Auto-approve before the effort: whether tools run unasked matters
+    // more.
     let auto_w = (view.auto_approve.as_deref()).map(|state| key_width(&auto_label(state)));
     let auto_w = auto_w.filter(|aw| take(&mut room, *aw));
+    let effort_w = (view.effort.as_ref()).map(|label| key_width(label).min(w / 4));
+    let effort_w = effort_w.filter(|ew| take(&mut room, *ew));
     let compact_w = (view.compact.then(|| key_width(COMPACT))).filter(|cw| take(&mut room, *cw));
     let sides_button = !view.sides.is_empty() && sides_w(view).is_none();
     let sides_bw = (sides_button.then(|| key_width(SIDES))).filter(|sw| take(&mut room, *sw));
@@ -1559,7 +1563,7 @@ fn parts(view: &ChatView) -> Parts {
     if let Some(sw) = sides_w(view) {
         // At the right edge, by the scrollbar: a table too wide for the
         // column reaches out up to it (`reach`).
-        let (sx, row) = (r.loc.x + PAD + full - PART_GAP - sw, suggestion_row());
+        let (sx, row) = (edge - PART_GAP - sw, suggestion_row());
         let fit = ((list.size.h - 2 * PART_GAP) / row - 1).max(0) as usize;
         side_title = Some(rect(sx, list_top + PART_GAP, sw, row));
         side_rows = (0..view.sides.len())
@@ -1578,7 +1582,7 @@ fn parts(view: &ChatView) -> Parts {
         reply,
         list,
         column: (x, w),
-        bar_x: r.loc.x + PAD + full + 2,
+        bar_x: edge + 2,
         waiting,
         menu,
         rows,
@@ -5095,6 +5099,12 @@ pub(super) mod tests {
             "{:?} {button:?}",
             p.column
         );
+        // Wide, it stands in the middle.
+        v.rect.size.w = 2000;
+        let p = parts(&v);
+        let left = p.column.0 - v.rect.loc.x;
+        let right = v.rect.loc.x + v.rect.size.w - (p.column.0 + p.column.1);
+        assert!((left - right).abs() <= 1, "{left} {right}");
     }
 
     #[test]
