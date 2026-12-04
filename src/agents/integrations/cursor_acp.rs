@@ -103,7 +103,9 @@ impl Integration for CursorAcp {
     /// Its host's status row says it where the agent can (Grok's
     /// `/always-approve`).
     fn auto_approve_on_screen<'a>(&self, on: &'a Screen) -> Option<&'a str> {
-        acp::shown(&on.last(6), 3)?.strip_prefix(acp::AUTO)
+        // Only a whole word: a row cut short isn't a state.
+        let state = acp::shown(&on.last(6), 3)?.strip_prefix(acp::AUTO)?;
+        ["on", "off", "unknown"].contains(&state).then_some(state)
     }
 
     /// The host takes `/model <id>`.

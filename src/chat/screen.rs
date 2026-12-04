@@ -255,7 +255,10 @@ pub fn apply(
         if unknown(&facts.auto_approve) && !unknown(&chat.auto_approve) {
             effects.push(Effect::AutoUnknown);
         }
-        chat.auto_approve = facts.auto_approve;
+        // A row that doesn't say it (cut short) keeps what it last said.
+        if facts.auto_approve.is_some() {
+            chat.auto_approve = facts.auto_approve;
+        }
         // Its model, till its chat names one: before its first message
         // (Cursor's), there is no chat yet.
         if chat.model.is_none() {
@@ -463,6 +466,12 @@ mod tests {
             [Effect::AutoUnknown]
         );
         assert_eq!(apply(&mut chat, kind, idle, row("unknown")), []);
+        // A row cut short in a narrow pane keeps what it last said.
+        let cut = Ok(Screen::parse(
+            "done\r\n── ACP · Agent · grok-4.7 · idle · auto-approve\r\n",
+        ));
+        assert_eq!(apply(&mut chat, kind, idle, cut), []);
+        assert_eq!(chat.auto_approve.as_deref(), Some("unknown"));
         // An agent that can't has none.
         assert_eq!(
             facts_of(AgentKind::CursorAcp, "done\r\n").auto_approve,

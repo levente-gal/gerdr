@@ -119,6 +119,9 @@ pub struct ChatView {
     /// `unknown`), for one that can switch it: its button right of the
     /// effort's.
     pub auto_approve: Option<String>,
+    /// Whether its pane is zoomed: the button unzooming it floats in its
+    /// bottom right corner, so the column keeps clear of it.
+    pub zoomed: bool,
     /// How full its agent's context is, in words ("context 84k / 1M"),
     /// where its chat says: left of Compact under the reply box.
     pub context: Option<String>,
@@ -188,6 +191,7 @@ impl PartialEq for ChatView {
             (a, b) => a.is_none() && b.is_none(),
         };
         self.rect == other.rect
+            && self.zoomed == other.zoomed
             && self.label == other.label
             && self.cwd == other.cwd
             && self.status == other.status
@@ -1295,7 +1299,11 @@ fn screen_rows<T>(rows: &[(String, T)]) -> &[(String, T)] {
 /// the list three card rows), and the list from the top.
 fn parts(view: &ChatView) -> Parts {
     let r = view.rect;
-    let full = (r.size.w - 2 * PAD).max(0);
+    let right = match view.zoomed {
+        true => PAD.max(super::pane_bar::UNZOOM_BUTTON + super::pane_bar::UNZOOM_MARGIN + PAD / 2),
+        false => PAD,
+    };
+    let full = (r.size.w - PAD - right).max(0);
     let w = full.min(CHAT_MAX_W);
     let x = r.loc.x + PAD + (full - w) / 2;
     let bottom = r.loc.y + r.size.h;
@@ -3986,6 +3994,7 @@ pub(super) mod tests {
             model: None,
             effort: None,
             auto_approve: None,
+            zoomed: false,
             context: None,
             context_over: false,
             compact: false,
@@ -5072,6 +5081,20 @@ pub(super) mod tests {
         );
         assert_eq!(lines(&open), 10);
         assert!(open.spots.iter().any(|(_, s)| *s == Spot::Fold));
+    }
+
+    #[test]
+    fn a_zoomed_narrow_column_keeps_clear_of_the_unzoom_button() {
+        let mut v = view();
+        v.rect.size.w = 430;
+        v.zoomed = true;
+        let p = parts(&v);
+        let button = crate::chrome::unzoom_button_rect(v.rect).unwrap();
+        assert!(
+            p.column.0 + p.column.1 < button.loc.x,
+            "{:?} {button:?}",
+            p.column
+        );
     }
 
     #[test]
