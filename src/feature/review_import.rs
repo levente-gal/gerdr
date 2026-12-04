@@ -1029,17 +1029,10 @@ fn fix_details(f: &Finding, multi: bool) -> String {
     md
 }
 
-/// Whether the fixes of `findings` need a plan the user reads first, with
-/// `comments` of theirs in the feature's diff: only what they wrote can be
-/// misunderstood, so an edited fix, a comment on a finding and an item of
-/// their own all do. A reviewer's findings taken as they are say what to fix
-/// as well as a plan would.
-pub fn needs_plan<'a>(findings: impl IntoIterator<Item = &'a Finding>, comments: usize) -> bool {
-    plan_why(findings, comments).is_some()
-}
-
-/// Why the fixes of `findings` need a plan (`needs_plan`), for the page to say:
-/// none if they don't.
+/// Why the fixes of `findings` are best planned, with `comments` of the
+/// user's in the feature's diff, for the page to say: only what they wrote
+/// can be misunderstood, so an edited fix, a comment on a finding and an item
+/// of their own all do. None if they hold no word of theirs.
 pub fn plan_why<'a>(
     findings: impl IntoIterator<Item = &'a Finding>,
     comments: usize,
@@ -1067,12 +1060,10 @@ pub fn plan_why<'a>(
     (!why.is_empty()).then(|| own_words(&why.join(", ")))
 }
 
-/// Why fixes holding the user's own words (`what`: "your fix of r1-2") go
-/// through a plan, in plain words: the same on every page that sends fixes.
+/// Why fixes holding the user's own words (`what`: "your fix of r1-2") are
+/// best planned, in plain words: the same on every page that sends fixes.
 pub fn own_words(what: &str) -> String {
-    format!(
-        "{OWN_WORDS} ({what}): the Build agent plans them first, so you can check it read them right"
-    )
+    format!("{OWN_WORDS} ({what}): Plan fixes lets you check the Build agent read them right")
 }
 
 /// How `own_words` starts.
@@ -1094,12 +1085,12 @@ pub(crate) fn no_headings(text: &str) -> String {
 }
 
 /// The fix plan gerdr writes itself for the findings to fix of `review`, when
-/// nothing needs an agent's plan (`needs_plan`): `fix_round::missing` passes
-/// it, and each finding is one thing to tick.
+/// the user makes the fixes with no plan: `fix_round::missing` passes it, and
+/// each finding is one thing to tick.
 pub fn fixes_plan(review: &AiReview, title: &str, multi: bool) -> String {
     let mut md = super::fix_round::header(
         title,
-        "AI review's findings: the user takes them as they are, with no comment of their own, so no plan was asked for. Find each one's cause in the code before you change it.",
+        "AI review's findings, sent to fix with no plan asked for: what the user wrote with them is theirs, as written. Find each one's cause in the code before you change it.",
     );
     for f in to_fix(review) {
         md.push_str(&format!("\n### {}: {}\n\n", f.id, f.title));
@@ -2173,7 +2164,7 @@ mod tests {
     }
 
     #[test]
-    fn only_the_users_words_need_a_plan() {
+    fn only_the_users_words_ask_for_a_plan() {
         let fix = |edit: fn(&mut Finding)| {
             let mut f = Finding {
                 id: "r1-1".into(),
@@ -2183,19 +2174,21 @@ mod tests {
             edit(&mut f);
             f
         };
-        assert!(!needs_plan(&[fix(|_| {})], 0));
-        assert!(needs_plan(&[fix(|_| {})], 1), "a comment in the diff");
-        assert!(needs_plan(&[fix(|f| f.note = "Careful".into())], 0));
-        assert!(needs_plan(&[fix(|f| f.my_fix = Some("Mine".into()))], 0));
-        assert!(needs_plan(&[fix(|f| f.yours = true)], 0));
-        // What doesn't go to the agent asks for no plan.
+        assert!(plan_why(&[fix(|_| {})], 0).is_none());
+        assert!(
+            plan_why(&[fix(|_| {})], 1).is_some(),
+            "a comment in the diff"
+        );
+        assert!(plan_why(&[fix(|f| f.note = "Careful".into())], 0).is_some());
+        assert!(plan_why(&[fix(|f| f.my_fix = Some("Mine".into()))], 0).is_some());
+        assert!(plan_why(&[fix(|f| f.yours = true)], 0).is_some());
+        // What doesn't go to the agent says nothing.
         let gone = fix(|f| {
             f.note = "Not this one".into();
             f.state = FindingState::Dismissed;
         });
-        assert!(!needs_plan(&[gone.clone(), fix(|_| {})], 0));
-        // The page says why, naming what the user wrote.
         assert_eq!(plan_why(&[gone, fix(|_| {})], 0), None);
+        // The page says why, naming what the user wrote.
         let noted = fix(|f| f.note = "Careful".into());
         let id = noted.id.clone();
         assert_eq!(

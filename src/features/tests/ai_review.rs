@@ -164,7 +164,8 @@ fn ai_review_shows_its_agent_then_its_findings_never_mark_done() {
             Some(PanelOutcome::SendFixes)
         );
     }
-    // A word of the user's asks for the plan: Make fixes is gone.
+    // A word of the user's: Make fixes stays beside Plan fixes, the page
+    // says a plan would check it.
     let commented = RowCtx {
         comments: 1,
         ..none
@@ -179,7 +180,7 @@ fn ai_review_shows_its_agent_then_its_findings_never_mark_done() {
         let shown: Vec<String> = (page_actions(f, Stage::AiReview, ctx).into_iter())
             .map(|(b, _)| b.label)
             .collect();
-        assert!(!shown.contains(&"Make fixes".to_owned()), "{shown:?}");
+        assert!(shown.contains(&"Make fixes".to_owned()), "{shown:?}");
         assert!(shown.contains(&"Plan fixes".to_owned()), "{shown:?}");
         // The page says why.
         let state = PanelState {
@@ -201,8 +202,7 @@ fn ai_review_shows_its_agent_then_its_findings_never_mark_done() {
         });
         assert!(why.is_some(), "{sections:?}");
     }
-    // There Ctrl+Enter makes no fixes and says why: Ctrl+Shift+Enter
-    // plans them, the one key for that on every page.
+    // There Ctrl+Enter makes them all the same, Ctrl+Shift+Enter plans.
     panel.focus = TabArea::Stages;
     let gate = |shift| ModifiersState {
         ctrl: true,
@@ -211,7 +211,7 @@ fn ai_review_shows_its_agent_then_its_findings_never_mark_done() {
     };
     assert_eq!(
         press(&mut panel, &noted, (gate(false), Keysym::Return)),
-        Some(PanelOutcome::FindingRefused(PLAN_FIRST))
+        Some(PanelOutcome::MakeFindingFixes)
     );
     assert_eq!(
         press(&mut panel, &noted, (gate(true), Keysym::Return)),

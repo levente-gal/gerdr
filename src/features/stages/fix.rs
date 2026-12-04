@@ -43,7 +43,7 @@ pub enum FixStart {
     /// Manual test's failures (`send_manual_fixes`).
     ManualTest { unplanned: bool },
     /// Code review's comments, as sent (`feature_send_back`).
-    CodeReview(String),
+    CodeReview { text: String, unplanned: bool },
     /// Ship's failed CI (`fix_ship_ci`).
     ShipCi { planning: bool },
     /// What stopped shipping (`fix_ship_problem`).
@@ -94,7 +94,7 @@ impl Gerdr {
             FixStart::ManualTest { unplanned } => {
                 self.send_manual_fixes(project, slug, unplanned);
             }
-            FixStart::CodeReview(text) => self.feature_send_back(text),
+            FixStart::CodeReview { text, unplanned } => self.feature_send_back(text, unplanned),
             FixStart::ShipCi { planning } => self.fix_ship_ci(project, slug, planning),
             FixStart::ShipProblem { planning } => self.fix_ship_problem(project, slug, planning),
         }

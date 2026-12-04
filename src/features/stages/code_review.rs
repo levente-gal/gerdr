@@ -333,14 +333,10 @@ impl FeatureOf {
                     buttons.push((B::FixAllFindings, None));
                 }
                 if open > 0 || fix > 0 {
-                    // Planned first; Make fixes skips that while nothing of
-                    // the user's needs one. Greyed, Plan fixes alone says
-                    // what they wait for, and the row is full on a small
-                    // output.
-                    if open == 0 && !self.needs_plan(own) {
-                        buttons.push((B::MakeFixes, None));
-                    }
-                    buttons.push((B::PlanFixes, self.plan_refusal(own)));
+                    // Planned first; Make fixes skips that, greyed with it.
+                    let why = self.plan_refusal(own);
+                    buttons.push((B::MakeFixes, why.clone()));
+                    buttons.push((B::PlanFixes, why));
                 }
                 buttons
             }
@@ -349,6 +345,7 @@ impl FeatureOf {
                 (scope.into_iter())
                     .chain([
                         (B::AddComment, None),
+                        (B::MakeFixes, self.plan_refusal(own)),
                         (B::PlanFixes, self.plan_refusal(own)),
                         (B::Approve, None),
                     ])
@@ -425,25 +422,6 @@ impl FeatureOf {
         }
     }
 
-    /// Whether AI review's fixes need a plan, with `own` comments of the
-    /// user's in the diff (`review_import::needs_plan`).
-    pub fn needs_plan(&self, own: usize) -> bool {
-        crate::feature::review_import::needs_plan(&self.findings, own)
-    }
-
-    /// What Ctrl+Enter (`shift`: Ctrl+Shift+Enter) presses while deciding,
-    /// with `own` comments of the user's: the button that is there, for the
-    /// host to say what it waits for.
-    pub fn deciding_button(&self, shift: bool, own: usize) -> ReposButton {
-        // Ctrl+Enter makes them, Ctrl+Shift+Enter plans them, as on every
-        // page; with findings left, Plan fixes says to decide them first.
-        let direct = !self.needs_plan(own);
-        match !shift && !(direct && self.count(FindingState::Open) > 0) {
-            true => ReposButton::MakeFixes,
-            false => ReposButton::PlanFixes,
-        }
-    }
-
     /// Why Plan fixes can't be pressed yet, with `own` comments of the
     /// user's: at AI review it goes by the findings alone.
     pub fn plan_refusal(&self, own: usize) -> Option<String> {
@@ -477,6 +455,10 @@ impl FeatureOf {
     pub fn key_of(&self, button: ReposButton, _own: usize) -> &'static str {
         use ReposButton as B;
         match button {
+            // Ctrl+Enter approves Code review.
+            B::MakeFixes if self.role() == Role::Review => {
+                crate::git::worktrees::diff::MAKE_COMMENT_FIXES_KEY
+            }
             B::AddComment => "Shift+C",
             B::FixAllFindings => "Shift+F",
             B::AllChanges | B::SinceReview => "Shift+A",
@@ -501,7 +483,7 @@ impl FeatureOf {
             Role::Deciding => keys.extend([
                 (
                     "Ctrl+Enter",
-                    "make the fixes, once every finding is decided and nothing of yours needs a plan",
+                    "make the fixes with no plan, once every finding is decided",
                 ),
                 ("Ctrl+Shift+Enter", "plan the fixes first"),
                 ("Shift+C", "add a comment on no line or file"),
@@ -515,10 +497,17 @@ impl FeatureOf {
                 keys.extend([
                     ("Ctrl+Enter", "approve Code review"),
                     ("Ctrl+Shift+Enter", "plan fixes for the comments"),
+                    (
+                        "Ctrl+Alt+Enter",
+                        "make the fixes of the comments with no plan",
+                    ),
                     ("Shift+C", "add a comment on no line or file"),
                 ]);
                 if self.scope_button().is_some() {
-                    keys.push(("Shift+A", "all changes, or only those since your last review"));
+                    keys.push((
+                        "Shift+A",
+                        "all changes, or only those since your last review",
+                    ));
                 }
                 keys.push(("Shift+O", "on a comment whose fix is made, show its commit"));
             }
@@ -2007,10 +1996,12 @@ impl Gerdr {
         self.close_feature_diff(back);
     }
 
-    /// Send the user's comments (`text`, Markdown) to the Build agent:
-    /// once sent, they are deleted and the review closed. The agent shows only
-    /// if it waits for its prompt (`show_build_agent`).
-    pub(crate) fn feature_send_back(&mut self, text: String) {
+    /// Send the user's comments (`text`, Markdown) to the Build agent, to
+    /// plan their fixes first or, `unplanned`, to make them at once from a
+    /// plan gerdr writes of them: once sent, they are deleted and the review
+    /// closed. The agent shows only if it waits for its prompt
+    /// (`show_build_agent`).
+    pub(crate) fn feature_send_back(&mut self, text: String, unplanned: bool) {
         let Some(fe) = self.feature_of() else {
             return;
         };
@@ -2025,11 +2016,16 @@ impl Gerdr {
         // What is kept to give back must be all that was sent. Saved now: once
         // the round is open the review on the page is no longer `wd`.
         self.feature_save_review();
-        let again = Some(crate::features::stages::fix::FixStart::CodeReview(
-            text.clone(),
-        ));
+        let again = Some(crate::features::stages::fix::FixStart::CodeReview {
+            text: text.clone(),
+            unplanned,
+        });
         let what = "review comments";
-        if !self.send_to_build(&project, &slug, Stage::CodeReview, what, text, again) {
+        let started = match unplanned {
+            true => self.comment_fixes_unplanned(&project, &slug, &path, &text, again),
+            false => self.send_to_build(&project, &slug, Stage::CodeReview, what, text, again),
+        };
+        if !started {
             return;
         }
         let kept = self.keep_comments(&project, &slug);
@@ -2048,7 +2044,38 @@ impl Gerdr {
         }
         self.sent_comments_gone(&project, &slug);
         self.close_feature_diff(false);
-        self.show_build_agent(&project, &slug);
+        // Not sent: its plan waits on the page, with what was said of why.
+        if !unplanned || self.make_unplanned_fixes(&project, &slug) {
+            self.show_build_agent(&project, &slug);
+        }
+    }
+
+    /// Open feature `slug`'s round of its Code review comments (saved at
+    /// `path`, `text` as sent) with the plan gerdr writes of them, one fix
+    /// each, as written. Whether it opened; a failure says so.
+    fn comment_fixes_unplanned(
+        &mut self,
+        project: &str,
+        slug: &str,
+        path: &Path,
+        text: &str,
+        again: Option<crate::features::stages::fix::FixStart>,
+    ) -> bool {
+        let Some(f) = self.feature(project, slug) else {
+            return false;
+        };
+        let names = self.projects.names(f);
+        let label =
+            |root: &Path| (f.touched().find(|r| r.worktree == root)).map(|r| names.label(r));
+        let mut plan = crate::feature::fix_round::header(
+            &f.title,
+            "Code review's comments, sent to fix with no plan asked for: each is the user's, as written. Read the code each is about before you change it.",
+        );
+        plan.push_str(&review::plan_items(&review::load_file(path), label));
+        let what = "review comments";
+        (self.fix_input(project, slug, what, text, again)).is_some_and(|input| {
+            self.start_unplanned_fix_round(project, slug, Stage::CodeReview, what, input, &plan)
+        })
     }
 
     /// Feature `slug`'s comments went to Build: they are gone from its diff
@@ -3135,6 +3162,10 @@ mod tests {
                 (B::AddComment, None),
                 (B::FixAllFindings, None),
                 (
+                    B::MakeFixes,
+                    Some("Decide the 1 finding left first".to_owned())
+                ),
+                (
                     B::PlanFixes,
                     Some("Decide the 1 finding left first".to_owned())
                 ),
@@ -3156,6 +3187,7 @@ mod tests {
             review.2,
             vec![
                 (B::AddComment, None),
+                (B::MakeFixes, Some(NO_OWN_COMMENT.to_owned())),
                 (B::PlanFixes, Some(NO_OWN_COMMENT.to_owned())),
                 (B::Approve, None),
             ]
@@ -3237,7 +3269,10 @@ mod tests {
             Review::default(),
         );
         let (title, hints) = offered(&wd);
-        assert_eq!(title, [B::AddComment, B::FixAllFindings, B::PlanFixes]);
+        assert_eq!(
+            title,
+            [B::AddComment, B::FixAllFindings, B::MakeFixes, B::PlanFixes]
+        );
         for dead in [B::Approve, B::SendBack, B::CommentFile] {
             assert!(!title.contains(&dead) && !hints.contains(&dead), "{dead:?}");
         }
@@ -3252,6 +3287,9 @@ mod tests {
         assert_eq!(why(wd.view(POPUP_ENV).title_buttons).disabled, waits);
         assert_eq!(why(wd.hints()).disabled, waits);
         assert_eq!(why(wd.hints()).key, "Ctrl+Shift+Enter");
+        // Make fixes is its twin, greyed the same.
+        let make = (wd.hints().into_iter()).find(|h| h.button == B::MakeFixes);
+        assert_eq!(make.and_then(|h| h.disabled), waits);
         // The summary says where they stand.
         let summary = wd.summary();
         assert!(
@@ -3261,7 +3299,7 @@ mod tests {
         // Both keys go to its host, which says what they wait for.
         assert_eq!(
             wd.key(&mods(true, false), enter, enter, POPUP_ENV),
-            Some(Done::PlanFixes)
+            Some(Done::MakeFixes)
         );
         assert_eq!(
             wd.key(&mods(true, true), enter, enter, POPUP_ENV),
@@ -3304,7 +3342,7 @@ mod tests {
     }
 
     #[test]
-    fn what_the_user_wrote_at_ai_review_goes_through_a_plan() {
+    fn what_the_user_wrote_at_ai_review_can_skip_the_plan_too() {
         use crate::git::worktrees::diff::Done;
         use ReposButton as B;
         let enter = Keysym::Return;
@@ -3325,38 +3363,31 @@ mod tests {
         for mut wd in [
             popup(Stage::AiReview, vec![noted], Review::default()),
             popup(Stage::AiReview, plain(), comment),
+            popup(Stage::AiReview, plain(), Review::default()),
         ] {
             let title = offered(&wd).0;
-            assert!(title.contains(&B::PlanFixes), "{title:?}");
-            assert!(!title.contains(&B::MakeFixes), "{title:?}");
-            // Ctrl+Shift+Enter plans them, as on every page; Ctrl+Enter
-            // makes fixes only, so here it says a plan comes first.
+            assert!(
+                title.ends_with(&[B::AddComment, B::MakeFixes, B::PlanFixes]),
+                "{title:?}"
+            );
+            // Ctrl+Shift+Enter plans them, Ctrl+Enter makes them, as on
+            // every page.
             assert_eq!(
                 wd.key(&mods(true, true), enter, enter, POPUP_ENV),
                 Some(Done::PlanFixes)
             );
             assert_eq!(
                 wd.key(&mods(true, false), enter, enter, POPUP_ENV),
-                Some(Done::Diff(crate::git::diff_view::Outcome::Notice(
-                    crate::git::worktrees::diff::PLAN_FIRST
-                )))
+                Some(Done::MakeFixes)
+            );
+            assert_eq!(
+                wd.click(ReposHit::Button(B::MakeFixes), POPUP_ENV),
+                Some(Done::MakeFixes)
             );
             let hint = |b| wd.hints().into_iter().find(|h| h.button == b).unwrap();
+            assert_eq!(hint(B::MakeFixes).key, "Ctrl+Enter");
             assert_eq!(hint(B::PlanFixes).key, "Ctrl+Shift+Enter");
         }
-        // With nothing of theirs the plan is a choice, on the other chord.
-        let mut wd = popup(Stage::AiReview, plain(), Review::default());
-        assert_eq!(
-            wd.key(&mods(true, true), enter, enter, POPUP_ENV),
-            Some(Done::PlanFixes)
-        );
-        assert_eq!(
-            wd.click(ReposHit::Button(B::MakeFixes), POPUP_ENV),
-            Some(Done::MakeFixes)
-        );
-        let hint = |b| wd.hints().into_iter().find(|h| h.button == b).unwrap();
-        assert_eq!(hint(B::MakeFixes).key, "Ctrl+Enter");
-        assert_eq!(hint(B::PlanFixes).key, "Ctrl+Shift+Enter");
     }
 
     #[test]
@@ -3365,7 +3396,10 @@ mod tests {
         use ReposButton as B;
         let enter = Keysym::Return;
         let mut wd = popup(Stage::CodeReview, Vec::new(), Review::default());
-        assert_eq!(offered(&wd).0, [B::AddComment, B::PlanFixes, B::Approve]);
+        assert_eq!(
+            offered(&wd).0,
+            [B::AddComment, B::MakeFixes, B::PlanFixes, B::Approve]
+        );
         assert_eq!(
             wd.key(&mods(true, true), enter, enter, POPUP_ENV),
             Some(Done::Diff(crate::git::diff_view::Outcome::Notice(
@@ -3379,6 +3413,12 @@ mod tests {
         let hint = |wd: &WorktreeDiff, b| wd.hints().into_iter().find(|h| h.button == b).unwrap();
         assert_eq!(hint(&wd, B::PlanFixes).key, "Ctrl+Shift+Enter");
         assert_eq!(hint(&wd, B::Approve).key, "Ctrl+Enter");
+        // Make fixes, its twin, is on Ctrl+Alt+Enter: Ctrl+Enter approves.
+        assert_eq!(hint(&wd, B::MakeFixes).key, "Ctrl+Alt+Enter");
+        assert_eq!(
+            hint(&wd, B::MakeFixes).disabled.as_deref(),
+            Some(NO_OWN_COMMENT)
+        );
         let own = Review {
             comments: vec![Comment {
                 root: "/w/api".into(),
@@ -3396,6 +3436,19 @@ mod tests {
         assert!(text.contains("### C1: General comment\n"), "{text}");
         assert!(text.contains("The whole of it reads badly"), "{text}");
         assert!(!text.contains("the whole file"), "{text}");
+        // Made with no plan, the same text goes.
+        assert_eq!(hint(&wd, B::MakeFixes).disabled, None);
+        let made = wd.click(ReposHit::Button(B::MakeFixes), POPUP_ENV);
+        assert_eq!(made, Some(Done::MakeCommentFixes(text.clone())));
+        let alt = smithay::input::keyboard::ModifiersState {
+            ctrl: true,
+            alt: true,
+            ..smithay::input::keyboard::ModifiersState::default()
+        };
+        assert_eq!(
+            wd.key(&alt, enter, enter, POPUP_ENV),
+            Some(Done::MakeCommentFixes(text))
+        );
     }
 
     #[test]
@@ -3419,7 +3472,7 @@ mod tests {
         // the footer keeps their keys.
         wd.feature_mut().unwrap().inline = true;
         let (title, hints) = offered(&wd);
-        for gone in [B::AddComment, B::PlanFixes, B::Approve] {
+        for gone in [B::AddComment, B::MakeFixes, B::PlanFixes, B::Approve] {
             assert!(!title.contains(&gone), "{gone:?} in {title:?}");
             assert!(hints.contains(&gone), "{gone:?} not in {hints:?}");
         }

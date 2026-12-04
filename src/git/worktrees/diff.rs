@@ -272,9 +272,11 @@ pub const DRAFT_OPEN: &str = "Save or discard the comment first";
 pub const FEATURE_READ_ONLY: &str = "A feature's code review can't edit the code";
 /// The keys approving the file under review and sending it back.
 /// Why Ctrl+Enter makes no fixes while what the user wrote needs a plan.
-pub const PLAN_FIRST: &str = "What you wrote needs a plan first: Ctrl+Shift+Enter plans the fixes";
 pub const APPROVE_KEY: &str = "Ctrl+Enter";
 pub const SEND_BACK_KEY: &str = "Ctrl+Shift+Enter";
+/// Code review's Make fixes: Ctrl+Enter approves there, Ctrl+Shift+Enter
+/// plans.
+pub const MAKE_COMMENT_FIXES_KEY: &str = "Ctrl+Alt+Enter";
 /// The key going to the next file not viewed in a feature's code review.
 pub const NEXT_UNVIEWED_KEY: &str = "Alt+Shift+Down / Up";
 
@@ -391,7 +393,7 @@ const KEYS: &[Binding<WorktreeDiff, WtKey>] = &[
         does: |w| {
             let fe = w.feature()?;
             Some(WtKey::Feature(match fe.role() {
-                Role::Deciding => fe.deciding_button(false, w.diff.review.own()),
+                Role::Deciding => ReposButton::MakeFixes,
                 Role::Done => ReposButton::GoOn,
                 Role::Round(FixPhase::Ready) => ReposButton::ReviewFixPlan,
                 _ => ReposButton::Approve,
@@ -443,13 +445,22 @@ const KEYS: &[Binding<WorktreeDiff, WtKey>] = &[
         does: |w| {
             let fe = w.feature()?;
             Some(WtKey::Feature(match fe.role() {
-                Role::Deciding => fe.deciding_button(true, w.diff.review.own()),
+                Role::Deciding => ReposButton::PlanFixes,
                 Role::Done => ReposButton::Reopen,
                 _ => ReposButton::PlanFixes,
             }))
         },
         footer: true,
         f1: "",
+    },
+    Binding {
+        chord: MAKE_COMMENT_FIXES_KEY,
+        does: |w| {
+            let fe = w.feature()?;
+            (fe.role() == Role::Review).then_some(WtKey::Feature(ReposButton::MakeFixes))
+        },
+        footer: true,
+        f1: "make the fixes of your Code review comments with no plan",
     },
     Binding {
         chord: "Shift+C",
@@ -680,6 +691,8 @@ pub enum Done {
     PlanFixes,
     /// The same with no plan (`Gerdr::make_finding_fixes`).
     MakeFixes,
+    /// Code review's comments, as Markdown, to fix with no plan.
+    MakeCommentFixes(String),
     /// A feature's diff: mark every undecided finding to fix.
     FixAll,
     /// A feature's diff: ask for a comment on no line or file.
@@ -1362,15 +1375,7 @@ impl WorktreeDiff {
         let fe = self.feature()?;
         let has = (fe.buttons(self.diff.review.own()).iter()).any(|(b, _)| *b == button);
         if !has {
-            let own = self.diff.review.own();
-            let plan_first = button == B::MakeFixes
-                && fe.role() == Role::Deciding
-                && fe.needs_plan(own)
-                && fe.buttons(own).iter().any(|(b, _)| *b == B::PlanFixes);
-            return Some(Done::Diff(Outcome::Notice(match plan_first {
-                true => PLAN_FIRST,
-                false => fe.not_now(),
-            })));
+            return Some(Done::Diff(Outcome::Notice(fe.not_now())));
         }
         if self.diff.editing.is_some() {
             return Some(Done::Diff(Outcome::Notice(DRAFT_OPEN)));
@@ -1378,6 +1383,10 @@ impl WorktreeDiff {
         match button {
             B::Approve => self.approve(),
             B::PlanFixes if fe.role() == Role::Review => self.send_back(env),
+            B::MakeFixes if fe.role() == Role::Review => match self.send_back(env) {
+                Some(Done::SendBack(text)) => Some(Done::MakeCommentFixes(text)),
+                done => done,
+            },
             B::PlanFixes => Some(Done::PlanFixes),
             B::MakeFixes => Some(Done::MakeFixes),
             B::FixAllFindings => Some(Done::FixAll),
@@ -2896,7 +2905,11 @@ impl crate::Gerdr {
                 None
             }
             Done::SendBack(comments) if feature => {
-                self.feature_send_back(comments);
+                self.feature_send_back(comments, false);
+                None
+            }
+            Done::MakeCommentFixes(comments) => {
+                self.feature_send_back(comments, true);
                 None
             }
             Done::PlanFixes => {

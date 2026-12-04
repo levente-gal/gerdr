@@ -721,12 +721,11 @@ pub(super) fn sends_findings(feature: &Feature, stage: Stage, ctx: RowCtx) -> Op
 }
 
 /// Whether AI review's findings on `stage`'s page can also be fixed with
-/// no plan (Make fixes, beside Plan fixes): they hold no word of the
-/// user's (`review_import::needs_plan`).
+/// no plan (Make fixes, beside Plan fixes): whenever they can be planned.
+/// What the user wrote goes as written; the page says a plan would check it
+/// (`review_import::plan_why`).
 pub(super) fn makes_findings(feature: &Feature, stage: Stage, ctx: RowCtx) -> bool {
     sends_findings(feature, stage, ctx).is_some()
-        && (feature.review.as_ref())
-            .is_some_and(|r| !review_import::needs_plan(&r.findings, ctx.comments))
 }
 
 /// What `stage`'s page of `feature` offers of the reviews it shows: their
@@ -1607,8 +1606,7 @@ pub(super) fn round_card(f: &ReviewFinding, multi: bool) -> FindingCard {
 /// What AI review's row does: show its agent while it runs (start one
 /// when there is none), then once its findings are read, show the first
 /// to decide, or send those to fix to the Build agent through a plan, for
-/// the user to read first (`makes_findings` says whether Make fixes can
-/// skip it). Never marked done by hand: gerdr marks it once no finding
+/// the user to read first, or with none (`makes_findings`). Never marked done by hand: gerdr marks it once no finding
 /// holds up.
 pub(super) fn review_action(feature: &Feature, ctx: RowCtx) -> Option<PanelOutcome> {
     let stage = Stage::AiReview;

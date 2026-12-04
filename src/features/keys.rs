@@ -1293,19 +1293,11 @@ pub(super) fn chain<'a>() -> &'a [Link<'a>] {
             FINDINGS,
             &[
                 // Its fixes, off the repositories as well: Ctrl+Enter makes
-                // them while no plan is needed, Ctrl+Shift+Enter always plans
-                // them first, as on every page.
-                row!(
-                    "Ctrl+Enter",
-                    "make the findings' fixes when nothing you wrote needs a plan",
-                    |t| {
-                        sends_findings(t.feature, t.stage, t.ctx).filter(|_| t.page())?;
-                        out(match makes_findings(t.feature, t.stage, t.ctx) {
-                            true => PanelOutcome::MakeFindingFixes,
-                            false => PanelOutcome::FindingRefused(PLAN_FIRST),
-                        })
-                    }
-                ),
+                // them, Ctrl+Shift+Enter plans them first, as on every page.
+                row!("Ctrl+Enter", "make the findings' fixes with no plan", |t| {
+                    (makes_findings(t.feature, t.stage, t.ctx) && t.page())
+                        .then_some(TabKey::Out(PanelOutcome::MakeFindingFixes))
+                }),
                 row!(
                     "Ctrl+Shift+Enter",
                     "plan the fixes of the findings first",

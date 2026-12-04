@@ -1870,8 +1870,9 @@ pub(super) fn review_switch(view: crate::chrome::ReviewView) -> crate::chrome::R
     }
 }
 
-/// Code review's actions on its line: Add comment… lit, Plan fixes and
-/// Approve in `plan` and `approve`, Approve held up by `why`.
+/// Code review's actions on its line: Add comment… lit, Make fixes greyed
+/// with Plan fixes, Plan fixes and Approve in `plan` and `approve`, Approve
+/// held up by `why`.
 pub(super) fn review_buttons(
     plan: crate::chrome::ButtonStyle,
     approve: crate::chrome::ButtonStyle,
@@ -1886,8 +1887,13 @@ pub(super) fn review_buttons(
         disabled: disabled.map(Into::into),
     };
     let plan_why = (plan == ButtonStyle::Off).then_some("Add a comment first");
+    let make = match plan {
+        ButtonStyle::Off => ButtonStyle::Off,
+        _ => ButtonStyle::Plain,
+    };
     vec![
         button(B::AddComment, ButtonStyle::Plain, "Shift+C", None),
+        button(B::MakeFixes, make, "Ctrl+Alt+Enter", plan_why),
         button(B::PlanFixes, plan, "Ctrl+Shift+Enter", plan_why),
         button(B::Approve, approve, "Ctrl+Enter", why),
     ]
