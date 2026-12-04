@@ -726,6 +726,15 @@ pub(super) fn makes_findings(feature: &Feature, stage: Stage, ctx: RowCtx) -> bo
     sends_findings(feature, stage, ctx).is_some()
 }
 
+/// Whether AI review's findings on `stage`'s page wait to be decided:
+/// Make fixes and Plan fixes keys then say so (`decide_first`), not
+/// press what else the page has.
+pub(super) fn findings_undecided(feature: &Feature, stage: Stage, ctx: RowCtx) -> bool {
+    stage == Stage::AiReview
+        && fix_round_on(feature, stage).is_none()
+        && row_action(feature, PanelRow::Stage(stage), ctx) == Some(PanelOutcome::Findings)
+}
+
 /// What `stage`'s page of `feature` offers of the reviews it shows: their
 /// findings' buttons, and showing each earlier one.
 pub(super) fn review_actions(feature: &Feature, stage: Stage) -> Vec<(PageButton, PanelOutcome)> {

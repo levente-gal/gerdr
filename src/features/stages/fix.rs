@@ -1131,6 +1131,9 @@ impl Gerdr {
         let mut values = vars(&feature, &names, &data, Stage::Build);
         values.insert("fix_plan.path".into(), shown.clone());
         values.insert("fixes.section".into(), section.clone());
+        if round.is_some_and(|r| r.trail.unplanned) {
+            values.insert("fixes.unplanned".into(), "yes".into());
+        }
         let sent = if own_agent(&feature) {
             prompts::render_builtin("fix-go", &values)
                 .map_err(|e| e.to_string())

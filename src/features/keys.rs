@@ -1278,16 +1278,20 @@ pub(super) fn chain<'a>() -> &'a [Link<'a>] {
             &[
                 // Its fixes, off the repositories as well: Ctrl+Enter makes
                 // them, Ctrl+Shift+Enter plans them first, as on every page.
+                // With findings undecided, both say to decide them first.
                 row!("Ctrl+Enter", "make the findings' fixes with no plan", |t| {
-                    (makes_findings(t.feature, t.stage, t.ctx) && t.page())
+                    let waits = findings_undecided(t.feature, t.stage, t.ctx);
+                    ((makes_findings(t.feature, t.stage, t.ctx) || waits) && t.page())
                         .then_some(TabKey::Out(PanelOutcome::MakeFindingFixes))
                 }),
                 row!(
                     "Ctrl+Shift+Enter",
                     "plan the fixes of the findings first",
                     |t| {
-                        sends_findings(t.feature, t.stage, t.ctx).filter(|_| t.page())?;
-                        out(PanelOutcome::SendFixes)
+                        let sends = sends_findings(t.feature, t.stage, t.ctx).is_some();
+                        let waits = findings_undecided(t.feature, t.stage, t.ctx);
+                        ((sends || waits) && t.page())
+                            .then_some(TabKey::Out(PanelOutcome::SendFixes))
                     }
                 ),
             ],
