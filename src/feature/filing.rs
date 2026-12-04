@@ -55,6 +55,18 @@ pub enum Approve {
     Ask,
 }
 
+/// How far filing has gone (GLOSSARY "Filing progress").
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Progress {
+    /// Nothing filed or made a feature yet: the proposals can be written
+    /// again.
+    Open,
+    /// Some filed or made features: Approve files the rest.
+    Partly,
+    /// Approve has nothing left to do.
+    All,
+}
+
 /// What filing came to: the issues filed this time, the umbrella if it was,
 /// and why it stopped if it did.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -112,6 +124,16 @@ impl Origin {
         match self {
             Origin::Retro { .. } => crate::features::retro::ALL_MADE,
             Origin::Run { .. } => crate::features::project_run::ALL_MADE,
+        }
+    }
+
+    /// Why its proposals can't be edited, filing gone as far as `progress`.
+    /// None: they can.
+    pub fn locked(&self, progress: Progress) -> Option<&'static str> {
+        match progress {
+            Progress::Open => None,
+            Progress::Partly => Some(self.made()),
+            Progress::All => Some(self.all_made()),
         }
     }
 
@@ -215,6 +237,21 @@ impl Filing {
     /// Its proposals can't be written again: locked, or one made a feature.
     pub fn kept(&self) -> bool {
         self.locked() || !self.made.is_empty()
+    }
+
+    /// How far it has gone, its proposals written as `text`: All as Approve
+    /// finds it. Unread, all is only known made a feature, or under a run's
+    /// umbrella issue, which is filed last.
+    pub fn progress(&self, origin: &Origin, text: Option<&str>) -> Progress {
+        if !self.kept() {
+            return Progress::Open;
+        }
+        let found = text.and_then(|text| origin.read(text).ok());
+        let all = match found {
+            Some(found) => self.approve(origin, self.open(found).len()) == Approve::Done,
+            None => self.made_all.is_some() || self.umbrella.is_some(),
+        };
+        if all { Progress::All } else { Progress::Partly }
     }
 
     /// Of `found` its proposals, those not made features, with their place
@@ -585,5 +622,116 @@ mod tests {
             "From the retro of feature \u{201c}CSV export\u{201d} (gerdr)."
         );
         assert_eq!(run().footer(), "From gerdr's architecture review (run 7).");
+    }
+
+    /// `n` whole proposals, as an agent writes them.
+    fn written(n: u32) -> String {
+        (1..=n)
+            .map(|n| {
+                format!(
+                    "## Proposal {n}: P{n}\n\n### Outcome\n\nx\n\n### In scope\n\n- x\n\n\
+                     ### Out of scope\n\n- x\n\n### Acceptance criteria\n\n- **C{n}**: Given \
+                     x, when y, then z.\n\n### Evidence\n\n- e\n"
+                )
+            })
+            .collect()
+    }
+
+    #[test]
+    fn nothing_filed_or_made_is_open() {
+        let two = written(2);
+        for o in [retro(), run()] {
+            assert_eq!(Filing::default().progress(&o, Some(&two)), Progress::Open);
+            assert_eq!(Filing::default().progress(&o, None), Progress::Open);
+            assert_eq!(o.locked(Progress::Open), None);
+        }
+        let none = Filing::default().progress(&run(), Some(proposals::NONE));
+        assert_eq!(none, Progress::Open);
+    }
+
+    #[test]
+    fn some_filed_or_made_a_feature_is_partly() {
+        let three = written(3);
+        let filed = Filing {
+            filed: vec!["#1".into()],
+            ..Filing::default()
+        };
+        assert_eq!(filed.progress(&retro(), Some(&three)), Progress::Partly);
+        assert_eq!(filed.progress(&run(), Some(&three)), Progress::Partly);
+        let one_made = Filing {
+            made: BTreeMap::from([(0, "a".into())]),
+            ..Filing::default()
+        };
+        assert_eq!(one_made.progress(&run(), Some(&three)), Progress::Partly);
+        // All filed but the umbrella issue: Approve files it.
+        let no_umbrella = Filing {
+            filed: vec!["#1".into(), "#2".into(), "#3".into()],
+            ..Filing::default()
+        };
+        assert_eq!(no_umbrella.progress(&run(), Some(&three)), Progress::Partly);
+        assert_eq!(
+            retro().locked(Progress::Partly),
+            Some(crate::features::retro::MADE)
+        );
+        assert_eq!(
+            run().locked(Progress::Partly),
+            Some(crate::features::project_run::MADE)
+        );
+    }
+
+    #[test]
+    fn nothing_left_for_approve_is_all() {
+        let two = written(2);
+        let filed = Filing {
+            filed: vec!["#1".into(), "#2".into()],
+            ..Filing::default()
+        };
+        assert_eq!(filed.progress(&retro(), Some(&two)), Progress::All);
+        let under = Filing {
+            umbrella: Some("#U".into()),
+            ..filed.clone()
+        };
+        assert_eq!(under.progress(&run(), Some(&two)), Progress::All);
+        let made = Filing {
+            made_all: Some("csv".into()),
+            ..Filing::default()
+        };
+        for o in [retro(), run()] {
+            assert_eq!(made.progress(&o, Some(&two)), Progress::All);
+            assert_eq!(made.progress(&o, None), Progress::All);
+        }
+        let umbrella_only = Filing {
+            umbrella: Some("#U".into()),
+            ..Filing::default()
+        };
+        let none = Some(proposals::NONE);
+        assert_eq!(umbrella_only.progress(&run(), none), Progress::All);
+        assert_eq!(
+            retro().locked(Progress::All),
+            Some(crate::features::retro::ALL_MADE)
+        );
+        assert_eq!(
+            run().locked(Progress::All),
+            Some(crate::features::project_run::ALL_MADE)
+        );
+    }
+
+    #[test]
+    fn unread_text_leaves_some_filed_partly() {
+        let filed = Filing {
+            filed: vec!["#1".into(), "#2".into()],
+            ..Filing::default()
+        };
+        assert_eq!(filed.progress(&retro(), None), Progress::Partly);
+        assert_eq!(
+            filed.progress(&retro(), Some("# not proposals")),
+            Progress::Partly
+        );
+        // A run's umbrella issue is filed last: all of it went.
+        let under = Filing {
+            umbrella: Some("#U".into()),
+            ..filed
+        };
+        assert_eq!(under.progress(&run(), None), Progress::All);
     }
 }

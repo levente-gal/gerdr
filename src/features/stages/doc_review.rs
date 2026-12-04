@@ -33,6 +33,7 @@ use crate::{
     Gerdr,
     feature::{
         Feature, Stage, Standing, Status, artifacts,
+        filing::{Origin, Progress},
         fix_round::{self, FixPhase},
         page::Docs,
         review_import, store,
@@ -206,9 +207,29 @@ impl DocFile {
                 (conflict_plan_open(feature, n).is_none()).then_some(CONFLICT_PLAN_PAST)
             }
             DocFile::ChatPlan(_) => Some(CHAT_PLAN_READ_ONLY),
-            DocFile::Retro => crate::features::retro::locked(feature),
-            DocFile::Proposal(id) => crate::features::project_run::locked(id),
+            DocFile::Retro | DocFile::Proposal(_) => {
+                let (origin, progress) = self.filing(feature, None)?;
+                origin.locked(progress)
+            }
         }
+    }
+
+    /// How far a retro's or run's proposals, written as `text`, are filed,
+    /// and whose they are; none for any other file.
+    pub fn filing(
+        self,
+        feature: Option<&Feature>,
+        text: Option<&str>,
+    ) -> Option<(Origin, Progress)> {
+        let (origin, filing) = match self {
+            DocFile::Retro => feature.map(|f| (f.retro_origin(), f.retro_filing()))?,
+            DocFile::Proposal(id) => {
+                crate::features::project_run::load(id).map(|r| (r.origin(), r.filing()))?
+            }
+            _ => return None,
+        };
+        let progress = filing.progress(&origin, text);
+        Some((origin, progress))
     }
 
     /// Whether it is closed for good and why. The evidence is only read
@@ -318,6 +339,7 @@ pub fn chat_plan_doc(project: &str, key: u64, chat: ChatPlanOf, text: &str, dir:
         state: chat_plan_state(chat.waits),
         text: None,
         locked: Some(CHAT_PLAN_READ_ONLY),
+        filing: None,
         standing: Standing::Open,
         current: None,
         base: None,
@@ -328,8 +350,10 @@ pub fn chat_plan_doc(project: &str, key: u64, chat: ChatPlanOf, text: &str, dir:
 
 /// The review of project run `run`'s proposals, written as `text`: of no
 /// feature, its comments in the run's folder.
-pub fn proposal_doc(run: &crate::features::project_run::Run) -> DocOf {
+pub fn proposal_doc(run: &crate::features::project_run::Run, text: &str) -> DocOf {
     let file = DocFile::Proposal(run.id);
+    let origin = run.origin();
+    let progress = run.filing().progress(&origin, Some(text));
     DocOf {
         project: run.project.clone(),
         slug: String::new(),
@@ -339,7 +363,8 @@ pub fn proposal_doc(run: &crate::features::project_run::Run) -> DocOf {
         title: run.what().to_owned(),
         state: crate::features::project_run::state(run.id),
         text: None,
-        locked: crate::features::project_run::locked(run.id),
+        locked: origin.locked(progress),
+        filing: Some(progress),
         standing: Standing::Open,
         current: None,
         base: None,
@@ -821,6 +846,7 @@ fn read(path: &Path, name: &str) -> Result<String, String> {
 struct DocStands {
     state: String,
     locked: Option<&'static str>,
+    filing: Option<Progress>,
     standing: Standing,
     current: Option<Stage>,
 }
@@ -842,16 +868,23 @@ impl Gerdr {
         // Its agent working on it again: nothing to approve or send back yet.
         let writing = file == DocFile::Retro
             && feature.is_some_and(|f| self.retro_agent(f, docs.retro).busy());
+        let filing = file.filing(feature, text);
         DocStands {
             // A retro's text says whether any of it is left to file.
             state: match file {
-                DocFile::Retro => crate::features::retro::state_as(feature, text, writing),
+                DocFile::Retro => {
+                    let progress = filing.as_ref().map(|(_, p)| *p);
+                    crate::features::retro::state_as(feature, progress, writing)
+                }
                 _ => file.state(feature, running, docs, crate::feature::now()),
             },
-            locked: match file {
-                DocFile::Retro => crate::features::retro::locked_as(feature, text, writing),
-                _ => file.locked(feature, docs),
+            // Comments wait while its agent writes it again: none filed yet.
+            locked: match &filing {
+                Some((_, Progress::Open)) if writing => Some(crate::features::retro::WRITING),
+                Some((origin, progress)) => origin.locked(*progress),
+                None => file.locked(feature, docs),
             },
+            filing: filing.map(|(_, progress)| progress),
             standing: file.standing(feature, docs),
             current: feature.and_then(Feature::current),
         }
@@ -879,6 +912,7 @@ impl Gerdr {
         if let Some(doc) = self.wd_mut().and_then(|wd| wd.doc_mut()) {
             doc.state = stands.state;
             doc.locked = stands.locked;
+            doc.filing = stands.filing;
             doc.standing = stands.standing;
             doc.current = stands.current;
         }
@@ -980,6 +1014,7 @@ impl Gerdr {
             state: stands.state,
             text: None,
             locked: stands.locked,
+            filing: stands.filing,
             standing: stands.standing,
             current: stands.current,
             base,

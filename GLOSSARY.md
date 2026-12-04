@@ -56,6 +56,9 @@ _Avoid_: suggestion (that is Plan review's), finding (that is AI review's).
 **Filing**: what became of a retro's or a project run's proposals so far: the issues they were filed as, the umbrella issue, the features made. Filing stops at the first issue that fails; approved again, it files only the rest, then a run's umbrella issue if it is missing (`feature::filing`).
 _Avoid_: filed state, approval state.
 
+**Filing progress**: how far a retro's or a project run's filing has gone. Open: nothing filed or made a feature yet. Partly: some of it filed or made features. All: Approve has nothing left to do. Read from the filing on disk and the proposals' text. An agent writing the proposals again is not a filing progress (`filing::Progress`).
+_Avoid_: locked, all made.
+
 **Feature record**: what a team's feature leaves in its home repository at ship, under `.gerdr/features/<slug>/`: its brief, its decision log and `record.json`. The retro across features reads them. No prompts, logs or chats.
 _Avoid_: feature log, history (that is `history.jsonl`, kept by each gerdr).
 

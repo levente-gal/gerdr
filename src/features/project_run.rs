@@ -289,12 +289,6 @@ fn made_list(run: &Run) -> String {
         .join(", ")
 }
 
-/// Why run `id`'s proposals can't be edited now. None: they can.
-pub(crate) fn locked(id: u64) -> Option<&'static str> {
-    let run = load(id).filter(|r| r.filing().kept())?;
-    Some(if run.done() { ALL_MADE } else { MADE })
-}
-
 /// The home's changed files, as `git status --porcelain` lists them.
 fn status(home: &Path) -> Result<Vec<String>, String> {
     let out = runner::run(
@@ -798,7 +792,7 @@ impl Gerdr {
         self.close_panels_for_tab();
         let (w, t) = open.unwrap_or_else(|| {
             let w = self.active_workspace;
-            let doc = crate::features::stages::doc_review::proposal_doc(&run);
+            let doc = crate::features::stages::doc_review::proposal_doc(&run, &text);
             let mode = crate::features::doc_tab::DocMode::default_for(file);
             (w, self.insert_doc_tab(w, doc, text, mode))
         });
