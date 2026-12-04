@@ -8,11 +8,10 @@
 //! same agent makes the fixes. No chat grows over the rounds, so none is
 //! compacted. A feature has one round open at a time.
 //!
-//! AI review's findings taken as they are, with no word of the user's, skip
-//! the planning: gerdr writes the plan from them and the fixes go at once
-//! (`review_import::needs_plan`). So do Verify's failures, which hold none
-//! (`verify::fixes_plan`); Plan fixes still asks for one. The rest of the
-//! round is the same.
+//! Make fixes skips the planning, beside Plan fixes wherever it is: gerdr
+//! writes the plan from what was sent (AI review's findings, Code review's
+//! comments, Verify's and Manual test's failures) and the fixes go at once,
+//! what the user wrote as written. The rest of the round is the same.
 //!
 //! A round that is over keeps its plan to read, not to change. It can be
 //! sent again only by its name, with nothing new to send where the feature

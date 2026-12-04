@@ -77,8 +77,6 @@ pub(super) const EFFORT_KEY: &str = "Alt+Shift+E";
 /// asking first. Del alone never does: it is the focused card's or row's
 /// (and Alt+Del deletes a branch in the repositories panel).
 pub const REMOVE_KEY: &str = "Alt+Shift+Del";
-/// Why Ctrl+Enter makes no fixes while what the user wrote needs a plan.
-pub(super) const PLAN_FIRST: &str = crate::git::worktrees::diff::PLAN_FIRST;
 /// Why `f` does nothing on a comment left in the diff.
 pub(super) const DIFF_NOTE: &str = "This comment goes with the fixes: Del deletes it";
 /// Why a comment that went to Build can't change.
@@ -654,8 +652,8 @@ fn writers_page_actions(
             _ if back == Some(Rework::Waits) || round.is_some() || plan_fixes => ButtonStyle::Plain,
             _ => ButtonStyle::Primary,
         };
-        // Findings are planned first, for the user to read; with nothing
-        // of theirs in them, Make fixes skips that.
+        // Findings are planned first, for the user to read; Make fixes
+        // skips that, even with words of theirs in them.
         if main == PanelOutcome::SendFixes && makes_findings(feature, stage, ctx) {
             out.push((
                 button("Make fixes", ButtonStyle::Plain),

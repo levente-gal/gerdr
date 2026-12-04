@@ -893,9 +893,8 @@ impl Gerdr {
         self.findings_go(project, slug, false);
     }
 
-    /// The same with no fix plan: the Build agent makes the fixes at once.
-    /// What the user wrote always goes through a plan, even if it came since
-    /// the button was shown (`review_import::needs_plan`).
+    /// The same with no fix plan: the Build agent makes the fixes at once,
+    /// what the user wrote with them as written.
     pub fn make_finding_fixes(&mut self, project: &str, slug: &str) {
         self.findings_go(project, slug, true);
     }
@@ -946,9 +945,17 @@ impl Gerdr {
             what.push_str(&format!(" and {}", plural(comments, "comment")));
         }
         let again = FixStart::Findings { unplanned };
-        let plan = (unplanned && !review_import::needs_plan(&review.findings, comments))
-            .then(|| review_import::fixes_plan(review, &title, f.many_repos()));
-        let unplanned = plan.is_some();
+        let plan = unplanned.then(|| {
+            let mut plan = review_import::fixes_plan(review, &title, f.many_repos());
+            if comments > 0 {
+                let names = self.projects.names(f);
+                let label = |root: &Path| {
+                    (f.touched().find(|r| r.worktree == root)).map(|r| names.label(r))
+                };
+                plan.push_str(&review::plan_items(&own, label));
+            }
+            plan
+        });
         let started = match plan {
             Some(plan) => self
                 .fix_input(project, slug, &what, &text, Some(again))

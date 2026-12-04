@@ -331,12 +331,14 @@ pub(super) fn findings_popup(at: u8) -> crate::chrome::ReposView {
             vec![
                 button(ReposButton::AddComment, None),
                 button(ReposButton::FixAllFindings, None),
+                button(ReposButton::MakeFixes, waits),
                 button(ReposButton::PlanFixes, waits),
             ],
             vec![
                 keyed(ReposButton::AddComment, "Shift+C", None),
                 keyed(ReposButton::FixAllFindings, "Shift+F", None),
-                keyed(ReposButton::PlanFixes, "Ctrl+Enter", waits),
+                keyed(ReposButton::MakeFixes, "Ctrl+Enter", waits),
+                keyed(ReposButton::PlanFixes, "Ctrl+Shift+Enter", waits),
             ],
         ),
         1 => (
@@ -344,11 +346,13 @@ pub(super) fn findings_popup(at: u8) -> crate::chrome::ReposView {
             "3 to fix \u{b7} 1 dismissed \u{b7} 0 to decide \u{b7} 1 of 3 files viewed",
             vec![
                 button(ReposButton::AddComment, None),
+                button(ReposButton::MakeFixes, None),
                 button(ReposButton::PlanFixes, None),
             ],
             vec![
                 keyed(ReposButton::AddComment, "Shift+C", None),
-                keyed(ReposButton::PlanFixes, "Ctrl+Enter", None),
+                keyed(ReposButton::MakeFixes, "Ctrl+Enter", None),
+                keyed(ReposButton::PlanFixes, "Ctrl+Shift+Enter", None),
             ],
         ),
         3 => (
@@ -371,11 +375,13 @@ pub(super) fn findings_popup(at: u8) -> crate::chrome::ReposView {
             vec![
                 button(ReposButton::AddComment, None),
                 button(ReposButton::FixAllFindings, None),
+                button(ReposButton::MakeFixes, waits),
                 button(ReposButton::PlanFixes, waits),
             ],
             vec![
                 keyed(ReposButton::AddComment, "Shift+C", None),
                 keyed(ReposButton::FixAllFindings, "Shift+F", None),
+                keyed(ReposButton::MakeFixes, "Ctrl+Enter", waits),
                 keyed(ReposButton::PlanFixes, "Ctrl+Shift+Enter", waits),
             ],
         ),
@@ -384,11 +390,17 @@ pub(super) fn findings_popup(at: u8) -> crate::chrome::ReposView {
             "ready for review \u{b7} 3 of 3 files viewed",
             vec![
                 button(ReposButton::AddComment, None),
+                button(ReposButton::MakeFixes, Some("Add a comment first")),
                 button(ReposButton::PlanFixes, Some("Add a comment first")),
                 button(ReposButton::Approve, None),
             ],
             vec![
                 keyed(ReposButton::AddComment, "Shift+C", None),
+                keyed(
+                    ReposButton::MakeFixes,
+                    "Ctrl+Alt+Enter",
+                    Some("Add a comment first"),
+                ),
                 keyed(
                     ReposButton::PlanFixes,
                     "Ctrl+Shift+Enter",

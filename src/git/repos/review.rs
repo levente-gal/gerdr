@@ -321,20 +321,60 @@ fn write_markdown(
                     place(c)
                 ));
             } else {
-                out.push_str(&format!("\n### {id}`{}`{stale}\n\n```diff\n", place(c)));
-                for q in &c.lines {
-                    let sign = match q.kind {
-                        LineKind::Added => '+',
-                        LineKind::Removed => '-',
-                        LineKind::Context => ' ',
-                    };
-                    out.push_str(&format!("{sign}{}\n", q.text));
-                }
-                out.push_str("```\n\n");
+                out.push_str(&format!("\n### {id}`{}`{stale}\n\n", place(c)));
+                out.push_str(&quote(c));
             }
             out.push_str(c.text.trim_end());
             out.push('\n');
         }
+    }
+    out
+}
+
+/// The diff lines `c` is about, fenced, and a blank line after.
+fn quote(c: &Comment) -> String {
+    let mut out = "```diff\n".to_owned();
+    for q in &c.lines {
+        let sign = match q.kind {
+            LineKind::Added => '+',
+            LineKind::Removed => '-',
+            LineKind::Context => ' ',
+        };
+        out.push_str(&format!("{sign}{}\n", q.text));
+    }
+    out.push_str("```\n\n");
+    out
+}
+
+/// `review`'s own comments as the fixes of a plan gerdr writes itself, one
+/// `### C1: place` each (`comment_id`, as `numbered_markdown` counts them),
+/// with the lines it is about and its words as written; `label` names the
+/// repository of a root, said when there are many.
+pub fn plan_items(review: &Review, label: impl Fn(&Path) -> Option<String>) -> String {
+    let own: Vec<&Comment> = review
+        .comments
+        .iter()
+        .filter(|c| c.flag.is_none())
+        .collect();
+    let many = own.iter().any(|c| c.root != own[0].root);
+    let mut out = String::new();
+    for (at, c) in own.iter().enumerate() {
+        let place = match (is_general(c), c.lines.is_empty()) {
+            (true, _) => "General comment".to_owned(),
+            (false, true) => format!("`{}` (the whole file)", place(c)),
+            (false, false) => format!("`{}`", place(c)),
+        };
+        out.push_str(&format!("\n### {}: {place}\n\n", comment_id(at)));
+        if let Some(repo) = label(&c.root).filter(|_| many) {
+            out.push_str(&format!("- Repository: {repo}\n\n"));
+        }
+        if !c.lines.is_empty() {
+            out.push_str(&quote(c));
+        }
+        out.push_str(&crate::feature::review_import::no_headings(
+            c.text.trim_end(),
+        ));
+        out.push('\n');
     }
     out
 }
@@ -611,6 +651,24 @@ mod numbered_tests {
         // What is only copied has none.
         let plain = markdown(&review, &[], |_| "api".into(), |_| false);
         assert!(!plain.contains("C1"), "{plain}");
+        // A plan gerdr writes has one fix each, by the same ids, as written.
+        let mut review = review;
+        review.comments[0].text = "Rename it\n## Not a section".into();
+        let plan = format!("## Fixes\n{}", plan_items(&review, |_| Some("api".into())));
+        assert_eq!(
+            crate::feature::fix_round::items(&plan, &[]),
+            [
+                "C1: `z.rs` (the whole file)",
+                "C2: `a.rs` (the whole file)",
+                "C3: General comment"
+            ]
+        );
+        assert!(plan.contains("Rename it\n\\## Not a section"), "{plan}");
+        // One repository: not named.
+        assert!(!plan.contains("Repository"), "{plan}");
+        review.comments[3].root = "/w/web".into();
+        let plan = plan_items(&review, |r| Some(r.display().to_string()));
+        assert!(plan.contains("- Repository: /w/web"), "{plan}");
     }
 }
 
