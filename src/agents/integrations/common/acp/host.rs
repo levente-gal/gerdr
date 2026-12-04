@@ -1684,10 +1684,20 @@ impl Screen {
         let now = size();
         if now != (self.rows, self.cols) {
             // The status and input rows where they were go: the chat's
-            // rows can't be drawn again, so its text stays as it is.
+            // rows can't be drawn again, so its text stays as it is. A
+            // narrower terminal wraps them onto more rows, which go too.
+            let old = usize::from(self.cols.max(4));
+            let drawn = [
+                fit_status(&self.status, old).chars().count(),
+                (self.input.chars().count() + 2).min(old),
+            ];
             let (status, input) = (self.rows.saturating_sub(1).max(1), self.rows.max(1));
             self.write(&format!("\x1b[{status};1H\x1b[2K\x1b[{input};1H\x1b[2K"));
             (self.rows, self.cols) = now;
+            let extra = wrapped_extra(drawn, usize::from(self.cols.max(4)));
+            let status = usize::from(self.rows.saturating_sub(1).max(1));
+            let from = status.saturating_sub(extra).max(1);
+            self.write(&format!("\x1b[{from};1H\x1b[J"));
             self.region();
         }
     }
@@ -1738,6 +1748,12 @@ impl Screen {
     }
 }
 
+/// How many more rows than one each the rows `drawn` (their widths)
+/// take once wrapped at `width`.
+fn wrapped_extra(drawn: [usize; 2], width: usize) -> usize {
+    drawn.iter().map(|w| w.max(&1).div_ceil(width) - 1).sum()
+}
+
 /// `status` cut to `width` characters: its model part shortened first, so
 /// the parts gerdr reads past it (state, auto-approve) stay whole.
 fn fit_status(status: &str, width: usize) -> String {
@@ -1785,6 +1801,13 @@ fn size() -> (u16, u16) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn rows_wrapped_narrower_take_more_rows() {
+        assert_eq!(super::wrapped_extra([51, 2], 80), 0);
+        assert_eq!(super::wrapped_extra([51, 2], 48), 1);
+        assert_eq!(super::wrapped_extra([80, 80], 30), 4);
+    }
+
     #[test]
     fn a_narrow_status_row_shortens_its_model_first() {
         let row = "── ACP · Agent · Grok 4.7 · idle · auto-approve off";
