@@ -2699,7 +2699,7 @@ fn discover_and_plan_list_their_drafts_as_cards() {
 }
 
 /// A pull request's review has its recap on Ship too: the stages it went
-/// through, from Verify on, and no summary, as its text is the user's.
+/// through, from AI review on, and no summary, as its text is the user's.
 #[test]
 fn a_review_recaps_its_own_stages_on_ship() {
     let mut f = feature("pr-12", vec![repo("api", true)], Stage::ALL.len() - 1);
@@ -2717,7 +2717,7 @@ fn a_review_recaps_its_own_stages_on_ship() {
         panic!("no recap: {:?}", page.sections);
     };
     let names: Vec<&str> = recap.stages.iter().map(|(n, _)| n.as_str()).collect();
-    assert_eq!(names, ["Verify", "AI review", "Code review", "Manual test"]);
+    assert_eq!(names, ["AI review", "Code review", "Manual test"]);
     assert!(recap.summary.is_empty() && recap.summary_note.is_none());
 }
 

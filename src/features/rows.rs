@@ -283,8 +283,6 @@ pub fn row_action(feature: &Feature, row: PanelRow, ctx: RowCtx) -> Option<Panel
             }
             StageMark::Current if stage == Stage::Ship && ctx.ship_nothing => PanelOutcome::Finish,
             StageMark::Current if stage == Stage::Ship => PanelOutcome::Ship,
-            // At the head reviewed, GitHub's checks are its Verify.
-            StageMark::Current if stage == Stage::Verify && ctx.on_head => ci_action(feature),
             StageMark::Current if stage == Stage::Verify && ctx.checks => PanelOutcome::RunChecks,
             StageMark::Current if stage == Stage::PlanReview => plan_review_action(feature, ctx)?,
             StageMark::Current if stage == Stage::AiReview => review_action(feature, ctx)?,
@@ -1779,7 +1777,6 @@ pub(super) fn stage_button(feature: &Feature, stage: Stage, ctx: RowCtx) -> Opti
         PanelOutcome::Ship => Some("Ship\u{2026}"),
         PanelOutcome::Finish => Some("Finish\u{2026}"),
         PanelOutcome::UpdatePrHead => Some(UPDATE_HEAD),
-        PanelOutcome::RerunCi => Some("Rerun failed on GitHub"),
         PanelOutcome::SubmitReview(event) => Some(event.label()),
         PanelOutcome::PushPr(_) => Some("Push\u{2026}"),
         PanelOutcome::OpenPr(_) => Some("Open checks"),

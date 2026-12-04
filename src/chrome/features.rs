@@ -16,12 +16,13 @@ use std::{
 use super::{
     AGENT_ICON, BUTTON_PADDING, ButtonStyle, CARD_RADIUS, CHECKBOX_GAP, CHECKBOX_SIZE, Canvas,
     Check, DIALOG_WIDTH, DOT, Dot, FieldSpot, ListBar, POPUP_RADIUS, Painter, Palette,
-    QUIT_BUTTON_GAP, QUIT_LINE_GAP, QUIT_PADDING, Rect, Rgb, SHADOW, Thumb, agent_icon, band,
-    button_width, check, checkbox_row, chevron_down, chevron_side, coverage, cross,
-    detail_font_size, dialog_buttons, field_text, focus_ring, font_size, footer_hint_spots,
-    gutter_track, hint_strs, icon_sdf, label_font_size, line, measure, measure_bold,
-    measured_footer_height, mix, phys, physical, quit_body, quit_button, quit_title, rect_px,
-    segment, segment_tint, small_font_size, status_dot, title_font_size, wrap_field_height,
+    QUIT_BUTTON_GAP, QUIT_LINE_GAP, QUIT_PADDING, Rect, Rgb, SHADOW, STATUS_WIDTH, Thumb,
+    agent_icon, band, button_width, check, checkbox_row, chevron_down, chevron_side, ci_mark,
+    coverage, cross, detail_font_size, dialog_buttons, field_text, focus_ring, font_size,
+    footer_hint_spots, gutter_track, hint_strs, icon_sdf, label_font_size, line, measure,
+    measure_bold, measured_footer_height, mix, phys, physical, quit_body, quit_button, quit_title,
+    rect_px, segment, segment_tint, small_font_size, status_dot, title_font_size,
+    wrap_field_height,
 };
 use super::{
     Standing, cards, code_mark,
@@ -30,6 +31,7 @@ use super::{
     repos::draw_counted,
     ship_arrow, sparkle, text_lines,
 };
+use crate::github::ci::CiState;
 use crate::ui::text_field::Line;
 use crate::{
     agents::icons::AgentIcon,
@@ -123,6 +125,9 @@ pub struct NewFeatureRepo {
     pub fixed: bool,
     /// The label of its base branch button, a repository's only.
     pub base: Option<String>,
+    /// How the checks of its pull request stand, a review's only: their
+    /// mark goes before its name.
+    pub ci: Option<CiState>,
 }
 
 /// What the new feature dialog shows.
@@ -7046,6 +7051,8 @@ impl Painter {
 
         let shown = view.repos.iter().enumerate().skip(view.top);
         let slots = layout.rows.iter().zip(&layout.bases);
+        // One row's CI mark keeps a slot on every row: the names line up.
+        let any_ci = view.repos.iter().any(|r| r.ci.is_some());
         for ((rect, base), (i, repo)) in slots.zip(shown) {
             let rect = shift(*rect);
             let hovered = view.hover == Some(NewFeatureHit::Repo(i)) && !repo.fixed;
@@ -7097,11 +7104,22 @@ impl Painter {
                 end = phys(base, scale).0 - (PLACE_GAP as f32 * s).round();
             }
             let row_band = band(rect, scale);
+            let mut start = box_end + (CHECKBOX_GAP as f32 * s).round();
+            if let Some(state) = repo.ci {
+                let x = (start as f64 / scale).round() as i32;
+                let mark =
+                    Rectangle::new((x, rect.loc.y).into(), (STATUS_WIDTH, rect.size.h).into());
+                let color = super::sidebar::ci_color(state, p);
+                icon_sdf(&mut c, mark, scale, color, |x, y| ci_mark(state, x, y, s));
+            }
+            if any_ci {
+                start += ((STATUS_WIDTH + CHECKBOX_GAP) as f32 * s).round();
+            }
             let after = self.text(
                 &mut c,
                 &repo.name,
                 font_size(),
-                box_end + (CHECKBOX_GAP as f32 * s).round(),
+                start,
                 end,
                 row_band,
                 scale,

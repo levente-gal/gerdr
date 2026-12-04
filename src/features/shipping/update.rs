@@ -24,6 +24,12 @@ impl Gerdr {
             return;
         };
         let title = feature.title.clone();
+        if let Some(pull) = feature.pull() {
+            return self.show_warning(format!(
+                "#{} takes its base in on GitHub: a review doesn't update it",
+                pull.number
+            ));
+        }
         if self.feature_busy(project, slug) {
             return self.show_warning(format!(
                 "\u{201c}{title}\u{201d} is busy; try again once it is done"
