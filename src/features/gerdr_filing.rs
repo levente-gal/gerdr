@@ -78,9 +78,17 @@ impl Gerdr {
 
     /// The proposals in `origin`'s file `path`, or `None`, said why.
     pub(super) fn proposals_read(&mut self, origin: &Origin, path: &Path) -> Option<Vec<Proposal>> {
-        let Ok(text) = std::fs::read_to_string(path) else {
-            self.show_warning(origin.none_yet().into());
-            return None;
+        let text = match std::fs::read_to_string(path) {
+            Ok(text) => text,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                self.show_warning(origin.none_yet().into());
+                return None;
+            }
+            Err(err) => {
+                tracing::warn!("reading {}: {err}", path.display());
+                self.show_error(format!("Couldn't read the proposals: {err}"));
+                return None;
+            }
         };
         match origin.read(&text) {
             Ok(found) => Some(found),
