@@ -435,6 +435,8 @@ fn cases() -> Vec<Case> {
         ("feature_tab_unfolded", feature_tab_unfolded()),
         ("feature_tab_repos", feature_tab_repos()),
         ("feature_tab_shipped", feature_tab_shipped()),
+        ("feature_tab_retro_writing", feature_tab_retro_writing()),
+        ("feature_tab_retro_written", feature_tab_retro_written()),
         ("feature_tab_repos_failed", feature_tab_repos_failed()),
         ("feature_tab_repos_error", feature_tab_repos_error()),
         ("feature_tab_more_repos", feature_tab_more_repos()),

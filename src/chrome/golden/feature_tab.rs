@@ -2632,6 +2632,63 @@ pub(super) fn feature_tab_shipped() -> crate::chrome::FeatureTabView {
     view
 }
 
+/// A shipped feature's retro agent writing its retro: its card says so, and
+/// nothing to start or review shows until it is quiet.
+pub(super) fn feature_tab_retro_writing() -> crate::chrome::FeatureTabView {
+    use crate::chrome::{ButtonStyle, Dot, PageButton, PageSection};
+    use crate::{agents::icons::AgentIcon, feature::Stage};
+    let mut view = feature_tab_done();
+    view.page.buttons.push(PageButton {
+        label: "Show agent".into(),
+        style: ButtonStyle::Plain,
+    });
+    view.page.sections.insert(
+        0,
+        PageSection::Agent {
+            stage: Stage::Ship,
+            icon: AgentIcon::Claude,
+            name: "Retro \u{b7} claude".into(),
+            dot: Dot::Working,
+            status: "writing the retro \u{b7} started 1m ago".into(),
+            tail: Vec::new(),
+            buttons: vec![1],
+            picks: Vec::new(),
+            model: None,
+            effort: None,
+            waits: false,
+        },
+    );
+    view
+}
+
+/// The retro written: its card says it waits on the user, Review retro the
+/// page's first button and Retro again beside it.
+pub(super) fn feature_tab_retro_written() -> crate::chrome::FeatureTabView {
+    use crate::chrome::{ButtonStyle, Dot, PageButton, PageSection};
+    let mut view = feature_tab_retro_writing();
+    for (label, style) in [
+        ("Review retro", ButtonStyle::Primary),
+        ("Retro again", ButtonStyle::Quiet),
+    ] {
+        view.page.buttons.push(PageButton {
+            label: label.into(),
+            style,
+        });
+    }
+    if let Some(PageSection::Agent {
+        dot,
+        status,
+        buttons,
+        ..
+    }) = view.page.sections.first_mut()
+    {
+        *dot = Dot::Blocked;
+        *status = "retro written \u{b7} review it \u{b7} started 4m ago".into();
+        *buttons = vec![1, 2];
+    }
+    view
+}
+
 /// A project's repositories couldn't be listed: said under the rows, not
 /// taken for it having none.
 pub(super) fn feature_tab_repos_failed() -> crate::chrome::FeatureTabView {
@@ -3463,7 +3520,7 @@ pub(super) fn placed(mut view: crate::chrome::FeatureTabView) -> crate::chrome::
 }
 
 /// The feature tab's fixtures, by name.
-pub(super) fn feature_tabs() -> [(&'static str, crate::chrome::FeatureTabView); 60] {
+pub(super) fn feature_tabs() -> [(&'static str, crate::chrome::FeatureTabView); 62] {
     let views = [
         ("tab_build", feature_tab()),
         ("tab_verify_fixes", feature_tab_verify_fixes()),
@@ -3488,6 +3545,8 @@ pub(super) fn feature_tabs() -> [(&'static str, crate::chrome::FeatureTabView); 
         ("tab_repos", feature_tab_repos()),
         ("tab_unfolded", feature_tab_unfolded()),
         ("tab_shipped", feature_tab_shipped()),
+        ("tab_retro_writing", feature_tab_retro_writing()),
+        ("tab_retro_written", feature_tab_retro_written()),
         ("tab_repos_failed", feature_tab_repos_failed()),
         ("tab_repos_error", feature_tab_repos_error()),
         ("tab_more_repos", feature_tab_more_repos()),
@@ -3574,7 +3633,7 @@ pub(super) fn tab_cases(
 /// Each feature tab fixture at the widths it shows best at, and Build at
 /// all three.
 pub(super) fn feature_tab_cases() -> Vec<Case> {
-    let widths: [(&str, &[i32]); 60] = [
+    let widths: [(&str, &[i32]); 62] = [
         ("tab_build", &[860, 1180, 1920]),
         ("tab_plan_ready", &[1180]),
         ("tab_verify_failed", &[1920]),
@@ -3588,6 +3647,8 @@ pub(super) fn feature_tab_cases() -> Vec<Case> {
         ("tab_repos", &[1180]),
         ("tab_unfolded", &[860, 1920]),
         ("tab_shipped", &[1180]),
+        ("tab_retro_writing", &[1180]),
+        ("tab_retro_written", &[1180, 860]),
         ("tab_repos_failed", &[1180]),
         ("tab_repos_error", &[860]),
         ("tab_more_repos", &[850]),
