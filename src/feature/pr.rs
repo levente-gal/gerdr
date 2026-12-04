@@ -1098,6 +1098,25 @@ pub fn record(
 mod tests {
     use super::*;
 
+    /// Against GitHub itself, by gh: `GERDR_CI_PROBE="dir repo n want"`
+    /// lines, `;` apart, want one of failed/passed/running/unknown.
+    #[test]
+    #[ignore = "reads GitHub"]
+    fn required_ci_reads_githubs_checks() {
+        let probe = std::env::var("GERDR_CI_PROBE").unwrap_or_default();
+        for line in probe.split(';').filter(|l| !l.trim().is_empty()) {
+            let [dir, repo, n, want] = line.split_whitespace().collect::<Vec<_>>()[..] else {
+                panic!("bad probe line {line}")
+            };
+            let (state, failed) = required_ci(Path::new(dir), repo, n.parse().unwrap()).unwrap();
+            println!(
+                "{repo}#{n}: {state:?} {failed:?} {:?}",
+                ci_refusal(n.parse().unwrap(), &failed)
+            );
+            assert_eq!(format!("{state:?}").to_lowercase(), want, "{repo}#{n}");
+        }
+    }
+
     #[test]
     fn checks_fail_on_a_failed_or_cancelled_one_and_say_which() {
         let check = |name: &str, bucket: &str| CheckView {
