@@ -1063,9 +1063,16 @@ pub fn update_pr(repo: &Repo, pull: &PullRef, to: &super::pr::Remote) -> Result<
             "{name} has uncommitted changes: commit or drop them first"
         ));
     }
+    let mut next = pull.clone();
+    next.moved_to(&to.head_sha, &to.base_ref);
+    fetch_pull(&repo.main, &next).map_err(|err| format!("{name}: {err}"))?;
     if !pull.own() {
-        let range = format!("{}..HEAD", pull.head_sha);
-        let mine = runner::run(dir, &["rev-list", "--count", &range], Reach::Read)?;
+        // Yours: neither in the head reviewed nor in GitHub's new one, which
+        // holds what you pushed to it from here.
+        let old = format!("^{}", pull.head_sha);
+        let new = format!("^{}", next.head_sha);
+        let args = ["rev-list", "--count", "HEAD", old.as_str(), new.as_str()];
+        let mine = runner::run(dir, &args, Reach::Read)?;
         let mine: usize = mine.trim().parse().unwrap_or(0);
         if mine > 0 {
             return Err(format!(
@@ -1075,9 +1082,6 @@ pub fn update_pr(repo: &Repo, pull: &PullRef, to: &super::pr::Remote) -> Result<
             ));
         }
     }
-    let mut next = pull.clone();
-    next.moved_to(&to.head_sha, &to.base_ref);
-    fetch_pull(&repo.main, &next).map_err(|err| format!("{name}: {err}"))?;
     match pull.own() {
         true => {
             let theirs = format!("origin/{}", next.head_ref);
@@ -2664,6 +2668,25 @@ mod tests {
         commit(&repo.worktree, "d", "mine");
         let held = update_pr(&repo, &on, &to).unwrap_err();
         assert!(held.contains("1 commit of yours not in #7"), "{held}");
+        // Pushed to the pull request, it is GitHub's: the move goes on.
+        let mine = run(&repo.worktree, &["rev-parse", "HEAD"])
+            .trim()
+            .to_owned();
+        // Past gerdr's pre-push guard, as the author's own push would be.
+        let to_pull = [
+            "push",
+            "-q",
+            "--no-verify",
+            "origin",
+            "HEAD:refs/pull/7/head",
+        ];
+        run(&repo.worktree, &to_pull);
+        let pushed = super::super::pr::Remote {
+            head_sha: mine.clone(),
+            ..to
+        };
+        let moved = update_pr(&repo, &on, &pushed).unwrap();
+        assert_eq!(moved.head_sha, mine);
     }
 
     #[test]
