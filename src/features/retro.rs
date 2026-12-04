@@ -233,10 +233,10 @@ impl Gerdr {
         self.ask_retro_again(project, slug);
     }
 
-    /// Close done feature `slug`'s retro agent, then start its retro again,
-    /// as the user said.
+    /// Start done feature `slug`'s retro again, as the user said: its quiet
+    /// retro agent closes only once the new one starts (`start_retro`), so
+    /// cancelling the skills question keeps it.
     pub(crate) fn retro_again(&mut self, project: &str, slug: &str) {
-        self.close_retro_agent(project, slug);
         self.retro_with_skills(project, slug);
     }
 
@@ -416,6 +416,8 @@ impl Gerdr {
         let Some((w, _)) = self.ensure_feature_workspace(project, slug) else {
             return;
         };
+        // One retro agent at a time: a quiet one gives way to the new one.
+        self.close_retro_agent(project, slug);
         self.start_own_agent(w, project, slug, &command, Some(task));
     }
 

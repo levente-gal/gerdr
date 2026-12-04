@@ -137,8 +137,8 @@ pub enum Then {
     StartRun(crate::features::project_run::RunKind),
     /// Start a shipped feature's retro without the skills it works by.
     StartRetro { project: String, slug: String },
-    /// Close a shipped feature's quiet retro agent and start its retro
-    /// again (see `Gerdr::retro_again`).
+    /// Start a shipped feature's retro again, its quiet retro agent
+    /// closing as the new one starts (see `Gerdr::retro_again`).
     RetroAgain { project: String, slug: String },
     /// Start this stage's agent of this project's feature without the
     /// skills it works by.
