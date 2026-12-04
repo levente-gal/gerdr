@@ -243,12 +243,22 @@ impl Gerdr {
     /// Close the tab of feature `slug`'s retro agent, unless it works or
     /// asks: its record forgets it at once, so the page shows it gone.
     pub(crate) fn close_retro_agent(&mut self, project: &str, slug: &str) {
+        self.drop_retro_toasts(project, slug);
         let Some(feature) = self.feature(project, slug) else {
             return;
         };
         if let Some((n, pane)) = self.quiet_retro(feature) {
             self.close_retro_run(project, slug, n, &pane);
         }
+    }
+
+    /// The toasts saying feature `slug`'s retro is ready go: it was dealt
+    /// with, or is being written again.
+    fn drop_retro_toasts(&mut self, project: &str, slug: &str) {
+        self.drop_toast_actions(|a| {
+            matches!(a, crate::ui::menu::MenuAction::ReviewDoc(p, s, DocFile::Retro)
+                if p == project && s == slug)
+        });
     }
 
     /// The number and pane of `feature`'s retro agent, when it neither
@@ -428,6 +438,7 @@ impl Gerdr {
         // One retro agent at a time: a quiet one gives way to the new one,
         // closed after it starts: herdr ends a workspace with its last tab.
         let old = self.quiet_retro(&feature);
+        self.drop_retro_toasts(project, slug);
         self.start_own_agent(w, project, slug, &command, Some(task));
         if let Some((n, pane)) = old {
             self.close_retro_run(project, slug, n, &pane);
