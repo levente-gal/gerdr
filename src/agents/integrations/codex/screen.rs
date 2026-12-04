@@ -22,15 +22,17 @@ pub(crate) fn codex_shown(rows: &[&str]) -> Option<String> {
     Some(said.unwrap_or_else(|| "Build".into()))
 }
 
-/// Codex's: "GPT-6.1 Terra medium · ~/folder", the effort after the model;
-/// `rows` as `now` gives them.
+/// Codex's: "GPT-6.1 Terra medium · ~/folder", the effort after the model
+/// ("default" when it runs on its model's own, 0.171.0); `rows` as `now`
+/// gives them.
 pub(crate) fn codex_now<'a>(rows: &[&'a str]) -> Option<&'a str> {
     rows.iter().find_map(|row| {
         let (model, place) = row.split_once(" · ")?;
         if !place.starts_with(['~', '/']) {
             return None;
         }
-        let effort = model.rsplit_once(' ').filter(|(_, e)| EFFORTS.contains(e));
+        let effort =
+            (model.rsplit_once(' ')).filter(|(_, e)| EFFORTS.contains(e) || *e == "default");
         Some(effort.map_or(model, |(model, _)| model))
     })
 }
@@ -45,7 +47,9 @@ pub(crate) fn codex_effort<'a>(rows: &[&'a str]) -> Option<&'a str> {
 }
 
 /// The reasoning efforts Codex writes after its model.
-const EFFORTS: [&str; 7] = ["minimal", "low", "medium", "high", "xhigh", "max", "ultra"];
+const EFFORTS: [&str; 8] = [
+    "none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra",
+];
 
 /// Codex's: "Select Model and Effort", then the effort of the model picked
 /// ("Select Reasoning Level for …", "Advanced Reasoning"): numbered rows,
@@ -126,5 +130,15 @@ mod tests {
             Some(vec!["Down", "Down", "Down", "Down", "Down", "Enter"])
         );
         assert_eq!(keys_to(&m, "Nothing"), None);
+    }
+
+    #[test]
+    fn the_model_is_read_without_the_effort_after_it() {
+        use super::{codex_effort, codex_now};
+        let rows = ["GPT-6.2-Astra default · ~/work", "GPT-6.1 Terra high · ~/w"];
+        assert_eq!(codex_now(&rows[..1]), Some("GPT-6.2-Astra"));
+        assert_eq!(codex_effort(&rows[..1]), None);
+        assert_eq!(codex_now(&rows[1..]), Some("GPT-6.1 Terra"));
+        assert_eq!(codex_effort(&rows[1..]), Some("high"));
     }
 }

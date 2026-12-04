@@ -280,10 +280,15 @@ impl<P: Pane> Driver<P> {
                     return Err(Refusal::new(Why::Input, "not an effort level"));
                 }
                 match caps(kind).effort {
-                    // The picker's levels are those of the model it is on.
+                    // Fitted to the levels of the model on its screen: a
+                    // phone or an old picker may ask for one it lacks.
                     ModelSwitch::Typed => {
-                        let word = integrations::of(kind).effort_word(None, level);
-                        Some(pick::effort_line(&word))
+                        let agent = integrations::of(kind);
+                        let screen = self.screen(pane).ok();
+                        let model = screen.as_ref().and_then(|s| agent.model_on_screen(s));
+                        let have = agent.efforts(model);
+                        let to = integrations::effort::fit(level, &have).unwrap_or(level);
+                        Some(pick::effort_line(&agent.effort_word(model, to)))
                     }
                     _ => effort_line(kind).map(|(line, _)| line.to_owned()),
                 }
@@ -427,7 +432,8 @@ impl<P: Pane> Driver<P> {
 
     /// Once the effort menu of the agent of `kind` in pane `pane` shows,
     /// pick the level of it nearest `level` (`effort::fit`): one the agent
-    /// lacks is never asked of it.
+    /// lacks is never asked of it. A level above all its rows is looked for
+    /// behind its "More …" row (Codex's "More reasoning…": max, ultra).
     fn effort_in_menu(
         &mut self,
         pane: &str,
@@ -435,16 +441,30 @@ impl<P: Pane> Driver<P> {
         level: &str,
     ) -> Result<Done, Refusal> {
         use integrations::effort;
+        let mut went_on = false;
         for _ in 0..POLLS {
             self.io.wait(POLL);
             let Some(m) = model_menu::read(kind, &self.screen(pane)?) else {
                 continue;
             };
+            let more = (m.choices.iter()).find(|c| c.label.starts_with("More "));
+            if went_on && more.is_some() {
+                continue; // the step it left still shows
+            }
             // Codex's model menu shows first: its rows name no level.
             let have = effort::levels(m.choices.iter().map(|c| c.label.as_str()));
             let Some(to) = effort::fit(level, &have) else {
                 continue;
             };
+            if let Some(more) = more
+                && effort::rank(level) > effort::rank(to)
+            {
+                let keys = model_menu::keys_to(&m, &more.label);
+                let no_arrow = || Refusal::new(Why::NoMenu, "its effort menu shows no arrow");
+                self.press(pane, &keys.ok_or_else(no_arrow)?)?;
+                went_on = true;
+                continue;
+            }
             let row = (m.choices.iter()).find(|c| effort::named(&c.label) == Some(to));
             let keys = row.and_then(|c| model_menu::keys_to(&m, &c.label));
             let no_arrow = || Refusal::new(Why::NoMenu, "its effort menu shows no arrow");
@@ -1053,6 +1073,30 @@ mod tests {
     }
 
     #[test]
+    fn a_level_above_codexs_effort_step_is_picked_behind_more_reasoning() {
+        let step = include_str!("../agents/integrations/codex/fixtures/codex-effort.ansi");
+        let more = include_str!("../agents/integrations/codex/fixtures/codex-advanced.ansi");
+        let keys_to = |screen: &str, label: &str| {
+            let rows = model_menu::tests::screen(screen);
+            let m = model_menu::read(AgentKind::Codex, &rows).expect("a menu");
+            let keys = model_menu::keys_to(&m, label).expect("its row");
+            keys.iter().map(|k| format!("keys {k}")).collect::<Vec<_>>()
+        };
+        let mut driver = pane_of("codex", "idle", &[step, step, more]);
+        let done = driver.effort_in_menu("p", AgentKind::Codex, "ultra");
+        assert_eq!(done, Ok(Done::Sent));
+        let mut want = keys_to(step, "More reasoning… (current)");
+        want.extend(keys_to(more, "Ultra"));
+        assert_eq!(driver.io.sent, want);
+
+        // One it lists is picked there.
+        let mut driver = pane_of("codex", "idle", &[step]);
+        let done = driver.effort_in_menu("p", AgentKind::Codex, "minimal");
+        assert_eq!(done, Ok(Done::Sent));
+        assert_eq!(driver.io.sent, keys_to(step, "Low (default)"));
+    }
+
+    #[test]
     fn compact_waits_till_the_agent_is_done() {
         let mut driver = Driver::new(Fake::new("idle", &["> \n"]));
         assert_eq!(
@@ -1073,10 +1117,15 @@ mod tests {
         assert_eq!(driver.act("p", Facts::default(), model), Ok(Done::Sent));
         let effort = Act::Effort("high".into());
         assert_eq!(driver.act("p", Facts::default(), effort), Ok(Done::Sent));
+        // One it lacks is fitted to its nearest.
+        let effort = Act::Effort("ultra".into());
+        assert_eq!(driver.act("p", Facts::default(), effort), Ok(Done::Sent));
         let typed = [
             "paste /model opus",
             "keys Enter",
             "paste /effort high",
+            "keys Enter",
+            "paste /effort max",
             "keys Enter",
         ];
         assert_eq!(driver.io.sent, typed);

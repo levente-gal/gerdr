@@ -804,8 +804,7 @@ fn agent_act(project: &str, slug: &str, pane: &str, act: Act, failed: &str) -> R
 }
 
 /// Set the effort of the agent in `pane` to `level`, as the desktop chat
-/// does: its `/effort <level>` typed, for one that takes it so; `level`
-/// one of those it offers.
+/// does: typed or picked in its own menu, `level` fitted to those it has.
 fn agent_effort(project: &str, slug: &str, pane: &str, level: &str) -> Reply {
     let act = Act::Effort(level.to_owned());
     agent_act(project, slug, pane, act, "Couldn't set the effort")

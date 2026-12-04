@@ -70,7 +70,7 @@ paste.
 | `/btw` side questions, listed on Alt+Shift+B | ✓ | — (CLI has no `/btw`) | ✓ | ✓ | — (not read yet) | — (CLI has no `/btw`) | ✓ |
 | Prompt suggestion (Left fills it) | ✓ | — | — | — | — | — | — |
 | Model picker (Alt+Shift+A) | gerdr's list, types `/model id` | agent's own menu, mirrored | agent's own menu, mirrored | gerdr's list, types `/model id` | gerdr's list (`grok models`), types `/model id` | agent's own menu, mirrored | agent's own menu, mirrored |
-| Effort picker (Alt+Shift+E): gerdr's list of the model's levels | types `/effort level` (low … max) | `/model`, Enter on the current model, then the level in its effort step (`models_cache.json`) | `/variants`, then the level | — (the effort is part of the model's name) | types `/effort level` (`models_cache.json`) | `/thinking`, then the level (none … max) | types `/effort level` (`agy models`) |
+| Effort picker (Alt+Shift+E): gerdr's list of the model's levels | types `/effort level` (low … max) | `/model`, Enter on the current model, then the level in its effort step, max and ultra behind "More reasoning…" (`models_cache.json`) | `/variants`, then the level | — (the effort is part of the model's name) | types `/effort level` (`models_cache.json`) | `/thinking`, then the level (`models-store.json`) | types `/effort level` (`agy models`) |
 | Mode switcher (Shift+Tab) | Auto / Manual / Edits / Plan | Build / Plan | Build / Plan, plus the user's own agents | Agent / Plan / Debug / Ask | — (not read yet) | — | Auto / Plan / Default / Edits |
 | Context "84k / 1M" | ✓ | ✓ | ✓ (window from `models.json`, else "context 76k") | ✓ | ✓ | ✓ | ✓ (no window) |
 | Compact button (Alt+Shift+C) | `/compact` | `/compact` | `/compact` | `/summarize` | `/compact` | `/compact` | `/compact` |
@@ -82,9 +82,11 @@ and markdown with tables, code blocks headed by their language with Copy,
 italic, strike, alerts, file links and images. Both pickers show in the same
 panel over the reply box for every agent, desktop and phone: gerdr's own
 list or the agent's menu read off its screen. The effort picker is always
-gerdr's list, of the levels the agent's model has; a pick is typed, or
-gerdr opens the agent's own effort menu and moves its arrow onto the level
-of it nearest the one picked. A bare `/model` sent from the
+gerdr's list, of the levels the agent's model has; a pick is typed, fitted
+to the levels of the model on the agent's screen, or gerdr opens the
+agent's own effort menu and moves its arrow onto the level of it nearest the
+one picked. Codex, OpenCode and Antigravity keep a switched effort as their
+default for later sessions too, as when it is switched by hand. A bare `/model` sent from the
 reply box opens the model picker, as its button does, and the agent's bare
 effort line (`/effort`, `/variants`, `/thinking`) the effort picker. The
 Compact button sends the agent's own `/compact` or `/summarize`, whichever

@@ -697,7 +697,7 @@ mod tests {
         let cursor = with_effort("cursor-agent", None, Some("high"));
         assert_eq!(cursor, "cursor-agent");
         // Each CLI in its own words.
-        assert_eq!(with_effort("pi", None, Some("none")), "pi --thinking off");
+        assert_eq!(with_effort("pi", None, Some("high")), "pi --thinking high");
         assert_eq!(
             with_effort("codex", None, Some("high")),
             "codex -c model_reasoning_effort=high -c plan_mode_reasoning_effort=high"

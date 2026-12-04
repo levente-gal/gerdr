@@ -3,6 +3,7 @@
 //! live word comes from gerdr's extension in pi's extensions folder.
 
 mod commands;
+mod efforts;
 mod find;
 mod live;
 mod parse;
@@ -117,9 +118,16 @@ impl Integration for Pi {
         Some(("/thinking", false))
     }
 
-    /// `--thinking`'s levels: pi fits one its model lacks itself (1.6.0).
-    fn efforts(&self, _model: Option<&str>) -> Vec<&'static str> {
-        vec!["none", "minimal", "low", "medium", "high", "xhigh", "max"]
+    /// The model's levels from pi's models store; `--thinking`'s whole list
+    /// when it can't be read (pi fits one its model lacks itself, 1.6.0).
+    fn efforts(&self, model: Option<&str>) -> Vec<&'static str> {
+        match efforts::words(model) {
+            Ok(words) => super::effort::levels(words.iter().map(String::as_str)),
+            Err(why) => {
+                tracing::info!("pi's efforts: {why}; its usual ones offered");
+                vec!["none", "minimal", "low", "medium", "high", "xhigh", "max"]
+            }
+        }
     }
 
     fn effort_word(&self, _model: Option<&str>, level: &str) -> String {

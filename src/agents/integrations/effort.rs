@@ -10,15 +10,20 @@ pub const LEVELS: [&str; 8] = [
 ];
 
 /// Where `level` stands in `LEVELS`.
-fn rank(level: &str) -> Option<usize> {
+pub fn rank(level: &str) -> Option<usize> {
     LEVELS.iter().position(|l| *l == level)
 }
 
 /// The level an agent's word `word` names: its own spelling of one of
 /// `LEVELS` (pi's `off`, older GPT models' `extra-high` in Grok) or one of
-/// them itself, as a menu row says it (" (current)" after it dropped).
+/// them itself, as a menu row says it (" (current)", " (default)" after it
+/// dropped).
 pub fn named(word: &str) -> Option<&'static str> {
-    let word = word.trim().trim_end_matches("(current)").trim();
+    let word = word.trim();
+    let word = match word.rsplit_once(" (") {
+        Some((word, note)) if note.ends_with(')') => word.trim(),
+        _ => word,
+    };
     let word = word.to_ascii_lowercase();
     let word = match word.as_str() {
         "off" => "none",
@@ -68,6 +73,7 @@ mod tests {
         assert_eq!(named("off"), Some("none"));
         assert_eq!(named("extra-high"), Some("xhigh"));
         assert_eq!(named("high (current)"), Some("high"));
+        assert_eq!(named("Low (default)"), Some("low"));
         assert_eq!(named("Default"), None);
         assert_eq!(levels(["max", "low", "off", "low"]), ["none", "low", "max"]);
     }
