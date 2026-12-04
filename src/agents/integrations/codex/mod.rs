@@ -4,6 +4,7 @@
 //! subagents write rollouts of their own (`subagents.rs`).
 
 mod commands;
+mod efforts;
 pub(crate) mod find;
 mod live;
 mod parse;
@@ -200,6 +201,28 @@ impl Integration for Codex {
 
     fn effort_line(&self) -> Option<(&'static str, bool)> {
         Some(("/model", true))
+    }
+
+    /// Those `model` (none: `model` in its `config.toml`) takes, as its
+    /// `models_cache.json` lists them; else most of its models' levels.
+    fn efforts(&self, model: Option<&str>) -> Vec<&'static str> {
+        match efforts::words(model) {
+            Ok(words) => super::effort::levels(words.iter().map(String::as_str)),
+            Err(why) => {
+                tracing::info!("Codex's efforts: {why}; its usual ones offered");
+                vec!["low", "medium", "high", "xhigh", "max"]
+            }
+        }
+    }
+
+    /// Plan mode has an effort of its own: both are set.
+    fn effort_args(&self, word: &str) -> Vec<String> {
+        let set = |key: &str| ["-c".to_owned(), format!("{key}={word}")];
+        [
+            set("model_reasoning_effort"),
+            set("plan_mode_reasoning_effort"),
+        ]
+        .concat()
     }
 
     fn effort_on_screen<'a>(&self, on: &'a Screen) -> Option<&'a str> {

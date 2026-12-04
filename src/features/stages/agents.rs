@@ -926,7 +926,8 @@ fn picked_in(
 fn with_picks(feature: &Feature, stage: Stage, agent: &str, base: &str) -> String {
     let model = picked(feature, stage, agent, base, PickKind::Model);
     let effort = picked(feature, stage, agent, base, PickKind::Effort);
-    with_effort(&with_model(base, model.as_deref()), effort.as_deref())
+    let line = with_model(base, model.as_deref());
+    with_effort(&line, model.as_deref(), effort.as_deref())
 }
 
 impl Gerdr {
@@ -2334,6 +2335,28 @@ impl Gerdr {
             })
     }
 
+    /// Switch the effort of `run`'s agent in pane `pane` to the one asked of
+    /// it, before its prompt goes (the agent lines' thread keeps them in
+    /// order): for an agent that takes none as it starts (OpenCode), in a
+    /// pane of this machine. A switch that fails says so; the prompt goes
+    /// all the same.
+    fn stage_effort_switch(&mut self, pane: &str, run: &StageRun) {
+        let agent = by_command(&run.base);
+        let Some(level) = run.asked_effort.clone() else {
+            return;
+        };
+        let remote = crate::machines::work::split_pane(pane).is_some();
+        if !agent.effort_args(&level).is_empty() || remote {
+            return;
+        }
+        let act = crate::chat::drive::Act::Effort(level);
+        let facts = crate::chat::drive::Facts::default();
+        if let Err(why) = self.drive(pane, facts, act, crate::chat::view::LineFor::Chat) {
+            tracing::warn!("switching the effort of {}: {why}", run.agent);
+            self.show_error(format!("Couldn't switch {}'s effort: {why}", run.agent));
+        }
+    }
+
     /// Tell the agent waiting on `stage` of feature `slug` to read its
     /// prompt, in one line: a terminal agent would send a pasted line break
     /// as Enter. From here on its work is watched. Its tab gone, or its CLI
@@ -2353,6 +2376,9 @@ impl Gerdr {
             return self.show_warning(why);
         }
         let pane = (run.pane.clone()).filter(|p| self.pane_there(p));
+        if let Some(pane) = &pane {
+            self.stage_effort_switch(pane, &run);
+        }
         let sent = match &pane {
             None => Err(String::from(crate::features::stages::build::TAB_GONE)),
             Some(_) => self

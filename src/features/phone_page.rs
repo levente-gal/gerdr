@@ -1010,7 +1010,9 @@ impl Gerdr {
                         stage.label()
                     ));
                 };
-                let levels = crate::agents::integrations::by_command(&slot.base).efforts();
+                let model = self.slot_of(project, slug, stage, PickKind::Model);
+                let model = model.as_ref().and_then(|m| m.picked.as_deref());
+                let levels = crate::agents::integrations::by_command(&slot.base).efforts(model);
                 let effort = text.to_lowercase();
                 if !effort.is_empty() && !levels.contains(&effort.as_str()) {
                     return self.show_warning(format!(

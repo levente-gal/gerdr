@@ -114,10 +114,28 @@ impl Integration for Grok {
         ModelSwitch::Typed
     }
 
-    /// shortcut: the levels most of its models take (each model has its
-    /// own); read them per model from `models_cache.json` if one refuses.
-    fn efforts(&self) -> &'static [&'static str] {
-        &["low", "medium", "high", "xhigh"]
+    /// Those `model` (none: its `[models] default`) takes, as its
+    /// `models_cache.json` lists them; else most of its models' levels.
+    fn efforts(&self, model: Option<&str>) -> Vec<&'static str> {
+        match launch::effort_words(model) {
+            Ok(words) => super::effort::levels(words.iter().map(String::as_str)),
+            Err(why) => {
+                tracing::info!("Grok's efforts: {why}; its usual ones offered");
+                vec!["low", "medium", "high", "xhigh"]
+            }
+        }
+    }
+
+    /// Its own word for `level` on `model`: older GPT models' `extra-high`.
+    fn effort_word(&self, model: Option<&str>, level: &str) -> String {
+        let words = launch::effort_words(model).unwrap_or_default();
+        (words.into_iter())
+            .find(|w| super::effort::named(w) == Some(level))
+            .unwrap_or_else(|| level.to_owned())
+    }
+
+    fn effort_args(&self, word: &str) -> Vec<String> {
+        vec!["--effort".into(), word.into()]
     }
 
     fn builtins(&self) -> &'static [(&'static str, &'static str)] {
@@ -167,10 +185,6 @@ impl Integration for Grok {
     }
 
     fn takes_model(&self) -> bool {
-        true
-    }
-
-    fn takes_effort(&self) -> bool {
         true
     }
 

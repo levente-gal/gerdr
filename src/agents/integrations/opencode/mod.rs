@@ -115,6 +115,19 @@ impl Integration for OpenCode {
         Some(("/variants", false))
     }
 
+    // shortcut: the variants its models mostly have (2.3.0); each model has
+    // its own, read off its `/variants` menu as one is switched, where a
+    // level is fitted to those it shows.
+    fn efforts(&self, _model: Option<&str>) -> Vec<&'static str> {
+        vec!["none", "low", "medium", "high", "xhigh", "max"]
+    }
+
+    /// Its TUI takes no effort as it starts: its `/variants` switches it
+    /// before the stage's prompt goes (`stage_effort_switch`).
+    fn takes_effort(&self) -> bool {
+        true
+    }
+
     fn effort_on_screen<'a>(&self, on: &'a Screen) -> Option<&'a str> {
         screen::effort_now(&on.last(6))
     }

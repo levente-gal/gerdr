@@ -135,8 +135,12 @@ impl Integration for Claude {
     }
 
     /// `/effort`'s levels, the same for each model (2.1.332).
-    fn efforts(&self) -> &'static [&'static str] {
-        &["low", "medium", "high", "xhigh", "max"]
+    fn efforts(&self, _model: Option<&str>) -> Vec<&'static str> {
+        vec!["low", "medium", "high", "xhigh", "max"]
+    }
+
+    fn effort_args(&self, word: &str) -> Vec<String> {
+        vec!["--effort".into(), word.into()]
     }
 
     /// `/model default`: Claude Code's own choice.
@@ -196,10 +200,6 @@ impl Integration for Claude {
     }
 
     fn takes_model(&self) -> bool {
-        true
-    }
-
-    fn takes_effort(&self) -> bool {
         true
     }
 

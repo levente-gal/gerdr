@@ -686,8 +686,7 @@ async function pane(p, s, id) {
   const opener = (cls, label, attr) => `<button type="button" class="quiet-chip ${cls}" ${attr} aria-label="${cls === "model" ? "Model" : "Effort"}"><span class="cut">${esc(label)}</span><span aria-hidden="true">▾</span></button>`;
   const model = (d.models?.length ? opener("model", d.model || "Model", `data-list="model"`) : "")
     + (d.menu && !d.models?.length ? opener("model", d.model || "Model", "data-model-menu") : "")
-    + (d.efforts?.length ? opener("effort", d.effort || "Effort", `data-list="effort"`) : "")
-    + (d.effort_menu ? opener("effort", d.effort || "Effort", "data-effort-menu") : "");
+    + (d.efforts?.length ? opener("effort", d.effort || "Effort", `data-list="effort"`) : "");
   // How full its context is, as gerdr's chat head says it, in the warning's tone past
   // [chat] compact_above; while a reply waits for the compact, that, and Cancel.
   const context = d.held ? `<span class="context">Sends after compacting</span><button type="button" class="quiet-chip compact" data-take-back>Cancel</button>`
@@ -714,7 +713,7 @@ async function pane(p, s, id) {
   return { title: d.title ? `${d.label} · ${d.title}` : d.label, back: s ? href("f", p, s) : "#/", headMenu, html: `${above}${asChat ? `<div class="chat">${chatHtml(d.chat)}${working}</div>`
       : `<div class="term-box"><pre class="term">${text}</pre>${working}</div>`}`, pane: true, since,
     screen: !asChat, said: d.said || [], ask, askId: a?.ask || "", asking: !!a?.questions?.length, suggestion: d.suggestion || "",
-    modes, modesKey: JSON.stringify([d.modes, d.mode, d.models, d.model, d.model_id, d.menu, d.context, d.efforts, d.effort, d.effort_menu, d.compact, d.compact_first, d.held, d.context_over, d.auto_approve]),
+    modes, modesKey: JSON.stringify([d.modes, d.mode, d.models, d.model, d.model_id, d.menu, d.context, d.efforts, d.effort, d.compact, d.compact_first, d.held, d.context_over, d.auto_approve]),
     compactFirst: !!d.compact_first, held: !!d.held, givenBack: d.given_back || "",
     picker: d.picker || listMenu(), pickerKey: JSON.stringify(d.picker || listMenu()),
     sides: sideCard(id, d.sides),
@@ -773,7 +772,7 @@ document.addEventListener("click", (e) => {
   render(false, true).then(() => window.scrollTo(0, document.body.scrollHeight));
 });
 
-// gerdr's list of an agent's models or efforts while it shows (Claude, Cursor):
+// gerdr's list of an agent's models (Claude, Cursor) or efforts (all) while it shows:
 // `listFor` what the pane last offered, `listOpen` the list shown and its search.
 let listFor = null, listOpen = null;
 function listMenu() {
@@ -788,7 +787,7 @@ function listMenu() {
 }
 
 // The agent's own model menu (Codex, OpenCode, pi, Antigravity), as gerdr reads it
-// off its screen: its rows to tap, its search typed into it, its effort moved.
+// off its screen: its rows to tap, its search typed into it.
 // The search box is drawn once per menu, so what is typed holds across reads.
 let menuSent = "";
 function pickerShow(el, m) {
@@ -1313,11 +1312,6 @@ document.addEventListener("click", async (e) => {
     } else if (b.dataset.compact !== undefined) {
       const a = await post("/api/agent", { p, s, pane, compact: "1" });
       say([{ text: a.error || "Compacting the agent's context" }], !!a.error);
-      setTimeout(() => render(false, true), 800);
-    } else if (b.dataset.effortMenu !== undefined) {
-      // Its own effort menu opens, which then shows here as its screen does.
-      const a = await post("/api/agent", { p, s, pane, effort_menu: "1" });
-      if (a.error) say([{ text: a.error }], true);
       setTimeout(() => render(false, true), 800);
     } else if (b.dataset.modelMenu !== undefined) {
       // Its own /model opens the menu, which then shows here as its screen does.
