@@ -55,7 +55,17 @@ fn what_of(payload: &Value) -> Option<What> {
             value: payload["session_id"].as_str()?.to_owned(),
         }),
         "StopFailure" | "StopCancelled" => Some(What::TurnEnd),
-        "PreToolUse" | "PostToolUse" | "PostToolUseFailure" | "Stop" => claudes(payload, ""),
+        // A command that fails comes as PostToolUse with its exit code
+        // (2.0.13): PostToolUseFailure didn't come for one, nor for a
+        // file not found.
+        "PostToolUse" => match claudes(payload, "")? {
+            What::ToolEnd { call, failed } => Some(What::ToolEnd {
+                call,
+                failed: failed || payload["tool_response"]["exit_code"].as_i64().unwrap_or(0) != 0,
+            }),
+            what => Some(what),
+        },
+        "PreToolUse" | "PostToolUseFailure" | "Stop" => claudes(payload, ""),
         _ => None,
     }
 }
@@ -79,7 +89,8 @@ mod tests {
 
     use super::*;
 
-    /// Grok 2.0.7's input to a hook, cut to what gerdr reads.
+    /// Grok 2.0.7's input to a hook, cut to what gerdr reads; 2.0.13's is
+    /// the same but for a command's result.
     fn event(name: &str, more: Value) -> Value {
         let mut payload = json!({
             "hookEventName": "session_start",
@@ -119,6 +130,23 @@ mod tests {
                 failed: false
             })
         );
+        // 2.0.13 gives a command's result as an object, its exit code in it.
+        let failed = what_of(&event(
+            "PostToolUse",
+            json!({ "tool_response": { "type": "Bash", "exit_code": 1 } }),
+        ));
+        assert_eq!(
+            failed,
+            Some(What::ToolEnd {
+                call: call.clone(),
+                failed: true
+            })
+        );
+        let passed = what_of(&event(
+            "PostToolUse",
+            json!({ "tool_response": { "type": "Bash", "exit_code": 0 } }),
+        ));
+        assert!(matches!(passed, Some(What::ToolEnd { failed: false, .. })));
         assert_eq!(
             what("PostToolUseFailure"),
             Some(What::ToolEnd { call, failed: true })
