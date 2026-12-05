@@ -714,7 +714,7 @@ fn drive(socket: PathBuf, pane: &str, act: Act) -> Result<Done, Refusal> {
     let mut drivers = DRIVERS.lock().unwrap_or_else(PoisonError::into_inner);
     let driver =
         (drivers.entry(socket.clone())).or_insert_with(|| Driver::new(Herdr::on_socket(socket)));
-    driver.act(pane, Facts::default(), act)
+    driver.act(pane, Facts::default(), None, act)
 }
 
 /// Type `line` to an agent of feature `slug` (with no `slug`, of a

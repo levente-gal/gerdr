@@ -28,7 +28,9 @@ use super::{
     drive::{Act, Done, Driver, Facts, Menu as OwnMenu},
     files,
     live::{Answers, AskReply, Choice, PendingAsk, Question},
-    mode, model, model_menu, pick,
+    mode, model, model_menu,
+    offers::{self, Offers},
+    pick,
     questions::Card,
     rows::{rows, unread},
     screen::{self, Effect, Screen},
@@ -976,7 +978,7 @@ fn chat_footer(
                 .filter(|_| compacts);
             let auto = (key_table::hints(AUTO_KEYS, &(), |_| "auto-approve".to_owned()))
                 .into_iter()
-                .filter(|_| chat.auto_approve.is_some());
+                .filter(|_| chat.said.shown.auto_approve.is_some());
             let sides = (key_table::hints(SIDES_KEYS, &(), |_| "side questions".to_owned()))
                 .into_iter()
                 .filter(|_| chat.items.iter().any(|i| btw::is_side(i.id())));
@@ -1373,7 +1375,9 @@ fn chat_key(
     if key_table::press(COMPACT_KEYS, &(), mods, sym).is_some() {
         return Some(ChatDo::Compact);
     }
-    if chat.auto_approve.is_some() && key_table::press(AUTO_KEYS, &(), mods, sym).is_some() {
+    if chat.said.shown.auto_approve.is_some()
+        && key_table::press(AUTO_KEYS, &(), mods, sym).is_some()
+    {
         return Some(ChatDo::AutoApprove);
     }
     if key_table::press(SIDES_KEYS, &(), mods, sym).is_some() {
@@ -1627,16 +1631,15 @@ fn take_event<'a>(
             context,
             ..
         } => {
-            chat.context = context;
             // Another chat in the pane (another agent, a new session): its
             // own model and effort, not the last one's.
             let other = chat.source.as_ref() != Some(&source);
-            if model.is_some() || other {
-                chat.model = model;
-            }
-            if effort.is_some() || other {
-                chat.effort = effort;
-            }
+            let told = super::offers::Told {
+                model,
+                effort,
+                context,
+            };
+            chat.said.told(told, other);
             let n = rows(&items, &chat.unfolded).len();
             chat.picked = chat.picked.filter(|i| *i < n);
             chat.items = chat.live.timed(items);
@@ -1657,13 +1660,11 @@ fn take_event<'a>(
             (chat.earlier, chat.reading_earlier) = (false, false);
             chat.source = None;
             chat.reading = Reading::Missing(why);
-            (chat.model, chat.effort) = (None, None);
-            chat.context = None;
+            chat.said.told_none();
         }
         Event::Failed { error, .. } => {
             chat.reading = Reading::Failed(error);
-            (chat.model, chat.effort) = (None, None);
-            chat.context = None;
+            chat.said.told_none();
         }
     }
     true
@@ -2519,6 +2520,22 @@ impl Gerdr {
         }
     }
 
+    /// What pane `pane_id`'s chat offers now, for an agent gerdr knows; with
+    /// `lists`, its models and effort levels too (which may read the
+    /// agent's files).
+    pub(crate) fn chat_offers(&self, pane_id: &str, lists: bool) -> Option<Offers> {
+        let kind = self.chat_agent(pane_id).and_then(super::source::kind)?;
+        let offers = offers::of(kind, &chat_of(&self.workspaces, pane_id)?.said);
+        Some(match lists {
+            true => {
+                let agent = crate::agents::integrations::of(kind);
+                let listed = &self.features.listed_models.offers;
+                offers.listed(kind, listed, |model| agent.efforts(model))
+            }
+            false => offers,
+        })
+    }
+
     /// The side question `line` asks pane `pane_id`'s agent, if it is one
     /// and the agent's side panel can be read, with the agent's kind.
     fn side_asked<'a>(&self, pane_id: &str, line: &'a str) -> Option<(AgentKind, &'a str)> {
@@ -2676,10 +2693,15 @@ impl Gerdr {
         let lines = self
             .lines_sender()
             .ok_or("gerdr couldn't start typing to agents")?;
+        // The offers its chat shows: the driver acts only on them.
+        let offers = self
+            .chat_offers(pane_id, matches!(act, Act::Effort(_)))
+            .map(Box::new);
         let job = LineJob::Act {
             socket,
             pane: pane_id.to_owned(),
             facts,
+            offers,
             act,
             then,
         };
@@ -2743,6 +2765,7 @@ impl Gerdr {
                                 socket,
                                 pane,
                                 facts,
+                                offers,
                                 act,
                                 then,
                             } => {
@@ -2753,7 +2776,7 @@ impl Gerdr {
                                 let Some((_, driver)) = driver.as_mut() else {
                                     continue;
                                 };
-                                let sent = driver.act(&pane, facts, act.clone());
+                                let sent = driver.act(&pane, facts, offers.as_deref(), act.clone());
                                 let sent = sent.map_err(|refusal| refusal.said);
                                 let watched = driver.watched();
                                 LinesDone::Acted {
@@ -2838,11 +2861,14 @@ impl Gerdr {
             (Act::Effort(to), Err(why)) => {
                 // Its button said the pick: what the agent is on is read again.
                 if let Some(chat) = chat_mut(&mut self.workspaces, &pane) {
-                    chat.effort = None;
+                    chat.said.picked.effort = None;
                 }
                 format!("Couldn't switch the agent's effort to {to}: {why}")
             }
             (Act::Model(to), Err(why)) => {
+                if let Some(chat) = chat_mut(&mut self.workspaces, &pane) {
+                    chat.said.picked.model = None;
+                }
                 format!("Couldn't switch the agent to {to}: {why}")
             }
             (Act::Compact, Err(why)) => match self.held_compact_failed(&pane) {
@@ -2937,7 +2963,7 @@ impl Gerdr {
     /// by the agent driver, a press of its mode key at a time till its
     /// screen shows it. One switch per pane at a time.
     fn chat_pick_mode(&mut self, pane_id: &str, want: &str) {
-        let was = chat_of(&self.workspaces, pane_id).and_then(|c| c.mode.clone());
+        let was = self.chat_offers(pane_id, false).and_then(|o| o.modes.on);
         if self.chat_jobs.switching.contains(pane_id) || was.as_deref() == Some(want) {
             return;
         }
@@ -2957,7 +2983,7 @@ impl Gerdr {
         match went {
             Ok(()) => {
                 if let Some(chat) = chat_mut(&mut self.workspaces, &pane_id) {
-                    chat.mode = Some(want);
+                    chat.said.picked.mode = Some(want);
                 }
             }
             Err(why) => {
@@ -2977,10 +3003,12 @@ impl Gerdr {
             return;
         }
         // The one after the mode shown, as its key would step to.
-        let now = chat_of(&self.workspaces, pane_id).and_then(|c| c.mode.clone());
-        let all = kind.map(|kind| mode::offered(kind, now.as_deref()));
-        let at = (all.iter().flatten()).position(|m| Some(m) == now.as_ref());
-        let next = (all.as_ref().zip(at)).map(|(all, at)| all[(at + 1) % all.len()].clone());
+        let modes = self
+            .chat_offers(pane_id, false)
+            .map(|o| o.modes)
+            .unwrap_or_default();
+        let at = (modes.list.iter()).position(|m| Some(m) == modes.on.as_ref());
+        let next = at.map(|at| modes.list[(at + 1) % modes.list.len()].clone());
         let Some(next) = next else {
             return self.show_error(
                 "Couldn't switch the agent's mode: its screen doesn't show its mode".into(),
@@ -3019,8 +3047,9 @@ impl Gerdr {
     /// off; off where it isn't known to be off. The chip says what the
     /// agent says once the line is taken (`acp::AUTO`).
     pub(crate) fn chat_auto_approve(&mut self, pane_id: &str) {
-        let Some(now) =
-            chat_mut(&mut self.workspaces, pane_id).and_then(|c| c.auto_approve.clone())
+        let Some(now) = self
+            .chat_offers(pane_id, false)
+            .and_then(|o| o.auto_approve)
         else {
             return;
         };
@@ -3051,10 +3080,11 @@ impl Gerdr {
                 if model::read(kind) {
                     self.read_listed_models(model::base(kind));
                 }
-                let now = chat_mut(&mut self.workspaces, pane_id).and_then(|c| c.model.clone());
-                let offers = self.chat_model_offers(kind);
-                let picked = now.and_then(|now| model::picked(&offers, &now));
-                let mut list = pick::List::new(pick::What::Model, offers, picked);
+                let Some(offers) = self.chat_offers(pane_id, true) else {
+                    return;
+                };
+                let picked = offers.model_id();
+                let mut list = pick::List::new(pick::What::Model, offers.models.list, picked);
                 list.note = self.chat_models_note(kind);
                 // Where its `/model` keeps the pick as its default too.
                 let hint = crate::agents::integrations::of(kind).model_hint(PickedFor::Chat);
@@ -3072,23 +3102,16 @@ impl Gerdr {
         let Some(kind) = self.chat_agent(pane_id).and_then(super::source::kind) else {
             return;
         };
-        let agent = crate::agents::integrations::of(kind);
-        if agent.effort_switch() == ModelSwitch::None {
+        if caps(kind).effort == ModelSwitch::None {
             return;
         }
-        let chat = chat_mut(&mut self.workspaces, pane_id);
-        let (model, now) = chat.map_or((None, None), |c| (c.model.clone(), c.effort.clone()));
-        let now = now.and_then(|e| effort::named(&e)).map(str::to_owned);
-        let levels = agent.efforts(model.as_deref());
+        let Some(offers) = self.chat_offers(pane_id, true) else {
+            return;
+        };
+        let now = (offers.efforts.on).and_then(|e| effort::named(&e).map(str::to_owned));
+        let levels = offers.efforts.list;
         let list = pick::List::new(pick::What::Effort, pick::levels(&levels), now);
         self.chat_show_list(pane_id, list);
-    }
-
-    /// The models pane chats offer for agent `kind`: its own choice first.
-    fn chat_model_offers(&self, kind: AgentKind) -> Vec<crate::features::stages::models::Offer> {
-        let agent = crate::agents::integrations::of(kind);
-        let listed = model::offers(kind, &self.features.listed_models.offers);
-        agent.own_model().into_iter().chain(listed).collect()
     }
 
     /// Why a list of agent `kind`'s models shows none: they are being read,
@@ -3163,7 +3186,9 @@ impl Gerdr {
             let Some(kind) = self.chat_agent(&pane_id).and_then(super::source::kind) else {
                 continue;
             };
-            let (offers, note) = (self.chat_model_offers(kind), self.chat_models_note(kind));
+            let offers =
+                (self.chat_offers(&pane_id, true)).map_or_else(Vec::new, |o| o.models.list);
+            let note = self.chat_models_note(kind);
             if let Some(chat) = chat_mut(&mut self.workspaces, &pane_id)
                 && let Some(list) = chat.list.as_mut()
             {
@@ -3285,8 +3310,8 @@ impl Gerdr {
                 // Its button says it till its chat says what it is on.
                 if let Some(chat) = chat_mut(&mut self.workspaces, pane_id) {
                     match effort {
-                        true => chat.effort = Some(name),
-                        false => chat.model = Some(name),
+                        true => chat.said.picked.effort = Some(name),
+                        false => chat.said.picked.model = Some(name),
                     }
                 }
             }
@@ -3501,35 +3526,36 @@ impl Gerdr {
                 let agent = self.chat_agent(pane_id)?;
                 let chat = pane.chat.as_ref()?;
                 let label = chat_label(agent, chat);
-                // Its model's button: what its chat says it is on.
-                let model = (super::source::kind(agent))
-                    .filter(|kind| caps(*kind).model != ModelSwitch::None)
-                    .map(|_| chat.model.clone().unwrap_or_else(|| "Model".to_owned()));
-                // Its effort's, right of it: what its chat or screen says.
-                let effort = (super::source::kind(agent))
-                    .filter(|kind| caps(*kind).effort != ModelSwitch::None)
-                    .map(|_| chat.effort.clone().unwrap_or_else(|| "Effort".to_owned()));
-                let compact = (super::source::kind(agent))
-                    .and_then(commands::compact_line)
-                    .is_some();
-                let modes = (super::source::kind(agent))
-                    .filter(|kind| caps(*kind).modes)
-                    .map_or_else(Vec::new, |kind| mode::offered(kind, chat.mode.as_deref()));
+                let offers = (super::source::kind(agent)).map(|kind| offers::of(kind, &chat.said));
+                let offers = offers.as_ref();
+                // Its model's button, and its effort's right of it: the one
+                // its chat offers it is on.
+                let button = |how: ModelSwitch, on: &Option<String>, none: &str| {
+                    (how != ModelSwitch::None)
+                        .then(|| on.clone().unwrap_or_else(|| none.to_owned()))
+                };
+                let model = offers.and_then(|o| button(o.models.how, &o.models.on, "Model"));
+                let effort = offers.and_then(|o| button(o.efforts.how, &o.efforts.on, "Effort"));
+                let compact = offers.is_some_and(|o| o.compact.is_some());
+                let modes = offers.map_or_else(Vec::new, |o| o.modes.list.clone());
+                let mode_on = offers.and_then(|o| o.modes.on.clone());
+                let auto_approve = offers.and_then(|o| o.auto_approve.clone());
+                let context_now = offers.and_then(|o| o.context);
                 // Send compacts first past the limit; while a reply waits
                 // for the compact, the context's place says so.
                 let limit = self.settings.chat.compact_above;
                 let draft = chat.draft.line();
                 let compact_first = super::compact_send::compact_first(
-                    chat.context.as_ref(),
+                    context_now.as_ref(),
                     limit,
                     compact,
                     &draft.text,
                 );
                 let context = match chat.held {
                     true => Some(super::compact_send::HELD_SAID.to_owned()),
-                    false => chat.context.map(|c| c.said_over(limit)),
+                    false => context_now.map(|c| c.said_over(limit)),
                 };
-                let over = !chat.held && chat.context.is_some_and(|c| c.over(limit));
+                let over = !chat.held && context_now.is_some_and(|c| c.over(limit));
                 let ask = self.chats.live.asks.shown(pane_id).cloned();
                 let mut view = ChatView {
                     rect: tab.window_rect(id, rect),
@@ -3576,10 +3602,10 @@ impl Gerdr {
                     ask,
                     since: (self.chats.turns.get(pane_id)).and_then(|t| t.since(&chat.items)),
                     modes,
-                    mode: chat.mode.clone(),
+                    mode: mode_on,
                     model,
                     effort,
-                    auto_approve: chat.auto_approve.clone(),
+                    auto_approve,
                     zoomed: tab.zoomed() == Some(id),
                     context,
                     context_over: over,
@@ -4095,6 +4121,8 @@ pub(crate) enum LineJob {
         socket: PathBuf,
         pane: String,
         facts: Facts,
+        /// What its chat offers, as the chat shows it.
+        offers: Option<Box<Offers>>,
         act: Act,
         then: LineFor,
     },
@@ -4359,21 +4387,21 @@ mod tests {
         assert_eq!(two.reading, Reading::Read);
         assert_eq!(two.items.len(), 1);
         assert!(two.earlier && !two.reading_earlier);
-        assert_eq!(two.model.as_deref(), Some("Opus 5.5"));
+        assert_eq!(two.said.told.model.as_deref(), Some("Opus 5.5"));
         assert_eq!(two.source, Some(source));
         assert_eq!(one.reading, Reading::Finding);
         // Another agent in the pane, its chat not written yet: the last
         // one's model goes.
-        one.model = Some("Haiku 5.5".into());
+        one.said.told.model = Some("Haiku 5.5".into());
         let missing = Event::Missing {
             pane_id: "w1:p1".into(),
             why: "no chat".into(),
         };
         assert!(take_event([("w1:p1", &mut one)], missing));
         assert_eq!(one.reading, Reading::Missing("no chat".into()));
-        assert_eq!(one.model, None);
+        assert_eq!(one.said.told.model, None);
         assert_eq!(
-            two.context.map(|c| c.said()).as_deref(),
+            two.said.told.context.map(|c| c.said()).as_deref(),
             Some("context 84k / 1M")
         );
         // `/new` in the pane: the last session's rows go at once.
@@ -5092,7 +5120,7 @@ mod tests {
         };
         assert_eq!(press(&mut chat, "Alt+Shift+Y", 'Y'), None);
         assert!(!hinted(&chat));
-        chat.auto_approve = Some("off".into());
+        chat.said.shown.auto_approve = Some("off".into());
         assert_eq!(
             press(&mut chat, "Alt+Shift+Y", 'Y'),
             Some(ChatDo::AutoApprove)

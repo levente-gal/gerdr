@@ -110,15 +110,14 @@ impl Gerdr {
     /// Whether pane `pane_id`'s chat's Send compacts first (`compact_first`).
     pub(crate) fn chat_compact_first(&mut self, pane_id: &str) -> bool {
         let limit = self.settings.chat.compact_above;
-        let compacts = (self.chat_agent(pane_id))
-            .and_then(super::source::kind)
-            .and_then(commands::compact_line)
-            .is_some();
+        let Some(offers) = self.chat_offers(pane_id, false) else {
+            return false;
+        };
         chat_mut(&mut self.workspaces, pane_id).is_some_and(|chat| {
             compact_first(
-                chat.context.as_ref(),
+                offers.context.as_ref(),
                 limit,
-                compacts,
+                offers.compact.is_some(),
                 &chat.draft.line().text,
             )
         })
@@ -135,8 +134,8 @@ impl Gerdr {
         commands::compact_now(agent)?;
         let facts = self.chat_facts(pane_id);
         self.drive(pane_id, facts, Act::Compact, LineFor::Chat)?;
-        held.used = chat_mut(&mut self.workspaces, pane_id)
-            .and_then(|chat| chat.context)
+        held.used = (self.chat_offers(pane_id, false))
+            .and_then(|o| o.context)
             .map(|c| c.used);
         self.chats.after_compact.insert(pane_id.to_owned(), held);
         self.chat_held_sync(pane_id);
@@ -177,8 +176,8 @@ impl Gerdr {
         let panes: Vec<String> = self.chats.after_compact.keys().cloned().collect();
         for pane in panes {
             let status = self.chat_agent(&pane).map(|a| a.agent_status);
-            let used = (chat_mut(&mut self.workspaces, &pane))
-                .and_then(|chat| chat.context)
+            let used = (self.chat_offers(&pane, false))
+                .and_then(|o| o.context)
                 .map(|c| c.used);
             let Some(held) = self.chats.after_compact.get_mut(&pane) else {
                 continue;

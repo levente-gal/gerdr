@@ -211,8 +211,6 @@ pub struct PaneChat {
     /// (Cursor's questions, its plan's and its trust's menus): it counts
     /// as waiting (`mark_agent_statuses`).
     pub screen_wait: bool,
-    /// The mode its agent's screen last said it is in (`mode`).
-    pub mode: Option<String>,
     /// What Claude Code suggests the user says next, read off its screen
     /// once its turn ends (`view::suggestion`): the empty reply box shows
     /// it, and Left fills it in.
@@ -224,15 +222,9 @@ pub struct PaneChat {
     pub live: live::PaneLive,
     /// The user's picks on the card of its ask's questions, till Submit.
     pub card: questions::Card,
-    /// The model its agent is on, as its chat last said or as last picked
-    /// here (`model`), or as its screen says (`model_menu::now`).
-    pub model: Option<String>,
-    /// The effort its agent is on, as its chat or its screen last said,
-    /// or as last picked here.
-    pub effort: Option<String>,
-    /// Whether its agent approves every tool itself, as its screen last
-    /// said (`on`, `off`, `unknown`); `None` for one that can't.
-    pub auto_approve: Option<String>,
+    /// What its transcript and screen said of its agent, and what was
+    /// picked here: its offers are worked out from it (`offers::of`).
+    pub said: offers::Said,
     /// The agent's own model or effort menu while its screen shows it
     /// (`model_menu`), or gerdr's list of them (`list`): the chat shows
     /// it, and its keys go to it.
@@ -241,8 +233,6 @@ pub struct PaneChat {
     /// an agent that takes them on a typed line (`pick`): `picker` is its
     /// menu.
     pub list: Option<pick::List>,
-    /// How full its agent's context is, as its chat last said.
-    pub context: Option<crate::ai_work::context::Context>,
     /// A reply waits for its agent's compact (`compact_send`): Send takes
     /// it back, and so does Esc in the reply box.
     pub held: bool,
