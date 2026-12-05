@@ -1412,14 +1412,7 @@ pub(super) fn tab_view(
         searchable,
         // Its count is of the places found with every card open:
         // `Gerdr::feature_tab_view` gives it.
-        search: search.map(|search| chrome::SearchBar {
-            query: search.query.line(),
-            placeholder: crate::features::page_search::PLACEHOLDER.into(),
-            count: String::new(),
-            found: false,
-            focused: search.typing,
-            whole: search.whole,
-        }),
+        search: search.map(|search| search.bar(&[], panel.note.is_some())),
     };
     // The review under the rail has its own keys and footer.
     if view.review_page {

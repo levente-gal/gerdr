@@ -8,7 +8,9 @@
 //! it, and the card it is in opens while it is the one gone to. Esc
 //! clears what is typed, then closes it. `*` and `#` on the page search
 //! for the text selected, else the word under the pointer (`page_text`).
-//! Another stage's page closes it.
+//! Another stage's page closes it. A file's tab's page has one of its
+//! own: both run `key`, `click` and `Search::bar`, and only find their
+//! matches and scroll to them.
 //!
 //! Matches are counted with every card open (`Gerdr::page_matches`): one
 //! in a folded card counts and can be gone to. The one gone to is kept as
@@ -62,6 +64,129 @@ impl Search {
         }
         edit
     }
+
+    /// Go to the next of `keys` (the page's matches, top to bottom) from
+    /// the one gone to (`Some(true)`: the one before), or with `None` to
+    /// the first, as typing does. Which of them it went to; `None` with none.
+    pub(crate) fn go(&mut self, keys: &[MatchKey], back: Option<bool>) -> Option<usize> {
+        let to = step(keys, back.and(self.at), back.unwrap_or(false));
+        self.at = to.map(|i| keys[i]);
+        to
+    }
+
+    /// What its bar says, `keys` being the page's matches: nothing is
+    /// counted while nothing is typed, and its field has no keys while
+    /// something is `writing` (a note or a comment).
+    pub(crate) fn bar(&self, keys: &[MatchKey], writing: bool) -> chrome::SearchBar {
+        let finds = !self.needle().is_empty();
+        chrome::SearchBar {
+            query: self.query.line(),
+            placeholder: PLACEHOLDER.into(),
+            count: match finds {
+                true => count(keys, self.at),
+                false => String::new(),
+            },
+            found: finds && !keys.is_empty(),
+            focused: self.typing && !writing,
+            whole: self.whole,
+        }
+    }
+}
+
+/// What a key or a press did to page search, for its tab to finish.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Did {
+    /// It took it: the tab draws again.
+    Took,
+    /// Its field has the keys now: a held key stops repeating.
+    Typing,
+    /// Go to the next match (`Some(true)`: the one before), or with `None`
+    /// to the first, as typing does.
+    GoTo(Option<bool>),
+}
+
+/// A key for page search `search` (`SEARCH_KEYS`): `/` and Ctrl+F open it,
+/// what is typed goes to its field, Enter, `n` and their Shift go through
+/// its matches, Tab and Down give the keys back to the page, Esc clears
+/// it, then closes it. `None` when the key isn't the search's: while
+/// something is `writing` (a note or a comment), which takes every key,
+/// Esc and Enter too, and stops its typing.
+pub(crate) fn key(
+    search: &mut Option<Search>,
+    mods: &ModifiersState,
+    sym: Keysym,
+    typed: Keysym,
+    writing: bool,
+) -> Option<Did> {
+    if writing {
+        if let Some(s) = search.as_mut() {
+            s.typing = false;
+        }
+        return None;
+    }
+    let pressed = key_table::press(SEARCH_KEYS, &SearchCtx::of(search.as_ref()), mods, sym);
+    let Some(s) = search.as_mut() else {
+        return (pressed == Some(SearchKey::Open)).then(|| open(search));
+    };
+    Some(match pressed {
+        Some(SearchKey::Close) => {
+            *search = None;
+            Did::Took
+        }
+        Some(SearchKey::Clear) => {
+            s.clear();
+            Did::Took
+        }
+        Some(SearchKey::Type) => {
+            s.typing = true;
+            Did::Typing
+        }
+        Some(SearchKey::Next(back)) => Did::GoTo(Some(back)),
+        Some(SearchKey::ToPage) => {
+            s.typing = false;
+            Did::Took
+        }
+        Some(SearchKey::Hold) => Did::Took,
+        Some(SearchKey::Open) | None => {
+            if !s.typing {
+                return None;
+            }
+            match s.key(mods, sym, typed) {
+                Edit::Changed => Did::GoTo(None),
+                // Chords not the field's are the tab's: Ctrl+Enter, say.
+                Edit::Ignored if mods.ctrl || mods.alt || mods.logo => return None,
+                _ => Did::Took,
+            }
+        }
+    })
+}
+
+/// A press on part `part` of page search's bar. `None` with it closed and
+/// `part` not its button: the bar shown is another's.
+pub(crate) fn click(search: &mut Option<Search>, part: chrome::SearchPart) -> Option<Did> {
+    use chrome::SearchPart as P;
+    match (part, search.as_mut()) {
+        (P::Open, None) => Some(open(search)),
+        (_, None) => None,
+        (P::Close, Some(_)) => {
+            *search = None;
+            Some(Did::Took)
+        }
+        (P::Open | P::Field, Some(s)) => {
+            s.typing = true;
+            Some(Did::Typing)
+        }
+        (P::Next | P::Prev, Some(_)) => Some(Did::GoTo(Some(part == P::Prev))),
+    }
+}
+
+/// Page search opened, its field with the keys.
+fn open(search: &mut Option<Search>) -> Did {
+    *search = Some(Search {
+        typing: true,
+        ..Search::default()
+    });
+    Did::Typing
 }
 
 /// Which of `keys` (`chrome::match_keys` of the page's matches, every card
@@ -263,99 +388,54 @@ impl Gerdr {
         !panel.keys && !crate::features::stages::code_review::review_page(panel, feature)
     }
 
-    /// Open page search, the keys in its field.
-    pub(crate) fn open_page_search(&mut self) {
-        if !self.page_searchable() {
-            return;
-        }
-        if let Some(panel) = self.ui.overlays.feature_tab.panel.as_mut() {
-            panel.open_search();
-        }
-        self.stop_key_repeat();
-        self.sync_feature_page();
-    }
-
-    /// Close page search: its matches go.
-    pub(crate) fn close_page_search(&mut self) {
-        if let Some(panel) = self.ui.overlays.feature_tab.panel.as_mut() {
-            panel.close_search();
-        }
-        self.sync_feature_page();
-    }
-
-    /// A key for page search; false when it isn't the search's. `/` and
-    /// Ctrl+F open it; while its field has the keys, what is typed goes
-    /// there, Enter and Shift+Enter go through its matches, Tab and Down
-    /// give the keys back to the page, and Esc clears it, then closes it.
-    /// With the keys on the page, `n`, Shift+N and Esc work too.
+    /// A key for page search on the feature tab (`page_search::key`);
+    /// false when it isn't the search's. A note being written takes the
+    /// keys from it.
     pub(crate) fn page_search_key(
         &mut self,
         mods: &ModifiersState,
         sym: Keysym,
         typed: Keysym,
     ) -> bool {
-        if !self.page_searchable() {
-            if let Some(panel) = self.ui.overlays.feature_tab.panel.as_mut() {
-                panel.stop_search_typing();
-            }
-            return false;
-        }
+        let searchable = self.page_searchable();
         let Some(panel) = self.ui.overlays.feature_tab.panel.as_mut() else {
             return false;
         };
-        // A note being written has the keys, Esc and Enter too: not the search.
-        if panel.note.is_some() {
+        if !searchable {
             panel.stop_search_typing();
             return false;
         }
-        let ctx = SearchCtx::of(panel.search.as_ref());
-        let pressed = key_table::press(SEARCH_KEYS, &ctx, mods, sym);
-        let Some(search) = panel.search_mut() else {
-            if pressed == Some(SearchKey::Open) {
-                self.open_page_search();
-                return true;
-            }
+        let writing = panel.note.is_some();
+        let Some(did) = key(&mut panel.search, mods, sym, typed, writing) else {
             return false;
         };
-        match pressed {
-            Some(SearchKey::Close) => {
-                self.close_page_search();
-                return true;
-            }
-            Some(SearchKey::Clear) => {
-                search.clear();
-                self.sync_feature_page();
-                return true;
-            }
-            Some(SearchKey::Type) => {
-                search.typing = true;
-                self.stop_key_repeat();
-                return true;
-            }
-            Some(SearchKey::Next(back)) => {
-                self.go_to_match(Some(back));
-                return true;
-            }
-            Some(SearchKey::ToPage) => {
-                search.typing = false;
-                self.sync_feature_page();
-                return true;
-            }
-            Some(SearchKey::Hold) => return true,
-            Some(SearchKey::Open) | None => {}
-        }
-        if !search.typing {
-            return false;
-        }
-        let edit = search.key(mods, sym, typed);
-        // Chords not the field's are the tab's: Ctrl+Enter, say.
-        if edit == Edit::Ignored && (mods.ctrl || mods.alt || mods.logo) {
-            return false;
-        }
-        if edit == Edit::Changed {
-            self.go_to_match(None);
-        }
+        self.page_search_did(did);
         true
+    }
+
+    /// A press on page search's bar on the feature tab (`page_search::click`).
+    pub(crate) fn page_search_click(&mut self, part: chrome::SearchPart) {
+        if !self.page_searchable() {
+            return;
+        }
+        let Some(panel) = self.ui.overlays.feature_tab.panel.as_mut() else {
+            return;
+        };
+        if let Some(did) = click(&mut panel.search, part) {
+            self.page_search_did(did);
+        }
+    }
+
+    /// What page search did on the feature tab, finished.
+    fn page_search_did(&mut self, did: Did) {
+        match did {
+            Did::Took => self.sync_feature_page(),
+            Did::Typing => {
+                self.stop_key_repeat();
+                self.sync_feature_page();
+            }
+            Did::GoTo(back) => self.go_to_match(back),
+        }
     }
 
     /// The places page search finds on the page with every card open,
@@ -384,11 +464,7 @@ impl Gerdr {
         let Some(search) = panel.search.as_mut() else {
             return;
         };
-        let at = match back {
-            Some(back) => step(&keys, search.at, back),
-            None => step(&keys, None, false),
-        };
-        search.at = at.map(|i| keys[i]);
+        search.go(&keys, back);
         let Some(key) = search.at else {
             return self.sync_feature_page();
         };
@@ -568,5 +644,78 @@ mod tests {
         // Enter with the keys on the page is the page's primary.
         let [.., found, _]: [Option<Search>; 6] = searches().try_into().unwrap();
         assert_eq!(press(found, "Enter"), None);
+    }
+
+    /// `chord` (or the char `typed`) for page search `search`.
+    fn press(search: &mut Option<Search>, chord: &str, writing: bool) -> Option<Did> {
+        let (mods, sym) = crate::keys::hint_key(chord).unwrap();
+        super::key(search, &mods, sym, sym, writing)
+    }
+
+    #[test]
+    fn one_driver_opens_types_goes_and_closes_it() {
+        let mut search = None;
+        // Closed, only its opening keys are its.
+        assert_eq!(press(&mut search, "n", false), None);
+        assert_eq!(press(&mut search, "/", false), Some(Did::Typing));
+        assert!(search.as_ref().is_some_and(|s| s.typing));
+        // A change to what is typed goes to the first match; a move doesn't.
+        assert_eq!(press(&mut search, "c", false), Some(Did::GoTo(None)));
+        assert_eq!(press(&mut search, "Left", false), Some(Did::Took));
+        // A chord the field ignores is the tab's.
+        assert_eq!(press(&mut search, "Ctrl+Enter", false), None);
+        assert_eq!(press(&mut search, "Enter", false), Some(Did::GoTo(Some(false))));
+        assert_eq!(press(&mut search, "Tab", false), Some(Did::Took));
+        assert!(search.as_ref().is_some_and(|s| !s.typing));
+        assert_eq!(press(&mut search, "Shift+N", false), Some(Did::GoTo(Some(true))));
+        // Esc clears, then closes.
+        assert_eq!(press(&mut search, "Esc", false), Some(Did::Took));
+        assert!(search.as_ref().is_some_and(|s| s.query.is_empty() && s.typing));
+        assert_eq!(press(&mut search, "Esc", false), Some(Did::Took));
+        assert!(search.is_none());
+    }
+
+    #[test]
+    fn something_written_takes_every_key_and_its_typing() {
+        let mut search = None;
+        assert_eq!(press(&mut search, "/", true), None);
+        assert!(search.is_none());
+        press(&mut search, "/", false);
+        assert_eq!(press(&mut search, "Esc", true), None);
+        let s = search.as_ref().expect("still open");
+        assert!(!s.typing);
+        assert!(!s.bar(&[], false).focused);
+    }
+
+    #[test]
+    fn its_bar_is_pressed_as_its_keys_are() {
+        use chrome::SearchPart as P;
+        let mut search = None;
+        // Closed, its parts are another bar's.
+        assert_eq!(click(&mut search, P::Next), None);
+        assert_eq!(click(&mut search, P::Open), Some(Did::Typing));
+        search.as_mut().unwrap().typing = false;
+        assert_eq!(click(&mut search, P::Field), Some(Did::Typing));
+        assert_eq!(click(&mut search, P::Prev), Some(Did::GoTo(Some(true))));
+        assert_eq!(click(&mut search, P::Close), Some(Did::Took));
+        assert!(search.is_none());
+    }
+
+    #[test]
+    fn going_keeps_the_match_and_the_bar_counts_it() {
+        let keys = [key(None, 0), key(Some(1), 0), key(Some(1), 1)];
+        let mut search = Search::default();
+        // Nothing typed, nothing counted.
+        assert_eq!(search.bar(&keys, false).count, "");
+        search.query.set("csv");
+        assert_eq!(search.go(&keys, Some(true)), Some(2));
+        assert_eq!(search.go(&keys, Some(false)), Some(0));
+        assert_eq!(search.go(&keys, None), Some(0));
+        search.go(&keys, Some(false));
+        let bar = search.bar(&keys, false);
+        assert_eq!((bar.count.as_str(), bar.found), ("2 of 3", true));
+        assert_eq!(search.go(&[], Some(false)), None);
+        assert_eq!(search.at, None);
+        assert!(!search.bar(&[], false).found);
     }
 }
