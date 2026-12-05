@@ -15,6 +15,7 @@ One agent watch, `feature::watch`, keeps what herdr showed of an agent over time
 - A feature's Build agent has one `Watch`, keyed by feature and `Stage::Build`. While a fix round is open, only the round's work is judged. Its end drops the watch, so the stage watch starts fresh.
 - An agent that is paused, or on a machine out of reach, isn't looked at, and every work waits.
 - A watch of a closed feature, or of conflicts no longer taken on, is dropped.
+- A shipped feature's retro agent is watched too (`Work::Retro`), keyed by feature and its run (`OwnRun::n`). `features::retro::judge` judges it, and its card, its turn, its review and the toast saying it is ready read that verdict. Its watch is dropped with its tab.
 
 ## Why
 
