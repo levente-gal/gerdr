@@ -5,9 +5,10 @@ use crate::{agents::integrations::SidePanel, panes::scrollback::Styled};
 
 /// The version of its CLI that gerdr's reading of its screen was checked
 /// on; `integrations::check_screens` says when the one installed differs.
-pub(crate) const SCREEN_ON: &str = "2.1.332";
+pub(crate) const SCREEN_ON: &str = "2.1.337";
 
-// shortcut: its words and marks are as Claude Code 2.1.332 drew them;
+// shortcut: its words and marks are as Claude Code 2.1.332 drew them
+// (rechecked on 2.1.337);
 // recheck them when it updates.
 /// The mode Claude Code's `rows` (as `chat::mode::shown` gives them) show.
 pub(crate) fn mode_shown(rows: &[&str]) -> Option<String> {
@@ -46,7 +47,8 @@ pub(crate) fn suggestion(rows: &[(String, Styled)]) -> Option<String> {
     (ghost && !example && !words.is_empty()).then_some(words)
 }
 
-// shortcut: its side panel's marks are as Claude Code 2.1.332 drew them (2026-11-25);
+// shortcut: its side panel's marks are as Claude Code 2.1.332 drew them (2026-11-25,
+// rechecked on 2.1.337 2026-12-05: it lists the earlier questions above);
 // recheck them when it updates.
 /// Its `/btw` panel: "Esc to close" under it, its star spinning as it
 /// answers, `↑`/`↓` at the rows past which it scrolls.

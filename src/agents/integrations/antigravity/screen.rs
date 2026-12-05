@@ -12,10 +12,10 @@ use crate::{
 
 /// The version of its CLI that gerdr's reading of its screen was checked
 /// on; `integrations::check_screens` says when the one installed differs.
-pub(crate) const SCREEN_ON: &str = "1.5.19";
+pub(crate) const SCREEN_ON: &str = "1.5.25";
 
 // shortcut: its words and marks are as the Antigravity CLI drew them (its
-// modes 1.5.15, its model menu 1.5.17, both rechecked on 1.5.19); recheck
+// modes 1.5.15, its model menu 1.5.17, both rechecked on 1.5.25); recheck
 // them when it updates.
 /// The Antigravity CLI's: "auto · model · effort" at the right of its last
 /// row; its default leaves the model first.
@@ -76,7 +76,9 @@ pub(super) fn model_menu(rows: &[(String, Styled)]) -> Option<Menu> {
             break;
         } else if t.starts_with("Keyboard:") {
             break;
-        } else if !t.is_empty() && !t.chars().all(|c| c == '─') {
+        } else if !t.is_empty() && !t.chars().all(|c| c == '─') && !t.contains(" · ") {
+            // A row of " · " is a note under the list, not a model: 1.5.25
+            // says "Paid Pro · Available on paid…" on a model the plan lacks.
             let (picked, t) = match t.strip_prefix("> ") {
                 Some(after) => (true, after.trim()),
                 None => (false, t),
@@ -160,7 +162,7 @@ fn effort_menu(rows: &[(String, Styled)]) -> Option<Menu> {
 }
 
 // shortcut: its side panel's marks are as Antigravity CLI 1.5.17 drew them (2026-11-25,
-// rechecked on 1.5.19 2026-11-28);
+// rechecked on 1.5.19 2026-11-28 and 1.5.25 2026-12-05);
 // recheck them when it updates.
 /// Its `/btw` panel: a bar at its left, a braille spinner under what it
 /// has so far, and a footer of how to see more (Tab), a row above its
@@ -222,5 +224,27 @@ mod tests {
             "../../../chat/fixtures/model_menu/agy-idle.ansi"
         ));
         assert_eq!(read(AgentKind::Antigravity, &idle), None);
+    }
+
+    #[test]
+    fn antigravitys_note_on_a_model_the_plan_lacks_is_no_model() {
+        // As 1.5.25 drew it, the arrow on a paid model: no effort slider,
+        // a note under the list.
+        let rows = screen(include_str!(
+            "../../../chat/fixtures/model_menu/agy-paid.ansi"
+        ));
+        let m = read(AgentKind::Antigravity, &rows).expect("a menu");
+        assert_eq!(
+            labels(&m),
+            [
+                "Gemini 4 Hydrogen (current)",
+                "Gemini 4 Carbon",
+                "Gemini 4 Neon",
+                "Claude Opus 5.5",
+                "Claude Sonnet 5.5"
+            ]
+        );
+        assert_eq!(picked(&m), "Claude Opus 5.5");
+        assert!(!m.sideways);
     }
 }

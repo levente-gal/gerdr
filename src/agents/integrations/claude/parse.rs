@@ -390,7 +390,7 @@ fn of_line(line: &Value) -> Option<String> {
     Some(first.to_uppercase().chain(chars).collect())
 }
 
-// shortcut: as Claude Code 2.1.332 says it; recheck when it updates.
+// shortcut: as Claude Code 2.1.332 says it (rechecked on 2.1.337); recheck when it updates.
 /// The effort Claude Code's transcript line `line` says `/effort` set:
 /// "Set effort level to medium (saved as your default…): …".
 fn effort_of_line(line: &Value) -> Option<String> {

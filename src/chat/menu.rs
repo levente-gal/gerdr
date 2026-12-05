@@ -236,7 +236,8 @@ fn arrow_menu(rows: &[(String, Styled)], width: usize) -> Option<Menu> {
     })
 }
 
-// shortcut: the looks are as Grok 2.0.7 drew them (probed 2026-12-02);
+// shortcut: the looks are as Grok 2.0.7 drew them (probed 2026-12-02,
+// rechecked on 2.0.13 2026-12-05);
 // recheck when `check_screens` says Grok updated.
 /// A menu of radio buttons in a "┃" gutter, as Grok draws its questions
 /// ("1 (○) Red", "z (○) Type your answer here") and its approvals
