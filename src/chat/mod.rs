@@ -18,8 +18,8 @@ pub mod live;
 pub mod menu;
 pub mod mode;
 pub mod model;
-pub mod offers;
 pub mod model_menu;
+pub mod offers;
 pub mod parse;
 pub mod pick;
 pub mod plan_review;
@@ -131,7 +131,7 @@ pub enum DiffSide {
 }
 
 /// Where a pane's chat is.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Source {
     pub agent: AgentKind,
     /// The chat's id.
