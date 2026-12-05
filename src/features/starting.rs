@@ -401,6 +401,23 @@ impl Starting {
 
     /// What its feature tab shows `now`: the stages still to come on the
     /// rail, its steps for a page, and the keys of its buttons.
+    /// What its repositories say until it is made: those being made, or
+    /// that none are yet.
+    fn repo_note(&self) -> crate::chrome::RepoNote {
+        let names: Vec<&str> = self.repos.iter().map(|(name, _)| name.as_str()).collect();
+        let text = match (names.is_empty(), self.failed.is_some()) {
+            (true, true) => "None: its worktrees weren't made".to_owned(),
+            (true, false) => "None yet: its worktrees come next".to_owned(),
+            (false, true) => format!("Not made: {}", names.join(", ")),
+            (false, false) => format!("Being made: {}", names.join(", ")),
+        };
+        crate::chrome::RepoNote {
+            caption: "Starting".into(),
+            text,
+            error: false,
+        }
+    }
+
     pub(crate) fn view(&self, now: Instant) -> crate::chrome::FeatureTabView {
         let rail = (Stage::ALL.iter())
             .map(|stage| crate::chrome::RailNode {
@@ -425,7 +442,7 @@ impl Starting {
             expanded: false,
             more: 0,
             picked: None,
-            repo_notes: Vec::new(),
+            repo_notes: vec![self.repo_note()],
             page: self.page(now),
             review_page: false,
             review_switch: None,
@@ -499,6 +516,18 @@ mod tests {
         s.made(at(t, 6));
         assert_eq!(s.current(), None);
         assert_eq!(s.repos, [("api".into(), true), ("web".into(), true)]);
+    }
+
+    #[test]
+    fn its_repositories_say_what_is_being_made() {
+        let t = Instant::now();
+        let mut s = Starting::new("Dark mode".into(), &[Step::Worktrees], Then::Plain, t);
+        assert_eq!(s.repo_note().text, "None yet: its worktrees come next");
+        s.repo("api", at(t, 1));
+        s.repo("web", at(t, 2));
+        assert_eq!(s.repo_note().text, "Being made: api, web");
+        s.fail("no".into());
+        assert_eq!(s.repo_note().text, "Not made: api, web");
     }
 
     #[test]

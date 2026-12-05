@@ -2346,6 +2346,10 @@ const REPO_GROUP_GAP: i32 = 6;
 const REPOS_LABEL_GAP: i32 = 10;
 /// What the strip's label says.
 const REPOS_LABEL: &str = "Repos";
+/// What the repositories show when the feature has none.
+const NO_REPOS: &str = "No repositories";
+/// What the activity column shows before anything ran.
+const NO_ACTIVITY: &str = "Nothing yet";
 /// How wide the chevron is on the strip's toggle, beside its text.
 const TOGGLE_ICON: i32 = 22;
 /// At least this many rows show when unfolded, however short the tab,
@@ -4256,7 +4260,7 @@ fn repo_stack(
         s.text(&note.text, Font::Small, ink, small_line());
     }
     if view.repos.is_empty() && view.repo_notes.is_empty() && view.repos_error.is_none() {
-        s.text("No repositories", Font::Small, Ink::Muted, small_line());
+        s.text(NO_REPOS, Font::Small, Ink::Muted, small_line());
     }
 }
 
@@ -5435,6 +5439,9 @@ fn lay_out_tab(view: &FeatureTabView, frame: Rect) -> FeatureTabLayout {
             TabColumn::Activity => {
                 s.caption("Activity");
                 s.activity(&view.activity);
+                if view.activity.is_empty() {
+                    s.text(NO_ACTIVITY, Font::Small, Ink::Muted, small_line());
+                }
             }
         }
         content[column as usize] = s.y + CARD_PAD - place.loc.y;
@@ -8064,6 +8071,26 @@ impl Painter {
                     .into(),
             );
             line(c, &format!("couldn't read: {why}"), text, p.error);
+        }
+        // No chips: what the unfolded rows would say, on the strip.
+        if !view.expanded && view.repos_error.is_none() && view.repos.is_empty() {
+            let from = l.repos_label.loc.x + l.repos_label.size.w + REPOS_LABEL_GAP;
+            let text = Rectangle::new(
+                (from, l.strip.loc.y).into(),
+                (
+                    (l.repos_toggle.loc.x - QUIT_BUTTON_GAP - from).max(1),
+                    chip_row(),
+                )
+                    .into(),
+            );
+            let (words, ink) = match view.repo_notes.first() {
+                Some(note) => (
+                    note.text.as_str(),
+                    if note.error { p.error } else { p.muted },
+                ),
+                None => (NO_REPOS, p.muted),
+            };
+            line(c, words, text, ink);
         }
         if !view.expanded {
             for (i, (chip, repo)) in l.repos.iter().zip(&view.repos).enumerate() {
