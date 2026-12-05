@@ -40,45 +40,43 @@ impl Gerdr {
         else {
             return self.show_warning("That issue is gone from the list".into());
         };
-        let Some(home) = from.clone() else {
+        if from.is_none() {
             return self.show_warning("Add a workspace with a folder to start a feature".into());
-        };
-        let linear = self.inbox.linear.clone();
+        }
         self.close_inbox();
-        self.toast(
-            format!("Reading {}\u{2026}", issue.key),
-            crate::ui::toast::Level::Info,
-        );
-        self.feature_work(None, move |_| {
-            let result = take(&home, &issue, linear.as_ref());
-            Done::IssueTaken {
-                project,
-                from,
-                issue: Box::new(issue),
-                result,
-            }
-        });
+        // Its page shows at once, reading it.
+        self.start_from_issue(project, from, issue);
     }
 
-    /// Issue `issue`'s text was read and the issue taken, or not: the
-    /// new feature dialog opens seeded with it, or says why not.
+    /// Issue `issue`'s text was read and the issue taken, or not, for the
+    /// Starting page of `slug`: the new feature dialog opens seeded with
+    /// it, or the page says why not.
     pub(super) fn issue_taken(
         &mut self,
         project: String,
+        slug: String,
         from: Option<PathBuf>,
         issue: Issue,
-        result: Result<Text, String>,
+        result: Result<(Text, Option<crate::inbox::tracker::Before>), String>,
     ) {
-        let text = match result {
-            Ok(text) => text,
+        let (text, before) = match result {
+            Ok(read) => read,
             Err(why) => {
-                return self.show_warning(format!(
-                    "Couldn't start a feature from {}: {why}",
-                    issue.key
-                ));
+                tracing::warn!("reading {}: {why}", issue.key);
+                self.starting_read(&project, &slug, &issue.key, None, Some(why));
+                return;
             }
         };
+        let claimed = (before.zip(from.clone())).map(|(before, home)| starting::Claimed {
+            home,
+            issue: issue.clone(),
+            before,
+        });
+        if !self.starting_read(&project, &slug, &text.title, claimed, None) {
+            return;
+        }
         if self.project.as_deref() != Some(project.as_str()) {
+            self.stop_starting(&project, &slug);
             return self.show_warning(format!(
                 "{} was read for another project: start it from there",
                 issue.key
@@ -96,6 +94,9 @@ impl Gerdr {
             run: None,
         };
         self.open_seeded(from, &text.title, seed);
+        if let Some(dialog) = self.ui.overlays.new_feature.as_mut() {
+            dialog.starting = Some(slug);
+        }
     }
 
     /// A feature from a seeded dialog was made, or not: kept as any new
@@ -204,12 +205,12 @@ fn closes(issue: &Issue) -> Option<String> {
 
 /// Read `issue`'s text and, when it is on the tracker of the team of
 /// project home `home`, take it: refused when someone else holds it.
-/// Blocks.
-fn take(
+/// How it stood before, when it was taken. Blocks.
+pub(super) fn take(
     home: &Path,
     issue: &Issue,
     linear: Option<&crate::config::Linear>,
-) -> Result<Text, String> {
+) -> Result<(Text, Option<crate::inbox::tracker::Before>), String> {
     let on = tracker_of(issue).ok_or_else(|| format!("{} names no tracker", issue.key))?;
     let conn = Conn {
         tracker: &on,
@@ -220,9 +221,25 @@ fn take(
     if let Some(team) = crate::projects::team::read(home)?
         && same_tracker(&team.tracker, &on)
     {
-        conn.claim(issue, &team.taken_label)?;
+        let before = conn.claim(issue, &team.taken_label)?;
+        return Ok((text, Some(before)));
     }
-    Ok(text)
+    Ok((text, None))
+}
+
+/// Give back issue `c.issue` a start took, as it stood before. Blocks.
+pub(super) fn give_back(
+    c: &starting::Claimed,
+    linear: Option<&crate::config::Linear>,
+) -> Result<(), String> {
+    let on = tracker_of(&c.issue).ok_or_else(|| format!("{} names no tracker", c.issue.key))?;
+    let team = crate::projects::team::read(&c.home)?.ok_or("the team's settings are gone")?;
+    let conn = Conn {
+        tracker: &on,
+        root: &c.home,
+        linear,
+    };
+    conn.unclaim(&c.issue, &team.taken_label, &c.before)
 }
 
 /// Whether `a` and `b` are one tracker: a Linear team's issues are taken

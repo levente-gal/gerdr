@@ -23,6 +23,7 @@ impl NewFeatureDialog {
             review: None,
             link_first: Vec::new(),
             seed: None,
+            starting: None,
         }
     }
 

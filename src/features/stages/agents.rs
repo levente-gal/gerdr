@@ -2193,25 +2193,6 @@ impl Gerdr {
             {
                 self.close_herdr_pane(&old);
             }
-            self.show_agent_asking(project, slug, stage);
-        }
-    }
-
-    /// Show `stage`'s agent just started by the user if its first move is to
-    /// ask them something, so they can answer at once. Its pane is none yet
-    /// on another machine (`machine_started` shows it).
-    fn show_agent_asking(&mut self, project: &str, slug: &str, stage: Stage) {
-        if !stage.facts().asks_first {
-            return;
-        }
-        let pane = (self.feature(project, slug)).and_then(|f| f.runs.get(&stage)?.pane.clone());
-        if let Some(pane) = pane {
-            self.focus_agent(&agents::AgentKey::Herdr(pane));
-            // Moved off the page: it says why, and the way back.
-            self.show_notice(format!(
-                "{}'s agent asks you first: answer it here, the feature's page is the first tab",
-                stage.label()
-            ));
         }
     }
 
@@ -2318,7 +2299,6 @@ impl Gerdr {
             .agents
             .remove(&(project.to_owned(), slug.to_owned(), stage));
         self.show_success(sent_text(&agent, stage, model.as_deref()));
-        self.show_agent_asking(project, slug, stage);
     }
 
     /// The feature and stage of the active project whose agent waits for

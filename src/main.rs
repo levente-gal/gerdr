@@ -1180,6 +1180,9 @@ pub struct Workspace {
     pub folded: Option<bool>,
     /// Whether it shows among the project's sides (see `groups_in_order`).
     pub side: bool,
+    /// The slug of the feature being made whose workspace it is, till its
+    /// worktrees are: then its folder is theirs and it has a record.
+    pub starting: Option<String>,
 }
 
 impl Workspace {
@@ -1209,6 +1212,7 @@ impl Workspace {
             record: String::new(),
             folded: None,
             side: false,
+            starting: None,
         }
     }
 }
@@ -3906,6 +3910,10 @@ impl Gerdr {
         let Some(ws) = self.workspaces.get(idx) else {
             return;
         };
+        // A feature being made: closing it discards it, asked first.
+        if let (Some(slug), Some(project)) = (ws.starting.clone(), self.project.clone()) {
+            return self.starting_act(&project, &slug, features::starting::Act::Discard);
+        }
         let running = self.workspace_running(idx);
         let done = (self.workspace_feature(idx)).is_some_and(|f| f.status == feature::Status::Done);
         if running.is_empty() && done {
@@ -5801,6 +5809,14 @@ impl Gerdr {
                     view.name =
                         features::workspace::feature_label(&ws.name, &ws.dir, &feature.title);
                     view.feature = Some(self.feature_card(feature));
+                }
+                // One being made: its steps' card, blinking.
+                if let Some(s) = (self.project.as_deref())
+                    .zip(ws.starting.as_deref())
+                    .and_then(|(p, slug)| self.starting(p, slug))
+                {
+                    view.name = s.title.clone();
+                    view.feature = Some(s.card());
                 }
                 // Folded by hand, else while quiet and not the active one.
                 view.folded = self

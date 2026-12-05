@@ -441,7 +441,13 @@ impl Gerdr {
         // Gone, what is under the pointer gets it back.
         self.refresh_pointer_focus();
         let (title, root, touched, links) = match outcome {
-            DialogOutcome::Cancel => return,
+            // An issue's start ends with its dialog: the issue goes back.
+            DialogOutcome::Cancel => {
+                if let Some(slug) = dialog.starting {
+                    self.stop_starting(&dialog.project, &slug);
+                }
+                return;
+            }
             DialogOutcome::Create {
                 title,
                 root,
@@ -470,9 +476,13 @@ impl Gerdr {
         };
         let project = dialog.project;
         let slug = self.new_feature_slug(&project, &title);
-        if let Some(seed) = dialog.seed {
-            (self.feature_jobs.seeded).insert((project.clone(), slug.clone()), seed);
+        if let Some(old) = &dialog.starting {
+            self.rekey_starting(&project, old, &slug, &title);
         }
+        let then = match dialog.seed {
+            Some(seed) => starting::Then::Seeded(seed),
+            None => starting::Then::Plain,
+        };
         let busy = Busy {
             project: project.clone(),
             slug: slug.clone(),
@@ -480,16 +490,8 @@ impl Gerdr {
             repo: None,
             what: format!("Creating \u{201c}{title}\u{201d}"),
         };
-        self.feature_work(Some(busy), move |_| {
-            let result = layout::create_spanning(&root, &slug, &touched, &links);
-            Done::Created {
-                project,
-                title,
-                slug,
-                root,
-                result,
-            }
-        });
+        let work = gerdr_starting::dialog_work(project, title.clone(), slug, root, touched, links);
+        self.start_making(busy, &title, then, true, work);
     }
 
     /// The slug a new feature of `project` titled `title` gets: one no
@@ -606,10 +608,14 @@ impl Gerdr {
             .or_default()
             .push(feature);
         self.save_feature(&project, &slug);
-        if self.project.as_deref() == Some(project.as_str()) {
-            self.open_feature(&project, &slug);
+        // Its Starting page turns into its own where it shows; else it waits
+        // there, a toast's Go away.
+        if self.starting_made(&project, &slug) {
+            self.show_success(text);
+        } else {
+            let go = MenuAction::OpenFeature(project.clone(), slug.clone());
+            self.toast_with(text, crate::ui::toast::Level::Success, Some(("Go".into(), go)));
         }
-        self.show_success(text);
         self.start_setup(&project, &slug);
         self.refresh_feature_graphs(&project, &slug, true);
     }
