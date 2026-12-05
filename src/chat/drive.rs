@@ -40,6 +40,9 @@ const ENTER_AFTER: Duration = Duration::from_millis(50);
 /// How long after a line typed to an agent to look whether it took it. Each
 /// Enter pressed again doubles this: an agent can stay busy a good while.
 const LINE_CHECK: Duration = Duration::from_secs(2);
+/// How many lines of a draft the agent's input box is cleared of before a
+/// side question.
+const CLEAR_ROUNDS: usize = 6;
 /// How many times Enter is pressed again before the caller is told.
 const LINE_TRIES: u32 = 6;
 /// The longest model id taken: it goes on the agent's command line.
@@ -360,7 +363,15 @@ impl<P: Pane> Driver<P> {
                 self.effort_in_menu(pane, kind, &level)
             }
             _ => match line {
-                Some(line) => self.line(pane, &line),
+                Some(line) => {
+                    let waits = agent
+                        .as_ref()
+                        .is_some_and(|a| a.agent_status == AgentStatus::Blocked);
+                    if super::btw::question(&line).is_some() && !waits {
+                        self.clear_box(pane)?;
+                    }
+                    self.line(pane, &line)
+                }
                 None => Err(no_agent()),
             },
         }
@@ -584,6 +595,19 @@ impl<P: Pane> Driver<P> {
         let free = (menu::menu(screen.rows()))
             .is_some_and(|m| m.choices.iter().any(|c| c.kind == ChoiceKind::Free));
         free || plan_menu_key(&plain(screen.rows())).is_some()
+    }
+
+    /// Empty the input box of the agent in pane `pane`, before a side
+    /// question: a draft left there would go with it as one message, its
+    /// answer in the main chat. Each round takes one line: Ctrl+E, Ctrl+U,
+    /// Backspace (Claude, OpenCode and agy, probed); an empty box ignores
+    /// them.
+    fn clear_box(&mut self, pane: &str) -> Result<(), Refusal> {
+        // shortcut: a draft of more lines keeps its first ones, or those
+        // under the cursor; read the box to clear it all if that bites.
+        // Ctrl+E for End: herdr (0.9.5) has no End key.
+        let keys = [["ctrl+e", "ctrl+u", "backspace"]; CLEAR_ROUNDS].concat();
+        self.io.keys(pane, &keys).map_err(herdr_failed)
     }
 
     /// Type `line`, then Enter apart from it: Cursor (2026.11.05, probed)
@@ -992,6 +1016,26 @@ mod tests {
         let mut fake = Fake::new(status, screens);
         fake.agent = agent;
         Driver::new(fake)
+    }
+
+    #[test]
+    fn a_side_question_clears_the_draft_in_the_input_box_first() {
+        let clear = format!(
+            "keys {}",
+            ["ctrl+e ctrl+u backspace"; CLEAR_ROUNDS].join(" ")
+        );
+        let mut driver = Driver::new(Fake::new("working", &["> e"]));
+        let asked = driver.act("p", Facts::default(), None, line("/btw why"));
+        assert_eq!(asked, Ok(Done::Sent));
+        assert_eq!(
+            driver.io.sent,
+            [clear.as_str(), "paste /btw why", "keys Enter"]
+        );
+        // A plain line leaves it: only a side question is answered apart.
+        let mut driver = Driver::new(Fake::new("idle", &["> e"]));
+        let said = driver.act("p", Facts::default(), None, line("fix it"));
+        assert_eq!(said, Ok(Done::Sent));
+        assert_eq!(driver.io.sent, ["paste fix it", "keys Enter"]);
     }
 
     #[test]
