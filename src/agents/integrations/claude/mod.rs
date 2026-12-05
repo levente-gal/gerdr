@@ -11,6 +11,7 @@ pub(crate) mod parse;
 mod screen;
 mod stats;
 mod subagents;
+pub(crate) mod title;
 
 use std::{
     collections::HashSet,
