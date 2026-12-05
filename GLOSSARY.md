@@ -135,6 +135,9 @@ _Avoid_: diff mode (Preview, Review and Split are a file's modes), read-only dif
 **File's page**: a stage's file drawn as a page in its file's tab, beside or instead of its review, in Preview and Split. What it shows of the review in each mode (its page cards, its dots, the caret's block and chips, what Up and Down go between) is worked out in one place, `features::file_page`; the chrome paints it, and presses on it answer from it as it was drawn.
 _Avoid_: doc page, doc mode (the code says "file's tab").
 
+**File's owner**: the feature, agent chat's plan card or project run a file's tab belongs to (`DocOf::owner`), and where a shown file's tab gives way to as it closes or is done with: the feature's tab, the agent's pane, or the tab the user came from (`FileOwner::gives_way`). A shipped feature's retro is the feature's.
+_Avoid_: doc owner.
+
 **Page card**: a review comment drawn under its block on a file's page, with the review's own rows and buttons. In Preview every comment gets one; in Split only those written on the page do, and the review's own show as dots.
 _Avoid_: comment bubble, inline comment.
 

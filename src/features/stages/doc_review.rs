@@ -42,7 +42,7 @@ use crate::{
     features::{Job, lock_why},
     git::diff::{self, FileDiff, Hunk, Line, LineKind},
     git::repos::review::{self, Review},
-    git::worktrees::diff::{ChatPlanOf, DocOf, EVIDENCE_READ_ONLY},
+    git::worktrees::diff::{ChatPlanOf, DocOf, EVIDENCE_READ_ONLY, FileOwner},
     ui::toast::Level,
 };
 
@@ -1125,28 +1125,31 @@ impl Gerdr {
         let Some(doc) = wd.doc().cloned() else {
             return;
         };
-        // A chat's plan: allowed as the chat's Allow, while its agent waits.
-        if let Some(chat) = doc.chat {
-            if !self.plan_ask_waits(&chat.pane_id, &chat.item_id) {
-                return self.show_warning(CHAT_PLAN_NOTHING_WAITS.into());
+        let count = wd.diff.review.comments.len();
+        // A project run's proposals, or a feature's retro: filed for the
+        // team, or a feature.
+        let proposals = match doc.owner() {
+            // A chat's plan: allowed as the chat's Allow, while its agent waits.
+            FileOwner::Chat(chat) => {
+                let (pane, item) = (chat.pane_id.clone(), chat.item_id.clone());
+                if !self.plan_ask_waits(&pane, &item) {
+                    return self.show_warning(CHAT_PLAN_NOTHING_WAITS.into());
+                }
+                if count > 0 {
+                    return self.ask_allow_plan_unsent(pane, item, count);
+                }
+                return self.allow_chat_plan_now(&pane, &item);
             }
-            let count = wd.diff.review.comments.len();
-            if count > 0 {
-                return self.ask_allow_plan_unsent(chat.pane_id, chat.item_id, count);
-            }
-            return self.allow_chat_plan_now(&chat.pane_id, &chat.item_id);
-        }
-        // A project run's proposals: filed for the team, or a feature.
-        // A retro's or a project run's proposals: filed for the team, or a
-        // feature.
-        if matches!(doc.file, DocFile::Proposal(_) | DocFile::Retro) {
+            FileOwner::Run(_) => true,
+            FileOwner::Feature { .. } => doc.file == DocFile::Retro,
+        };
+        if proposals {
             if let Some(origin) = self.proposals_origin(&doc.project, &doc.slug, doc.file) {
                 self.approve_proposals(origin);
             }
             return;
         }
         if doc.file == DocFile::FixPlan {
-            let count = wd.diff.review.comments.len();
             if let Some(why) = self.fixes_refusal(&doc.project, &doc.slug) {
                 return self.show_warning(why);
             }
@@ -1361,22 +1364,24 @@ impl Gerdr {
                 wd.diff.review_dirty = false;
             }
         }
-        if self.doc_of().is_some_and(is_it) {
-            let chat = self.doc_of().and_then(|d| d.chat.clone());
-            self.doc_review_read();
-            // A chat's plan gives way to its agent's pane.
-            match chat {
-                Some(chat) => {
-                    self.show_herdr_pane(&chat.pane_id);
-                }
-                // A run's proposals have no feature to go back to: their tab closes.
-                None if !self.show_feature_tab(project, slug) => {
-                    if let Some(t) = self.workspace().map(|ws| ws.active_tab) {
-                        self.close_tab(t);
-                    }
-                }
-                None => {}
+        let shown = self.doc_of().filter(|d| is_it(d));
+        let Some((run, to)) = shown.map(|d| {
+            (
+                matches!(d.owner(), FileOwner::Run(_)),
+                d.owner().gives_way(),
+            )
+        }) else {
+            return;
+        };
+        self.doc_review_read();
+        // A run's proposals are done with: their tab closes, and gives way
+        // as it does.
+        if run {
+            if let Some(t) = self.workspace().map(|ws| ws.active_tab) {
+                self.close_tab(t);
             }
+        } else {
+            self.give_way(to);
         }
     }
 

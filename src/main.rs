@@ -4217,17 +4217,7 @@ impl Gerdr {
             .filter_map(|p| self.running_in(p))
             .collect();
         if running.is_empty() {
-            // A feature's shown doc tab gives way to the feature's tab, as
-            // Esc does. Not in close_tab_in: bulk closes run through it.
-            let shown = self.workspace().is_some_and(|ws| ws.active_tab == idx);
-            let feature = (tab.review().and_then(|r| r.wd.doc()))
-                .filter(|d| shown && !d.slug.is_empty() && d.chat.is_none())
-                .map(|d| (d.project.clone(), d.slug.clone()));
-            self.close_tab_now(idx);
-            if let Some((project, slug)) = feature {
-                self.show_feature_tab(&project, &slug);
-            }
-            return;
+            return self.close_tab_now(idx);
         }
         let panes = tab.panes.iter().map(|p| p.id).collect();
         self.ask_close_tab(idx, panes, &running);
@@ -4244,26 +4234,38 @@ impl Gerdr {
             && let Some(tab) = ws.tabs.get(idx)
             && tab.closes()
         {
-            // A shown doc tab gives way to where it belongs, not the close's
-            // neighbour: a chat's plan to its agent's tab, a run's proposals
-            // (of no feature) to the tab the user came from.
+            // A shown file's tab gives way to its owner, not the close's
+            // neighbour: tab x, Esc and bulk closes alike.
             let shown = w == self.active_workspace && ws.active_tab == idx;
             let doc = tab.review().and_then(|r| r.wd.doc()).filter(|_| shown);
-            let agent = doc.and_then(|d| Some(d.chat.as_ref()?.pane_id.clone()));
-            let came_back = doc.is_some_and(|d| d.slug.is_empty() && d.chat.is_none());
+            let to = doc.map(|d| d.owner().gives_way());
             let id = tab.id;
             self.close_panes(Self::closing(tab));
             self.doc_tab_closing(w, idx);
             self.drop_unstarted(w, idx);
             self.prune();
             self.arrange();
-            if self.tab_place(id).is_none() {
-                if let Some(pane) = agent {
-                    self.show_herdr_pane(&pane);
-                } else if came_back {
-                    self.show_came_from();
+            if let Some(to) = to.filter(|_| self.tab_place(id).is_none()) {
+                self.give_way(to);
+            }
+        }
+    }
+
+    /// Show where a file's tab gives way to (`FileOwner::gives_way`).
+    pub(crate) fn give_way(&mut self, to: git::worktrees::diff::GiveWay) {
+        use git::worktrees::diff::GiveWay;
+        match to {
+            // Its tab was in the feature's workspace: none is opened for it.
+            GiveWay::FeatureTab { project, slug } => {
+                if let Some(w) = self.feature_workspace(&project, &slug) {
+                    self.switch_workspace(w);
+                    self.switch_tab(0);
                 }
             }
+            GiveWay::AgentPane(pane) => {
+                self.show_herdr_pane(&pane);
+            }
+            GiveWay::CameFrom => self.show_came_from(),
         }
     }
 

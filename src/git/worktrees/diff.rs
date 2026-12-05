@@ -199,11 +199,61 @@ pub struct ChatPlanOf {
     pub waits: bool,
 }
 
+/// Whose a file's tab is (GLOSSARY "File's owner"): what its page belongs
+/// to, and where its tab gives way to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FileOwner<'a> {
+    /// A feature's file, a shipped feature's retro too: its tab is in the
+    /// feature's workspace.
+    Feature { project: &'a str, slug: &'a str },
+    /// An agent chat's plan card.
+    Chat(&'a ChatPlanOf),
+    /// A project run's proposals, by the run's id: of no feature.
+    Run(u64),
+}
+
+/// Where a shown file's tab gives way to as it closes or is done with.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum GiveWay {
+    /// The feature's tab, in its workspace if open: none is opened.
+    FeatureTab { project: String, slug: String },
+    /// The tab of the agent's pane.
+    AgentPane(String),
+    /// The tab the user came from.
+    CameFrom,
+}
+
+impl FileOwner<'_> {
+    pub fn gives_way(self) -> GiveWay {
+        match self {
+            FileOwner::Feature { project, slug } => GiveWay::FeatureTab {
+                project: project.to_owned(),
+                slug: slug.to_owned(),
+            },
+            FileOwner::Chat(chat) => GiveWay::AgentPane(chat.pane_id.clone()),
+            FileOwner::Run(_) => GiveWay::CameFrom,
+        }
+    }
+}
+
 /// What Plan review's suggestions flagged on the plan are called: the
 /// stage page's button, the tab and its heading.
 pub const REVIEW_IN_PLAN: &str = "Review in plan";
 
 impl DocOf {
+    /// Whose its tab is: a chat's plan card's chat, a run's proposals' run,
+    /// any other file's feature.
+    pub fn owner(&self) -> FileOwner<'_> {
+        match (&self.chat, self.file) {
+            (Some(chat), _) => FileOwner::Chat(chat),
+            (None, DocFile::Proposal(run)) => FileOwner::Run(run),
+            _ => FileOwner::Feature {
+                project: &self.project,
+                slug: &self.slug,
+            },
+        }
+    }
+
     /// What its tab is called.
     pub fn tab_title(&self) -> &'static str {
         match self.file {
@@ -2936,24 +2986,18 @@ impl crate::Gerdr {
                 self.close_worktree_diff();
                 None
             }
-            // Back to the feature's tab, and this one closes: its comments
-            // are kept with the file, and the page opens it again. One with a
-            // comment being written stays, not to lose it.
+            // This tab closes and gives way to its owner: its comments are
+            // kept with the file, and the page opens it again. One with a
+            // comment being written stays, not to lose it: only its owner
+            // shows.
             Done::Close if doc => {
-                let of = self.wd().and_then(|wd| wd.doc().cloned());
                 let writing = self.wd().is_some_and(|wd| wd.diff.editing.is_some());
-                let id = self.tab().map(|tab| tab.id).filter(|_| !writing);
-                // A chat's plan: back to the tab of its agent's pane.
-                match of.as_ref().map(|of| (of, of.chat.as_ref())) {
-                    Some((_, Some(chat))) => {
-                        self.show_herdr_pane(&chat.pane_id);
+                if writing {
+                    let to = self.wd().and_then(|wd| Some(wd.doc()?.owner().gives_way()));
+                    if let Some(to) = to {
+                        self.give_way(to);
                     }
-                    Some((of, None)) => {
-                        self.show_feature_tab(&of.project, &of.slug);
-                    }
-                    None => {}
-                }
-                if let Some((w, t)) = id.and_then(|id| self.tab_place(id)) {
+                } else if let Some((w, t)) = self.tab().and_then(|tab| self.tab_place(tab.id)) {
                     self.close_tab_in(w, t);
                 }
                 None
@@ -3764,6 +3808,49 @@ pub(crate) mod tests {
         let mut wd = WorktreeDiff::of_doc(doc, 2, Review::default());
         wd.set_doc(Ok("# Brief\nUsers log in.\nWith a password.\n".into()), ENV);
         wd
+    }
+
+    #[test]
+    fn a_files_owner_and_where_its_tab_gives_way() {
+        let brief = doc().doc().cloned().unwrap();
+        let feature = GiveWay::FeatureTab {
+            project: "p".into(),
+            slug: "login".into(),
+        };
+        assert_eq!(
+            brief.owner(),
+            FileOwner::Feature {
+                project: "p",
+                slug: "login"
+            }
+        );
+        assert_eq!(brief.owner().gives_way(), feature);
+        // A shipped feature's retro is the feature's, filed as proposals are.
+        let retro = DocOf {
+            file: DocFile::Retro,
+            ..brief.clone()
+        };
+        assert_eq!(retro.owner().gives_way(), feature);
+        let run = DocOf {
+            file: DocFile::Proposal(7),
+            slug: String::new(),
+            ..brief.clone()
+        };
+        assert_eq!(run.owner(), FileOwner::Run(7));
+        assert_eq!(run.owner().gives_way(), GiveWay::CameFrom);
+        let of = ChatPlanOf {
+            pane_id: "w1-2".into(),
+            item_id: "plan-1".into(),
+            waits: true,
+        };
+        let chat = DocOf {
+            file: DocFile::ChatPlan(3),
+            slug: String::new(),
+            chat: Some(of.clone()),
+            ..brief
+        };
+        assert_eq!(chat.owner(), FileOwner::Chat(&of));
+        assert_eq!(chat.owner().gives_way(), GiveWay::AgentPane("w1-2".into()));
     }
 
     #[test]
