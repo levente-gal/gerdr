@@ -18,6 +18,7 @@ pub mod live;
 pub mod menu;
 pub mod mode;
 pub mod model;
+pub mod offers;
 pub mod model_menu;
 pub mod parse;
 pub mod pick;
