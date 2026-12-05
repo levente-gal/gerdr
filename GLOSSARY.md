@@ -124,6 +124,9 @@ _Avoid_: rows (for a Screen), screen state.
 **Screen facts**: what an agent's integration reads off a Screen (`chat::screen::facts`): the menu it waits on, its own model or effort menu, and the model, effort, mode and suggestion it shows. The desktop chat, the agent driver and the phone all read them there; `screen::apply` takes them into a pane's chat and returns the effects the shell runs.
 _Avoid_: screen state, screen info.
 
+**Chat offers**: what one agent pane's chat offers right now: its modes, models and effort levels with the one it is on, whether it can compact, its Auto-approve, and its context. Worked out once from its Screen facts and what its transcript says; the desktop chat and the phone show it, and the agent driver acts only on what it offers.
+_Avoid_: caps (that is what an agent kind can switch, not one pane now), capabilities.
+
 **Steps line**: the tool steps and thinking between two things said, folded under one counted line, such as "Ran 2 commands, read 1 file", with how long they took, how many failed and the tool still running. `chat::rows` builds it; the desktop chat and the phone both draw it, and it opens to show its steps.
 
 **Reach**: what a git command does, as its caller names it to the git runner: a read (asks only, takes no lock), local (writes here) or network (talks to a remote). It sets the time limit and whether the command takes the repository's turn.

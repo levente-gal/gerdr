@@ -1703,7 +1703,7 @@ mod tests {
         let server = herdr_answering(&socket, replies);
 
         let mut driver = Driver::new(Herdr::on_socket(socket.clone()));
-        let sent = driver.act("p1", Facts::default(), Act::Line("/summarize".into()));
+        let sent = driver.act("p1", Facts::default(), None, Act::Line("/summarize".into()));
         let _ = std::fs::remove_file(&socket);
         assert_eq!(sent, Ok(Done::Sent));
 

@@ -199,7 +199,7 @@ pub enum Effect {
 /// A menu herdr doesn't see (Cursor's questions, its plan's) waits on the
 /// user all the same; gone, the agent is idle again. An agent with a model
 /// menu of its own gets its menu, model and effort. One not waiting gets
-/// its mode, and its model till its chat names one. One whose turn ended
+/// what its screen says (`offers::Said::shown`). One whose turn ended
 /// gets its suggestion; one waiting, the rows of its waiting panel.
 pub fn apply(
     chat: &mut PaneChat,
@@ -233,37 +233,19 @@ pub fn apply(
         effects.push(Effect::WaitsNoMore);
         status = Some(Idle);
     }
-    if kind.is_some_and(|k| integrations::caps(k).model == ModelSwitch::OwnMenu) {
+    let own_menu = kind.is_some_and(|k| integrations::caps(k).model == ModelSwitch::OwnMenu);
+    if own_menu {
         if facts.own_menu.is_some() {
             effects.push(Effect::MenuShown);
         }
         if chat.list.is_none() && chat.picker.as_deref() != facts.own_menu.as_ref() {
             chat.picker = facts.own_menu.clone().map(Arc::new);
         }
-        if facts.model.is_some() {
-            chat.model.clone_from(&facts.model);
-        }
-        if facts.effort.is_some() {
-            chat.effort.clone_from(&facts.effort);
-        }
     }
-    if status != Some(Blocked) && kind.is_some() {
-        if facts.mode.is_some() {
-            chat.mode = facts.mode;
-        }
-        let unknown = |state: &Option<String>| state.as_deref() == Some("unknown");
-        if unknown(&facts.auto_approve) && !unknown(&chat.auto_approve) {
-            effects.push(Effect::AutoUnknown);
-        }
-        // A row that doesn't say it (cut short) keeps what it last said.
-        if facts.auto_approve.is_some() {
-            chat.auto_approve = facts.auto_approve;
-        }
-        // Its model, till its chat names one: before its first message
-        // (Cursor's), there is no chat yet.
-        if chat.model.is_none() {
-            chat.model = facts.model;
-        }
+    // A menu over its screen covers all but its own model menu.
+    let open = status != Some(Blocked) && kind.is_some();
+    if (open || own_menu) && chat.said.shown(&facts, !open) {
+        effects.push(Effect::AutoUnknown);
     }
     match status {
         Some(Idle | Done) => {
@@ -436,7 +418,7 @@ mod tests {
         let waiting = chat.waiting.as_ref().expect("its panel");
         assert_eq!(waiting.rows.len(), 3);
         assert!(waiting.menu.is_some(), "read once, for the painter");
-        assert_eq!(chat.mode, None, "a menu covers its mode");
+        assert_eq!(chat.said.shown.mode, None, "a menu covers its mode");
         // herdr still says idle; the menu went.
         let gone = Ok(Screen::parse(include_str!(
             "fixtures/screen/cursor-idle.ansi"
@@ -444,7 +426,7 @@ mod tests {
         let effects = apply(&mut chat, Some(AgentKind::Cursor), idle, gone);
         assert_eq!(effects, [Effect::WaitsNoMore]);
         assert!(!chat.screen_wait);
-        assert_eq!(chat.mode.as_deref(), Some("Plan"));
+        assert_eq!(chat.said.shown.mode.as_deref(), Some("Plan"));
         assert_eq!(chat.suggest_reads, 1);
     }
 
@@ -459,7 +441,7 @@ mod tests {
         let idle = Some(AgentStatus::Idle);
         let kind = Some(AgentKind::CursorAcp);
         assert_eq!(apply(&mut chat, kind, idle, row("on")), []);
-        assert_eq!(chat.auto_approve.as_deref(), Some("on"));
+        assert_eq!(chat.said.shown.auto_approve.as_deref(), Some("on"));
         // Unread: the shell says so once.
         assert_eq!(
             apply(&mut chat, kind, idle, row("unknown")),
@@ -471,7 +453,7 @@ mod tests {
             "done\r\n── ACP · Agent · grok-4.7 · idle · auto-approve\r\n",
         ));
         assert_eq!(apply(&mut chat, kind, idle, cut), []);
-        assert_eq!(chat.auto_approve.as_deref(), Some("unknown"));
+        assert_eq!(chat.said.shown.auto_approve.as_deref(), Some("unknown"));
         // An agent that can't has none.
         assert_eq!(
             facts_of(AgentKind::CursorAcp, "done\r\n").auto_approve,
@@ -513,10 +495,15 @@ mod tests {
         let working = Some(AgentStatus::Working);
         let mut chat = PaneChat::default();
         apply(&mut chat, Some(AgentKind::Cursor), working, screen());
-        assert_eq!(chat.model.as_deref(), Some("Composer 2.5 Fast"));
-        chat.model = Some("GPT-5.2".into());
+        let on = |chat: &PaneChat| {
+            crate::chat::offers::of(AgentKind::Cursor, &chat.said)
+                .models
+                .on
+        };
+        assert_eq!(on(&chat).as_deref(), Some("Composer 2.5 Fast"));
+        chat.said.told.model = Some("GPT-5.2".into());
         apply(&mut chat, Some(AgentKind::Cursor), working, screen());
-        assert_eq!(chat.model.as_deref(), Some("GPT-5.2"));
+        assert_eq!(on(&chat).as_deref(), Some("GPT-5.2"));
     }
 
     #[test]

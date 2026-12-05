@@ -761,7 +761,7 @@ fn type_line(
                 return Err((crate::features::stages::build::AGENT_QUIT.to_owned(), true));
             }
             let act = Act::Line(line.to_owned());
-            let typed = driver.act(pane, Facts::default(), act);
+            let typed = driver.act(pane, Facts::default(), None, act);
             typed.map(drop).map_err(|refusal| (refusal.said, false))
         }
     }

@@ -13,7 +13,9 @@ use std::{
 use super::{
     commands,
     menu::{self, ChoiceKind},
-    mode, model, model_menu, pick,
+    mode, model, model_menu,
+    offers::{self, Offers, Said},
+    pick,
 };
 use crate::{
     agents::integrations::{self, ModelSwitch, caps},
@@ -247,9 +249,17 @@ impl<P: Pane> Driver<P> {
         }
     }
 
-    /// Do `act` on the agent in pane `pane`, if the checks let it. Blocks
-    /// while it waits on the pane: 5 s at most for a menu.
-    pub(crate) fn act(&mut self, pane: &str, facts: Facts, act: Act) -> Result<Done, Refusal> {
+    /// Do `act` on the agent in pane `pane`, if the checks let it and its
+    /// chat offers it (`offers`, as the caller shows them; none: as its
+    /// screen says now). Blocks while it waits on the pane: 5 s at most for
+    /// a menu.
+    pub(crate) fn act(
+        &mut self,
+        pane: &str,
+        facts: Facts,
+        offers: Option<&Offers>,
+        act: Act,
+    ) -> Result<Done, Refusal> {
         given(&act)?;
         let agent = self.io.agent(pane).map_err(herdr_failed)?;
         let kind = agent.as_ref().and_then(super::source::kind);
@@ -265,8 +275,11 @@ impl<P: Pane> Driver<P> {
         // The line it types, checked before the guard.
         let line = match &act {
             Act::Line(line) => Some(line.clone()),
-            Act::Mode { .. } => {
+            Act::Mode { want } => {
                 can(|k| caps(k).modes, "whose mode gerdr can switch")?;
+                if offers.is_some_and(|o| !o.modes.list.contains(want)) {
+                    return Err(Refusal::new(Why::Input, "the agent has no such mode"));
+                }
                 None
             }
             Act::Model(id) => {
@@ -280,14 +293,21 @@ impl<P: Pane> Driver<P> {
                     return Err(Refusal::new(Why::Input, "not an effort level"));
                 }
                 match caps(kind).effort {
-                    // Fitted to the levels of the model on its screen: a
-                    // phone or an old picker may ask for one it lacks.
+                    // Fitted to the levels of the model its chat offers it
+                    // is on: a phone or an old picker may ask for one it
+                    // lacks (agy refuses it).
                     ModelSwitch::Typed => {
                         let agent = integrations::of(kind);
-                        let screen = self.screen(pane).ok();
-                        let model = screen.as_ref().and_then(|s| agent.model_on_screen(s));
-                        let have = agent.efforts(model);
-                        let to = integrations::effort::fit(level, &have).unwrap_or(level);
+                        let read;
+                        let offers = match offers {
+                            Some(offers) => offers,
+                            None => {
+                                read = self.offers_now(pane, kind);
+                                &read
+                            }
+                        };
+                        let to = offers.effort_fit(level);
+                        let model = offers.models.on.as_deref();
                         Some(pick::effort_line(&agent.effort_word(model, to)))
                     }
                     _ => effort_line(kind).map(|(line, _)| line.to_owned()),
@@ -312,6 +332,10 @@ impl<P: Pane> Driver<P> {
             }
             Act::AutoApprove(on) => {
                 let agent = agent.as_ref().ok_or_else(no_agent)?;
+                if offers.is_some_and(|o| o.auto_approve.is_none()) {
+                    let why = "the agent can't approve every tool itself";
+                    return Err(Refusal::new(Why::Unsupported, why));
+                }
                 if agent.agent_status == AgentStatus::Working {
                     let why = "the agent is still working; switch once it is done";
                     return Err(Refusal::new(Why::Guard, why));
@@ -340,6 +364,17 @@ impl<P: Pane> Driver<P> {
                 None => Err(no_agent()),
             },
         }
+    }
+
+    /// What the chat of agent `kind` in pane `pane` offers, as its screen
+    /// says now, with its effort levels: for a caller with no chat.
+    fn offers_now(&mut self, pane: &str, kind: AgentKind) -> Offers {
+        let mut said = Said::default();
+        if let Ok(screen) = self.screen(pane) {
+            said.shown(&super::screen::facts(Some(kind), &screen), false);
+        }
+        let agent = integrations::of(kind);
+        offers::of(kind, &said).listed(kind, &[], |model| agent.efforts(model))
     }
 
     /// The screen of pane `pane`, as it is now: a menu is read at its end.
@@ -964,10 +999,13 @@ mod tests {
         let on_free = question(3);
         let mut driver = Driver::new(Fake::new("blocked", &[&on_free]));
         let two = Act::Answer(WaitKey::Digit(2));
-        assert_eq!(driver.act("p", Facts::default(), two), Ok(Done::Sent));
+        assert_eq!(driver.act("p", Facts::default(), None, two), Ok(Done::Sent));
         assert_eq!(driver.io.sent, ["keys Up", "keys 2"]);
         let three = Act::Answer(WaitKey::Digit(3));
-        assert_eq!(driver.act("p", Facts::default(), three), Ok(Done::WriteIt));
+        assert_eq!(
+            driver.act("p", Facts::default(), None, three),
+            Ok(Done::WriteIt)
+        );
         assert_eq!(driver.io.sent.len(), 2, "nothing more sent");
     }
 
@@ -976,10 +1014,13 @@ mod tests {
         let on_one = question(1);
         let mut driver = Driver::new(Fake::new("blocked", &[&on_one]));
         let two = Act::Answer(WaitKey::Row(2));
-        assert_eq!(driver.act("p", Facts::default(), two), Ok(Done::Sent));
+        assert_eq!(driver.act("p", Facts::default(), None, two), Ok(Done::Sent));
         assert_eq!(driver.io.sent, ["keys Down", "keys Enter"]);
         let free = Act::Answer(WaitKey::Row(3));
-        assert_eq!(driver.act("p", Facts::default(), free), Ok(Done::WriteIt));
+        assert_eq!(
+            driver.act("p", Facts::default(), None, free),
+            Ok(Done::WriteIt)
+        );
     }
 
     #[test]
@@ -987,7 +1028,7 @@ mod tests {
         let menu = include_str!("fixtures/model_menu/pi-thinking.ansi");
         let mut driver = pane_of("pi", "blocked", &[menu]);
         let max = Act::Pick("max".into());
-        assert_eq!(driver.act("p", Facts::default(), max), Ok(Done::Sent));
+        assert_eq!(driver.act("p", Facts::default(), None, max), Ok(Done::Sent));
         assert_eq!(
             driver.io.sent,
             ["keys Down", "keys Down", "keys Down", "keys Enter"]
@@ -995,7 +1036,7 @@ mod tests {
         let gone = Act::Pick("huge".into());
         assert_eq!(
             driver
-                .act("p", Facts::default(), gone)
+                .act("p", Facts::default(), None, gone)
                 .unwrap_err()
                 .status(),
             504
@@ -1010,14 +1051,17 @@ mod tests {
             erase: 2,
             typed: "op".into(),
         };
-        assert_eq!(driver.act("p", Facts::default(), act), Ok(Done::Sent));
+        assert_eq!(driver.act("p", Facts::default(), None, act), Ok(Done::Sent));
         assert_eq!(driver.io.sent, ["keys backspace backspace", "typed op"]);
         let act = Act::Search {
             erase: 0,
             typed: "\x1b[A".into(),
         };
         assert_eq!(
-            driver.act("p", Facts::default(), act).unwrap_err().status(),
+            driver
+                .act("p", Facts::default(), None, act)
+                .unwrap_err()
+                .status(),
             400
         );
         let claude = Act::Search {
@@ -1027,7 +1071,7 @@ mod tests {
         let mut driver = Driver::new(Fake::new("idle", &[""]));
         assert_eq!(
             driver
-                .act("p", Facts::default(), claude)
+                .act("p", Facts::default(), None, claude)
                 .unwrap_err()
                 .status(),
             404
@@ -1041,7 +1085,10 @@ mod tests {
         // Its levels: low, medium (current), high, xhigh, max.
         let mut driver = pane_of("pi", "idle", &[idle, idle, menu]);
         let ultra = Act::Effort("ultra".into());
-        assert_eq!(driver.act("p", Facts::default(), ultra), Ok(Done::Sent));
+        assert_eq!(
+            driver.act("p", Facts::default(), None, ultra),
+            Ok(Done::Sent)
+        );
         assert_eq!(
             driver.io.sent,
             [
@@ -1055,7 +1102,7 @@ mod tests {
         );
         let mut driver = pane_of("pi", "idle", &[idle]);
         let huge = Act::Effort("huge".into());
-        let refused = driver.act("p", Facts::default(), huge).unwrap_err();
+        let refused = driver.act("p", Facts::default(), None, huge).unwrap_err();
         assert_eq!(refused.status(), 400);
         assert!(driver.io.sent.is_empty());
     }
@@ -1067,7 +1114,7 @@ mod tests {
         let mut driver = pane_of("codex", "idle", &[idle, idle, idle, menu]);
         let high = Act::Effort("high".into());
         // Its effort step never shows here: it is the model menu's.
-        assert!(driver.act("p", Facts::default(), high).is_err());
+        assert!(driver.act("p", Facts::default(), None, high).is_err());
         assert_eq!(driver.io.sent[..2], ["paste /model", "keys Enter"]);
         assert!(driver.io.sent.len() > 2, "Enter on its current model too");
     }
@@ -1100,12 +1147,14 @@ mod tests {
     fn compact_waits_till_the_agent_is_done() {
         let mut driver = Driver::new(Fake::new("idle", &["> \n"]));
         assert_eq!(
-            driver.act("p", Facts::default(), Act::Compact),
+            driver.act("p", Facts::default(), None, Act::Compact),
             Ok(Done::Sent)
         );
         assert_eq!(driver.io.sent[0], "paste /compact");
         let mut driver = Driver::new(Fake::new("working", &["> \n"]));
-        let refused = driver.act("p", Facts::default(), Act::Compact).unwrap_err();
+        let refused = driver
+            .act("p", Facts::default(), None, Act::Compact)
+            .unwrap_err();
         assert_eq!(refused.status(), 409);
         assert!(driver.io.sent.is_empty());
     }
@@ -1114,12 +1163,21 @@ mod tests {
     fn a_model_or_effort_is_its_line_typed() {
         let mut driver = Driver::new(Fake::new("idle", &["> \n"]));
         let model = Act::Model("opus".into());
-        assert_eq!(driver.act("p", Facts::default(), model), Ok(Done::Sent));
+        assert_eq!(
+            driver.act("p", Facts::default(), None, model),
+            Ok(Done::Sent)
+        );
         let effort = Act::Effort("high".into());
-        assert_eq!(driver.act("p", Facts::default(), effort), Ok(Done::Sent));
+        assert_eq!(
+            driver.act("p", Facts::default(), None, effort),
+            Ok(Done::Sent)
+        );
         // One it lacks is fitted to its nearest.
         let effort = Act::Effort("ultra".into());
-        assert_eq!(driver.act("p", Facts::default(), effort), Ok(Done::Sent));
+        assert_eq!(
+            driver.act("p", Facts::default(), None, effort),
+            Ok(Done::Sent)
+        );
         let typed = [
             "paste /model opus",
             "keys Enter",
@@ -1139,13 +1197,13 @@ mod tests {
             Act::Model("x".repeat(ID_MAX + 1)),
             Act::Effort("huge".into()),
         ] {
-            let refused = driver.act("p", Facts::default(), act).unwrap_err();
+            let refused = driver.act("p", Facts::default(), None, act).unwrap_err();
             assert_eq!(refused.status(), 400);
         }
         let mut fake = Fake::new("idle", &["> \n"]);
         fake.status = None;
         let mut driver = Driver::new(fake);
-        let refused = driver.act("p", Facts::default(), Act::Effort("high".into()));
+        let refused = driver.act("p", Facts::default(), None, Act::Effort("high".into()));
         assert_eq!(refused.unwrap_err().status(), 404);
         assert!(driver.io.sent.is_empty());
     }
@@ -1160,7 +1218,7 @@ mod tests {
         let act = Act::Mode {
             want: "Plan".into(),
         };
-        assert_eq!(driver.act("p", Facts::default(), act), Ok(Done::Sent));
+        assert_eq!(driver.act("p", Facts::default(), None, act), Ok(Done::Sent));
         assert_eq!(driver.io.sent, ["keys shift+tab", "keys shift+tab"]);
     }
 
@@ -1171,7 +1229,10 @@ mod tests {
             want: "Plan".into(),
         };
         assert_eq!(
-            driver.act("p", Facts::default(), act).unwrap_err().status(),
+            driver
+                .act("p", Facts::default(), None, act)
+                .unwrap_err()
+                .status(),
             409
         );
         assert!(driver.io.sent.is_empty());
@@ -1267,7 +1328,7 @@ mod tests {
     fn a_line_is_typed_then_its_enter_apart() {
         let mut driver = Driver::new(Fake::new("idle", &["> \n"]));
         assert_eq!(
-            driver.act("p", Facts::default(), line("hi")),
+            driver.act("p", Facts::default(), None, line("hi")),
             Ok(Done::Sent)
         );
         assert_eq!(driver.io.sent, ["paste hi", "keys Enter"]);
@@ -1279,7 +1340,7 @@ mod tests {
         let mut fake = Fake::new("idle", &["$ \n"]);
         fake.front = "zsh";
         let mut driver = Driver::new(fake);
-        let refused = driver.act("p", Facts::default(), line("rm -rf x"));
+        let refused = driver.act("p", Facts::default(), None, line("rm -rf x"));
         assert_eq!(refused.map_err(|r| r.why), Err(Why::Guard));
         assert!(driver.io.sent.is_empty());
     }
@@ -1296,7 +1357,7 @@ mod tests {
             aside: Some(true),
         };
         for facts in [paused, aside] {
-            let refused = driver.act("p", facts, line("hi")).unwrap_err();
+            let refused = driver.act("p", facts, None, line("hi")).unwrap_err();
             assert_eq!((refused.why, refused.status()), (Why::Guard, 409));
         }
         assert!(driver.io.sent.is_empty());
@@ -1305,7 +1366,9 @@ mod tests {
     #[test]
     fn an_empty_line_is_no_input() {
         let mut driver = Driver::new(Fake::new("idle", &[""]));
-        let refused = driver.act("p", Facts::default(), line("  \n")).unwrap_err();
+        let refused = driver
+            .act("p", Facts::default(), None, line("  \n"))
+            .unwrap_err();
         assert_eq!(refused.status(), 400);
     }
 
@@ -1315,7 +1378,7 @@ mod tests {
                         \u{276f} 1. Yes\n  2. No\n";
         let mut driver = Driver::new(Fake::new("blocked", &[approval]));
         let refused = driver
-            .act("p", Facts::default(), line("go on"))
+            .act("p", Facts::default(), None, line("go on"))
             .unwrap_err();
         assert_eq!(refused.why, Why::Guard);
         assert!(driver.io.sent.is_empty());
@@ -1328,7 +1391,7 @@ mod tests {
                         \u{2500}\u{2500}\u{2500}\u{2500}\n  4. Chat about this\n";
         let mut driver = Driver::new(Fake::new("blocked", &[question]));
         assert_eq!(
-            driver.act("p", Facts::default(), line("both")),
+            driver.act("p", Facts::default(), None, line("both")),
             Ok(Done::Sent)
         );
         assert_eq!(driver.io.sent, ["paste both", "keys Enter"]);
@@ -1339,7 +1402,7 @@ mod tests {
         let plan = CODEX_PLAN;
         let mut driver = Driver::new(Fake::new("blocked", &[plan, plan, "> \n"]));
         assert_eq!(
-            driver.act("p", Facts::default(), line("smaller")),
+            driver.act("p", Facts::default(), None, line("smaller")),
             Ok(Done::Sent)
         );
         assert_eq!(driver.io.sent, ["keys esc", "paste smaller", "keys Enter"]);
@@ -1350,7 +1413,7 @@ mod tests {
         let plan = CODEX_PLAN;
         let mut driver = Driver::new(Fake::new("idle", &[plan]));
         let refused = driver
-            .act("p", Facts::default(), line("smaller"))
+            .act("p", Facts::default(), None, line("smaller"))
             .unwrap_err();
         assert_eq!(refused.status(), 504);
         assert_eq!(driver.io.sent.len(), 1, "only the key that leaves it");
@@ -1360,7 +1423,7 @@ mod tests {
     fn a_line_left_in_its_box_gets_enter_again_then_is_given_up() {
         let mut driver = Driver::new(Fake::new("idle", &["> make the fixes\n"]));
         driver
-            .act("p", Facts::default(), line("make the fixes"))
+            .act("p", Facts::default(), None, line("make the fixes"))
             .unwrap();
         let mut at = Instant::now();
         for _ in 0..LINE_TRIES {
@@ -1377,7 +1440,7 @@ mod tests {
     #[test]
     fn a_line_taken_or_paused_is_let_go() {
         let mut driver = Driver::new(Fake::new("idle", &["> \n"]));
-        driver.act("p", Facts::default(), line("hi")).unwrap();
+        driver.act("p", Facts::default(), None, line("hi")).unwrap();
         assert!(driver.tick(Instant::now(), |_| false).is_empty());
         assert!(driver.lines.contains_key("p"), "not due yet");
         assert!(
@@ -1386,7 +1449,7 @@ mod tests {
                 .is_empty()
         );
         assert!(!driver.lines.contains_key("p"), "out of its box");
-        driver.act("p", Facts::default(), line("hi")).unwrap();
+        driver.act("p", Facts::default(), None, line("hi")).unwrap();
         assert!(driver.tick(Instant::now(), |_| true).is_empty());
         assert!(!driver.lines.contains_key("p"));
     }
