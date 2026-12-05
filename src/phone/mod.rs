@@ -1525,16 +1525,20 @@ fn pane(project: &str, slug: &str, pane: &str, lines: &str) -> Reply {
     let chat = transcript.clone().filter(|_| rows == Some(0));
     // Its models are read from its CLI: gerdr reads them for the phone.
     let read = agent_kind.is_some_and(crate::chat::model::read);
-    // What its chat offers, by its transcript (`transcript`) and screen,
-    // as the desktop's chat has it; its lists once gerdr says its models.
-    let context = (source.as_ref().and_then(|s| s.as_ref().ok()))
+    // What its chat offers, by its transcript and screen, as the desktop's
+    // chat has it; its lists once gerdr says its models. The transcript is
+    // the one herdr names, else its chat as found: a chat its hook named
+    // has no id in herdr.
+    let found = source.as_ref().and_then(|s| s.as_ref().ok());
+    let context = found
         .and_then(|source| crate::ai_work::context::read(source.agent, &source.path, &source.id));
+    let told_in = transcript.as_deref().or(found.map(|s| s.path.as_path()));
     let offered = agent_kind.map(|kind| {
         let agent = integrations::of(kind);
         let mut said = Said::default();
         let told = Told {
-            model: agent.model_now(transcript.as_deref()),
-            effort: agent.effort_now(transcript.as_deref()),
+            model: agent.model_now(told_in),
+            effort: agent.effort_now(told_in),
             context,
         };
         said.told(told, false);
