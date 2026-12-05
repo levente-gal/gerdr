@@ -332,6 +332,39 @@ mod tests {
         assert_eq!(offers.model_id(), s("opus"));
     }
 
+    #[test]
+    fn models_are_offered_for_an_agent_switched_by_a_typed_line_only() {
+        let said = Said::default();
+        let models = |kind| {
+            of(kind, &said)
+                .listed(kind, &[], |_| Vec::new())
+                .models
+                .list
+        };
+        assert!(models(AgentKind::Pi).is_empty(), "its own menu");
+        let claude = models(AgentKind::Claude);
+        assert_eq!(claude[0].id, "default");
+        assert!(claude.iter().any(|m| m.id == "opus"));
+        let cursor = [Offer {
+            id: "gpt-5.2".into(),
+            name: "GPT-5.2".into(),
+        }];
+        let listed =
+            of(AgentKind::Cursor, &said).listed(AgentKind::Cursor, &cursor, |_| Vec::new());
+        assert_eq!(listed.models.list, cursor);
+        // Cursor over ACP: no transcript names it; its status row says.
+        let screen = super::super::screen::Screen::parse("› hi\n── ACP · Agent · gpt-5.2 · idle\n");
+        let mut said = Said::default();
+        said.shown(
+            &super::super::screen::facts(Some(AgentKind::CursorAcp), &screen),
+            false,
+        );
+        let acp =
+            of(AgentKind::CursorAcp, &said).listed(AgentKind::CursorAcp, &cursor, |_| Vec::new());
+        assert_eq!(acp.models.on, s("gpt-5.2"));
+        assert_eq!(acp.model_id(), s("gpt-5.2"));
+    }
+
     /// 21d73eb1: agy refused `/effort max` on a model without it.
     #[test]
     fn an_effort_is_fitted_to_the_levels_of_the_model_it_is_on() {
