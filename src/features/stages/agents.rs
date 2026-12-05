@@ -1486,6 +1486,10 @@ pub(crate) fn agent_line(
             None if stage == Stage::Build => {
                 "your turn \u{b7} it stopped before Build was done: tell it to go on".into()
             }
+            // Its first move is to ask: resting before its file, it waits on that.
+            None if stage.facts().asks_first => {
+                "your turn \u{b7} the agent has a question: Show agent to answer".into()
+            }
             None => format!("your turn \u{b7} it stopped before {file} was ready"),
         },
         // Its tab is there but herdr sees no agent in it, past the time it
