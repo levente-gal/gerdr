@@ -113,7 +113,7 @@ pub(crate) enum Act {
 }
 
 impl Act {
-    fn label(self) -> &'static str {
+    pub(crate) fn label(self) -> &'static str {
         match self {
             Act::Stop => "Stop",
             Act::Retry => "Retry",

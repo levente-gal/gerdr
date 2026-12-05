@@ -440,6 +440,24 @@ fn comments_json(review: &crate::git::repos::review::Review) -> Vec<Value> {
         .collect()
 }
 
+/// What the phone shows of a feature being made: its start's steps and
+/// the buttons it offers, pressed by their labels (see `starting_press`).
+fn starting_offer(s: &starting::Starting, now: std::time::Instant) -> Value {
+    json!({ "starting": s.phone_json(now) })
+}
+
+/// The act of a Starting page's button `id`, if it offers it now: a
+/// Retry pressed twice would run the work twice.
+fn starting_press(s: &starting::Starting, id: &str) -> Option<starting::Act> {
+    s.acts().into_iter().find(|a| a.label() == id)
+}
+
+/// The phone's answer as a feature it asked for begins: it opens the
+/// feature's page at once, which shows the start's steps until it is made.
+fn begun(project: &str, slug: &str) -> Value {
+    json!({ "slug": slug, "project": project, "starting": true })
+}
+
 /// What the phone asks a feature: its page's buttons, or a press.
 #[derive(Debug, PartialEq)]
 pub(crate) enum PhoneAct {
@@ -553,9 +571,8 @@ impl Gerdr {
         // Its Starting page opens behind on the desktop; the phone has its
         // answer at once, to show the start's steps itself.
         self.start_making(busy, &shown, then, false, work);
-        let said = json!({ "slug": s, "project": p, "starting": true });
         // The phone may have given up on it.
-        let _ = answer.send(said);
+        let _ = answer.send(begun(&p, &s));
     }
 
     /// The worktrees of a feature the phone asked for were made: keep it as
@@ -760,6 +777,11 @@ impl Gerdr {
     /// rail and the page of `stage` (by its place in `Stage::ALL`), the
     /// one the desktop shows when none is asked.
     pub(crate) fn phone_offer(&self, project: &str, slug: &str, stage: Option<usize>) -> Value {
+        if self.feature(project, slug).is_none()
+            && let Some(s) = self.starting(project, slug)
+        {
+            return starting_offer(s, std::time::Instant::now());
+        }
         let (Some(feature), Some(page)) = (
             self.feature(project, slug),
             self.phone_page(project, slug, stage),
@@ -868,6 +890,16 @@ impl Gerdr {
         let (project, slug) = (project.to_owned(), slug.to_owned());
         match act {
             PhoneAct::Press { stage, id, text } => {
+                if self.feature(&project, &slug).is_none()
+                    && let Some(s) = self.starting(&project, &slug)
+                {
+                    let Some(act) = starting_press(s, &id) else {
+                        return json!({ "error": "That button isn't on its page any more" });
+                    };
+                    // Stop and Discard ask on the desk: put to the phone, as
+                    // other confirms are.
+                    return self.phone_said(confirm, move |g| g.starting_act(&project, &slug, act));
+                }
                 let Some(page) = self.phone_page(&project, &slug, stage) else {
                     return json!({ "error": "gerdr has no such feature" });
                 };
@@ -1154,6 +1186,26 @@ mod tests {
         let second = PhoneButton::new("Run again", PanelOutcome::RerunCheck(1), false);
         assert_ne!(first.id(), second.id());
         assert_eq!(second.json()["id"], "RerunCheck(1)");
+    }
+
+    #[test]
+    fn the_phone_opens_a_feature_at_once_and_sees_its_start() {
+        let answer = begun("p", "dark-mode");
+        assert_eq!(answer["slug"], "dark-mode");
+        assert_eq!(answer["starting"], true);
+        let t = std::time::Instant::now();
+        let steps = [starting::Step::Worktrees];
+        let mut s = starting::Starting::new("Dark mode".into(), &steps, starting::Then::Plain, t);
+        let page = starting_offer(&s, t);
+        assert_eq!(page["starting"]["title"], "Dark mode");
+        assert_eq!(page["starting"]["steps"][0]["mark"], "running");
+        assert_eq!(page["starting"]["acts"], json!(["Stop"]));
+        // Only what it offers presses: Retry once it failed.
+        assert_eq!(starting_press(&s, "Stop"), Some(starting::Act::Stop));
+        assert_eq!(starting_press(&s, "Retry"), None);
+        s.fail("no network".into());
+        assert_eq!(starting_press(&s, "Retry"), Some(starting::Act::Retry));
+        assert_eq!(starting_press(&s, "Stop"), None);
     }
 
     #[test]
