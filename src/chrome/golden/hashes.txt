@@ -978,10 +978,10 @@ tab_starting_860 dark 1 0x388baec6c2fccb24
 tab_starting_860 dark 2 0xa1f4e82d41b83756
 tab_starting_860 light 1 0x8f58e3ed66dba001
 tab_starting_860 light 2 0x29753250c311fd2d
-tab_starting_failed_860 dark 1 0x30dd252e6c9aadf6
-tab_starting_failed_860 dark 2 0x0ed0253949e0d96f
-tab_starting_failed_860 light 1 0x3d6068a73e2badae
-tab_starting_failed_860 light 2 0x7009d53ce6cd24fc
+tab_starting_failed_860 dark 1 0x847cf1643d7f0301
+tab_starting_failed_860 dark 2 0xd5fad036ef3533e7
+tab_starting_failed_860 light 1 0x39692ee1c74d9dc0
+tab_starting_failed_860 light 2 0xbc470ca49560cfde
 tab_strip dark 1 0xa22a985552596599
 tab_strip dark 2 0x1e0809759c35420a
 tab_strip light 1 0x533365a2916c9b4b

@@ -290,7 +290,11 @@ impl Gerdr {
         if shown && let Some(w) = back {
             self.switch_workspace(w);
         }
-        self.show_success(format!("Stopped making \u{201c}{}\u{201d}", s.title));
+        let ended = match s.failed {
+            Some(_) => "Discarded",
+            None => "Stopped making",
+        };
+        self.show_success(format!("{ended} \u{201c}{}\u{201d}", s.title));
     }
 
     /// Give back issue `c` taken for a start, off the thread.
@@ -316,6 +320,7 @@ impl Gerdr {
             return;
         };
         let title = s.title.clone();
+        let claimed = s.claimed.is_some();
         let then = crate::ui::confirm::Then::EndStarting {
             project: project.to_owned(),
             slug: slug.to_owned(),
@@ -330,7 +335,10 @@ impl Gerdr {
             ),
             Act::Discard => self.ask(
                 format!("Discard \u{201c}{title}\u{201d}?"),
-                "Its page goes, and an issue taken for it goes back.".into(),
+                match claimed {
+                    true => "Its page goes, and the issue taken for it goes back.".into(),
+                    false => "Its page goes.".into(),
+                },
                 "Discard",
                 then,
             ),

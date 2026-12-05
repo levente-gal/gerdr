@@ -245,6 +245,8 @@ impl Starting {
     pub(crate) fn retry(&mut self, now: Instant) {
         self.failed = None;
         self.stopping = false;
+        // Its clock counts this try.
+        self.began = now;
         self.waiting = None;
         self.steps
             .retain(|s| s.step != Step::WaitGit || s.ended.is_some());
@@ -338,7 +340,11 @@ impl Starting {
         let primary = acts.iter().position(|a| *a == Act::Retry);
         StagePage {
             title: "Starting".into(),
-            about: "Its worktrees are being made: its brief follows.".into(),
+            about: match (&self.failed, self.stopping) {
+                (_, true) => "What was made of it is taken down once its step ends.".into(),
+                (Some(_), false) => "Retry from the failed step, or discard it.".into(),
+                (None, false) => "Its worktrees are being made: its brief follows.".into(),
+            },
             status: None,
             sections: vec![PageSection::Milestones {
                 label: "Steps".into(),
