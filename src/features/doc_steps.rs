@@ -13,12 +13,11 @@ use smithay::utils::{Logical, Point};
 
 use super::doc_tab::{DocMode, Pane, ReviewTab};
 use super::file_page::{self, CardOf, Spot};
-use super::page_search::{self, SEARCH_KEYS, SearchCtx, SearchKey};
+use super::page_search::{self, Did};
 use crate::chrome::{self, DocPageHit, DrawnPage, ReposButton};
 use crate::git::repos::review::MadeIn;
 use crate::git::worktrees::diff::{DRAFT_OPEN, Env};
 use crate::text::doc_page;
-use crate::ui::text_field::Edit;
 
 /// How far, in lines, a line key moves the page, in logical pixels; a page
 /// key moves it a page less this.
@@ -188,50 +187,17 @@ impl ReviewTab {
             return None;
         }
         // A comment being written has the keys, Esc and Enter too: not the search.
-        if self.wd.diff.editing.is_some() {
-            if let Some(search) = self.search.as_mut() {
-                search.typing = false;
-            }
-            return None;
-        }
-        let ctx = SearchCtx::of(self.search.as_ref());
-        let pressed = crate::ui::key_table::press(SEARCH_KEYS, &ctx, mods, sym);
-        let Some(search) = self.search.as_mut() else {
-            if pressed != Some(SearchKey::Open) {
-                return None;
-            }
-            self.search = Some(page_search::Search {
-                typing: true,
-                ..Default::default()
-            });
-            return Some(vec![DocEffect::StopRepeat]);
-        };
-        let mut effects = Vec::new();
-        match pressed {
-            Some(SearchKey::Close) => self.search = None,
-            Some(SearchKey::Clear) => search.clear(),
-            Some(SearchKey::Type) => {
-                search.typing = true;
-                effects.push(DocEffect::StopRepeat);
-            }
-            Some(SearchKey::Next(back)) => self.go_to_match(Some(back), page),
-            Some(SearchKey::ToPage) => search.typing = false,
-            Some(SearchKey::Hold) => {}
-            Some(SearchKey::Open) | None => {
-                if !search.typing {
-                    return None;
+        let writing = self.wd.diff.editing.is_some();
+        Some(
+            match page_search::key(&mut self.search, mods, sym, typed, writing)? {
+                Did::Took => Vec::new(),
+                Did::Typing => vec![DocEffect::StopRepeat],
+                Did::GoTo(back) => {
+                    self.go_to_match(back, page);
+                    Vec::new()
                 }
-                let edit = search.key(mods, sym, typed);
-                // Chords not the field's are the tab's: Ctrl+Enter, say.
-                if edit == Edit::Ignored && (mods.ctrl || mods.alt || mods.logo) {
-                    return None;
-                }
-                if edit == Edit::Changed {
-                    self.go_to_match(None, page);
-                }
-            }
-        }
-        Some(effects)
+            },
+        )
     }
 
     /// Go to the page search's next match (`Some(back)`: the one before),
@@ -244,11 +210,7 @@ impl ReviewTab {
         };
         let found = page.found((search.needle(), search.whole, search.at));
         let keys: Vec<chrome::MatchKey> = found.iter().map(|(k, _)| *k).collect();
-        let to = match back {
-            Some(back) => page_search::step(&keys, search.at, back),
-            None => (!keys.is_empty()).then_some(0),
-        };
-        search.at = to.map(|i| keys[i]);
+        let to = search.go(&keys, back);
         let (Some(i), Some(rect)) = (to, self.page) else {
             return;
         };

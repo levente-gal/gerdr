@@ -144,7 +144,7 @@ _Avoid_: comment bubble, inline comment.
 **Finding**: what AI review flags on a line of the feature's diff, with a severity, a fix and where it stands (undecided, to fix, dismissed, sent, fixed). The diff shows it as a comment with a `review::Flag` (`ItemOf::Finding`), decided with `f` and Del.
 _Avoid_: issue, problem, review comment (that is the user's).
 
-**Page search**: find in the page of a stage on the feature tab (`/`, Ctrl+F or the bar's search button): it tints every place the page's text says what is typed and hides nothing, and Enter or `n` go from one to the next, opening the folded card it is in. What it finds are *matches*, never findings. Owned by `features::page_search`.
+**Page search**: find in the page of a stage on the feature tab (`/`, Ctrl+F or the bar's search button): it tints every place the page's text says what is typed and hides nothing, and Enter or `n` go from one to the next, opening the folded card it is in. A file's page on its tab searches the same way. What it finds are *matches*, never findings. Owned by `features::page_search`.
 _Avoid_: filter (it hides nothing), finding (that is AI review's).
 
 **Suggestion**: what Plan review flags on a line of the plan: a change to make or a question to answer. The plan's page shows it as a comment with a `review::Flag` (`ItemOf::Suggestion`), decided with the same keys as a finding.

@@ -257,16 +257,6 @@ impl FeaturePanel {
         self.pick = None;
     }
 
-    /// Page search open, its field with the keys.
-    pub(crate) fn open_search(&mut self) {
-        self.search.get_or_insert_with(Search::default).typing = true;
-    }
-
-    /// Page search closed.
-    pub(crate) fn close_search(&mut self) {
-        self.search = None;
-    }
-
     /// Page search's field lets the keys go, to the page.
     pub(crate) fn stop_search_typing(&mut self) {
         if let Some(search) = self.search.as_mut() {
@@ -378,7 +368,7 @@ mod tests {
     fn the_typed_field_is_the_note_then_the_search_while_it_types() {
         let mut p = panel("p", "a");
         assert!(p.typed_field_mut().is_none());
-        p.open_search();
+        crate::features::page_search::click(&mut p.search, chrome::SearchPart::Open);
         assert!(p.typed_field_mut().is_some());
         p.stop_search_typing();
         assert!(p.typed_field_mut().is_none());
@@ -393,7 +383,7 @@ mod tests {
             ("csv", true, false, Some(at))
         );
         // A note opened while the search types takes the keys from it.
-        p.open_search();
+        crate::features::page_search::click(&mut p.search, chrome::SearchPart::Open);
         p.open_note(CardNote::Criterion(0), TextField::multiline(""));
         assert!(!p.search.as_ref().expect("a search").typing);
     }

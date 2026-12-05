@@ -149,11 +149,7 @@ impl Gerdr {
         let (outcome, effects) = panel.click(hit, &feature, facts);
         for effect in &effects {
             match effect {
-                TabEffect::Search(chrome::SearchPart::Close) => self.close_page_search(),
-                TabEffect::Search(part @ (chrome::SearchPart::Prev | chrome::SearchPart::Next)) => {
-                    self.go_to_match(Some(*part == chrome::SearchPart::Prev));
-                }
-                TabEffect::Search(_) => self.open_page_search(),
+                TabEffect::Search(part) => self.page_search_click(*part),
                 TabEffect::ReviewButton(i) => {
                     let button = (self.feature_tab_drawn())
                         .and_then(|(view, _)| Some(view.review_switch?.buttons.get(*i)?.button));
@@ -745,9 +741,8 @@ impl Gerdr {
             crate::features::page_search::open_every_card(&mut open);
             let layout = chrome::feature_tab_layout(&open, self.content_rect());
             let keys = chrome::match_keys(&layout.matches);
-            if let Some(bar) = view.search.as_mut() {
-                bar.count = crate::features::page_search::count(&keys, view.marks.found_at);
-                bar.found = !keys.is_empty();
+            if let (Some(bar), Some(search)) = (view.search.as_mut(), panel.search.as_ref()) {
+                *bar = search.bar(&keys, panel.note.is_some());
             }
             crate::features::page_search::open_found_card(&mut view);
         }

@@ -930,27 +930,18 @@ impl Gerdr {
     /// (Preview, or Split's page pressed on last): whether it was the
     /// page's; else the bar is the review's.
     pub(crate) fn doc_search_click(&mut self, part: chrome::SearchPart) -> bool {
-        use chrome::SearchPart as P;
         let Some(tab) = self.review_tab_mut().filter(|t| t.on_page()) else {
             return false;
         };
-        match (part, tab.search.as_mut()) {
-            (P::Open, None) => {
-                tab.search = Some(page_search::Search {
-                    typing: true,
-                    ..Default::default()
-                });
-            }
+        match page_search::click(&mut tab.search, part) {
             // The page's closed, Split's title row shows the review's.
-            (_, None) => return false,
-            (P::Close, _) => tab.search = None,
-            (P::Field, Some(search)) => search.typing = true,
-            (P::Next | P::Prev, Some(_)) => {
+            None => return false,
+            Some(page_search::Did::GoTo(back)) => {
                 if let Some((tab, page)) = self.doc_parts() {
-                    tab.go_to_match(Some(part == P::Prev), page);
+                    tab.go_to_match(back, page);
                 }
             }
-            _ => {}
+            Some(_) => {}
         }
         true
     }
@@ -963,19 +954,8 @@ impl Gerdr {
         let keys: Vec<chrome::MatchKey> = (chrome::doc_page_found(&view).into_iter())
             .map(|(k, _)| k)
             .collect();
-        Some(chrome::SearchBar {
-            query: search.query.line(),
-            placeholder: page_search::PLACEHOLDER.into(),
-            // Nothing typed, nothing counted, as on a stage's page.
-            count: match search.needle().is_empty() {
-                true => String::new(),
-                false => page_search::count(&keys, search.at),
-            },
-            found: !keys.is_empty(),
-            // A comment being written has the keys (`doc_search_key`).
-            focused: search.typing && tab.wd.diff.editing.is_none(),
-            whole: search.whole,
-        })
+        // A comment being written has the keys (`ReviewTab::search_key`).
+        Some(search.bar(&keys, tab.wd.diff.editing.is_some()))
     }
 
     /// A press at `pos` on the shown file's page (`ReviewTab::press`).
