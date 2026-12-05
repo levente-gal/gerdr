@@ -1552,10 +1552,11 @@ fn a_brief_written_with_no_agent_is_reviewed_first() {
 }
 
 /// A retro agent's card is named by its task, not its number, and says how
-/// the retro stands: written, it takes Review retro off the page.
+/// the retro stands, as its watch judged it: written, it takes Review
+/// retro off the page.
 #[test]
 fn a_retro_agents_card_says_how_its_retro_stands() {
-    use crate::features::retro::{RetroAgent, standing};
+    use crate::features::retro::RetroAgent;
     let mut f = feature("r", vec![repo("api", true)], Stage::ALL.len());
     f.status = Status::Done;
     f.own_agents = vec![feature::agents::OwnRun {
@@ -1573,7 +1574,7 @@ fn a_retro_agents_card_says_how_its_retro_stands() {
         ..RowCtx::default()
     };
     let actions = page_actions(&f, Stage::Ship, ctx);
-    let card = |status: AgentStatus, written: Option<u64>| {
+    let card = |status: AgentStatus, written: Option<u64>, stands: RetroAgent| {
         let probe = Probe {
             docs: feature::page::Docs {
                 retro: written,
@@ -1584,6 +1585,10 @@ fn a_retro_agents_card_says_how_its_retro_stands() {
         let state = PanelState {
             own_status: vec![(1, Some(status))],
             probe: Some(&probe),
+            ctx: RowCtx {
+                retro_agent: stands,
+                ..ctx
+            },
             ..PanelState::default()
         };
         let page = stage_page(&f, Stage::Ship, &state, &actions, 1_120);
@@ -1604,7 +1609,7 @@ fn a_retro_agents_card_says_how_its_retro_stands() {
             })
             .unwrap_or_else(|| panic!("{:?}", page.sections))
     };
-    let (said, buttons) = card(AgentStatus::Idle, Some(1_100));
+    let (said, buttons) = card(AgentStatus::Idle, Some(1_100), RetroAgent::Written);
     assert!(
         said.starts_with("retro written \u{b7} review it \u{b7} started"),
         "{said}"
@@ -1613,22 +1618,13 @@ fn a_retro_agents_card_says_how_its_retro_stands() {
         buttons,
         [PanelOutcome::ShowOwnAgent(1), PanelOutcome::ReviewRetro]
     );
-    let (said, _) = card(AgentStatus::Working, Some(1_100));
+    let (said, _) = card(AgentStatus::Working, Some(1_100), RetroAgent::Writing);
     assert!(said.starts_with("writing the retro"), "{said}");
     // Quiet past its start with only the last retro: that one stays.
-    let (said, buttons) = card(AgentStatus::Idle, Some(900));
+    let (said, buttons) = card(AgentStatus::Idle, Some(900), RetroAgent::Stopped);
     assert!(said.starts_with("stopped without a new retro"), "{said}");
     assert_eq!(buttons, [PanelOutcome::ShowOwnAgent(1)]);
-    let (said, _) = card(AgentStatus::Idle, None);
+    let (said, _) = card(AgentStatus::Idle, None, RetroAgent::Stopped);
     assert!(said.starts_with("stopped without a retro"), "{said}");
-    // Quiet right after it started, it is only starting.
-    assert_eq!(
-        standing(Some(AgentStatus::Idle), 1_000, None, 1_010),
-        RetroAgent::Writing
-    );
-    assert_eq!(
-        standing(Some(AgentStatus::Blocked), 1_000, Some(1_100), 1_200),
-        RetroAgent::Asks
-    );
     assert_eq!(f.own_agents[0].task_label().as_deref(), Some("Retro"));
 }

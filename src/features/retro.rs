@@ -5,7 +5,11 @@
 
 use super::*;
 use crate::{
-    feature::{filing::Progress, proposals},
+    feature::{
+        filing::Progress,
+        proposals,
+        watch::{AgentWatch, Look, REST, Seen, Work},
+    },
     projects::Retro,
 };
 
@@ -22,10 +26,6 @@ pub(crate) const MADE: &str = "This retro is a feature or issues already";
 pub(crate) const ALL_MADE: &str = "All of this retro is a feature or issues already";
 /// Why it can't be approved, sent back or edited now: its agent works on it.
 pub(crate) const WRITING: &str = "The retro agent is writing it again";
-/// How long a retro agent quiet since it started, with nothing written,
-/// still counts as starting: in seconds.
-const STARTING: u64 = 30;
-
 /// How a done feature's retro agent stands, while its tab is there.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum RetroAgent {
@@ -50,22 +50,29 @@ impl RetroAgent {
     }
 }
 
-/// How a retro agent started at `started` stands at `now`: herdr sees it
-/// `status`, and the retro was last written at `written`.
-pub(crate) fn standing(
-    status: Option<AgentStatus>,
-    started: u64,
-    written: Option<u64>,
-    now: u64,
-) -> RetroAgent {
-    let wrote = written.is_some_and(|at| at >= started);
-    let quiet = matches!(status, Some(AgentStatus::Idle | AgentStatus::Done));
-    match status {
+/// How a retro agent stands, as its watch sees it (`look`), its retro
+/// written since it started or not (`wrote`). Quiet counts only once it
+/// rested for `REST`: herdr can show one idle for a moment between steps.
+pub(crate) fn judge(look: &Look, wrote: bool) -> RetroAgent {
+    match look.status {
         Some(AgentStatus::Blocked) => RetroAgent::Asks,
-        _ if quiet && wrote => RetroAgent::Written,
-        _ if quiet && now.saturating_sub(started) >= STARTING => RetroAgent::Stopped,
+        _ if look.working() => RetroAgent::Writing,
+        _ if look.rested.is_some_and(|r| r >= REST) && wrote => RetroAgent::Written,
+        _ if look.resting() && !wrote && look.since >= Work::Retro.starts() => RetroAgent::Stopped,
+        // herdr can't say what it does: its retro unchanged long enough.
+        _ if !look.resting() && wrote && look.still >= Work::Retro.quiet() => RetroAgent::Written,
         _ => RetroAgent::Writing,
     }
+}
+
+/// What gerdr keeps of a retro agent while it watches it; not saved.
+#[derive(Clone, Debug)]
+pub(crate) struct RetroWatch {
+    agent: AgentWatch,
+    /// How it stood when last looked at.
+    pub(crate) stands: RetroAgent,
+    /// When its retro was written, as last looked at.
+    written: Option<u64>,
 }
 
 /// `feature`'s retro agent whose tab is there: the newest.
@@ -200,7 +207,7 @@ impl Gerdr {
         if live_retro(feature).is_none() {
             return self.retro_with_skills(project, slug);
         }
-        if self.retro_agent(feature, None).busy() {
+        if self.retro_agent(feature).busy() {
             return self.show_warning(WRITING.into());
         }
         self.ask_retro_again(project, slug);
@@ -239,7 +246,7 @@ impl Gerdr {
     fn quiet_retro(&self, feature: &Feature) -> Option<(u32, String)> {
         let own = live_retro(feature)?;
         let pane = own.pane.clone()?;
-        (!self.retro_agent(feature, None).busy()).then_some((own.n, pane))
+        (!self.retro_agent(feature).busy()).then_some((own.n, pane))
     }
 
     /// Close own agent `n` of feature `slug`, a retro agent in `pane`.
@@ -271,20 +278,14 @@ impl Gerdr {
         }
     }
 
-    /// How `feature`'s retro agent stands now, its retro last written at
-    /// `written` as its files were read (or as its agent's record says).
-    pub(crate) fn retro_agent(&self, feature: &Feature, written: Option<u64>) -> RetroAgent {
+    /// How `feature`'s retro agent stands, as its watch last judged it
+    /// (`retro_agents_tick`); writing while it wasn't looked at yet.
+    pub(crate) fn retro_agent(&self, feature: &Feature) -> RetroAgent {
         let Some(own) = live_retro(feature) else {
             return RetroAgent::None;
         };
-        let Some(pane) = own.pane.clone() else {
-            return RetroAgent::None;
-        };
-        let status = self
-            .agent_key_state(&crate::agents::AgentKey::Herdr(pane))
-            .0;
-        let written = written.max(own.written);
-        standing(status, own.started, written, feature::now())
+        let key = (feature.project.clone(), feature.slug.clone(), own.n);
+        (self.feature_jobs.retros.get(&key)).map_or(RetroAgent::Writing, |w| w.stands)
     }
 
     /// Whether `pane` is a retro agent's whose retro waits on the user, as
@@ -292,12 +293,14 @@ impl Gerdr {
     pub(crate) fn retro_turn_at(&self, pane: &str) -> bool {
         (self.features.all.values().flatten()).any(|f| {
             live_retro(f).is_some_and(|a| a.pane.as_deref() == Some(pane))
-                && self.retro_agent(f, None) == RetroAgent::Written
+                && self.retro_agent(f) == RetroAgent::Written
         })
     }
 
-    /// Tell the user once each time a retro agent of `project` has gone
-    /// quiet with its retro written anew: noted, with a Review button.
+    /// Look at each retro agent of `project` (`judge`), one paused or on a
+    /// machine out of reach staying as it was, and tell the user once each
+    /// time one has rested with its retro written anew: noted, with a
+    /// Review button.
     pub(crate) fn retro_agents_tick(&mut self, project: &str) {
         let Some(all) = self.features.all.get(project) else {
             return;
@@ -315,15 +318,32 @@ impl Gerdr {
                 ))
             })
             .collect();
+        // A retro agent whose tab is gone has nothing to watch.
+        (self.feature_jobs.retros).retain(|(p, slug, n), _| {
+            p != project || live.iter().any(|(s, m, ..)| s == slug && m == n)
+        });
+        let now = Instant::now();
         for (slug, n, pane, started, told) in live {
-            let status = self
-                .agent_key_state(&crate::agents::AgentKey::Herdr(pane.clone()))
-                .0;
-            if !matches!(status, Some(AgentStatus::Idle | AgentStatus::Done)) {
+            if self.pane_out_of_reach(&pane) || self.pane_paused(&pane) {
                 continue;
             }
-            let data = store::dir(None, project, &slug);
-            let Some(at) = written_at(&data).filter(|at| *at >= started) else {
+            let (status, alive) =
+                self.agent_key_state(&crate::agents::AgentKey::Herdr(pane.clone()));
+            let written = written_at(&store::dir(None, project, &slug)).filter(|at| *at >= started);
+            let watch = (self.feature_jobs.retros)
+                .entry((project.to_owned(), slug.clone(), n))
+                .or_insert_with(|| RetroWatch {
+                    agent: AgentWatch::new(Work::Retro, now),
+                    stands: RetroAgent::Writing,
+                    written,
+                });
+            if watch.written != written {
+                watch.written = written;
+                watch.agent.touched(now);
+            }
+            let look = watch.agent.look(Seen { status, alive }, now);
+            watch.stands = judge(&look, written.is_some());
+            let Some(at) = written.filter(|_| watch.stands == RetroAgent::Written) else {
                 continue;
             };
             if told.is_some_and(|told| told >= at) {
@@ -638,6 +658,102 @@ mod tests {
         assert_eq!(
             abandoned_retros(&all),
             [("p".into(), "shipped".into(), "retro-shipped".into())]
+        );
+    }
+}
+
+#[cfg(test)]
+mod watch_tests {
+    use std::time::{Duration, Instant};
+
+    use super::{RetroAgent, judge};
+    use crate::{
+        feature::watch::{AgentWatch, Seen, Work},
+        panes::herdr::AgentStatus,
+    };
+
+    fn seen(status: AgentStatus) -> Seen {
+        Seen {
+            status: Some(status),
+            alive: true,
+        }
+    }
+
+    fn at(t0: Instant, secs: u64) -> Instant {
+        t0 + Duration::from_secs(secs)
+    }
+
+    #[test]
+    fn a_retro_is_written_only_once_its_agent_rested() {
+        let t0 = Instant::now();
+        let mut w = AgentWatch::new(Work::Retro, t0);
+        let mut stands = |s: Seen, secs, wrote| judge(&w.look(s, at(t0, secs)), wrote);
+        assert_eq!(
+            stands(seen(AgentStatus::Working), 1, false),
+            RetroAgent::Writing
+        );
+        // Idle a moment between two steps, its retro already there.
+        assert_eq!(
+            stands(seen(AgentStatus::Idle), 60, true),
+            RetroAgent::Writing
+        );
+        assert_eq!(
+            stands(seen(AgentStatus::Working), 61, true),
+            RetroAgent::Writing
+        );
+        assert_eq!(
+            stands(seen(AgentStatus::Done), 70, true),
+            RetroAgent::Writing
+        );
+        assert_eq!(
+            stands(seen(AgentStatus::Done), 100, true),
+            RetroAgent::Written
+        );
+        assert_eq!(
+            stands(seen(AgentStatus::Blocked), 101, true),
+            RetroAgent::Asks
+        );
+    }
+
+    #[test]
+    fn quiet_with_nothing_written_it_stopped_once_past_its_start() {
+        let t0 = Instant::now();
+        let mut w = AgentWatch::new(Work::Retro, t0);
+        assert_eq!(
+            judge(&w.look(seen(AgentStatus::Idle), at(t0, 10)), false),
+            RetroAgent::Writing
+        );
+        assert_eq!(
+            judge(&w.look(seen(AgentStatus::Idle), at(t0, 30)), false),
+            RetroAgent::Stopped
+        );
+    }
+
+    #[test]
+    fn with_no_status_its_retro_unchanged_long_enough_is_written() {
+        let t0 = Instant::now();
+        let mut w = AgentWatch::new(Work::Retro, t0);
+        let unknown = Seen {
+            status: None,
+            alive: true,
+        };
+        w.touched(at(t0, 5));
+        assert_eq!(
+            judge(&w.look(unknown, at(t0, 300)), true),
+            RetroAgent::Writing
+        );
+        assert_eq!(
+            judge(&w.look(unknown, at(t0, 605)), true),
+            RetroAgent::Written
+        );
+        assert_eq!(
+            judge(&w.look(unknown, at(t0, 605)), false),
+            RetroAgent::Writing
+        );
+        let unknown = seen(AgentStatus::Unknown);
+        assert_eq!(
+            judge(&w.look(unknown, at(t0, 606)), true),
+            RetroAgent::Written
         );
     }
 }

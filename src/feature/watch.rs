@@ -6,7 +6,8 @@
 //! Pure: the caller hands it what herdr says (`Seen`), the clock and file
 //! stamps, and judges the `Look` it gives back by its work's own rules
 //! (`features::stages::agents::judge` for a stage's file, `fix_round`'s
-//! `compact_next`, `plan_next` and `fixes_next` for a fix round). An agent
+//! `compact_next`, `plan_next` and `fixes_next` for a fix round,
+//! `features::retro::judge` for a retro). An agent
 //! paused or on a machine out of reach isn't looked at: nothing it shows
 //! says anything then.
 
@@ -39,6 +40,8 @@ pub enum Work {
     PlanFixes,
     /// Making a fix round's fixes.
     Fixes,
+    /// Writing a shipped feature's retro.
+    Retro,
 }
 
 impl Work {
@@ -52,7 +55,8 @@ impl Work {
             Self::PlanFixes => Duration::from_secs(15),
             Self::Fixes => Duration::from_secs(30),
             // Its file stamp says whether it worked (see `set_worked`).
-            Self::Stage => REST,
+            // Quiet that long with nothing written, a retro agent stopped.
+            Self::Stage | Self::Retro => REST,
         }
     }
 
@@ -60,8 +64,9 @@ impl Work {
     /// say what it does.
     pub const fn quiet(self) -> Duration {
         match self {
-            // A milestone can take minutes between one line and the next.
-            Self::Stage => Duration::from_secs(600),
+            // A milestone can take minutes between one line and the next,
+            // and so can a retro's reading between two proposals.
+            Self::Stage | Self::Retro => Duration::from_secs(600),
             Self::Fixes => Duration::from_secs(180),
             // Judged by their file or their start: not asked.
             Self::Compact | Self::PlanFixes => REST,
@@ -363,7 +368,13 @@ mod tests {
 
     #[test]
     fn every_work_has_its_times() {
-        for work in [Work::Stage, Work::Compact, Work::PlanFixes, Work::Fixes] {
+        for work in [
+            Work::Stage,
+            Work::Compact,
+            Work::PlanFixes,
+            Work::Fixes,
+            Work::Retro,
+        ] {
             assert!(work.starts() > Duration::ZERO, "{work:?}");
             assert!(work.quiet() >= work.starts().min(REST), "{work:?}");
         }

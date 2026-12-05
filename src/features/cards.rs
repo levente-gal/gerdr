@@ -147,8 +147,7 @@ pub(super) fn own_cards(
             .find(|(n, _)| *n == own.n)
             .and_then(|(_, s)| *s);
         let started = format!("started {}", crate::sys::clock::ago(now, own.started));
-        let standing = (retro == Some(own.n))
-            .then(|| super::retro::standing(status, own.started, last_retro.max(own.written), now));
+        let standing = (retro == Some(own.n)).then_some(state.ctx.retro_agent);
         use super::retro::RetroAgent as R;
         let words = match (standing, status) {
             (Some(R::Writing), _) => "writing the retro",

@@ -1083,7 +1083,7 @@ impl Gerdr {
             skills_missing: last.is_some_and(|p| !p.skills.missing.is_empty()),
             retro_offered: self.retro_setting(feature) != crate::projects::Retro::Off,
             retro_written: docs.is_some_and(|d| d.retro.is_some()),
-            retro_agent: self.retro_agent(feature, docs.and_then(|d| d.retro)),
+            retro_agent: self.retro_agent(feature),
         }
     }
 }
