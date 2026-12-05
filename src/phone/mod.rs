@@ -1503,10 +1503,18 @@ fn pane(project: &str, slug: &str, pane: &str, lines: &str) -> Reply {
         .and(facts.suggestion.clone());
     // The user's last words in its chat: the page keeps the last of them
     // scrolled past on top.
-    // Its chat: the one herdr names, else one guessed by folder and time.
-    let source = agent.as_ref().map(|agent| {
-        let homes = crate::ai_work::locate::Homes::here().ok_or("no home folder")?;
-        crate::chat::tail::find_or_guess(&mut herdr, agent, &homes)
+    // Its models are read from its CLI: gerdr reads them for the phone.
+    let read = agent_kind.is_some_and(crate::chat::model::read);
+    let (ask, working, sides, listed, answer) = pane_ask(&project.id, pane, read);
+    // Its chat: the one gerdr's chat found (its hook may have named it),
+    // else the one herdr names, else one guessed by folder and time.
+    let desktop = serde_json::from_value::<crate::chat::Source>(answer["source"].clone()).ok();
+    let source = agent.as_ref().map(|agent| match desktop {
+        Some(found) if Some(found.agent) == agent_kind => Ok(found),
+        _ => {
+            let homes = crate::ai_work::locate::Homes::here().ok_or("no home folder")?;
+            crate::chat::tail::find_or_guess(&mut herdr, agent, &homes)
+        }
     });
     let items = source
         .clone()
@@ -1540,8 +1548,6 @@ fn pane(project: &str, slug: &str, pane: &str, lines: &str) -> Reply {
     let transcript =
         agent_kind.and_then(|kind| integrations::of(kind).pane_transcript(&mut herdr, pane));
     let chat = transcript.clone().filter(|_| rows == Some(0));
-    // Its models are read from its CLI: gerdr reads them for the phone.
-    let read = agent_kind.is_some_and(crate::chat::model::read);
     // What its chat offers, by its transcript and screen, as the desktop's
     // chat has it; its lists once gerdr says its models. The transcript is
     // the one herdr names, else its chat as found: a chat its hook named
@@ -1605,7 +1611,6 @@ fn pane(project: &str, slug: &str, pane: &str, lines: &str) -> Reply {
         return match herdr.pane_read(pane, "visible", PANE_LINES) {
             Ok(screen) => {
                 let text = chat_and_screen(path, &screen);
-                let (ask, working, sides, listed, answer) = pane_ask(&project.id, pane, read);
                 let offers = offers_listed(&listed);
                 let [models, model, model_id] = pane_models(offers.as_ref());
                 let reply = json!({ "label": label, "title": title, "text": text, "more": false, "ask": ask, "working": working, "sides": sides, "suggestion": suggestion, "modes": modes, "mode": mode, "models": models, "model": model, "model_id": model_id, "said": said, "context": context_said });
@@ -1634,7 +1639,6 @@ fn pane(project: &str, slug: &str, pane: &str, lines: &str) -> Reply {
             // The rows above its screen, wrapped: at worst one more read, of all.
             let more = chat.is_some()
                 || (!all && rows.is_some_and(|rows| rows > text.lines().count() as u64));
-            let (ask, working, sides, listed, answer) = pane_ask(&project.id, pane, read);
             let offers = offers_listed(&listed);
             let [models, model, model_id] = pane_models(offers.as_ref());
             let reply = json!({ "label": label, "title": title, "text": text, "more": more, "ask": ask, "working": working, "sides": sides, "suggestion": suggestion, "modes": modes, "mode": mode, "models": models, "model": model, "model_id": model_id, "said": said, "context": context_said });
