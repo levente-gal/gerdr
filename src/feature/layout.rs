@@ -638,16 +638,23 @@ impl Made {
     }
 }
 
+/// What hears each repository `create` begins (`on_repo`).
+pub type Say = Box<dyn Fn(&str)>;
+
+/// What making a feature's folders came to: its home folder, then each
+/// linked project's, or why not.
+pub type Spanning = Result<(Created, Vec<(Link, Created)>), String>;
+
 thread_local! {
     /// Told the name of each repository whose worktree `create` starts to
     /// make on this thread, for a Starting page's marks (see `on_repo`).
-    static ON_REPO: std::cell::RefCell<Option<Box<dyn Fn(&str)>>> =
+    static ON_REPO: std::cell::RefCell<Option<Say>> =
         const { std::cell::RefCell::new(None) };
 }
 
 /// Have this thread's `create` tell `say` each repository whose worktree
 /// it starts to make; `None` stops it.
-pub fn on_repo(say: Option<Box<dyn Fn(&str)>>) {
+pub fn on_repo(say: Option<Say>) {
     ON_REPO.with(|o| *o.borrow_mut() = say);
 }
 

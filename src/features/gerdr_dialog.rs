@@ -614,7 +614,11 @@ impl Gerdr {
             self.show_success(text);
         } else {
             let go = MenuAction::OpenFeature(project.clone(), slug.clone());
-            self.toast_with(text, crate::ui::toast::Level::Success, Some(("Go".into(), go)));
+            self.toast_with(
+                text,
+                crate::ui::toast::Level::Success,
+                Some(("Go".into(), go)),
+            );
         }
         self.start_setup(&project, &slug);
         self.refresh_feature_graphs(&project, &slug, true);

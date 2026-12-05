@@ -695,11 +695,15 @@ impl Gerdr {
                     starting::Then::Phone { idea, agent } => {
                         self.phone_created(idea, agent, project, title, slug, root, result)
                     }
-                    starting::Then::Retro(from) => self.retro_created(from, project, title, slug, root, result),
+                    starting::Then::Retro(from) => {
+                        self.retro_created(from, project, title, slug, root, result)
+                    }
                     starting::Then::Seeded(seed) => {
                         self.seeded_created(seed, project, title, slug, root, result)
                     }
-                    starting::Then::Plain => self.feature_created(project, title, slug, root, result),
+                    starting::Then::Plain => {
+                        self.feature_created(project, title, slug, root, result)
+                    }
                 }
             }
             Done::Touched {

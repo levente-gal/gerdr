@@ -39,7 +39,6 @@ impl Gerdr {
     ) {
         let now = Instant::now();
         let mut starting = Starting::new(title.to_owned(), steps, then, now);
-        starting.phone = !focus;
         starting.back = (self.workspaces.get(self.active_workspace)).map(|ws| ws.record.clone());
         let key = (project.to_owned(), slug.to_owned());
         self.feature_jobs.starting.insert(key, starting);
@@ -64,6 +63,12 @@ impl Gerdr {
         let mut ws = crate::Workspace::new(dir, crate::WorkspaceKind::Terminal);
         ws.name = title.to_owned();
         ws.starting = Some(slug.to_owned());
+        // No record is kept of it till its folder is there; an id of its own
+        // still, as closing marks its record, and one shared would mark the
+        // next start's closing too.
+        let n = (std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH))
+            .map_or(0, |d| d.as_nanos());
+        ws.record = format!("starting:{slug}:{n}");
         self.workspaces.push(ws);
         self.pin_feature_tabs();
         if focus {
@@ -150,7 +155,10 @@ impl Gerdr {
         };
         s.claimed = claimed;
         if let Some(why) = failed {
-            s.fail(why);
+            match s.stopping {
+                true => self.end_starting(project, slug),
+                false => s.fail(why),
+            }
             return false;
         }
         s.title = title.to_owned();
@@ -172,7 +180,7 @@ impl Gerdr {
         &mut self,
         project: &str,
         slug: &str,
-        result: &Result<(layout::Created, Vec<(feature::Link, layout::Created)>), String>,
+        result: &layout::Spanning,
     ) -> Option<Then> {
         let s = self.starting_mut(project, slug)?;
         if s.stopping {
@@ -196,7 +204,10 @@ impl Gerdr {
             // Behind, the user hears of it.
             if !self.starting_shown(slug) {
                 let title = self.starting(project, slug).map(|s| s.title.clone());
-                let text = format!("Couldn't create \u{201c}{}\u{201d}", title.unwrap_or_default());
+                let text = format!(
+                    "Couldn't create \u{201c}{}\u{201d}",
+                    title.unwrap_or_default()
+                );
                 let go = MenuAction::OpenStarting(project.to_owned(), slug.to_owned());
                 self.toast_with(text, Level::Error, Some(("Show".into(), go)));
             }
@@ -212,7 +223,9 @@ impl Gerdr {
         if self.feature(project, slug).is_some() {
             return self.open_feature(project, slug);
         }
-        let Some(w) = self.starting_workspace(slug).filter(|_| self.starting(project, slug).is_some())
+        let Some(w) = self
+            .starting_workspace(slug)
+            .filter(|_| self.starting(project, slug).is_some())
         else {
             return self.show_warning("That feature is gone".into());
         };
@@ -224,8 +237,7 @@ impl Gerdr {
     /// Whether feature `slug`'s Starting page shows now.
     fn starting_shown(&self, slug: &str) -> bool {
         self.starting_workspace(slug).is_some_and(|w| {
-            w == self.active_workspace
-                && self.tab().is_some_and(crate::Tab::is_feature)
+            w == self.active_workspace && self.tab().is_some_and(crate::Tab::is_feature)
         })
     }
 
@@ -273,8 +285,8 @@ impl Gerdr {
         if let Some(w) = self.starting_workspace(slug) {
             self.close_workspace_now(w);
         }
-        let back = (s.back.as_ref())
-            .and_then(|r| self.workspaces.iter().position(|ws| &ws.record == r));
+        let back =
+            (s.back.as_ref()).and_then(|r| self.workspaces.iter().position(|ws| &ws.record == r));
         if shown && let Some(w) = back {
             self.switch_workspace(w);
         }
@@ -365,48 +377,12 @@ impl Gerdr {
     }
 
     /// What the feature tab shows for feature `slug` being made.
-    pub(crate) fn starting_view(&self, project: &str, slug: &str) -> Option<chrome::FeatureTabView> {
-        let s = self.starting(project, slug)?;
-        let now = Instant::now();
-        let rail = (Stage::ALL.iter())
-            .map(|stage| chrome::RailNode {
-                label: stage.label().into(),
-                line: String::new(),
-                mark: chrome::NodeMark::Later,
-                selected: false,
-                agent: None,
-            })
-            .collect();
-        Some(chrome::FeatureTabView {
-            title: s.title.clone(),
-            sub: s.sub(now),
-            which: None,
-            remove: "",
-            rail,
-            back: None,
-            repos: Vec::new(),
-            repos_error: None,
-            repo: 0,
-            focus: Default::default(),
-            expanded: false,
-            more: 0,
-            picked: None,
-            repo_notes: Vec::new(),
-            page: s.page(now),
-            review_page: false,
-            review_switch: None,
-            test_strip: None,
-            review_keys: false,
-            activity: Vec::new(),
-            running: Vec::new(),
-            running_more: 0,
-            scroll: [0.0; 3],
-            hover: None,
-            hints: s.hints(),
-            marks: Default::default(),
-            searchable: false,
-            search: None,
-        })
+    pub(crate) fn starting_view(
+        &self,
+        project: &str,
+        slug: &str,
+    ) -> Option<chrome::FeatureTabView> {
+        Some(self.starting(project, slug)?.view(Instant::now()))
     }
 
     /// The Starting page shown, if the feature tab shows one: its project
@@ -447,7 +423,9 @@ impl Gerdr {
             layout.hit(view, pos)
         });
         if let Some(chrome::FeatureTabHit::PageButton(i)) = hit
-            && let Some(act) = self.starting(&project, &slug).and_then(|s| s.acts().get(i).copied())
+            && let Some(act) = self
+                .starting(&project, &slug)
+                .and_then(|s| s.acts().get(i).copied())
         {
             self.starting_act(&project, &slug, act);
         }

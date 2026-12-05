@@ -2583,6 +2583,8 @@ pub(super) enum Piece {
         done: bool,
         next: bool,
         running: bool,
+        /// It is where the work failed: a cross in the error colour.
+        failed: bool,
     },
     /// The agent card of `StagePage::sections[i]`.
     Agent(usize),
@@ -2950,12 +2952,18 @@ impl Stack {
     /// A milestone's row, or a fix's: its mark, then `text` as text to
     /// select and search, muted while still to come.
     fn milestone(&mut self, done: bool, next: bool, running: bool, text: &str) {
+        self.milestone_of(done, next, running, false, text);
+    }
+
+    /// `milestone`, `failed` marking the one the work failed at.
+    fn milestone_of(&mut self, done: bool, next: bool, running: bool, failed: bool, text: &str) {
         let row = self.put(
             milestone_row(),
             Piece::Milestone {
                 done,
-                next,
+                next: next && !failed,
                 running,
+                failed,
             },
         );
         let at = DOT_ROOM + 4;
@@ -2963,7 +2971,7 @@ impl Stack {
             (row.loc.x + at, row.loc.y).into(),
             ((row.size.w - at).max(1), row.size.h).into(),
         );
-        let ink = match done || next || running {
+        let ink = match done || next || running || failed {
             true => Ink::Text,
             false => Ink::Tone(CheckTone::Note),
         };
@@ -4846,13 +4854,16 @@ fn page_stack(
                 if let Some(state) = state {
                     s.text(&state.text, Font::Body, Ink::Tone(state.tone), body_line());
                 }
-                // What runs says where the work is; else what comes next.
+                // What runs says where the work is; else what comes next,
+                // or where it failed when its state says it did.
                 let next = items
                     .iter()
                     .position(|(d, _)| !d)
                     .filter(|_| running.is_empty());
+                let failed = state.as_ref().is_some_and(|l| l.tone == CheckTone::Failed);
                 for (i, (done, text)) in items.iter().enumerate() {
-                    s.milestone(*done, next == Some(i), running.contains(&i), text);
+                    let at = next == Some(i);
+                    s.milestone_of(*done, at, running.contains(&i), at && failed, text);
                 }
             }
         }
@@ -8296,6 +8307,7 @@ impl Painter {
                 done,
                 next,
                 running,
+                failed,
             } => {
                 // Its words are a text piece of their own.
                 let mark = milestone_mark(rect);
@@ -8307,6 +8319,10 @@ impl Painter {
                 match stage {
                     // At work it blinks: its dot is composed over the tab.
                     _ if *running => {}
+                    _ if *failed => {
+                        let error = Standing::Failed.color(p);
+                        icon_sdf(c, mark, scale, error, |x, y| cross(x, y, 0.8 * s))
+                    }
                     StageMark::Done => icon_sdf(c, mark, scale, color, |x, y| check(x, y, s)),
                     _ => icon_sdf(c, mark, scale, color, |x, y| {
                         stage_dot(stage, x, y, 9.0 * s)

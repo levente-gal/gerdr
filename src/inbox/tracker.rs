@@ -324,7 +324,12 @@ mod gh {
 
     /// What gives back an issue `claim` took, as it stood `before`; none
     /// when it changed nothing.
-    pub fn unclaim(repo: &str, number: String, taken: &str, before: &Before) -> Option<Vec<String>> {
+    pub fn unclaim(
+        repo: &str,
+        number: String,
+        taken: &str,
+        before: &Before,
+    ) -> Option<Vec<String>> {
         let mut a = vec!["issue", "edit", &number, "--repo", repo];
         if !before.mine {
             a.extend(["--remove-assignee", "@me"]);
@@ -493,6 +498,10 @@ mod linear {
 
     /// Who I am, who holds issue `id`, and the states of `team` it may
     /// move to: named `state`, or the first started one.
+    /// My id then my names, the holder's names, the state to move to, and
+    /// the one it is in.
+    pub type Claim = (Vec<String>, Vec<String>, String, Option<String>);
+
     pub fn claim_ask(id: &str, team: &str, state: &str) -> String {
         body(
             "query($id:String!,$team:String!,$state:String!){viewer{name displayName id} \
@@ -505,11 +514,7 @@ mod linear {
 
     /// Out of `claim_ask`'s answer: my id then my names, the holder's
     /// names, the state to move to, and the one it is in.
-    pub fn claim_answer(
-        json: &str,
-        team: &str,
-        state: &str,
-    ) -> Result<(Vec<String>, Vec<String>, String, Option<String>), String> {
+    pub fn claim_answer(json: &str, team: &str, state: &str) -> Result<Claim, String> {
         #[derive(Deserialize)]
         #[serde(rename_all = "camelCase")]
         struct Viewer {
@@ -745,7 +750,9 @@ mod tests {
         let fresh = Before::default();
         assert_eq!(
             gh::unclaim("o/r", "12".into(), "in-progress", &fresh).map(|a| a.join(" ")),
-            Some("issue edit 12 --repo o/r --remove-assignee @me --remove-label in-progress".into())
+            Some(
+                "issue edit 12 --repo o/r --remove-assignee @me --remove-label in-progress".into()
+            )
         );
         let mine = Before {
             mine: true,
@@ -852,8 +859,7 @@ mod tests {
     fn linears_answers_are_read_or_say_what_is_missing() {
         let claim = r#"{"data":{"viewer":{"id":"u1","name":"alice","displayName":"Al"},
             "issue":{"assignee":{"name":"bob"}},"named":{"nodes":[]},"started":{"nodes":[{"id":"s2"}]}}}"#;
-        let (me, holder, state, was) =
-            linear::claim_answer(claim, "ENG", "in-progress").unwrap();
+        let (me, holder, state, was) = linear::claim_answer(claim, "ENG", "in-progress").unwrap();
         assert_eq!(
             (me, holder, state.as_str(), was),
             (

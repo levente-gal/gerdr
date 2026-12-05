@@ -55,10 +55,7 @@ pub(crate) enum Then {
     /// Made from the approved retro of the feature of that slug.
     Retro(String),
     /// Asked for by the phone: what it is for, and the agent for Discover.
-    Phone {
-        idea: String,
-        agent: Option<String>,
-    },
+    Phone { idea: String, agent: Option<String> },
 }
 
 /// The work making its worktrees, run again by Retry.
@@ -87,8 +84,6 @@ pub(crate) struct Starting {
     pub(crate) back: Option<String>,
     /// The issue taken for it, given back on Stop or Discard.
     pub(crate) claimed: Option<Claimed>,
-    /// The phone started it: its desktop workspace opens behind.
-    pub(crate) phone: bool,
     /// An issue's start: the issue, read again by Retry while unread.
     pub(crate) issue: Option<crate::inbox::issues::Issue>,
     /// An issue's start: the folder its team's settings are read from.
@@ -161,7 +156,6 @@ impl Starting {
             work: None,
             back: None,
             claimed: None,
-            phone: false,
             issue: None,
             from: None,
         }
@@ -169,7 +163,9 @@ impl Starting {
 
     /// The step running or failed: the first not ended.
     pub(crate) fn current(&self) -> Option<Step> {
-        (self.steps.iter()).find(|s| s.ended.is_none()).map(|s| s.step)
+        (self.steps.iter())
+            .find(|s| s.ended.is_none())
+            .map(|s| s.step)
     }
 
     fn run_mut(&mut self, step: Step) -> Option<&mut StepRun> {
@@ -250,7 +246,8 @@ impl Starting {
         self.failed = None;
         self.stopping = false;
         self.waiting = None;
-        self.steps.retain(|s| s.step != Step::WaitGit || s.ended.is_some());
+        self.steps
+            .retain(|s| s.step != Step::WaitGit || s.ended.is_some());
         if let Some(run) = self.steps.iter_mut().find(|s| s.ended.is_none()) {
             if run.step == Step::Worktrees {
                 self.repos.clear();
@@ -396,6 +393,50 @@ impl Starting {
         }
     }
 
+    /// What its feature tab shows `now`: the stages still to come on the
+    /// rail, its steps for a page, and the keys of its buttons.
+    pub(crate) fn view(&self, now: Instant) -> crate::chrome::FeatureTabView {
+        let rail = (Stage::ALL.iter())
+            .map(|stage| crate::chrome::RailNode {
+                label: stage.label().into(),
+                line: String::new(),
+                mark: NodeMark::Later,
+                selected: false,
+                agent: None,
+            })
+            .collect();
+        crate::chrome::FeatureTabView {
+            title: self.title.clone(),
+            sub: self.sub(now),
+            which: None,
+            remove: "",
+            rail,
+            back: None,
+            repos: Vec::new(),
+            repos_error: None,
+            repo: 0,
+            focus: Default::default(),
+            expanded: false,
+            more: 0,
+            picked: None,
+            repo_notes: Vec::new(),
+            page: self.page(now),
+            review_page: false,
+            review_switch: None,
+            test_strip: None,
+            review_keys: false,
+            activity: Vec::new(),
+            running: Vec::new(),
+            running_more: 0,
+            scroll: [0.0; 3],
+            hover: None,
+            hints: self.hints(),
+            marks: Default::default(),
+            searchable: false,
+            search: None,
+        }
+    }
+
     /// What the phone shows of it: its steps with their marks and times,
     /// how it stands, and its buttons.
     pub(crate) fn phone_json(&self, now: Instant) -> Value {
@@ -490,7 +531,10 @@ mod tests {
             items,
             &[
                 (true, "Read the issue \u{b7} 0:02".to_owned()),
-                (false, "Make worktrees: api \u{2713}, web \u{b7} 0:07".to_owned()),
+                (
+                    false,
+                    "Make worktrees: api \u{2713}, web \u{b7} 0:07".to_owned()
+                ),
             ]
         );
         assert_eq!((running.as_slice(), *done, *total), (&[1][..], 1, 2));
@@ -546,7 +590,10 @@ mod tests {
             panic!("a list of steps");
         };
         assert!(running.is_empty());
-        assert_eq!(state.as_ref().map(|l| l.text.as_str()), Some("stopping\u{2026}"));
+        assert_eq!(
+            state.as_ref().map(|l| l.text.as_str()),
+            Some("stopping\u{2026}")
+        );
         assert_eq!(s.card().line, "Stopping");
     }
 
