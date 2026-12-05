@@ -125,6 +125,11 @@ impl Gerdr {
                     value,
                 };
                 if self.chats.live.sessions.get(&pane) != Some(&session) {
+                    // A side question's own conversation, known as one at once
+                    // and not at herdr's next round (`chats_refresh`).
+                    if let Some(sides) = self.chats.sides.get_mut(&pane) {
+                        crate::chat::btw::note_own(sides, Some(&session));
+                    }
                     self.chats.live.sessions.insert(pane.clone(), session);
                     self.chats_sync();
                 }
