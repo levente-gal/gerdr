@@ -132,6 +132,12 @@ _Avoid_: kind, mode.
 **Diff kind**: what a diff shows: a worktree's changes, a commit, a stage's file under review, or a feature's code review (`git::worktrees::diff::Kind`). Each kind says once what the diff permits: edits, restores, comments and opening in Zed, each allowed or refused with the words why (`git::diff_view::Permits`). Its keys, clicks, footer and F1 all read that answer.
 _Avoid_: diff mode (Preview, Review and Split are a file's modes), read-only diff.
 
+**File's page**: a stage's file drawn as a page in its file's tab, beside or instead of its review, in Preview and Split. What it shows of the review in each mode (its page cards, its dots, the caret's block and chips, what Up and Down go between) is worked out in one place, `features::file_page`; the chrome paints it, and presses on it answer from it as it was drawn.
+_Avoid_: doc page, doc mode (the code says "file's tab").
+
+**Page card**: a review comment drawn under its block on a file's page, with the review's own rows and buttons. In Preview every comment gets one; in Split only those written on the page do, and the review's own show as dots.
+_Avoid_: comment bubble, inline comment.
+
 **Finding**: what AI review flags on a line of the feature's diff, with a severity, a fix and where it stands (undecided, to fix, dismissed, sent, fixed). The diff shows it as a comment with a `review::Flag` (`ItemOf::Finding`), decided with `f` and Del.
 _Avoid_: issue, problem, review comment (that is the user's).
 

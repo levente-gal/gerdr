@@ -4833,7 +4833,7 @@ impl DiffView {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     #[test]
@@ -4852,7 +4852,7 @@ mod tests {
     use crate::git::diff::{Hunk, Line};
     use review::Flag;
 
-    const ROOT: &str = "/w/api";
+    pub(crate) const ROOT: &str = "/w/api";
 
     fn line(kind: LineKind, number: usize, text: &str) -> Line {
         Line {
@@ -4884,7 +4884,11 @@ mod tests {
     }
 
     /// A comment on `a.rs`, on the line saying `on` (none: the whole file).
-    fn comment(on: Option<(LineKind, usize, &str)>, text: &str, flag: Option<Flag>) -> Comment {
+    pub(crate) fn comment(
+        on: Option<(LineKind, usize, &str)>,
+        text: &str,
+        flag: Option<Flag>,
+    ) -> Comment {
         Comment {
             root: ROOT.into(),
             path: "a.rs".into(),
@@ -4910,7 +4914,7 @@ mod tests {
         })
     }
 
-    fn sections(changes: &[Change]) -> [Section<'_>; 1] {
+    pub(crate) fn sections(changes: &[Change]) -> [Section<'_>; 1] {
         [Section {
             root: Path::new(ROOT),
             label: "api",
@@ -4920,7 +4924,7 @@ mod tests {
         }]
     }
 
-    fn ctx<'a>(sections: &'a [Section<'a>]) -> Ctx<'a> {
+    pub(crate) fn ctx<'a>(sections: &'a [Section<'a>]) -> Ctx<'a> {
         Ctx {
             sections,
             page: 40,
@@ -4938,7 +4942,7 @@ mod tests {
     }
 
     /// A diff of `a.rs` with `comments`, its rows worked out.
-    fn view(comments: Vec<Comment>, changes: &[Change]) -> DiffView {
+    pub(crate) fn view(comments: Vec<Comment>, changes: &[Change]) -> DiffView {
         let mut diff = DiffView::default();
         diff.diffs.insert(ROOT.into(), (None, vec![file()]));
         diff.review.comments = comments;
@@ -4946,7 +4950,7 @@ mod tests {
         diff
     }
 
-    fn changes() -> Vec<Change> {
+    pub(crate) fn changes() -> Vec<Change> {
         vec![Change {
             path: "a.rs".into(),
             orig: None,
@@ -5165,7 +5169,10 @@ mod tests {
         let mut diff = view(vec![moved], &changes);
         assert_eq!(diff.comment_lines(None), [(3, "on d".to_owned())]);
         diff.set_hidden(Some(review::MadeIn::Preview), &ctx);
-        assert_eq!(diff.hidden_cards(review::MadeIn::Preview, &ctx)[0].0, Some(3));
+        assert_eq!(
+            diff.hidden_cards(review::MadeIn::Preview, &ctx)[0].0,
+            Some(3)
+        );
     }
 
     #[test]
@@ -5186,7 +5193,10 @@ mod tests {
             diff.comment_lines(None),
             [(3, "Draft, not saved: half".to_owned())]
         );
-        assert_eq!(diff.draft_lines(), [(3, "Draft, not saved: half".to_owned())]);
+        assert_eq!(
+            diff.draft_lines(),
+            [(3, "Draft, not saved: half".to_owned())]
+        );
         // Saved, it marks as a comment, its draft gone.
         diff.caret_to(row, 0, &ctx);
         diff.comment_here(&ctx);

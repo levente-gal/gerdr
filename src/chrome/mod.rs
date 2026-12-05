@@ -844,6 +844,7 @@ impl Chrome {
                     drawn.doc = self.doc.drawn.clone();
                     if let Some(page) = page.filter(|v| v.rect.size.w > 0 && v.rect.size.h > 0) {
                         let rect = page.rect;
+                        drawn.file_page = Some(DrawnPage::of(page.clone()));
                         let buffer = (self.doc_page).get((page, theme, scale), |(v, ..)| {
                             painter.doc_page(v, scale, p)
                         });
