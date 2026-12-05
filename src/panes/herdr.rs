@@ -380,7 +380,7 @@ pub enum AgentStatus {
 }
 
 /// The agent's own session, for resuming it.
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 pub struct AgentSession {
     /// Who reported it (an integration such as `herdr:opencode`).
     pub source: String,
