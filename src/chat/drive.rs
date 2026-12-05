@@ -599,13 +599,14 @@ impl<P: Pane> Driver<P> {
 
     /// Empty the input box of the agent in pane `pane`, before a side
     /// question: a draft left there would go with it as one message, its
-    /// answer in the main chat. Each round takes one line: End, Ctrl+U,
+    /// answer in the main chat. Each round takes one line: Ctrl+E, Ctrl+U,
     /// Backspace (Claude, OpenCode and agy, probed); an empty box ignores
     /// them.
     fn clear_box(&mut self, pane: &str) -> Result<(), Refusal> {
         // shortcut: a draft of more lines keeps its first ones, or those
         // under the cursor; read the box to clear it all if that bites.
-        let keys = [["end", "ctrl+u", "backspace"]; CLEAR_ROUNDS].concat();
+        // Ctrl+E for End: herdr (0.9.5) has no End key.
+        let keys = [["ctrl+e", "ctrl+u", "backspace"]; CLEAR_ROUNDS].concat();
         self.io.keys(pane, &keys).map_err(herdr_failed)
     }
 
@@ -1019,7 +1020,10 @@ mod tests {
 
     #[test]
     fn a_side_question_clears_the_draft_in_the_input_box_first() {
-        let clear = format!("keys {}", ["end ctrl+u backspace"; CLEAR_ROUNDS].join(" "));
+        let clear = format!(
+            "keys {}",
+            ["ctrl+e ctrl+u backspace"; CLEAR_ROUNDS].join(" ")
+        );
         let mut driver = Driver::new(Fake::new("working", &["> e"]));
         let asked = driver.act("p", Facts::default(), None, line("/btw why"));
         assert_eq!(asked, Ok(Done::Sent));
