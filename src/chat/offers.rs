@@ -56,15 +56,16 @@ pub struct Said {
 impl Said {
     /// Take its transcript's read `told`; `other`: another chat than the
     /// last (another agent, a new session), whose model and effort aren't
-    /// the last one's. A pick goes once the transcript says something new.
+    /// the last one's. A pick goes once the transcript names one again,
+    /// even the old one: a switch turned down says the model it kept.
     pub fn told(&mut self, told: Told, other: bool) {
         let was = std::mem::take(&mut self.told);
-        if other {
+        if other || told.model.is_some() {
             self.picked.model = None;
+        }
+        if other || told.effort.is_some() {
             self.picked.effort = None;
         }
-        newer(&mut self.picked.model, &was.model, &told.model);
-        newer(&mut self.picked.effort, &was.effort, &told.effort);
         self.told = Told {
             model: told.model.or(was.model.filter(|_| !other)),
             effort: told.effort.or(was.effort.filter(|_| !other)),
@@ -271,14 +272,21 @@ mod tests {
     }
 
     #[test]
-    fn a_pick_shows_till_something_new_is_said_or_its_switch_fails() {
+    fn a_pick_shows_till_its_chat_names_a_model_or_its_screen_a_new_one() {
         let mut said = Said::default();
         said.told(told("claude-opus-5-5"), false);
         said.picked.model = s("Sonnet");
-        said.told(told("claude-opus-5-5"), false);
+        said.told(Told::default(), false);
         assert_eq!(of(AgentKind::Claude, &said).models.on, s("Sonnet"));
         said.told(told("claude-sonnet-5-5"), false);
         assert_eq!(said.picked.model, None);
+        assert_eq!(
+            of(AgentKind::Claude, &said).models.on,
+            s("claude-sonnet-5-5")
+        );
+        // A switch turned down: "Kept model as" the old one.
+        said.picked.model = s("Opus");
+        said.told(told("claude-sonnet-5-5"), false);
         assert_eq!(
             of(AgentKind::Claude, &said).models.on,
             s("claude-sonnet-5-5")
