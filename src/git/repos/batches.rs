@@ -1190,6 +1190,8 @@ impl Gerdr {
         match self.diff_shown() {
             Shown::Panel => {}
             Shown::None => return None,
+            // The file's tab, its page first (`ReviewTab::key`).
+            Shown::ReviewTab if self.doc_key(mods, sym, typed) => return None,
             _ => return self.worktree_diff_key(mods, sym, typed),
         }
         let env = self.repos_step_env();

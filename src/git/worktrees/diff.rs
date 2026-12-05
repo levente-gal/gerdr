@@ -3063,10 +3063,6 @@ impl crate::Gerdr {
             }
             return None;
         }
-        // In Preview the file's page moves by the keys.
-        if self.doc_page_key(mods, sym, typed) {
-            return None;
-        }
         let env = self.worktree_env();
         let done = self.wd_mut()?.key(mods, sym, typed, env);
         self.worktree_done(done)

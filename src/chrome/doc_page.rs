@@ -302,6 +302,24 @@ pub fn doc_page_found(view: &DocPageView) -> Vec<(MatchKey, f64)> {
         .collect()
 }
 
+impl DrawnPage {
+    /// What `find` finds on the page as drawn, as `doc_page_found` has it,
+    /// without laying it out again (ADR 0007).
+    pub fn found(&self, find: (String, bool, Option<MatchKey>)) -> Vec<(MatchKey, f64)> {
+        let PageLaid { laid, room, .. } = &self.laid;
+        let Ok(laid) = laid else {
+            return Vec::new();
+        };
+        let view = DocPageView {
+            find: Some(find),
+            ..self.view.clone()
+        };
+        (found(&view, laid, room).into_iter())
+            .map(|f| (f.key, f64::from(f.y)))
+            .collect()
+    }
+}
+
 /// On `card`'s row `i`, a row of the comment being written, which of its
 /// rows it is and the char at `x`, the column's left at `col_x`.
 fn editor_at(card: &PageCard, i: usize, col_x: i32, x: f64) -> Option<(usize, usize)> {

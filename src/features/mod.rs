@@ -50,6 +50,7 @@
 //! `feature::ship::probe`). Code changed since sends it back to Build, a
 //! squash merged makes it done.
 
+pub(crate) mod doc_steps;
 pub(crate) mod doc_tab;
 pub(crate) mod file_page;
 pub(crate) mod gerdr_graph;
