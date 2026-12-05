@@ -378,10 +378,15 @@ impl Gerdr {
                 let chat = crate::chat::view::chat_of(&self.workspaces, &pane);
                 let running = chat.map_or(&[][..], |chat| &chat.live.running);
                 let source = chat.and_then(|chat| chat.source.as_ref());
+                // Its session as gerdr's chat takes it, for a pane whose chat
+                // was never opened: a hook's word, a side question's own
+                // conversation put back as the one it was asked in.
+                let session =
+                    (self.chat_agent(&pane)).and_then(|a| self.with_live_session(a).agent_session);
                 json!({
                     "ask": asked, "working": self.turn_took(&pane), "sides": sides,
                     "read_models": listed, "held": held, "given_back": given_back,
-                    "compact_above": compact_above, "running": running, "source": source,
+                    "compact_above": compact_above, "running": running, "source": source, "session": session,
                 })
             }
             Request::CompactSend { pane, text, .. } => {

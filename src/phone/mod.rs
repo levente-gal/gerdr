@@ -1507,13 +1507,19 @@ fn pane(project: &str, slug: &str, pane: &str, lines: &str) -> Reply {
     let read = agent_kind.is_some_and(crate::chat::model::read);
     let (ask, working, sides, listed, answer) = pane_ask(&project.id, pane, read);
     // Its chat: the one gerdr's chat found (its hook may have named it),
-    // else the one herdr names, else one guessed by folder and time.
+    // else the one of the session gerdr takes for it, else the one herdr
+    // names, else one guessed by folder and time.
     let desktop = serde_json::from_value::<crate::chat::Source>(answer["source"].clone()).ok();
+    let heard = serde_json::from_value::<herdr::AgentSession>(answer["session"].clone()).ok();
     let source = agent.as_ref().map(|agent| match desktop {
         Some(found) if Some(found.agent) == agent_kind => Ok(found),
         _ => {
+            let mut agent = agent.clone();
+            if heard.is_some() {
+                agent.agent_session = heard;
+            }
             let homes = crate::ai_work::locate::Homes::here().ok_or("no home folder")?;
-            crate::chat::tail::find_or_guess(&mut herdr, agent, &homes)
+            crate::chat::tail::find_or_guess(&mut herdr, &agent, &homes)
         }
     });
     let items = source
