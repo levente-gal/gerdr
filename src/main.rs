@@ -2402,7 +2402,12 @@ impl Gerdr {
         match inserted {
             Ok(token) => {
                 // The thread stops once the source is removed.
-                let poke = panes::herdr::watch_tabs(socket, AGENT_INTERVAL, move |round| {
+                // Untitled Claude panes get titles here, off the event loop.
+                let mut titles = agents::integrations::claude::title::Titles::default();
+                let poke = panes::herdr::watch_tabs(socket, AGENT_INTERVAL, move |mut round| {
+                    if let Some(agents) = &mut round.agents {
+                        titles.fill(agents);
+                    }
                     tx.send(round).is_ok()
                 });
                 self.session.poke = Some(poke);
