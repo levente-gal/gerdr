@@ -86,6 +86,7 @@ pub(crate) mod gerdr_dialog;
 mod gerdr_filing;
 mod gerdr_panel;
 mod gerdr_ship;
+mod gerdr_starting;
 mod gerdr_state;
 pub(crate) mod gerdr_tab;
 mod gerdr_watch;
@@ -103,6 +104,7 @@ mod probed;
 pub(crate) mod project_run;
 mod removal_model;
 pub(crate) mod retro;
+pub(crate) mod starting;
 mod review_page;
 mod rows;
 mod ship_model;
@@ -312,15 +314,9 @@ pub struct FeatureJobs {
     /// How each feature's `research.md` stood when last read, by project and
     /// slug: it is read again only once it changes.
     pub(crate) research_read: HashMap<(String, String), crate::features::stages::agents::Stamp>,
-    /// The features being made from an approved retro, by project and new
-    /// slug: the slug of the feature whose retro it is.
-    pub(crate) retro_new: BTreeMap<(String, String), String>,
-    /// The features being made from a seeded dialog (an issue, a todo), by
-    /// project and new slug: what it was seeded with.
-    pub(crate) seeded: BTreeMap<(String, String), Seed>,
-    /// The features the phone asked for, by project and slug, while their
-    /// worktrees are made: what it gave, and where the answer goes.
-    pub(crate) phone_new: BTreeMap<(String, String), phone_page::PhoneNew>,
+    /// The features being made (Starting), by project and slug: kept in
+    /// memory only, until their worktrees are (see `starting`).
+    pub(crate) starting: BTreeMap<(String, String), starting::Starting>,
 }
 
 /// The last lines of a stage agent's pane (see `page::tail`).
@@ -461,10 +457,20 @@ pub(crate) enum Done {
     /// taken, to start a feature from (see `from_issue`); or not.
     IssueTaken {
         project: String,
+        /// The slug its Starting page has for now.
+        slug: String,
         from: Option<PathBuf>,
         issue: Box<crate::inbox::issues::Issue>,
-        result: Result<crate::inbox::tracker::Text, String>,
+        result: Result<(crate::inbox::tracker::Text, Option<crate::inbox::tracker::Before>), String>,
     },
+    /// An issue taken for a start that ended went back, or not.
+    GivenBack {
+        key: String,
+        result: Result<(), String>,
+    },
+    /// What a stopped start made was taken down: nothing more to say, as
+    /// `undo_created` logs what it couldn't.
+    Undone,
     /// How the pull requests under review stand on GitHub (see `pr_watch`).
     PrRead {
         reads: Vec<(String, String, String, Result<feature::pr::Remote, String>)>,
@@ -1028,6 +1034,9 @@ pub struct NewFeatureDialog {
     link_first: Vec<String>,
     /// What it was opened to start a feature from, if anything.
     pub seed: Option<Seed>,
+    /// The slug of the Starting page it was opened for (an issue's start),
+    /// if any: sent, the start goes on there; cancelled, it ends.
+    pub starting: Option<String>,
 }
 
 /// What the new feature dialog was opened with: an issue of the team's

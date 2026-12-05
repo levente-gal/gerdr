@@ -560,7 +560,7 @@ pub fn create_links(slug: &str, links: &[LinkSpec]) -> Result<Vec<(Link, Created
 }
 
 /// Take down a feature folder `create` made a moment ago.
-fn undo_created(slug: &str, created: &Created) {
+pub fn undo_created(slug: &str, created: &Created) {
     let repos: Vec<&Repo> = created.repos.iter().collect();
     let mut failed = Vec::new();
     take_down(
@@ -638,6 +638,34 @@ impl Made {
     }
 }
 
+/// What hears each repository `create` begins (`on_repo`).
+pub type Say = Box<dyn Fn(&str)>;
+
+/// What making a feature's folders came to: its home folder, then each
+/// linked project's, or why not.
+pub type Spanning = Result<(Created, Vec<(Link, Created)>), String>;
+
+thread_local! {
+    /// Told the name of each repository whose worktree `create` starts to
+    /// make on this thread, for a Starting page's marks (see `on_repo`).
+    static ON_REPO: std::cell::RefCell<Option<Say>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Have this thread's `create` tell `say` each repository whose worktree
+/// it starts to make; `None` stops it.
+pub fn on_repo(say: Option<Say>) {
+    ON_REPO.with(|o| *o.borrow_mut() = say);
+}
+
+fn on_repo_said(name: &str) {
+    ON_REPO.with(|o| {
+        if let Some(say) = o.borrow().as_ref() {
+            say(name);
+        }
+    });
+}
+
 /// `create`'s work, noting in `made` what it makes.
 fn build(
     root: &Root,
@@ -664,6 +692,7 @@ fn build(
         } else {
             dir.to_path_buf()
         };
+        on_repo_said(&found.name);
         repos.push(add_worktree(found, path, project, made)?);
     }
     // The home last, as a feature keeps it (`Feature::insert_repos`).

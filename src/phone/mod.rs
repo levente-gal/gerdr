@@ -1218,13 +1218,30 @@ fn find(project: &str, slug: &str) -> Result<(Project, Feature), Reply> {
     Ok((project, feature))
 }
 
+/// Feature `slug` while gerdr makes it, not on disk yet: its start's
+/// steps, as gerdr says them. None once it is made, or gone.
+fn starting_page(project: &str, slug: &str) -> Option<Reply> {
+    let request = json!({ "op": "offer", "project": project, "slug": slug });
+    let offer = gerdr(Some(project), &request).ok()?;
+    let name = project_of(project).map_or_else(|_| project.to_owned(), |p| p.name);
+    starting_of(offer, &name).map(|page| Reply::json(&page))
+}
+
+/// The page of a feature being made, from gerdr's `offer` for it.
+fn starting_of(mut offer: Value, project_name: &str) -> Option<Value> {
+    let starting = offer["starting"].take();
+    starting
+        .is_object()
+        .then(|| json!({ "starting": starting, "projectName": project_name }))
+}
+
 /// A feature's page: what the list shows, its history, and the page of
 /// its `stage` (by its place in `Stage::ALL`, else the one gerdr shows) as
 /// gerdr's feature tab says it, with that stage's files.
 fn feature_page(project: &str, slug: &str, stage: Option<usize>) -> Reply {
     let (project, f) = match find(project, slug) {
         Ok(found) => found,
-        Err(reply) => return reply,
+        Err(reply) => return starting_page(project, slug).unwrap_or(reply),
     };
     let states = agent_states(&project.session);
     let mut page = summary(&project, &f, &states);
@@ -1710,6 +1727,17 @@ mod tests {
             BODY_LIMIT + 1
         );
         assert_eq!(read_request(image(FILE_LIMIT + 1).as_bytes()), None);
+    }
+
+    #[test]
+    fn a_feature_being_made_shows_its_start() {
+        let offer = json!({ "starting": { "title": "Dark mode", "acts": ["Stop"] } });
+        let page = starting_of(offer, "gerdr").expect("starting");
+        assert_eq!(page["starting"]["title"], "Dark mode");
+        assert_eq!(page["projectName"], "gerdr");
+        // Made, or gone: gerdr says so, and the page isn't a start's.
+        let gone = json!({ "error": "gerdr has no such feature" });
+        assert_eq!(starting_of(gone, "gerdr"), None);
     }
 
     #[test]

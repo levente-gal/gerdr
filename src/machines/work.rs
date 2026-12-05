@@ -1709,14 +1709,8 @@ impl Gerdr {
         self.feature_jobs.agents.remove(&key);
         match kind {
             StartKind::Sent => {
+                // What it asks shows on its card: the screen stays the user's.
                 self.show_success(format!("{agent} is on {} on {name}", stage.label()));
-                // Started from its page and still there: the user waits to
-                // answer it. Gone elsewhere, the screen stays theirs.
-                let at_feature = (self.ui.overlays.feature_tab.panel.as_ref())
-                    .is_some_and(|p| p.project == project && p.slug == slug);
-                if stage.facts().asks_first && at_feature {
-                    self.show_machine_pane(&pane);
-                }
             }
             StartKind::Resumed => {
                 self.show_success(format!("Resumed {agent} on {name}"));

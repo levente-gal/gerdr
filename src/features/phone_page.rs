@@ -347,16 +347,6 @@ fn doc_waiting(feature: &Feature) -> Option<Stage> {
     .then_some(stage)
 }
 
-/// A new feature the phone asked for, while its worktrees are made.
-pub(crate) struct PhoneNew {
-    /// Where the answer goes: the phone waits for it.
-    pub answer: std::sync::mpsc::Sender<Value>,
-    /// What the user said they want of it, for Discover's agent.
-    pub idea: String,
-    /// The agent to run Discover on, if not the one it gets anyway.
-    pub agent: Option<String>,
-}
-
 /// What the phone asked to start: the repositories it named of `root`, as
 /// `layout::create` takes them. A single repository is always in, a root
 /// of several needs one named.
@@ -450,6 +440,24 @@ fn comments_json(review: &crate::git::repos::review::Review) -> Vec<Value> {
         .collect()
 }
 
+/// What the phone shows of a feature being made: its start's steps and
+/// the buttons it offers, pressed by their labels (see `starting_press`).
+fn starting_offer(s: &starting::Starting, now: std::time::Instant) -> Value {
+    json!({ "starting": s.phone_json(now) })
+}
+
+/// The act of a Starting page's button `id`, if it offers it now: a
+/// Retry pressed twice would run the work twice.
+fn starting_press(s: &starting::Starting, id: &str) -> Option<starting::Act> {
+    s.acts().into_iter().find(|a| a.label() == id)
+}
+
+/// The phone's answer as a feature it asked for begins: it opens the
+/// feature's page at once, which shows the start's steps until it is made.
+fn begun(project: &str, slug: &str) -> Value {
+    json!({ "slug": slug, "project": project, "starting": true })
+}
+
 /// What the phone asks a feature: its page's buttons, or a press.
 #[derive(Debug, PartialEq)]
 pub(crate) enum PhoneAct {
@@ -523,16 +531,10 @@ impl Gerdr {
         }
         let others = self.other_projects_dirs(&project);
         let slug = self.new_feature_slug(&project, &title);
-        let key = (project.clone(), slug.clone());
-        if self.feature_jobs.phone_new.contains_key(&key) {
+        if self.starting(&project, &slug).is_some() {
             return refuse(format!("\u{201c}{title}\u{201d} is being made already"));
         }
-        let asked = PhoneNew {
-            answer,
-            idea,
-            agent,
-        };
-        self.feature_jobs.phone_new.insert(key, asked);
+        let then = starting::Then::Phone { idea, agent };
         let busy = Busy {
             project: project.clone(),
             slug: slug.clone(),
@@ -540,7 +542,9 @@ impl Gerdr {
             repo: None,
             what: format!("Creating \u{201c}{title}\u{201d}"),
         };
-        self.feature_work(Some(busy), move |_| {
+        let shown = title.clone();
+        let (p, s) = (project.clone(), slug.clone());
+        let work = std::sync::Arc::new(move || {
             let (root, result) = match phone_root(&from, &search, &others, &named) {
                 Ok((root, touched)) => {
                     let result = layout::create_spanning(&root, &slug, &touched, &[]);
@@ -548,7 +552,7 @@ impl Gerdr {
                 }
                 Err(why) => {
                     let root = layout::Root {
-                        path: from,
+                        path: from.clone(),
                         multi: false,
                         repos: Vec::new(),
                         home: None,
@@ -557,63 +561,51 @@ impl Gerdr {
                 }
             };
             Done::Created {
-                project,
-                title,
-                slug,
+                project: project.clone(),
+                title: title.clone(),
+                slug: slug.clone(),
                 root,
                 result,
             }
         });
+        // Its Starting page opens behind on the desktop; the phone has its
+        // answer at once, to show the start's steps itself.
+        self.start_making(busy, &shown, then, false, work);
+        // The phone may have given up on it.
+        let _ = answer.send(begun(&p, &s));
     }
 
-    /// The worktrees of a feature the phone asked for were made, or not:
-    /// keep it as the dialog's are, start its Discover agent on what the
-    /// phone gave, and answer the phone with what gerdr said.
+    /// The worktrees of a feature the phone asked for were made: keep it as
+    /// the dialog's are, and start its Discover agent on what the phone
+    /// gave. The phone was answered as it began (`phone_create`).
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn phone_created(
         &mut self,
-        asked: PhoneNew,
+        idea: String,
+        agent: Option<String>,
         project: String,
         title: String,
         slug: String,
         root: layout::Root,
         result: Result<(layout::Created, Vec<(feature::Link, layout::Created)>), String>,
     ) {
-        let PhoneNew {
-            answer,
-            idea,
-            agent,
-        } = asked;
-        let key = (project.clone(), slug.clone());
-        let (p, s) = key.clone();
-        let mut said = self.phone_said(None, move |g| {
-            g.feature_created(project, title, slug, root, result);
-            if g.feature(&p, &s).is_none() {
-                return;
-            }
-            let idea = idea.trim();
-            if !idea.is_empty() {
-                let path = store::dir(None, &p, &s).join(feature::artifacts::IDEA);
-                if let Err(err) = std::fs::write(&path, format!("{idea}\n")) {
-                    tracing::warn!("writing {}: {err}", path.display());
-                    g.show_error(format!("Couldn't keep what it is for: {err}"));
-                }
-            }
-            if let Some(name) = agent {
-                g.pick_stage_agent(&p, &s, Stage::Discover, &name);
-            }
-            g.start_stage_agent(&p, &s, Stage::Discover, false);
-        });
-        if self.feature(&key.0, &key.1).is_some() {
-            said["slug"] = key.1.into();
-        } else {
-            // Why it wasn't made is the error gerdr said.
-            let why = (said["said"].as_array().into_iter().flatten())
-                .filter(|l| l["level"] == "error")
-                .find_map(|l| l["text"].as_str().map(str::to_owned));
-            said["error"] = why.unwrap_or_else(|| "Couldn't create it".into()).into();
+        let (p, s) = (project.clone(), slug.clone());
+        self.feature_created(project, title, slug, root, result);
+        if self.feature(&p, &s).is_none() {
+            return;
         }
-        // The phone may have given up on it.
-        let _ = answer.send(said);
+        let idea = idea.trim();
+        if !idea.is_empty() {
+            let path = store::dir(None, &p, &s).join(feature::artifacts::IDEA);
+            if let Err(err) = std::fs::write(&path, format!("{idea}\n")) {
+                tracing::warn!("writing {}: {err}", path.display());
+                self.show_error(format!("Couldn't keep what it is for: {err}"));
+            }
+        }
+        if let Some(name) = agent {
+            self.pick_stage_agent(&p, &s, Stage::Discover, &name);
+        }
+        self.start_stage_agent(&p, &s, Stage::Discover, false);
     }
 
     /// The page of `stage` (by its place in `Stage::ALL`; none: the one
@@ -785,6 +777,11 @@ impl Gerdr {
     /// rail and the page of `stage` (by its place in `Stage::ALL`), the
     /// one the desktop shows when none is asked.
     pub(crate) fn phone_offer(&self, project: &str, slug: &str, stage: Option<usize>) -> Value {
+        if self.feature(project, slug).is_none()
+            && let Some(s) = self.starting(project, slug)
+        {
+            return starting_offer(s, std::time::Instant::now());
+        }
         let (Some(feature), Some(page)) = (
             self.feature(project, slug),
             self.phone_page(project, slug, stage),
@@ -893,6 +890,16 @@ impl Gerdr {
         let (project, slug) = (project.to_owned(), slug.to_owned());
         match act {
             PhoneAct::Press { stage, id, text } => {
+                if self.feature(&project, &slug).is_none()
+                    && let Some(s) = self.starting(&project, &slug)
+                {
+                    let Some(act) = starting_press(s, &id) else {
+                        return json!({ "error": "That button isn't on its page any more" });
+                    };
+                    // Stop and Discard ask on the desk: put to the phone, as
+                    // other confirms are.
+                    return self.phone_said(confirm, move |g| g.starting_act(&project, &slug, act));
+                }
                 let Some(page) = self.phone_page(&project, &slug, stage) else {
                     return json!({ "error": "gerdr has no such feature" });
                 };
@@ -1179,6 +1186,26 @@ mod tests {
         let second = PhoneButton::new("Run again", PanelOutcome::RerunCheck(1), false);
         assert_ne!(first.id(), second.id());
         assert_eq!(second.json()["id"], "RerunCheck(1)");
+    }
+
+    #[test]
+    fn the_phone_opens_a_feature_at_once_and_sees_its_start() {
+        let answer = begun("p", "dark-mode");
+        assert_eq!(answer["slug"], "dark-mode");
+        assert_eq!(answer["starting"], true);
+        let t = std::time::Instant::now();
+        let steps = [starting::Step::Worktrees];
+        let mut s = starting::Starting::new("Dark mode".into(), &steps, starting::Then::Plain, t);
+        let page = starting_offer(&s, t);
+        assert_eq!(page["starting"]["title"], "Dark mode");
+        assert_eq!(page["starting"]["steps"][0]["mark"], "running");
+        assert_eq!(page["starting"]["acts"], json!(["Stop"]));
+        // Only what it offers presses: Retry once it failed.
+        assert_eq!(starting_press(&s, "Stop"), Some(starting::Act::Stop));
+        assert_eq!(starting_press(&s, "Retry"), None);
+        s.fail("no network".into());
+        assert_eq!(starting_press(&s, "Retry"), Some(starting::Act::Retry));
+        assert_eq!(starting_press(&s, "Stop"), None);
     }
 
     #[test]

@@ -354,6 +354,19 @@ impl Gerdr {
         let waits = (busy.as_ref()).map(|b| (b.project.clone(), b.slug.clone(), b.job));
         self.feature_jobs.busy.extend(busy);
         std::thread::spawn(move || {
+            // A feature being made says each repository whose worktree it
+            // begins, for its Starting page.
+            if let Some((project, slug, Job::Create)) = waits.clone() {
+                let tx = tx.clone();
+                layout::on_repo(Some(Box::new(move |repo: &str| {
+                    let _ = tx.send(Done::Progress {
+                        project: project.clone(),
+                        slug: slug.clone(),
+                        job: Job::Create,
+                        what: repo.to_owned(),
+                    });
+                })));
+            }
             // A repository's turn it waits for shows on its row.
             if let Some((project, slug, job)) = waits {
                 let tx = tx.clone();
@@ -387,10 +400,16 @@ impl Gerdr {
             Done::ProposalsFiled { origin, went } => self.proposals_filed(origin, went),
             Done::IssueTaken {
                 project,
+                slug,
                 from,
                 issue,
                 result,
-            } => self.issue_taken(project, from, *issue, result),
+            } => {
+                self.unbusy(&project, &slug, Job::Create);
+                self.issue_taken(project, slug, from, *issue, result)
+            }
+            Done::GivenBack { key, result } => self.given_back(&key, result),
+            Done::Undone => {}
             Done::Sandbox {
                 project,
                 slug,
@@ -667,23 +686,23 @@ impl Gerdr {
                 result,
             } => {
                 self.unbusy(&project, &slug, Job::Create);
-                match (self.feature_jobs.phone_new).remove(&(project.clone(), slug.clone())) {
-                    Some(asked) => self.phone_created(asked, project, title, slug, root, result),
-                    None => {
-                        match (self.feature_jobs.retro_new).remove(&(project.clone(), slug.clone()))
-                        {
-                            Some(from) => {
-                                self.retro_created(from, project, title, slug, root, result)
-                            }
-                            None => match (self.feature_jobs.seeded)
-                                .remove(&(project.clone(), slug.clone()))
-                            {
-                                Some(seed) => {
-                                    self.seeded_created(seed, project, title, slug, root, result)
-                                }
-                                None => self.feature_created(project, title, slug, root, result),
-                            },
-                        }
+                // Failed or stopped, its Starting page says so and nothing
+                // follows.
+                let Some(then) = self.starting_created(&project, &slug, &result) else {
+                    return;
+                };
+                match then {
+                    starting::Then::Phone { idea, agent } => {
+                        self.phone_created(idea, agent, project, title, slug, root, result)
+                    }
+                    starting::Then::Retro(from) => {
+                        self.retro_created(from, project, title, slug, root, result)
+                    }
+                    starting::Then::Seeded(seed) => {
+                        self.seeded_created(seed, project, title, slug, root, result)
+                    }
+                    starting::Then::Plain => {
+                        self.feature_created(project, title, slug, root, result)
                     }
                 }
             }
@@ -891,7 +910,18 @@ impl Gerdr {
                 slug,
                 job,
                 what,
-            } => self.feature_jobs.waits(project, slug, job, what),
+            } => {
+                if job == Job::Create {
+                    self.starting_waits(&project, &slug, what.clone());
+                }
+                self.feature_jobs.waits(project, slug, job, what)
+            }
+            Done::Progress {
+                project,
+                slug,
+                job: Job::Create,
+                what,
+            } => self.starting_repo(&project, &slug, &what),
             Done::Progress {
                 project,
                 slug,

@@ -3526,7 +3526,7 @@ pub(super) fn placed(mut view: crate::chrome::FeatureTabView) -> crate::chrome::
 }
 
 /// The feature tab's fixtures, by name.
-pub(super) fn feature_tabs() -> [(&'static str, crate::chrome::FeatureTabView); 62] {
+pub(super) fn feature_tabs() -> [(&'static str, crate::chrome::FeatureTabView); 64] {
     let views = [
         ("tab_build", feature_tab()),
         ("tab_verify_fixes", feature_tab_verify_fixes()),
@@ -3602,8 +3602,34 @@ pub(super) fn feature_tabs() -> [(&'static str, crate::chrome::FeatureTabView); 
         ("tab_ship_checking", feature_tab_ship_checking()),
         ("tab_verify_regressed", feature_tab_verify_regressed()),
         ("tab_verify_machine", feature_tab_verify_machine()),
+        ("tab_starting", feature_tab_starting(false)),
+        ("tab_starting_failed", feature_tab_starting(true)),
     ];
     views.map(|(name, view)| (name, placed(view)))
+}
+
+/// A feature being made from an issue: the issue read, then git waiting
+/// for another start's command; or, `failed`, its worktrees failed on the
+/// second repository, Retry and Discard offered.
+pub(super) fn feature_tab_starting(failed: bool) -> crate::chrome::FeatureTabView {
+    use crate::features::starting::{Starting, Step, Then};
+    use std::time::{Duration, Instant};
+    let t = Instant::now();
+    let at = |s: u64| t + Duration::from_secs(s);
+    let steps = [Step::ReadIssue, Step::Worktrees];
+    let mut s = Starting::new("Dark mode for the settings".into(), &steps, Then::Plain, t);
+    s.end(Step::ReadIssue, at(2));
+    if failed {
+        s.repo("api", at(2));
+        s.repo("web", at(5));
+        s.fail("web already has a branch feature/dark-mode".into());
+    } else {
+        s.wait(
+            "waiting for git (Creating \u{201c}Bulk export\u{201d})".into(),
+            at(2),
+        );
+    }
+    s.view(at(14))
 }
 
 /// A feature tab `w` wide.
@@ -3639,7 +3665,7 @@ pub(super) fn tab_cases(
 /// Each feature tab fixture at the widths it shows best at, and Build at
 /// all three.
 pub(super) fn feature_tab_cases() -> Vec<Case> {
-    let widths: [(&str, &[i32]); 62] = [
+    let widths: [(&str, &[i32]); 64] = [
         ("tab_build", &[860, 1180, 1920]),
         ("tab_plan_ready", &[1180]),
         ("tab_verify_failed", &[1920]),
@@ -3702,6 +3728,8 @@ pub(super) fn feature_tab_cases() -> Vec<Case> {
         ("tab_verify_machine", &[860]),
         ("tab_discover_decisions", &[860]),
         ("tab_discover_research", &[1180, 860]),
+        ("tab_starting", &[1180, 860]),
+        ("tab_starting_failed", &[860]),
     ];
     let views = feature_tabs();
     (widths.into_iter())

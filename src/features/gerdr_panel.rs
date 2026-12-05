@@ -132,9 +132,12 @@ impl Gerdr {
     pub(crate) fn sync_feature_panel(&mut self) {
         let w = self.active_workspace;
         let on_tab = self.tab().is_some_and(crate::Tab::is_feature);
-        let shown = (self.project.clone())
-            .zip(on_tab.then(|| self.workspace_feature(w)).flatten())
-            .map(|(project, f)| (project, f.slug.clone()));
+        // A feature being made shows its Starting page there.
+        let slug = |g: &Self| {
+            (g.workspace_feature(w).map(|f| f.slug.clone()))
+                .or_else(|| g.workspaces.get(w)?.starting.clone())
+        };
+        let shown = (self.project.clone()).zip(on_tab.then(|| slug(self)).flatten());
         match self.ui.overlays.feature_tab.sync(&self.features, shown) {
             Synced::Same => return,
             Synced::Left => {}

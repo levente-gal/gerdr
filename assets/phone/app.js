@@ -521,8 +521,42 @@ function stagePage(f, p, s) {
   return html;
 }
 
+// A feature being made: its start's steps as gerdr shows them, and Stop,
+// or Retry and Discard once a step failed. Read again, it becomes the
+// feature's own page once it is made.
+const STEP = { done: ["done", "✓", "done"], running: ["at", "●", "running"], failed: ["failed", "✗", "failed"], todo: ["todo", "·", "to do"] };
+let startingAt = "";
+function startingPage(f) {
+  const st = f.starting;
+  startingAt = location.hash;
+  writable = true;
+  const steps = st.steps.map((x) => {
+    const [cls, mark, word] = STEP[x.mark] || STEP.todo;
+    return `<li class="${cls}"><span class="tick${x.mark === "running" ? " blink" : ""}" role="img" aria-label="${word}">${mark}</span><span>${esc(x.text)}</span></li>`;
+  }).join("");
+  let html = `<div class="meta quiet small">${esc(f.projectName)}</div>
+    <div class="page-head"><h2>Starting</h2><div class="quiet small">${esc(st.sub)}</div></div>
+    <ul class="ticks">${steps}</ul>`;
+  if (st.state) html += `<p class="${st.failed ? "error" : "quiet"} small">${esc(st.state)}</p>`;
+  // Quick: Stop and Discard are asked by gerdr's own confirm, put here.
+  html += row(st.acts.map((a) => ({ id: a, label: a, primary: a === "Retry", quick: true })));
+  return { title: st.title, back: "#/", html };
+}
+
 async function feature(p, s, stage) {
-  const f = await get(`/api/feature?${q(stage === undefined ? { p, s } : { p, s, stage })}`);
+  let f;
+  try {
+    f = await get(`/api/feature?${q(stage === undefined ? { p, s } : { p, s, stage })}`);
+  } catch (e) {
+    // Its start was stopped or discarded: no feature is left to show.
+    if (startingAt === location.hash && e.message !== "offline") {
+      startingAt = "";
+      location.hash = "#/";
+    }
+    throw e;
+  }
+  if (f.starting) return startingPage(f);
+  startingAt = "";
   // The rail, the waits box and the page say where it stands.
   let html = `<div class="meta quiet small">${esc(f.projectName)}</div>`;
   html += rail(f, p, s);
@@ -562,7 +596,8 @@ function actions(offer) {
 
 // A new feature: its project, title, the repositories it changes when the
 // project has several, the agent its Discover runs on and what it is for.
-// gerdr makes it and starts Discover; its page opens once it has.
+// gerdr makes it and starts Discover; its page opens at once, showing the
+// start's steps until it is made.
 let lastProject = "";
 try { lastProject = localStorage.getItem("newProject") || ""; } catch {}
 async function newForm() {

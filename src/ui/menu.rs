@@ -210,6 +210,8 @@ pub enum MenuAction {
     ReviewPulls(Option<usize>),
     /// The feature panel on feature `.1` of project `.0`.
     OpenFeature(String, String),
+    /// The Starting page of feature `.1` of project `.0`, being made.
+    OpenStarting(String, String),
     /// A toast's "Undo" after stage `stage` of feature `slug` was reopened:
     /// mark it done again, as its page would, while it is the current one.
     Redone {
@@ -706,6 +708,7 @@ impl Gerdr {
             MenuAction::NewFeature(at) => self.open_new_feature(at),
             MenuAction::ReviewPulls(at) => self.open_review_pulls(at),
             MenuAction::OpenFeature(project, slug) => self.open_linked_feature(&project, &slug),
+            MenuAction::OpenStarting(project, slug) => self.show_starting(&project, &slug),
             MenuAction::Redone {
                 project,
                 slug,

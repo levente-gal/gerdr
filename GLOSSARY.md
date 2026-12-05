@@ -3,6 +3,9 @@
 **Feature**: one change taken from an idea to a merged branch through the nine stages, in its own folder (`<root>/.features/<slug>`), branch (`feature/<slug>`) and workspace. See `docs/features.md`.
 _Avoid_: task, ticket, story (an issue on the tracker is what a feature can start from).
 
+**Starting**: a feature being made: its workspace and page show at once and list the steps of its start (read the issue, wait for git, make worktrees) with marks and times, then the page turns into the feature's own where it shows. Kept in memory only (`feature_jobs.starting`) until its worktrees are made; Stop and Discard take down what was made and give back an issue taken for it.
+_Avoid_: creating, pending feature.
+
 **Stage**: one of a feature's nine steps, in order: Discover, Plan, Plan review, Build, Verify, AI review, Code review, Manual test, Ship.
 _Avoid_: step, phase (a phase is a stage run's), gate (a gate is an inbox item for a stage that waits on you).
 

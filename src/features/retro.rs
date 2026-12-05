@@ -508,11 +508,9 @@ impl Gerdr {
         }
         let title = retro_title(&feature.title);
         let new = self.new_feature_slug(project, &title);
-        let key = (project.to_owned(), new.clone());
-        if self.feature_jobs.retro_new.contains_key(&key) {
+        if self.starting(project, &new).is_some() {
             return self.show_warning(format!("\u{201c}{title}\u{201d} is being made already"));
         }
-        self.feature_jobs.retro_new.insert(key, slug.to_owned());
         self.doc_done(project, slug, DocFile::Retro);
         let busy = Busy {
             project: project.to_owned(),
@@ -521,46 +519,53 @@ impl Gerdr {
             repo: None,
             what: format!("Creating \u{201c}{title}\u{201d}"),
         };
+        let then = starting::Then::Retro(slug.to_owned());
         let (from, project) = (feature.root.clone(), project.to_owned());
-        self.feature_work(Some(busy), move |_| {
-            let links = linked
-                .into_iter()
-                .map(|(project, name, root, search, others, named)| {
-                    let (root, touched) = phone_page::link_root(&root, &search, &others, &named)
-                        .map_err(|why| format!("{name}: {why}"))?;
-                    Ok(layout::LinkSpec {
-                        project,
-                        name,
-                        root,
-                        touched,
-                    })
-                });
-            let links: Result<Vec<_>, String> = links.collect();
-            let made = phone_page::phone_root(&from, &search, &others, &home)
-                .and_then(|(root, touched)| Ok((root, touched, links?)));
-            let (root, result) = match made {
-                Ok((root, touched, links)) => {
-                    let result = layout::create_spanning(&root, &new, &touched, &links);
-                    (root, result)
+        let shown = title.clone();
+        let work =
+            std::sync::Arc::new(move || {
+                let (from, project, title, new) =
+                    (from.clone(), project.clone(), title.clone(), new.clone());
+                let links = linked.clone().into_iter().map(
+                    |(project, name, root, search, others, named)| {
+                        let (root, touched) =
+                            phone_page::link_root(&root, &search, &others, &named)
+                                .map_err(|why| format!("{name}: {why}"))?;
+                        Ok(layout::LinkSpec {
+                            project,
+                            name,
+                            root,
+                            touched,
+                        })
+                    },
+                );
+                let links: Result<Vec<_>, String> = links.collect();
+                let made = phone_page::phone_root(&from, &search, &others, &home)
+                    .and_then(|(root, touched)| Ok((root, touched, links?)));
+                let (root, result) = match made {
+                    Ok((root, touched, links)) => {
+                        let result = layout::create_spanning(&root, &new, &touched, &links);
+                        (root, result)
+                    }
+                    Err(why) => {
+                        let root = layout::Root {
+                            path: from,
+                            multi: false,
+                            repos: Vec::new(),
+                            home: None,
+                        };
+                        (root, Err(why))
+                    }
+                };
+                Done::Created {
+                    project,
+                    title,
+                    slug: new,
+                    root,
+                    result,
                 }
-                Err(why) => {
-                    let root = layout::Root {
-                        path: from,
-                        multi: false,
-                        repos: Vec::new(),
-                        home: None,
-                    };
-                    (root, Err(why))
-                }
-            };
-            Done::Created {
-                project,
-                title,
-                slug: new,
-                root,
-                result,
-            }
-        });
+            });
+        self.start_making(busy, &shown, then, true, work);
     }
 
     /// The worktrees of the feature feature `from`'s retro becomes were

@@ -310,7 +310,8 @@ impl Gerdr {
         let mut changed = false;
         for w in 0..self.workspaces.len() {
             let closing = self.session.records.is_closing(&self.workspaces[w].record);
-            let want = !closing && self.workspace_feature(w).is_some();
+            let starting = self.workspaces[w].starting.is_some();
+            let want = !closing && (starting || self.workspace_feature(w).is_some());
             // A file's tab goes with its feature: its page's window too.
             if !want {
                 let pages: Vec<_> = (self.workspaces[w].tabs.iter())

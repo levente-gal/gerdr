@@ -2346,6 +2346,10 @@ const REPO_GROUP_GAP: i32 = 6;
 const REPOS_LABEL_GAP: i32 = 10;
 /// What the strip's label says.
 const REPOS_LABEL: &str = "Repos";
+/// What the repositories show when the feature has none.
+const NO_REPOS: &str = "No repositories";
+/// What the activity column shows before anything ran.
+const NO_ACTIVITY: &str = "Nothing yet";
 /// How wide the chevron is on the strip's toggle, beside its text.
 const TOGGLE_ICON: i32 = 22;
 /// At least this many rows show when unfolded, however short the tab,
@@ -2583,6 +2587,8 @@ pub(super) enum Piece {
         done: bool,
         next: bool,
         running: bool,
+        /// It is where the work failed: a cross in the error colour.
+        failed: bool,
     },
     /// The agent card of `StagePage::sections[i]`.
     Agent(usize),
@@ -2950,12 +2956,18 @@ impl Stack {
     /// A milestone's row, or a fix's: its mark, then `text` as text to
     /// select and search, muted while still to come.
     fn milestone(&mut self, done: bool, next: bool, running: bool, text: &str) {
+        self.milestone_of(done, next, running, false, text);
+    }
+
+    /// `milestone`, `failed` marking the one the work failed at.
+    fn milestone_of(&mut self, done: bool, next: bool, running: bool, failed: bool, text: &str) {
         let row = self.put(
             milestone_row(),
             Piece::Milestone {
                 done,
-                next,
+                next: next && !failed,
                 running,
+                failed,
             },
         );
         let at = DOT_ROOM + 4;
@@ -2963,7 +2975,7 @@ impl Stack {
             (row.loc.x + at, row.loc.y).into(),
             ((row.size.w - at).max(1), row.size.h).into(),
         );
-        let ink = match done || next || running {
+        let ink = match done || next || running || failed {
             true => Ink::Text,
             false => Ink::Tone(CheckTone::Note),
         };
@@ -4248,7 +4260,7 @@ fn repo_stack(
         s.text(&note.text, Font::Small, ink, small_line());
     }
     if view.repos.is_empty() && view.repo_notes.is_empty() && view.repos_error.is_none() {
-        s.text("No repositories", Font::Small, Ink::Muted, small_line());
+        s.text(NO_REPOS, Font::Small, Ink::Muted, small_line());
     }
 }
 
@@ -4846,13 +4858,16 @@ fn page_stack(
                 if let Some(state) = state {
                     s.text(&state.text, Font::Body, Ink::Tone(state.tone), body_line());
                 }
-                // What runs says where the work is; else what comes next.
+                // What runs says where the work is; else what comes next,
+                // or where it failed when its state says it did.
                 let next = items
                     .iter()
                     .position(|(d, _)| !d)
                     .filter(|_| running.is_empty());
+                let failed = state.as_ref().is_some_and(|l| l.tone == CheckTone::Failed);
                 for (i, (done, text)) in items.iter().enumerate() {
-                    s.milestone(*done, next == Some(i), running.contains(&i), text);
+                    let at = next == Some(i);
+                    s.milestone_of(*done, at, running.contains(&i), at && failed, text);
                 }
             }
         }
@@ -5424,6 +5439,9 @@ fn lay_out_tab(view: &FeatureTabView, frame: Rect) -> FeatureTabLayout {
             TabColumn::Activity => {
                 s.caption("Activity");
                 s.activity(&view.activity);
+                if view.activity.is_empty() {
+                    s.text(NO_ACTIVITY, Font::Small, Ink::Muted, small_line());
+                }
             }
         }
         content[column as usize] = s.y + CARD_PAD - place.loc.y;
@@ -8054,6 +8072,26 @@ impl Painter {
             );
             line(c, &format!("couldn't read: {why}"), text, p.error);
         }
+        // No chips: what the unfolded rows would say, on the strip.
+        if !view.expanded && view.repos_error.is_none() && view.repos.is_empty() {
+            let from = l.repos_label.loc.x + l.repos_label.size.w + REPOS_LABEL_GAP;
+            let text = Rectangle::new(
+                (from, l.strip.loc.y).into(),
+                (
+                    (l.repos_toggle.loc.x - QUIT_BUTTON_GAP - from).max(1),
+                    chip_row(),
+                )
+                    .into(),
+            );
+            let (words, ink) = match view.repo_notes.first() {
+                Some(note) => (
+                    note.text.as_str(),
+                    if note.error { p.error } else { p.muted },
+                ),
+                None => (NO_REPOS, p.muted),
+            };
+            line(c, words, text, ink);
+        }
         if !view.expanded {
             for (i, (chip, repo)) in l.repos.iter().zip(&view.repos).enumerate() {
                 if chip.size.w <= 0 {
@@ -8296,6 +8334,7 @@ impl Painter {
                 done,
                 next,
                 running,
+                failed,
             } => {
                 // Its words are a text piece of their own.
                 let mark = milestone_mark(rect);
@@ -8307,6 +8346,10 @@ impl Painter {
                 match stage {
                     // At work it blinks: its dot is composed over the tab.
                     _ if *running => {}
+                    _ if *failed => {
+                        let error = Standing::Failed.color(p);
+                        icon_sdf(c, mark, scale, error, |x, y| cross(x, y, 0.8 * s))
+                    }
                     StageMark::Done => icon_sdf(c, mark, scale, color, |x, y| check(x, y, s)),
                     _ => icon_sdf(c, mark, scale, color, |x, y| {
                         stage_dot(stage, x, y, 9.0 * s)

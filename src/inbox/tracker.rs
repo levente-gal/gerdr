@@ -44,6 +44,17 @@ pub struct Text {
     pub assignees: Vec<String>,
 }
 
+/// How an issue stood before `claim` took it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Before {
+    /// It was mine already: it stays mine.
+    pub mine: bool,
+    /// It had the taken label already (GitHub): it keeps it.
+    pub labelled: bool,
+    /// Its state (Linear), to move it back to.
+    pub state: Option<String>,
+}
+
 /// An issue filed, or the last umbrella found.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Filed {
@@ -82,25 +93,54 @@ impl Conn<'_> {
 
     /// Take issue `issue`: assigned to me, labelled `taken` (on Linear,
     /// moved to that state, else to the team's first started one).
-    /// Refused when someone else holds it, saying who.
-    pub fn claim(&self, issue: &Issue, taken: &str) -> Result<(), String> {
+    /// Refused when someone else holds it, saying who. How it stood
+    /// before, to give it back (`unclaim`).
+    pub fn claim(&self, issue: &Issue, taken: &str) -> Result<Before, String> {
         match self.tracker {
             Tracker::GitHub { host, slug } => {
                 let me = self.me()?;
                 let text = self.text(issue)?;
                 held_by_others(issue, &text.assignees, &me)?;
                 let args = gh::claim(&gh::repo(host, slug), number(issue)?, taken);
-                ci::gh_text(self.root, &strs(&args)).map(drop)
+                ci::gh_text(self.root, &strs(&args))?;
+                Ok(Before {
+                    mine: text.assignees.iter().any(|a| me.contains(a)),
+                    labelled: issue.labels.iter().any(|l| l == taken),
+                    state: None,
+                })
             }
             Tracker::Linear { team } => {
                 let asked = self.post(&linear::claim_ask(&issue.id, team, taken))?;
-                let (me, holder, state) = linear::claim_answer(&asked, team, taken)?;
+                let (me, holder, state, was) = linear::claim_answer(&asked, team, taken)?;
                 held_by_others(issue, &holder, &me)?;
                 linear::done(
                     &self.post(&linear::claim(&issue.id, &me[0], &state))?,
                     "issueUpdate",
-                )
+                )?;
+                Ok(Before {
+                    mine: !holder.is_empty(),
+                    labelled: false,
+                    state: was,
+                })
             }
+        }
+    }
+
+    /// Give issue `issue` back as it stood `before` it was taken: what
+    /// `claim` changed undone.
+    pub fn unclaim(&self, issue: &Issue, taken: &str, before: &Before) -> Result<(), String> {
+        match self.tracker {
+            Tracker::GitHub { host, slug } => {
+                let args = gh::unclaim(&gh::repo(host, slug), number(issue)?, taken, before);
+                match args {
+                    Some(args) => ci::gh_text(self.root, &strs(&args)).map(drop),
+                    None => Ok(()),
+                }
+            }
+            Tracker::Linear { .. } => linear::done(
+                &self.post(&linear::unclaim(&issue.id, before))?,
+                "issueUpdate",
+            ),
         }
     }
 
@@ -282,6 +322,24 @@ mod gh {
         ])
     }
 
+    /// What gives back an issue `claim` took, as it stood `before`; none
+    /// when it changed nothing.
+    pub fn unclaim(
+        repo: &str,
+        number: String,
+        taken: &str,
+        before: &Before,
+    ) -> Option<Vec<String>> {
+        let mut a = vec!["issue", "edit", &number, "--repo", repo];
+        if !before.mine {
+            a.extend(["--remove-assignee", "@me"]);
+        }
+        if !before.labelled {
+            a.extend(["--remove-label", taken]);
+        }
+        (a.len() > 5).then(|| args(&a))
+    }
+
     pub fn labels(repo: &str) -> Vec<String> {
         args(&[
             "label", "list", "--repo", repo, "-L", "500", "--json", "name",
@@ -440,10 +498,14 @@ mod linear {
 
     /// Who I am, who holds issue `id`, and the states of `team` it may
     /// move to: named `state`, or the first started one.
+    /// My id then my names, the holder's names, the state to move to, and
+    /// the one it is in.
+    pub type Claim = (Vec<String>, Vec<String>, String, Option<String>);
+
     pub fn claim_ask(id: &str, team: &str, state: &str) -> String {
         body(
             "query($id:String!,$team:String!,$state:String!){viewer{name displayName id} \
-             issue(id:$id){assignee{name displayName}} \
+             issue(id:$id){assignee{name displayName} state{id}} \
              named:workflowStates(filter:{team:{key:{eq:$team}},name:{eqIgnoreCase:$state}}){nodes{id}} \
              started:workflowStates(filter:{team:{key:{eq:$team}},type:{eq:\"started\"}}){nodes{id}}}",
             json!({ "id": id, "team": team, "state": state }),
@@ -451,12 +513,8 @@ mod linear {
     }
 
     /// Out of `claim_ask`'s answer: my id then my names, the holder's
-    /// names, and the state to move to.
-    pub fn claim_answer(
-        json: &str,
-        team: &str,
-        state: &str,
-    ) -> Result<(Vec<String>, Vec<String>, String), String> {
+    /// names, the state to move to, and the one it is in.
+    pub fn claim_answer(json: &str, team: &str, state: &str) -> Result<Claim, String> {
         #[derive(Deserialize)]
         #[serde(rename_all = "camelCase")]
         struct Viewer {
@@ -468,6 +526,8 @@ mod linear {
         #[derive(Deserialize)]
         struct Holder {
             assignee: Option<Person>,
+            #[serde(default)]
+            state: Option<Id>,
         }
         #[derive(Deserialize)]
         struct Data {
@@ -477,10 +537,9 @@ mod linear {
             started: issues::Nodes<Id>,
         }
         let data: Data = issues::linear_data(json)?;
-        let holder = (data.issue.ok_or("Linear has no such issue")?.assignee)
-            .map(|p| p.name)
-            .into_iter()
-            .collect();
+        let issue = data.issue.ok_or("Linear has no such issue")?;
+        let was = issue.state.map(|s| s.id);
+        let holder = (issue.assignee).map(|p| p.name).into_iter().collect();
         let state = (data.named.nodes.into_iter().chain(data.started.nodes))
             .next()
             .map(|s| s.id)
@@ -491,7 +550,7 @@ mod linear {
             .into_iter()
             .filter(|s| !s.is_empty())
             .collect();
-        Ok((me, holder, state))
+        Ok((me, holder, state, was))
     }
 
     pub fn claim(id: &str, me: &str, state: &str) -> String {
@@ -499,6 +558,21 @@ mod linear {
             "mutation($id:String!,$me:String!,$state:String!){issueUpdate(id:$id,\
              input:{assigneeId:$me,stateId:$state}){success}}",
             json!({ "id": id, "me": me, "state": state }),
+        )
+    }
+
+    /// What gives back an issue `claim` took, as it stood `before`.
+    pub fn unclaim(id: &str, before: &Before) -> String {
+        let mut input = serde_json::Map::new();
+        if !before.mine {
+            input.insert("assigneeId".into(), Value::Null);
+        }
+        if let Some(state) = &before.state {
+            input.insert("stateId".into(), state.clone().into());
+        }
+        body(
+            "mutation($id:String!,$input:IssueUpdateInput!){issueUpdate(id:$id,input:$input){success}}",
+            json!({ "id": id, "input": input }),
         )
     }
 
@@ -672,6 +746,40 @@ mod tests {
             gh::claim("o/r", "12".into(), "in-progress").join(" "),
             "issue edit 12 --repo o/r --add-assignee @me --add-label in-progress"
         );
+        // Given back, only what the claim changed is undone.
+        let fresh = Before::default();
+        assert_eq!(
+            gh::unclaim("o/r", "12".into(), "in-progress", &fresh).map(|a| a.join(" ")),
+            Some(
+                "issue edit 12 --repo o/r --remove-assignee @me --remove-label in-progress".into()
+            )
+        );
+        let mine = Before {
+            mine: true,
+            labelled: false,
+            state: None,
+        };
+        assert_eq!(
+            gh::unclaim("o/r", "12".into(), "in-progress", &mine).map(|a| a.join(" ")),
+            Some("issue edit 12 --repo o/r --remove-label in-progress".into())
+        );
+        let both = Before {
+            labelled: true,
+            ..mine
+        };
+        assert_eq!(gh::unclaim("o/r", "12".into(), "in-progress", &both), None);
+        let back: Value = serde_json::from_str(&linear::unclaim(
+            "i1",
+            &Before {
+                state: Some("s0".into()),
+                ..Before::default()
+            },
+        ))
+        .unwrap();
+        assert_eq!(
+            back["variables"]["input"],
+            json!({ "assigneeId": null, "stateId": "s0" })
+        );
         // The body is one argument, however many lines it has.
         let file = gh::file("o/r", "Make X deep", "line 1\nline 2", &["a", "b"], false);
         assert!(file.contains(&"line 1\nline 2".to_owned()));
@@ -751,15 +859,19 @@ mod tests {
     fn linears_answers_are_read_or_say_what_is_missing() {
         let claim = r#"{"data":{"viewer":{"id":"u1","name":"alice","displayName":"Al"},
             "issue":{"assignee":{"name":"bob"}},"named":{"nodes":[]},"started":{"nodes":[{"id":"s2"}]}}}"#;
-        let (me, holder, state) = linear::claim_answer(claim, "ENG", "in-progress").unwrap();
+        let (me, holder, state, was) = linear::claim_answer(claim, "ENG", "in-progress").unwrap();
         assert_eq!(
-            (me, holder, state.as_str()),
+            (me, holder, state.as_str(), was),
             (
                 vec!["u1".into(), "alice".into(), "Al".into()],
                 vec!["bob".into()],
-                "s2"
+                "s2",
+                None
             )
         );
+        let stood = r#"{"data":{"viewer":{"id":"u1","name":"a"},"issue":{"assignee":null,"state":{"id":"s0"}},"named":{"nodes":[{"id":"s1"}]},"started":{"nodes":[]}}}"#;
+        let (.., state, was) = linear::claim_answer(stood, "ENG", "x").unwrap();
+        assert_eq!((state.as_str(), was.as_deref()), ("s1", Some("s0")));
         let none = r#"{"data":{"viewer":{"id":"u1","name":"a"},"issue":{"assignee":null},"named":{"nodes":[]},"started":{"nodes":[]}}}"#;
         assert!(
             linear::claim_answer(none, "ENG", "x")

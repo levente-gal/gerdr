@@ -611,7 +611,9 @@ impl Gerdr {
         &self,
         panel: &FeaturePanel,
     ) -> Option<chrome::FeatureTabView> {
-        let feature = self.feature(&panel.project, &panel.slug)?;
+        let Some(feature) = self.feature(&panel.project, &panel.slug) else {
+            return self.starting_view(&panel.project, &panel.slug);
+        };
         let slugs = self.listed_slugs(&panel.project);
         let mine = || {
             self.feature_jobs
@@ -960,6 +962,9 @@ impl crate::overlay::Popup for FeaturesPopup {
 
     /// A click on the tab; on its page, a press on text selects from there.
     fn press(&self, g: &mut crate::Gerdr, pos: Point<f64, Logical>, _button: u32) {
+        if g.starting_press(pos) {
+            return;
+        }
         g.feature_panel_click(pos);
         g.press_page_text(pos);
     }
@@ -1000,6 +1005,13 @@ impl crate::overlay::Popup for FeaturesPopup {
         sym: smithay::input::keyboard::Keysym,
         typed: smithay::input::keyboard::Keysym,
     ) -> Option<crate::overlay::Later> {
+        // A Starting page has its own few keys, and no other.
+        if let Some(act) = g.starting_key(mods, sym) {
+            let (project, slug, act) = act?;
+            return Some(crate::overlay::later(move |g| {
+                g.starting_act(&project, &slug, act)
+            }));
+        }
         let outcome = g.feature_panel_key(mods, sym, typed)?;
         Some(crate::overlay::later(move |g| {
             g.apply_feature_panel(outcome)
