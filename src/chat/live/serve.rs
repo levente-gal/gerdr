@@ -124,13 +124,7 @@ impl Gerdr {
                     kind,
                     value,
                 };
-                if self.chats.live.sessions.get(&pane) != Some(&session) {
-                    // A side question's own conversation, known as one at once
-                    // and not at herdr's next round (`chats_refresh`).
-                    if let Some(sides) = self.chats.sides.get_mut(&pane) {
-                        crate::chat::btw::note_own(sides, Some(&session));
-                    }
-                    self.chats.live.sessions.insert(pane.clone(), session);
+                if self.chats.hear_session(&pane, session) {
                     self.chats_sync();
                 }
             }
@@ -298,15 +292,7 @@ impl Gerdr {
 
     /// `agent` with the session heard live, over herdr's.
     pub(crate) fn with_live_session(&self, agent: &AgentInfo) -> AgentInfo {
-        let mut agent = agent.clone();
-        if let Some(heard) = live_session(&agent, self.chats.live.sessions.get(&agent.pane_id)) {
-            agent.agent_session = Some(heard.clone());
-        }
-        // Not a side question's own conversation, but the one it was asked in.
-        if let Some(sides) = self.chats.sides.get(&agent.pane_id) {
-            crate::chat::btw::main_of(sides, &mut agent.agent_session);
-        }
-        agent
+        self.chats.with_live_session(agent)
     }
 
     /// Add gerdr's hooks to the agents installed here, once a run, unless
@@ -392,6 +378,36 @@ fn live_pass(mut held: HeldAsk) {
 /// The session heard live for `agent`'s pane, `heard`, if it is that
 /// agent's: it beats herdr's, which may be left from an earlier agent in the
 /// pane, or (Antigravity's hook) a subagent's.
+impl crate::Chats {
+    /// Take session `session` that pane `pane`'s agent's hook names; whether
+    /// it is a new one.
+    fn hear_session(&mut self, pane: &str, session: AgentSession) -> bool {
+        if self.live.sessions.get(pane) == Some(&session) {
+            return false;
+        }
+        // A side question's own conversation, known as one at once and not
+        // at herdr's next round (`chats_refresh`).
+        if let Some(sides) = self.sides.get_mut(pane) {
+            crate::chat::btw::note_own(sides, Some(&session));
+        }
+        self.live.sessions.insert(pane.to_owned(), session);
+        true
+    }
+
+    /// `agent` with the session heard live, over herdr's.
+    fn with_live_session(&self, agent: &AgentInfo) -> AgentInfo {
+        let mut agent = agent.clone();
+        if let Some(heard) = live_session(&agent, self.live.sessions.get(&agent.pane_id)) {
+            agent.agent_session = Some(heard.clone());
+        }
+        // Not a side question's own conversation, but the one it was asked in.
+        if let Some(sides) = self.sides.get(&agent.pane_id) {
+            crate::chat::btw::main_of(sides, &mut agent.agent_session);
+        }
+        agent
+    }
+}
+
 fn live_session<'a>(
     agent: &AgentInfo,
     heard: Option<&'a AgentSession>,
@@ -436,5 +452,35 @@ mod tests {
             live_session(&none, Some(&heard("claude"))),
             Some(&heard("claude"))
         );
+    }
+
+    #[test]
+    fn a_hook_naming_a_side_questions_own_conversation_leaves_the_chat_on_its_main_one() {
+        use crate::chat::btw::{Side, SideState};
+        let session = |source: &str, v: &str| AgentSession {
+            source: source.into(),
+            agent: "agy".into(),
+            kind: "id".into(),
+            value: v.into(),
+        };
+        let mut chats = crate::Chats::default();
+        let asked = Side {
+            session: Some(session("herdr:agy", "main")),
+            state: SideState::Asked,
+            ..Side::new("q", 1)
+        };
+        chats.sides.insert("p1".into(), vec![asked]);
+        // The side question's own conversation starts: the hook names it
+        // before herdr's next round does.
+        assert!(chats.hear_session("p1", session(SOURCE, "btw")));
+        assert!(!chats.hear_session("p1", session(SOURCE, "btw")));
+        let agent = crate::chat::source::tests::agent("agy", "id", "main");
+        let took = chats.with_live_session(&agent).agent_session;
+        assert_eq!(took.map(|s| s.value), Some("main".into()));
+        // Not while no side question goes: a new conversation is the chat's.
+        chats.sides.clear();
+        assert!(chats.hear_session("p1", session(SOURCE, "next")));
+        let took = chats.with_live_session(&agent).agent_session;
+        assert_eq!(took.map(|s| s.value), Some("next".into()));
     }
 }
