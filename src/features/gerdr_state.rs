@@ -365,7 +365,7 @@ impl Gerdr {
                 self.unbusy(&project, &slug, Job::Create);
                 self.issue_taken(project, slug, from, *issue, result)
             }
-            Done::GivenBack { key, result } => self.given_back(&key, result),
+            Done::GivenBack { key, result } => self.engine.given_back(&key, result),
             Done::Undone => {}
             Done::Sandbox {
                 project,
@@ -645,7 +645,7 @@ impl Gerdr {
                 self.unbusy(&project, &slug, Job::Create);
                 // Failed or stopped, its Starting page says so and nothing
                 // follows.
-                let Some(then) = self.starting_created(&project, &slug, &result) else {
+                let Some(then) = self.engine.starting_created(&project, &slug, &result) else {
                     return;
                 };
                 match then {
@@ -653,7 +653,9 @@ impl Gerdr {
                         self.phone_created(idea, agent, project, title, slug, root, result)
                     }
                     starting::Then::Retro(from) => {
-                        self.retro_created(from, project, title, slug, root, result)
+                        let (p, t, s) = (project.clone(), title.clone(), slug.clone());
+                        self.feature_created(project, title, slug, root, result);
+                        self.engine.retro_created(from, p, t, s);
                     }
                     starting::Then::Seeded(seed) => {
                         self.seeded_created(seed, project, title, slug, root, result)
@@ -879,7 +881,7 @@ impl Gerdr {
                 what,
             } => {
                 if job == Job::Create {
-                    self.starting_waits(&project, &slug, what.clone());
+                    self.engine.starting_waits(&project, &slug, what.clone());
                 }
                 self.engine.jobs.waits(project, slug, job, what)
             }
@@ -888,7 +890,7 @@ impl Gerdr {
                 slug,
                 job: Job::Create,
                 what,
-            } => self.starting_repo(&project, &slug, &what),
+            } => self.engine.starting_repo(&project, &slug, &what),
             Done::Progress {
                 project,
                 slug,

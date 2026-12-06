@@ -457,6 +457,26 @@ impl Gerdr {
                     slug,
                     waited,
                 } => self.ask_ship_checked(&project, &slug, waited),
+                super::engine::Effect::OpenStarting {
+                    project,
+                    slug,
+                    title,
+                    focus,
+                } => self.open_starting(&project, &slug, &title, focus),
+                super::engine::Effect::EndStarting { slug, back } => {
+                    self.starting_ended(&slug, back.as_deref());
+                }
+                super::engine::Effect::StartingRenamed { slug, title } => {
+                    if let Some(w) = self.starting_workspace(&slug) {
+                        self.workspaces[w].name = title;
+                    }
+                }
+                super::engine::Effect::StartFailed { project, slug } => {
+                    self.start_failed(&project, &slug);
+                }
+                super::engine::Effect::DropToastsSaying(start) => {
+                    self.drop_toasts(|t| t.text.starts_with(&start));
+                }
                 super::engine::Effect::ShowBuildAgent { project, slug } => {
                     self.show_build_agent(&project, &slug);
                 }

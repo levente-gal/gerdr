@@ -45,7 +45,7 @@ impl Gerdr {
         }
         self.close_inbox();
         // Its page shows at once, reading it.
-        self.start_from_issue(project, from, issue);
+        self.engine.start_from_issue(project, from, issue);
     }
 
     /// Issue `issue`'s text was read and the issue taken, or not, for the
@@ -63,7 +63,8 @@ impl Gerdr {
             Ok(read) => read,
             Err(why) => {
                 tracing::warn!("reading {}: {why}", issue.key);
-                self.starting_read(&project, &slug, &issue.key, None, Some(why));
+                self.engine
+                    .starting_read(&project, &slug, &issue.key, None, Some(why));
                 return;
             }
         };
@@ -72,11 +73,14 @@ impl Gerdr {
             issue: issue.clone(),
             before,
         });
-        if !self.starting_read(&project, &slug, &text.title, claimed, None) {
+        if !self
+            .engine
+            .starting_read(&project, &slug, &text.title, claimed, None)
+        {
             return;
         }
         if self.project.as_deref() != Some(project.as_str()) {
-            self.stop_starting(&project, &slug);
+            self.engine.stop_starting(&project, &slug);
             return self.show_warning(format!(
                 "{} was read for another project: start it from there",
                 issue.key

@@ -529,9 +529,9 @@ impl Gerdr {
                 return refuse(format!("{name} can't run Discover here"));
             }
         }
-        let others = self.other_projects_dirs(&project);
-        let slug = self.new_feature_slug(&project, &title);
-        if self.starting(&project, &slug).is_some() {
+        let others = self.engine.other_projects_dirs(&project);
+        let slug = self.engine.new_feature_slug(&project, &title);
+        if self.engine.starting(&project, &slug).is_some() {
             return refuse(format!("\u{201c}{title}\u{201d} is being made already"));
         }
         let then = starting::Then::Phone { idea, agent };
@@ -570,7 +570,7 @@ impl Gerdr {
         });
         // Its Starting page opens behind on the desktop; the phone has its
         // answer at once, to show the start's steps itself.
-        self.start_making(busy, &shown, then, false, work);
+        self.engine.start_making(busy, &shown, then, false, work);
         // The phone may have given up on it.
         let _ = answer.send(begun(&p, &s));
     }
@@ -778,7 +778,7 @@ impl Gerdr {
     /// one the desktop shows when none is asked.
     pub(crate) fn phone_offer(&self, project: &str, slug: &str, stage: Option<usize>) -> Value {
         if self.feature(project, slug).is_none()
-            && let Some(s) = self.starting(project, slug)
+            && let Some(s) = self.engine.starting(project, slug)
         {
             return starting_offer(s, std::time::Instant::now());
         }
@@ -891,7 +891,7 @@ impl Gerdr {
         match act {
             PhoneAct::Press { stage, id, text } => {
                 if self.feature(&project, &slug).is_none()
-                    && let Some(s) = self.starting(&project, &slug)
+                    && let Some(s) = self.engine.starting(&project, &slug)
                 {
                     let Some(act) = starting_press(s, &id) else {
                         return json!({ "error": "That button isn't on its page any more" });

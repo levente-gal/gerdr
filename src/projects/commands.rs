@@ -1179,7 +1179,7 @@ impl Gerdr {
                     id.clone(),
                     from,
                     search,
-                    self.other_projects_dirs(id),
+                    self.engine.other_projects_dirs(id),
                     self.commands_seen_running(id),
                 )),
                 None => dialog.nowhere = true,

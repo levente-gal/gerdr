@@ -1625,6 +1625,7 @@ impl Gerdr {
         self.repos.same_branches = settings.git.same_branches;
         self.repos.top_branches = settings.git.top_branches;
         self.inbox.linear = settings.linear;
+        self.engine.linear = self.inbox.linear.clone();
         self.keep.apps = settings.keep;
         self.launcher.cli_agents = crate::agents::cli::installed(&settings.agents);
         self.engine.cli_agents = self.launcher.cli_agents.clone();

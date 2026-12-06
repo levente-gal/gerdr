@@ -901,7 +901,7 @@ impl Gerdr {
                 self.stop_on_machine(&project, &slug, stage);
             }
             Then::TakeOver(project, slug) => self.take_feature_anyway(&project, &slug),
-            Then::EndStarting { project, slug } => self.stop_starting(&project, &slug),
+            Then::EndStarting { project, slug } => self.engine.stop_starting(&project, &slug),
             Then::OpenSandboxLan(project, slug) => self.open_sandbox_lan(&project, &slug),
             Then::FreshOnMachine(project, slug, stage) => {
                 self.engine
@@ -958,10 +958,10 @@ impl Gerdr {
             }
             Then::ShipFeature { project, slug } => self.ship_feature(&project, &slug, None),
             Then::FileProposals(origin) => self.file_proposals(origin),
-            Then::RetroFeature { project, slug } => self.retro_feature(&project, &slug),
+            Then::RetroFeature { project, slug } => self.engine.retro_feature(&project, &slug),
             Then::RunFeature(id) => self.run_feature(id),
             Then::StartRun(kind) => self.start_run_without_skills(kind),
-            Then::StartRetro { project, slug } => self.start_retro(&project, &slug, None),
+            Then::StartRetro { project, slug } => self.engine.start_retro(&project, &slug, None),
             Then::RetroAgain { project, slug } => self.retro_again(&project, &slug),
             Then::StartStage {
                 project,

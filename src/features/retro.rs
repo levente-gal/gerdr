@@ -209,245 +209,8 @@ impl Gerdr {
             slug: slug.to_owned(),
         };
         if !self.ask_skills(&wanted, "retro", without) {
-            self.start_retro(project, slug, None);
+            self.engine.start_retro(project, slug, None);
         }
-    }
-
-    /// Start done feature `slug`'s retro agent, an agent of its own on AI
-    /// review's agent CLI, in a tab of its workspace; `sent`: the comments
-    /// its last retro was sent back with.
-    pub(crate) fn start_retro(&mut self, project: &str, slug: &str, sent: Option<PathBuf>) {
-        let Some(feature) = self.feature(project, slug).cloned() else {
-            return self.show_warning("That feature is gone".into());
-        };
-        if feature.status != Status::Done {
-            let title = &feature.title;
-            return self.show_warning(format!("\u{201c}{title}\u{201d} isn't done yet"));
-        }
-        if approved(&feature) {
-            return self.show_warning(MADE.into());
-        }
-        let (_, command) = match self.engine.picked_cli(&feature, Stage::AiReview) {
-            Ok(picked) => picked,
-            Err(why) => return self.show_warning(why),
-        };
-        let data = store::dir(None, project, slug);
-        let sent = sent.map(|p| p.display().to_string()).unwrap_or_default();
-        let [method, rest @ ..] = super::project_run::RETRO_SKILLS else {
-            unreachable!("a retro works by a skill");
-        };
-        let rest: Vec<String> = rest.iter().map(|n| (*n).to_owned()).collect();
-        let home = self.engine.skills_home();
-        let skills = feature::skills::found(&home, &rest);
-        // Its agents' chats, kept by AI work: where they searched and what
-        // their tools cost.
-        let chats = (self.engine.ai_work.dir(project, slug))
-            .map(|dir| dir.join("sessions"))
-            .filter(|dir| dir.is_dir());
-        let vars = [
-            ("retro.path", data.join(FILE).display().to_string()),
-            ("proposal.path", data.join(FILE).display().to_string()),
-            ("retro.comments", sent),
-            ("skills", feature::skills::listed(&home, &skills)),
-            (
-                "feature.chats",
-                (chats.as_ref()).map_or(String::new(), |d| d.display().to_string()),
-            ),
-        ];
-        let mut vars: crate::features::prompts::render::Vars =
-            vars.into_iter().map(|(k, v)| (k.to_owned(), v)).collect();
-        let method = feature::skills::method(&home, method);
-        let skill_dir = (!method.is_empty() || !skills.is_empty()).then(|| home.clone());
-        vars.extend(method);
-        let task = crate::features::stages::agents::OwnTask {
-            template: "retro",
-            dirs: chats.into_iter().chain(skill_dir).collect(),
-            vars,
-            called: "Retro agent",
-            picked: "AI review agent",
-        };
-        if self.ensure_feature_workspace(project, slug).is_none() {
-            return;
-        }
-        // One retro agent at a time: a quiet one gives way to the new one,
-        // closed after it starts: herdr ends a workspace with its last tab.
-        let old = self.engine.quiet_retro(&feature);
-        self.engine.drop_retro_toasts(project, slug);
-        self.engine
-            .start_own_agent(project, slug, &command, Some(task));
-        if let Some((n, pane)) = old {
-            self.engine.close_retro_run(project, slug, n, &pane);
-        }
-    }
-
-    /// Make feature `slug`'s approved retro a new feature: its proposals
-    /// merged into the brief.
-    pub(crate) fn retro_feature(&mut self, project: &str, slug: &str) {
-        let Some(feature) = self.feature(project, slug).cloned() else {
-            return self.show_warning("That feature is gone".into());
-        };
-        if approved(&feature) {
-            return self.show_warning(MADE.into());
-        }
-        let path = store::dir(None, project, slug).join(FILE);
-        let Some(found) = self.proposals_read(&feature.retro_origin(), &path) else {
-            return;
-        };
-        if let Err(lacks) =
-            feature::artifacts::check(Stage::Discover, &proposals::brief(&found, slug))
-        {
-            return self.show_warning(format!(
-                "The retro can't be a brief yet: {}",
-                lacks.join(", ")
-            ));
-        }
-        let Some(p) = self.engine.projects.project(project) else {
-            return self.show_warning("gerdr has no such project".into());
-        };
-        let search = texts::root_search(p);
-        let others = self.other_projects_dirs(project);
-        let named = |of: Option<&str>| -> Vec<String> {
-            (feature.touched())
-                .filter(|r| r.project.as_deref() == of)
-                .map(|r| r.name.clone())
-                .collect()
-        };
-        let home = named(None);
-        // Each linked project the feature touched comes along, found as the
-        // new feature dialog finds it.
-        let mut linked = Vec::new();
-        for link in &feature.links {
-            let touched = named(Some(&link.project));
-            let Some(lp) = self.engine.projects.project(&link.project) else {
-                continue;
-            };
-            if touched.is_empty() {
-                continue;
-            }
-            let (search, others) = (
-                texts::root_search(lp),
-                self.other_projects_dirs(&link.project),
-            );
-            linked.push((
-                link.project.clone(),
-                lp.name.clone(),
-                link.root.clone(),
-                search,
-                others,
-                touched,
-            ));
-        }
-        let title = retro_title(&feature.title);
-        let new = self.new_feature_slug(project, &title);
-        if self.starting(project, &new).is_some() {
-            return self.show_warning(format!("\u{201c}{title}\u{201d} is being made already"));
-        }
-        self.doc_done(project, slug, DocFile::Retro);
-        let busy = Busy {
-            project: project.to_owned(),
-            slug: new.clone(),
-            job: Job::Create,
-            repo: None,
-            what: format!("Creating \u{201c}{title}\u{201d}"),
-        };
-        let then = starting::Then::Retro(slug.to_owned());
-        let (from, project) = (feature.root.clone(), project.to_owned());
-        let shown = title.clone();
-        let work =
-            std::sync::Arc::new(move || {
-                let (from, project, title, new) =
-                    (from.clone(), project.clone(), title.clone(), new.clone());
-                let links = linked.clone().into_iter().map(
-                    |(project, name, root, search, others, named)| {
-                        let (root, touched) =
-                            phone_page::link_root(&root, &search, &others, &named)
-                                .map_err(|why| format!("{name}: {why}"))?;
-                        Ok(layout::LinkSpec {
-                            project,
-                            name,
-                            root,
-                            touched,
-                        })
-                    },
-                );
-                let links: Result<Vec<_>, String> = links.collect();
-                let made = phone_page::phone_root(&from, &search, &others, &home)
-                    .and_then(|(root, touched)| Ok((root, touched, links?)));
-                let (root, result) = match made {
-                    Ok((root, touched, links)) => {
-                        let result = layout::create_spanning(&root, &new, &touched, &links);
-                        (root, result)
-                    }
-                    Err(why) => {
-                        let root = layout::Root {
-                            path: from,
-                            multi: false,
-                            repos: Vec::new(),
-                            home: None,
-                        };
-                        (root, Err(why))
-                    }
-                };
-                Done::Created {
-                    project,
-                    title,
-                    slug: new,
-                    root,
-                    result,
-                }
-            });
-        self.start_making(busy, &shown, then, true, work);
-    }
-
-    /// The worktrees of the feature feature `from`'s retro becomes were
-    /// made, or not: kept as any new feature is, its brief the retro,
-    /// Discover approved.
-    pub(super) fn retro_created(
-        &mut self,
-        from: String,
-        project: String,
-        title: String,
-        slug: String,
-        root: layout::Root,
-        result: Result<(layout::Created, Vec<(feature::Link, layout::Created)>), String>,
-    ) {
-        self.feature_created(project.clone(), title.clone(), slug.clone(), root, result);
-        if self.feature(&project, &slug).is_none() {
-            return;
-        }
-        let (old, new) = (
-            store::dir(None, &project, &from),
-            store::dir(None, &project, &slug),
-        );
-        let Some(brief) = feature::artifacts::path(&new, Stage::Discover) else {
-            return;
-        };
-        let merged = std::fs::read_to_string(old.join(FILE)).map(|text| {
-            proposals::parse(&text).map_or(text, |found| proposals::brief(&found, &from))
-        });
-        let copied = merged.and_then(|text| crate::projects::write_atomic(&brief, text.as_bytes()));
-        if let Err(err) = copied {
-            tracing::warn!("writing {}: {err}", brief.display());
-            return self.show_error(format!(
-                "Couldn't give \u{201c}{title}\u{201d} the retro as its brief: {err}"
-            ));
-        }
-        let now = feature::now();
-        if let Some(f) = self.feature_mut(&project, &from) {
-            let mut filing = f.retro_filing();
-            filing.made_into(&slug);
-            f.keep_retro_filing(&filing);
-            f.log(now, format!("Retro approved: it is feature {slug}"));
-            self.save_feature(&project, &from);
-            // Its work is done: its tab goes, unless it still works.
-            self.engine.close_retro_agent(&project, &from);
-        }
-        if let Some(f) = self.feature_mut(&project, &slug) {
-            f.log(now, format!("Made from the retro of feature {from}"));
-            f.skills = super::project_run::RunKind::Retro.kept();
-            self.save_feature(&project, &slug);
-        }
-        self.engine.approve_stage(&project, &slug, Stage::Discover);
     }
 }
 
@@ -644,6 +407,238 @@ impl crate::flow::engine::Engine {
             let button = Some(("Review".into(), review));
             self.toast_with(summary, crate::ui::toast::Level::Warning, button);
         }
+    }
+}
+
+impl crate::flow::engine::Engine {
+    /// Start done feature `slug`'s retro agent, an agent of its own on AI
+    /// review's agent CLI, in a tab of its workspace; `sent`: the comments
+    /// its last retro was sent back with.
+    pub(crate) fn start_retro(&mut self, project: &str, slug: &str, sent: Option<PathBuf>) {
+        let Some(feature) = self.feature(project, slug).cloned() else {
+            return self.show_warning("That feature is gone".into());
+        };
+        if feature.status != Status::Done {
+            let title = &feature.title;
+            return self.show_warning(format!("\u{201c}{title}\u{201d} isn't done yet"));
+        }
+        if approved(&feature) {
+            return self.show_warning(MADE.into());
+        }
+        let (_, command) = match self.picked_cli(&feature, Stage::AiReview) {
+            Ok(picked) => picked,
+            Err(why) => return self.show_warning(why),
+        };
+        let data = store::dir(None, project, slug);
+        let sent = sent.map(|p| p.display().to_string()).unwrap_or_default();
+        let [method, rest @ ..] = super::project_run::RETRO_SKILLS else {
+            unreachable!("a retro works by a skill");
+        };
+        let rest: Vec<String> = rest.iter().map(|n| (*n).to_owned()).collect();
+        let home = self.skills_home();
+        let skills = feature::skills::found(&home, &rest);
+        // Its agents' chats, kept by AI work: where they searched and what
+        // their tools cost.
+        let chats = (self.ai_work.dir(project, slug))
+            .map(|dir| dir.join("sessions"))
+            .filter(|dir| dir.is_dir());
+        let vars = [
+            ("retro.path", data.join(FILE).display().to_string()),
+            ("proposal.path", data.join(FILE).display().to_string()),
+            ("retro.comments", sent),
+            ("skills", feature::skills::listed(&home, &skills)),
+            (
+                "feature.chats",
+                (chats.as_ref()).map_or(String::new(), |d| d.display().to_string()),
+            ),
+        ];
+        let mut vars: crate::features::prompts::render::Vars =
+            vars.into_iter().map(|(k, v)| (k.to_owned(), v)).collect();
+        let method = feature::skills::method(&home, method);
+        let skill_dir = (!method.is_empty() || !skills.is_empty()).then(|| home.clone());
+        vars.extend(method);
+        let task = crate::features::stages::agents::OwnTask {
+            template: "retro",
+            dirs: chats.into_iter().chain(skill_dir).collect(),
+            vars,
+            called: "Retro agent",
+            picked: "AI review agent",
+        };
+        // One retro agent at a time: a quiet one gives way to the new one,
+        // closed after it starts: herdr ends a workspace with its last tab.
+        let old = self.quiet_retro(&feature);
+        self.drop_retro_toasts(project, slug);
+        self.start_own_agent(project, slug, &command, Some(task));
+        if let Some((n, pane)) = old {
+            self.close_retro_run(project, slug, n, &pane);
+        }
+    }
+
+    /// Make feature `slug`'s approved retro a new feature: its proposals
+    /// merged into the brief.
+    pub(crate) fn retro_feature(&mut self, project: &str, slug: &str) {
+        let Some(feature) = self.feature(project, slug).cloned() else {
+            return self.show_warning("That feature is gone".into());
+        };
+        if approved(&feature) {
+            return self.show_warning(MADE.into());
+        }
+        let path = store::dir(None, project, slug).join(FILE);
+        let Some(found) = self.proposals_read(&feature.retro_origin(), &path) else {
+            return;
+        };
+        if let Err(lacks) =
+            feature::artifacts::check(Stage::Discover, &proposals::brief(&found, slug))
+        {
+            return self.show_warning(format!(
+                "The retro can't be a brief yet: {}",
+                lacks.join(", ")
+            ));
+        }
+        let Some(p) = self.projects.project(project) else {
+            return self.show_warning("gerdr has no such project".into());
+        };
+        let search = texts::root_search(p);
+        let others = self.other_projects_dirs(project);
+        let named = |of: Option<&str>| -> Vec<String> {
+            (feature.touched())
+                .filter(|r| r.project.as_deref() == of)
+                .map(|r| r.name.clone())
+                .collect()
+        };
+        let home = named(None);
+        // Each linked project the feature touched comes along, found as the
+        // new feature dialog finds it.
+        let mut linked = Vec::new();
+        for link in &feature.links {
+            let touched = named(Some(&link.project));
+            let Some(lp) = self.projects.project(&link.project) else {
+                continue;
+            };
+            if touched.is_empty() {
+                continue;
+            }
+            let (search, others) = (
+                texts::root_search(lp),
+                self.other_projects_dirs(&link.project),
+            );
+            linked.push((
+                link.project.clone(),
+                lp.name.clone(),
+                link.root.clone(),
+                search,
+                others,
+                touched,
+            ));
+        }
+        let title = retro_title(&feature.title);
+        let new = self.new_feature_slug(project, &title);
+        if self.starting(project, &new).is_some() {
+            return self.show_warning(format!("\u{201c}{title}\u{201d} is being made already"));
+        }
+        self.doc_done(project, slug, DocFile::Retro);
+        let busy = Busy {
+            project: project.to_owned(),
+            slug: new.clone(),
+            job: Job::Create,
+            repo: None,
+            what: format!("Creating \u{201c}{title}\u{201d}"),
+        };
+        let then = starting::Then::Retro(slug.to_owned());
+        let (from, project) = (feature.root.clone(), project.to_owned());
+        let shown = title.clone();
+        let work =
+            std::sync::Arc::new(move || {
+                let (from, project, title, new) =
+                    (from.clone(), project.clone(), title.clone(), new.clone());
+                let links = linked.clone().into_iter().map(
+                    |(project, name, root, search, others, named)| {
+                        let (root, touched) =
+                            phone_page::link_root(&root, &search, &others, &named)
+                                .map_err(|why| format!("{name}: {why}"))?;
+                        Ok(layout::LinkSpec {
+                            project,
+                            name,
+                            root,
+                            touched,
+                        })
+                    },
+                );
+                let links: Result<Vec<_>, String> = links.collect();
+                let made = phone_page::phone_root(&from, &search, &others, &home)
+                    .and_then(|(root, touched)| Ok((root, touched, links?)));
+                let (root, result) = match made {
+                    Ok((root, touched, links)) => {
+                        let result = layout::create_spanning(&root, &new, &touched, &links);
+                        (root, result)
+                    }
+                    Err(why) => {
+                        let root = layout::Root {
+                            path: from,
+                            multi: false,
+                            repos: Vec::new(),
+                            home: None,
+                        };
+                        (root, Err(why))
+                    }
+                };
+                Done::Created {
+                    project,
+                    title,
+                    slug: new,
+                    root,
+                    result,
+                }
+            });
+        self.start_making(busy, &shown, then, true, work);
+    }
+
+    /// The worktrees of the feature feature `from`'s retro becomes were
+    /// made, or not: kept as any new feature is, its brief the retro,
+    /// Discover approved.
+    pub(super) fn retro_created(
+        &mut self,
+        from: String,
+        project: String,
+        title: String,
+        slug: String,
+    ) {
+        if self.feature(&project, &slug).is_none() {
+            return;
+        }
+        let (old, new) = (
+            store::dir(None, &project, &from),
+            store::dir(None, &project, &slug),
+        );
+        let Some(brief) = feature::artifacts::path(&new, Stage::Discover) else {
+            return;
+        };
+        let merged = std::fs::read_to_string(old.join(FILE)).map(|text| {
+            proposals::parse(&text).map_or(text, |found| proposals::brief(&found, &from))
+        });
+        let copied = merged.and_then(|text| crate::projects::write_atomic(&brief, text.as_bytes()));
+        if let Err(err) = copied {
+            tracing::warn!("writing {}: {err}", brief.display());
+            return self.show_error(format!(
+                "Couldn't give \u{201c}{title}\u{201d} the retro as its brief: {err}"
+            ));
+        }
+        let now = feature::now();
+        if let Some(f) = self.feature_mut(&project, &from) {
+            let mut filing = f.retro_filing();
+            filing.made_into(&slug);
+            f.keep_retro_filing(&filing);
+            f.log(now, format!("Retro approved: it is feature {slug}"));
+            self.save_feature(&project, &from);
+            // Its work is done: its tab goes, unless it still works.
+            self.close_retro_agent(&project, &from);
+        }
+        if let Some(f) = self.feature_mut(&project, &slug) {
+            f.log(now, format!("Made from the retro of feature {from}"));
+            f.skills = super::project_run::RunKind::Retro.kept();
+            self.save_feature(&project, &slug);
+        }
+        self.approve_stage(&project, &slug, Stage::Discover);
     }
 }
 

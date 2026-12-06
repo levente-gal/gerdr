@@ -5847,7 +5847,7 @@ impl Gerdr {
                 // One being made: its steps' card, blinking.
                 if let Some(s) = (self.project.as_deref())
                     .zip(ws.starting.as_deref())
-                    .and_then(|(p, slug)| self.starting(p, slug))
+                    .and_then(|(p, slug)| self.engine.starting(p, slug))
                 {
                     view.name = s.title.clone();
                     view.feature = Some(s.card());

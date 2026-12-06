@@ -113,7 +113,7 @@ impl Gerdr {
             return;
         };
         let (workspace_dirs, ignore, bases) = root_search(project);
-        let others = self.other_projects_dirs(id);
+        let others = self.engine.other_projects_dirs(id);
         self.engine.feature_work(None, move |_| Done::Found {
             serial,
             from: layout::main_top(&from),
@@ -161,7 +161,7 @@ impl Gerdr {
                 project: source.clone(),
                 name: p.name.clone(),
             });
-            finds.push((source, from, search, self.other_projects_dirs(&p.id)));
+            finds.push((source, from, search, self.engine.other_projects_dirs(&p.id)));
         }
         if let Some(panel) = self.ui.overlays.feature_tab.panel.as_mut() {
             panel.found_sources(sources);
@@ -175,15 +175,6 @@ impl Gerdr {
                 result: layout::find_project_root(&from, &dirs, &others, &ignore, &bases),
             });
         }
-    }
-
-    /// The workspace folders of every project but `id`, whose repositories
-    /// are theirs.
-    pub(crate) fn other_projects_dirs(&self, id: &str) -> Vec<PathBuf> {
-        (self.engine.projects.projects.iter())
-            .filter(|p| p.id != id)
-            .flat_map(|p| p.workspaces.iter().map(|w| w.dir.clone()))
-            .collect()
     }
 
     /// Make feature `slug` hold repository `key` on its branch: a new
@@ -327,7 +318,7 @@ impl Gerdr {
             let (dirs, ignore, bases) = root_search(p);
             let root = match dirs.first() {
                 Some(from) => {
-                    let theirs = self.other_projects_dirs(&p.id);
+                    let theirs = self.engine.other_projects_dirs(&p.id);
                     finds.push((
                         p.id.clone(),
                         from.clone(),
@@ -458,7 +449,7 @@ impl Gerdr {
             // An issue's start ends with its dialog: the issue goes back.
             DialogOutcome::Cancel => {
                 if let Some(slug) = dialog.starting {
-                    self.stop_starting(&dialog.project, &slug);
+                    self.engine.stop_starting(&dialog.project, &slug);
                 }
                 return;
             }
@@ -489,7 +480,7 @@ impl Gerdr {
             }
         };
         let project = dialog.project;
-        let slug = self.new_feature_slug(&project, &title);
+        let slug = self.engine.new_feature_slug(&project, &title);
         if let Some(old) = &dialog.starting {
             self.rekey_starting(&project, old, &slug, &title);
         }
@@ -505,17 +496,7 @@ impl Gerdr {
             what: format!("Creating \u{201c}{title}\u{201d}"),
         };
         let work = gerdr_starting::dialog_work(project, title.clone(), slug, root, touched, links);
-        self.start_making(busy, &title, then, true, work);
-    }
-
-    /// The slug a new feature of `project` titled `title` gets: one no
-    /// feature has, here or one another machine has shown here.
-    pub(crate) fn new_feature_slug(&self, project: &str, title: &str) -> String {
-        let all = (self.engine.features.all.get(project)).map_or(&[][..], Vec::as_slice);
-        let shown: Vec<Feature> = (all.iter().chain(self.viewed_of(project)))
-            .cloned()
-            .collect();
-        new_slug(title, &shown)
+        self.engine.start_making(busy, &title, then, true, work);
     }
 
     /// A feature's worktrees were made, or not: keep it, show it, and say
@@ -847,5 +828,28 @@ impl crate::overlay::Popup for NewFeaturePopup {
 
     fn field_mut<'g>(&self, g: &'g mut Gerdr) -> Option<&'g mut TextField> {
         Some(g.ui.overlays.new_feature.as_mut()?.field_mut())
+    }
+}
+
+impl crate::flow::engine::Engine {
+    /// The workspace folders of every project but `id`, whose repositories
+    /// are theirs.
+    pub(crate) fn other_projects_dirs(&self, id: &str) -> Vec<PathBuf> {
+        (self.projects.projects.iter())
+            .filter(|p| p.id != id)
+            .flat_map(|p| p.workspaces.iter().map(|w| w.dir.clone()))
+            .collect()
+    }
+
+    /// The slug a new feature of `project` titled `title` gets: one no
+    /// feature has, here or one another machine has shown here.
+    pub(crate) fn new_feature_slug(&self, project: &str, title: &str) -> String {
+        let all = (self.features.all.get(project)).map_or(&[][..], Vec::as_slice);
+        let shown: Vec<Feature> = (all
+            .iter()
+            .chain(self.features.viewed.get(project).into_iter().flatten()))
+        .cloned()
+        .collect();
+        new_slug(title, &shown)
     }
 }

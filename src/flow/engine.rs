@@ -236,6 +236,33 @@ pub enum Effect {
         slug: String,
         waited: bool,
     },
+    /// Feature `slug` began being made: its workspace opens on its
+    /// Starting page, shown when `focus`.
+    OpenStarting {
+        project: String,
+        slug: String,
+        title: String,
+        focus: bool,
+    },
+    /// Feature `slug`'s start ended: its workspace goes, and the user is
+    /// back on the workspace of record `back` if they were on its page.
+    EndStarting {
+        slug: String,
+        back: Option<String>,
+    },
+    /// Feature `slug` being made is called `title` now.
+    StartingRenamed {
+        slug: String,
+        title: String,
+    },
+    /// Making feature `slug` failed: the user hears of it if its page
+    /// doesn't show.
+    StartFailed {
+        project: String,
+        slug: String,
+    },
+    /// Drop the toasts whose text starts with this.
+    DropToastsSaying(String),
     /// Save the feature: a desktop saves through the daemon.
     Save {
         project: String,
@@ -281,6 +308,8 @@ pub struct Engine {
     pub skills: crate::feature::skills::Settings,
     /// Which agent fix rounds suggest, from the config file's `[fixes]`.
     pub fixes: crate::config::FixesSettings,
+    /// Linear, if set up: issues are taken and given back there.
+    pub linear: Option<crate::config::Linear>,
     /// The features' AI work: what their agents were told and did.
     pub ai_work: crate::ai_work::Live,
     /// Other machines, and the dialog connecting one (see `machines`).
@@ -308,6 +337,7 @@ impl Engine {
             cli_agents: Vec::new(),
             skills: Default::default(),
             fixes: Default::default(),
+            linear: None,
             ai_work: crate::ai_work::Live::off(),
             machines: crate::machines::Machines::default(),
             herdr,
@@ -570,6 +600,11 @@ impl Engine {
         self.drop_toasts_doing(MenuAction::PlanFixes(p.clone(), s.clone()));
         self.drop_toasts_doing(MenuAction::MakeFindingFixes(p.clone(), s.clone()));
         self.drop_toasts_doing(MenuAction::WriteFinalPlan(p, s));
+    }
+
+    /// Drop the toasts whose text starts with `start`.
+    pub(crate) fn drop_toasts_saying(&mut self, start: &str) {
+        self.out.push(Effect::DropToastsSaying(start.to_owned()));
     }
 
     pub(crate) fn feature_diff_changed(&mut self, project: &str, slug: &str) {

@@ -79,31 +79,6 @@ impl Gerdr {
         }
     }
 
-    /// The proposals in `origin`'s file `path`, or `None`, said why.
-    pub(super) fn proposals_read(&mut self, origin: &Origin, path: &Path) -> Option<Vec<Proposal>> {
-        let text = match std::fs::read_to_string(path) {
-            Ok(text) => text,
-            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
-                self.show_warning(origin.none_yet().into());
-                return None;
-            }
-            Err(err) => {
-                tracing::warn!("reading {}: {err}", path.display());
-                self.show_error(format!("{UNREAD}: {err}"));
-                return None;
-            }
-        };
-        // Read now: an earlier failure to is stale.
-        self.drop_toasts(|t| t.text.starts_with(UNREAD));
-        match origin.read(&text) {
-            Ok(found) => Some(found),
-            Err(why) => {
-                self.show_warning(why);
-                None
-            }
-        }
-    }
-
     /// Approve `origin`'s proposals: filed for the team or made a feature,
     /// as the user picks, without a team made a feature; those left filed
     /// when some were before one failed.
@@ -111,7 +86,7 @@ impl Gerdr {
         let Some(of) = self.proposals_of(&origin) else {
             return self.show_warning(origin.gone().into());
         };
-        let Some(found) = self.proposals_read(&origin, &of.path) else {
+        let Some(found) = self.engine.proposals_read(&origin, &of.path) else {
             return;
         };
         let open = of.filing.open(found).len();
@@ -145,7 +120,7 @@ impl Gerdr {
     /// Make `origin`'s proposals a feature, each kind its own way.
     fn make_feature(&mut self, origin: &Origin) {
         match origin {
-            Origin::Retro { project, slug, .. } => self.retro_feature(project, slug),
+            Origin::Retro { project, slug, .. } => self.engine.retro_feature(project, slug),
             Origin::Run { id, .. } => self.run_feature(*id),
         }
     }
@@ -156,7 +131,7 @@ impl Gerdr {
         let Some(of) = self.proposals_of(&origin) else {
             return self.show_warning(origin.gone().into());
         };
-        let Some(found) = self.proposals_read(&origin, &of.path) else {
+        let Some(found) = self.engine.proposals_read(&origin, &of.path) else {
             return;
         };
         if of
@@ -265,7 +240,7 @@ impl Gerdr {
         self.doc_done(project, slug, *file);
         match (origin, of.run) {
             (Origin::Retro { project, slug, .. }, _) => {
-                self.start_retro(&project, &slug, Some(of.sent))
+                self.engine.start_retro(&project, &slug, Some(of.sent))
             }
             (Origin::Run { .. }, Some(run)) => self.start_run_agent(run, Some(of.sent)),
             (Origin::Run { .. }, None) => {}
@@ -342,4 +317,31 @@ fn file_on_tracker(
         umbrella,
         |title, body, labels, mine| conn.file(title, body, labels, mine),
     )
+}
+
+impl crate::flow::engine::Engine {
+    /// The proposals in `origin`'s file `path`, or `None`, said why.
+    pub(super) fn proposals_read(&mut self, origin: &Origin, path: &Path) -> Option<Vec<Proposal>> {
+        let text = match std::fs::read_to_string(path) {
+            Ok(text) => text,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                self.show_warning(origin.none_yet().into());
+                return None;
+            }
+            Err(err) => {
+                tracing::warn!("reading {}: {err}", path.display());
+                self.show_error(format!("{UNREAD}: {err}"));
+                return None;
+            }
+        };
+        // Read now: an earlier failure to is stale.
+        self.drop_toasts_saying(UNREAD);
+        match origin.read(&text) {
+            Ok(found) => Some(found),
+            Err(why) => {
+                self.show_warning(why);
+                None
+            }
+        }
+    }
 }

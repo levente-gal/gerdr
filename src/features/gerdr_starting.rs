@@ -11,37 +11,18 @@ use super::*;
 use crate::ui::toast::Level;
 
 impl Gerdr {
-    /// Feature `slug` of `project`, being made, if it is.
-    pub(crate) fn starting(&self, project: &str, slug: &str) -> Option<&Starting> {
-        (self.engine.jobs.starting).get(&(project.to_owned(), slug.to_owned()))
-    }
-
-    fn starting_mut(&mut self, project: &str, slug: &str) -> Option<&mut Starting> {
-        (self.engine.jobs.starting).get_mut(&(project.to_owned(), slug.to_owned()))
-    }
-
     /// The workspace of feature `slug` being made, if it is open.
     pub(crate) fn starting_workspace(&self, slug: &str) -> Option<usize> {
         (self.workspaces.iter()).position(|ws| ws.starting.as_deref() == Some(slug))
     }
 
-    /// Begin a start of feature `slug` of `project` named `title`, its first
-    /// step `steps`' first: its workspace opens on its Starting page, shown
-    /// when `focus`, else behind what shows.
-    pub(crate) fn begin_starting(
-        &mut self,
-        project: &str,
-        slug: &str,
-        title: &str,
-        steps: &[Step],
-        then: Then,
-        focus: bool,
-    ) {
-        let now = Instant::now();
-        let mut starting = Starting::new(title.to_owned(), steps, then, now);
-        starting.back = (self.workspaces.get(self.active_workspace)).map(|ws| ws.record.clone());
-        let key = (project.to_owned(), slug.to_owned());
-        self.engine.jobs.starting.insert(key, starting);
+    /// Feature `slug`'s start began (`Effect::OpenStarting`): it goes back
+    /// to the workspace shown now when it ends, and its own opens.
+    pub(crate) fn open_starting(&mut self, project: &str, slug: &str, title: &str, focus: bool) {
+        let back = (self.workspaces.get(self.active_workspace)).map(|ws| ws.record.clone());
+        if let Some(s) = self.engine.starting_mut(project, slug) {
+            s.back = back;
+        }
         self.open_starting_workspace(project, slug, title, focus);
     }
 
@@ -78,30 +59,6 @@ impl Gerdr {
         self.sync_feature_panel();
     }
 
-    /// Run `work` making feature `busy.slug`'s worktrees, its Starting page
-    /// following it: begun now unless an issue's start began it already.
-    pub(crate) fn start_making(
-        &mut self,
-        busy: Busy,
-        title: &str,
-        then: Then,
-        focus: bool,
-        work: Work,
-    ) {
-        let (project, slug) = (busy.project.clone(), busy.slug.clone());
-        match self.starting_mut(&project, &slug) {
-            Some(s) => {
-                s.then = then;
-                s.title = title.to_owned();
-            }
-            None => self.begin_starting(&project, &slug, title, &[Step::Worktrees], then, focus),
-        }
-        if let Some(s) = self.starting_mut(&project, &slug) {
-            s.work = Some(work.clone());
-        }
-        self.engine.feature_work(Some(busy), move |_| work());
-    }
-
     /// Feature `old`'s start, begun before its slug was known (an issue's,
     /// before its dialog), goes on as feature `new`.
     pub(crate) fn rekey_starting(&mut self, project: &str, old: &str, new: &str, title: &str) {
@@ -122,102 +79,6 @@ impl Gerdr {
         self.sync_feature_panel();
     }
 
-    /// Git waits for `what` for a start, or goes on ("").
-    pub(crate) fn starting_waits(&mut self, project: &str, slug: &str, what: String) {
-        if let Some(s) = self.starting_mut(project, slug) {
-            s.wait(what, Instant::now());
-        }
-    }
-
-    /// A start begins the worktree of repository `repo`.
-    pub(crate) fn starting_repo(&mut self, project: &str, slug: &str, repo: &str) {
-        if let Some(s) = self.starting_mut(project, slug) {
-            s.repo(repo, Instant::now());
-        }
-    }
-
-    /// A start's issue was read and taken, or not: its page says so, and on
-    /// with the dialog. Whether it goes on.
-    pub(crate) fn starting_read(
-        &mut self,
-        project: &str,
-        slug: &str,
-        title: &str,
-        claimed: Option<Claimed>,
-        failed: Option<String>,
-    ) -> bool {
-        let Some(s) = self.starting_mut(project, slug) else {
-            // Discarded meanwhile: what was taken goes back.
-            if let Some(c) = claimed {
-                self.give_issue_back(c);
-            }
-            return false;
-        };
-        s.claimed = claimed;
-        if let Some(why) = failed {
-            match s.stopping {
-                true => self.end_starting(project, slug),
-                false => s.fail(why),
-            }
-            return false;
-        }
-        s.title = title.to_owned();
-        s.end(Step::ReadIssue, Instant::now());
-        if s.stopping {
-            self.end_starting(project, slug);
-            return false;
-        }
-        if let Some(w) = self.starting_workspace(slug) {
-            self.workspaces[w].name = title.to_owned();
-        }
-        true
-    }
-
-    /// A start's worktrees were made, or not: what follows, once they were
-    /// and it goes on. On a failure its page says why; stopped, all made
-    /// goes and so does the page.
-    pub(crate) fn starting_created(
-        &mut self,
-        project: &str,
-        slug: &str,
-        result: &layout::Spanning,
-    ) -> Option<Then> {
-        let s = self.starting_mut(project, slug)?;
-        if s.stopping {
-            if let Ok((home, links)) = result {
-                let (slug, home, links) = (slug.to_owned(), home.clone(), links.clone());
-                // Off the thread: git takes the worktrees down.
-                self.engine.feature_work(None, move |_| {
-                    layout::undo_created(&slug, &home);
-                    for (_, made) in &links {
-                        layout::undo_created(&slug, made);
-                    }
-                    Done::Undone
-                });
-            }
-            self.end_starting(project, slug);
-            return None;
-        }
-        if let Err(why) = result {
-            tracing::warn!("creating feature {project}/{slug}: {why}");
-            s.fail(why.clone());
-            // Behind, the user hears of it.
-            if !self.starting_shown(slug) {
-                let title = self.starting(project, slug).map(|s| s.title.clone());
-                let text = format!(
-                    "Couldn't create \u{201c}{}\u{201d}",
-                    title.unwrap_or_default()
-                );
-                let go = MenuAction::OpenStarting(project.to_owned(), slug.to_owned());
-                self.toast_with(text, Level::Error, Some(("Show".into(), go)));
-            }
-            return None;
-        }
-        s.made(Instant::now());
-        let s = (self.engine.jobs.starting).remove(&(project.to_owned(), slug.to_owned()))?;
-        Some(s.then)
-    }
-
     /// Show feature `slug`'s Starting page, or the feature once made.
     pub(crate) fn show_starting(&mut self, project: &str, slug: &str) {
         if self.feature(project, slug).is_some() {
@@ -225,7 +86,7 @@ impl Gerdr {
         }
         let Some(w) = self
             .starting_workspace(slug)
-            .filter(|_| self.starting(project, slug).is_some())
+            .filter(|_| self.engine.starting(project, slug).is_some())
         else {
             return self.show_warning("That feature is gone".into());
         };
@@ -270,53 +131,37 @@ impl Gerdr {
         shown
     }
 
-    /// Feature `slug`'s start ends, nothing made kept: its page and
-    /// workspace go, an issue taken goes back, and the user is back where
-    /// they started it from if they were on it.
-    fn end_starting(&mut self, project: &str, slug: &str) {
-        let key = (project.to_owned(), slug.to_owned());
-        let Some(s) = self.engine.jobs.starting.remove(&key) else {
-            return;
-        };
-        if let Some(c) = s.claimed {
-            self.give_issue_back(c);
-        }
+    /// Feature `slug`'s start ended (`Effect::EndStarting`): its workspace
+    /// goes, and the user is back on `back`'s if they were on its page.
+    pub(crate) fn starting_ended(&mut self, slug: &str, back: Option<&str>) {
         let shown = self.starting_shown(slug);
         if let Some(w) = self.starting_workspace(slug) {
             self.close_workspace_now(w);
         }
-        let back =
-            (s.back.as_ref()).and_then(|r| self.workspaces.iter().position(|ws| &ws.record == r));
+        let back = back.and_then(|r| self.workspaces.iter().position(|ws| ws.record == r));
         if shown && let Some(w) = back {
             self.switch_workspace(w);
         }
-        let ended = match s.failed {
-            Some(_) => "Discarded",
-            None => "Stopped making",
-        };
-        self.show_success(format!("{ended} \u{201c}{}\u{201d}", s.title));
     }
 
-    /// Give back issue `c` taken for a start, off the thread.
-    fn give_issue_back(&mut self, c: Claimed) {
-        let linear = self.inbox.linear.clone();
-        self.engine.feature_work(None, move |_| Done::GivenBack {
-            result: super::from_issue::give_back(&c, linear.as_ref()),
-            key: c.issue.key.clone(),
-        });
-    }
-
-    /// An issue taken for a start went back, or not: then it stays taken.
-    pub(crate) fn given_back(&mut self, key: &str, result: Result<(), String>) {
-        if let Err(why) = result {
-            tracing::warn!("giving {key} back: {why}");
-            self.show_error(format!("Couldn't give {key} back, it stays yours: {why}"));
+    /// Making feature `slug` failed (`Effect::StartFailed`): behind, the
+    /// user hears of it.
+    pub(crate) fn start_failed(&mut self, project: &str, slug: &str) {
+        if self.starting_shown(slug) {
+            return;
         }
+        let title = self.engine.starting(project, slug).map(|s| s.title.clone());
+        let text = format!(
+            "Couldn't create \u{201c}{}\u{201d}",
+            title.unwrap_or_default()
+        );
+        let go = MenuAction::OpenStarting(project.to_owned(), slug.to_owned());
+        self.toast_with(text, Level::Error, Some(("Show".into(), go)));
     }
 
     /// Do `act` on feature `slug`'s start: Stop and Discard ask first.
     pub(crate) fn starting_act(&mut self, project: &str, slug: &str, act: Act) {
-        let Some(s) = self.starting(project, slug) else {
+        let Some(s) = self.engine.starting(project, slug) else {
             return;
         };
         let title = s.title.clone();
@@ -326,7 +171,7 @@ impl Gerdr {
             slug: slug.to_owned(),
         };
         match act {
-            Act::Retry => self.retry_starting(project, slug),
+            Act::Retry => self.engine.retry_starting(project, slug),
             Act::Stop => self.ask(
                 format!("Stop making \u{201c}{title}\u{201d}?"),
                 "What was made of it so far is taken down again.".into(),
@@ -345,19 +190,294 @@ impl Gerdr {
         }
     }
 
-    /// Stop or discard feature `slug`'s start, as asked: what runs ends
-    /// first, at the end of its step.
-    pub(crate) fn stop_starting(&mut self, project: &str, slug: &str) {
-        let busy = (self.engine.jobs.busy.iter())
-            .any(|b| b.project == project && b.slug == slug && b.job == Job::Create);
-        let Some(s) = self.starting_mut(project, slug) else {
+    /// What the feature tab shows for feature `slug` being made.
+    pub(crate) fn starting_view(
+        &self,
+        project: &str,
+        slug: &str,
+    ) -> Option<chrome::FeatureTabView> {
+        Some(self.engine.starting(project, slug)?.view(Instant::now()))
+    }
+
+    /// The Starting page shown, if the feature tab shows one: its project
+    /// and slug.
+    fn starting_on_tab(&self) -> Option<(String, String)> {
+        let panel = self.ui.overlays.feature_tab.panel.as_ref()?;
+        self.engine.starting(&panel.project, &panel.slug)?;
+        Some((panel.project.clone(), panel.slug.clone()))
+    }
+
+    /// A key on a Starting page: Enter retries, Ctrl+Shift+Q stops or
+    /// discards. Whether it was the page's; Esc does nothing there.
+    pub(crate) fn starting_key(
+        &mut self,
+        mods: &smithay::input::keyboard::ModifiersState,
+        sym: smithay::input::keyboard::Keysym,
+    ) -> Option<Option<(String, String, Act)>> {
+        use smithay::input::keyboard::Keysym;
+        let (project, slug) = self.starting_on_tab()?;
+        let s = self.engine.starting(&project, &slug)?;
+        let plain = !mods.ctrl && !mods.alt && !mods.shift && !mods.logo;
+        let stop = mods.ctrl && mods.shift && !mods.alt && matches!(sym, Keysym::q | Keysym::Q);
+        let act = match sym {
+            Keysym::Return | Keysym::KP_Enter if plain => s.act_of(true),
+            _ if stop => s.act_of(false),
+            _ => None,
+        };
+        Some(act.map(|a| (project, slug, a)))
+    }
+
+    /// A press on a Starting page's button. Whether it was on one.
+    pub(crate) fn starting_press(&mut self, pos: Point<f64, Logical>) -> bool {
+        let Some((project, slug)) = self.starting_on_tab() else {
+            return false;
+        };
+        let hit = self.feature_tab_drawn().and_then(|(view, layout)| {
+            let (pos, view) = (pos.to_i32_round(), &view);
+            layout.hit(view, pos)
+        });
+        if let Some(chrome::FeatureTabHit::PageButton(i)) = hit
+            && let Some(act) = self
+                .engine
+                .starting(&project, &slug)
+                .and_then(|s| s.acts().get(i).copied())
+        {
+            self.starting_act(&project, &slug, act);
+        }
+        true
+    }
+}
+
+/// The work making feature `slug`'s worktrees from `root`, as the dialog
+/// sends it: run again as it is by Retry.
+pub(crate) fn dialog_work(
+    project: String,
+    title: String,
+    slug: String,
+    root: layout::Root,
+    touched: Vec<String>,
+    links: Vec<layout::LinkSpec>,
+) -> Work {
+    Arc::new(move || Done::Created {
+        project: project.clone(),
+        title: title.clone(),
+        slug: slug.clone(),
+        root: root.clone(),
+        result: layout::create_spanning(&root, &slug, &touched, &links),
+    })
+}
+
+impl crate::flow::engine::Engine {
+    /// Feature `slug` of `project`, being made, if it is.
+    pub(crate) fn starting(&self, project: &str, slug: &str) -> Option<&Starting> {
+        (self.jobs.starting).get(&(project.to_owned(), slug.to_owned()))
+    }
+
+    fn starting_mut(&mut self, project: &str, slug: &str) -> Option<&mut Starting> {
+        (self.jobs.starting).get_mut(&(project.to_owned(), slug.to_owned()))
+    }
+
+    /// Begin a start of feature `slug` of `project` named `title`, its first
+    /// step `steps`' first: its workspace opens on its Starting page, shown
+    /// when `focus`, else behind what shows.
+    pub(crate) fn begin_starting(
+        &mut self,
+        project: &str,
+        slug: &str,
+        title: &str,
+        steps: &[Step],
+        then: Then,
+        focus: bool,
+    ) {
+        let starting = Starting::new(title.to_owned(), steps, then, Instant::now());
+        let key = (project.to_owned(), slug.to_owned());
+        self.jobs.starting.insert(key, starting);
+        self.out.push(crate::flow::engine::Effect::OpenStarting {
+            project: project.to_owned(),
+            slug: slug.to_owned(),
+            title: title.to_owned(),
+            focus,
+        });
+    }
+
+    /// Feature `slug`'s start ends, nothing made kept: its page and
+    /// workspace go, an issue taken goes back, and the user is back where
+    /// they started it from if they were on it.
+    fn end_starting(&mut self, project: &str, slug: &str) {
+        let key = (project.to_owned(), slug.to_owned());
+        let Some(s) = self.jobs.starting.remove(&key) else {
             return;
         };
-        if busy && s.failed.is_none() {
-            s.stopping = true;
-            return;
+        if let Some(c) = s.claimed {
+            self.give_issue_back(c);
         }
-        self.end_starting(project, slug);
+        self.out.push(crate::flow::engine::Effect::EndStarting {
+            slug: slug.to_owned(),
+            back: s.back.clone(),
+        });
+        let ended = match s.failed {
+            Some(_) => "Discarded",
+            None => "Stopped making",
+        };
+        self.show_success(format!("{ended} \u{201c}{}\u{201d}", s.title));
+    }
+
+    /// Git waits for `what` for a start, or goes on ("").
+    pub(crate) fn starting_waits(&mut self, project: &str, slug: &str, what: String) {
+        if let Some(s) = self.starting_mut(project, slug) {
+            s.wait(what, Instant::now());
+        }
+    }
+
+    /// A start begins the worktree of repository `repo`.
+    pub(crate) fn starting_repo(&mut self, project: &str, slug: &str, repo: &str) {
+        if let Some(s) = self.starting_mut(project, slug) {
+            s.repo(repo, Instant::now());
+        }
+    }
+
+    /// Give back issue `c` taken for a start, off the thread.
+    fn give_issue_back(&mut self, c: Claimed) {
+        let linear = self.linear.clone();
+        self.feature_work(None, move |_| Done::GivenBack {
+            result: super::from_issue::give_back(&c, linear.as_ref()),
+            key: c.issue.key.clone(),
+        });
+    }
+
+    /// An issue taken for a start went back, or not: then it stays taken.
+    pub(crate) fn given_back(&mut self, key: &str, result: Result<(), String>) {
+        if let Err(why) = result {
+            tracing::warn!("giving {key} back: {why}");
+            self.show_error(format!("Couldn't give {key} back, it stays yours: {why}"));
+        }
+    }
+
+    /// Read and take `issue` off the thread for feature `slug`'s start.
+    fn read_issue_for(&mut self, project: &str, slug: &str, issue: crate::inbox::issues::Issue) {
+        let Some(home) = self.starting(project, slug).and_then(|s| s.from.clone()) else {
+            return;
+        };
+        let linear = self.linear.clone();
+        let busy = Busy {
+            project: project.to_owned(),
+            slug: slug.to_owned(),
+            job: Job::Create,
+            repo: None,
+            what: format!("Reading {}", issue.key),
+        };
+        let (project, slug) = (project.to_owned(), slug.to_owned());
+        self.feature_work(Some(busy), move |_| {
+            let result = super::from_issue::take(&home, &issue, linear.as_ref());
+            Done::IssueTaken {
+                project,
+                slug,
+                from: Some(home),
+                issue: Box::new(issue),
+                result,
+            }
+        });
+    }
+
+    /// Run `work` making feature `busy.slug`'s worktrees, its Starting page
+    /// following it: begun now unless an issue's start began it already.
+    pub(crate) fn start_making(
+        &mut self,
+        busy: Busy,
+        title: &str,
+        then: Then,
+        focus: bool,
+        work: Work,
+    ) {
+        let (project, slug) = (busy.project.clone(), busy.slug.clone());
+        match self.starting_mut(&project, &slug) {
+            Some(s) => {
+                s.then = then;
+                s.title = title.to_owned();
+            }
+            None => self.begin_starting(&project, &slug, title, &[Step::Worktrees], then, focus),
+        }
+        if let Some(s) = self.starting_mut(&project, &slug) {
+            s.work = Some(work.clone());
+        }
+        self.feature_work(Some(busy), move |_| work());
+    }
+
+    /// A start's issue was read and taken, or not: its page says so, and on
+    /// with the dialog. Whether it goes on.
+    pub(crate) fn starting_read(
+        &mut self,
+        project: &str,
+        slug: &str,
+        title: &str,
+        claimed: Option<Claimed>,
+        failed: Option<String>,
+    ) -> bool {
+        let Some(s) = self.starting_mut(project, slug) else {
+            // Discarded meanwhile: what was taken goes back.
+            if let Some(c) = claimed {
+                self.give_issue_back(c);
+            }
+            return false;
+        };
+        s.claimed = claimed;
+        if let Some(why) = failed {
+            match s.stopping {
+                true => self.end_starting(project, slug),
+                false => s.fail(why),
+            }
+            return false;
+        }
+        s.title = title.to_owned();
+        s.end(Step::ReadIssue, Instant::now());
+        if s.stopping {
+            self.end_starting(project, slug);
+            return false;
+        }
+        self.out.push(crate::flow::engine::Effect::StartingRenamed {
+            slug: slug.to_owned(),
+            title: title.to_owned(),
+        });
+        true
+    }
+
+    /// A start's worktrees were made, or not: what follows, once they were
+    /// and it goes on. On a failure its page says why; stopped, all made
+    /// goes and so does the page.
+    pub(crate) fn starting_created(
+        &mut self,
+        project: &str,
+        slug: &str,
+        result: &layout::Spanning,
+    ) -> Option<Then> {
+        let s = self.starting_mut(project, slug)?;
+        if s.stopping {
+            if let Ok((home, links)) = result {
+                let (slug, home, links) = (slug.to_owned(), home.clone(), links.clone());
+                // Off the thread: git takes the worktrees down.
+                self.feature_work(None, move |_| {
+                    layout::undo_created(&slug, &home);
+                    for (_, made) in &links {
+                        layout::undo_created(&slug, made);
+                    }
+                    Done::Undone
+                });
+            }
+            self.end_starting(project, slug);
+            return None;
+        }
+        if let Err(why) = result {
+            tracing::warn!("creating feature {project}/{slug}: {why}");
+            s.fail(why.clone());
+            self.out.push(crate::flow::engine::Effect::StartFailed {
+                project: project.to_owned(),
+                slug: slug.to_owned(),
+            });
+            return None;
+        }
+        s.made(Instant::now());
+        let s = (self.jobs.starting).remove(&(project.to_owned(), slug.to_owned()))?;
+        Some(s.then)
     }
 
     /// Run feature `slug`'s start again from its failed step.
@@ -381,63 +501,22 @@ impl Gerdr {
             repo: None,
             what: format!("Creating \u{201c}{title}\u{201d}"),
         };
-        self.engine.feature_work(Some(busy), move |_| work());
+        self.feature_work(Some(busy), move |_| work());
     }
 
-    /// What the feature tab shows for feature `slug` being made.
-    pub(crate) fn starting_view(
-        &self,
-        project: &str,
-        slug: &str,
-    ) -> Option<chrome::FeatureTabView> {
-        Some(self.starting(project, slug)?.view(Instant::now()))
-    }
-
-    /// The Starting page shown, if the feature tab shows one: its project
-    /// and slug.
-    fn starting_on_tab(&self) -> Option<(String, String)> {
-        let panel = self.ui.overlays.feature_tab.panel.as_ref()?;
-        self.starting(&panel.project, &panel.slug)?;
-        Some((panel.project.clone(), panel.slug.clone()))
-    }
-
-    /// A key on a Starting page: Enter retries, Ctrl+Shift+Q stops or
-    /// discards. Whether it was the page's; Esc does nothing there.
-    pub(crate) fn starting_key(
-        &mut self,
-        mods: &smithay::input::keyboard::ModifiersState,
-        sym: smithay::input::keyboard::Keysym,
-    ) -> Option<Option<(String, String, Act)>> {
-        use smithay::input::keyboard::Keysym;
-        let (project, slug) = self.starting_on_tab()?;
-        let s = self.starting(&project, &slug)?;
-        let plain = !mods.ctrl && !mods.alt && !mods.shift && !mods.logo;
-        let stop = mods.ctrl && mods.shift && !mods.alt && matches!(sym, Keysym::q | Keysym::Q);
-        let act = match sym {
-            Keysym::Return | Keysym::KP_Enter if plain => s.act_of(true),
-            _ if stop => s.act_of(false),
-            _ => None,
+    /// Stop or discard feature `slug`'s start, as asked: what runs ends
+    /// first, at the end of its step.
+    pub(crate) fn stop_starting(&mut self, project: &str, slug: &str) {
+        let busy = (self.jobs.busy.iter())
+            .any(|b| b.project == project && b.slug == slug && b.job == Job::Create);
+        let Some(s) = self.starting_mut(project, slug) else {
+            return;
         };
-        Some(act.map(|a| (project, slug, a)))
-    }
-
-    /// A press on a Starting page's button. Whether it was on one.
-    pub(crate) fn starting_press(&mut self, pos: Point<f64, Logical>) -> bool {
-        let Some((project, slug)) = self.starting_on_tab() else {
-            return false;
-        };
-        let hit = self.feature_tab_drawn().and_then(|(view, layout)| {
-            let (pos, view) = (pos.to_i32_round(), &view);
-            layout.hit(view, pos)
-        });
-        if let Some(chrome::FeatureTabHit::PageButton(i)) = hit
-            && let Some(act) = self
-                .starting(&project, &slug)
-                .and_then(|s| s.acts().get(i).copied())
-        {
-            self.starting_act(&project, &slug, act);
+        if busy && s.failed.is_none() {
+            s.stopping = true;
+            return;
         }
-        true
+        self.end_starting(project, slug);
     }
 
     /// An issue's start: its page opens at once on its key, and the issue
@@ -457,49 +536,4 @@ impl Gerdr {
         }
         self.read_issue_for(&project, &slug, issue);
     }
-
-    /// Read and take `issue` off the thread for feature `slug`'s start.
-    fn read_issue_for(&mut self, project: &str, slug: &str, issue: crate::inbox::issues::Issue) {
-        let Some(home) = self.starting(project, slug).and_then(|s| s.from.clone()) else {
-            return;
-        };
-        let linear = self.inbox.linear.clone();
-        let busy = Busy {
-            project: project.to_owned(),
-            slug: slug.to_owned(),
-            job: Job::Create,
-            repo: None,
-            what: format!("Reading {}", issue.key),
-        };
-        let (project, slug) = (project.to_owned(), slug.to_owned());
-        self.engine.feature_work(Some(busy), move |_| {
-            let result = super::from_issue::take(&home, &issue, linear.as_ref());
-            Done::IssueTaken {
-                project,
-                slug,
-                from: Some(home),
-                issue: Box::new(issue),
-                result,
-            }
-        });
-    }
-}
-
-/// The work making feature `slug`'s worktrees from `root`, as the dialog
-/// sends it: run again as it is by Retry.
-pub(crate) fn dialog_work(
-    project: String,
-    title: String,
-    slug: String,
-    root: layout::Root,
-    touched: Vec<String>,
-    links: Vec<layout::LinkSpec>,
-) -> Work {
-    Arc::new(move || Done::Created {
-        project: project.clone(),
-        title: title.clone(),
-        slug: slug.clone(),
-        root: root.clone(),
-        result: layout::create_spanning(&root, &slug, &touched, &links),
-    })
 }
