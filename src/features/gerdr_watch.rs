@@ -789,7 +789,7 @@ impl crate::flow::engine::Engine {
 
     /// Mark the current stage of feature `slug` done by `by` ("you",
     /// "gerdr"), on the code whose patch-id is `patch`, and say so.
-    pub(super) fn tick_feature(
+    pub(crate) fn tick_feature(
         &mut self,
         project: &str,
         slug: &str,

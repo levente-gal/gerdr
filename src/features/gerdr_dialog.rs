@@ -616,8 +616,12 @@ impl Gerdr {
                 Some(("Go".into(), go)),
             );
         }
-        self.engine.start_setup(&project, &slug);
-        self.engine.refresh_feature_graphs(&project, &slug, true);
+        self.flow_act::<bool>(&project, &slug, crate::flow::Act::StartSetup { only: None });
+        self.flow_act::<()>(
+            &project,
+            &slug,
+            crate::flow::Act::RefreshGraphs { only_missing: true },
+        );
     }
 
     /// Bring `adds` into the folders of open feature `slug` off the thread, shown in the tasks panel meanwhile. A setup or check
@@ -707,7 +711,11 @@ impl Gerdr {
         self.show_success(linked_text(&title, names, &root, &ignores));
         self.engine.probe_feature(project, slug);
         self.rebuild_feature_graphs(project, slug);
-        self.engine.start_setup_of(project, slug, Some(keys));
+        self.flow_act::<bool>(
+            project,
+            slug,
+            crate::flow::Act::StartSetup { only: Some(keys) },
+        );
     }
 
     /// A left click while the new feature dialog is open.

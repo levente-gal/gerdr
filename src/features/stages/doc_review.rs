@@ -1162,7 +1162,7 @@ impl Gerdr {
         // The plan is approved already: what its suggestions come to is the
         // final plan.
         if doc.file == DocFile::Suggestions {
-            return self.engine.write_final_plan(&doc.project, &doc.slug);
+            return self.flow_act::<()>(&doc.project, &doc.slug, crate::flow::Act::WriteFinalPlan);
         }
         // A plan of conflicts approved: resolved as planned.
         if let DocFile::ConflictPlan(_) = doc.file {
@@ -1239,7 +1239,7 @@ impl Gerdr {
     /// review comments deleted and its review closed if open. A refused
     /// approval keeps both.
     pub(crate) fn approve_doc_now(&mut self, project: &str, slug: &str, stage: Stage) {
-        if self.engine.approve_stage(project, slug, stage) {
+        if self.flow_act::<bool>(project, slug, crate::flow::Act::Approve { stage }) {
             self.doc_done(project, slug, DocFile::Stage(stage));
         }
     }
@@ -1251,7 +1251,7 @@ impl Gerdr {
         if let Some(why) = self.fixes_refusal(project, slug) {
             return self.show_warning(why);
         }
-        if self.engine.make_fixes(project, slug) {
+        if self.flow_act::<bool>(project, slug, crate::flow::Act::MakeFixes) {
             self.doc_done(project, slug, DocFile::FixPlan);
             self.close_done_doc_tabs(project, slug, |file| file == DocFile::FixPlan);
             self.show_build_agent(project, slug);
@@ -1322,11 +1322,17 @@ impl Gerdr {
             return;
         }
         if file == DocFile::FixPlan {
-            return self.engine.fix_plan_send_back(project, slug, comments);
+            return self.flow_act::<()>(
+                project,
+                slug,
+                crate::flow::Act::FixPlanSendBack {
+                    comments: (comments).into(),
+                },
+            );
         }
         // The suggestions' notes go back to their reviewer.
         if file == DocFile::Suggestions {
-            return self.engine.ask_reviewer(project, slug);
+            return self.flow_act::<()>(project, slug, crate::flow::Act::AskReviewer);
         }
         if let DocFile::ConflictPlan(_) = file {
             return self.send_back_conflict_plan(project, slug, file, comments);
@@ -1338,8 +1344,14 @@ impl Gerdr {
         if waiting {
             self.doc_done(project, slug, file);
         }
-        self.engine
-            .send_back_stage(project, slug, file.stage(), comments);
+        self.flow_act::<()>(
+            project,
+            slug,
+            crate::flow::Act::SendBack {
+                stage: file.stage(),
+                comments: (comments).into(),
+            },
+        );
         let stage = file.stage();
         if let Some(f) = self.feature_mut(project, slug)
             && let Some(draft) = crate::feature::drafts::latest(&mut f.drafts, stage)

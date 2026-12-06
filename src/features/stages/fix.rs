@@ -34,7 +34,8 @@ use crate::{
 
 /// A fix round the user started, as their press started it: it starts so
 /// again once they picked its agent (`Gerdr::ask_fix_agent`).
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum FixStart {
     /// AI review's findings (`findings_go`).
     Findings { unplanned: bool },
@@ -56,9 +57,11 @@ impl Gerdr {
         match start {
             FixStart::Findings { unplanned } => {
                 self.feature_save_review();
-                self.engine.findings_go(project, slug, unplanned);
+                self.flow_act::<()>(project, slug, crate::flow::Act::FindingsGo { unplanned });
             }
-            FixStart::Verify { unplanned } => self.engine.verify_fixes_go(project, slug, unplanned),
+            FixStart::Verify { unplanned } => {
+                self.flow_act::<()>(project, slug, crate::flow::Act::VerifyFixesGo { unplanned })
+            }
             FixStart::ManualTest { unplanned } => {
                 self.send_manual_fixes(project, slug, unplanned);
             }
@@ -78,7 +81,7 @@ impl Gerdr {
         fresh: bool,
         again: FixStart,
     ) {
-        self.engine.set_fresh_fixes(project, slug, fresh);
+        self.flow_act::<()>(project, slug, crate::flow::Act::FreshFixes { fresh });
         self.engine.jobs.build.fix_agent_picked = true;
         self.start_fixes(project, slug, again);
         self.engine.jobs.build.fix_agent_picked = false;
@@ -89,7 +92,7 @@ impl Gerdr {
     /// ticks each again. The user asks for it by its name, with nothing new
     /// to send from where the feature is.
     pub(crate) fn resend_fixes(&mut self, project: &str, slug: &str) {
-        if self.engine.fixes_go(project, slug, Go::Again) {
+        if self.flow_act::<bool>(project, slug, crate::flow::Act::FixesGo { go: Go::Again }) {
             self.show_build_agent(project, slug);
         }
     }
@@ -148,8 +151,9 @@ fn write_items(data: &Path, n: u32, items: &[String]) -> Result<(), String> {
 }
 
 /// How the fixes of a round go to the Build agent (`Gerdr::fixes_go`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Go {
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Go {
     /// Its plan approved.
     Approved,
     /// The plan gerdr wrote, with nothing to approve.
@@ -1548,7 +1552,7 @@ impl crate::flow::engine::Engine {
         self.verify_fixes_go(project, slug, true);
     }
 
-    fn verify_fixes_go(&mut self, project: &str, slug: &str, unplanned: bool) {
+    pub(crate) fn verify_fixes_go(&mut self, project: &str, slug: &str, unplanned: bool) {
         let Some(feature) = self.feature(project, slug) else {
             return;
         };

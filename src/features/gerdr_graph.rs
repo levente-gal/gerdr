@@ -61,7 +61,13 @@ impl Gerdr {
             self.engine.jobs.graphs_again.insert(key);
             return;
         }
-        self.engine.refresh_feature_graphs(project, slug, false);
+        self.flow_act::<()>(
+            project,
+            slug,
+            crate::flow::Act::RefreshGraphs {
+                only_missing: false,
+            },
+        );
     }
 
     /// The code graph build of feature `slug` running now, to stop.

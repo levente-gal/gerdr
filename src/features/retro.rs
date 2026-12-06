@@ -209,7 +209,7 @@ impl Gerdr {
             slug: slug.to_owned(),
         };
         if !self.ask_skills(&wanted, "retro", without) {
-            self.engine.start_retro(project, slug, None);
+            self.flow_act::<()>(project, slug, crate::flow::Act::StartRetro { sent: None });
         }
     }
 }

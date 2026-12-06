@@ -290,7 +290,11 @@ impl Gerdr {
             .map(|d| d.pull.repo.clone())
             .collect();
         if !ours.is_empty() {
-            self.engine.start_setup_of(project, slug, Some(ours));
+            self.flow_act::<bool>(
+                project,
+                slug,
+                crate::flow::Act::StartSetup { only: Some(ours) },
+            );
         }
         if !drops.is_empty() {
             self.check_remove_repos(project.to_owned(), slug.to_owned(), drops, false);
@@ -332,10 +336,14 @@ impl Gerdr {
             ),
             false => {
                 self.show_success(text);
-                self.engine.start_setup(&project, &slug);
+                self.flow_act::<bool>(&project, &slug, crate::flow::Act::StartSetup { only: None });
             }
         }
-        self.engine.refresh_feature_graphs(&project, &slug, true);
+        self.flow_act::<()>(
+            &project,
+            &slug,
+            crate::flow::Act::RefreshGraphs { only_missing: true },
+        );
     }
 }
 

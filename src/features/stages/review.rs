@@ -271,8 +271,27 @@ impl Gerdr {
             Decision::Dismiss(_) => "dismissed",
             Decision::Reopen => "reopened",
         };
-        self.engine
-            .after_decision(project, slug, format!("Finding {id} {word}"), undo);
+        self.decided(project, slug, format!("Finding {id} {word}"), undo);
+    }
+
+    /// After a decision on a finding of feature `slug`, `done` saying which:
+    /// with `undo`, its toast is this desktop's, and the review reads on
+    /// once no finding is left open; without, the flow's `after_decision`.
+    fn decided(&mut self, project: &str, slug: &str, done: String, undo: Option<MenuAction>) {
+        let Some(undo) = undo else {
+            return self.flow_act(project, slug, crate::flow::Act::AfterDecision { done });
+        };
+        let Some(review) = self.feature(project, slug).and_then(|f| f.review.as_ref()) else {
+            return;
+        };
+        let open = review.open();
+        self.toast_with(done, Level::Success, Some(("Undo".to_owned(), undo)));
+        if open == 0 {
+            let act = crate::flow::Act::ReadAndTick {
+                stage: Stage::AiReview,
+            };
+            self.flow_act::<()>(project, slug, act);
+        }
     }
 
     /// Mark every undecided finding of feature `slug`'s AI review to fix.
@@ -298,10 +317,16 @@ impl Gerdr {
                 .is_some_and(Feature::posts_review);
             if posts {
                 let text = format!("{} marked to comment on GitHub", plural(marked, "finding"));
-                return self.engine.after_decision(project, slug, text, None);
+                return self.decided(project, slug, text, None);
             }
             let text = format!("{} marked to fix", plural(marked, "finding"));
-            self.engine.offer_fixes(project, slug, text);
+            self.flow_act::<()>(
+                project,
+                slug,
+                crate::flow::Act::OfferFixes {
+                    text: (text).into(),
+                },
+            );
         }
     }
 
@@ -403,8 +428,7 @@ impl Gerdr {
             at,
             finding: Box::new(finding),
         };
-        self.engine
-            .after_decision(project, slug, format!("Comment {id} deleted"), Some(undo));
+        self.decided(project, slug, format!("Comment {id} deleted"), Some(undo));
     }
 
     /// Undo `delete_own_finding`. Past AI review `change_review` refuses, and
@@ -586,7 +610,13 @@ impl Gerdr {
         let left = review.map_or(1, |r| r.count(FindingState::Open));
         let text = format!("Finding {id} edited and marked to fix");
         match left {
-            0 => self.engine.offer_fixes(project, slug, text),
+            0 => self.flow_act::<()>(
+                project,
+                slug,
+                crate::flow::Act::OfferFixes {
+                    text: (text).into(),
+                },
+            ),
             _ => self.show_success(text),
         }
     }
@@ -637,14 +667,22 @@ impl Gerdr {
     pub fn send_findings(&mut self, project: &str, slug: &str) {
         // A toast's button can come while the open diff has comments unsaved.
         self.feature_save_review();
-        self.engine.findings_go(project, slug, false);
+        self.flow_act::<()>(
+            project,
+            slug,
+            crate::flow::Act::FindingsGo { unplanned: false },
+        );
     }
 
     /// The same with no fix plan: the Build agent makes the fixes at once,
     /// what the user wrote with them as written.
     pub fn make_finding_fixes(&mut self, project: &str, slug: &str) {
         self.feature_save_review();
-        self.engine.findings_go(project, slug, true);
+        self.flow_act::<()>(
+            project,
+            slug,
+            crate::flow::Act::FindingsGo { unplanned: true },
+        );
     }
 
     /// Feature `slug`'s findings went to its Build agent: from its diff,
@@ -702,7 +740,7 @@ impl crate::flow::engine::Engine {
     /// Say `text`, with a button for what comes next: nothing is left to
     /// decide of feature `slug`'s AI review. Nothing starts by itself; the
     /// fixes are planned first, as on its page.
-    fn offer_fixes(&mut self, project: &str, slug: &str, text: String) {
+    pub(crate) fn offer_fixes(&mut self, project: &str, slug: &str, text: String) {
         let (project, slug) = (project.to_owned(), slug.to_owned());
         let button = (
             "Plan fixes".to_owned(),
@@ -759,7 +797,7 @@ impl crate::flow::engine::Engine {
     /// with `undo` on its toast: nothing left, and AI review is done; nothing
     /// left to decide, and the fixes are offered. An offer has its own button,
     /// so only the toast that says `done` can undo.
-    fn after_decision(
+    pub(crate) fn after_decision(
         &mut self,
         project: &str,
         slug: &str,

@@ -20,7 +20,7 @@ use crate::panes::herdr::AgentStatus;
 /// Which agent: the herdr pane it runs in, or the Cursor chat it is. Or,
 /// for a notification about the CI (see `ci_watch`), the GitHub page it
 /// opens; for a test run (see `test_runs`), the herdr pane it runs in.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum AgentKey {
     Herdr(String),
     Cursor(String),

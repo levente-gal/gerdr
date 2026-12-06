@@ -1116,7 +1116,7 @@ impl Gerdr {
         let waiting = self.focused_terminal().and_then(|p| self.waiting_stage(&p));
         match (waiting, self.project.clone()) {
             (Some((slug, stage)), Some(project)) => {
-                self.engine.send_stage_prompt(&project, &slug, stage);
+                self.flow_act::<()>(&project, &slug, crate::flow::Act::Send { stage });
             }
             _ => self.show_notice("No agent in this pane waits for a prompt".into()),
         }

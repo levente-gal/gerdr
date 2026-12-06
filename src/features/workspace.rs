@@ -362,7 +362,11 @@ impl Gerdr {
             });
             // A feature made before there were graphs, or before its
             // project had one.
-            self.engine.refresh_feature_graphs(&project, &slug, true);
+            self.flow_act::<()>(
+                &project,
+                &slug,
+                crate::flow::Act::RefreshGraphs { only_missing: true },
+            );
         }
     }
 

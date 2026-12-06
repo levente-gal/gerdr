@@ -606,7 +606,7 @@ impl Gerdr {
     /// Give the keyboard to the criteria of the feature on the tab, at the
     /// first not tried yet, else the first.
     pub(crate) fn focus_criteria(&mut self, project: &str, slug: &str) {
-        self.engine.load_criteria(project, slug);
+        self.flow_act::<()>(project, slug, crate::flow::Act::LoadCriteria);
         let Some(feature) = self.feature(project, slug) else {
             return self.show_warning("That feature is gone".into());
         };
@@ -936,10 +936,15 @@ impl Gerdr {
                 // Fixes landed while it was tried: the stages after Build go
                 // over them again first.
                 if feature.unverified.is_some() {
-                    return self.engine.back_to_verify(&project, &slug);
+                    return self.flow_act::<()>(&project, &slug, crate::flow::Act::BackToVerify);
                 }
-                self.engine
-                    .read_and_tick(&project, &slug, Stage::ManualTest);
+                self.flow_act::<()>(
+                    &project,
+                    &slug,
+                    crate::flow::Act::ReadAndTick {
+                        stage: Stage::ManualTest,
+                    },
+                );
             }
             Outcome::SendFailures => self.send_manual_fixes(&project, &slug, false),
             Outcome::MakeFixes => self.send_manual_fixes(&project, &slug, true),
@@ -992,18 +997,40 @@ impl Gerdr {
         };
         let again = Some(crate::features::stages::fix::FixStart::ManualTest { unplanned });
         let started = match unplanned {
-            false => self
-                .engine
-                .send_to_build(project, slug, Stage::ManualTest, what, text, again),
+            false => self.flow_act::<bool>(
+                project,
+                slug,
+                crate::flow::Act::SendToBuild {
+                    asked: Stage::ManualTest,
+                    what: (what).into(),
+                    text: (text).into(),
+                    again,
+                },
+            ),
             true => {
                 let plan = manual::fixes_plan(test, &criteria, &title);
-                self.engine
-                    .fix_input(project, slug, what, &text, again)
-                    .is_some_and(|input| {
-                        let asked = Stage::ManualTest;
-                        self.engine
-                            .start_unplanned_fix_round(project, slug, asked, what, input, &plan)
-                    })
+                self.flow_act::<Option<std::path::PathBuf>>(
+                    project,
+                    slug,
+                    crate::flow::Act::FixInput {
+                        what: (what).into(),
+                        text: (&text).into(),
+                        again,
+                    },
+                )
+                .is_some_and(|input| {
+                    let asked = Stage::ManualTest;
+                    self.flow_act::<bool>(
+                        project,
+                        slug,
+                        crate::flow::Act::StartUnplannedFixRound {
+                            asked,
+                            what: (what).into(),
+                            input,
+                            plan: (&plan).into(),
+                        },
+                    )
+                })
             }
         };
         if !started {
@@ -1012,12 +1039,13 @@ impl Gerdr {
         if let Some(f) = self.feature_mut(project, slug) {
             let checks = manual::mark_sent(&mut f.manual, &criteria);
             let back = crate::feature::fix_round::GiveBack::Manual { checks };
-            self.engine.fix_round_gives_back(project, slug, back);
-            self.engine.fix_round_asked(project, slug, asked);
+            self.flow_act::<()>(project, slug, crate::flow::Act::FixRoundGivesBack { back });
+            self.flow_act::<()>(project, slug, crate::flow::Act::FixRoundAsked { asked });
         }
         tracing::info!("sent {n} {what} of {project}/{slug} to Build");
         self.save_feature(project, slug);
-        if !unplanned || self.engine.make_unplanned_fixes(project, slug) {
+        if !unplanned || self.flow_act::<bool>(project, slug, crate::flow::Act::MakeUnplannedFixes)
+        {
             self.show_build_agent(project, slug);
         }
     }
@@ -1194,7 +1222,7 @@ impl Gerdr {
     /// Feature `slug`'s comments changed: saved, and its sheet reads them.
     fn comments_changed(&mut self, project: &str, slug: &str) {
         self.save_feature(project, slug);
-        self.engine.load_criteria(project, slug);
+        self.flow_act::<()>(project, slug, crate::flow::Act::LoadCriteria);
         self.sync_feature_page();
     }
 

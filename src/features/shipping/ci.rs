@@ -139,19 +139,37 @@ impl Gerdr {
         let text = failures_text(&title, &failing);
         let again = Some(crate::features::stages::fix::FixStart::ShipCi { planning });
         let started = match planning {
-            true => self
-                .engine
-                .send_to_build(project, slug, Stage::Ship, WHAT, text, again),
+            true => self.flow_act::<bool>(
+                project,
+                slug,
+                crate::flow::Act::SendToBuild {
+                    asked: Stage::Ship,
+                    what: (WHAT).into(),
+                    text: (text).into(),
+                    again,
+                },
+            ),
             false => {
                 let plan = fixes_plan(&title, &failing);
-                (self.engine.fix_input(project, slug, WHAT, &text, again)).is_some_and(|input| {
-                    self.engine.start_unplanned_fix_round(
+                (self.flow_act::<Option<std::path::PathBuf>>(
+                    project,
+                    slug,
+                    crate::flow::Act::FixInput {
+                        what: (WHAT).into(),
+                        text: (&text).into(),
+                        again,
+                    },
+                ))
+                .is_some_and(|input| {
+                    self.flow_act::<bool>(
                         project,
                         slug,
-                        Stage::Ship,
-                        WHAT,
-                        input,
-                        &plan,
+                        crate::flow::Act::StartUnplannedFixRound {
+                            asked: Stage::Ship,
+                            what: (WHAT).into(),
+                            input,
+                            plan: (&plan).into(),
+                        },
                     )
                 })
             }
@@ -161,7 +179,7 @@ impl Gerdr {
         }
         tracing::info!("feature {project}/{slug}: CI failures sent to Build");
         // Not sent: its plan waits on the page.
-        if planning || self.engine.make_unplanned_fixes(project, slug) {
+        if planning || self.flow_act::<bool>(project, slug, crate::flow::Act::MakeUnplannedFixes) {
             self.show_build_agent(project, slug);
         }
     }

@@ -232,8 +232,10 @@ impl Gerdr {
             )),
         }
         let key = (project.to_owned(), slug.to_owned());
-        if !self.engine.jobs.build.verifying.contains(&key) {
-            self.engine.recheck(project, slug);
+        if !self.engine.jobs.build.verifying.contains(&key)
+            && !self.engine.jobs.mirror.verifying.contains(&key)
+        {
+            self.flow_act::<()>(project, slug, crate::flow::Act::Recheck);
         }
         self.engine.probe_feature(project, slug);
     }

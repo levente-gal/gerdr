@@ -1222,6 +1222,115 @@ impl crate::flow::engine::Engine {
                 }
                 Ok(project)
             }
+            Done::Read {
+                project,
+                slug,
+                stage,
+                result,
+            } => {
+                self.jobs.unbusy(&project, &slug, Job::Read);
+                self.feature_read(&project, &slug, stage, result);
+                Ok(project)
+            }
+            Done::ReviewScope {
+                project,
+                slug,
+                title,
+                n,
+                result,
+            } => {
+                self.review_scope(&project, &slug, &title, n, result);
+                Ok(project)
+            }
+            Done::PlanReviewBaseline {
+                project,
+                slug,
+                result,
+            } => {
+                self.plan_review_baseline(&project, &slug, result);
+                Ok(project)
+            }
+            Done::BasesPushed {
+                project,
+                slug,
+                results,
+                finishing,
+            } => {
+                self.jobs.unbusy(&project, &slug, Job::Ship);
+                self.bases_pushed(&project, &slug, results, finishing);
+                Ok(project)
+            }
+            Done::SetUp {
+                project,
+                slug,
+                report,
+            } => {
+                self.jobs.unbusy(&project, &slug, Job::Setup);
+                self.setup_done(&project, &slug, report);
+                Ok(project)
+            }
+            Done::Verified {
+                project,
+                slug,
+                n,
+                evidence,
+            } => {
+                self.jobs.unbusy(&project, &slug, Job::Verify);
+                self.verify_done(&project, &slug, n, evidence);
+                Ok(project)
+            }
+            Done::ChecksBegun {
+                project,
+                slug,
+                n,
+                begun,
+            } => {
+                self.checks_begun(&project, &slug, n, begun);
+                Ok(project)
+            }
+            Done::ChecksOpened {
+                project,
+                slug,
+                n,
+                panes,
+            } => {
+                self.checks_opened(&project, &slug, n, panes);
+                Ok(project)
+            }
+            Done::SetupPane {
+                project,
+                slug,
+                pane,
+            } => {
+                let run = self
+                    .feature_mut(&project, &slug)
+                    .and_then(|f| f.setup.as_mut());
+                if let Some(run) = run {
+                    run.pane = Some(pane);
+                    self.save_feature(&project, &slug);
+                }
+                Ok(project)
+            }
+            Done::CheckEnded {
+                project,
+                slug,
+                n,
+                index,
+                outcome,
+            } => {
+                self.check_ended(&project, &slug, n, index, outcome);
+                Ok(project)
+            }
+            Done::CheckTurn {
+                project,
+                slug,
+                n,
+                index,
+                turn,
+            } => {
+                self.check_turn(&project, &slug, n, index, turn);
+                Ok(project)
+            }
             other => Err(other),
         }
     }

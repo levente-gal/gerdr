@@ -904,8 +904,11 @@ impl Gerdr {
             Then::EndStarting { project, slug } => self.engine.stop_starting(&project, &slug),
             Then::OpenSandboxLan(project, slug) => self.open_sandbox_lan(&project, &slug),
             Then::FreshOnMachine(project, slug, stage) => {
-                self.engine
-                    .start_stage_agent_now(&project, &slug, stage, true);
+                self.flow_act::<()>(
+                    &project,
+                    &slug,
+                    crate::flow::Act::Start { stage, fresh: true },
+                );
             }
             Then::RaiseInotifyLimit => self.raise_inotify_limit(),
             Then::PortShared { project, key } => self.port_shared(&project, &key),
@@ -961,15 +964,22 @@ impl Gerdr {
             Then::RetroFeature { project, slug } => self.engine.retro_feature(&project, &slug),
             Then::RunFeature(id) => self.run_feature(id),
             Then::StartRun(kind) => self.start_run_without_skills(kind),
-            Then::StartRetro { project, slug } => self.engine.start_retro(&project, &slug, None),
+            Then::StartRetro { project, slug } => {
+                self.flow_act::<()>(&project, &slug, crate::flow::Act::StartRetro { sent: None })
+            }
             Then::RetroAgain { project, slug } => self.retro_again(&project, &slug),
             Then::StartStage {
                 project,
                 slug,
                 stage,
-            } => self
-                .engine
-                .start_stage_agent_now(&project, &slug, stage, false),
+            } => self.flow_act::<()>(
+                &project,
+                &slug,
+                crate::flow::Act::Start {
+                    stage,
+                    fresh: false,
+                },
+            ),
             Then::InstallSkills(lines) => self.type_install_lines(lines),
             Then::SubmitReview {
                 project,
@@ -1008,7 +1018,9 @@ impl Gerdr {
             Then::CloseShipped { project, slug } => self.close_shipped_said(&project, &slug),
             Then::StopResolving { project, slug } => self.stop_resolving(&project, &slug),
             Then::MakeFixes { project, slug } => self.make_fixes_now(&project, &slug),
-            Then::DropFixPlan { project, slug } => self.engine.drop_fix_plan(&project, &slug),
+            Then::DropFixPlan { project, slug } => {
+                self.flow_act::<()>(&project, &slug, crate::flow::Act::DropFixPlan)
+            }
             Then::FixAgent {
                 project,
                 slug,
@@ -1034,10 +1046,10 @@ impl Gerdr {
                 stage,
             } => self.start_over_now(&project, &slug, stage),
             Then::SkipPlanReview { project, slug } => {
-                self.engine.skip_plan_review_now(&project, &slug)
+                self.flow_act::<()>(&project, &slug, crate::flow::Act::SkipPlanReview)
             }
             Then::ChangeDecisions { project, slug } => {
-                self.engine.change_decisions_now(&project, &slug)
+                self.flow_act::<()>(&project, &slug, crate::flow::Act::ChangeDecisions)
             }
             Then::CloseTab(panes) => {
                 let tab = self.workspace().and_then(|ws| {

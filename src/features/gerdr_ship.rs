@@ -575,7 +575,7 @@ impl Gerdr {
             );
         }
         crate::panes::launch::remove_sandbox_profiles(project, slug);
-        self.engine.halt_checks(project, slug, None);
+        self.flow_act::<bool>(project, slug, crate::flow::Act::HaltChecks { index: None });
         if let Some(mut feature) = self.feature(project, slug).cloned() {
             // Its sandbox went its own way just now.
             feature.sandbox = None;
@@ -587,7 +587,7 @@ impl Gerdr {
             (self.feature_workspace(project, slug)).map_or(0, |w| self.workspaces[w].tabs.len());
         let (retro, closes) = after_ship_closes(&plan, self.engine.retro_due(project, slug));
         if retro {
-            self.engine.start_retro(project, slug, None);
+            self.flow_act::<()>(project, slug, crate::flow::Act::StartRetro { sent: None });
         }
         match closes {
             Some(Closes::Worktrees) => self.check_removing_after_ship(project, slug),

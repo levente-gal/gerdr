@@ -383,12 +383,18 @@ impl Gerdr {
     /// does: a file approved, a stage bound to its output read first.
     pub(crate) fn tick_current(&mut self, project: &str, slug: &str) {
         match self.feature(project, slug).and_then(Feature::tick_step) {
-            Some(TickStep::ReadAndTick(stage)) => self.engine.read_and_tick(project, slug, stage),
+            Some(TickStep::ReadAndTick(stage)) => {
+                self.flow_act::<()>(project, slug, crate::flow::Act::ReadAndTick { stage })
+            }
             Some(TickStep::Approve(stage)) => {
-                self.engine.approve_stage(project, slug, stage);
+                self.flow_act::<bool>(project, slug, crate::flow::Act::Approve { stage });
             }
             Some(TickStep::Tick) => {
-                self.engine.tick_feature(project, slug, None, "you");
+                let act = crate::flow::Act::Tick {
+                    patch: None,
+                    by: "you".into(),
+                };
+                self.flow_act::<()>(project, slug, act);
                 self.engine.probe_feature(project, slug);
             }
             None => self.show_warning("Nothing left to mark done".into()),
@@ -440,7 +446,9 @@ impl Gerdr {
                 self.tick_ship_step(&project, &slug, &repo, step);
             }
             PanelOutcome::ShipAfter(after) => self.tick_ship_after(&project, &slug, after),
-            PanelOutcome::SetUp => self.engine.set_up_again(&project, &slug),
+            PanelOutcome::SetUp => {
+                self.flow_act::<()>(&project, &slug, crate::flow::Act::SetUpAgain)
+            }
             PanelOutcome::SetupLog => self.open_setup_log(&project, &slug),
             PanelOutcome::StartSandbox => self.ask_start_sandbox(&project, &slug),
             PanelOutcome::OpenSandbox => self.open_sandbox_app(&project, &slug, Some(0)),
@@ -462,7 +470,7 @@ impl Gerdr {
                 self.start_stage_agent(&project, &slug, stage, fresh)
             }
             PanelOutcome::SendPrompt(stage) => {
-                self.engine.send_stage_prompt(&project, &slug, stage)
+                self.flow_act::<()>(&project, &slug, crate::flow::Act::Send { stage })
             }
             PanelOutcome::ShowAgent(stage) => self.show_stage_agent(&project, &slug, stage),
             PanelOutcome::ShowOwnAgent(n) => {
@@ -476,7 +484,7 @@ impl Gerdr {
                 self.show_agent_pane(pane);
             }
             PanelOutcome::ResumeAgent(stage) => {
-                self.engine.resume_stage_agent(&project, &slug, stage)
+                self.flow_act::<()>(&project, &slug, crate::flow::Act::Resume { stage })
             }
             PanelOutcome::OpenDoc(stage) => {
                 self.open_doc_tab(&project, &slug, DocFile::Stage(stage));
@@ -484,20 +492,32 @@ impl Gerdr {
             PanelOutcome::OpenBlocked => self.open_blocked(&project, &slug),
             PanelOutcome::ApproveDoc(stage) => self.approve_doc(&project, &slug, stage),
             PanelOutcome::Continue(stage) => {
-                self.engine.continue_stage_agent(&project, &slug, stage)
+                self.flow_act::<()>(&project, &slug, crate::flow::Act::Continue { stage })
             }
             PanelOutcome::RunChecks => match self.feature(&project, &slug) {
                 Some(f) if self.busy_with(&project, &slug, Job::Verify).is_some() => {
                     let text = format!("The checks of \u{201c}{}\u{201d} run already", f.title);
                     self.show_warning(text);
                 }
-                Some(_) => self.engine.run_verify(&project, &slug),
+                Some(_) => self.flow_act::<()>(&project, &slug, crate::flow::Act::RunVerify),
                 None => {}
             },
-            PanelOutcome::RunFailed => self.engine.rerun_failed_checks(&project, &slug),
-            PanelOutcome::RerunCheck(index) => self.engine.rerun_check(&project, &slug, index),
-            PanelOutcome::StopCheck(index) => self.engine.stop_checks(&project, &slug, Some(index)),
-            PanelOutcome::StopChecks => self.engine.stop_checks(&project, &slug, None),
+            PanelOutcome::RunFailed => {
+                self.flow_act::<()>(&project, &slug, crate::flow::Act::RerunFailedChecks)
+            }
+            PanelOutcome::RerunCheck(index) => {
+                self.flow_act::<()>(&project, &slug, crate::flow::Act::RerunCheck { index })
+            }
+            PanelOutcome::StopCheck(index) => self.flow_act::<()>(
+                &project,
+                &slug,
+                crate::flow::Act::StopChecks { index: Some(index) },
+            ),
+            PanelOutcome::StopChecks => self.flow_act::<()>(
+                &project,
+                &slug,
+                crate::flow::Act::StopChecks { index: None },
+            ),
             PanelOutcome::ShowCheck(index) => self.show_check(&project, &slug, index),
             PanelOutcome::SkipCheck {
                 repo,
@@ -526,8 +546,12 @@ impl Gerdr {
             PanelOutcome::SendFixes => self.send_findings(&project, &slug),
             PanelOutcome::MakeFindingFixes => self.make_finding_fixes(&project, &slug),
             PanelOutcome::FixAllFindings => self.fix_all_findings(&project, &slug),
-            PanelOutcome::PlanFixes => self.engine.plan_verify_fixes(&project, &slug),
-            PanelOutcome::MakeVerifyFixes => self.engine.make_verify_fixes(&project, &slug),
+            PanelOutcome::PlanFixes => {
+                self.flow_act::<()>(&project, &slug, crate::flow::Act::PlanVerifyFixes)
+            }
+            PanelOutcome::MakeVerifyFixes => {
+                self.flow_act::<()>(&project, &slug, crate::flow::Act::MakeVerifyFixes)
+            }
             PanelOutcome::ReviewFixPlan => self.open_doc_tab(&project, &slug, DocFile::FixPlan),
             PanelOutcome::MakeFixes => self.make_fixes_now(&project, &slug),
             PanelOutcome::ResendFixes => self.resend_fixes(&project, &slug),
@@ -543,7 +567,9 @@ impl Gerdr {
                     panel.toggle_fix_round(n);
                 }
             }
-            PanelOutcome::AskFixPlan => self.engine.ask_fix_plan(&project, &slug),
+            PanelOutcome::AskFixPlan => {
+                self.flow_act::<()>(&project, &slug, crate::flow::Act::AskFixPlan)
+            }
             PanelOutcome::DropFixPlan => self.ask_drop_fix_plan(project.clone(), slug.clone()),
             PanelOutcome::EditCommands(tab) => {
                 // With nothing to run yet, what a repository always checks
@@ -609,8 +635,12 @@ impl Gerdr {
             PanelOutcome::AcceptAllSuggestions => {
                 self.accept_all_suggestions(&project, &slug);
             }
-            PanelOutcome::AskReviewer => self.engine.ask_reviewer(&project, &slug),
-            PanelOutcome::WriteFinalPlan => self.engine.write_final_plan(&project, &slug),
+            PanelOutcome::AskReviewer => {
+                self.flow_act::<()>(&project, &slug, crate::flow::Act::AskReviewer)
+            }
+            PanelOutcome::WriteFinalPlan => {
+                self.flow_act::<()>(&project, &slug, crate::flow::Act::WriteFinalPlan)
+            }
             PanelOutcome::SkipPlanReview => self.ask_skip_plan_review(&project, &slug),
             PanelOutcome::ChangeDecisions => self.ask_change_decisions(&project, &slug),
             PanelOutcome::OpenPr(url) => self.open_feature_page(&project, &slug, url),
@@ -657,9 +687,11 @@ impl Gerdr {
                 self.ask_stop_on_machine(&project, &slug, stage);
             }
             PanelOutcome::FreshMilestones(fresh) => {
-                self.engine.set_fresh_milestones(&project, &slug, fresh);
+                self.flow_act::<()>(&project, &slug, crate::flow::Act::FreshMilestones { fresh });
             }
-            PanelOutcome::FreshFixes(fresh) => self.engine.set_fresh_fixes(&project, &slug, fresh),
+            PanelOutcome::FreshFixes(fresh) => {
+                self.flow_act::<()>(&project, &slug, crate::flow::Act::FreshFixes { fresh })
+            }
             PanelOutcome::Untick(stage) => self.reopen_stage(&project, &slug, stage),
             PanelOutcome::GoToCurrent => self.feature_cursor_to_current_of(&project, &slug),
             PanelOutcome::StartOver(stage) => self.ask_start_over(&project, &slug, stage),
@@ -744,7 +776,7 @@ impl Gerdr {
             );
         }
         if resumes {
-            return self.engine.resume_stage_agent(project, slug, stage);
+            return self.flow_act::<()>(project, slug, crate::flow::Act::Resume { stage });
         }
         self.show_warning(format!(
             "{}'s agent tab is gone; Enter starts a new one",

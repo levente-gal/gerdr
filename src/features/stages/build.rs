@@ -27,7 +27,6 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     path::Path,
     sync::{Arc, atomic::AtomicBool},
-    time::Instant,
 };
 
 use crate::machines::work::Placed;
@@ -41,7 +40,6 @@ use crate::{
         setup::{self, SetupRun},
         store,
         verify::{self, Evidence, Scope, VerifyRun},
-        watch::Work,
     },
     features::stages::agents::{self, Watch},
     features::stages::checks::checks_running,
@@ -68,11 +66,11 @@ pub(crate) struct BuildState {
     /// Features whose Build agent starts once their setup ends.
     pub(crate) pending: BTreeSet<Key>,
     /// Features whose Verify checks run once their setup ends.
-    pending_verify: BTreeSet<Key>,
+    pub(crate) pending_verify: BTreeSet<Key>,
     /// Features whose sandbox starts on another machine once its setup there ended.
     pub(crate) pending_sandbox: BTreeSet<Key>,
     /// Features being set up now.
-    setting_up: BTreeSet<Key>,
+    pub(crate) setting_up: BTreeSet<Key>,
     /// Features whose Verify checks run now.
     pub(crate) verifying: BTreeSet<Key>,
     /// Which checks the next run of a feature's runs, while its code is read.
@@ -369,13 +367,15 @@ pub(super) fn judge(feature: &Feature, reading: &Reading) -> Result<(), Refusal>
 impl crate::flow::engine::Engine {
     /// Whether feature `slug` is being set up.
     pub(crate) fn setting_up(&self, project: &str, slug: &str) -> bool {
-        self.jobs.build.setting_up(project, slug)
+        let key = (project.to_owned(), slug.to_owned());
+        self.jobs.build.setting_up(project, slug) || self.jobs.mirror.setting_up.contains(&key)
     }
 
     /// Whether feature `slug`'s checks are being started or run.
     pub(crate) fn checks_under_way(&self, project: &str, slug: &str) -> bool {
         let key = (project.to_owned(), slug.to_owned());
         self.jobs.build.verifying.contains(&key)
+            || self.jobs.mirror.verifying.contains(&key)
             || (self.feature(project, slug)).is_some_and(checks_running)
     }
 
@@ -383,7 +383,9 @@ impl crate::flow::engine::Engine {
     /// its setup to end.
     pub(crate) fn checks_busy(&self, project: &str, slug: &str) -> bool {
         let key = (project.to_owned(), slug.to_owned());
-        self.jobs.build.pending_verify.contains(&key) || self.checks_under_way(project, slug)
+        self.jobs.build.pending_verify.contains(&key)
+            || self.jobs.mirror.pending_verify.contains(&key)
+            || self.checks_under_way(project, slug)
     }
 
     /// Why the code of feature `slug` can't be changed now: its checks run on
@@ -445,11 +447,7 @@ impl crate::flow::engine::Engine {
             return None;
         }
         let key = (feature.project.clone(), feature.slug.clone(), Stage::Build);
-        let sent = (self.jobs.agents.get(&key))
-            .filter(|w| w.agent.work() == Work::Fixes && !w.probed)
-            .is_some_and(|w| {
-                w.agent.worked() || w.agent.since(Instant::now()) < Work::Fixes.starts()
-            });
+        let sent = self.jobs.watch_view(&key).is_some_and(|w| w.fixing);
         match self.stage_run_state(run).0 {
             Some(status @ (AgentStatus::Working | AgentStatus::Blocked)) => {
                 Some(Dot::of_status(status))

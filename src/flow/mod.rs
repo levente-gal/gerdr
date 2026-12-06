@@ -29,6 +29,7 @@ use std::{
 use serde::{Deserialize, Serialize};
 
 use crate::feature::{Feature, Stage, store};
+use crate::features::stages::fix::{FixStart, Go};
 
 /// What a desktop and the daemon must both speak; a daemon of another is
 /// told to quit.
@@ -100,16 +101,136 @@ pub struct Display {
     pub dark: bool,
 }
 
-/// What a desktop asks the flow to do to a feature (ADR 0014).
+/// What a desktop asks the flow to do to a feature (ADR 0014): each is the
+/// engine's method of that name, run by the daemon (`Engine::act`).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Act {
     /// Start `stage`'s agent: a new one (`fresh`), or the last one's chat.
-    Start { stage: Stage, fresh: bool },
+    Start {
+        stage: Stage,
+        fresh: bool,
+    },
     /// Go back to `stage`'s last agent's chat, in a new tab.
-    Resume { stage: Stage },
+    Resume {
+        stage: Stage,
+    },
     /// Send the prompt `stage`'s agent waits for.
-    Send { stage: Stage },
+    Send {
+        stage: Stage,
+    },
+    Continue {
+        stage: Stage,
+    },
+    /// Answers whether it was approved.
+    Approve {
+        stage: Stage,
+    },
+    SendBack {
+        stage: Stage,
+        comments: String,
+    },
+    FreshFixes {
+        fresh: bool,
+    },
+    FreshMilestones {
+        fresh: bool,
+    },
+    /// Answers whether it started.
+    StartUnplannedFixRound {
+        asked: Stage,
+        what: String,
+        input: PathBuf,
+        plan: String,
+    },
+    /// Answers whether they went.
+    MakeUnplannedFixes,
+    FixRoundGivesBack {
+        back: crate::feature::fix_round::GiveBack,
+    },
+    FixRoundAsked {
+        asked: Vec<crate::feature::fix_round::Asked>,
+    },
+    /// Answers the input file written, if any.
+    FixInput {
+        what: String,
+        text: String,
+        again: Option<FixStart>,
+    },
+    /// Answers whether it was sent.
+    SendToBuild {
+        asked: Stage,
+        what: String,
+        text: String,
+        again: Option<FixStart>,
+    },
+    FindingsGo {
+        unplanned: bool,
+    },
+    OfferFixes {
+        text: String,
+    },
+    /// After a decision on a finding, `done` saying which.
+    AfterDecision {
+        done: String,
+    },
+    VerifyFixesGo {
+        unplanned: bool,
+    },
+    PlanVerifyFixes,
+    MakeVerifyFixes,
+    /// Answers whether they went.
+    MakeFixes,
+    FixPlanSendBack {
+        comments: String,
+    },
+    /// Answers whether they went.
+    FixesGo {
+        go: Go,
+    },
+    DropFixPlan,
+    AskFixPlan,
+    /// Answers the file the comments were kept in, if any.
+    KeepComments,
+    WriteFinalPlan,
+    ChangeDecisions,
+    SkipPlanReview,
+    AskReviewer,
+    CloseParkedReviewer,
+    /// Answers whether setup started.
+    StartSetup {
+        only: Option<Vec<String>>,
+    },
+    SetUpAgain,
+    RunVerify,
+    Recheck,
+    BackToVerify,
+    LoadCriteria,
+    StopChecks {
+        index: Option<usize>,
+    },
+    /// Answers whether any was running.
+    HaltChecks {
+        index: Option<usize>,
+    },
+    RerunFailedChecks,
+    RerunCheck {
+        index: usize,
+    },
+    StartRetro {
+        sent: Option<PathBuf>,
+    },
+    CloseRetroAgent,
+    ReadAndTick {
+        stage: Stage,
+    },
+    Tick {
+        patch: Option<String>,
+        by: String,
+    },
+    RefreshGraphs {
+        only_missing: bool,
+    },
 }
 
 /// How a piece of news is shown.
@@ -155,9 +276,19 @@ pub enum Reply {
     Changed {
         held: Box<Held>,
     },
-    /// The command was done: `pane` is the agent's it started or showed.
+    /// The command was done: `pane` is the agent's it started or showed,
+    /// `value` what its act answers, `said` what the flow asks of the
+    /// desktop that sent it.
     Done {
         pane: Option<String>,
+        #[serde(default)]
+        value: serde_json::Value,
+        #[serde(default)]
+        said: Vec<engine::Effect>,
+        /// The records the command changed, as saved: told before the
+        /// subscription tells them, for what the desktop does next.
+        #[serde(default)]
+        changed: Vec<Held>,
     },
     /// The command wasn't done, for this reason.
     Refused {
@@ -587,6 +718,52 @@ impl Daemon {
         self.mirror();
     }
 
+    /// Do `act` to feature `slug` of `project`, for the desktop that asked:
+    /// what the flow says, but a save, goes back to it.
+    fn command(&mut self, project: &str, slug: &str, act: Act) -> Reply {
+        if let Err(reply) = engine::Engine::commanded(&mut self.state, project, slug) {
+            return reply;
+        }
+        self.sync();
+        if let Some((_, facts)) = self.state.runner(project) {
+            self.engine.facts = facts.clone();
+        }
+        let value = self.engine.act(project, slug, act);
+        let (said, changed) = self.saved();
+        self.mirror();
+        Reply::Done {
+            pane: None,
+            value,
+            said,
+            changed,
+        }
+    }
+
+    /// Save what the flow said to save: the rest of what it said, and the
+    /// records as saved.
+    fn saved(&mut self) -> (Vec<engine::Effect>, Vec<Held>) {
+        let (mut rest, mut changed) = (Vec::new(), Vec::<Held>::new());
+        for effect in std::mem::take(&mut self.engine.out) {
+            let engine::Effect::Save { project, slug } = effect else {
+                rest.push(effect);
+                continue;
+            };
+            let Some(feature) = self.engine.feature(&project, &slug).cloned() else {
+                continue;
+            };
+            let base = self.state.feature_version(&project, &slug);
+            match self.state.put(feature, base) {
+                Reply::Accepted { .. } => {
+                    let held = self.state.held.get(&project).and_then(|p| p.get(&slug));
+                    changed.retain(|h| (&h.feature.project, &h.feature.slug) != (&project, &slug));
+                    changed.extend(held.map(|(h, _)| h.clone()));
+                }
+                other => tracing::warn!("flow: saving {project}/{slug}: {other:?}"),
+            }
+        }
+        (rest, changed)
+    }
+
     /// Send the desktops what the flow has under way now.
     fn mirror(&mut self) {
         let mirror = self.engine.mirror(&self.state.mirror);
@@ -596,24 +773,12 @@ impl Daemon {
     /// Do what the flow said while at project `project`: a save here, the
     /// rest by the desktop running its flow.
     fn said(&mut self, project: &str) {
-        for effect in std::mem::take(&mut self.engine.out) {
-            match effect {
-                engine::Effect::Save { project, slug } => {
-                    let Some(feature) = self.engine.feature(&project, &slug).cloned() else {
-                        continue;
-                    };
-                    let base = self.state.feature_version(&project, &slug);
-                    match self.state.put(feature, base) {
-                        Reply::Accepted { .. } => {}
-                        other => tracing::warn!("flow: saving {project}/{slug}: {other:?}"),
-                    }
-                }
-                effect => match self.state.runner(project) {
-                    Some((id, _)) => self.state.say(id, effect),
-                    // shortcut: what the flow asks of a desktop waits for
-                    // none; the daemon does it itself once it can.
-                    None => tracing::info!("flow: no desktop runs {project}: {effect:?} dropped"),
-                },
+        for effect in self.saved().0 {
+            match self.state.runner(project) {
+                Some((id, _)) => self.state.say(id, effect),
+                // shortcut: what the flow asks of a desktop waits for
+                // none; the daemon does it itself once it can.
+                None => tracing::info!("flow: no desktop runs {project}: {effect:?} dropped"),
             }
         }
     }
@@ -669,36 +834,33 @@ fn connection(id: u64, stream: UnixStream, state: &Mutex<Daemon>, path: &Path) {
             }
             Ok(request) => {
                 let Ok(mut daemon) = state.lock() else { break };
-                let Daemon { state, engine, .. } = &mut *daemon;
                 match request {
                     Request::Hello { protocol, display } => {
                         if protocol != PROTOCOL {
                             tracing::info!("flow: a desktop speaks protocol {protocol}");
                         }
                         if let Some(display) = display {
-                            engine.display(display);
+                            daemon.engine.display(display);
                         }
                         Reply::Hello {
                             protocol: PROTOCOL,
-                            boot: state.boot,
+                            boot: daemon.state.boot,
                             build: build(),
                         }
                     }
-                    Request::Load { project } => match state.load(&project) {
+                    Request::Load { project } => match daemon.state.load(&project) {
                         Ok(features) => Reply::Loaded {
                             features,
-                            problems: state.problems(&project),
+                            problems: daemon.state.problems(&project),
                             moved: store::take_moved(),
                         },
                         Err(why) => Reply::Error { why },
                     },
-                    Request::Subscribe { projects } => state.subscribe(id, &out, projects),
-                    Request::Put { feature, base } => state.put(*feature, base),
-                    Request::Command { project, slug, act } => {
-                        engine.command(state, &project, &slug, act)
-                    }
+                    Request::Subscribe { projects } => daemon.state.subscribe(id, &out, projects),
+                    Request::Put { feature, base } => daemon.state.put(*feature, base),
+                    Request::Command { project, slug, act } => daemon.command(&project, &slug, act),
                     Request::Facts { facts } => {
-                        if let Some(s) = state.subscribers.iter_mut().find(|s| s.id == id) {
+                        if let Some(s) = daemon.state.subscribers.iter_mut().find(|s| s.id == id) {
                             s.facts = Some(*facts);
                         }
                         continue;
@@ -817,6 +979,81 @@ mod tests {
         let b = read(b_read);
         assert_eq!(b.len(), 2);
         assert_eq!(b[0].busy, vec![(busy, started)]);
+    }
+
+    #[test]
+    fn a_command_answers_what_it_did_for_the_desktop_that_sent_it() {
+        let mut daemon = Daemon {
+            state: State::new(Some(root()), 1),
+            engine: engine::Engine::new(Box::new(engine::Fake::default())),
+            synced: None,
+        };
+        let mut f = feature("p", "a");
+        f.fresh_fixes = false;
+        let Reply::Accepted { version } = daemon.state.put(f, None) else {
+            panic!("new feature refused");
+        };
+        // A change is saved, and told back with the record as saved.
+        let act = Act::FreshFixes { fresh: true };
+        let Reply::Done { changed, said, .. } = daemon.command("p", "a", act) else {
+            panic!();
+        };
+        assert!(said.is_empty(), "{said:?}");
+        assert_eq!(changed.len(), 1);
+        assert!(changed[0].feature.fresh_fixes);
+        assert_ne!(changed[0].version, version);
+        assert_eq!(
+            daemon.state.feature_version("p", "a"),
+            Some(changed[0].version)
+        );
+        // An answer comes back, and what the flow says goes to the sender.
+        let act = Act::Approve {
+            stage: Stage::Discover,
+        };
+        let Reply::Done { value, said, .. } = daemon.command("p", "a", act) else {
+            panic!();
+        };
+        assert_eq!(value, serde_json::json!(false));
+        assert!(matches!(said[..], [engine::Effect::Say { .. }]), "{said:?}");
+        // What a desktop is asked crosses the wire.
+        let ask = engine::AskUser {
+            title: "t".into(),
+            body: "b".into(),
+            other: None,
+            go: "Fresh agent",
+            then: crate::ui::confirm::Then::FixAgent {
+                project: "p".into(),
+                slug: "a".into(),
+                fresh: true,
+                again: FixStart::Verify { unplanned: false },
+            },
+        };
+        let said = vec![
+            engine::Effect::Ask(Box::new(ask)),
+            engine::Effect::DropToasts(crate::ui::menu::MenuAction::PlanFixes(
+                "p".into(),
+                "a".into(),
+            )),
+            engine::Effect::Focus(crate::agents::AgentKey::Herdr("p1".into())),
+        ];
+        let done = Reply::Done {
+            pane: None,
+            value: serde_json::Value::Null,
+            said,
+            changed: Vec::new(),
+        };
+        let Reply::Done { said, .. } = serde_json::from_str(&json(&done)).unwrap() else {
+            panic!("{}", json(&done));
+        };
+        assert!(
+            matches!(&said[..], [engine::Effect::Ask(a), engine::Effect::DropToasts(_), engine::Effect::Focus(_)] if a.go == "Fresh agent")
+        );
+        // No such feature: refused.
+        let act = Act::FreshFixes { fresh: true };
+        assert!(matches!(
+            daemon.command("p", "nope", act),
+            Reply::Refused { .. }
+        ));
     }
 
     #[test]

@@ -183,7 +183,7 @@ impl Gerdr {
                     f.keep_retro_filing(&filing);
                     self.save_feature(project, slug);
                     // Its work is done: its tab goes, unless it still works.
-                    self.engine.close_retro_agent(project, slug);
+                    self.flow_act::<()>(project, slug, crate::flow::Act::CloseRetroAgent);
                 }
             }
             Origin::Run { kind, id } => {
@@ -239,9 +239,13 @@ impl Gerdr {
         let (project, slug, file) = &of.doc;
         self.doc_done(project, slug, *file);
         match (origin, of.run) {
-            (Origin::Retro { project, slug, .. }, _) => {
-                self.engine.start_retro(&project, &slug, Some(of.sent))
-            }
+            (Origin::Retro { project, slug, .. }, _) => self.flow_act::<()>(
+                &project,
+                &slug,
+                crate::flow::Act::StartRetro {
+                    sent: Some(of.sent),
+                },
+            ),
             (Origin::Run { .. }, Some(run)) => self.start_run_agent(run, Some(of.sent)),
             (Origin::Run { .. }, None) => {}
         }

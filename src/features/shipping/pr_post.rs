@@ -597,7 +597,13 @@ impl Gerdr {
             self.feature_cursor_to_current_of(project, slug);
         }
         if goes_on {
-            self.engine.read_and_tick(project, slug, Stage::AiReview);
+            self.flow_act::<()>(
+                project,
+                slug,
+                crate::flow::Act::ReadAndTick {
+                    stage: Stage::AiReview,
+                },
+            );
         }
         // Trusted now: it can be set up for the agent and its checks.
         if on
@@ -605,7 +611,7 @@ impl Gerdr {
                 .feature(project, slug)
                 .is_some_and(|f| f.setup.is_none())
         {
-            self.engine.start_setup(project, slug);
+            self.flow_act::<bool>(project, slug, crate::flow::Act::StartSetup { only: None });
         }
         self.engine.probe_feature(project, slug);
     }

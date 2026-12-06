@@ -334,6 +334,14 @@ pub struct Mirror {
         crate::features::stages::agents::WatchView,
     )>,
     pub(crate) retros: Vec<((String, String, u32), retro::RetroAgent)>,
+    /// The features whose checks run, wait for their setup, or are set up
+    /// (`BuildState`).
+    #[serde(default)]
+    pub(crate) verifying: Vec<(String, String)>,
+    #[serde(default)]
+    pub(crate) pending_verify: Vec<(String, String)>,
+    #[serde(default)]
+    pub(crate) setting_up: Vec<(String, String)>,
 }
 
 /// The last lines of a stage agent's pane (see `page::tail`).

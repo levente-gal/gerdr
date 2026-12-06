@@ -1992,8 +1992,13 @@ impl Gerdr {
             return self.show_warning(why);
         }
         let (project, slug, back) = (fe.project.clone(), fe.slug.clone(), fe.back);
-        self.engine
-            .read_and_tick(&project, &slug, Stage::CodeReview);
+        self.flow_act::<()>(
+            &project,
+            &slug,
+            crate::flow::Act::ReadAndTick {
+                stage: Stage::CodeReview,
+            },
+        );
         self.close_feature_diff(back);
     }
 
@@ -2024,22 +2029,36 @@ impl Gerdr {
         let what = "review comments";
         let started = match unplanned {
             true => self.comment_fixes_unplanned(&project, &slug, &path, &text, again),
-            false => {
-                self.engine
-                    .send_to_build(&project, &slug, Stage::CodeReview, what, text, again)
-            }
+            false => self.flow_act::<bool>(
+                &project,
+                &slug,
+                crate::flow::Act::SendToBuild {
+                    asked: Stage::CodeReview,
+                    what: (what).into(),
+                    text: (text).into(),
+                    again,
+                },
+            ),
         };
         if !started {
             return;
         }
-        let kept = self.engine.keep_comments(&project, &slug);
+        let kept = self.flow_act::<Option<std::path::PathBuf>>(
+            &project,
+            &slug,
+            crate::flow::Act::KeepComments,
+        );
         let opened = kept.is_some();
         if let Some(copy) = kept {
             let ids = (0..review::load_file(&copy).comments.len())
                 .map(review::comment_id)
                 .collect();
             let back = crate::feature::fix_round::GiveBack::Comments { copy, ids };
-            self.engine.fix_round_gives_back(&project, &slug, back);
+            self.flow_act::<()>(
+                &project,
+                &slug,
+                crate::flow::Act::FixRoundGivesBack { back },
+            );
         }
         self.code_review_round_opened(&project, &slug, opened);
         if let Err(err) = review::save_file(&path, &Review::default()) {
@@ -2049,7 +2068,9 @@ impl Gerdr {
         self.sent_comments_gone(&project, &slug);
         self.close_feature_diff(false);
         // Not sent: its plan waits on the page, with what was said of why.
-        if !unplanned || self.engine.make_unplanned_fixes(&project, &slug) {
+        if !unplanned
+            || self.flow_act::<bool>(&project, &slug, crate::flow::Act::MakeUnplannedFixes)
+        {
             self.show_build_agent(&project, &slug);
         }
     }
@@ -2077,14 +2098,25 @@ impl Gerdr {
         );
         plan.push_str(&review::plan_items(&review::load_file(path), label));
         let what = "review comments";
-        (self.engine.fix_input(project, slug, what, text, again)).is_some_and(|input| {
-            self.engine.start_unplanned_fix_round(
+        (self.flow_act::<Option<std::path::PathBuf>>(
+            project,
+            slug,
+            crate::flow::Act::FixInput {
+                what: (what).into(),
+                text: (text).into(),
+                again,
+            },
+        ))
+        .is_some_and(|input| {
+            self.flow_act::<bool>(
                 project,
                 slug,
-                Stage::CodeReview,
-                what,
-                input,
-                &plan,
+                crate::flow::Act::StartUnplannedFixRound {
+                    asked: Stage::CodeReview,
+                    what: (what).into(),
+                    input,
+                    plan: (&plan).into(),
+                },
             )
         })
     }

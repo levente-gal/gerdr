@@ -141,7 +141,13 @@ impl Gerdr {
                 tracing::warn!("writing {}: {err}", path.display());
                 return self.show_error(format!("Couldn't give it its brief: {err}"));
             }
-            self.engine.approve_stage(&project, &slug, Stage::Discover);
+            self.flow_act::<bool>(
+                &project,
+                &slug,
+                crate::flow::Act::Approve {
+                    stage: Stage::Discover,
+                },
+            );
             return;
         }
         let idea = seed.idea.trim();

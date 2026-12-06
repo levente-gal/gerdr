@@ -594,33 +594,50 @@ impl Gerdr {
         self.toast_with(text, toast_level(level), None);
     }
 
-    /// Have the flow do `act` to feature `slug` of `project`: the pane of
-    /// the agent it started or showed, if any. Refused, or the daemon
-    /// not answering, the user is told why, and `None`.
-    pub(crate) fn flow_command(&mut self, project: &str, slug: &str, act: Act) -> Option<String> {
+    /// Have the flow do `act` to feature `slug` of `project`: what it
+    /// answers. What the flow says of it is done here, as the flow's own.
+    /// Refused, or the daemon not answering, the user is told why, and the
+    /// answer is `T`'s default.
+    pub(crate) fn flow_act<T: serde::de::DeserializeOwned + Default>(
+        &mut self,
+        project: &str,
+        slug: &str,
+        act: Act,
+    ) -> T {
         let request = Request::Command {
             project: project.to_owned(),
             slug: slug.to_owned(),
             act,
         };
         match self.flow.call(&request, COMMAND_TIME) {
-            Ok(Reply::Done { pane }) => pane,
+            Ok(Reply::Done {
+                value,
+                said,
+                changed,
+                ..
+            }) => {
+                for held in changed {
+                    self.flow_take(held, None);
+                }
+                self.engine.out.extend(said);
+                serde_json::from_value(value).unwrap_or_default()
+            }
             Ok(Reply::Refused { why, level }) => {
                 self.toast_with(why, toast_level(level), None);
-                None
+                T::default()
             }
             Ok(Reply::Error { why }) => {
                 self.show_error(why);
-                None
+                T::default()
             }
             Ok(other) => {
                 self.show_error(format!("the flow daemon answered {other:?}"));
-                None
+                T::default()
             }
             Err(err) => {
                 tracing::warn!("flow: {project}/{slug}: {err}");
                 self.flow_down();
-                None
+                T::default()
             }
         }
     }

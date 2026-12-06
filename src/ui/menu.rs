@@ -792,10 +792,10 @@ impl Gerdr {
                 self.reopen_suggestions(&project, &slug, &ids);
             }
             MenuAction::WriteFinalPlan(project, slug) => {
-                self.engine.write_final_plan(&project, &slug)
+                self.flow_act::<()>(&project, &slug, crate::flow::Act::WriteFinalPlan)
             }
             MenuAction::RunFailedChecks { project, slug } => {
-                self.engine.rerun_failed_checks(&project, &slug);
+                self.flow_act::<()>(&project, &slug, crate::flow::Act::RerunFailedChecks);
             }
             MenuAction::SetFeatureBase {
                 project,

@@ -8,7 +8,7 @@
 
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
-    path::{Path, PathBuf},
+    path::Path,
     time::{Duration, Instant},
 };
 
@@ -93,8 +93,6 @@ pub enum Effect {
         #[serde(with = "button")]
         button: Option<(String, crate::ui::menu::MenuAction)>,
     },
-    // Only the desktop that asked does these: they never cross the wire.
-    #[serde(skip)]
     Focus(crate::agents::AgentKey),
     /// Tell the user, outside gerdr if it isn't in sight, that `summary`
     /// happened to feature `slug` (in `pane`, if an agent's).
@@ -105,7 +103,10 @@ pub enum Effect {
         summary: String,
     },
     /// Put the feature tab's cursor back on the stage the feature is at.
-    CursorToCurrent { project: String, slug: String },
+    CursorToCurrent {
+        project: String,
+        slug: String,
+    },
     /// Do `act` on the agent in herdr pane `pane`, through the agent
     /// driver; `then` says what a line was for.
     Drive {
@@ -127,15 +128,20 @@ pub enum Effect {
         stage: crate::feature::Stage,
     },
     /// Drop the toasts whose button does `action`.
-    #[serde(skip)]
-    DropToasts(crate::ui::menu::MenuAction),
+    DropToasts(#[serde(with = "button::one")] crate::ui::menu::MenuAction),
     /// Make the check cards say what the features' Verify checks are at.
     CheckCards,
     /// Bring feature `slug`'s stage page to the front of its workspace.
-    ShowStagePage { project: String, slug: String },
+    ShowStagePage {
+        project: String,
+        slug: String,
+    },
     /// The open code review of feature `slug` shows its findings as the
     /// record has them.
-    FindingsChanged { project: String, slug: String },
+    FindingsChanged {
+        project: String,
+        slug: String,
+    },
     /// Feature `slug`'s fix plan is done with: its comments and tabs go,
     /// and Code review's page shows its fixes again if the round was
     /// Code review's (`code_review`).
@@ -161,13 +167,18 @@ pub enum Effect {
         done: bool,
     },
     /// Start feature `slug`'s sandbox, which waited on its setup.
-    StartSandbox { project: String, slug: String },
+    StartSandbox {
+        project: String,
+        slug: String,
+    },
     /// Ask the user.
-    #[serde(skip)]
     Ask(Box<AskUser>),
     /// Bring feature `slug`'s Build agent up, if it waits for the user to
     /// send what it was just given.
-    ShowBuildAgent { project: String, slug: String },
+    ShowBuildAgent {
+        project: String,
+        slug: String,
+    },
     /// Feature `slug`'s AI review findings went to its Build agent: their
     /// diff closes if it is open, and with `comments` the cards of the
     /// comments sent go.
@@ -184,10 +195,16 @@ pub enum Effect {
         stage: crate::feature::Stage,
     },
     /// The open code review of feature `slug` shows its diff as it is now.
-    DiffChanged { project: String, slug: String },
+    DiffChanged {
+        project: String,
+        slug: String,
+    },
     /// Feature `slug` is shipped or finished: what it runs stops, and its
     /// worktrees, workspace or tabs go as its ticks say.
-    AfterShip { project: String, slug: String },
+    AfterShip {
+        project: String,
+        slug: String,
+    },
     /// Say `text`, a success of shipping feature `slug`, with a Reopen
     /// button when it closed its workspace or tabs just now.
     Shipped {
@@ -225,16 +242,28 @@ pub enum Effect {
     },
     /// Feature `slug`'s start ended: its workspace goes, and the user is
     /// back on the workspace of record `back` if they were on its page.
-    EndStarting { slug: String, back: Option<String> },
+    EndStarting {
+        slug: String,
+        back: Option<String>,
+    },
     /// Feature `slug` being made is called `title` now.
-    StartingRenamed { slug: String, title: String },
+    StartingRenamed {
+        slug: String,
+        title: String,
+    },
     /// Making feature `slug` failed: the user hears of it if its page
     /// doesn't show.
-    StartFailed { project: String, slug: String },
+    StartFailed {
+        project: String,
+        slug: String,
+    },
     /// Drop the toasts whose text starts with this.
     DropToastsSaying(String),
     /// Save the feature: a desktop saves through the daemon.
-    Save { project: String, slug: String },
+    Save {
+        project: String,
+        slug: String,
+    },
 }
 
 /// Ask the user `title`: `go` does `then`, `other` its own.
@@ -250,7 +279,7 @@ pub struct AskUser {
 /// A toast's button over the wire: only the actions the flow's toasts
 /// have; another goes as none.
 mod button {
-    use crate::{features::stages::doc_review::DocFile, ui::menu::MenuAction};
+    use crate::{feature::Stage, features::stages::doc_review::DocFile, ui::menu::MenuAction};
     use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
     #[derive(Serialize, Deserialize)]
@@ -258,6 +287,41 @@ mod button {
     enum Wire {
         ReviewDoc(String, String, DocFile),
         ToggleAgentsPaused,
+        PlanFixes(String, String),
+        MakeFindingFixes(String, String),
+        WriteFinalPlan(String, String),
+        ReopenStage(String, String, Stage),
+        SetupLog(String, String),
+        RunFailedChecks(String, String),
+    }
+
+    fn wire(action: &MenuAction) -> Option<Wire> {
+        Some(match action {
+            MenuAction::ReviewDoc(p, f, d) => Wire::ReviewDoc(p.clone(), f.clone(), *d),
+            MenuAction::ToggleAgentsPaused => Wire::ToggleAgentsPaused,
+            MenuAction::PlanFixes(p, f) => Wire::PlanFixes(p.clone(), f.clone()),
+            MenuAction::MakeFindingFixes(p, f) => Wire::MakeFindingFixes(p.clone(), f.clone()),
+            MenuAction::WriteFinalPlan(p, f) => Wire::WriteFinalPlan(p.clone(), f.clone()),
+            MenuAction::ReopenStage(p, f, st) => Wire::ReopenStage(p.clone(), f.clone(), *st),
+            MenuAction::SetupLog(p, f) => Wire::SetupLog(p.clone(), f.clone()),
+            MenuAction::RunFailedChecks { project, slug } => {
+                Wire::RunFailedChecks(project.clone(), slug.clone())
+            }
+            _ => return None,
+        })
+    }
+
+    fn action(wire: Wire) -> MenuAction {
+        match wire {
+            Wire::ReviewDoc(p, f, d) => MenuAction::ReviewDoc(p, f, d),
+            Wire::ToggleAgentsPaused => MenuAction::ToggleAgentsPaused,
+            Wire::PlanFixes(p, f) => MenuAction::PlanFixes(p, f),
+            Wire::MakeFindingFixes(p, f) => MenuAction::MakeFindingFixes(p, f),
+            Wire::WriteFinalPlan(p, f) => MenuAction::WriteFinalPlan(p, f),
+            Wire::ReopenStage(p, f, st) => MenuAction::ReopenStage(p, f, st),
+            Wire::SetupLog(p, f) => MenuAction::SetupLog(p, f),
+            Wire::RunFailedChecks(project, slug) => MenuAction::RunFailedChecks { project, slug },
+        }
     }
 
     pub fn serialize<S: Serializer>(
@@ -265,13 +329,9 @@ mod button {
         s: S,
     ) -> Result<S::Ok, S::Error> {
         let wire = button.as_ref().and_then(|(label, action)| {
-            let wire = match action {
-                MenuAction::ReviewDoc(p, f, d) => Wire::ReviewDoc(p.clone(), f.clone(), *d),
-                MenuAction::ToggleAgentsPaused => Wire::ToggleAgentsPaused,
-                other => {
-                    tracing::warn!("flow: a toast's button {other:?} isn't sent");
-                    return None;
-                }
+            let Some(wire) = wire(action) else {
+                tracing::warn!("flow: a toast's button {action:?} isn't sent");
+                return None;
             };
             Some((label, wire))
         });
@@ -282,13 +342,134 @@ mod button {
         d: D,
     ) -> Result<Option<(String, MenuAction)>, D::Error> {
         let wire = Option::<(String, Wire)>::deserialize(d)?;
-        Ok(wire.map(|(label, wire)| {
-            let action = match wire {
-                Wire::ReviewDoc(p, f, d) => MenuAction::ReviewDoc(p, f, d),
-                Wire::ToggleAgentsPaused => MenuAction::ToggleAgentsPaused,
-            };
-            (label, action)
-        }))
+        Ok(wire.map(|(label, wire)| (label, action(wire))))
+    }
+
+    /// One action, as the toasts to drop name it.
+    pub mod one {
+        use super::*;
+
+        pub fn serialize<S: Serializer>(action: &MenuAction, s: S) -> Result<S::Ok, S::Error> {
+            let wire = super::wire(action)
+                .ok_or_else(|| serde::ser::Error::custom(format!("{action:?} isn't sent")))?;
+            wire.serialize(s)
+        }
+
+        pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<MenuAction, D::Error> {
+            Ok(super::action(Wire::deserialize(d)?))
+        }
+    }
+}
+
+/// An ask over the wire: only the questions the flow asks (`then` choosing
+/// a fix round's agent).
+#[derive(serde::Serialize, serde::Deserialize)]
+struct AskWire {
+    title: String,
+    body: String,
+    other: Option<(String, ThenWire)>,
+    go: String,
+    then: ThenWire,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum ThenWire {
+    FixAgent {
+        project: String,
+        slug: String,
+        fresh: bool,
+        again: crate::features::stages::fix::FixStart,
+    },
+    /// Not sent: refused on the way in.
+    Other,
+}
+
+impl From<crate::ui::confirm::Then> for ThenWire {
+    fn from(then: crate::ui::confirm::Then) -> Self {
+        match then {
+            crate::ui::confirm::Then::FixAgent {
+                project,
+                slug,
+                fresh,
+                again,
+            } => ThenWire::FixAgent {
+                project,
+                slug,
+                fresh,
+                again,
+            },
+            other => {
+                tracing::warn!("flow: asking {other:?} isn't sent");
+                ThenWire::Other
+            }
+        }
+    }
+}
+
+impl TryFrom<ThenWire> for crate::ui::confirm::Then {
+    type Error = &'static str;
+    fn try_from(wire: ThenWire) -> Result<Self, Self::Error> {
+        match wire {
+            ThenWire::FixAgent {
+                project,
+                slug,
+                fresh,
+                again,
+            } => Ok(crate::ui::confirm::Then::FixAgent {
+                project,
+                slug,
+                fresh,
+                again,
+            }),
+            ThenWire::Other => Err("an ask the flow doesn't send"),
+        }
+    }
+}
+
+impl From<AskUser> for AskWire {
+    fn from(ask: AskUser) -> Self {
+        AskWire {
+            title: ask.title,
+            body: ask.body,
+            other: ask
+                .other
+                .map(|(label, then)| (label.to_owned(), then.into())),
+            go: ask.go.to_owned(),
+            then: ask.then.into(),
+        }
+    }
+}
+
+impl serde::Serialize for AskUser {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        serde::Serialize::serialize(&AskWire::from(self.clone()), s)
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for AskUser {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let wire = <AskWire as serde::Deserialize>::deserialize(d)?;
+        wire.try_into().map_err(serde::de::Error::custom)
+    }
+}
+
+impl TryFrom<AskWire> for AskUser {
+    type Error = &'static str;
+    fn try_from(wire: AskWire) -> Result<Self, Self::Error> {
+        // shortcut: a button's label is leaked, a few bytes an ask; keep the
+        // labels as `String` in `AskUser` if asks ever come often.
+        let label = |s: String| -> &'static str { Box::leak(s.into_boxed_str()) };
+        Ok(AskUser {
+            title: wire.title,
+            body: wire.body,
+            other: match wire.other {
+                Some((l, then)) => Some((label(l), then.try_into()?)),
+                None => None,
+            },
+            go: label(wire.go),
+            then: wire.then.try_into()?,
+        })
     }
 }
 
@@ -374,6 +555,9 @@ impl Engine {
             retros: (jobs.retros.iter())
                 .map(|(k, w)| (k.clone(), w.stands))
                 .collect(),
+            verifying: jobs.build.verifying.iter().cloned().collect(),
+            pending_verify: jobs.build.pending_verify.iter().cloned().collect(),
+            setting_up: jobs.build.setting_up.iter().cloned().collect(),
         }
     }
 
@@ -881,23 +1065,89 @@ impl Engine {
         Some(self.projects.project(project)?.session.clone())
     }
 
-    /// Do `act` to feature `slug` of `project`, held in `state`.
-    pub fn command(&mut self, state: &mut State, project: &str, slug: &str, act: Act) -> Reply {
+    /// Whether feature `slug` of `project` is held in `state`, read from
+    /// disk if its project wasn't yet: refused, why not.
+    pub fn commanded(state: &mut State, project: &str, slug: &str) -> Result<(), Reply> {
         let held = state.held.get(project).and_then(|p| p.get(slug));
         if held.is_none()
             && let Err(why) = state.load(project)
         {
-            return refused(why, Level::Error);
+            return Err(refused(why, Level::Error));
         }
-        if state.feature(project, slug).is_none() {
-            return refused(format!("No feature {slug} in {project}"), Level::Warning);
-        }
-        match act {
-            Act::Start { .. } | Act::Resume { .. } | Act::Send { .. } => refused(
-                "This isn't run by the flow daemon yet".into(),
+        match state.feature(project, slug) {
+            Some(_) => Ok(()),
+            None => Err(refused(
+                format!("No feature {slug} in {project}"),
                 Level::Warning,
-            ),
+            )),
         }
+    }
+
+    /// Do `act` to feature `slug` of `project`: what it answers.
+    pub fn act(&mut self, project: &str, slug: &str, act: Act) -> serde_json::Value {
+        use serde_json::{Value, json};
+        let (p, s) = (project, slug);
+        match act {
+            Act::Start { stage, fresh } => self.start_stage_agent_now(p, s, stage, fresh),
+            Act::Resume { stage } => self.resume_stage_agent(p, s, stage),
+            Act::Send { stage } => self.send_stage_prompt(p, s, stage),
+            Act::Continue { stage } => self.continue_stage_agent(p, s, stage),
+            Act::Approve { stage } => return json!(self.approve_stage(p, s, stage)),
+            Act::SendBack { stage, comments } => self.send_back_stage(p, s, stage, comments),
+            Act::FreshFixes { fresh } => self.set_fresh_fixes(p, s, fresh),
+            Act::FreshMilestones { fresh } => self.set_fresh_milestones(p, s, fresh),
+            Act::StartUnplannedFixRound {
+                asked,
+                what,
+                input,
+                plan,
+            } => return json!(self.start_unplanned_fix_round(p, s, asked, &what, input, &plan)),
+            Act::MakeUnplannedFixes => return json!(self.make_unplanned_fixes(p, s)),
+            Act::FixRoundGivesBack { back } => self.fix_round_gives_back(p, s, back),
+            Act::FixRoundAsked { asked } => self.fix_round_asked(p, s, asked),
+            Act::FixInput { what, text, again } => {
+                return json!(self.fix_input(p, s, &what, &text, again));
+            }
+            Act::SendToBuild {
+                asked,
+                what,
+                text,
+                again,
+            } => return json!(self.send_to_build(p, s, asked, &what, text, again)),
+            Act::FindingsGo { unplanned } => self.findings_go(p, s, unplanned),
+            Act::OfferFixes { text } => self.offer_fixes(p, s, text),
+            Act::AfterDecision { done } => self.after_decision(p, s, done, None),
+            Act::VerifyFixesGo { unplanned } => self.verify_fixes_go(p, s, unplanned),
+            Act::PlanVerifyFixes => self.plan_verify_fixes(p, s),
+            Act::MakeVerifyFixes => self.make_verify_fixes(p, s),
+            Act::MakeFixes => return json!(self.make_fixes(p, s)),
+            Act::FixPlanSendBack { comments } => self.fix_plan_send_back(p, s, comments),
+            Act::FixesGo { go } => return json!(self.fixes_go(p, s, go)),
+            Act::DropFixPlan => self.drop_fix_plan(p, s),
+            Act::AskFixPlan => self.ask_fix_plan(p, s),
+            Act::KeepComments => return json!(self.keep_comments(p, s)),
+            Act::WriteFinalPlan => self.write_final_plan(p, s),
+            Act::ChangeDecisions => self.change_decisions_now(p, s),
+            Act::SkipPlanReview => self.skip_plan_review_now(p, s),
+            Act::AskReviewer => self.ask_reviewer(p, s),
+            Act::CloseParkedReviewer => self.close_parked_reviewer(p, s),
+            Act::StartSetup { only } => return json!(self.start_setup_of(p, s, only)),
+            Act::SetUpAgain => self.set_up_again(p, s),
+            Act::RunVerify => self.run_verify(p, s),
+            Act::Recheck => self.recheck(p, s),
+            Act::BackToVerify => self.back_to_verify(p, s),
+            Act::LoadCriteria => self.load_criteria(p, s),
+            Act::StopChecks { index } => self.stop_checks(p, s, index),
+            Act::HaltChecks { index } => return json!(self.halt_checks(p, s, index)),
+            Act::RerunFailedChecks => self.rerun_failed_checks(p, s),
+            Act::RerunCheck { index } => self.rerun_check(p, s, index),
+            Act::StartRetro { sent } => self.start_retro(p, s, sent),
+            Act::CloseRetroAgent => self.close_retro_agent(p, s),
+            Act::ReadAndTick { stage } => self.read_and_tick(p, s, stage),
+            Act::Tick { patch, by } => self.tick_feature(p, s, patch.as_deref(), &by),
+            Act::RefreshGraphs { only_missing } => self.refresh_feature_graphs(p, s, only_missing),
+        }
+        Value::Null
     }
 
     /// Ask every session that has an agent of `features` in it what runs
@@ -1163,7 +1413,7 @@ impl Herdr for Sessions {
 #[cfg(test)]
 #[derive(Default)]
 pub struct Fake {
-    pub opened: std::sync::Arc<std::sync::Mutex<Vec<(String, PathBuf, String)>>>,
+    pub opened: std::sync::Arc<std::sync::Mutex<Vec<(String, std::path::PathBuf, String)>>>,
     pub sessions: std::sync::Arc<std::sync::Mutex<BTreeMap<String, Seen>>>,
 }
 
@@ -1256,7 +1506,7 @@ mod tests {
         (engine, fake)
     }
 
-    fn root(name: &str) -> PathBuf {
+    fn root(name: &str) -> std::path::PathBuf {
         let dir = std::env::temp_dir().join(format!("gerdr-engine-{}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         dir
@@ -1323,13 +1573,9 @@ mod tests {
     #[test]
     fn a_command_on_a_feature_not_there_is_refused() {
         let root = root("refused");
-        let (mut engine, _) = engine(&root);
+        let _engine = engine(&root);
         let mut state = State::new(Some(root.clone()), 1);
-        let act = Act::Start {
-            stage: Stage::Plan,
-            fresh: false,
-        };
-        let Reply::Refused { why, .. } = engine.command(&mut state, "p", "nope", act) else {
+        let Err(Reply::Refused { why, .. }) = Engine::commanded(&mut state, "p", "nope") else {
             panic!();
         };
         assert!(why.contains("nope"), "{why}");

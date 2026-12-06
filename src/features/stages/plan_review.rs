@@ -756,7 +756,7 @@ impl Gerdr {
             .is_some_and(|r| (r.suggestions.iter()).any(|s| s.state != plan_review::State::Open));
         let live = !self.engine.plan_review_panes(project, slug).is_empty();
         if !decided && !live {
-            return self.engine.skip_plan_review_now(project, slug);
+            return self.flow_act::<()>(project, slug, crate::flow::Act::SkipPlanReview);
         }
         let mut body = String::from("Build reads the plan as it was approved.");
         if decided {
@@ -776,11 +776,11 @@ impl Gerdr {
     /// agent is at work.
     pub(crate) fn ask_change_decisions(&mut self, project: &str, slug: &str) {
         let Some(run) = self.feature(project, slug).and_then(|f| f.runs.get(&STAGE)) else {
-            return self.engine.change_decisions_now(project, slug);
+            return self.flow_act::<()>(project, slug, crate::flow::Act::ChangeDecisions);
         };
         let live = (run.pane.as_deref()).is_some_and(|p| self.pane_there(p));
         if !live {
-            return self.engine.change_decisions_now(project, slug);
+            return self.flow_act::<()>(project, slug, crate::flow::Act::ChangeDecisions);
         }
         let then = Then::ChangeDecisions {
             project: project.to_owned(),

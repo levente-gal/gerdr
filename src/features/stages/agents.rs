@@ -188,7 +188,16 @@ impl Watch {
             refused: self.check.refused_why().map(str::to_owned),
             missing: self.missing.clone(),
             reads: self.reads(),
+            fixing: self.fixing(),
         }
+    }
+
+    /// Its agent was just sent fixes, or was seen at them, and wasn't
+    /// probed since (`Gerdr::build_agent_fixing`).
+    pub(crate) fn fixing(&self) -> bool {
+        self.agent.work() == Work::Fixes
+            && !self.probed
+            && (self.agent.worked() || self.agent.since(Instant::now()) < Work::Fixes.starts())
     }
 }
 
@@ -203,6 +212,9 @@ pub(crate) struct WatchView {
     pub(crate) missing: Vec<String>,
     /// gerdr, not the user, is what its work waits on (`Watch::reads`).
     pub(crate) reads: bool,
+    /// `Watch::fixing`.
+    #[serde(default)]
+    pub(crate) fixing: bool,
 }
 
 /// What's left of `watch` once its agent stops waiting for its prompt: a
@@ -1831,8 +1843,7 @@ impl Gerdr {
         if fresh && self.asks_before_fresh(project, slug, stage) {
             return;
         }
-        self.engine
-            .start_stage_agent_now(project, slug, stage, fresh);
+        self.flow_act::<()>(project, slug, crate::flow::Act::Start { stage, fresh });
     }
 
     /// The feature and stage of the active project whose agent waits for
