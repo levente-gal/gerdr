@@ -162,7 +162,14 @@ impl Gerdr {
                 );
                 plan.push_str(&format!("\n### {why}\n"));
                 (self.fix_input(project, slug, WHAT, &text, again)).is_some_and(|input| {
-                    self.start_unplanned_fix_round(project, slug, Stage::Ship, WHAT, input, &plan)
+                    self.engine.start_unplanned_fix_round(
+                        project,
+                        slug,
+                        Stage::Ship,
+                        WHAT,
+                        input,
+                        &plan,
+                    )
                 })
             }
         };

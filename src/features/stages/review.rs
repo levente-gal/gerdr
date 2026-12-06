@@ -874,7 +874,7 @@ impl Gerdr {
             Some(plan) => self
                 .fix_input(project, slug, &what, &text, Some(again))
                 .is_some_and(|input| {
-                    self.start_unplanned_fix_round(
+                    self.engine.start_unplanned_fix_round(
                         project,
                         slug,
                         Stage::AiReview,

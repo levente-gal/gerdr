@@ -965,10 +965,6 @@ impl Gerdr {
         self.engine.machines.machine_name(id)
     }
 
-    pub(crate) fn machine_line_pending(&self, pane: &str) -> bool {
-        self.engine.machines.machine_line_pending(pane)
-    }
-
     pub(crate) fn is_machine_view(&self, pane: &str) -> bool {
         self.engine.machines.is_machine_view(pane)
     }
@@ -1083,6 +1079,7 @@ impl Gerdr {
                 .map(|p| p.pane_id.clone())
                 .collect(),
             machines,
+            lines_watched: self.chat_jobs.lines_watched.iter().cloned().collect(),
         }
     }
 

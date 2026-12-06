@@ -998,7 +998,8 @@ impl Gerdr {
                 self.fix_input(project, slug, what, &text, again)
                     .is_some_and(|input| {
                         let asked = Stage::ManualTest;
-                        self.start_unplanned_fix_round(project, slug, asked, what, input, &plan)
+                        self.engine
+                            .start_unplanned_fix_round(project, slug, asked, what, input, &plan)
                     })
             }
         };

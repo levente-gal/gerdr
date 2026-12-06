@@ -2075,7 +2075,14 @@ impl Gerdr {
         plan.push_str(&review::plan_items(&review::load_file(path), label));
         let what = "review comments";
         (self.fix_input(project, slug, what, text, again)).is_some_and(|input| {
-            self.start_unplanned_fix_round(project, slug, Stage::CodeReview, what, input, &plan)
+            self.engine.start_unplanned_fix_round(
+                project,
+                slug,
+                Stage::CodeReview,
+                what,
+                input,
+                &plan,
+            )
         })
     }
 

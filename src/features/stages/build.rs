@@ -622,7 +622,7 @@ impl Gerdr {
                 feature::fix_round::asker(r.n, &snapshot.verify_fixes, &snapshot.fix_asked)
             });
             if asker == Some(Stage::Verify) {
-                self.end_fix_round(project, slug, false);
+                self.engine.end_fix_round(project, slug, false);
             }
             self.feature_cursor_to_current_of(project, slug);
             return self.start_reviewer(project, slug, &title);

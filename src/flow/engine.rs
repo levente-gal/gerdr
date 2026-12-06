@@ -134,6 +134,28 @@ pub enum Effect {
         project: String,
         slug: String,
     },
+    /// The open code review of feature `slug` shows its findings as the
+    /// record has them.
+    FindingsChanged {
+        project: String,
+        slug: String,
+    },
+    /// Feature `slug`'s fix plan is done with: its comments and tabs go,
+    /// and Code review's page shows its fixes again if the round was
+    /// Code review's (`code_review`).
+    FixPlanDone {
+        project: String,
+        slug: String,
+        code_review: bool,
+    },
+    /// Code review's comments `back` of feature `slug` are back from a
+    /// dropped fix round, `own` the user's own now.
+    CommentsBack {
+        project: String,
+        slug: String,
+        back: Vec<crate::git::repos::review::Comment>,
+        own: usize,
+    },
     /// Save the feature: a desktop saves through the daemon.
     Save {
         project: String,
@@ -155,6 +177,8 @@ pub struct PaneFacts {
     /// The machines reached, by id: the panes each listed last (bare, with
     /// its agent's status, one settling as working), if it listed any.
     pub machines: HashMap<String, Option<HashMap<String, Option<AgentStatus>>>>,
+    /// The panes whose line typed by the chat isn't seen taken yet.
+    pub lines_watched: BTreeSet<String>,
 }
 
 /// How often the engine asks the sessions what runs.
@@ -464,6 +488,41 @@ impl Engine {
     /// Make the check cards say what the features' Verify checks are at.
     pub(crate) fn sync_check_cards(&mut self) {
         self.out.push(Effect::CheckCards);
+    }
+
+    /// The open code review of feature `slug`, if any, shows its findings
+    /// as the record has them.
+    pub(crate) fn feature_findings_changed(&mut self, project: &str, slug: &str) {
+        self.out.push(Effect::FindingsChanged {
+            project: project.to_owned(),
+            slug: slug.to_owned(),
+        });
+    }
+
+    /// Feature `slug`'s fix plan is done with (`Effect::FixPlanDone`).
+    pub(crate) fn fix_plan_done(&mut self, project: &str, slug: &str, code_review: bool) {
+        self.out.push(Effect::FixPlanDone {
+            project: project.to_owned(),
+            slug: slug.to_owned(),
+            code_review,
+        });
+    }
+
+    /// Code review's comments `back` of feature `slug` are back, `own` the
+    /// user's own now.
+    pub(crate) fn code_review_comments_back(
+        &mut self,
+        project: &str,
+        slug: &str,
+        back: Vec<crate::git::repos::review::Comment>,
+        own: usize,
+    ) {
+        self.out.push(Effect::CommentsBack {
+            project: project.to_owned(),
+            slug: slug.to_owned(),
+            back,
+            own,
+        });
     }
 
     /// Bring feature `slug`'s stage page to the front of its workspace.

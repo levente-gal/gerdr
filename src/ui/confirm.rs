@@ -1008,7 +1008,7 @@ impl Gerdr {
             Then::CloseShipped { project, slug } => self.close_shipped_said(&project, &slug),
             Then::StopResolving { project, slug } => self.stop_resolving(&project, &slug),
             Then::MakeFixes { project, slug } => self.make_fixes_now(&project, &slug),
-            Then::DropFixPlan { project, slug } => self.drop_fix_plan(&project, &slug),
+            Then::DropFixPlan { project, slug } => self.engine.drop_fix_plan(&project, &slug),
             Then::FixAgent {
                 project,
                 slug,

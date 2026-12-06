@@ -51,12 +51,6 @@ pub enum FixStart {
 }
 
 impl Gerdr {
-    /// What herdr says of the fix round's agent, Build's `run`: none while
-    /// it is paused or on a machine out of reach.
-    fn fix_agent_seen(&self, run: Option<&feature::agents::StageRun>) -> Option<Seen> {
-        run.map_or(Some(Seen::default()), |run| self.engine.run_seen(run))
-    }
-
     /// Start the fix round `start` of feature `slug` again.
     fn start_fixes(&mut self, project: &str, slug: &str, start: FixStart) {
         match start {
@@ -151,100 +145,13 @@ impl Gerdr {
         if !self.engine.keep_last_plan(&feature) {
             return false;
         }
-        if !self.open_fix_round(&feature, asked, what, input, FixPhase::Planning) {
+        if !self
+            .engine
+            .open_fix_round(&feature, asked, what, input, FixPhase::Planning)
+        {
             return false;
         }
         self.ask_fix_plan(project, slug);
-        true
-    }
-
-    /// Start a fix round on feature `slug` that asks for no plan: gerdr wrote
-    /// `plan`, and it waits as an agent's would until `make_unplanned_fixes`.
-    /// Nothing is told to the agent yet. A failure says so.
-    pub(crate) fn start_unplanned_fix_round(
-        &mut self,
-        project: &str,
-        slug: &str,
-        asked: Stage,
-        what: &str,
-        input: PathBuf,
-        plan: &str,
-    ) -> bool {
-        let Some(feature) = self.feature(project, slug).cloned() else {
-            return false;
-        };
-        if !self.engine.keep_last_plan(&feature) {
-            return false;
-        }
-        let path = fix_round::path(&store::dir(None, project, slug));
-        if let Err(err) = crate::projects::write_atomic(&path, plan.as_bytes()) {
-            tracing::warn!("writing {}: {err}", path.display());
-            self.show_error(format!("Couldn't write {}: {err}", fix_round::FILE));
-            return false;
-        }
-        if !self.open_fix_round(&feature, asked, what, input, FixPhase::Ready) {
-            return false;
-        }
-        if let Some(round) = self
-            .feature_mut(project, slug)
-            .and_then(|f| f.fix_round.as_mut())
-        {
-            round.items = fix_round::items(plan, &[]);
-            round.trail.unplanned = true;
-        }
-        self.save_feature(project, slug);
-        true
-    }
-
-    /// Record `feature`'s new round, sent by `asked`, at `phase`.
-    fn open_fix_round(
-        &mut self,
-        feature: &Feature,
-        asked: Stage,
-        what: &str,
-        input: PathBuf,
-        phase: FixPhase,
-    ) -> bool {
-        let (project, slug) = (feature.project.as_str(), feature.slug.as_str());
-        let n = feature.fix_rounds + 1;
-        let now = feature::now();
-        let Some(f) = self.feature_mut(project, slug) else {
-            return false;
-        };
-        f.fix_rounds = n;
-        f.fix_asked.insert(n, asked);
-        f.last_fix_round = None;
-        // Asked from Manual test, its fixes leave the feature there: the user
-        // goes on trying it as they land.
-        if feature.current() == Some(Stage::ManualTest) {
-            f.carry = Some(n);
-        }
-        f.fix_round = Some(FixRound {
-            n,
-            what: what.to_owned(),
-            input,
-            stage: feature.current().unwrap_or(Stage::Build),
-            phase,
-            sent_back: 0,
-            asked: now,
-            ready: (phase == FixPhase::Ready).then_some(now),
-            stalled: None,
-            give_back: GiveBack::Nothing,
-            items: Vec::new(),
-            done: 0,
-            ended: None,
-            trail: feature::fix_round::Trail {
-                run: match asked {
-                    Stage::AiReview => feature.review.as_ref().map(|r| r.n),
-                    Stage::Verify => feature.verify.as_ref().map(|r| r.n),
-                    _ => None,
-                },
-                ..Default::default()
-            },
-        });
-        f.log(now, format!("Fix round {n} started: {what}"));
-        self.save_feature(project, slug);
-        self.engine.forget_fix_watch(project, slug);
         true
     }
 
@@ -348,18 +255,18 @@ impl Gerdr {
             return;
         };
         if feature.status != Status::Open {
-            return self.end_fix_round(project, slug, false);
+            return self.engine.end_fix_round(project, slug, false);
         }
         if round.before_fixing() && feature.current() != Some(round.stage) {
             let (title, stage) = (&feature.title, round.stage.label());
             self.show_warning(format!(
                 "\u{201c}{title}\u{201d} left {stage}, so its fix plan was dropped"
             ));
-            return self.end_fix_round(project, slug, true);
+            return self.engine.end_fix_round(project, slug, true);
         }
         let run = feature.runs.get(&Stage::Build);
         // Paused, or on a machine out of reach: nothing it shows says anything.
-        let Some(seen) = self.fix_agent_seen(run) else {
+        let Some(seen) = self.engine.fix_agent_seen(run) else {
             return;
         };
         let now = Instant::now();
@@ -385,7 +292,7 @@ impl Gerdr {
         let (project, slug) = (feature.project.as_str(), feature.slug.as_str());
         match round.phase {
             FixPhase::Ready => {}
-            FixPhase::Fixing => self.fixes_tick(feature, round, seen),
+            FixPhase::Fixing => self.engine.fixes_tick(feature, round, seen),
             // Only a round saved before each round got a fresh agent is told
             // to compact: it goes on from there.
             FixPhase::Compacting | FixPhase::CompactingToFix => {
@@ -398,7 +305,7 @@ impl Gerdr {
                     Compact::Go => {
                         if !self.send_fixes(project, slug, "Chat compacted") {
                             // It said why: they can go again from the plan.
-                            self.fix_plan_waits_again(project, slug);
+                            self.engine.fix_plan_waits_again(project, slug);
                         }
                     }
                 }
@@ -452,224 +359,6 @@ impl Gerdr {
                 }
             }
         }
-    }
-
-    /// Look at the agent making the fixes of `round`: it goes on until
-    /// every one is ticked in the build log, whatever it stops for on the
-    /// way, and the round ends then. One that won't is the user's to settle.
-    fn fixes_tick(&mut self, feature: &Feature, round: &FixRound, seen: Seen) {
-        let (project, slug) = (feature.project.as_str(), feature.slug.as_str());
-        let run = feature.runs.get(&Stage::Build);
-        let now = Instant::now();
-        // A fresh agent's work starts once its prompt goes.
-        if run.is_some_and(|r| r.unsent()) {
-            self.engine
-                .fix_watch(project, slug, Work::Fixes)
-                .agent
-                .hold(now);
-            return;
-        }
-        let path = build_log(&store::dir(None, project, slug));
-        let log = match std::fs::read_to_string(&path) {
-            Ok(log) => log,
-            Err(err) => {
-                tracing::warn!("reading {}: {err}", path.display());
-                String::new()
-            }
-        };
-        let left = fix_round::left(&log, round.n, &round.items);
-        let blocked = feature::artifacts::blocked(&log);
-        let at = stamp(&path);
-        // Its line isn't seen taken yet: it hasn't rested on it.
-        let told_now = (run.and_then(|r| r.pane.as_deref())).is_some_and(|pane| {
-            self.machine_line_pending(pane) || self.chat_jobs.lines_watched.contains(pane)
-        });
-        let watch = self.engine.fix_watch(project, slug, Work::Fixes);
-        if watch.log != at || told_now {
-            watch.log = at;
-            watch.agent.touched(now);
-        }
-        if watch.fixes_left.is_none_or(|was| left.len() < was) {
-            watch.fixes_left = Some(left.len());
-            watch.agent.got_on();
-        }
-        let look = watch.agent.look(seen, now);
-        // Its code is read once it rests or is gone, or shows no work in
-        // time (too quick to see, or it never took the line): Verify's page
-        // and its checks due wait on that, not on the patch watch's round.
-        let rests = look.worked && (look.resting() || !look.alive());
-        let lost = !look.worked && look.since >= Work::Fixes.starts();
-        let probe = !watch.probed && (rests || lost);
-        watch.probed |= probe;
-        if probe {
-            self.engine.probe_feature(project, slug);
-        }
-        let done = u32::try_from(round.items.len() - left.len()).unwrap_or(u32::MAX);
-        // AI review's page says which of its findings are made by now.
-        let kept = fix_round::kept(&log, round.n, &round.items);
-        let made = (self.feature_mut(project, slug))
-            .and_then(|f| f.review.as_mut())
-            .is_some_and(|review| fix_round::mark_made(review, round, &left, &kept));
-        if made {
-            self.feature_findings_changed(project, slug);
-        }
-        // So does Code review's of its comments.
-        let noted = (self.feature_mut(project, slug))
-            .and_then(|f| f.comment_fixes.iter_mut().find(|fix| fix.round == round.n))
-            .is_some_and(|fix| fix_round::mark_comments_made(fix, round, &left));
-        // And Manual test's of its failures.
-        let tried = (self.feature_mut(project, slug))
-            .and_then(|f| f.manual.as_mut())
-            .is_some_and(|test| fix_round::mark_criteria_made(test, round, &left));
-        if done != round.done || made || noted || tried {
-            if let Some(round) =
-                (self.feature_mut(project, slug)).and_then(|f| f.fix_round.as_mut())
-            {
-                round.done = done;
-            }
-            self.save_feature(project, slug);
-            // Build's page lists them, ticks and all.
-            self.engine.probe_feature(project, slug);
-        }
-        let title = &feature.title;
-        let open = left.join("; ");
-        let n = match left.len() {
-            1 => "1 fix".to_owned(),
-            n => format!("{n} fixes"),
-        };
-        match fix_round::fixes_next(look, left.len(), blocked.as_deref()) {
-            Fixes::Wait => {}
-            Fixes::Worked => {
-                if round.stalled.is_some() {
-                    self.engine.fix_round_going(project, slug);
-                }
-            }
-            Fixes::Done => self.fixes_made(feature),
-            // Said once: it stays stopped until the user sends them again.
-            _ if round.stalled.is_some() => {}
-            Fixes::GoOn => self.fixes_go_on(feature, round, &open),
-            Fixes::Blocked => self.fixes_stopped(
-                feature,
-                format!(
-                    "The Build agent of \u{201c}{title}\u{201d} is blocked with {n} left: {}",
-                    blocked.unwrap_or_default()
-                ),
-            ),
-            Fixes::Stopped => self.fixes_stopped(
-                feature,
-                format!("The Build agent of \u{201c}{title}\u{201d} stopped with {n} left: {open}"),
-            ),
-            Fixes::Gone => self.fixes_stopped(
-                feature,
-                format!("The Build agent of \u{201c}{title}\u{201d} is gone with {n} left: {open}"),
-            ),
-        }
-    }
-
-    /// Tell the agent resting with fixes `open` to go on.
-    fn fixes_go_on(&mut self, feature: &Feature, round: &FixRound, open: &str) {
-        let (project, slug) = (feature.project.as_str(), feature.slug.as_str());
-        let title = &feature.title;
-        let data = store::dir(None, project, slug);
-        let names = self.engine.projects.names(feature);
-        let mut values = vars(feature, &names, &data, Stage::Build);
-        let plan = fix_round::path(&data).display().to_string();
-        values.insert("fix_plan.path".into(), plan);
-        values.insert("fixes.section".into(), fix_round::heading(round.n));
-        values.insert("fixes.left".into(), open.to_owned());
-        let sent = prompts::render_builtin("fix-on", &values)
-            .map_err(|e| e.to_string())
-            .and_then(|line| {
-                self.engine
-                    .tell_build_agent(feature, SendKind::FixOn, line.trim())
-            });
-        if let Err(why) = sent {
-            tracing::info!("telling {project}/{slug}'s Build agent to go on with fixes: {why}");
-            return self.fixes_stopped(
-                feature,
-                format!(
-                    "Couldn't tell the Build agent of \u{201c}{title}\u{201d} to go on with its fixes: {why}"
-                ),
-            );
-        }
-        let watch = self.engine.fix_watch(project, slug, Work::Fixes);
-        watch.agent.tell(Instant::now());
-        if let Some(f) = self.feature_mut(project, slug) {
-            f.log(
-                feature::now(),
-                format!("Fixes not all made: told to go on with {open}"),
-            );
-        }
-        self.save_feature(project, slug);
-    }
-
-    /// The agent won't get on with the round's fixes, as `why` says: the
-    /// user is told, once, and can send it again or drop the plan.
-    fn fixes_stopped(&mut self, feature: &Feature, why: String) {
-        let (project, slug) = (feature.project.as_str(), feature.slug.as_str());
-        let pane = feature.runs.get(&Stage::Build).and_then(|r| r.pane.clone());
-        let Some(f) = self.feature_mut(project, slug) else {
-            return;
-        };
-        f.log(feature::now(), format!("Fixes stopped: {why}"));
-        if let Some(round) = f.fix_round.as_mut() {
-            round.stalled = Some(why.clone());
-        }
-        self.save_feature(project, slug);
-        self.notify_feature(project, slug, pane, &why);
-        self.show_warning(why);
-    }
-
-    /// Every fix of the round is ticked and its agent rests: the round is
-    /// over, boxes its agent added as milestones are gone from the log, and
-    /// its code is read.
-    fn fixes_made(&mut self, feature: &Feature) {
-        let (project, slug) = (feature.project.as_str(), feature.slug.as_str());
-        let data = store::dir(None, project, slug);
-        let names = self.engine.projects.names(feature);
-        let values = vars(feature, &names, &data, Stage::Build);
-        let path = build_log(&data);
-        if let (Some(planned), Ok(log)) = (
-            crate::features::stages::build::planned_milestones(&values),
-            std::fs::read_to_string(&path),
-        ) {
-            let tidy = fix_round::without_added_milestones(&log, planned);
-            if tidy != log
-                && let Err(err) = crate::projects::write_atomic(&path, tidy.as_bytes())
-            {
-                tracing::warn!("writing {}: {err}", path.display());
-                self.show_error(format!("Couldn't tidy {}: {err}", path.display()));
-            }
-        }
-        // Each is ticked: the count read last may be from before the last.
-        if let Some(round) = (self.feature_mut(project, slug)).and_then(|f| f.fix_round.as_mut()) {
-            round.done = round.items.len() as u32;
-        }
-        // Verify's failures fixed, its checks run again once this read of the
-        // code is in, whether the fixes changed it or not (a test database
-        // rebuilt): see `due_checks_read`. Saved with the round's end.
-        let n = feature.fix_round.as_ref().map_or(0, |r| r.n);
-        if fix_round::asker(n, &feature.verify_fixes, &feature.fix_asked) == Some(Stage::Verify)
-            && let Some(f) = self.feature_mut(project, slug)
-        {
-            f.checks_due = true;
-        }
-        // Every finding kept as it is: no code changed for a review to read.
-        if let Some(round) = feature.fix_round.as_ref()
-            && let Some(f) = self.feature_mut(project, slug)
-            && let Some(review) = f.review.as_mut()
-            && fix_round::settle_kept(review, round)
-        {
-            f.log(
-                feature::now(),
-                format!("Fix round {} kept every finding as it is", round.n),
-            );
-            self.feature_findings_changed(project, slug);
-        }
-        self.end_fix_round(project, slug, false);
-        self.engine.probe_feature(project, slug);
-        let title = &feature.title;
-        self.show_success(format!("Every fix of \u{201c}{title}\u{201d} is made"));
     }
 
     /// Read the plan at `path`, new with stamp `at`: up for review if good.
@@ -928,21 +617,6 @@ impl Gerdr {
         went
     }
 
-    /// Fixes that couldn't go after the compact: the plan waits again.
-    fn fix_plan_waits_again(&mut self, project: &str, slug: &str) {
-        let now = feature::now();
-        let Some(f) = self.feature_mut(project, slug) else {
-            return;
-        };
-        if let Some(round) = f.fix_round.as_mut() {
-            round.phase = FixPhase::Ready;
-            round.ready = Some(now);
-        }
-        f.log(now, "Fixes not sent: the fix plan waits again");
-        self.save_feature(project, slug);
-        self.engine.forget_fix_watch(project, slug);
-    }
-
     /// Tell the Build agent of feature `slug`, or a fresh one, to make the
     /// fixes of its plan: the log says `why` and which of them got them.
     /// Whether it went; if not it said why and changed nothing.
@@ -1062,151 +736,6 @@ impl Gerdr {
         );
     }
 
-    /// Drop the open round of feature `slug`, as the user asked.
-    pub(crate) fn drop_fix_plan(&mut self, project: &str, slug: &str) {
-        let Some(feature) = self.feature(project, slug) else {
-            return;
-        };
-        let title = feature.title.clone();
-        let Some(round) = feature.fix_round.as_ref() else {
-            return;
-        };
-        // Named as the dialog asking named it.
-        let what = match round.has_plan() {
-            true => "fix plan",
-            false => "fix round",
-        };
-        self.end_fix_round(project, slug, true);
-        self.show_success(format!("Dropped the {what} of \u{201c}{title}\u{201d}"));
-    }
-
-    /// End the round of feature `slug`, giving back what it took if `back`.
-    pub(crate) fn end_fix_round(&mut self, project: &str, slug: &str, back: bool) {
-        // The criteria its agent says its fixes changed: Manual test tries
-        // them again.
-        let changed = match back {
-            true => Vec::new(),
-            false => {
-                let n = (self.feature(project, slug)).and_then(|f| f.fix_round.as_ref());
-                let path = build_log(&store::dir(None, project, slug));
-                match (n.map(|r| r.n), std::fs::read_to_string(&path)) {
-                    (Some(n), Ok(log)) => fix_round::criteria_named(&log, n),
-                    (_, Err(err)) => {
-                        tracing::warn!("reading {}: {err}", path.display());
-                        Vec::new()
-                    }
-                    (None, _) => Vec::new(),
-                }
-            }
-        };
-        let Some(f) = self.feature_mut(project, slug) else {
-            return;
-        };
-        let Some(round) = f.fix_round.take() else {
-            return;
-        };
-        let now = feature::now();
-        let n = round.n;
-        let mut kept = round.clone();
-        match back {
-            true => kept.trail.dropped = Some(now),
-            false => kept.ended = Some(now),
-        }
-        fix_round::keep_past(&mut f.past_rounds, kept);
-        match back {
-            true => {
-                f.log(now, format!("Fix round {n} dropped"));
-                if let Some(fix) = f.verify_fixes.iter_mut().find(|fix| fix.round == n) {
-                    fix.dropped = true;
-                }
-                f.comment_fixes.retain(|fix| fix.round != n);
-            }
-            false => {
-                f.log(now, format!("Fix round {n} over"));
-                let again = feature::manual::retest(&mut f.manual, &changed, n, now);
-                if !again.is_empty() {
-                    let ids = again.join(", ");
-                    let what = format!("Fix round {n} changed {ids}: Manual test to try again");
-                    f.log(now, what);
-                }
-                f.last_fix_round = Some(FixRound {
-                    ended: Some(now),
-                    ..round.clone()
-                });
-            }
-        }
-        self.save_feature(project, slug);
-        self.engine.forget_fix_watch(project, slug);
-        self.doc_done(project, slug, DocFile::FixPlan);
-        self.close_done_doc_tabs(project, slug, |file| file == DocFile::FixPlan);
-        // Code review's page shows its fixes again, whatever was looked at
-        // while they were made, or its code once there are none.
-        if round.stage == Stage::CodeReview
-            && let Some(panel) = self.ui.overlays.feature_tab.on_mut(project, slug)
-        {
-            panel.review_view_by_stand();
-        }
-        if back {
-            self.engine.drop_unticked(project, slug, n);
-            self.give_back(project, slug, round.give_back);
-        }
-    }
-
-    /// Put back what a dropped round took.
-    fn give_back(&mut self, project: &str, slug: &str, back: GiveBack) {
-        match back {
-            GiveBack::Nothing => {}
-            GiveBack::Findings { ids, comments } => {
-                if let Some(review) = self
-                    .feature_mut(project, slug)
-                    .and_then(|f| f.review.as_mut())
-                {
-                    fix_round::findings_back(review, &ids);
-                }
-                self.save_feature(project, slug);
-                if let Some(copy) = comments {
-                    self.comments_back(project, slug, &copy);
-                }
-            }
-            GiveBack::Comments { copy, .. } => self.comments_back(project, slug, &copy),
-            GiveBack::Manual { checks } => {
-                if let Some(test) = self
-                    .feature_mut(project, slug)
-                    .and_then(|f| f.manual.as_mut())
-                {
-                    feature::manual::unmark_sent(test, &checks);
-                }
-                self.save_feature(project, slug);
-            }
-        }
-        self.engine.probe_feature(project, slug);
-    }
-
-    /// Put Code review's comments kept at `copy` back with the ones there:
-    /// in its file, and in its review if it is open.
-    fn comments_back(&mut self, project: &str, slug: &str, copy: &Path) {
-        let to =
-            store::dir(None, project, slug).join(crate::features::stages::code_review::COMMENTS);
-        let kept = review::load_file(copy);
-        let mut now = review::load_file(&to);
-        now.comments.extend(kept.comments.iter().cloned());
-        match review::save_file(&to, &now) {
-            Ok(()) => {
-                if let Err(err) = std::fs::remove_file(copy) {
-                    tracing::warn!("deleting {}: {err}", copy.display());
-                }
-                self.code_review_comments_back(project, slug, kept.comments, now.own());
-            }
-            Err(err) => {
-                tracing::warn!("giving back {}: {err}", copy.display());
-                self.show_error(format!(
-                    "Couldn't put the comments back: they are in {}",
-                    copy.display()
-                ));
-            }
-        }
-    }
-
     /// Plan fixes for feature `slug`'s failed Verify run.
     pub(crate) fn plan_verify_fixes(&mut self, project: &str, slug: &str) {
         self.verify_fixes_go(project, slug, false);
@@ -1322,7 +851,14 @@ impl Gerdr {
             true => {
                 let plan = feature::verify::fixes_plan(&failures, &title, &evidence);
                 (self.fix_input(project, slug, what, &text, again)).is_some_and(|input| {
-                    self.start_unplanned_fix_round(project, slug, Stage::Verify, what, input, &plan)
+                    self.engine.start_unplanned_fix_round(
+                        project,
+                        slug,
+                        Stage::Verify,
+                        what,
+                        input,
+                        &plan,
+                    )
                 })
             }
             false => self.send_to_build(project, slug, Stage::Verify, what, text, again),
@@ -1648,6 +1184,468 @@ impl crate::flow::engine::Engine {
             .filter(|run| !run.unsent())
             .and_then(|run| run.agent_key())
             .is_some_and(|key| feature::watch::working(self.agent_key_state(&key).0))
+    }
+}
+
+impl crate::flow::engine::Engine {
+    /// Record `feature`'s new round, sent by `asked`, at `phase`.
+    fn open_fix_round(
+        &mut self,
+        feature: &Feature,
+        asked: Stage,
+        what: &str,
+        input: PathBuf,
+        phase: FixPhase,
+    ) -> bool {
+        let (project, slug) = (feature.project.as_str(), feature.slug.as_str());
+        let n = feature.fix_rounds + 1;
+        let now = feature::now();
+        let Some(f) = self.feature_mut(project, slug) else {
+            return false;
+        };
+        f.fix_rounds = n;
+        f.fix_asked.insert(n, asked);
+        f.last_fix_round = None;
+        // Asked from Manual test, its fixes leave the feature there: the user
+        // goes on trying it as they land.
+        if feature.current() == Some(Stage::ManualTest) {
+            f.carry = Some(n);
+        }
+        f.fix_round = Some(FixRound {
+            n,
+            what: what.to_owned(),
+            input,
+            stage: feature.current().unwrap_or(Stage::Build),
+            phase,
+            sent_back: 0,
+            asked: now,
+            ready: (phase == FixPhase::Ready).then_some(now),
+            stalled: None,
+            give_back: GiveBack::Nothing,
+            items: Vec::new(),
+            done: 0,
+            ended: None,
+            trail: feature::fix_round::Trail {
+                run: match asked {
+                    Stage::AiReview => feature.review.as_ref().map(|r| r.n),
+                    Stage::Verify => feature.verify.as_ref().map(|r| r.n),
+                    _ => None,
+                },
+                ..Default::default()
+            },
+        });
+        f.log(now, format!("Fix round {n} started: {what}"));
+        self.save_feature(project, slug);
+        self.forget_fix_watch(project, slug);
+        true
+    }
+
+    /// Start a fix round on feature `slug` that asks for no plan: gerdr wrote
+    /// `plan`, and it waits as an agent's would until `make_unplanned_fixes`.
+    /// Nothing is told to the agent yet. A failure says so.
+    pub(crate) fn start_unplanned_fix_round(
+        &mut self,
+        project: &str,
+        slug: &str,
+        asked: Stage,
+        what: &str,
+        input: PathBuf,
+        plan: &str,
+    ) -> bool {
+        let Some(feature) = self.feature(project, slug).cloned() else {
+            return false;
+        };
+        if !self.keep_last_plan(&feature) {
+            return false;
+        }
+        let path = fix_round::path(&store::dir(None, project, slug));
+        if let Err(err) = crate::projects::write_atomic(&path, plan.as_bytes()) {
+            tracing::warn!("writing {}: {err}", path.display());
+            self.show_error(format!("Couldn't write {}: {err}", fix_round::FILE));
+            return false;
+        }
+        if !self.open_fix_round(&feature, asked, what, input, FixPhase::Ready) {
+            return false;
+        }
+        if let Some(round) = self
+            .feature_mut(project, slug)
+            .and_then(|f| f.fix_round.as_mut())
+        {
+            round.items = fix_round::items(plan, &[]);
+            round.trail.unplanned = true;
+        }
+        self.save_feature(project, slug);
+        true
+    }
+
+    /// Fixes that couldn't go after the compact: the plan waits again.
+    fn fix_plan_waits_again(&mut self, project: &str, slug: &str) {
+        let now = feature::now();
+        let Some(f) = self.feature_mut(project, slug) else {
+            return;
+        };
+        if let Some(round) = f.fix_round.as_mut() {
+            round.phase = FixPhase::Ready;
+            round.ready = Some(now);
+        }
+        f.log(now, "Fixes not sent: the fix plan waits again");
+        self.save_feature(project, slug);
+        self.forget_fix_watch(project, slug);
+    }
+
+    /// The agent won't get on with the round's fixes, as `why` says: the
+    /// user is told, once, and can send it again or drop the plan.
+    fn fixes_stopped(&mut self, feature: &Feature, why: String) {
+        let (project, slug) = (feature.project.as_str(), feature.slug.as_str());
+        let pane = feature.runs.get(&Stage::Build).and_then(|r| r.pane.clone());
+        let Some(f) = self.feature_mut(project, slug) else {
+            return;
+        };
+        f.log(feature::now(), format!("Fixes stopped: {why}"));
+        if let Some(round) = f.fix_round.as_mut() {
+            round.stalled = Some(why.clone());
+        }
+        self.save_feature(project, slug);
+        self.notify_feature(project, slug, pane, &why);
+        self.show_warning(why);
+    }
+
+    /// What herdr says of the fix round's agent, Build's `run`: none while
+    /// it is paused or on a machine out of reach.
+    fn fix_agent_seen(&self, run: Option<&feature::agents::StageRun>) -> Option<Seen> {
+        run.map_or(Some(Seen::default()), |run| self.run_seen(run))
+    }
+
+    /// Put Code review's comments kept at `copy` back with the ones there:
+    /// in its file, and in its review if it is open.
+    fn comments_back(&mut self, project: &str, slug: &str, copy: &Path) {
+        let to =
+            store::dir(None, project, slug).join(crate::features::stages::code_review::COMMENTS);
+        let kept = review::load_file(copy);
+        let mut now = review::load_file(&to);
+        now.comments.extend(kept.comments.iter().cloned());
+        match review::save_file(&to, &now) {
+            Ok(()) => {
+                if let Err(err) = std::fs::remove_file(copy) {
+                    tracing::warn!("deleting {}: {err}", copy.display());
+                }
+                self.code_review_comments_back(project, slug, kept.comments, now.own());
+            }
+            Err(err) => {
+                tracing::warn!("giving back {}: {err}", copy.display());
+                self.show_error(format!(
+                    "Couldn't put the comments back: they are in {}",
+                    copy.display()
+                ));
+            }
+        }
+    }
+
+    /// Put back what a dropped round took.
+    fn give_back(&mut self, project: &str, slug: &str, back: GiveBack) {
+        match back {
+            GiveBack::Nothing => {}
+            GiveBack::Findings { ids, comments } => {
+                if let Some(review) = self
+                    .feature_mut(project, slug)
+                    .and_then(|f| f.review.as_mut())
+                {
+                    fix_round::findings_back(review, &ids);
+                }
+                self.save_feature(project, slug);
+                if let Some(copy) = comments {
+                    self.comments_back(project, slug, &copy);
+                }
+            }
+            GiveBack::Comments { copy, .. } => self.comments_back(project, slug, &copy),
+            GiveBack::Manual { checks } => {
+                if let Some(test) = self
+                    .feature_mut(project, slug)
+                    .and_then(|f| f.manual.as_mut())
+                {
+                    feature::manual::unmark_sent(test, &checks);
+                }
+                self.save_feature(project, slug);
+            }
+        }
+        self.probe_feature(project, slug);
+    }
+
+    /// End the round of feature `slug`, giving back what it took if `back`.
+    pub(crate) fn end_fix_round(&mut self, project: &str, slug: &str, back: bool) {
+        // The criteria its agent says its fixes changed: Manual test tries
+        // them again.
+        let changed = match back {
+            true => Vec::new(),
+            false => {
+                let n = (self.feature(project, slug)).and_then(|f| f.fix_round.as_ref());
+                let path = build_log(&store::dir(None, project, slug));
+                match (n.map(|r| r.n), std::fs::read_to_string(&path)) {
+                    (Some(n), Ok(log)) => fix_round::criteria_named(&log, n),
+                    (_, Err(err)) => {
+                        tracing::warn!("reading {}: {err}", path.display());
+                        Vec::new()
+                    }
+                    (None, _) => Vec::new(),
+                }
+            }
+        };
+        let Some(f) = self.feature_mut(project, slug) else {
+            return;
+        };
+        let Some(round) = f.fix_round.take() else {
+            return;
+        };
+        let now = feature::now();
+        let n = round.n;
+        let mut kept = round.clone();
+        match back {
+            true => kept.trail.dropped = Some(now),
+            false => kept.ended = Some(now),
+        }
+        fix_round::keep_past(&mut f.past_rounds, kept);
+        match back {
+            true => {
+                f.log(now, format!("Fix round {n} dropped"));
+                if let Some(fix) = f.verify_fixes.iter_mut().find(|fix| fix.round == n) {
+                    fix.dropped = true;
+                }
+                f.comment_fixes.retain(|fix| fix.round != n);
+            }
+            false => {
+                f.log(now, format!("Fix round {n} over"));
+                let again = feature::manual::retest(&mut f.manual, &changed, n, now);
+                if !again.is_empty() {
+                    let ids = again.join(", ");
+                    let what = format!("Fix round {n} changed {ids}: Manual test to try again");
+                    f.log(now, what);
+                }
+                f.last_fix_round = Some(FixRound {
+                    ended: Some(now),
+                    ..round.clone()
+                });
+            }
+        }
+        self.save_feature(project, slug);
+        self.forget_fix_watch(project, slug);
+        self.fix_plan_done(project, slug, round.stage == Stage::CodeReview);
+        if back {
+            self.drop_unticked(project, slug, n);
+            self.give_back(project, slug, round.give_back);
+        }
+    }
+
+    /// Drop the open round of feature `slug`, as the user asked.
+    pub(crate) fn drop_fix_plan(&mut self, project: &str, slug: &str) {
+        let Some(feature) = self.feature(project, slug) else {
+            return;
+        };
+        let title = feature.title.clone();
+        let Some(round) = feature.fix_round.as_ref() else {
+            return;
+        };
+        // Named as the dialog asking named it.
+        let what = match round.has_plan() {
+            true => "fix plan",
+            false => "fix round",
+        };
+        self.end_fix_round(project, slug, true);
+        self.show_success(format!("Dropped the {what} of \u{201c}{title}\u{201d}"));
+    }
+
+    /// Every fix of the round is ticked and its agent rests: the round is
+    /// over, boxes its agent added as milestones are gone from the log, and
+    /// its code is read.
+    fn fixes_made(&mut self, feature: &Feature) {
+        let (project, slug) = (feature.project.as_str(), feature.slug.as_str());
+        let data = store::dir(None, project, slug);
+        let names = self.projects.names(feature);
+        let values = vars(feature, &names, &data, Stage::Build);
+        let path = build_log(&data);
+        if let (Some(planned), Ok(log)) = (
+            crate::features::stages::build::planned_milestones(&values),
+            std::fs::read_to_string(&path),
+        ) {
+            let tidy = fix_round::without_added_milestones(&log, planned);
+            if tidy != log
+                && let Err(err) = crate::projects::write_atomic(&path, tidy.as_bytes())
+            {
+                tracing::warn!("writing {}: {err}", path.display());
+                self.show_error(format!("Couldn't tidy {}: {err}", path.display()));
+            }
+        }
+        // Each is ticked: the count read last may be from before the last.
+        if let Some(round) = (self.feature_mut(project, slug)).and_then(|f| f.fix_round.as_mut()) {
+            round.done = round.items.len() as u32;
+        }
+        // Verify's failures fixed, its checks run again once this read of the
+        // code is in, whether the fixes changed it or not (a test database
+        // rebuilt): see `due_checks_read`. Saved with the round's end.
+        let n = feature.fix_round.as_ref().map_or(0, |r| r.n);
+        if fix_round::asker(n, &feature.verify_fixes, &feature.fix_asked) == Some(Stage::Verify)
+            && let Some(f) = self.feature_mut(project, slug)
+        {
+            f.checks_due = true;
+        }
+        // Every finding kept as it is: no code changed for a review to read.
+        if let Some(round) = feature.fix_round.as_ref()
+            && let Some(f) = self.feature_mut(project, slug)
+            && let Some(review) = f.review.as_mut()
+            && fix_round::settle_kept(review, round)
+        {
+            f.log(
+                feature::now(),
+                format!("Fix round {} kept every finding as it is", round.n),
+            );
+            self.feature_findings_changed(project, slug);
+        }
+        self.end_fix_round(project, slug, false);
+        self.probe_feature(project, slug);
+        let title = &feature.title;
+        self.show_success(format!("Every fix of \u{201c}{title}\u{201d} is made"));
+    }
+
+    /// Tell the agent resting with fixes `open` to go on.
+    fn fixes_go_on(&mut self, feature: &Feature, round: &FixRound, open: &str) {
+        let (project, slug) = (feature.project.as_str(), feature.slug.as_str());
+        let title = &feature.title;
+        let data = store::dir(None, project, slug);
+        let names = self.projects.names(feature);
+        let mut values = vars(feature, &names, &data, Stage::Build);
+        let plan = fix_round::path(&data).display().to_string();
+        values.insert("fix_plan.path".into(), plan);
+        values.insert("fixes.section".into(), fix_round::heading(round.n));
+        values.insert("fixes.left".into(), open.to_owned());
+        let sent = prompts::render_builtin("fix-on", &values)
+            .map_err(|e| e.to_string())
+            .and_then(|line| self.tell_build_agent(feature, SendKind::FixOn, line.trim()));
+        if let Err(why) = sent {
+            tracing::info!("telling {project}/{slug}'s Build agent to go on with fixes: {why}");
+            return self.fixes_stopped(
+                feature,
+                format!(
+                    "Couldn't tell the Build agent of \u{201c}{title}\u{201d} to go on with its fixes: {why}"
+                ),
+            );
+        }
+        let watch = self.fix_watch(project, slug, Work::Fixes);
+        watch.agent.tell(Instant::now());
+        if let Some(f) = self.feature_mut(project, slug) {
+            f.log(
+                feature::now(),
+                format!("Fixes not all made: told to go on with {open}"),
+            );
+        }
+        self.save_feature(project, slug);
+    }
+
+    /// Look at the agent making the fixes of `round`: it goes on until
+    /// every one is ticked in the build log, whatever it stops for on the
+    /// way, and the round ends then. One that won't is the user's to settle.
+    fn fixes_tick(&mut self, feature: &Feature, round: &FixRound, seen: Seen) {
+        let (project, slug) = (feature.project.as_str(), feature.slug.as_str());
+        let run = feature.runs.get(&Stage::Build);
+        let now = Instant::now();
+        // A fresh agent's work starts once its prompt goes.
+        if run.is_some_and(|r| r.unsent()) {
+            self.fix_watch(project, slug, Work::Fixes).agent.hold(now);
+            return;
+        }
+        let path = build_log(&store::dir(None, project, slug));
+        let log = match std::fs::read_to_string(&path) {
+            Ok(log) => log,
+            Err(err) => {
+                tracing::warn!("reading {}: {err}", path.display());
+                String::new()
+            }
+        };
+        let left = fix_round::left(&log, round.n, &round.items);
+        let blocked = feature::artifacts::blocked(&log);
+        let at = stamp(&path);
+        // Its line isn't seen taken yet: it hasn't rested on it.
+        let told_now = (run.and_then(|r| r.pane.as_deref())).is_some_and(|pane| {
+            self.machines.machine_line_pending(pane) || self.facts.lines_watched.contains(pane)
+        });
+        let watch = self.fix_watch(project, slug, Work::Fixes);
+        if watch.log != at || told_now {
+            watch.log = at;
+            watch.agent.touched(now);
+        }
+        if watch.fixes_left.is_none_or(|was| left.len() < was) {
+            watch.fixes_left = Some(left.len());
+            watch.agent.got_on();
+        }
+        let look = watch.agent.look(seen, now);
+        // Its code is read once it rests or is gone, or shows no work in
+        // time (too quick to see, or it never took the line): Verify's page
+        // and its checks due wait on that, not on the patch watch's round.
+        let rests = look.worked && (look.resting() || !look.alive());
+        let lost = !look.worked && look.since >= Work::Fixes.starts();
+        let probe = !watch.probed && (rests || lost);
+        watch.probed |= probe;
+        if probe {
+            self.probe_feature(project, slug);
+        }
+        let done = u32::try_from(round.items.len() - left.len()).unwrap_or(u32::MAX);
+        // AI review's page says which of its findings are made by now.
+        let kept = fix_round::kept(&log, round.n, &round.items);
+        let made = (self.feature_mut(project, slug))
+            .and_then(|f| f.review.as_mut())
+            .is_some_and(|review| fix_round::mark_made(review, round, &left, &kept));
+        if made {
+            self.feature_findings_changed(project, slug);
+        }
+        // So does Code review's of its comments.
+        let noted = (self.feature_mut(project, slug))
+            .and_then(|f| f.comment_fixes.iter_mut().find(|fix| fix.round == round.n))
+            .is_some_and(|fix| fix_round::mark_comments_made(fix, round, &left));
+        // And Manual test's of its failures.
+        let tried = (self.feature_mut(project, slug))
+            .and_then(|f| f.manual.as_mut())
+            .is_some_and(|test| fix_round::mark_criteria_made(test, round, &left));
+        if done != round.done || made || noted || tried {
+            if let Some(round) =
+                (self.feature_mut(project, slug)).and_then(|f| f.fix_round.as_mut())
+            {
+                round.done = done;
+            }
+            self.save_feature(project, slug);
+            // Build's page lists them, ticks and all.
+            self.probe_feature(project, slug);
+        }
+        let title = &feature.title;
+        let open = left.join("; ");
+        let n = match left.len() {
+            1 => "1 fix".to_owned(),
+            n => format!("{n} fixes"),
+        };
+        match fix_round::fixes_next(look, left.len(), blocked.as_deref()) {
+            Fixes::Wait => {}
+            Fixes::Worked => {
+                if round.stalled.is_some() {
+                    self.fix_round_going(project, slug);
+                }
+            }
+            Fixes::Done => self.fixes_made(feature),
+            // Said once: it stays stopped until the user sends them again.
+            _ if round.stalled.is_some() => {}
+            Fixes::GoOn => self.fixes_go_on(feature, round, &open),
+            Fixes::Blocked => self.fixes_stopped(
+                feature,
+                format!(
+                    "The Build agent of \u{201c}{title}\u{201d} is blocked with {n} left: {}",
+                    blocked.unwrap_or_default()
+                ),
+            ),
+            Fixes::Stopped => self.fixes_stopped(
+                feature,
+                format!("The Build agent of \u{201c}{title}\u{201d} stopped with {n} left: {open}"),
+            ),
+            Fixes::Gone => self.fixes_stopped(
+                feature,
+                format!("The Build agent of \u{201c}{title}\u{201d} is gone with {n} left: {open}"),
+            ),
+        }
     }
 }
 

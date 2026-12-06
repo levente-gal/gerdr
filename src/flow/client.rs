@@ -433,6 +433,32 @@ impl Gerdr {
                 super::engine::Effect::ShowStagePage { project, slug } => {
                     self.show_stage_page(&project, &slug)
                 }
+                super::engine::Effect::FindingsChanged { project, slug } => {
+                    self.feature_findings_changed(&project, &slug)
+                }
+                super::engine::Effect::FixPlanDone {
+                    project,
+                    slug,
+                    code_review,
+                } => {
+                    use crate::features::stages::doc_review::DocFile;
+                    self.doc_done(&project, &slug, DocFile::FixPlan);
+                    self.close_done_doc_tabs(&project, &slug, |file| file == DocFile::FixPlan);
+                    // Code review's page shows its fixes again, whatever was
+                    // looked at while they were made, or its code once there
+                    // are none.
+                    if code_review
+                        && let Some(panel) = self.ui.overlays.feature_tab.on_mut(&project, &slug)
+                    {
+                        panel.review_view_by_stand();
+                    }
+                }
+                super::engine::Effect::CommentsBack {
+                    project,
+                    slug,
+                    back,
+                    own,
+                } => self.code_review_comments_back(&project, &slug, back, own),
             }
         }
     }
