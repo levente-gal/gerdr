@@ -1189,6 +1189,31 @@ impl Engine {
         (status, status.is_some() || seen.panes.contains(pane))
     }
 
+    /// What the daemon's own poll knows of project `project`'s panes, for
+    /// when no desktop shows it. Other machines' panes are out of reach.
+    /// None while its agents' session isn't known: better wait than call
+    /// their panes gone.
+    pub fn own_facts(&mut self, project: &str) -> Option<PaneFacts> {
+        let session = self.session(project)?;
+        let mut facts = PaneFacts {
+            shown: Some(project.to_owned()),
+            ..Default::default()
+        };
+        match self.seen.get(&session) {
+            Some(seen) => {
+                facts.here = seen.panes.clone();
+                facts.agents = seen.agents.iter().map(|(p, s)| (p.clone(), *s)).collect();
+            }
+            None if (self.features.all.get(project).into_iter().flatten())
+                .any(|f| f.runs.values().any(|r| r.pane.is_some())) =>
+            {
+                return None;
+            }
+            None => {}
+        }
+        Some(facts)
+    }
+
     /// Open a tab named `tab` of `feature`'s workspace running `command`:
     /// its pane.
     pub fn open_feature_tab(
@@ -1548,6 +1573,17 @@ mod tests {
             (Some(AgentStatus::Working), true)
         );
         assert_eq!(engine.pane_state("p", "p2"), (None, false));
+        // With no desktop on it, the flow goes by what the poll saw.
+        engine.features.all.insert("p".into(), vec![f.clone()]);
+        let facts = engine.own_facts("p").unwrap();
+        assert_eq!(facts.shown.as_deref(), Some("p"));
+        assert_eq!(facts.here, BTreeSet::from(["p1".to_owned()]));
+        assert_eq!(facts.agents.get("p1"), Some(&AgentStatus::Working));
+        assert!(facts.machines.is_empty());
+        // Its session gone from sight, an agent's pane isn't called gone.
+        fake.sessions.lock().unwrap().clear();
+        engine.poll([&f]);
+        assert!(engine.own_facts("p").is_none());
         let _ = std::fs::remove_dir_all(&root);
     }
 

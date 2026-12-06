@@ -384,6 +384,9 @@ pub struct State {
     subscribers: Vec<Subscriber>,
     /// What the flow has under way, as the desktops were last sent it.
     mirror: crate::features::Mirror,
+    /// By project: what the flow asked a desktop to do while none showed
+    /// it, for the first one that does.
+    waiting: BTreeMap<String, Vec<engine::Effect>>,
 }
 
 impl State {
@@ -395,6 +398,7 @@ impl State {
             held: BTreeMap::new(),
             subscribers: Vec::new(),
             mirror: Default::default(),
+            waiting: BTreeMap::new(),
         }
     }
 
@@ -716,20 +720,42 @@ impl Daemon {
         self.synced = Some(self.state.n);
     }
 
-    /// Ask the sessions what runs, then run the flow of each project a
-    /// desktop shows, with what that desktop knows of its panes.
+    /// What is known of project `project`'s panes: what the desktop
+    /// running its flow knows, else what the daemon polled.
+    fn facts(&mut self, project: &str) -> Option<engine::PaneFacts> {
+        if let Some((_, facts)) = self.state.runner(project) {
+            return Some(facts.clone());
+        }
+        let mut facts = self.engine.own_facts(project)?;
+        // A line waiting for a desktop isn't taken yet.
+        let waiting = self.state.waiting.get(project).into_iter().flatten();
+        facts.lines_watched = waiting
+            .filter_map(|e| match e {
+                engine::Effect::Drive { pane, .. } => Some(pane.clone()),
+                _ => None,
+            })
+            .collect();
+        Some(facts)
+    }
+
+    /// Ask the sessions what runs, then run the flow of each project held:
+    /// with what the desktop showing it knows of its panes, else with what
+    /// the daemon polled.
     fn tick(&mut self) {
         self.sync();
         let features = self.state.held.values().flat_map(|p| p.values());
         self.engine.poll(features.map(|(h, _)| &h.feature));
-        let shown: BTreeSet<String> = (self.state.subscribers.iter())
-            .filter_map(|s| s.facts.as_ref()?.shown.clone())
-            .collect();
-        for project in shown {
-            let Some((_, facts)) = self.state.runner(&project) else {
+        let projects: Vec<String> = self.state.held.keys().cloned().collect();
+        for project in projects {
+            if let Some((id, _)) = self.state.runner(&project) {
+                for effect in self.state.waiting.remove(&project).unwrap_or_default() {
+                    self.state.say(id, effect);
+                }
+            }
+            let Some(facts) = self.facts(&project) else {
                 continue;
             };
-            self.engine.facts = facts.clone();
+            self.engine.facts = facts;
             // Checks under way when the daemon last stopped went on in their terminals.
             self.engine.adopt_checks_of(&project, true);
             self.engine.flow_tick(&project);
@@ -745,9 +771,7 @@ impl Daemon {
             return reply;
         }
         self.sync();
-        if let Some((_, facts)) = self.state.runner(project) {
-            self.engine.facts = facts.clone();
-        }
+        self.engine.facts = self.facts(project).unwrap_or_default();
         let value = self.engine.act(project, slug, act);
         let (said, changed) = self.saved();
         self.mirror();
@@ -794,11 +818,21 @@ impl Daemon {
     /// rest by the desktop running its flow.
     fn said(&mut self, project: &str) {
         for effect in self.saved().0 {
-            match self.state.runner(project) {
-                Some((id, _)) => self.state.say(id, effect),
-                // shortcut: what the flow asks of a desktop waits for
-                // none; the daemon does it itself once it can.
-                None => tracing::info!("flow: no desktop runs {project}: {effect:?} dropped"),
+            match (self.state.runner(project), &effect) {
+                (Some((id, _)), _) => self.state.say(id, effect),
+                // What only a desktop types or closes waits for one; the
+                // rest is for eyes on it now.
+                (
+                    None,
+                    engine::Effect::Drive { .. }
+                    | engine::Effect::TellMachine { .. }
+                    | engine::Effect::ClosePane(_),
+                ) => {
+                    tracing::info!("flow: no desktop runs {project}: {effect:?} waits");
+                    let waiting = self.state.waiting.entry(project.to_owned()).or_default();
+                    waiting.push(effect);
+                }
+                (None, _) => tracing::info!("flow: no desktop runs {project}: {effect:?} dropped"),
             }
         }
     }
@@ -1171,6 +1205,67 @@ mod tests {
         state.load("p").unwrap();
         assert!(state.problems("p").is_empty());
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn what_a_desktop_must_do_waits_for_one_while_none_shows_the_project() {
+        let mut daemon = Daemon {
+            state: State::new(Some(root()), 1),
+            engine: engine::Engine::new(Box::new(engine::Fake::default())),
+            synced: None,
+        };
+        daemon.engine.projects.projects.push(crate::projects::Project {
+            id: "p".into(),
+            name: "P".into(),
+            session: "gerdr-p".into(),
+            created: 0,
+            last_used: 0,
+            state: crate::projects::RunState::Kept,
+            workspaces: Vec::new(),
+            before_start: String::new(),
+            after_stop: String::new(),
+            tickets: Vec::new(),
+            workflow: Default::default(),
+            shared_base: None,
+        });
+        let Reply::Accepted { .. } = daemon.state.put(feature("p", "a"), None) else {
+            panic!("new feature refused");
+        };
+        let drive = engine::Effect::Drive {
+            pane: "p1".into(),
+            act: crate::chat::drive::Act::Line("fix it".into()),
+            then: crate::chat::LineFor::Chat,
+        };
+        daemon.engine.out = vec![drive, engine::Effect::CheckCards];
+        daemon.said("p");
+        // The line waits, and is watched as not taken; the rest is dropped.
+        assert!(matches!(
+            &daemon.state.waiting["p"][..],
+            [engine::Effect::Drive { pane, .. }] if pane == "p1"
+        ));
+        let facts = daemon.facts("p").expect("no runs: nothing to wait for");
+        assert_eq!(facts.shown.as_deref(), Some("p"));
+        assert!(facts.here.is_empty());
+        assert_eq!(facts.lines_watched, BTreeSet::from(["p1".to_owned()]));
+        // The first desktop to show it is told, once.
+        let (a, a_read) = UnixStream::pair().unwrap();
+        daemon.state.subscribe(1, &a, vec!["p".into()]);
+        daemon.state.subscribers[0].facts = Some(engine::PaneFacts {
+            shown: Some("p".into()),
+            ..Default::default()
+        });
+        daemon.tick();
+        daemon.tick();
+        assert!(daemon.state.waiting.get("p").is_none());
+        drop((daemon, a));
+        let said: Vec<Reply> = (BufReader::new(a_read).lines())
+            .map(|l| serde_json::from_str(&l.unwrap()).unwrap())
+            .filter(|r| matches!(r, Reply::Said { .. }))
+            .collect();
+        assert!(
+            matches!(&said[..], [Reply::Said { effect }] if matches!(**effect, engine::Effect::Drive { .. })),
+            "{said:?}"
+        );
     }
 
     #[test]
