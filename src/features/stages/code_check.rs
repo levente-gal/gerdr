@@ -215,135 +215,7 @@ fn running(feature: &Feature, stage: Stage, n: u32) -> bool {
         && feature.runs.get(&stage).is_some_and(|r| r.n == n)
 }
 
-impl Gerdr {
-    /// The code of feature `slug` was read for run `n` of its `stage`
-    /// agent, whose file had `stamp`: the file is taken if the agent kept
-    /// to its stage's rule, else refused, said once until it changes.
-    pub(crate) fn code_checked(
-        &mut self,
-        project: &str,
-        slug: &str,
-        stage: Stage,
-        n: u32,
-        stamp: Stamp,
-        result: Result<Read, String>,
-    ) {
-        let key = (project.to_owned(), slug.to_owned(), stage);
-        let Some(watch) = self.engine.jobs.agents.get_mut(&key).filter(|w| w.n == n) else {
-            return;
-        };
-        watch.check.landed(Instant::now());
-        let Some(feature) = self.feature(project, slug).cloned() else {
-            return;
-        };
-        if !running(&feature, stage, n) {
-            return;
-        }
-        let read = match result {
-            Ok(read) => read,
-            Err(why) => {
-                let title = &feature.title;
-                let label = stage.label();
-                let refusal = Refusal {
-                    error: true,
-                    ..Refusal::new(
-                        format!("couldn't read the code: {why}"),
-                        format!(
-                            "Couldn't check the {label} agent's code of \u{201c}{title}\u{201d}: {why}"
-                        ),
-                    )
-                };
-                return self.refuse_code((project, slug), &feature, stage, stamp, refusal);
-            }
-        };
-        let taken = match judge(&feature, &read) {
-            Ok(()) => self.take_code(project, slug, n, stamp, read),
-            Err(refusal) => Err(refusal),
-        };
-        match taken {
-            Ok(()) => {
-                // Taking it may have ended the watch, or started another run.
-                let watch = self.engine.jobs.agents.get_mut(&key).filter(|w| w.n == n);
-                if let Some(watch) = watch {
-                    watch.check.clear();
-                }
-            }
-            Err(refusal) => self.refuse_code((project, slug), &feature, stage, stamp, refusal),
-        }
-    }
-
-    /// Take the file `read` was read for: what each stage does with it.
-    fn take_code(
-        &mut self,
-        project: &str,
-        slug: &str,
-        n: u32,
-        stamp: Stamp,
-        read: Read,
-    ) -> Result<(), Refusal> {
-        match read {
-            Read::Plan(_) => self.engine.stage_ready(project, slug, Stage::Plan),
-            Read::Build(reading) => self.engine.build_done(project, slug, &reading.patch),
-            Read::Review(read) => return self.engine.take_review(project, slug, n, *read),
-            Read::PlanReview(read) => {
-                // The cards come and go around the one the user is on: it stays theirs.
-                let selected = self.selected_review_card();
-                let taken = (self.engine).take_plan_review(project, slug, n, stamp, *read);
-                self.reselect_review_card(selected);
-                return taken;
-            }
-        }
-        Ok(())
-    }
-
-    /// Refuse the file at `stamp` of `stage` of `feature`: said, logged and
-    /// its agent told once until why changes.
-    fn refuse_code(
-        &mut self,
-        (project, slug): (&str, &str),
-        feature: &Feature,
-        stage: Stage,
-        stamp: Stamp,
-        refusal: Refusal,
-    ) {
-        let key = (project.to_owned(), slug.to_owned(), stage);
-        let Some(watch) = self.engine.jobs.agents.get_mut(&key) else {
-            return;
-        };
-        let Refusal {
-            why,
-            mut text,
-            tell,
-            error,
-        } = refusal;
-        if !watch.check.refuse(stamp, why.clone()) {
-            return;
-        }
-        let label = stage.label();
-        tracing::warn!("feature {project}/{slug}: {label} not taken: {why}");
-        if let Some(line) = tell {
-            match self
-                .engine
-                .tell_build_agent(feature, SendKind::BuildCheck, &line)
-            {
-                Ok(()) => text.push_str("; told the agent"),
-                Err(err) => {
-                    tracing::warn!("telling the {label} agent of {project}/{slug}: {err}");
-                    text.push_str(&format!("; the agent couldn't be told ({err})"));
-                }
-            }
-        }
-        if let Some(f) = self.feature_mut(project, slug) {
-            f.log(feature::now(), format!("{label} not taken: {why}"));
-            self.save_feature(project, slug);
-        }
-        if error {
-            self.show_error(text);
-        } else {
-            self.show_warning(text);
-        }
-    }
-}
+impl Gerdr {}
 
 impl crate::flow::engine::Engine {
     /// Read the code of feature `slug` off the thread for run `n` of its
@@ -394,6 +266,127 @@ impl crate::flow::engine::Engine {
             n,
             stamp,
         });
+    }
+}
+
+impl crate::flow::engine::Engine {
+    /// The code of feature `slug` was read for run `n` of its `stage`
+    /// agent, whose file had `stamp`: the file is taken if the agent kept
+    /// to its stage's rule, else refused, said once until it changes.
+    pub(crate) fn code_checked(
+        &mut self,
+        project: &str,
+        slug: &str,
+        stage: Stage,
+        n: u32,
+        stamp: Stamp,
+        result: Result<Read, String>,
+    ) {
+        let key = (project.to_owned(), slug.to_owned(), stage);
+        let Some(watch) = self.jobs.agents.get_mut(&key).filter(|w| w.n == n) else {
+            return;
+        };
+        watch.check.landed(Instant::now());
+        let Some(feature) = self.feature(project, slug).cloned() else {
+            return;
+        };
+        if !running(&feature, stage, n) {
+            return;
+        }
+        let read = match result {
+            Ok(read) => read,
+            Err(why) => {
+                let title = &feature.title;
+                let label = stage.label();
+                let refusal = Refusal {
+                    error: true,
+                    ..Refusal::new(
+                        format!("couldn't read the code: {why}"),
+                        format!(
+                            "Couldn't check the {label} agent's code of \u{201c}{title}\u{201d}: {why}"
+                        ),
+                    )
+                };
+                return self.refuse_code((project, slug), &feature, stage, stamp, refusal);
+            }
+        };
+        let taken = match judge(&feature, &read) {
+            Ok(()) => self.take_code(project, slug, n, stamp, read),
+            Err(refusal) => Err(refusal),
+        };
+        match taken {
+            Ok(()) => {
+                // Taking it may have ended the watch, or started another run.
+                let watch = self.jobs.agents.get_mut(&key).filter(|w| w.n == n);
+                if let Some(watch) = watch {
+                    watch.check.clear();
+                }
+            }
+            Err(refusal) => self.refuse_code((project, slug), &feature, stage, stamp, refusal),
+        }
+    }
+
+    /// Take the file `read` was read for: what each stage does with it.
+    fn take_code(
+        &mut self,
+        project: &str,
+        slug: &str,
+        n: u32,
+        stamp: Stamp,
+        read: Read,
+    ) -> Result<(), Refusal> {
+        match read {
+            Read::Plan(_) => self.stage_ready(project, slug, Stage::Plan),
+            Read::Build(reading) => self.build_done(project, slug, &reading.patch),
+            Read::Review(read) => return self.take_review(project, slug, n, *read),
+            Read::PlanReview(read) => return self.take_plan_review(project, slug, n, stamp, *read),
+        }
+        Ok(())
+    }
+
+    /// Refuse the file at `stamp` of `stage` of `feature`: said, logged and
+    /// its agent told once until why changes.
+    fn refuse_code(
+        &mut self,
+        (project, slug): (&str, &str),
+        feature: &Feature,
+        stage: Stage,
+        stamp: Stamp,
+        refusal: Refusal,
+    ) {
+        let key = (project.to_owned(), slug.to_owned(), stage);
+        let Some(watch) = self.jobs.agents.get_mut(&key) else {
+            return;
+        };
+        let Refusal {
+            why,
+            mut text,
+            tell,
+            error,
+        } = refusal;
+        if !watch.check.refuse(stamp, why.clone()) {
+            return;
+        }
+        let label = stage.label();
+        tracing::warn!("feature {project}/{slug}: {label} not taken: {why}");
+        if let Some(line) = tell {
+            match self.tell_build_agent(feature, SendKind::BuildCheck, &line) {
+                Ok(()) => text.push_str("; told the agent"),
+                Err(err) => {
+                    tracing::warn!("telling the {label} agent of {project}/{slug}: {err}");
+                    text.push_str(&format!("; the agent couldn't be told ({err})"));
+                }
+            }
+        }
+        if let Some(f) = self.feature_mut(project, slug) {
+            f.log(feature::now(), format!("{label} not taken: {why}"));
+            self.save_feature(project, slug);
+        }
+        if error {
+            self.show_error(text);
+        } else {
+            self.show_warning(text);
+        }
     }
 }
 

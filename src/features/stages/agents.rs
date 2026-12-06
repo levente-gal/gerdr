@@ -1842,7 +1842,8 @@ impl Gerdr {
         self.starts_overdue_tick();
         self.adopt_checks(&project);
         self.research_tick(&project);
-        self.engine.flow_tick(&project);
+        // The daemon runs the flow, with what this desktop knows of the panes.
+        self.flow_facts();
     }
 
     /// Notify `summary` of feature `slug`, unless its agent's tab (`pane`)

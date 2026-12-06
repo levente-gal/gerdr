@@ -83,6 +83,12 @@ pub enum Request {
         slug: String,
         act: Act,
     },
+    /// What this desktop knows of the panes of the project it shows, sent
+    /// on its subscription: the daemon runs that project's flow with them,
+    /// and this desktop does what the flow asks of it there. Not answered.
+    Facts {
+        facts: Box<engine::PaneFacts>,
+    },
     Quit,
 }
 
@@ -168,6 +174,11 @@ pub enum Reply {
     Error {
         why: String,
     },
+    /// What the flow asks of the desktop running a project's flow (one that
+    /// shows it: see `Request::Facts`).
+    Said {
+        effect: Box<engine::Effect>,
+    },
 }
 
 /// This process's binary, told apart from another build of it: its size
@@ -209,6 +220,8 @@ struct Subscriber {
     id: u64,
     out: UnixStream,
     projects: BTreeSet<String>,
+    /// What it last told of the panes of the project it shows.
+    facts: Option<engine::PaneFacts>,
 }
 
 /// What the daemon holds.
@@ -352,6 +365,31 @@ impl State {
         )
     }
 
+    /// The desktop running project `project`'s flow: the first one showing
+    /// it, and what it knows of its panes.
+    fn runner(&self, project: &str) -> Option<(u64, &engine::PaneFacts)> {
+        (self.subscribers.iter()).find_map(|s| {
+            let facts = s.facts.as_ref()?;
+            (facts.shown.as_deref() == Some(project)).then_some((s.id, facts))
+        })
+    }
+
+    /// Have desktop `id` do `effect`; one that can't take it is let go.
+    fn say(&mut self, id: u64, effect: engine::Effect) {
+        let line = match serde_json::to_string(&Reply::Said {
+            effect: Box::new(effect),
+        }) {
+            Ok(line) => line,
+            Err(err) => return tracing::warn!("flow: {err}"),
+        };
+        self.subscribers.retain_mut(|s| {
+            s.id != id
+                || writeln!(s.out, "{line}")
+                    .inspect_err(|err| tracing::info!("flow: subscriber {} gone: {err}", s.id))
+                    .is_ok()
+        });
+    }
+
     fn subscribe(&mut self, id: u64, out: &UnixStream, projects: Vec<String>) -> Reply {
         let projects = projects.into_iter().collect();
         if let Some(s) = self.subscribers.iter_mut().find(|s| s.id == id) {
@@ -364,7 +402,12 @@ impl State {
                 if let Err(err) = out.set_write_timeout(Some(Duration::from_secs(2))) {
                     tracing::warn!("flow: subscriber {id}: {err}");
                 }
-                self.subscribers.push(Subscriber { id, out, projects });
+                self.subscribers.push(Subscriber {
+                    id,
+                    out,
+                    projects,
+                    facts: None,
+                });
                 Reply::Subscribed
             }
             Err(err) => Reply::Error {
@@ -419,9 +462,19 @@ fn serve(path: &Path) -> std::io::Result<()> {
         .map_or(0, |d| d.as_nanos() as u64)
         ^ u64::from(std::process::id());
     tracing::info!("flow: daemon {boot} on {}", path.display());
+    let mut engine = engine::Engine::reading_projects(Box::new(engine::Sessions::default()));
+    let settings = crate::config::load();
+    engine.cli_agents = crate::agents::cli::installed(&settings.agents);
+    engine.skills = settings.skills;
+    engine.fixes = settings.fixes;
+    engine.linear = settings.linear;
+    crate::feature::agents::set_effort_defaults(settings.effort);
+    let (jobs, done) = smithay::reexports::calloop::channel::channel();
+    engine.jobs.done = Some(jobs);
     let state = Arc::new(Mutex::new(Daemon {
         state: State::new(None, boot),
-        engine: engine::Engine::reading_projects(Box::new(engine::Sessions::default())),
+        engine,
+        synced: None,
     }));
     let polled = state.clone();
     std::thread::Builder::new()
@@ -430,15 +483,15 @@ fn serve(path: &Path) -> std::io::Result<()> {
             loop {
                 std::thread::sleep(engine::POLL);
                 match polled.lock() {
-                    Ok(mut daemon) => {
-                        let Daemon { state, engine } = &mut *daemon;
-                        let features = state.held.values().flat_map(|p| p.values());
-                        engine.poll(features.map(|(h, _)| &h.feature));
-                    }
+                    Ok(mut daemon) => daemon.tick(),
                     Err(_) => break,
                 }
             }
         })?;
+    let taken = state.clone();
+    std::thread::Builder::new()
+        .name("flow jobs".into())
+        .spawn(move || jobs_done(done, &taken))?;
     for (id, stream) in (1u64..).zip(listener.incoming()) {
         match stream {
             Ok(stream) => {
@@ -453,12 +506,105 @@ fn serve(path: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
-/// Answer connection `id`'s requests until it ends.
 /// What the daemon runs: the records, and the flow.
 struct Daemon {
     state: State,
     engine: engine::Engine,
+    /// The change count of `state` the engine's features were last made
+    /// the same as.
+    synced: Option<u64>,
 }
+
+impl Daemon {
+    /// Make the engine's features those held, if they changed since.
+    fn sync(&mut self) {
+        if self.synced == Some(self.state.n) {
+            return;
+        }
+        let held = self.state.held.iter();
+        self.engine.features.all = held
+            .map(|(project, held)| {
+                let mut features: Vec<Feature> =
+                    held.values().map(|(h, _)| h.feature.clone()).collect();
+                features.sort_by(|a, b| a.created.cmp(&b.created).then(a.slug.cmp(&b.slug)));
+                (project.clone(), features)
+            })
+            .collect();
+        self.synced = Some(self.state.n);
+    }
+
+    /// Ask the sessions what runs, then run the flow of each project a
+    /// desktop shows, with what that desktop knows of its panes.
+    fn tick(&mut self) {
+        self.sync();
+        let features = self.state.held.values().flat_map(|p| p.values());
+        self.engine.poll(features.map(|(h, _)| &h.feature));
+        let shown: BTreeSet<String> = (self.state.subscribers.iter())
+            .filter_map(|s| s.facts.as_ref()?.shown.clone())
+            .collect();
+        for project in shown {
+            let Some((_, facts)) = self.state.runner(&project) else {
+                continue;
+            };
+            self.engine.facts = facts.clone();
+            self.engine.flow_tick(&project);
+            self.said(&project);
+        }
+    }
+
+    /// Do what the flow said while at project `project`: a save here, the
+    /// rest by the desktop running its flow.
+    fn said(&mut self, project: &str) {
+        for effect in std::mem::take(&mut self.engine.out) {
+            match effect {
+                engine::Effect::Save { project, slug } => {
+                    let Some(feature) = self.engine.feature(&project, &slug).cloned() else {
+                        continue;
+                    };
+                    let base = self.state.feature_version(&project, &slug);
+                    match self.state.put(feature, base) {
+                        Reply::Accepted { .. } => {}
+                        other => tracing::warn!("flow: saving {project}/{slug}: {other:?}"),
+                    }
+                }
+                effect => match self.state.runner(project) {
+                    Some((id, _)) => self.state.say(id, effect),
+                    // shortcut: what the flow asks of a desktop waits for
+                    // none; the daemon does it itself once it can.
+                    None => tracing::info!("flow: no desktop runs {project}: {effect:?} dropped"),
+                },
+            }
+        }
+    }
+}
+
+/// Take the results of the flow's work off the thread, as they come.
+fn jobs_done(
+    done: smithay::reexports::calloop::channel::Channel<crate::features::Done>,
+    state: &Arc<Mutex<Daemon>>,
+) {
+    use smithay::reexports::calloop::{EventLoop, channel::Event};
+    let mut events = match EventLoop::<()>::try_new() {
+        Ok(events) => events,
+        Err(err) => return tracing::error!("flow: taking work's results: {err}"),
+    };
+    let state = state.clone();
+    let inserted = events.handle().insert_source(done, move |event, _, _| {
+        let Event::Msg(done) = event else { return };
+        let Ok(mut daemon) = state.lock() else { return };
+        daemon.sync();
+        match daemon.engine.daemon_done(done) {
+            Ok(project) => daemon.said(&project),
+            Err(_) => tracing::warn!("flow: a result of work the daemon doesn't take"),
+        }
+    });
+    if let Err(err) = inserted {
+        return tracing::error!("flow: taking work's results: {err}");
+    }
+    while events.dispatch(None, &mut ()).is_ok() {}
+}
+
+/// Answer connection `id`'s requests until it ends.
 
 fn connection(id: u64, stream: UnixStream, state: &Mutex<Daemon>, path: &Path) {
     let Ok(read) = stream.try_clone() else {
@@ -479,7 +625,7 @@ fn connection(id: u64, stream: UnixStream, state: &Mutex<Daemon>, path: &Path) {
             }
             Ok(request) => {
                 let Ok(mut daemon) = state.lock() else { break };
-                let Daemon { state, engine } = &mut *daemon;
+                let Daemon { state, engine, .. } = &mut *daemon;
                 match request {
                     Request::Hello { protocol, display } => {
                         if protocol != PROTOCOL {
@@ -506,6 +652,12 @@ fn connection(id: u64, stream: UnixStream, state: &Mutex<Daemon>, path: &Path) {
                     Request::Put { feature, base } => state.put(*feature, base),
                     Request::Command { project, slug, act } => {
                         engine.command(state, &project, &slug, act)
+                    }
+                    Request::Facts { facts } => {
+                        if let Some(s) = state.subscribers.iter_mut().find(|s| s.id == id) {
+                            s.facts = Some(*facts);
+                        }
+                        continue;
                     }
                     Request::Quit => unreachable!(),
                 }
@@ -547,6 +699,58 @@ mod tests {
         ));
         let _ = std::fs::remove_dir_all(&dir);
         dir
+    }
+
+    #[test]
+    fn what_the_flow_asks_goes_to_the_first_desktop_showing_the_project() {
+        let mut state = State::new(Some(root()), 1);
+        let (a, a_read) = UnixStream::pair().unwrap();
+        let (b, b_read) = UnixStream::pair().unwrap();
+        state.subscribe(1, &a, vec!["p".into()]);
+        state.subscribe(2, &b, vec!["p".into()]);
+        state.subscribe(3, &b, vec!["p".into()]);
+        let shows = |p: &str| {
+            Some(engine::PaneFacts {
+                shown: Some(p.into()),
+                ..Default::default()
+            })
+        };
+        state.subscribers[0].facts = shows("q");
+        state.subscribers[1].facts = shows("p");
+        state.subscribers[2].facts = shows("p");
+        let (id, _) = state.runner("p").unwrap();
+        assert_eq!(id, 2);
+        state.say(id, engine::Effect::CheckCards);
+        drop((state, a, b));
+        let mut lines = BufReader::new(b_read).lines();
+        let said = serde_json::from_str(&lines.next().unwrap().unwrap()).unwrap();
+        assert!(
+            matches!(said, Reply::Said { effect } if matches!(*effect, engine::Effect::CheckCards))
+        );
+        assert!(lines.next().is_none(), "said twice");
+        assert!(BufReader::new(a_read).lines().next().is_none());
+    }
+
+    #[test]
+    fn a_save_by_the_flow_is_held_and_written() {
+        let root = root();
+        let mut daemon = Daemon {
+            state: State::new(Some(root.clone()), 1),
+            engine: engine::Engine::new(Box::new(engine::Fake::default())),
+            synced: None,
+        };
+        let Reply::Accepted { version } = daemon.state.put(feature("p", "a"), None) else {
+            panic!("new feature refused");
+        };
+        daemon.sync();
+        daemon.engine.feature_mut("p", "a").unwrap().title = "two".into();
+        daemon.engine.save_feature("p", "a");
+        daemon.said("p");
+        let held = daemon.state.feature_version("p", "a").unwrap();
+        assert_ne!(held, version);
+        assert_eq!(daemon.state.feature("p", "a").unwrap().title, "two");
+        let read = State::new(Some(root), 2).load("p").unwrap();
+        assert_eq!(read[0].feature.title, "two");
     }
 
     #[test]

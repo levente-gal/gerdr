@@ -232,7 +232,7 @@ impl PartialEq for ChatView {
 }
 
 /// A key the waiting panel sends the agent, by its button.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum WaitKey {
     Esc,
     Up,

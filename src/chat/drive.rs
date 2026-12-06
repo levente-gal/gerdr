@@ -124,7 +124,7 @@ pub(crate) struct Facts {
 }
 
 /// An action on an agent's pane.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Act {
     /// Type a line, then Enter apart from it; on a plan menu, after leaving
     /// it to keep planning.
@@ -161,7 +161,7 @@ pub enum Act {
 }
 
 /// An agent's own menu.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Menu {
     Model,
 }

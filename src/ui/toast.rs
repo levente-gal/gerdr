@@ -47,7 +47,7 @@ pub const MAX_TOASTS: usize = 3;
 static NEXT_ID: AtomicU64 = AtomicU64::new(1);
 
 /// What kind of news a toast brings, for its colour.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Level {
     Info,
     Success,

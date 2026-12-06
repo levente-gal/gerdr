@@ -1397,13 +1397,15 @@ impl crate::flow::engine::Engine {
             again: again.clone(),
         };
         let (keep, switch) = (then(feature.fresh_fixes), then(!feature.fresh_fixes));
-        self.out.push(crate::flow::engine::Effect::Ask {
+        let ask = crate::flow::engine::AskUser {
             title: title.to_owned(),
             body,
             other: Some((other, keep)),
             go,
             then: switch,
-        });
+        };
+        self.out
+            .push(crate::flow::engine::Effect::Ask(Box::new(ask)));
         true
     }
 }

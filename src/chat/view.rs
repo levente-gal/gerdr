@@ -4097,7 +4097,7 @@ impl PaneChat {
 
 /// What a line typed to an agent off the compositor's thread was for, as
 /// its failure is said (`Gerdr::line_typed`).
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub(crate) enum LineFor {
     /// A reply from its chat: it goes back in the chat's draft.
     Chat,

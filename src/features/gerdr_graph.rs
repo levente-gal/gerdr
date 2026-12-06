@@ -73,46 +73,6 @@ impl Gerdr {
         let key = (project.to_owned(), slug.to_owned());
         self.engine.jobs.graphs.get(&key).cloned()
     }
-
-    /// A build of feature `slug`'s code graphs ended: what it changed and
-    /// what stands in the way is said.
-    pub(crate) fn feature_graphs_built(
-        &mut self,
-        project: &str,
-        slug: &str,
-        title: &str,
-        built: graph::Built,
-    ) {
-        self.unbusy(project, slug, Job::Graph);
-        let key = (project.to_owned(), slug.to_owned());
-        self.engine.jobs.graphs.remove(&key);
-        let again = self.engine.jobs.graphs_again.remove(&key);
-        if let Some(text) = excluded_text(&built.excludes) {
-            self.show_success(text);
-        }
-        if let Some(text) = linked_text(&built.linked) {
-            self.show_success(text);
-        }
-        if built.missing {
-            let text = "graphify isn't on PATH, so features get no code graph";
-            crate::problems::report(PROBLEM, text);
-            // Each stage would say it again.
-            if !std::mem::replace(&mut self.engine.jobs.graphify_told, true) {
-                self.show_warning(text.into());
-            }
-            return;
-        }
-        crate::problems::clear(PROBLEM);
-        if let Some(why) = built.failed {
-            tracing::warn!("building the code graph of {project}/{slug}: {why}");
-            self.show_warning(format!(
-                "Couldn't build the code graph of \u{201c}{title}\u{201d}: {why}"
-            ));
-        }
-        if again {
-            self.engine.refresh_feature_graphs(project, slug, false);
-        }
-    }
 }
 
 impl crate::flow::engine::Engine {
@@ -157,6 +117,48 @@ impl crate::flow::engine::Engine {
                 built,
             }
         });
+    }
+}
+
+impl crate::flow::engine::Engine {
+    /// A build of feature `slug`'s code graphs ended: what it changed and
+    /// what stands in the way is said.
+    pub(crate) fn feature_graphs_built(
+        &mut self,
+        project: &str,
+        slug: &str,
+        title: &str,
+        built: graph::Built,
+    ) {
+        self.jobs.unbusy(project, slug, Job::Graph);
+        let key = (project.to_owned(), slug.to_owned());
+        self.jobs.graphs.remove(&key);
+        let again = self.jobs.graphs_again.remove(&key);
+        if let Some(text) = excluded_text(&built.excludes) {
+            self.show_success(text);
+        }
+        if let Some(text) = linked_text(&built.linked) {
+            self.show_success(text);
+        }
+        if built.missing {
+            let text = "graphify isn't on PATH, so features get no code graph";
+            crate::problems::report(PROBLEM, text);
+            // Each stage would say it again.
+            if !std::mem::replace(&mut self.jobs.graphify_told, true) {
+                self.show_warning(text.into());
+            }
+            return;
+        }
+        crate::problems::clear(PROBLEM);
+        if let Some(why) = built.failed {
+            tracing::warn!("building the code graph of {project}/{slug}: {why}");
+            self.show_warning(format!(
+                "Couldn't build the code graph of \u{201c}{title}\u{201d}: {why}"
+            ));
+        }
+        if again {
+            self.refresh_feature_graphs(project, slug, false);
+        }
     }
 }
 

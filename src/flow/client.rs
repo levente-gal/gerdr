@@ -87,6 +87,8 @@ pub enum Push {
         text: String,
         level: super::Level,
     },
+    /// What the flow asks of this desktop, running its project's flow.
+    Said(Box<super::engine::Effect>),
     /// The daemon went away from subscription `.0`.
     Lost(u64),
 }
@@ -271,6 +273,11 @@ fn subscribe(
                                 return;
                             }
                         }
+                        Ok(Reply::Said { effect }) => {
+                            if tx.send(Push::Said(effect)).is_err() {
+                                return;
+                            }
+                        }
                         Ok(_) => {}
                         Err(err) => tracing::warn!("flow: a change unread: {err}"),
                     },
@@ -372,6 +379,27 @@ impl Gerdr {
                 text,
                 level,
             } => self.flow_news(&project, &slug, text, level),
+            Push::Said(effect) => {
+                self.engine.out.push(*effect);
+                self.engine_said();
+            }
+        }
+    }
+
+    /// Tell the daemon what this desktop knows of the panes of the project
+    /// it shows: it runs that project's flow with them.
+    pub(crate) fn flow_facts(&mut self) {
+        let Some(sub) = &mut self.flow.sub else {
+            return;
+        };
+        let facts = Box::new(self.engine.facts.clone());
+        match serde_json::to_string(&Request::Facts { facts }) {
+            Ok(line) => {
+                if let Err(err) = writeln!(sub, "{line}") {
+                    tracing::debug!("flow: telling the panes: {err}");
+                }
+            }
+            Err(err) => tracing::warn!("flow: {err}"),
         }
     }
 
@@ -530,13 +558,16 @@ impl Gerdr {
                 super::engine::Effect::StartSandbox { project, slug } => {
                     self.start_sandbox(&project, &slug)
                 }
-                super::engine::Effect::Ask {
-                    title,
-                    body,
-                    other,
-                    go,
-                    then,
-                } => self.ask_or(title, body, other, go, then),
+                super::engine::Effect::Ask(ask) => {
+                    let super::engine::AskUser {
+                        title,
+                        body,
+                        other,
+                        go,
+                        then,
+                    } = *ask;
+                    self.ask_or(title, body, other, go, then)
+                }
                 super::engine::Effect::CommentsBack {
                     project,
                     slug,

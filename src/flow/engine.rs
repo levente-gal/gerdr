@@ -84,13 +84,17 @@ pub trait Herdr: Send {
 /// What the flow wants of the desktops: to tell the user something, or show
 /// an agent. A desktop running the flow does it once its event is through
 /// (`Gerdr::engine_said`).
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Effect {
     Say {
         text: String,
         level: crate::ui::toast::Level,
+        #[serde(with = "button")]
         button: Option<(String, crate::ui::menu::MenuAction)>,
     },
+    // Only the desktop that asked does these: they never cross the wire.
+    #[serde(skip)]
     Focus(crate::agents::AgentKey),
     /// Tell the user, outside gerdr if it isn't in sight, that `summary`
     /// happened to feature `slug` (in `pane`, if an agent's).
@@ -101,10 +105,7 @@ pub enum Effect {
         summary: String,
     },
     /// Put the feature tab's cursor back on the stage the feature is at.
-    CursorToCurrent {
-        project: String,
-        slug: String,
-    },
+    CursorToCurrent { project: String, slug: String },
     /// Do `act` on the agent in herdr pane `pane`, through the agent
     /// driver; `then` says what a line was for.
     Drive {
@@ -126,20 +127,15 @@ pub enum Effect {
         stage: crate::feature::Stage,
     },
     /// Drop the toasts whose button does `action`.
+    #[serde(skip)]
     DropToasts(crate::ui::menu::MenuAction),
     /// Make the check cards say what the features' Verify checks are at.
     CheckCards,
     /// Bring feature `slug`'s stage page to the front of its workspace.
-    ShowStagePage {
-        project: String,
-        slug: String,
-    },
+    ShowStagePage { project: String, slug: String },
     /// The open code review of feature `slug` shows its findings as the
     /// record has them.
-    FindingsChanged {
-        project: String,
-        slug: String,
-    },
+    FindingsChanged { project: String, slug: String },
     /// Feature `slug`'s fix plan is done with: its comments and tabs go,
     /// and Code review's page shows its fixes again if the round was
     /// Code review's (`code_review`).
@@ -165,24 +161,13 @@ pub enum Effect {
         done: bool,
     },
     /// Start feature `slug`'s sandbox, which waited on its setup.
-    StartSandbox {
-        project: String,
-        slug: String,
-    },
-    /// Ask the user `title`: `go` does `then`, `other` its own.
-    Ask {
-        title: String,
-        body: String,
-        other: Option<(&'static str, crate::ui::confirm::Then)>,
-        go: &'static str,
-        then: crate::ui::confirm::Then,
-    },
+    StartSandbox { project: String, slug: String },
+    /// Ask the user.
+    #[serde(skip)]
+    Ask(Box<AskUser>),
     /// Bring feature `slug`'s Build agent up, if it waits for the user to
     /// send what it was just given.
-    ShowBuildAgent {
-        project: String,
-        slug: String,
-    },
+    ShowBuildAgent { project: String, slug: String },
     /// Feature `slug`'s AI review findings went to its Build agent: their
     /// diff closes if it is open, and with `comments` the cards of the
     /// comments sent go.
@@ -199,16 +184,10 @@ pub enum Effect {
         stage: crate::feature::Stage,
     },
     /// The open code review of feature `slug` shows its diff as it is now.
-    DiffChanged {
-        project: String,
-        slug: String,
-    },
+    DiffChanged { project: String, slug: String },
     /// Feature `slug` is shipped or finished: what it runs stops, and its
     /// worktrees, workspace or tabs go as its ticks say.
-    AfterShip {
-        project: String,
-        slug: String,
-    },
+    AfterShip { project: String, slug: String },
     /// Say `text`, a success of shipping feature `slug`, with a Reopen
     /// button when it closed its workspace or tabs just now.
     Shipped {
@@ -246,34 +225,77 @@ pub enum Effect {
     },
     /// Feature `slug`'s start ended: its workspace goes, and the user is
     /// back on the workspace of record `back` if they were on its page.
-    EndStarting {
-        slug: String,
-        back: Option<String>,
-    },
+    EndStarting { slug: String, back: Option<String> },
     /// Feature `slug` being made is called `title` now.
-    StartingRenamed {
-        slug: String,
-        title: String,
-    },
+    StartingRenamed { slug: String, title: String },
     /// Making feature `slug` failed: the user hears of it if its page
     /// doesn't show.
-    StartFailed {
-        project: String,
-        slug: String,
-    },
+    StartFailed { project: String, slug: String },
     /// Drop the toasts whose text starts with this.
     DropToastsSaying(String),
     /// Save the feature: a desktop saves through the daemon.
-    Save {
-        project: String,
-        slug: String,
-    },
+    Save { project: String, slug: String },
+}
+
+/// Ask the user `title`: `go` does `then`, `other` its own.
+#[derive(Clone, Debug)]
+pub struct AskUser {
+    pub title: String,
+    pub body: String,
+    pub other: Option<(&'static str, crate::ui::confirm::Then)>,
+    pub go: &'static str,
+    pub then: crate::ui::confirm::Then,
+}
+
+/// A toast's button over the wire: only the actions the flow's toasts
+/// have; another goes as none.
+mod button {
+    use crate::{features::stages::doc_review::DocFile, ui::menu::MenuAction};
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    #[derive(Serialize, Deserialize)]
+    #[serde(rename_all = "snake_case")]
+    enum Wire {
+        ReviewDoc(String, String, DocFile),
+        ToggleAgentsPaused,
+    }
+
+    pub fn serialize<S: Serializer>(
+        button: &Option<(String, MenuAction)>,
+        s: S,
+    ) -> Result<S::Ok, S::Error> {
+        let wire = button.as_ref().and_then(|(label, action)| {
+            let wire = match action {
+                MenuAction::ReviewDoc(p, f, d) => Wire::ReviewDoc(p.clone(), f.clone(), *d),
+                MenuAction::ToggleAgentsPaused => Wire::ToggleAgentsPaused,
+                other => {
+                    tracing::warn!("flow: a toast's button {other:?} isn't sent");
+                    return None;
+                }
+            };
+            Some((label, wire))
+        });
+        wire.serialize(s)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(
+        d: D,
+    ) -> Result<Option<(String, MenuAction)>, D::Error> {
+        let wire = Option::<(String, Wire)>::deserialize(d)?;
+        Ok(wire.map(|(label, wire)| {
+            let action = match wire {
+                Wire::ReviewDoc(p, f, d) => MenuAction::ReviewDoc(p, f, d),
+                Wire::ToggleAgentsPaused => MenuAction::ToggleAgentsPaused,
+            };
+            (label, action)
+        }))
+    }
 }
 
 /// What a desktop knows of the panes, for the flow it runs: told at the end
 /// of each event and before each watch tick (`Gerdr::pane_facts`). A pane
 /// not in it is gone.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct PaneFacts {
     /// The project the desktop shows: its session's panes are these.
     pub shown: Option<String>,

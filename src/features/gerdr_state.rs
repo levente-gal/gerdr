@@ -582,7 +582,9 @@ impl Gerdr {
                 slug,
                 title,
                 built,
-            } => self.feature_graphs_built(&project, &slug, &title, built),
+            } => self
+                .engine
+                .feature_graphs_built(&project, &slug, &title, built),
             Done::Linked {
                 project,
                 slug,
@@ -760,7 +762,12 @@ impl Gerdr {
                 n,
                 stamp,
                 result,
-            } => self.code_checked(&project, &slug, stage, n, stamp, result),
+            } => {
+                // The cards come and go around the one the user is on: it stays theirs.
+                let selected = self.selected_review_card();
+                (self.engine).code_checked(&project, &slug, stage, n, stamp, result);
+                self.reselect_review_card(selected);
+            }
             Done::ReviewScope {
                 project,
                 slug,
@@ -1148,5 +1155,74 @@ impl crate::flow::engine::Engine {
             let done = work(tx.clone());
             let _ = tx.send(done);
         });
+    }
+}
+
+impl crate::flow::engine::Engine {
+    /// What the flow daemon does with a thread's result: the flow's own
+    /// work (code checks, probes, code graphs, waits) is taken, and the
+    /// project it was for answered; another's comes back.
+    pub(crate) fn daemon_done(&mut self, done: Done) -> Result<String, Done> {
+        match done {
+            Done::Checked {
+                project,
+                slug,
+                stage,
+                n,
+                stamp,
+                result,
+            } => {
+                self.code_checked(&project, &slug, stage, n, stamp, result);
+                Ok(project)
+            }
+            Done::Probed {
+                project,
+                slug,
+                probe,
+            } => {
+                self.feature_probed(&project, &slug, *probe);
+                Ok(project)
+            }
+            Done::Graphed {
+                project,
+                slug,
+                title,
+                built,
+            } => {
+                self.feature_graphs_built(&project, &slug, &title, built);
+                Ok(project)
+            }
+            Done::Waiting {
+                project,
+                slug,
+                job,
+                what,
+            } => {
+                if job == Job::Create {
+                    self.starting_waits(&project, &slug, what.clone());
+                }
+                self.jobs.waits(project.clone(), slug, job, what);
+                Ok(project)
+            }
+            Done::Progress {
+                project,
+                slug,
+                job,
+                what,
+            } => {
+                match job {
+                    Job::Create => self.starting_repo(&project, &slug, &what),
+                    _ => {
+                        let busy = (self.jobs.busy.iter_mut())
+                            .find(|b| b.project == project && b.slug == slug && b.job == job);
+                        if let Some(busy) = busy {
+                            busy.what = what;
+                        }
+                    }
+                }
+                Ok(project)
+            }
+            other => Err(other),
+        }
     }
 }
