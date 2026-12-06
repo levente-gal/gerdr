@@ -50,7 +50,9 @@ pub struct Held {
 
 /// What a desktop asks.
 #[derive(Debug, Serialize, Deserialize)]
-#[serde(tag = "op", rename_all = "snake_case")]
+// Tagged outside, not inside: serde reads an inside tag's content as it
+// buffers it, and fails on a map keyed by numbers (`Feature::fix_asked`).
+#[serde(rename_all = "snake_case")]
 pub enum Request {
     Hello {
         protocol: u32,
@@ -73,7 +75,7 @@ pub enum Request {
 
 /// What the daemon answers, or sends unasked (`Changed`).
 #[derive(Debug, Serialize, Deserialize)]
-#[serde(tag = "reply", rename_all = "snake_case")]
+#[serde(rename_all = "snake_case")]
 pub enum Reply {
     Hello {
         protocol: u32,
@@ -371,7 +373,7 @@ fn connection(id: u64, stream: UnixStream, state: &Mutex<State>, path: &Path) {
 
 fn json(reply: &Reply) -> String {
     serde_json::to_string(reply).unwrap_or_else(|err| {
-        serde_json::json!({ "reply": "error", "why": err.to_string() }).to_string()
+        serde_json::json!({ "error": { "why": err.to_string() } }).to_string()
     })
 }
 
@@ -436,12 +438,25 @@ mod tests {
 
     #[test]
     fn requests_and_replies_read_back() {
+        let mut f = feature("p", "a");
+        f.fix_asked.insert(1, crate::feature::Stage::Verify);
+        let loaded = Reply::Loaded {
+            features: vec![Held {
+                feature: f.clone(),
+                version: Version { boot: 1, n: 1 },
+            }],
+        };
+        let line = serde_json::to_string(&loaded).unwrap();
+        let Reply::Loaded { features } = serde_json::from_str(&line).unwrap() else {
+            panic!("{line}");
+        };
+        assert_eq!(features[0].feature, f);
         let put = Request::Put {
-            feature: Box::new(feature("p", "a")),
+            feature: Box::new(f),
             base: Some(Version { boot: 1, n: 2 }),
         };
         let line = serde_json::to_string(&put).unwrap();
-        assert!(line.starts_with(r#"{"op":"put""#), "{line}");
+        assert!(line.starts_with(r#"{"put":"#), "{line}");
         assert!(matches!(
             serde_json::from_str::<Request>(&line).unwrap(),
             Request::Put {

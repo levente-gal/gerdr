@@ -8,7 +8,7 @@ Each gerdr read every feature from disk once, at start and when its projects wer
 
 A separate process, the flow daemon (`gerdr --flow`), is the one writer of feature records. One runs per user, on `flow.sock` in gerdr's runtime folder (`$XDG_RUNTIME_DIR/gerdr`), under a lock (`flow.lock`). A gerdr starts it when none answers, and it keeps running after that gerdr quits.
 
-- The wire is JSON, a message a line (`flow::Request`, `flow::Reply`). Every connection starts with `Hello`; a daemon speaking another `PROTOCOL` is told to `Quit` and a new one is started.
+- The wire is JSON, a message a line (`flow::Request`, `flow::Reply`), tagged outside (`{"put": {…}}`). Every connection starts with `Hello`; a daemon speaking another `PROTOCOL` is told to `Quit` and a new one is started. So `Hello` and `Quit` never change shape.
 - The daemon holds each feature whole, history and review rounds too, at a `Version`: its start (`boot`) and a count of its changes.
 - `Load` reads a project's features from disk again and answers them; gerdr does it at start and when the projects are read again (reload, rename), in place of reading the store itself.
 - `Subscribe` names the projects a gerdr shows; every change to one of their features is sent whole (`Changed`) to every gerdr subscribed to that project.
