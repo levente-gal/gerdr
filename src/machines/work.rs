@@ -1508,7 +1508,8 @@ impl Gerdr {
             } => {
                 let name = self.machines.machine_name(id);
                 tracing::warn!("telling pane {pane} on {name}: {why}");
-                self.told_failed(&told, crate::ai_work::Via::Machine, &why);
+                self.engine
+                    .told_failed(&told, crate::ai_work::Via::Machine, &why);
                 let then = if quit {
                     ""
                 } else {

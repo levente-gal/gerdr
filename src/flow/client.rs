@@ -397,6 +397,22 @@ impl Gerdr {
                     pane,
                     summary,
                 } => self.notify_feature(&project, &slug, pane, &summary),
+                super::engine::Effect::Drive { pane, act, then } => {
+                    let facts = crate::chat::drive::Facts::default();
+                    if let Err(why) = self.drive(&pane, facts, act, then) {
+                        tracing::warn!("typing to {pane}: {why}");
+                        self.show_error(format!("Couldn't type to the agent: {why}"));
+                    }
+                }
+                super::engine::Effect::TellMachine { pane, told } => {
+                    if let Err(why) = self.tell_machine_pane(&pane, &told) {
+                        self.show_warning(format!("Couldn't tell the agent: {why}"));
+                    }
+                }
+                super::engine::Effect::ClosePane(pane) => self.close_herdr_pane(&pane),
+                super::engine::Effect::DropToasts(action) => {
+                    self.drop_toast_actions(|a| *a == action)
+                }
                 super::engine::Effect::CursorToCurrent { project, slug } => {
                     self.feature_cursor_to_current_of(&project, &slug)
                 }

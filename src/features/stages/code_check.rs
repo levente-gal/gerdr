@@ -366,7 +366,10 @@ impl Gerdr {
         let label = stage.label();
         tracing::warn!("feature {project}/{slug}: {label} not taken: {why}");
         if let Some(line) = tell {
-            match self.tell_build_agent(feature, SendKind::BuildCheck, &line) {
+            match self
+                .engine
+                .tell_build_agent(feature, SendKind::BuildCheck, &line)
+            {
                 Ok(()) => text.push_str("; told the agent"),
                 Err(err) => {
                     tracing::warn!("telling the {label} agent of {project}/{slug}: {err}");

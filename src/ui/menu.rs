@@ -623,8 +623,10 @@ impl Gerdr {
             MenuAction::ConnectMachine(name) => self.connect_machine(&name),
             MenuAction::DisconnectMachine(name) => self.disconnect_machine(&name),
             MenuAction::StopTakeOver(project, slug) => self.stop_take(&project, &slug),
-            MenuAction::StopAiWork => self.ai_work.stop_busy(),
-            MenuAction::StopAiWorkPull(project, slug) => self.ai_work.stop_pull(&project, &slug),
+            MenuAction::StopAiWork => self.engine.ai_work.stop_busy(),
+            MenuAction::StopAiWorkPull(project, slug) => {
+                self.engine.ai_work.stop_pull(&project, &slug)
+            }
             MenuAction::RemoveMachine(name) => self.ask_remove_machine(&name),
             MenuAction::RestoreMachine { name, addresses } => {
                 self.restore_machine(&name, addresses)

@@ -841,7 +841,7 @@ impl Gerdr {
     /// Only what is newer there comes, and nothing here goes. With no link
     /// it stays there; a copy that fails is said, and stays there too.
     fn pull_ai_work(&mut self, project: &str, slug: &str, from: &str, title: &str) {
-        let Some(local) = self.ai_work.dir(project, slug) else {
+        let Some(local) = self.engine.ai_work.dir(project, slug) else {
             return;
         };
         let Some((reach, side)) = self.archive_reach(from) else {
@@ -849,7 +849,7 @@ impl Gerdr {
         };
         let there = crate::ai_work::dir(Path::new(&side.data), project, slug);
         let there = there.to_string_lossy().into_owned();
-        let (jobs, done) = (self.ai_work.sender(), self.feature_sender());
+        let (jobs, done) = (self.engine.ai_work.sender(), self.feature_sender());
         let (name, shown) = (self.machine_name(from), title.to_owned());
         let (project, slug) = (project.to_owned(), slug.to_owned());
         let (title, name_there, from) = (title.to_owned(), name.clone(), from.to_owned());
@@ -908,7 +908,7 @@ impl Gerdr {
             .spawn(pull)
         {
             Ok(_) => {
-                self.ai_work.pulls.insert(key, pulling);
+                self.engine.ai_work.pulls.insert(key, pulling);
             }
             Err(err) => {
                 tracing::warn!("bringing the AI work of {shown} from {name}: {err}");

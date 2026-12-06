@@ -547,7 +547,7 @@ impl Gerdr {
         let key = (project.to_owned(), slug.to_owned());
         self.engine.jobs.build.stops.insert(key, Arc::clone(&stops));
         let data = store::dir(None, project, slug);
-        let kept = self.ai_work.dir(project, slug);
+        let kept = self.engine.ai_work.dir(project, slug);
         let (project, slug) = (project.to_owned(), slug.to_owned());
         self.feature_work(busy, move |tx| {
             let mut run = run;

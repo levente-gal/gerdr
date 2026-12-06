@@ -51,12 +51,15 @@ pub trait Herdr: Send {
     fn seen(&mut self, session: &str) -> Result<Option<Seen>, String>;
     /// Close `pane` of `session`.
     fn close(&mut self, session: &str, pane: &str) -> Result<(), String>;
+    /// Whether something still runs in `pane` of `session` (its agent, not
+    /// its shell at the prompt, which would run a line as a command).
+    fn runs(&mut self, session: &str, pane: &str) -> Result<bool, String>;
 }
 
 /// What the flow wants of the desktops: to tell the user something, or show
 /// an agent. A desktop running the flow does it once its event is through
 /// (`Gerdr::engine_said`).
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug)]
 pub enum Effect {
     Say {
         text: String,
@@ -77,6 +80,22 @@ pub enum Effect {
         project: String,
         slug: String,
     },
+    /// Do `act` on the agent in herdr pane `pane`, through the agent
+    /// driver; `then` says what a line was for.
+    Drive {
+        pane: String,
+        act: crate::chat::drive::Act,
+        then: crate::chat::LineFor,
+    },
+    /// Type `told` into the agent in `pane` on another machine.
+    TellMachine {
+        pane: String,
+        told: crate::features::stages::tell::Told,
+    },
+    /// Close the pane, and whatever shows it.
+    ClosePane(String),
+    /// Drop the toasts whose button does `action`.
+    DropToasts(crate::ui::menu::MenuAction),
     /// Save the feature: a desktop saves through the daemon.
     Save {
         project: String,
@@ -118,6 +137,8 @@ pub struct Engine {
     pub cli_agents: Vec<crate::agents::cli::CliAgent>,
     /// The skills feature stages name, from the config file's `[skills]`.
     pub skills: crate::feature::skills::Settings,
+    /// The features' AI work: what their agents were told and did.
+    pub ai_work: crate::ai_work::Live,
     herdr: Box<dyn Herdr>,
     /// The last desktop's display, for the panes made.
     display: Option<Display>,
@@ -140,6 +161,7 @@ impl Engine {
             projects: crate::projects::Store::default(),
             cli_agents: Vec::new(),
             skills: Default::default(),
+            ai_work: crate::ai_work::Live::off(),
             herdr,
             display: None,
             projects_read: None,
@@ -249,7 +271,8 @@ impl Engine {
             project: project.to_owned(),
             slug: slug.to_owned(),
         };
-        if !self.out.contains(&save) {
+        let same = |e: &Effect| matches!((e, &save), (Effect::Save { project: a, slug: b }, Effect::Save { project: c, slug: d }) if a == c && b == d);
+        if !self.out.iter().any(same) {
             self.out.push(save);
         }
     }
@@ -296,6 +319,64 @@ impl Engine {
             pane,
             summary: summary.to_owned(),
         });
+    }
+
+    /// Whether something still runs in herdr pane `pane` of the shown
+    /// project's session.
+    pub(crate) fn pane_runs(&mut self, pane: &str) -> Result<bool, String> {
+        let project = self.facts.shown.clone().ok_or("herdr isn't connected")?;
+        let session = self.session(&project).ok_or("herdr isn't connected")?;
+        self.herdr.runs(&session, pane)
+    }
+
+    /// Do `act` on the agent in pane `pane` through the agent driver: Ok
+    /// once it is on its way. How it went comes back to the desktop.
+    pub(crate) fn drive(
+        &mut self,
+        pane: &str,
+        act: crate::chat::drive::Act,
+        then: crate::chat::LineFor,
+    ) -> Result<(), String> {
+        self.out.push(Effect::Drive {
+            pane: pane.to_owned(),
+            act,
+            then,
+        });
+        Ok(())
+    }
+
+    /// Type `line` to the agent in pane `pane` (see `drive`).
+    pub(crate) fn type_to_agent(
+        &mut self,
+        pane: &str,
+        line: &str,
+        then: crate::chat::LineFor,
+    ) -> Result<(), String> {
+        self.drive(pane, crate::chat::drive::Act::Line(line.to_owned()), then)
+    }
+
+    /// Type `told` into the agent in `pane` on another machine: a failure
+    /// comes later, as a warning.
+    pub(crate) fn tell_machine_pane(
+        &mut self,
+        pane: &str,
+        told: &crate::features::stages::tell::Told,
+    ) -> Result<(), String> {
+        self.out.push(Effect::TellMachine {
+            pane: pane.to_owned(),
+            told: told.clone(),
+        });
+        Ok(())
+    }
+
+    /// Drop the toasts whose button does `action`.
+    pub(crate) fn drop_toasts_doing(&mut self, action: crate::ui::menu::MenuAction) {
+        self.out.push(Effect::DropToasts(action));
+    }
+
+    /// Close pane `pane`, and whatever shows it.
+    pub(crate) fn close_herdr_pane(&mut self, pane: &str) {
+        self.out.push(Effect::ClosePane(pane.to_owned()));
     }
 
     /// Put the feature tab's cursor on the stage feature `slug` is at.
@@ -542,6 +623,12 @@ impl Herdr for Sessions {
         let herdr = self.connected(session).ok_or("herdr isn't running")?;
         herdr.pane_close(pane)
     }
+
+    fn runs(&mut self, session: &str, pane: &str) -> Result<bool, String> {
+        let herdr = self.connected(session).ok_or("herdr isn't connected")?;
+        let step = crate::panes::prepare::step(&herdr.process_info(pane));
+        Ok(step == crate::panes::prepare::Step::Busy)
+    }
 }
 
 /// A herdr in memory, for the tests: what was opened, closed and seen.
@@ -581,6 +668,13 @@ impl Herdr for Fake {
         seen.panes.remove(pane);
         seen.agents.remove(pane);
         Ok(())
+    }
+
+    fn runs(&mut self, session: &str, pane: &str) -> Result<bool, String> {
+        let sessions = self.sessions.lock().unwrap();
+        Ok(sessions
+            .get(session)
+            .is_some_and(|s| s.panes.contains(pane)))
     }
 }
 

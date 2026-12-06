@@ -269,7 +269,10 @@ impl Gerdr {
         let sent = if own_agent(&feature) && !self.engine.build_agent_busy(&feature) {
             prompts::render_builtin("fix-plan", &values)
                 .map_err(|e| e.to_string())
-                .and_then(|line| self.tell_build_agent(&feature, SendKind::FixPlan, line.trim()))
+                .and_then(|line| {
+                    self.engine
+                        .tell_build_agent(&feature, SendKind::FixPlan, line.trim())
+                })
         } else {
             Err(NEW_ROUND.into())
         };
@@ -576,7 +579,10 @@ impl Gerdr {
         values.insert("fixes.left".into(), open.to_owned());
         let sent = prompts::render_builtin("fix-on", &values)
             .map_err(|e| e.to_string())
-            .and_then(|line| self.tell_build_agent(feature, SendKind::FixOn, line.trim()));
+            .and_then(|line| {
+                self.engine
+                    .tell_build_agent(feature, SendKind::FixOn, line.trim())
+            });
         if let Err(why) = sent {
             tracing::info!("telling {project}/{slug}'s Build agent to go on with fixes: {why}");
             return self.fixes_stopped(
@@ -770,7 +776,10 @@ impl Gerdr {
         values.insert("comments.path".into(), shown);
         let sent = prompts::render_builtin("send-back", &values)
             .map_err(|e| e.to_string())
-            .and_then(|line| self.tell_build_agent(&feature, SendKind::SendBack, line.trim()));
+            .and_then(|line| {
+                self.engine
+                    .tell_build_agent(&feature, SendKind::SendBack, line.trim())
+            });
         let text = match sent {
             Ok(()) => {
                 format!("Sent the fix plan of \u{201c}{title}\u{201d} back to the Build agent")
@@ -977,7 +986,10 @@ impl Gerdr {
         let sent = if own_agent(&feature) {
             prompts::render_builtin("fix-go", &values)
                 .map_err(|e| e.to_string())
-                .and_then(|line| self.tell_build_agent(&feature, SendKind::FixGo, line.trim()))
+                .and_then(|line| {
+                    self.engine
+                        .tell_build_agent(&feature, SendKind::FixGo, line.trim())
+                })
         } else {
             Err(NEW_ROUND.into())
         };

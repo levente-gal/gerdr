@@ -236,7 +236,8 @@ impl Gerdr {
         );
         // Not there, it is told by its prompt when it starts again (`vars`).
         if let Err(why) =
-            self.tell_stage_agent(project, slug, Stage::Discover, SendKind::Research, &line)
+            self.engine
+                .tell_stage_agent(project, slug, Stage::Discover, SendKind::Research, &line)
         {
             tracing::info!("not telling Discover's agent of R{id}: {why}");
         }

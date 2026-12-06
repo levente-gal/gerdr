@@ -1660,7 +1660,7 @@ impl Gerdr {
         };
         panel.reading = true;
         let scope = panel.scope.clone();
-        let root = self.ai_work.root().map(Path::to_path_buf);
+        let root = self.engine.ai_work.root().map(Path::to_path_buf);
         self.feature_work(None, move |_| {
             let result = read(root.as_deref(), &scope);
             Done::AiStats { scope, result }
@@ -1688,7 +1688,7 @@ impl Gerdr {
         let page = self.ai_stats_page();
         // The index is made but still being filled: what it lacks is on the
         // way, not missing.
-        let filling = self.ai_work.busy.is_some();
+        let filling = self.engine.ai_work.busy.is_some();
         // Closed since, or moved on to another scope: what was read is of
         // no use, and a newer read is under way for the scope shown.
         let Some(panel) = self.ui.overlays.ai_stats.as_mut() else {
@@ -1760,15 +1760,15 @@ impl Gerdr {
                 self.show_success("Copied the row".into());
             }
             Outcome::Rebuild => {
-                if !self.ai_work.is_on() {
+                if !self.engine.ai_work.is_on() {
                     return self.show_warning("AI work isn't kept on this gerdr".into());
                 }
-                if matches!(self.ai_work.busy, Some(ai_work::Busy::Rescan { .. })) {
+                if matches!(self.engine.ai_work.busy, Some(ai_work::Busy::Rescan { .. })) {
                     return self
                         .show_warning("The AI work's stats are being drawn again already".into());
                 }
                 // Read again once it is drawn (`Report::Rescanned`).
-                self.ai_work.send(Job::Rescan);
+                self.engine.ai_work.send(Job::Rescan);
                 self.show_notice("Drawing the AI work's stats again from its files".into());
             }
             Outcome::Open { path, what, title } => self.ai_stats_open(path, what, title),
@@ -1809,8 +1809,8 @@ impl Gerdr {
     /// (`Report::Deleted`). A feature still written here keeps what it
     /// does from now on.
     pub(crate) fn delete_ai_work(&mut self, project: &str, slug: &str, title: String) {
-        let Some(jobs) = self.ai_work.sender() else {
-            let why = match self.ai_work.is_on() {
+        let Some(jobs) = self.engine.ai_work.sender() else {
+            let why = match self.engine.ai_work.is_on() {
                 true => "the AI work's thread isn't running",
                 false => "AI work isn't kept on this gerdr",
             };
@@ -1822,7 +1822,7 @@ impl Gerdr {
             .and_then(|fs| fs.iter().find(|f| f.slug == slug))
             .map(|f| f.history.len());
         // What is on its way from another machine would land in it again.
-        self.ai_work.stop_pull(project, slug);
+        self.engine.ai_work.stop_pull(project, slug);
         let job = Job::Delete {
             project: project.to_owned(),
             slug: slug.to_owned(),

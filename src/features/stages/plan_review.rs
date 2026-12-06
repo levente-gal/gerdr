@@ -906,7 +906,13 @@ impl Gerdr {
         let sent = prompts::render_builtin("plan-review-back", &values)
             .map_err(|e| e.to_string())
             .and_then(|line| {
-                self.tell_stage_agent(project, slug, STAGE, SendKind::PlanReviewBack, line.trim())
+                self.engine.tell_stage_agent(
+                    project,
+                    slug,
+                    STAGE,
+                    SendKind::PlanReviewBack,
+                    line.trim(),
+                )
             });
         if let Err(why) = sent {
             tracing::warn!("asking the reviewer of {project}/{slug}: {why}");
@@ -967,16 +973,6 @@ impl Gerdr {
                 }
                 self.save_feature(project, slug);
             }
-        }
-    }
-
-    /// Close the reviewer parked while the final plan was written.
-    pub(crate) fn close_parked_reviewer(&mut self, project: &str, slug: &str) {
-        let parked = self
-            .feature(project, slug)
-            .and_then(|f| f.plan_review.as_ref()?.reviewer.as_ref()?.pane.clone());
-        if let Some(pane) = parked.filter(|p| self.pane_there(p)) {
-            self.close_herdr_pane(&pane);
         }
     }
 
@@ -1167,6 +1163,18 @@ impl crate::flow::engine::Engine {
             .filter_map(|run| run.pane.clone())
             .filter(|pane| self.pane_there(pane))
             .collect()
+    }
+}
+
+impl crate::flow::engine::Engine {
+    /// Close the reviewer parked while the final plan was written.
+    pub(crate) fn close_parked_reviewer(&mut self, project: &str, slug: &str) {
+        let parked = self
+            .feature(project, slug)
+            .and_then(|f| f.plan_review.as_ref()?.reviewer.as_ref()?.pane.clone());
+        if let Some(pane) = parked.filter(|p| self.pane_there(p)) {
+            self.close_herdr_pane(&pane);
+        }
     }
 }
 

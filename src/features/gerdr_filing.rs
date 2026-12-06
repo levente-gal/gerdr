@@ -208,7 +208,7 @@ impl Gerdr {
                     f.keep_retro_filing(&filing);
                     self.save_feature(project, slug);
                     // Its work is done: its tab goes, unless it still works.
-                    self.close_retro_agent(project, slug);
+                    self.engine.close_retro_agent(project, slug);
                 }
             }
             Origin::Run { kind, id } => {
@@ -255,7 +255,7 @@ impl Gerdr {
             ];
             let values = values.into_iter().map(|(k, v)| (k.to_owned(), v)).collect();
             let line = crate::features::prompts::render_builtin("send-back", &values).ok()?;
-            self.tell_own_agent(&pane, line.trim(), then).ok()
+            self.engine.tell_own_agent(&pane, line.trim(), then).ok()
         });
         if told.is_some() {
             return;

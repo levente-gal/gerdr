@@ -2184,28 +2184,6 @@ impl Gerdr {
             })
     }
 
-    /// Switch the effort of `run`'s agent in pane `pane` to the one asked of
-    /// it, before its prompt goes (the agent lines' thread keeps them in
-    /// order): for an agent that takes none as it starts (OpenCode), in a
-    /// pane of this machine. A switch that fails says so; the prompt goes
-    /// all the same.
-    fn stage_effort_switch(&mut self, pane: &str, run: &StageRun) {
-        let agent = by_command(&run.base);
-        let Some(level) = run.asked_effort.clone() else {
-            return;
-        };
-        let remote = crate::machines::work::split_pane(pane).is_some();
-        if !agent.effort_args(&level).is_empty() || remote {
-            return;
-        }
-        let act = crate::chat::drive::Act::Effort(level);
-        let facts = crate::chat::drive::Facts::default();
-        if let Err(why) = self.drive(pane, facts, act, crate::chat::view::LineFor::Chat) {
-            tracing::warn!("switching the effort of {}: {why}", run.agent);
-            self.show_error(format!("Couldn't switch {}'s effort: {why}", run.agent));
-        }
-    }
-
     /// Tell the agent waiting on `stage` of feature `slug` to read its
     /// prompt, in one line: a terminal agent would send a pasted line break
     /// as Enter. From here on its work is watched. Its tab gone, or its CLI
@@ -2226,7 +2204,7 @@ impl Gerdr {
         }
         let pane = (run.pane.clone()).filter(|p| self.pane_there(p));
         if let Some(pane) = &pane {
-            self.stage_effort_switch(pane, &run);
+            self.engine.stage_effort_switch(pane, &run);
         }
         let sent = match &pane {
             None => Err(String::from(crate::features::stages::build::TAB_GONE)),
@@ -2234,7 +2212,8 @@ impl Gerdr {
                 .engine
                 .start_line(&feature, project, slug, stage, &run.prompt)
                 .and_then(|line| {
-                    self.tell_stage_agent(project, slug, stage, SendKind::Start, &line)
+                    self.engine
+                        .tell_stage_agent(project, slug, stage, SendKind::Start, &line)
                 }),
         };
         let agent = run.agent;
@@ -3176,7 +3155,9 @@ impl Gerdr {
             Ok(text) => text.trim().to_owned(),
             Err(err) => return tracing::warn!("rendering the nudge: {err}"),
         };
-        let sent = self.tell_stage_agent(&project, &slug, stage, SendKind::Nudge, &text);
+        let sent = self
+            .engine
+            .tell_stage_agent(&project, &slug, stage, SendKind::Nudge, &text);
         let now = feature::now();
         let Some(f) = self.feature_mut(&project, &slug) else {
             return;
@@ -3423,7 +3404,13 @@ impl Gerdr {
                     prompts::render_builtin("send-back", &values).map_err(|e| e.to_string())
                 })
                 .and_then(|line| {
-                    self.tell_stage_agent(project, slug, stage, SendKind::SendBack, line.trim())
+                    self.engine.tell_stage_agent(
+                        project,
+                        slug,
+                        stage,
+                        SendKind::SendBack,
+                        line.trim(),
+                    )
                 });
         }
         let now = feature::now();
@@ -3975,6 +3962,29 @@ impl crate::flow::engine::Engine {
         match run.agent_key() {
             Some(key) => self.agent_key_state(&key),
             None => (None, false),
+        }
+    }
+}
+
+impl crate::flow::engine::Engine {
+    /// Switch the effort of `run`'s agent in pane `pane` to the one asked of
+    /// it, before its prompt goes (the agent lines' thread keeps them in
+    /// order): for an agent that takes none as it starts (OpenCode), in a
+    /// pane of this machine. A switch that fails says so; the prompt goes
+    /// all the same.
+    fn stage_effort_switch(&mut self, pane: &str, run: &StageRun) {
+        let agent = by_command(&run.base);
+        let Some(level) = run.asked_effort.clone() else {
+            return;
+        };
+        let remote = crate::machines::work::split_pane(pane).is_some();
+        if !agent.effort_args(&level).is_empty() || remote {
+            return;
+        }
+        let act = crate::chat::drive::Act::Effort(level);
+        if let Err(why) = self.drive(pane, act, crate::chat::view::LineFor::Chat) {
+            tracing::warn!("switching the effort of {}: {why}", run.agent);
+            self.show_error(format!("Couldn't switch {}'s effort: {why}", run.agent));
         }
     }
 }

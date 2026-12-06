@@ -737,15 +737,15 @@ impl Gerdr {
             }
             Report::Indexed { .. } => self.ai_stats_refresh(),
             Report::Backfilling { done, total } => {
-                self.ai_work.busy = Some(Busy::Backfill { done, total });
+                self.engine.ai_work.busy = Some(Busy::Backfill { done, total });
             }
             Report::Backfilled {
                 features,
                 gone,
                 stopped,
             } => {
-                self.ai_work.busy = None;
-                self.ai_work.stopping = false;
+                self.engine.ai_work.busy = None;
+                self.engine.ai_work.stopping = false;
                 if features == 0 && gone == 0 && !stopped {
                     return;
                 }
@@ -772,14 +772,14 @@ impl Gerdr {
                 self.ai_stats_refresh();
             }
             Report::PullEnded { project, slug } => {
-                self.ai_work.pulls.remove(&(project, slug));
+                self.engine.ai_work.pulls.remove(&(project, slug));
             }
             Report::Rescanning { done, total } => {
-                self.ai_work.busy = Some(Busy::Rescan { done, total });
+                self.engine.ai_work.busy = Some(Busy::Rescan { done, total });
             }
             Report::Rescanned { stopped, .. } => {
-                self.ai_work.busy = None;
-                self.ai_work.stopping = false;
+                self.engine.ai_work.busy = None;
+                self.engine.ai_work.stopping = false;
                 if stopped {
                     self.show_warning(
                         "Stopped drawing the AI work's stats again: the rest comes in when gerdr starts again".into(),
@@ -793,7 +793,7 @@ impl Gerdr {
     /// Keep the earlier AI work of every feature this machine writes, once:
     /// the thread passes over those kept already.
     pub(crate) fn ai_work_backfill(&mut self) {
-        if !self.ai_work.is_on() {
+        if !self.engine.ai_work.is_on() {
             return;
         }
         let features: Vec<(String, String)> = (self.engine.features.all.iter())
@@ -803,7 +803,7 @@ impl Gerdr {
             })
             .collect();
         if !features.is_empty() {
-            self.ai_work.send(thread::Job::Backfill { features });
+            self.engine.ai_work.send(thread::Job::Backfill { features });
         }
     }
 }

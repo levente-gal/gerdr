@@ -293,7 +293,7 @@ impl Gerdr {
             self.close_herdr_pane(&pane);
         }
         if stage == Stage::PlanReview {
-            self.close_parked_reviewer(project, slug);
+            self.engine.close_parked_reviewer(project, slug);
         }
         let now = feature::now();
         let Some(feature) = self.feature_mut(project, slug) else {

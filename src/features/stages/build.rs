@@ -780,7 +780,10 @@ impl Gerdr {
         } else if alive {
             sent = crate::features::prompts::render_builtin("continue", &values)
                 .map_err(|e| e.to_string())
-                .and_then(|line| self.tell_build_agent(&feature, SendKind::Continue, line.trim()));
+                .and_then(|line| {
+                    self.engine
+                        .tell_build_agent(&feature, SendKind::Continue, line.trim())
+                });
         }
         if let Err(why) = sent {
             if alive && !fresh {

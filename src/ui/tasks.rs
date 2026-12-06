@@ -410,7 +410,7 @@ impl Gerdr {
         tasks.extend(self.machine_tasks());
         tasks.extend(self.sandbox_left_tasks());
         tasks.extend(self.take_tasks());
-        tasks.extend(self.ai_work.tasks());
+        tasks.extend(self.engine.ai_work.tasks());
         tasks.extend(self.paused_task());
         tasks.extend(self.keep.phone.task(crate::sys::clock::now_secs()));
         tasks

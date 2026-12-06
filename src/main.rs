@@ -1507,8 +1507,6 @@ pub struct Gerdr {
     /// Windows of terminals closed to park them (see `park_hidden`): each
     /// leaves its leaf waiting for its tab to show.
     pub parking: Vec<(Window, Instant)>,
-    /// The features' AI work, kept as it happens (see `ai_work`).
-    pub ai_work: ai_work::Live,
 
     pub compositor_state: CompositorState,
     pub xdg_shell_state: XdgShellState,
@@ -6570,7 +6568,7 @@ impl Gerdr {
     /// stopped only once its session is.
     pub fn quit_app(&mut self, stops: projects::Stops) {
         // Best effort: their rsync stops rather than going on alone.
-        self.ai_work.stop_pulls();
+        self.engine.ai_work.stop_pulls();
         self.take_web_urls(panes::web_pages::read_now(
             self.web_panes(),
             &self.instance_dir,
@@ -7564,7 +7562,6 @@ fn new_gerdr(
         booting: Vec::new(),
         closing: Vec::new(),
         parking: Vec::new(),
-        ai_work: ai_work::Live::off(),
         compositor_state: CompositorState::new::<Gerdr>(&dh),
         xdg_shell_state: XdgShellState::new::<Gerdr>(&dh),
         xdg_decoration_state: XdgDecorationState::new::<Gerdr>(&dh),
@@ -7900,7 +7897,7 @@ fn start(
     state.nav.restore_nav(&state.engine.projects.nav);
     // Before the features, so each is seen as it is at start.
     if let Some(done) = state.feature_sender() {
-        state.ai_work = ai_work::Live::start(&projects::data_dir(), done);
+        state.engine.ai_work = ai_work::Live::start(&projects::data_dir(), done);
     }
     state.load_features();
     state.ai_work_backfill();

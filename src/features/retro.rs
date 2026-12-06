@@ -198,41 +198,6 @@ impl Gerdr {
         self.retro_with_skills(project, slug);
     }
 
-    /// Close the tab of feature `slug`'s retro agent, unless it works or
-    /// asks: its record forgets it at once, so the page shows it gone.
-    pub(crate) fn close_retro_agent(&mut self, project: &str, slug: &str) {
-        self.drop_retro_toasts(project, slug);
-        let Some(feature) = self.feature(project, slug) else {
-            return;
-        };
-        if let Some((n, pane)) = self.engine.quiet_retro(feature) {
-            self.close_retro_run(project, slug, n, &pane);
-        }
-    }
-
-    /// The toasts saying feature `slug`'s retro is ready go: it was dealt
-    /// with, or is being written again.
-    fn drop_retro_toasts(&mut self, project: &str, slug: &str) {
-        self.drop_toast_actions(|a| {
-            matches!(a, crate::ui::menu::MenuAction::ReviewDoc(p, s, DocFile::Retro)
-                if p == project && s == slug)
-        });
-    }
-
-    /// Close own agent `n` of feature `slug`, a retro agent in `pane`.
-    fn close_retro_run(&mut self, project: &str, slug: &str, n: u32, pane: &str) {
-        self.close_herdr_pane(pane);
-        let now = feature::now();
-        if let Some(f) = self.feature_mut(project, slug)
-            && let Some(own) = f.own_agents.iter_mut().find(|a| a.n == n)
-        {
-            own.pane = None;
-            let what = format!("Retro agent's tab closed: {} (agent {n})", own.agent);
-            f.log(now, what);
-            self.save_feature(project, slug);
-        }
-    }
-
     /// Start done feature `slug`'s retro: first asking to install the
     /// skills it works by where they aren't.
     fn retro_with_skills(&mut self, project: &str, slug: &str) {
@@ -352,7 +317,7 @@ impl Gerdr {
         let skills = feature::skills::found(&home, &rest);
         // Its agents' chats, kept by AI work: where they searched and what
         // their tools cost.
-        let chats = (self.ai_work.dir(project, slug))
+        let chats = (self.engine.ai_work.dir(project, slug))
             .map(|dir| dir.join("sessions"))
             .filter(|dir| dir.is_dir());
         let vars = [
@@ -383,10 +348,10 @@ impl Gerdr {
         // One retro agent at a time: a quiet one gives way to the new one,
         // closed after it starts: herdr ends a workspace with its last tab.
         let old = self.engine.quiet_retro(&feature);
-        self.drop_retro_toasts(project, slug);
+        self.engine.drop_retro_toasts(project, slug);
         self.start_own_agent(w, project, slug, &command, Some(task));
         if let Some((n, pane)) = old {
-            self.close_retro_run(project, slug, n, &pane);
+            self.engine.close_retro_run(project, slug, n, &pane);
         }
     }
 
@@ -550,7 +515,7 @@ impl Gerdr {
             f.log(now, format!("Retro approved: it is feature {slug}"));
             self.save_feature(&project, &from);
             // Its work is done: its tab goes, unless it still works.
-            self.close_retro_agent(&project, &from);
+            self.engine.close_retro_agent(&project, &from);
         }
         if let Some(f) = self.feature_mut(&project, &slug) {
             f.log(now, format!("Made from the retro of feature {from}"));
@@ -558,28 +523,6 @@ impl Gerdr {
             self.save_feature(&project, &slug);
         }
         self.approve_stage(&project, &slug, Stage::Discover);
-    }
-
-    /// Type `line` into own agent pane `pane` while an agent still runs
-    /// there: one back at its shell's prompt would run it as a command.
-    pub(super) fn tell_own_agent(
-        &mut self,
-        pane: &str,
-        line: &str,
-        then: crate::chat::LineFor,
-    ) -> Result<(), String> {
-        if !self.pane_there(pane) || crate::machines::work::split_pane(pane).is_some() {
-            return Err(crate::features::stages::build::TAB_GONE.into());
-        }
-        let Some(herdr) = self.session.herdr.as_mut() else {
-            return Err("herdr isn't connected".into());
-        };
-        if crate::panes::prepare::step(&herdr.process_info(pane))
-            != crate::panes::prepare::Step::Busy
-        {
-            return Err(crate::features::stages::build::AGENT_QUIT.into());
-        }
-        self.type_to_agent(pane, line, then)
     }
 }
 
@@ -644,6 +587,61 @@ impl crate::flow::engine::Engine {
             live_retro(f).is_some_and(|a| a.pane.as_deref() == Some(pane))
                 && self.retro_agent(f) == RetroAgent::Written
         })
+    }
+}
+
+impl crate::flow::engine::Engine {
+    /// Close the tab of feature `slug`'s retro agent, unless it works or
+    /// asks: its record forgets it at once, so the page shows it gone.
+    pub(crate) fn close_retro_agent(&mut self, project: &str, slug: &str) {
+        self.drop_retro_toasts(project, slug);
+        let Some(feature) = self.feature(project, slug) else {
+            return;
+        };
+        if let Some((n, pane)) = self.quiet_retro(feature) {
+            self.close_retro_run(project, slug, n, &pane);
+        }
+    }
+
+    /// The toasts saying feature `slug`'s retro is ready go: it was dealt
+    /// with, or is being written again.
+    fn drop_retro_toasts(&mut self, project: &str, slug: &str) {
+        self.drop_toasts_doing(crate::ui::menu::MenuAction::ReviewDoc(
+            project.to_owned(),
+            slug.to_owned(),
+            DocFile::Retro,
+        ));
+    }
+
+    /// Close own agent `n` of feature `slug`, a retro agent in `pane`.
+    fn close_retro_run(&mut self, project: &str, slug: &str, n: u32, pane: &str) {
+        self.close_herdr_pane(pane);
+        let now = feature::now();
+        if let Some(f) = self.feature_mut(project, slug)
+            && let Some(own) = f.own_agents.iter_mut().find(|a| a.n == n)
+        {
+            own.pane = None;
+            let what = format!("Retro agent's tab closed: {} (agent {n})", own.agent);
+            f.log(now, what);
+            self.save_feature(project, slug);
+        }
+    }
+
+    /// Type `line` into own agent pane `pane` while an agent still runs
+    /// there: one back at its shell's prompt would run it as a command.
+    pub(super) fn tell_own_agent(
+        &mut self,
+        pane: &str,
+        line: &str,
+        then: crate::chat::LineFor,
+    ) -> Result<(), String> {
+        if !self.pane_there(pane) || crate::machines::work::split_pane(pane).is_some() {
+            return Err(crate::features::stages::build::TAB_GONE.into());
+        }
+        if !self.pane_runs(pane)? {
+            return Err(crate::features::stages::build::AGENT_QUIT.into());
+        }
+        self.type_to_agent(pane, line, then)
     }
 }
 

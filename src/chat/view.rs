@@ -2940,7 +2940,9 @@ impl Gerdr {
                     chat.draft = line.into();
                 }
             }
-            LineFor::Told(told) => self.told_failed(&told, crate::ai_work::Via::Pane, &why),
+            LineFor::Told(told) => self
+                .engine
+                .told_failed(&told, crate::ai_work::Via::Pane, &why),
             LineFor::Said {
                 log: Some((project, slug)),
                 failed,
@@ -4095,6 +4097,7 @@ impl PaneChat {
 
 /// What a line typed to an agent off the compositor's thread was for, as
 /// its failure is said (`Gerdr::line_typed`).
+#[derive(Clone, Debug)]
 pub(crate) enum LineFor {
     /// A reply from its chat: it goes back in the chat's draft.
     Chat,

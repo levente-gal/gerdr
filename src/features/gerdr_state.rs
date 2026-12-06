@@ -54,7 +54,7 @@ impl Gerdr {
         }
         // What the records hold already happened: the AI work tells only
         // what changes from here.
-        self.ai_work.seen.clear();
+        self.engine.ai_work.seen.clear();
         let keys: Vec<(String, String)> = (self.engine.features.all.iter())
             .flat_map(|(id, fs)| fs.iter().map(move |f| (id.clone(), f.slug.clone())))
             .collect();
@@ -63,9 +63,11 @@ impl Gerdr {
         }
         // Chats at work before gerdr started, or before the projects were
         // read again, are kept again while they last.
-        if self.ai_work.is_on() {
+        if self.engine.ai_work.is_on() {
             let chats = self.engine.features.ai_work_chats();
-            self.ai_work.send(ai_work::thread::Job::Watch { chats });
+            self.engine
+                .ai_work
+                .send(ai_work::thread::Job::Watch { chats });
         }
         self.seen_folders_changed();
         let all = &self.engine.features.all;
@@ -154,21 +156,21 @@ impl Gerdr {
     /// nothing of it: what it holds already happened. For a record read
     /// from disk, or brought from another machine.
     pub(crate) fn ai_work_seed(&mut self, project: &str, slug: &str) {
-        if !self.ai_work.is_on() {
+        if !self.engine.ai_work.is_on() {
             return;
         }
         let feature = (self.engine.features.all.get(project))
             .and_then(|fs| fs.iter().find(|f| f.slug == slug));
         if let Some(feature) = feature {
             let digest = ai_work::observe::digest(feature);
-            (self.ai_work.seen).insert((project.to_owned(), slug.to_owned()), digest);
+            (self.engine.ai_work.seen).insert((project.to_owned(), slug.to_owned()), digest);
         }
     }
 
     /// Feature `slug` of `project` was saved: what changed since the save
     /// before goes to its AI work. One made since gerdr started is all new.
     fn ai_work_saved(&mut self, project: &str, slug: &str) {
-        if !self.ai_work.is_on() {
+        if !self.engine.ai_work.is_on() {
             return;
         }
         let key = (project.to_owned(), slug.to_owned());
@@ -177,17 +179,20 @@ impl Gerdr {
         let Some(feature) = feature else {
             return;
         };
-        let prev = self.ai_work.seen.remove(&key).unwrap_or_default();
+        let prev = self.engine.ai_work.seen.remove(&key).unwrap_or_default();
         let diffed = ai_work::observe::diff(Some(&prev), feature);
         self.ai_work_keep(feature, diffed.events, diffed.follow);
-        self.ai_work.seen.insert(key, diffed.digest);
+        self.engine.ai_work.seen.insert(key, diffed.digest);
     }
 
     /// Feature `slug` of `project` is closed for good, its worktrees gone:
     /// its record and its chats are kept as they are now. Nothing of its
     /// AI work goes with it.
     pub(super) fn ai_work_close(&self, project: &str, slug: &str) {
-        let Some(feature) = self.feature(project, slug).filter(|_| self.ai_work.is_on()) else {
+        let Some(feature) = self
+            .feature(project, slug)
+            .filter(|_| self.engine.ai_work.is_on())
+        else {
             return;
         };
         let mut follow: Vec<Follow> = (ai_work::observe::runs_of(feature))
@@ -210,7 +215,7 @@ impl Gerdr {
     ) {
         use ai_work::{Event, Line, thread::Job, write};
         let (project, slug) = (feature.project.as_str(), feature.slug.as_str());
-        let Some(dir) = self.ai_work.dir(project, slug) else {
+        let Some(dir) = self.engine.ai_work.dir(project, slug) else {
             return;
         };
         let now = ai_work::now_ms();
@@ -257,14 +262,14 @@ impl Gerdr {
                         },
                         None => None,
                     };
-                    self.ai_work.send(Job::Capture {
+                    self.engine.ai_work.send(Job::Capture {
                         project: p.clone(),
                         slug: s.clone(),
                         chat,
                         there,
                     });
                 }
-                Follow::Outputs { files, reason } => self.ai_work.send(Job::Outputs {
+                Follow::Outputs { files, reason } => self.engine.ai_work.send(Job::Outputs {
                     project: p.clone(),
                     slug: s.clone(),
                     files: (files.into_iter())
@@ -275,7 +280,7 @@ impl Gerdr {
                         .collect(),
                     reason,
                 }),
-                Follow::SetupSlice { run } => self.ai_work.send(Job::SetupSlice {
+                Follow::SetupSlice { run } => self.engine.ai_work.send(Job::SetupSlice {
                     project: p.clone(),
                     slug: s.clone(),
                     run,
@@ -285,7 +290,7 @@ impl Gerdr {
                     snapshot(&dir, feature)
                         .and_then(|record| append(Event::Snapshot { record }, None)),
                 ),
-                Follow::Watch => self.ai_work.send(Job::Watch {
+                Follow::Watch => self.engine.ai_work.send(Job::Watch {
                     chats: self.engine.features.ai_work_chats(),
                 }),
             }
@@ -306,7 +311,7 @@ impl Gerdr {
             None => {}
         }
         if wrote {
-            self.ai_work.send(Job::Index {
+            self.engine.ai_work.send(Job::Index {
                 project: p,
                 slug: s,
             });
