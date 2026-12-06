@@ -385,7 +385,7 @@ impl Gerdr {
         match self.feature(project, slug).and_then(Feature::tick_step) {
             Some(TickStep::ReadAndTick(stage)) => self.engine.read_and_tick(project, slug, stage),
             Some(TickStep::Approve(stage)) => {
-                self.approve_stage(project, slug, stage);
+                self.engine.approve_stage(project, slug, stage);
             }
             Some(TickStep::Tick) => {
                 self.tick_feature(project, slug, None, "you");

@@ -94,6 +94,12 @@ pub enum Effect {
     },
     /// Close the pane, and whatever shows it.
     ClosePane(String),
+    /// Close feature `slug`'s doc tabs of `stage`, which is done.
+    CloseDoneDocs {
+        project: String,
+        slug: String,
+        stage: crate::feature::Stage,
+    },
     /// Drop the toasts whose button does `action`.
     DropToasts(crate::ui::menu::MenuAction),
     /// Save the feature: a desktop saves through the daemon.
@@ -285,6 +291,11 @@ impl Engine {
         self.machines.machine_name(id)
     }
 
+    /// The changes left uncommitted on machines in feature `slug`.
+    pub(crate) fn machine_dirt(&self, project: &str, slug: &str) -> Vec<String> {
+        self.machines.machine_dirt(project, slug)
+    }
+
     /// Whether this machine is `id`.
     pub(crate) fn is_this_machine(id: &str) -> bool {
         crate::Gerdr::is_this_machine(id)
@@ -397,6 +408,20 @@ impl Engine {
     /// Drop the toasts whose button does `action`.
     pub(crate) fn drop_toasts_doing(&mut self, action: crate::ui::menu::MenuAction) {
         self.out.push(Effect::DropToasts(action));
+    }
+
+    /// Close feature `slug`'s doc tabs of `stage`, which is done.
+    pub(crate) fn close_done_docs(
+        &mut self,
+        project: &str,
+        slug: &str,
+        stage: crate::feature::Stage,
+    ) {
+        self.out.push(Effect::CloseDoneDocs {
+            project: project.to_owned(),
+            slug: slug.to_owned(),
+            stage,
+        });
     }
 
     /// Close pane `pane`, and whatever shows it.

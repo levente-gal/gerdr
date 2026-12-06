@@ -410,6 +410,11 @@ impl Gerdr {
                     }
                 }
                 super::engine::Effect::ClosePane(pane) => self.close_herdr_pane(&pane),
+                super::engine::Effect::CloseDoneDocs {
+                    project,
+                    slug,
+                    stage,
+                } => self.close_done_doc_tabs(&project, &slug, |file| file.stage() == stage),
                 super::engine::Effect::DropToasts(action) => {
                     self.drop_toast_actions(|a| *a == action)
                 }

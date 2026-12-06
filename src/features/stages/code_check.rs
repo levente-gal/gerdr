@@ -216,56 +216,6 @@ fn running(feature: &Feature, stage: Stage, n: u32) -> bool {
 }
 
 impl Gerdr {
-    /// Read the code of feature `slug` off the thread for run `n` of its
-    /// `stage` agent, whose file has `stamp` (see `code_checked`). The
-    /// caller began the check (`CodeCheck::begin` or `ask`).
-    pub(crate) fn check_code(
-        &mut self,
-        project: &str,
-        slug: &str,
-        stage: Stage,
-        n: u32,
-        stamp: Stamp,
-    ) {
-        let Some(feature) = self.feature(project, slug).cloned() else {
-            return;
-        };
-        let data = store::dir(None, project, slug);
-        let reader = match stage {
-            Stage::Plan => Reader::Plan,
-            Stage::Build => Reader::Build,
-            // AI review's file is `review.json` (`feature::agents::needs`).
-            Stage::AiReview => Reader::Review(data.join(review_import::REVIEW)),
-            Stage::PlanReview => Reader::PlanReview {
-                path: data.join(feature::plan_review::FILE),
-                plan: artifacts::path(&data, Stage::Plan),
-                repos: plan_review::citable(&feature),
-            },
-            _ => {
-                // No code check: let go of it, or it reads "checking" for good.
-                tracing::warn!("no code check for {project}/{slug}'s {}", stage.label());
-                let key = (project.to_owned(), slug.to_owned(), stage);
-                if let Some(watch) = self.engine.jobs.agents.get_mut(&key) {
-                    watch.check.landed(Instant::now());
-                }
-                return;
-            }
-        };
-        let (project, slug) = (project.to_owned(), slug.to_owned());
-        let there = self.machine_dirt(&project, &slug);
-        self.engine.feature_work(None, move |_| Done::Checked {
-            result: reader.read(&feature, n).map(|mut read| {
-                crate::machines::work::with_dirt(&feature, read.reading_mut(), &there);
-                read
-            }),
-            project,
-            slug,
-            stage,
-            n,
-            stamp,
-        });
-    }
-
     /// The code of feature `slug` was read for run `n` of its `stage`
     /// agent, whose file had `stamp`: the file is taken if the agent kept
     /// to its stage's rule, else refused, said once until it changes.
@@ -332,7 +282,7 @@ impl Gerdr {
         read: Read,
     ) -> Result<(), Refusal> {
         match read {
-            Read::Plan(_) => self.stage_ready(project, slug, Stage::Plan),
+            Read::Plan(_) => self.engine.stage_ready(project, slug, Stage::Plan),
             Read::Build(reading) => self.build_done(project, slug, &reading.patch),
             Read::Review(read) => return self.take_review(project, slug, n, *read),
             Read::PlanReview(read) => return self.take_plan_review(project, slug, n, stamp, *read),
@@ -386,6 +336,58 @@ impl Gerdr {
         } else {
             self.show_warning(text);
         }
+    }
+}
+
+impl crate::flow::engine::Engine {
+    /// Read the code of feature `slug` off the thread for run `n` of its
+    /// `stage` agent, whose file has `stamp` (see `code_checked`). The
+    /// caller began the check (`CodeCheck::begin` or `ask`).
+    pub(crate) fn check_code(
+        &mut self,
+        project: &str,
+        slug: &str,
+        stage: Stage,
+        n: u32,
+        stamp: Stamp,
+    ) {
+        let Some(feature) = self.feature(project, slug).cloned() else {
+            return;
+        };
+        let data = store::dir(None, project, slug);
+        let reader = match stage {
+            Stage::Plan => Reader::Plan,
+            Stage::Build => Reader::Build,
+            // AI review's file is `review.json` (`feature::agents::needs`).
+            Stage::AiReview => Reader::Review(data.join(review_import::REVIEW)),
+            Stage::PlanReview => Reader::PlanReview {
+                path: data.join(feature::plan_review::FILE),
+                plan: artifacts::path(&data, Stage::Plan),
+                repos: plan_review::citable(&feature),
+            },
+            _ => {
+                // No code check: let go of it, or it reads "checking" for good.
+                tracing::warn!("no code check for {project}/{slug}'s {}", stage.label());
+                let key = (project.to_owned(), slug.to_owned(), stage);
+                if let Some(watch) = self.jobs.agents.get_mut(&key) {
+                    watch.check.landed(Instant::now());
+                }
+                return;
+            }
+        };
+        let (project, slug) = (project.to_owned(), slug.to_owned());
+        let there = self.machine_dirt(&project, &slug);
+        self.feature_work(None, move |_| Done::Checked {
+            result: reader.read(&feature, n).map(|mut read| {
+                crate::machines::work::with_dirt(&feature, read.reading_mut(), &there);
+                read
+            }),
+            project,
+            slug,
+            stage,
+            n,
+            stamp,
+        });
     }
 }
 

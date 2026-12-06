@@ -261,7 +261,7 @@ impl Gerdr {
         };
         let title = feature.title.clone();
         let Some(raws) = read.raws else {
-            self.stage_ready(project, slug, STAGE);
+            self.engine.stage_ready(project, slug, STAGE);
             return Ok(());
         };
         let raws = match raws {

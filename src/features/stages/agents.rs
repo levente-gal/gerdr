@@ -1805,54 +1805,6 @@ impl Gerdr {
         true
     }
 
-    /// The tabs of the features' own agents of `project` that stay gone: their
-    /// records forget them, and their pages stop showing them.
-    fn own_agents_tick(&mut self, project: &str) {
-        let Some(all) = self.engine.features.all.get(project) else {
-            return;
-        };
-        let panes: Vec<(String, u32, String)> = (all.iter())
-            .flat_map(|f| {
-                (f.own_agents.iter()).filter_map(|a| Some((f.slug.clone(), a.n, a.pane.clone()?)))
-            })
-            .collect();
-        let now = Instant::now();
-        let mut gone = Vec::new();
-        for (slug, n, pane) in panes {
-            // Paused, or on a machine out of reach: not gone.
-            if self.pane_out_of_reach(&pane) || self.pane_paused(&pane) {
-                self.engine.jobs.own_gone.remove(&pane);
-                continue;
-            }
-            let alive = self
-                .engine
-                .agent_key_state(&agents::AgentKey::Herdr(pane.clone()))
-                .1;
-            if alive {
-                self.engine.jobs.own_gone.remove(&pane);
-                continue;
-            }
-            // herdr may only be coming back.
-            let since = *self.engine.jobs.own_gone.entry(pane.clone()).or_insert(now);
-            if now.duration_since(since) >= STABLE {
-                self.engine.jobs.own_gone.remove(&pane);
-                gone.push((slug, n));
-            }
-        }
-        for (slug, n) in gone {
-            let Some(f) = self.feature_mut(project, &slug) else {
-                continue;
-            };
-            let Some(own) = f.own_agents.iter_mut().find(|a| a.n == n) else {
-                continue;
-            };
-            own.pane = None;
-            let what = format!("Own agent's tab closed: {} (agent {n})", own.agent);
-            f.log(feature::now(), what);
-            self.save_feature(project, &slug);
-        }
-    }
-
     /// Open the picker of `stage`'s model (its card's button, Alt+Shift+A).
     /// An agent gerdr can't tell a model is said so: the key does nothing
     /// else there.
@@ -2608,11 +2560,11 @@ impl Gerdr {
         self.starts_overdue_tick();
         self.fix_rounds_tick(&project);
         self.adopt_checks(&project);
-        self.conflicts_agents_tick(&project);
-        self.own_agents_tick(&project);
-        self.retro_agents_tick(&project);
+        self.engine.conflicts_agents_tick(&project);
+        self.engine.own_agents_tick(&project);
+        self.engine.retro_agents_tick(&project);
         self.research_tick(&project);
-        self.idle_runs_tick(&project);
+        self.engine.idle_runs_tick(&project);
         let Some(all) = self.engine.features.all.get(&project) else {
             return;
         };
@@ -2790,16 +2742,17 @@ impl Gerdr {
                     // committed them.
                     if watch.check.due(stamp, now) {
                         watch.check.begin(stamp);
-                        self.check_code(&project, &slug, stage, run.n, stamp);
+                        self.engine.check_code(&project, &slug, stage, run.n, stamp);
                     }
                 }
-                Verdict::Ready(_) => self.stage_ready(&project, &slug, stage),
+                Verdict::Ready(_) => self.engine.stage_ready(&project, &slug, stage),
                 Verdict::Stop { done, total } => {
                     let long = rested_enough(watch, fresh_milestones, status, now);
                     match at_rest(alive, run.stop(), watch.went_on, done, total) {
                         AtRest::Waits => {}
                         AtRest::Gate => {
-                            self.milestone_stop(&project, &slug, run.n, done, total);
+                            self.engine
+                                .milestone_stop(&project, &slug, run.n, done, total);
                         }
                         AtRest::GoOn if long => {
                             self.milestone_go_on(&project, &slug, run.n, done, total);
@@ -2811,7 +2764,7 @@ impl Gerdr {
                     }
                 }
                 Verdict::Blocked(why) => {
-                    self.milestone_blocked(&project, &slug, run.n, why);
+                    self.engine.milestone_blocked(&project, &slug, run.n, why);
                     if !alive && run.pane.is_some() {
                         self.engine.forget_pane(&project, &slug, stage);
                     }
@@ -2848,36 +2801,6 @@ impl Gerdr {
         }
     }
 
-    /// The runs of `project` the agent watch skips forget their tab once it
-    /// is gone for `STABLE`, so the page and the press see it gone alike.
-    /// One on a machine out of reach, or paused, is left as it is.
-    fn idle_runs_tick(&mut self, project: &str) {
-        let Some(all) = self.engine.features.all.get(project) else {
-            return;
-        };
-        let idle = idle_panes(all);
-        let now = Instant::now();
-        let mut seen = BTreeMap::new();
-        for (slug, stage, pane) in idle {
-            if self.pane_out_of_reach(&pane) || self.pane_paused(&pane) || self.pane_there(&pane) {
-                continue;
-            }
-            let since = self
-                .engine
-                .jobs
-                .idle_gone
-                .get(&pane)
-                .copied()
-                .unwrap_or(now);
-            if now.duration_since(since) >= STABLE {
-                self.engine.forget_pane(project, &slug, stage);
-            } else {
-                seen.insert(pane, since);
-            }
-        }
-        self.engine.jobs.idle_gone = seen;
-    }
-
     /// The Build agent of feature `slug` (run `n`) rests with `done` of
     /// `total` milestones ticked: it goes on, with nobody asked.
     fn milestone_go_on(&mut self, project: &str, slug: &str, n: u32, done: u32, total: u32) {
@@ -2895,192 +2818,6 @@ impl Gerdr {
         if current {
             let stop = Stop { done, total, at };
             self.go_on_from(project, slug, Stage::Build, stop, false);
-        }
-    }
-
-    /// The Build agent of feature `slug` (run `n`) stopped with `done` of
-    /// `total` milestones ticked, and telling it to go on didn't get it
-    /// further: the milestone gate waits, and the user is told. The same stop
-    /// again is nothing new.
-    fn milestone_stop(&mut self, project: &str, slug: &str, n: u32, done: u32, total: u32) {
-        // A fresh agent waits on the setup to take over from this one: its
-        // stop is over (see `setup_before_build`).
-        let key = (project.to_owned(), slug.to_owned());
-        if self.engine.jobs.build.pending.contains(&key) {
-            return;
-        }
-        let at = feature::now();
-        let Some(feature) = self.feature_mut(project, slug) else {
-            return;
-        };
-        if feature.current() != Some(Stage::Build) {
-            return;
-        }
-        let Some(run) = feature.runs.get_mut(&Stage::Build).filter(|r| r.n == n) else {
-            return;
-        };
-        if !stop_is_new(run.stop(), done, total) {
-            return;
-        }
-        run.milestone(Stop { done, total, at });
-        let pane = run.pane.clone();
-        feature.log(
-            at,
-            format!("Build stopped after milestone {done} of {total}"),
-        );
-        let title = feature.title.clone();
-        self.save_feature(project, slug);
-        let summary =
-            format!("Build of \u{201c}{title}\u{201d} stopped after milestone {done} of {total}");
-        self.notify_feature(project, slug, pane, &summary);
-        self.show_success(summary);
-    }
-
-    /// The Build agent of feature `slug` (run `n`) stopped because the plan
-    /// doesn't hold: the gate waits, and the user is told why. The same
-    /// reason again is nothing new.
-    fn milestone_blocked(&mut self, project: &str, slug: &str, n: u32, why: String) {
-        let at = feature::now();
-        let Some(feature) = self.feature_mut(project, slug) else {
-            return;
-        };
-        if feature.current() != Some(Stage::Build) {
-            return;
-        }
-        let Some(run) = feature.runs.get_mut(&Stage::Build).filter(|r| r.n == n) else {
-            return;
-        };
-        if run.blocked().as_ref().is_some_and(|b| b.why == why) {
-            return;
-        }
-        run.block(feature::agents::Blocked {
-            why: why.clone(),
-            at,
-        });
-        let pane = run.pane.clone();
-        feature.log(at, format!("Build blocked: {why}"));
-        let title = feature.title.clone();
-        self.save_feature(project, slug);
-        let why = why.trim_end_matches('.');
-        let summary = format!("Build of \u{201c}{title}\u{201d} is blocked: {why}");
-        self.notify_feature(project, slug, pane, &summary);
-        self.show_warning(summary);
-    }
-
-    /// Watch the agents taking on shipping features' conflicts like stage
-    /// agents: one that rests with its work not done (no plan or questions
-    /// written; the merge not committed) is told once (`Resolving::nudged`).
-    fn conflicts_agents_tick(&mut self, project: &str) {
-        let Some(all) = self.engine.features.all.get(project) else {
-            return;
-        };
-        let taking: Vec<(String, feature::Resolving)> = (all.iter())
-            .filter_map(|f| {
-                let r = f.shipping.resolving.as_ref()?;
-                (!r.nudged && r.pane.is_some()).then(|| (f.slug.clone(), r.clone()))
-            })
-            .collect();
-        let now = Instant::now();
-        for (slug, r) in taking {
-            let Some(pane) = r.pane.clone() else {
-                continue;
-            };
-            // shortcut: only a local tab is nudged, as one on another
-            // machine would need its own way in; add it if conflicts run there.
-            if crate::machines::work::split_pane(&pane).is_some() {
-                continue;
-            }
-            // Paused: nothing it shows says anything.
-            if self.pane_paused(&pane) {
-                continue;
-            }
-            let (status, alive) = self
-                .engine
-                .agent_key_state(&agents::AgentKey::Herdr(pane.clone()));
-            let data = store::dir(None, project, &slug);
-            let found = (self.last_probe(project, &slug))
-                .and_then(|p| p.resolution.clone())
-                .filter(|f| f.at == r.at && f.planning == r.planning);
-            let found = found.as_ref();
-            let done = conflicts_done(&r, &data, found.is_some_and(|f| f.took_in()));
-            let file = if done {
-                File::Good((0, 0))
-            } else {
-                File::Absent
-            };
-            let key = (project.to_owned(), slug.clone(), Stage::Ship);
-            let watch = self.engine.jobs.agents.entry(key).or_default();
-            if watch.n != r.n || watch.after != r.at {
-                *watch = Watch {
-                    n: r.n,
-                    after: r.at,
-                    ..Watch::default()
-                };
-            }
-            if !matches!(
-                judge(watch, status, alive, &file, Asked::default(), now),
-                Verdict::Nudge { .. }
-            ) {
-                continue;
-            }
-            let text = if r.planning {
-                let values = Vars::from([
-                    ("absent".to_owned(), "yes".to_owned()),
-                    (
-                        "artifact.path".to_owned(),
-                        r.plan(&data).display().to_string(),
-                    ),
-                ]);
-                match prompts::render_builtin("nudge", &values) {
-                    Ok(text) => text.trim().to_owned(),
-                    Err(err) => {
-                        tracing::warn!("rendering the nudge: {err}");
-                        continue;
-                    }
-                }
-            } else {
-                // Those not committed yet, by their worktrees.
-                let left: Vec<String> = (r.repos.iter())
-                    .filter(|t| !found.and_then(|f| f.of(&t.repo)).is_some_and(|f| f.took_in))
-                    .filter_map(|t| self.feature(project, &slug)?.repo(&t.repo))
-                    .map(|repo| repo.worktree.display().to_string())
-                    .collect();
-                format!(
-                    "The merge isn't committed yet in {}. Please resolve what is left and commit \
-                     it, or write what the user must settle to {}.",
-                    left.join(", "),
-                    r.questions(&data).display()
-                )
-            };
-            let done = match r.planning {
-                true => "Conflicts agent nudged: no plan",
-                false => "Conflicts agent nudged: the merge isn't committed",
-            };
-            // Logged once typed, or once it couldn't be.
-            let then = crate::chat::LineFor::Said {
-                log: Some((project.to_owned(), slug.clone())),
-                done: done.to_owned(),
-                failed: "Conflicts agent couldn't be nudged".to_owned(),
-                success: None,
-                doc: None,
-            };
-            let sent = self.type_to_agent(&pane, &text, then);
-            let Some(f) = self.feature_mut(project, &slug) else {
-                continue;
-            };
-            let Some(going) = f.shipping.resolving.as_mut().filter(|g| g.at == r.at) else {
-                continue;
-            };
-            // Once, sent or not: a failure isn't tried again every round.
-            going.nudged = true;
-            if let Err(err) = sent {
-                tracing::warn!("nudging the conflicts agent of {project}/{slug}: {err}");
-                f.log(
-                    feature::now(),
-                    format!("Conflicts agent couldn't be nudged: {err}"),
-                );
-            }
-            self.save_feature(project, &slug);
         }
     }
 
@@ -3147,69 +2884,6 @@ impl Gerdr {
         self.save_feature(&project, &slug);
     }
 
-    /// `stage` of feature `slug` is done with a good file: its gate waits.
-    pub(crate) fn stage_ready(&mut self, project: &str, slug: &str, stage: Stage) {
-        let now = feature::now();
-        let Some(feature) = self.feature_mut(project, slug) else {
-            return;
-        };
-        if feature.current() != Some(stage) {
-            return;
-        }
-        let Some(run) = feature.runs.get_mut(&stage) else {
-            return;
-        };
-        if run.ready().is_some() {
-            return;
-        }
-        run.at_gate(now);
-        let pane = run.pane.clone();
-        feature.log(now, format!("{} ready for review", doc_word(stage)));
-        // As written, to tell the agent at send back whether the user
-        // edited it in the review.
-        let data = store::dir(None, project, slug);
-        if let Err(err) = artifacts::keep_written(&data, stage) {
-            tracing::warn!("keeping {project}/{slug}'s file as written: {err}");
-        }
-        // Each draft is kept, for its card and what the next one changed.
-        if matches!(stage, Stage::Discover | Stage::Plan) {
-            let k = feature::drafts::next(&feature.drafts, stage);
-            let (run, agent, model) = (feature.runs.get(&stage))
-                .map(|r| (r.n, r.agent.clone(), r.model.clone().unwrap_or_default()))
-                .unwrap_or_default();
-            if let Err(err) = feature::drafts::keep(&data, stage, k) {
-                tracing::warn!("keeping {project}/{slug}'s draft {k}: {err}");
-            }
-            feature.drafts.push(feature::drafts::Draft {
-                stage,
-                k,
-                run,
-                agent,
-                model,
-                written: now,
-                sent_back: None,
-                comments: Vec::new(),
-                approved: None,
-            });
-        }
-        let title = feature.title.clone();
-        self.save_feature(project, slug);
-        let summary = format!(
-            "{} of \u{201c}{title}\u{201d} is ready for review",
-            doc_word(stage)
-        );
-        self.notify_feature(project, slug, pane, &summary);
-        // The user's turn: yellow, as the rail and the card say it; its
-        // button opens the file to review.
-        let review = crate::ui::menu::MenuAction::ReviewDoc(
-            project.to_owned(),
-            slug.to_owned(),
-            crate::features::stages::doc_review::DocFile::Stage(stage),
-        );
-        let button = Some(("Review".into(), review));
-        self.toast_with(summary, crate::ui::toast::Level::Warning, button);
-    }
-
     /// Notify `summary` of feature `slug`, unless its agent's tab (`pane`)
     /// is in sight.
     pub(crate) fn notify_feature(
@@ -3262,68 +2936,6 @@ impl Gerdr {
             Some((count(passed), count(n.total() - n.comments())))
         };
         gates(&self.engine.features.all, manual)
-    }
-
-    /// Approve `stage` of feature `slug`: its file as it is now. Marks
-    /// the stage done. False when it isn't approved, the user told why.
-    ///
-    /// Build isn't approved: with its `build.md` good, its code is read now
-    /// as if the agent were done, and gerdr marks it done if it holds (see
-    /// `code_checked`); false.
-    pub fn approve_stage(&mut self, project: &str, slug: &str, stage: Stage) -> bool {
-        if let Some(why) = self.engine.approve_refusal(project, slug, stage) {
-            self.show_warning(why);
-            return false;
-        }
-        let Some(feature) = self.feature(project, slug) else {
-            return false;
-        };
-        let data = store::dir(None, project, slug);
-        let path = artifacts::path(&data, stage);
-        if stage == Stage::Build {
-            let n = feature.runs.get(&stage).map_or(0, |r| r.n);
-            let title = feature.title.clone();
-            let stamp = path.as_deref().and_then(stamp).unwrap_or_default();
-            let key = (project.to_owned(), slug.to_owned(), stage);
-            let watch = self.engine.jobs.agents.entry(key).or_default();
-            if watch.n != n {
-                *watch = Watch::of(n);
-            }
-            // Asked for: what it finds is said again.
-            if !watch.check.ask(stamp) {
-                self.show_warning(format!(
-                    "Checking the code of \u{201c}{title}\u{201d} already"
-                ));
-                return false;
-            }
-            self.check_code(project, slug, stage, n, stamp);
-            return false;
-        }
-        // A copy that can't be kept only costs saying it changed later.
-        if let Err(why) = artifacts::keep_approved(&data, stage) {
-            tracing::warn!("keeping {project}/{slug}'s file as approved: {why}");
-            let text = format!("Approved, but later edits to this file won't show: {why}");
-            self.show_warning(text);
-        }
-        let now = feature::now();
-        let Some(feature) = self.feature_mut(project, slug) else {
-            return false;
-        };
-        feature.tick(now, "you", None);
-        if let Some(draft) = feature::drafts::latest(&mut feature.drafts, stage) {
-            draft.approved = Some(now);
-        }
-        // One line in the activity, the toast saying it as every approval's.
-        let done = crate::features::done_toast(feature, stage);
-        self.save_feature(project, slug);
-        self.engine
-            .jobs
-            .agents
-            .remove(&(project.to_owned(), slug.to_owned(), stage));
-        self.feature_cursor_to_current_of(project, slug);
-        self.close_done_doc_tabs(project, slug, |file| file.stage() == stage);
-        self.show_success(done);
-        true
     }
 
     /// Send `stage` of feature `slug` back to its agent with `comments`
@@ -3980,6 +3592,389 @@ impl crate::flow::engine::Engine {
             control: work.info.control.clone(),
             data: work.side().data,
         })
+    }
+}
+
+impl crate::flow::engine::Engine {
+    /// The tabs of the features' own agents of `project` that stay gone: their
+    /// records forget them, and their pages stop showing them.
+    fn own_agents_tick(&mut self, project: &str) {
+        let Some(all) = self.features.all.get(project) else {
+            return;
+        };
+        let panes: Vec<(String, u32, String)> = (all.iter())
+            .flat_map(|f| {
+                (f.own_agents.iter()).filter_map(|a| Some((f.slug.clone(), a.n, a.pane.clone()?)))
+            })
+            .collect();
+        let now = Instant::now();
+        let mut gone = Vec::new();
+        for (slug, n, pane) in panes {
+            // Paused, or on a machine out of reach: not gone.
+            if self.pane_out_of_reach(&pane) || self.pane_paused(&pane) {
+                self.jobs.own_gone.remove(&pane);
+                continue;
+            }
+            let alive = self
+                .agent_key_state(&agents::AgentKey::Herdr(pane.clone()))
+                .1;
+            if alive {
+                self.jobs.own_gone.remove(&pane);
+                continue;
+            }
+            // herdr may only be coming back.
+            let since = *self.jobs.own_gone.entry(pane.clone()).or_insert(now);
+            if now.duration_since(since) >= STABLE {
+                self.jobs.own_gone.remove(&pane);
+                gone.push((slug, n));
+            }
+        }
+        for (slug, n) in gone {
+            let Some(f) = self.feature_mut(project, &slug) else {
+                continue;
+            };
+            let Some(own) = f.own_agents.iter_mut().find(|a| a.n == n) else {
+                continue;
+            };
+            own.pane = None;
+            let what = format!("Own agent's tab closed: {} (agent {n})", own.agent);
+            f.log(feature::now(), what);
+            self.save_feature(project, &slug);
+        }
+    }
+
+    /// The runs of `project` the agent watch skips forget their tab once it
+    /// is gone for `STABLE`, so the page and the press see it gone alike.
+    /// One on a machine out of reach, or paused, is left as it is.
+    fn idle_runs_tick(&mut self, project: &str) {
+        let Some(all) = self.features.all.get(project) else {
+            return;
+        };
+        let idle = idle_panes(all);
+        let now = Instant::now();
+        let mut seen = BTreeMap::new();
+        for (slug, stage, pane) in idle {
+            if self.pane_out_of_reach(&pane) || self.pane_paused(&pane) || self.pane_there(&pane) {
+                continue;
+            }
+            let since = self.jobs.idle_gone.get(&pane).copied().unwrap_or(now);
+            if now.duration_since(since) >= STABLE {
+                self.forget_pane(project, &slug, stage);
+            } else {
+                seen.insert(pane, since);
+            }
+        }
+        self.jobs.idle_gone = seen;
+    }
+
+    /// The Build agent of feature `slug` (run `n`) stopped with `done` of
+    /// `total` milestones ticked, and telling it to go on didn't get it
+    /// further: the milestone gate waits, and the user is told. The same stop
+    /// again is nothing new.
+    fn milestone_stop(&mut self, project: &str, slug: &str, n: u32, done: u32, total: u32) {
+        // A fresh agent waits on the setup to take over from this one: its
+        // stop is over (see `setup_before_build`).
+        let key = (project.to_owned(), slug.to_owned());
+        if self.jobs.build.pending.contains(&key) {
+            return;
+        }
+        let at = feature::now();
+        let Some(feature) = self.feature_mut(project, slug) else {
+            return;
+        };
+        if feature.current() != Some(Stage::Build) {
+            return;
+        }
+        let Some(run) = feature.runs.get_mut(&Stage::Build).filter(|r| r.n == n) else {
+            return;
+        };
+        if !stop_is_new(run.stop(), done, total) {
+            return;
+        }
+        run.milestone(Stop { done, total, at });
+        let pane = run.pane.clone();
+        feature.log(
+            at,
+            format!("Build stopped after milestone {done} of {total}"),
+        );
+        let title = feature.title.clone();
+        self.save_feature(project, slug);
+        let summary =
+            format!("Build of \u{201c}{title}\u{201d} stopped after milestone {done} of {total}");
+        self.notify_feature(project, slug, pane, &summary);
+        self.show_success(summary);
+    }
+
+    /// The Build agent of feature `slug` (run `n`) stopped because the plan
+    /// doesn't hold: the gate waits, and the user is told why. The same
+    /// reason again is nothing new.
+    fn milestone_blocked(&mut self, project: &str, slug: &str, n: u32, why: String) {
+        let at = feature::now();
+        let Some(feature) = self.feature_mut(project, slug) else {
+            return;
+        };
+        if feature.current() != Some(Stage::Build) {
+            return;
+        }
+        let Some(run) = feature.runs.get_mut(&Stage::Build).filter(|r| r.n == n) else {
+            return;
+        };
+        if run.blocked().as_ref().is_some_and(|b| b.why == why) {
+            return;
+        }
+        run.block(feature::agents::Blocked {
+            why: why.clone(),
+            at,
+        });
+        let pane = run.pane.clone();
+        feature.log(at, format!("Build blocked: {why}"));
+        let title = feature.title.clone();
+        self.save_feature(project, slug);
+        let why = why.trim_end_matches('.');
+        let summary = format!("Build of \u{201c}{title}\u{201d} is blocked: {why}");
+        self.notify_feature(project, slug, pane, &summary);
+        self.show_warning(summary);
+    }
+
+    /// Watch the agents taking on shipping features' conflicts like stage
+    /// agents: one that rests with its work not done (no plan or questions
+    /// written; the merge not committed) is told once (`Resolving::nudged`).
+    fn conflicts_agents_tick(&mut self, project: &str) {
+        let Some(all) = self.features.all.get(project) else {
+            return;
+        };
+        let taking: Vec<(String, feature::Resolving)> = (all.iter())
+            .filter_map(|f| {
+                let r = f.shipping.resolving.as_ref()?;
+                (!r.nudged && r.pane.is_some()).then(|| (f.slug.clone(), r.clone()))
+            })
+            .collect();
+        let now = Instant::now();
+        for (slug, r) in taking {
+            let Some(pane) = r.pane.clone() else {
+                continue;
+            };
+            // shortcut: only a local tab is nudged, as one on another
+            // machine would need its own way in; add it if conflicts run there.
+            if crate::machines::work::split_pane(&pane).is_some() {
+                continue;
+            }
+            // Paused: nothing it shows says anything.
+            if self.pane_paused(&pane) {
+                continue;
+            }
+            let (status, alive) = self.agent_key_state(&agents::AgentKey::Herdr(pane.clone()));
+            let data = store::dir(None, project, &slug);
+            let found = (self.last_probe(project, &slug))
+                .and_then(|p| p.resolution.clone())
+                .filter(|f| f.at == r.at && f.planning == r.planning);
+            let found = found.as_ref();
+            let done = conflicts_done(&r, &data, found.is_some_and(|f| f.took_in()));
+            let file = if done {
+                File::Good((0, 0))
+            } else {
+                File::Absent
+            };
+            let key = (project.to_owned(), slug.clone(), Stage::Ship);
+            let watch = self.jobs.agents.entry(key).or_default();
+            if watch.n != r.n || watch.after != r.at {
+                *watch = Watch {
+                    n: r.n,
+                    after: r.at,
+                    ..Watch::default()
+                };
+            }
+            if !matches!(
+                judge(watch, status, alive, &file, Asked::default(), now),
+                Verdict::Nudge { .. }
+            ) {
+                continue;
+            }
+            let text = if r.planning {
+                let values = Vars::from([
+                    ("absent".to_owned(), "yes".to_owned()),
+                    (
+                        "artifact.path".to_owned(),
+                        r.plan(&data).display().to_string(),
+                    ),
+                ]);
+                match prompts::render_builtin("nudge", &values) {
+                    Ok(text) => text.trim().to_owned(),
+                    Err(err) => {
+                        tracing::warn!("rendering the nudge: {err}");
+                        continue;
+                    }
+                }
+            } else {
+                // Those not committed yet, by their worktrees.
+                let left: Vec<String> = (r.repos.iter())
+                    .filter(|t| !found.and_then(|f| f.of(&t.repo)).is_some_and(|f| f.took_in))
+                    .filter_map(|t| self.feature(project, &slug)?.repo(&t.repo))
+                    .map(|repo| repo.worktree.display().to_string())
+                    .collect();
+                format!(
+                    "The merge isn't committed yet in {}. Please resolve what is left and commit \
+                     it, or write what the user must settle to {}.",
+                    left.join(", "),
+                    r.questions(&data).display()
+                )
+            };
+            let done = match r.planning {
+                true => "Conflicts agent nudged: no plan",
+                false => "Conflicts agent nudged: the merge isn't committed",
+            };
+            // Logged once typed, or once it couldn't be.
+            let then = crate::chat::LineFor::Said {
+                log: Some((project.to_owned(), slug.clone())),
+                done: done.to_owned(),
+                failed: "Conflicts agent couldn't be nudged".to_owned(),
+                success: None,
+                doc: None,
+            };
+            let sent = self.type_to_agent(&pane, &text, then);
+            let Some(f) = self.feature_mut(project, &slug) else {
+                continue;
+            };
+            let Some(going) = f.shipping.resolving.as_mut().filter(|g| g.at == r.at) else {
+                continue;
+            };
+            // Once, sent or not: a failure isn't tried again every round.
+            going.nudged = true;
+            if let Err(err) = sent {
+                tracing::warn!("nudging the conflicts agent of {project}/{slug}: {err}");
+                f.log(
+                    feature::now(),
+                    format!("Conflicts agent couldn't be nudged: {err}"),
+                );
+            }
+            self.save_feature(project, &slug);
+        }
+    }
+
+    /// `stage` of feature `slug` is done with a good file: its gate waits.
+    pub(crate) fn stage_ready(&mut self, project: &str, slug: &str, stage: Stage) {
+        let now = feature::now();
+        let Some(feature) = self.feature_mut(project, slug) else {
+            return;
+        };
+        if feature.current() != Some(stage) {
+            return;
+        }
+        let Some(run) = feature.runs.get_mut(&stage) else {
+            return;
+        };
+        if run.ready().is_some() {
+            return;
+        }
+        run.at_gate(now);
+        let pane = run.pane.clone();
+        feature.log(now, format!("{} ready for review", doc_word(stage)));
+        // As written, to tell the agent at send back whether the user
+        // edited it in the review.
+        let data = store::dir(None, project, slug);
+        if let Err(err) = artifacts::keep_written(&data, stage) {
+            tracing::warn!("keeping {project}/{slug}'s file as written: {err}");
+        }
+        // Each draft is kept, for its card and what the next one changed.
+        if matches!(stage, Stage::Discover | Stage::Plan) {
+            let k = feature::drafts::next(&feature.drafts, stage);
+            let (run, agent, model) = (feature.runs.get(&stage))
+                .map(|r| (r.n, r.agent.clone(), r.model.clone().unwrap_or_default()))
+                .unwrap_or_default();
+            if let Err(err) = feature::drafts::keep(&data, stage, k) {
+                tracing::warn!("keeping {project}/{slug}'s draft {k}: {err}");
+            }
+            feature.drafts.push(feature::drafts::Draft {
+                stage,
+                k,
+                run,
+                agent,
+                model,
+                written: now,
+                sent_back: None,
+                comments: Vec::new(),
+                approved: None,
+            });
+        }
+        let title = feature.title.clone();
+        self.save_feature(project, slug);
+        let summary = format!(
+            "{} of \u{201c}{title}\u{201d} is ready for review",
+            doc_word(stage)
+        );
+        self.notify_feature(project, slug, pane, &summary);
+        // The user's turn: yellow, as the rail and the card say it; its
+        // button opens the file to review.
+        let review = crate::ui::menu::MenuAction::ReviewDoc(
+            project.to_owned(),
+            slug.to_owned(),
+            crate::features::stages::doc_review::DocFile::Stage(stage),
+        );
+        let button = Some(("Review".into(), review));
+        self.toast_with(summary, crate::ui::toast::Level::Warning, button);
+    }
+}
+
+impl crate::flow::engine::Engine {
+    /// Approve `stage` of feature `slug`: its file as it is now. Marks
+    /// the stage done. False when it isn't approved, the user told why.
+    ///
+    /// Build isn't approved: with its `build.md` good, its code is read now
+    /// as if the agent were done, and gerdr marks it done if it holds (see
+    /// `code_checked`); false.
+    pub fn approve_stage(&mut self, project: &str, slug: &str, stage: Stage) -> bool {
+        if let Some(why) = self.approve_refusal(project, slug, stage) {
+            self.show_warning(why);
+            return false;
+        }
+        let Some(feature) = self.feature(project, slug) else {
+            return false;
+        };
+        let data = store::dir(None, project, slug);
+        let path = artifacts::path(&data, stage);
+        if stage == Stage::Build {
+            let n = feature.runs.get(&stage).map_or(0, |r| r.n);
+            let title = feature.title.clone();
+            let stamp = path.as_deref().and_then(stamp).unwrap_or_default();
+            let key = (project.to_owned(), slug.to_owned(), stage);
+            let watch = self.jobs.agents.entry(key).or_default();
+            if watch.n != n {
+                *watch = Watch::of(n);
+            }
+            // Asked for: what it finds is said again.
+            if !watch.check.ask(stamp) {
+                self.show_warning(format!(
+                    "Checking the code of \u{201c}{title}\u{201d} already"
+                ));
+                return false;
+            }
+            self.check_code(project, slug, stage, n, stamp);
+            return false;
+        }
+        // A copy that can't be kept only costs saying it changed later.
+        if let Err(why) = artifacts::keep_approved(&data, stage) {
+            tracing::warn!("keeping {project}/{slug}'s file as approved: {why}");
+            let text = format!("Approved, but later edits to this file won't show: {why}");
+            self.show_warning(text);
+        }
+        let now = feature::now();
+        let Some(feature) = self.feature_mut(project, slug) else {
+            return false;
+        };
+        feature.tick(now, "you", None);
+        if let Some(draft) = feature::drafts::latest(&mut feature.drafts, stage) {
+            draft.approved = Some(now);
+        }
+        // One line in the activity, the toast saying it as every approval's.
+        let done = crate::features::done_toast(feature, stage);
+        self.save_feature(project, slug);
+        self.jobs
+            .agents
+            .remove(&(project.to_owned(), slug.to_owned(), stage));
+        self.feature_cursor_to_current_of(project, slug);
+        self.close_done_docs(project, slug, stage);
+        self.show_success(done);
+        true
     }
 }
 

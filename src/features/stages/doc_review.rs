@@ -1239,7 +1239,7 @@ impl Gerdr {
     /// review comments deleted and its review closed if open. A refused
     /// approval keeps both.
     pub(crate) fn approve_doc_now(&mut self, project: &str, slug: &str, stage: Stage) {
-        if self.approve_stage(project, slug, stage) {
+        if self.engine.approve_stage(project, slug, stage) {
             self.doc_done(project, slug, DocFile::Stage(stage));
         }
     }
