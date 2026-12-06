@@ -1645,6 +1645,23 @@ fn doc_word(stage: Stage) -> &'static str {
     }
 }
 
+impl crate::flow::engine::Engine {
+    /// The tab of `stage`'s agent of feature `slug` is gone: its run
+    /// forgets it.
+    pub(crate) fn forget_pane(&mut self, project: &str, slug: &str, stage: Stage) {
+        if let Some(f) = self.feature_mut(project, slug)
+            && let Some(r) = f.runs.get_mut(&stage)
+        {
+            r.pane = None;
+            f.log(
+                feature::now(),
+                format!("{} agent's tab closed", stage.label()),
+            );
+            self.save_feature(project, slug);
+        }
+    }
+}
+
 impl crate::features::FeatureJobs {
     /// The agent that waited on `stage` of feature `slug` is at work: its
     /// watch starts again, keeping the milestone it goes on from.
@@ -2865,7 +2882,7 @@ impl Gerdr {
                 let alive = self.stage_run_state(&run).1;
                 let watch = self.engine.jobs.agents.entry(key.clone()).or_default();
                 if held_tab_gone(watch, alive, now) && run.live() {
-                    self.forget_pane(&project, &slug, stage);
+                    self.engine.forget_pane(&project, &slug, stage);
                     continue;
                 }
                 let Some(feature) = self.feature(&project, &slug) else {
@@ -2989,7 +3006,7 @@ impl Gerdr {
                 // Read in already: only a rewrite is news.
                 Verdict::Ready(stamp) if deciding.is_some_and(|s| s == Some(stamp)) => {
                     if !alive && run.live() {
-                        self.forget_pane(&project, &slug, stage);
+                        self.engine.forget_pane(&project, &slug, stage);
                     }
                 }
                 Verdict::Ready(stamp)
@@ -3020,13 +3037,13 @@ impl Gerdr {
                         AtRest::GoOn => {}
                     }
                     if !alive && run.live() {
-                        self.forget_pane(&project, &slug, stage);
+                        self.engine.forget_pane(&project, &slug, stage);
                     }
                 }
                 Verdict::Blocked(why) => {
                     self.milestone_blocked(&project, &slug, run.n, why);
                     if !alive && run.pane.is_some() {
-                        self.forget_pane(&project, &slug, stage);
+                        self.engine.forget_pane(&project, &slug, stage);
                     }
                 }
                 Verdict::Nudge { absent } => {
@@ -3043,7 +3060,7 @@ impl Gerdr {
                         self.tell_bad_file(&project, &slug, stage, lacks);
                     }
                     if verdict == Verdict::Gone && run.live() {
-                        self.forget_pane(&project, &slug, stage);
+                        self.engine.forget_pane(&project, &slug, stage);
                     }
                 }
             }
@@ -3175,7 +3192,7 @@ impl Gerdr {
                 .copied()
                 .unwrap_or(now);
             if now.duration_since(since) >= STABLE {
-                self.forget_pane(project, &slug, stage);
+                self.engine.forget_pane(project, &slug, stage);
             } else {
                 seen.insert(pane, since);
             }
@@ -3188,22 +3205,7 @@ impl Gerdr {
     /// stops listing it.
     pub(crate) fn held_tab_closed(&mut self, pane: &str) {
         for (project, slug, stage) in held_in(self.engine.features.all.values().flatten(), pane) {
-            self.forget_pane(&project, &slug, stage);
-        }
-    }
-
-    /// The tab of `stage`'s agent of feature `slug` is gone: its run
-    /// forgets it.
-    pub(crate) fn forget_pane(&mut self, project: &str, slug: &str, stage: Stage) {
-        if let Some(f) = self.feature_mut(project, slug)
-            && let Some(r) = f.runs.get_mut(&stage)
-        {
-            r.pane = None;
-            f.log(
-                feature::now(),
-                format!("{} agent's tab closed", stage.label()),
-            );
-            self.save_feature(project, slug);
+            self.engine.forget_pane(&project, &slug, stage);
         }
     }
 

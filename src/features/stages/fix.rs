@@ -493,7 +493,7 @@ impl Gerdr {
         let gone = (self.engine.jobs.agents.get(&key))
             .is_some_and(|w| w.agent.work() != Work::Stage && w.agent.gone(now));
         if gone && run.is_some_and(|r| r.live()) {
-            self.forget_pane(project, slug, Stage::Build);
+            self.engine.forget_pane(project, slug, Stage::Build);
         }
     }
 

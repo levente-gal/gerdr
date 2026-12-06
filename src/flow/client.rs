@@ -378,6 +378,21 @@ impl Gerdr {
         }
     }
 
+    /// Do what the flow asked of this desktop (`Engine::out`).
+    pub(crate) fn engine_said(&mut self) {
+        for effect in std::mem::take(&mut self.engine.out) {
+            match effect {
+                super::engine::Effect::Say {
+                    text,
+                    level,
+                    button,
+                } => self.toast_with(text, level, button),
+                super::engine::Effect::Focus(key) => self.focus_agent(&key),
+                super::engine::Effect::Save { project, slug } => self.save_feature(&project, &slug),
+            }
+        }
+    }
+
     /// What the flow did on its own to feature `slug` of `project`.
     fn flow_news(&mut self, project: &str, slug: &str, text: String, level: super::Level) {
         self.notify_feature(project, slug, None, &text);

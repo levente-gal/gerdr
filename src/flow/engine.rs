@@ -53,6 +53,24 @@ pub trait Herdr: Send {
     fn close(&mut self, session: &str, pane: &str) -> Result<(), String>;
 }
 
+/// What the flow wants of the desktops: to tell the user something, or show
+/// an agent. A desktop running the flow does it once its event is through
+/// (`Gerdr::engine_said`).
+#[derive(Clone, Debug, PartialEq)]
+pub enum Effect {
+    Say {
+        text: String,
+        level: crate::ui::toast::Level,
+        button: Option<(String, crate::ui::menu::MenuAction)>,
+    },
+    Focus(crate::agents::AgentKey),
+    /// Save the feature: a desktop saves through the daemon.
+    Save {
+        project: String,
+        slug: String,
+    },
+}
+
 /// How often the engine asks the sessions what runs.
 pub const POLL: Duration = Duration::from_secs(1);
 
@@ -73,6 +91,8 @@ pub struct Engine {
     sessions_read: Option<Instant>,
     /// What each running session was last seen to hold, by session.
     seen: BTreeMap<String, Seen>,
+    /// What the desktops are to do, in order.
+    pub out: Vec<Effect>,
 }
 
 impl Engine {
@@ -85,7 +105,62 @@ impl Engine {
             sessions: BTreeMap::new(),
             sessions_read: None,
             seen: BTreeMap::new(),
+            out: Vec::new(),
         }
+    }
+
+    /// Feature `slug` of `project`.
+    pub fn feature(&self, project: &str, slug: &str) -> Option<&Feature> {
+        self.features.feature(project, slug)
+    }
+
+    /// Feature `slug` of `project`, to change: only this machine's own.
+    pub fn feature_mut(&mut self, project: &str, slug: &str) -> Option<&mut Feature> {
+        self.features.feature_mut(project, slug)
+    }
+
+    /// Save feature `slug` of `project` as it is now.
+    pub fn save_feature(&mut self, project: &str, slug: &str) {
+        let save = Effect::Save {
+            project: project.to_owned(),
+            slug: slug.to_owned(),
+        };
+        if !self.out.contains(&save) {
+            self.out.push(save);
+        }
+    }
+
+    pub fn toast_with(
+        &mut self,
+        text: String,
+        level: crate::ui::toast::Level,
+        button: Option<(String, crate::ui::menu::MenuAction)>,
+    ) {
+        self.out.push(Effect::Say {
+            text,
+            level,
+            button,
+        });
+    }
+
+    pub fn show_notice(&mut self, text: String) {
+        self.toast_with(text, crate::ui::toast::Level::Info, None);
+    }
+
+    pub fn show_success(&mut self, text: String) {
+        self.toast_with(text, crate::ui::toast::Level::Success, None);
+    }
+
+    pub fn show_warning(&mut self, text: String) {
+        self.toast_with(text, crate::ui::toast::Level::Warning, None);
+    }
+
+    pub fn show_error(&mut self, text: String) {
+        self.toast_with(text, crate::ui::toast::Level::Error, None);
+    }
+
+    pub fn focus_agent(&mut self, key: &crate::agents::AgentKey) {
+        self.out.push(Effect::Focus(key.clone()));
     }
 
     /// A desktop said hello with its display.

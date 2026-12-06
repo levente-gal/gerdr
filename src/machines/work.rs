@@ -1588,7 +1588,7 @@ impl Gerdr {
             ));
         }
         self.close_machine_pane(&pane);
-        self.forget_pane(project, slug, stage);
+        self.engine.forget_pane(project, slug, stage);
     }
 
     /// Whether a fresh start of `stage`'s agent would end an agent at work,

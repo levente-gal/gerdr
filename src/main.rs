@@ -7222,6 +7222,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     event_loop.run(None, &mut state, |state| {
         // Once all an event did is done: a tab shown on the way to
         // another isn't a visit.
+        state.engine_said();
         state.note_visit();
         let _ = state.display_handle.flush_clients();
     })?;
