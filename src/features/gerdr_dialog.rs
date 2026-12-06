@@ -635,7 +635,7 @@ impl Gerdr {
                 Some(("Go".into(), go)),
             );
         }
-        self.start_setup(&project, &slug);
+        self.engine.start_setup(&project, &slug);
         self.refresh_feature_graphs(&project, &slug, true);
     }
 
@@ -726,7 +726,7 @@ impl Gerdr {
         self.show_success(linked_text(&title, names, &root, &ignores));
         self.engine.probe_feature(project, slug);
         self.rebuild_feature_graphs(project, slug);
-        self.start_setup_of(project, slug, Some(keys));
+        self.engine.start_setup_of(project, slug, Some(keys));
     }
 
     /// A left click while the new feature dialog is open.

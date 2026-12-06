@@ -348,227 +348,6 @@ fn setup_done_text(title: &str, report: &setup::Report) -> String {
 impl Gerdr {
     // ------------------------------------------------------------ setup
 
-    /// Whether the Build agent of feature `slug` waits for its setup (run
-    /// now, or running): then it starts once the setup is done, and the
-    /// user is told.
-    pub(crate) fn setup_before_build(&mut self, project: &str, slug: &str, fresh: bool) -> bool {
-        let Some(feature) = self.feature(project, slug) else {
-            return false;
-        };
-        // A machine that isn't up says so where the agent starts.
-        let place = match self.engine.placed(feature, Stage::Build) {
-            Placed::Here => None,
-            Placed::There(id) => Some(id),
-            Placed::Away(_) => return false,
-        };
-        let key = (project.to_owned(), slug.to_owned());
-        let now = SetupNow {
-            has_commands: setup::has_work(feature),
-            run: setup::standing(feature, place.as_deref()),
-            running: self.engine.jobs.build.setting_up.contains(&key),
-        };
-        let first = setup_first(now, fresh);
-        let title = feature.title.clone();
-        if first == SetupFirst::No {
-            return false;
-        }
-        self.engine.jobs.build.pending.insert(key);
-        // A fresh agent takes over once the setup ends, carrying on from
-        // build.md: the old agent's milestone stop is over, so the row
-        // stops offering Continue meanwhile.
-        if let Some(run) = self
-            .feature_mut(project, slug)
-            .and_then(|f| f.runs.get_mut(&Stage::Build))
-            .filter(|r| r.stop().is_some())
-        {
-            run.go_on();
-            self.save_feature(project, slug);
-        }
-        if first == SetupFirst::Run {
-            self.start_setup_on(project, slug, None, place);
-        }
-        self.show_warning(format!(
-            "Setting up \u{201c}{title}\u{201d}; the Build agent starts once it is done"
-        ));
-        true
-    }
-
-    /// Set up feature `slug`'s worktrees off the thread, unless it is being
-    /// set up.
-    pub fn start_setup(&mut self, project: &str, slug: &str) -> bool {
-        self.start_setup_of(project, slug, None)
-    }
-
-    /// The user asks to set feature `slug` up again: it copies what is
-    /// missing and runs the commands. It says so when it can't start.
-    pub(crate) fn set_up_again(&mut self, project: &str, slug: &str) {
-        if self.engine.checks_under_way(project, slug)
-            && let Some(why) = self.engine.checks_refusal(project, slug)
-        {
-            return self.show_warning(why);
-        }
-        let Some(feature) = self.feature(project, slug) else {
-            return;
-        };
-        let place = match self.setup_place(feature) {
-            Ok(place) => place,
-            Err(name) => {
-                return self.show_warning(format!(
-                    "{name} can't be reached: connect it to set this feature up there"
-                ));
-            }
-        };
-        if self.start_setup_on(project, slug, None, place) {
-            return;
-        }
-        let Some(feature) = self.feature(project, slug) else {
-            return;
-        };
-        let title = feature.title.clone();
-        let key = (project.to_owned(), slug.to_owned());
-        self.show_warning(if self.engine.jobs.build.setting_up.contains(&key) {
-            format!("\u{201c}{title}\u{201d} is being set up")
-        } else {
-            format!("\u{201c}{title}\u{201d} has no worktree to set up")
-        });
-    }
-
-    /// `start_setup` of its repositories `only` (`Repo::key`), one that
-    /// joined later, or all. Whether a setup started.
-    pub fn start_setup_of(&mut self, project: &str, slug: &str, only: Option<Vec<String>>) -> bool {
-        self.start_setup_on(project, slug, only, None)
-    }
-
-    /// `start_setup_of`, on machine `place` (`None`: this one).
-    pub(crate) fn start_setup_on(
-        &mut self,
-        project: &str,
-        slug: &str,
-        only: Option<Vec<String>>,
-        place: Option<String>,
-    ) -> bool {
-        if self.engine.projects.project(project).is_none() {
-            return false;
-        }
-        let Some(mut feature) = self.feature(project, slug).cloned() else {
-            return false;
-        };
-        let remote = match &place {
-            Some(id) => match self.machine_remote(id, &feature) {
-                Some(remote) => Some(remote),
-                None => {
-                    let name = self.machine_name(id);
-                    self.show_warning(format!(
-                        "{name} can't be reached: connect it to set this feature up there"
-                    ));
-                    return false;
-                }
-            },
-            None => None,
-        };
-        // A repository that joined isn't set up on the machines that ran the
-        // rest: they set it up again before they next run something.
-        if only.is_some()
-            && let Some(f) = self.feature_mut(project, slug)
-        {
-            f.setups_elsewhere.retain(|s| s.machine.is_none());
-            if f.setup.as_ref().is_some_and(|s| s.machine.is_some()) {
-                f.setup = None;
-            }
-        }
-        if let Some(only) = only {
-            feature.repos.retain(|r| only.contains(&r.key()));
-        }
-        if !setup::has_work(&feature) {
-            return false;
-        }
-        let old_pane = (feature.setup_at(place.as_deref())).and_then(|s| s.pane.clone());
-        let commands = self
-            .engine
-            .projects
-            .workflows(&feature, |w| w.setup.clone());
-        let extras = self.engine.projects.workflows(&feature, |w| w.copy.clone());
-        let venv = self.feature_venv(project, slug);
-        let key = (project.to_owned(), slug.to_owned());
-        if !self.engine.jobs.build.setting_up.insert(key) {
-            return false;
-        }
-        let now = feature::now();
-        if let Some(f) = self.feature_mut(project, slug) {
-            // A failure an earlier setup put in the problems list goes: this
-            // run fixes it or reports its own.
-            if let Some(old) = f.setup_at(place.as_deref()) {
-                if let Some(why) = old.failed.as_deref() {
-                    crate::problems::forget("features", &setup_failed_text(&f.title, why));
-                }
-                if !old.not_copied.is_empty() {
-                    let text = setup_copies_text(&f.title, &old.not_copied);
-                    crate::problems::forget("features", &text);
-                }
-            }
-            f.begin_setup(SetupRun {
-                machine: place,
-                started: now,
-                ..SetupRun::default()
-            });
-            f.log(now, "Setup started");
-            self.save_feature(project, slug);
-        }
-        let title = feature.title.clone();
-        let busy = Busy {
-            project: project.to_owned(),
-            slug: slug.to_owned(),
-            job: Job::Setup,
-            repo: None,
-            what: format!("Setting up \u{201c}{title}\u{201d}"),
-        };
-        let log = setup::log_path(&store::dir(None, project, slug));
-        let (project, slug) = (project.to_owned(), slug.to_owned());
-        self.engine.feature_work(Some(busy), move |tx| {
-            let progress = |what: String| {
-                // It fails only once gerdr quits: nothing is left to show
-                // the progress in.
-                let _ = tx.send(Done::Progress {
-                    project: project.clone(),
-                    slug: slug.clone(),
-                    job: Job::Setup,
-                    what: format!("Setting up \u{201c}{title}\u{201d}: {what}"),
-                });
-            };
-            let report = match &remote {
-                Some(remote) => {
-                    let on_pane = |pane: String| {
-                        // As for the progress.
-                        let _ = tx.send(Done::SetupPane {
-                            project: project.clone(),
-                            slug: slug.clone(),
-                            pane,
-                        });
-                    };
-                    remote.set_up(&crate::machines::checks::SetupAsked {
-                        feature: &feature,
-                        commands: &commands,
-                        extras: &extras,
-                        old: old_pane.as_deref(),
-                        log: &log,
-                        progress: &progress,
-                        on_pane: &on_pane,
-                    })
-                }
-                None => {
-                    let mut progress = progress;
-                    setup::run(&feature, &commands, &extras, &venv, &log, &mut progress)
-                }
-            };
-            Done::SetUp {
-                project,
-                slug,
-                report,
-            }
-        });
-        true
-    }
-
     /// The setup of feature `slug` ended: kept, and a Build agent waiting
     /// on it starts.
     pub(crate) fn setup_done(&mut self, project: &str, slug: &str, report: setup::Report) {
@@ -960,7 +739,7 @@ impl Gerdr {
         let waits = match first {
             SetupFirst::No => false,
             SetupFirst::Wait => true,
-            SetupFirst::Run => self.start_setup_on(project, slug, None, machine.clone()),
+            SetupFirst::Run => self.engine.start_setup_on(project, slug, None, machine.clone()),
         };
         if waits {
             self.engine.jobs.build.pending_verify.insert(key);
@@ -1278,6 +1057,229 @@ impl crate::flow::engine::Engine {
             }
             _ => sent.then_some(Dot::Working),
         }
+    }
+}
+
+
+impl crate::flow::engine::Engine {
+    /// Whether the Build agent of feature `slug` waits for its setup (run
+    /// now, or running): then it starts once the setup is done, and the
+    /// user is told.
+    pub(crate) fn setup_before_build(&mut self, project: &str, slug: &str, fresh: bool) -> bool {
+        let Some(feature) = self.feature(project, slug) else {
+            return false;
+        };
+        // A machine that isn't up says so where the agent starts.
+        let place = match self.placed(feature, Stage::Build) {
+            Placed::Here => None,
+            Placed::There(id) => Some(id),
+            Placed::Away(_) => return false,
+        };
+        let key = (project.to_owned(), slug.to_owned());
+        let now = SetupNow {
+            has_commands: setup::has_work(feature),
+            run: setup::standing(feature, place.as_deref()),
+            running: self.jobs.build.setting_up.contains(&key),
+        };
+        let first = setup_first(now, fresh);
+        let title = feature.title.clone();
+        if first == SetupFirst::No {
+            return false;
+        }
+        self.jobs.build.pending.insert(key);
+        // A fresh agent takes over once the setup ends, carrying on from
+        // build.md: the old agent's milestone stop is over, so the row
+        // stops offering Continue meanwhile.
+        if let Some(run) = self
+            .feature_mut(project, slug)
+            .and_then(|f| f.runs.get_mut(&Stage::Build))
+            .filter(|r| r.stop().is_some())
+        {
+            run.go_on();
+            self.save_feature(project, slug);
+        }
+        if first == SetupFirst::Run {
+            self.start_setup_on(project, slug, None, place);
+        }
+        self.show_warning(format!(
+            "Setting up \u{201c}{title}\u{201d}; the Build agent starts once it is done"
+        ));
+        true
+    }
+
+    /// Set up feature `slug`'s worktrees off the thread, unless it is being
+    /// set up.
+    pub fn start_setup(&mut self, project: &str, slug: &str) -> bool {
+        self.start_setup_of(project, slug, None)
+    }
+
+    /// The user asks to set feature `slug` up again: it copies what is
+    /// missing and runs the commands. It says so when it can't start.
+    pub(crate) fn set_up_again(&mut self, project: &str, slug: &str) {
+        if self.checks_under_way(project, slug)
+            && let Some(why) = self.checks_refusal(project, slug)
+        {
+            return self.show_warning(why);
+        }
+        let Some(feature) = self.feature(project, slug) else {
+            return;
+        };
+        let place = match self.setup_place(feature) {
+            Ok(place) => place,
+            Err(name) => {
+                return self.show_warning(format!(
+                    "{name} can't be reached: connect it to set this feature up there"
+                ));
+            }
+        };
+        if self.start_setup_on(project, slug, None, place) {
+            return;
+        }
+        let Some(feature) = self.feature(project, slug) else {
+            return;
+        };
+        let title = feature.title.clone();
+        let key = (project.to_owned(), slug.to_owned());
+        self.show_warning(if self.jobs.build.setting_up.contains(&key) {
+            format!("\u{201c}{title}\u{201d} is being set up")
+        } else {
+            format!("\u{201c}{title}\u{201d} has no worktree to set up")
+        });
+    }
+
+    /// `start_setup` of its repositories `only` (`Repo::key`), one that
+    /// joined later, or all. Whether a setup started.
+    pub fn start_setup_of(&mut self, project: &str, slug: &str, only: Option<Vec<String>>) -> bool {
+        self.start_setup_on(project, slug, only, None)
+    }
+
+    /// `start_setup_of`, on machine `place` (`None`: this one).
+    pub(crate) fn start_setup_on(
+        &mut self,
+        project: &str,
+        slug: &str,
+        only: Option<Vec<String>>,
+        place: Option<String>,
+    ) -> bool {
+        if self.projects.project(project).is_none() {
+            return false;
+        }
+        let Some(mut feature) = self.feature(project, slug).cloned() else {
+            return false;
+        };
+        let remote = match &place {
+            Some(id) => match self.machine_remote(id, &feature) {
+                Some(remote) => Some(remote),
+                None => {
+                    let name = self.machine_name(id);
+                    self.show_warning(format!(
+                        "{name} can't be reached: connect it to set this feature up there"
+                    ));
+                    return false;
+                }
+            },
+            None => None,
+        };
+        // A repository that joined isn't set up on the machines that ran the
+        // rest: they set it up again before they next run something.
+        if only.is_some()
+            && let Some(f) = self.feature_mut(project, slug)
+        {
+            f.setups_elsewhere.retain(|s| s.machine.is_none());
+            if f.setup.as_ref().is_some_and(|s| s.machine.is_some()) {
+                f.setup = None;
+            }
+        }
+        if let Some(only) = only {
+            feature.repos.retain(|r| only.contains(&r.key()));
+        }
+        if !setup::has_work(&feature) {
+            return false;
+        }
+        let old_pane = (feature.setup_at(place.as_deref())).and_then(|s| s.pane.clone());
+        let commands = self
+            .projects
+            .workflows(&feature, |w| w.setup.clone());
+        let extras = self.projects.workflows(&feature, |w| w.copy.clone());
+        let venv = self.feature_venv(project, slug);
+        let key = (project.to_owned(), slug.to_owned());
+        if !self.jobs.build.setting_up.insert(key) {
+            return false;
+        }
+        let now = feature::now();
+        if let Some(f) = self.feature_mut(project, slug) {
+            // A failure an earlier setup put in the problems list goes: this
+            // run fixes it or reports its own.
+            if let Some(old) = f.setup_at(place.as_deref()) {
+                if let Some(why) = old.failed.as_deref() {
+                    crate::problems::forget("features", &setup_failed_text(&f.title, why));
+                }
+                if !old.not_copied.is_empty() {
+                    let text = setup_copies_text(&f.title, &old.not_copied);
+                    crate::problems::forget("features", &text);
+                }
+            }
+            f.begin_setup(SetupRun {
+                machine: place,
+                started: now,
+                ..SetupRun::default()
+            });
+            f.log(now, "Setup started");
+            self.save_feature(project, slug);
+        }
+        let title = feature.title.clone();
+        let busy = Busy {
+            project: project.to_owned(),
+            slug: slug.to_owned(),
+            job: Job::Setup,
+            repo: None,
+            what: format!("Setting up \u{201c}{title}\u{201d}"),
+        };
+        let log = setup::log_path(&store::dir(None, project, slug));
+        let (project, slug) = (project.to_owned(), slug.to_owned());
+        self.feature_work(Some(busy), move |tx| {
+            let progress = |what: String| {
+                // It fails only once gerdr quits: nothing is left to show
+                // the progress in.
+                let _ = tx.send(Done::Progress {
+                    project: project.clone(),
+                    slug: slug.clone(),
+                    job: Job::Setup,
+                    what: format!("Setting up \u{201c}{title}\u{201d}: {what}"),
+                });
+            };
+            let report = match &remote {
+                Some(remote) => {
+                    let on_pane = |pane: String| {
+                        // As for the progress.
+                        let _ = tx.send(Done::SetupPane {
+                            project: project.clone(),
+                            slug: slug.clone(),
+                            pane,
+                        });
+                    };
+                    remote.set_up(&crate::machines::checks::SetupAsked {
+                        feature: &feature,
+                        commands: &commands,
+                        extras: &extras,
+                        old: old_pane.as_deref(),
+                        log: &log,
+                        progress: &progress,
+                        on_pane: &on_pane,
+                    })
+                }
+                None => {
+                    let mut progress = progress;
+                    setup::run(&feature, &commands, &extras, &venv, &log, &mut progress)
+                }
+            };
+            Done::SetUp {
+                project,
+                slug,
+                report,
+            }
+        });
+        true
     }
 }
 

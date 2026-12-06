@@ -1954,7 +1954,7 @@ impl Gerdr {
                 stage.label()
             ));
         }
-        if stage == Stage::Build && self.setup_before_build(project, slug, fresh || first) {
+        if stage == Stage::Build && self.engine.setup_before_build(project, slug, fresh || first) {
             return;
         }
         if self.launch_stage_agent(project, slug, stage, &[]) {

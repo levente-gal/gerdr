@@ -440,7 +440,7 @@ impl Gerdr {
                 self.tick_ship_step(&project, &slug, &repo, step);
             }
             PanelOutcome::ShipAfter(after) => self.tick_ship_after(&project, &slug, after),
-            PanelOutcome::SetUp => self.set_up_again(&project, &slug),
+            PanelOutcome::SetUp => self.engine.set_up_again(&project, &slug),
             PanelOutcome::SetupLog => self.open_setup_log(&project, &slug),
             PanelOutcome::StartSandbox => self.ask_start_sandbox(&project, &slug),
             PanelOutcome::OpenSandbox => self.open_sandbox_app(&project, &slug, Some(0)),

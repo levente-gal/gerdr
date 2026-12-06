@@ -496,7 +496,7 @@ impl Gerdr {
                 )
             })
             .unwrap_or_default();
-        let venv = self.feature_venv(project, slug);
+        let venv = self.engine.feature_venv(project, slug);
         let mut env: BTreeMap<String, String> = BTreeMap::new();
         let envs = self
             .engine
@@ -829,7 +829,7 @@ impl Gerdr {
             };
             panes
         };
-        let venv = self.feature_venv(project, slug);
+        let venv = self.engine.feature_venv(project, slug);
         let preps = (panes.iter().zip(&lines)).map(|(pane, line)| {
             let command = sandbox_run::enter_line(holder, slug, &env, &line.command);
             let run = Some((line.dir.clone(), Some(command)));
@@ -906,7 +906,7 @@ impl Gerdr {
             pane.clone(),
             feature.dir.clone(),
             feature.dir.clone(),
-            self.feature_venv(project, slug),
+            self.engine.feature_venv(project, slug),
             Some((feature.dir.clone(), Some(command))),
         );
         if let Some(socket) = (self.session.herdr.as_ref()).map(|h| h.socket().to_path_buf()) {

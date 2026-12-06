@@ -817,7 +817,7 @@ impl Gerdr {
             .engine
             .projects
             .workflows(&feature, |w| w.cleanup.clone());
-        let venv = self.feature_venv(project, slug);
+        let venv = self.engine.feature_venv(project, slug);
         let cleanup_log =
             crate::feature::setup::cleanup_log_path(&feature::store::dir(None, project, slug));
         // Its agents on other machines go with its tabs.

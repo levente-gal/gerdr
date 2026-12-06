@@ -605,7 +605,7 @@ impl Gerdr {
                 .feature(project, slug)
                 .is_some_and(|f| f.setup.is_none())
         {
-            self.start_setup(project, slug);
+            self.engine.start_setup(project, slug);
         }
         self.engine.probe_feature(project, slug);
     }

@@ -30,6 +30,7 @@ use crate::{
     panes::herdr::Herdr,
     panes::layout::{Dir, Node},
     panes::prepare::{self, Prep},
+    features::workspace::same_dir,
     projects::VenvSetting,
 };
 
@@ -190,16 +191,6 @@ pub(crate) fn not_started(row: &CheckRun, why: String) -> Outcome {
 }
 
 impl Gerdr {
-    /// The venv setting of feature `slug`'s workspace, as its terminals have
-    /// it: the one found, with no workspace yet to say otherwise.
-    pub(crate) fn feature_venv(&self, project: &str, slug: &str) -> VenvSetting {
-        (self.feature_workspace(project, slug))
-            .and_then(|w| self.workspaces[w].herdr_id())
-            .and_then(|id| self.herdr_record(id))
-            .map(|record| record.venv.clone())
-            .unwrap_or_default()
-    }
-
     /// The code of run `n` of feature `slug`'s checks was read as `begun`:
     /// they start, in their terminals.
     pub(crate) fn checks_begun(&mut self, project: &str, slug: &str, n: u32, begun: Begun) {
@@ -305,7 +296,7 @@ impl Gerdr {
             return refuse(rows, &pending, why);
         };
         let mut preps = Vec::new();
-        let venv = self.feature_venv(project, slug);
+        let venv = self.engine.feature_venv(project, slug);
         let Some(socket) = self
             .session
             .herdr
@@ -521,7 +512,7 @@ impl Gerdr {
             .and_then(|p| p.workflow.verify_timeout)
             .map_or(verify::TIMEOUT, std::time::Duration::from_secs);
         let there = match &run.machine {
-            Some(id) => match self.machine_remote(id, &feature) {
+            Some(id) => match self.engine.machine_remote(id, &feature) {
                 Some(remote) => Some(remote),
                 // It goes on there: `adopt_checks` waits for it once it is back.
                 None if run.opened => {
@@ -923,6 +914,20 @@ impl crate::flow::engine::Engine {
                 evidence: crate::features::stages::build::write_evidence(&feature, &data, evidence),
             }
         });
+    }
+}
+
+
+impl crate::flow::engine::Engine {
+    /// The venv setting of feature `slug`'s workspace, as its terminals have
+    /// it: the one found, with no workspace yet to say otherwise.
+    pub(crate) fn feature_venv(&self, project: &str, slug: &str) -> VenvSetting {
+        let dir = self.feature(project, slug).map(|f| f.dir.as_path());
+        let records = self.projects.project(project).map(|p| p.workspaces.as_slice());
+        (dir.zip(records))
+            .and_then(|(dir, records)| records.iter().find(|r| same_dir(&r.dir, dir)))
+            .map(|record| record.venv.clone())
+            .unwrap_or_default()
     }
 }
 

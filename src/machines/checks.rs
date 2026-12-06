@@ -791,10 +791,14 @@ impl Remote {
 }
 
 impl Gerdr {
+}
+
+
+impl crate::flow::engine::Engine {
     /// What a thread needs of machine `id` for `feature`, if it is up.
     pub(crate) fn machine_remote(&self, id: &str, feature: &Feature) -> Option<Remote> {
-        let work = self.work_of(id)?;
-        let paths = self.machine_paths(id, Some(feature))?;
+        let work = self.machines.work_of(id)?;
+        let paths = self.machine_paths(id, Some(feature), None)?;
         let data = paths.there(&store::dir(None, &feature.project, &feature.slug));
         Some(Remote {
             name: self.machine_name(id),
@@ -813,7 +817,7 @@ impl Gerdr {
             Some(crate::feature::Stage::Verify) => crate::feature::Stage::Verify,
             _ => crate::feature::Stage::Build,
         };
-        match self.engine.placed(feature, stage) {
+        match self.placed(feature, stage) {
             work::Placed::Here => Ok(None),
             work::Placed::There(id) => Ok(Some(id)),
             work::Placed::Away(name) => Err(name),

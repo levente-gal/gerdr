@@ -287,7 +287,7 @@ impl Gerdr {
         for dir in &dirs {
             self.engine.features.docs_linked.remove(dir);
         }
-        let setting_up = self.start_setup(project, slug);
+        let setting_up = self.engine.start_setup(project, slug);
         self.reopen_with_tabs(project, slug, &done);
         self.engine.probe_feature(project, slug);
         let what = match abandoned {

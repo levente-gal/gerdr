@@ -943,7 +943,7 @@ impl Gerdr {
         taken: Vec<u16>,
         outside: Vec<u16>,
     ) -> Option<ThereJob> {
-        let remote = self.machine_remote(id, feature)?;
+        let remote = self.engine.machine_remote(id, feature)?;
         let on = |lines: Vec<SandboxLine>| -> Vec<SandboxLine> {
             lines.into_iter().filter(|line| line.on).collect()
         };
@@ -978,7 +978,7 @@ impl Gerdr {
             crate::features::stages::build::SetupFirst::No => false,
             crate::features::stages::build::SetupFirst::Wait => true,
             crate::features::stages::build::SetupFirst::Run => {
-                self.start_setup_on(project, slug, None, Some(id.to_owned()))
+                self.engine.start_setup_on(project, slug, None, Some(id.to_owned()))
             }
         };
         if waits {
@@ -1386,7 +1386,7 @@ impl Gerdr {
     /// in a tab of that machine's own, then show it here: `RUN_SCRIPT` there
     /// with nothing to run.
     pub(crate) fn open_sandbox_shell_there(&mut self, feature: &Feature, id: &str) {
-        let Some(remote) = self.machine_remote(id, feature) else {
+        let Some(remote) = self.engine.machine_remote(id, feature) else {
             let name = self.machine_name(id);
             return self.show_warning(format!(
                 "{name} can't be reached: connect it to open a shell in its sandbox"

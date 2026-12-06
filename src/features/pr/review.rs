@@ -290,7 +290,7 @@ impl Gerdr {
             .map(|d| d.pull.repo.clone())
             .collect();
         if !ours.is_empty() {
-            self.start_setup_of(project, slug, Some(ours));
+            self.engine.start_setup_of(project, slug, Some(ours));
         }
         if !drops.is_empty() {
             self.check_remove_repos(project.to_owned(), slug.to_owned(), drops, false);
@@ -332,7 +332,7 @@ impl Gerdr {
             ),
             false => {
                 self.show_success(text);
-                self.start_setup(&project, &slug);
+                self.engine.start_setup(&project, &slug);
             }
         }
         self.refresh_feature_graphs(&project, &slug, true);

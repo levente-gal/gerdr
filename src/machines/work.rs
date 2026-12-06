@@ -1170,29 +1170,10 @@ impl Gerdr {
         }
     }
 
-    /// This machine's folders and the ones of machine `id`, for `feature`.
+    /// This machine's folders and the ones of machine `id`, for `feature`
+    /// and the shown project.
     pub(crate) fn machine_paths(&self, id: &str, feature: Option<&Feature>) -> Option<Paths> {
-        let work = self.engine.machines.work_of(id)?;
-        let name = self.engine.machines.machine_name(id);
-        let here = Side {
-            home: crate::home_dir()?.to_string_lossy().into_owned(),
-            data: crate::projects::data_dir().to_string_lossy().into_owned(),
-        };
-        let mut folders = std::collections::BTreeMap::new();
-        let projects = (feature.iter())
-            .flat_map(|f| {
-                std::iter::once(f.project.as_str())
-                    .chain(f.links.iter().map(|l| l.project.as_str()))
-            })
-            .chain(self.project.as_deref());
-        for project in projects {
-            if let Some(project) = self.engine.projects.project(project)
-                && let Some(mine) = project.workflow.machine_folders.get(&name)
-            {
-                folders.extend(mine.iter().map(|(f, t)| (f.clone(), t.clone())));
-            }
-        }
-        Some(Paths::new(&here, &work.side(), &folders, feature))
+        self.engine.machine_paths(id, feature, self.project.as_deref())
     }
 
     /// The feature whose stage agent or check runs in `pane`.
@@ -2083,6 +2064,37 @@ fn next_place(mut machines: Vec<(String, String)>, now: &str) -> Option<String> 
 }
 
 impl crate::flow::engine::Engine {
+    /// This machine's folders and the ones of machine `id`, for `feature`
+    /// and project `also`.
+    pub(crate) fn machine_paths(
+        &self,
+        id: &str,
+        feature: Option<&Feature>,
+        also: Option<&str>,
+    ) -> Option<Paths> {
+        let work = self.machines.work_of(id)?;
+        let name = self.machines.machine_name(id);
+        let here = Side {
+            home: crate::home_dir()?.to_string_lossy().into_owned(),
+            data: crate::projects::data_dir().to_string_lossy().into_owned(),
+        };
+        let mut folders = std::collections::BTreeMap::new();
+        let projects = (feature.iter())
+            .flat_map(|f| {
+                std::iter::once(f.project.as_str())
+                    .chain(f.links.iter().map(|l| l.project.as_str()))
+            })
+            .chain(also);
+        for project in projects {
+            if let Some(project) = self.projects.project(project)
+                && let Some(mine) = project.workflow.machine_folders.get(&name)
+            {
+                folders.extend(mine.iter().map(|(f, t)| (f.clone(), t.clone())));
+            }
+        }
+        Some(Paths::new(&here, &work.side(), &folders, feature))
+    }
+
     /// Where `stage`'s next agent of `feature` is to run, by its pick or else
     /// the project's file.
     pub(crate) fn placed(&self, feature: &Feature, stage: Stage) -> Placed {
