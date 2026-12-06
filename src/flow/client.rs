@@ -38,13 +38,21 @@ struct Conn {
 }
 
 impl Conn {
-    fn open() -> std::io::Result<(Self, u64, u32)> {
+    /// Connect, and say whether the daemon is this gerdr's own (`Ok`), or
+    /// why not: another protocol, another build.
+    fn open() -> std::io::Result<(Self, Result<(), String>)> {
         let path = super::socket().ok_or_else(|| std::io::Error::other("no runtime folder"))?;
         let write = UnixStream::connect(path)?;
         let read = BufReader::new(write.try_clone()?);
         let mut conn = Self { read, write };
         match conn.call(&Request::Hello { protocol: PROTOCOL }, PUT_TIME)? {
-            Reply::Hello { protocol, boot } => Ok((conn, boot, protocol)),
+            Reply::Hello { protocol, .. } if protocol != PROTOCOL => {
+                Ok((conn, Err(format!("the daemon speaks protocol {protocol}"))))
+            }
+            Reply::Hello { build, .. } if build != super::build() => {
+                Ok((conn, Err(format!("the daemon is another build ({build})"))))
+            }
+            Reply::Hello { .. } => Ok((conn, Ok(()))),
             other => Err(std::io::Error::other(format!("hello answered {other:?}"))),
         }
     }
@@ -87,19 +95,19 @@ pub struct Client {
 }
 
 impl Client {
-    /// Connect, starting a daemon when none runs or one speaks another
-    /// protocol.
+    /// Connect, starting a daemon when none runs or the one running isn't
+    /// this gerdr's own (`Conn::open`).
     fn start(&mut self) -> Result<(), String> {
         if self.conn.is_some() {
             return Ok(());
         }
         match Conn::open() {
-            Ok((conn, _, PROTOCOL)) => {
+            Ok((conn, Ok(()))) => {
                 self.conn = Some(conn);
                 return Ok(());
             }
-            Ok((mut old, _, protocol)) => {
-                tracing::info!("flow: the daemon speaks protocol {protocol}, starting ours");
+            Ok((mut old, Err(why))) => {
+                tracing::info!("flow: {why}, starting ours");
                 let _ = old.call(&Request::Quit, PUT_TIME);
             }
             Err(err) => tracing::info!("flow: no daemon ({err}), starting one"),
@@ -107,27 +115,27 @@ impl Client {
         spawn()?;
         let until = Instant::now() + START_TIME;
         loop {
-            match Conn::open() {
-                Ok((conn, _, PROTOCOL)) => {
+            let why = match Conn::open() {
+                Ok((conn, Ok(()))) => {
                     self.conn = Some(conn);
                     return Ok(());
                 }
-                Ok((_, _, protocol)) => {
-                    return Err(format!("the daemon speaks protocol {protocol}"));
-                }
-                Err(err) if Instant::now() >= until => return Err(err.to_string()),
-                Err(_) => std::thread::sleep(Duration::from_millis(50)),
+                // The old one may not have gone yet.
+                Ok((_, Err(why))) => why,
+                Err(err) => err.to_string(),
+            };
+            if Instant::now() >= until {
+                return Err(why);
             }
+            std::thread::sleep(Duration::from_millis(50));
         }
     }
 
     fn call(&mut self, request: &Request, time: Duration) -> Result<Reply, String> {
         if self.conn.is_none() {
             // Not started again here: a save waits for no new daemon.
-            let (conn, _, protocol) = Conn::open().map_err(|e| e.to_string())?;
-            if protocol != PROTOCOL {
-                return Err(format!("the daemon speaks protocol {protocol}"));
-            }
+            let (conn, ours) = Conn::open().map_err(|e| e.to_string())?;
+            ours?;
             self.conn = Some(conn);
         }
         let conn = self.conn.as_mut().ok_or("no connection")?;
@@ -197,7 +205,8 @@ fn subscribe(
     round: u64,
     tx: channel::Sender<Push>,
 ) -> Result<UnixStream, String> {
-    let (mut conn, _, _) = Conn::open().map_err(|e| e.to_string())?;
+    let (mut conn, ours) = Conn::open().map_err(|e| e.to_string())?;
+    ours?;
     match conn.call(&Request::Subscribe { projects }, PUT_TIME) {
         Ok(Reply::Subscribed) => {}
         Ok(other) => return Err(format!("subscribe answered {other:?}")),

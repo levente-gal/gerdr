@@ -9,8 +9,10 @@
 //! Every change goes to every desktop showing that project (`Changed`).
 //!
 //! The wire is JSON, a message a line. Every connection starts with
-//! `Hello`: a desktop of another `PROTOCOL` tells the daemon to `Quit` and
-//! starts its own. See ADR 0013.
+//! `Hello`: a desktop of another `PROTOCOL`, or of another build (`build`),
+//! tells the daemon to `Quit` and starts its own. A daemon outlives the
+//! desktop that started it, and an old build would drop the fields it
+//! doesn't know from every record it saves. See ADR 0013.
 
 pub mod client;
 
@@ -80,6 +82,9 @@ pub enum Reply {
     Hello {
         protocol: u32,
         boot: u64,
+        /// The daemon's `build`: none from one older than this field.
+        #[serde(default)]
+        build: String,
     },
     Loaded {
         features: Vec<Held>,
@@ -106,6 +111,24 @@ pub enum Reply {
     Error {
         why: String,
     },
+}
+
+/// This process's binary, told apart from another build of it: its size
+/// and when it was written. The binary as it was started, even once
+/// replaced on disk.
+pub fn build() -> String {
+    std::fs::metadata("/proc/self/exe").map_or_else(
+        |err| {
+            tracing::warn!("flow: /proc/self/exe: {err}");
+            String::new()
+        },
+        |meta| {
+            let written = (meta.modified().ok())
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .map_or(0, |d| d.as_nanos());
+            format!("{}-{written}", meta.len())
+        },
+    )
 }
 
 /// The daemon's socket.
@@ -372,6 +395,7 @@ fn connection(id: u64, stream: UnixStream, state: &Mutex<State>, path: &Path) {
                         Reply::Hello {
                             protocol: PROTOCOL,
                             boot: state.boot,
+                            build: build(),
                         }
                     }
                     Request::Load { project } => match state.load(&project) {
@@ -509,6 +533,12 @@ mod tests {
         };
         assert_eq!(features[0].feature, f);
         assert_eq!((problems.len(), moved), (1, 2));
+        // A daemon older than `build` is told apart from this one.
+        let old = r#"{"hello":{"protocol":1,"boot":3}}"#;
+        let Reply::Hello { build, .. } = serde_json::from_str(old).unwrap() else {
+            panic!();
+        };
+        assert!(build.is_empty() && build != super::build());
         let put = Request::Put {
             feature: Box::new(f),
             base: Some(Version { boot: 1, n: 2 }),
