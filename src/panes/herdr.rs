@@ -654,7 +654,7 @@ impl Herdr {
         env
     }
 
-    fn connect(socket: &Path) -> Result<Self, String> {
+    pub(crate) fn connect(socket: &Path) -> Result<Self, String> {
         let mut herdr = Self::on_socket(socket.to_path_buf());
         herdr.call("ping", json!({}))?;
         Ok(herdr)

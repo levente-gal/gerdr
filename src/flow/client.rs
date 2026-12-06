@@ -10,7 +10,7 @@ use std::{
 
 use smithay::reexports::calloop::channel;
 
-use super::{Held, PROTOCOL, Reply, Request, Version};
+use super::{Act, Display, Held, PROTOCOL, Reply, Request, Version};
 use crate::{Gerdr, feature::Feature, ui::menu::MenuAction, ui::toast::Level};
 
 /// How long a save waits for the daemon before saying it isn't running.
@@ -18,6 +18,9 @@ const PUT_TIME: Duration = Duration::from_millis(500);
 
 /// How long reading a project waits: the daemon reads it from disk.
 const LOAD_TIME: Duration = Duration::from_secs(30);
+
+/// How long a command waits: it may open a pane.
+const COMMAND_TIME: Duration = Duration::from_secs(5);
 
 /// How long a daemon just started has to listen.
 const START_TIME: Duration = Duration::from_secs(5);
@@ -40,12 +43,16 @@ struct Conn {
 impl Conn {
     /// Connect, and say whether the daemon is this gerdr's own (`Ok`), or
     /// why not: another protocol, another build.
-    fn open() -> std::io::Result<(Self, Result<(), String>)> {
+    fn open(display: Option<&Display>) -> std::io::Result<(Self, Result<(), String>)> {
         let path = super::socket().ok_or_else(|| std::io::Error::other("no runtime folder"))?;
         let write = UnixStream::connect(path)?;
         let read = BufReader::new(write.try_clone()?);
         let mut conn = Self { read, write };
-        match conn.call(&Request::Hello { protocol: PROTOCOL }, PUT_TIME)? {
+        let hello = Request::Hello {
+            protocol: PROTOCOL,
+            display: display.cloned(),
+        };
+        match conn.call(&hello, PUT_TIME)? {
             Reply::Hello { protocol, .. } if protocol != PROTOCOL => {
                 Ok((conn, Err(format!("the daemon speaks protocol {protocol}"))))
             }
@@ -73,6 +80,13 @@ impl Conn {
 /// What the subscription's thread passes to the loop.
 pub enum Push {
     Changed(Box<Held>),
+    /// What the flow did on its own.
+    News {
+        project: String,
+        slug: String,
+        text: String,
+        level: super::Level,
+    },
     /// The daemon went away from subscription `.0`.
     Lost(u64),
 }
@@ -92,6 +106,8 @@ pub struct Client {
     unsaved: BTreeSet<(String, String)>,
     /// The toast for a daemon not running was shown, and nothing was saved since.
     told: bool,
+    /// This desktop's display, told the daemon with each hello.
+    display: Option<Display>,
 }
 
 impl Client {
@@ -101,7 +117,7 @@ impl Client {
         if self.conn.is_some() {
             return Ok(());
         }
-        match Conn::open() {
+        match Conn::open(self.display.as_ref()) {
             Ok((conn, Ok(()))) => {
                 self.conn = Some(conn);
                 return Ok(());
@@ -115,7 +131,7 @@ impl Client {
         spawn()?;
         let until = Instant::now() + START_TIME;
         loop {
-            let why = match Conn::open() {
+            let why = match Conn::open(self.display.as_ref()) {
                 Ok((conn, Ok(()))) => {
                     self.conn = Some(conn);
                     return Ok(());
@@ -134,7 +150,7 @@ impl Client {
     fn call(&mut self, request: &Request, time: Duration) -> Result<Reply, String> {
         if self.conn.is_none() {
             // Not started again here: a save waits for no new daemon.
-            let (conn, ours) = Conn::open().map_err(|e| e.to_string())?;
+            let (conn, ours) = Conn::open(self.display.as_ref()).map_err(|e| e.to_string())?;
             ours?;
             self.conn = Some(conn);
         }
@@ -152,6 +168,15 @@ impl Client {
             let _ = sub.shutdown(std::net::Shutdown::Both);
         }
         self.sub_gen += 1;
+    }
+}
+
+fn toast_level(level: super::Level) -> Level {
+    match level {
+        super::Level::Success => Level::Success,
+        super::Level::Notice => Level::Info,
+        super::Level::Warning => Level::Warning,
+        super::Level::Error => Level::Error,
     }
 }
 
@@ -205,7 +230,7 @@ fn subscribe(
     round: u64,
     tx: channel::Sender<Push>,
 ) -> Result<UnixStream, String> {
-    let (mut conn, ours) = Conn::open().map_err(|e| e.to_string())?;
+    let (mut conn, ours) = Conn::open(None).map_err(|e| e.to_string())?;
     ours?;
     match conn.call(&Request::Subscribe { projects }, PUT_TIME) {
         Ok(Reply::Subscribed) => {}
@@ -230,6 +255,22 @@ fn subscribe(
                                 return;
                             }
                         }
+                        Ok(Reply::News {
+                            project,
+                            slug,
+                            text,
+                            level,
+                        }) => {
+                            let news = Push::News {
+                                project,
+                                slug,
+                                text,
+                                level,
+                            };
+                            if tx.send(news).is_err() {
+                                return;
+                            }
+                        }
                         Ok(_) => {}
                         Err(err) => tracing::warn!("flow: a change unread: {err}"),
                     },
@@ -245,6 +286,11 @@ impl Gerdr {
     /// Connect to the flow daemon, starting it when none runs. Failing, the
     /// user is told, with a way to try again.
     pub(crate) fn flow_start(&mut self) -> bool {
+        self.flow.display = Some(Display {
+            wayland: self.socket_name.to_string_lossy().into_owned(),
+            x: (self.x11.display()).map(|d| d.to_string_lossy().into_owned()),
+            dark: self.settings.theme() == crate::Theme::Dark,
+        });
         match self.flow.start() {
             Ok(()) => true,
             Err(err) => {
@@ -323,6 +369,49 @@ impl Gerdr {
             }
             Push::Lost(_) => {}
             Push::Changed(held) => self.flow_take(*held, None),
+            Push::News {
+                project,
+                slug,
+                text,
+                level,
+            } => self.flow_news(&project, &slug, text, level),
+        }
+    }
+
+    /// What the flow did on its own to feature `slug` of `project`.
+    fn flow_news(&mut self, project: &str, slug: &str, text: String, level: super::Level) {
+        self.notify_feature(project, slug, None, &text);
+        self.toast_with(text, toast_level(level), None);
+    }
+
+    /// Have the flow do `act` to feature `slug` of `project`: the pane of
+    /// the agent it started or showed, if any. Refused, or the daemon
+    /// not answering, the user is told why, and `None`.
+    pub(crate) fn flow_command(&mut self, project: &str, slug: &str, act: Act) -> Option<String> {
+        let request = Request::Command {
+            project: project.to_owned(),
+            slug: slug.to_owned(),
+            act,
+        };
+        match self.flow.call(&request, COMMAND_TIME) {
+            Ok(Reply::Done { pane }) => pane,
+            Ok(Reply::Refused { why, level }) => {
+                self.toast_with(why, toast_level(level), None);
+                None
+            }
+            Ok(Reply::Error { why }) => {
+                self.show_error(why);
+                None
+            }
+            Ok(other) => {
+                self.show_error(format!("the flow daemon answered {other:?}"));
+                None
+            }
+            Err(err) => {
+                tracing::warn!("flow: {project}/{slug}: {err}");
+                self.flow_down();
+                None
+            }
         }
     }
 

@@ -15,6 +15,7 @@
 //! doesn't know from every record it saves. See ADR 0013.
 
 pub mod client;
+pub mod engine;
 
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -27,7 +28,7 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 
-use crate::feature::{Feature, store};
+use crate::feature::{Feature, Stage, store};
 
 /// What a desktop and the daemon must both speak; a daemon of another is
 /// told to quit.
@@ -58,6 +59,10 @@ pub struct Held {
 pub enum Request {
     Hello {
         protocol: u32,
+        /// What a pane the daemon makes needs of this desktop's display
+        /// (`Herdr::pane_env`): the last one told is used.
+        #[serde(default)]
+        display: Option<Display>,
     },
     /// Read project `project`'s features from disk again, and answer them.
     Load {
@@ -72,7 +77,43 @@ pub enum Request {
         feature: Box<Feature>,
         base: Option<Version>,
     },
+    /// Have the flow do `act` to feature `slug` of `project`.
+    Command {
+        project: String,
+        slug: String,
+        act: Act,
+    },
     Quit,
+}
+
+/// A desktop's display, as a pane the daemon makes takes it.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Display {
+    pub wayland: String,
+    pub x: Option<String>,
+    pub dark: bool,
+}
+
+/// What a desktop asks the flow to do to a feature (ADR 0014).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Act {
+    /// Start `stage`'s agent: a new one (`fresh`), or the last one's chat.
+    Start { stage: Stage, fresh: bool },
+    /// Go back to `stage`'s last agent's chat, in a new tab.
+    Resume { stage: Stage },
+    /// Send the prompt `stage`'s agent waits for.
+    Send { stage: Stage },
+}
+
+/// How a piece of news is shown.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Level {
+    Success,
+    Notice,
+    Warning,
+    Error,
 }
 
 /// What the daemon answers, or sends unasked (`Changed`).
@@ -107,6 +148,22 @@ pub enum Reply {
     },
     Changed {
         held: Box<Held>,
+    },
+    /// The command was done: `pane` is the agent's it started or showed.
+    Done {
+        pane: Option<String>,
+    },
+    /// The command wasn't done, for this reason.
+    Refused {
+        why: String,
+        level: Level,
+    },
+    /// What the flow did on its own, for the desktops showing `project`.
+    News {
+        project: String,
+        slug: String,
+        text: String,
+        level: Level,
     },
     Error {
         why: String,
@@ -174,6 +231,16 @@ impl State {
             held: BTreeMap::new(),
             subscribers: Vec::new(),
         }
+    }
+
+    /// Feature `slug` of `project`, as held.
+    pub fn feature(&self, project: &str, slug: &str) -> Option<&Feature> {
+        Some(&self.held.get(project)?.get(slug)?.0.feature)
+    }
+
+    /// The version feature `slug` of `project` is held at.
+    pub fn feature_version(&self, project: &str, slug: &str) -> Option<Version> {
+        Some(self.held.get(project)?.get(slug)?.0.version)
     }
 
     fn next(&mut self) -> Version {
@@ -352,7 +419,21 @@ fn serve(path: &Path) -> std::io::Result<()> {
         .map_or(0, |d| d.as_nanos() as u64)
         ^ u64::from(std::process::id());
     tracing::info!("flow: daemon {boot} on {}", path.display());
-    let state = Arc::new(Mutex::new(State::new(None, boot)));
+    let state = State::new(None, boot);
+    let engine = engine::Engine::new(state, Box::new(engine::Sessions::default()));
+    let state = Arc::new(Mutex::new(engine));
+    let polled = state.clone();
+    std::thread::Builder::new()
+        .name("flow poll".into())
+        .spawn(move || {
+            loop {
+                std::thread::sleep(engine::POLL);
+                match polled.lock() {
+                    Ok(mut engine) => engine.poll(),
+                    Err(_) => break,
+                }
+            }
+        })?;
     for (id, stream) in (1u64..).zip(listener.incoming()) {
         match stream {
             Ok(stream) => {
@@ -368,7 +449,7 @@ fn serve(path: &Path) -> std::io::Result<()> {
 }
 
 /// Answer connection `id`'s requests until it ends.
-fn connection(id: u64, stream: UnixStream, state: &Mutex<State>, path: &Path) {
+fn connection(id: u64, stream: UnixStream, state: &Mutex<engine::Engine>, path: &Path) {
     let Ok(read) = stream.try_clone() else {
         return;
     };
@@ -386,15 +467,20 @@ fn connection(id: u64, stream: UnixStream, state: &Mutex<State>, path: &Path) {
                 std::process::exit(0);
             }
             Ok(request) => {
-                let Ok(mut state) = state.lock() else { break };
+                let Ok(mut engine) = state.lock() else { break };
+                let engine = &mut *engine;
+                let state = &mut engine.state;
                 match request {
-                    Request::Hello { protocol } => {
+                    Request::Hello { protocol, display } => {
                         if protocol != PROTOCOL {
                             tracing::info!("flow: a desktop speaks protocol {protocol}");
                         }
+                        if let Some(display) = display {
+                            engine.display(display);
+                        }
                         Reply::Hello {
                             protocol: PROTOCOL,
-                            boot: state.boot,
+                            boot: engine.state.boot,
                             build: build(),
                         }
                     }
@@ -408,6 +494,7 @@ fn connection(id: u64, stream: UnixStream, state: &Mutex<State>, path: &Path) {
                     },
                     Request::Subscribe { projects } => state.subscribe(id, &out, projects),
                     Request::Put { feature, base } => state.put(*feature, base),
+                    Request::Command { project, slug, act } => engine.command(&project, &slug, act),
                     Request::Quit => unreachable!(),
                 }
             }
@@ -416,8 +503,8 @@ fn connection(id: u64, stream: UnixStream, state: &Mutex<State>, path: &Path) {
             break;
         }
     }
-    if let Ok(mut state) = state.lock() {
-        state.subscribers.retain(|s| s.id != id);
+    if let Ok(mut engine) = state.lock() {
+        engine.state.subscribers.retain(|s| s.id != id);
     }
 }
 
@@ -539,6 +626,28 @@ mod tests {
             panic!();
         };
         assert!(build.is_empty() && build != super::build());
+        // A desktop older than `display` still says hello.
+        let old = r#"{"hello":{"protocol":1}}"#;
+        let Request::Hello { display, .. } = serde_json::from_str(old).unwrap() else {
+            panic!();
+        };
+        assert_eq!(display, None);
+        let command = Request::Command {
+            project: "p".into(),
+            slug: "a".into(),
+            act: Act::Start {
+                stage: Stage::Plan,
+                fresh: true,
+            },
+        };
+        let line = serde_json::to_string(&command).unwrap();
+        assert!(matches!(
+            serde_json::from_str::<Request>(&line).unwrap(),
+            Request::Command {
+                act: Act::Start { fresh: true, .. },
+                ..
+            }
+        ));
         let put = Request::Put {
             feature: Box::new(f),
             base: Some(Version { boot: 1, n: 2 }),

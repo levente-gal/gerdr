@@ -1,0 +1,428 @@
+//! The flow as the daemon runs it (ADR 0014): one engine for every project
+//! in the project list, whether or not a desktop shows it. It holds the
+//! records (`State`), makes the agents' panes in each project's herdr
+//! session, and watches them there.
+//!
+//! herdr is behind `Herdr`, so the flow is tested without a server.
+
+use std::{
+    collections::{BTreeMap, BTreeSet, HashMap},
+    path::{Path, PathBuf},
+    time::{Duration, Instant},
+};
+
+use super::{Act, Display, Level, Reply, State};
+use crate::{Theme, panes::herdr::AgentStatus};
+
+/// What a session's poll found.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Seen {
+    /// Every pane there.
+    pub panes: BTreeSet<String>,
+    /// What herdr says each pane's agent does, by pane.
+    pub agents: BTreeMap<String, AgentStatus>,
+}
+
+/// Where a new pane goes: the workspace on feature folder `dir` of herdr
+/// session `session`, made and labelled `title` if there is none.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Place<'a> {
+    pub session: &'a str,
+    pub dir: &'a Path,
+    pub title: &'a str,
+}
+
+/// The engine's herdr: the project sessions' servers.
+pub trait Herdr: Send {
+    /// A new tab of `at`, its shell in `cwd` running `command`, with
+    /// `display`'s environment: its pane. Starts the session if it isn't
+    /// running.
+    fn open(
+        &mut self,
+        at: &Place,
+        cwd: &Path,
+        command: &str,
+        display: &Display,
+    ) -> Result<String, String>;
+    /// What runs in `session` now; `None` if it isn't running.
+    fn seen(&mut self, session: &str) -> Result<Option<Seen>, String>;
+    /// Close `pane` of `session`.
+    fn close(&mut self, session: &str, pane: &str) -> Result<(), String>;
+}
+
+/// How often the engine asks the sessions what runs.
+pub const POLL: Duration = Duration::from_secs(1);
+
+/// How often the project list is read again.
+const PROJECTS_AGAIN: Duration = Duration::from_secs(10);
+
+/// The flow of every project.
+pub struct Engine {
+    pub state: State,
+    herdr: Box<dyn Herdr>,
+    /// The last desktop's display, for the panes made.
+    display: Option<Display>,
+    /// The session of each project, as the project list says.
+    sessions: BTreeMap<String, String>,
+    sessions_read: Option<Instant>,
+    /// What each running session was last seen to hold, by session.
+    seen: BTreeMap<String, Seen>,
+}
+
+impl Engine {
+    pub fn new(state: State, herdr: Box<dyn Herdr>) -> Self {
+        Self {
+            state,
+            herdr,
+            display: None,
+            sessions: BTreeMap::new(),
+            sessions_read: None,
+            seen: BTreeMap::new(),
+        }
+    }
+
+    /// A desktop said hello with its display.
+    pub fn display(&mut self, display: Display) {
+        self.display = Some(display);
+    }
+
+    /// Set the project sessions, as the tests know them.
+    #[cfg(test)]
+    pub fn set_sessions(&mut self, sessions: BTreeMap<String, String>) {
+        self.sessions = sessions;
+        self.sessions_read = Some(Instant::now());
+    }
+
+    /// Project `project`'s herdr session, the project list read again now
+    /// and then.
+    fn session(&mut self, project: &str) -> Option<String> {
+        let due = (self.sessions_read).is_none_or(|t| t.elapsed() >= PROJECTS_AGAIN);
+        if due && cfg!(not(test)) {
+            let (store, _) = crate::projects::Store::load();
+            self.sessions = (store.projects.iter())
+                .map(|p| (p.id.clone(), p.session.clone()))
+                .collect();
+            self.sessions_read = Some(Instant::now());
+        }
+        self.sessions.get(project).cloned()
+    }
+
+    /// Do `act` to feature `slug` of `project`.
+    pub fn command(&mut self, project: &str, slug: &str, act: Act) -> Reply {
+        let held = self.state.held.get(project).and_then(|p| p.get(slug));
+        if held.is_none()
+            && let Err(why) = self.state.load(project)
+        {
+            return refused(why, Level::Error);
+        }
+        if self.state.feature(project, slug).is_none() {
+            return refused(format!("No feature {slug} in {project}"), Level::Warning);
+        }
+        match act {
+            Act::Start { .. } | Act::Resume { .. } | Act::Send { .. } => refused(
+                "This isn't run by the flow daemon yet".into(),
+                Level::Warning,
+            ),
+        }
+    }
+
+    /// Ask every session that has a feature's agent in it what runs there.
+    pub fn poll(&mut self) {
+        let projects: Vec<String> = (self.state.held.iter())
+            .filter(|(_, features)| {
+                (features.values()).any(|(h, _)| h.feature.runs.values().any(|r| r.pane.is_some()))
+            })
+            .map(|(project, _)| project.clone())
+            .collect();
+        let sessions: BTreeSet<String> =
+            (projects.iter()).filter_map(|p| self.session(p)).collect();
+        self.seen.retain(|s, _| sessions.contains(s));
+        for session in sessions {
+            match self.herdr.seen(&session) {
+                Ok(Some(seen)) => {
+                    self.seen.insert(session, seen);
+                }
+                Ok(None) => {
+                    self.seen.remove(&session);
+                }
+                // Not known now: it stays as last seen.
+                Err(err) => tracing::debug!("flow: polling {session}: {err}"),
+            }
+        }
+    }
+
+    /// What herdr says of `pane` of project `project`'s session: its
+    /// agent's status, if known, and whether the pane is there.
+    pub fn pane_state(&self, project: &str, pane: &str) -> (Option<AgentStatus>, bool) {
+        let Some(seen) = (self.sessions.get(project)).and_then(|s| self.seen.get(s)) else {
+            return (None, false);
+        };
+        let status = seen.agents.get(pane).copied();
+        (status, status.is_some() || seen.panes.contains(pane))
+    }
+
+    /// Open a tab of feature `slug`'s workspace running `command`: its pane.
+    pub fn open_feature_tab(
+        &mut self,
+        project: &str,
+        slug: &str,
+        cwd: &Path,
+        command: &str,
+    ) -> Result<String, String> {
+        let feature = (self.state.feature(project, slug)).ok_or("the feature is gone")?;
+        let (dir, title) = (feature.dir.clone(), feature.title.clone());
+        let session = self.session(project).ok_or("its project is gone")?;
+        let display = self
+            .display
+            .clone()
+            .ok_or("no gerdr told its display yet")?;
+        let at = Place {
+            session: &session,
+            dir: &dir,
+            title: &title,
+        };
+        self.herdr.open(&at, cwd, command, &display)
+    }
+}
+
+fn refused(why: String, level: Level) -> Reply {
+    Reply::Refused { why, level }
+}
+
+/// The project sessions' herdr servers, connected as needed.
+#[derive(Default)]
+pub struct Sessions {
+    open: HashMap<String, crate::panes::herdr::Herdr>,
+}
+
+impl Sessions {
+    /// The server of `session`: one already connected, else one there.
+    fn connected(&mut self, session: &str) -> Option<&mut crate::panes::herdr::Herdr> {
+        if !self.open.contains_key(session) {
+            let socket = crate::panes::herdr::socket_path(session);
+            let herdr = crate::panes::herdr::Herdr::connect(&socket).ok()?;
+            self.open.insert(session.to_owned(), herdr);
+        }
+        self.open.get_mut(session)
+    }
+}
+
+impl Herdr for Sessions {
+    fn open(
+        &mut self,
+        at: &Place,
+        cwd: &Path,
+        command: &str,
+        display: &Display,
+    ) -> Result<String, String> {
+        let theme = if display.dark {
+            Theme::Dark
+        } else {
+            Theme::Light
+        };
+        let wayland = std::ffi::OsString::from(&display.wayland);
+        let x = display.x.as_ref().map(std::ffi::OsString::from);
+        if self.connected(at.session).is_none() {
+            let (herdr, _) = crate::panes::herdr::Herdr::connect_or_start(
+                at.session,
+                &wayland,
+                x.as_deref(),
+                theme,
+            )?;
+            self.open.insert(at.session.to_owned(), herdr);
+        }
+        let herdr = (self.open.get_mut(at.session)).ok_or("herdr went away")?;
+        let env = herdr.pane_env(&wayland, x.as_deref(), theme);
+        let workspaces = herdr.workspace_list()?;
+        let found = (workspaces.iter()).find(|w| w.dir().as_deref() == Some(at.dir));
+        let pane = match found {
+            Some(w) => herdr.tab_create(&w.workspace_id, cwd, &env),
+            None => herdr.workspace_create(at.dir, at.title, false, &env),
+        };
+        let pane = match pane {
+            Ok(pane) => pane,
+            Err(err) => {
+                // A server gone stale is connected anew next time.
+                self.open.remove(at.session);
+                return Err(err);
+            }
+        };
+        let socket = herdr.socket().to_path_buf();
+        let run = Some((cwd.to_path_buf(), Some(command.to_owned())));
+        let opened_in = pane.cwd.clone().unwrap_or_else(|| cwd.to_path_buf());
+        let prep = crate::panes::prepare::Prep::new_pane(
+            pane.pane_id.clone(),
+            opened_in,
+            at.dir.to_path_buf(),
+            Default::default(),
+            run,
+        );
+        crate::panes::prepare::spawn_prepare(socket, vec![prep]);
+        Ok(pane.pane_id)
+    }
+
+    fn seen(&mut self, session: &str) -> Result<Option<Seen>, String> {
+        let Some(herdr) = self.connected(session) else {
+            return Ok(None);
+        };
+        let polled = (|| {
+            let mut seen = Seen::default();
+            for agent in herdr.agent_list()? {
+                seen.agents.insert(agent.pane_id, agent.agent_status);
+            }
+            for w in herdr.workspace_list()? {
+                for pane in herdr.pane_list(&w.workspace_id)? {
+                    seen.panes.insert(pane.pane_id);
+                }
+            }
+            Ok(seen)
+        })();
+        if polled.is_err() {
+            self.open.remove(session);
+        }
+        polled.map(Some)
+    }
+
+    fn close(&mut self, session: &str, pane: &str) -> Result<(), String> {
+        let herdr = self.connected(session).ok_or("herdr isn't running")?;
+        herdr.pane_close(pane)
+    }
+}
+
+/// A herdr in memory, for the tests: what was opened, closed and seen.
+#[cfg(test)]
+#[derive(Default)]
+pub struct Fake {
+    pub opened: std::sync::Arc<std::sync::Mutex<Vec<(String, PathBuf, String)>>>,
+    pub sessions: std::sync::Arc<std::sync::Mutex<BTreeMap<String, Seen>>>,
+}
+
+#[cfg(test)]
+impl Herdr for Fake {
+    fn open(
+        &mut self,
+        at: &Place,
+        cwd: &Path,
+        command: &str,
+        _: &Display,
+    ) -> Result<String, String> {
+        let mut opened = self.opened.lock().unwrap();
+        let pane = format!("p{}", opened.len() + 1);
+        opened.push((at.session.to_owned(), cwd.to_path_buf(), command.to_owned()));
+        let mut sessions = self.sessions.lock().unwrap();
+        (sessions.entry(at.session.to_owned()).or_default())
+            .panes
+            .insert(pane.clone());
+        Ok(pane)
+    }
+
+    fn seen(&mut self, session: &str) -> Result<Option<Seen>, String> {
+        Ok(self.sessions.lock().unwrap().get(session).cloned())
+    }
+
+    fn close(&mut self, session: &str, pane: &str) -> Result<(), String> {
+        let mut sessions = self.sessions.lock().unwrap();
+        let seen = sessions.get_mut(session).ok_or("not running")?;
+        seen.panes.remove(pane);
+        seen.agents.remove(pane);
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::feature::{Feature, Stage, agents::StageRun};
+
+    fn engine(root: &Path) -> (Engine, Fake) {
+        let fake = Fake::default();
+        let herdr = Fake {
+            opened: fake.opened.clone(),
+            sessions: fake.sessions.clone(),
+        };
+        let mut engine = Engine::new(State::new(Some(root.to_owned()), 1), Box::new(herdr));
+        engine.set_sessions([("p".into(), "gerdr-p".into())].into());
+        (engine, fake)
+    }
+
+    fn root(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("gerdr-engine-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        dir
+    }
+
+    #[test]
+    fn the_poll_asks_only_sessions_with_an_agent_and_tells_its_panes() {
+        let root = root("poll");
+        let (mut engine, fake) = engine(&root);
+        let mut f = Feature {
+            project: "p".into(),
+            slug: "a".into(),
+            ..Default::default()
+        };
+        engine.state.put(f.clone(), None);
+        engine.poll();
+        assert_eq!(engine.pane_state("p", "p1"), (None, false));
+        let seen = Seen {
+            panes: ["p1".into()].into(),
+            agents: [("p1".into(), AgentStatus::Working)].into(),
+        };
+        fake.sessions.lock().unwrap().insert("gerdr-p".into(), seen);
+        engine.poll();
+        // No run has a pane: the session isn't asked.
+        assert_eq!(engine.pane_state("p", "p1"), (None, false));
+        f.runs.insert(
+            Stage::Plan,
+            StageRun {
+                pane: Some("p1".into()),
+                ..Default::default()
+            },
+        );
+        let base = engine.state.feature_version("p", "a");
+        engine.state.put(f, base);
+        engine.poll();
+        assert_eq!(
+            engine.pane_state("p", "p1"),
+            (Some(AgentStatus::Working), true)
+        );
+        assert_eq!(engine.pane_state("p", "p2"), (None, false));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_feature_tab_opens_in_the_projects_session_once_a_display_is_known() {
+        let root = root("open");
+        let (mut engine, fake) = engine(&root);
+        let f = Feature {
+            project: "p".into(),
+            slug: "a".into(),
+            dir: root.join("a"),
+            ..Default::default()
+        };
+        engine.state.put(f, None);
+        let dir = root.join("a");
+        let none = engine.open_feature_tab("p", "a", &dir, "claude");
+        assert!(none.is_err(), "{none:?}");
+        engine.display(Display::default());
+        let pane = engine.open_feature_tab("p", "a", &dir, "claude").unwrap();
+        assert_eq!(pane, "p1");
+        let opened = fake.opened.lock().unwrap().clone();
+        assert_eq!(opened, [("gerdr-p".into(), dir, "claude".into())]);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_command_on_a_feature_not_there_is_refused() {
+        let root = root("refused");
+        let (mut engine, _) = engine(&root);
+        let act = Act::Start {
+            stage: Stage::Plan,
+            fresh: false,
+        };
+        let Reply::Refused { why, .. } = engine.command("p", "nope", act) else {
+            panic!();
+        };
+        assert!(why.contains("nope"), "{why}");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+}

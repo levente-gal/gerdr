@@ -25,7 +25,7 @@ A separate process, the flow daemon (`gerdr --flow`), is the one writer of featu
 
 ## Consequences
 
-- The flow itself (the agent watch, stage starts, fix rounds, Ship) still runs in gerdr: two gerdrs showing one feature both drive it. Moving the flow into the daemon is the next step.
+- The flow itself (the agent watch, stage starts, fix rounds, Ship) still ran in gerdr: two gerdrs showing one feature both drove it. ADR 0014 moves it into the daemon.
 - Features starting (`starting`) are only in the gerdr that starts them.
 - The phone view still reads the records from disk; the daemon's writes are what it reads.
 - `machines::lease` still writes records itself when a feature moves between machines; a `Load` picks those up.
