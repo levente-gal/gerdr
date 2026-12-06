@@ -27,12 +27,16 @@ pub struct Seen {
 }
 
 /// Where a new pane goes: the workspace on feature folder `dir` of herdr
-/// session `session`, made and labelled `title` if there is none.
+/// session `session` (herdr workspace `workspace` if the project's record
+/// names one), made and labelled `title` if there is none; the tab is
+/// named `tab`, which the gerdrs show it as.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Place<'a> {
     pub session: &'a str,
+    pub workspace: Option<&'a str>,
     pub dir: &'a Path,
     pub title: &'a str,
+    pub tab: &'a str,
 }
 
 /// The engine's herdr: the project sessions' servers.
@@ -549,23 +553,32 @@ impl Engine {
         (status, status.is_some() || seen.panes.contains(pane))
     }
 
-    /// Open a tab of `feature`'s workspace running `command`: its pane.
+    /// Open a tab named `tab` of `feature`'s workspace running `command`:
+    /// its pane.
     pub fn open_feature_tab(
         &mut self,
         feature: &Feature,
+        tab: &str,
         cwd: &Path,
         command: &str,
     ) -> Result<String, String> {
         let (project, dir, title) = (&feature.project, &feature.dir, &feature.title);
         let session = self.session(project).ok_or("its project is gone")?;
+        // The workspace a gerdr made for the folder: its herdr id is in the
+        // record, as workspaces made before the folder tokens carry none.
+        let workspace = (self.projects.project(project))
+            .and_then(|p| p.workspaces.iter().find(|w| &w.dir == dir))
+            .and_then(|w| w.herdr_id.clone());
         let display = self
             .display
             .clone()
             .ok_or("no gerdr told its display yet")?;
         let at = Place {
             session: &session,
+            workspace: workspace.as_deref(),
             dir,
             title,
+            tab,
         };
         self.herdr.open(&at, cwd, command, &display)
     }
@@ -620,10 +633,14 @@ impl Herdr for Sessions {
         let herdr = (self.open.get_mut(at.session)).ok_or("herdr went away")?;
         let env = herdr.pane_env(&wayland, x.as_deref(), theme);
         let workspaces = herdr.workspace_list()?;
-        let found = (workspaces.iter()).find(|w| w.dir().as_deref() == Some(at.dir));
+        let found = (workspaces.iter())
+            .find(|w| Some(w.workspace_id.as_str()) == at.workspace)
+            .or_else(|| (workspaces.iter()).find(|w| w.dir().as_deref() == Some(at.dir)));
         let pane = match found {
-            Some(w) => herdr.tab_create(&w.workspace_id, cwd, &env),
-            None => herdr.workspace_create(at.dir, at.title, false, &env),
+            Some(w) => herdr.tab_create(&w.workspace_id, cwd, Some(at.tab), &env),
+            None => (herdr.workspace_create(at.dir, at.title, false, &env)).inspect(|pane| {
+                let _ = herdr.tab_rename(&pane.tab_id, at.tab);
+            }),
         };
         let pane = match pane {
             Ok(pane) => pane,
@@ -810,10 +827,12 @@ mod tests {
             ..Default::default()
         };
         let dir = root.join("a");
-        let none = engine.open_feature_tab(&f, &dir, "claude");
+        let none = engine.open_feature_tab(&f, "claude · Plan", &dir, "claude");
         assert!(none.is_err(), "{none:?}");
         engine.display(Display::default());
-        let pane = engine.open_feature_tab(&f, &dir, "claude").unwrap();
+        let pane = engine
+            .open_feature_tab(&f, "claude · Plan", &dir, "claude")
+            .unwrap();
         assert_eq!(pane, "p1");
         let opened = fake.opened.lock().unwrap().clone();
         assert_eq!(opened, [("gerdr-p".into(), dir, "claude".into())]);

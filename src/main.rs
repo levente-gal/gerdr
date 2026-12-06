@@ -1912,7 +1912,7 @@ impl Gerdr {
         let herdr = self.session.herdr.as_mut()?;
         let pane = match (target, workspace_id) {
             (Some(target), _) => herdr.pane_split(&target, split, cwd, &env),
-            (None, Some(workspace_id)) => herdr.tab_create(&workspace_id, cwd, &env),
+            (None, Some(workspace_id)) => herdr.tab_create(&workspace_id, cwd, None, &env),
             (None, None) => {
                 herdr.workspace_create(&dir, &name, kind == WorkspaceKind::Project, &env)
             }
@@ -3235,7 +3235,7 @@ impl Gerdr {
             .as_deref()
             .and_then(|p| self.engine.projects.project(p)?.herdr_record(workspace_id))
             .map(|r| r.id.as_str());
-        let existing = self.workspaces.iter().position(|ws| {
+        let mut existing = self.workspaces.iter().position(|ws| {
             ws.herdr_id() == Some(workspace_id) || Some(ws.record.as_str()) == mirroring
         });
         let info = match existing {
@@ -3245,15 +3245,25 @@ impl Gerdr {
                 Err(_) => return,
             },
         };
+        // One made elsewhere (the flow daemon) on the folder of a workspace
+        // shown here with no herdr panes yet: that one shows it.
+        if existing.is_none()
+            && let Some(dir) = info.as_ref().and_then(|i| i.dir())
+        {
+            existing =
+                (self.workspaces.iter()).position(|ws| ws.herdr_id().is_none() && ws.dir == dir);
+        }
+        let info = info.filter(|_| existing.is_none());
         // The new panes by tab, in herdr's tab order, with herdr's layout for new tabs.
         let order = herdr.tabs(workspace_id).unwrap_or_default();
         let focused_tab = order.iter().find(|t| t.focused).map(|t| t.tab_id.clone());
         let mut tabs: Vec<(
             String,
+            Option<String>,
             Vec<panes::herdr::PaneInfo>,
             Vec<panes::herdr::LayoutPane>,
         )> = Vec::new();
-        for tab_id in order.into_iter().map(|t| t.tab_id) {
+        for (tab_id, label) in order.into_iter().map(|t| (t.tab_id, t.label)) {
             let in_tab: Vec<_> = panes
                 .iter()
                 .filter(|p| p.tab_id == tab_id)
@@ -3273,7 +3283,10 @@ impl Gerdr {
             } else {
                 herdr.pane_layout(&in_tab[0].pane_id).unwrap_or_default()
             };
-            tabs.push((tab_id, in_tab, cells));
+            // herdr numbers the tabs it names nothing: a name is the flow's.
+            let named =
+                (!label.is_empty() && !label.bytes().all(|b| b.is_ascii_digit())).then_some(label);
+            tabs.push((tab_id, named, in_tab, cells));
         }
 
         let record = self.herdr_record(workspace_id).cloned();
@@ -3315,7 +3328,7 @@ impl Gerdr {
         // Whether a tab came back as saved: it brings its own Zed, if any.
         let mut restored_any = false;
         let mut zed_expected = false;
-        for (tab_id, in_tab, cells) in tabs {
+        for (tab_id, named, in_tab, cells) in tabs {
             let mirrored = self.workspaces[w]
                 .tabs
                 .iter()
@@ -3378,7 +3391,7 @@ impl Gerdr {
                     let ws = &mut self.workspaces[w];
                     ws.tabs.push(Tab {
                         layout,
-                        label: saved_tab.and_then(|r| r.label.clone()),
+                        label: saved_tab.and_then(|r| r.label.clone()).or(named),
                         ..Default::default()
                     });
                     ws.tabs.len() - 1

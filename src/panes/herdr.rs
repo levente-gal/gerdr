@@ -895,13 +895,19 @@ impl Herdr {
         &mut self,
         workspace_id: &str,
         dir: &Path,
+        label: Option<&str>,
         env: &Value,
     ) -> Result<PaneInfo, String> {
         self.get(
             "tab.create",
-            json!({"workspace_id": workspace_id, "cwd": dir, "env": env}),
+            json!({"workspace_id": workspace_id, "cwd": dir, "label": label, "env": env}),
             "root_pane",
         )
+    }
+
+    pub fn tab_rename(&mut self, tab_id: &str, label: &str) -> Result<(), String> {
+        self.call("tab.rename", json!({"tab_id": tab_id, "label": label}))
+            .map(drop)
     }
 
     /// Split `target`; the new pane goes right of or below it.

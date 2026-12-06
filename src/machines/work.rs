@@ -804,7 +804,7 @@ pub(crate) fn open_there(
     let workspaces = herdr.workspace_list().map_err(link)?;
     let found = (workspaces.iter()).find(|w| w.label == project);
     let pane = match found {
-        Some(w) => herdr.tab_create(&w.workspace_id, dir, &json!({})),
+        Some(w) => herdr.tab_create(&w.workspace_id, dir, None, &json!({})),
         None => herdr.workspace_create(dir, project, true, &json!({})),
     }
     .map_err(link)?;
