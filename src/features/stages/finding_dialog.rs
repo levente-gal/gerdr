@@ -705,7 +705,8 @@ impl Gerdr {
         typed: Keysym,
     ) -> Option<FindingDialogOutcome> {
         let size = self.output_size();
-        self.ui.overlays
+        self.ui
+            .overlays
             .finding
             .as_mut()?
             .key(mods, sym, typed, size)
@@ -1262,7 +1263,11 @@ mod tests {
         let mut overlays = crate::state::Overlays::default();
         assert!(overlays.finding_dialog_view().is_none());
         assert!(overlays.finding_dialog_field_mut().is_none());
-        assert!(overlays.new_feature_view(&crate::projects::Store::default()).is_none());
+        assert!(
+            overlays
+                .new_feature_view(&crate::projects::Store::default())
+                .is_none()
+        );
         let mut open = dialog(Ask::Edit, &["one", "two"]);
         open.focus = 1;
         overlays.finding = Some(open);

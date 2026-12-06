@@ -83,6 +83,14 @@ pub enum Reply {
     },
     Loaded {
         features: Vec<Held>,
+        /// The project's feature files that weren't loaded, by place, as
+        /// `problems::report_at` keeps them: the desktop shows them.
+        #[serde(default)]
+        problems: Vec<(String, String)>,
+        /// How many records had their history moved to files of their own
+        /// (`store::take_moved`): the desktop tells the user.
+        #[serde(default)]
+        moved: usize,
     },
     Subscribed,
     Accepted {
@@ -108,6 +116,12 @@ pub fn socket() -> Option<PathBuf> {
 /// Where a daemon the desktop starts logs.
 pub fn log_path() -> Option<PathBuf> {
     Some(crate::phone::control::dir()?.join("flow.log"))
+}
+
+/// Where project `project`'s feature files' problems are kept from:
+/// `problems::report_at`'s place prefix.
+pub fn files_under(root: Option<&Path>, project: &str) -> String {
+    format!("{}/", store::project_dir(root, project).display())
 }
 
 /// A connection hearing changes.
@@ -240,6 +254,14 @@ impl State {
         });
     }
 
+    /// Project `project`'s feature files the last read couldn't load.
+    fn problems(&self, project: &str) -> Vec<(String, String)> {
+        crate::problems::at_under(
+            store::FILE_PROBLEMS,
+            &files_under(self.root.as_deref(), project),
+        )
+    }
+
     fn subscribe(&mut self, id: u64, out: &UnixStream, projects: Vec<String>) -> Reply {
         let projects = projects.into_iter().collect();
         if let Some(s) = self.subscribers.iter_mut().find(|s| s.id == id) {
@@ -353,7 +375,11 @@ fn connection(id: u64, stream: UnixStream, state: &Mutex<State>, path: &Path) {
                         }
                     }
                     Request::Load { project } => match state.load(&project) {
-                        Ok(features) => Reply::Loaded { features },
+                        Ok(features) => Reply::Loaded {
+                            features,
+                            problems: state.problems(&project),
+                            moved: store::take_moved(),
+                        },
                         Err(why) => Reply::Error { why },
                     },
                     Request::Subscribe { projects } => state.subscribe(id, &out, projects),
@@ -437,6 +463,30 @@ mod tests {
     }
 
     #[test]
+    fn a_load_lists_the_feature_files_it_couldnt_load() {
+        let root = root();
+        let mut state = State::new(Some(root.clone()), 1);
+        let Reply::Accepted { .. } = state.put(feature("p", "a"), None) else {
+            panic!();
+        };
+        // A copied folder: its record is of another feature.
+        let copy = store::project_dir(Some(&root), "p").join("a-old");
+        std::fs::create_dir_all(&copy).unwrap();
+        let record = store::project_dir(Some(&root), "p")
+            .join("a")
+            .join(store::FILE);
+        std::fs::copy(record, copy.join(store::FILE)).unwrap();
+        assert_eq!(state.load("p").unwrap().len(), 1);
+        let problems = state.problems("p");
+        assert_eq!(problems.len(), 1, "{problems:?}");
+        assert!(problems[0].0.contains("a-old"), "{problems:?}");
+        std::fs::remove_dir_all(&copy).unwrap();
+        state.load("p").unwrap();
+        assert!(state.problems("p").is_empty());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
     fn requests_and_replies_read_back() {
         let mut f = feature("p", "a");
         f.fix_asked.insert(1, crate::feature::Stage::Verify);
@@ -445,12 +495,20 @@ mod tests {
                 feature: f.clone(),
                 version: Version { boot: 1, n: 1 },
             }],
+            problems: vec![("p/a/feature.json".into(), "bad".into())],
+            moved: 2,
         };
         let line = serde_json::to_string(&loaded).unwrap();
-        let Reply::Loaded { features } = serde_json::from_str(&line).unwrap() else {
+        let Reply::Loaded {
+            features,
+            problems,
+            moved,
+        } = serde_json::from_str(&line).unwrap()
+        else {
             panic!("{line}");
         };
         assert_eq!(features[0].feature, f);
+        assert_eq!((problems.len(), moved), (1, 2));
         let put = Request::Put {
             feature: Box::new(f),
             base: Some(Version { boot: 1, n: 2 }),

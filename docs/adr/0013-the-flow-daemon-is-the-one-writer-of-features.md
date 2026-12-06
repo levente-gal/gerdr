@@ -29,6 +29,6 @@ A separate process, the flow daemon (`gerdr --flow`), is the one writer of featu
 - Features starting (`starting`) are only in the gerdr that starts them.
 - The phone view still reads the records from disk; the daemon's writes are what it reads.
 - `machines::lease` still writes records itself when a feature moves between machines; a `Load` picks those up.
-- What `store::load_all` reports of a record it can't read (`problems`), and the count of records it moved to the new format, are said in the daemon's log (`flow.log`), not shown in gerdr.
-- What a record never saves (`log`, a sandbox's `stopping`) is lost here when a record from the daemon replaces this gerdr's.
+- `Loaded` carries what the daemon's read found: the feature files it couldn't load (shown in gerdr's problems) and how many records it moved to the new format (told once).
+- What a record never saves (`#[serde(skip)]`) is carried over from this gerdr's copy when a record from the daemon replaces it (`Feature::keep_unsaved`). A new field of that kind must be added there.
 - Every save waits on a socket round trip, and every change is sent to every gerdr whole.

@@ -426,7 +426,12 @@ impl Gerdr {
         typed: Keysym,
     ) -> Option<DialogOutcome> {
         let fit = self.new_feature_fit();
-        let outcome = self.ui.overlays.new_feature.as_mut()?.key(mods, sym, typed, fit);
+        let outcome = self
+            .ui
+            .overlays
+            .new_feature
+            .as_mut()?
+            .key(mods, sym, typed, fit);
         self.find_others();
         self.find_bases();
         outcome

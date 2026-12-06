@@ -11654,8 +11654,11 @@ mod tests {
         let esc = Keysym::Escape;
         let effects = repos.key(&env(), &none(), esc, esc);
         // Every repository with changes is read, each with its ticket.
-        let [RepoEffect::ReadDiffs(diffs), RepoEffect::SaveFolds, RepoEffect::Do(Outcome::Close)] =
-            &effects[..]
+        let [
+            RepoEffect::ReadDiffs(diffs),
+            RepoEffect::SaveFolds,
+            RepoEffect::Do(Outcome::Close),
+        ] = &effects[..]
         else {
             panic!("{effects:?}");
         };
@@ -11684,7 +11687,10 @@ mod tests {
         );
         // Not marked read: with the channel, they are read.
         let effects = repos.reads(&self::env());
-        assert!(matches!(effects[..], [RepoEffect::ReadDiffs(_)]), "{effects:?}");
+        assert!(
+            matches!(effects[..], [RepoEffect::ReadDiffs(_)]),
+            "{effects:?}"
+        );
     }
 
     #[test]
@@ -11780,8 +11786,14 @@ mod tests {
         assert_eq!(Repos::default().refresh(&env(), Some("claude".into())), []);
         let mut repos = open_repos();
         let effects = repos.refresh(&env(), Some("claude".into()));
-        assert!(matches!(effects[..], [RepoEffect::ReadDiffs(_)]), "{effects:?}");
-        assert_eq!(repos.panel.as_ref().unwrap().agent.as_deref(), Some("claude"));
+        assert!(
+            matches!(effects[..], [RepoEffect::ReadDiffs(_)]),
+            "{effects:?}"
+        );
+        assert_eq!(
+            repos.panel.as_ref().unwrap().agent.as_deref(),
+            Some("claude")
+        );
     }
 
     #[test]

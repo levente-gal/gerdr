@@ -11,8 +11,8 @@ use smithay::input::keyboard::{Keysym, ModifiersState};
 
 use crate::{
     chrome::{Density, ReposButton, ReposHit},
-    git::diff_read::{Arrived, Got, Reads, Ticket},
     git::diff::FileDiff,
+    git::diff_read::{Arrived, Got, Reads, Ticket},
     git::repos::{Ctx, DetailKey, DiffWanted, Outcome, Panel, Repos, ReposView},
     git::worktrees::diff::DiffClick,
     ui::scroll::Motion,

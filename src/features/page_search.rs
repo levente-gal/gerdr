@@ -632,10 +632,7 @@ mod tests {
         };
         let [_, typing, typed, open, found, _] = searches().try_into().unwrap();
         assert_eq!(press(typing, "Ctrl+F"), Some(SearchKey::Hold));
-        assert_eq!(
-            press(typed, "Shift+Enter"),
-            Some(SearchKey::Next(true))
-        );
+        assert_eq!(press(typed, "Shift+Enter"), Some(SearchKey::Next(true)));
         assert_eq!(press(open, "Ctrl+F"), Some(SearchKey::Type));
         assert_eq!(press(found, "Shift+N"), Some(SearchKey::Next(true)));
         let [closed, typing, ..]: [Option<Search>; 6] = searches().try_into().unwrap();
@@ -664,13 +661,23 @@ mod tests {
         assert_eq!(press(&mut search, "Left", false), Some(Did::Took));
         // A chord the field ignores is the tab's.
         assert_eq!(press(&mut search, "Ctrl+Enter", false), None);
-        assert_eq!(press(&mut search, "Enter", false), Some(Did::GoTo(Some(false))));
+        assert_eq!(
+            press(&mut search, "Enter", false),
+            Some(Did::GoTo(Some(false)))
+        );
         assert_eq!(press(&mut search, "Tab", false), Some(Did::Took));
         assert!(search.as_ref().is_some_and(|s| !s.typing));
-        assert_eq!(press(&mut search, "Shift+N", false), Some(Did::GoTo(Some(true))));
+        assert_eq!(
+            press(&mut search, "Shift+N", false),
+            Some(Did::GoTo(Some(true)))
+        );
         // Esc clears, then closes.
         assert_eq!(press(&mut search, "Esc", false), Some(Did::Took));
-        assert!(search.as_ref().is_some_and(|s| s.query.is_empty() && s.typing));
+        assert!(
+            search
+                .as_ref()
+                .is_some_and(|s| s.query.is_empty() && s.typing)
+        );
         assert_eq!(press(&mut search, "Esc", false), Some(Did::Took));
         assert!(search.is_none());
     }

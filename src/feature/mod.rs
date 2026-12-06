@@ -1093,6 +1093,19 @@ pub enum Standing {
 }
 
 impl Feature {
+    /// Take from `here`, this record as this gerdr holds it, what a record
+    /// never saves (the `#[serde(skip)]` fields): one read from the flow
+    /// daemon goes in its place.
+    pub fn keep_unsaved(&mut self, here: &Feature) {
+        self.writer.clone_from(&here.writer);
+        if let (Some(now), Some(was)) = (&mut self.sandbox, &here.sandbox) {
+            now.elsewhere.clone_from(&was.elsewhere);
+        }
+        if let (Some(now), Some(was)) = (&mut self.verify, &here.verify) {
+            now.keep_unsaved(was);
+        }
+    }
+
     /// The last setup on machine `machine` (`None`: this one).
     pub fn setup_at(&self, machine: Option<&str>) -> Option<&setup::SetupRun> {
         (self.setup.iter().chain(&self.setups_elsewhere)).find(|s| s.machine.as_deref() == machine)

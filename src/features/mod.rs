@@ -104,11 +104,11 @@ mod probed;
 pub(crate) mod project_run;
 mod removal_model;
 pub(crate) mod retro;
-pub(crate) mod starting;
 mod review_page;
 mod rows;
 mod ship_model;
 mod ship_page;
+pub(crate) mod starting;
 mod status_lines;
 mod tab_model;
 mod tab_steps;
@@ -461,7 +461,13 @@ pub(crate) enum Done {
         slug: String,
         from: Option<PathBuf>,
         issue: Box<crate::inbox::issues::Issue>,
-        result: Result<(crate::inbox::tracker::Text, Option<crate::inbox::tracker::Before>), String>,
+        result: Result<
+            (
+                crate::inbox::tracker::Text,
+                Option<crate::inbox::tracker::Before>,
+            ),
+            String,
+        >,
     },
     /// An issue taken for a start that ended went back, or not.
     GivenBack {

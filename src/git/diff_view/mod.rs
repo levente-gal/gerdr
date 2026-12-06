@@ -1715,7 +1715,12 @@ impl DiffView {
             .filter(|(c, _)| !self.outdated.contains(c))
             .map(|(_, c)| c)
             .filter(|c| c.flag.is_none() && side.is_none_or(|s| c.made_in == s))
-            .filter_map(|c| Some((self.line_now(&c.root, &c.path, c.lines.last()?), c.text.clone())))
+            .filter_map(|c| {
+                Some((
+                    self.line_now(&c.root, &c.path, c.lines.last()?),
+                    c.text.clone(),
+                ))
+            })
             .collect();
         lines.extend(self.draft_lines());
         lines.sort();
@@ -1736,7 +1741,8 @@ impl DiffView {
     /// The number line `q` of file `path` in `root` has now, found by what
     /// it says as the rows find it; the one it had while its diff is unread.
     fn line_now(&self, root: &Path, path: &str, q: &Quoted) -> usize {
-        let file = (self.diffs.get(root)).and_then(|(_, files)| files.iter().find(|f| f.path == path));
+        let file =
+            (self.diffs.get(root)).and_then(|(_, files)| files.iter().find(|f| f.path == path));
         file.and_then(|file| {
             let (h, l) = review::find(file, q)?;
             Some(file.hunks.get(h)?.lines.get(l)?.number)
@@ -1861,7 +1867,8 @@ impl DiffView {
             .map(|(c, comment)| {
                 let mut rows = Vec::new();
                 push(&mut rows, c);
-                let line = (comment.lines.last()).map(|q| self.line_now(&comment.root, &comment.path, q));
+                let line =
+                    (comment.lines.last()).map(|q| self.line_now(&comment.root, &comment.path, q));
                 (line, Some(c), draw(rows), false)
             })
             .collect();
@@ -1880,7 +1887,8 @@ impl DiffView {
         if let Some(editing) = new.filter(|_| self.editing_side() == Some(side)) {
             let mut rows = Vec::new();
             self.push_editor_rows(&mut rows, None);
-            let line = (editing.lines.last()).map(|q| self.line_now(&editing.root, &editing.path, q));
+            let line =
+                (editing.lines.last()).map(|q| self.line_now(&editing.root, &editing.path, q));
             cards.push((line, None, draw(rows), false));
         }
         cards

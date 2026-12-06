@@ -99,7 +99,9 @@ fn picked(dir: &Path) -> Option<(String, Option<String>)> {
     }
     let effort = read("grok-session-effort").and_then(|text| {
         let mut lines = text.lines().map(str::trim);
-        (lines.next()? == model).then(|| lines.next())?.map(str::to_owned)
+        (lines.next()? == model)
+            .then(|| lines.next())?
+            .map(str::to_owned)
     });
     Some((model, effort.filter(|e| !e.is_empty())))
 }
@@ -226,7 +228,10 @@ mod tests {
         let dir = db.parent().unwrap();
         std::fs::write(dir.join("grok-session-model"), "grok-4.6").unwrap();
         std::fs::write(dir.join("grok-session-effort"), "grok-4.6\nlow").unwrap();
-        assert_eq!(turn_model(&db), Some(("grok-4.6".into(), Some("low".into()))));
+        assert_eq!(
+            turn_model(&db),
+            Some(("grok-4.6".into(), Some("low".into())))
+        );
         std::fs::write(dir.join("grok-session-effort"), "grok-4.7\nhigh").unwrap();
         assert_eq!(turn_model(&db), Some(("grok-4.6".into(), None)));
         let _ = std::fs::remove_dir_all(&home);

@@ -64,6 +64,11 @@ pub fn take_moved() -> usize {
     MOVED.swap(0, Ordering::Relaxed)
 }
 
+/// Count `n` more features moved: ones the flow daemon moved, told here.
+pub fn add_moved(n: usize) {
+    MOVED.fetch_add(n, Ordering::Relaxed);
+}
+
 /// Every feature of project `project`, open or not, oldest first. A record
 /// that can't be read is set aside (`feature.json.bad-<time>`, like the
 /// other stores do) and logged, and the rest still load. A folder that
@@ -75,14 +80,14 @@ pub fn take_moved() -> usize {
 /// many to move doesn't wait on the disk.
 pub fn load_all(root: Option<&Path>, project: &str) -> Result<Vec<Feature>, String> {
     let (features, moved) = load_dir(&project_dir(root, project))?;
-    MOVED.fetch_add(moved, Ordering::Relaxed);
+    add_moved(moved);
     Ok(features)
 }
 
 /// `load_all` of folder `folder`, and how many features had their history moved
 /// out of their records.
 /// The source of the problems of feature files that aren't loaded.
-const FILE_PROBLEMS: &str = "feature files";
+pub const FILE_PROBLEMS: &str = "feature files";
 
 fn load_dir(folder: &Path) -> Result<(Vec<Feature>, usize), String> {
     let entries = match std::fs::read_dir(folder) {

@@ -109,6 +109,16 @@ pub fn clear_under(source: &'static str, prefix: &str) {
     }
 }
 
+/// The problems from `source` at a place starting with `prefix`, by place:
+/// what another process found there, to pass on (`report_at`).
+pub fn at_under(source: &'static str, prefix: &str) -> Vec<(String, String)> {
+    let all = AT.lock().unwrap_or_else(|e| e.into_inner());
+    (all.iter())
+        .filter(|((s, at), _)| *s == source && at.starts_with(prefix))
+        .map(|((_, at), text)| (at.clone(), text.clone()))
+        .collect()
+}
+
 fn set_from(source: &'static str, all: &BTreeMap<(&'static str, String), String>) {
     let texts = (all.iter())
         .filter(|((s, _), _)| *s == source)

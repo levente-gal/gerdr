@@ -74,7 +74,9 @@ impl Gerdr {
         match hit {
             FeatureTabHit::Fold(_) => {
                 facts.cards = drawn_cards();
-                facts.rows_open = (self.criterion_rows(feature).iter()).map(|r| r.open).collect();
+                facts.rows_open = (self.criterion_rows(feature).iter())
+                    .map(|r| r.open)
+                    .collect();
             }
             FeatureTabHit::Jump(_) | FeatureTabHit::Finding(_) => {
                 facts.notes = notes_of(probe).to_vec();
@@ -155,7 +157,10 @@ impl Gerdr {
                         .and_then(|(view, _)| Some(view.review_switch?.buttons.get(*i)?.button));
                     if let Some(button) = button {
                         let hit = chrome::ReposHit::Button(button);
-                        self.worktree_diff_hit(hit, crate::git::worktrees::diff::DiffClick::default());
+                        self.worktree_diff_hit(
+                            hit,
+                            crate::git::worktrees::diff::DiffClick::default(),
+                        );
                     }
                 }
                 TabEffect::Copy(k) => {
@@ -726,9 +731,9 @@ impl Gerdr {
             fix_rounds_flipped: panel.fix_rounds_flipped.clone(),
         };
         let mut view = tab_view(panel, feature, &slugs, &state, now);
-        let (running, more) = self
-            .feature_jobs
-            .running_of(&panel.project, &panel.slug, &feature.title);
+        let (running, more) =
+            self.feature_jobs
+                .running_of(&panel.project, &panel.slug, &feature.title);
         view.running = running.into_iter().map(|(row, _)| row).collect();
         view.running_more = more;
         // Under a dialog or a panel the page takes no keys: its footer

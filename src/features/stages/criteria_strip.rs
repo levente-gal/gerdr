@@ -1342,8 +1342,8 @@ impl Gerdr {
             );
         }
         self.ask_add_comment(&project, &slug);
-        if let Some(dialog) = (self.ui.overlays.finding.as_mut())
-            .filter(|d| d.project == project && d.slug == slug)
+        if let Some(dialog) =
+            (self.ui.overlays.finding.as_mut()).filter(|d| d.project == project && d.slug == slug)
         {
             dialog.pick = Some(Box::new(Pick { place, png }));
             // The area's PNG is its screenshot.

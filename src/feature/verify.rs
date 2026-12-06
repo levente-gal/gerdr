@@ -140,7 +140,8 @@ pub struct Outcome {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub excerpt: Vec<String>,
     /// All its terminal kept, to keep with the AI work (see `Panes::keep_log`)
-    /// and then let go of. Never saved: the record keeps `tail`.
+    /// and then let go of. Never saved: the record keeps `tail`, and one
+    /// taken from the flow daemon keeps this (`VerifyRun::keep_unsaved`).
     #[serde(skip)]
     pub log: Option<String>,
 }
@@ -1488,6 +1489,25 @@ pub struct VerifyRun {
 }
 
 impl VerifyRun {
+    /// Take from `here`, the same run as this gerdr holds it, what a record
+    /// never saves: a check's `stopping`, and its outcome's `log`.
+    pub fn keep_unsaved(&mut self, here: &VerifyRun) {
+        if self.n != here.n {
+            return;
+        }
+        for check in &mut self.checks {
+            let Some(was) = here.checks.iter().find(|c| c.key() == check.key()) else {
+                continue;
+            };
+            check.stopping = was.stopping;
+            if let (Some(now), Some(was)) = (&mut check.outcome, &was.outcome)
+                && now.log.is_none()
+            {
+                now.log.clone_from(&was.log);
+            }
+        }
+    }
+
     /// The keys of its checks that didn't pass.
     pub fn not_passed(&self) -> Vec<(String, String)> {
         (self.checks.iter())
@@ -1543,6 +1563,7 @@ pub struct CheckRun {
     pub began: Option<u64>,
     /// The user stopped it and it hasn't ended yet. Not saved: what would
     /// stop it goes with the gerdr that was told, so a new one offers Stop.
+    /// Kept over a record taken from the flow daemon (`keep_unsaved`).
     #[serde(skip)]
     pub stopping: bool,
     /// It passed in the run before this one: failing now, what changed since
@@ -1663,6 +1684,36 @@ mod tests {
 
     use super::*;
     use crate::feature::tests::{Temp, commit, feature_over, link_over, run as git_run};
+
+    #[test]
+    fn a_run_taken_from_the_daemon_keeps_what_records_never_save() {
+        let check = |log: Option<&str>, stopping| CheckRun {
+            repo: "r".into(),
+            command: "make test".into(),
+            outcome: Some(Outcome {
+                log: log.map(Into::into),
+                ..Default::default()
+            }),
+            stopping,
+            ..Default::default()
+        };
+        let run = |c| VerifyRun {
+            n: 2,
+            checks: vec![c],
+            ..Default::default()
+        };
+        let here = run(check(Some("all of it"), true));
+        let mut taken = run(check(None, false));
+        taken.keep_unsaved(&here);
+        assert_eq!(taken, here);
+        // Another run is its own.
+        let mut later = VerifyRun {
+            n: 3,
+            ..run(check(None, false))
+        };
+        later.keep_unsaved(&here);
+        assert!(!later.checks[0].stopping);
+    }
 
     /// Files as a look finds them: name, when written, the number in them.
     type Seen = Vec<(&'static str, u64, i32)>;

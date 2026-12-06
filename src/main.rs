@@ -1906,11 +1906,11 @@ impl Gerdr {
         split: Dir,
         cwd: &Path,
     ) -> Option<Result<panes::herdr::PaneInfo, String>> {
-        let env = self
-            .session
-            .herdr
-            .as_ref()?
-            .pane_env(&self.socket_name, self.x11.display(), self.settings.theme());
+        let env = self.session.herdr.as_ref()?.pane_env(
+            &self.socket_name,
+            self.x11.display(),
+            self.settings.theme(),
+        );
         let ws = &self.workspaces[w];
         let workspace_id = ws.herdr_id().map(str::to_owned);
         let (dir, name, kind) = (ws.dir.clone(), ws.name.clone(), ws.kind);
@@ -4216,7 +4216,8 @@ impl Gerdr {
             // A done feature's last tab: closing it closes the workspace, kept
             // to reopen from History like the Close button's.
             let w = self.active_workspace;
-            let done = (self.workspace_feature(w)).is_some_and(|f| f.status == feature::Status::Done);
+            let done =
+                (self.workspace_feature(w)).is_some_and(|f| f.status == feature::Status::Done);
             if done && self.workspaces[w].tabs.len() == 1 {
                 return self.close_workspace_asked(w);
             }
@@ -6704,10 +6705,7 @@ impl Gerdr {
         // One just made from a shared file has no workspace yet: its home.
         let dir = (self.life.open_shared.as_ref())
             .filter(|(of, _)| of == id)
-            .map_or_else(
-                || projects::home::dir(project),
-                |(_, home)| home.clone(),
-            );
+            .map_or_else(|| projects::home::dir(project), |(_, home)| home.clone());
         if self.life.hook_status.is_none() {
             let (tx, rx) = channel::channel::<projects::hooks::Done>();
             let inserted = self.loop_handle.insert_source(rx, |event, _, state| {
@@ -6837,7 +6835,8 @@ impl Gerdr {
             pointer: self.ui.mouse.pos,
             help_pinned: self.ui.hover.help_pinned,
             help_hover: self
-                .ui.hover
+                .ui
+                .hover
                 .help
                 .filter(|_| self.ui.keys.prefix_armed || self.ui.hover.help_pinned),
             sidebar: chrome::SidebarView {
@@ -6858,7 +6857,12 @@ impl Gerdr {
                 true => Vec::new(),
                 false => self.chat_views(),
             },
-            context_menu: self.ui.overlays.context_menu.as_ref().map(ContextMenu::view),
+            context_menu: self
+                .ui
+                .overlays
+                .context_menu
+                .as_ref()
+                .map(ContextMenu::view),
             tooltip: self.ui.hover.tooltip.view(),
             switcher: self.ui.overlays.switcher_view(),
             prefix: (self.ui.keys.prefix_armed || self.ui.hover.help_pinned)
@@ -6869,7 +6873,8 @@ impl Gerdr {
             restart: self.restart_view(),
             checkout: self.checkout_view(),
             confirm: self
-                .ui.overlays
+                .ui
+                .overlays
                 .confirm
                 .as_ref()
                 .map(ui::confirm::ConfirmDialog::view),

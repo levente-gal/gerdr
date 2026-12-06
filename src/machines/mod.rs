@@ -2670,7 +2670,10 @@ mod tests {
         // Open, an offer waits: what is typed there stays.
         ui.overlays.connect.offer("me@other".into(), "other".into());
         let view = ui.overlays.connect.view().unwrap();
-        assert_eq!((view.target.text.as_str(), view.name.text.as_str()), ("me@box", "box"));
+        assert_eq!(
+            (view.target.text.as_str(), view.name.text.as_str()),
+            ("me@box", "box")
+        );
         assert_eq!(ui.overlays.connect.cancel(), None);
         assert_eq!(ConnectPopup.open_in(&ui), Some(false));
         assert!(ui.overlays.connect.open());
@@ -2699,15 +2702,27 @@ mod tests {
         assert!(connect.view().unwrap().error.is_some());
         typed(&mut connect, "me@old");
         assert_eq!(connect.connect(&saved), None);
-        assert_eq!(connect.view().unwrap().error.as_deref(), Some("It is here already, as old."));
+        assert_eq!(
+            connect.view().unwrap().error.as_deref(),
+            Some("It is here already, as old.")
+        );
         typed(&mut connect, "me@new");
-        assert_eq!(connect.connect(&saved), Some(("new".into(), "me@new".into())));
+        assert_eq!(
+            connect.connect(&saved),
+            Some(("new".into(), "me@new".into()))
+        );
         assert!(connect.asked("new") && !connect.asked("old"));
         assert!(connect.field_mut().is_none());
         assert_eq!(connect.connect(&saved), None);
-        assert_eq!(connect.click(Some(MachineHit::Button(0))), Some(MachineOutcome::Stop));
+        assert_eq!(
+            connect.click(Some(MachineHit::Button(0))),
+            Some(MachineOutcome::Stop)
+        );
         connect.progress("on the way".into());
-        assert_eq!(connect.dialog.as_ref().unwrap().progress.as_deref(), Some("on the way"));
+        assert_eq!(
+            connect.dialog.as_ref().unwrap().progress.as_deref(),
+            Some("on the way")
+        );
         assert_eq!(connect.stop().as_deref(), Some("new"));
         assert!(!connect.asked("new"));
         connect.connect(&saved);
@@ -2720,7 +2735,7 @@ mod tests {
         assert!(!connect.is_open());
     }
 
-        fn press(dialog: &mut MachineDialog, sym: Keysym) -> Option<MachineOutcome> {
+    fn press(dialog: &mut MachineDialog, sym: Keysym) -> Option<MachineOutcome> {
         dialog.key(&ModifiersState::default(), sym, sym)
     }
 

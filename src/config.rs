@@ -1795,7 +1795,10 @@ mod tests {
         );
         let set = super::fixes_from_text("[fixes]\nfresh_above = 90000\n");
         assert_eq!((set.fresh_above, set.same_below), (90_000, 50_000));
-        assert_eq!(super::chat_from_text(TEMPLATE), super::ChatSettings::default());
+        assert_eq!(
+            super::chat_from_text(TEMPLATE),
+            super::ChatSettings::default()
+        );
         let chat = super::chat_from_text("[chat]\ncompact_above = 0\n");
         assert_eq!(chat.compact_above, 0);
         let machines = super::Config::read(&examples, &mut Vec::new()).machines;

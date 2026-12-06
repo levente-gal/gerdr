@@ -71,7 +71,10 @@ impl Gerdr {
             self.feature_jobs.tail = None;
             return true;
         };
-        let tail = self.feature_jobs.tail.get_or_insert_with(AgentTail::default);
+        let tail = self
+            .feature_jobs
+            .tail
+            .get_or_insert_with(AgentTail::default);
         if tail.pane != pane {
             *tail = AgentTail {
                 pane: pane.clone(),

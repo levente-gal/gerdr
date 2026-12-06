@@ -2554,7 +2554,9 @@ mod tests {
             }];
             let env = [("API_URL".to_owned(), "it's here".to_owned())];
             let text = holder_text(&run, holder, "my-f", &env, &listed, &pages);
-            Host::Here.write(&holder_file(&dir.join("sandbox")), &text).unwrap();
+            Host::Here
+                .write(&holder_file(&dir.join("sandbox")), &text)
+                .unwrap();
         }
         dir
     }
@@ -2569,7 +2571,11 @@ mod tests {
         }
         let out = command.output().unwrap();
         let text = |b: &[u8]| String::from_utf8_lossy(b).into_owned();
-        (out.status.code().unwrap_or(-1), text(&out.stdout), text(&out.stderr))
+        (
+            out.status.code().unwrap_or(-1),
+            text(&out.stdout),
+            text(&out.stderr),
+        )
     }
 
     #[test]
@@ -2582,9 +2588,15 @@ mod tests {
         // Help still works, and says how it stands.
         let (code, out, _) = run_script(&dir, None, &["--help"]);
         assert_eq!(code, 0);
-        assert!(out.starts_with("The sandbox of my-f isn't running"), "{out}");
+        assert!(
+            out.starts_with("The sandbox of my-f isn't running"),
+            "{out}"
+        );
         // A holder that isn't the process that started is no sandbox.
-        let gone = Proc { pid: std::process::id() as i32, start: 1 };
+        let gone = Proc {
+            pid: std::process::id() as i32,
+            start: 1,
+        };
         let dir = script_folder("script-gone", Some(&gone));
         assert_eq!(run_script(&dir, None, &["echo", "outside"]).0, 1);
         fs::remove_dir_all(&dir).unwrap();
@@ -2613,7 +2625,10 @@ mod tests {
         );
         let (code, out, _) = run_script(&dir, None, &["-h"]);
         assert_eq!(code, 0);
-        assert!(out.starts_with("The sandbox of my-f is running, since"), "{out}");
+        assert!(
+            out.starts_with("The sandbox of my-f is running, since"),
+            "{out}"
+        );
         assert!(out.contains("Services: web db"), "{out}");
         fs::remove_dir_all(&dir).unwrap();
     }

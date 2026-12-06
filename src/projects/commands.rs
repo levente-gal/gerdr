@@ -1236,7 +1236,8 @@ impl Gerdr {
         let workflow = self.projects.project(project).map(|p| p.workflow.clone());
         let size = self.output_size();
         let Some(dialog) = self
-            .ui.overlays
+            .ui
+            .overlays
             .commands
             .as_mut()
             .filter(|d| d.serial == serial)
@@ -1578,7 +1579,8 @@ impl Gerdr {
             dialog.focus.clone(),
             dialog.down,
         );
-        self.ui.overlays
+        self.ui
+            .overlays
             .commands_drafts
             .insert(scope.clone(), dialog.draft());
         self.open_project_commands(&scope.project, scope.slug.as_deref(), tab);

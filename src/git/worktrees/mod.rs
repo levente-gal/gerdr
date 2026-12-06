@@ -1216,7 +1216,14 @@ impl Gerdr {
         sym: Keysym,
         typed: Keysym,
     ) -> Option<Outcome> {
-        match self.ui.overlays.worktrees.popup.as_mut()?.filter_key(mods, sym, typed) {
+        match self
+            .ui
+            .overlays
+            .worktrees
+            .popup
+            .as_mut()?
+            .filter_key(mods, sym, typed)
+        {
             Some(Edit::Changed) => {
                 self.worktrees_refilter();
                 return None;
@@ -1226,7 +1233,12 @@ impl Gerdr {
         }
         let (_, items) = self.popup_items();
         let page = self.worktrees_page();
-        self.ui.overlays.worktrees.popup.as_mut()?.key(mods, sym, &items, page)
+        self.ui
+            .overlays
+            .worktrees
+            .popup
+            .as_mut()?
+            .key(mods, sym, &items, page)
     }
 
     /// A left click while the worktrees popup is open: outside it closes it,
@@ -1338,7 +1350,9 @@ impl Gerdr {
         }
         let (_, items) = self.popup_items();
         let page = self.worktrees_page();
-        self.ui.overlays.worktrees
+        self.ui
+            .overlays
+            .worktrees
             .popup
             .as_mut()
             .is_some_and(|popup| popup.tick(now, &items, page))
@@ -1354,7 +1368,12 @@ impl Gerdr {
     pub fn worktrees_view(&self) -> Option<WorktreesView> {
         let popup = self.ui.overlays.worktrees.popup.as_ref()?;
         let (names, items) = self.popup_items();
-        Some(popup.view(&items, &names, &self.worktree_jobs.busy, self.worktrees_page()))
+        Some(popup.view(
+            &items,
+            &names,
+            &self.worktree_jobs.busy,
+            self.worktrees_page(),
+        ))
     }
 
     /// Do what the worktrees popup asked.
@@ -1680,7 +1699,9 @@ impl Gerdr {
         let Some(tx) = self.done_sender() else {
             return;
         };
-        self.worktree_jobs.busy.insert(path.to_owned(), "squashing…");
+        self.worktree_jobs
+            .busy
+            .insert(path.to_owned(), "squashing…");
         let msg = msg.to_owned();
         std::thread::spawn(move || {
             let result = {

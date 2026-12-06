@@ -182,8 +182,10 @@ pub struct Overlays {
     /// The project commands dialog, while it is open.
     pub commands: Option<projects::commands::CommandsDialog>,
     /// What was typed in it and not saved, for its next opening.
-    pub commands_drafts:
-        std::collections::BTreeMap<projects::commands::CommandsScope, projects::commands::CommandsDraft>,
+    pub commands_drafts: std::collections::BTreeMap<
+        projects::commands::CommandsScope,
+        projects::commands::CommandsDraft,
+    >,
     /// The dialog asking for a finding's text (see `finding_dialog`).
     pub finding: Option<crate::features::stages::finding_dialog::FindingDialog>,
     /// What was typed in it and left, for its next opening on the same.
@@ -354,7 +356,6 @@ pub struct Procs {
     pub old_zed: Vec<i32>,
     pub old_zed_until: Option<Instant>,
 }
-
 
 /// The project's start, stop and attach (see `projects`).
 #[derive(Default)]

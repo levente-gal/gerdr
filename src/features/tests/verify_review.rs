@@ -196,7 +196,9 @@ fn ctrl_r_does_nothing_on_code_review() {
     // Its fixes being made: the Build agent making them isn't started afresh.
     let mut fixing = comment_round(f, FixPhase::Fixing);
     fixing.marks.remove(&Stage::Build);
-    fixing.runs.insert(Stage::Build, agent_run(Some("p1"), None));
+    fixing
+        .runs
+        .insert(Stage::Build, agent_run(Some("p1"), None));
     assert_eq!(panel.page_stage(&fixing), Stage::CodeReview);
     assert_eq!(press(&mut panel, &fixing, ctrl(Keysym::r)), None);
 }

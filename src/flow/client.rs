@@ -179,6 +179,17 @@ fn spawn() -> Result<(), String> {
     Ok(())
 }
 
+/// Show here what the daemon found reading project `project`: the feature
+/// files it couldn't load, and how many records it moved the history of.
+fn told(project: &str, problems: Vec<(String, String)>, moved: usize) {
+    let source = crate::feature::store::FILE_PROBLEMS;
+    crate::problems::clear_under(source, &super::files_under(None, project));
+    for (at, text) in problems {
+        crate::problems::report_at(source, &at, text);
+    }
+    crate::feature::store::add_moved(moved);
+}
+
 /// Hear the changes of `projects` on a connection of its own, passed to the
 /// loop by `tx`.
 fn subscribe(
@@ -241,14 +252,21 @@ impl Gerdr {
             project: project.to_owned(),
         };
         match self.flow.call(&request, LOAD_TIME)? {
-            Reply::Loaded { features } => Ok(features
-                .into_iter()
-                .map(|held| {
-                    let key = (held.feature.project.clone(), held.feature.slug.clone());
-                    self.flow.versions.insert(key, held.version);
-                    held.feature
-                })
-                .collect()),
+            Reply::Loaded {
+                features,
+                problems,
+                moved,
+            } => {
+                told(project, problems, moved);
+                Ok(features
+                    .into_iter()
+                    .map(|held| {
+                        let key = (held.feature.project.clone(), held.feature.slug.clone());
+                        self.flow.versions.insert(key, held.version);
+                        held.feature
+                    })
+                    .collect())
+            }
             Reply::Error { why } => Err(why),
             other => Err(format!("the flow daemon answered {other:?}")),
         }
@@ -311,11 +329,13 @@ impl Gerdr {
         };
         self.flow.versions.insert(key.clone(), held.version);
         self.flow.unsaved.remove(&key);
-        // shortcut: what a record never saves (`log`, a sandbox's `stopping`)
-        // goes with the record here; carry it over if that shows.
+        let mut feature = held.feature;
         match all.iter_mut().find(|f| f.slug == key.1) {
-            Some(here) => *here = held.feature,
-            None => all.push(held.feature),
+            Some(here) => {
+                feature.keep_unsaved(here);
+                *here = feature;
+            }
+            None => all.push(feature),
         }
         if let Some(text) = told {
             self.show_warning(text);
@@ -390,12 +410,17 @@ impl Gerdr {
         let projects: Vec<String> = self.features.all.keys().cloned().collect();
         for project in projects {
             // Only the versions: what is here was never taken, and goes on.
-            if let Ok(Reply::Loaded { features }) = self.flow.call(
+            if let Ok(Reply::Loaded {
+                features,
+                problems,
+                moved,
+            }) = self.flow.call(
                 &Request::Load {
                     project: project.clone(),
                 },
                 LOAD_TIME,
             ) {
+                told(&project, problems, moved);
                 for held in features {
                     let key = (held.feature.project, held.feature.slug);
                     self.flow.versions.insert(key, held.version);

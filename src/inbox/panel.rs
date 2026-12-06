@@ -419,8 +419,8 @@ impl Gerdr {
         typed: Keysym,
     ) -> Option<Outcome> {
         let parts = self.inbox_parts();
-        let outcome = (self.ui.overlays.inbox.panel.as_mut())?
-            .key(mods, sym, typed, &parts.listing());
+        let outcome =
+            (self.ui.overlays.inbox.panel.as_mut())?.key(mods, sym, typed, &parts.listing());
         self.inbox_follow_selection();
         outcome
     }
@@ -470,7 +470,13 @@ impl Gerdr {
         let layout = self.inbox_drawn()?.clone();
         let hit = chrome::inbox_hit(&view, &layout, pos);
         // What the panel keeps of it: no row while the list moves.
-        let hit = self.ui.overlays.inbox.panel.as_mut()?.hover(hit, Instant::now());
+        let hit = self
+            .ui
+            .overlays
+            .inbox
+            .panel
+            .as_mut()?
+            .hover(hit, Instant::now());
         let (button, rect) = match hit? {
             InboxHit::Button(i, k) => {
                 let buttons = match view.rows.get(i)? {
@@ -1048,7 +1054,13 @@ impl Gerdr {
         if let Some(panel) = self.ui.overlays.inbox.panel.as_mut() {
             panel.settle_on(&parts.listing());
         }
-        let selected = self.ui.overlays.inbox.panel.as_ref().and_then(Panel::selected);
+        let selected = self
+            .ui
+            .overlays
+            .inbox
+            .panel
+            .as_ref()
+            .and_then(Panel::selected);
         let key = selected
             .and_then(|id| id.0.strip_prefix("agent:"))
             .map(AgentKey::parse);

@@ -4,9 +4,7 @@
 use super::*;
 use crate::feature::{ShipDone, ship};
 use crate::features::ship_model::{Shipped, SquashEnd, ship_steps, split_ship};
-use crate::features::ship_page::{
-    FINISHED_UNSHIPPED, NO_RETRO, ONLY_ONCE_MERGING,
-};
+use crate::features::ship_page::{FINISHED_UNSHIPPED, NO_RETRO, ONLY_ONCE_MERGING};
 
 fn at_ship() -> Feature {
     feature(
