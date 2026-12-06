@@ -191,6 +191,13 @@ pub enum Effect {
         slug: String,
         comments: bool,
     },
+    /// `stage`'s file of feature `slug` went to the archive folder: its doc
+    /// tabs close, or say it is gone.
+    ForgetDocs {
+        project: String,
+        slug: String,
+        stage: crate::feature::Stage,
+    },
     /// Save the feature: a desktop saves through the daemon.
     Save {
         project: String,
@@ -506,6 +513,19 @@ impl Engine {
 
     /// The toasts offering to send feature `slug`'s fixes or write its
     /// final plan go: that was just done, or is under way.
+    pub(crate) fn forget_doc_tabs(
+        &mut self,
+        project: &str,
+        slug: &str,
+        stage: crate::feature::Stage,
+    ) {
+        self.out.push(Effect::ForgetDocs {
+            project: project.to_owned(),
+            slug: slug.to_owned(),
+            stage,
+        });
+    }
+
     pub(crate) fn drop_fix_toasts(&mut self, project: &str, slug: &str) {
         use crate::ui::menu::MenuAction;
         let (p, s) = (project.to_owned(), slug.to_owned());

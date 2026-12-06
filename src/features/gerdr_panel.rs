@@ -609,8 +609,8 @@ impl Gerdr {
             PanelOutcome::AcceptAllSuggestions => {
                 self.accept_all_suggestions(&project, &slug);
             }
-            PanelOutcome::AskReviewer => self.ask_reviewer(&project, &slug),
-            PanelOutcome::WriteFinalPlan => self.write_final_plan(&project, &slug),
+            PanelOutcome::AskReviewer => self.engine.ask_reviewer(&project, &slug),
+            PanelOutcome::WriteFinalPlan => self.engine.write_final_plan(&project, &slug),
             PanelOutcome::SkipPlanReview => self.ask_skip_plan_review(&project, &slug),
             PanelOutcome::ChangeDecisions => self.ask_change_decisions(&project, &slug),
             PanelOutcome::OpenPr(url) => self.open_feature_page(&project, &slug, url),

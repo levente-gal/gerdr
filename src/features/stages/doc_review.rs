@@ -1162,7 +1162,7 @@ impl Gerdr {
         // The plan is approved already: what its suggestions come to is the
         // final plan.
         if doc.file == DocFile::Suggestions {
-            return self.write_final_plan(&doc.project, &doc.slug);
+            return self.engine.write_final_plan(&doc.project, &doc.slug);
         }
         // A plan of conflicts approved: resolved as planned.
         if let DocFile::ConflictPlan(_) = doc.file {
@@ -1326,7 +1326,7 @@ impl Gerdr {
         }
         // The suggestions' notes go back to their reviewer.
         if file == DocFile::Suggestions {
-            return self.ask_reviewer(project, slug);
+            return self.engine.ask_reviewer(project, slug);
         }
         if let DocFile::ConflictPlan(_) = file {
             return self.send_back_conflict_plan(project, slug, file, comments);

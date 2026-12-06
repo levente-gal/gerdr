@@ -1033,8 +1033,12 @@ impl Gerdr {
                 slug,
                 stage,
             } => self.start_over_now(&project, &slug, stage),
-            Then::SkipPlanReview { project, slug } => self.skip_plan_review_now(&project, &slug),
-            Then::ChangeDecisions { project, slug } => self.change_decisions_now(&project, &slug),
+            Then::SkipPlanReview { project, slug } => {
+                self.engine.skip_plan_review_now(&project, &slug)
+            }
+            Then::ChangeDecisions { project, slug } => {
+                self.engine.change_decisions_now(&project, &slug)
+            }
             Then::CloseTab(panes) => {
                 let tab = self.workspace().and_then(|ws| {
                     ws.tabs

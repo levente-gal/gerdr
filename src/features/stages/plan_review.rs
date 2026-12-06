@@ -245,99 +245,6 @@ fn all_decided_text(review: &PlanReview) -> String {
 }
 
 impl Gerdr {
-    /// Take what run `n` of feature `slug`'s Plan review left, its file at
-    /// `stamp`, once its agent left the code as it was (`judge`): its
-    /// suggestions are read in, or its final plan goes up for review.
-    pub(super) fn take_plan_review(
-        &mut self,
-        project: &str,
-        slug: &str,
-        n: u32,
-        stamp: Stamp,
-        read: PlanRead,
-    ) -> Result<(), Refusal> {
-        let Some(feature) = self.feature(project, slug) else {
-            return Ok(());
-        };
-        let title = feature.title.clone();
-        let Some(raws) = read.raws else {
-            self.engine.stage_ready(project, slug, STAGE);
-            return Ok(());
-        };
-        let raws = match raws {
-            Ok(raws) => raws,
-            Err(why) => {
-                let text = format!("Couldn't read the suggestions of the plan review: {why}");
-                let why = format!("couldn't read {}: {why}", plan_review::FILE);
-                return Err(Refusal::new(why, text));
-            }
-        };
-        let now = feature::now();
-        // The cards come and go around the one the user is on: it stays theirs.
-        let selected = self.selected_review_card();
-        let Some(f) = self.feature_mut(project, slug) else {
-            return Ok(());
-        };
-        let review = f.plan_review.get_or_insert_with(PlanReview::default);
-        let first = review.stamp.is_none();
-        let got = plan_review::import(review, n, raws);
-        take_places(review, &read.placed);
-        review.stamp = Some(stamp);
-        let reviewer = f.runs.get(&STAGE);
-        let record = plan_review::RunRecord {
-            n,
-            at: now,
-            agent: reviewer.map(|r| r.agent.clone()).unwrap_or_default(),
-            model: reviewer.and_then(|r| r.model.clone()).unwrap_or_default(),
-            raised: got.ids.clone(),
-            new: got.new,
-            again: got.again,
-            dropped: got.dropped,
-        };
-        let review = f.plan_review.get_or_insert_with(PlanReview::default);
-        // The same run's file rewritten, as after Ask reviewer: read again.
-        let again = review.runs.iter().any(|r| r.n == n);
-        plan_review::keep_run(review, record);
-        let open = review.open();
-        let not_found = review.not_found();
-        let total = review.suggestions.len();
-        let pane = f.runs.get_mut(&STAGE).and_then(|r| {
-            r.nudge_owed();
-            r.pane.clone()
-        });
-        f.log(
-            now,
-            format!(
-                "Plan review run {n} read{}: {} new, {} raised again, {} left out",
-                if again { " again" } else { "" },
-                got.new,
-                got.again,
-                got.dropped
-            ),
-        );
-        self.save_feature(project, slug);
-        self.reselect_review_card(selected);
-        let summary = match (first, open, total) {
-            (_, _, 0) => format!("Plan review of \u{201c}{title}\u{201d} found nothing to change"),
-            (_, 0, _) => format!("Plan review of \u{201c}{title}\u{201d} read again: all decided"),
-            _ => format!(
-                "Plan review of \u{201c}{title}\u{201d}: {} to decide",
-                plural(open, "suggestion")
-            ),
-        };
-        if first {
-            self.notify_feature(project, slug, pane, &summary);
-        }
-        self.show_success(summary);
-        if not_found > 0 {
-            self.show_warning(format!(
-                "{} of the review not found in the code",
-                plural(not_found, "citation")
-            ));
-        }
-        Ok(())
-    }
-
     /// Change feature `slug`'s suggestions by `change` and keep them:
     /// `change` says what it did, for the log, else why it can't. Why not
     /// is said, as when they can't be changed now (`decidable`). Whether it
@@ -837,125 +744,6 @@ impl Gerdr {
         self.select_panel_item(ItemOf::Suggestion, id);
     }
 
-    /// Send the notes on the suggestions to the reviewer's chat, or to a
-    /// fresh reviewer once its tab is gone.
-    pub(crate) fn ask_reviewer(&mut self, project: &str, slug: &str) {
-        let Some(feature) = self.feature(project, slug).cloned() else {
-            return;
-        };
-        let Some(review) = deciding(&feature) else {
-            return self.show_warning("The suggestions aren't up for discussion now".into());
-        };
-        // The live reviewer is told the notes, and what was rejected and why,
-        // not to be raised again; a fresh one reads the rejected in its prompt
-        // (`plan_review.rejected`), so only the notes go with it.
-        let notes = plan_review::back_notes(review);
-        if notes.is_empty() {
-            return self.show_warning(
-                "Nothing to ask: comment on a suggestion or reject one first".into(),
-            );
-        }
-        let fresh = vec![("comments", plan_review::notes(review))];
-        let Some(run) = feature.runs.get(&STAGE).cloned() else {
-            if self.engine.launch_stage_agent(project, slug, STAGE, &fresh) {
-                self.engine.reviewer_asked(project, slug);
-            }
-            return;
-        };
-        let alive = (run.pane.as_deref()).is_some_and(|p| self.pane_there(p));
-        if !alive || run.unsent() {
-            if self.engine.launch_stage_agent(project, slug, STAGE, &fresh) {
-                self.engine.reviewer_asked(project, slug);
-            }
-            return;
-        }
-        let data = store::dir(None, project, slug);
-        let back = run.sent_back + 1;
-        let name = format!("plan-review-{}-back-{back}.md", run.n);
-        let file = match crate::features::stages::agents::write_prompt(&data, &name, &notes) {
-            Ok(file) => file,
-            Err(why) => {
-                tracing::warn!("asking the reviewer of {project}/{slug}: {why}");
-                return self.show_error(why);
-            }
-        };
-        let names = self.engine.projects.names(&feature);
-        let mut values = crate::features::stages::agents::vars(&feature, &names, &data, STAGE);
-        self.engine.sandbox_var(&feature, &mut values);
-        values.insert("comments.path".into(), file.display().to_string());
-        let sent = prompts::render_builtin("plan-review-back", &values)
-            .map_err(|e| e.to_string())
-            .and_then(|line| {
-                self.engine.tell_stage_agent(
-                    project,
-                    slug,
-                    STAGE,
-                    SendKind::PlanReviewBack,
-                    line.trim(),
-                )
-            });
-        if let Err(why) = sent {
-            tracing::warn!("asking the reviewer of {project}/{slug}: {why}");
-            return self.show_error(format!("Couldn't reach the reviewer: {why}"));
-        }
-        if let Some(f) = self.feature_mut(project, slug) {
-            if let Some(r) = f.runs.get_mut(&STAGE) {
-                r.sent_back = back;
-            }
-            f.log(feature::now(), "Notes sent to the Plan review agent");
-            self.save_feature(project, slug);
-        }
-        self.engine.reviewer_asked(project, slug);
-        self.show_success(format!("Sent the notes to {}", run.agent));
-    }
-
-    /// The suggestions are decided: a fresh agent writes the final plan, or,
-    /// with nothing accepted, the plan stands as it is. The reviewer's run
-    /// is kept, for going back.
-    pub(crate) fn write_final_plan(&mut self, project: &str, slug: &str) {
-        self.drop_fix_toasts(project, slug);
-        let Some(feature) = self.feature(project, slug) else {
-            return;
-        };
-        let Some(review) = deciding(feature) else {
-            return self.show_warning("The suggestions aren't read yet".into());
-        };
-        let open = review.open();
-        if open > 0 {
-            let text = format!("{} still to decide", plural(open, "suggestion"));
-            return self.show_warning(text);
-        }
-        if !review.any_accepted() {
-            return self
-                .engine
-                .finish_without_final(project, slug, "the plan stands as it is");
-        }
-        let Some(f) = self.feature_mut(project, slug) else {
-            return;
-        };
-        let parked = f.runs.get(&STAGE).cloned();
-        f.forget_run(STAGE);
-        if let Some(review) = f.plan_review.as_mut() {
-            review.reviewer = parked.clone();
-            review.writing = true;
-        }
-        f.log(feature::now(), "Suggestions decided: final plan to write");
-        self.save_feature(project, slug);
-        if !self.engine.launch_stage_agent(project, slug, STAGE, &[]) {
-            // Said why already. The decisions are still to act on.
-            if let Some(f) = self.feature_mut(project, slug) {
-                if let Some(run) = parked {
-                    f.runs.insert(STAGE, run);
-                }
-                if let Some(review) = f.plan_review.as_mut() {
-                    review.reviewer = None;
-                    review.writing = false;
-                }
-                self.save_feature(project, slug);
-            }
-        }
-    }
-
     /// Skip Plan review: at once when nothing would be lost, else after
     /// asking (an agent at work, decisions made).
     pub(crate) fn ask_skip_plan_review(&mut self, project: &str, slug: &str) {
@@ -968,7 +756,7 @@ impl Gerdr {
             .is_some_and(|r| (r.suggestions.iter()).any(|s| s.state != plan_review::State::Open));
         let live = !self.engine.plan_review_panes(project, slug).is_empty();
         if !decided && !live {
-            return self.skip_plan_review_now(project, slug);
+            return self.engine.skip_plan_review_now(project, slug);
         }
         let mut body = String::from("Build reads the plan as it was approved.");
         if decided {
@@ -984,37 +772,15 @@ impl Gerdr {
         self.ask("Skip Plan review?".to_owned(), body, "Skip", then);
     }
 
-    /// Skip Plan review: what the agents wrote goes, so that Build can't
-    /// take a final plan nobody approved.
-    pub(crate) fn skip_plan_review_now(&mut self, project: &str, slug: &str) {
-        let dir = store::dir(None, project, slug);
-        if let Err(why) = artifacts::archive_final_plan(&dir) {
-            tracing::warn!("archiving {project}/{slug}'s final plan: {why}");
-            return self.show_error(format!("Couldn't skip Plan review: {why}"));
-        }
-        for pane in self.engine.plan_review_panes(project, slug) {
-            self.close_herdr_pane(&pane);
-        }
-        self.forget_doc_tabs(project, slug, STAGE);
-        if let Some(f) = self.feature_mut(project, slug) {
-            f.forget_run(STAGE);
-            if let Some(review) = f.plan_review.as_mut() {
-                review.reviewer = None;
-                review.writing = false;
-            }
-        }
-        self.engine.finish_without_final(project, slug, "skipped");
-    }
-
     /// Go back from the final plan to the decisions, after asking when its
     /// agent is at work.
     pub(crate) fn ask_change_decisions(&mut self, project: &str, slug: &str) {
         let Some(run) = self.feature(project, slug).and_then(|f| f.runs.get(&STAGE)) else {
-            return self.change_decisions_now(project, slug);
+            return self.engine.change_decisions_now(project, slug);
         };
         let live = (run.pane.as_deref()).is_some_and(|p| self.pane_there(p));
         if !live {
-            return self.change_decisions_now(project, slug);
+            return self.engine.change_decisions_now(project, slug);
         }
         let then = Then::ChangeDecisions {
             project: project.to_owned(),
@@ -1026,43 +792,6 @@ impl Gerdr {
             "Change decisions",
             then,
         );
-    }
-
-    /// Back to the decisions: the final plan moved to the archive, its agent
-    /// closed, the reviewer's run back in place.
-    pub(crate) fn change_decisions_now(&mut self, project: &str, slug: &str) {
-        let writing = (self.feature(project, slug))
-            .is_some_and(|f| f.plan_review.as_ref().is_some_and(|r| r.writing));
-        if !writing {
-            return self.show_warning("There is no final plan to go back from".into());
-        }
-        let dir = store::dir(None, project, slug);
-        if let Err(why) = artifacts::archive_final_plan(&dir) {
-            tracing::warn!("archiving {project}/{slug}'s final plan: {why}");
-            return self.show_error(format!("Couldn't go back to the decisions: {why}"));
-        }
-        let writer = (self.feature(project, slug))
-            .and_then(|f| f.runs.get(&STAGE)?.pane.clone())
-            .filter(|pane| self.pane_there(pane));
-        if let Some(pane) = writer {
-            self.close_herdr_pane(&pane);
-        }
-        self.forget_doc_tabs(project, slug, STAGE);
-        let Some(f) = self.feature_mut(project, slug) else {
-            return;
-        };
-        f.forget_run(STAGE);
-        if let Some(review) = f.plan_review.as_mut() {
-            review.writing = false;
-            if let Some(run) = review.reviewer.take() {
-                f.runs.insert(STAGE, run);
-            }
-        }
-        f.log(feature::now(), "Final plan set aside: decisions open again");
-        self.save_feature(project, slug);
-        let key = (project.to_owned(), slug.to_owned(), STAGE);
-        self.engine.jobs.agents.remove(&key);
-        self.show_success("Decisions open again; the final plan is in the archive folder".into());
     }
 }
 
@@ -1177,6 +906,268 @@ impl crate::flow::engine::Engine {
             project,
             slug,
         });
+    }
+}
+
+impl crate::flow::engine::Engine {
+    /// Take what run `n` of feature `slug`'s Plan review left, its file at
+    /// `stamp`, once its agent left the code as it was (`judge`): its
+    /// suggestions are read in, or its final plan goes up for review.
+    pub(super) fn take_plan_review(
+        &mut self,
+        project: &str,
+        slug: &str,
+        n: u32,
+        stamp: Stamp,
+        read: PlanRead,
+    ) -> Result<(), Refusal> {
+        let Some(feature) = self.feature(project, slug) else {
+            return Ok(());
+        };
+        let title = feature.title.clone();
+        let Some(raws) = read.raws else {
+            self.stage_ready(project, slug, STAGE);
+            return Ok(());
+        };
+        let raws = match raws {
+            Ok(raws) => raws,
+            Err(why) => {
+                let text = format!("Couldn't read the suggestions of the plan review: {why}");
+                let why = format!("couldn't read {}: {why}", plan_review::FILE);
+                return Err(Refusal::new(why, text));
+            }
+        };
+        let now = feature::now();
+        let Some(f) = self.feature_mut(project, slug) else {
+            return Ok(());
+        };
+        let review = f.plan_review.get_or_insert_with(PlanReview::default);
+        let first = review.stamp.is_none();
+        let got = plan_review::import(review, n, raws);
+        take_places(review, &read.placed);
+        review.stamp = Some(stamp);
+        let reviewer = f.runs.get(&STAGE);
+        let record = plan_review::RunRecord {
+            n,
+            at: now,
+            agent: reviewer.map(|r| r.agent.clone()).unwrap_or_default(),
+            model: reviewer.and_then(|r| r.model.clone()).unwrap_or_default(),
+            raised: got.ids.clone(),
+            new: got.new,
+            again: got.again,
+            dropped: got.dropped,
+        };
+        let review = f.plan_review.get_or_insert_with(PlanReview::default);
+        // The same run's file rewritten, as after Ask reviewer: read again.
+        let again = review.runs.iter().any(|r| r.n == n);
+        plan_review::keep_run(review, record);
+        let open = review.open();
+        let not_found = review.not_found();
+        let total = review.suggestions.len();
+        let pane = f.runs.get_mut(&STAGE).and_then(|r| {
+            r.nudge_owed();
+            r.pane.clone()
+        });
+        f.log(
+            now,
+            format!(
+                "Plan review run {n} read{}: {} new, {} raised again, {} left out",
+                if again { " again" } else { "" },
+                got.new,
+                got.again,
+                got.dropped
+            ),
+        );
+        self.save_feature(project, slug);
+        let summary = match (first, open, total) {
+            (_, _, 0) => format!("Plan review of \u{201c}{title}\u{201d} found nothing to change"),
+            (_, 0, _) => format!("Plan review of \u{201c}{title}\u{201d} read again: all decided"),
+            _ => format!(
+                "Plan review of \u{201c}{title}\u{201d}: {} to decide",
+                plural(open, "suggestion")
+            ),
+        };
+        if first {
+            self.notify_feature(project, slug, pane, &summary);
+        }
+        self.show_success(summary);
+        if not_found > 0 {
+            self.show_warning(format!(
+                "{} of the review not found in the code",
+                plural(not_found, "citation")
+            ));
+        }
+        Ok(())
+    }
+
+    /// Send the notes on the suggestions to the reviewer's chat, or to a
+    /// fresh reviewer once its tab is gone.
+    pub(crate) fn ask_reviewer(&mut self, project: &str, slug: &str) {
+        let Some(feature) = self.feature(project, slug).cloned() else {
+            return;
+        };
+        let Some(review) = deciding(&feature) else {
+            return self.show_warning("The suggestions aren't up for discussion now".into());
+        };
+        // The live reviewer is told the notes, and what was rejected and why,
+        // not to be raised again; a fresh one reads the rejected in its prompt
+        // (`plan_review.rejected`), so only the notes go with it.
+        let notes = plan_review::back_notes(review);
+        if notes.is_empty() {
+            return self.show_warning(
+                "Nothing to ask: comment on a suggestion or reject one first".into(),
+            );
+        }
+        let fresh = vec![("comments", plan_review::notes(review))];
+        let Some(run) = feature.runs.get(&STAGE).cloned() else {
+            if self.launch_stage_agent(project, slug, STAGE, &fresh) {
+                self.reviewer_asked(project, slug);
+            }
+            return;
+        };
+        let alive = (run.pane.as_deref()).is_some_and(|p| self.pane_there(p));
+        if !alive || run.unsent() {
+            if self.launch_stage_agent(project, slug, STAGE, &fresh) {
+                self.reviewer_asked(project, slug);
+            }
+            return;
+        }
+        let data = store::dir(None, project, slug);
+        let back = run.sent_back + 1;
+        let name = format!("plan-review-{}-back-{back}.md", run.n);
+        let file = match crate::features::stages::agents::write_prompt(&data, &name, &notes) {
+            Ok(file) => file,
+            Err(why) => {
+                tracing::warn!("asking the reviewer of {project}/{slug}: {why}");
+                return self.show_error(why);
+            }
+        };
+        let names = self.projects.names(&feature);
+        let mut values = crate::features::stages::agents::vars(&feature, &names, &data, STAGE);
+        self.sandbox_var(&feature, &mut values);
+        values.insert("comments.path".into(), file.display().to_string());
+        let sent = prompts::render_builtin("plan-review-back", &values)
+            .map_err(|e| e.to_string())
+            .and_then(|line| {
+                self.tell_stage_agent(project, slug, STAGE, SendKind::PlanReviewBack, line.trim())
+            });
+        if let Err(why) = sent {
+            tracing::warn!("asking the reviewer of {project}/{slug}: {why}");
+            return self.show_error(format!("Couldn't reach the reviewer: {why}"));
+        }
+        if let Some(f) = self.feature_mut(project, slug) {
+            if let Some(r) = f.runs.get_mut(&STAGE) {
+                r.sent_back = back;
+            }
+            f.log(feature::now(), "Notes sent to the Plan review agent");
+            self.save_feature(project, slug);
+        }
+        self.reviewer_asked(project, slug);
+        self.show_success(format!("Sent the notes to {}", run.agent));
+    }
+
+    /// The suggestions are decided: a fresh agent writes the final plan, or,
+    /// with nothing accepted, the plan stands as it is. The reviewer's run
+    /// is kept, for going back.
+    pub(crate) fn write_final_plan(&mut self, project: &str, slug: &str) {
+        self.drop_fix_toasts(project, slug);
+        let Some(feature) = self.feature(project, slug) else {
+            return;
+        };
+        let Some(review) = deciding(feature) else {
+            return self.show_warning("The suggestions aren't read yet".into());
+        };
+        let open = review.open();
+        if open > 0 {
+            let text = format!("{} still to decide", plural(open, "suggestion"));
+            return self.show_warning(text);
+        }
+        if !review.any_accepted() {
+            return self.finish_without_final(project, slug, "the plan stands as it is");
+        }
+        let Some(f) = self.feature_mut(project, slug) else {
+            return;
+        };
+        let parked = f.runs.get(&STAGE).cloned();
+        f.forget_run(STAGE);
+        if let Some(review) = f.plan_review.as_mut() {
+            review.reviewer = parked.clone();
+            review.writing = true;
+        }
+        f.log(feature::now(), "Suggestions decided: final plan to write");
+        self.save_feature(project, slug);
+        if !self.launch_stage_agent(project, slug, STAGE, &[]) {
+            // Said why already. The decisions are still to act on.
+            if let Some(f) = self.feature_mut(project, slug) {
+                if let Some(run) = parked {
+                    f.runs.insert(STAGE, run);
+                }
+                if let Some(review) = f.plan_review.as_mut() {
+                    review.reviewer = None;
+                    review.writing = false;
+                }
+                self.save_feature(project, slug);
+            }
+        }
+    }
+
+    /// Skip Plan review: what the agents wrote goes, so that Build can't
+    /// take a final plan nobody approved.
+    pub(crate) fn skip_plan_review_now(&mut self, project: &str, slug: &str) {
+        let dir = store::dir(None, project, slug);
+        if let Err(why) = artifacts::archive_final_plan(&dir) {
+            tracing::warn!("archiving {project}/{slug}'s final plan: {why}");
+            return self.show_error(format!("Couldn't skip Plan review: {why}"));
+        }
+        for pane in self.plan_review_panes(project, slug) {
+            self.close_herdr_pane(&pane);
+        }
+        self.forget_doc_tabs(project, slug, STAGE);
+        if let Some(f) = self.feature_mut(project, slug) {
+            f.forget_run(STAGE);
+            if let Some(review) = f.plan_review.as_mut() {
+                review.reviewer = None;
+                review.writing = false;
+            }
+        }
+        self.finish_without_final(project, slug, "skipped");
+    }
+
+    /// Back to the decisions: the final plan moved to the archive, its agent
+    /// closed, the reviewer's run back in place.
+    pub(crate) fn change_decisions_now(&mut self, project: &str, slug: &str) {
+        let writing = (self.feature(project, slug))
+            .is_some_and(|f| f.plan_review.as_ref().is_some_and(|r| r.writing));
+        if !writing {
+            return self.show_warning("There is no final plan to go back from".into());
+        }
+        let dir = store::dir(None, project, slug);
+        if let Err(why) = artifacts::archive_final_plan(&dir) {
+            tracing::warn!("archiving {project}/{slug}'s final plan: {why}");
+            return self.show_error(format!("Couldn't go back to the decisions: {why}"));
+        }
+        let writer = (self.feature(project, slug))
+            .and_then(|f| f.runs.get(&STAGE)?.pane.clone())
+            .filter(|pane| self.pane_there(pane));
+        if let Some(pane) = writer {
+            self.close_herdr_pane(&pane);
+        }
+        self.forget_doc_tabs(project, slug, STAGE);
+        let Some(f) = self.feature_mut(project, slug) else {
+            return;
+        };
+        f.forget_run(STAGE);
+        if let Some(review) = f.plan_review.as_mut() {
+            review.writing = false;
+            if let Some(run) = review.reviewer.take() {
+                f.runs.insert(STAGE, run);
+            }
+        }
+        f.log(feature::now(), "Final plan set aside: decisions open again");
+        self.save_feature(project, slug);
+        let key = (project.to_owned(), slug.to_owned(), STAGE);
+        self.jobs.agents.remove(&key);
+        self.show_success("Decisions open again; the final plan is in the archive folder".into());
     }
 }
 

@@ -285,7 +285,13 @@ impl Gerdr {
             Read::Plan(_) => self.engine.stage_ready(project, slug, Stage::Plan),
             Read::Build(reading) => self.engine.build_done(project, slug, &reading.patch),
             Read::Review(read) => return self.engine.take_review(project, slug, n, *read),
-            Read::PlanReview(read) => return self.take_plan_review(project, slug, n, stamp, *read),
+            Read::PlanReview(read) => {
+                // The cards come and go around the one the user is on: it stays theirs.
+                let selected = self.selected_review_card();
+                let taken = (self.engine).take_plan_review(project, slug, n, stamp, *read);
+                self.reselect_review_card(selected);
+                return taken;
+            }
         }
         Ok(())
     }

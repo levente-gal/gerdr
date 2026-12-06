@@ -423,6 +423,11 @@ impl Gerdr {
                     slug,
                     stage,
                 } => self.close_done_doc_tabs(&project, &slug, |file| file.stage() == stage),
+                super::engine::Effect::ForgetDocs {
+                    project,
+                    slug,
+                    stage,
+                } => self.forget_doc_tabs(&project, &slug, stage),
                 super::engine::Effect::ShowBuildAgent { project, slug } => {
                     self.show_build_agent(&project, &slug);
                 }
