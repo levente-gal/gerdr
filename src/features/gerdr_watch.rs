@@ -261,328 +261,6 @@ impl Gerdr {
         self.engine.probe_feature(project, slug);
         self.show_notice(format!("Checking \u{201c}{title}\u{201d} again"));
     }
-
-    /// A probe of feature `slug` of `project` is back: its code changed
-    /// sends it back, its squash merged makes it done (`Features::probed`).
-    pub(super) fn feature_probed(&mut self, project: &str, slug: &str, mut probe: Probe) {
-        self.engine
-            .feature_models_are(project, slug, std::mem::take(&mut probe.models));
-        let milestones = probe.docs.milestones.get(&Stage::Build);
-        if let Some(f) = self.feature_mut(project, slug)
-            && f.contexts_read(&probe.contexts, milestones.map_or(&[], Vec::as_slice))
-        {
-            self.save_feature(project, slug);
-        }
-        (self.engine.features.skills_there).append(&mut probe.skills.there);
-        let key = (project.to_owned(), slug.to_owned());
-        // The diff's comments may be others now: the keyboard stays on its card.
-        let on_tab = (self.ui.overlays.feature_tab.panel.as_ref())
-            .is_some_and(|p| p.project == project && p.slug == slug);
-        let notes_changed = on_tab && self.engine.features.notes_changed(&key, &probe);
-        let mut selected = notes_changed.then(|| self.selected_review_card()).flatten();
-        // Written elsewhere, what its code says is for its writer to act on.
-        let open = (self.feature(project, slug))
-            .is_some_and(|f| f.status == Status::Open && f.writer.is_none());
-        for effect in self
-            .engine
-            .features
-            .probed(&key, probe, open, &mut self.engine.jobs)
-        {
-            match effect {
-                ProbeEffect::ClearBaseProblem => {
-                    crate::problems::clear_at(BASE_PROBLEM, &format!("{project}/{slug}"));
-                }
-                ProbeEffect::BasesRead { was, sits } => {
-                    self.engine.features.feature_bases_read(
-                        &mut ui!(self),
-                        project,
-                        slug,
-                        &was,
-                        &sits,
-                    );
-                }
-                ProbeEffect::ResolutionRead { found, patch } => {
-                    self.resolution_read(project, slug, &found, patch.as_deref());
-                }
-                ProbeEffect::ReselectCard => self.reselect_review_card(selected.take()),
-                ProbeEffect::RoundsRead { heads, at } => {
-                    if (self.feature_mut(project, slug)).is_some_and(|f| f.rounds_read(&heads, at))
-                    {
-                        self.save_feature(project, slug);
-                        // Fixes made with no code changed may have settled.
-                        self.feature_findings_changed(project, slug);
-                    }
-                }
-                ProbeEffect::CodeIs(patch) => {
-                    self.engine.feature_code_is(project, slug, &patch);
-                    self.engine.feature_criteria_are(project, slug);
-                }
-                ProbeEffect::Merged(patch) => self.feature_merged(project, slug, patch.as_deref()),
-                ProbeEffect::Summary => {
-                    let data = store::dir(None, project, slug);
-                    if !self.engine.jobs.summary_tried.contains(&key)
-                        && (self.feature(project, slug)).is_some_and(|f| {
-                            crate::features::shipping::summary::wants_summary(f, &data)
-                        })
-                    {
-                        self.engine.jobs.summary_tried.insert(key.clone());
-                        self.write_ship_summary(project, slug, false);
-                    }
-                }
-                ProbeEffect::ProbeAgain => self.engine.probe_feature(project, slug),
-                ProbeEffect::AskShip => self.ask_ship_checked(project, slug, true),
-                ProbeEffect::ShipsMore { merged, patch, ask } => {
-                    if !(self.feature(project, slug)).is_some_and(Feature::ships_more) {
-                        continue;
-                    }
-                    if merged {
-                        self.feature_merged(project, slug, patch.as_deref());
-                    }
-                    if ask {
-                        self.ask_ship_checked(project, slug, true);
-                    }
-                }
-            }
-        }
-    }
-
-    /// The squash of feature `slug` is merged: Ship is done
-    /// (`Feature::squash_merged`).
-    fn feature_merged(&mut self, project: &str, slug: &str, patch: Option<&str>) {
-        let Some(feature) = self.feature_mut(project, slug) else {
-            return;
-        };
-        let Some(Merged {
-            finishing,
-            title,
-            bases,
-            local,
-        }) = feature.squash_merged(feature::now(), patch)
-        else {
-            return;
-        };
-        self.save_feature(project, slug);
-        if let Some(local) = local {
-            self.show_warning(local);
-        }
-        self.feature_cursor_to_current_of(project, slug);
-        let text = format!("\u{201c}{title}\u{201d} is merged: done");
-        // Pushed here, not in the tab: a tab closing with the workspace would
-        // take a failed push's words with it. What follows waits for it.
-        if !bases.is_empty() {
-            self.show_success(format!("{text}; pushing"));
-            let busy = Busy {
-                project: project.to_owned(),
-                slug: slug.to_owned(),
-                job: Job::Ship,
-                repo: None,
-                what: format!("Pushing what \u{201c}{title}\u{201d} merged"),
-            };
-            let (project, slug) = (project.to_owned(), slug.to_owned());
-            return self
-                .engine
-                .feature_work(Some(busy), move |_| Done::BasesPushed {
-                    results: (bases.iter())
-                        .map(|repo| (repo.key(), repo.base.clone(), ship::push_base(repo)))
-                        .collect(),
-                    finishing,
-                    project,
-                    slug,
-                });
-        }
-        if finishing {
-            self.after_ship(project, slug);
-        }
-        self.show_shipped(project, slug, text);
-    }
-
-    /// The bases feature `slug` merged into went to origin, or some didn't.
-    pub(super) fn bases_pushed(
-        &mut self,
-        project: &str,
-        slug: &str,
-        results: Vec<(String, String, Result<String, String>)>,
-        finishing: bool,
-    ) {
-        let Some(feature) = self.feature_mut(project, slug) else {
-            return;
-        };
-        let title = feature.title.clone();
-        let now = feature::now();
-        let mut failed = None;
-        let mut went = Vec::new();
-        for (key, base, result) in results {
-            match result {
-                Ok(sha) => {
-                    feature.log(now, format!("Pushed {base} of {key}"));
-                    feature.ship_ran(feature::ShipDone {
-                        at: now,
-                        repo: key.clone(),
-                        step: ShipStep::PushBase,
-                        sha: Some(sha),
-                        url: None,
-                        undone: None,
-                    });
-                    went.push(format!("{base} of {key}"));
-                }
-                Err(why) => {
-                    let text = format!("Couldn't push {base} of {key}: {why}");
-                    feature.log(now, text.clone());
-                    tracing::warn!("shipping feature {project}/{slug}: {text}");
-                    failed.get_or_insert(text);
-                }
-            }
-        }
-        if let Some(why) = &failed {
-            feature.shipping.problem = Some(feature::ShipProblem {
-                at: now,
-                why: why.clone(),
-            });
-        }
-        self.save_feature(project, slug);
-        if finishing {
-            self.after_ship(project, slug);
-        }
-        if let Some(text) = failed {
-            self.ui.overlays.feature_tab.forget_just_closed();
-            return self.ship_failed(project, slug, format!("\u{201c}{title}\u{201d}: {text}"));
-        }
-        let text = format!("Pushed {} for \u{201c}{title}\u{201d}", went.join(", "));
-        self.show_shipped(project, slug, text);
-    }
-
-    /// The code of feature `slug` is read to mark `stage` done: done on
-    /// that code, unless it has changes not committed, or `stage` is no
-    /// longer the current one. AI review is marked by gerdr, once no
-    /// finding holds up.
-    pub(super) fn feature_read(
-        &mut self,
-        project: &str,
-        slug: &str,
-        stage: Stage,
-        result: Result<Reading, String>,
-    ) {
-        let reading = match result {
-            Ok(reading) => reading,
-            Err(why) => {
-                tracing::warn!("reading the code of feature {project}/{slug}: {why}");
-                return self.show_error(format!("Couldn't mark {} done: {why}", stage.label()));
-            }
-        };
-        if !reading.dirty.is_empty() {
-            return self.show_warning(format!(
-                "Commit the changes in {} first",
-                reading.dirty.join(", ")
-            ));
-        }
-        self.engine.feature_code_is(project, slug, &reading.patch);
-        let still = self
-            .feature(project, slug)
-            .is_some_and(|f| f.status == Status::Open && f.current() == Some(stage));
-        let review = self.feature(project, slug).and_then(|f| f.review.as_ref());
-        let read_in = review.is_some();
-        let open = review.map_or(0, |r| r.open());
-        match stage {
-            _ if !still => {}
-            Stage::AiReview if !read_in => {
-                self.show_warning("AI review has no findings read in yet".into());
-            }
-            Stage::AiReview if open > 0 => {
-                let title = self.feature(project, slug).map_or("", |f| f.title.as_str());
-                let text = format!(
-                    "AI review of \u{201c}{title}\u{201d} still has {}",
-                    plural(open, "finding")
-                );
-                self.show_warning(text);
-            }
-            Stage::AiReview => self.tick_feature(project, slug, Some(&reading.patch), "gerdr"),
-            Stage::ManualTest if !self.criteria(project, slug).is_empty() => {
-                let criteria = self.criteria(project, slug).to_vec();
-                let passed = self
-                    .feature(project, slug)
-                    .is_some_and(|f| feature::manual::all_passed(f.manual.as_ref(), &criteria));
-                let fixed = (self.feature(project, slug)).is_some_and(|f| f.unverified.is_some());
-                if !passed {
-                    let comments = criteria.iter().any(|c| c.comment);
-                    self.show_warning(match comments {
-                        true => "Not every criterion passed and issue is done yet".into(),
-                        false => "Not every criterion passed yet; try them first".into(),
-                    });
-                } else if fixed {
-                    // Fixes landed while it was tried: the stages after
-                    // Build go over them again first.
-                    self.engine.back_to_verify(project, slug);
-                } else {
-                    let comments = criteria.iter().filter(|c| c.comment).count();
-                    let n = criteria.len() - comments;
-                    let mut all = match n {
-                        0 => String::new(),
-                        1 => "its 1 criterion".to_owned(),
-                        n => format!("all {n} criteria"),
-                    };
-                    if comments > 0 {
-                        let done = format!("{} done", plural(comments, "issue"));
-                        all = match all.is_empty() {
-                            true => done,
-                            false => format!("{all}, {done}"),
-                        };
-                    }
-                    let said = format!("passed: {all}");
-                    self.tick_feature_said(project, slug, Some(&reading.patch), "you", &said);
-                    tracing::info!("manual test of {project}/{slug} passed: {n} criteria");
-                }
-            }
-            Stage::Verify => {
-                // Marked by hand, as when no checks are set: AI review
-                // starts as on a pass, its last run's findings checked again.
-                self.tick_feature(project, slug, Some(&reading.patch), "you");
-                let reviewing = self.feature(project, slug).is_some_and(|f| {
-                    f.status == Status::Open && f.current() == Some(Stage::AiReview)
-                });
-                if reviewing {
-                    self.engine
-                        .launch_stage_agent(project, slug, Stage::AiReview, &[]);
-                }
-            }
-            _ => self.tick_feature(project, slug, Some(&reading.patch), "you"),
-        }
-        self.engine.probe_feature(project, slug);
-    }
-
-    /// Mark the current stage of feature `slug` done by `by` ("you",
-    /// "gerdr"), on the code whose patch-id is `patch`, and say so.
-    pub(super) fn tick_feature(
-        &mut self,
-        project: &str,
-        slug: &str,
-        patch: Option<&str>,
-        by: &str,
-    ) {
-        let word = if by == "you" { "approved" } else { "done" };
-        self.tick_feature_said(project, slug, patch, by, word);
-    }
-
-    /// `tick_feature`, the activity's line saying `said` after the stage.
-    fn tick_feature_said(
-        &mut self,
-        project: &str,
-        slug: &str,
-        patch: Option<&str>,
-        by: &str,
-        said: &str,
-    ) {
-        let Some(feature) = self.feature_mut(project, slug) else {
-            return;
-        };
-        let Some(stage) = feature.tick_said(feature::now(), by, patch, said) else {
-            return self.show_warning("Nothing left to mark done".into());
-        };
-        let toast = done_toast(feature, stage);
-        self.save_feature(project, slug);
-        self.show_success(toast);
-        self.feature_cursor_to_current_of(project, slug);
-        self.feature_diff_changed(project, slug);
-    }
 }
 
 impl crate::flow::engine::Engine {
@@ -833,5 +511,314 @@ impl crate::flow::engine::Engine {
                 self.due_checks_read(project, slug, pr && stage == Stage::Verify);
             }
         }
+    }
+}
+
+impl crate::flow::engine::Engine {
+    /// A probe of feature `slug` of `project` is back: its code changed
+    /// sends it back, its squash merged makes it done (`Features::probed`).
+    pub(super) fn feature_probed(&mut self, project: &str, slug: &str, mut probe: Probe) {
+        self.feature_models_are(project, slug, std::mem::take(&mut probe.models));
+        let milestones = probe.docs.milestones.get(&Stage::Build);
+        if let Some(f) = self.feature_mut(project, slug)
+            && f.contexts_read(&probe.contexts, milestones.map_or(&[], Vec::as_slice))
+        {
+            self.save_feature(project, slug);
+        }
+        (self.features.skills_there).append(&mut probe.skills.there);
+        let key = (project.to_owned(), slug.to_owned());
+        // Written elsewhere, what its code says is for its writer to act on.
+        let open = (self.feature(project, slug))
+            .is_some_and(|f| f.status == Status::Open && f.writer.is_none());
+        for effect in self.features.probed(&key, probe, open, &mut self.jobs) {
+            match effect {
+                ProbeEffect::ClearBaseProblem => {
+                    crate::problems::clear_at(BASE_PROBLEM, &format!("{project}/{slug}"));
+                }
+                ProbeEffect::BasesRead { was, sits } => {
+                    let toasts = (self.features).feature_bases_read(project, slug, &was, &sits);
+                    for (text, then) in toasts {
+                        let button = Some(("Use as base".into(), then));
+                        self.toast_with(text, crate::ui::toast::Level::Warning, button);
+                    }
+                }
+                ProbeEffect::ResolutionRead { found, patch } => {
+                    self.resolution_read(project, slug, &found, patch.as_deref());
+                }
+                // The desktop keeps the keyboard on its card (`Done::Probed`).
+                ProbeEffect::ReselectCard => {}
+                ProbeEffect::RoundsRead { heads, at } => {
+                    if (self.feature_mut(project, slug)).is_some_and(|f| f.rounds_read(&heads, at))
+                    {
+                        self.save_feature(project, slug);
+                        // Fixes made with no code changed may have settled.
+                        self.feature_findings_changed(project, slug);
+                    }
+                }
+                ProbeEffect::CodeIs(patch) => {
+                    self.feature_code_is(project, slug, &patch);
+                    self.feature_criteria_are(project, slug);
+                }
+                ProbeEffect::Merged(patch) => self.feature_merged(project, slug, patch.as_deref()),
+                ProbeEffect::Summary => {
+                    let data = store::dir(None, project, slug);
+                    if !self.jobs.summary_tried.contains(&key)
+                        && (self.feature(project, slug)).is_some_and(|f| {
+                            crate::features::shipping::summary::wants_summary(f, &data)
+                        })
+                    {
+                        self.jobs.summary_tried.insert(key.clone());
+                        self.write_ship_summary(project, slug, false);
+                    }
+                }
+                ProbeEffect::ProbeAgain => self.probe_feature(project, slug),
+                ProbeEffect::AskShip => self.ask_ship_checked(project, slug, true),
+                ProbeEffect::ShipsMore { merged, patch, ask } => {
+                    if !(self.feature(project, slug)).is_some_and(Feature::ships_more) {
+                        continue;
+                    }
+                    if merged {
+                        self.feature_merged(project, slug, patch.as_deref());
+                    }
+                    if ask {
+                        self.ask_ship_checked(project, slug, true);
+                    }
+                }
+            }
+        }
+    }
+
+    /// The squash of feature `slug` is merged: Ship is done
+    /// (`Feature::squash_merged`).
+    fn feature_merged(&mut self, project: &str, slug: &str, patch: Option<&str>) {
+        let Some(feature) = self.feature_mut(project, slug) else {
+            return;
+        };
+        let Some(Merged {
+            finishing,
+            title,
+            bases,
+            local,
+        }) = feature.squash_merged(feature::now(), patch)
+        else {
+            return;
+        };
+        self.save_feature(project, slug);
+        if let Some(local) = local {
+            self.show_warning(local);
+        }
+        self.feature_cursor_to_current_of(project, slug);
+        let text = format!("\u{201c}{title}\u{201d} is merged: done");
+        // Pushed here, not in the tab: a tab closing with the workspace would
+        // take a failed push's words with it. What follows waits for it.
+        if !bases.is_empty() {
+            self.show_success(format!("{text}; pushing"));
+            let busy = Busy {
+                project: project.to_owned(),
+                slug: slug.to_owned(),
+                job: Job::Ship,
+                repo: None,
+                what: format!("Pushing what \u{201c}{title}\u{201d} merged"),
+            };
+            let (project, slug) = (project.to_owned(), slug.to_owned());
+            return self.feature_work(Some(busy), move |_| Done::BasesPushed {
+                results: (bases.iter())
+                    .map(|repo| (repo.key(), repo.base.clone(), ship::push_base(repo)))
+                    .collect(),
+                finishing,
+                project,
+                slug,
+            });
+        }
+        if finishing {
+            self.after_ship(project, slug);
+        }
+        self.show_shipped(project, slug, text);
+    }
+
+    /// The bases feature `slug` merged into went to origin, or some didn't.
+    pub(super) fn bases_pushed(
+        &mut self,
+        project: &str,
+        slug: &str,
+        results: Vec<(String, String, Result<String, String>)>,
+        finishing: bool,
+    ) {
+        let Some(feature) = self.feature_mut(project, slug) else {
+            return;
+        };
+        let title = feature.title.clone();
+        let now = feature::now();
+        let mut failed = None;
+        let mut went = Vec::new();
+        for (key, base, result) in results {
+            match result {
+                Ok(sha) => {
+                    feature.log(now, format!("Pushed {base} of {key}"));
+                    feature.ship_ran(feature::ShipDone {
+                        at: now,
+                        repo: key.clone(),
+                        step: ShipStep::PushBase,
+                        sha: Some(sha),
+                        url: None,
+                        undone: None,
+                    });
+                    went.push(format!("{base} of {key}"));
+                }
+                Err(why) => {
+                    let text = format!("Couldn't push {base} of {key}: {why}");
+                    feature.log(now, text.clone());
+                    tracing::warn!("shipping feature {project}/{slug}: {text}");
+                    failed.get_or_insert(text);
+                }
+            }
+        }
+        if let Some(why) = &failed {
+            feature.shipping.problem = Some(feature::ShipProblem {
+                at: now,
+                why: why.clone(),
+            });
+        }
+        self.save_feature(project, slug);
+        if finishing {
+            self.after_ship(project, slug);
+        }
+        if let Some(text) = failed {
+            return self.ship_failed(project, slug, format!("\u{201c}{title}\u{201d}: {text}"));
+        }
+        let text = format!("Pushed {} for \u{201c}{title}\u{201d}", went.join(", "));
+        self.show_shipped(project, slug, text);
+    }
+
+    /// The code of feature `slug` is read to mark `stage` done: done on
+    /// that code, unless it has changes not committed, or `stage` is no
+    /// longer the current one. AI review is marked by gerdr, once no
+    /// finding holds up.
+    pub(super) fn feature_read(
+        &mut self,
+        project: &str,
+        slug: &str,
+        stage: Stage,
+        result: Result<Reading, String>,
+    ) {
+        let reading = match result {
+            Ok(reading) => reading,
+            Err(why) => {
+                tracing::warn!("reading the code of feature {project}/{slug}: {why}");
+                return self.show_error(format!("Couldn't mark {} done: {why}", stage.label()));
+            }
+        };
+        if !reading.dirty.is_empty() {
+            return self.show_warning(format!(
+                "Commit the changes in {} first",
+                reading.dirty.join(", ")
+            ));
+        }
+        self.feature_code_is(project, slug, &reading.patch);
+        let still = self
+            .feature(project, slug)
+            .is_some_and(|f| f.status == Status::Open && f.current() == Some(stage));
+        let review = self.feature(project, slug).and_then(|f| f.review.as_ref());
+        let read_in = review.is_some();
+        let open = review.map_or(0, |r| r.open());
+        match stage {
+            _ if !still => {}
+            Stage::AiReview if !read_in => {
+                self.show_warning("AI review has no findings read in yet".into());
+            }
+            Stage::AiReview if open > 0 => {
+                let title = self.feature(project, slug).map_or("", |f| f.title.as_str());
+                let text = format!(
+                    "AI review of \u{201c}{title}\u{201d} still has {}",
+                    plural(open, "finding")
+                );
+                self.show_warning(text);
+            }
+            Stage::AiReview => self.tick_feature(project, slug, Some(&reading.patch), "gerdr"),
+            Stage::ManualTest if !self.criteria(project, slug).is_empty() => {
+                let criteria = self.criteria(project, slug).to_vec();
+                let passed = self
+                    .feature(project, slug)
+                    .is_some_and(|f| feature::manual::all_passed(f.manual.as_ref(), &criteria));
+                let fixed = (self.feature(project, slug)).is_some_and(|f| f.unverified.is_some());
+                if !passed {
+                    let comments = criteria.iter().any(|c| c.comment);
+                    self.show_warning(match comments {
+                        true => "Not every criterion passed and issue is done yet".into(),
+                        false => "Not every criterion passed yet; try them first".into(),
+                    });
+                } else if fixed {
+                    // Fixes landed while it was tried: the stages after
+                    // Build go over them again first.
+                    self.back_to_verify(project, slug);
+                } else {
+                    let comments = criteria.iter().filter(|c| c.comment).count();
+                    let n = criteria.len() - comments;
+                    let mut all = match n {
+                        0 => String::new(),
+                        1 => "its 1 criterion".to_owned(),
+                        n => format!("all {n} criteria"),
+                    };
+                    if comments > 0 {
+                        let done = format!("{} done", plural(comments, "issue"));
+                        all = match all.is_empty() {
+                            true => done,
+                            false => format!("{all}, {done}"),
+                        };
+                    }
+                    let said = format!("passed: {all}");
+                    self.tick_feature_said(project, slug, Some(&reading.patch), "you", &said);
+                    tracing::info!("manual test of {project}/{slug} passed: {n} criteria");
+                }
+            }
+            Stage::Verify => {
+                // Marked by hand, as when no checks are set: AI review
+                // starts as on a pass, its last run's findings checked again.
+                self.tick_feature(project, slug, Some(&reading.patch), "you");
+                let reviewing = self.feature(project, slug).is_some_and(|f| {
+                    f.status == Status::Open && f.current() == Some(Stage::AiReview)
+                });
+                if reviewing {
+                    self.launch_stage_agent(project, slug, Stage::AiReview, &[]);
+                }
+            }
+            _ => self.tick_feature(project, slug, Some(&reading.patch), "you"),
+        }
+        self.probe_feature(project, slug);
+    }
+
+    /// Mark the current stage of feature `slug` done by `by` ("you",
+    /// "gerdr"), on the code whose patch-id is `patch`, and say so.
+    pub(super) fn tick_feature(
+        &mut self,
+        project: &str,
+        slug: &str,
+        patch: Option<&str>,
+        by: &str,
+    ) {
+        let word = if by == "you" { "approved" } else { "done" };
+        self.tick_feature_said(project, slug, patch, by, word);
+    }
+
+    /// `tick_feature`, the activity's line saying `said` after the stage.
+    fn tick_feature_said(
+        &mut self,
+        project: &str,
+        slug: &str,
+        patch: Option<&str>,
+        by: &str,
+        said: &str,
+    ) {
+        let Some(feature) = self.feature_mut(project, slug) else {
+            return;
+        };
+        let Some(stage) = feature.tick_said(feature::now(), by, patch, said) else {
+            return self.show_warning("Nothing left to mark done".into());
+        };
+        let toast = done_toast(feature, stage);
+        self.save_feature(project, slug);
+        self.show_success(toast);
+        self.feature_cursor_to_current_of(project, slug);
+        self.feature_diff_changed(project, slug);
     }
 }

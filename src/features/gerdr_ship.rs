@@ -429,7 +429,7 @@ impl Gerdr {
     }
 
     /// `ask_ship_feature`, `waited` for the check it lacked.
-    pub(super) fn ask_ship_checked(&mut self, project: &str, slug: &str, waited: bool) {
+    pub(crate) fn ask_ship_checked(&mut self, project: &str, slug: &str, waited: bool) {
         let Some(feature) = self.feature(project, slug).cloned() else {
             return;
         };

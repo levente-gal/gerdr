@@ -198,6 +198,44 @@ pub enum Effect {
         slug: String,
         stage: crate::feature::Stage,
     },
+    /// The open code review of feature `slug` shows its diff as it is now.
+    DiffChanged {
+        project: String,
+        slug: String,
+    },
+    /// Feature `slug` is shipped or finished: what it runs stops, and its
+    /// worktrees, workspace or tabs go as its ticks say.
+    AfterShip {
+        project: String,
+        slug: String,
+    },
+    /// Say `text`, a success of shipping feature `slug`, with a Reopen
+    /// button when it closed its workspace or tabs just now.
+    Shipped {
+        project: String,
+        slug: String,
+        text: String,
+    },
+    /// Say `text`, why shipping feature `slug` stopped, with a way to fix
+    /// it; nothing it closed just now is offered back.
+    ShipFailed {
+        project: String,
+        slug: String,
+        text: String,
+    },
+    /// Ask an agent to write feature `slug`'s summary; `asked`: the user
+    /// pressed for it.
+    WriteSummary {
+        project: String,
+        slug: String,
+        asked: bool,
+    },
+    /// Ask the user to ship feature `slug`, `waited` for its check.
+    AskShip {
+        project: String,
+        slug: String,
+        waited: bool,
+    },
     /// Save the feature: a desktop saves through the daemon.
     Save {
         project: String,
@@ -532,6 +570,52 @@ impl Engine {
         self.drop_toasts_doing(MenuAction::PlanFixes(p.clone(), s.clone()));
         self.drop_toasts_doing(MenuAction::MakeFindingFixes(p.clone(), s.clone()));
         self.drop_toasts_doing(MenuAction::WriteFinalPlan(p, s));
+    }
+
+    pub(crate) fn feature_diff_changed(&mut self, project: &str, slug: &str) {
+        let (project, slug) = (project.to_owned(), slug.to_owned());
+        self.out.push(Effect::DiffChanged { project, slug });
+    }
+
+    pub(crate) fn after_ship(&mut self, project: &str, slug: &str) {
+        let (project, slug) = (project.to_owned(), slug.to_owned());
+        self.out.push(Effect::AfterShip { project, slug });
+    }
+
+    pub(crate) fn show_shipped(&mut self, project: &str, slug: &str, text: String) {
+        let (project, slug) = (project.to_owned(), slug.to_owned());
+        self.out.push(Effect::Shipped {
+            project,
+            slug,
+            text,
+        });
+    }
+
+    pub(crate) fn ship_failed(&mut self, project: &str, slug: &str, text: String) {
+        let (project, slug) = (project.to_owned(), slug.to_owned());
+        self.out.push(Effect::ShipFailed {
+            project,
+            slug,
+            text,
+        });
+    }
+
+    pub(crate) fn write_ship_summary(&mut self, project: &str, slug: &str, asked: bool) {
+        let (project, slug) = (project.to_owned(), slug.to_owned());
+        self.out.push(Effect::WriteSummary {
+            project,
+            slug,
+            asked,
+        });
+    }
+
+    pub(crate) fn ask_ship_checked(&mut self, project: &str, slug: &str, waited: bool) {
+        let (project, slug) = (project.to_owned(), slug.to_owned());
+        self.out.push(Effect::AskShip {
+            project,
+            slug,
+            waited,
+        });
     }
 
     /// Bring feature `slug`'s Build agent up if it waits for the user.

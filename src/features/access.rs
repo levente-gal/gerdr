@@ -113,15 +113,14 @@ impl Features {
     /// warning with a button to make that branch its base.
     pub(crate) fn feature_bases_read(
         &mut self,
-        ui: &mut crate::ui::toast::Ui,
         project: &str,
         slug: &str,
         was: &Bases,
         now: &Bases,
-    ) {
+    ) -> Vec<(String, MenuAction)> {
         let at = format!("{project}/{slug}");
         let Some(feature) = self.feature(project, slug) else {
-            return;
+            return Vec::new();
         };
         let title = feature.title.clone();
         let mut lines = Vec::new();
@@ -149,19 +148,23 @@ impl Features {
             lines.push(text);
         }
         if lines.is_empty() {
-            return crate::problems::clear_at(BASE_PROBLEM, &at);
+            crate::problems::clear_at(BASE_PROBLEM, &at);
+            return Vec::new();
         }
         crate::problems::report_at(BASE_PROBLEM, &at, lines.join("; "));
-        for (repo, branch, oid, text) in fresh {
-            let then = MenuAction::SetFeatureBase {
-                project: project.to_owned(),
-                slug: slug.to_owned(),
-                repo,
-                to: (branch, oid),
-                undoing: false,
-            };
-            ui.toast_with(text, Level::Warning, Some(("Use as base".into(), then)));
-        }
+        // Each a warning, its button "Use as base".
+        (fresh.into_iter())
+            .map(|(repo, branch, oid, text)| {
+                let then = MenuAction::SetFeatureBase {
+                    project: project.to_owned(),
+                    slug: slug.to_owned(),
+                    repo,
+                    to: (branch, oid),
+                    undoing: false,
+                };
+                (text, then)
+            })
+            .collect()
     }
 
     /// The chats at work now, on every feature this machine writes: the

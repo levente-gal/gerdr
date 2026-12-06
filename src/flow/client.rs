@@ -428,6 +428,35 @@ impl Gerdr {
                     slug,
                     stage,
                 } => self.forget_doc_tabs(&project, &slug, stage),
+                super::engine::Effect::DiffChanged { project, slug } => {
+                    self.feature_diff_changed(&project, &slug);
+                }
+                super::engine::Effect::AfterShip { project, slug } => {
+                    self.after_ship(&project, &slug);
+                }
+                super::engine::Effect::Shipped {
+                    project,
+                    slug,
+                    text,
+                } => self.show_shipped(&project, &slug, text),
+                super::engine::Effect::ShipFailed {
+                    project,
+                    slug,
+                    text,
+                } => {
+                    self.ui.overlays.feature_tab.forget_just_closed();
+                    self.ship_failed(&project, &slug, text);
+                }
+                super::engine::Effect::WriteSummary {
+                    project,
+                    slug,
+                    asked,
+                } => self.write_ship_summary(&project, &slug, asked),
+                super::engine::Effect::AskShip {
+                    project,
+                    slug,
+                    waited,
+                } => self.ask_ship_checked(&project, &slug, waited),
                 super::engine::Effect::ShowBuildAgent { project, slug } => {
                     self.show_build_agent(&project, &slug);
                 }

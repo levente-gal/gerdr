@@ -330,86 +330,6 @@ impl Gerdr {
         self.engine.probe_feature(project, slug);
     }
 
-    /// A read of feature `slug` found its conflicts as `found`, its code
-    /// `patch`'s: once no merge is under way any more, each committed one
-    /// takes it back to Verify; an aborted one ends there. Says whether it
-    /// took the code on, so the marks needn't go.
-    pub(crate) fn resolution_read(
-        &mut self,
-        project: &str,
-        slug: &str,
-        found: &Resolution,
-        patch: Option<&str>,
-    ) -> bool {
-        let Some(feature) = self.feature_mut(project, slug) else {
-            return false;
-        };
-        let Some(resolving) = feature.shipping.resolving.clone() else {
-            return false;
-        };
-        // Read for another take: old by now.
-        let other = found.at != resolving.at || found.planning != resolving.planning;
-        if other || resolving.planning || found.merging() {
-            return false;
-        }
-        let title = feature.title.clone();
-        let now = feature::now();
-        feature.shipping.resolving = None;
-        let mut resolved = Vec::new();
-        let mut stopped = Vec::new();
-        for t in &resolving.repos {
-            // Committed: the base is in.
-            let Some(f) = found
-                .of(&t.repo)
-                .filter(|f| f.took_in && f.head != t.before)
-            else {
-                stopped.push(t.repo.clone());
-                continue;
-            };
-            let update = feature::BaseUpdate {
-                at: now,
-                repo: t.repo.clone(),
-                way: UpdateWay::Merge,
-                onto: t.onto.clone(),
-                onto_sha: t.onto_sha.clone(),
-                before: t.before.clone(),
-                after: f.head.clone(),
-            };
-            feature.log(now, format!("Conflicts in {} resolved", t.repo));
-            feature.updated_from_base(update, patch, now);
-            resolved.push(t.repo.clone());
-        }
-        let (resolved, stopped) = (resolved.join(", "), stopped.join(", "));
-        if !stopped.is_empty() {
-            feature.log(
-                now,
-                format!("Conflicts in {stopped}: the merge was stopped"),
-            );
-        }
-        self.save_feature(project, slug);
-        if resolved.is_empty() {
-            self.show_warning(format!(
-                "\u{201c}{title}\u{201d}: the merge in {stopped} was stopped before it was committed"
-            ));
-            return false;
-        }
-        self.feature_cursor_to_current_of(project, slug);
-        match stopped.is_empty() {
-            true => self.show_success(format!(
-                "\u{201c}{title}\u{201d}: the conflicts in {resolved} are resolved; back to Verify"
-            )),
-            false => self.show_warning(format!(
-                "\u{201c}{title}\u{201d}: the conflicts in {resolved} are resolved, the merge in \
-                 {stopped} was stopped; back to Verify"
-            )),
-        }
-        let key = (project.to_owned(), slug.to_owned());
-        if !self.engine.jobs.build.verifying.contains(&key) {
-            self.engine.recheck(project, slug);
-        }
-        true
-    }
-
     /// Ask before stopping the conflicts feature `slug`'s agent takes on.
     pub(crate) fn ask_stop_resolving(&mut self, project: &str, slug: &str) {
         let Some(resolving) = self
@@ -599,6 +519,88 @@ impl Gerdr {
             tracing::warn!("sending the conflicts plan of {project}/{slug} back: {why}");
             self.show_error(format!("Couldn't send the plan back: {why}"));
         }
+    }
+}
+
+impl crate::flow::engine::Engine {
+    /// A read of feature `slug` found its conflicts as `found`, its code
+    /// `patch`'s: once no merge is under way any more, each committed one
+    /// takes it back to Verify; an aborted one ends there. Says whether it
+    /// took the code on, so the marks needn't go.
+    pub(crate) fn resolution_read(
+        &mut self,
+        project: &str,
+        slug: &str,
+        found: &Resolution,
+        patch: Option<&str>,
+    ) -> bool {
+        let Some(feature) = self.feature_mut(project, slug) else {
+            return false;
+        };
+        let Some(resolving) = feature.shipping.resolving.clone() else {
+            return false;
+        };
+        // Read for another take: old by now.
+        let other = found.at != resolving.at || found.planning != resolving.planning;
+        if other || resolving.planning || found.merging() {
+            return false;
+        }
+        let title = feature.title.clone();
+        let now = feature::now();
+        feature.shipping.resolving = None;
+        let mut resolved = Vec::new();
+        let mut stopped = Vec::new();
+        for t in &resolving.repos {
+            // Committed: the base is in.
+            let Some(f) = found
+                .of(&t.repo)
+                .filter(|f| f.took_in && f.head != t.before)
+            else {
+                stopped.push(t.repo.clone());
+                continue;
+            };
+            let update = feature::BaseUpdate {
+                at: now,
+                repo: t.repo.clone(),
+                way: UpdateWay::Merge,
+                onto: t.onto.clone(),
+                onto_sha: t.onto_sha.clone(),
+                before: t.before.clone(),
+                after: f.head.clone(),
+            };
+            feature.log(now, format!("Conflicts in {} resolved", t.repo));
+            feature.updated_from_base(update, patch, now);
+            resolved.push(t.repo.clone());
+        }
+        let (resolved, stopped) = (resolved.join(", "), stopped.join(", "));
+        if !stopped.is_empty() {
+            feature.log(
+                now,
+                format!("Conflicts in {stopped}: the merge was stopped"),
+            );
+        }
+        self.save_feature(project, slug);
+        if resolved.is_empty() {
+            self.show_warning(format!(
+                "\u{201c}{title}\u{201d}: the merge in {stopped} was stopped before it was committed"
+            ));
+            return false;
+        }
+        self.feature_cursor_to_current_of(project, slug);
+        match stopped.is_empty() {
+            true => self.show_success(format!(
+                "\u{201c}{title}\u{201d}: the conflicts in {resolved} are resolved; back to Verify"
+            )),
+            false => self.show_warning(format!(
+                "\u{201c}{title}\u{201d}: the conflicts in {resolved} are resolved, the merge in \
+                 {stopped} was stopped; back to Verify"
+            )),
+        }
+        let key = (project.to_owned(), slug.to_owned());
+        if !self.jobs.build.verifying.contains(&key) {
+            self.recheck(project, slug);
+        }
+        true
     }
 }
 

@@ -388,7 +388,7 @@ impl Gerdr {
                 self.engine.approve_stage(project, slug, stage);
             }
             Some(TickStep::Tick) => {
-                self.tick_feature(project, slug, None, "you");
+                self.engine.tick_feature(project, slug, None, "you");
                 self.engine.probe_feature(project, slug);
             }
             None => self.show_warning("Nothing left to mark done".into()),
