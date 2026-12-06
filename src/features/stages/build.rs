@@ -772,7 +772,7 @@ impl Gerdr {
             self.continue_fixes(project, slug);
             return;
         }
-        let alive = run.agent_key().is_some() && self.stage_run_state(&run).1;
+        let alive = run.agent_key().is_some() && self.engine.stage_run_state(&run).1;
         let fresh = feature.fresh_milestones;
         let mut sent = Err(String::from(TAB_GONE));
         if fresh {
@@ -802,7 +802,7 @@ impl Gerdr {
             // The one before has done its milestone: its idle chat goes,
             // or a tab would pile up per milestone. One at work stays.
             let working = matches!(
-                self.stage_run_state(&run).0,
+                self.engine.stage_run_state(&run).0,
                 Some(AgentStatus::Working | AgentStatus::Blocked)
             );
             if fresh
@@ -1161,28 +1161,6 @@ impl Gerdr {
         };
         self.show_success(format!("\u{201c}{title}\u{201d} passed Verify; {what}"));
     }
-
-    /// The dot of `feature`'s Build agent while it runs again with Build
-    /// done: just sent work, or seen at work (what was sent isn't known
-    /// after a restart). A line it never acted on stops counting.
-    pub(crate) fn build_agent_fixing(&self, feature: &Feature) -> Option<Dot> {
-        let run = feature.runs.get(&Stage::Build).filter(|r| !r.unsent())?;
-        if !feature.is_done(Stage::Build) || !run.live() {
-            return None;
-        }
-        let key = (feature.project.clone(), feature.slug.clone(), Stage::Build);
-        let sent = (self.engine.jobs.agents.get(&key))
-            .filter(|w| w.agent.work() == Work::Fixes && !w.probed)
-            .is_some_and(|w| {
-                w.agent.worked() || w.agent.since(Instant::now()) < Work::Fixes.starts()
-            });
-        match self.stage_run_state(run).0 {
-            Some(status @ (AgentStatus::Working | AgentStatus::Blocked)) => {
-                Some(Dot::of_status(status))
-            }
-            _ => sent.then_some(Dot::Working),
-        }
-    }
 }
 
 /// Whether Build holds on `reading` of `feature`'s code: every milestone
@@ -1269,6 +1247,30 @@ impl crate::flow::engine::Engine {
             self.show_notice(format!(
                 "\u{201c}{title}\u{201d} changed by its fixes; marking Manual test passed takes it back to Verify"
             ));
+        }
+    }
+}
+
+impl crate::flow::engine::Engine {
+    /// The dot of `feature`'s Build agent while it runs again with Build
+    /// done: just sent work, or seen at work (what was sent isn't known
+    /// after a restart). A line it never acted on stops counting.
+    pub(crate) fn build_agent_fixing(&self, feature: &Feature) -> Option<Dot> {
+        let run = feature.runs.get(&Stage::Build).filter(|r| !r.unsent())?;
+        if !feature.is_done(Stage::Build) || !run.live() {
+            return None;
+        }
+        let key = (feature.project.clone(), feature.slug.clone(), Stage::Build);
+        let sent = (self.jobs.agents.get(&key))
+            .filter(|w| w.agent.work() == Work::Fixes && !w.probed)
+            .is_some_and(|w| {
+                w.agent.worked() || w.agent.since(Instant::now()) < Work::Fixes.starts()
+            });
+        match self.stage_run_state(run).0 {
+            Some(status @ (AgentStatus::Working | AgentStatus::Blocked)) => {
+                Some(Dot::of_status(status))
+            }
+            _ => sent.then_some(Dot::Working),
         }
     }
 }

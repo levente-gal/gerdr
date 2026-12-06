@@ -381,6 +381,7 @@ impl Gerdr {
 
     /// Do what the flow asked of this desktop (`Engine::out`).
     pub(crate) fn engine_said(&mut self) {
+        self.engine.facts = self.pane_facts();
         for effect in std::mem::take(&mut self.engine.out) {
             match effect {
                 super::engine::Effect::Say {
@@ -390,6 +391,12 @@ impl Gerdr {
                 } => self.toast_with(text, level, button),
                 super::engine::Effect::Focus(key) => self.focus_agent(&key),
                 super::engine::Effect::Save { project, slug } => self.save_feature(&project, &slug),
+                super::engine::Effect::Notify {
+                    project,
+                    slug,
+                    pane,
+                    summary,
+                } => self.notify_feature(&project, &slug, pane, &summary),
                 super::engine::Effect::CursorToCurrent { project, slug } => {
                     self.feature_cursor_to_current_of(&project, &slug)
                 }

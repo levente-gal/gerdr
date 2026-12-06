@@ -1869,6 +1869,7 @@ impl Gerdr {
                 continue;
             }
             let alive = self
+                .engine
                 .agent_key_state(&agents::AgentKey::Herdr(pane.clone()))
                 .1;
             if alive {
@@ -1982,22 +1983,6 @@ impl Gerdr {
         }
     }
 
-    /// Whether `run`'s agent is there, as the live pane lists say.
-    pub(crate) fn stage_agent(&self, run: &StageRun) -> Agent {
-        if run
-            .pane
-            .as_deref()
-            .is_some_and(|p| self.pane_out_of_reach(p))
-        {
-            return Agent::Unreachable;
-        }
-        match run.pane.as_deref().is_some_and(|p| self.pane_there(p)) {
-            true => Agent::Here,
-            false if run.starting.is_some() => Agent::Starting,
-            false => Agent::Gone,
-        }
-    }
-
     /// Start `stage`'s agent for feature `slug` (`fresh`: a new one even
     /// when its last run's pane is still there).
     pub fn start_stage_agent(&mut self, project: &str, slug: &str, stage: Stage, fresh: bool) {
@@ -2043,7 +2028,7 @@ impl Gerdr {
         let pane = feature.runs.get(&stage).and_then(|r| r.pane.clone());
         // The first agent gets a failed setup run again, like a fresh one.
         let first = !feature.runs.contains_key(&stage);
-        let way = last.and_then(|r| r.to_agent(self.stage_agent(r), false));
+        let way = last.and_then(|r| r.to_agent(self.engine.stage_agent(r), false));
         if way == Some(Next::Show)
             && let Some(pane) = pane.clone()
         {
@@ -2307,7 +2292,7 @@ impl Gerdr {
         // As the page asks: its tab back since the page was drawn only shows
         // it, and a lock keeps its chat from going on.
         let locked = crate::features::chat_locked(&feature, stage, self.row_ctx(&feature));
-        match run.to_agent(self.stage_agent(run), locked) {
+        match run.to_agent(self.engine.stage_agent(run), locked) {
             Some(Next::Resume) => {}
             Some(Next::Show) => {
                 if let Some(pane) = run.pane.clone() {
@@ -2678,6 +2663,7 @@ impl Gerdr {
     /// done without a good file is nudged once. Called after each read of
     /// herdr's agents.
     pub fn stage_agents_tick(&mut self) {
+        self.engine.facts = self.pane_facts();
         self.select_tick();
         let Some(project) = self.project.clone() else {
             return;
@@ -2727,7 +2713,7 @@ impl Gerdr {
             if run.unsent() {
                 // No work to judge yet, only a tab to lose, unless the user
                 // told it what to do themselves and its file shows it.
-                let alive = self.stage_run_state(&run).1;
+                let alive = self.engine.stage_run_state(&run).1;
                 let watch = self.engine.jobs.agents.entry(key.clone()).or_default();
                 if held_tab_gone(watch, alive, now) && run.live() {
                     self.engine.forget_pane(&project, &slug, stage);
@@ -2748,7 +2734,7 @@ impl Gerdr {
                 }
                 continue;
             }
-            let (status, alive) = self.stage_run_state(&run);
+            let (status, alive) = self.engine.stage_run_state(&run);
             // Its agent left its tab, herdr not just missing it for a moment.
             let left = status.is_none() && alive && exited(&run, feature::now());
             let watch = self.engine.jobs.agents.entry(key.clone()).or_default();
@@ -2926,77 +2912,6 @@ impl Gerdr {
         }
     }
 
-    /// What agent `key` does, if known, and whether it is still there.
-    pub(crate) fn agent_key_state(&self, key: &agents::AgentKey) -> (Option<AgentStatus>, bool) {
-        match key {
-            agents::AgentKey::Herdr(pane) => {
-                if let Some(state) = self.machine_pane_state(pane) {
-                    return state;
-                }
-                let status = (self.session.agents.iter())
-                    .find(|a| a.pane_id == *pane)
-                    .map(|a| a.agent_status);
-                (
-                    status,
-                    status.is_some() || self.herdr_pane_place(pane).is_some(),
-                )
-            }
-            _ => (None, false),
-        }
-    }
-
-    /// Whose turn it is with the agent of the stage `f` is at, while its
-    /// tab is there: what the rail, the sidebar's card and the agent's card
-    /// all say of it. gerdr reading what it wrote is gerdr's work.
-    pub(crate) fn agent_standing_of(&self, f: &Feature) -> Option<Standing> {
-        let stage = f.current().filter(|s| needs(*s).is_some())?;
-        self.stage_standing(f, stage)
-    }
-
-    /// Whose turn it is with `stage`'s agent of `f`, while its tab is there,
-    /// as its card says (see `agent_standing_of`).
-    pub(crate) fn stage_standing(&self, f: &Feature, stage: Stage) -> Option<Standing> {
-        let run = f.runs.get(&stage).filter(|r| r.live())?;
-        let run = as_read(f, stage, run);
-        let key = (f.project.clone(), f.slug.clone(), stage);
-        if gerdr_reads(self.engine.jobs.agents.get(&key), &run) {
-            return Some(Standing::Working);
-        }
-        let status = self.stage_run_state(&run).0;
-        Some(agent_standing(&run, stage, status, feature::now()))
-    }
-
-    /// Whether the current stage's agent of a feature runs in herdr pane
-    /// `pane` and waits on the user, as its card says. At a milestone stop
-    /// or blocked herdr sees it idle, so the sidebar's row, "Needs you" and
-    /// its tab ask this too. A done stage's old run is not asked.
-    pub(crate) fn stage_turn_at(&self, pane: &str) -> bool {
-        self.engine.features.all.values().flatten().any(|f| {
-            f.current()
-                .and_then(|stage| f.runs.get(&stage))
-                .is_some_and(|r| r.pane.as_deref() == Some(pane))
-                && self.agent_standing_of(f) == Some(Standing::Yours)
-        }) || self.retro_turn_at(pane)
-    }
-
-    /// What herdr says of `run`'s agent now, unless it is paused or on a
-    /// machine out of reach: nothing it shows says anything then, and every
-    /// watch waits.
-    pub(crate) fn run_seen(&self, run: &StageRun) -> Option<Seen> {
-        let held =
-            (run.pane.as_deref()).is_some_and(|p| self.pane_out_of_reach(p) || self.pane_paused(p));
-        let (status, alive) = self.stage_run_state(run);
-        (!held).then_some(Seen { status, alive })
-    }
-
-    /// What `run`'s agent does, if known, and whether it is still there.
-    pub(crate) fn stage_run_state(&self, run: &StageRun) -> (Option<AgentStatus>, bool) {
-        match run.agent_key() {
-            Some(key) => self.agent_key_state(&key),
-            None => (None, false),
-        }
-    }
-
     /// The runs of `project` the agent watch skips forget their tab once it
     /// is gone for `STABLE`, so the page and the press see it gone alike.
     /// One on a machine out of reach, or paused, is left as it is.
@@ -3143,7 +3058,9 @@ impl Gerdr {
             if self.pane_paused(&pane) {
                 continue;
             }
-            let (status, alive) = self.agent_key_state(&agents::AgentKey::Herdr(pane.clone()));
+            let (status, alive) = self
+                .engine
+                .agent_key_state(&agents::AgentKey::Herdr(pane.clone()));
             let data = store::dir(None, project, &slug);
             let found = (self.last_probe(project, &slug))
                 .and_then(|p| p.resolution.clone())
@@ -3989,6 +3906,76 @@ impl crate::flow::engine::Engine {
             .as_deref()
             .and_then(|p| std::fs::read_to_string(p).ok());
         approval(feature, stage, text.as_deref(), &data).err()
+    }
+}
+
+impl crate::flow::engine::Engine {
+    /// Whether `run`'s agent is there, as the live pane lists say.
+    pub(crate) fn stage_agent(&self, run: &StageRun) -> Agent {
+        if run
+            .pane
+            .as_deref()
+            .is_some_and(|p| self.pane_out_of_reach(p))
+        {
+            return Agent::Unreachable;
+        }
+        match run.pane.as_deref().is_some_and(|p| self.pane_there(p)) {
+            true => Agent::Here,
+            false if run.starting.is_some() => Agent::Starting,
+            false => Agent::Gone,
+        }
+    }
+
+    /// Whose turn it is with the agent of the stage `f` is at, while its
+    /// tab is there: what the rail, the sidebar's card and the agent's card
+    /// all say of it. gerdr reading what it wrote is gerdr's work.
+    pub(crate) fn agent_standing_of(&self, f: &Feature) -> Option<Standing> {
+        let stage = f.current().filter(|s| needs(*s).is_some())?;
+        self.stage_standing(f, stage)
+    }
+
+    /// Whose turn it is with `stage`'s agent of `f`, while its tab is there,
+    /// as its card says (see `agent_standing_of`).
+    pub(crate) fn stage_standing(&self, f: &Feature, stage: Stage) -> Option<Standing> {
+        let run = f.runs.get(&stage).filter(|r| r.live())?;
+        let run = as_read(f, stage, run);
+        let key = (f.project.clone(), f.slug.clone(), stage);
+        if gerdr_reads(self.jobs.agents.get(&key), &run) {
+            return Some(Standing::Working);
+        }
+        let status = self.stage_run_state(&run).0;
+        Some(agent_standing(&run, stage, status, feature::now()))
+    }
+
+    /// Whether the current stage's agent of a feature runs in herdr pane
+    /// `pane` and waits on the user, as its card says. At a milestone stop
+    /// or blocked herdr sees it idle, so the sidebar's row, "Needs you" and
+    /// its tab ask this too. A done stage's old run is not asked.
+    pub(crate) fn stage_turn_at(&self, pane: &str) -> bool {
+        self.features.all.values().flatten().any(|f| {
+            f.current()
+                .and_then(|stage| f.runs.get(&stage))
+                .is_some_and(|r| r.pane.as_deref() == Some(pane))
+                && self.agent_standing_of(f) == Some(Standing::Yours)
+        }) || self.retro_turn_at(pane)
+    }
+
+    /// What herdr says of `run`'s agent now, unless it is paused or on a
+    /// machine out of reach: nothing it shows says anything then, and every
+    /// watch waits.
+    pub(crate) fn run_seen(&self, run: &StageRun) -> Option<Seen> {
+        let held =
+            (run.pane.as_deref()).is_some_and(|p| self.pane_out_of_reach(p) || self.pane_paused(p));
+        let (status, alive) = self.stage_run_state(run);
+        (!held).then_some(Seen { status, alive })
+    }
+
+    /// What `run`'s agent does, if known, and whether it is still there.
+    pub(crate) fn stage_run_state(&self, run: &StageRun) -> (Option<AgentStatus>, bool) {
+        match run.agent_key() {
+            Some(key) => self.agent_key_state(&key),
+            None => (None, false),
+        }
     }
 }
 

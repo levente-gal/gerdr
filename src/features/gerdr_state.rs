@@ -1100,7 +1100,7 @@ impl Gerdr {
             manual,
             written,
             away,
-            fixing: self.build_agent_fixing(feature),
+            fixing: self.engine.build_agent_fixing(feature),
             sandbox_busy: (self.engine.jobs.build.sandbox_stops)
                 .contains_key(&(feature.project.clone(), feature.slug.clone()))
                 || (feature.writer.is_some()

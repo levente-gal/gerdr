@@ -970,22 +970,6 @@ impl Gerdr {
         }
     }
 
-    /// The panes of this review's agents still there: the stage's run, and
-    /// the reviewer parked while the final plan is written.
-    fn plan_review_panes(&self, project: &str, slug: &str) -> Vec<String> {
-        let Some(feature) = self.feature(project, slug) else {
-            return Vec::new();
-        };
-        let parked = feature
-            .plan_review
-            .as_ref()
-            .and_then(|r| r.reviewer.as_ref());
-        (feature.runs.get(&STAGE).into_iter().chain(parked))
-            .filter_map(|run| run.pane.clone())
-            .filter(|pane| self.pane_there(pane))
-            .collect()
-    }
-
     /// Close the reviewer parked while the final plan was written.
     pub(crate) fn close_parked_reviewer(&mut self, project: &str, slug: &str) {
         let parked = self
@@ -1006,7 +990,7 @@ impl Gerdr {
             .plan_review
             .as_ref()
             .is_some_and(|r| (r.suggestions.iter()).any(|s| s.state != plan_review::State::Open));
-        let live = !self.plan_review_panes(project, slug).is_empty();
+        let live = !self.engine.plan_review_panes(project, slug).is_empty();
         if !decided && !live {
             return self.skip_plan_review_now(project, slug);
         }
@@ -1032,7 +1016,7 @@ impl Gerdr {
             tracing::warn!("archiving {project}/{slug}'s final plan: {why}");
             return self.show_error(format!("Couldn't skip Plan review: {why}"));
         }
-        for pane in self.plan_review_panes(project, slug) {
+        for pane in self.engine.plan_review_panes(project, slug) {
             self.close_herdr_pane(&pane);
         }
         self.forget_doc_tabs(project, slug, STAGE);
@@ -1165,6 +1149,24 @@ impl crate::flow::engine::Engine {
         // Done by one press, with nothing asked: Undo reopens it, as Reopen does.
         let undo = MenuAction::ReopenStage(project.to_owned(), slug.to_owned(), STAGE);
         self.toast_with(toast, Level::Success, Some(("Undo".to_owned(), undo)));
+    }
+}
+
+impl crate::flow::engine::Engine {
+    /// The panes of this review's agents still there: the stage's run, and
+    /// the reviewer parked while the final plan is written.
+    fn plan_review_panes(&self, project: &str, slug: &str) -> Vec<String> {
+        let Some(feature) = self.feature(project, slug) else {
+            return Vec::new();
+        };
+        let parked = feature
+            .plan_review
+            .as_ref()
+            .and_then(|r| r.reviewer.as_ref());
+        (feature.runs.get(&STAGE).into_iter().chain(parked))
+            .filter_map(|run| run.pane.clone())
+            .filter(|pane| self.pane_there(pane))
+            .collect()
     }
 }
 

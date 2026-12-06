@@ -942,7 +942,7 @@ impl Gerdr {
         };
         let here = |pane: &str| {
             let key = crate::agents::AgentKey::Herdr(pane.to_owned());
-            let (status, alive) = self.agent_key_state(&key);
+            let (status, alive) = self.engine.agent_key_state(&key);
             let here = local(pane);
             LivePane {
                 terminal: here.map(|p| p.terminal_id.clone()),
@@ -976,7 +976,7 @@ impl Gerdr {
                 let shown = match split_pane(pane) {
                     Some((id, bare)) => {
                         let key = crate::agents::AgentKey::Herdr(pane.to_owned());
-                        let (status, alive) = self.agent_key_state(&key);
+                        let (status, alive) = self.engine.agent_key_state(&key);
                         LivePane {
                             terminal: (self.machines.work_of(id))
                                 .and_then(|w| w.panes.as_ref())

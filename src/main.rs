@@ -3119,7 +3119,7 @@ impl Gerdr {
                     if let agents::AgentKey::Herdr(pane) = &view.key
                         && !paused
                         && view.status != panes::herdr::AgentStatus::Blocked
-                        && self.stage_turn_at(pane)
+                        && self.engine.stage_turn_at(pane)
                     {
                         view.status = panes::herdr::AgentStatus::Blocked;
                         view.turn = true;
@@ -5730,9 +5730,9 @@ impl Gerdr {
                 );
                 // As its agent's row in the sidebar (see `agent_views`).
                 if view.status != Some(panes::herdr::AgentStatus::Blocked)
-                    && tab
-                        .herdr_panes()
-                        .any(|h| !self.pane_paused(&h.pane_id) && self.stage_turn_at(&h.pane_id))
+                    && tab.herdr_panes().any(|h| {
+                        !self.pane_paused(&h.pane_id) && self.engine.stage_turn_at(&h.pane_id)
+                    })
                 {
                     view.status = Some(panes::herdr::AgentStatus::Blocked);
                 }

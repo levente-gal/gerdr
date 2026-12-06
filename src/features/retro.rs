@@ -205,7 +205,7 @@ impl Gerdr {
         let Some(feature) = self.feature(project, slug) else {
             return;
         };
-        if let Some((n, pane)) = self.quiet_retro(feature) {
+        if let Some((n, pane)) = self.engine.quiet_retro(feature) {
             self.close_retro_run(project, slug, n, &pane);
         }
     }
@@ -217,14 +217,6 @@ impl Gerdr {
             matches!(a, crate::ui::menu::MenuAction::ReviewDoc(p, s, DocFile::Retro)
                 if p == project && s == slug)
         });
-    }
-
-    /// The number and pane of `feature`'s retro agent, when it neither
-    /// works nor asks.
-    fn quiet_retro(&self, feature: &Feature) -> Option<(u32, String)> {
-        let own = live_retro(feature)?;
-        let pane = own.pane.clone()?;
-        (!self.engine.retro_agent(feature).busy()).then_some((own.n, pane))
     }
 
     /// Close own agent `n` of feature `slug`, a retro agent in `pane`.
@@ -254,15 +246,6 @@ impl Gerdr {
         if !self.ask_skills(&wanted, "retro", without) {
             self.start_retro(project, slug, None);
         }
-    }
-
-    /// Whether `pane` is a retro agent's whose retro waits on the user, as
-    /// its card says: the sidebar's row, "Needs you" and its tab say so too.
-    pub(crate) fn retro_turn_at(&self, pane: &str) -> bool {
-        (self.engine.features.all.values().flatten()).any(|f| {
-            live_retro(f).is_some_and(|a| a.pane.as_deref() == Some(pane))
-                && self.engine.retro_agent(f) == RetroAgent::Written
-        })
     }
 
     /// Look at each retro agent of `project` (`judge`), one paused or on a
@@ -295,8 +278,9 @@ impl Gerdr {
             if self.pane_out_of_reach(&pane) || self.pane_paused(&pane) {
                 continue;
             }
-            let (status, alive) =
-                self.agent_key_state(&crate::agents::AgentKey::Herdr(pane.clone()));
+            let (status, alive) = self
+                .engine
+                .agent_key_state(&crate::agents::AgentKey::Herdr(pane.clone()));
             let written = written_at(&store::dir(None, project, &slug)).filter(|at| *at >= started);
             let watch = (self.engine.jobs.retros)
                 .entry((project.to_owned(), slug.clone(), n))
@@ -398,7 +382,7 @@ impl Gerdr {
         };
         // One retro agent at a time: a quiet one gives way to the new one,
         // closed after it starts: herdr ends a workspace with its last tab.
-        let old = self.quiet_retro(&feature);
+        let old = self.engine.quiet_retro(&feature);
         self.drop_retro_toasts(project, slug);
         self.start_own_agent(w, project, slug, &command, Some(task));
         if let Some((n, pane)) = old {
@@ -641,6 +625,25 @@ impl crate::flow::engine::Engine {
         let unshipped = (feature.marks.get(&Stage::Ship))
             .is_some_and(|m| m.note == super::ship_page::FINISHED_UNSHIPPED);
         !unshipped && self.retro_setting(feature) == Retro::Auto
+    }
+}
+
+impl crate::flow::engine::Engine {
+    /// The number and pane of `feature`'s retro agent, when it neither
+    /// works nor asks.
+    fn quiet_retro(&self, feature: &Feature) -> Option<(u32, String)> {
+        let own = live_retro(feature)?;
+        let pane = own.pane.clone()?;
+        (!self.retro_agent(feature).busy()).then_some((own.n, pane))
+    }
+
+    /// Whether `pane` is a retro agent's whose retro waits on the user, as
+    /// its card says: the sidebar's row, "Needs you" and its tab say so too.
+    pub(crate) fn retro_turn_at(&self, pane: &str) -> bool {
+        (self.features.all.values().flatten()).any(|f| {
+            live_retro(f).is_some_and(|a| a.pane.as_deref() == Some(pane))
+                && self.retro_agent(f) == RetroAgent::Written
+        })
     }
 }
 

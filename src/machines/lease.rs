@@ -1272,7 +1272,7 @@ impl Gerdr {
             .any(|pane| {
                 let key = crate::agents::AgentKey::Herdr(pane.to_owned());
                 matches!(
-                    self.agent_key_state(&key).0,
+                    self.engine.agent_key_state(&key).0,
                     Some(AgentStatus::Working | AgentStatus::Blocked)
                 )
             });
@@ -1643,7 +1643,7 @@ impl Gerdr {
             split_pane(pane).is_none() && {
                 let key = crate::agents::AgentKey::Herdr(pane.to_owned());
                 matches!(
-                    self.agent_key_state(&key).0,
+                    self.engine.agent_key_state(&key).0,
                     Some(AgentStatus::Working | AgentStatus::Blocked)
                 )
             }

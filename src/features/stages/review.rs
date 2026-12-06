@@ -1061,7 +1061,7 @@ impl Gerdr {
             ));
             return None;
         }
-        if let Some(why) = self.fix_round_refusal(&feature) {
+        if let Some(why) = self.engine.fix_round_refusal(&feature) {
             self.show_warning(why);
             return None;
         }

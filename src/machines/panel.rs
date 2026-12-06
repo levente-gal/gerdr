@@ -1360,7 +1360,7 @@ impl Gerdr {
                 let Some(pane) = run.pane.as_deref().filter(|_| on(run.machine.as_ref())) else {
                     continue;
                 };
-                let (status, alive) = self.stage_run_state(run);
+                let (status, alive) = self.engine.stage_run_state(run);
                 if !alive {
                     continue;
                 }

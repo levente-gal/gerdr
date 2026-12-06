@@ -178,7 +178,9 @@ impl Gerdr {
             if self.pane_out_of_reach(&pane) || self.pane_paused(&pane) {
                 continue;
             }
-            let (status, alive) = self.agent_key_state(&agents::AgentKey::Herdr(pane.clone()));
+            let (status, alive) = self
+                .engine
+                .agent_key_state(&agents::AgentKey::Herdr(pane.clone()));
             let path = artifacts::research_path(&data, id);
             let answered = stamp(&path).is_some_and(|(at, _)| at >= started)
                 && std::fs::read_to_string(&path)

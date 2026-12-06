@@ -140,7 +140,7 @@ impl Gerdr {
             // Refused before it opens, so a refusal changes nothing.
             let mut open = feature.clone();
             open.untick(Stage::Ship, now);
-            if let Some(why) = self.fix_round_refusal(&open) {
+            if let Some(why) = self.engine.fix_round_refusal(&open) {
                 return self.show_warning(why);
             }
             let Some(f) = self.feature_mut(project, slug) else {

@@ -64,6 +64,14 @@ pub enum Effect {
         button: Option<(String, crate::ui::menu::MenuAction)>,
     },
     Focus(crate::agents::AgentKey),
+    /// Tell the user, outside gerdr if it isn't in sight, that `summary`
+    /// happened to feature `slug` (in `pane`, if an agent's).
+    Notify {
+        project: String,
+        slug: String,
+        pane: Option<String>,
+        summary: String,
+    },
     /// Put the feature tab's cursor back on the stage the feature is at.
     CursorToCurrent {
         project: String,
@@ -74,6 +82,22 @@ pub enum Effect {
         project: String,
         slug: String,
     },
+}
+
+/// What a desktop knows of the panes, for the flow it runs: told at the end
+/// of each event and before each watch tick (`Gerdr::pane_facts`). A pane
+/// not in it is gone.
+#[derive(Clone, Debug, Default)]
+pub struct PaneFacts {
+    /// The project the desktop shows: its session's panes are these.
+    pub shown: Option<String>,
+    /// What herdr says each agent of the shown project's session does.
+    pub agents: HashMap<String, AgentStatus>,
+    /// The herdr panes in the desktop's tabs.
+    pub here: BTreeSet<String>,
+    /// The machines reached, by id: the panes each listed last (bare, with
+    /// its agent's status, one settling as working), if it listed any.
+    pub machines: HashMap<String, Option<HashMap<String, Option<AgentStatus>>>>,
 }
 
 /// How often the engine asks the sessions what runs.
@@ -104,6 +128,8 @@ pub struct Engine {
     seen: BTreeMap<String, Seen>,
     /// What the desktops are to do, in order.
     pub out: Vec<Effect>,
+    /// What the desktop running the flow knows of the panes.
+    pub facts: PaneFacts,
 }
 
 impl Engine {
@@ -119,6 +145,91 @@ impl Engine {
             projects_read: None,
             seen: BTreeMap::new(),
             out: Vec::new(),
+            facts: PaneFacts::default(),
+        }
+    }
+
+    /// Whether herdr pane `pane` is in one of the desktop's tabs.
+    pub(crate) fn herdr_pane_there(&self, pane: &str) -> bool {
+        self.facts.here.contains(pane)
+    }
+
+    /// What the writer of the feature pane `pane` is in says of it: its
+    /// agent's status and whether it is there.
+    pub(crate) fn seen_pane_state(&self, pane: &str) -> Option<(Option<AgentStatus>, bool)> {
+        let seen = self.features.seen.get(pane)?;
+        let known =
+            seen.stands(crate::feature::now()) && self.facts.machines.contains_key(&seen.writer);
+        Some(match known {
+            true => (seen.status, seen.alive),
+            false => (Some(AgentStatus::Unknown), true),
+        })
+    }
+
+    /// Whether what pane `pane`'s writer says can't be told now.
+    pub(crate) fn seen_out_of_reach(&self, pane: &str) -> Option<bool> {
+        let seen = self.features.seen.get(pane)?;
+        Some(!seen.stands(crate::feature::now()) || !self.facts.machines.contains_key(&seen.writer))
+    }
+
+    /// Whether pane `pane` is still there: here, or on its machine as it
+    /// last listed them (there while unknown).
+    pub(crate) fn pane_there(&self, pane: &str) -> bool {
+        if let Some((_, alive)) = self.seen_pane_state(pane) {
+            return alive;
+        }
+        let Some((id, bare)) = crate::machines::work::split_pane(pane) else {
+            return self.herdr_pane_there(pane);
+        };
+        (self.facts.machines.get(id).and_then(Option::as_ref)).is_none_or(|p| p.contains_key(bare))
+    }
+
+    /// What's known of pane `pane` on another machine, unless it is here.
+    pub(crate) fn machine_pane_state(&self, pane: &str) -> Option<(Option<AgentStatus>, bool)> {
+        if let Some(state) = self.seen_pane_state(pane) {
+            return Some(state);
+        }
+        let (id, bare) = crate::machines::work::split_pane(pane)?;
+        let Some(panes) = self.facts.machines.get(id).and_then(Option::as_ref) else {
+            return Some((Some(AgentStatus::Unknown), true));
+        };
+        Some(match panes.get(bare) {
+            Some(status) => (*status, true),
+            None => (None, false),
+        })
+    }
+
+    /// Whether pane `pane` is on a machine whose panes aren't known now.
+    pub(crate) fn pane_out_of_reach(&self, pane: &str) -> bool {
+        if let Some(out) = self.seen_out_of_reach(pane) {
+            return out;
+        }
+        crate::machines::work::split_pane(pane)
+            .is_some_and(|(id, _)| (self.facts.machines.get(id).and_then(Option::as_ref)).is_none())
+    }
+
+    /// Whether the agent in herdr pane `pane` of the shown project is paused.
+    pub(crate) fn pane_paused(&self, pane: &str) -> bool {
+        let project = self.facts.shown.as_deref();
+        (self.projects.paused_agents.iter())
+            .any(|p| p.live() && Some(p.project.as_str()) == project && p.pane == pane)
+    }
+
+    /// What the agent `key` names does, if known, and whether it is still
+    /// there.
+    pub(crate) fn agent_key_state(
+        &self,
+        key: &crate::agents::AgentKey,
+    ) -> (Option<AgentStatus>, bool) {
+        match key {
+            crate::agents::AgentKey::Herdr(pane) => {
+                if let Some(state) = self.machine_pane_state(pane) {
+                    return state;
+                }
+                let status = self.facts.agents.get(pane).copied();
+                (status, status.is_some() || self.herdr_pane_there(pane))
+            }
+            _ => (None, false),
         }
     }
 
@@ -168,6 +279,23 @@ impl Engine {
         slug: &str,
     ) -> &[crate::feature::manual::Criterion] {
         self.features.criteria(project, slug)
+    }
+
+    /// Tell the user `summary` happened to feature `slug`, outside gerdr if
+    /// it isn't in sight.
+    pub(crate) fn notify_feature(
+        &mut self,
+        project: &str,
+        slug: &str,
+        pane: Option<String>,
+        summary: &str,
+    ) {
+        self.out.push(Effect::Notify {
+            project: project.to_owned(),
+            slug: slug.to_owned(),
+            pane,
+            summary: summary.to_owned(),
+        });
     }
 
     /// Put the feature tab's cursor on the stage feature `slug` is at.

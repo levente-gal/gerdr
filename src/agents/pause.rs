@@ -40,7 +40,7 @@ pub struct Paused {
 
 impl Paused {
     /// Whether something stopped still runs: else there is nothing to let go.
-    fn live(&self) -> bool {
+    pub(crate) fn live(&self) -> bool {
         self.procs.iter().any(Process::runs)
     }
 }

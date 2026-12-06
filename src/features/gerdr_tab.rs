@@ -645,7 +645,7 @@ impl Gerdr {
         let now = feature::now();
         let current = feature.current().filter(|s| needs(*s).is_some());
         let run = current.and_then(|stage| Some((stage, feature.runs.get(&stage)?)));
-        let agent_status = run.and_then(|(_, run)| self.stage_run_state(run).0);
+        let agent_status = run.and_then(|(_, run)| self.engine.stage_run_state(run).0);
         let mut agent_read = false;
         let agent = run.map(|(stage, run)| {
             let watch_key = (panel.project.clone(), panel.slug.clone(), stage);
@@ -667,23 +667,24 @@ impl Gerdr {
             shipping,
             agent,
             agent_status,
-            agent_standing: self.agent_standing_of(feature),
+            agent_standing: self.engine.agent_standing_of(feature),
             own_status: (feature.own_agents.iter())
                 .filter_map(|a| {
                     let key = crate::agents::AgentKey::Herdr(a.pane.clone()?);
-                    Some((a.n, self.agent_key_state(&key).0))
+                    Some((a.n, self.engine.agent_key_state(&key).0))
                 })
                 .collect(),
             research_status: (feature.research.iter())
                 .filter_map(|r| {
                     let key = crate::agents::AgentKey::Herdr(r.pane.clone()?);
-                    Some((r.id, self.agent_key_state(&key).0))
+                    Some((r.id, self.engine.agent_key_state(&key).0))
                 })
                 .collect(),
             resolving_status: (feature.shipping.resolving.as_ref())
                 .and_then(|r| r.pane.clone())
                 .map_or((None, false), |pane| {
-                    self.agent_key_state(&crate::agents::AgentKey::Herdr(pane))
+                    self.engine
+                        .agent_key_state(&crate::agents::AgentKey::Herdr(pane))
                 }),
             agent_read,
             tail,
@@ -799,7 +800,7 @@ impl Gerdr {
             verify: doing(Job::Verify),
             manual_gate: manual,
             code_counts: self.code_reviews.get(&key).copied(),
-            agent: self.agent_standing_of(f),
+            agent: self.engine.agent_standing_of(f),
         };
         let gate = crate::features::stages::agents::gate_of(f, |_| manual).is_some();
         let busy = mine().next().is_some();

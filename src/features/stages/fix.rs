@@ -54,7 +54,7 @@ impl Gerdr {
     /// What herdr says of the fix round's agent, Build's `run`: none while
     /// it is paused or on a machine out of reach.
     fn fix_agent_seen(&self, run: Option<&feature::agents::StageRun>) -> Option<Seen> {
-        run.map_or(Some(Seen::default()), |run| self.run_seen(run))
+        run.map_or(Some(Seen::default()), |run| self.engine.run_seen(run))
     }
 
     /// Start the fix round `start` of feature `slug` again.
@@ -133,38 +133,6 @@ impl Gerdr {
         self.engine.jobs.build.fix_agent_picked = true;
         self.start_fixes(project, slug, again);
         self.engine.jobs.build.fix_agent_picked = false;
-    }
-
-    /// Why feature's fix work can't go to its Build agent now. None: it can.
-    pub(crate) fn fix_round_refusal(&self, feature: &Feature) -> Option<String> {
-        let title = &feature.title;
-        // Someone else's pull request is fixed on GitHub unless asked here.
-        if let Some(pull) = feature.pulls().iter().find(|p| !p.works_here()) {
-            return Some(format!(
-                "Fixes here are off for #{}: Alt+W turns them on",
-                pull.number
-            ));
-        }
-        if feature.fix_round.is_some() {
-            return Some(format!(
-                "\u{201c}{title}\u{201d} has a fix plan open: make the fixes or drop it first"
-            ));
-        }
-        if self.build_agent_busy(feature) {
-            return Some(format!(
-                "The Build agent of \u{201c}{title}\u{201d} is busy: try again once it rests"
-            ));
-        }
-        None
-    }
-
-    /// Whether feature's Build agent is at work or asks something: a line
-    /// typed now would land in the middle of it.
-    fn build_agent_busy(&self, feature: &Feature) -> bool {
-        (feature.runs.get(&Stage::Build))
-            .filter(|run| !run.unsent())
-            .and_then(|run| run.agent_key())
-            .is_some_and(|key| feature::watch::working(self.agent_key_state(&key).0))
     }
 
     /// Start a fix round on feature `slug`, of `what` in the file `input`;
@@ -298,7 +266,7 @@ impl Gerdr {
         values.insert("fixes.path".into(), input.clone());
         values.insert("fix_plan.path".into(), plan.clone());
         // A kept agent at work gets no line typed into it: a fresh one plans.
-        let sent = if own_agent(&feature) && !self.build_agent_busy(&feature) {
+        let sent = if own_agent(&feature) && !self.engine.build_agent_busy(&feature) {
             prompts::render_builtin("fix-plan", &values)
                 .map_err(|e| e.to_string())
                 .and_then(|line| self.tell_build_agent(&feature, SendKind::FixPlan, line.trim()))
@@ -777,7 +745,7 @@ impl Gerdr {
                 "\u{201c}{title}\u{201d} has no fix plan waiting for review"
             ));
         };
-        if self.build_agent_busy(&feature) {
+        if self.engine.build_agent_busy(&feature) {
             return self.show_warning(format!(
                 "The Build agent of \u{201c}{title}\u{201d} is busy: try again once it rests"
             ));
@@ -909,7 +877,7 @@ impl Gerdr {
             ));
             return false;
         }
-        if self.build_agent_busy(&feature) {
+        if self.engine.build_agent_busy(&feature) {
             self.show_warning(format!(
                 "The Build agent of \u{201c}{title}\u{201d} is busy: try again once it rests"
             ));
@@ -1269,7 +1237,7 @@ impl Gerdr {
         let can = feature.status == Status::Open
             && feature.current() == Some(Stage::Verify)
             && feature.is_done(Stage::Build)
-            && self.fix_round_refusal(feature).is_none();
+            && self.engine.fix_round_refusal(feature).is_none();
         if !can {
             return;
         }
@@ -1634,6 +1602,40 @@ impl crate::flow::engine::Engine {
         (feature::verify::code_failures(run).into_iter())
             .filter(|failure| !sent.contains(failure.as_str()))
             .collect()
+    }
+}
+
+impl crate::flow::engine::Engine {
+    /// Why feature's fix work can't go to its Build agent now. None: it can.
+    pub(crate) fn fix_round_refusal(&self, feature: &Feature) -> Option<String> {
+        let title = &feature.title;
+        // Someone else's pull request is fixed on GitHub unless asked here.
+        if let Some(pull) = feature.pulls().iter().find(|p| !p.works_here()) {
+            return Some(format!(
+                "Fixes here are off for #{}: Alt+W turns them on",
+                pull.number
+            ));
+        }
+        if feature.fix_round.is_some() {
+            return Some(format!(
+                "\u{201c}{title}\u{201d} has a fix plan open: make the fixes or drop it first"
+            ));
+        }
+        if self.build_agent_busy(feature) {
+            return Some(format!(
+                "The Build agent of \u{201c}{title}\u{201d} is busy: try again once it rests"
+            ));
+        }
+        None
+    }
+
+    /// Whether feature's Build agent is at work or asks something: a line
+    /// typed now would land in the middle of it.
+    fn build_agent_busy(&self, feature: &Feature) -> bool {
+        (feature.runs.get(&Stage::Build))
+            .filter(|run| !run.unsent())
+            .and_then(|run| run.agent_key())
+            .is_some_and(|key| feature::watch::working(self.agent_key_state(&key).0))
     }
 }
 

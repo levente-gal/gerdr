@@ -1049,6 +1049,45 @@ impl Gerdr {
         }
     }
 
+    /// What this desktop knows of the panes, for the flow it runs
+    /// (`flow::engine::PaneFacts`).
+    pub(crate) fn pane_facts(&self) -> crate::flow::engine::PaneFacts {
+        let now = Instant::now();
+        let machines = (self.machines.links.values())
+            .filter_map(|link| link.work.as_ref())
+            .map(|work| {
+                let panes = work.panes.as_ref().map(|panes| {
+                    (panes.iter())
+                        .map(|(bare, listed)| {
+                            let pane = format!("{}/{bare}", work.id);
+                            let key = (self.owner_of_pane(&pane))
+                                .map(|f| (f.project.clone(), f.slug.clone()));
+                            let settling = key.is_some_and(|key| work.settling(bare, &key, now));
+                            let status = match settling {
+                                true => Some(AgentStatus::Working),
+                                false => listed.status,
+                            };
+                            (bare.clone(), status)
+                        })
+                        .collect()
+                });
+                (work.id.clone(), panes)
+            })
+            .collect();
+        crate::flow::engine::PaneFacts {
+            shown: self.project.clone(),
+            agents: (self.session.agents.iter())
+                .map(|a| (a.pane_id.clone(), a.agent_status))
+                .collect(),
+            here: (self.workspaces.iter())
+                .flat_map(|ws| &ws.tabs)
+                .flat_map(|t| t.herdr_panes())
+                .map(|p| p.pane_id.clone())
+                .collect(),
+            machines,
+        }
+    }
+
     /// Whether herdr pane `pane` is still there. On another machine, unless
     /// told otherwise by a list of its panes: what can't be reached isn't gone.
     pub(crate) fn pane_there(&self, pane: &str) -> bool {
@@ -1601,8 +1640,8 @@ impl Gerdr {
         let live = run.pane.as_deref().is_some_and(|p| self.pane_there(p));
         // Only one at work is lost by it: an idle chat's tab just goes. At
         // work as its card says, herdr not seeing it yet just after its start.
-        let card = (self.feature(project, slug)).and_then(|f| self.stage_standing(f, stage));
-        let asks = self.stage_run_state(run).0 == Some(AgentStatus::Blocked);
+        let card = (self.feature(project, slug)).and_then(|f| self.engine.stage_standing(f, stage));
+        let asks = self.engine.stage_run_state(run).0 == Some(AgentStatus::Blocked);
         if !live || !(asks || card == Some(crate::chrome::Standing::Working)) {
             return false;
         }
@@ -1795,7 +1834,7 @@ impl Gerdr {
 
     fn run_at_work(&self, run: &feature::agents::StageRun) -> bool {
         matches!(
-            self.stage_run_state(run).0,
+            self.engine.stage_run_state(run).0,
             Some(AgentStatus::Working | AgentStatus::Blocked)
         )
     }
