@@ -255,12 +255,12 @@ impl Gerdr {
                 let why = format!("only {files} changed since the last review");
                 (since, why, "Reopen it to have them reviewed")
             }
-            Ok(_) => return self.launch_reviewer(project, slug, title),
+            Ok(_) => return self.engine.launch_reviewer(project, slug, title),
             Err(why) => {
                 tracing::warn!(
                     "feature {project}/{slug}: what changed since the last review: {why}"
                 );
-                return self.launch_reviewer(project, slug, title);
+                return self.engine.launch_reviewer(project, slug, title);
             }
         };
         let now = feature::now();
@@ -268,7 +268,7 @@ impl Gerdr {
             return;
         };
         let Some(patch) = (f.marks.get(&Stage::Verify)).and_then(|m| m.patch.clone()) else {
-            return self.launch_reviewer(project, slug, title);
+            return self.engine.launch_reviewer(project, slug, title);
         };
         if let Some(review) = f.review.as_mut() {
             review.reviewed = since.heads;
@@ -1034,32 +1034,6 @@ impl Gerdr {
             }
         }
     }
-
-    /// Start a fresh Build agent with `extra` on feature `slug`, whose Build
-    /// stays done (its mark says so): what it fixes sends the feature back
-    /// to Build by its commits. Its run goes from its prompt to work like
-    /// any other. It is its open or last fix round's own agent from then
-    /// on. Whether it started; if not it said why.
-    pub(crate) fn launch_fresh_build(
-        &mut self,
-        project: &str,
-        slug: &str,
-        extra: &[(&str, String)],
-    ) -> bool {
-        if !self.launch_stage_agent(project, slug, Stage::Build, extra) {
-            return false;
-        }
-        if let Some(f) = self.feature_mut(project, slug)
-            && let Some(r) = f.runs.get_mut(&Stage::Build)
-        {
-            let n = r.n;
-            if let Some(round) = f.fix_round.as_mut().or(f.last_fix_round.as_mut()) {
-                round.trail.build_run = Some(n);
-            }
-        }
-        self.save_feature(project, slug);
-        true
-    }
 }
 
 impl crate::flow::engine::Engine {
@@ -1169,6 +1143,34 @@ impl crate::flow::engine::Engine {
             );
         }
         said(self, done, undo);
+    }
+}
+
+impl crate::flow::engine::Engine {
+    /// Start a fresh Build agent with `extra` on feature `slug`, whose Build
+    /// stays done (its mark says so): what it fixes sends the feature back
+    /// to Build by its commits. Its run goes from its prompt to work like
+    /// any other. It is its open or last fix round's own agent from then
+    /// on. Whether it started; if not it said why.
+    pub(crate) fn launch_fresh_build(
+        &mut self,
+        project: &str,
+        slug: &str,
+        extra: &[(&str, String)],
+    ) -> bool {
+        if !self.launch_stage_agent(project, slug, Stage::Build, extra) {
+            return false;
+        }
+        if let Some(f) = self.feature_mut(project, slug)
+            && let Some(r) = f.runs.get_mut(&Stage::Build)
+        {
+            let n = r.n;
+            if let Some(round) = f.fix_round.as_mut().or(f.last_fix_round.as_mut()) {
+                round.trail.build_run = Some(n);
+            }
+        }
+        self.save_feature(project, slug);
+        true
     }
 }
 

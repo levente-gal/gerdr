@@ -335,7 +335,7 @@ impl Gerdr {
                 self.engine.start_setup(&project, &slug);
             }
         }
-        self.refresh_feature_graphs(&project, &slug, true);
+        self.engine.refresh_feature_graphs(&project, &slug, true);
     }
 }
 

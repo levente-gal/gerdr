@@ -636,7 +636,7 @@ impl Gerdr {
             );
         }
         self.engine.start_setup(&project, &slug);
-        self.refresh_feature_graphs(&project, &slug, true);
+        self.engine.refresh_feature_graphs(&project, &slug, true);
     }
 
     /// Bring `adds` into the folders of open feature `slug` off the thread, shown in the tasks panel meanwhile. A setup or check

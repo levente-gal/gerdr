@@ -298,7 +298,7 @@ impl Gerdr {
                     ("fixes.what", round.what.clone()),
                     ("fix_plan.path", plan),
                 ];
-                if !self.launch_fresh_build(project, slug, &extra) {
+                if !self.engine.launch_fresh_build(project, slug, &extra) {
                     // It said why.
                     return self.engine.fix_round_stalled_quietly(
                         project,
@@ -800,7 +800,7 @@ impl Gerdr {
                     ("fixes.what", round.what.clone()),
                     ("fix_plan.path", plan),
                 ];
-                if !self.launch_fresh_build(project, slug, &extra) {
+                if !self.engine.launch_fresh_build(project, slug, &extra) {
                     return;
                 }
                 format!("Sent the fix plan of \u{201c}{title}\u{201d} back to {FRESH_BUILD_AGENT}")
@@ -1002,7 +1002,7 @@ impl Gerdr {
                 ("fixes.what", "fixes of the approved plan".to_owned()),
                 ("fixes.section", section),
             ];
-            if !self.launch_fresh_build(project, slug, &extra) {
+            if !self.engine.launch_fresh_build(project, slug, &extra) {
                 return false;
             }
             to = FRESH_BUILD_AGENT;

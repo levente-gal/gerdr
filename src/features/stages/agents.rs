@@ -1709,12 +1709,6 @@ impl Gerdr {
         stage_slot(feature, stage, workflow, &self.launcher.cli_agents, kind)
     }
 
-    /// Name the tab holding herdr pane `pane` after its agent and `stage`
-    /// (see `agent_tab_label`), as a rename would.
-    pub(crate) fn label_agent_tab(&mut self, pane: &str, agent: &str, stage: Stage) {
-        self.name_pane_tab(pane, agent_tab_label(agent, stage));
-    }
-
     /// Name the tab holding herdr pane `pane` `name`, as a rename would.
     pub(crate) fn name_pane_tab(&mut self, pane: &str, name: String) {
         if let Some((w, t)) = self.herdr_pane_place(pane) {
@@ -1814,80 +1808,8 @@ impl Gerdr {
         if fresh && self.asks_before_fresh(project, slug, stage) {
             return;
         }
-        self.start_stage_agent_now(project, slug, stage, fresh);
-    }
-
-    /// `start_stage_agent`, past asking.
-    pub(crate) fn start_stage_agent_now(
-        &mut self,
-        project: &str,
-        slug: &str,
-        stage: Stage,
-        fresh: bool,
-    ) {
-        let Some(feature) = self.feature(project, slug) else {
-            return;
-        };
-        if needs(stage).is_none() {
-            return self.show_warning(format!("No agent runs {} yet", stage.label()));
-        }
-        if self.starting_on_machine(project, slug, stage) {
-            let name = (feature.runs.get(&stage).and_then(|r| r.machine.as_deref()))
-                .map_or_else(|| "another machine".to_owned(), |id| self.machine_name(id));
-            return self.show_notice(format!(
-                "{}'s agent is still starting on {name}",
-                stage.label()
-            ));
-        }
-        let last = (!fresh).then(|| feature.runs.get(&stage)).flatten();
-        // Before `startable`: a fresh Build agent for fixes waits while Build
-        // is done, and what it was to be told is in its prompt. Held, Start
-        // opens its prompt's tab again, its tab there or not: on picks made
-        // since, a new tab.
-        if last.is_some_and(StageRun::unsent) {
-            return self.engine.reopen_held_agent(project, slug, stage);
-        }
-        if let Err(why) = startable(feature, stage) {
-            return self.show_warning(why);
-        }
-        let pane = feature.runs.get(&stage).and_then(|r| r.pane.clone());
-        // The first agent gets a failed setup run again, like a fresh one.
-        let first = !feature.runs.contains_key(&stage);
-        let way = last.and_then(|r| r.to_agent(self.engine.stage_agent(r), false));
-        if way == Some(Next::Show)
-            && let Some(pane) = pane.clone()
-        {
-            return self.focus_agent(&agents::AgentKey::Herdr(pane));
-        }
-        if way == Some(Next::Resume) {
-            return self.resume_stage_agent(project, slug, stage);
-        }
-        // Out of reach, not gone: a new agent would work beside it.
-        if way == Some(Next::Unreachable) {
-            let id = last.and_then(|r| r.machine.as_deref());
-            let name = id.map_or_else(|| "Its machine".to_owned(), |id| self.machine_name(id));
-            return self.show_warning(format!(
-                "{name} can't be reached: {}'s agent is still there",
-                stage.label()
-            ));
-        }
-        if stage == Stage::Build
-            && self
-                .engine
-                .setup_before_build(project, slug, fresh || first)
-        {
-            return;
-        }
-        if self.launch_stage_agent(project, slug, stage, &[]) {
-            // The one it replaces goes with its tab and sidebar row: asked
-            // first if it was at work (`asks_before_fresh`).
-            let now = (self.feature(project, slug)).and_then(|f| f.runs.get(&stage)?.pane.clone());
-            if let Some(old) =
-                pane.filter(|p| fresh && Some(p) != now.as_ref() && self.pane_there(p))
-            {
-                self.close_herdr_pane(&old);
-            }
-        }
+        self.engine
+            .start_stage_agent_now(project, slug, stage, fresh);
     }
 
     /// The feature and stage of the active project whose agent waits for
@@ -1902,393 +1824,6 @@ impl Gerdr {
                     .find(|(_, r)| r.waits_to_send() && r.pane.as_deref() == Some(pane))?;
                 Some((f.slug.clone(), *stage))
             })
-    }
-
-    /// Go back to the chat of `stage`'s last agent of feature `slug`, its
-    /// tab closed, in a new tab. The stage stays where it was: a done one
-    /// stays done, and an open one waits for the agent to work again.
-    pub(crate) fn resume_stage_agent(&mut self, project: &str, slug: &str, stage: Stage) {
-        let Some(feature) = self.feature(project, slug).cloned() else {
-            return;
-        };
-        if feature.status != Status::Open {
-            let title = &feature.title;
-            return self.show_warning(format!("\u{201c}{title}\u{201d} isn't open"));
-        }
-        let Some(run) = feature.runs.get(&stage).filter(|r| r.resumes()) else {
-            return self.show_warning(format!("{} has no chat to resume", stage.label()));
-        };
-        // As the page asks: its tab back since the page was drawn only shows
-        // it, and a lock keeps its chat from going on.
-        let locked = crate::features::chat_locked(&feature, stage, self.row_ctx(&feature));
-        match run.to_agent(self.engine.stage_agent(run), locked) {
-            Some(Next::Resume) => {}
-            Some(Next::Show) => {
-                if let Some(pane) = run.pane.clone() {
-                    return self.focus_agent(&agents::AgentKey::Herdr(pane));
-                }
-            }
-            Some(Next::Starting) => {
-                return self.show_notice(format!("{}'s agent is still starting", stage.label()));
-            }
-            _ => {
-                let why = self.stage_lock_warning(project, slug, stage);
-                let why = why.unwrap_or_else(|| format!("{} is locked", stage.label()));
-                return self.show_warning(why);
-            }
-        }
-        let Some(session) = run.session() else {
-            tracing::warn!("no chat id in {}", session_file(&run.prompt).display());
-            let fresh = match feature.current() == Some(stage) {
-                true => "; Ctrl+R starts a new agent",
-                false => "",
-            };
-            return self.show_warning(format!(
-                "Couldn't find {}'s chat on {}{fresh}",
-                run.agent,
-                stage.label()
-            ));
-        };
-        let data = store::dir(None, project, slug);
-        let command = resume_line(
-            &feature::agents::resume_base(run),
-            &session,
-            &feature.agent_dirs_for(&run.base, &data),
-        );
-        let agent = run.agent.clone();
-        if let Some(id) = &run.machine {
-            let job = (stage, run.n, StartKind::Resumed);
-            let Some(job) = self
-                .engine
-                .machine_start_job(id, &feature, job, &run.base, &command)
-            else {
-                let name = self.machine_name(id);
-                return self.show_warning(format!(
-                    "{name} can't be reached, and {agent}'s chat stays there: try again once it is back"
-                ));
-            };
-            return self.engine.start_on_machine(&id.clone(), job);
-        }
-        let opened = self.open_feature_tab(project, slug, &feature.dir, Some(command));
-        let Some(pane) = opened else {
-            tracing::warn!("no tab for {agent}'s chat on {}", stage.label());
-            return self.show_error(format!("Couldn't open a tab for {agent}'s chat"));
-        };
-        self.label_agent_tab(&pane, &agent, stage);
-        let Some(f) = self.feature_mut(project, slug) else {
-            return;
-        };
-        let Some(r) = f.runs.get_mut(&stage) else {
-            return;
-        };
-        r.pane = Some(pane);
-        f.log(
-            feature::now(),
-            format!("{} agent resumed: {agent}", stage.label()),
-        );
-        self.save_feature(project, slug);
-        self.engine
-            .jobs
-            .agents
-            .remove(&(project.to_owned(), slug.to_owned(), stage));
-        self.show_success(format!("Resumed {agent} on {}", stage.label()));
-    }
-
-    /// Start a new run of `stage`'s agent, its prompt rendered with `extra`
-    /// over the feature's values (`comments` when it is sent back with
-    /// them, `evidence` for a Build agent fixing Verify's failures). New work
-    /// for an agent that still waits goes to that agent, model picked and
-    /// all, not to a second tab: its new prompt names the one it never got.
-    /// Whether it started. It starts on its prompt in a tab behind what
-    /// shows, clicked or not; with checks running on the code its prompt
-    /// waits for the user (see `send_stage_prompt`).
-    pub(crate) fn launch_stage_agent(
-        &mut self,
-        project: &str,
-        slug: &str,
-        stage: Stage,
-        extra: &[(&str, String)],
-    ) -> bool {
-        let Some(feature) = self.feature(project, slug).cloned() else {
-            return false;
-        };
-        if !self.starts_while_paused() {
-            return false;
-        }
-        if let Some(why) = crate::features::stages::lock::authors_agent(&feature, stage, extra) {
-            self.show_warning(why);
-            return false;
-        }
-        let Some(need) = run_needs(&feature, stage) else {
-            return false;
-        };
-        self.refresh_feature_graphs(project, slug, false);
-        let names = self.engine.projects.names(&feature);
-        let workflow = self.engine.projects.project(project).map(|p| &p.workflow);
-        let (agent, base) = match stage_pick(&feature, stage, workflow, &self.launcher.cli_agents) {
-            Pick::Agent(agent, base) => (agent, base),
-            Pick::NoCli => {
-                let why = "No coding agent CLI is installed: install Claude Code, Codex or Cursor Agent, or set one under [agents] in Settings";
-                crate::problems::report("features", why);
-                self.show_error(why.to_owned());
-                self.engine
-                    .log_not_started(project, slug, stage, "no coding agent CLI installed");
-                return false;
-            }
-            Pick::Refused(why) => {
-                self.engine.log_not_started(project, slug, stage, &why);
-                self.show_warning(why);
-                return false;
-            }
-        };
-        let machine = match self.engine.placed(&feature, stage) {
-            Placed::Here => None,
-            Placed::There(id) => Some(id),
-            Placed::Away(name) => {
-                let why = format!(
-                    "{name} isn't connected: connect it, or run {} here",
-                    stage.label()
-                );
-                self.engine.log_not_started(project, slug, stage, &why);
-                self.show_warning(why);
-                return false;
-            }
-        };
-        let data = store::dir(None, project, slug);
-        let last = feature.runs.get(&stage);
-        let n = feature.next_run(stage);
-        let mut values = vars(&feature, &names, &data, stage);
-        self.engine.sandbox_var(&feature, &mut values);
-        if stage == Stage::AiReview {
-            let heads = self.feature_reading(project, slug).map(|r| &r.heads);
-            values.extend(crate::features::stages::review::review_vars(
-                &feature, heads,
-            ));
-        }
-        let config = self
-            .engine
-            .projects
-            .workflows(&feature, |w| w.verify.clone());
-        values.insert(
-            "checks".into(),
-            checks_list(&verify::checks(&feature, &config)),
-        );
-        let set = self
-            .engine
-            .projects
-            .workflows(&feature, |w| w.skills.clone())
-            .home;
-        let wanted = feature::skills::wanted(&set, &self.settings.skills, stage, &feature.skills);
-        // Named by their files in gerdr's folder here: on another machine the
-        // prompt's paths are made its own, as its data folder holds them.
-        let skills_home = self.engine.skills_home();
-        let skills = match &machine {
-            None => feature::skills::found(&skills_home, &wanted),
-            // shortcut: another machine's are as the probe last found them,
-            // none in the seconds after gerdr starts before it has asked.
-            Some(id) => {
-                let found = self.engine.features.skills_there.get(id);
-                let found = found.map_or(&[][..], Vec::as_slice);
-                (wanted.iter())
-                    .filter_map(|n| found.iter().find(|f| &f.name == n).cloned())
-                    .collect()
-            }
-        };
-        values.insert(
-            "skills".into(),
-            feature::skills::listed(&skills_home, &skills),
-        );
-        for (key, value) in extra {
-            values.insert((*key).to_owned(), value.clone());
-        }
-        if stage == Stage::PlanReview {
-            self.engine.plan_review_starts(project, slug);
-        }
-        let version = prompts::builtin(need.template).map_or(0, |(_, v)| v);
-        let stamped = feature::skills::stamp(&skills, &skills_home);
-        let asked_model = (by_command(&base).picks_model())
-            .then(|| picked(&feature, stage, &agent, &base, PickKind::Model))
-            .flatten();
-        let asked_effort = (by_command(&base).takes_effort())
-            .then(|| picked(&feature, stage, &agent, &base, PickKind::Effort))
-            .flatten();
-        let asked = (asked_model.as_deref(), asked_effort.as_deref());
-        let waiting = takes_new_work(last, &base, asked, extra)
-            .filter(|r| r.machine == machine)
-            .filter(|r| (r.pane.as_deref()).is_some_and(|p| self.pane_there(p)));
-        let text = match prompts::render_builtin(need.template, &values) {
-            Ok(text) => {
-                waiting.map_or_else(|| text.clone(), |r| with_earlier_prompt(&text, &r.prompt))
-            }
-            Err(err) => {
-                tracing::warn!("rendering the {} prompt: {err}", need.template);
-                self.show_error(format!(
-                    "Couldn't write the {} prompt: {err}",
-                    stage.label()
-                ));
-                self.engine
-                    .log_not_started(project, slug, stage, "its prompt couldn't be written");
-                return false;
-            }
-        };
-        // What an agent reads names the folders of the machine it runs on.
-        let text = match machine.as_deref() {
-            None => text,
-            Some(id) => match self.machine_paths(id, Some(&feature)) {
-                Some(paths) => paths.text(&text),
-                None => text,
-            },
-        };
-        let prompt = match write_prompt(&data, &format!("{}-{n}.md", stage.key()), &text) {
-            Ok(prompt) => prompt,
-            Err(why) => {
-                tracing::warn!("{why}");
-                self.show_error(why);
-                self.engine
-                    .log_not_started(project, slug, stage, "its prompt couldn't be written");
-                return false;
-            }
-        };
-        // A new tab's agent is told as it starts. One already waiting is told
-        // once its run is new; checks running on the code hold off both.
-        let refused = self.engine.prompt_refusal(project, slug, stage);
-        let at_once = waiting.is_none() && refused.is_none();
-        let started = with_picks(&feature, stage, &agent, &base);
-        let mut dirs = feature.agent_dirs_for(&base, &data);
-        if !skills.is_empty() {
-            dirs.push(skills_home.clone());
-        }
-        let line = command_line(&started, &prompt, &dirs);
-        let command = if at_once {
-            match self
-                .engine
-                .start_line(&feature, project, slug, stage, &prompt)
-            {
-                Ok(text) => with_prompt(&line, &text),
-                Err(err) => {
-                    tracing::warn!("rendering the start of {}: {err}", stage.label());
-                    self.show_error(format!(
-                        "Couldn't write the {} prompt: {err}",
-                        stage.label()
-                    ));
-                    self.engine.log_not_started(
-                        project,
-                        slug,
-                        stage,
-                        "its prompt couldn't be written",
-                    );
-                    return false;
-                }
-            }
-        } else {
-            line
-        };
-        // Its chat goes on under the new prompt: `resume` looks beside that.
-        if let Some(r) = waiting
-            && let Err(err) = std::fs::copy(session_file(&r.prompt), session_file(&prompt))
-        {
-            tracing::warn!("keeping the chat id of {}: {err}", r.prompt.display());
-        }
-        // The agent runs in a tab of the feature's own workspace.
-        let pane = match waiting {
-            Some(r) => r.pane.clone(),
-            // Once its run is kept: `machine_started` gives it its pane.
-            None if machine.is_some() => None,
-            None => self.open_feature_tab_behind(project, slug, &feature.dir, command.clone()),
-        };
-        // Nothing here could show the one before, or end it.
-        let replaced = (last.filter(|_| waiting.is_none()))
-            .filter(|r| r.machine.is_some())
-            .and_then(|r| r.pane.clone());
-        let job = match (machine.as_deref(), waiting) {
-            (Some(id), None) => {
-                let kind = if at_once {
-                    StartKind::Sent
-                } else {
-                    StartKind::Held
-                };
-                let job =
-                    self.engine
-                        .machine_start_job(id, &feature, (stage, n, kind), &base, &command);
-                let Some(job) = job else {
-                    let why = format!("{} can't be reached", self.machine_name(id));
-                    self.engine.log_not_started(project, slug, stage, &why);
-                    self.show_warning(why);
-                    return false;
-                };
-                Some(job)
-            }
-            _ => None,
-        };
-        let told = waiting.is_some();
-        let now = feature::now();
-        // With no tab it never got the prompt: Start agent opens it again.
-        let sent = at_once && pane.is_some();
-        let sent_model = asked_model.clone();
-        let run = StageRun {
-            // What it was asked for, until its chat says what it used.
-            model: asked_model.clone(),
-            asked_model,
-            asked_effort,
-            n,
-            agent: agent.clone(),
-            command: job.as_ref().map_or(command, |job| job.command.clone()),
-            base,
-            pane,
-            machine: machine.clone(),
-            prompt,
-            template: format!("builtin:{}@{version}{stamped}", need.template),
-            started: now,
-            phase: if sent {
-                Phase::default()
-            } else {
-                Phase::Prompt
-            },
-            sent_back: last.map_or(0, |r| r.sent_back),
-            ..StageRun::default()
-        };
-        let opened = run.pane.clone();
-        if let Some(pane) = &opened {
-            self.label_agent_tab(pane, &agent, stage);
-        }
-        let Some(feature) = self.feature_mut(project, slug) else {
-            return false;
-        };
-        feature.runs.insert(stage, run);
-        let who = run_name(feature, stage);
-        let what = match told {
-            true => format!("{who} agent waiting got new work: {agent} (run {n})"),
-            false => format!("{who} agent started: {agent} (run {n})"),
-        };
-        feature.log(now, what);
-        let title = feature.title.clone();
-        self.save_feature(project, slug);
-        self.engine
-            .jobs
-            .agents
-            .remove(&(project.to_owned(), slug.to_owned(), stage));
-        if let Some(old) = replaced {
-            self.close_machine_pane(&old);
-        }
-        if let (Some(id), Some(job)) = (machine.as_deref(), job) {
-            self.engine.start_on_machine(id, job);
-            return true;
-        }
-        if sent {
-            self.show_success(sent_text(&agent, stage, sent_model.as_deref()));
-            return true;
-        }
-        if told && refused.is_none() {
-            self.engine.send_stage_prompt(project, slug, stage);
-            return true;
-        }
-        // No tab: opening it said why.
-        if opened.is_some() {
-            let text = held_text(&agent, stage, &title);
-            self.notify_feature(project, slug, opened, &text);
-            self.show_success(text);
-        }
-        true
     }
 
     /// Look at every running stage agent: done with a good file makes its
@@ -2621,90 +2156,6 @@ impl Gerdr {
             Some((count(passed), count(n.total() - n.comments())))
         };
         gates(&self.engine.features.all, manual)
-    }
-
-    /// Send `stage` of feature `slug` back to its agent with `comments`
-    /// (Markdown, as `review::markdown` writes it): pasted into its pane,
-    /// else a fresh agent is started with them.
-    ///
-    /// The comments go to a file next to the prompts, and the pane is told
-    /// where in one line: a terminal agent would send a pasted line break
-    /// as Enter.
-    pub fn send_back_stage(&mut self, project: &str, slug: &str, stage: Stage, comments: String) {
-        let Some(feature) = self.feature(project, slug).cloned() else {
-            return;
-        };
-        if feature.status != Status::Open || feature.current() != Some(stage) {
-            return self.show_warning(format!("{} isn't waiting for review", stage.label()));
-        }
-        let Some(run) = feature.runs.get(&stage).cloned() else {
-            self.launch_stage_agent(project, slug, stage, &[("comments", comments)]);
-            return;
-        };
-        let data = store::dir(None, project, slug);
-        let comments = with_edits_told(comments, &data, stage);
-        let back = run.sent_back + 1;
-        let name = format!("{}-{}-back-{back}.md", stage.key(), run.n);
-        let alive = run.pane.as_deref().is_some_and(|p| self.pane_there(p));
-        let mut sent = Err(String::from(crate::features::stages::build::TAB_GONE));
-        if alive {
-            sent = write_prompt(&data, &name, &comments)
-                .and_then(|file| {
-                    let names = self.engine.projects.names(&feature);
-                    let mut values = vars(&feature, &names, &data, stage);
-                    self.engine.sandbox_var(&feature, &mut values);
-                    values.insert("comments".into(), comments.clone());
-                    values.insert("comments.path".into(), file.display().to_string());
-                    prompts::render_builtin("send-back", &values).map_err(|e| e.to_string())
-                })
-                .and_then(|line| {
-                    self.engine.tell_stage_agent(
-                        project,
-                        slug,
-                        stage,
-                        SendKind::SendBack,
-                        line.trim(),
-                    )
-                });
-        }
-        let now = feature::now();
-        let Some(f) = self.feature_mut(project, slug) else {
-            return;
-        };
-        let Some(r) = f.runs.get_mut(&stage) else {
-            return;
-        };
-        r.sent_back = back;
-        r.go_on();
-        if let Some(draft) = feature::drafts::latest(&mut f.drafts, stage) {
-            draft.sent_back = Some(now);
-        }
-        let Some(r) = f.runs.get_mut(&stage) else {
-            return;
-        };
-        let agent = r.agent.clone();
-        let what = doc_word(stage).to_lowercase();
-        f.log(now, format!("{} sent back ({back})", doc_word(stage)));
-        self.save_feature(project, slug);
-        let key = (project.to_owned(), slug.to_owned(), stage);
-        match sent {
-            Ok(()) => {
-                let watch = self.engine.jobs.agents.entry(key).or_default();
-                *watch = Watch {
-                    n: run.n,
-                    after: now,
-                    ..Watch::default()
-                };
-                self.show_success(format!("Sent the {what} back to {agent}"));
-            }
-            Err(why) => {
-                if alive {
-                    tracing::warn!("sending {project}/{slug} back to its agent: {why}");
-                }
-                self.engine.jobs.agents.remove(&key);
-                self.launch_stage_agent(project, slug, stage, &[("comments", comments)]);
-            }
-        }
     }
 }
 
@@ -3980,6 +3431,527 @@ impl crate::flow::engine::Engine {
             }
         }
         self.save_feature(&project, &slug);
+    }
+}
+
+impl crate::flow::engine::Engine {
+    /// `start_stage_agent`, past asking.
+    pub(crate) fn start_stage_agent_now(
+        &mut self,
+        project: &str,
+        slug: &str,
+        stage: Stage,
+        fresh: bool,
+    ) {
+        let Some(feature) = self.feature(project, slug) else {
+            return;
+        };
+        if needs(stage).is_none() {
+            return self.show_warning(format!("No agent runs {} yet", stage.label()));
+        }
+        if self.starting_on_machine(project, slug, stage) {
+            let name = (feature.runs.get(&stage).and_then(|r| r.machine.as_deref()))
+                .map_or_else(|| "another machine".to_owned(), |id| self.machine_name(id));
+            return self.show_notice(format!(
+                "{}'s agent is still starting on {name}",
+                stage.label()
+            ));
+        }
+        let last = (!fresh).then(|| feature.runs.get(&stage)).flatten();
+        // Before `startable`: a fresh Build agent for fixes waits while Build
+        // is done, and what it was to be told is in its prompt. Held, Start
+        // opens its prompt's tab again, its tab there or not: on picks made
+        // since, a new tab.
+        if last.is_some_and(StageRun::unsent) {
+            return self.reopen_held_agent(project, slug, stage);
+        }
+        if let Err(why) = startable(feature, stage) {
+            return self.show_warning(why);
+        }
+        let pane = feature.runs.get(&stage).and_then(|r| r.pane.clone());
+        // The first agent gets a failed setup run again, like a fresh one.
+        let first = !feature.runs.contains_key(&stage);
+        let way = last.and_then(|r| r.to_agent(self.stage_agent(r), false));
+        if way == Some(Next::Show)
+            && let Some(pane) = pane.clone()
+        {
+            return self.focus_agent(&agents::AgentKey::Herdr(pane));
+        }
+        if way == Some(Next::Resume) {
+            return self.resume_stage_agent(project, slug, stage);
+        }
+        // Out of reach, not gone: a new agent would work beside it.
+        if way == Some(Next::Unreachable) {
+            let id = last.and_then(|r| r.machine.as_deref());
+            let name = id.map_or_else(|| "Its machine".to_owned(), |id| self.machine_name(id));
+            return self.show_warning(format!(
+                "{name} can't be reached: {}'s agent is still there",
+                stage.label()
+            ));
+        }
+        if stage == Stage::Build && self.setup_before_build(project, slug, fresh || first) {
+            return;
+        }
+        if self.launch_stage_agent(project, slug, stage, &[]) {
+            // The one it replaces goes with its tab and sidebar row: asked
+            // first if it was at work (`asks_before_fresh`).
+            let now = (self.feature(project, slug)).and_then(|f| f.runs.get(&stage)?.pane.clone());
+            if let Some(old) =
+                pane.filter(|p| fresh && Some(p) != now.as_ref() && self.pane_there(p))
+            {
+                self.close_herdr_pane(&old);
+            }
+        }
+    }
+
+    /// Go back to the chat of `stage`'s last agent of feature `slug`, its
+    /// tab closed, in a new tab. The stage stays where it was: a done one
+    /// stays done, and an open one waits for the agent to work again.
+    pub(crate) fn resume_stage_agent(&mut self, project: &str, slug: &str, stage: Stage) {
+        let Some(feature) = self.feature(project, slug).cloned() else {
+            return;
+        };
+        if feature.status != Status::Open {
+            let title = &feature.title;
+            return self.show_warning(format!("\u{201c}{title}\u{201d} isn't open"));
+        }
+        let Some(run) = feature.runs.get(&stage).filter(|r| r.resumes()) else {
+            return self.show_warning(format!("{} has no chat to resume", stage.label()));
+        };
+        // As the page asks: its tab back since the page was drawn only shows
+        // it, and a lock keeps its chat from going on.
+        let locked = self.chat_locked_now(&feature, stage);
+        match run.to_agent(self.stage_agent(run), locked) {
+            Some(Next::Resume) => {}
+            Some(Next::Show) => {
+                if let Some(pane) = run.pane.clone() {
+                    return self.focus_agent(&agents::AgentKey::Herdr(pane));
+                }
+            }
+            Some(Next::Starting) => {
+                return self.show_notice(format!("{}'s agent is still starting", stage.label()));
+            }
+            _ => {
+                let why = self.stage_lock_warning(project, slug, stage);
+                let why = why.unwrap_or_else(|| format!("{} is locked", stage.label()));
+                return self.show_warning(why);
+            }
+        }
+        let Some(session) = run.session() else {
+            tracing::warn!("no chat id in {}", session_file(&run.prompt).display());
+            let fresh = match feature.current() == Some(stage) {
+                true => "; Ctrl+R starts a new agent",
+                false => "",
+            };
+            return self.show_warning(format!(
+                "Couldn't find {}'s chat on {}{fresh}",
+                run.agent,
+                stage.label()
+            ));
+        };
+        let data = store::dir(None, project, slug);
+        let command = resume_line(
+            &feature::agents::resume_base(run),
+            &session,
+            &feature.agent_dirs_for(&run.base, &data),
+        );
+        let agent = run.agent.clone();
+        if let Some(id) = &run.machine {
+            let job = (stage, run.n, StartKind::Resumed);
+            let Some(job) = self.machine_start_job(id, &feature, job, &run.base, &command) else {
+                let name = self.machine_name(id);
+                return self.show_warning(format!(
+                    "{name} can't be reached, and {agent}'s chat stays there: try again once it is back"
+                ));
+            };
+            return self.start_on_machine(&id.clone(), job);
+        }
+        let label = agent_tab_label(&agent, stage);
+        let pane = match self.open_feature_tab(&feature, &label, &feature.dir, &command) {
+            Ok(pane) => pane,
+            Err(why) => {
+                tracing::warn!("no tab for {agent}'s chat on {}: {why}", stage.label());
+                return self.show_error(format!("Couldn't open a tab for {agent}'s chat: {why}"));
+            }
+        };
+        self.focus_agent(&agents::AgentKey::Herdr(pane.clone()));
+        let Some(f) = self.feature_mut(project, slug) else {
+            return;
+        };
+        let Some(r) = f.runs.get_mut(&stage) else {
+            return;
+        };
+        r.pane = Some(pane);
+        f.log(
+            feature::now(),
+            format!("{} agent resumed: {agent}", stage.label()),
+        );
+        self.save_feature(project, slug);
+        self.jobs
+            .agents
+            .remove(&(project.to_owned(), slug.to_owned(), stage));
+        self.show_success(format!("Resumed {agent} on {}", stage.label()));
+    }
+
+    /// Start a new run of `stage`'s agent, its prompt rendered with `extra`
+    /// over the feature's values (`comments` when it is sent back with
+    /// them, `evidence` for a Build agent fixing Verify's failures). New work
+    /// for an agent that still waits goes to that agent, model picked and
+    /// all, not to a second tab: its new prompt names the one it never got.
+    /// Whether it started. It starts on its prompt in a tab behind what
+    /// shows, clicked or not; with checks running on the code its prompt
+    /// waits for the user (see `send_stage_prompt`).
+    pub(crate) fn launch_stage_agent(
+        &mut self,
+        project: &str,
+        slug: &str,
+        stage: Stage,
+        extra: &[(&str, String)],
+    ) -> bool {
+        let Some(feature) = self.feature(project, slug).cloned() else {
+            return false;
+        };
+        if !self.starts_while_paused() {
+            return false;
+        }
+        if let Some(why) = crate::features::stages::lock::authors_agent(&feature, stage, extra) {
+            self.show_warning(why);
+            return false;
+        }
+        let Some(need) = run_needs(&feature, stage) else {
+            return false;
+        };
+        self.refresh_feature_graphs(project, slug, false);
+        let names = self.projects.names(&feature);
+        let workflow = self.projects.project(project).map(|p| &p.workflow);
+        let (agent, base) = match stage_pick(&feature, stage, workflow, &self.cli_agents) {
+            Pick::Agent(agent, base) => (agent, base),
+            Pick::NoCli => {
+                let why = "No coding agent CLI is installed: install Claude Code, Codex or Cursor Agent, or set one under [agents] in Settings";
+                crate::problems::report("features", why);
+                self.show_error(why.to_owned());
+                self.log_not_started(project, slug, stage, "no coding agent CLI installed");
+                return false;
+            }
+            Pick::Refused(why) => {
+                self.log_not_started(project, slug, stage, &why);
+                self.show_warning(why);
+                return false;
+            }
+        };
+        let machine = match self.placed(&feature, stage) {
+            Placed::Here => None,
+            Placed::There(id) => Some(id),
+            Placed::Away(name) => {
+                let why = format!(
+                    "{name} isn't connected: connect it, or run {} here",
+                    stage.label()
+                );
+                self.log_not_started(project, slug, stage, &why);
+                self.show_warning(why);
+                return false;
+            }
+        };
+        let data = store::dir(None, project, slug);
+        let last = feature.runs.get(&stage);
+        let n = feature.next_run(stage);
+        let mut values = vars(&feature, &names, &data, stage);
+        self.sandbox_var(&feature, &mut values);
+        if stage == Stage::AiReview {
+            let heads = self.feature_reading(project, slug).map(|r| &r.heads);
+            values.extend(crate::features::stages::review::review_vars(
+                &feature, heads,
+            ));
+        }
+        let config = self.projects.workflows(&feature, |w| w.verify.clone());
+        values.insert(
+            "checks".into(),
+            checks_list(&verify::checks(&feature, &config)),
+        );
+        let set = self.projects.workflows(&feature, |w| w.skills.clone()).home;
+        let wanted = feature::skills::wanted(&set, &self.skills, stage, &feature.skills);
+        // Named by their files in gerdr's folder here: on another machine the
+        // prompt's paths are made its own, as its data folder holds them.
+        let skills_home = self.skills_home();
+        let skills = match &machine {
+            None => feature::skills::found(&skills_home, &wanted),
+            // shortcut: another machine's are as the probe last found them,
+            // none in the seconds after gerdr starts before it has asked.
+            Some(id) => {
+                let found = self.features.skills_there.get(id);
+                let found = found.map_or(&[][..], Vec::as_slice);
+                (wanted.iter())
+                    .filter_map(|n| found.iter().find(|f| &f.name == n).cloned())
+                    .collect()
+            }
+        };
+        values.insert(
+            "skills".into(),
+            feature::skills::listed(&skills_home, &skills),
+        );
+        for (key, value) in extra {
+            values.insert((*key).to_owned(), value.clone());
+        }
+        if stage == Stage::PlanReview {
+            self.plan_review_starts(project, slug);
+        }
+        let version = prompts::builtin(need.template).map_or(0, |(_, v)| v);
+        let stamped = feature::skills::stamp(&skills, &skills_home);
+        let asked_model = (by_command(&base).picks_model())
+            .then(|| picked(&feature, stage, &agent, &base, PickKind::Model))
+            .flatten();
+        let asked_effort = (by_command(&base).takes_effort())
+            .then(|| picked(&feature, stage, &agent, &base, PickKind::Effort))
+            .flatten();
+        let asked = (asked_model.as_deref(), asked_effort.as_deref());
+        let waiting = takes_new_work(last, &base, asked, extra)
+            .filter(|r| r.machine == machine)
+            .filter(|r| (r.pane.as_deref()).is_some_and(|p| self.pane_there(p)));
+        let text = match prompts::render_builtin(need.template, &values) {
+            Ok(text) => {
+                waiting.map_or_else(|| text.clone(), |r| with_earlier_prompt(&text, &r.prompt))
+            }
+            Err(err) => {
+                tracing::warn!("rendering the {} prompt: {err}", need.template);
+                self.show_error(format!(
+                    "Couldn't write the {} prompt: {err}",
+                    stage.label()
+                ));
+                self.log_not_started(project, slug, stage, "its prompt couldn't be written");
+                return false;
+            }
+        };
+        // What an agent reads names the folders of the machine it runs on.
+        let text = match machine.as_deref() {
+            None => text,
+            Some(id) => match self.machine_paths(id, Some(&feature), Some(&feature.project)) {
+                Some(paths) => paths.text(&text),
+                None => text,
+            },
+        };
+        let prompt = match write_prompt(&data, &format!("{}-{n}.md", stage.key()), &text) {
+            Ok(prompt) => prompt,
+            Err(why) => {
+                tracing::warn!("{why}");
+                self.show_error(why);
+                self.log_not_started(project, slug, stage, "its prompt couldn't be written");
+                return false;
+            }
+        };
+        // A new tab's agent is told as it starts. One already waiting is told
+        // once its run is new; checks running on the code hold off both.
+        let refused = self.prompt_refusal(project, slug, stage);
+        let at_once = waiting.is_none() && refused.is_none();
+        let started = with_picks(&feature, stage, &agent, &base);
+        let mut dirs = feature.agent_dirs_for(&base, &data);
+        if !skills.is_empty() {
+            dirs.push(skills_home.clone());
+        }
+        let line = command_line(&started, &prompt, &dirs);
+        let command = if at_once {
+            match self.start_line(&feature, project, slug, stage, &prompt) {
+                Ok(text) => with_prompt(&line, &text),
+                Err(err) => {
+                    tracing::warn!("rendering the start of {}: {err}", stage.label());
+                    self.show_error(format!(
+                        "Couldn't write the {} prompt: {err}",
+                        stage.label()
+                    ));
+                    self.log_not_started(project, slug, stage, "its prompt couldn't be written");
+                    return false;
+                }
+            }
+        } else {
+            line
+        };
+        // Its chat goes on under the new prompt: `resume` looks beside that.
+        if let Some(r) = waiting
+            && let Err(err) = std::fs::copy(session_file(&r.prompt), session_file(&prompt))
+        {
+            tracing::warn!("keeping the chat id of {}: {err}", r.prompt.display());
+        }
+        // The agent runs in a tab of the feature's own workspace.
+        let pane = match waiting {
+            Some(r) => r.pane.clone(),
+            // Once its run is kept: `machine_started` gives it its pane.
+            None if machine.is_some() => None,
+            None => {
+                let label = agent_tab_label(&agent, stage);
+                match self.open_feature_tab(&feature, &label, &feature.dir, &command) {
+                    Ok(pane) => Some(pane),
+                    Err(why) => {
+                        tracing::warn!("no tab for {agent} on {}: {why}", stage.label());
+                        self.show_error(format!("Couldn't open a tab for {agent}: {why}"));
+                        None
+                    }
+                }
+            }
+        };
+        // Nothing here could show the one before, or end it.
+        let replaced = (last.filter(|_| waiting.is_none()))
+            .filter(|r| r.machine.is_some())
+            .and_then(|r| r.pane.clone());
+        let job = match (machine.as_deref(), waiting) {
+            (Some(id), None) => {
+                let kind = if at_once {
+                    StartKind::Sent
+                } else {
+                    StartKind::Held
+                };
+                let job = self.machine_start_job(id, &feature, (stage, n, kind), &base, &command);
+                let Some(job) = job else {
+                    let why = format!("{} can't be reached", self.machine_name(id));
+                    self.log_not_started(project, slug, stage, &why);
+                    self.show_warning(why);
+                    return false;
+                };
+                Some(job)
+            }
+            _ => None,
+        };
+        let told = waiting.is_some();
+        let now = feature::now();
+        // With no tab it never got the prompt: Start agent opens it again.
+        let sent = at_once && pane.is_some();
+        let sent_model = asked_model.clone();
+        let run = StageRun {
+            // What it was asked for, until its chat says what it used.
+            model: asked_model.clone(),
+            asked_model,
+            asked_effort,
+            n,
+            agent: agent.clone(),
+            command: job.as_ref().map_or(command, |job| job.command.clone()),
+            base,
+            pane,
+            machine: machine.clone(),
+            prompt,
+            template: format!("builtin:{}@{version}{stamped}", need.template),
+            started: now,
+            phase: if sent {
+                Phase::default()
+            } else {
+                Phase::Prompt
+            },
+            sent_back: last.map_or(0, |r| r.sent_back),
+            ..StageRun::default()
+        };
+        let opened = run.pane.clone();
+        let Some(feature) = self.feature_mut(project, slug) else {
+            return false;
+        };
+        feature.runs.insert(stage, run);
+        let who = run_name(feature, stage);
+        let what = match told {
+            true => format!("{who} agent waiting got new work: {agent} (run {n})"),
+            false => format!("{who} agent started: {agent} (run {n})"),
+        };
+        feature.log(now, what);
+        let title = feature.title.clone();
+        self.save_feature(project, slug);
+        self.jobs
+            .agents
+            .remove(&(project.to_owned(), slug.to_owned(), stage));
+        if let Some(old) = replaced {
+            self.close_machine_pane(&old);
+        }
+        if let (Some(id), Some(job)) = (machine.as_deref(), job) {
+            self.start_on_machine(id, job);
+            return true;
+        }
+        if sent {
+            self.show_success(sent_text(&agent, stage, sent_model.as_deref()));
+            return true;
+        }
+        if told && refused.is_none() {
+            self.send_stage_prompt(project, slug, stage);
+            return true;
+        }
+        // No tab: opening it said why.
+        if opened.is_some() {
+            let text = held_text(&agent, stage, &title);
+            self.notify_feature(project, slug, opened, &text);
+            self.show_success(text);
+        }
+        true
+    }
+
+    /// Send `stage` of feature `slug` back to its agent with `comments`
+    /// (Markdown, as `review::markdown` writes it): pasted into its pane,
+    /// else a fresh agent is started with them.
+    ///
+    /// The comments go to a file next to the prompts, and the pane is told
+    /// where in one line: a terminal agent would send a pasted line break
+    /// as Enter.
+    pub fn send_back_stage(&mut self, project: &str, slug: &str, stage: Stage, comments: String) {
+        let Some(feature) = self.feature(project, slug).cloned() else {
+            return;
+        };
+        if feature.status != Status::Open || feature.current() != Some(stage) {
+            return self.show_warning(format!("{} isn't waiting for review", stage.label()));
+        }
+        let Some(run) = feature.runs.get(&stage).cloned() else {
+            self.launch_stage_agent(project, slug, stage, &[("comments", comments)]);
+            return;
+        };
+        let data = store::dir(None, project, slug);
+        let comments = with_edits_told(comments, &data, stage);
+        let back = run.sent_back + 1;
+        let name = format!("{}-{}-back-{back}.md", stage.key(), run.n);
+        let alive = run.pane.as_deref().is_some_and(|p| self.pane_there(p));
+        let mut sent = Err(String::from(crate::features::stages::build::TAB_GONE));
+        if alive {
+            sent = write_prompt(&data, &name, &comments)
+                .and_then(|file| {
+                    let names = self.projects.names(&feature);
+                    let mut values = vars(&feature, &names, &data, stage);
+                    self.sandbox_var(&feature, &mut values);
+                    values.insert("comments".into(), comments.clone());
+                    values.insert("comments.path".into(), file.display().to_string());
+                    prompts::render_builtin("send-back", &values).map_err(|e| e.to_string())
+                })
+                .and_then(|line| {
+                    self.tell_stage_agent(project, slug, stage, SendKind::SendBack, line.trim())
+                });
+        }
+        let now = feature::now();
+        let Some(f) = self.feature_mut(project, slug) else {
+            return;
+        };
+        let Some(r) = f.runs.get_mut(&stage) else {
+            return;
+        };
+        r.sent_back = back;
+        r.go_on();
+        if let Some(draft) = feature::drafts::latest(&mut f.drafts, stage) {
+            draft.sent_back = Some(now);
+        }
+        let Some(r) = f.runs.get_mut(&stage) else {
+            return;
+        };
+        let agent = r.agent.clone();
+        let what = doc_word(stage).to_lowercase();
+        f.log(now, format!("{} sent back ({back})", doc_word(stage)));
+        self.save_feature(project, slug);
+        let key = (project.to_owned(), slug.to_owned(), stage);
+        match sent {
+            Ok(()) => {
+                let watch = self.jobs.agents.entry(key).or_default();
+                *watch = Watch {
+                    n: run.n,
+                    after: now,
+                    ..Watch::default()
+                };
+                self.show_success(format!("Sent the {what} back to {agent}"));
+            }
+            Err(why) => {
+                if alive {
+                    tracing::warn!("sending {project}/{slug} back to its agent: {why}");
+                }
+                self.jobs.agents.remove(&key);
+                self.launch_stage_agent(project, slug, stage, &[("comments", comments)]);
+            }
+        }
     }
 }
 

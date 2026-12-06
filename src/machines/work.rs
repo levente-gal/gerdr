@@ -973,11 +973,6 @@ impl Gerdr {
         self.engine.machines.is_machine_view(pane)
     }
 
-    pub(crate) fn starting_on_machine(&self, project: &str, slug: &str, stage: Stage) -> bool {
-        (self.feature(project, slug).and_then(|f| f.runs.get(&stage)))
-            .is_some_and(|r| r.starting.is_some())
-    }
-
     pub(crate) fn machine_pulled_since(
         machines: &Machines,
         id: &str,
@@ -1217,32 +1212,6 @@ impl Gerdr {
         Ok(())
     }
 
-    /// Close `pane` on another machine, and the view of it here if any. A
-    /// machine out of reach keeps it until it is asked again: its run forgets
-    /// it either way, so it is said.
-    pub(crate) fn close_machine_pane(&mut self, pane: &str) {
-        let Some((id, bare)) = split_pane(pane) else {
-            return;
-        };
-        let sent = (self.engine.machines.work_of(id)).is_some_and(|work| {
-            work.jobs
-                .send(Job::Close {
-                    pane: bare.to_owned(),
-                })
-                .is_ok()
-        });
-        if !sent {
-            let name = self.engine.machines.machine_name(id);
-            tracing::warn!("{name} is out of reach: pane {bare} stays there");
-            self.show_warning(format!(
-                "{name} can't be reached: what ran there keeps running"
-            ));
-        }
-        if let Some(view) = self.engine.machines.views.remove(pane) {
-            self.close_herdr_pane(&view);
-        }
-    }
-
     /// Close every agent and check `feature` has on other machines: it is
     /// over.
     pub(crate) fn close_machine_panes_of(&mut self, feature: &Feature) {
@@ -1260,7 +1229,7 @@ impl Gerdr {
         panes.sort();
         panes.dedup();
         for pane in panes {
-            self.close_machine_pane(&pane);
+            self.engine.close_machine_pane(&pane);
         }
     }
 
@@ -1601,7 +1570,7 @@ impl Gerdr {
                 "{name} can't be reached: its agent keeps running there"
             ));
         }
-        self.close_machine_pane(&pane);
+        self.engine.close_machine_pane(&pane);
         self.engine.forget_pane(project, slug, stage);
     }
 
@@ -1672,7 +1641,7 @@ impl Gerdr {
             Ok((pane, _)) if !wanted => {
                 let pane = qualified(id, &pane);
                 tracing::info!("{project}/{slug}: pane {pane} started for a run that is over");
-                return self.close_machine_pane(&pane);
+                return self.engine.close_machine_pane(&pane);
             }
             Err(why) if !wanted || !awaited => {
                 return tracing::info!("{project}/{slug}: a run that is over didn't start: {why}");
@@ -2132,6 +2101,39 @@ impl crate::flow::engine::Engine {
             paths,
             feature: feature.clone(),
         })
+    }
+}
+
+impl crate::flow::engine::Engine {
+    /// Close `pane` on another machine, and the view of it here if any. A
+    /// machine out of reach keeps it until it is asked again: its run forgets
+    /// it either way, so it is said.
+    pub(crate) fn close_machine_pane(&mut self, pane: &str) {
+        let Some((id, bare)) = split_pane(pane) else {
+            return;
+        };
+        let sent = (self.machines.work_of(id)).is_some_and(|work| {
+            work.jobs
+                .send(Job::Close {
+                    pane: bare.to_owned(),
+                })
+                .is_ok()
+        });
+        if !sent {
+            let name = self.machines.machine_name(id);
+            tracing::warn!("{name} is out of reach: pane {bare} stays there");
+            self.show_warning(format!(
+                "{name} can't be reached: what ran there keeps running"
+            ));
+        }
+        if let Some(view) = self.machines.views.remove(pane) {
+            self.close_herdr_pane(&view);
+        }
+    }
+
+    pub(crate) fn starting_on_machine(&self, project: &str, slug: &str, stage: Stage) -> bool {
+        (self.feature(project, slug).and_then(|f| f.runs.get(&stage)))
+            .is_some_and(|r| r.starting.is_some())
     }
 }
 

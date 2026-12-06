@@ -362,7 +362,7 @@ impl Gerdr {
             });
             // A feature made before there were graphs, or before its
             // project had one.
-            self.refresh_feature_graphs(&project, &slug, true);
+            self.engine.refresh_feature_graphs(&project, &slug, true);
         }
     }
 

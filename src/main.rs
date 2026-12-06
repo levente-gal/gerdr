@@ -3077,7 +3077,7 @@ impl Gerdr {
     /// that was all it held.
     pub(crate) fn close_herdr_pane(&mut self, pane_id: &str) {
         if machines::work::split_pane(pane_id).is_some() {
-            return self.close_machine_pane(pane_id);
+            return self.engine.close_machine_pane(pane_id);
         }
         let is_it =
             |h: &Option<panes::herdr::PaneInfo>| h.as_ref().is_some_and(|p| p.pane_id == pane_id);

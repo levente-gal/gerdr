@@ -857,14 +857,14 @@ impl Gerdr {
         }
         let fresh = vec![("comments", plan_review::notes(review))];
         let Some(run) = feature.runs.get(&STAGE).cloned() else {
-            if self.launch_stage_agent(project, slug, STAGE, &fresh) {
+            if self.engine.launch_stage_agent(project, slug, STAGE, &fresh) {
                 self.engine.reviewer_asked(project, slug);
             }
             return;
         };
         let alive = (run.pane.as_deref()).is_some_and(|p| self.pane_there(p));
         if !alive || run.unsent() {
-            if self.launch_stage_agent(project, slug, STAGE, &fresh) {
+            if self.engine.launch_stage_agent(project, slug, STAGE, &fresh) {
                 self.engine.reviewer_asked(project, slug);
             }
             return;
@@ -941,7 +941,7 @@ impl Gerdr {
         }
         f.log(feature::now(), "Suggestions decided: final plan to write");
         self.save_feature(project, slug);
-        if !self.launch_stage_agent(project, slug, STAGE, &[]) {
+        if !self.engine.launch_stage_agent(project, slug, STAGE, &[]) {
             // Said why already. The decisions are still to act on.
             if let Some(f) = self.feature_mut(project, slug) {
                 if let Some(run) = parked {

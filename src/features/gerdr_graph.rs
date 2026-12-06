@@ -51,47 +51,6 @@ fn linked_text(linked: &[PathBuf]) -> Option<String> {
 }
 
 impl Gerdr {
-    /// Build the code graphs of open feature `slug` off the thread, if its
-    /// projects keep graphs: only those it lacks if `only_missing`. A build
-    /// already running does for this one too.
-    pub(crate) fn refresh_feature_graphs(&mut self, project: &str, slug: &str, only_missing: bool) {
-        let Some(feature) = self.feature(project, slug) else {
-            return;
-        };
-        if feature.status != Status::Open || self.busy_with(project, slug, Job::Graph).is_some() {
-            return;
-        }
-        let mut folders = graph::folders(feature);
-        if only_missing {
-            folders.retain(|f| !graph::file(&f.dir).exists());
-        }
-        if folders.is_empty() {
-            return;
-        }
-        let title = feature.title.clone();
-        let busy = Busy {
-            project: project.to_owned(),
-            slug: slug.to_owned(),
-            job: Job::Graph,
-            repo: None,
-            what: format!("Building the code graph of \u{201c}{title}\u{201d}"),
-        };
-        let log = store::dir(None, project, slug).join("graph.log");
-        let run = Arc::new(graph::Run::default());
-        let key = (project.to_owned(), slug.to_owned());
-        self.engine.jobs.graphs.insert(key, run.clone());
-        let (project, slug) = (project.to_owned(), slug.to_owned());
-        self.engine.feature_work(Some(busy), move |_| {
-            let built = graph::build(&folders, &slug, &log, &run);
-            Done::Graphed {
-                project,
-                slug,
-                title,
-                built,
-            }
-        });
-    }
-
     /// Build feature `slug`'s code graphs again, its repositories having
     /// changed: agents would otherwise miss the code of one that joined, and
     /// be sent to files of one that left. A build running now read the old
@@ -102,7 +61,7 @@ impl Gerdr {
             self.engine.jobs.graphs_again.insert(key);
             return;
         }
-        self.refresh_feature_graphs(project, slug, false);
+        self.engine.refresh_feature_graphs(project, slug, false);
     }
 
     /// The code graph build of feature `slug` running now, to stop.
@@ -151,8 +110,53 @@ impl Gerdr {
             ));
         }
         if again {
-            self.refresh_feature_graphs(project, slug, false);
+            self.engine.refresh_feature_graphs(project, slug, false);
         }
+    }
+}
+
+impl crate::flow::engine::Engine {
+    /// Build the code graphs of open feature `slug` off the thread, if its
+    /// projects keep graphs: only those it lacks if `only_missing`. A build
+    /// already running does for this one too.
+    pub(crate) fn refresh_feature_graphs(&mut self, project: &str, slug: &str, only_missing: bool) {
+        let Some(feature) = self.feature(project, slug) else {
+            return;
+        };
+        if feature.status != Status::Open
+            || self.jobs.busy_with(project, slug, Job::Graph).is_some()
+        {
+            return;
+        }
+        let mut folders = graph::folders(feature);
+        if only_missing {
+            folders.retain(|f| !graph::file(&f.dir).exists());
+        }
+        if folders.is_empty() {
+            return;
+        }
+        let title = feature.title.clone();
+        let busy = Busy {
+            project: project.to_owned(),
+            slug: slug.to_owned(),
+            job: Job::Graph,
+            repo: None,
+            what: format!("Building the code graph of \u{201c}{title}\u{201d}"),
+        };
+        let log = store::dir(None, project, slug).join("graph.log");
+        let run = Arc::new(graph::Run::default());
+        let key = (project.to_owned(), slug.to_owned());
+        self.jobs.graphs.insert(key, run.clone());
+        let (project, slug) = (project.to_owned(), slug.to_owned());
+        self.feature_work(Some(busy), move |_| {
+            let built = graph::build(&folders, &slug, &log, &run);
+            Done::Graphed {
+                project,
+                slug,
+                title,
+                built,
+            }
+        });
     }
 }
 

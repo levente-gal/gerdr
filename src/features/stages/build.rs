@@ -406,7 +406,8 @@ impl Gerdr {
             .feature(project, slug)
             .is_some_and(|f| f.status == Status::Open && f.current() == Some(Stage::Build));
         if startable {
-            self.launch_stage_agent(project, slug, Stage::Build, &[]);
+            self.engine
+                .launch_stage_agent(project, slug, Stage::Build, &[]);
         }
     }
 
@@ -486,7 +487,7 @@ impl Gerdr {
                 tracing::warn!("letting the Build agent of {project}/{slug} go on: {why}");
             }
             // A fresh agent goes on from build.md.
-            if !self.launch_stage_agent(project, slug, stage, &[]) {
+            if !self.engine.launch_stage_agent(project, slug, stage, &[]) {
                 return;
             }
             // Until it ticks more, the log still says the stop it went on from.
@@ -679,22 +680,7 @@ impl Gerdr {
                 .engine
                 .read_review_scope(project, slug, title, reviewed);
         }
-        self.launch_reviewer(project, slug, title);
-    }
-
-    /// Start the AI review agent of feature `slug` (`title`), Verify passed,
-    /// and say so.
-    pub(crate) fn launch_reviewer(&mut self, project: &str, slug: &str, title: &str) {
-        if !self.launch_stage_agent(project, slug, Stage::AiReview, &[]) {
-            return;
-        }
-        let run = (self.feature(project, slug)).and_then(|f| f.runs.get(&Stage::AiReview));
-        let agent = run.map_or("an agent", |r| r.agent.as_str());
-        let what = match run.is_some_and(|r| r.unsent()) {
-            true => format!("{agent} waits for its prompt"),
-            false => format!("{agent} is reviewing it"),
-        };
-        self.show_success(format!("\u{201c}{title}\u{201d} passed Verify; {what}"));
+        self.engine.launch_reviewer(project, slug, title);
     }
 }
 
@@ -1255,6 +1241,23 @@ impl crate::flow::engine::Engine {
                 evidence: write_evidence(&feature, &data, *evidence),
             },
         });
+    }
+}
+
+impl crate::flow::engine::Engine {
+    /// Start the AI review agent of feature `slug` (`title`), Verify passed,
+    /// and say so.
+    pub(crate) fn launch_reviewer(&mut self, project: &str, slug: &str, title: &str) {
+        if !self.launch_stage_agent(project, slug, Stage::AiReview, &[]) {
+            return;
+        }
+        let run = (self.feature(project, slug)).and_then(|f| f.runs.get(&Stage::AiReview));
+        let agent = run.map_or("an agent", |r| r.agent.as_str());
+        let what = match run.is_some_and(|r| r.unsent()) {
+            true => format!("{agent} waits for its prompt"),
+            false => format!("{agent} is reviewing it"),
+        };
+        self.show_success(format!("\u{201c}{title}\u{201d} passed Verify; {what}"));
     }
 }
 

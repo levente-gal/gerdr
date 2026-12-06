@@ -475,7 +475,9 @@ impl Gerdr {
                     .and_then(|f| f.shipping.resolving.as_ref()?.pane.clone());
                 self.show_agent_pane(pane);
             }
-            PanelOutcome::ResumeAgent(stage) => self.resume_stage_agent(&project, &slug, stage),
+            PanelOutcome::ResumeAgent(stage) => {
+                self.engine.resume_stage_agent(&project, &slug, stage)
+            }
             PanelOutcome::OpenDoc(stage) => {
                 self.open_doc_tab(&project, &slug, DocFile::Stage(stage));
             }
@@ -740,7 +742,7 @@ impl Gerdr {
             );
         }
         if resumes {
-            return self.resume_stage_agent(project, slug, stage);
+            return self.engine.resume_stage_agent(project, slug, stage);
         }
         self.show_warning(format!(
             "{}'s agent tab is gone; Enter starts a new one",

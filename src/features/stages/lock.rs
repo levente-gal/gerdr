@@ -92,30 +92,6 @@ fn start_over_body(stage: Stage, live: bool) -> String {
 }
 
 impl Gerdr {
-    /// The later stage that locks done `stage` of feature `slug`, from
-    /// what is on disk now.
-    fn stage_locked_by(&self, project: &str, slug: &str, stage: Stage) -> Option<Stage> {
-        let feature = self.feature(project, slug)?;
-        let outputs = artifacts::outputs(&store::dir(None, project, slug));
-        feature.locked_by(stage, |s| outputs.contains(&s))
-    }
-
-    /// What refusing to change `stage` of feature `slug` says, when it is
-    /// locked.
-    pub(crate) fn stage_lock_warning(
-        &self,
-        project: &str,
-        slug: &str,
-        stage: Stage,
-    ) -> Option<String> {
-        let feature = self.feature(project, slug)?;
-        if let Some(why) = authors_stage(feature, stage) {
-            return Some(why);
-        }
-        let by = self.stage_locked_by(project, slug, stage)?;
-        Some(locked_warning(feature, stage, by))
-    }
-
     /// `stage`'s agent pane of feature `slug`, if it is still there.
     fn live_stage_pane(&self, project: &str, slug: &str, stage: Stage) -> Option<String> {
         let run = self.feature(project, slug)?.runs.get(&stage)?;
@@ -133,7 +109,7 @@ impl Gerdr {
         if !feature.is_done(stage) {
             return self.show_warning(format!("{} isn't done", stage.label()));
         }
-        if let Some(why) = self.stage_lock_warning(project, slug, stage) {
+        if let Some(why) = self.engine.stage_lock_warning(project, slug, stage) {
             return self.show_warning(why);
         }
         // A review reopened for new commits: its CI is its Verify, so one
@@ -200,7 +176,7 @@ impl Gerdr {
     /// Reopen done `stage` of feature `slug`, the next stage's agent
     /// stopped: it starts afresh once it is reached again.
     pub(crate) fn reopen_stage_now(&mut self, project: &str, slug: &str, stage: Stage) {
-        if let Some(why) = self.stage_lock_warning(project, slug, stage) {
+        if let Some(why) = self.engine.stage_lock_warning(project, slug, stage) {
             return self.show_warning(why);
         }
         let next = stage.next();
@@ -356,6 +332,42 @@ impl Gerdr {
         for idx in here.into_iter().rev() {
             self.close_tab_now(idx);
         }
+    }
+}
+
+impl crate::flow::engine::Engine {
+    /// Whether `stage`'s chat of `feature` is locked, as its page says
+    /// (`chat_locked`), read from what is on disk now.
+    pub(crate) fn chat_locked_now(&self, feature: &Feature, stage: Stage) -> bool {
+        let (project, slug) = (&feature.project, &feature.slug);
+        let dirty = (self.feature_reading(project, slug)).is_some_and(|r| !r.dirty.is_empty());
+        let author = authors_stage(feature, stage).is_some();
+        !(stage == Stage::Build && dirty)
+            && (author || self.stage_locked_by(project, slug, stage).is_some())
+    }
+
+    /// What refusing to change `stage` of feature `slug` says, when it is
+    /// locked.
+    pub(crate) fn stage_lock_warning(
+        &self,
+        project: &str,
+        slug: &str,
+        stage: Stage,
+    ) -> Option<String> {
+        let feature = self.feature(project, slug)?;
+        if let Some(why) = authors_stage(feature, stage) {
+            return Some(why);
+        }
+        let by = self.stage_locked_by(project, slug, stage)?;
+        Some(locked_warning(feature, stage, by))
+    }
+
+    /// The later stage that locks done `stage` of feature `slug`, from
+    /// what is on disk now.
+    fn stage_locked_by(&self, project: &str, slug: &str, stage: Stage) -> Option<Stage> {
+        let feature = self.feature(project, slug)?;
+        let outputs = artifacts::outputs(&store::dir(None, project, slug));
+        feature.locked_by(stage, |s| outputs.contains(&s))
     }
 }
 

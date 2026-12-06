@@ -287,21 +287,6 @@ impl Gerdr {
             actions: vec![("Resume", MenuAction::ToggleAgentsPaused)],
         })
     }
-
-    /// A stage agent can't start while the agents are paused: say so, with
-    /// a Resume button. Whether it can.
-    pub(crate) fn starts_while_paused(&mut self) -> bool {
-        if !self.agents_paused() {
-            return true;
-        }
-        let button = ("Resume".to_owned(), MenuAction::ToggleAgentsPaused);
-        self.toast_with(
-            "Agents are paused: resume them, then start it".into(),
-            Level::Warning,
-            Some(button),
-        );
-        false
-    }
 }
 
 /// How many times the tree is walked again for children started while it
@@ -371,6 +356,23 @@ pub fn thaw(stopped: &[Process]) -> usize {
     (stopped.iter().rev())
         .filter(|p| p.runs() && process::kill_pid(p.pid, libc::SIGCONT))
         .count()
+}
+
+impl crate::flow::engine::Engine {
+    /// A stage agent can't start while the agents are paused: say so, with
+    /// a Resume button. Whether it can.
+    pub(crate) fn starts_while_paused(&mut self) -> bool {
+        if !self.projects.paused_agents.iter().any(|p| p.live()) {
+            return true;
+        }
+        let button = ("Resume".to_owned(), MenuAction::ToggleAgentsPaused);
+        self.toast_with(
+            "Agents are paused: resume them, then start it".into(),
+            Level::Warning,
+            Some(button),
+        );
+        false
+    }
 }
 
 #[cfg(test)]

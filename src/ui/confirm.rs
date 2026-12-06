@@ -904,7 +904,8 @@ impl Gerdr {
             Then::EndStarting { project, slug } => self.stop_starting(&project, &slug),
             Then::OpenSandboxLan(project, slug) => self.open_sandbox_lan(&project, &slug),
             Then::FreshOnMachine(project, slug, stage) => {
-                self.start_stage_agent_now(&project, &slug, stage, true);
+                self.engine
+                    .start_stage_agent_now(&project, &slug, stage, true);
             }
             Then::RaiseInotifyLimit => self.raise_inotify_limit(),
             Then::PortShared { project, key } => self.port_shared(&project, &key),
@@ -966,7 +967,9 @@ impl Gerdr {
                 project,
                 slug,
                 stage,
-            } => self.start_stage_agent_now(&project, &slug, stage, false),
+            } => self
+                .engine
+                .start_stage_agent_now(&project, &slug, stage, false),
             Then::InstallSkills(lines) => self.type_install_lines(lines),
             Then::SubmitReview {
                 project,

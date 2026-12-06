@@ -576,7 +576,8 @@ impl Gerdr {
                     f.status == Status::Open && f.current() == Some(Stage::AiReview)
                 });
                 if reviewing {
-                    self.launch_stage_agent(project, slug, Stage::AiReview, &[]);
+                    self.engine
+                        .launch_stage_agent(project, slug, Stage::AiReview, &[]);
                 }
             }
             _ => self.tick_feature(project, slug, Some(&reading.patch), "you"),

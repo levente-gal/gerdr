@@ -1338,7 +1338,8 @@ impl Gerdr {
         if waiting {
             self.doc_done(project, slug, file);
         }
-        self.send_back_stage(project, slug, file.stage(), comments);
+        self.engine
+            .send_back_stage(project, slug, file.stage(), comments);
         let stage = file.stage();
         if let Some(f) = self.feature_mut(project, slug)
             && let Some(draft) = crate::feature::drafts::latest(&mut f.drafts, stage)
