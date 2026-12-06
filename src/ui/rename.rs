@@ -177,11 +177,11 @@ impl Gerdr {
         ws.name = name.clone();
         let id = ws.record.clone();
         if let Some(project) = self.project.clone()
-            && let Some(record) = self.projects.record_mut(&project, &id)
+            && let Some(record) = self.engine.projects.record_mut(&project, &id)
             && record.label != name
         {
             record.label = name;
-            self.projects.save();
+            self.engine.projects.save();
         }
     }
 
@@ -193,7 +193,7 @@ impl Gerdr {
         };
         tab.label = (!name.is_empty()).then_some(name);
         if self.record_tabs() {
-            self.projects.save();
+            self.engine.projects.save();
         }
     }
 }

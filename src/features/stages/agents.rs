@@ -935,7 +935,7 @@ impl Gerdr {
     /// its `sandbox_run::RUN_SCRIPT`, when its projects run commands in a
     /// sandbox (`workflow.run`).
     pub(crate) fn sandbox_var(&self, feature: &Feature, values: &mut Vars) {
-        let runs = self.projects.workflows(feature, |w| w.run.clone());
+        let runs = self.engine.projects.workflows(feature, |w| w.run.clone());
         let none = |run: &BTreeMap<String, Vec<String>>| run.values().all(Vec::is_empty);
         if none(&runs.home) && runs.links.values().all(none) {
             return;
@@ -956,8 +956,16 @@ impl Gerdr {
     /// Each stage of `feature` still to run with skills to name: those
     /// skills and the machine its agent runs on, for `skills::check`.
     pub(crate) fn skill_asks(&self, feature: &Feature) -> Vec<feature::skills::Ask> {
-        let workflow = self.projects.project(&feature.project).map(|p| &p.workflow);
-        let set = self.projects.workflows(feature, |w| w.skills.clone()).home;
+        let workflow = self
+            .engine
+            .projects
+            .project(&feature.project)
+            .map(|p| &p.workflow);
+        let set = self
+            .engine
+            .projects
+            .workflows(feature, |w| w.skills.clone())
+            .home;
         (Stage::ALL.into_iter())
             .filter(|stage| fires(feature, *stage))
             .filter_map(|stage| {
@@ -1716,7 +1724,7 @@ impl Gerdr {
 
     /// The chips on `stage`'s page of feature `slug` (see `stage_chips`).
     pub(crate) fn chips_of(&self, project: &str, slug: &str, stage: Stage) -> Vec<AgentChip> {
-        let workflow = self.projects.project(project).map(|p| &p.workflow);
+        let workflow = self.engine.projects.project(project).map(|p| &p.workflow);
         self.feature(project, slug).map_or_else(Vec::new, |f| {
             stage_chips(f, stage, workflow, &self.launcher.cli_agents)
         })
@@ -1730,7 +1738,7 @@ impl Gerdr {
         if !chips.iter().any(|c| c.name == name && !c.off && !c.lit) {
             return;
         }
-        let workflow = self.projects.project(project).map(|p| &p.workflow);
+        let workflow = self.engine.projects.project(project).map(|p| &p.workflow);
         let Some(feature) = self.feature(project, slug) else {
             return;
         };
@@ -1784,7 +1792,11 @@ impl Gerdr {
         let Some(run) = feature.runs.get(&stage).filter(|r| r.live()) else {
             return false;
         };
-        let workflow = self.projects.project(&feature.project).map(|p| &p.workflow);
+        let workflow = self
+            .engine
+            .projects
+            .project(&feature.project)
+            .map(|p| &p.workflow);
         match stage_pick(feature, stage, workflow, &self.launcher.cli_agents) {
             Pick::Agent(agent, base) => {
                 run.base != base
@@ -1804,7 +1816,7 @@ impl Gerdr {
         stage: Stage,
         kind: PickKind,
     ) -> Option<ModelSlot> {
-        let workflow = self.projects.project(project).map(|p| &p.workflow);
+        let workflow = self.engine.projects.project(project).map(|p| &p.workflow);
         let feature = self.feature(project, slug)?;
         stage_slot(feature, stage, workflow, &self.launcher.cli_agents, kind)
     }
@@ -1915,7 +1927,7 @@ impl Gerdr {
     ) -> Result<String, String> {
         let data = store::dir(None, project, slug);
         let stage = feature.current().unwrap_or(Stage::Ship);
-        let names = self.projects.names(feature);
+        let names = self.engine.projects.names(feature);
         let mut values = vars(feature, &names, &data, stage);
         self.sandbox_var(feature, &mut values);
         values.insert("stage".into(), stage.label().to_owned());
@@ -2071,7 +2083,11 @@ impl Gerdr {
 
     /// The name of the agent `stage`'s next start runs, if one can.
     pub(crate) fn next_stage_agent(&self, feature: &Feature, stage: Stage) -> Option<String> {
-        let workflow = self.projects.project(&feature.project).map(|p| &p.workflow);
+        let workflow = self
+            .engine
+            .projects
+            .project(&feature.project)
+            .map(|p| &p.workflow);
         match stage_pick(feature, stage, workflow, &self.launcher.cli_agents) {
             Pick::Agent(name, _) => Some(name),
             _ => None,
@@ -2108,7 +2124,11 @@ impl Gerdr {
         feature: &Feature,
         stage: Stage,
     ) -> Result<(String, String), String> {
-        let workflow = self.projects.project(&feature.project).map(|p| &p.workflow);
+        let workflow = self
+            .engine
+            .projects
+            .project(&feature.project)
+            .map(|p| &p.workflow);
         match stage_pick(feature, stage, workflow, &self.launcher.cli_agents) {
             Pick::Agent(agent, base) => {
                 let base = with_picks(feature, stage, &agent, &base);
@@ -2230,7 +2250,7 @@ impl Gerdr {
         };
         // Its agent and model may have been picked since: nothing has run
         // on the old, which keeps its tab (`picked_now`).
-        let workflow = self.projects.project(project).map(|p| &p.workflow);
+        let workflow = self.engine.projects.project(project).map(|p| &p.workflow);
         let (agent, base) = match stage_pick(&feature, stage, workflow, &self.launcher.cli_agents) {
             Pick::Agent(agent, base) => (agent, base),
             _ => (run.agent.clone(), run.base.clone()),
@@ -2428,7 +2448,11 @@ impl Gerdr {
     /// can't hand a prompt as it starts (OpenCode).
     pub(crate) fn discover_agent(&self, feature: &Feature) -> Result<(String, String), String> {
         let stage = Stage::Discover;
-        let workflow = self.projects.project(&feature.project).map(|p| &p.workflow);
+        let workflow = self
+            .engine
+            .projects
+            .project(&feature.project)
+            .map(|p| &p.workflow);
         match stage_pick(feature, stage, workflow, &self.launcher.cli_agents) {
             Pick::Agent(agent, base) if by_command(&base).adds_dirs() => {
                 let base = with_picks(feature, stage, &agent, &base);
@@ -2452,7 +2476,7 @@ impl Gerdr {
         prompt: &Path,
     ) -> Result<String, String> {
         let data = store::dir(None, project, slug);
-        let names = self.projects.names(feature);
+        let names = self.engine.projects.names(feature);
         let mut values = vars(feature, &names, &data, stage);
         self.sandbox_var(feature, &mut values);
         values.insert("prompt.path".into(), prompt.display().to_string());
@@ -2576,8 +2600,8 @@ impl Gerdr {
             return false;
         };
         self.refresh_feature_graphs(project, slug, false);
-        let names = self.projects.names(&feature);
-        let workflow = self.projects.project(project).map(|p| &p.workflow);
+        let names = self.engine.projects.names(&feature);
+        let workflow = self.engine.projects.project(project).map(|p| &p.workflow);
         let (agent, base) = match stage_pick(&feature, stage, workflow, &self.launcher.cli_agents) {
             Pick::Agent(agent, base) => (agent, base),
             Pick::NoCli => {
@@ -2617,12 +2641,19 @@ impl Gerdr {
                 &feature, heads,
             ));
         }
-        let config = self.projects.workflows(&feature, |w| w.verify.clone());
+        let config = self
+            .engine
+            .projects
+            .workflows(&feature, |w| w.verify.clone());
         values.insert(
             "checks".into(),
             checks_list(&verify::checks(&feature, &config)),
         );
-        let set = self.projects.workflows(&feature, |w| w.skills.clone()).home;
+        let set = self
+            .engine
+            .projects
+            .workflows(&feature, |w| w.skills.clone())
+            .home;
         let wanted = feature::skills::wanted(&set, &self.settings.skills, stage, &feature.skills);
         // Named by their files in gerdr's folder here: on another machine the
         // prompt's paths are made its own, as its data folder holds them.
@@ -3428,7 +3459,7 @@ impl Gerdr {
         }
         let project = feature.project.clone();
         let slug = feature.slug.clone();
-        let names = self.projects.names(feature);
+        let names = self.engine.projects.names(feature);
         let data = store::dir(None, &project, &slug);
         let mut values = vars(feature, &names, &data, stage);
         self.sandbox_var(feature, &mut values);
@@ -3570,6 +3601,7 @@ impl Gerdr {
                 .and_then(|p| self.herdr_pane_place(p))
                 .is_some_and(|(w, t)| self.is_visible(w, t));
         let body = self
+            .engine
             .projects
             .project(project)
             .map_or_else(String::new, |p| p.name.clone());
@@ -3713,7 +3745,7 @@ impl Gerdr {
         if alive {
             sent = write_prompt(&data, &name, &comments)
                 .and_then(|file| {
-                    let names = self.projects.names(&feature);
+                    let names = self.engine.projects.names(&feature);
                     let mut values = vars(&feature, &names, &data, stage);
                     self.sandbox_var(&feature, &mut values);
                     values.insert("comments".into(), comments.clone());

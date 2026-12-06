@@ -202,13 +202,13 @@ impl Gerdr {
     fn name_from_file(&mut self, id: &str, folder: &Path, name: &str) {
         let name = name.trim();
         let auto = folder.file_name().map(|f| f.to_string_lossy().into_owned());
-        let Some(project) = self.projects.project(id) else {
+        let Some(project) = self.engine.projects.project(id) else {
             return;
         };
         if name.is_empty() || name == project.name || Some(&project.name) != auto.as_ref() {
             return;
         }
-        let taken = (self.projects.projects.iter())
+        let taken = (self.engine.projects.projects.iter())
             .any(|p| p.id != id && p.name.trim().eq_ignore_ascii_case(name));
         if taken {
             return tracing::info!("project {id} keeps its name: another is named {name}");
@@ -277,7 +277,7 @@ impl Gerdr {
         if let Err(err) = std::fs::create_dir_all(&dir) {
             return self.show_error(format!("Couldn't make {}: {err}", dir.display()));
         }
-        let setups = (self.projects.project(&id)).map(|p| p.workflow.setup.clone());
+        let setups = (self.engine.projects.project(&id)).map(|p| p.workflow.setup.clone());
         let mut rows = Vec::new();
         let mut repos = Vec::new();
         for (n, repo) in missing.iter().enumerate() {
@@ -330,7 +330,7 @@ impl Gerdr {
         self.switch_workspace(w);
         self.switch_tab(before);
         self.prune();
-        self.projects.save();
+        self.engine.projects.save();
         tracing::info!("cloning {} repositories of project {id}", repos.len());
         self.life.shared_clones = Some(Cloning {
             project: id,

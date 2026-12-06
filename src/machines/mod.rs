@@ -1521,7 +1521,7 @@ impl Gerdr {
         clear_leftovers();
         self.set_saved_machines(saved);
         self.load_viewed();
-        let projects: Vec<String> = (self.projects.projects.iter())
+        let projects: Vec<String> = (self.engine.projects.projects.iter())
             .map(|p| p.id.clone())
             .collect();
         for project in projects {
@@ -1588,11 +1588,16 @@ impl Gerdr {
         addresses: crate::config::Addresses,
         retry: bool,
     ) {
-        let last = self.projects.machine_last.get(&name).map(String::as_str);
+        let last = self
+            .engine
+            .projects
+            .machine_last
+            .get(&name)
+            .map(String::as_str);
         let order = try_order(&addresses.0, last);
         let target = order.first().cloned().unwrap_or_default();
         // Before this link takes the old one's place: what it was up as.
-        let known = self.machines.machine_ids(&self.projects, &name);
+        let known = self.machines.machine_ids(&self.engine.projects, &name);
         let Some(tx) = self.machines_sender() else {
             self.show_error(format!("gerdr couldn't start connecting to {name}"));
             return;
@@ -1737,10 +1742,11 @@ impl Gerdr {
     /// Machine `name` answered at address `target`: tried first next time
     /// (`try_order`), in `state.json`.
     fn answered_at(&mut self, name: &str, target: &str, id: &str) {
-        let last = &mut self.projects.machine_last;
+        let last = &mut self.engine.projects.machine_last;
         let mut changed = last.get(name).is_none_or(|t| t != target);
         last.insert(name.to_owned(), target.to_owned());
         let ids = self
+            .engine
             .projects
             .machine_ids
             .entry(name.to_owned())
@@ -1750,25 +1756,31 @@ impl Gerdr {
             changed = true;
         }
         if changed {
-            self.projects.save();
+            self.engine.projects.save();
         }
     }
 
     /// Machine `old` is called `new` now: the address it answered at last
     /// and the ids it answered as move with it.
     pub(crate) fn rename_last(&mut self, old: &str, new: &str) {
-        let ids = moved_last(&mut self.projects.machine_ids, old, new);
-        if moved_last(&mut self.projects.machine_last, old, new) || ids {
-            self.projects.save();
+        let ids = moved_last(&mut self.engine.projects.machine_ids, old, new);
+        if moved_last(&mut self.engine.projects.machine_last, old, new) || ids {
+            self.engine.projects.save();
         }
     }
 
     /// Machine `drop` was merged into `keep`: the ids it answered as are
     /// `keep`'s too, and its last address goes (`keep`'s own stays first).
     pub(crate) fn merge_remembered(&mut self, keep: &str, drop: &str) {
-        let had_last = self.projects.machine_last.remove(drop).is_some();
-        let dropped = self.projects.machine_ids.remove(drop).unwrap_or_default();
+        let had_last = self.engine.projects.machine_last.remove(drop).is_some();
+        let dropped = self
+            .engine
+            .projects
+            .machine_ids
+            .remove(drop)
+            .unwrap_or_default();
         let ids = self
+            .engine
             .projects
             .machine_ids
             .entry(keep.to_owned())
@@ -1779,7 +1791,7 @@ impl Gerdr {
             }
         }
         if had_last || !dropped.is_empty() {
-            self.projects.save();
+            self.engine.projects.save();
         }
     }
 

@@ -185,7 +185,7 @@ impl Gerdr {
         if self.feature_sender().is_none() {
             return;
         }
-        let modes = self.projects.workflows(&feature, |w| w.ship);
+        let modes = self.engine.projects.workflows(&feature, |w| w.ship);
         let probed = self
             .engine
             .features
@@ -826,6 +826,6 @@ impl Gerdr {
     pub fn feature_tasks(&self) -> Vec<Task> {
         self.engine
             .features
-            .feature_tasks(&self.engine.jobs, &self.projects)
+            .feature_tasks(&self.engine.jobs, &self.engine.projects)
     }
 }

@@ -1610,6 +1610,7 @@ impl Gerdr {
         self.chrome.drop_tooltip();
         let project = self.project.clone().map(|id| {
             let name = self
+                .engine
                 .projects
                 .project(&id)
                 .map_or_else(|| id.clone(), |p| p.name.clone());

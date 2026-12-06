@@ -764,7 +764,7 @@ impl Gerdr {
     /// What repository `key` of `feature` is called on screen.
     pub(super) fn repo_label(&self, feature: &Feature, key: &str) -> String {
         match feature.repo(key) {
-            Some(repo) => self.projects.names(feature).label(repo),
+            Some(repo) => self.engine.projects.names(feature).label(repo),
             None => key.to_owned(),
         }
     }
@@ -775,7 +775,7 @@ impl Gerdr {
         let Some(feature) = self.feature(project, slug) else {
             return key.to_owned();
         };
-        let names = self.projects.names(feature);
+        let names = self.engine.projects.names(feature);
         if let Some(repo) = feature.repo(key) {
             return names.label(repo);
         }

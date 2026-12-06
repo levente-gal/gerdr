@@ -176,8 +176,8 @@ impl Gerdr {
             return self.show_error("gerdr couldn't save this machine's id".to_owned());
         };
         let data = format!("{}/gerdr", work.info.site.data);
-        let project_name =
-            (self.projects.project(project)).map_or_else(|| project.to_owned(), |p| p.name.clone());
+        let project_name = (self.engine.projects.project(project))
+            .map_or_else(|| project.to_owned(), |p| p.name.clone());
         let job = HandBackJob {
             reach: work.reach(),
             dir: asked_in(Path::new(&data), project, slug)

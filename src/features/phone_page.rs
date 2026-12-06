@@ -479,7 +479,7 @@ impl Gerdr {
     pub(crate) fn phone_new_offer(&self, projects: &[String]) -> Value {
         let agents: serde_json::Map<String, Value> = (projects.iter())
             .map(|id| {
-                let workflow = self.projects.project(id).map(|p| &p.workflow);
+                let workflow = self.engine.projects.project(id).map(|p| &p.workflow);
                 let (names, default) = crate::features::stages::agents::new_discover_agents(
                     workflow,
                     &self.launcher.cli_agents,
@@ -511,7 +511,7 @@ impl Gerdr {
         if title.is_empty() {
             return refuse("Give it a title".into());
         }
-        let Some(p) = self.projects.project(&project) else {
+        let Some(p) = self.engine.projects.project(&project) else {
             return refuse("gerdr has no such project".into());
         };
         let Some(from) = p.workspaces.first().map(|w| w.dir.clone()) else {

@@ -787,7 +787,7 @@ impl Gerdr {
         let Some(home) = crate::home_dir().map(|h| h.to_string_lossy().into_owned()) else {
             return;
         };
-        let projects: Vec<String> = (self.projects.projects.iter())
+        let projects: Vec<String> = (self.engine.projects.projects.iter())
             .map(|p| p.id.clone())
             .collect();
         for id in view::kept_ids(&data) {
@@ -859,7 +859,7 @@ impl Gerdr {
     /// `project`'s folders on machine `name` to here: its file says them the
     /// other way, as work goes there.
     pub(crate) fn folders_from(&self, name: &str, project: &str) -> BTreeMap<String, String> {
-        (self.projects.project(project))
+        (self.engine.projects.project(project))
             .and_then(|p| p.workflow.machine_folders.get(name))
             .map(flipped)
             .unwrap_or_default()
@@ -996,7 +996,7 @@ impl Gerdr {
         for pane in kept.iter().flat_map(|k| &k.panes) {
             panes.insert(pane.clone(), here(pane));
         }
-        let session = (self.projects.project(&project))
+        let session = (self.engine.projects.project(&project))
             .map(|p| p.session.clone())
             .unwrap_or_default();
         let names = (self.machines.names.iter())

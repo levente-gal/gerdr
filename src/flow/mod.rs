@@ -421,7 +421,7 @@ fn serve(path: &Path) -> std::io::Result<()> {
     tracing::info!("flow: daemon {boot} on {}", path.display());
     let state = Arc::new(Mutex::new(Daemon {
         state: State::new(None, boot),
-        engine: engine::Engine::new(Box::new(engine::Sessions::default())),
+        engine: engine::Engine::reading_projects(Box::new(engine::Sessions::default())),
     }));
     let polled = state.clone();
     std::thread::Builder::new()

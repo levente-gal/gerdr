@@ -759,9 +759,9 @@ impl crate::Gerdr {
     pub fn share_project(&mut self, id: &str) {
         use smithay::reexports::calloop::channel;
         if self.project.as_deref() == Some(id) && self.record_tabs() {
-            self.projects.save();
+            self.engine.projects.save();
         }
-        let Some(project) = self.projects.project(id).cloned() else {
+        let Some(project) = self.engine.projects.project(id).cloned() else {
             return tracing::warn!("no project {id} to share");
         };
         let Some(home) = super::home::of(&project) else {

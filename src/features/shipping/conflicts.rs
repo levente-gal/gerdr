@@ -257,7 +257,7 @@ impl Gerdr {
             },
             _ => feature.dir.clone(),
         };
-        let names_vars = self.projects.names(&feature);
+        let names_vars = self.engine.projects.names(&feature);
         let mut values = vars(&feature, &names_vars, &data, Stage::Ship);
         self.sandbox_var(&feature, &mut values);
         values.insert(

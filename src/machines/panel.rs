@@ -1481,8 +1481,8 @@ impl Gerdr {
         let dot = row.dot;
         let link = self.machines.links.get(&name);
         let state = link.map(|l| &l.state);
-        let ids = self.machines.machine_ids(&self.projects, &name);
-        let same = self.machines.same_machines_as(&self.projects, &name);
+        let ids = self.machines.machine_ids(&self.engine.projects, &name);
+        let same = self.machines.same_machines_as(&self.engine.projects, &name);
         let mut facts = machine_facts(
             &target,
             state,
@@ -1627,7 +1627,7 @@ impl Gerdr {
         let project = self
             .project
             .as_deref()
-            .and_then(|id| self.projects.project(id));
+            .and_then(|id| self.engine.projects.project(id));
         let Some(project) = project else {
             return Content {
                 detail: Some(placement_detail(
@@ -1681,7 +1681,13 @@ impl Gerdr {
             return;
         };
         let names: Vec<String> = self.machines.saved.keys().cloned().collect();
-        let Some(project) = self.projects.projects.iter_mut().find(|p| p.id == id) else {
+        let Some(project) = self
+            .engine
+            .projects
+            .projects
+            .iter_mut()
+            .find(|p| p.id == id)
+        else {
             return;
         };
         let machines = &mut project.workflow.machines;
@@ -1689,7 +1695,7 @@ impl Gerdr {
             None => machines.remove(&stage),
             Some(to) => machines.insert(stage, to),
         };
-        if !self.projects.save_projects(&[id]) {
+        if !self.engine.projects.save_projects(&[id]) {
             self.show_error("gerdr couldn't write the project's file".to_owned());
         }
     }

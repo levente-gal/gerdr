@@ -339,11 +339,11 @@ impl Gerdr {
     /// go of and shown again, from its file, only if that file was edited;
     /// a file that can't be read keeps its project as it was.
     pub fn reload_projects(&mut self) {
-        let pre = self.projects.reread();
+        let pre = self.engine.projects.reread();
         let shown_edited = self
             .project
             .clone()
-            .filter(|id| pre.store.project(id) != self.projects.project(id));
+            .filter(|id| pre.store.project(id) != self.engine.projects.project(id));
         let mut lock = None;
         if shown_edited.is_some() {
             // Its lock stays: another gerdr mustn't take it in the meantime.
@@ -351,15 +351,15 @@ impl Gerdr {
             self.detach_project();
             self.project = None;
         } else if self.record_tabs() {
-            self.projects.save();
+            self.engine.projects.save();
         }
         // Read again: letting go saves what changed on screen, unless the
         // file was edited.
-        let Reread { mut store, errors } = self.projects.reread();
+        let Reread { mut store, errors } = self.engine.projects.reread();
         let mut problems = Vec::new();
         for project in &mut store.projects {
             // Only what was edited: the rest is as gerdr left it.
-            let edited = self.projects.project(&project.id) != Some(project);
+            let edited = self.engine.projects.project(&project.id) != Some(project);
             if !edited {
                 continue;
             }
@@ -385,13 +385,13 @@ impl Gerdr {
         }
         // A project whose file is gone has no order left to take.
         self.order_pending.retain(|id| store.project(id).is_some());
-        self.projects = store;
-        self.projects.save();
+        self.engine.projects = store;
+        self.engine.projects.save();
         let reshown = match shown_edited {
-            Some(id) if self.projects.project(&id).is_some() => {
+            Some(id) if self.engine.projects.project(&id).is_some() => {
                 self.life.project_lock = lock;
                 self.show_project(&id, false);
-                self.projects.project(&id).map(|p| p.name.clone())
+                self.engine.projects.project(&id).map(|p| p.name.clone())
             }
             Some(_) => {
                 self.open_welcome(false);

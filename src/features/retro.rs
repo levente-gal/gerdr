@@ -194,7 +194,7 @@ impl Gerdr {
 
     /// When `feature`'s retro runs, by its project's `retro`.
     pub(crate) fn retro_setting(&self, feature: &Feature) -> Retro {
-        self.projects.workflows(feature, |w| w.retro).home
+        self.engine.projects.workflows(feature, |w| w.retro).home
     }
 
     /// Start done feature `slug`'s retro as its page's button asks: its
@@ -470,7 +470,7 @@ impl Gerdr {
                 lacks.join(", ")
             ));
         }
-        let Some(p) = self.projects.project(project) else {
+        let Some(p) = self.engine.projects.project(project) else {
             return self.show_warning("gerdr has no such project".into());
         };
         let search = texts::root_search(p);
@@ -487,7 +487,7 @@ impl Gerdr {
         let mut linked = Vec::new();
         for link in &feature.links {
             let touched = named(Some(&link.project));
-            let Some(lp) = self.projects.project(&link.project) else {
+            let Some(lp) = self.engine.projects.project(&link.project) else {
                 continue;
             };
             if touched.is_empty() {

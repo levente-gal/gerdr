@@ -10,6 +10,7 @@ impl Gerdr {
     /// can't be read keeps those it had, and says so.
     pub fn load_features(&mut self) {
         let ids: Vec<(String, String)> = self
+            .engine
             .projects
             .projects
             .iter()
@@ -1062,13 +1063,19 @@ impl Gerdr {
 
     /// The checks `feature`'s Verify page lists (see `verify::plan_cards`).
     pub(super) fn planned_checks(&self, feature: &Feature) -> Vec<PlannedCheck> {
-        let config = self.projects.workflows(feature, |w| w.verify.clone());
+        let config = self
+            .engine
+            .projects
+            .workflows(feature, |w| w.verify.clone());
         feature::verify::plan_cards(feature, &config)
     }
 
     /// What the panel's rows need of `feature` besides it.
     pub(crate) fn row_ctx(&self, feature: &Feature) -> RowCtx {
-        let config = self.projects.workflows(feature, |w| w.verify.clone());
+        let config = self
+            .engine
+            .projects
+            .workflows(feature, |w| w.verify.clone());
         let checks = !feature::verify::checks(feature, &config).is_empty();
         let all_skipped = !checks && !feature::verify::skipped(feature, &config).is_empty();
         let criteria = self.criteria(&feature.project, &feature.slug).len();

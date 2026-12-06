@@ -317,7 +317,7 @@ impl Gerdr {
         base: &str,
     ) -> Result<String, String> {
         let data = store::dir(None, project, slug);
-        let names = self.projects.names(feature);
+        let names = self.engine.projects.names(feature);
         let mut values = vars(feature, &names, &data, Stage::Discover);
         self.sandbox_var(feature, &mut values);
         values.insert("research.id".into(), ask.id.to_string());

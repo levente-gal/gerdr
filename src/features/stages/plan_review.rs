@@ -926,7 +926,7 @@ impl Gerdr {
                 return self.show_error(why);
             }
         };
-        let names = self.projects.names(&feature);
+        let names = self.engine.projects.names(&feature);
         let mut values = crate::features::stages::agents::vars(&feature, &names, &data, STAGE);
         self.sandbox_var(&feature, &mut values);
         values.insert("comments.path".into(), file.display().to_string());

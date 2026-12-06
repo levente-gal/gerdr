@@ -947,8 +947,11 @@ impl Gerdr {
         let on = |lines: Vec<SandboxLine>| -> Vec<SandboxLine> {
             lines.into_iter().filter(|line| line.on).collect()
         };
-        let prepares = self.projects.workflows(feature, |w| w.prepare.clone());
-        let runs = self.projects.workflows(feature, |w| w.run.clone());
+        let prepares = self
+            .engine
+            .projects
+            .workflows(feature, |w| w.prepare.clone());
+        let runs = self.engine.projects.workflows(feature, |w| w.run.clone());
         Some(ThereJob {
             remote,
             prepares: on(gerdr_sandbox::lines_of(feature, &prepares, true)),

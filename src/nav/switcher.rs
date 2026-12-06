@@ -1974,14 +1974,14 @@ impl Gerdr {
     /// on screen when the project is shown, and again once the tab is in
     /// it. Edits in it apply once reloaded.
     pub fn open_project_file(&mut self, id: &str) {
-        if self.projects.project(id).is_none() {
+        if self.engine.projects.project(id).is_none() {
             return;
         }
         let path = crate::projects::project_file(id);
         if self.project.as_deref() == Some(id) {
             self.record_tabs();
         }
-        self.projects.save();
+        self.engine.projects.save();
         if !path.exists() {
             let path = tilde(&path, home_dir().as_deref());
             return self.toast(format!("Can't make {path}"), Level::Error);
@@ -1989,7 +1989,7 @@ impl Gerdr {
         let zed = format!("zed -n {}", desktop::shell_quote(&path.to_string_lossy()));
         self.launch(&zed, Place::Tab);
         if self.record_tabs() {
-            self.projects.save();
+            self.engine.projects.save();
         }
     }
 
@@ -2123,7 +2123,7 @@ impl Gerdr {
             }
         }
         items.extend(project_items(
-            &self.projects.projects,
+            &self.engine.projects.projects,
             self.project.as_deref(),
         ));
         items.extend(self.app_items());

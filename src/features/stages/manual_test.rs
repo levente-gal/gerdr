@@ -504,7 +504,8 @@ impl Gerdr {
             f.manual.as_ref(),
             self.engine.features.criteria(&f.project, &f.slug),
             patch.as_deref(),
-            self.projects
+            self.engine
+                .projects
                 .criteria_folds
                 .get(&folds_key(&f.project, &f.slug)),
         );
@@ -533,15 +534,20 @@ impl Gerdr {
             return;
         }
         let key = folds_key(project, slug);
-        let folds = self.projects.criteria_folds.entry(key.clone()).or_default();
+        let folds = self
+            .engine
+            .projects
+            .criteria_folds
+            .entry(key.clone())
+            .or_default();
         // What the brief no longer says goes with the change.
         let pruned = folds.keep_only(&criteria);
         let changed = change(folds, &criteria);
         if folds.is_empty() {
-            self.projects.criteria_folds.remove(&key);
+            self.engine.projects.criteria_folds.remove(&key);
         }
         if changed || pruned {
-            self.projects.save();
+            self.engine.projects.save();
         }
     }
 
@@ -1118,7 +1124,7 @@ impl Gerdr {
         };
         // It stays open or folded, and read, as it was.
         let key = folds_key(project, slug);
-        if let Some(folds) = self.projects.criteria_folds.get_mut(&key) {
+        if let Some(folds) = self.engine.projects.criteria_folds.get_mut(&key) {
             let new = text.trim().to_owned();
             if folds.open.remove(&was) {
                 folds.open.insert(new.clone());
@@ -1126,7 +1132,7 @@ impl Gerdr {
             if folds.seen.remove(&was) {
                 folds.seen.insert(new);
             }
-            self.projects.save();
+            self.engine.projects.save();
         }
         self.comments_changed(project, slug);
         self.show_success(format!("Issue {id} changed: open again"));

@@ -1627,12 +1627,14 @@ impl Gerdr {
         self.inbox.linear = settings.linear;
         self.keep.apps = settings.keep;
         self.launcher.cli_agents = crate::agents::cli::installed(&settings.agents);
+        self.engine.cli_agents = self.launcher.cli_agents.clone();
         self.settings.agent_config = settings.agents;
         self.set_saved_machines(settings.machines);
         if let Some(notifier) = &mut self.notices.notifier {
             notifier.set_settings(settings.notifications);
         }
         self.settings.sounds = settings.sounds;
+        self.engine.skills = settings.skills.clone();
         self.settings.skills = settings.skills;
         crate::feature::agents::set_effort_defaults(settings.effort);
         if settings.notifications.enabled != self.settings.notify {

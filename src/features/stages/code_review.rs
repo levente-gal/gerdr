@@ -1285,7 +1285,7 @@ impl Gerdr {
 
     /// Show `wd`, a feature's diff, across the repositories panel.
     fn show_feature_diff(&mut self, mut wd: WorktreeDiff) {
-        wd.tree = Some(FileTree::new(self.projects.repo_grouping));
+        wd.tree = Some(FileTree::new(self.engine.projects.repo_grouping));
         // It covers the other panels: they close, the repositories panel
         // kept as it was.
         self.ui.overlays.switcher = None;
@@ -1357,7 +1357,7 @@ impl Gerdr {
     ) -> Option<WorktreeDiff> {
         let feature = self.feature(project, slug)?;
         let branch = feature.branch();
-        let names = self.projects.names(feature);
+        let names = self.engine.projects.names(feature);
         let repos = feature
             .touched()
             .map(|r| RepoOf {
@@ -1447,7 +1447,7 @@ impl Gerdr {
         }
         if !made {
             let mut wd = self.new_feature_diff(&project, &slug, None)?;
-            wd.tree = Some(FileTree::new(self.projects.repo_grouping));
+            wd.tree = Some(FileTree::new(self.engine.projects.repo_grouping));
             if let Some(fe) = wd.feature_mut() {
                 fe.inline = true;
             }
@@ -1471,7 +1471,7 @@ impl Gerdr {
             .panel
             .as_mut()?
             .review_shows(open);
-        let grouping = self.projects.repo_grouping;
+        let grouping = self.engine.projects.repo_grouping;
         let workspace = self.active_workspace;
         let env = self.inline_env();
         let sent = self.sent_notes(&project, &slug);
@@ -2064,7 +2064,7 @@ impl Gerdr {
         let Some(f) = self.feature(project, slug) else {
             return false;
         };
-        let names = self.projects.names(f);
+        let names = self.engine.projects.names(f);
         let label =
             |root: &Path| (f.touched().find(|r| r.worktree == root)).map(|r| names.label(r));
         let mut plan = crate::feature::fix_round::header(

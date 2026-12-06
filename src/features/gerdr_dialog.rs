@@ -46,7 +46,7 @@ impl Gerdr {
     /// The folder the dialog opens from: workspace `at`'s, else the active
     /// one's, else the project's first workspace's.
     pub(crate) fn dialog_from(&self, at: Option<usize>) -> Option<PathBuf> {
-        let project = self.projects.project(self.project.as_deref()?)?;
+        let project = self.engine.projects.project(self.project.as_deref()?)?;
         at.and_then(|i| self.workspaces.get(i))
             .or_else(|| self.workspace())
             .map(|ws| ws.dir.clone())
@@ -76,7 +76,7 @@ impl Gerdr {
         self.ui.overlays.context_menu = None;
         self.stop_key_repeat();
         let mut dialog = NewFeatureDialog::new(id.clone(), serial, from.clone());
-        let workflow = self.projects.project(&id).map(|p| &p.workflow);
+        let workflow = self.engine.projects.project(&id).map(|p| &p.workflow);
         dialog.review = wanted.map(|w| {
             let (reviewers, default_reviewer) = crate::features::stages::agents::new_review_chips(
                 workflow,
@@ -109,7 +109,7 @@ impl Gerdr {
     /// Find project `id`'s root from folder `from` off the thread, for the
     /// dialog of `serial`.
     fn find_home_root(&mut self, id: &str, from: PathBuf, serial: u64) {
-        let Some(project) = self.projects.project(id) else {
+        let Some(project) = self.engine.projects.project(id) else {
             return;
         };
         let (workspace_dirs, ignore, bases) = root_search(project);
@@ -144,7 +144,7 @@ impl Gerdr {
         let mut sources = Vec::new();
         let mut finds = Vec::new();
         // The home project first, whatever its place in the store.
-        let (home, others): (Vec<_>, Vec<_>) = (self.projects.projects.iter())
+        let (home, others): (Vec<_>, Vec<_>) = (self.engine.projects.projects.iter())
             .filter(|p| p.id == project || feature.link(&p.id).is_some())
             .partition(|p| p.id == project);
         for p in home.into_iter().chain(others) {
@@ -180,7 +180,7 @@ impl Gerdr {
     /// The workspace folders of every project but `id`, whose repositories
     /// are theirs.
     pub(crate) fn other_projects_dirs(&self, id: &str) -> Vec<PathBuf> {
-        (self.projects.projects.iter())
+        (self.engine.projects.projects.iter())
             .filter(|p| p.id != id)
             .flat_map(|p| p.workspaces.iter().map(|w| w.dir.clone()))
             .collect()
@@ -317,7 +317,13 @@ impl Gerdr {
         let (home, serial) = (dialog.project.clone(), dialog.serial);
         let mut others = Vec::new();
         let mut finds = Vec::new();
-        for p in self.projects.projects.iter().filter(|p| p.id != home) {
+        for p in self
+            .engine
+            .projects
+            .projects
+            .iter()
+            .filter(|p| p.id != home)
+        {
             let (dirs, ignore, bases) = root_search(p);
             let root = match dirs.first() {
                 Some(from) => {
@@ -371,8 +377,8 @@ impl Gerdr {
         let (home, serial) = (dialog.project.clone(), dialog.serial);
         for (repo, found) in dialog.unlooked() {
             let of = repo.0.as_deref().unwrap_or(&home);
-            let set =
-                (self.projects.project(of)).is_some_and(|p| p.workflow.base.contains_key(&repo.1));
+            let set = (self.engine.projects.project(of))
+                .is_some_and(|p| p.workflow.base.contains_key(&repo.1));
             self.feature_work(None, move |tx| {
                 let result = layout::branches_of(&found.main);
                 let branches = Done::BaseBranches {
@@ -652,7 +658,8 @@ impl Gerdr {
         let set: Vec<std::collections::BTreeMap<String, String>> = (adds.iter())
             .map(|a| {
                 let of = a.project.as_deref().unwrap_or(&project);
-                self.projects
+                self.engine
+                    .projects
                     .project(of)
                     .map(|p| p.workflow.base.clone())
                     .unwrap_or_default()
@@ -770,7 +777,7 @@ impl Gerdr {
     }
 
     pub fn new_feature_view(&self) -> Option<NewFeatureView> {
-        self.ui.overlays.new_feature_view(&self.projects)
+        self.ui.overlays.new_feature_view(&self.engine.projects)
     }
 }
 

@@ -615,7 +615,7 @@ impl Gerdr {
             .map(|r| r.name.clone())
             .collect();
         let root = feature.root.clone();
-        let title = self.projects.names(feature).home;
+        let title = self.engine.projects.names(feature).home;
         let message = format!("Project memory from feature {}", feature.title);
         let (project, slug) = (project.to_owned(), slug.to_owned());
         self.feature_work(None, move |_| Done::MemoryKept {
@@ -810,7 +810,10 @@ impl Gerdr {
             .as_ref()
             .map(|run| self.sandbox_removal(&feature, run));
         // What its worktrees left outside them goes with them (`workflow.cleanup`).
-        let cleanup = self.projects.workflows(&feature, |w| w.cleanup.clone());
+        let cleanup = self
+            .engine
+            .projects
+            .workflows(&feature, |w| w.cleanup.clone());
         let venv = self.feature_venv(project, slug);
         let cleanup_log =
             crate::feature::setup::cleanup_log_path(&feature::store::dir(None, project, slug));

@@ -330,6 +330,7 @@ impl Gerdr {
     /// Hear the changes of the projects shown here.
     pub(crate) fn flow_subscribe(&mut self) {
         let projects: Vec<String> = self
+            .engine
             .projects
             .projects
             .iter()

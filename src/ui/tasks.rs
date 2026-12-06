@@ -397,7 +397,7 @@ impl Gerdr {
 
     /// Look again at what reads files: the apps kept.
     pub fn look_at_kept(&mut self) {
-        self.keep.look_at_kept(&self.projects.projects);
+        self.keep.look_at_kept(&self.engine.projects.projects);
         self.keep.phone = crate::phone::devices::look();
     }
 

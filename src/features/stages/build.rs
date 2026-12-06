@@ -490,7 +490,7 @@ impl Gerdr {
         only: Option<Vec<String>>,
         place: Option<String>,
     ) -> bool {
-        if self.projects.project(project).is_none() {
+        if self.engine.projects.project(project).is_none() {
             return false;
         }
         let Some(mut feature) = self.feature(project, slug).cloned() else {
@@ -526,8 +526,11 @@ impl Gerdr {
             return false;
         }
         let old_pane = (feature.setup_at(place.as_deref())).and_then(|s| s.pane.clone());
-        let commands = self.projects.workflows(&feature, |w| w.setup.clone());
-        let extras = self.projects.workflows(&feature, |w| w.copy.clone());
+        let commands = self
+            .engine
+            .projects
+            .workflows(&feature, |w| w.setup.clone());
+        let extras = self.engine.projects.workflows(&feature, |w| w.copy.clone());
         let venv = self.feature_venv(project, slug);
         let key = (project.to_owned(), slug.to_owned());
         if !self.engine.jobs.build.setting_up.insert(key) {
@@ -684,7 +687,10 @@ impl Gerdr {
     pub(super) fn build_done(&mut self, project: &str, slug: &str, patch: &str) {
         let now = feature::now();
         let config = match self.feature(project, slug) {
-            Some(feature) => self.projects.workflows(feature, |w| w.verify.clone()),
+            Some(feature) => self
+                .engine
+                .projects
+                .workflows(feature, |w| w.verify.clone()),
             None => return,
         };
         let Some(feature) = self.feature_mut(project, slug) else {
@@ -727,7 +733,10 @@ impl Gerdr {
     /// `back_to_verify`).
     pub(crate) fn fixes_landed(&mut self, project: &str, slug: &str, patch: &str) {
         let config = match self.feature(project, slug) {
-            Some(feature) => self.projects.workflows(feature, |w| w.verify.clone()),
+            Some(feature) => self
+                .engine
+                .projects
+                .workflows(feature, |w| w.verify.clone()),
             None => return,
         };
         let Some(feature) = self.feature_mut(project, slug) else {
@@ -824,7 +833,7 @@ impl Gerdr {
         };
         // Past the plan's milestones what's left is fixes an agent wrote in as
         // milestones: they go as the round they came from, not one by one.
-        let names = self.projects.names(&feature);
+        let names = self.engine.projects.names(&feature);
         let values = agents::vars(&feature, &names, &store::dir(None, project, slug), stage);
         if feature.fix_round.is_none()
             && feature.last_fix_round.is_some()
@@ -942,7 +951,10 @@ impl Gerdr {
         let Some(feature) = self.feature(project, slug).filter(|f| f.checks_due) else {
             return;
         };
-        let config = self.projects.workflows(feature, |w| w.verify.clone());
+        let config = self
+            .engine
+            .projects
+            .workflows(feature, |w| w.verify.clone());
         let now = due_checks(
             feature,
             self.fixing(project, slug),
@@ -967,7 +979,10 @@ impl Gerdr {
         let Some(feature) = self.feature(project, slug).cloned() else {
             return;
         };
-        let config = self.projects.workflows(&feature, |w| w.verify.clone());
+        let config = self
+            .engine
+            .projects
+            .workflows(&feature, |w| w.verify.clone());
         let checks = verify::checks(&feature, &config);
         let skipped: Vec<String> = (verify::skipped(&feature, &config).iter())
             .map(verify::Check::skipped_line)

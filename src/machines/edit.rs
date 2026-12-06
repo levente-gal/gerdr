@@ -471,7 +471,7 @@ impl Gerdr {
         if untried {
             return self.save_untried(&machine, &name, &target);
         }
-        let known = self.machines.machine_ids(&self.projects, &machine);
+        let known = self.machines.machine_ids(&self.engine.projects, &machine);
         let before = link.map(|l| l.serial);
         self.start_link(machine.clone(), target.clone(), false);
         let serial = (self.machines.links.get(&machine)).map(|l| l.serial);
@@ -710,7 +710,7 @@ impl Gerdr {
                 trouble = true;
             }
         }
-        let changed: Vec<String> = (self.projects.projects.iter_mut())
+        let changed: Vec<String> = (self.engine.projects.projects.iter_mut())
             .filter_map(|p| p.workflow.rename_machine(old, new).then(|| p.id.clone()))
             .collect();
         if !changed.is_empty() {
@@ -718,7 +718,7 @@ impl Gerdr {
                 "machines: {old} renamed to {new} in the files of {}",
                 changed.join(", ")
             );
-            if !self.projects.save_projects(&changed) {
+            if !self.engine.projects.save_projects(&changed) {
                 tracing::warn!("machines: couldn't save the rename of {old} in {changed:?}");
                 trouble = true;
             }
@@ -809,7 +809,7 @@ impl Gerdr {
             }
         }
         let mut changed = Vec::new();
-        for project in &mut self.projects.projects {
+        for project in &mut self.engine.projects.projects {
             let (moved, clashes) = merge_workflow(&mut project.workflow, keep, drop);
             for folder in clashes {
                 tracing::warn!(
@@ -826,7 +826,7 @@ impl Gerdr {
                 "machines: {drop} merged into {keep} in the files of {}",
                 changed.join(", ")
             );
-            if !self.projects.save_projects(&changed) {
+            if !self.engine.projects.save_projects(&changed) {
                 tracing::warn!("machines: couldn't save the merge of {drop} in {changed:?}");
                 trouble = true;
             }

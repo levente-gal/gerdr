@@ -1130,7 +1130,7 @@ impl Gerdr {
             })
             .chain(self.project.as_deref());
         for project in projects {
-            if let Some(project) = self.projects.project(project)
+            if let Some(project) = self.engine.projects.project(project)
                 && let Some(mine) = project.workflow.machine_folders.get(&name)
             {
                 folders.extend(mine.iter().map(|(f, t)| (f.clone(), t.clone())));
@@ -1821,7 +1821,7 @@ impl Gerdr {
                 None => Placed::Away(self.machines.machine_name(id)),
             };
         }
-        let project = self.projects.project(&feature.project);
+        let project = self.engine.projects.project(&feature.project);
         let Some(name) = project.and_then(|p| p.workflow.machines.get(&stage)) else {
             return Placed::Here;
         };
@@ -1913,7 +1913,7 @@ impl Gerdr {
         f.stage_machines.insert(stage, next.clone());
         self.save_feature(project, slug);
         if let Some(f) = self.feature(project, slug)
-            && self.machines.default_place(&self.projects, f, stage) == next
+            && self.machines.default_place(&self.engine.projects, f, stage) == next
         {
             let f = self.feature_mut(project, slug);
             f.map(|f| f.stage_machines.remove(&stage));

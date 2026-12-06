@@ -53,7 +53,7 @@ impl Gerdr {
         }
         // Its folder isn't there yet: where it is made, in the first
         // workspace's folder, till it is.
-        let home = (self.projects.project(project))
+        let home = (self.engine.projects.project(project))
             .and_then(|p| p.workspaces.first())
             .map(|w| w.dir.clone());
         let Some(home) = home else {

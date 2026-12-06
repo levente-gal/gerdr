@@ -220,7 +220,10 @@ impl Gerdr {
             self.engine.jobs.build.verifying.remove(&key);
             return self.unbusy(project, slug, Job::Verify);
         };
-        let config = self.projects.workflows(feature, |w| w.verify.clone());
+        let config = self
+            .engine
+            .projects
+            .workflows(feature, |w| w.verify.clone());
         let checks = verify::checks(feature, &config);
         let holds = |repo: &str| run.holds(&begun, repo);
         let mut rows = verify::plan(&checks, &run.checks, &holds, &scope, n);
@@ -514,7 +517,7 @@ impl Gerdr {
         let Some(run) = feature.verify.clone() else {
             return;
         };
-        let timeout = (self.projects.project(project))
+        let timeout = (self.engine.projects.project(project))
             .and_then(|p| p.workflow.verify_timeout)
             .map_or(verify::TIMEOUT, std::time::Duration::from_secs);
         let there = match &run.machine {

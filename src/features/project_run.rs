@@ -652,7 +652,8 @@ impl Gerdr {
     /// `sent`: the comments its proposals were sent back with.
     pub(super) fn start_run_agent(&mut self, mut run: Run, sent: Option<PathBuf>) {
         if self.project.as_deref() != Some(run.project.as_str()) {
-            let name = (self.projects.project(&run.project)).map_or(&run.project, |p| &p.name);
+            let name =
+                (self.engine.projects.project(&run.project)).map_or(&run.project, |p| &p.name);
             return self.show_warning(format!(
                 "Show project {name} to start its {}",
                 run.what().to_lowercase()
@@ -668,8 +669,8 @@ impl Gerdr {
         let features: Vec<String> = (run.features.iter())
             .map(|slug| format!("- {slug}: {}", folder.join("features").join(slug).display()))
             .collect();
-        let name =
-            (self.projects.project(&run.project)).map_or(run.project.clone(), |p| p.name.clone());
+        let name = (self.engine.projects.project(&run.project))
+            .map_or(run.project.clone(), |p| p.name.clone());
         let vars: crate::features::prompts::render::Vars = [
             ("project.name", name),
             ("project.home", run.home.display().to_string()),
@@ -737,7 +738,7 @@ impl Gerdr {
     /// The command of the agent a run of `project` starts: its AI review
     /// agent, else the first installed that can be told what to do.
     fn run_command(&self, project: &str) -> Option<String> {
-        let picked = (self.projects.project(project))
+        let picked = (self.engine.projects.project(project))
             .and_then(|p| p.workflow.agents.get(&Stage::AiReview).cloned());
         let told = |c: &str| crate::agents::integrations::by_command(c).adds_dirs();
         let agents = &self.launcher.cli_agents;

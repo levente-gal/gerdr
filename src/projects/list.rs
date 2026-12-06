@@ -176,6 +176,7 @@ impl Gerdr {
             return;
         };
         let sessions: Vec<(String, String)> = self
+            .engine
             .projects
             .projects
             .iter()

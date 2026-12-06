@@ -104,7 +104,7 @@ impl Gerdr {
         if let Some(picked) = feature.stage_machines.get(&stage) {
             return picked == LEAST_BUSY;
         }
-        (self.projects.project(&feature.project))
+        (self.engine.projects.project(&feature.project))
             .and_then(|p| p.workflow.machines.get(&stage))
             .is_some_and(|name| name == LEAST_BUSY)
     }

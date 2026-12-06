@@ -355,7 +355,7 @@ impl Gerdr {
         let home_there = (self.machines.work_of(id))
             .map(|w| w.info.site.home.clone())
             .unwrap_or_default();
-        let known = (self.projects.project(project))
+        let known = (self.engine.projects.project(project))
             .and_then(|p| p.workflow.machine_folders.get(&name))
             .cloned()
             .unwrap_or_default();
@@ -363,7 +363,7 @@ impl Gerdr {
             .filter(|(here, _)| !known.contains_key(here))
             .collect();
         if !new.is_empty() {
-            if self.projects.file_changed(project) {
+            if self.engine.projects.file_changed(project) {
                 // Asked again once the file is read back.
                 self.machines
                     .repos_looked
@@ -373,7 +373,7 @@ impl Gerdr {
                 ));
                 return;
             }
-            if let Some(p) = self.projects.project_mut(project) {
+            if let Some(p) = self.engine.projects.project_mut(project) {
                 let folders = p.workflow.machine_folders.entry(name.clone()).or_default();
                 folders.extend(new.iter().cloned());
             }
@@ -387,7 +387,7 @@ impl Gerdr {
                 })
                 .collect();
             tracing::info!("{project}: paired on {name}: {new:?}");
-            if self.projects.save_projects(&[project.to_owned()]) {
+            if self.engine.projects.save_projects(&[project.to_owned()]) {
                 self.show_success(format!(
                     "Same repositories on {name}: {}. Kept under machine_folders in the project's file",
                     said.join(", ")

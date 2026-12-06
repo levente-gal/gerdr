@@ -176,24 +176,32 @@ impl Gerdr {
     /// `socket`. A server just started (`fresh`) has new panes under the
     /// old ids: what was found and saved of them is let go.
     pub fn watch_project_services(&mut self, project: &str, socket: PathBuf, fresh: bool) {
-        let Some(session) = self.projects.project(project).map(|p| p.session.clone()) else {
+        let Some(session) = self
+            .engine
+            .projects
+            .project(project)
+            .map(|p| p.session.clone())
+        else {
             return;
         };
         let prefix = anchor_key(&session, "");
         if fresh {
             self.drop_service_watcher(project);
-            self.projects
+            self.engine
+                .projects
                 .service_anchors
                 .retain(|key, _| !key.starts_with(&prefix));
-            self.projects
+            self.engine
+                .projects
                 .service_errors
                 .retain(|g| g.project != project);
-            self.projects.save();
+            self.engine.projects.save();
         }
         if self.service_errors.watchers.contains_key(project) {
             return;
         }
         let anchors = self
+            .engine
             .projects
             .service_anchors
             .iter()
@@ -279,7 +287,7 @@ impl Gerdr {
     /// The services project `project`'s records keep: the commands its
     /// panes run again after a reboot, those that can be one.
     fn recorded_services(&self, project: &str) -> Vec<Service> {
-        let Some(p) = self.projects.project(project) else {
+        let Some(p) = self.engine.projects.project(project) else {
             return Vec::new();
         };
         p.workspaces
@@ -311,15 +319,16 @@ impl Gerdr {
         }
         watcher.sent = list;
         let live: Vec<String> = watcher.sent.iter().map(|s| s.pane_id.clone()).collect();
-        let before = self.projects.service_errors.len();
-        self.projects
+        let before = self.engine.projects.service_errors.len();
+        self.engine
+            .projects
             .service_errors
             .retain(|g| g.project != project || live.contains(&g.pane_id));
-        let gone = mark_panes_gone(&mut self.projects.ignored_errors, project, |pane| {
+        let gone = mark_panes_gone(&mut self.engine.projects.ignored_errors, project, |pane| {
             !live.iter().any(|l| l == pane)
         });
-        if self.projects.service_errors.len() != before || gone {
-            self.projects.save();
+        if self.engine.projects.service_errors.len() != before || gone {
+            self.engine.projects.save();
         }
     }
 
@@ -370,6 +379,7 @@ impl Gerdr {
         }
         let lock_dir = lock::dir();
         let candidates: Vec<(String, String)> = self
+            .engine
             .projects
             .projects
             .iter()
@@ -428,18 +438,18 @@ impl Gerdr {
             self.drop_service_watcher(&id);
         }
         // Those of projects removed.
-        let before = self.projects.service_errors.len();
-        let store = &self.projects;
+        let before = self.engine.projects.service_errors.len();
+        let store = &self.engine.projects;
         let kept: Vec<_> = store
             .service_errors
             .iter()
             .filter(|g| store.project(&g.project).is_some())
             .cloned()
             .collect();
-        self.projects.service_errors = kept;
-        let mut changed = self.projects.service_errors.len() != before;
-        let before = self.projects.ignored_errors.len();
-        let store = &mut self.projects;
+        self.engine.projects.service_errors = kept;
+        let mut changed = self.engine.projects.service_errors.len() != before;
+        let before = self.engine.projects.ignored_errors.len();
+        let store = &mut self.engine.projects;
         let ids: Vec<String> = store.projects.iter().map(|p| p.id.clone()).collect();
         store.ignored_errors.retain(|g| ids.contains(&g.project));
         changed |= store.ignored_errors.len() != before;
@@ -448,12 +458,15 @@ impl Gerdr {
                 continue;
             }
             if !running {
-                let before = self.projects.service_errors.len();
-                self.projects.service_errors.retain(|g| g.project != id);
-                changed |= self.projects.service_errors.len() != before;
+                let before = self.engine.projects.service_errors.len();
+                self.engine
+                    .projects
+                    .service_errors
+                    .retain(|g| g.project != id);
+                changed |= self.engine.projects.service_errors.len() != before;
                 continue;
             }
-            let Some(session) = self.projects.project(&id).map(|p| p.session.clone()) else {
+            let Some(session) = self.engine.projects.project(&id).map(|p| p.session.clone()) else {
                 continue;
             };
             self.watch_project_services(&id, herdr::socket_path(&session), false);
@@ -461,7 +474,7 @@ impl Gerdr {
             self.feed_watcher(&id, list);
         }
         if changed {
-            self.projects.save();
+            self.engine.projects.save();
         }
     }
 
@@ -488,7 +501,7 @@ impl Gerdr {
             } => {
                 if let Some(watcher) = self.service_errors.watchers.get(project) {
                     let key = anchor_key(&watcher.session, &pane_id);
-                    self.projects.service_anchors.insert(key, anchor);
+                    self.engine.projects.service_anchors.insert(key, anchor);
                 }
                 if errors.is_empty() {
                     return;
@@ -498,7 +511,7 @@ impl Gerdr {
                     self.add_service_error(project, &pane_id, &label, error, None);
                 }
                 // Saved with the errors: a restart takes up after them.
-                self.projects.save();
+                self.engine.projects.save();
             }
             Report::Stopped {
                 pane_id,
@@ -523,15 +536,16 @@ impl Gerdr {
                     lines,
                 };
                 self.add_service_error(project, &pane_id, &label, stop, Some(said));
-                self.projects.save();
+                self.engine.projects.save();
             }
             Report::Started { pane_id } => {
-                let before = self.projects.service_errors.len();
-                self.projects
+                let before = self.engine.projects.service_errors.len();
+                self.engine
+                    .projects
                     .service_errors
                     .retain(|g| !(g.project == project && g.pane_id == pane_id && g.is_stop()));
-                if self.projects.service_errors.len() != before {
-                    self.projects.save();
+                if self.engine.projects.service_errors.len() != before {
+                    self.engine.projects.save();
                 }
             }
         }
@@ -567,7 +581,7 @@ impl Gerdr {
         // An error ignored is only counted on its record: no group, no
         // notification.
         if record_ignored(
-            &mut self.projects.ignored_errors,
+            &mut self.engine.projects.ignored_errors,
             project,
             pane_id,
             label,
@@ -581,7 +595,7 @@ impl Gerdr {
             title,
             lines,
         } = error;
-        let groups = &mut self.projects.service_errors;
+        let groups = &mut self.engine.projects.service_errors;
         let at = groups.iter().position(|g| {
             g.project == project && g.pane_id == pane_id && g.fingerprint == fingerprint
         });
@@ -619,7 +633,12 @@ impl Gerdr {
             return;
         }
         let elsewhere = (self.project.as_deref() != Some(project))
-            .then(|| self.projects.project(project).map(|p| p.name.clone()))
+            .then(|| {
+                self.engine
+                    .projects
+                    .project(project)
+                    .map(|p| p.name.clone())
+            })
             .flatten();
         let summary = match (stop, elsewhere) {
             (true, None) => format!("{label} stopped"),
@@ -661,8 +680,8 @@ impl Gerdr {
         let at = |g: &&ErrorGroup| {
             g.project == project && g.pane_id == pane_id && g.fingerprint == fingerprint
         };
-        let found = (self.projects.service_errors.iter())
-            .chain(&self.projects.ignored_errors)
+        let found = (self.engine.projects.service_errors.iter())
+            .chain(&self.engine.projects.ignored_errors)
             .find(|g| at(g));
         let Some(found) = found else {
             return self.show_warning("That error is gone".into());
@@ -683,7 +702,7 @@ impl Gerdr {
         }
         self.service_errors.pending = None;
         let group =
-            self.projects.service_errors.iter_mut().find(|g| {
+            self.engine.projects.service_errors.iter_mut().find(|g| {
                 g.project == project && g.pane_id == pane_id && g.fingerprint == fingerprint
             });
         let first = match group {
@@ -694,11 +713,11 @@ impl Gerdr {
                 let first = (!group.is_stop())
                     .then(|| group.lines.first().cloned())
                     .flatten();
-                self.projects.save();
+                self.engine.projects.save();
                 first
             }
             // One ignored: its record's last time.
-            None => match self.projects.ignored_errors.iter().find(|g| at(g)) {
+            None => match self.engine.projects.ignored_errors.iter().find(|g| at(g)) {
                 Some(record) => record.lines.first().cloned(),
                 None => return,
             },
@@ -768,14 +787,14 @@ impl Gerdr {
             return;
         };
         let mut changed = false;
-        for g in &mut self.projects.service_errors {
+        for g in &mut self.engine.projects.service_errors {
             if g.project == project && g.pane_id == pane_id && !g.seen {
                 g.seen = true;
                 changed = true;
             }
         }
         if changed {
-            self.projects.save();
+            self.engine.projects.save();
         }
     }
 
@@ -783,12 +802,12 @@ impl Gerdr {
     /// looked at.
     pub fn see_service_error(&mut self, project: &str, pane_id: &str, fingerprint: &str) {
         let found =
-            self.projects.service_errors.iter_mut().find(|g| {
+            self.engine.projects.service_errors.iter_mut().find(|g| {
                 g.project == project && g.pane_id == pane_id && g.fingerprint == fingerprint
             });
         if let Some(g) = found.filter(|g| !g.seen) {
             g.seen = true;
-            self.projects.save();
+            self.engine.projects.save();
         }
     }
 
@@ -796,7 +815,7 @@ impl Gerdr {
     /// still there.
     pub fn unsee_service_errors(&mut self, keys: &[ServiceErrorKey]) {
         let mut changed = false;
-        for g in &mut self.projects.service_errors {
+        for g in &mut self.engine.projects.service_errors {
             let key = keys.iter().any(|k| {
                 k.project == g.project && k.pane_id == g.pane_id && k.fingerprint == g.fingerprint
             });
@@ -806,7 +825,7 @@ impl Gerdr {
             }
         }
         if changed {
-            self.projects.save();
+            self.engine.projects.save();
         }
     }
 
@@ -817,20 +836,21 @@ impl Gerdr {
         let Some(project) = self.project.clone() else {
             return;
         };
-        let before = self.projects.service_errors.len();
-        self.projects
+        let before = self.engine.projects.service_errors.len();
+        self.engine
+            .projects
             .service_errors
             .retain(|g| !(g.project == project && g.pane_id == pane_id));
         // An ignored error's record stays, its pane known to be closed.
-        let gone = mark_panes_gone(&mut self.projects.ignored_errors, &project, |pane| {
+        let gone = mark_panes_gone(&mut self.engine.projects.ignored_errors, &project, |pane| {
             pane == pane_id
         });
         if let Some(watcher) = self.service_errors.watchers.get(&project) {
             let key = anchor_key(&watcher.session, pane_id);
-            self.projects.service_anchors.remove(&key);
+            self.engine.projects.service_anchors.remove(&key);
         }
-        if self.projects.service_errors.len() != before || gone {
-            self.projects.save();
+        if self.engine.projects.service_errors.len() != before || gone {
+            self.engine.projects.save();
         }
     }
 
@@ -860,7 +880,8 @@ impl Gerdr {
             .flat_map(Tab::herdr_panes)
             .map(|p| p.pane_id.as_str())
             .collect();
-        self.projects
+        self.engine
+            .projects
             .service_errors
             .iter()
             .filter(|g| g.project == project && panes.contains(&g.pane_id.as_str()))
@@ -1147,7 +1168,7 @@ impl Gerdr {
         project: &str,
         fingerprint: &str,
     ) -> Option<ErrorsSnapshot> {
-        let store = &mut self.projects;
+        let store = &mut self.engine.projects;
         let before = ignore_in(
             &mut store.service_errors,
             &mut store.ignored_errors,
@@ -1165,7 +1186,7 @@ impl Gerdr {
         project: &str,
         fingerprint: &str,
     ) -> Option<ErrorsSnapshot> {
-        let store = &mut self.projects;
+        let store = &mut self.engine.projects;
         let before = unignore_in(
             &mut store.service_errors,
             &mut store.ignored_errors,
@@ -1183,7 +1204,7 @@ impl Gerdr {
         project: &str,
         fingerprint: &str,
     ) -> Option<ErrorsSnapshot> {
-        let store = &mut self.projects;
+        let store = &mut self.engine.projects;
         let before = forget_in(
             &store.service_errors,
             &mut store.ignored_errors,
@@ -1197,7 +1218,7 @@ impl Gerdr {
     /// Put an error back as `snap` holds it, with what came of it since:
     /// an Undo of ignoring it, of ignoring it no more, or of forgetting it.
     pub fn restore_service_errors(&mut self, snap: ErrorsSnapshot) {
-        let store = &mut self.projects;
+        let store = &mut self.engine.projects;
         restore_in(&mut store.service_errors, &mut store.ignored_errors, snap);
         store.save();
     }

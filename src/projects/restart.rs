@@ -427,10 +427,10 @@ impl Gerdr {
             .collect();
         let record = self.workspaces.get(w).map(|ws| ws.record.clone());
         if let (Some(project), Some(record)) = (self.project.clone(), record)
-            && let Some(record) = self.projects.record_mut(&project, &record)
+            && let Some(record) = self.engine.projects.record_mut(&project, &record)
         {
             choose(&mut record.restart_choices, &picks);
-            self.projects.save();
+            self.engine.projects.save();
         }
         let picked: Vec<_> = rows
             .into_iter()

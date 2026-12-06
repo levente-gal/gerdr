@@ -65,7 +65,7 @@ impl Gerdr {
         };
         let data = store::dir(None, project, slug);
         let n = feature.shipping.summary.as_ref().map_or(1, |run| run.n + 1);
-        let names = self.projects.names(&feature);
+        let names = self.engine.projects.names(&feature);
         let mut values = vars(&feature, &names, &data, Stage::Ship);
         self.sandbox_var(&feature, &mut values);
         values.insert(

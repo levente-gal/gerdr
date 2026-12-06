@@ -594,7 +594,8 @@ impl Gerdr {
         {
             return None;
         }
-        let set = (self.projects.project(&project)).and_then(|p| p.workflow.sandbox_url.clone());
+        let set =
+            (self.engine.projects.project(&project)).and_then(|p| p.workflow.sandbox_url.clone());
         let sandbox = |id: u32| {
             (tab.panes.iter())
                 .find(|p| p.id == id)
@@ -686,7 +687,7 @@ impl Gerdr {
                     found: row.found.is_some(),
                 };
                 let buttons = strip_buttons(i, row, selecting);
-                let passed = self.projects.criteria_passed;
+                let passed = self.engine.projects.criteria_passed;
                 key_table::joined(key_table::hints(STRIP_KEYS, &ctx, |k| {
                     strip_hint(k, row, &buttons, passed)
                 }))
@@ -694,7 +695,7 @@ impl Gerdr {
         };
         Some(CriteriaStripView {
             pane: target.rect,
-            folded: self.projects.criteria_folded && draft.is_none(),
+            folded: self.engine.projects.criteria_folded && draft.is_none(),
             open: strip.open || keys,
             place: format!("{} \u{b7} {}/{}", row.id, i + 1, rows.len()),
             title: row.title.clone(),
@@ -717,7 +718,7 @@ impl Gerdr {
                 .map(|(button, _)| (button.label, button.style))
                 .collect(),
             steps_through: rows.len() > 1,
-            passed: self.projects.criteria_passed,
+            passed: self.engine.projects.criteria_passed,
             hover: strip.hover,
             keys,
             hints,
@@ -772,9 +773,9 @@ impl Gerdr {
 
     /// Fold the strip to its chip, or unfold it; kept in `state.json`.
     fn set_criteria_folded(&mut self, folded: bool) {
-        if self.projects.criteria_folded != folded {
-            self.projects.criteria_folded = folded;
-            self.projects.save();
+        if self.engine.projects.criteria_folded != folded {
+            self.engine.projects.criteria_folded = folded;
+            self.engine.projects.save();
         }
         if folded {
             self.drop_criteria_keys();
@@ -798,7 +799,7 @@ impl Gerdr {
         let (text, key): (String, &str) = match hit {
             StripHit::Prev | StripHit::Next => {
                 let next = hit == StripHit::Next;
-                let text = match (next, self.projects.criteria_passed) {
+                let text = match (next, self.engine.projects.criteria_passed) {
                     (false, true) => "Previous criterion",
                     (true, true) => "Next criterion",
                     (false, false) => "Previous criterion not passed",
@@ -810,7 +811,7 @@ impl Gerdr {
                 )
             }
             StripHit::Passed => (
-                match self.projects.criteria_passed {
+                match self.engine.projects.criteria_passed {
                     true => "Skip passed criteria",
                     false => "Step through passed criteria too",
                 }
@@ -956,7 +957,7 @@ impl Gerdr {
             return;
         };
         let n = rows.len() as isize;
-        let to = (!self.projects.criteria_passed)
+        let to = (!self.engine.projects.criteria_passed)
             .then(|| step_open(&rows, i, by))
             .flatten()
             .unwrap_or_else(|| (i as isize + by).rem_euclid(n) as usize);
@@ -966,8 +967,8 @@ impl Gerdr {
     /// The strip's arrows step through passed criteria too, or skip them
     /// again; kept in `state.json`.
     fn toggle_criteria_passed(&mut self) {
-        self.projects.criteria_passed = !self.projects.criteria_passed;
-        self.projects.save();
+        self.engine.projects.criteria_passed = !self.engine.projects.criteria_passed;
+        self.engine.projects.save();
     }
 
     /// Show the criterion shown on Manual test's page.

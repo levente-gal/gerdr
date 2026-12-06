@@ -366,7 +366,7 @@ impl Gerdr {
         let data = store::dir(None, project, slug);
         let plan = fix_round::path(&data).display().to_string();
         let input = round.input.display().to_string();
-        let names = self.projects.names(&feature);
+        let names = self.engine.projects.names(&feature);
         let mut values = vars(&feature, &names, &data, Stage::Build);
         values.insert("fixes.what".into(), round.what.clone());
         values.insert("fixes.path".into(), input.clone());
@@ -690,7 +690,7 @@ impl Gerdr {
         let (project, slug) = (feature.project.as_str(), feature.slug.as_str());
         let title = &feature.title;
         let data = store::dir(None, project, slug);
-        let names = self.projects.names(feature);
+        let names = self.engine.projects.names(feature);
         let mut values = vars(feature, &names, &data, Stage::Build);
         let plan = fix_round::path(&data).display().to_string();
         values.insert("fix_plan.path".into(), plan);
@@ -742,7 +742,7 @@ impl Gerdr {
     fn fixes_made(&mut self, feature: &Feature) {
         let (project, slug) = (feature.project.as_str(), feature.slug.as_str());
         let data = store::dir(None, project, slug);
-        let names = self.projects.names(feature);
+        let names = self.engine.projects.names(feature);
         let values = vars(feature, &names, &data, Stage::Build);
         let path = build_log(&data);
         if let (Some(planned), Ok(log)) = (
@@ -895,7 +895,7 @@ impl Gerdr {
                 return self.show_error(why);
             }
         };
-        let names = self.projects.names(&feature);
+        let names = self.engine.projects.names(&feature);
         let mut values = vars(&feature, &names, &data, Stage::Build);
         values.insert("artifact.path".into(), plan.clone());
         values.insert("comments.path".into(), shown);
@@ -1127,7 +1127,7 @@ impl Gerdr {
             return false;
         }
         let section = fix_round::heading(n);
-        let names = self.projects.names(&feature);
+        let names = self.engine.projects.names(&feature);
         let mut values = vars(&feature, &names, &data, Stage::Build);
         values.insert("fix_plan.path".into(), shown.clone());
         values.insert("fixes.section".into(), section.clone());

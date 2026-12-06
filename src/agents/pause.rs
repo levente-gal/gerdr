@@ -118,7 +118,11 @@ fn pause_all(sessions: Vec<(String, String)>, skip: &[(String, String)]) -> Foun
 impl Gerdr {
     /// The agents paused that are still there.
     fn paused_live(&self) -> impl Iterator<Item = &Paused> {
-        self.projects.paused_agents.iter().filter(|p| p.live())
+        self.engine
+            .projects
+            .paused_agents
+            .iter()
+            .filter(|p| p.live())
     }
 
     /// Whether some agents are paused.
@@ -185,7 +189,7 @@ impl Gerdr {
         let lock_dir = lock::dir();
         let shown = self.project.as_deref();
         // The lock test counts this gerdr's own lock: the shown project is ours.
-        let sessions: Vec<(String, String)> = (self.projects.projects.iter())
+        let sessions: Vec<(String, String)> = (self.engine.projects.projects.iter())
             .filter(|p| {
                 shown == Some(p.id.as_str())
                     || !(lock_dir.as_ref()).is_some_and(|dir| lock::is_open_elsewhere(dir, &p.id))
@@ -228,14 +232,15 @@ impl Gerdr {
     fn agents_paused_now(&mut self, found: Found) {
         PAUSING.store(false, Ordering::Relaxed);
         let n = found.paused.len();
-        self.projects.paused_agents.retain(Paused::live);
-        self.projects.paused_agents.extend(found.paused);
-        self.projects.save();
+        self.engine.projects.paused_agents.retain(Paused::live);
+        self.engine.projects.paused_agents.extend(found.paused);
+        self.engine.projects.save();
         self.mark_agent_statuses();
         if !found.unread.is_empty() {
             let names: Vec<String> = (found.unread.iter())
                 .map(|id| {
-                    self.projects
+                    self.engine
+                        .projects
                         .project(id)
                         .map_or_else(|| id.clone(), |p| p.name.clone())
                 })
@@ -258,8 +263,8 @@ impl Gerdr {
 
     /// Let every paused agent go on.
     fn resume_agents(&mut self) {
-        let paused = std::mem::take(&mut self.projects.paused_agents);
-        self.projects.save();
+        let paused = std::mem::take(&mut self.engine.projects.paused_agents);
+        self.engine.projects.save();
         let n = paused.iter().filter(|p| thaw(&p.procs) > 0).count();
         match n {
             0 => self.show_notice("The paused agents ended meanwhile".into()),

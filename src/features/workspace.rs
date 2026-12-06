@@ -233,6 +233,7 @@ impl Gerdr {
         let (title, dir) = (feature.title.clone(), feature.dir.clone());
         if self.project.as_deref() != Some(project) {
             let name = self
+                .engine
                 .projects
                 .project(project)
                 .map_or_else(|| project.to_owned(), |p| p.name.clone());
@@ -374,7 +375,7 @@ impl Gerdr {
         (0..self.workspaces.len())
             .map(|w| {
                 let record = (project.as_deref())
-                    .and_then(|p| self.projects.record(p, &self.workspaces[w].record));
+                    .and_then(|p| self.engine.projects.record(p, &self.workspaces[w].record));
                 let group = if self.workspace_feature(w).is_some() {
                     2
                 } else if record
@@ -402,7 +403,7 @@ impl Gerdr {
     /// again only once its workspaces' folders change, the file comes or
     /// goes (`watch_shared_file`), or `forget_sides_home` was called.
     pub(crate) fn shown_home(&mut self) -> Option<(PathBuf, bool)> {
-        let project = self.projects.project(self.project.as_deref()?)?;
+        let project = self.engine.projects.project(self.project.as_deref()?)?;
         self.life.shared.home.get(project)
     }
 

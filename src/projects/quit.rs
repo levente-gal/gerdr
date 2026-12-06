@@ -217,6 +217,7 @@ impl Gerdr {
         // the same.
         if self.session.herdr.is_none()
             && !self
+                .engine
                 .projects
                 .project(id)
                 .is_some_and(|p| herdr::is_running(&p.session))
@@ -225,7 +226,7 @@ impl Gerdr {
             self.quit_app(Stops::default());
             return;
         }
-        match self.projects.quit_choice {
+        match self.engine.projects.quit_choice {
             Some(choice) => self.quit_app(choice.stops()),
             None => self.open_quit(),
         }
@@ -237,7 +238,7 @@ impl Gerdr {
         self.ui.overlays.quit = Some(QuitDialog::quitting(
             self.stop_picks(),
             self.shown_apps(),
-            self.projects.quit_choice.is_some(),
+            self.engine.projects.quit_choice.is_some(),
         ));
         // It takes the pointer from the client under it.
         self.refresh_pointer_focus();
@@ -245,9 +246,10 @@ impl Gerdr {
 
     /// What to check to stop: as picked last.
     fn stop_picks(&self) -> Stops {
-        self.projects
+        self.engine
+            .projects
             .stop_picks
-            .or(self.projects.quit_choice.map(QuitChoice::stops))
+            .or(self.engine.projects.quit_choice.map(QuitChoice::stops))
             .unwrap_or_default()
     }
 
@@ -262,14 +264,14 @@ impl Gerdr {
     /// Do what the quit dialog asked.
     pub fn apply_quit(&mut self, outcome: Outcome) {
         if let Outcome::Go { stops, .. } = outcome {
-            self.projects.stop_picks = Some(stops);
+            self.engine.projects.stop_picks = Some(stops);
         }
         if let Some(switch) = self.ui.overlays.quit.as_mut().and_then(|d| d.switch.take()) {
             self.ui.overlays.quit = None;
             self.refresh_pointer_focus();
             return match outcome {
                 Outcome::Go { stops, .. } => {
-                    self.projects.save();
+                    self.engine.projects.save();
                     self.switch_now(switch, stops)
                 }
                 Outcome::NewGerdr => self.open_in_new_gerdr(switch),
@@ -283,8 +285,8 @@ impl Gerdr {
             self.refresh_pointer_focus();
             return;
         };
-        self.projects.quit_choice = remember.then_some(QuitChoice::Stops(stops));
-        self.projects.save();
+        self.engine.projects.quit_choice = remember.then_some(QuitChoice::Stops(stops));
+        self.engine.projects.save();
         self.ui.overlays.quit = None;
         self.quit_app(stops);
     }
@@ -355,6 +357,7 @@ impl Gerdr {
             Ok(child) => {
                 self.procs.children.push(child);
                 let name = self
+                    .engine
                     .projects
                     .project(&switch.id)
                     .map_or(switch.id.clone(), |p| p.name.clone());
@@ -410,7 +413,8 @@ impl Gerdr {
     pub fn quit_view(&self) -> Option<QuitView> {
         let dialog = self.ui.overlays.quit.as_ref()?;
         let name = |id: &str| {
-            self.projects
+            self.engine
+                .projects
                 .project(id)
                 .map_or_else(|| id.to_owned(), |p| p.name.clone())
         };

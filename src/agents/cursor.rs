@@ -1051,6 +1051,7 @@ impl crate::Gerdr {
             if let channel::Event::Msg(rows) = event {
                 state.cursor.reads.set_rows(rows);
                 if state
+                    .engine
                     .projects
                     .cursor_history
                     .update(&state.cursor.reads.rows)
@@ -1063,7 +1064,7 @@ impl crate::Gerdr {
         if let Err(err) = inserted {
             return tracing::warn!("cursor's agents: {err}");
         }
-        let keep = self.projects.cursor_history.ids();
+        let keep = self.engine.projects.cursor_history.ids();
         self.cursor.poke = Some(watch_db(db, keep, move |rows| tx.send(rows).is_ok()));
         match hook_socket(&self.socket_name) {
             Some(path) => {
@@ -1102,7 +1103,7 @@ impl crate::Gerdr {
                     state.cursor.reads.hear(event);
                 }
                 state.cursor_changed();
-                state.cursor.read_db(&state.projects);
+                state.cursor.read_db(&state.engine.projects);
                 Ok(PostAction::Continue)
             })
             .inspect_err(|err| tracing::warn!("cursor's hooks: {err}"))
@@ -1112,14 +1113,17 @@ impl crate::Gerdr {
     /// Take in what Cursor's chats do now, and notify of what is news.
     fn cursor_changed(&mut self) {
         let all = self.cursor.reads.all(now_ms());
-        let history = &mut self.projects.cursor_history;
+        let history = &mut self.engine.projects.cursor_history;
         if history.settle(&all, &self.cursor.reads.hooks) {
-            self.projects.save();
+            self.engine.projects.save();
         }
         let (idle, live): (Vec<CursorChat>, Vec<CursorChat>) = all
             .into_iter()
             .partition(|chat| chat.status == AgentStatus::Idle);
-        let (history, hooks) = (&self.projects.cursor_history, &self.cursor.reads.hooks);
+        let (history, hooks) = (
+            &self.engine.projects.cursor_history,
+            &self.cursor.reads.hooks,
+        );
         self.cursor.chats = live
             .into_iter()
             .filter(|chat| !history.hides(chat, hooks.get(&chat.row.id)))
@@ -1135,8 +1139,8 @@ impl crate::Gerdr {
 
     /// Save what changed in the history and read the chats it keeps.
     fn cursor_history_changed(&mut self) {
-        self.projects.save();
-        self.cursor.read_db(&self.projects);
+        self.engine.projects.save();
+        self.cursor.read_db(&self.engine.projects);
     }
 
     /// Delete Cursor chat `id` from gerdr: its card goes, until the chat
@@ -1152,7 +1156,7 @@ impl crate::Gerdr {
         else {
             return;
         };
-        let history = &mut self.projects.cursor_history;
+        let history = &mut self.engine.projects.cursor_history;
         match chat.status {
             AgentStatus::Working | AgentStatus::Blocked => history.close(&chat.row),
             _ => history.delete(&chat.row),
@@ -1178,7 +1182,7 @@ impl crate::Gerdr {
         let records = self
             .project
             .as_deref()
-            .and_then(|id| self.projects.project(id));
+            .and_then(|id| self.engine.projects.project(id));
         let mut dirs: Vec<&Path> = records
             .into_iter()
             .flat_map(|p| p.workspaces.iter().map(|r| r.dir.as_path()))
@@ -1196,7 +1200,7 @@ impl crate::Gerdr {
             .iter()
             .filter(|chat| self.cursor_chat_place(chat) == Some(w))
             .collect();
-        self.projects.cursor_history.pick(&idle)
+        self.engine.projects.cursor_history.pick(&idle)
     }
 
     /// The cards of the Cursor chats under workspace `w`: those doing

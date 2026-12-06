@@ -661,7 +661,7 @@ impl Gerdr {
             .map_or(&[][..], |t| t.lines.as_slice());
         let state = PanelState {
             busy: &busy,
-            names: self.projects.names(feature),
+            names: self.engine.projects.names(feature),
             probe,
             fixes: self.settings.fixes,
             shipping,
@@ -839,7 +839,7 @@ impl Gerdr {
 
     /// The name of `f`'s home project.
     pub(crate) fn home_name<'a>(&'a self, f: &'a Feature) -> &'a str {
-        (self.projects.project(&f.project)).map_or(f.project.as_str(), |p| &p.name)
+        (self.engine.projects.project(&f.project)).map_or(f.project.as_str(), |p| &p.name)
     }
 
     /// Feature `i` of the sidebar's rows.

@@ -83,12 +83,18 @@ pub struct Engine {
     pub features: Features,
     /// The work under way on them.
     pub jobs: FeatureJobs,
+    /// The projects gerdr knows, and what it remembers of them.
+    pub projects: crate::projects::Store,
+    /// The agent CLIs installed, as the launcher found them.
+    pub cli_agents: Vec<crate::agents::cli::CliAgent>,
+    /// The skills feature stages name, from the config file's `[skills]`.
+    pub skills: crate::feature::skills::Settings,
     herdr: Box<dyn Herdr>,
     /// The last desktop's display, for the panes made.
     display: Option<Display>,
-    /// The session of each project, as the project list says.
-    sessions: BTreeMap<String, String>,
-    sessions_read: Option<Instant>,
+    /// When the project list was last read from disk, for an engine that
+    /// reads it itself (the daemon's); a desktop's keeps its own.
+    projects_read: Option<Option<Instant>>,
     /// What each running session was last seen to hold, by session.
     seen: BTreeMap<String, Seen>,
     /// What the desktops are to do, in order.
@@ -100,10 +106,12 @@ impl Engine {
         Self {
             features: Features::default(),
             jobs: FeatureJobs::default(),
+            projects: crate::projects::Store::default(),
+            cli_agents: Vec::new(),
+            skills: Default::default(),
             herdr,
             display: None,
-            sessions: BTreeMap::new(),
-            sessions_read: None,
+            projects_read: None,
             seen: BTreeMap::new(),
             out: Vec::new(),
         }
@@ -168,25 +176,24 @@ impl Engine {
         self.display = Some(display);
     }
 
-    /// Set the project sessions, as the tests know them.
-    #[cfg(test)]
-    pub fn set_sessions(&mut self, sessions: BTreeMap<String, String>) {
-        self.sessions = sessions;
-        self.sessions_read = Some(Instant::now());
+    /// An engine that reads the project list from disk itself, now and
+    /// then: the daemon's.
+    pub fn reading_projects(herdr: Box<dyn Herdr>) -> Self {
+        Self {
+            projects_read: Some(None),
+            ..Self::new(herdr)
+        }
     }
 
-    /// Project `project`'s herdr session, the project list read again now
-    /// and then.
+    /// Project `project`'s herdr session.
     fn session(&mut self, project: &str) -> Option<String> {
-        let due = (self.sessions_read).is_none_or(|t| t.elapsed() >= PROJECTS_AGAIN);
-        if due && cfg!(not(test)) {
-            let (store, _) = crate::projects::Store::load();
-            self.sessions = (store.projects.iter())
-                .map(|p| (p.id.clone(), p.session.clone()))
-                .collect();
-            self.sessions_read = Some(Instant::now());
+        if let Some(read) = self.projects_read
+            && read.is_none_or(|t| t.elapsed() >= PROJECTS_AGAIN)
+        {
+            self.projects = crate::projects::Store::load().0;
+            self.projects_read = Some(Some(Instant::now()));
         }
-        self.sessions.get(project).cloned()
+        Some(self.projects.project(project)?.session.clone())
     }
 
     /// Do `act` to feature `slug` of `project`, held in `state`.
@@ -235,7 +242,8 @@ impl Engine {
     /// What herdr says of `pane` of project `project`'s session: its
     /// agent's status, if known, and whether the pane is there.
     pub fn pane_state(&self, project: &str, pane: &str) -> (Option<AgentStatus>, bool) {
-        let Some(seen) = (self.sessions.get(project)).and_then(|s| self.seen.get(s)) else {
+        let session = self.projects.project(project).map(|p| &p.session);
+        let Some(seen) = session.and_then(|s| self.seen.get(s)) else {
             return (None, false);
         };
         let status = seen.agents.get(pane).copied();
@@ -420,7 +428,20 @@ mod tests {
             sessions: fake.sessions.clone(),
         };
         let mut engine = Engine::new(Box::new(herdr));
-        engine.set_sessions([("p".into(), "gerdr-p".into())].into());
+        engine.projects.projects.push(crate::projects::Project {
+            id: "p".into(),
+            name: "P".into(),
+            session: "gerdr-p".into(),
+            created: 0,
+            last_used: 0,
+            state: crate::projects::RunState::Kept,
+            workspaces: Vec::new(),
+            before_start: String::new(),
+            after_stop: String::new(),
+            tickets: Vec::new(),
+            workflow: Default::default(),
+            shared_base: None,
+        });
         let _ = root;
         (engine, fake)
     }

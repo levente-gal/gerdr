@@ -342,7 +342,7 @@ impl Gerdr {
     fn can_start_sandbox(&mut self, feature: &Feature) -> bool {
         let key = (feature.project.clone(), feature.slug.clone());
         let stopping = self.engine.jobs.build.sandbox_stops.contains_key(&key);
-        let runs = self.projects.workflows(feature, |w| w.run.clone());
+        let runs = self.engine.projects.workflows(feature, |w| w.run.clone());
         match sandbox_start_refusal(feature, stopping, has_commands(&runs)) {
             None => return true,
             Some(StartRefusal::Busy) => self.show_warning(format!(
@@ -430,8 +430,11 @@ impl Gerdr {
         if !self.can_start_sandbox(&feature) {
             return;
         }
-        let prepares = self.projects.workflows(&feature, |w| w.prepare.clone());
-        let runs = self.projects.workflows(&feature, |w| w.run.clone());
+        let prepares = self
+            .engine
+            .projects
+            .workflows(&feature, |w| w.prepare.clone());
+        let runs = self.engine.projects.workflows(&feature, |w| w.run.clone());
         let mut lines = lines_of(&feature, &prepares, true);
         lines.extend(lines_of(&feature, &runs, false));
         if lines.is_empty() {
@@ -477,9 +480,12 @@ impl Gerdr {
             return;
         }
         let key = (project.to_owned(), slug.to_owned());
-        let prepares = self.projects.workflows(&feature, |w| w.prepare.clone());
-        let runs = self.projects.workflows(&feature, |w| w.run.clone());
-        let (set_pages, set_url) = (self.projects.project(project))
+        let prepares = self
+            .engine
+            .projects
+            .workflows(&feature, |w| w.prepare.clone());
+        let runs = self.engine.projects.workflows(&feature, |w| w.run.clone());
+        let (set_pages, set_url) = (self.engine.projects.project(project))
             .map(|p| {
                 (
                     p.workflow.sandbox_pages.clone(),
@@ -489,7 +495,10 @@ impl Gerdr {
             .unwrap_or_default();
         let venv = self.feature_venv(project, slug);
         let mut env: BTreeMap<String, String> = BTreeMap::new();
-        let envs = self.projects.workflows(&feature, |w| w.sandbox_env.clone());
+        let envs = self
+            .engine
+            .projects
+            .workflows(&feature, |w| w.sandbox_env.clone());
         for link in envs.links.values() {
             env.extend(link.clone());
         }
@@ -640,6 +649,7 @@ impl Gerdr {
     /// `workflow.sandbox_outside`.
     fn sandbox_outside(&self, feature: &Feature) -> Vec<u16> {
         let set = self
+            .engine
             .projects
             .workflows(feature, |w| w.sandbox_outside.clone());
         let mut ports: Vec<u16> = (set.links.into_values().flatten())
@@ -785,8 +795,11 @@ impl Gerdr {
         feature: &Feature,
         holder: i32,
     ) {
-        let runs = self.projects.workflows(feature, |w| w.run.clone());
-        let envs = self.projects.workflows(feature, |w| w.sandbox_env.clone());
+        let runs = self.engine.projects.workflows(feature, |w| w.run.clone());
+        let envs = self
+            .engine
+            .projects
+            .workflows(feature, |w| w.sandbox_env.clone());
         let mut env: Vec<(String, String)> = envs
             .links
             .values()
@@ -970,7 +983,7 @@ impl Gerdr {
 
     /// The page the settings of `project` name for its sandbox's app.
     pub(crate) fn set_sandbox_url(&self, project: &str) -> Option<String> {
-        (self.projects.project(project)).and_then(|p| p.workflow.sandbox_url.clone())
+        (self.engine.projects.project(project)).and_then(|p| p.workflow.sandbox_url.clone())
     }
 
     fn ask_sandbox(

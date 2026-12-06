@@ -936,7 +936,7 @@ impl Gerdr {
         let comments = own.own();
         let mut what = plural(n, "finding");
         if comments > 0 {
-            let names = self.projects.names(f);
+            let names = self.engine.projects.names(f);
             let roots: Vec<(PathBuf, String)> = f
                 .touched()
                 .map(|r| (r.worktree.clone(), names.label(r)))
@@ -948,7 +948,7 @@ impl Gerdr {
         let plan = unplanned.then(|| {
             let mut plan = review_import::fixes_plan(review, &title, f.many_repos());
             if comments > 0 {
-                let names = self.projects.names(f);
+                let names = self.engine.projects.names(f);
                 let label = |root: &Path| {
                     (f.touched().find(|r| r.worktree == root)).map(|r| names.label(r))
                 };
