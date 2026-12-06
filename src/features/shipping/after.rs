@@ -234,11 +234,12 @@ impl Gerdr {
             what: format!("Restoring \u{201c}{}\u{201d}", feature.title),
         };
         let (project, slug) = (project.to_owned(), slug.to_owned());
-        self.feature_work(Some(busy), move |_| Done::WorktreesRestored {
-            result: layout::restore(&feature, &heads),
-            project,
-            slug,
-        });
+        self.engine
+            .feature_work(Some(busy), move |_| Done::WorktreesRestored {
+                result: layout::restore(&feature, &heads),
+                project,
+                slug,
+            });
     }
 
     /// Restoring feature `slug`'s worktrees came to `result`: back, they are
@@ -288,7 +289,7 @@ impl Gerdr {
         }
         let setting_up = self.start_setup(project, slug);
         self.reopen_with_tabs(project, slug, &done);
-        self.probe_feature(project, slug);
+        self.engine.probe_feature(project, slug);
         let what = match abandoned {
             true => format!("\u{201c}{title}\u{201d}"),
             false => format!("the worktrees of \u{201c}{title}\u{201d}"),

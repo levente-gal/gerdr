@@ -455,20 +455,6 @@ impl crate::features::FeatureTab {
 }
 
 impl Gerdr {
-    /// Read the criteria of feature `slug` of `project` from its brief
-    /// again, its comments after them: the page and the inbox show them.
-    pub(crate) fn load_criteria(&mut self, project: &str, slug: &str) {
-        let mut criteria = read_criteria(project, slug);
-        let manual = self.feature(project, slug).and_then(|f| f.manual.as_ref());
-        criteria.extend(manual::comment_criteria(manual));
-        let key = (project.to_owned(), slug.to_owned());
-        if criteria.is_empty() {
-            self.engine.features.criteria.remove(&key);
-        } else {
-            self.engine.features.criteria.insert(key, criteria);
-        }
-    }
-
     /// See `Features::criteria`.
     pub(crate) fn criteria(&self, project: &str, slug: &str) -> &[Criterion] {
         self.engine.features.criteria(project, slug)
@@ -620,7 +606,7 @@ impl Gerdr {
     /// Give the keyboard to the criteria of the feature on the tab, at the
     /// first not tried yet, else the first.
     pub(crate) fn focus_criteria(&mut self, project: &str, slug: &str) {
-        self.load_criteria(project, slug);
+        self.engine.load_criteria(project, slug);
         let Some(feature) = self.feature(project, slug) else {
             return self.show_warning("That feature is gone".into());
         };
@@ -634,7 +620,7 @@ impl Gerdr {
             .position(|r| r.found.is_none())
             .unwrap_or(0);
         self.select_criterion(first);
-        self.probe_feature(project, slug);
+        self.engine.probe_feature(project, slug);
     }
 
     /// Card `i` has the keyboard, and shows.
@@ -952,7 +938,8 @@ impl Gerdr {
                 if feature.unverified.is_some() {
                     return self.back_to_verify(&project, &slug);
                 }
-                self.read_and_tick(&project, &slug, Stage::ManualTest);
+                self.engine
+                    .read_and_tick(&project, &slug, Stage::ManualTest);
             }
             Outcome::SendFailures => self.send_manual_fixes(&project, &slug, false),
             Outcome::MakeFixes => self.send_manual_fixes(&project, &slug, true),
@@ -1060,7 +1047,7 @@ impl Gerdr {
             let title = self
                 .feature(project, slug)
                 .map_or(String::new(), |f| f.title.clone());
-            self.probe_feature(project, slug);
+            self.engine.probe_feature(project, slug);
             self.show_warning(format!(
                 "Still reading the code of \u{201c}{title}\u{201d}; try again in a moment"
             ));
@@ -1203,7 +1190,7 @@ impl Gerdr {
     /// Feature `slug`'s comments changed: saved, and its sheet reads them.
     fn comments_changed(&mut self, project: &str, slug: &str) {
         self.save_feature(project, slug);
-        self.load_criteria(project, slug);
+        self.engine.load_criteria(project, slug);
         self.sync_feature_page();
     }
 
@@ -1215,6 +1202,22 @@ impl Gerdr {
         }
         self.stop_key_repeat();
         self.select_criterion(i);
+    }
+}
+
+impl crate::flow::engine::Engine {
+    /// Read the criteria of feature `slug` of `project` from its brief
+    /// again, its comments after them: the page and the inbox show them.
+    pub(crate) fn load_criteria(&mut self, project: &str, slug: &str) {
+        let mut criteria = read_criteria(project, slug);
+        let manual = self.feature(project, slug).and_then(|f| f.manual.as_ref());
+        criteria.extend(manual::comment_criteria(manual));
+        let key = (project.to_owned(), slug.to_owned());
+        if criteria.is_empty() {
+            self.features.criteria.remove(&key);
+        } else {
+            self.features.criteria.insert(key, criteria);
+        }
     }
 }
 

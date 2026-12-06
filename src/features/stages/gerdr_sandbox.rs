@@ -374,7 +374,10 @@ impl Gerdr {
         };
         let here = match &feature.sandbox {
             Some(run) => run.machine.is_none(),
-            None => matches!(self.placed(&feature, Stage::ManualTest), Placed::Here),
+            None => matches!(
+                self.engine.placed(&feature, Stage::ManualTest),
+                Placed::Here
+            ),
         };
         let busy_now = self.busy_with(project, slug, Job::Sandbox).is_some();
         if !here || busy_now {
@@ -391,7 +394,7 @@ impl Gerdr {
             ),
         };
         let (project, slug) = (project.to_owned(), slug.to_owned());
-        self.feature_work(Some(busy), move |_| {
+        self.engine.feature_work(Some(busy), move |_| {
             let missing = sandbox_run::tools_missing(&Host::Here)
                 .or_else(|| sandbox_run::engines(&Host::Here).err());
             Done::SandboxTools {
@@ -567,7 +570,7 @@ impl Gerdr {
             );
         }
         let (project, slug) = (project.to_owned(), slug.to_owned());
-        self.feature_work(Some(busy), move |tx| {
+        self.engine.feature_work(Some(busy), move |tx| {
             let mut progress = |what: String| {
                 // It fails only once gerdr quits: nothing is left to show it.
                 let _ = tx.send(Done::Progress {
@@ -677,7 +680,7 @@ impl Gerdr {
             ));
             return None;
         }
-        match self.placed(feature, Stage::ManualTest) {
+        match self.engine.placed(feature, Stage::ManualTest) {
             Placed::Here => Some(None),
             Placed::There(id) => Some(Some(id)),
             Placed::Away(name) => {
@@ -1175,12 +1178,13 @@ impl Gerdr {
             what: format!("Stopping the sandbox of \u{201c}{title}\u{201d}"),
         };
         let (project, slug) = (project.to_owned(), slug.to_owned());
-        self.feature_work(Some(busy), move |_| Done::SandboxStopped {
-            result: sandbox_run::stop(&run, &dir, what.removes(), &host),
-            project,
-            slug,
-            what,
-        });
+        self.engine
+            .feature_work(Some(busy), move |_| Done::SandboxStopped {
+                result: sandbox_run::stop(&run, &dir, what.removes(), &host),
+                project,
+                slug,
+                what,
+            });
     }
 
     /// Stopping feature `slug`'s sandbox ended.
@@ -1245,7 +1249,7 @@ impl Gerdr {
         let gerdr_there = (machine.as_deref())
             .and_then(|id| self.work_of(id))
             .map(|work| format!("{}/gerdr", work.info.site.data));
-        self.feature_work(None, move |_| {
+        self.engine.feature_work(None, move |_| {
             let still_paused: Vec<String> = (paused_in.iter())
                 .filter_map(|dir| sandbox_run::unpause_left(&host, dir).err())
                 .collect();
@@ -1412,7 +1416,7 @@ impl Gerdr {
                 (left, host, dir)
             })
             .collect();
-        self.feature_work(None, move |_| {
+        self.engine.feature_work(None, move |_| {
             let mut problems = Vec::new();
             let mut removed = Vec::new();
             for (left, host, dir) in jobs {

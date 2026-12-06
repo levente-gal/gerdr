@@ -98,7 +98,7 @@ impl Gerdr {
             repo: None,
             what: format!("Starting the review of {numbers}"),
         };
-        self.feature_work(Some(busy), move |_| {
+        self.engine.feature_work(Some(busy), move |_| {
             let made = make_review(&project, &root, &links, &picks, &title, &feature_slug)
                 .map(|(feature, ignores)| (reviewed_by(feature, reviewer), ignores));
             Done::PrReview {
@@ -160,7 +160,7 @@ impl Gerdr {
             repo: None,
             what: format!("Adding {numbers} to \u{201c}{}\u{201d}", f.title),
         };
-        self.feature_work(Some(busy), move |_| {
+        self.engine.feature_work(Some(busy), move |_| {
             let added = add_pulls(&f, &root, &links, &adds);
             Done::ReviewAdded {
                 project,
@@ -282,7 +282,7 @@ impl Gerdr {
             "\u{201c}{title}\u{201d} reviews {} too",
             numbers.join(", ")
         ));
-        self.probe_feature(project, slug);
+        self.engine.probe_feature(project, slug);
         self.rebuild_feature_graphs(project, slug);
         // Someone else's code runs only when asked, as when it was made.
         let ours: Vec<String> = (all.iter())

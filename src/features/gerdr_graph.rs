@@ -81,7 +81,7 @@ impl Gerdr {
         let key = (project.to_owned(), slug.to_owned());
         self.engine.jobs.graphs.insert(key, run.clone());
         let (project, slug) = (project.to_owned(), slug.to_owned());
-        self.feature_work(Some(busy), move |_| {
+        self.engine.feature_work(Some(busy), move |_| {
             let built = graph::build(&folders, &slug, &log, &run);
             Done::Graphed {
                 project,

@@ -930,51 +930,7 @@ fn with_picks(feature: &Feature, stage: Stage, agent: &str, base: &str) -> Strin
     with_effort(&line, model.as_deref(), effort.as_deref())
 }
 
-impl Gerdr {
-    /// Each stage of `feature` still to run with skills to name: those
-    /// skills and the machine its agent runs on, for `skills::check`.
-    pub(crate) fn skill_asks(&self, feature: &Feature) -> Vec<feature::skills::Ask> {
-        let workflow = self
-            .engine
-            .projects
-            .project(&feature.project)
-            .map(|p| &p.workflow);
-        let set = self
-            .engine
-            .projects
-            .workflows(feature, |w| w.skills.clone())
-            .home;
-        (Stage::ALL.into_iter())
-            .filter(|stage| fires(feature, *stage))
-            .filter_map(|stage| {
-                let names =
-                    feature::skills::wanted(&set, &self.settings.skills, stage, &feature.skills);
-                let picked = stage_pick(feature, stage, workflow, &self.launcher.cli_agents);
-                if names.is_empty() || !matches!(picked, Pick::Agent(..)) {
-                    return None;
-                }
-                let on = match self.placed(feature, stage) {
-                    Placed::Here => feature::skills::On::Here,
-                    Placed::There(id) => feature::skills::On::There(self.skills_remote(&id)?),
-                    Placed::Away(name) => feature::skills::On::Away(name),
-                };
-                Some(feature::skills::Ask { names, on })
-            })
-            .collect()
-    }
-
-    /// Machine `id`, which is up, as the skills check reaches it.
-    fn skills_remote(&self, id: &str) -> Option<feature::skills::Remote> {
-        let work = self.engine.machines.work_of(id)?;
-        Some(feature::skills::Remote {
-            id: id.to_owned(),
-            name: self.engine.machines.machine_name(id),
-            target: work.target.clone(),
-            control: work.info.control.clone(),
-            data: work.side().data,
-        })
-    }
-}
+impl Gerdr {}
 
 /// `stage`'s `ModelSlot` of `kind`, where its chips show: none on a stage
 /// no agent runs, one that is done, a closed feature, or an agent gerdr
@@ -2388,7 +2344,7 @@ impl Gerdr {
                 return false;
             }
         };
-        let machine = match self.placed(&feature, stage) {
+        let machine = match self.engine.placed(&feature, stage) {
             Placed::Here => None,
             Placed::There(id) => Some(id),
             Placed::Away(name) => {
@@ -2449,7 +2405,7 @@ impl Gerdr {
             values.insert((*key).to_owned(), value.clone());
         }
         if stage == Stage::PlanReview {
-            self.plan_review_starts(project, slug);
+            self.engine.plan_review_starts(project, slug);
         }
         let version = prompts::builtin(need.template).map_or(0, |(_, v)| v);
         let stamped = feature::skills::stamp(&skills, &skills_home);
@@ -2879,7 +2835,7 @@ impl Gerdr {
                 }
             }
             if log_moved {
-                self.probe_feature(&project, &slug);
+                self.engine.probe_feature(&project, &slug);
             }
             if unblocked
                 && let Some(r) = self
@@ -3987,6 +3943,43 @@ impl crate::flow::engine::Engine {
             tracing::warn!("switching the effort of {}: {why}", run.agent);
             self.show_error(format!("Couldn't switch {}'s effort: {why}", run.agent));
         }
+    }
+}
+
+impl crate::flow::engine::Engine {
+    /// Each stage of `feature` still to run with skills to name: those
+    /// skills and the machine its agent runs on, for `skills::check`.
+    pub(crate) fn skill_asks(&self, feature: &Feature) -> Vec<feature::skills::Ask> {
+        let workflow = self.projects.project(&feature.project).map(|p| &p.workflow);
+        let set = self.projects.workflows(feature, |w| w.skills.clone()).home;
+        (Stage::ALL.into_iter())
+            .filter(|stage| fires(feature, *stage))
+            .filter_map(|stage| {
+                let names = feature::skills::wanted(&set, &self.skills, stage, &feature.skills);
+                let picked = stage_pick(feature, stage, workflow, &self.cli_agents);
+                if names.is_empty() || !matches!(picked, Pick::Agent(..)) {
+                    return None;
+                }
+                let on = match self.placed(feature, stage) {
+                    Placed::Here => feature::skills::On::Here,
+                    Placed::There(id) => feature::skills::On::There(self.skills_remote(&id)?),
+                    Placed::Away(name) => feature::skills::On::Away(name),
+                };
+                Some(feature::skills::Ask { names, on })
+            })
+            .collect()
+    }
+
+    /// Machine `id`, which is up, as the skills check reaches it.
+    fn skills_remote(&self, id: &str) -> Option<feature::skills::Remote> {
+        let work = self.machines.work_of(id)?;
+        Some(feature::skills::Remote {
+            id: id.to_owned(),
+            name: self.machines.machine_name(id),
+            target: work.target.clone(),
+            control: work.info.control.clone(),
+            data: work.side().data,
+        })
     }
 }
 

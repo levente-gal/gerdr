@@ -121,7 +121,7 @@ impl Gerdr {
         self.sync_feature_page();
         // Showing its tab read the feature again, unless it showed already.
         if shown {
-            self.probe_feature(project, slug);
+            self.engine.probe_feature(project, slug);
         }
     }
 
@@ -151,7 +151,7 @@ impl Gerdr {
                 slug,
                 fresh,
             } => {
-                self.probe_feature(&project, &slug);
+                self.engine.probe_feature(&project, &slug);
                 self.watch_feature_tail();
                 if fresh && self.feature_writer(&project, &slug).is_none() {
                     self.find_repo_sources();
@@ -383,13 +383,13 @@ impl Gerdr {
     /// does: a file approved, a stage bound to its output read first.
     pub(crate) fn tick_current(&mut self, project: &str, slug: &str) {
         match self.feature(project, slug).and_then(Feature::tick_step) {
-            Some(TickStep::ReadAndTick(stage)) => self.read_and_tick(project, slug, stage),
+            Some(TickStep::ReadAndTick(stage)) => self.engine.read_and_tick(project, slug, stage),
             Some(TickStep::Approve(stage)) => {
                 self.approve_stage(project, slug, stage);
             }
             Some(TickStep::Tick) => {
                 self.tick_feature(project, slug, None, "you");
-                self.probe_feature(project, slug);
+                self.engine.probe_feature(project, slug);
             }
             None => self.show_warning("Nothing left to mark done".into()),
         }
@@ -812,7 +812,7 @@ impl Gerdr {
             what: format!("Touching {label} for \u{201c}{}\u{201d}", feature.title),
         };
         let (project, slug) = (project.to_owned(), slug.to_owned());
-        self.feature_work(Some(busy), move |_| {
+        self.engine.feature_work(Some(busy), move |_| {
             let result = layout::touch(&feature, &repo);
             Done::Touched {
                 project,
@@ -852,6 +852,6 @@ impl Gerdr {
         feature.log(feature::now(), format!("touched {repo}"));
         self.save_feature(project, slug);
         self.show_success(format!("{label} is on {branch} now"));
-        self.probe_feature(project, slug);
+        self.engine.probe_feature(project, slug);
     }
 }

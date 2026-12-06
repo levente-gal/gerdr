@@ -813,7 +813,7 @@ impl Gerdr {
             Some(crate::feature::Stage::Verify) => crate::feature::Stage::Verify,
             _ => crate::feature::Stage::Build,
         };
-        match self.placed(feature, stage) {
+        match self.engine.placed(feature, stage) {
             work::Placed::Here => Ok(None),
             work::Placed::There(id) => Ok(Some(id)),
             work::Placed::Away(name) => Err(name),

@@ -99,7 +99,7 @@ impl Gerdr {
         if let Some(s) = self.starting_mut(&project, &slug) {
             s.work = Some(work.clone());
         }
-        self.feature_work(Some(busy), move |_| work());
+        self.engine.feature_work(Some(busy), move |_| work());
     }
 
     /// Feature `old`'s start, begun before its slug was known (an issue's,
@@ -187,7 +187,7 @@ impl Gerdr {
             if let Ok((home, links)) = result {
                 let (slug, home, links) = (slug.to_owned(), home.clone(), links.clone());
                 // Off the thread: git takes the worktrees down.
-                self.feature_work(None, move |_| {
+                self.engine.feature_work(None, move |_| {
                     layout::undo_created(&slug, &home);
                     for (_, made) in &links {
                         layout::undo_created(&slug, made);
@@ -300,7 +300,7 @@ impl Gerdr {
     /// Give back issue `c` taken for a start, off the thread.
     fn give_issue_back(&mut self, c: Claimed) {
         let linear = self.inbox.linear.clone();
-        self.feature_work(None, move |_| Done::GivenBack {
+        self.engine.feature_work(None, move |_| Done::GivenBack {
             result: super::from_issue::give_back(&c, linear.as_ref()),
             key: c.issue.key.clone(),
         });
@@ -381,7 +381,7 @@ impl Gerdr {
             repo: None,
             what: format!("Creating \u{201c}{title}\u{201d}"),
         };
-        self.feature_work(Some(busy), move |_| work());
+        self.engine.feature_work(Some(busy), move |_| work());
     }
 
     /// What the feature tab shows for feature `slug` being made.
@@ -472,7 +472,7 @@ impl Gerdr {
             what: format!("Reading {}", issue.key),
         };
         let (project, slug) = (project.to_owned(), slug.to_owned());
-        self.feature_work(Some(busy), move |_| {
+        self.engine.feature_work(Some(busy), move |_| {
             let result = super::from_issue::take(&home, &issue, linear.as_ref());
             Done::IssueTaken {
                 project,

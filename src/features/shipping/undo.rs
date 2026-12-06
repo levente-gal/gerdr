@@ -79,7 +79,7 @@ impl Gerdr {
             what: format!("Undoing what shipped \u{201c}{}\u{201d}", feature.title),
         };
         let (project, slug) = (project.to_owned(), slug.to_owned());
-        self.feature_work(Some(busy), move |_| {
+        self.engine.feature_work(Some(busy), move |_| {
             let (undone, failed) = ship::run_undo(&feature, &undos, "gh");
             Done::ShipUndone {
                 project,
@@ -127,7 +127,7 @@ impl Gerdr {
             feature.untick(feature::Stage::Ship, now);
         }
         self.save_feature(project, slug);
-        self.probe_feature(project, slug);
+        self.engine.probe_feature(project, slug);
         match failed {
             Some(why) => {
                 tracing::warn!("undoing what shipped {project}/{slug}: {why}");

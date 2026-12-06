@@ -84,7 +84,7 @@ impl Gerdr {
         if asked.is_empty() {
             return;
         }
-        self.feature_work(None, move |_| {
+        self.engine.feature_work(None, move |_| {
             let now = feature::now();
             let reads = std::thread::scope(|scope| {
                 let reads: Vec<_> = (asked.iter())
@@ -197,7 +197,7 @@ impl Gerdr {
             what: format!("Running the failed checks of {number} again on GitHub"),
         };
         let (project, slug) = (project.to_owned(), slug.to_owned());
-        self.feature_work(Some(busy), move |_| {
+        self.engine.feature_work(Some(busy), move |_| {
             let mut ran = 0;
             let mut failed = Vec::new();
             for (n, arg, dir, ids) in runs {
@@ -287,7 +287,7 @@ impl Gerdr {
         };
         let (project, slug) = (project.to_owned(), slug.to_owned());
         let reads = pr::ci_reads(f);
-        self.feature_work(Some(busy), move |_| {
+        self.engine.feature_work(Some(busy), move |_| {
             // Its CI is its Verify: a head whose checks failed isn't reviewed.
             let refused = pr::ci_refusals(&reads);
             let results = (moves.iter())
@@ -350,7 +350,7 @@ impl Gerdr {
         self.save_feature(project, slug);
         self.show_success(done.join(", "));
         // Its code is read: new code sends it back to AI review.
-        self.probe_feature(project, slug);
+        self.engine.probe_feature(project, slug);
         self.feature_cursor_to_current_of(project, slug);
     }
 
@@ -415,6 +415,6 @@ impl Gerdr {
         self.save_feature(project, slug);
         self.after_ship(project, slug);
         self.show_shipped(project, slug, text);
-        self.probe_feature(project, slug);
+        self.engine.probe_feature(project, slug);
     }
 }

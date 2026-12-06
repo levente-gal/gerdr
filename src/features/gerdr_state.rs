@@ -149,7 +149,7 @@ impl Gerdr {
             ("Undo".to_owned(), then)
         });
         self.toast_with(text, Level::Success, undo);
-        self.probe_feature(project, slug);
+        self.engine.probe_feature(project, slug);
     }
 
     /// The AI work takes feature `slug` of `project` as it is now, telling
@@ -347,65 +347,6 @@ impl Gerdr {
             }
         }
         self.engine.jobs.done.clone()
-    }
-
-    /// Run `work` off the thread, its result sent back as a `Done`; `busy`
-    /// shows in the tasks panel meanwhile.
-    pub(crate) fn feature_work(
-        &mut self,
-        busy: Option<Busy>,
-        work: impl FnOnce(channel::Sender<Done>) -> Done + Send + 'static,
-    ) {
-        let Some(tx) = self.feature_sender() else {
-            return;
-        };
-        if let Some(b) = &busy {
-            let key = (b.project.clone(), b.slug.clone(), b.job);
-            self.engine
-                .jobs
-                .since
-                .entry(key)
-                .or_insert_with(Instant::now);
-        }
-        let waits = (busy.as_ref()).map(|b| (b.project.clone(), b.slug.clone(), b.job));
-        self.engine.jobs.busy.extend(busy);
-        std::thread::spawn(move || {
-            // A feature being made says each repository whose worktree it
-            // begins, for its Starting page.
-            if let Some((project, slug, Job::Create)) = waits.clone() {
-                let tx = tx.clone();
-                layout::on_repo(Some(Box::new(move |repo: &str| {
-                    let _ = tx.send(Done::Progress {
-                        project: project.clone(),
-                        slug: slug.clone(),
-                        job: Job::Create,
-                        what: repo.to_owned(),
-                    });
-                })));
-            }
-            // A repository's turn it waits for shows on its row.
-            if let Some((project, slug, job)) = waits {
-                let tx = tx.clone();
-                let say = move |what: &str| {
-                    let (project, slug) = (project.clone(), slug.clone());
-                    let what = what.to_owned();
-                    let _ = tx.send(Done::Waiting {
-                        project,
-                        slug,
-                        job,
-                        what,
-                    });
-                };
-                crate::git::runner::watch(Some(crate::git::runner::Watch {
-                    stop: Default::default(),
-                    say: Box::new(say),
-                }));
-            }
-            // It fails only once the loop is gone: gerdr is quitting, and
-            // nothing is left to show the result in.
-            let done = work(tx.clone());
-            let _ = tx.send(done);
-        });
     }
 
     /// The end of work on a feature, the panel open or not: what it came
@@ -1138,5 +1079,62 @@ impl Gerdr {
             retro_written: docs.is_some_and(|d| d.retro.is_some()),
             retro_agent: self.engine.retro_agent(feature),
         }
+    }
+}
+
+impl crate::flow::engine::Engine {
+    /// Run `work` off the thread, its result sent back as a `Done`; `busy`
+    /// shows in the tasks panel meanwhile.
+    pub(crate) fn feature_work(
+        &mut self,
+        busy: Option<Busy>,
+        work: impl FnOnce(channel::Sender<Done>) -> Done + Send + 'static,
+    ) {
+        let Some(tx) = self.feature_sender() else {
+            return;
+        };
+        if let Some(b) = &busy {
+            let key = (b.project.clone(), b.slug.clone(), b.job);
+            self.jobs.since.entry(key).or_insert_with(Instant::now);
+        }
+        let waits = (busy.as_ref()).map(|b| (b.project.clone(), b.slug.clone(), b.job));
+        self.jobs.busy.extend(busy);
+        std::thread::spawn(move || {
+            // A feature being made says each repository whose worktree it
+            // begins, for its Starting page.
+            if let Some((project, slug, Job::Create)) = waits.clone() {
+                let tx = tx.clone();
+                layout::on_repo(Some(Box::new(move |repo: &str| {
+                    let _ = tx.send(Done::Progress {
+                        project: project.clone(),
+                        slug: slug.clone(),
+                        job: Job::Create,
+                        what: repo.to_owned(),
+                    });
+                })));
+            }
+            // A repository's turn it waits for shows on its row.
+            if let Some((project, slug, job)) = waits {
+                let tx = tx.clone();
+                let say = move |what: &str| {
+                    let (project, slug) = (project.clone(), slug.clone());
+                    let what = what.to_owned();
+                    let _ = tx.send(Done::Waiting {
+                        project,
+                        slug,
+                        job,
+                        what,
+                    });
+                };
+                crate::git::runner::watch(Some(crate::git::runner::Watch {
+                    stop: Default::default(),
+                    say: Box::new(say),
+                }));
+            }
+            // It fails only once the loop is gone: gerdr is quitting, and
+            // nothing is left to show the result in.
+            let done = work(tx.clone());
+            let _ = tx.send(done);
+        });
     }
 }

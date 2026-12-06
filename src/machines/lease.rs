@@ -803,7 +803,7 @@ impl Gerdr {
         self.prune();
         self.sync_feature_panel();
         self.sync_feature_page();
-        self.probe_feature(project, slug);
+        self.engine.probe_feature(project, slug);
         self.find_repo_sources();
         self.adopt_checks(project);
         if lan_again {

@@ -98,13 +98,15 @@ fn choose(here: &Seat, machines: &[Seat]) -> Option<String> {
     Some(best.id.clone())
 }
 
-impl Gerdr {
+impl Gerdr {}
+
+impl crate::flow::engine::Engine {
     /// Whether `stage`'s place in `feature` says whichever is least busy.
     pub(crate) fn goes_to_least_busy(&self, feature: &Feature, stage: Stage) -> bool {
         if let Some(picked) = feature.stage_machines.get(&stage) {
             return picked == LEAST_BUSY;
         }
-        (self.engine.projects.project(&feature.project))
+        (self.projects.project(&feature.project))
             .and_then(|p| p.workflow.machines.get(&stage))
             .is_some_and(|name| name == LEAST_BUSY)
     }
@@ -113,7 +115,7 @@ impl Gerdr {
     fn started_lately(&self, id: Option<&str>) -> u32 {
         let since = now().saturating_sub(RECENT_SECS);
         let mut count = 0;
-        for feature in self.engine.features.all.values().flatten() {
+        for feature in self.features.all.values().flatten() {
             let runs = feature.runs.values();
             count += runs
                 .filter(|r| r.machine.as_deref() == id && r.started >= since)
@@ -136,7 +138,7 @@ impl Gerdr {
 
     /// The place with the least to do, for `feature`.
     pub(crate) fn least_busy(&self, feature: &Feature) -> Placed {
-        let machines: Vec<Seat> = (self.engine.machines.links.values())
+        let machines: Vec<Seat> = (self.machines.links.values())
             .filter_map(|link| link.work.as_ref())
             .map(|work| Seat {
                 id: work.id.clone(),

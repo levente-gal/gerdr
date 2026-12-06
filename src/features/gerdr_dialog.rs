@@ -114,7 +114,7 @@ impl Gerdr {
         };
         let (workspace_dirs, ignore, bases) = root_search(project);
         let others = self.other_projects_dirs(id);
-        self.feature_work(None, move |_| Done::Found {
+        self.engine.feature_work(None, move |_| Done::Found {
             serial,
             from: layout::main_top(&from),
             result: layout::find_project_root(&from, &workspace_dirs, &others, &ignore, &bases),
@@ -168,7 +168,7 @@ impl Gerdr {
         }
         for (source, from, (dirs, ignore, bases), others) in finds {
             let (project, slug) = (project.clone(), slug.clone());
-            self.feature_work(None, move |_| Done::FoundRepos {
+            self.engine.feature_work(None, move |_| Done::FoundRepos {
                 project,
                 slug,
                 source,
@@ -353,7 +353,7 @@ impl Gerdr {
             dialog.link_first.clear();
         }
         for (project, from, dirs, theirs, ignore, bases) in finds {
-            self.feature_work(None, move |_| Done::FoundOther {
+            self.engine.feature_work(None, move |_| Done::FoundOther {
                 serial,
                 project,
                 result: layout::find_project_root(&from, &dirs, &theirs, &ignore, &bases),
@@ -379,7 +379,7 @@ impl Gerdr {
             let of = repo.0.as_deref().unwrap_or(&home);
             let set = (self.engine.projects.project(of))
                 .is_some_and(|p| p.workflow.base.contains_key(&repo.1));
-            self.feature_work(None, move |tx| {
+            self.engine.feature_work(None, move |tx| {
                 let result = layout::branches_of(&found.main);
                 let branches = Done::BaseBranches {
                     serial,
@@ -410,7 +410,7 @@ impl Gerdr {
         let wanted = dialog.review.as_ref().and_then(|r| r.wanted.clone());
         for (repo, main) in dialog.unlisted() {
             let wanted = wanted.clone();
-            self.feature_work(None, move |_| Done::OpenPulls {
+            self.engine.feature_work(None, move |_| Done::OpenPulls {
                 serial,
                 result: feature::pr::open_pulls(&main, wanted.as_ref()),
                 repo,
@@ -676,7 +676,7 @@ impl Gerdr {
                 feature.title
             ),
         };
-        self.feature_work(Some(busy), move |_| {
+        self.engine.feature_work(Some(busy), move |_| {
             let mut adds = adds;
             for (add, set) in adds.iter_mut().zip(&set) {
                 let names = &add.names;
@@ -724,7 +724,7 @@ impl Gerdr {
                 .select_repo(&self.engine.features, project, slug, key);
         }
         self.show_success(linked_text(&title, names, &root, &ignores));
-        self.probe_feature(project, slug);
+        self.engine.probe_feature(project, slug);
         self.rebuild_feature_graphs(project, slug);
         self.start_setup_of(project, slug, Some(keys));
     }

@@ -182,7 +182,7 @@ impl Gerdr {
             what: format!("Submitting the review of #{}", first.number),
         };
         let (project, slug) = (project.to_owned(), slug.to_owned());
-        self.feature_work(Some(busy), move |_| {
+        self.engine.feature_work(Some(busy), move |_| {
             let results = (jobs.into_iter())
                 .map(|(repo, pull, items, ev, own)| {
                     let done = post(&repo, &pull, &data, n, ev, items, &own).map(Box::new);
@@ -233,7 +233,7 @@ impl Gerdr {
         {
             tracing::warn!("keeping {}: {err}", body.display());
         }
-        self.probe_feature(project, slug);
+        self.engine.probe_feature(project, slug);
         self.refresh_pr_reviews();
     }
 
@@ -383,13 +383,14 @@ impl Gerdr {
             what: format!("Pushing to {}", first.head_ref),
         };
         let (project, slug) = (project.to_owned(), slug.to_owned());
-        self.feature_work(Some(busy), move |_| Done::PrPushed {
-            results: (pushes.iter())
-                .map(|(repo, pull)| (pull.repo.clone(), pull.number, push(repo, pull)))
-                .collect(),
-            project,
-            slug,
-        });
+        self.engine
+            .feature_work(Some(busy), move |_| Done::PrPushed {
+                results: (pushes.iter())
+                    .map(|(repo, pull)| (pull.repo.clone(), pull.number, push(repo, pull)))
+                    .collect(),
+                project,
+                slug,
+            });
     }
 
     /// The user's own pull request review `slug` was pushed, or not: its
@@ -428,7 +429,7 @@ impl Gerdr {
         }
         self.save_feature(project, slug);
         self.show_success(done.join(", "));
-        self.probe_feature(project, slug);
+        self.engine.probe_feature(project, slug);
         self.refresh_pr_reviews();
     }
 }
@@ -474,19 +475,20 @@ impl Gerdr {
             what: format!("Asking GitHub who can push to #{}", pull.number),
         };
         let (project, slug) = (project.to_owned(), slug.to_owned());
-        self.feature_work(Some(busy), move |_| Done::PushAccess {
-            results: (asks.iter())
-                .map(|(dir, pull)| {
-                    (
-                        pull.repo.clone(),
-                        pull.number,
-                        feature::pr::push_access(dir, pull),
-                    )
-                })
-                .collect(),
-            project,
-            slug,
-        });
+        self.engine
+            .feature_work(Some(busy), move |_| Done::PushAccess {
+                results: (asks.iter())
+                    .map(|(dir, pull)| {
+                        (
+                            pull.repo.clone(),
+                            pull.number,
+                            feature::pr::push_access(dir, pull),
+                        )
+                    })
+                    .collect(),
+                project,
+                slug,
+            });
     }
 
     /// Whether the user can push to each of review `slug`'s pull requests
@@ -595,7 +597,7 @@ impl Gerdr {
             self.feature_cursor_to_current_of(project, slug);
         }
         if goes_on {
-            self.read_and_tick(project, slug, Stage::AiReview);
+            self.engine.read_and_tick(project, slug, Stage::AiReview);
         }
         // Trusted now: it can be set up for the agent and its checks.
         if on
@@ -605,7 +607,7 @@ impl Gerdr {
         {
             self.start_setup(project, slug);
         }
-        self.probe_feature(project, slug);
+        self.engine.probe_feature(project, slug);
     }
 }
 

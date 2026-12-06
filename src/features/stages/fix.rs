@@ -502,7 +502,7 @@ impl Gerdr {
         let probe = !watch.probed && (rests || lost);
         watch.probed |= probe;
         if probe {
-            self.probe_feature(project, slug);
+            self.engine.probe_feature(project, slug);
         }
         let done = u32::try_from(round.items.len() - left.len()).unwrap_or(u32::MAX);
         // AI review's page says which of its findings are made by now.
@@ -529,7 +529,7 @@ impl Gerdr {
             }
             self.save_feature(project, slug);
             // Build's page lists them, ticks and all.
-            self.probe_feature(project, slug);
+            self.engine.probe_feature(project, slug);
         }
         let title = &feature.title;
         let open = left.join("; ");
@@ -667,7 +667,7 @@ impl Gerdr {
             self.feature_findings_changed(project, slug);
         }
         self.end_fix_round(project, slug, false);
-        self.probe_feature(project, slug);
+        self.engine.probe_feature(project, slug);
         let title = &feature.title;
         self.show_success(format!("Every fix of \u{201c}{title}\u{201d} is made"));
     }
@@ -728,7 +728,7 @@ impl Gerdr {
         self.engine.forget_fix_watch(project, slug);
         self.doc_reread_shown(project, slug, DocFile::FixPlan);
         // Code review's page shows it.
-        self.probe_feature(project, slug);
+        self.engine.probe_feature(project, slug);
         let text = format!("The fix plan of \u{201c}{title}\u{201d} is ready for review");
         self.notify_feature(project, slug, None, &text);
         // The user's turn: yellow, as the rail and the card say it.
@@ -1028,7 +1028,7 @@ impl Gerdr {
         self.save_feature(project, slug);
         self.engine.forget_fix_watch(project, slug);
         // Build's page lists them from now on.
-        self.probe_feature(project, slug);
+        self.engine.probe_feature(project, slug);
         self.show_success(format!("Sent the fixes of \u{201c}{title}\u{201d} to {to}"));
         true
     }
@@ -1179,7 +1179,7 @@ impl Gerdr {
                 self.save_feature(project, slug);
             }
         }
-        self.probe_feature(project, slug);
+        self.engine.probe_feature(project, slug);
     }
 
     /// Put Code review's comments kept at `copy` back with the ones there:

@@ -625,7 +625,7 @@ impl Gerdr {
             RunKind::Architecture => "Starting the architecture review\u{2026}".to_owned(),
         };
         self.toast(doing, crate::ui::toast::Level::Info);
-        self.feature_work(None, move |_| Done::RunReady {
+        self.engine.feature_work(None, move |_| Done::RunReady {
             result: prepare(kind, project, home, linear),
         });
     }

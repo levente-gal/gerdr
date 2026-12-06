@@ -530,7 +530,11 @@ impl Gerdr {
                     );
                 }
                 // Gone before anything started there: nothing will start.
-                None => return self.checks_never_opened(project, slug, id, &feature, &run),
+                None => {
+                    return self
+                        .engine
+                        .checks_never_opened(project, slug, id, &feature, &run);
+                }
             },
             None => None,
         };
@@ -549,7 +553,7 @@ impl Gerdr {
         let data = store::dir(None, project, slug);
         let kept = self.engine.ai_work.dir(project, slug);
         let (project, slug) = (project.to_owned(), slug.to_owned());
-        self.feature_work(busy, move |tx| {
+        self.engine.feature_work(busy, move |tx| {
             let mut run = run;
             let n = run.n;
             let run_key = crate::ai_work::observe::verify_key(&run);
@@ -673,41 +677,6 @@ impl Gerdr {
                 slug,
                 n,
                 evidence,
-            }
-        });
-    }
-
-    /// Machine `id` went before run `run` of feature `slug` could start there:
-    /// its checks end now, having said nothing of the code.
-    fn checks_never_opened(
-        &mut self,
-        project: &str,
-        slug: &str,
-        id: &str,
-        feature: &Feature,
-        run: &verify::VerifyRun,
-    ) {
-        let name = self.machine_name(id);
-        let why = format!("couldn't run on {name}: it can't be reached");
-        tracing::warn!("{project}/{slug}: {why}");
-        let (feature, run) = (feature.clone(), run.clone());
-        let data = store::dir(None, project, slug);
-        let (project, slug) = (project.to_owned(), slug.to_owned());
-        self.feature_work(None, move |_| {
-            let begun = Begun {
-                patch: run.patch.clone().unwrap_or_default(),
-                heads: run.heads.clone(),
-            };
-            let outcomes = (run.checks.iter())
-                .map(|row| (row.outcome.clone()).unwrap_or_else(|| not_started(row, why.clone())))
-                .collect();
-            let mut evidence = verify::finish(&feature, &begun, run.started, outcomes);
-            evidence.ran_on = Some(name);
-            Done::Verified {
-                project,
-                slug,
-                n: run.n,
-                evidence: crate::features::stages::build::write_evidence(&feature, &data, evidence),
             }
         });
     }
@@ -918,6 +887,43 @@ pub(crate) fn check_runs_in(feature: &Feature, pane: &str) -> bool {
     checks_running(feature)
         && (feature.verify.iter().flat_map(|v| &v.checks))
             .any(|c| c.outcome.is_none() && c.pane.as_deref() == Some(pane))
+}
+
+impl crate::flow::engine::Engine {
+    /// Machine `id` went before run `run` of feature `slug` could start there:
+    /// its checks end now, having said nothing of the code.
+    fn checks_never_opened(
+        &mut self,
+        project: &str,
+        slug: &str,
+        id: &str,
+        feature: &Feature,
+        run: &verify::VerifyRun,
+    ) {
+        let name = self.machine_name(id);
+        let why = format!("couldn't run on {name}: it can't be reached");
+        tracing::warn!("{project}/{slug}: {why}");
+        let (feature, run) = (feature.clone(), run.clone());
+        let data = store::dir(None, project, slug);
+        let (project, slug) = (project.to_owned(), slug.to_owned());
+        self.feature_work(None, move |_| {
+            let begun = Begun {
+                patch: run.patch.clone().unwrap_or_default(),
+                heads: run.heads.clone(),
+            };
+            let outcomes = (run.checks.iter())
+                .map(|row| (row.outcome.clone()).unwrap_or_else(|| not_started(row, why.clone())))
+                .collect();
+            let mut evidence = verify::finish(&feature, &begun, run.started, outcomes);
+            evidence.ran_on = Some(name);
+            Done::Verified {
+                project,
+                slug,
+                n: run.n,
+                evidence: crate::features::stages::build::write_evidence(&feature, &data, evidence),
+            }
+        });
+    }
 }
 
 #[cfg(test)]

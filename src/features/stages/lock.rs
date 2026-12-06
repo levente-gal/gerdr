@@ -148,12 +148,14 @@ impl Gerdr {
                 what: format!("Reading the checks of #{}", pull.number),
             };
             let (project, slug) = (project.to_owned(), slug.to_owned());
-            return self.feature_work(Some(busy), move |_| Done::ReopenChecked {
-                refusal: crate::feature::pr::ci_refusals(&reads),
-                project,
-                slug,
-                stage,
-            });
+            return self
+                .engine
+                .feature_work(Some(busy), move |_| Done::ReopenChecked {
+                    refusal: crate::feature::pr::ci_refusals(&reads),
+                    project,
+                    slug,
+                    stage,
+                });
         }
         self.reopen_checked(project, slug, stage);
     }
@@ -227,7 +229,7 @@ impl Gerdr {
         };
         let text = format!("{} reopened", stage.label());
         self.toast_with(text, Level::Success, Some(("Undo".to_owned(), undo)));
-        self.probe_feature(project, slug);
+        self.engine.probe_feature(project, slug);
         self.feature_cursor_to_current_of(project, slug);
     }
 
@@ -325,7 +327,7 @@ impl Gerdr {
             ),
             true => format!("{} started over", stage.label()),
         });
-        self.probe_feature(project, slug);
+        self.engine.probe_feature(project, slug);
         self.feature_cursor_to_current_of(project, slug);
     }
 

@@ -1661,7 +1661,7 @@ impl Gerdr {
         panel.reading = true;
         let scope = panel.scope.clone();
         let root = self.engine.ai_work.root().map(Path::to_path_buf);
-        self.feature_work(None, move |_| {
+        self.engine.feature_work(None, move |_| {
             let result = read(root.as_deref(), &scope);
             Done::AiStats { scope, result }
         });

@@ -204,11 +204,12 @@ impl Gerdr {
             "Handing \u{201c}{title}\u{201d} back to {name}\u{2026}"
         ));
         let (project, slug) = (project.to_owned(), slug.to_owned());
-        self.feature_work(Some(busy), move |_| Done::HandBack {
-            result: job.go(),
-            project,
-            slug,
-        });
+        self.engine
+            .feature_work(Some(busy), move |_| Done::HandBack {
+                result: job.go(),
+                project,
+                slug,
+            });
     }
 
     /// A hand back of feature `slug` ended: taken up there, it moves there in a

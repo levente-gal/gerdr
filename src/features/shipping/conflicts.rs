@@ -164,7 +164,7 @@ impl Gerdr {
             what: format!("Taking on the conflicts of \u{201c}{title}\u{201d}"),
         };
         let (project, slug) = (project.to_owned(), slug.to_owned());
-        self.feature_work(Some(busy), move |_| {
+        self.engine.feature_work(Some(busy), move |_| {
             let (begun, failed) = begin_all(&feature, repos, planning);
             Done::ConflictsBegun {
                 project,
@@ -327,7 +327,7 @@ impl Gerdr {
         feature.shipping.resolving = Some(resolving);
         feature.log(now, what.to_owned());
         self.save_feature(project, slug);
-        self.probe_feature(project, slug);
+        self.engine.probe_feature(project, slug);
     }
 
     /// A read of feature `slug` found its conflicts as `found`, its code
@@ -471,11 +471,12 @@ impl Gerdr {
             what: format!("Stopping the merge of \u{201c}{}\u{201d}", feature.title),
         };
         let (project, slug) = (project.to_owned(), slug.to_owned());
-        self.feature_work(Some(busy), move |_| Done::ResolvingStopped {
-            result: ship::abort_conflict_merge(&feature),
-            project,
-            slug,
-        });
+        self.engine
+            .feature_work(Some(busy), move |_| Done::ResolvingStopped {
+                result: ship::abort_conflict_merge(&feature),
+                project,
+                slug,
+            });
     }
 
     /// The merges feature `slug`'s agent resolved were aborted, or weren't;
@@ -507,13 +508,13 @@ impl Gerdr {
             );
             self.save_feature(project, slug);
             // The read that follows takes them back to Verify, and says so.
-            return self.probe_feature(project, slug);
+            return self.engine.probe_feature(project, slug);
         }
         if let Some(r) = feature.shipping.resolving.take() {
             feature.log(now, format!("Conflicts in {}: stopped", r.names()));
         }
         self.save_feature(project, slug);
-        self.probe_feature(project, slug);
+        self.engine.probe_feature(project, slug);
         self.show_success(format!(
             "Stopped taking on the conflicts of \u{201c}{title}\u{201d}"
         ));

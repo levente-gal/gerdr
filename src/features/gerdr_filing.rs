@@ -178,7 +178,7 @@ impl Gerdr {
             run,
             ..
         } = of;
-        self.feature_work(None, move |_| {
+        self.engine.feature_work(None, move |_| {
             let went = file_on_tracker(&origin, &before, &found, &home, linear.as_ref(), run);
             Done::ProposalsFiled { origin, went }
         });

@@ -1036,11 +1036,12 @@ impl Gerdr {
             what: format!("Stopping the sandbox of \u{201c}{title}\u{201d}"),
         };
         let (project, slug) = (project.to_owned(), slug.to_owned());
-        self.feature_work(Some(busy), move |_| Done::SandboxAsked {
-            result: job.go(),
-            project,
-            slug,
-        });
+        self.engine
+            .feature_work(Some(busy), move |_| Done::SandboxAsked {
+                result: job.go(),
+                project,
+                slug,
+            });
     }
 
     /// A stop from here of a sandbox another machine's gerdr writes of ended.
@@ -1135,12 +1136,13 @@ impl Gerdr {
             let removal = self.sandbox_removal(&feature, &run);
             let title = feature.title.clone();
             let name = self.engine.machines.machine_name(id);
-            self.feature_work(None, move |_| Done::SandboxLeftGone {
-                result: removal.remove(),
-                file,
-                title,
-                name,
-            });
+            self.engine
+                .feature_work(None, move |_| Done::SandboxLeftGone {
+                    result: removal.remove(),
+                    file,
+                    title,
+                    name,
+                });
         }
     }
 
@@ -1392,7 +1394,7 @@ impl Gerdr {
         };
         let (project, slug) = (feature.project.clone(), feature.slug.clone());
         let cwd = remote.paths.there(&feature.dir);
-        self.feature_work(None, move |_| {
+        self.engine.feature_work(None, move |_| {
             let stop = AtomicBool::new(false);
             let script = format!("{}/{}", remote.data, sandbox_run::RUN_SCRIPT);
             let mut herdr = Herdr::on_socket(remote.socket.clone());

@@ -346,7 +346,7 @@ impl Gerdr {
                 .collect();
             for root in roots {
                 if self.engine.features.cursor_freed.insert(root.clone()) {
-                    self.feature_work(None, move |_| Done::CursorFreed {
+                    self.engine.feature_work(None, move |_| Done::CursorFreed {
                         result: layout::free_for_cursor(&root),
                         root,
                     });
@@ -356,7 +356,7 @@ impl Gerdr {
                 continue;
             }
             let data = store::dir(None, &project, &slug);
-            self.feature_work(None, move |_| Done::DocsLinked {
+            self.engine.feature_work(None, move |_| Done::DocsLinked {
                 title,
                 result: layout::link_docs(&dir, multi, &data),
             });

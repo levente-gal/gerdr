@@ -1199,7 +1199,7 @@ impl Gerdr {
                         .map(|p| p.workflow.run.clone())
                 })
                 .flatten();
-            self.feature_work(None, move |_| {
+            self.engine.feature_work(None, move |_| {
                 let root = crate::feature::layout::find_project_root(
                     &from, &dirs, &others, &ignore, &bases,
                 );

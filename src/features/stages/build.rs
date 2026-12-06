@@ -356,7 +356,7 @@ impl Gerdr {
             return false;
         };
         // A machine that isn't up says so where the agent starts.
-        let place = match self.placed(feature, Stage::Build) {
+        let place = match self.engine.placed(feature, Stage::Build) {
             Placed::Here => None,
             Placed::There(id) => Some(id),
             Placed::Away(_) => return false,
@@ -524,7 +524,7 @@ impl Gerdr {
         };
         let log = setup::log_path(&store::dir(None, project, slug));
         let (project, slug) = (project.to_owned(), slug.to_owned());
-        self.feature_work(Some(busy), move |tx| {
+        self.engine.feature_work(Some(busy), move |tx| {
             let progress = |what: String| {
                 // It fails only once gerdr quits: nothing is left to show
                 // the progress in.
@@ -935,7 +935,7 @@ impl Gerdr {
                 "\u{201c}{title}\u{201d} is a feature of another project: switch to it to run its checks"
             ));
         }
-        let machine = match self.placed(&feature, Stage::Verify) {
+        let machine = match self.engine.placed(&feature, Stage::Verify) {
             Placed::Here => None,
             Placed::There(id) => Some(id),
             Placed::Away(name) => {
@@ -1003,20 +1003,21 @@ impl Gerdr {
         };
         let data = store::dir(None, project, slug);
         let (project, slug) = (project.to_owned(), slug.to_owned());
-        self.feature_work(Some(busy), move |_| match verify::begin(&feature) {
-            Ok(begun) => Done::ChecksBegun {
-                project,
-                slug,
-                n,
-                begun,
-            },
-            Err(evidence) => Done::Verified {
-                project,
-                slug,
-                n,
-                evidence: write_evidence(&feature, &data, *evidence),
-            },
-        });
+        self.engine
+            .feature_work(Some(busy), move |_| match verify::begin(&feature) {
+                Ok(begun) => Done::ChecksBegun {
+                    project,
+                    slug,
+                    n,
+                    begun,
+                },
+                Err(evidence) => Done::Verified {
+                    project,
+                    slug,
+                    n,
+                    evidence: write_evidence(&feature, &data, *evidence),
+                },
+            });
     }
 
     /// Run `n` of Verify's checks of feature `slug` came back with
@@ -1145,7 +1146,9 @@ impl Gerdr {
         }
         self.show_stage_page(project, slug);
         if let Some(reviewed) = self.engine.review_may_skip(project, slug) {
-            return self.read_review_scope(project, slug, title, reviewed);
+            return self
+                .engine
+                .read_review_scope(project, slug, title, reviewed);
         }
         self.launch_reviewer(project, slug, title);
     }

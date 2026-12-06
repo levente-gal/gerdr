@@ -280,6 +280,28 @@ impl Engine {
         }
     }
 
+    /// What machine `id` is called.
+    pub(crate) fn machine_name(&self, id: &str) -> String {
+        self.machines.machine_name(id)
+    }
+
+    /// Whether this machine is `id`.
+    pub(crate) fn is_this_machine(id: &str) -> bool {
+        crate::Gerdr::is_this_machine(id)
+    }
+
+    /// Whether some work on feature `slug` runs off the thread.
+    pub(crate) fn feature_busy(&self, project: &str, slug: &str) -> bool {
+        self.jobs.feature_busy(project, slug)
+    }
+
+    /// Where the threads send what they came to (set up by the desktop).
+    pub(crate) fn feature_sender(
+        &self,
+    ) -> Option<smithay::reexports::calloop::channel::Sender<crate::features::Done>> {
+        self.jobs.done.clone()
+    }
+
     /// What the latest read of feature `slug`'s code found, if one is back.
     pub(crate) fn feature_reading(
         &self,

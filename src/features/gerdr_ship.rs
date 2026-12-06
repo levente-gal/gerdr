@@ -72,13 +72,14 @@ impl Gerdr {
                 feature.title
             ),
         };
-        self.feature_work(Some(busy), move |_| Done::RemovalLosses {
-            result: layout::removal_losses(&feature, &keys),
-            project,
-            slug,
-            keys,
-            to_context,
-        });
+        self.engine
+            .feature_work(Some(busy), move |_| Done::RemovalLosses {
+                result: layout::removal_losses(&feature, &keys),
+                project,
+                slug,
+                keys,
+                to_context,
+            });
     }
 
     /// Take repositories `keys` out of feature `slug`. One on the feature's
@@ -160,7 +161,7 @@ impl Gerdr {
         };
         let graphs = self.running_feature_graphs(project, slug);
         let (project, slug, keys) = (project.to_owned(), slug.to_owned(), keys.to_vec());
-        self.feature_work(Some(busy), move |_| {
+        self.engine.feature_work(Some(busy), move |_| {
             stop_graphs(graphs);
             Done::ReposRemoved {
                 results: layout::remove_repos(&feature, &keys, force),
@@ -226,7 +227,7 @@ impl Gerdr {
         if !failed.is_empty() {
             self.show_error(format!("Couldn't remove {}", failed.join("; ")));
         }
-        self.probe_feature(project, slug);
+        self.engine.probe_feature(project, slug);
     }
 
     /// Look at what removing feature `slug`'s worktrees loses, off the
@@ -259,7 +260,7 @@ impl Gerdr {
             ),
         };
         let (project, slug) = (project.to_owned(), slug.to_owned());
-        self.feature_work(Some(busy), move |_| Done::Losses {
+        self.engine.feature_work(Some(busy), move |_| Done::Losses {
             losses: layout::losses(&feature),
             project,
             slug,
@@ -306,7 +307,7 @@ impl Gerdr {
         let (project, slug) = (project.to_owned(), slug.to_owned());
         // The code is read again first: a commit since the Ship check
         // would ship what no gate saw.
-        self.feature_work(Some(busy), move |_| {
+        self.engine.feature_work(Some(busy), move |_| {
             let (mut ran, failed) = match still_checked(&feature, patch.as_deref()) {
                 Err(why) => (ship::Ran::default(), Some(why)),
                 Ok(()) if prs.is_empty() => (ship::Ran::default(), None),
@@ -343,7 +344,7 @@ impl Gerdr {
         self.feature_cursor_to_current_of(project, slug);
         self.after_ship(project, slug);
         self.show_shipped(project, slug, text);
-        self.probe_feature(project, slug);
+        self.engine.probe_feature(project, slug);
     }
 
     /// Squash feature `slug` (`squash`, its Squash steps) off the event
@@ -376,13 +377,14 @@ impl Gerdr {
         };
         let (project, slug) = (project.to_owned(), slug.to_owned());
         let (squash, message) = (squash.to_vec(), message.to_owned());
-        self.feature_work(Some(busy), move |_| Done::Squashed {
-            done: ship::squash(&feature, &trees, &message),
-            project,
-            slug,
-            squash,
-            message,
-        });
+        self.engine
+            .feature_work(Some(busy), move |_| Done::Squashed {
+                done: ship::squash(&feature, &trees, &message),
+                project,
+                slug,
+                squash,
+                message,
+            });
     }
 
     /// The squash of feature `slug` (`squash`, its Squash steps) ran: all
@@ -412,7 +414,7 @@ impl Gerdr {
             tracing::warn!("shipping feature {project}/{slug}: {text}");
             self.ship_failed(project, slug, text);
         }
-        self.probe_feature(project, slug);
+        self.engine.probe_feature(project, slug);
     }
 
     pub(crate) fn last_probe(&self, project: &str, slug: &str) -> Option<&Probe> {
@@ -453,7 +455,7 @@ impl Gerdr {
                 self.show_notice(format!(
                     "Checking \u{201c}{title}\u{201d}: Ship asks once that is done"
                 ));
-                self.probe_feature(project, slug);
+                self.engine.probe_feature(project, slug);
             }
             // Held up only by a base to pull: that is offered.
             ShipAsk::Blocked(why) => match pull_first_of(&feature, probe) {
@@ -552,7 +554,7 @@ impl Gerdr {
                 self.show_shipped(project, slug, text);
             }
         }
-        self.probe_feature(project, slug);
+        self.engine.probe_feature(project, slug);
     }
 
     /// Feature `slug` is shipped or finished, whichever way: what it runs
@@ -618,7 +620,7 @@ impl Gerdr {
         let title = self.engine.projects.names(feature).home;
         let message = format!("Project memory from feature {}", feature.title);
         let (project, slug) = (project.to_owned(), slug.to_owned());
-        self.feature_work(None, move |_| Done::MemoryKept {
+        self.engine.feature_work(None, move |_| Done::MemoryKept {
             result: feature::memory::apply(&root, &data, &title, &repos, &message),
             project,
             slug,
@@ -665,11 +667,12 @@ impl Gerdr {
             ),
         };
         let (project, slug) = (project.to_owned(), slug.to_owned());
-        self.feature_work(Some(busy), move |_| Done::ShippedLosses {
-            losses: layout::losses(&feature),
-            project,
-            slug,
-        });
+        self.engine
+            .feature_work(Some(busy), move |_| Done::ShippedLosses {
+                losses: layout::losses(&feature),
+                project,
+                slug,
+            });
     }
 
     /// Finish feature `slug` with nothing shipped, once asked: Ship is done,
@@ -828,7 +831,7 @@ impl Gerdr {
         let (p, s) = (project.clone(), slug.clone());
         self.close_feature_workspace_then(&p, &s, move |gerdr| {
             let graphs = gerdr.running_feature_graphs(&project, &slug);
-            gerdr.feature_work(Some(busy), move |_| {
+            gerdr.engine.feature_work(Some(busy), move |_| {
                 stop_graphs(graphs);
                 if let Some(removal) = &removal {
                     removal.go();

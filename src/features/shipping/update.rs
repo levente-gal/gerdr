@@ -112,13 +112,14 @@ impl Gerdr {
             what: format!("Updating \u{201c}{}\u{201d} from its base", feature.title),
         };
         let (project, slug) = (project.to_owned(), slug.to_owned());
-        self.feature_work(Some(busy), move |_| Done::BaseUpdated {
-            results: (repos.iter())
-                .map(|repo| ship::update_from_base(&feature, repo, way, feature::now()))
-                .collect(),
-            project,
-            slug,
-        });
+        self.engine
+            .feature_work(Some(busy), move |_| Done::BaseUpdated {
+                results: (repos.iter())
+                    .map(|repo| ship::update_from_base(&feature, repo, way, feature::now()))
+                    .collect(),
+                project,
+                slug,
+            });
     }
 
     /// Move repository `repo`'s base on to origin's off the thread, only
@@ -145,12 +146,13 @@ impl Gerdr {
             what: format!("Pulling {} of {repo}", found.base),
         };
         let (project, slug, repo) = (project.to_owned(), slug.to_owned(), repo.to_owned());
-        self.feature_work(Some(busy), move |_| Done::BasePulled {
-            result: ship::pull_base(&found),
-            project,
-            slug,
-            repo,
-        });
+        self.engine
+            .feature_work(Some(busy), move |_| Done::BasePulled {
+                result: ship::pull_base(&found),
+                project,
+                slug,
+                repo,
+            });
     }
 
     /// Repository `repo`'s base of feature `slug` moved on to origin's, or
@@ -178,7 +180,7 @@ impl Gerdr {
                 self.show_error(format!("Couldn't pull {base} of {repo}: {why}"));
             }
         }
-        self.probe_feature(project, slug);
+        self.engine.probe_feature(project, slug);
     }
 
     /// Feature `slug`'s branch took the bases of its repositories in, or
@@ -233,6 +235,6 @@ impl Gerdr {
         if !self.engine.jobs.build.verifying.contains(&key) {
             self.recheck(project, slug);
         }
-        self.probe_feature(project, slug);
+        self.engine.probe_feature(project, slug);
     }
 }

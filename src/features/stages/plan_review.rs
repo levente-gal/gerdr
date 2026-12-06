@@ -245,26 +245,6 @@ fn all_decided_text(review: &PlanReview) -> String {
 }
 
 impl Gerdr {
-    /// A plan review's agent is starting: remember what the code is now, so
-    /// that what it changes shows. Its prompt isn't sent yet, so nothing it
-    /// does can be taken for the code it started from.
-    pub(crate) fn plan_review_starts(&mut self, project: &str, slug: &str) {
-        let Some(feature) = self.feature_mut(project, slug) else {
-            return;
-        };
-        let review = feature.plan_review.get_or_insert_with(PlanReview::default);
-        if review.writing || review.baseline.is_some() {
-            return;
-        }
-        let feature = feature.clone();
-        let (project, slug) = (project.to_owned(), slug.to_owned());
-        self.feature_work(None, move |_| Done::PlanReviewBaseline {
-            result: patch::read(&feature).map(|r| r.patch),
-            project,
-            slug,
-        });
-    }
-
     /// Take what run `n` of feature `slug`'s Plan review left, its file at
     /// `stamp`, once its agent left the code as it was (`judge`): its
     /// suggestions are read in, or its final plan goes up for review.
@@ -1175,6 +1155,28 @@ impl crate::flow::engine::Engine {
         if let Some(pane) = parked.filter(|p| self.pane_there(p)) {
             self.close_herdr_pane(&pane);
         }
+    }
+}
+
+impl crate::flow::engine::Engine {
+    /// A plan review's agent is starting: remember what the code is now, so
+    /// that what it changes shows. Its prompt isn't sent yet, so nothing it
+    /// does can be taken for the code it started from.
+    pub(crate) fn plan_review_starts(&mut self, project: &str, slug: &str) {
+        let Some(feature) = self.feature_mut(project, slug) else {
+            return;
+        };
+        let review = feature.plan_review.get_or_insert_with(PlanReview::default);
+        if review.writing || review.baseline.is_some() {
+            return;
+        }
+        let feature = feature.clone();
+        let (project, slug) = (project.to_owned(), slug.to_owned());
+        self.feature_work(None, move |_| Done::PlanReviewBaseline {
+            result: patch::read(&feature).map(|r| r.patch),
+            project,
+            slug,
+        });
     }
 }
 

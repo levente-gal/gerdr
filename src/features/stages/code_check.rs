@@ -253,7 +253,7 @@ impl Gerdr {
         };
         let (project, slug) = (project.to_owned(), slug.to_owned());
         let there = self.machine_dirt(&project, &slug);
-        self.feature_work(None, move |_| Done::Checked {
+        self.engine.feature_work(None, move |_| Done::Checked {
             result: reader.read(&feature, n).map(|mut read| {
                 crate::machines::work::with_dirt(&feature, read.reading_mut(), &there);
                 read

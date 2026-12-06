@@ -219,30 +219,6 @@ pub(super) fn judge(read: &CodeRead) -> Result<(), Refusal> {
 }
 
 impl Gerdr {
-    /// Read off the thread what changed in feature `slug` (`title`) since
-    /// its last review, the HEADs `reviewed`, then review it or not
-    /// (`review_scope`).
-    pub(crate) fn read_review_scope(
-        &mut self,
-        project: &str,
-        slug: &str,
-        title: &str,
-        reviewed: BTreeMap<String, String>,
-    ) {
-        let Some(feature) = self.feature(project, slug).cloned() else {
-            return;
-        };
-        let n = feature.runs.get(&Stage::AiReview).map(|r| r.n);
-        let (project, slug, title) = (project.to_owned(), slug.to_owned(), title.to_owned());
-        self.feature_work(None, move |_| Done::ReviewScope {
-            result: review_import::since_review(&feature, &reviewed),
-            project,
-            slug,
-            title,
-            n,
-        });
-    }
-
     /// What changed in feature `slug` since its last review was read: only
     /// its base (on a pull request too) or only tests (not on one, as the
     /// author's tests are theirs to review), and AI review passes on that
@@ -464,43 +440,8 @@ impl Gerdr {
             Decision::Dismiss(_) => "dismissed",
             Decision::Reopen => "reopened",
         };
-        self.after_decision(project, slug, format!("Finding {id} {word}"), undo);
-    }
-
-    /// What comes of a change to feature `slug`'s findings, said in `done`,
-    /// with `undo` on its toast: nothing left, and AI review is done; nothing
-    /// left to decide, and the fixes are offered. An offer has its own button,
-    /// so only the toast that says `done` can undo.
-    fn after_decision(
-        &mut self,
-        project: &str,
-        slug: &str,
-        done: String,
-        undo: Option<MenuAction>,
-    ) {
-        let Some(review) = self.feature(project, slug).and_then(|f| f.review.as_ref()) else {
-            return;
-        };
-        let open = review.open();
-        let fix = review.count(FindingState::Fix);
-        let undecided = review.count(FindingState::Open);
-        let said = |this: &mut Self, done: String, undo: Option<MenuAction>| {
-            let button = undo.map(|undo| ("Undo".to_owned(), undo));
-            this.toast_with(done, Level::Success, button);
-        };
-        if open == 0 {
-            said(self, done, undo);
-            return self.read_and_tick(project, slug, Stage::AiReview);
-        }
-        // On someone else's pull request they wait for the review instead.
-        if undecided == 0 && fix > 0 && undo.is_none() && !review.posts {
-            return self.engine.offer_fixes(
-                project,
-                slug,
-                format!("All findings decided: {} to fix", plural(fix, "finding")),
-            );
-        }
-        said(self, done, undo);
+        self.engine
+            .after_decision(project, slug, format!("Finding {id} {word}"), undo);
     }
 
     /// Mark every undecided finding of feature `slug`'s AI review to fix.
@@ -526,7 +467,7 @@ impl Gerdr {
                 .is_some_and(Feature::posts_review);
             if posts {
                 let text = format!("{} marked to comment on GitHub", plural(marked, "finding"));
-                return self.after_decision(project, slug, text, None);
+                return self.engine.after_decision(project, slug, text, None);
             }
             let text = format!("{} marked to fix", plural(marked, "finding"));
             self.engine.offer_fixes(project, slug, text);
@@ -631,7 +572,8 @@ impl Gerdr {
             at,
             finding: Box::new(finding),
         };
-        self.after_decision(project, slug, format!("Comment {id} deleted"), Some(undo));
+        self.engine
+            .after_decision(project, slug, format!("Comment {id} deleted"), Some(undo));
     }
 
     /// Undo `delete_own_finding`. Past AI review `change_review` refuses, and
@@ -691,7 +633,7 @@ impl Gerdr {
         };
         self.notes_are(project, slug, own);
         self.reselect_review_card(selected);
-        self.probe_feature(project, slug);
+        self.engine.probe_feature(project, slug);
         Some(done)
     }
 
@@ -970,7 +912,7 @@ impl Gerdr {
             }
             // Their cards go with them, with no wait for the probe.
             self.notes_are(project, slug, Vec::new());
-            self.probe_feature(project, slug);
+            self.engine.probe_feature(project, slug);
         }
         let Some(f) = self.feature_mut(project, slug) else {
             return;
@@ -1165,6 +1107,68 @@ impl crate::flow::engine::Engine {
                 None
             }
         }
+    }
+}
+
+impl crate::flow::engine::Engine {
+    /// Read off the thread what changed in feature `slug` (`title`) since
+    /// its last review, the HEADs `reviewed`, then review it or not
+    /// (`review_scope`).
+    pub(crate) fn read_review_scope(
+        &mut self,
+        project: &str,
+        slug: &str,
+        title: &str,
+        reviewed: BTreeMap<String, String>,
+    ) {
+        let Some(feature) = self.feature(project, slug).cloned() else {
+            return;
+        };
+        let n = feature.runs.get(&Stage::AiReview).map(|r| r.n);
+        let (project, slug, title) = (project.to_owned(), slug.to_owned(), title.to_owned());
+        self.feature_work(None, move |_| Done::ReviewScope {
+            result: review_import::since_review(&feature, &reviewed),
+            project,
+            slug,
+            title,
+            n,
+        });
+    }
+
+    /// What comes of a change to feature `slug`'s findings, said in `done`,
+    /// with `undo` on its toast: nothing left, and AI review is done; nothing
+    /// left to decide, and the fixes are offered. An offer has its own button,
+    /// so only the toast that says `done` can undo.
+    fn after_decision(
+        &mut self,
+        project: &str,
+        slug: &str,
+        done: String,
+        undo: Option<MenuAction>,
+    ) {
+        let Some(review) = self.feature(project, slug).and_then(|f| f.review.as_ref()) else {
+            return;
+        };
+        let open = review.open();
+        let fix = review.count(FindingState::Fix);
+        let undecided = review.count(FindingState::Open);
+        let said = |this: &mut Self, done: String, undo: Option<MenuAction>| {
+            let button = undo.map(|undo| ("Undo".to_owned(), undo));
+            this.toast_with(done, Level::Success, button);
+        };
+        if open == 0 {
+            said(self, done, undo);
+            return self.read_and_tick(project, slug, Stage::AiReview);
+        }
+        // On someone else's pull request they wait for the review instead.
+        if undecided == 0 && fix > 0 && undo.is_none() && !review.posts {
+            return self.offer_fixes(
+                project,
+                slug,
+                format!("All findings decided: {} to fix", plural(fix, "finding")),
+            );
+        }
+        said(self, done, undo);
     }
 }
 

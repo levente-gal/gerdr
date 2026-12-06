@@ -1554,7 +1554,7 @@ impl Gerdr {
                 }
                 (self.engine.features.code_here).insert((project.clone(), slug.clone()), state);
                 if here {
-                    self.probe_feature(&project, &slug);
+                    self.engine.probe_feature(&project, &slug);
                 }
             }
             WorkEvent::ViewTrouble(why) => {
@@ -1871,42 +1871,6 @@ impl Gerdr {
         )
     }
 
-    /// Where `stage`'s next agent of `feature` is to run, by its pick or else
-    /// the project's file.
-    pub(crate) fn placed(&self, feature: &Feature, stage: Stage) -> Placed {
-        if self.goes_to_least_busy(feature, stage) {
-            return self.least_busy(feature);
-        }
-        if let Some(id) = feature.stage_machines.get(&stage) {
-            // A feature another machine writes says "here" for that machine,
-            // and may name this one by its id.
-            let id = match (id.as_str(), feature.writer.as_deref()) {
-                (HERE, Some(writer)) => writer,
-                (HERE, None) => return Placed::Here,
-                (id, _) => id,
-            };
-            if Self::is_this_machine(id) {
-                return Placed::Here;
-            }
-            return match self.engine.machines.work_of(id) {
-                Some(_) => Placed::There(id.to_owned()),
-                None => Placed::Away(self.engine.machines.machine_name(id)),
-            };
-        }
-        let project = self.engine.projects.project(&feature.project);
-        let Some(name) = project.and_then(|p| p.workflow.machines.get(&stage)) else {
-            return Placed::Here;
-        };
-        let up = (self.engine.machines.links.get(name)).and_then(|link| match &link.state {
-            LinkState::Up(info) => Some(info.site.id.clone()),
-            _ => None,
-        });
-        match up {
-            Some(id) if self.engine.machines.work_of(&id).is_some() => Placed::There(id),
-            _ => Placed::Away(name.clone()),
-        }
-    }
-
     /// What the button placing `stage`'s next agent says: none with no
     /// machine to place it on.
     pub(crate) fn place_label(&self, feature: &Feature, stage: Stage) -> Option<String> {
@@ -1925,10 +1889,10 @@ impl Gerdr {
         if self.engine.machines.saved.is_empty() && !picked {
             return None;
         }
-        if self.goes_to_least_busy(feature, stage) {
+        if self.engine.goes_to_least_busy(feature, stage) {
             return Some("Runs on the least busy".to_owned());
         }
-        Some(match self.placed(feature, stage) {
+        Some(match self.engine.placed(feature, stage) {
             Placed::Here => "Runs here".to_owned(),
             Placed::There(id) => format!("Runs on {}", self.engine.machines.machine_name(&id)),
             Placed::Away(name) => format!("Runs on {name}: away"),
@@ -1966,8 +1930,8 @@ impl Gerdr {
             .filter_map(|link| link.work.as_ref())
             .map(|work| (self.engine.machines.machine_name(&work.id), work.id.clone()))
             .collect();
-        let now = match self.placed(feature, stage) {
-            _ if self.goes_to_least_busy(feature, stage) => LEAST_BUSY.to_owned(),
+        let now = match self.engine.placed(feature, stage) {
+            _ if self.engine.goes_to_least_busy(feature, stage) => LEAST_BUSY.to_owned(),
             Placed::Here => HERE.to_owned(),
             Placed::There(id) => id,
             Placed::Away(_) => String::new(),
@@ -2116,6 +2080,44 @@ fn next_place(mut machines: Vec<(String, String)>, now: &str) -> Option<String> 
     }
     let at = order.iter().position(|id| id == now);
     Some(order[at.map_or(0, |i| (i + 1) % order.len())].clone())
+}
+
+impl crate::flow::engine::Engine {
+    /// Where `stage`'s next agent of `feature` is to run, by its pick or else
+    /// the project's file.
+    pub(crate) fn placed(&self, feature: &Feature, stage: Stage) -> Placed {
+        if self.goes_to_least_busy(feature, stage) {
+            return self.least_busy(feature);
+        }
+        if let Some(id) = feature.stage_machines.get(&stage) {
+            // A feature another machine writes says "here" for that machine,
+            // and may name this one by its id.
+            let id = match (id.as_str(), feature.writer.as_deref()) {
+                (HERE, Some(writer)) => writer,
+                (HERE, None) => return Placed::Here,
+                (id, _) => id,
+            };
+            if Self::is_this_machine(id) {
+                return Placed::Here;
+            }
+            return match self.machines.work_of(id) {
+                Some(_) => Placed::There(id.to_owned()),
+                None => Placed::Away(self.machines.machine_name(id)),
+            };
+        }
+        let project = self.projects.project(&feature.project);
+        let Some(name) = project.and_then(|p| p.workflow.machines.get(&stage)) else {
+            return Placed::Here;
+        };
+        let up = (self.machines.links.get(name)).and_then(|link| match &link.state {
+            LinkState::Up(info) => Some(info.site.id.clone()),
+            _ => None,
+        });
+        match up {
+            Some(id) if self.machines.work_of(&id).is_some() => Placed::There(id),
+            _ => Placed::Away(name.clone()),
+        }
+    }
 }
 
 #[cfg(test)]

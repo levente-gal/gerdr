@@ -91,7 +91,7 @@ impl Gerdr {
         if let Some(tail) = self.engine.jobs.tail.as_mut() {
             tail.reading = true;
         }
-        self.feature_work(None, move |_| Done::Tail {
+        self.engine.feature_work(None, move |_| Done::Tail {
             lines: feature::page::read_tail(socket, &bare),
             pane,
         });
@@ -128,7 +128,7 @@ impl Gerdr {
             }
             tail.pane = pane.clone();
             tail.reading = true;
-            self.feature_work(None, move |_| Done::CheckTail {
+            self.engine.feature_work(None, move |_| Done::CheckTail {
                 lines: feature::page::read_check_tail(socket, &there, began),
                 pane,
             });
@@ -164,108 +164,9 @@ impl Gerdr {
                 .and_then(|p| p.at)
                 .is_some_and(|at| now.duration_since(at) + slack < every);
             if !fresh && !probed.is_some_and(|p| p.running) {
-                self.probe_feature(&project, &slug);
+                self.engine.probe_feature(&project, &slug);
             }
         }
-    }
-
-    /// Probe open feature `slug` of `project` off the thread (see
-    /// `ship::probe`); one running already goes again once it is back.
-    pub(crate) fn probe_feature(&mut self, project: &str, slug: &str) {
-        let Some(feature) = self.feature(project, slug).cloned() else {
-            return;
-        };
-        // The brief may have changed: its criteria are read again. A finished
-        // feature's page shows them too.
-        self.load_criteria(project, slug);
-        if feature.status != Status::Open && !feature.ships_more() {
-            self.probe_finished(project, slug, &feature);
-            return;
-        }
-        if self.feature_sender().is_none() {
-            return;
-        }
-        let modes = self.engine.projects.workflows(&feature, |w| w.ship);
-        let probed = self
-            .engine
-            .features
-            .probes
-            .entry((project.to_owned(), slug.to_owned()))
-            .or_default();
-        if probed.running {
-            probed.again = true;
-            return;
-        }
-        probed.running = true;
-        let now = Instant::now();
-        probed.at = Some(now);
-        // Its pull requests, and the CI of bases it pushed lately, once a
-        // while: gh asks GitHub.
-        let secs = feature::now();
-        let has_prs =
-            feature.ships() && (feature.ship_log().iter()).any(|d| d.step == ShipStep::OpenPr);
-        let pushed_base = !ship::base_pushes(&feature, secs).is_empty();
-        let due = (has_prs || pushed_base)
-            && probed
-                .prs_at
-                .is_none_or(|at| now.duration_since(at) >= PRS_EVERY);
-        if due {
-            probed.prs_at = Some(now);
-        }
-        let (read_prs, read_base_ci) = (due && has_prs, due && pushed_base);
-        let fetch = fetches_bases(&feature)
-            && probed
-                .fetch_at
-                .is_none_or(|at| now.duration_since(at) >= FETCH_EVERY);
-        if fetch {
-            probed.fetch_at = Some(now);
-        }
-        let data = store::dir(None, project, slug);
-        // The page of the stage it is at tells the skills its stages still
-        // to run lack, here. Another machine is asked once since start: the
-        // prompts of its stages name the skills it has.
-        let at_stage = feature.current().is_some();
-        let known = &self.engine.features.skills_there;
-        let unknown = |ask: &feature::skills::Ask| match &ask.on {
-            feature::skills::On::There(remote) => !known.contains_key(&remote.id),
-            _ => false,
-        };
-        let skill_asks = match feature.writer {
-            Some(_) => Vec::new(),
-            None => (self.skill_asks(&feature).into_iter())
-                .filter(|ask| at_stage || unknown(ask))
-                .collect(),
-        };
-        let (project, slug) = (project.to_owned(), slug.to_owned());
-        let source = self.settings.skills.source.clone();
-        self.feature_work(None, move |_| {
-            let here = crate::projects::data_dir();
-            let skills = feature::skills::check(&here, &source, &skill_asks);
-            Done::Probed {
-                probe: Box::new(match feature.writer {
-                    Some(_) => Probe {
-                        docs: feature::page::read_docs(&data).with_comment_fixes(&data, &feature),
-                        ..ship::probe_seen(&feature)
-                    },
-                    None => Probe {
-                        docs: feature::page::read_docs(&data).with_comment_fixes(&data, &feature),
-                        models: feature::agents::read_models(&feature),
-                        contexts: crate::ai_work::context::read_contexts(&feature, &data),
-                        prs: read_prs.then(|| ship::read_prs(&feature, "gh")),
-                        base_ci: read_base_ci.then(|| ship::read_base_ci(&feature, secs)),
-                        bases: match feature.ships() || fetch {
-                            true => ship::read_bases(&feature, fetch),
-                            false => BTreeMap::new(),
-                        },
-                        resolution: ship::read_resolution(&feature, &data),
-                        skills,
-                        ..ship::probe(&feature, &modes)
-                    },
-                }),
-                project,
-                slug,
-            }
-        });
     }
 
     /// Install the skills feature `slug`'s stages name that gerdr's folder
@@ -342,7 +243,7 @@ impl Gerdr {
         if let Some(probed) = self.engine.features.probes.get_mut(&key) {
             probed.prs_at = None;
         }
-        self.probe_feature(project, slug);
+        self.engine.probe_feature(project, slug);
     }
 
     /// Read Ship's check of feature `slug` of `project` again now, as its
@@ -357,44 +258,8 @@ impl Gerdr {
         let Some(title) = self.feature(project, slug).map(|f| f.title.clone()) else {
             return;
         };
-        self.probe_feature(project, slug);
+        self.engine.probe_feature(project, slug);
         self.show_notice(format!("Checking \u{201c}{title}\u{201d} again"));
-    }
-
-    /// Read finished `feature` (`slug` of `project`) for its tab: its
-    /// stage files and line counts only (`ship::probe_finished`). Its code
-    /// isn't watched any more, nor its hooks made sure of.
-    fn probe_finished(&mut self, project: &str, slug: &str, feature: &Feature) {
-        if self.feature_sender().is_none() {
-            return;
-        }
-        let probed = self
-            .engine
-            .features
-            .probes
-            .entry((project.to_owned(), slug.to_owned()))
-            .or_default();
-        if probed.running {
-            return;
-        }
-        probed.running = true;
-        probed.at = Some(Instant::now());
-        let data = store::dir(None, project, slug);
-        let (project, slug, feature) = (project.to_owned(), slug.to_owned(), feature.clone());
-        self.feature_work(None, move |_| Done::Probed {
-            probe: Box::new(Probe {
-                docs: feature::page::read_docs(&data).with_comment_fixes(&data, &feature),
-                models: feature::agents::read_models(&feature),
-                // Its last agents may have closed as it finished.
-                contexts: match feature.writer {
-                    Some(_) => BTreeMap::new(),
-                    None => crate::ai_work::context::read_contexts(&feature, &data),
-                },
-                ..ship::probe_finished(&feature)
-            }),
-            project,
-            slug,
-        });
     }
 
     /// A probe of feature `slug` of `project` is back: its code changed
@@ -464,7 +329,7 @@ impl Gerdr {
                         self.write_ship_summary(project, slug, false);
                     }
                 }
-                ProbeEffect::ProbeAgain => self.probe_feature(project, slug),
+                ProbeEffect::ProbeAgain => self.engine.probe_feature(project, slug),
                 ProbeEffect::AskShip => self.ask_ship_checked(project, slug, true),
                 ProbeEffect::ShipsMore { merged, patch, ask } => {
                     if !(self.feature(project, slug)).is_some_and(Feature::ships_more) {
@@ -549,14 +414,16 @@ impl Gerdr {
                 what: format!("Pushing what \u{201c}{title}\u{201d} merged"),
             };
             let (project, slug) = (project.to_owned(), slug.to_owned());
-            return self.feature_work(Some(busy), move |_| Done::BasesPushed {
-                results: (bases.iter())
-                    .map(|repo| (repo.key(), repo.base.clone(), ship::push_base(repo)))
-                    .collect(),
-                finishing,
-                project,
-                slug,
-            });
+            return self
+                .engine
+                .feature_work(Some(busy), move |_| Done::BasesPushed {
+                    results: (bases.iter())
+                        .map(|repo| (repo.key(), repo.base.clone(), ship::push_base(repo)))
+                        .collect(),
+                    finishing,
+                    project,
+                    slug,
+                });
         }
         if finishing {
             self.after_ship(project, slug);
@@ -617,34 +484,6 @@ impl Gerdr {
         }
         let text = format!("Pushed {} for \u{201c}{title}\u{201d}", went.join(", "));
         self.show_shipped(project, slug, text);
-    }
-
-    /// Mark bound stage `stage` of feature `slug` done once its code is
-    /// read off the thread (see `feature_read`).
-    pub(crate) fn read_and_tick(&mut self, project: &str, slug: &str, stage: Stage) {
-        let Some(feature) = self.feature(project, slug).cloned() else {
-            return;
-        };
-        if self.feature_busy(project, slug) {
-            return self.show_warning(format!(
-                "\u{201c}{}\u{201d} is busy; try again once it is done",
-                feature.title
-            ));
-        }
-        let busy = Busy {
-            project: project.to_owned(),
-            slug: slug.to_owned(),
-            job: Job::Read,
-            repo: None,
-            what: format!("Checking \u{201c}{}\u{201d}", feature.title),
-        };
-        let (project, slug) = (project.to_owned(), slug.to_owned());
-        self.feature_work(Some(busy), move |_| Done::Read {
-            result: patch::read(&feature),
-            project,
-            slug,
-            stage,
-        });
     }
 
     /// The code of feature `slug` is read to mark `stage` done: done on
@@ -741,7 +580,7 @@ impl Gerdr {
             }
             _ => self.tick_feature(project, slug, Some(&reading.patch), "you"),
         }
-        self.probe_feature(project, slug);
+        self.engine.probe_feature(project, slug);
     }
 
     /// Mark the current stage of feature `slug` done by `by` ("you",
@@ -828,5 +667,168 @@ impl crate::flow::engine::Engine {
 
     pub fn feature_tasks(&self) -> Vec<Task> {
         self.features.feature_tasks(&self.jobs, &self.projects)
+    }
+}
+
+impl crate::flow::engine::Engine {
+    /// Probe open feature `slug` of `project` off the thread (see
+    /// `ship::probe`); one running already goes again once it is back.
+    pub(crate) fn probe_feature(&mut self, project: &str, slug: &str) {
+        let Some(feature) = self.feature(project, slug).cloned() else {
+            return;
+        };
+        // The brief may have changed: its criteria are read again. A finished
+        // feature's page shows them too.
+        self.load_criteria(project, slug);
+        if feature.status != Status::Open && !feature.ships_more() {
+            self.probe_finished(project, slug, &feature);
+            return;
+        }
+        if self.feature_sender().is_none() {
+            return;
+        }
+        let modes = self.projects.workflows(&feature, |w| w.ship);
+        let probed = self
+            .features
+            .probes
+            .entry((project.to_owned(), slug.to_owned()))
+            .or_default();
+        if probed.running {
+            probed.again = true;
+            return;
+        }
+        probed.running = true;
+        let now = Instant::now();
+        probed.at = Some(now);
+        // Its pull requests, and the CI of bases it pushed lately, once a
+        // while: gh asks GitHub.
+        let secs = feature::now();
+        let has_prs =
+            feature.ships() && (feature.ship_log().iter()).any(|d| d.step == ShipStep::OpenPr);
+        let pushed_base = !ship::base_pushes(&feature, secs).is_empty();
+        let due = (has_prs || pushed_base)
+            && probed
+                .prs_at
+                .is_none_or(|at| now.duration_since(at) >= PRS_EVERY);
+        if due {
+            probed.prs_at = Some(now);
+        }
+        let (read_prs, read_base_ci) = (due && has_prs, due && pushed_base);
+        let fetch = fetches_bases(&feature)
+            && probed
+                .fetch_at
+                .is_none_or(|at| now.duration_since(at) >= FETCH_EVERY);
+        if fetch {
+            probed.fetch_at = Some(now);
+        }
+        let data = store::dir(None, project, slug);
+        // The page of the stage it is at tells the skills its stages still
+        // to run lack, here. Another machine is asked once since start: the
+        // prompts of its stages name the skills it has.
+        let at_stage = feature.current().is_some();
+        let known = &self.features.skills_there;
+        let unknown = |ask: &feature::skills::Ask| match &ask.on {
+            feature::skills::On::There(remote) => !known.contains_key(&remote.id),
+            _ => false,
+        };
+        let skill_asks = match feature.writer {
+            Some(_) => Vec::new(),
+            None => (self.skill_asks(&feature).into_iter())
+                .filter(|ask| at_stage || unknown(ask))
+                .collect(),
+        };
+        let (project, slug) = (project.to_owned(), slug.to_owned());
+        let source = self.skills.source.clone();
+        self.feature_work(None, move |_| {
+            let here = crate::projects::data_dir();
+            let skills = feature::skills::check(&here, &source, &skill_asks);
+            Done::Probed {
+                probe: Box::new(match feature.writer {
+                    Some(_) => Probe {
+                        docs: feature::page::read_docs(&data).with_comment_fixes(&data, &feature),
+                        ..ship::probe_seen(&feature)
+                    },
+                    None => Probe {
+                        docs: feature::page::read_docs(&data).with_comment_fixes(&data, &feature),
+                        models: feature::agents::read_models(&feature),
+                        contexts: crate::ai_work::context::read_contexts(&feature, &data),
+                        prs: read_prs.then(|| ship::read_prs(&feature, "gh")),
+                        base_ci: read_base_ci.then(|| ship::read_base_ci(&feature, secs)),
+                        bases: match feature.ships() || fetch {
+                            true => ship::read_bases(&feature, fetch),
+                            false => BTreeMap::new(),
+                        },
+                        resolution: ship::read_resolution(&feature, &data),
+                        skills,
+                        ..ship::probe(&feature, &modes)
+                    },
+                }),
+                project,
+                slug,
+            }
+        });
+    }
+
+    /// Read finished `feature` (`slug` of `project`) for its tab: its
+    /// stage files and line counts only (`ship::probe_finished`). Its code
+    /// isn't watched any more, nor its hooks made sure of.
+    fn probe_finished(&mut self, project: &str, slug: &str, feature: &Feature) {
+        if self.feature_sender().is_none() {
+            return;
+        }
+        let probed = self
+            .features
+            .probes
+            .entry((project.to_owned(), slug.to_owned()))
+            .or_default();
+        if probed.running {
+            return;
+        }
+        probed.running = true;
+        probed.at = Some(Instant::now());
+        let data = store::dir(None, project, slug);
+        let (project, slug, feature) = (project.to_owned(), slug.to_owned(), feature.clone());
+        self.feature_work(None, move |_| Done::Probed {
+            probe: Box::new(Probe {
+                docs: feature::page::read_docs(&data).with_comment_fixes(&data, &feature),
+                models: feature::agents::read_models(&feature),
+                // Its last agents may have closed as it finished.
+                contexts: match feature.writer {
+                    Some(_) => BTreeMap::new(),
+                    None => crate::ai_work::context::read_contexts(&feature, &data),
+                },
+                ..ship::probe_finished(&feature)
+            }),
+            project,
+            slug,
+        });
+    }
+
+    /// Mark bound stage `stage` of feature `slug` done once its code is
+    /// read off the thread (see `feature_read`).
+    pub(crate) fn read_and_tick(&mut self, project: &str, slug: &str, stage: Stage) {
+        let Some(feature) = self.feature(project, slug).cloned() else {
+            return;
+        };
+        if self.feature_busy(project, slug) {
+            return self.show_warning(format!(
+                "\u{201c}{}\u{201d} is busy; try again once it is done",
+                feature.title
+            ));
+        }
+        let busy = Busy {
+            project: project.to_owned(),
+            slug: slug.to_owned(),
+            job: Job::Read,
+            repo: None,
+            what: format!("Checking \u{201c}{}\u{201d}", feature.title),
+        };
+        let (project, slug) = (project.to_owned(), slug.to_owned());
+        self.feature_work(Some(busy), move |_| Done::Read {
+            result: patch::read(&feature),
+            project,
+            slug,
+            stage,
+        });
     }
 }
