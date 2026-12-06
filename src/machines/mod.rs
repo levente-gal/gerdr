@@ -1508,11 +1508,11 @@ impl Machines {
 
 impl Gerdr {
     pub fn machines_up(&self) -> usize {
-        self.machines.machines_up()
+        self.engine.machines.machines_up()
     }
 
     pub fn machine_tasks(&self) -> Vec<Task> {
-        self.machines.machine_tasks()
+        self.engine.machines.machine_tasks()
     }
 
     /// Connect the machines saved, and clear what gerdrs before this one
@@ -1532,10 +1532,10 @@ impl Gerdr {
     /// The settings say these machines: start what is new or changed, and
     /// stop what is gone. A machine disconnected stays so while unchanged.
     pub fn set_saved_machines(&mut self, saved: BTreeMap<String, crate::config::Addresses>) {
-        let old = std::mem::replace(&mut self.machines.saved, saved.clone());
+        let old = std::mem::replace(&mut self.engine.machines.saved, saved.clone());
         for (name, target) in &old {
             if saved.get(name) != Some(target)
-                && let Some(link) = self.machines.links.remove(name)
+                && let Some(link) = self.engine.machines.links.remove(name)
             {
                 link.stop();
             }
@@ -1553,7 +1553,7 @@ impl Gerdr {
             }
         }
         for (name, target) in saved {
-            if old.get(&name) != Some(&target) && !self.machines.links.contains_key(&name) {
+            if old.get(&name) != Some(&target) && !self.engine.machines.links.contains_key(&name) {
                 self.start_link(name, target, true);
             }
         }
@@ -1597,7 +1597,10 @@ impl Gerdr {
         let order = try_order(&addresses.0, last);
         let target = order.first().cloned().unwrap_or_default();
         // Before this link takes the old one's place: what it was up as.
-        let known = self.machines.machine_ids(&self.engine.projects, &name);
+        let known = self
+            .engine
+            .machines
+            .machine_ids(&self.engine.projects, &name);
         let Some(tx) = self.machines_sender() else {
             self.show_error(format!("gerdr couldn't start connecting to {name}"));
             return;
@@ -1605,7 +1608,12 @@ impl Gerdr {
         self.machine_jobs.next_serial += 1;
         let serial = self.machine_jobs.next_serial;
         let cancel = Arc::new(AtomicBool::new(false));
-        let last_seen = self.machines.links.get(&name).and_then(|l| l.last_seen);
+        let last_seen = self
+            .engine
+            .machines
+            .links
+            .get(&name)
+            .and_then(|l| l.last_seen);
         let link = Link {
             target: target.clone(),
             addresses,
@@ -1617,7 +1625,7 @@ impl Gerdr {
             connected_since: None,
             last_seen,
         };
-        if let Some(old) = self.machines.links.insert(name.clone(), link) {
+        if let Some(old) = self.engine.machines.links.insert(name.clone(), link) {
             old.stop();
         }
         let spawned = std::thread::Builder::new()
@@ -1638,17 +1646,17 @@ impl Gerdr {
     /// under, but the link is found by its serial: a machine renamed keeps its
     /// link, under the new name.
     fn link_event(&mut self, _started_as: String, serial: u64, event: LinkEvent) {
-        let Some(name) = self.machines.link_named(serial) else {
+        let Some(name) = self.engine.machines.link_named(serial) else {
             // Stopped or replaced since it said so.
             return;
         };
         // A new address tried from the edit form: it isn't the machine's link
         // coming, going or lost until it is kept.
-        let trying = (self.machines.editing.as_ref()).is_some_and(|t| t.serial == serial);
+        let trying = (self.engine.machines.editing.as_ref()).is_some_and(|t| t.serial == serial);
         let mut kept = None;
         if trying {
             match &event {
-                LinkEvent::Step { text, .. } => self.machines.edit_progress(text.clone()),
+                LinkEvent::Step { text, .. } => self.engine.machines.edit_progress(text.clone()),
                 // Its thread passed over another machine at that address
                 // already; this checks it again, as the try's own say.
                 LinkEvent::Up { info, .. } => match self.edit_answered(&name, info) {
@@ -1660,7 +1668,7 @@ impl Gerdr {
                 }
             }
         }
-        let Some(link) = self.machines.links.get_mut(&name) else {
+        let Some(link) = self.engine.machines.links.get_mut(&name) else {
             return;
         };
         let was_up = matches!(link.state, LinkState::Up(_));
@@ -1727,7 +1735,7 @@ impl Gerdr {
                 };
                 if asked {
                     // Never saved: the dialog holds what it tried.
-                    self.machines.links.remove(&name);
+                    self.engine.machines.links.remove(&name);
                     self.ui.overlays.connect.failed(target, failure);
                 } else if was_up {
                     let tail = if retrying { ", trying again" } else { "" };
@@ -1736,7 +1744,7 @@ impl Gerdr {
             }
         }
         self.starts_lost();
-        self.machines.report_machines();
+        self.engine.machines.report_machines();
     }
 
     /// Machine `name` answered at address `target`: tried first next time
@@ -1799,7 +1807,10 @@ impl Gerdr {
     fn machine_connected(&mut self, name: String, target: String) {
         self.ui.overlays.connect.connected();
         let addresses = crate::config::Addresses::one(&target);
-        self.machines.saved.insert(name.clone(), addresses.clone());
+        self.engine
+            .machines
+            .saved
+            .insert(name.clone(), addresses.clone());
         self.refresh_pointer_focus();
         match crate::config::write_machine(&name, Some(&addresses)) {
             Ok(()) => {
@@ -1840,7 +1851,7 @@ impl Gerdr {
         match outcome {
             MachineOutcome::Cancel => {
                 if let Some(name) = self.ui.overlays.connect.cancel()
-                    && let Some(link) = self.machines.links.remove(&name)
+                    && let Some(link) = self.engine.machines.links.remove(&name)
                 {
                     link.stop();
                 }
@@ -1848,7 +1859,9 @@ impl Gerdr {
             }
             MachineOutcome::Stop => {
                 let attempt = self.ui.overlays.connect.stop();
-                if let Some(link) = attempt.and_then(|name| self.machines.links.remove(&name)) {
+                if let Some(link) =
+                    attempt.and_then(|name| self.engine.machines.links.remove(&name))
+                {
                     link.stop();
                 }
             }
@@ -1876,7 +1889,12 @@ impl Gerdr {
     /// Press Connect: start a link to what the form says, or say what is
     /// wrong with it.
     fn connect_from_dialog(&mut self) {
-        let Some((name, target)) = self.ui.overlays.connect.connect(&self.machines.saved) else {
+        let Some((name, target)) = self
+            .ui
+            .overlays
+            .connect
+            .connect(&self.engine.machines.saved)
+        else {
             return;
         };
         self.start_link(name, crate::config::Addresses::one(&target), false);
@@ -1931,19 +1949,19 @@ impl Gerdr {
 
     /// Connect a saved machine again, from its task.
     pub fn connect_machine(&mut self, name: &str) {
-        if let Some(target) = self.machines.saved.get(name).cloned() {
+        if let Some(target) = self.engine.machines.saved.get(name).cloned() {
             self.start_link(name.to_owned(), target, true);
-            self.machines.report_machines();
+            self.engine.machines.report_machines();
         }
     }
 
     /// Stop a machine's link, from its task. What runs there keeps running.
     pub fn disconnect_machine(&mut self, name: &str) {
         // A new address tried for it ends with it: its link says nothing more.
-        if (self.machines.editing.as_ref()).is_some_and(|t| t.name == name) {
-            self.machines.editing = None;
+        if (self.engine.machines.editing.as_ref()).is_some_and(|t| t.name == name) {
+            self.engine.machines.editing = None;
         }
-        let Some(link) = self.machines.links.get_mut(name) else {
+        let Some(link) = self.engine.machines.links.get_mut(name) else {
             return;
         };
         link.stop();
@@ -1951,7 +1969,7 @@ impl Gerdr {
         link.connected_since = None;
         link.state = LinkState::Off;
         self.starts_lost();
-        self.machines.report_machines();
+        self.engine.machines.report_machines();
         self.show_success(format!(
             "Disconnected {name}; its herdr keeps running there"
         ));
@@ -1975,14 +1993,14 @@ impl Gerdr {
     /// Forget a machine, from its task or the machines panel, with an Undo
     /// toast. What runs there keeps running.
     pub fn remove_machine(&mut self, name: &str) {
-        let target = self.machines.saved.get(name).cloned();
-        if let Some(link) = self.machines.links.remove(name) {
+        let target = self.engine.machines.saved.get(name).cloned();
+        if let Some(link) = self.engine.machines.links.remove(name) {
             link.stop();
         }
         self.forget_viewed_of(name);
-        self.machines.saved.remove(name);
+        self.engine.machines.saved.remove(name);
         self.starts_lost();
-        self.machines.report_machines();
+        self.engine.machines.report_machines();
         match crate::config::write_machine(name, None) {
             Ok(()) => {
                 self.settings.settings_modified = crate::config::modified();
@@ -2011,7 +2029,7 @@ impl Gerdr {
     /// Undo removing machine `name`: back in the settings at `addresses`, and
     /// connecting.
     pub(crate) fn restore_machine(&mut self, name: &str, addresses: crate::config::Addresses) {
-        if self.machines.saved.contains_key(name) {
+        if self.engine.machines.saved.contains_key(name) {
             return self.show_warning(format!("{name} is there already"));
         }
         if let Err(why) = crate::config::write_machine(name, Some(&addresses)) {
@@ -2021,9 +2039,9 @@ impl Gerdr {
             ));
         }
         self.settings.settings_modified = crate::config::modified();
-        (self.machines.saved).insert(name.to_owned(), addresses.clone());
+        (self.engine.machines.saved).insert(name.to_owned(), addresses.clone());
         self.start_link(name.to_owned(), addresses, true);
-        self.machines.report_machines();
+        self.engine.machines.report_machines();
     }
 }
 

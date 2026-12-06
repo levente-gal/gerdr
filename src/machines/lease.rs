@@ -1182,7 +1182,8 @@ impl Gerdr {
         if let Err(err) = std::fs::remove_file(dir.join(lease::REQUEST)) {
             tracing::warn!("removing a request for {slug}: {err}");
         }
-        self.machines
+        self.engine
+            .machines
             .names
             .entry(request.machine.clone())
             .or_insert_with(|| request.name.clone());

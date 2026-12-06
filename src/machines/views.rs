@@ -515,7 +515,8 @@ impl Gerdr {
         pane: &str,
     ) -> Option<(Option<crate::panes::herdr::AgentStatus>, bool)> {
         let seen = self.engine.features.seen.get(pane)?;
-        let known = seen.stands(feature::now()) && self.machines.work_of(&seen.writer).is_some();
+        let known =
+            seen.stands(feature::now()) && self.engine.machines.work_of(&seen.writer).is_some();
         Some(match known {
             true => (seen.status, seen.alive),
             false => (Some(crate::panes::herdr::AgentStatus::Unknown), true),
@@ -525,7 +526,7 @@ impl Gerdr {
     /// Whether what pane `pane`'s writer says can't be told now.
     pub(crate) fn seen_out_of_reach(&self, pane: &str) -> Option<bool> {
         let seen = self.engine.features.seen.get(pane)?;
-        Some(!seen.stands(feature::now()) || self.machines.work_of(&seen.writer).is_none())
+        Some(!seen.stands(feature::now()) || self.engine.machines.work_of(&seen.writer).is_none())
     }
 
     /// The line showing pane `pane` of a feature another machine writes, in a
@@ -535,7 +536,7 @@ impl Gerdr {
     pub(crate) fn seen_pane_line(&self, pane: &str) -> Option<Result<String, String>> {
         let seen = self.engine.features.seen.get(pane)?;
         let (id, _) = split_pane(pane)?;
-        let writer = self.machines.machine_name(&seen.writer);
+        let writer = self.engine.machines.machine_name(&seen.writer);
         let Some(terminal) = seen.terminal.as_deref().filter(|_| seen.alive) else {
             return Some(Err(format!("That terminal is gone from {writer}")));
         };
@@ -547,8 +548,8 @@ impl Gerdr {
         if Self::is_this_machine(id) {
             return Some(Ok(crate::machines::work::attach_here(terminal)));
         }
-        let name = self.machines.machine_name(id);
-        let Some(work) = self.machines.work_of(id) else {
+        let name = self.engine.machines.machine_name(id);
+        let Some(work) = self.engine.machines.work_of(id) else {
             return Some(Err(format!("Connect {name} to show what runs there")));
         };
         Some(Ok(match &seen.session {
@@ -567,7 +568,7 @@ impl Gerdr {
             moved,
         } = news;
         for (machine, name) in names {
-            self.machines.names.entry(machine).or_insert(name);
+            self.engine.machines.names.entry(machine).or_insert(name);
         }
         let mut features = self.rivals(id, &project, features);
         // One running on this very machine: its numbers mean what they say here.
@@ -605,7 +606,7 @@ impl Gerdr {
                 .clashes
                 .insert((id.to_owned(), feature.slug.clone()))
             {
-                let name = self.machines.machine_name(id);
+                let name = self.engine.machines.machine_name(id);
                 self.show_warning(format!(
                     "\u{201c}{}\u{201d} on {name} isn't shown: a feature here has its name",
                     feature.title
@@ -670,7 +671,7 @@ impl Gerdr {
             let key = (project.to_owned(), slug.to_owned());
             self.engine.jobs.taking.contains_key(&key)
                 || moved.get(slug).is_some_and(|to| {
-                    self.machines.work_of(to).is_some() || Self::is_this_machine(to)
+                    self.engine.machines.work_of(to).is_some() || Self::is_this_machine(to)
                 })
         };
         let held: Vec<Feature> = (self.viewed_of(project).iter())
@@ -723,7 +724,7 @@ impl Gerdr {
     /// workspace here goes first, unless what the user started runs in it. Views
     /// of what ran there aren't that.
     fn close_gone_workspace(&mut self, id: &str, project: &str, slug: &str, title: &str) {
-        let name = self.machines.machine_name(id);
+        let name = self.engine.machines.machine_name(id);
         let running = format!(
             "\u{201c}{title}\u{201d} is over on {name}: its folder here goes, and something runs in it"
         );
@@ -748,7 +749,7 @@ impl Gerdr {
             .flat_map(|tab| &tab.panes)
             .filter(|p| {
                 let herdr = p.herdr.as_ref().map(|h| h.pane_id.as_str());
-                !herdr.is_some_and(|pane| self.machines.is_machine_view(pane))
+                !herdr.is_some_and(|pane| self.engine.machines.is_machine_view(pane))
             })
             .filter_map(|p| self.running_in(p))
             .collect();
@@ -795,10 +796,11 @@ impl Gerdr {
             let Some(place) = view::read_place(&root) else {
                 continue;
             };
-            if !self.machines.saved.contains_key(&place.name) {
+            if !self.engine.machines.saved.contains_key(&place.name) {
                 continue;
             }
-            self.machines
+            self.engine
+                .machines
                 .names
                 .entry(id.clone())
                 .or_insert_with(|| place.name.clone());
@@ -870,9 +872,15 @@ impl Gerdr {
         let Some(project) = self.project.clone() else {
             return;
         };
-        let names: Vec<String> = self.machines.links.keys().cloned().collect();
+        let names: Vec<String> = self.engine.machines.links.keys().cloned().collect();
         for name in names {
-            let Some(work) = self.machines.links.get(&name).and_then(|l| l.work.as_ref()) else {
+            let Some(work) = self
+                .engine
+                .machines
+                .links
+                .get(&name)
+                .and_then(|l| l.work.as_ref())
+            else {
                 continue;
             };
             let id = work.id.clone();
@@ -908,7 +916,13 @@ impl Gerdr {
                 holding,
                 panes,
             };
-            if let Some(work) = self.machines.links.get(&name).and_then(|l| l.work.as_ref()) {
+            if let Some(work) = self
+                .engine
+                .machines
+                .links
+                .get(&name)
+                .and_then(|l| l.work.as_ref())
+            {
                 work.ask_views(ask);
             }
         }
@@ -978,7 +992,7 @@ impl Gerdr {
                         let key = crate::agents::AgentKey::Herdr(pane.to_owned());
                         let (status, alive) = self.engine.agent_key_state(&key);
                         LivePane {
-                            terminal: (self.machines.work_of(id))
+                            terminal: (self.engine.machines.work_of(id))
                                 .and_then(|w| w.panes.as_ref())
                                 .and_then(|p| p.get(bare))
                                 .map(|l| l.terminal.clone()),
@@ -999,7 +1013,7 @@ impl Gerdr {
         let session = (self.engine.projects.project(&project))
             .map(|p| p.session.clone())
             .unwrap_or_default();
-        let names = (self.machines.names.iter())
+        let names = (self.engine.machines.names.iter())
             .map(|(id, name)| (id.clone(), name.clone()))
             .collect();
         let mut live = Live {
@@ -1029,13 +1043,13 @@ impl Gerdr {
     /// The machine called `name` is taken away: every id seen under that name,
     /// as a machine set up anew gets another.
     pub(crate) fn forget_viewed_of(&mut self, name: &str) {
-        let ids: Vec<String> = (self.machines.names.iter())
+        let ids: Vec<String> = (self.engine.machines.names.iter())
             .filter(|(_, called)| called.as_str() == name)
             .map(|(id, _)| id.clone())
             .collect();
         for id in ids {
-            self.machines.left_there_forgotten(&id);
-            self.machines.names.remove(&id);
+            self.engine.machines.left_there_forgotten(&id);
+            self.engine.machines.names.remove(&id);
             self.forget_viewed(&id);
         }
     }
@@ -1068,8 +1082,8 @@ impl Gerdr {
             return Some(note);
         }
         let id = f.writer.as_deref()?;
-        let name = self.machines.machine_name(id);
-        if self.machines.work_of(id).is_none() {
+        let name = self.engine.machines.machine_name(id);
+        if self.engine.machines.work_of(id).is_none() {
             return Some((
                 format!(
                     "Written on {name}, which can't be reached: this is how it last was. Changing it here asks first"

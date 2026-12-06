@@ -1416,8 +1416,6 @@ pub struct Gerdr {
     pub chrome: Chrome,
     /// How close the user is to the inotify limit (see `inotify_limit`).
     pub inotify: sys::inotify_limit::Watch,
-    /// Other machines, and the dialog connecting one (see `machines`).
-    pub machines: machines::Machines,
     /// The flow: the features of every project and the work under way on
     /// them (ADR 0014).
     pub engine: flow::engine::Engine,
@@ -7517,7 +7515,6 @@ fn new_gerdr(
         inotify: sys::inotify_limit::Watch::default(),
         sidebar_width: at_text(store.sidebar_width.unwrap_or(SIDEBAR_WIDTH))
             .clamp(at_text(SIDEBAR_MIN_WIDTH), at_text(SIDEBAR_MAX_WIDTH)),
-        machines: machines::Machines::default(),
         engine: {
             let mut engine = flow::engine::Engine::new(Box::new(flow::engine::Sessions::default()));
             engine.cli_agents = agents::cli::installed(&agent_config);

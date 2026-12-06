@@ -139,6 +139,8 @@ pub struct Engine {
     pub skills: crate::feature::skills::Settings,
     /// The features' AI work: what their agents were told and did.
     pub ai_work: crate::ai_work::Live,
+    /// Other machines, and the dialog connecting one (see `machines`).
+    pub machines: crate::machines::Machines,
     herdr: Box<dyn Herdr>,
     /// The last desktop's display, for the panes made.
     display: Option<Display>,
@@ -162,6 +164,7 @@ impl Engine {
             cli_agents: Vec::new(),
             skills: Default::default(),
             ai_work: crate::ai_work::Live::off(),
+            machines: crate::machines::Machines::default(),
             herdr,
             display: None,
             projects_read: None,

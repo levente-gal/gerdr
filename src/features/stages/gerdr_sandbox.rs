@@ -1239,7 +1239,7 @@ impl Gerdr {
 
     fn look_for_left(&mut self, machine: Option<String>, host: Host, paused_in: Vec<PathBuf>) {
         // A gerdr connected here answers for its own sandboxes.
-        let up: Vec<String> = (self.machines.links.values())
+        let up: Vec<String> = (self.engine.machines.links.values())
             .filter_map(|link| link.work.as_ref().map(|work| work.id.clone()))
             .collect();
         let gerdr_there = (machine.as_deref())
@@ -1316,7 +1316,7 @@ impl Gerdr {
     /// What sandboxes of gone features left, as tasks: a row each, while its
     /// machine is connected, with Remove.
     pub(crate) fn sandbox_left_tasks(&self) -> Vec<crate::ui::tasks::Task> {
-        let shown = (self.machines.left.iter()).filter(|(machine, _)| match machine {
+        let shown = (self.engine.machines.left.iter()).filter(|(machine, _)| match machine {
             Some(id) => self.work_of(id).is_some(),
             None => true,
         });
@@ -1335,7 +1335,10 @@ impl Gerdr {
                 };
                 detail.push(match &left.from {
                     Some(from) => {
-                        format!("{started} by {}", self.machines.left_from_text(from, now))
+                        format!(
+                            "{started} by {}",
+                            self.engine.machines.left_from_text(from, now)
+                        )
                     }
                     None => started,
                 });
@@ -1369,15 +1372,15 @@ impl Gerdr {
     /// once while it runs, however often a machine comes back.
     pub(crate) fn sandbox_leftovers(&mut self, machine: Option<String>, stacks: Vec<LeftStack>) {
         if stacks.is_empty() {
-            self.machines.left.remove(&machine);
+            self.engine.machines.left.remove(&machine);
         } else {
-            self.machines.left.insert(machine, stacks.clone());
+            self.engine.machines.left.insert(machine, stacks.clone());
         }
         let mut stacks: Vec<LeftStack> = stacks
             .into_iter()
             .filter(|left| left.from.is_none())
             .collect();
-        stacks.retain(|left| self.machines.left_told.insert(left.clone()));
+        stacks.retain(|left| self.engine.machines.left_told.insert(left.clone()));
         if stacks.is_empty() {
             return;
         }
@@ -1402,7 +1405,7 @@ impl Gerdr {
         let jobs: Vec<_> = (stacks.into_iter())
             .map(|left| {
                 // If it can't be removed, it is said again when next found.
-                self.machines.left_told.remove(&left);
+                self.engine.machines.left_told.remove(&left);
                 let (host, dir) = self.left_stack_place(&left);
                 // Another gerdr's folder there is its own: only its containers go.
                 let dir = dir.filter(|_| left.from.is_none());
@@ -1433,10 +1436,13 @@ impl Gerdr {
         removed: Vec<LeftStack>,
         problems: Vec<String>,
     ) {
-        for stacks in self.machines.left.values_mut() {
+        for stacks in self.engine.machines.left.values_mut() {
             stacks.retain(|left| !removed.contains(left));
         }
-        self.machines.left.retain(|_, stacks| !stacks.is_empty());
+        self.engine
+            .machines
+            .left
+            .retain(|_, stacks| !stacks.is_empty());
         if problems.is_empty() {
             self.show_success("Removed what sandboxes left".into());
         } else {

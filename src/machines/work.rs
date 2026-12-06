@@ -950,27 +950,27 @@ impl Machines {
 
 impl Gerdr {
     pub(crate) fn work_of(&self, id: &str) -> Option<&Work> {
-        self.machines.work_of(id)
+        self.engine.machines.work_of(id)
     }
 
     pub(crate) fn archive_reach(&self, machine_id: &str) -> Option<(Reach, Side)> {
-        self.machines.archive_reach(machine_id)
+        self.engine.machines.archive_reach(machine_id)
     }
 
     pub(crate) fn machine_saved(&self, id: &str) -> bool {
-        self.machines.machine_saved(id)
+        self.engine.machines.machine_saved(id)
     }
 
     pub(crate) fn machine_name(&self, id: &str) -> String {
-        self.machines.machine_name(id)
+        self.engine.machines.machine_name(id)
     }
 
     pub(crate) fn machine_line_pending(&self, pane: &str) -> bool {
-        self.machines.machine_line_pending(pane)
+        self.engine.machines.machine_line_pending(pane)
     }
 
     pub(crate) fn is_machine_view(&self, pane: &str) -> bool {
-        self.machines.is_machine_view(pane)
+        self.engine.machines.is_machine_view(pane)
     }
 
     pub(crate) fn starting_on_machine(&self, project: &str, slug: &str, stage: Stage) -> bool {
@@ -988,7 +988,7 @@ impl Gerdr {
     }
 
     pub(crate) fn machine_dirt(&self, project: &str, slug: &str) -> Vec<String> {
-        self.machines.machine_dirt(project, slug)
+        self.engine.machines.machine_dirt(project, slug)
     }
 
     /// Where the threads of links say things; set up the first time.
@@ -1018,7 +1018,10 @@ impl Gerdr {
             return self.show_error(format!("gerdr can't run work on {name}"));
         };
         let id = info.site.id.clone();
-        self.machines.names.insert(id.clone(), name.to_owned());
+        self.engine
+            .machines
+            .names
+            .insert(id.clone(), name.to_owned());
         let place = feature::view::Place {
             name: name.to_owned(),
             home: info.site.home.clone(),
@@ -1031,7 +1034,7 @@ impl Gerdr {
         let place_id = id.clone();
         match Work::start(id, target, info, tx) {
             Ok(work) => {
-                if let Some(link) = self.machines.links.get_mut(name) {
+                if let Some(link) = self.engine.machines.links.get_mut(name) {
                     link.work = Some(work);
                 }
                 // Checks that went on there while nobody could wait for them.
@@ -1053,7 +1056,7 @@ impl Gerdr {
     /// (`flow::engine::PaneFacts`).
     pub(crate) fn pane_facts(&self) -> crate::flow::engine::PaneFacts {
         let now = Instant::now();
-        let machines = (self.machines.links.values())
+        let machines = (self.engine.machines.links.values())
             .filter_map(|link| link.work.as_ref())
             .map(|work| {
                 let panes = work.panes.as_ref().map(|panes| {
@@ -1097,8 +1100,12 @@ impl Gerdr {
         let Some((id, bare)) = split_pane(pane) else {
             return self.herdr_pane_place(pane).is_some();
         };
-        (self.machines.work_of(id).and_then(|w| w.panes.as_ref()))
-            .is_none_or(|p| p.contains_key(bare))
+        (self
+            .engine
+            .machines
+            .work_of(id)
+            .and_then(|w| w.panes.as_ref()))
+        .is_none_or(|p| p.contains_key(bare))
     }
 
     /// What's known of pane `pane` on another machine, unless it is here.
@@ -1108,13 +1115,18 @@ impl Gerdr {
             return Some(state);
         }
         let (id, bare) = split_pane(pane)?;
-        let Some(panes) = self.machines.work_of(id).and_then(|w| w.panes.as_ref()) else {
+        let Some(panes) = self
+            .engine
+            .machines
+            .work_of(id)
+            .and_then(|w| w.panes.as_ref())
+        else {
             return Some((Some(AgentStatus::Unknown), true));
         };
         let key = self
             .owner_of_pane(pane)
             .map(|f| (f.project.clone(), f.slug.clone()));
-        let settling = (self.machines.work_of(id).zip(key.as_ref()))
+        let settling = (self.engine.machines.work_of(id).zip(key.as_ref()))
             .is_some_and(|(work, key)| work.settling(bare, key, Instant::now()));
         Some(match panes.get(bare) {
             Some(_) if settling => (Some(AgentStatus::Working), true),
@@ -1130,7 +1142,12 @@ impl Gerdr {
             return out;
         }
         split_pane(pane).is_some_and(|(id, _)| {
-            (self.machines.work_of(id).and_then(|w| w.panes.as_ref())).is_none()
+            (self
+                .engine
+                .machines
+                .work_of(id)
+                .and_then(|w| w.panes.as_ref()))
+            .is_none()
         })
     }
 
@@ -1147,7 +1164,7 @@ impl Gerdr {
                 {
                     return None;
                 }
-                let work = self.machines.work_of(id)?;
+                let work = self.engine.machines.work_of(id)?;
                 Some((work.info.socket.clone(), bare.to_owned()))
             }
         }
@@ -1155,8 +1172,8 @@ impl Gerdr {
 
     /// This machine's folders and the ones of machine `id`, for `feature`.
     pub(crate) fn machine_paths(&self, id: &str, feature: Option<&Feature>) -> Option<Paths> {
-        let work = self.machines.work_of(id)?;
-        let name = self.machines.machine_name(id);
+        let work = self.engine.machines.work_of(id)?;
+        let name = self.engine.machines.machine_name(id);
         let here = Side {
             home: crate::home_dir()?.to_string_lossy().into_owned(),
             data: crate::projects::data_dir().to_string_lossy().into_owned(),
@@ -1190,8 +1207,8 @@ impl Gerdr {
     /// comes later, as a warning.
     pub(crate) fn tell_machine_pane(&mut self, pane: &str, told: &Told) -> Result<(), String> {
         let (id, bare) = split_pane(pane).ok_or_else(|| String::from("no such pane"))?;
-        let name = self.machines.machine_name(id);
-        let Some(work) = self.machines.work_of(id) else {
+        let name = self.engine.machines.machine_name(id);
+        let Some(work) = self.engine.machines.work_of(id) else {
             return Err(format!("{name} can't be reached"));
         };
         let Some(feature) = self.owner_of_pane(pane) else {
@@ -1211,7 +1228,10 @@ impl Gerdr {
         work.jobs
             .send(job)
             .map_err(|_| format!("{name} can't be reached"))?;
-        self.machines.lines.insert(pane.to_owned(), Instant::now());
+        self.engine
+            .machines
+            .lines
+            .insert(pane.to_owned(), Instant::now());
         Ok(())
     }
 
@@ -1222,7 +1242,7 @@ impl Gerdr {
         let Some((id, bare)) = split_pane(pane) else {
             return;
         };
-        let sent = (self.machines.work_of(id)).is_some_and(|work| {
+        let sent = (self.engine.machines.work_of(id)).is_some_and(|work| {
             work.jobs
                 .send(Job::Close {
                     pane: bare.to_owned(),
@@ -1230,13 +1250,13 @@ impl Gerdr {
                 .is_ok()
         });
         if !sent {
-            let name = self.machines.machine_name(id);
+            let name = self.engine.machines.machine_name(id);
             tracing::warn!("{name} is out of reach: pane {bare} stays there");
             self.show_warning(format!(
                 "{name} can't be reached: what ran there keeps running"
             ));
         }
-        if let Some(view) = self.machines.views.remove(pane) {
+        if let Some(view) = self.engine.machines.views.remove(pane) {
             self.close_herdr_pane(&view);
         }
     }
@@ -1277,13 +1297,13 @@ impl Gerdr {
             let job = self
                 .forget_script(&id, feature)
                 .map(|script| Job::Forget { script });
-            let sent = (job.zip(self.machines.work_of(&id)))
+            let sent = (job.zip(self.engine.machines.work_of(&id)))
                 .is_some_and(|(job, w)| w.jobs.send(job).is_ok());
             // What's kept for a sandbox there takes this along once that's back.
             let waits =
                 crate::machines::remote_sandbox::left_file(&id, &feature.project, &feature.slug);
             if !sent && !waits.exists() {
-                let name = self.machines.machine_name(&id);
+                let name = self.engine.machines.machine_name(&id);
                 tracing::warn!("{name} is out of reach: {} stays there", feature.slug);
                 self.show_warning(format!(
                     "{name} can't be reached: this feature's copy stays there"
@@ -1310,16 +1330,16 @@ impl Gerdr {
         let Some((id, bare)) = split_pane(pane) else {
             return false;
         };
-        let name = self.machines.machine_name(id);
-        if let Some(view) = self.machines.views.get(pane).cloned() {
+        let name = self.engine.machines.machine_name(id);
+        if let Some(view) = self.engine.machines.views.get(pane).cloned() {
             let open = self.herdr_pane_place(&view).is_some();
             if open && self.pane_bar_content(&view).status.runs() {
                 return self.show_herdr_pane(&view);
             }
             // Its connection dropped, or another took the terminal: a new
             // view takes the old one's place.
-            self.machines.views.remove(pane);
-            if open && self.machines.work_of(id).is_some() {
+            self.engine.machines.views.remove(pane);
+            if open && self.engine.machines.work_of(id).is_some() {
                 self.close_herdr_pane(&view);
             }
         }
@@ -1330,7 +1350,7 @@ impl Gerdr {
                 return false;
             }
             None => {
-                let Some(work) = self.machines.work_of(id) else {
+                let Some(work) = self.engine.machines.work_of(id) else {
                     self.show_warning(format!(
                         "{name} can't be reached: what runs there keeps running"
                     ));
@@ -1367,17 +1387,17 @@ impl Gerdr {
             self.show_error(format!("Couldn't open a tab to show what runs on {name}"));
             return false;
         };
-        self.machines.views.insert(pane.to_owned(), view);
+        self.engine.machines.views.insert(pane.to_owned(), view);
         true
     }
 
     /// Start `job` on machine `id`. The run waits meanwhile: `machine_started`
     /// says what came of it.
     pub(crate) fn start_on_machine(&mut self, id: &str, job: StartJob) {
-        let name = self.machines.machine_name(id);
+        let name = self.engine.machines.machine_name(id);
         let (project, slug, stage) = (job.project.clone(), job.slug.clone(), job.stage);
         let resumed = job.kind == StartKind::Resumed;
-        let sent = (self.machines.work_of(id))
+        let sent = (self.engine.machines.work_of(id))
             .is_some_and(|work| work.jobs.send(Job::Start(Box::new(job))).is_ok());
         if sent {
             if let Some(r) = self
@@ -1419,11 +1439,11 @@ impl Gerdr {
     /// there: their runs wait for Start agent.
     pub(crate) fn starts_lost(&mut self) {
         let lost: Vec<(WatchKey, String)> = (self.starting_runs().into_iter())
-            .filter(|(_, id)| self.machines.work_of(id).is_none())
+            .filter(|(_, id)| self.engine.machines.work_of(id).is_none())
             .collect();
         for ((project, slug, stage), id) in lost {
             self.start_lost(&project, &slug, stage);
-            let name = self.machines.machine_name(&id);
+            let name = self.engine.machines.machine_name(&id);
             let stage = stage.label();
             tracing::warn!("{project}/{slug}: lost {name} while starting {stage}");
             self.show_warning(format!(
@@ -1481,16 +1501,16 @@ impl Gerdr {
     fn work_event(&mut self, id: &str, event: WorkEvent) {
         match event {
             WorkEvent::Panes(panes) => {
-                if let Some(work) = self.machines.work_of_mut(id) {
+                if let Some(work) = self.engine.machines.work_of_mut(id) {
                     work.listed(panes, Instant::now());
                 }
             }
             WorkEvent::Looked { load, sandboxes } => {
-                if let Some(work) = self.machines.work_of_mut(id) {
+                if let Some(work) = self.engine.machines.work_of_mut(id) {
                     work.load = load;
                 }
-                self.machines.machine_seen(id);
-                self.machines.sandboxes_looked(id, sandboxes);
+                self.engine.machines.machine_seen(id);
+                self.engine.machines.sandboxes_looked(id, sandboxes);
             }
             WorkEvent::Started {
                 project,
@@ -1506,7 +1526,7 @@ impl Gerdr {
                 quit,
                 told,
             } => {
-                let name = self.machines.machine_name(id);
+                let name = self.engine.machines.machine_name(id);
                 tracing::warn!("telling pane {pane} on {name}: {why}");
                 self.engine
                     .told_failed(&told, crate::ai_work::Via::Machine, &why);
@@ -1538,22 +1558,22 @@ impl Gerdr {
                 }
             }
             WorkEvent::ViewTrouble(why) => {
-                let name = self.machines.machine_name(id);
+                let name = self.engine.machines.machine_name(id);
                 tracing::warn!("machine {name}: {why}");
                 let text = crate::machines::views::view_trouble_text(&name, &why);
                 self.report_problem("machine features", text);
             }
             WorkEvent::ViewTroubleOver(why) => {
-                let name = self.machines.machine_name(id);
+                let name = self.engine.machines.machine_name(id);
                 let text = crate::machines::views::view_trouble_text(&name, &why);
                 crate::problems::forget("machine features", &text);
             }
             WorkEvent::NotForgotten(why) => {
-                let name = self.machines.machine_name(id);
+                let name = self.engine.machines.machine_name(id);
                 self.show_warning(format!("A removed feature's copy stayed on {name}: {why}"));
             }
             WorkEvent::LineIgnored(pane) => {
-                let name = self.machines.machine_name(id);
+                let name = self.engine.machines.machine_name(id);
                 tracing::warn!("pane {pane} on {name} never took the line typed to it");
                 self.show_warning(format!(
                     "An agent on {name} didn't take the line typed to it: Show agent, then press Enter"
@@ -1567,18 +1587,18 @@ impl Gerdr {
                 trouble,
             } => {
                 let key = (project, slug);
-                let told = self.machines.troubles.get(&key) == trouble.as_ref();
+                let told = self.engine.machines.troubles.get(&key) == trouble.as_ref();
                 match &trouble {
                     Some(text) => {
                         tracing::warn!("{}/{}: {text}", key.0, key.1);
-                        (self.machines.troubles).insert(key.clone(), text.clone());
+                        (self.engine.machines.troubles).insert(key.clone(), text.clone());
                     }
                     None => {
-                        self.machines.troubles.remove(&key);
+                        self.engine.machines.troubles.remove(&key);
                     }
                 }
-                self.machines.report_work_troubles();
-                if let Some(work) = self.machines.work_of_mut(id) {
+                self.engine.machines.report_work_troubles();
+                if let Some(work) = self.engine.machines.work_of_mut(id) {
                     work.dirty.insert(key.clone(), dirty);
                     // Nothing can be decided on code that couldn't come back.
                     if trouble.is_none() {
@@ -1586,7 +1606,7 @@ impl Gerdr {
                     }
                 }
                 if !told && let Some(text) = trouble {
-                    let name = self.machines.machine_name(id);
+                    let name = self.engine.machines.machine_name(id);
                     self.show_warning(format!("Work on {name} can't come back: {text}"));
                 }
             }
@@ -1605,7 +1625,7 @@ impl Gerdr {
         if !self.run_at_work(run) {
             return self.stop_on_machine(project, slug, stage);
         }
-        let name = self.machines.machine_name(&id);
+        let name = self.engine.machines.machine_name(&id);
         self.ask(
             format!("Stop {}?", run.agent),
             format!("It is working on {name}: stopping it there ends what it is doing"),
@@ -1621,8 +1641,8 @@ impl Gerdr {
         let Some((id, pane)) = run.and_then(|r| Some((r.machine.clone()?, r.pane.clone()?))) else {
             return;
         };
-        if self.machines.work_of(&id).is_none() {
-            let name = self.machines.machine_name(&id);
+        if self.engine.machines.work_of(&id).is_none() {
+            let name = self.engine.machines.machine_name(&id);
             return self.show_warning(format!(
                 "{name} can't be reached: its agent keeps running there"
             ));
@@ -1649,7 +1669,7 @@ impl Gerdr {
         let body = match run.machine.as_deref() {
             Some(id) => format!(
                 "The one on {} is working: the new one takes its place and it stops",
-                self.machines.machine_name(id)
+                self.engine.machines.machine_name(id)
             ),
             None => "The one working now stops and its tab closes: the new one takes its place"
                 .to_owned(),
@@ -1687,7 +1707,7 @@ impl Gerdr {
         // only that coming back.
         let awaited = (self.feature(project, slug).and_then(|f| f.runs.get(&stage)))
             .is_some_and(|r| r.starting.is_some());
-        let name = self.machines.machine_name(id);
+        let name = self.engine.machines.machine_name(id);
         let run = self.feature(project, slug).and_then(|f| f.runs.get(&stage));
         let wanted = run.is_some_and(|r| r.n == n && r.machine.as_deref() == Some(id));
         let agent = run.map_or_else(String::new, |r| r.agent.clone());
@@ -1723,7 +1743,12 @@ impl Gerdr {
             Ok(found) => found,
         };
         // There by now, whatever the last list of its panes said.
-        if let Some(panes) = self.machines.work_of_mut(id).and_then(|w| w.panes.as_mut()) {
+        if let Some(panes) = self
+            .engine
+            .machines
+            .work_of_mut(id)
+            .and_then(|w| w.panes.as_mut())
+        {
             let status = None;
             panes.insert(pane.clone(), Listed { terminal, status });
         }
@@ -1774,7 +1799,7 @@ impl Gerdr {
     /// back from there.
     pub(crate) fn machine_work_tick(&mut self) {
         let mut ui = ui!(self);
-        self.machines.reach_tick(&mut ui);
+        self.engine.machines.reach_tick(&mut ui);
         self.publish_live();
         // Asked over another machine's link to this one: this one may have none.
         self.lease_tick();
@@ -1782,7 +1807,13 @@ impl Gerdr {
         self.sandbox_places_tick();
         self.sandbox_views_tick();
         self.sandbox_lan_tick();
-        if self.machines.links.values().all(|link| link.work.is_none()) {
+        if self
+            .engine
+            .machines
+            .links
+            .values()
+            .all(|link| link.work.is_none())
+        {
             return;
         }
         self.views_tick();
@@ -1821,12 +1852,12 @@ impl Gerdr {
                 .flatten()
                 .any(|p| (&p.project, &p.slug) == (&key.0, &key.1))
         };
-        let before = self.machines.troubles.len();
-        self.machines.troubles.retain(|key, _| coming(key));
-        if self.machines.troubles.len() != before {
-            self.machines.report_work_troubles();
+        let before = self.engine.machines.troubles.len();
+        self.engine.machines.troubles.retain(|key, _| coming(key));
+        if self.engine.machines.troubles.len() != before {
+            self.engine.machines.report_work_troubles();
         }
-        for work in (self.machines.links.values()).filter_map(|link| link.work.as_ref()) {
+        for work in (self.engine.machines.links.values()).filter_map(|link| link.work.as_ref()) {
             if let Ok(mut mine) = work.shared.pulls.lock() {
                 *mine = pulls.remove(&work.id).unwrap_or_default();
             }
@@ -1857,21 +1888,21 @@ impl Gerdr {
             if Self::is_this_machine(id) {
                 return Placed::Here;
             }
-            return match self.machines.work_of(id) {
+            return match self.engine.machines.work_of(id) {
                 Some(_) => Placed::There(id.to_owned()),
-                None => Placed::Away(self.machines.machine_name(id)),
+                None => Placed::Away(self.engine.machines.machine_name(id)),
             };
         }
         let project = self.engine.projects.project(&feature.project);
         let Some(name) = project.and_then(|p| p.workflow.machines.get(&stage)) else {
             return Placed::Here;
         };
-        let up = (self.machines.links.get(name)).and_then(|link| match &link.state {
+        let up = (self.engine.machines.links.get(name)).and_then(|link| match &link.state {
             LinkState::Up(info) => Some(info.site.id.clone()),
             _ => None,
         });
         match up {
-            Some(id) if self.machines.work_of(&id).is_some() => Placed::There(id),
+            Some(id) if self.engine.machines.work_of(&id).is_some() => Placed::There(id),
             _ => Placed::Away(name.clone()),
         }
     }
@@ -1891,7 +1922,7 @@ impl Gerdr {
             return None;
         }
         let picked = feature.stage_machines.contains_key(&stage);
-        if self.machines.saved.is_empty() && !picked {
+        if self.engine.machines.saved.is_empty() && !picked {
             return None;
         }
         if self.goes_to_least_busy(feature, stage) {
@@ -1899,7 +1930,7 @@ impl Gerdr {
         }
         Some(match self.placed(feature, stage) {
             Placed::Here => "Runs here".to_owned(),
-            Placed::There(id) => format!("Runs on {}", self.machines.machine_name(&id)),
+            Placed::There(id) => format!("Runs on {}", self.engine.machines.machine_name(&id)),
             Placed::Away(name) => format!("Runs on {name}: away"),
         })
     }
@@ -1920,7 +1951,7 @@ impl Gerdr {
             && let Some(run) = &feature.sandbox
         {
             let on = run.machine.as_deref().map_or("here".to_owned(), |id| {
-                format!("on {}", self.machines.machine_name(id))
+                format!("on {}", self.engine.machines.machine_name(id))
             });
             return self.show_warning(format!(
                 "Its sandbox is {on}, and its data with it: remove it to start one elsewhere"
@@ -1931,9 +1962,9 @@ impl Gerdr {
                 "Connect a machine first, from the launcher: Connect a machine\u{2026}".to_owned(),
             );
         }
-        let ids: Vec<(String, String)> = (self.machines.links.values())
+        let ids: Vec<(String, String)> = (self.engine.machines.links.values())
             .filter_map(|link| link.work.as_ref())
-            .map(|work| (self.machines.machine_name(&work.id), work.id.clone()))
+            .map(|work| (self.engine.machines.machine_name(&work.id), work.id.clone()))
             .collect();
         let now = match self.placed(feature, stage) {
             _ if self.goes_to_least_busy(feature, stage) => LEAST_BUSY.to_owned(),
@@ -1944,7 +1975,7 @@ impl Gerdr {
         let Some(next) = next_place(ids, &now) else {
             return self.show_warning("No machine is connected right now".to_owned());
         };
-        let name = self.machines.machine_name(&next);
+        let name = self.engine.machines.machine_name(&next);
         let stays = (feature.runs.get(&stage))
             .filter(|r| r.live())
             .is_some_and(|r| r.machine.as_deref().unwrap_or(HERE) != next);
@@ -1954,7 +1985,11 @@ impl Gerdr {
         f.stage_machines.insert(stage, next.clone());
         self.save_feature(project, slug);
         if let Some(f) = self.feature(project, slug)
-            && self.machines.default_place(&self.engine.projects, f, stage) == next
+            && self
+                .engine
+                .machines
+                .default_place(&self.engine.projects, f, stage)
+                == next
         {
             let f = self.feature_mut(project, slug);
             f.map(|f| f.stage_machines.remove(&stage));
@@ -1981,11 +2016,15 @@ impl Gerdr {
             if !crate::features::stages::checks::checks_running(feature) {
                 return None;
             }
-            let name = self.machines.machine_name(id);
+            let name = self.engine.machines.machine_name(id);
             // Seen from elsewhere, what its writer says is all there is to ask.
             let reached = match feature.writer.as_deref() {
-                Some(writer) => self.machines.work_of(writer).is_some(),
-                None => self.machines.work_of(id).is_some_and(|w| w.panes.is_some()),
+                Some(writer) => self.engine.machines.work_of(writer).is_some(),
+                None => self
+                    .engine
+                    .machines
+                    .work_of(id)
+                    .is_some_and(|w| w.panes.is_some()),
             };
             return Some(match reached {
                 true => (format!("on {name}"), false),
@@ -1996,6 +2035,7 @@ impl Gerdr {
         let id = run.machine.as_deref()?;
         // Seen from elsewhere, what its writer says is all there is to ask.
         let name = self
+            .engine
             .machines
             .machine_name(feature.writer.as_deref().unwrap_or(id));
         if run.starting.is_some() && run.pane.is_none() {
@@ -2009,7 +2049,10 @@ impl Gerdr {
         if feature.writer.as_deref() == Some(id) {
             return None;
         }
-        Some((format!("on {}", self.machines.machine_name(id)), false))
+        Some((
+            format!("on {}", self.engine.machines.machine_name(id)),
+            false,
+        ))
     }
 
     /// The data folder there and the feature's own, to go with a `StartJob`.

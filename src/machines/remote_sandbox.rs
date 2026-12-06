@@ -896,7 +896,7 @@ impl crate::machines::Machines {
 
 impl Gerdr {
     pub(crate) fn sandbox_host(&self, run: &SandboxRun) -> Result<Host, String> {
-        self.machines.sandbox_host(run)
+        self.engine.machines.sandbox_host(run)
     }
 
     pub(crate) fn sandbox_dir_of(
@@ -905,26 +905,26 @@ impl Gerdr {
         slug: &str,
         run: &SandboxRun,
     ) -> Option<std::path::PathBuf> {
-        self.machines.sandbox_dir_of(project, slug, run)
+        self.engine.machines.sandbox_dir_of(project, slug, run)
     }
 
     pub(crate) fn left_stack_place(
         &self,
         left: &gerdr_sandbox::LeftStack,
     ) -> (Result<Host, String>, Option<std::path::PathBuf>) {
-        self.machines.left_stack_place(left)
+        self.engine.machines.left_stack_place(left)
     }
 
     pub(crate) fn report_left_there(&self) {
-        self.machines.report_left_there();
+        self.engine.machines.report_left_there();
     }
 
     pub(crate) fn note_sandbox_there(&mut self, project: &str, slug: &str, run: &SandboxRun) {
-        self.machines.note_sandbox_there(project, slug, run);
+        self.engine.machines.note_sandbox_there(project, slug, run);
     }
 
     pub(crate) fn sandbox_seen(&self, feature: &Feature) -> Option<SandboxSeen> {
-        self.machines.sandbox_seen(feature)
+        self.engine.machines.sandbox_seen(feature)
     }
 
     /// The machine `feature`'s sandbox runs on, if that's another and it runs.
@@ -986,7 +986,7 @@ impl Gerdr {
             self.show_warning(format!(
                 "Setting up \u{201c}{}\u{201d} on {}; its sandbox starts once that is done",
                 feature.title,
-                self.machines.machine_name(id)
+                self.engine.machines.machine_name(id)
             ));
         }
         waits
@@ -1009,19 +1009,19 @@ impl Gerdr {
         };
         let job = AfarJob {
             what,
-            writer: self.machines.work_of(writer).and_then(|work| {
+            writer: self.engine.machines.work_of(writer).and_then(|work| {
                 let data = format!("{}/gerdr", work.info.site.data);
                 Some((
                     work.reach(),
                     data,
-                    self.machines.data_there(writer, project, slug)?,
+                    self.engine.machines.data_there(writer, project, slug)?,
                 ))
             }),
             project: project.to_owned(),
-            writer_name: self.machines.machine_name(writer),
+            writer_name: self.engine.machines.machine_name(writer),
             my_name: crate::machines::lease::this_machines_name(),
-            host: self.machines.sandbox_host(&run),
-            dir: self.machines.sandbox_dir_of(project, slug, &run),
+            host: self.engine.machines.sandbox_host(&run),
+            dir: self.engine.machines.sandbox_dir_of(project, slug, &run),
             run,
         };
         let title = feature.title.clone();
@@ -1053,7 +1053,7 @@ impl Gerdr {
         let key = (project.to_owned(), slug.to_owned());
         self.engine.jobs.build.sandbox_stops.remove(&key);
         let writer = self.feature_writer(project, slug).map(str::to_owned);
-        let name = writer.map_or_else(String::new, |id| self.machines.machine_name(&id));
+        let name = writer.map_or_else(String::new, |id| self.engine.machines.machine_name(&id));
         match result {
             Ok(StopAfar::Asked) => self.show_success(format!("gerdr on {name} is doing that")),
             Ok(StopAfar::Told) => {
@@ -1078,7 +1078,7 @@ impl Gerdr {
             return (ask.what.starts_again()).then(|| "it is being started or stopped".to_owned());
         }
         let run = self.feature(project, slug)?.sandbox.as_ref()?;
-        (self.machines.sandbox_host(run).err())
+        (self.engine.machines.sandbox_host(run).err())
             .map(|name| format!("{name} can't be reached from there"))
     }
 
@@ -1112,13 +1112,13 @@ impl Gerdr {
         let id = run.machine.as_deref();
         SandboxRemoval {
             run: run.clone(),
-            host: self.machines.sandbox_host(run),
-            dir: self.machines.sandbox_dir_of(project, slug, run),
+            host: self.engine.machines.sandbox_host(run),
+            dir: self.engine.machines.sandbox_dir_of(project, slug, run),
             forget: id.and_then(|id| self.forget_script(id, feature)),
             left: id.map(|id| {
                 let file = left_file(id, project, slug);
                 (
-                    self.machines.machine_name(id),
+                    self.engine.machines.machine_name(id),
                     file,
                     Box::new(feature.clone()),
                 )
@@ -1134,7 +1134,7 @@ impl Gerdr {
             };
             let removal = self.sandbox_removal(&feature, &run);
             let title = feature.title.clone();
-            let name = self.machines.machine_name(id);
+            let name = self.engine.machines.machine_name(id);
             self.feature_work(None, move |_| Done::SandboxLeftGone {
                 result: removal.remove(),
                 file,
@@ -1148,7 +1148,7 @@ impl Gerdr {
     /// `name`: those running there, and those of removed features waiting for it.
     pub(crate) fn sandboxes_on(&self, name: &str) -> Vec<String> {
         let mut titles = Vec::new();
-        for (id, _) in (self.machines.names.iter()).filter(|(_, called)| *called == name) {
+        for (id, _) in (self.engine.machines.names.iter()).filter(|(_, called)| *called == name) {
             let runs = (self.engine.features.all.values().flatten()).filter(|f| {
                 (f.sandbox.as_ref()).is_some_and(|run| run.machine.as_deref() == Some(id))
             });
@@ -1241,14 +1241,14 @@ impl Gerdr {
                     .push((project, slug, run.clone()));
             }
         }
-        let links = (self.machines.links.values()).filter_map(|link| link.work.as_ref());
+        let links = (self.engine.machines.links.values()).filter_map(|link| link.work.as_ref());
         let up: BTreeSet<String> = links.clone().map(|work| work.id.clone()).collect();
         for work in links {
             work.ask_sandboxes(asked.remove(&work.id).unwrap_or_default());
         }
-        (self.machines.sandboxes_there)
+        (self.engine.machines.sandboxes_there)
             .retain(|key, (id, _)| wanted.contains(key) && up.contains(id));
-        let known = &self.machines.sandboxes_there;
+        let known = &self.engine.machines.sandboxes_there;
         let features = (self.engine.features.all.values_mut().flatten())
             .chain(self.engine.features.viewed.values_mut().flatten());
         for feature in features {
@@ -1275,14 +1275,16 @@ impl Gerdr {
             .chain(self.engine.features.all.values().flatten())
             .filter(|f| f.status == Status::Open)
             .filter(|f| {
-                Self::seen_sandbox(f).is_some_and(|(id, _)| self.machines.work_of(id).is_some())
+                Self::seen_sandbox(f)
+                    .is_some_and(|(id, _)| self.engine.machines.work_of(id).is_some())
                     && (self.feature_workspace(&f.project, &f.slug))
                         .and_then(|w| self.workspaces.get(w))
                         .is_some_and(has_local_page)
             })
             .map(|f| (f.project.clone(), f.slug.clone()))
             .collect();
-        self.machines
+        self.engine
+            .machines
             .sandboxes
             .retain(|key, _| wanted.contains(key));
         for (project, slug) in wanted {
@@ -1300,6 +1302,7 @@ impl Gerdr {
             return Vec::new();
         };
         let Some(reach) = self
+            .engine
             .machines
             .work_of(id)
             .map(crate::machines::work::Work::reach)
@@ -1309,10 +1312,10 @@ impl Gerdr {
         let Some(holder) = run.holder.as_ref().map(|h| h.pid) else {
             return Vec::new();
         };
-        let name = self.machines.machine_name(id);
+        let name = self.engine.machines.machine_name(id);
         let (title, ports) = (feature.title.clone(), run.listening());
         let key = (project.to_owned(), slug.to_owned());
-        let view = (self.machines.sandboxes.entry(key))
+        let view = (self.engine.machines.sandboxes.entry(key))
             .or_insert_with(|| SandboxView::new(&title, holder));
         if view.holder != holder {
             *view = SandboxView::new(&title, holder);
@@ -1343,14 +1346,14 @@ impl Gerdr {
         id: &str,
         page: usize,
     ) {
-        let name = self.machines.machine_name(id);
+        let name = self.engine.machines.machine_name(id);
         let Some(feature) = self.feature(project, slug) else {
             return;
         };
         let Some(run) = Self::seen_sandbox(feature).map(|(_, run)| run.clone()) else {
             return self.show_warning(format!("The sandbox isn't running on {name}"));
         };
-        if self.machines.work_of(id).is_none() {
+        if self.engine.machines.work_of(id).is_none() {
             return self.show_warning(format!("Connect {name} to open its sandbox's app"));
         }
         let ports = run.listening();
@@ -1363,7 +1366,7 @@ impl Gerdr {
         let said = self.follow_sandbox(project, slug);
         let key = (project.to_owned(), slug.to_owned());
         let taken = local_port(&url).and_then(|port| {
-            let view = self.machines.sandboxes.get(&key)?;
+            let view = self.engine.machines.sandboxes.get(&key)?;
             Some((port, view.taken.get(&port)?.clone()))
         });
         // It would show what holds that port here, as if it were the sandbox.
@@ -1446,7 +1449,7 @@ impl Gerdr {
         };
         let panes = (feature.sandbox.as_ref()).map_or_else(Vec::new, |run| run.panes.clone());
         let kept = feature.sandbox.as_ref().is_some_and(|run| run.kept);
-        let name = self.machines.machine_name(&id);
+        let name = self.engine.machines.machine_name(&id);
         if panes.is_empty() {
             return self.show_warning(format!("The sandbox has no terminals on {name}"));
         }

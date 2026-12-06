@@ -155,7 +155,7 @@ impl Gerdr {
                 "\u{201c}{title}\u{201d} wasn't taken over from another machine"
             ));
         };
-        let name = self.machines.machine_name(&id);
+        let name = self.engine.machines.machine_name(&id);
         if feature.status != Status::Open {
             return self.show_warning(format!("\u{201c}{title}\u{201d} is over: it stays here"));
         }
@@ -167,7 +167,7 @@ impl Gerdr {
         if let Some(why) = self.keeps_feature(&feature) {
             return self.show_warning(why);
         }
-        let Some(work) = self.machines.work_of(&id) else {
+        let Some(work) = self.engine.machines.work_of(&id) else {
             return self.show_warning(format!(
                 "Connect {name} here to hand \u{201c}{title}\u{201d} back"
             ));
@@ -290,7 +290,7 @@ impl Gerdr {
         if let Some(why) = stale(request, feature.writer.as_deref(), feature.epoch, &here) {
             return Some(why);
         }
-        if self.machines.work_of(&request.machine).is_none() {
+        if self.engine.machines.work_of(&request.machine).is_none() {
             return Some(format!(
                 "{here} isn't connected to {}: connect it there first",
                 request.name

@@ -965,10 +965,10 @@ impl Gerdr {
 
     /// Machine `id`, which is up, as the skills check reaches it.
     fn skills_remote(&self, id: &str) -> Option<feature::skills::Remote> {
-        let work = self.machines.work_of(id)?;
+        let work = self.engine.machines.work_of(id)?;
         Some(feature::skills::Remote {
             id: id.to_owned(),
-            name: self.machines.machine_name(id),
+            name: self.engine.machines.machine_name(id),
             target: work.target.clone(),
             control: work.info.control.clone(),
             data: work.side().data,
@@ -2810,7 +2810,8 @@ impl Gerdr {
                 watch.seen_done = None;
             } else if let Some(id) = run.machine.as_deref() {
                 let since = *watch.seen_done.get_or_insert(now);
-                if !Gerdr::machine_pulled_since(&self.machines, id, (&project, &slug), since) {
+                if !Gerdr::machine_pulled_since(&self.engine.machines, id, (&project, &slug), since)
+                {
                     continue;
                 }
             }

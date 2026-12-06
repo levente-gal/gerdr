@@ -197,7 +197,7 @@ impl Gerdr {
             .map(|p| (p.id.clone(), p.session.clone()))
             .collect();
         let shown = self.project.clone().unwrap_or_default();
-        let skip: Vec<(String, String)> = (self.machines.views.values())
+        let skip: Vec<(String, String)> = (self.engine.machines.views.values())
             .map(|pane| (shown.clone(), pane.clone()))
             .collect();
         PAUSING.store(true, Ordering::Relaxed);

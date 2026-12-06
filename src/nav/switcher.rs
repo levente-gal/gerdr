@@ -1538,7 +1538,7 @@ impl Gerdr {
     /// The rows opening the machines panel, saying how many are connected,
     /// and connecting another machine.
     fn machines_entries(&self) -> [Item; 2] {
-        let detail = match (self.machines_up(), self.machines.saved.len()) {
+        let detail = match (self.machines_up(), self.engine.machines.saved.len()) {
             (_, 0) => "none saved yet".to_owned(),
             (up, saved) => format!("{up} of {saved} connected"),
         };

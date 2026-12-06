@@ -302,18 +302,19 @@ impl Gerdr {
             return;
         }
         let asked: Vec<PathBuf> = used.iter().chain(&seen).cloned().collect();
-        let ids: Vec<String> = (self.machines.links.values())
+        let ids: Vec<String> = (self.engine.machines.links.values())
             .filter_map(|link| link.work.as_ref())
             .map(|work| work.id.clone())
             .collect();
         for id in ids {
             let key = (id.clone(), project.clone());
-            if self.machines.repos_looked.get(&key) == Some(&asked) {
+            if self.engine.machines.repos_looked.get(&key) == Some(&asked) {
                 continue;
             }
-            let (Some(work), Some(paths)) =
-                (self.machines.work_of(&id), self.machine_paths(&id, None))
-            else {
+            let (Some(work), Some(paths)) = (
+                self.engine.machines.work_of(&id),
+                self.machine_paths(&id, None),
+            ) else {
                 continue;
             };
             let look = Look {
@@ -323,7 +324,7 @@ impl Gerdr {
                 used_here: used.clone(),
                 seen: seen.clone(),
             };
-            self.machines.repos_looked.insert(key, asked.clone());
+            self.engine.machines.repos_looked.insert(key, asked.clone());
             let project = project.clone();
             self.feature_work(None, move |_| Done::SameRepos {
                 id,
@@ -341,7 +342,7 @@ impl Gerdr {
         project: &str,
         result: Result<Paired, String>,
     ) {
-        let name = self.machines.machine_name(id);
+        let name = self.engine.machines.machine_name(id);
         let paired = match result {
             Ok(paired) => paired,
             Err(why) => {
@@ -352,7 +353,7 @@ impl Gerdr {
         let home_here = crate::home_dir()
             .map(|h| h.to_string_lossy().into_owned())
             .unwrap_or_default();
-        let home_there = (self.machines.work_of(id))
+        let home_there = (self.engine.machines.work_of(id))
             .map(|w| w.info.site.home.clone())
             .unwrap_or_default();
         let known = (self.engine.projects.project(project))
@@ -365,7 +366,8 @@ impl Gerdr {
         if !new.is_empty() {
             if self.engine.projects.file_changed(project) {
                 // Asked again once the file is read back.
-                self.machines
+                self.engine
+                    .machines
                     .repos_looked
                     .remove(&(id.to_owned(), project.to_owned()));
                 self.show_warning(format!(

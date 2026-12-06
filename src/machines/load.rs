@@ -136,7 +136,7 @@ impl Gerdr {
 
     /// The place with the least to do, for `feature`.
     pub(crate) fn least_busy(&self, feature: &Feature) -> Placed {
-        let machines: Vec<Seat> = (self.machines.links.values())
+        let machines: Vec<Seat> = (self.engine.machines.links.values())
             .filter_map(|link| link.work.as_ref())
             .map(|work| Seat {
                 id: work.id.clone(),
