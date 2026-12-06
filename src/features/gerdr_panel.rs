@@ -461,7 +461,9 @@ impl Gerdr {
             PanelOutcome::StartAgent(stage, fresh) => {
                 self.start_stage_agent(&project, &slug, stage, fresh)
             }
-            PanelOutcome::SendPrompt(stage) => self.send_stage_prompt(&project, &slug, stage),
+            PanelOutcome::SendPrompt(stage) => {
+                self.engine.send_stage_prompt(&project, &slug, stage)
+            }
             PanelOutcome::ShowAgent(stage) => self.show_stage_agent(&project, &slug, stage),
             PanelOutcome::ShowOwnAgent(n) => {
                 let pane = (self.feature(&project, &slug))

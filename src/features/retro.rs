@@ -266,14 +266,15 @@ impl Gerdr {
             called: "Retro agent",
             picked: "AI review agent",
         };
-        let Some((w, _)) = self.ensure_feature_workspace(project, slug) else {
+        if self.ensure_feature_workspace(project, slug).is_none() {
             return;
-        };
+        }
         // One retro agent at a time: a quiet one gives way to the new one,
         // closed after it starts: herdr ends a workspace with its last tab.
         let old = self.engine.quiet_retro(&feature);
         self.engine.drop_retro_toasts(project, slug);
-        self.start_own_agent(w, project, slug, &command, Some(task));
+        self.engine
+            .start_own_agent(project, slug, &command, Some(task));
         if let Some((n, pane)) = old {
             self.engine.close_retro_run(project, slug, n, &pane);
         }

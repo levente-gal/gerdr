@@ -391,7 +391,7 @@ impl Gerdr {
             Some((project, slug))
         });
         if let Some((project, slug)) = own
-            && self.start_own_agent(w, &project, &slug, command, None)
+            && self.engine.start_own_agent(&project, &slug, command, None)
         {
             return;
         }

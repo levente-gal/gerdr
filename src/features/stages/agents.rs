@@ -1722,89 +1722,6 @@ impl Gerdr {
         }
     }
 
-    /// Start agent CLI `command` for feature `slug` in a new tab of its
-    /// workspace `w`: told what the feature is (`agent.md`) where gerdr knows
-    /// how to give it a prompt, then left to the user. The feature keeps it
-    /// (`Feature::own_agents`), its log says so and its page shows it. Whether
-    /// it started one: not for a feature that isn't written here.
-    pub(crate) fn start_own_agent(
-        &mut self,
-        w: usize,
-        project: &str,
-        slug: &str,
-        command: &str,
-        task: Option<OwnTask>,
-    ) -> bool {
-        let Some(feature) = self.feature(project, slug).cloned() else {
-            return false;
-        };
-        let data = store::dir(None, project, slug);
-        let mut dirs = feature.agent_dirs_for(command, &data);
-        dirs.extend(task.iter().flat_map(|t| t.dirs.iter().cloned()));
-        let line = feature::agents::allowed_into(command, &dirs);
-        let n = feature.own_agents.last().map_or(1, |a| a.n + 1);
-        let agent = (self.launcher.cli_agents.iter())
-            .find(|a| command == a.command || command.starts_with(&format!("{} ", a.command)))
-            .map_or_else(
-                || feature::agents::program(command).to_owned(),
-                |a| a.name.clone(),
-            );
-        // Another CLI may read a bare argument as something else (OpenCode,
-        // as a folder): it starts untold.
-        let told = by_command(command).adds_dirs();
-        if !told && let Some(task) = &task {
-            self.show_warning(format!(
-                "{agent} can't be told what to do: pick Claude Code, Codex or Cursor as the {}",
-                task.picked
-            ));
-            return true;
-        }
-        let called = task.as_ref().map_or("Own agent", |t| t.called);
-        let template = task.as_ref().map(|t| t.template.to_owned());
-        let run = feature::agents::OwnRun {
-            n,
-            agent: agent.clone(),
-            pane: None,
-            started: feature::now(),
-            task: template,
-            written: None,
-        };
-        let line = match told {
-            true => match self
-                .engine
-                .own_agent_prompt(&feature, project, slug, n, task)
-            {
-                Ok(start) => with_prompt(&line, &start),
-                Err(why) => {
-                    tracing::warn!("{why}");
-                    self.show_error(why);
-                    return true;
-                }
-            },
-            false => line,
-        };
-        // No pane to follow (herdr gone, or the tab didn't open, which said
-        // so): nothing to keep.
-        let Some(pane) = self.new_tab_pane(w, &feature.dir, Some(line)) else {
-            return true;
-        };
-        if let Some((w, t)) = self.herdr_pane_place(&pane) {
-            let task = run.task_label();
-            self.rename_tab(w, t, own_tab_label(&agent, n, task.as_deref()));
-        }
-        let now = run.started;
-        let Some(f) = self.feature_mut(project, slug) else {
-            return true;
-        };
-        f.own_agents.push(feature::agents::OwnRun {
-            pane: Some(pane),
-            ..run
-        });
-        f.log(now, format!("{called} started: {agent} (agent {n})"));
-        self.save_feature(project, slug);
-        true
-    }
-
     /// Open the picker of `stage`'s model (its card's button, Alt+Shift+A).
     /// An agent gerdr can't tell a model is said so: the key does nothing
     /// else there.
@@ -1928,7 +1845,7 @@ impl Gerdr {
         // opens its prompt's tab again, its tab there or not: on picks made
         // since, a new tab.
         if last.is_some_and(StageRun::unsent) {
-            return self.reopen_held_agent(project, slug, stage);
+            return self.engine.reopen_held_agent(project, slug, stage);
         }
         if let Err(why) = startable(feature, stage) {
             return self.show_warning(why);
@@ -1973,115 +1890,6 @@ impl Gerdr {
         }
     }
 
-    /// Show the agent waiting for `stage`'s prompt of feature `slug`. With
-    /// its tab closed one opens behind what shows, its agent told the prompt
-    /// as it starts. The run stays, so the prompt isn't lost, whatever it was
-    /// rendered with. Its chat id is a new one: the last never got a message.
-    fn reopen_held_agent(&mut self, project: &str, slug: &str, stage: Stage) {
-        let Some(feature) = self.feature(project, slug).cloned() else {
-            return;
-        };
-        if feature.status != Status::Open {
-            let title = &feature.title;
-            return self.show_warning(format!("\u{201c}{title}\u{201d} isn't open"));
-        }
-        let Some(run) = feature.runs.get(&stage) else {
-            return;
-        };
-        // Its agent and model may have been picked since: nothing has run
-        // on the old, which keeps its tab (`picked_now`).
-        let workflow = self.engine.projects.project(project).map(|p| &p.workflow);
-        let (agent, base) = match stage_pick(&feature, stage, workflow, &self.launcher.cli_agents) {
-            Pick::Agent(agent, base) => (agent, base),
-            _ => (run.agent.clone(), run.base.clone()),
-        };
-        let model = picked(&feature, stage, &agent, &base, PickKind::Model);
-        let effort = picked(&feature, stage, &agent, &base, PickKind::Effort);
-        let moved = run.base != base || run.asked_model != model || run.asked_effort != effort;
-        if !moved && let Some(pane) = (run.pane.clone()).filter(|p| self.pane_there(p)) {
-            return self.focus_agent(&agents::AgentKey::Herdr(pane));
-        }
-        if let Some(why) = self.engine.prompt_refusal(project, slug, stage) {
-            return self.show_warning(why);
-        }
-        let line = command_line(
-            &with_picks(&feature, stage, &agent, &base),
-            &run.prompt,
-            &feature.agent_dirs_for(&base, &store::dir(None, project, slug)),
-        );
-        let command = match self
-            .engine
-            .start_line(&feature, project, slug, stage, &run.prompt)
-        {
-            Ok(text) => with_prompt(&line, &text),
-            Err(err) => {
-                tracing::warn!("rendering the start of {}: {err}", stage.label());
-                return self.show_error(format!(
-                    "Couldn't write the {} prompt: {err}",
-                    stage.label()
-                ));
-            }
-        };
-        if let Some(id) = &run.machine {
-            let job = (stage, run.n, StartKind::Sent);
-            let Some(job) = self.machine_start_job(id, &feature, job, &base, &command) else {
-                let name = self.machine_name(id);
-                return self.show_warning(format!(
-                    "{name} can't be reached: try again once it is back"
-                ));
-            };
-            let stored = job.command.clone();
-            if let Some(r) = self
-                .feature_mut(project, slug)
-                .and_then(|f| f.runs.get_mut(&stage))
-            {
-                r.pane = None;
-                r.command = stored;
-                r.agent.clone_from(&agent);
-                r.base.clone_from(&base);
-                r.model.clone_from(&model);
-                r.asked_model.clone_from(&model);
-                r.asked_effort.clone_from(&effort);
-                r.nudge_owed();
-            }
-            self.save_feature(project, slug);
-            return self.start_on_machine(&id.clone(), job);
-        }
-        let opened = self.open_feature_tab_behind(project, slug, &feature.dir, command.clone());
-        let Some(pane) = opened else {
-            tracing::warn!("no tab for {agent}, waiting on {}", stage.label());
-            return self.show_error(format!("Couldn't open a tab for {agent}"));
-        };
-        self.label_agent_tab(&pane, &agent, stage);
-        let Some(f) = self.feature_mut(project, slug) else {
-            return;
-        };
-        let Some(r) = f.runs.get_mut(&stage) else {
-            return;
-        };
-        r.pane = Some(pane.clone());
-        let now = feature::now();
-        r.command = command;
-        r.agent.clone_from(&agent);
-        r.base = base;
-        r.model.clone_from(&model);
-        r.asked_model.clone_from(&model);
-        r.asked_effort = effort;
-        r.took_prompt();
-        // Its work starts now: what it writes is new from here.
-        r.started = now;
-        f.log(
-            now,
-            format!("{} agent's tab opened again: {agent}", stage.label()),
-        );
-        self.save_feature(project, slug);
-        self.engine
-            .jobs
-            .agents
-            .remove(&(project.to_owned(), slug.to_owned(), stage));
-        self.show_success(sent_text(&agent, stage, model.as_deref()));
-    }
-
     /// The feature and stage of the active project whose agent waits for
     /// its prompt in herdr pane `pane`. Panes are named per project's
     /// session, so only the active project's can be it.
@@ -2094,76 +1902,6 @@ impl Gerdr {
                     .find(|(_, r)| r.waits_to_send() && r.pane.as_deref() == Some(pane))?;
                 Some((f.slug.clone(), *stage))
             })
-    }
-
-    /// Tell the agent waiting on `stage` of feature `slug` to read its
-    /// prompt, in one line: a terminal agent would send a pasted line break
-    /// as Enter. From here on its work is watched. Its tab gone, or its CLI
-    /// quit, the run forgets the tab, and Start agent opens one again.
-    pub(crate) fn send_stage_prompt(&mut self, project: &str, slug: &str, stage: Stage) {
-        let Some(feature) = self.feature(project, slug).cloned() else {
-            return;
-        };
-        let Some(run) = feature.runs.get(&stage).filter(|r| r.unsent()).cloned() else {
-            return self.show_warning(format!("{}'s prompt was sent already", stage.label()));
-        };
-        if feature.status != Status::Open {
-            let title = &feature.title;
-            return self.show_warning(format!("\u{201c}{title}\u{201d} isn't open"));
-        }
-        if let Some(why) = self.engine.prompt_refusal(project, slug, stage) {
-            return self.show_warning(why);
-        }
-        let pane = (run.pane.clone()).filter(|p| self.pane_there(p));
-        if let Some(pane) = &pane {
-            self.engine.stage_effort_switch(pane, &run);
-        }
-        let sent = match &pane {
-            None => Err(String::from(crate::features::stages::build::TAB_GONE)),
-            Some(_) => self
-                .engine
-                .start_line(&feature, project, slug, stage, &run.prompt)
-                .and_then(|line| {
-                    self.engine
-                        .tell_stage_agent(project, slug, stage, SendKind::Start, &line)
-                }),
-        };
-        let agent = run.agent;
-        if let Err(why) = sent {
-            tracing::warn!(
-                "sending {} prompt of {project}/{slug} to {agent}: {why}",
-                stage.label()
-            );
-            let lost = pane.is_none() || why == crate::features::stages::build::AGENT_QUIT;
-            if lost
-                && let Some(r) = self
-                    .feature_mut(project, slug)
-                    .and_then(|f| f.runs.get_mut(&stage))
-            {
-                r.pane = None;
-                self.save_feature(project, slug);
-            }
-            let then = if lost {
-                "; Start agent opens it again"
-            } else {
-                ""
-            };
-            return self.show_warning(format!("Couldn't send the prompt to {agent}: {why}{then}"));
-        }
-        let now = feature::now();
-        let Some(f) = self.feature_mut(project, slug) else {
-            return;
-        };
-        let Some(r) = f.runs.get_mut(&stage) else {
-            return;
-        };
-        r.sent();
-        // Its work starts now: what it writes is new from here.
-        r.started = now;
-        f.log(now, format!("{} prompt sent to {agent}", stage.label()));
-        self.save_feature(project, slug);
-        self.engine.jobs.watch_its_work(project, slug, stage);
-        self.show_success(format!("Sent the prompt to {agent}"));
     }
 
     /// Go back to the chat of `stage`'s last agent of feature `slug`, its
@@ -2220,13 +1958,16 @@ impl Gerdr {
         let agent = run.agent.clone();
         if let Some(id) = &run.machine {
             let job = (stage, run.n, StartKind::Resumed);
-            let Some(job) = self.machine_start_job(id, &feature, job, &run.base, &command) else {
+            let Some(job) = self
+                .engine
+                .machine_start_job(id, &feature, job, &run.base, &command)
+            else {
                 let name = self.machine_name(id);
                 return self.show_warning(format!(
                     "{name} can't be reached, and {agent}'s chat stays there: try again once it is back"
                 ));
             };
-            return self.start_on_machine(&id.clone(), job);
+            return self.engine.start_on_machine(&id.clone(), job);
         }
         let opened = self.open_feature_tab(project, slug, &feature.dir, Some(command));
         let Some(pane) = opened else {
@@ -2466,7 +2207,9 @@ impl Gerdr {
                 } else {
                     StartKind::Held
                 };
-                let job = self.machine_start_job(id, &feature, (stage, n, kind), &base, &command);
+                let job =
+                    self.engine
+                        .machine_start_job(id, &feature, (stage, n, kind), &base, &command);
                 let Some(job) = job else {
                     let why = format!("{} can't be reached", self.machine_name(id));
                     self.engine.log_not_started(project, slug, stage, &why);
@@ -2528,7 +2271,7 @@ impl Gerdr {
             self.close_machine_pane(&old);
         }
         if let (Some(id), Some(job)) = (machine.as_deref(), job) {
-            self.start_on_machine(id, job);
+            self.engine.start_on_machine(id, job);
             return true;
         }
         if sent {
@@ -2536,7 +2279,7 @@ impl Gerdr {
             return true;
         }
         if told && refused.is_none() {
-            self.send_stage_prompt(project, slug, stage);
+            self.engine.send_stage_prompt(project, slug, stage);
             return true;
         }
         // No tab: opening it said why.
@@ -2776,7 +2519,8 @@ impl Gerdr {
                 Verdict::Nudge { absent } => {
                     let missing = watch.missing.join("; ");
                     if let Some(feature) = self.feature(&project, &slug).cloned() {
-                        self.nudge_stage_agent(&feature, stage, &run, absent, missing);
+                        self.engine
+                            .nudge_stage_agent(&feature, stage, &run, absent, missing);
                     }
                 }
                 Verdict::StillBad | Verdict::Gone => {
@@ -2823,69 +2567,6 @@ impl Gerdr {
             let stop = Stop { done, total, at };
             self.go_on_from(project, slug, Stage::Build, stop, false);
         }
-    }
-
-    /// Tell `run`'s agent once that its file isn't there (`absent`) or
-    /// lacks `missing`.
-    fn nudge_stage_agent(
-        &mut self,
-        feature: &Feature,
-        stage: Stage,
-        run: &StageRun,
-        absent: bool,
-        missing: String,
-    ) {
-        if run.agent_key().is_none() {
-            return;
-        }
-        let project = feature.project.clone();
-        let slug = feature.slug.clone();
-        let names = self.engine.projects.names(feature);
-        let data = store::dir(None, &project, &slug);
-        let mut values = vars(feature, &names, &data, stage);
-        self.engine.sandbox_var(feature, &mut values);
-        values.insert(
-            "absent".into(),
-            if absent { "yes".into() } else { String::new() },
-        );
-        values.insert("missing".into(), missing.clone());
-        let text = match prompts::render_builtin("nudge", &values) {
-            Ok(text) => text.trim().to_owned(),
-            Err(err) => return tracing::warn!("rendering the nudge: {err}"),
-        };
-        let sent = self
-            .engine
-            .tell_stage_agent(&project, &slug, stage, SendKind::Nudge, &text);
-        let now = feature::now();
-        let Some(f) = self.feature_mut(&project, &slug) else {
-            return;
-        };
-        let Some(r) = f.runs.get_mut(&stage) else {
-            return;
-        };
-        // Once, sent or not: a failure isn't tried again every round.
-        r.nudge();
-        match sent {
-            Ok(()) => {
-                let why = if absent {
-                    "no file".to_owned()
-                } else {
-                    missing
-                };
-                f.log(now, format!("{} agent nudged: {why}", stage.label()));
-            }
-            Err(err) => {
-                tracing::warn!(
-                    "nudging the {} agent of {project}/{slug}: {err}",
-                    stage.label()
-                );
-                f.log(
-                    now,
-                    format!("{} agent couldn't be nudged: {err}", stage.label()),
-                );
-            }
-        }
-        self.save_feature(&project, &slug);
     }
 
     /// Notify `summary` of feature `slug`, unless its agent's tab (`pane`)
@@ -3979,6 +3660,326 @@ impl crate::flow::engine::Engine {
         self.close_done_docs(project, slug, stage);
         self.show_success(done);
         true
+    }
+}
+
+impl crate::flow::engine::Engine {
+    /// Start agent CLI `command` for feature `slug` in a new tab of its
+    /// workspace, shown: told what the feature is (`agent.md`) where gerdr knows
+    /// how to give it a prompt, then left to the user. The feature keeps it
+    /// (`Feature::own_agents`), its log says so and its page shows it. Whether
+    /// it started one: not for a feature that isn't written here.
+    pub(crate) fn start_own_agent(
+        &mut self,
+        project: &str,
+        slug: &str,
+        command: &str,
+        task: Option<OwnTask>,
+    ) -> bool {
+        let Some(feature) = self.feature(project, slug).cloned() else {
+            return false;
+        };
+        let data = store::dir(None, project, slug);
+        let mut dirs = feature.agent_dirs_for(command, &data);
+        dirs.extend(task.iter().flat_map(|t| t.dirs.iter().cloned()));
+        let line = feature::agents::allowed_into(command, &dirs);
+        let n = feature.own_agents.last().map_or(1, |a| a.n + 1);
+        let agent = (self.cli_agents.iter())
+            .find(|a| command == a.command || command.starts_with(&format!("{} ", a.command)))
+            .map_or_else(
+                || feature::agents::program(command).to_owned(),
+                |a| a.name.clone(),
+            );
+        // Another CLI may read a bare argument as something else (OpenCode,
+        // as a folder): it starts untold.
+        let told = by_command(command).adds_dirs();
+        if !told && let Some(task) = &task {
+            self.show_warning(format!(
+                "{agent} can't be told what to do: pick Claude Code, Codex or Cursor as the {}",
+                task.picked
+            ));
+            return true;
+        }
+        let called = task.as_ref().map_or("Own agent", |t| t.called);
+        let template = task.as_ref().map(|t| t.template.to_owned());
+        let run = feature::agents::OwnRun {
+            n,
+            agent: agent.clone(),
+            pane: None,
+            started: feature::now(),
+            task: template,
+            written: None,
+        };
+        let line = match told {
+            true => match self.own_agent_prompt(&feature, project, slug, n, task) {
+                Ok(start) => with_prompt(&line, &start),
+                Err(why) => {
+                    tracing::warn!("{why}");
+                    self.show_error(why);
+                    return true;
+                }
+            },
+            false => line,
+        };
+        // No pane to follow (herdr gone, or the tab didn't open): nothing
+        // to keep.
+        let label = own_tab_label(&agent, n, run.task_label().as_deref());
+        let pane = match self.open_feature_tab(&feature, &label, &feature.dir, &line) {
+            Ok(pane) => pane,
+            Err(why) => {
+                tracing::warn!("no tab for {agent} of {project}/{slug}: {why}");
+                self.show_error(format!("Couldn't open a tab for {agent}: {why}"));
+                return true;
+            }
+        };
+        self.focus_agent(&agents::AgentKey::Herdr(pane.clone()));
+        let now = run.started;
+        let Some(f) = self.feature_mut(project, slug) else {
+            return true;
+        };
+        f.own_agents.push(feature::agents::OwnRun {
+            pane: Some(pane),
+            ..run
+        });
+        f.log(now, format!("{called} started: {agent} (agent {n})"));
+        self.save_feature(project, slug);
+        true
+    }
+
+    /// Show the agent waiting for `stage`'s prompt of feature `slug`. With
+    /// its tab closed one opens behind what shows, its agent told the prompt
+    /// as it starts. The run stays, so the prompt isn't lost, whatever it was
+    /// rendered with. Its chat id is a new one: the last never got a message.
+    fn reopen_held_agent(&mut self, project: &str, slug: &str, stage: Stage) {
+        let Some(feature) = self.feature(project, slug).cloned() else {
+            return;
+        };
+        if feature.status != Status::Open {
+            let title = &feature.title;
+            return self.show_warning(format!("\u{201c}{title}\u{201d} isn't open"));
+        }
+        let Some(run) = feature.runs.get(&stage) else {
+            return;
+        };
+        // Its agent and model may have been picked since: nothing has run
+        // on the old, which keeps its tab (`picked_now`).
+        let workflow = self.projects.project(project).map(|p| &p.workflow);
+        let (agent, base) = match stage_pick(&feature, stage, workflow, &self.cli_agents) {
+            Pick::Agent(agent, base) => (agent, base),
+            _ => (run.agent.clone(), run.base.clone()),
+        };
+        let model = picked(&feature, stage, &agent, &base, PickKind::Model);
+        let effort = picked(&feature, stage, &agent, &base, PickKind::Effort);
+        let moved = run.base != base || run.asked_model != model || run.asked_effort != effort;
+        if !moved && let Some(pane) = (run.pane.clone()).filter(|p| self.pane_there(p)) {
+            return self.focus_agent(&agents::AgentKey::Herdr(pane));
+        }
+        if let Some(why) = self.prompt_refusal(project, slug, stage) {
+            return self.show_warning(why);
+        }
+        let line = command_line(
+            &with_picks(&feature, stage, &agent, &base),
+            &run.prompt,
+            &feature.agent_dirs_for(&base, &store::dir(None, project, slug)),
+        );
+        let command = match self.start_line(&feature, project, slug, stage, &run.prompt) {
+            Ok(text) => with_prompt(&line, &text),
+            Err(err) => {
+                tracing::warn!("rendering the start of {}: {err}", stage.label());
+                return self.show_error(format!(
+                    "Couldn't write the {} prompt: {err}",
+                    stage.label()
+                ));
+            }
+        };
+        if let Some(id) = &run.machine {
+            let job = (stage, run.n, StartKind::Sent);
+            let Some(job) = self.machine_start_job(id, &feature, job, &base, &command) else {
+                let name = self.machine_name(id);
+                return self.show_warning(format!(
+                    "{name} can't be reached: try again once it is back"
+                ));
+            };
+            let stored = job.command.clone();
+            if let Some(r) = self
+                .feature_mut(project, slug)
+                .and_then(|f| f.runs.get_mut(&stage))
+            {
+                r.pane = None;
+                r.command = stored;
+                r.agent.clone_from(&agent);
+                r.base.clone_from(&base);
+                r.model.clone_from(&model);
+                r.asked_model.clone_from(&model);
+                r.asked_effort.clone_from(&effort);
+                r.nudge_owed();
+            }
+            self.save_feature(project, slug);
+            return self.start_on_machine(&id.clone(), job);
+        }
+        let label = agent_tab_label(&agent, stage);
+        let pane = match self.open_feature_tab(&feature, &label, &feature.dir, &command) {
+            Ok(pane) => pane,
+            Err(why) => {
+                tracing::warn!("no tab for {agent}, waiting on {}: {why}", stage.label());
+                return self.show_error(format!("Couldn't open a tab for {agent}"));
+            }
+        };
+        let Some(f) = self.feature_mut(project, slug) else {
+            return;
+        };
+        let Some(r) = f.runs.get_mut(&stage) else {
+            return;
+        };
+        r.pane = Some(pane.clone());
+        let now = feature::now();
+        r.command = command;
+        r.agent.clone_from(&agent);
+        r.base = base;
+        r.model.clone_from(&model);
+        r.asked_model.clone_from(&model);
+        r.asked_effort = effort;
+        r.took_prompt();
+        // Its work starts now: what it writes is new from here.
+        r.started = now;
+        f.log(
+            now,
+            format!("{} agent's tab opened again: {agent}", stage.label()),
+        );
+        self.save_feature(project, slug);
+        self.jobs
+            .agents
+            .remove(&(project.to_owned(), slug.to_owned(), stage));
+        self.show_success(sent_text(&agent, stage, model.as_deref()));
+    }
+
+    /// Tell the agent waiting on `stage` of feature `slug` to read its
+    /// prompt, in one line: a terminal agent would send a pasted line break
+    /// as Enter. From here on its work is watched. Its tab gone, or its CLI
+    /// quit, the run forgets the tab, and Start agent opens one again.
+    pub(crate) fn send_stage_prompt(&mut self, project: &str, slug: &str, stage: Stage) {
+        let Some(feature) = self.feature(project, slug).cloned() else {
+            return;
+        };
+        let Some(run) = feature.runs.get(&stage).filter(|r| r.unsent()).cloned() else {
+            return self.show_warning(format!("{}'s prompt was sent already", stage.label()));
+        };
+        if feature.status != Status::Open {
+            let title = &feature.title;
+            return self.show_warning(format!("\u{201c}{title}\u{201d} isn't open"));
+        }
+        if let Some(why) = self.prompt_refusal(project, slug, stage) {
+            return self.show_warning(why);
+        }
+        let pane = (run.pane.clone()).filter(|p| self.pane_there(p));
+        if let Some(pane) = &pane {
+            self.stage_effort_switch(pane, &run);
+        }
+        let sent = match &pane {
+            None => Err(String::from(crate::features::stages::build::TAB_GONE)),
+            Some(_) => self
+                .start_line(&feature, project, slug, stage, &run.prompt)
+                .and_then(|line| {
+                    self.tell_stage_agent(project, slug, stage, SendKind::Start, &line)
+                }),
+        };
+        let agent = run.agent;
+        if let Err(why) = sent {
+            tracing::warn!(
+                "sending {} prompt of {project}/{slug} to {agent}: {why}",
+                stage.label()
+            );
+            let lost = pane.is_none() || why == crate::features::stages::build::AGENT_QUIT;
+            if lost
+                && let Some(r) = self
+                    .feature_mut(project, slug)
+                    .and_then(|f| f.runs.get_mut(&stage))
+            {
+                r.pane = None;
+                self.save_feature(project, slug);
+            }
+            let then = if lost {
+                "; Start agent opens it again"
+            } else {
+                ""
+            };
+            return self.show_warning(format!("Couldn't send the prompt to {agent}: {why}{then}"));
+        }
+        let now = feature::now();
+        let Some(f) = self.feature_mut(project, slug) else {
+            return;
+        };
+        let Some(r) = f.runs.get_mut(&stage) else {
+            return;
+        };
+        r.sent();
+        // Its work starts now: what it writes is new from here.
+        r.started = now;
+        f.log(now, format!("{} prompt sent to {agent}", stage.label()));
+        self.save_feature(project, slug);
+        self.jobs.watch_its_work(project, slug, stage);
+        self.show_success(format!("Sent the prompt to {agent}"));
+    }
+
+    /// Tell `run`'s agent once that its file isn't there (`absent`) or
+    /// lacks `missing`.
+    fn nudge_stage_agent(
+        &mut self,
+        feature: &Feature,
+        stage: Stage,
+        run: &StageRun,
+        absent: bool,
+        missing: String,
+    ) {
+        if run.agent_key().is_none() {
+            return;
+        }
+        let project = feature.project.clone();
+        let slug = feature.slug.clone();
+        let names = self.projects.names(feature);
+        let data = store::dir(None, &project, &slug);
+        let mut values = vars(feature, &names, &data, stage);
+        self.sandbox_var(feature, &mut values);
+        values.insert(
+            "absent".into(),
+            if absent { "yes".into() } else { String::new() },
+        );
+        values.insert("missing".into(), missing.clone());
+        let text = match prompts::render_builtin("nudge", &values) {
+            Ok(text) => text.trim().to_owned(),
+            Err(err) => return tracing::warn!("rendering the nudge: {err}"),
+        };
+        let sent = self.tell_stage_agent(&project, &slug, stage, SendKind::Nudge, &text);
+        let now = feature::now();
+        let Some(f) = self.feature_mut(&project, &slug) else {
+            return;
+        };
+        let Some(r) = f.runs.get_mut(&stage) else {
+            return;
+        };
+        // Once, sent or not: a failure isn't tried again every round.
+        r.nudge();
+        match sent {
+            Ok(()) => {
+                let why = if absent {
+                    "no file".to_owned()
+                } else {
+                    missing
+                };
+                f.log(now, format!("{} agent nudged: {why}", stage.label()));
+            }
+            Err(err) => {
+                tracing::warn!(
+                    "nudging the {} agent of {project}/{slug}: {err}",
+                    stage.label()
+                );
+                f.log(
+                    now,
+                    format!("{} agent couldn't be nudged: {err}", stage.label()),
+                );
+            }
+        }
+        self.save_feature(&project, &slug);
     }
 }
 

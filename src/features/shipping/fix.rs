@@ -113,11 +113,12 @@ impl Gerdr {
             called: "Ship fix agent",
             picked: "fix agent",
         };
-        let Some((w, _)) = self.ensure_feature_workspace(project, slug) else {
+        if self.ensure_feature_workspace(project, slug).is_none() {
             return;
-        };
+        }
         // Its tab opens in front, the feature's log saying so.
-        self.start_own_agent(w, project, slug, &command, Some(task));
+        self.engine
+            .start_own_agent(project, slug, &command, Some(task));
     }
 
     /// Send the hook's refusal `why` of feature `slug` to its Build agent as

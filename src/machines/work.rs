@@ -1373,34 +1373,6 @@ impl Gerdr {
         true
     }
 
-    /// Start `job` on machine `id`. The run waits meanwhile: `machine_started`
-    /// says what came of it.
-    pub(crate) fn start_on_machine(&mut self, id: &str, job: StartJob) {
-        let name = self.engine.machines.machine_name(id);
-        let (project, slug, stage) = (job.project.clone(), job.slug.clone(), job.stage);
-        let resumed = job.kind == StartKind::Resumed;
-        let sent = (self.engine.machines.work_of(id))
-            .is_some_and(|work| work.jobs.send(Job::Start(Box::new(job))).is_ok());
-        if sent {
-            if let Some(r) = self
-                .feature_mut(&project, &slug)
-                .and_then(|f| f.runs.get_mut(&stage))
-            {
-                r.start_sent(name.clone(), feature::now(), resumed);
-                self.save_feature(&project, &slug);
-            }
-            self.show_notice(format!(
-                "Starting the {} agent on {name}\u{2026}",
-                stage.label()
-            ));
-            return;
-        }
-        tracing::warn!("machine {name} took no job: {project}/{slug}");
-        self.show_warning(format!(
-            "{name} can't be reached: try again once it is back"
-        ));
-    }
-
     /// The runs whose agent is on its way up on another machine, by key,
     /// with that machine's id.
     fn starting_runs(&self) -> Vec<(WatchKey, String)> {
@@ -2000,33 +1972,6 @@ impl Gerdr {
             false,
         ))
     }
-
-    /// The data folder there and the feature's own, to go with a `StartJob`.
-    pub(crate) fn machine_start_job(
-        &self,
-        id: &str,
-        feature: &Feature,
-        (stage, n, kind): (Stage, u32, StartKind),
-        base: &str,
-        command: &str,
-    ) -> Option<StartJob> {
-        let paths = self.machine_paths(id, Some(feature))?;
-        let data = store::dir(None, &feature.project, &feature.slug);
-        Some(StartJob {
-            project: feature.project.clone(),
-            slug: feature.slug.clone(),
-            stage,
-            n,
-            kind,
-            program: program(base).to_owned(),
-            cwd: paths.there(&feature.dir),
-            command: paths.text(command),
-            data_there: paths.there(&data),
-            data,
-            paths,
-            feature: feature.clone(),
-        })
-    }
 }
 
 /// `reading`, with the repositories in `dirty` as changed: those a feature
@@ -2130,6 +2075,63 @@ impl crate::flow::engine::Engine {
             Some(id) if self.machines.work_of(&id).is_some() => Placed::There(id),
             _ => Placed::Away(name.clone()),
         }
+    }
+}
+
+impl crate::flow::engine::Engine {
+    /// Start `job` on machine `id`. The run waits meanwhile: `machine_started`
+    /// says what came of it.
+    pub(crate) fn start_on_machine(&mut self, id: &str, job: StartJob) {
+        let name = self.machines.machine_name(id);
+        let (project, slug, stage) = (job.project.clone(), job.slug.clone(), job.stage);
+        let resumed = job.kind == StartKind::Resumed;
+        let sent = (self.machines.work_of(id))
+            .is_some_and(|work| work.jobs.send(Job::Start(Box::new(job))).is_ok());
+        if sent {
+            if let Some(r) = self
+                .feature_mut(&project, &slug)
+                .and_then(|f| f.runs.get_mut(&stage))
+            {
+                r.start_sent(name.clone(), feature::now(), resumed);
+                self.save_feature(&project, &slug);
+            }
+            self.show_notice(format!(
+                "Starting the {} agent on {name}\u{2026}",
+                stage.label()
+            ));
+            return;
+        }
+        tracing::warn!("machine {name} took no job: {project}/{slug}");
+        self.show_warning(format!(
+            "{name} can't be reached: try again once it is back"
+        ));
+    }
+
+    /// The data folder there and the feature's own, to go with a `StartJob`.
+    pub(crate) fn machine_start_job(
+        &self,
+        id: &str,
+        feature: &Feature,
+        (stage, n, kind): (Stage, u32, StartKind),
+        base: &str,
+        command: &str,
+    ) -> Option<StartJob> {
+        let paths = self.machine_paths(id, Some(feature), Some(&feature.project))?;
+        let data = store::dir(None, &feature.project, &feature.slug);
+        Some(StartJob {
+            project: feature.project.clone(),
+            slug: feature.slug.clone(),
+            stage,
+            n,
+            kind,
+            program: program(base).to_owned(),
+            cwd: paths.there(&feature.dir),
+            command: paths.text(command),
+            data_there: paths.there(&data),
+            data,
+            paths,
+            feature: feature.clone(),
+        })
     }
 }
 
