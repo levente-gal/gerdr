@@ -351,6 +351,32 @@ pub struct Engine {
 }
 
 impl Engine {
+    /// What the flow has under way, for the desktops (`FeatureJobs::mirror`);
+    /// work in `was` keeps the start it had there.
+    pub(crate) fn mirror(&self, was: &crate::features::Mirror) -> crate::features::Mirror {
+        let now = crate::sys::clock::now_secs();
+        let jobs = &self.jobs;
+        let started = |b: &crate::features::Busy| {
+            let same = |(w, _): &&(crate::features::Busy, u64)| {
+                w.project == b.project && w.slug == b.slug && w.job == b.job
+            };
+            let since = jobs.since.get(&(b.project.clone(), b.slug.clone(), b.job));
+            (was.busy.iter().find(same).map(|(_, at)| *at))
+                .unwrap_or_else(|| now.saturating_sub(since.map_or(0, |at| at.elapsed().as_secs())))
+        };
+        crate::features::Mirror {
+            busy: (jobs.busy.iter())
+                .map(|b| (jobs.shown(b), started(b)))
+                .collect(),
+            agents: (jobs.agents.iter())
+                .map(|(k, w)| (k.clone(), w.view()))
+                .collect(),
+            retros: (jobs.retros.iter())
+                .map(|(k, w)| (k.clone(), w.stands))
+                .collect(),
+        }
+    }
+
     pub fn new(herdr: Box<dyn Herdr>) -> Self {
         Self {
             features: Features::default(),

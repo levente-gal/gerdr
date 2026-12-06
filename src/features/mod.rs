@@ -317,6 +317,23 @@ pub struct FeatureJobs {
     /// The features being made (Starting), by project and slug: kept in
     /// memory only, until their worktrees are (see `starting`).
     pub(crate) starting: BTreeMap<(String, String), starting::Starting>,
+    /// What the daemon's flow has under way, as it last said: a desktop
+    /// shows it over its own (empty in the daemon).
+    pub(crate) mirror: Mirror,
+}
+
+/// What the daemon's flow has under way, for the desktops to show
+/// (`Engine::mirror`): its work off the thread, its stage agents' watches
+/// and its retro agents.
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Mirror {
+    /// Its work running, as shown, with the Unix second each started.
+    pub(crate) busy: Vec<(Busy, u64)>,
+    pub(crate) agents: Vec<(
+        crate::features::stages::agents::WatchKey,
+        crate::features::stages::agents::WatchView,
+    )>,
+    pub(crate) retros: Vec<((String, String, u32), retro::RetroAgent)>,
 }
 
 /// The last lines of a stage agent's pane (see `page::tail`).
@@ -397,7 +414,7 @@ pub(crate) struct Asked {
 }
 
 /// What a feature's work off the thread is.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub(crate) enum Job {
     Create,
     /// Linking projects to an open feature.
@@ -427,7 +444,7 @@ pub(crate) enum Job {
 }
 
 /// Work on a feature running off the UI thread.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Busy {
     pub(crate) project: String,
     /// The feature's slug; for one being created, the slug it gets.

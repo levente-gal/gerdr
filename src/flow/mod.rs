@@ -179,6 +179,10 @@ pub enum Reply {
     Said {
         effect: Box<engine::Effect>,
     },
+    /// What the flow has under way, to every desktop, as it changes.
+    Mirror {
+        mirror: Box<crate::features::Mirror>,
+    },
 }
 
 /// This process's binary, told apart from another build of it: its size
@@ -222,6 +226,8 @@ struct Subscriber {
     projects: BTreeSet<String>,
     /// What it last told of the panes of the project it shows.
     facts: Option<engine::PaneFacts>,
+    /// It was sent `State::mirror` as it is now.
+    mirrored: bool,
 }
 
 /// What the daemon holds.
@@ -233,6 +239,8 @@ pub struct State {
     /// By project, then slug: each record, its version and its JSON.
     held: BTreeMap<String, BTreeMap<String, (Held, Vec<u8>)>>,
     subscribers: Vec<Subscriber>,
+    /// What the flow has under way, as the desktops were last sent it.
+    mirror: crate::features::Mirror,
 }
 
 impl State {
@@ -243,6 +251,7 @@ impl State {
             n: 0,
             held: BTreeMap::new(),
             subscribers: Vec::new(),
+            mirror: Default::default(),
         }
     }
 
@@ -390,6 +399,30 @@ impl State {
         });
     }
 
+    /// Send the desktops what the flow has under way, if it changed or
+    /// they haven't had it; one that can't take it is let go.
+    fn mirror(&mut self, mirror: crate::features::Mirror) {
+        if mirror != self.mirror {
+            self.mirror = mirror;
+            (self.subscribers.iter_mut()).for_each(|s| s.mirrored = false);
+        }
+        if self.subscribers.iter().all(|s| s.mirrored) {
+            return;
+        }
+        let line = match serde_json::to_string(&Reply::Mirror {
+            mirror: Box::new(self.mirror.clone()),
+        }) {
+            Ok(line) => line,
+            Err(err) => return tracing::warn!("flow: {err}"),
+        };
+        self.subscribers.retain_mut(|s| {
+            std::mem::replace(&mut s.mirrored, true)
+                || writeln!(s.out, "{line}")
+                    .inspect_err(|err| tracing::info!("flow: subscriber {} gone: {err}", s.id))
+                    .is_ok()
+        });
+    }
+
     fn subscribe(&mut self, id: u64, out: &UnixStream, projects: Vec<String>) -> Reply {
         let projects = projects.into_iter().collect();
         if let Some(s) = self.subscribers.iter_mut().find(|s| s.id == id) {
@@ -407,6 +440,7 @@ impl State {
                     out,
                     projects,
                     facts: None,
+                    mirrored: false,
                 });
                 Reply::Subscribed
             }
@@ -550,6 +584,13 @@ impl Daemon {
             self.engine.flow_tick(&project);
             self.said(&project);
         }
+        self.mirror();
+    }
+
+    /// Send the desktops what the flow has under way now.
+    fn mirror(&mut self) {
+        let mirror = self.engine.mirror(&self.state.mirror);
+        self.state.mirror(mirror);
     }
 
     /// Do what the flow said while at project `project`: a save here, the
@@ -594,7 +635,10 @@ fn jobs_done(
         let Ok(mut daemon) = state.lock() else { return };
         daemon.sync();
         match daemon.engine.daemon_done(done) {
-            Ok(project) => daemon.said(&project),
+            Ok(project) => {
+                daemon.said(&project);
+                daemon.mirror();
+            }
             Err(_) => tracing::warn!("flow: a result of work the daemon doesn't take"),
         }
     });
@@ -729,6 +773,50 @@ mod tests {
         );
         assert!(lines.next().is_none(), "said twice");
         assert!(BufReader::new(a_read).lines().next().is_none());
+    }
+
+    #[test]
+    fn what_the_flow_has_under_way_goes_to_each_desktop_once_per_change() {
+        let mut daemon = Daemon {
+            state: State::new(Some(root()), 1),
+            engine: engine::Engine::new(Box::new(engine::Fake::default())),
+            synced: None,
+        };
+        let (a, a_read) = UnixStream::pair().unwrap();
+        daemon.state.subscribe(1, &a, vec!["p".into()]);
+        let busy = crate::features::Busy {
+            project: "p".into(),
+            slug: "a".into(),
+            job: crate::features::Job::Graph,
+            repo: None,
+            what: "Building code graphs".into(),
+        };
+        daemon.engine.jobs.busy.push(busy.clone());
+        daemon.mirror();
+        let started = daemon.state.mirror.busy[0].1;
+        daemon.mirror();
+        // A later subscriber has it too, as it is.
+        let (b, b_read) = UnixStream::pair().unwrap();
+        daemon.state.subscribe(2, &b, vec!["q".into()]);
+        daemon.mirror();
+        daemon.engine.jobs.busy.clear();
+        daemon.mirror();
+        drop((daemon, a, b));
+        let read = |r: UnixStream| -> Vec<crate::features::Mirror> {
+            (BufReader::new(r).lines())
+                .map(|l| match serde_json::from_str(&l.unwrap()).unwrap() {
+                    Reply::Mirror { mirror } => *mirror,
+                    other => panic!("not a mirror: {other:?}"),
+                })
+                .collect()
+        };
+        let a = read(a_read);
+        assert_eq!(a.len(), 2, "sent once per change");
+        assert_eq!(a[0].busy, vec![(busy.clone(), started)]);
+        assert!(a[1].busy.is_empty());
+        let b = read(b_read);
+        assert_eq!(b.len(), 2);
+        assert_eq!(b[0].busy, vec![(busy, started)]);
     }
 
     #[test]

@@ -180,6 +180,29 @@ impl Watch {
     pub(crate) fn reads(&self) -> bool {
         self.check.checking() || (self.stable.is_some() && self.check.refused_why().is_none())
     }
+
+    /// What a desktop shows of it: the daemon watches, desktops show.
+    pub(crate) fn view(&self) -> WatchView {
+        WatchView {
+            checking: self.check.checking(),
+            refused: self.check.refused_why().map(str::to_owned),
+            missing: self.missing.clone(),
+            reads: self.reads(),
+        }
+    }
+}
+
+/// What the stage agent's card and line say of its watch (`Watch::view`).
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub(crate) struct WatchView {
+    /// The code is being read.
+    pub(crate) checking: bool,
+    /// Why its file was refused.
+    pub(crate) refused: Option<String>,
+    /// What its file lacks, as last read.
+    pub(crate) missing: Vec<String>,
+    /// gerdr, not the user, is what its work waits on (`Watch::reads`).
+    pub(crate) reads: bool,
 }
 
 /// What's left of `watch` once its agent stops waiting for its prompt: a
@@ -1344,7 +1367,7 @@ pub(crate) fn agent_line(
     run: &StageRun,
     stage: Stage,
     status: Option<AgentStatus>,
-    watch: Option<&Watch>,
+    watch: Option<&WatchView>,
     now: u64,
 ) -> String {
     let file = artifacts::name(stage).unwrap_or("its file");
@@ -1366,21 +1389,21 @@ pub(crate) fn agent_line(
             }
             _ => {}
         }
-        if watch.is_some_and(|w| w.check.checking()) {
+        if watch.is_some_and(|w| w.checking) {
             return "checking the code".into();
         }
     } else if stage == Stage::AiReview {
         if run.ready().is_some() {
             return "done \u{b7} findings read".into();
         }
-        if watch.is_some_and(|w| w.check.checking()) {
+        if watch.is_some_and(|w| w.checking) {
             return "reading the findings".into();
         }
     }
     // A file ready is the file's to say: the agent is only asked about itself.
     let written = run.ready().is_some() && stage != Stage::Build;
     if let Some(why) = watch
-        .and_then(|w| w.check.refused_why())
+        .and_then(|w| w.refused.as_deref())
         .filter(|_| !written)
     {
         return format!("not ready: {why}");
@@ -1465,8 +1488,8 @@ pub(crate) fn as_read(f: &Feature, stage: Stage, run: &StageRun) -> StageRun {
 /// Whether gerdr, not the agent, is what `run`'s work waits on (see
 /// `Watch::reads`). Once read in, its file is the user's: so too at a
 /// milestone stop or blocked, where the stamp it read stays in the watch.
-pub(crate) fn gerdr_reads(watch: Option<&Watch>, run: &StageRun) -> bool {
-    matches!(run.phase(), Phase::Work { .. }) && watch.is_some_and(Watch::reads)
+pub(crate) fn gerdr_reads(watch: Option<&WatchView>, run: &StageRun) -> bool {
+    matches!(run.phase(), Phase::Work { .. }) && watch.is_some_and(|w| w.reads)
 }
 
 /// Whether `run`'s agent left its tab: herdr sees no agent in it, past the
@@ -2374,7 +2397,7 @@ impl crate::flow::engine::Engine {
         let run = f.runs.get(&stage).filter(|r| r.live())?;
         let run = as_read(f, stage, run);
         let key = (f.project.clone(), f.slug.clone(), stage);
-        if gerdr_reads(self.jobs.agents.get(&key), &run) {
+        if gerdr_reads(self.jobs.watch_view(&key).as_ref(), &run) {
             return Some(Standing::Working);
         }
         let status = self.stage_run_state(&run).0;
@@ -4033,20 +4056,26 @@ mod tests {
             phase,
             ..StageRun::default()
         };
-        assert!(gerdr_reads(Some(&watch), &at(Phase::default())));
+        assert!(gerdr_reads(Some(&watch.view()), &at(Phase::default())));
         let stop = Stop {
             done: 1,
             total: 2,
             at: 3,
         };
         // Stopped at a milestone, its card is the user's turn, not gerdr's.
-        assert!(!gerdr_reads(Some(&watch), &at(Phase::Milestone(stop))));
+        assert!(!gerdr_reads(
+            Some(&watch.view()),
+            &at(Phase::Milestone(stop))
+        ));
         let blocked = feature::agents::Blocked {
             why: "x".into(),
             at: 3,
         };
-        assert!(!gerdr_reads(Some(&watch), &at(Phase::Blocked(blocked))));
-        assert!(!gerdr_reads(Some(&watch), &at(Phase::Prompt)));
+        assert!(!gerdr_reads(
+            Some(&watch.view()),
+            &at(Phase::Blocked(blocked))
+        ));
+        assert!(!gerdr_reads(Some(&watch.view()), &at(Phase::Prompt)));
     }
 
     #[test]
@@ -4594,7 +4623,7 @@ mod tests {
         let mut checking = Watch::default();
         checking.check.begin((1, 1));
         assert_eq!(
-            agent_line(&r, Stage::AiReview, None, Some(&checking), now),
+            agent_line(&r, Stage::AiReview, None, Some(&checking.view()), now),
             "reading the findings"
         );
         r.phase = crate::feature::run::Phase::Gate { at: 1_100 };
@@ -4744,10 +4773,10 @@ mod tests {
         assert_eq!(judge(&mut w, idle, true, &good, PLAIN, t), Verdict::Wait);
         // Meanwhile gerdr, not the user, is what it waits on.
         assert!(w.reads() && !w.agent.worked());
-        let line = agent_line(&run(None), Stage::Plan, idle, Some(&w), 5_000);
+        let line = agent_line(&run(None), Stage::Plan, idle, Some(&w.view()), 5_000);
         assert_eq!(line, "reading plan.md");
         // Read in, its file is the user's: gerdr reads no more.
-        assert!(!gerdr_reads(Some(&w), &run(Some(4_000))));
+        assert!(!gerdr_reads(Some(&w.view()), &run(Some(4_000))));
         assert_eq!(
             judge(&mut w, idle, true, &good, PLAIN, t + STABLE),
             Verdict::Ready((5, 9))
@@ -4865,7 +4894,7 @@ mod tests {
             ..Watch::default()
         };
         assert_eq!(
-            agent_line(&nudged, Stage::Discover, None, Some(&w), now),
+            agent_line(&nudged, Stage::Discover, None, Some(&w.view()), now),
             "nudged: no Outcome section"
         );
         let mut closed = r;
@@ -5368,7 +5397,7 @@ mod tests {
         let mut checking = Watch::default();
         checking.check.begin((1, 1));
         assert_eq!(
-            agent_line(&r, Stage::Build, None, Some(&checking), now),
+            agent_line(&r, Stage::Build, None, Some(&checking.view()), now),
             "checking the code"
         );
         let mut refused = Watch::default();
@@ -5376,7 +5405,7 @@ mod tests {
             .check
             .refuse((1, 1), "uncommitted changes in api".into());
         assert_eq!(
-            agent_line(&r, Stage::Build, None, Some(&refused), now),
+            agent_line(&r, Stage::Build, None, Some(&refused.view()), now),
             "not ready: uncommitted changes in api"
         );
         assert_eq!(
@@ -5399,7 +5428,7 @@ mod tests {
             at: 1_150,
         });
         assert_eq!(
-            agent_line(&r, Stage::Build, None, Some(&checking), now),
+            agent_line(&r, Stage::Build, None, Some(&checking.view()), now),
             "your turn \u{b7} stopped after milestone 2 of 4: let it go on"
         );
     }

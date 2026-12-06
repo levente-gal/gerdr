@@ -649,10 +649,16 @@ impl Gerdr {
         let mut agent_read = false;
         let agent = run.map(|(stage, run)| {
             let watch_key = (panel.project.clone(), panel.slug.clone(), stage);
-            let watch = self.engine.jobs.agents.get(&watch_key);
+            let watch = self.engine.jobs.watch_view(&watch_key);
             let run = crate::features::stages::agents::as_read(feature, stage, run);
-            agent_read = crate::features::stages::agents::gerdr_reads(watch, &run);
-            crate::features::stages::agents::agent_line(&run, stage, agent_status, watch, now)
+            agent_read = crate::features::stages::agents::gerdr_reads(watch.as_ref(), &run);
+            crate::features::stages::agents::agent_line(
+                &run,
+                stage,
+                agent_status,
+                watch.as_ref(),
+                now,
+            )
         });
         let manual_counts = self.manual_counts(feature);
         let pane = run.and_then(|(_, run)| run.pane.as_deref());
@@ -783,7 +789,7 @@ impl Gerdr {
     /// What `f`'s card says, on its row or its workspace's header.
     pub(crate) fn feature_card(&self, f: &Feature) -> chrome::FeatureCard {
         let mine = || {
-            let busy = self.engine.jobs.busy.iter();
+            let busy = self.engine.jobs.all_busy();
             busy.filter(|b| b.project == f.project && b.slug == f.slug)
         };
         let doing = |job: Job| mine().find(|b| b.job == job).map(|b| b.what.as_str());

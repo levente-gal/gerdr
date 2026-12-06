@@ -89,6 +89,8 @@ pub enum Push {
     },
     /// What the flow asks of this desktop, running its project's flow.
     Said(Box<super::engine::Effect>),
+    /// What the flow has under way now.
+    Mirror(Box<crate::features::Mirror>),
     /// The daemon went away from subscription `.0`.
     Lost(u64),
 }
@@ -278,6 +280,11 @@ fn subscribe(
                                 return;
                             }
                         }
+                        Ok(Reply::Mirror { mirror }) => {
+                            if tx.send(Push::Mirror(mirror)).is_err() {
+                                return;
+                            }
+                        }
                         Ok(_) => {}
                         Err(err) => tracing::warn!("flow: a change unread: {err}"),
                     },
@@ -368,6 +375,8 @@ impl Gerdr {
         match push {
             Push::Lost(round) if round == self.flow.sub_gen => {
                 tracing::warn!("flow: the daemon went away");
+                // What it had under way isn't known until it is back.
+                self.engine.jobs.mirror = Default::default();
                 self.flow.drop_links();
                 self.flow_down();
             }
@@ -383,6 +392,7 @@ impl Gerdr {
                 self.engine.out.push(*effect);
                 self.engine_said();
             }
+            Push::Mirror(mirror) => self.engine.jobs.mirror = *mirror,
         }
     }
 

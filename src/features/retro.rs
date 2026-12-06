@@ -27,7 +27,7 @@ pub(crate) const ALL_MADE: &str = "All of this retro is a feature or issues alre
 /// Why it can't be approved, sent back or edited now: its agent works on it.
 pub(crate) const WRITING: &str = "The retro agent is writing it again";
 /// How a done feature's retro agent stands, while its tab is there.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum RetroAgent {
     /// No retro agent's tab is there.
     #[default]
@@ -244,7 +244,11 @@ impl crate::flow::engine::Engine {
             return RetroAgent::None;
         };
         let key = (feature.project.clone(), feature.slug.clone(), own.n);
-        (self.jobs.retros.get(&key)).map_or(RetroAgent::Writing, |w| w.stands)
+        let mirrored = self.jobs.mirror.retros.iter().find(|(k, _)| *k == key);
+        match mirrored {
+            Some((_, stands)) => *stands,
+            None => (self.jobs.retros.get(&key)).map_or(RetroAgent::Writing, |w| w.stands),
+        }
     }
 
     /// Whether shipped feature `slug`'s retro starts as it ships: its
