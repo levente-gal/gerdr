@@ -21,16 +21,17 @@ use std::{
 };
 
 use crate::{
-    Expected, Gerdr, Tab,
+    Gerdr,
     feature::{
         Feature, Status, store,
         verify::{self, Begun, CheckRun, Outcome, Scope, Turn, Unread, Waited},
     },
-    features::{Busy, Done, Job},
-    panes::herdr::Herdr,
-    panes::layout::{Dir, Node},
-    panes::prepare::{self, Prep},
     features::workspace::same_dir,
+    features::{Busy, Done, Job},
+    flow::engine::Place,
+    panes::herdr::Herdr,
+    panes::layout::Dir,
+    panes::prepare::Prep,
     projects::VenvSetting,
 };
 
@@ -228,7 +229,7 @@ impl Gerdr {
         // thread that waits for them (`checks_there`).
         let there = run.machine.is_some();
         if !there {
-            self.open_check_terminals(project, slug, feature, &mut rows, &dir);
+            (self.engine).open_check_terminals(project, slug, feature, &mut rows, &dir);
         }
         if let Some(f) = self.feature_mut(project, slug)
             && let Some(run) = f.verify.as_mut()
@@ -252,251 +253,6 @@ impl Gerdr {
         self.save_feature(project, slug);
         self.watch_checks(project, slug, None);
         self.sync_check_cards();
-    }
-
-    /// Give each of `rows` yet to run a terminal in feature `slug`'s
-    /// workspace, one it has at its prompt or a new one, and tell it to run.
-    /// One that can't start gets its outcome now.
-    fn open_check_terminals(
-        &mut self,
-        project: &str,
-        slug: &str,
-        feature: &Feature,
-        rows: &mut [CheckRun],
-        dir: &Path,
-    ) {
-        let mut pending: Vec<usize> = (0..rows.len())
-            .filter(|i| rows[*i].outcome.is_none())
-            .collect();
-        if pending.is_empty() {
-            return;
-        }
-        let refuse = |rows: &mut [CheckRun], at: &[usize], why: String| {
-            tracing::warn!("checks of {slug}: {why}");
-            for i in at {
-                rows[*i].outcome = Some(not_started(&rows[*i], why.clone()));
-            }
-        };
-        if let Err(err) = verify::fresh_run_dir(dir) {
-            return refuse(
-                rows,
-                &pending,
-                format!("couldn't make {}: {err}", dir.display()),
-            );
-        }
-        for i in std::mem::take(&mut pending) {
-            let script = verify::script(dir, i, &rows[i], slug);
-            match crate::projects::write_atomic(&verify::script_path(dir, i), script.as_bytes()) {
-                Ok(()) => pending.push(i),
-                Err(err) => refuse(rows, &[i], format!("couldn't write its script: {err}")),
-            }
-        }
-        let Some((w, _)) = self.ensure_feature_workspace(project, slug) else {
-            let why = "its workspace couldn't open".to_owned();
-            return refuse(rows, &pending, why);
-        };
-        let mut preps = Vec::new();
-        let venv = self.engine.feature_venv(project, slug);
-        let Some(socket) = self
-            .session
-            .herdr
-            .as_ref()
-            .map(|h| h.socket().to_path_buf())
-        else {
-            return refuse(rows, &pending, "herdr isn't connected".to_owned());
-        };
-        // A terminal at its prompt runs it again; any other gets a new one,
-        // as the user may be at work in it.
-        let mut fresh = Vec::new();
-        let mut used: Vec<String> = Vec::new();
-        for i in pending {
-            let pane = rows[i].pane.take().filter(|pane| {
-                !used.contains(pane)
-                    && self.herdr_pane_place(pane).is_some()
-                    && (self.session.herdr.as_mut()).is_some_and(|herdr| {
-                        prepare::step(&herdr.process_info(pane)) == prepare::Step::Send
-                    })
-            });
-            match pane {
-                Some(pane) => {
-                    used.push(pane.clone());
-                    rows[i].pane = Some(pane);
-                }
-                None => fresh.push(i),
-            }
-        }
-        self.open_new_check_panes(w, rows, &mut fresh);
-        for i in fresh {
-            let why = "couldn't open a terminal".to_owned();
-            rows[i].outcome = Some(not_started(&rows[i], why));
-        }
-        for (i, row) in rows.iter().enumerate() {
-            let Some(pane) = row.pane.clone().filter(|_| row.outcome.is_none()) else {
-                continue;
-            };
-            let script = verify::script_path(dir, i);
-            let script = crate::panes::desktop::shell_quote(&script.to_string_lossy());
-            preps.push(Prep {
-                pane_id: pane,
-                pane_cwd: row.dir.clone(),
-                ws_dir: feature.dir.clone(),
-                venv: venv.clone(),
-                captured_env: Vec::new(),
-                cd: Some(row.dir.clone()),
-                command: Some(format!("sh {script}")),
-            });
-        }
-        prepare::spawn_prepare(socket, preps);
-    }
-
-    /// New terminals for `rows` at the indices `fresh`, in the checks' tab
-    /// of workspace `w` as far as it has room, else in new tabs, which don't
-    /// take the screen. `fresh` keeps those that got none.
-    fn open_new_check_panes(&mut self, w: usize, rows: &mut [CheckRun], fresh: &mut Vec<usize>) {
-        let held = (self.workspaces[w].tabs.iter().enumerate())
-            .rev()
-            .find(|(_, tab)| tab.label.as_deref() == Some(TAB_LABEL))
-            .map(|(t, tab)| (t, tab.panes.len() + tab.expected.len()))
-            .filter(|(_, count)| *count > 0 && *count < TAB_PANES);
-        if let Some((t, count)) = held {
-            let room = (TAB_PANES - count).min(fresh.len());
-            let mut opened = 0;
-            for &i in &fresh[..room] {
-                if !self.check_pane_beside(w, t, rows, i) {
-                    break;
-                }
-                opened += 1;
-            }
-            fresh.drain(..opened);
-            if opened < room {
-                return;
-            }
-        }
-        let dirs: Vec<PathBuf> = fresh.iter().map(|i| rows[*i].dir.clone()).collect();
-        let panes = self.open_terminal_tabs(w, TAB_LABEL, &dirs);
-        for (i, pane) in fresh.iter().zip(&panes) {
-            rows[*i].pane = Some(pane.clone());
-        }
-        fresh.drain(..panes.len());
-    }
-
-    /// A terminal for `rows[i]` split off tab `t`'s last, sharing with it.
-    /// Whether it opened.
-    fn check_pane_beside(&mut self, w: usize, t: usize, rows: &mut [CheckRun], i: usize) -> bool {
-        let tab = &self.workspaces[w].tabs[t];
-        let Some(leaf) = tab.layout.as_ref().and_then(|l| l.leaves().last().copied()) else {
-            return false;
-        };
-        let target = (tab.panes.iter())
-            .find(|p| p.id == leaf)
-            .and_then(|p| p.herdr.as_ref())
-            .or_else(|| {
-                let expected = tab.expected.iter().find(|e| e.pane == leaf);
-                expected.and_then(|e| e.herdr.as_ref())
-            })
-            .map(|p| p.pane_id.clone());
-        let Some(target) = target else {
-            return false;
-        };
-        let split = Some((leaf, target, Dir::Right, 0.5));
-        let cwd = rows[i].dir.clone();
-        let Some((_, pane)) = self.background_pane(w, Some(t), split, &cwd, TAB_LABEL) else {
-            return false;
-        };
-        rows[i].pane = Some(pane);
-        true
-    }
-
-    /// New tabs of workspace `w` called `label`, as many as `TAB_PANES` asks
-    /// for, with a terminal in each of `dirs`, in a grid. They don't take the
-    /// screen. The herdr panes in `dirs`' order, up to the first that couldn't
-    /// open.
-    pub(crate) fn open_terminal_tabs(
-        &mut self,
-        w: usize,
-        label: &str,
-        dirs: &[PathBuf],
-    ) -> Vec<String> {
-        let mut panes = Vec::with_capacity(dirs.len());
-        for dirs in dirs.chunks(TAB_PANES) {
-            let opened = self.open_terminal_tab(w, label, dirs);
-            let all = opened.len() == dirs.len();
-            panes.extend(opened);
-            if !all {
-                break;
-            }
-        }
-        panes
-    }
-
-    /// `open_terminal_tabs`, for what fits in one tab.
-    fn open_terminal_tab(&mut self, w: usize, label: &str, dirs: &[PathBuf]) -> Vec<String> {
-        let Some(first) = self.background_pane(w, None, None, &dirs[0], label) else {
-            return Vec::new();
-        };
-        let t = self.workspaces[w].tabs.len() - 1;
-        let mut opened = vec![first];
-        for (k, (from, dir, share)) in grid(dirs.len()).into_iter().enumerate() {
-            let (leaf, target) = opened[from].clone();
-            let split = Some((leaf, target, dir, share));
-            let Some(new) = self.background_pane(w, Some(t), split, &dirs[k + 1], label) else {
-                break;
-            };
-            opened.push(new);
-        }
-        opened.into_iter().map(|(_, pane)| pane).collect()
-    }
-
-    /// Open a terminal in `cwd`, kept in the background: split off a leaf of
-    /// tab `t` as `split` says, or in a new tab called `label`. Its leaf and
-    /// herdr pane; `None` (logged) when it couldn't.
-    fn background_pane(
-        &mut self,
-        w: usize,
-        t: Option<usize>,
-        split: Option<(u32, String, Dir, f64)>,
-        cwd: &Path,
-        label: &str,
-    ) -> Option<(u32, String)> {
-        let (target, dir) = match &split {
-            Some((_, target, dir, _)) => (Some(target.clone()), *dir),
-            None => (None, Dir::Right),
-        };
-        let pane = match self.open_herdr_pane(w, target, dir, cwd)? {
-            Ok(pane) => pane,
-            Err(err) => {
-                tracing::warn!("herdr didn't open a terminal for {label}: {err}");
-                return None;
-            }
-        };
-        let Some(pid) = self.attach(&pane, cwd) else {
-            if let Some(herdr) = self.session.herdr.as_mut()
-                && let Err(err) = herdr.pane_close(&pane.pane_id)
-            {
-                tracing::warn!("herdr: {err}");
-            }
-            return None;
-        };
-        let id = self.new_pane_id();
-        let pane_id = pane.pane_id.clone();
-        let expected = Expected::terminal(pid, id, false, Some(pane));
-        let tabs = &mut self.workspaces[w].tabs;
-        match (t, split) {
-            (Some(t), Some((leaf, _, dir, share))) => {
-                let tab = &mut tabs[t];
-                if let Some(layout) = tab.layout.as_mut() {
-                    layout.split(leaf, id, dir, share);
-                }
-                tab.expected.push(expected);
-            }
-            _ => tabs.push(Tab {
-                layout: Some(Node::Leaf(id)),
-                expected: vec![expected],
-                label: Some(label.to_owned()),
-                ..Default::default()
-            }),
-        }
-        Some((id, pane_id))
     }
 
     /// Wait off the thread for the checks of feature `slug`'s run that have
@@ -917,18 +673,223 @@ impl crate::flow::engine::Engine {
     }
 }
 
-
 impl crate::flow::engine::Engine {
     /// The venv setting of feature `slug`'s workspace, as its terminals have
     /// it: the one found, with no workspace yet to say otherwise.
     pub(crate) fn feature_venv(&self, project: &str, slug: &str) -> VenvSetting {
         let dir = self.feature(project, slug).map(|f| f.dir.as_path());
-        let records = self.projects.project(project).map(|p| p.workspaces.as_slice());
+        let records = self
+            .projects
+            .project(project)
+            .map(|p| p.workspaces.as_slice());
         (dir.zip(records))
             .and_then(|(dir, records)| records.iter().find(|r| same_dir(&r.dir, dir)))
             .map(|record| record.venv.clone())
             .unwrap_or_default()
     }
+}
+
+impl crate::flow::engine::Engine {
+    /// Give each of `rows` yet to run a terminal in feature `slug`'s
+    /// workspace, one it has at its prompt or a new one, and tell it to run.
+    /// One that can't start gets its outcome now.
+    fn open_check_terminals(
+        &mut self,
+        project: &str,
+        slug: &str,
+        feature: &Feature,
+        rows: &mut [CheckRun],
+        dir: &Path,
+    ) {
+        let mut pending: Vec<usize> = (0..rows.len())
+            .filter(|i| rows[*i].outcome.is_none())
+            .collect();
+        if pending.is_empty() {
+            return;
+        }
+        let refuse = |rows: &mut [CheckRun], at: &[usize], why: String| {
+            tracing::warn!("checks of {slug}: {why}");
+            for i in at {
+                rows[*i].outcome = Some(not_started(&rows[*i], why.clone()));
+            }
+        };
+        if let Err(err) = verify::fresh_run_dir(dir) {
+            return refuse(
+                rows,
+                &pending,
+                format!("couldn't make {}: {err}", dir.display()),
+            );
+        }
+        for i in std::mem::take(&mut pending) {
+            let script = verify::script(dir, i, &rows[i], slug);
+            match crate::projects::write_atomic(&verify::script_path(dir, i), script.as_bytes()) {
+                Ok(()) => pending.push(i),
+                Err(err) => refuse(rows, &[i], format!("couldn't write its script: {err}")),
+            }
+        }
+        let Some(session) = self.session(project) else {
+            return refuse(rows, &pending, "its project is gone".to_owned());
+        };
+        let venv = self.feature_venv(project, slug);
+        // A terminal at its prompt runs it again; any other gets a new one,
+        // as the user may be at work in it.
+        let mut fresh = Vec::new();
+        let mut used: Vec<String> = Vec::new();
+        for i in pending {
+            let pane = rows[i]
+                .pane
+                .take()
+                .filter(|pane| !used.contains(pane) && self.herdr.at_prompt(&session, pane));
+            match pane {
+                Some(pane) => {
+                    used.push(pane.clone());
+                    rows[i].pane = Some(pane);
+                }
+                None => fresh.push(i),
+            }
+        }
+        self.open_new_check_panes(feature, rows, &mut fresh);
+        for i in fresh {
+            let why = "couldn't open a terminal".to_owned();
+            rows[i].outcome = Some(not_started(&rows[i], why));
+        }
+        let mut preps = Vec::new();
+        for (i, row) in rows.iter().enumerate() {
+            let Some(pane) = row.pane.clone().filter(|_| row.outcome.is_none()) else {
+                continue;
+            };
+            let script = verify::script_path(dir, i);
+            let script = crate::panes::desktop::shell_quote(&script.to_string_lossy());
+            preps.push(Prep {
+                pane_id: pane,
+                pane_cwd: row.dir.clone(),
+                ws_dir: feature.dir.clone(),
+                venv: venv.clone(),
+                captured_env: Vec::new(),
+                cd: Some(row.dir.clone()),
+                command: Some(format!("sh {script}")),
+            });
+        }
+        self.herdr.prepare(&session, preps);
+    }
+
+    /// New terminals for `rows` at the indices `fresh`, in the checks' tab
+    /// of `feature`'s workspace as far as it has room, else in new tabs,
+    /// which don't take the screen. `fresh` keeps those that got none.
+    fn open_new_check_panes(
+        &mut self,
+        feature: &Feature,
+        rows: &mut [CheckRun],
+        fresh: &mut Vec<usize>,
+    ) {
+        if let Ok((session, workspace, display)) = self.panes_of(feature) {
+            let at = Place {
+                session: &session,
+                workspace: workspace.as_deref(),
+                dir: &feature.dir,
+                title: &feature.title,
+                tab: TAB_LABEL,
+            };
+            let tabs = self.herdr.tabs(&at).unwrap_or_else(|err| {
+                tracing::warn!("herdr: {err}");
+                Vec::new()
+            });
+            let held = (tabs.into_iter().rev())
+                .find(|(label, _)| label == TAB_LABEL)
+                .and_then(|(_, panes)| Some((panes.len(), panes.last()?.clone())))
+                .filter(|(count, _)| *count < TAB_PANES);
+            if let Some((count, mut last)) = held {
+                let room = (TAB_PANES - count).min(fresh.len());
+                let mut opened = 0;
+                for &i in &fresh[..room] {
+                    let beside = Some((last.as_str(), Dir::Right, 0.5));
+                    match self.herdr.pane(&at, beside, &rows[i].dir, &display) {
+                        Ok(pane) => {
+                            rows[i].pane = Some(pane.clone());
+                            last = pane;
+                            opened += 1;
+                        }
+                        Err(err) => {
+                            tracing::warn!("herdr didn't open a terminal for {TAB_LABEL}: {err}");
+                            break;
+                        }
+                    }
+                }
+                fresh.drain(..opened);
+                if opened < room {
+                    return;
+                }
+            }
+        }
+        let dirs: Vec<PathBuf> = fresh.iter().map(|i| rows[*i].dir.clone()).collect();
+        let panes = self.open_terminal_tabs(feature, TAB_LABEL, &dirs);
+        for (i, pane) in fresh.iter().zip(&panes) {
+            rows[*i].pane = Some(pane.clone());
+        }
+        fresh.drain(..panes.len());
+    }
+
+    /// New tabs of `feature`'s workspace called `label`, as many as
+    /// `TAB_PANES` asks for, with a terminal in each of `dirs`, in a grid.
+    /// They don't take the screen. The herdr panes in `dirs`' order, up to
+    /// the first that couldn't open.
+    pub(crate) fn open_terminal_tabs(
+        &mut self,
+        feature: &Feature,
+        label: &str,
+        dirs: &[PathBuf],
+    ) -> Vec<String> {
+        let (session, workspace, display) = match self.panes_of(feature) {
+            Ok(place) => place,
+            Err(err) => {
+                tracing::warn!("no terminal for {label}: {err}");
+                return Vec::new();
+            }
+        };
+        let at = Place {
+            session: &session,
+            workspace: workspace.as_deref(),
+            dir: &feature.dir,
+            title: &feature.title,
+            tab: label,
+        };
+        let mut panes = Vec::with_capacity(dirs.len());
+        for dirs in dirs.chunks(TAB_PANES) {
+            let opened = open_terminal_tab(self.herdr.as_mut(), &at, dirs, &display);
+            let all = opened.len() == dirs.len();
+            panes.extend(opened);
+            if !all {
+                break;
+            }
+        }
+        panes
+    }
+}
+
+/// `open_terminal_tabs`, for what fits in one tab.
+fn open_terminal_tab(
+    herdr: &mut dyn crate::flow::engine::Herdr,
+    at: &Place,
+    dirs: &[PathBuf],
+    display: &crate::flow::Display,
+) -> Vec<String> {
+    let mut opened: Vec<String> = Vec::with_capacity(dirs.len());
+    let splits = std::iter::once(None).chain(grid(dirs.len()).into_iter().map(Some));
+    for (split, dir) in splits.zip(dirs) {
+        let beside =
+            split.map(|(from, way, share): (usize, Dir, f64)| (opened[from].clone(), way, share));
+        let beside = beside
+            .as_ref()
+            .map(|(pane, way, share)| (pane.as_str(), *way, *share));
+        match herdr.pane(at, beside, dir, display) {
+            Ok(pane) => opened.push(pane),
+            Err(err) => {
+                tracing::warn!("herdr didn't open a terminal for {}: {err}", at.tab);
+                break;
+            }
+        }
+    }
+    opened
 }
 
 #[cfg(test)]
@@ -939,6 +900,73 @@ mod tests {
     };
 
     use super::*;
+
+    /// A herdr that only notes where each new pane went.
+    #[derive(Default)]
+    struct Splits(Vec<Option<(String, Dir, f64)>>);
+
+    impl crate::flow::engine::Herdr for Splits {
+        fn open(
+            &mut self,
+            _: &Place,
+            _: &Path,
+            _: &str,
+            _: &crate::flow::Display,
+        ) -> Result<String, String> {
+            Err("not here".into())
+        }
+        fn seen(&mut self, _: &str) -> Result<Option<crate::flow::engine::Seen>, String> {
+            Ok(None)
+        }
+        fn close(&mut self, _: &str, _: &str) -> Result<(), String> {
+            Ok(())
+        }
+        fn runs(&mut self, _: &str, _: &str) -> Result<bool, String> {
+            Ok(false)
+        }
+        fn pane(
+            &mut self,
+            _: &Place,
+            beside: Option<(&str, Dir, f64)>,
+            _: &Path,
+            _: &crate::flow::Display,
+        ) -> Result<String, String> {
+            self.0.push(beside.map(|(p, d, s)| (p.to_owned(), d, s)));
+            Ok(format!("p{}", self.0.len()))
+        }
+        fn tabs(&mut self, _: &Place) -> Result<Vec<(String, Vec<String>)>, String> {
+            Ok(Vec::new())
+        }
+        fn at_prompt(&mut self, _: &str, _: &str) -> bool {
+            false
+        }
+        fn prepare(&mut self, _: &str, _: Vec<Prep>) {}
+    }
+
+    #[test]
+    fn a_tab_of_four_terminals_opens_them_two_by_two() {
+        let mut herdr = Splits::default();
+        let at = Place {
+            session: "s",
+            workspace: None,
+            dir: Path::new("/f"),
+            title: "F",
+            tab: TAB_LABEL,
+        };
+        let dirs = vec![PathBuf::from("/f"); 4];
+        let panes = open_terminal_tab(&mut herdr, &at, &dirs, &Default::default());
+        assert_eq!(panes, ["p1", "p2", "p3", "p4"]);
+        let split = |p: &str, d| Some((p.to_owned(), d, 0.5));
+        assert_eq!(
+            herdr.0,
+            [
+                None,
+                split("p1", Dir::Right),
+                split("p1", Dir::Down),
+                split("p2", Dir::Down)
+            ]
+        );
+    }
     use crate::feature::verify::Panes;
 
     /// A server that gives each of `replies` to one request. `pane_lost` only

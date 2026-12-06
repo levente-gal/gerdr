@@ -15,7 +15,10 @@ use std::{
 use super::{Act, Display, Level, Reply, State};
 use crate::feature::Feature;
 use crate::features::{FeatureJobs, Features};
-use crate::{Theme, panes::herdr::AgentStatus};
+use crate::{
+    Theme,
+    panes::{herdr::AgentStatus, layout::Dir, prepare::Prep},
+};
 
 /// What a session's poll found.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -58,6 +61,24 @@ pub trait Herdr: Send {
     /// Whether something still runs in `pane` of `session` (its agent, not
     /// its shell at the prompt, which would run a line as a command).
     fn runs(&mut self, session: &str, pane: &str) -> Result<bool, String>;
+    /// A new pane of `at` that takes nothing in front, with only its shell
+    /// in `cwd`: a tab named `at.tab`, or split off `beside` (the pane, which
+    /// way, and the share it keeps). Starts the session if it isn't running.
+    fn pane(
+        &mut self,
+        at: &Place,
+        beside: Option<(&str, Dir, f64)>,
+        cwd: &Path,
+        display: &Display,
+    ) -> Result<String, String>;
+    /// The tabs of `at`'s workspace, oldest first: each one's name and
+    /// panes. None while it has no workspace.
+    fn tabs(&mut self, at: &Place) -> Result<Vec<(String, Vec<String>)>, String>;
+    /// Whether `pane` of `session` is there with its shell at the prompt.
+    fn at_prompt(&mut self, session: &str, pane: &str) -> bool;
+    /// Ready the shells of `preps` in `session` and run their lines, off the
+    /// thread.
+    fn prepare(&mut self, session: &str, preps: Vec<Prep>);
 }
 
 /// What the flow wants of the desktops: to tell the user something, or show
@@ -151,7 +172,7 @@ pub struct Engine {
     pub ai_work: crate::ai_work::Live,
     /// Other machines, and the dialog connecting one (see `machines`).
     pub machines: crate::machines::Machines,
-    herdr: Box<dyn Herdr>,
+    pub(crate) herdr: Box<dyn Herdr>,
     /// The last desktop's display, for the panes made.
     display: Option<Display>,
     /// When the project list was last read from disk, for an engine that
@@ -489,7 +510,7 @@ impl Engine {
     }
 
     /// Project `project`'s herdr session.
-    fn session(&mut self, project: &str) -> Option<String> {
+    pub(crate) fn session(&mut self, project: &str) -> Option<String> {
         if let Some(read) = self.projects_read
             && read.is_none_or(|t| t.elapsed() >= PROJECTS_AGAIN)
         {
@@ -562,7 +583,24 @@ impl Engine {
         cwd: &Path,
         command: &str,
     ) -> Result<String, String> {
-        let (project, dir, title) = (&feature.project, &feature.dir, &feature.title);
+        let (session, workspace, display) = self.panes_of(feature)?;
+        let at = Place {
+            session: &session,
+            workspace: workspace.as_deref(),
+            dir: &feature.dir,
+            title: &feature.title,
+            tab,
+        };
+        self.herdr.open(&at, cwd, command, &display)
+    }
+
+    /// Where `feature`'s panes go: its project's session, the herdr
+    /// workspace its record names, and the display they show on.
+    pub(crate) fn panes_of(
+        &mut self,
+        feature: &Feature,
+    ) -> Result<(String, Option<String>, Display), String> {
+        let (project, dir) = (&feature.project, &feature.dir);
         let session = self.session(project).ok_or("its project is gone")?;
         // The workspace a gerdr made for the folder: its herdr id is in the
         // record, as workspaces made before the folder tokens carry none.
@@ -573,14 +611,7 @@ impl Engine {
             .display
             .clone()
             .ok_or("no gerdr told its display yet")?;
-        let at = Place {
-            session: &session,
-            workspace: workspace.as_deref(),
-            dir,
-            title,
-            tab,
-        };
-        self.herdr.open(&at, cwd, command, &display)
+        Ok((session, workspace, display))
     }
 }
 
@@ -606,14 +637,15 @@ impl Sessions {
     }
 }
 
-impl Herdr for Sessions {
-    fn open(
+impl Sessions {
+    /// `Herdr::pane`, with what herdr says of it.
+    fn new_pane(
         &mut self,
         at: &Place,
+        beside: Option<(&str, Dir, f64)>,
         cwd: &Path,
-        command: &str,
         display: &Display,
-    ) -> Result<String, String> {
+    ) -> Result<crate::panes::herdr::PaneInfo, String> {
         let theme = if display.dark {
             Theme::Dark
         } else {
@@ -632,24 +664,48 @@ impl Herdr for Sessions {
         }
         let herdr = (self.open.get_mut(at.session)).ok_or("herdr went away")?;
         let env = herdr.pane_env(&wayland, x.as_deref(), theme);
-        let workspaces = herdr.workspace_list()?;
-        let found = (workspaces.iter())
-            .find(|w| Some(w.workspace_id.as_str()) == at.workspace)
-            .or_else(|| (workspaces.iter()).find(|w| w.dir().as_deref() == Some(at.dir)));
-        let pane = match found {
-            Some(w) => herdr.tab_create(&w.workspace_id, cwd, Some(at.tab), &env),
-            None => (herdr.workspace_create(at.dir, at.title, false, &env)).inspect(|pane| {
-                let _ = herdr.tab_rename(&pane.tab_id, at.tab);
-            }),
+        let pane = match beside {
+            Some((target, dir, share)) => herdr.pane_split(target, dir, Some(share), cwd, &env),
+            None => match workspace_of(herdr, at) {
+                Ok(Some(id)) => herdr.tab_create(&id, cwd, Some(at.tab), &env),
+                Ok(None) => {
+                    (herdr.workspace_create(at.dir, at.title, false, &env)).inspect(|pane| {
+                        let _ = herdr.tab_rename(&pane.tab_id, at.tab);
+                    })
+                }
+                Err(err) => Err(err),
+            },
         };
-        let pane = match pane {
-            Ok(pane) => pane,
-            Err(err) => {
-                // A server gone stale is connected anew next time.
-                self.open.remove(at.session);
-                return Err(err);
-            }
-        };
+        // A server gone stale is connected anew next time.
+        pane.inspect_err(|_| {
+            self.open.remove(at.session);
+        })
+    }
+}
+
+/// The herdr workspace of `at`: the one its record names, else the one on
+/// its folder.
+fn workspace_of(
+    herdr: &mut crate::panes::herdr::Herdr,
+    at: &Place,
+) -> Result<Option<String>, String> {
+    let workspaces = herdr.workspace_list()?;
+    let found = (workspaces.iter())
+        .find(|w| Some(w.workspace_id.as_str()) == at.workspace)
+        .or_else(|| (workspaces.iter()).find(|w| w.dir().as_deref() == Some(at.dir)));
+    Ok(found.map(|w| w.workspace_id.clone()))
+}
+
+impl Herdr for Sessions {
+    fn open(
+        &mut self,
+        at: &Place,
+        cwd: &Path,
+        command: &str,
+        display: &Display,
+    ) -> Result<String, String> {
+        let pane = self.new_pane(at, None, cwd, display)?;
+        let herdr = (self.open.get_mut(at.session)).ok_or("herdr went away")?;
         let socket = herdr.socket().to_path_buf();
         let run = Some((cwd.to_path_buf(), Some(command.to_owned())));
         let opened_in = pane.cwd.clone().unwrap_or_else(|| cwd.to_path_buf());
@@ -695,6 +751,50 @@ impl Herdr for Sessions {
         let herdr = self.connected(session).ok_or("herdr isn't connected")?;
         let step = crate::panes::prepare::step(&herdr.process_info(pane));
         Ok(step == crate::panes::prepare::Step::Busy)
+    }
+
+    fn pane(
+        &mut self,
+        at: &Place,
+        beside: Option<(&str, Dir, f64)>,
+        cwd: &Path,
+        display: &Display,
+    ) -> Result<String, String> {
+        self.new_pane(at, beside, cwd, display)
+            .map(|pane| pane.pane_id)
+    }
+
+    fn tabs(&mut self, at: &Place) -> Result<Vec<(String, Vec<String>)>, String> {
+        let Some(herdr) = self.connected(at.session) else {
+            return Ok(Vec::new());
+        };
+        let Some(id) = workspace_of(herdr, at)? else {
+            return Ok(Vec::new());
+        };
+        let panes = herdr.pane_list(&id)?;
+        let tabs = herdr.tabs(&id)?;
+        Ok((tabs.into_iter())
+            .map(|tab| {
+                let mine = panes.iter().filter(|p| p.tab_id == tab.tab_id);
+                (tab.label, mine.map(|p| p.pane_id.clone()).collect())
+            })
+            .collect())
+    }
+
+    fn at_prompt(&mut self, session: &str, pane: &str) -> bool {
+        self.connected(session).is_some_and(|herdr| {
+            crate::panes::prepare::step(&herdr.process_info(pane))
+                == crate::panes::prepare::Step::Send
+        })
+    }
+
+    fn prepare(&mut self, session: &str, preps: Vec<Prep>) {
+        match self.connected(session) {
+            Some(herdr) => {
+                crate::panes::prepare::spawn_prepare(herdr.socket().to_path_buf(), preps)
+            }
+            None => tracing::warn!("herdr of {session} went away before its panes were ready"),
+        }
     }
 }
 
@@ -743,6 +843,26 @@ impl Herdr for Fake {
             .get(session)
             .is_some_and(|s| s.panes.contains(pane)))
     }
+
+    fn pane(
+        &mut self,
+        at: &Place,
+        _: Option<(&str, Dir, f64)>,
+        cwd: &Path,
+        display: &Display,
+    ) -> Result<String, String> {
+        self.open(at, cwd, "", display)
+    }
+
+    fn tabs(&mut self, _: &Place) -> Result<Vec<(String, Vec<String>)>, String> {
+        Ok(Vec::new())
+    }
+
+    fn at_prompt(&mut self, session: &str, pane: &str) -> bool {
+        self.runs(session, pane).unwrap_or(false)
+    }
+
+    fn prepare(&mut self, _: &str, _: Vec<Prep>) {}
 }
 
 #[cfg(test)]

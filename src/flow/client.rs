@@ -286,11 +286,7 @@ impl Gerdr {
     /// Connect to the flow daemon, starting it when none runs. Failing, the
     /// user is told, with a way to try again.
     pub(crate) fn flow_start(&mut self) -> bool {
-        self.flow.display = Some(Display {
-            wayland: self.socket_name.to_string_lossy().into_owned(),
-            x: (self.x11.display()).map(|d| d.to_string_lossy().into_owned()),
-            dark: self.settings.theme() == crate::Theme::Dark,
-        });
+        self.flow.display = Some(self.flow_display());
         match self.flow.start() {
             Ok(()) => true,
             Err(err) => {
@@ -380,8 +376,20 @@ impl Gerdr {
     }
 
     /// Do what the flow asked of this desktop (`Engine::out`).
+    /// This desktop's display, as the panes the flow makes take it.
+    pub(crate) fn flow_display(&self) -> Display {
+        Display {
+            wayland: self.socket_name.to_string_lossy().into_owned(),
+            x: (self.x11.display()).map(|d| d.to_string_lossy().into_owned()),
+            dark: self.settings.theme() == crate::Theme::Dark,
+        }
+    }
+
     pub(crate) fn engine_said(&mut self) {
         self.engine.facts = self.pane_facts();
+        // The look or the X bridge may have changed since.
+        let display = self.flow_display();
+        self.engine.display(display);
         for effect in std::mem::take(&mut self.engine.out) {
             match effect {
                 super::engine::Effect::Say {

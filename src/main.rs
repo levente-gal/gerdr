@@ -1911,7 +1911,7 @@ impl Gerdr {
         let new_workspace = target.is_none() && workspace_id.is_none();
         let herdr = self.session.herdr.as_mut()?;
         let pane = match (target, workspace_id) {
-            (Some(target), _) => herdr.pane_split(&target, split, cwd, &env),
+            (Some(target), _) => herdr.pane_split(&target, split, None, cwd, &env),
             (None, Some(workspace_id)) => herdr.tab_create(&workspace_id, cwd, None, &env),
             (None, None) => {
                 herdr.workspace_create(&dir, &name, kind == WorkspaceKind::Project, &env)
@@ -3049,6 +3049,13 @@ impl Gerdr {
             })
         });
         let Some((w, t, window)) = found else {
+            // The flow made it, unseen yet: it comes in now.
+            if self.herdr_pane_place(pane_id).is_none()
+                && let Some(herdr) = self.session.herdr.as_mut()
+                && let Ok(pane) = herdr.pane_info(pane_id)
+            {
+                self.sync_herdr_workspace(&pane.workspace_id);
+            }
             // Its window isn't up yet: it takes focus in its tab as it maps.
             let Some((w, t)) = self.herdr_pane_place(pane_id) else {
                 return false;

@@ -978,7 +978,8 @@ impl Gerdr {
             crate::features::stages::build::SetupFirst::No => false,
             crate::features::stages::build::SetupFirst::Wait => true,
             crate::features::stages::build::SetupFirst::Run => {
-                self.engine.start_setup_on(project, slug, None, Some(id.to_owned()))
+                self.engine
+                    .start_setup_on(project, slug, None, Some(id.to_owned()))
             }
         };
         if waits {

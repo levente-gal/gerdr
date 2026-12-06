@@ -739,7 +739,9 @@ impl Gerdr {
         let waits = match first {
             SetupFirst::No => false,
             SetupFirst::Wait => true,
-            SetupFirst::Run => self.engine.start_setup_on(project, slug, None, machine.clone()),
+            SetupFirst::Run => self
+                .engine
+                .start_setup_on(project, slug, None, machine.clone()),
         };
         if waits {
             self.engine.jobs.build.pending_verify.insert(key);
@@ -1060,7 +1062,6 @@ impl crate::flow::engine::Engine {
     }
 }
 
-
 impl crate::flow::engine::Engine {
     /// Whether the Build agent of feature `slug` waits for its setup (run
     /// now, or running): then it starts once the setup is done, and the
@@ -1197,9 +1198,7 @@ impl crate::flow::engine::Engine {
             return false;
         }
         let old_pane = (feature.setup_at(place.as_deref())).and_then(|s| s.pane.clone());
-        let commands = self
-            .projects
-            .workflows(&feature, |w| w.setup.clone());
+        let commands = self.projects.workflows(&feature, |w| w.setup.clone());
         let extras = self.projects.workflows(&feature, |w| w.copy.clone());
         let venv = self.feature_venv(project, slug);
         let key = (project.to_owned(), slug.to_owned());

@@ -822,12 +822,7 @@ impl Gerdr {
         let panes = if lines.is_empty() {
             Vec::new()
         } else {
-            let Some(panes) = self.in_feature_workspace(project, slug, |gerdr, w| {
-                gerdr.open_terminal_tabs(w, TAB_LABEL, &dirs)
-            }) else {
-                return;
-            };
-            panes
+            self.engine.open_terminal_tabs(feature, TAB_LABEL, &dirs)
         };
         let venv = self.engine.feature_venv(project, slug);
         let preps = (panes.iter().zip(&lines)).map(|(pane, line)| {
@@ -879,24 +874,23 @@ impl Gerdr {
         if let Err(why) = sandbox_run::write_script(&data, slug) {
             return self.show_error(format!("Couldn't open a shell in the sandbox: {why}"));
         }
-        let Some(opened) = self.in_feature_workspace(project, slug, |gerdr, w| {
-            let n = 1
-                + (gerdr.workspaces[w].tabs.iter())
-                    .filter_map(|t| {
-                        t.label
-                            .as_deref()?
-                            .strip_prefix(SHELL_LABEL)?
-                            .trim()
-                            .parse::<u32>()
-                            .ok()
-                    })
-                    .max()
-                    .unwrap_or(0);
-            let label = format!("{SHELL_LABEL} {n}");
-            gerdr.open_terminal_tabs(w, &label, std::slice::from_ref(&feature.dir))
-        }) else {
-            return;
-        };
+        let shown = self.feature_workspace(project, slug);
+        let n = 1
+            + (shown.iter())
+                .flat_map(|w| &self.workspaces[*w].tabs)
+                .filter_map(|t| {
+                    t.label
+                        .as_deref()?
+                        .strip_prefix(SHELL_LABEL)?
+                        .trim()
+                        .parse::<u32>()
+                        .ok()
+                })
+                .max()
+                .unwrap_or(0);
+        let label = format!("{SHELL_LABEL} {n}");
+        let opened =
+            (self.engine).open_terminal_tabs(&feature, &label, std::slice::from_ref(&feature.dir));
         let Some(pane) = opened.into_iter().next() else {
             return self.show_error("Couldn't open a shell in the sandbox".to_owned());
         };

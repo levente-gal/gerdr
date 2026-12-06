@@ -790,9 +790,7 @@ impl Remote {
     }
 }
 
-impl Gerdr {
-}
-
+impl Gerdr {}
 
 impl crate::flow::engine::Engine {
     /// What a thread needs of machine `id` for `feature`, if it is up.

@@ -910,16 +910,17 @@ impl Herdr {
             .map(drop)
     }
 
-    /// Split `target`; the new pane goes right of or below it.
+    /// Split `target`; the new pane goes right of or below it. `ratio`:
+    /// the share `target` keeps, else half.
     pub fn pane_split(
         &mut self,
         target: &str,
         dir: Dir,
+        ratio: Option<f64>,
         cwd: &Path,
         env: &Value,
     ) -> Result<PaneInfo, String> {
-        let params =
-            json!({"target_pane_id": target, "direction": split_name(dir), "cwd": cwd, "env": env});
+        let params = json!({"target_pane_id": target, "direction": split_name(dir), "ratio": ratio, "cwd": cwd, "env": env});
         self.get("pane.split", params, "pane")
     }
 
@@ -1254,6 +1255,11 @@ impl Herdr {
             Value::String(text) => Ok(text),
             _ => Err("pane.read: no text in the reply".into()),
         }
+    }
+
+    /// What herdr says of pane `pane_id`.
+    pub fn pane_info(&mut self, pane_id: &str) -> Result<PaneInfo, String> {
+        self.get("pane.get", json!({"pane_id": pane_id}), "pane")
     }
 
     /// How many rows pane `pane_id` keeps above its screen: none while it

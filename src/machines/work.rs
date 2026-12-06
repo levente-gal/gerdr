@@ -1173,7 +1173,8 @@ impl Gerdr {
     /// This machine's folders and the ones of machine `id`, for `feature`
     /// and the shown project.
     pub(crate) fn machine_paths(&self, id: &str, feature: Option<&Feature>) -> Option<Paths> {
-        self.engine.machine_paths(id, feature, self.project.as_deref())
+        self.engine
+            .machine_paths(id, feature, self.project.as_deref())
     }
 
     /// The feature whose stage agent or check runs in `pane`.
