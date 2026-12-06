@@ -219,22 +219,6 @@ pub(super) fn judge(read: &CodeRead) -> Result<(), Refusal> {
 }
 
 impl Gerdr {
-    /// Whether AI review of feature `slug` may go without its agent, so what
-    /// changed since the last review is read first (`review_scope`): a
-    /// later review, with no finding left to check. The HEADs it read.
-    /// A pull request's too: what only its base brought in is never the
-    /// author's to review.
-    pub(crate) fn review_may_skip(
-        &self,
-        project: &str,
-        slug: &str,
-    ) -> Option<BTreeMap<String, String>> {
-        let feature = self.feature(project, slug)?;
-        let review = feature.review.as_ref()?;
-        let waits = review.findings.iter().any(|f| f.state.holds_up());
-        (!waits && !review.reviewed.is_empty()).then(|| review.reviewed.clone())
-    }
-
     /// Read off the thread what changed in feature `slug` (`title`) since
     /// its last review, the HEADs `reviewed`, then review it or not
     /// (`review_scope`).
@@ -278,7 +262,7 @@ impl Gerdr {
                 && f.current() == Some(Stage::AiReview)
                 && f.runs.get(&Stage::AiReview).map(|r| r.n) == n
         });
-        if !still || self.review_may_skip(project, slug).is_none() {
+        if !still || self.engine.review_may_skip(project, slug).is_none() {
             return;
         }
         let pull = self
@@ -510,25 +494,13 @@ impl Gerdr {
         }
         // On someone else's pull request they wait for the review instead.
         if undecided == 0 && fix > 0 && undo.is_none() && !review.posts {
-            return self.offer_fixes(
+            return self.engine.offer_fixes(
                 project,
                 slug,
                 format!("All findings decided: {} to fix", plural(fix, "finding")),
             );
         }
         said(self, done, undo);
-    }
-
-    /// Say `text`, with a button for what comes next: nothing is left to
-    /// decide of feature `slug`'s AI review. Nothing starts by itself; the
-    /// fixes are planned first, as on its page.
-    fn offer_fixes(&mut self, project: &str, slug: &str, text: String) {
-        let (project, slug) = (project.to_owned(), slug.to_owned());
-        let button = (
-            "Plan fixes".to_owned(),
-            MenuAction::PlanFixes(project, slug),
-        );
-        self.toast_with(text, Level::Success, Some(button));
     }
 
     /// Mark every undecided finding of feature `slug`'s AI review to fix.
@@ -557,7 +529,7 @@ impl Gerdr {
                 return self.after_decision(project, slug, text, None);
             }
             let text = format!("{} marked to fix", plural(marked, "finding"));
-            self.offer_fixes(project, slug, text);
+            self.engine.offer_fixes(project, slug, text);
         }
     }
 
@@ -841,7 +813,7 @@ impl Gerdr {
         let left = review.map_or(1, |r| r.count(FindingState::Open));
         let text = format!("Finding {id} edited and marked to fix");
         match left {
-            0 => self.offer_fixes(project, slug, text),
+            0 => self.engine.offer_fixes(project, slug, text),
             _ => self.show_success(text),
         }
     }
@@ -976,14 +948,14 @@ impl Gerdr {
         }
         // Sent, so they don't wait for Code review as well.
         let kept = (comments > 0)
-            .then(|| self.keep_comments(project, slug))
+            .then(|| self.engine.keep_comments(project, slug))
             .flatten();
         let asked = review_import::asked(
             self.feature(project, slug).and_then(|f| f.review.as_ref()),
             &ids,
         );
-        self.fix_round_asked(project, slug, asked);
-        self.fix_round_gives_back(
+        self.engine.fix_round_asked(project, slug, asked);
+        self.engine.fix_round_gives_back(
             project,
             slug,
             GiveBack::Findings {
@@ -1026,24 +998,6 @@ impl Gerdr {
         // Not sent: its plan waits on the page, with what was said of why.
         if !unplanned || self.make_unplanned_fixes(project, slug) {
             self.show_build_agent(project, slug);
-        }
-    }
-
-    /// Keep a copy of feature `slug`'s Code review comments, for its fix
-    /// round to give back: where, if it could be made. A failure says so.
-    pub(crate) fn keep_comments(&mut self, project: &str, slug: &str) -> Option<PathBuf> {
-        let data = store::dir(None, project, slug);
-        let n = self.feature(project, slug)?.fix_rounds;
-        let copy = crate::feature::fix_round::comments_copy(&data, n);
-        match std::fs::copy(data.join(COMMENTS), &copy) {
-            Ok(_) => Some(copy),
-            Err(err) => {
-                tracing::warn!("keeping the comments of {project}/{slug}: {err}");
-                self.show_warning(format!(
-                    "Couldn't keep a copy of the comments: dropping the plan won't bring them back ({err})"
-                ));
-                None
-            }
         }
     }
 
@@ -1163,6 +1117,54 @@ impl Gerdr {
         }
         self.save_feature(project, slug);
         true
+    }
+}
+
+impl crate::flow::engine::Engine {
+    /// Whether AI review of feature `slug` may go without its agent, so what
+    /// changed since the last review is read first (`review_scope`): a
+    /// later review, with no finding left to check. The HEADs it read.
+    /// A pull request's too: what only its base brought in is never the
+    /// author's to review.
+    pub(crate) fn review_may_skip(
+        &self,
+        project: &str,
+        slug: &str,
+    ) -> Option<BTreeMap<String, String>> {
+        let feature = self.feature(project, slug)?;
+        let review = feature.review.as_ref()?;
+        let waits = review.findings.iter().any(|f| f.state.holds_up());
+        (!waits && !review.reviewed.is_empty()).then(|| review.reviewed.clone())
+    }
+
+    /// Say `text`, with a button for what comes next: nothing is left to
+    /// decide of feature `slug`'s AI review. Nothing starts by itself; the
+    /// fixes are planned first, as on its page.
+    fn offer_fixes(&mut self, project: &str, slug: &str, text: String) {
+        let (project, slug) = (project.to_owned(), slug.to_owned());
+        let button = (
+            "Plan fixes".to_owned(),
+            MenuAction::PlanFixes(project, slug),
+        );
+        self.toast_with(text, Level::Success, Some(button));
+    }
+
+    /// Keep a copy of feature `slug`'s Code review comments, for its fix
+    /// round to give back: where, if it could be made. A failure says so.
+    pub(crate) fn keep_comments(&mut self, project: &str, slug: &str) -> Option<PathBuf> {
+        let data = store::dir(None, project, slug);
+        let n = self.feature(project, slug)?.fix_rounds;
+        let copy = crate::feature::fix_round::comments_copy(&data, n);
+        match std::fs::copy(data.join(COMMENTS), &copy) {
+            Ok(_) => Some(copy),
+            Err(err) => {
+                tracing::warn!("keeping the comments of {project}/{slug}: {err}");
+                self.show_warning(format!(
+                    "Couldn't keep a copy of the comments: dropping the plan won't bring them back ({err})"
+                ));
+                None
+            }
+        }
     }
 }
 

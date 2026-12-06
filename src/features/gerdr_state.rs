@@ -44,7 +44,7 @@ impl Gerdr {
         self.engine.features.all = all;
         self.flow_subscribe();
         // Abandoned before this check was made, or on another machine.
-        self.free_abandoned_retros();
+        self.engine.free_abandoned_retros();
         match store::take_moved() {
             0 => {}
             1 => self.show_success("Moved the activity of 1 feature to files of its own".into()),
@@ -815,7 +815,7 @@ impl Gerdr {
                 project,
                 slug,
                 result,
-            } => self.plan_review_baseline(&project, &slug, result),
+            } => self.engine.plan_review_baseline(&project, &slug, result),
             Done::Shipped {
                 project,
                 slug,
@@ -1129,9 +1129,9 @@ impl Gerdr {
             dirty: (self.feature_reading(&feature.project, &feature.slug))
                 .is_some_and(|r| !r.dirty.is_empty()),
             skills_missing: last.is_some_and(|p| !p.skills.missing.is_empty()),
-            retro_offered: self.retro_setting(feature) != crate::projects::Retro::Off,
+            retro_offered: self.engine.retro_setting(feature) != crate::projects::Retro::Off,
             retro_written: docs.is_some_and(|d| d.retro.is_some()),
-            retro_agent: self.retro_agent(feature),
+            retro_agent: self.engine.retro_agent(feature),
         }
     }
 }

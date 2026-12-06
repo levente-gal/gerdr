@@ -390,6 +390,9 @@ impl Gerdr {
                 } => self.toast_with(text, level, button),
                 super::engine::Effect::Focus(key) => self.focus_agent(&key),
                 super::engine::Effect::Save { project, slug } => self.save_feature(&project, &slug),
+                super::engine::Effect::CursorToCurrent { project, slug } => {
+                    self.feature_cursor_to_current_of(&project, &slug)
+                }
             }
         }
     }

@@ -887,7 +887,7 @@ impl Gerdr {
             .workflows(feature, |w| w.verify.clone());
         let now = due_checks(
             feature,
-            self.fixing(project, slug),
+            self.engine.fixing(project, slug),
             self.project.as_deref() == Some(project),
             self.engine.jobs.build.verifying.contains(&key),
             verify::checks(feature, &config).len(),
@@ -1141,7 +1141,7 @@ impl Gerdr {
             return self.show_success(format!("\u{201c}{title}\u{201d} passed Verify"));
         }
         self.show_stage_page(project, slug);
-        if let Some(reviewed) = self.review_may_skip(project, slug) {
+        if let Some(reviewed) = self.engine.review_may_skip(project, slug) {
             return self.read_review_scope(project, slug, title, reviewed);
         }
         self.launch_reviewer(project, slug, title);

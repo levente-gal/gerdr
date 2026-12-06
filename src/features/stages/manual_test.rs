@@ -1021,8 +1021,8 @@ impl Gerdr {
         if let Some(f) = self.feature_mut(project, slug) {
             let checks = manual::mark_sent(&mut f.manual, &criteria);
             let back = crate::feature::fix_round::GiveBack::Manual { checks };
-            self.fix_round_gives_back(project, slug, back);
-            self.fix_round_asked(project, slug, asked);
+            self.engine.fix_round_gives_back(project, slug, back);
+            self.engine.fix_round_asked(project, slug, asked);
         }
         tracing::info!("sent {n} {what} of {project}/{slug} to Build");
         self.save_feature(project, slug);

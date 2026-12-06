@@ -64,6 +64,11 @@ pub enum Effect {
         button: Option<(String, crate::ui::menu::MenuAction)>,
     },
     Focus(crate::agents::AgentKey),
+    /// Put the feature tab's cursor back on the stage the feature is at.
+    CursorToCurrent {
+        project: String,
+        slug: String,
+    },
     /// Save the feature: a desktop saves through the daemon.
     Save {
         project: String,
@@ -136,6 +141,41 @@ impl Engine {
         if !self.out.contains(&save) {
             self.out.push(save);
         }
+    }
+
+    /// What the latest read of feature `slug`'s code found, if one is back.
+    pub(crate) fn feature_reading(
+        &self,
+        project: &str,
+        slug: &str,
+    ) -> Option<&crate::feature::patch::Reading> {
+        self.features.feature_reading(project, slug)
+    }
+
+    /// The latest probe of feature `slug`, if one is back.
+    pub(crate) fn last_probe(
+        &self,
+        project: &str,
+        slug: &str,
+    ) -> Option<&crate::feature::ship::Probe> {
+        self.features.last_probe(project, slug)
+    }
+
+    /// The acceptance criteria of feature `slug`'s brief, as last read.
+    pub(crate) fn criteria(
+        &self,
+        project: &str,
+        slug: &str,
+    ) -> &[crate::feature::manual::Criterion] {
+        self.features.criteria(project, slug)
+    }
+
+    /// Put the feature tab's cursor on the stage feature `slug` is at.
+    pub fn feature_cursor_to_current_of(&mut self, project: &str, slug: &str) {
+        self.out.push(Effect::CursorToCurrent {
+            project: project.to_owned(),
+            slug: slug.to_owned(),
+        });
     }
 
     pub fn toast_with(

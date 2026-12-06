@@ -2028,14 +2028,14 @@ impl Gerdr {
         if !started {
             return;
         }
-        let kept = self.keep_comments(&project, &slug);
+        let kept = self.engine.keep_comments(&project, &slug);
         let opened = kept.is_some();
         if let Some(copy) = kept {
             let ids = (0..review::load_file(&copy).comments.len())
                 .map(review::comment_id)
                 .collect();
             let back = crate::feature::fix_round::GiveBack::Comments { copy, ids };
-            self.fix_round_gives_back(&project, &slug, back);
+            self.engine.fix_round_gives_back(&project, &slug, back);
         }
         self.code_review_round_opened(&project, &slug, opened);
         if let Err(err) = review::save_file(&path, &Review::default()) {

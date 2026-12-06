@@ -695,7 +695,7 @@ impl Gerdr {
     /// there stops. None when it stays as it is: its page closes it.
     pub(crate) fn ending_said(&self, project: &str, slug: &str) -> Option<String> {
         let running = self.ending_running(project, slug);
-        (self.retro_due(project, slug)).then(|| capitalized(&ending_text(true, &running)))
+        (self.engine.retro_due(project, slug)).then(|| capitalized(&ending_text(true, &running)))
     }
 
     /// What ending feature `slug` stops in its workspace, if open: what its

@@ -400,7 +400,8 @@ impl Gerdr {
     /// A probe of feature `slug` of `project` is back: its code changed
     /// sends it back, its squash merged makes it done (`Features::probed`).
     pub(super) fn feature_probed(&mut self, project: &str, slug: &str, mut probe: Probe) {
-        self.feature_models_are(project, slug, std::mem::take(&mut probe.models));
+        self.engine
+            .feature_models_are(project, slug, std::mem::take(&mut probe.models));
         let milestones = probe.docs.milestones.get(&Stage::Build);
         if let Some(f) = self.feature_mut(project, slug)
             && f.contexts_read(&probe.contexts, milestones.map_or(&[], Vec::as_slice))
@@ -449,7 +450,7 @@ impl Gerdr {
                 }
                 ProbeEffect::CodeIs(patch) => {
                     self.feature_code_is(project, slug, &patch);
-                    self.feature_criteria_are(project, slug);
+                    self.engine.feature_criteria_are(project, slug);
                 }
                 ProbeEffect::Merged(patch) => self.feature_merged(project, slug, patch.as_deref()),
                 ProbeEffect::Summary => {
@@ -478,51 +479,6 @@ impl Gerdr {
                 }
             }
         }
-    }
-
-    /// The models feature `slug`'s agents use, as last read: kept with their
-    /// runs. A run started since the read isn't the one it was of.
-    fn feature_models_are(
-        &mut self,
-        project: &str,
-        slug: &str,
-        models: BTreeMap<Stage, (u32, String)>,
-    ) {
-        let Some(f) = self.feature_mut(project, slug) else {
-            return;
-        };
-        let mut changed = false;
-        for (stage, (n, model)) in models {
-            if let Some(run) = f.runs.get_mut(&stage).filter(|r| r.n == n)
-                && run.model.as_ref() != Some(&model)
-            {
-                run.model = Some(model);
-                changed = true;
-            }
-        }
-        if changed {
-            self.save_feature(project, slug);
-        }
-    }
-
-    /// The criteria of feature `slug` are as last read from its brief:
-    /// Manual test is to do again when they changed (`Feature::criteria_read`),
-    /// and the toast says so.
-    fn feature_criteria_are(&mut self, project: &str, slug: &str) {
-        let criteria = self.criteria(project, slug).to_vec();
-        let Some(feature) = self.feature_mut(project, slug) else {
-            return;
-        };
-        if !feature.criteria_read(&criteria, feature::now()) {
-            return;
-        }
-        let title = feature.title.clone();
-        tracing::info!("criteria of {project}/{slug} changed: Manual test to do again");
-        self.save_feature(project, slug);
-        self.feature_cursor_to_current_of(project, slug);
-        self.show_warning(format!(
-            "The acceptance criteria of \u{201c}{title}\u{201d} changed: back to Manual test"
-        ));
     }
 
     /// The code of feature `slug` is `patch`'s now: the marks that no
@@ -822,10 +778,55 @@ impl Gerdr {
         self.feature_cursor_to_current_of(project, slug);
         self.feature_diff_changed(project, slug);
     }
+}
+
+impl crate::flow::engine::Engine {
+    /// The models feature `slug`'s agents use, as last read: kept with their
+    /// runs. A run started since the read isn't the one it was of.
+    fn feature_models_are(
+        &mut self,
+        project: &str,
+        slug: &str,
+        models: BTreeMap<Stage, (u32, String)>,
+    ) {
+        let Some(f) = self.feature_mut(project, slug) else {
+            return;
+        };
+        let mut changed = false;
+        for (stage, (n, model)) in models {
+            if let Some(run) = f.runs.get_mut(&stage).filter(|r| r.n == n)
+                && run.model.as_ref() != Some(&model)
+            {
+                run.model = Some(model);
+                changed = true;
+            }
+        }
+        if changed {
+            self.save_feature(project, slug);
+        }
+    }
+
+    /// The criteria of feature `slug` are as last read from its brief:
+    /// Manual test is to do again when they changed (`Feature::criteria_read`),
+    /// and the toast says so.
+    fn feature_criteria_are(&mut self, project: &str, slug: &str) {
+        let criteria = self.criteria(project, slug).to_vec();
+        let Some(feature) = self.feature_mut(project, slug) else {
+            return;
+        };
+        if !feature.criteria_read(&criteria, feature::now()) {
+            return;
+        }
+        let title = feature.title.clone();
+        tracing::info!("criteria of {project}/{slug} changed: Manual test to do again");
+        self.save_feature(project, slug);
+        self.feature_cursor_to_current_of(project, slug);
+        self.show_warning(format!(
+            "The acceptance criteria of \u{201c}{title}\u{201d} changed: back to Manual test"
+        ));
+    }
 
     pub fn feature_tasks(&self) -> Vec<Task> {
-        self.engine
-            .features
-            .feature_tasks(&self.engine.jobs, &self.engine.projects)
+        self.features.feature_tasks(&self.jobs, &self.projects)
     }
 }

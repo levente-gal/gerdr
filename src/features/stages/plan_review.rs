@@ -265,33 +265,6 @@ impl Gerdr {
         });
     }
 
-    /// The code a plan review started from was read.
-    pub(crate) fn plan_review_baseline(
-        &mut self,
-        project: &str,
-        slug: &str,
-        result: Result<String, String>,
-    ) {
-        let patch = match result {
-            Ok(patch) => patch,
-            Err(why) => {
-                // Only less to go on: uncommitted changes still show.
-                tracing::warn!("reading the code of feature {project}/{slug}: {why}");
-                return self.show_warning(format!(
-                    "Couldn't read the code before the review, so commits it makes won't show: {why}"
-                ));
-            }
-        };
-        let Some(review) = self
-            .feature_mut(project, slug)
-            .and_then(|f| f.plan_review.as_mut())
-        else {
-            return;
-        };
-        review.baseline = Some(patch);
-        self.save_feature(project, slug);
-    }
-
     /// Take what run `n` of feature `slug`'s Plan review left, its file at
     /// `stamp`, once its agent left the code as it was (`judge`): its
     /// suggestions are read in, or its final plan goes up for review.
@@ -905,14 +878,14 @@ impl Gerdr {
         let fresh = vec![("comments", plan_review::notes(review))];
         let Some(run) = feature.runs.get(&STAGE).cloned() else {
             if self.launch_stage_agent(project, slug, STAGE, &fresh) {
-                self.reviewer_asked(project, slug);
+                self.engine.reviewer_asked(project, slug);
             }
             return;
         };
         let alive = (run.pane.as_deref()).is_some_and(|p| self.pane_there(p));
         if !alive || run.unsent() {
             if self.launch_stage_agent(project, slug, STAGE, &fresh) {
-                self.reviewer_asked(project, slug);
+                self.engine.reviewer_asked(project, slug);
             }
             return;
         }
@@ -946,18 +919,8 @@ impl Gerdr {
             f.log(feature::now(), "Notes sent to the Plan review agent");
             self.save_feature(project, slug);
         }
-        self.reviewer_asked(project, slug);
+        self.engine.reviewer_asked(project, slug);
         self.show_success(format!("Sent the notes to {}", run.agent));
-    }
-
-    /// The reviewer of feature `slug` was asked about the user's notes: its
-    /// page says it waits for the answer until the next run is read.
-    fn reviewer_asked(&mut self, project: &str, slug: &str) {
-        if let Some(review) = (self.feature_mut(project, slug)).and_then(|f| f.plan_review.as_mut())
-        {
-            review.asked = true;
-            self.save_feature(project, slug);
-        }
     }
 
     /// The suggestions are decided: a fresh agent writes the final plan, or,
@@ -977,7 +940,9 @@ impl Gerdr {
             return self.show_warning(text);
         }
         if !review.any_accepted() {
-            return self.finish_without_final(project, slug, "the plan stands as it is");
+            return self
+                .engine
+                .finish_without_final(project, slug, "the plan stands as it is");
         }
         let Some(f) = self.feature_mut(project, slug) else {
             return;
@@ -1003,29 +968,6 @@ impl Gerdr {
                 self.save_feature(project, slug);
             }
         }
-    }
-
-    /// Plan review is done with no final plan: Build reads the plan.
-    fn finish_without_final(&mut self, project: &str, slug: &str, note: &str) {
-        let now = feature::now();
-        let Some(f) = self.feature_mut(project, slug) else {
-            return;
-        };
-        if f.current() != Some(STAGE) {
-            return;
-        }
-        f.tick_said(now, "you", None, &format!("done: {note}"));
-        if let Some(mark) = f.marks.get_mut(&STAGE) {
-            note.clone_into(&mut mark.note);
-        }
-        let toast = crate::features::done_toast(f, STAGE);
-        self.save_feature(project, slug);
-        let key = (project.to_owned(), slug.to_owned(), STAGE);
-        self.engine.jobs.agents.remove(&key);
-        self.feature_cursor_to_current_of(project, slug);
-        // Done by one press, with nothing asked: Undo reopens it, as Reopen does.
-        let undo = MenuAction::ReopenStage(project.to_owned(), slug.to_owned(), STAGE);
-        self.toast_with(toast, Level::Success, Some(("Undo".to_owned(), undo)));
     }
 
     /// The panes of this review's agents still there: the stage's run, and
@@ -1101,7 +1043,7 @@ impl Gerdr {
                 review.writing = false;
             }
         }
-        self.finish_without_final(project, slug, "skipped");
+        self.engine.finish_without_final(project, slug, "skipped");
     }
 
     /// Go back from the final plan to the decisions, after asking when its
@@ -1161,6 +1103,68 @@ impl Gerdr {
         let key = (project.to_owned(), slug.to_owned(), STAGE);
         self.engine.jobs.agents.remove(&key);
         self.show_success("Decisions open again; the final plan is in the archive folder".into());
+    }
+}
+
+impl crate::flow::engine::Engine {
+    /// The code a plan review started from was read.
+    pub(crate) fn plan_review_baseline(
+        &mut self,
+        project: &str,
+        slug: &str,
+        result: Result<String, String>,
+    ) {
+        let patch = match result {
+            Ok(patch) => patch,
+            Err(why) => {
+                // Only less to go on: uncommitted changes still show.
+                tracing::warn!("reading the code of feature {project}/{slug}: {why}");
+                return self.show_warning(format!(
+                    "Couldn't read the code before the review, so commits it makes won't show: {why}"
+                ));
+            }
+        };
+        let Some(review) = self
+            .feature_mut(project, slug)
+            .and_then(|f| f.plan_review.as_mut())
+        else {
+            return;
+        };
+        review.baseline = Some(patch);
+        self.save_feature(project, slug);
+    }
+
+    /// The reviewer of feature `slug` was asked about the user's notes: its
+    /// page says it waits for the answer until the next run is read.
+    fn reviewer_asked(&mut self, project: &str, slug: &str) {
+        if let Some(review) = (self.feature_mut(project, slug)).and_then(|f| f.plan_review.as_mut())
+        {
+            review.asked = true;
+            self.save_feature(project, slug);
+        }
+    }
+
+    /// Plan review is done with no final plan: Build reads the plan.
+    fn finish_without_final(&mut self, project: &str, slug: &str, note: &str) {
+        let now = feature::now();
+        let Some(f) = self.feature_mut(project, slug) else {
+            return;
+        };
+        if f.current() != Some(STAGE) {
+            return;
+        }
+        f.tick_said(now, "you", None, &format!("done: {note}"));
+        if let Some(mark) = f.marks.get_mut(&STAGE) {
+            note.clone_into(&mut mark.note);
+        }
+        let toast = crate::features::done_toast(f, STAGE);
+        self.save_feature(project, slug);
+        let key = (project.to_owned(), slug.to_owned(), STAGE);
+        self.jobs.agents.remove(&key);
+        self.feature_cursor_to_current_of(project, slug);
+        // Done by one press, with nothing asked: Undo reopens it, as Reopen does.
+        let undo = MenuAction::ReopenStage(project.to_owned(), slug.to_owned(), STAGE);
+        self.toast_with(toast, Level::Success, Some(("Undo".to_owned(), undo)));
     }
 }
 

@@ -175,28 +175,6 @@ pub(super) fn abandoned_retros(
 }
 
 impl Gerdr {
-    /// Give back the retros made into a feature since abandoned: Approve
-    /// makes their proposals a feature or issues again. Restoring that
-    /// feature leaves the retro open.
-    pub(crate) fn free_abandoned_retros(&mut self) {
-        let now = feature::now();
-        for (project, slug, into) in abandoned_retros(&self.engine.features.all) {
-            if let Some(f) = self.feature_mut(&project, &slug) {
-                f.retro_into = None;
-                f.log(
-                    now,
-                    format!("Retro open again: feature {into} was abandoned"),
-                );
-            }
-            self.save_feature(&project, &slug);
-        }
-    }
-
-    /// When `feature`'s retro runs, by its project's `retro`.
-    pub(crate) fn retro_setting(&self, feature: &Feature) -> Retro {
-        self.engine.projects.workflows(feature, |w| w.retro).home
-    }
-
     /// Start done feature `slug`'s retro as its page's button asks: its
     /// retro agent still there is closed first, once asked; it waits while
     /// that one works.
@@ -207,7 +185,7 @@ impl Gerdr {
         if live_retro(feature).is_none() {
             return self.retro_with_skills(project, slug);
         }
-        if self.retro_agent(feature).busy() {
+        if self.engine.retro_agent(feature).busy() {
             return self.show_warning(WRITING.into());
         }
         self.ask_retro_again(project, slug);
@@ -246,7 +224,7 @@ impl Gerdr {
     fn quiet_retro(&self, feature: &Feature) -> Option<(u32, String)> {
         let own = live_retro(feature)?;
         let pane = own.pane.clone()?;
-        (!self.retro_agent(feature).busy()).then_some((own.n, pane))
+        (!self.engine.retro_agent(feature).busy()).then_some((own.n, pane))
     }
 
     /// Close own agent `n` of feature `slug`, a retro agent in `pane`.
@@ -278,22 +256,12 @@ impl Gerdr {
         }
     }
 
-    /// How `feature`'s retro agent stands, as its watch last judged it
-    /// (`retro_agents_tick`); writing while it wasn't looked at yet.
-    pub(crate) fn retro_agent(&self, feature: &Feature) -> RetroAgent {
-        let Some(own) = live_retro(feature) else {
-            return RetroAgent::None;
-        };
-        let key = (feature.project.clone(), feature.slug.clone(), own.n);
-        (self.engine.jobs.retros.get(&key)).map_or(RetroAgent::Writing, |w| w.stands)
-    }
-
     /// Whether `pane` is a retro agent's whose retro waits on the user, as
     /// its card says: the sidebar's row, "Needs you" and its tab say so too.
     pub(crate) fn retro_turn_at(&self, pane: &str) -> bool {
         (self.engine.features.all.values().flatten()).any(|f| {
             live_retro(f).is_some_and(|a| a.pane.as_deref() == Some(pane))
-                && self.retro_agent(f) == RetroAgent::Written
+                && self.engine.retro_agent(f) == RetroAgent::Written
         })
     }
 
@@ -436,17 +404,6 @@ impl Gerdr {
         if let Some((n, pane)) = old {
             self.close_retro_run(project, slug, n, &pane);
         }
-    }
-
-    /// Whether shipped feature `slug`'s retro starts as it ships: its
-    /// project asks for that (`Retro::Auto`) and it did ship.
-    pub(super) fn retro_due(&self, project: &str, slug: &str) -> bool {
-        let Some(feature) = self.feature(project, slug) else {
-            return false;
-        };
-        let unshipped = (feature.marks.get(&Stage::Ship))
-            .is_some_and(|m| m.note == super::ship_page::FINISHED_UNSHIPPED);
-        !unshipped && self.retro_setting(feature) == Retro::Auto
     }
 
     /// Make feature `slug`'s approved retro a new feature: its proposals
@@ -639,6 +596,51 @@ impl Gerdr {
             return Err(crate::features::stages::build::AGENT_QUIT.into());
         }
         self.type_to_agent(pane, line, then)
+    }
+}
+
+impl crate::flow::engine::Engine {
+    /// Give back the retros made into a feature since abandoned: Approve
+    /// makes their proposals a feature or issues again. Restoring that
+    /// feature leaves the retro open.
+    pub(crate) fn free_abandoned_retros(&mut self) {
+        let now = feature::now();
+        for (project, slug, into) in abandoned_retros(&self.features.all) {
+            if let Some(f) = self.feature_mut(&project, &slug) {
+                f.retro_into = None;
+                f.log(
+                    now,
+                    format!("Retro open again: feature {into} was abandoned"),
+                );
+            }
+            self.save_feature(&project, &slug);
+        }
+    }
+
+    /// When `feature`'s retro runs, by its project's `retro`.
+    pub(crate) fn retro_setting(&self, feature: &Feature) -> Retro {
+        self.projects.workflows(feature, |w| w.retro).home
+    }
+
+    /// How `feature`'s retro agent stands, as its watch last judged it
+    /// (`retro_agents_tick`); writing while it wasn't looked at yet.
+    pub(crate) fn retro_agent(&self, feature: &Feature) -> RetroAgent {
+        let Some(own) = live_retro(feature) else {
+            return RetroAgent::None;
+        };
+        let key = (feature.project.clone(), feature.slug.clone(), own.n);
+        (self.jobs.retros.get(&key)).map_or(RetroAgent::Writing, |w| w.stands)
+    }
+
+    /// Whether shipped feature `slug`'s retro starts as it ships: its
+    /// project asks for that (`Retro::Auto`) and it did ship.
+    pub(super) fn retro_due(&self, project: &str, slug: &str) -> bool {
+        let Some(feature) = self.feature(project, slug) else {
+            return false;
+        };
+        let unshipped = (feature.marks.get(&Stage::Ship))
+            .is_some_and(|m| m.note == super::ship_page::FINISHED_UNSHIPPED);
+        !unshipped && self.retro_setting(feature) == Retro::Auto
     }
 }
 

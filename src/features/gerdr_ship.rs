@@ -487,9 +487,9 @@ impl Gerdr {
             ShipAsk::AllRan => self.finish_ship(project, slug, false),
             ShipAsk::Ready(asked) => {
                 let check = probe.and_then(|p| p.ship.as_ref());
-                let running =
-                    (self.retro_due(project, slug)).then(|| self.ending_running(project, slug));
-                let retro_on = self.retro_setting(&feature) != crate::projects::Retro::Off;
+                let running = (self.engine.retro_due(project, slug))
+                    .then(|| self.ending_running(project, slug));
+                let retro_on = self.engine.retro_setting(&feature) != crate::projects::Retro::Off;
                 let (steps, squashes) =
                     ship_steps(&feature, &asked, check, running.as_deref(), retro_on);
                 self.ui.overlays.feature_tab.keep_asked(key, asked);
@@ -583,7 +583,7 @@ impl Gerdr {
         // herdr ends a workspace with its last tab, and the retro's with it.
         let open =
             (self.feature_workspace(project, slug)).map_or(0, |w| self.workspaces[w].tabs.len());
-        let (retro, closes) = after_ship_closes(&plan, self.retro_due(project, slug));
+        let (retro, closes) = after_ship_closes(&plan, self.engine.retro_due(project, slug));
         if retro {
             self.start_retro(project, slug, None);
         }
@@ -936,7 +936,7 @@ impl Gerdr {
         };
         self.show_removed(project, slug, text, abandon);
         if abandon {
-            self.free_abandoned_retros();
+            self.engine.free_abandoned_retros();
         }
         if let Some(feature) = self.feature(project, slug).cloned() {
             self.forget_on_machines(&feature);

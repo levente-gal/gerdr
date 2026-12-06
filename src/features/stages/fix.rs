@@ -51,35 +51,6 @@ pub enum FixStart {
 }
 
 impl Gerdr {
-    /// The watch of feature `slug`'s Build agent, given `work` by its fix
-    /// round: a fresh one when it had other work.
-    fn fix_watch(&mut self, project: &str, slug: &str, work: Work) -> &mut Watch {
-        let now = Instant::now();
-        let watch = (self.engine.jobs.agents)
-            .entry(build_key(project, slug))
-            .or_insert_with(|| Watch::for_work(work, now));
-        if watch.agent.work() != work {
-            *watch = Watch::for_work(work, now);
-        }
-        watch
-    }
-
-    /// Feature `slug`'s Build agent was told something new by its fix
-    /// round, or the round is over: its watch starts again.
-    pub(crate) fn forget_fix_watch(&mut self, project: &str, slug: &str) {
-        let key = build_key(project, slug);
-        if (self.engine.jobs.agents.get(&key)).is_some_and(|w| w.agent.work() != Work::Stage) {
-            self.engine.jobs.agents.remove(&key);
-        }
-    }
-
-    /// Whether feature `slug`'s Build agent makes a round's fixes and its
-    /// code wasn't read since it rested: Verify's checks wait for it.
-    pub(crate) fn fixing(&self, project: &str, slug: &str) -> bool {
-        (self.engine.jobs.agents.get(&build_key(project, slug)))
-            .is_some_and(|w| w.agent.work() == Work::Fixes && !w.probed)
-    }
-
     /// What herdr says of the fix round's agent, Build's `run`: none while
     /// it is paused or on a machine out of reach.
     fn fix_agent_seen(&self, run: Option<&feature::agents::StageRun>) -> Option<Seen> {
@@ -209,7 +180,7 @@ impl Gerdr {
         let Some(feature) = self.feature(project, slug).cloned() else {
             return false;
         };
-        if !self.keep_last_plan(&feature) {
+        if !self.engine.keep_last_plan(&feature) {
             return false;
         }
         if !self.open_fix_round(&feature, asked, what, input, FixPhase::Planning) {
@@ -234,7 +205,7 @@ impl Gerdr {
         let Some(feature) = self.feature(project, slug).cloned() else {
             return false;
         };
-        if !self.keep_last_plan(&feature) {
+        if !self.engine.keep_last_plan(&feature) {
             return false;
         }
         let path = fix_round::path(&store::dir(None, project, slug));
@@ -255,38 +226,6 @@ impl Gerdr {
         }
         self.save_feature(project, slug);
         true
-    }
-
-    /// Move `feature`'s last plan out of the way of a new round. A failure
-    /// says so.
-    fn keep_last_plan(&mut self, feature: &Feature) -> bool {
-        let (project, slug) = (feature.project.as_str(), feature.slug.as_str());
-        let data = store::dir(None, project, slug);
-        match archive_plan(&data, feature.fix_rounds) {
-            Ok(()) => true,
-            Err(why) => {
-                tracing::warn!("keeping the last fix plan of {project}/{slug}: {why}");
-                self.show_error(format!("Couldn't keep the last fix plan: {why}"));
-                false
-            }
-        }
-    }
-
-    /// Each touched repository's HEAD of feature `slug`, as its code was last
-    /// read, if it could be.
-    fn last_heads(&self, project: &str, slug: &str) -> Option<BTreeMap<String, String>> {
-        let reading = self.feature_reading(project, slug)?;
-        (!reading.heads.is_empty()).then(|| reading.heads.clone())
-    }
-
-    /// Say what the open round of feature `slug` was asked to fix, as the
-    /// stage asking says it now (see `fix_round::Trail::asked`).
-    pub(crate) fn fix_round_asked(&mut self, project: &str, slug: &str, asked: Vec<Asked>) {
-        let Some(round) = (self.feature_mut(project, slug)).and_then(|f| f.fix_round.as_mut())
-        else {
-            return;
-        };
-        round.trail.asked = asked;
     }
 
     /// Record `feature`'s new round, sent by `asked`, at `phase`.
@@ -337,21 +276,8 @@ impl Gerdr {
         });
         f.log(now, format!("Fix round {n} started: {what}"));
         self.save_feature(project, slug);
-        self.forget_fix_watch(project, slug);
+        self.engine.forget_fix_watch(project, slug);
         true
-    }
-
-    /// Say what the open round of feature `slug` gives back if it is
-    /// dropped: what its starter took, known once that took it.
-    pub(crate) fn fix_round_gives_back(&mut self, project: &str, slug: &str, back: GiveBack) {
-        let Some(round) = self
-            .feature_mut(project, slug)
-            .and_then(|f| f.fix_round.as_mut())
-        else {
-            return;
-        };
-        round.give_back = back;
-        self.save_feature(project, slug);
     }
 
     /// Tell the round's own Build agent of feature `slug` to write its plan,
@@ -388,7 +314,7 @@ impl Gerdr {
                     Ok(fixes) => fixes,
                     Err(err) => {
                         tracing::warn!("reading {input}: {err}");
-                        return self.fix_round_stalled(
+                        return self.engine.fix_round_stalled(
                             project,
                             slug,
                             format!("Couldn't read {input}: {err}"),
@@ -403,7 +329,7 @@ impl Gerdr {
                 ];
                 if !self.launch_fresh_build(project, slug, &extra) {
                     // It said why.
-                    return self.fix_round_stalled_quietly(
+                    return self.engine.fix_round_stalled_quietly(
                         project,
                         slug,
                         "the Build agent couldn't start".into(),
@@ -426,28 +352,8 @@ impl Gerdr {
             round.stalled = None;
         }
         self.save_feature(project, slug);
-        self.forget_fix_watch(project, slug);
+        self.engine.forget_fix_watch(project, slug);
         self.show_success(text);
-    }
-
-    /// Why the round of feature `slug` isn't getting on, said once.
-    fn fix_round_stalled(&mut self, project: &str, slug: &str, why: String) {
-        self.show_warning(why.clone());
-        self.fix_round_stalled_quietly(project, slug, why);
-    }
-
-    /// The same, already said.
-    fn fix_round_stalled_quietly(&mut self, project: &str, slug: &str, why: String) {
-        let Some(f) = self.feature_mut(project, slug) else {
-            return;
-        };
-        let now = feature::now();
-        f.log(now, format!("Fix plan stalled: {why}"));
-        if let Some(round) = f.fix_round.as_mut() {
-            round.phase = FixPhase::Planning;
-            round.stalled = Some(why);
-        }
-        self.save_feature(project, slug);
     }
 
     /// Look at the open fix rounds of `project`. Called after each read of
@@ -512,7 +418,7 @@ impl Gerdr {
             // Only a round saved before each round got a fresh agent is told
             // to compact: it goes on from there.
             FixPhase::Compacting | FixPhase::CompactingToFix => {
-                let watch = self.fix_watch(project, slug, Work::Compact);
+                let watch = self.engine.fix_watch(project, slug, Work::Compact);
                 match fix_round::compact_next(watch.agent.look(seen, now)) {
                     Compact::Wait | Compact::Worked => {}
                     Compact::Go if round.phase == FixPhase::Compacting => {
@@ -529,7 +435,8 @@ impl Gerdr {
             FixPhase::Planning => {
                 // Not at work yet: picking its model isn't planning.
                 if run.is_some_and(|r| r.unsent()) {
-                    self.fix_watch(project, slug, Work::PlanFixes)
+                    self.engine
+                        .fix_watch(project, slug, Work::PlanFixes)
                         .agent
                         .hold(now);
                     return;
@@ -538,21 +445,21 @@ impl Gerdr {
                 let path = fix_round::path(&data);
                 let at = stamp(&path);
                 let written = at.is_some_and(|(at, _)| at >= round.asked);
-                let watch = self.fix_watch(project, slug, Work::PlanFixes);
+                let watch = self.engine.fix_watch(project, slug, Work::PlanFixes);
                 let look = watch.agent.look(seen, now);
                 let refused = watch.refused;
                 match fix_round::plan_next(look, written) {
                     Plan::Wait => {}
                     Plan::Worked => {
                         if round.stalled.is_some() {
-                            self.fix_round_going(project, slug);
+                            self.engine.fix_round_going(project, slug);
                         }
                     }
                     Plan::Read if at != refused => self.fix_plan_read(feature, &path, at),
                     Plan::Read => {}
                     Plan::Stopped if round.stalled.is_none() => {
                         let title = &feature.title;
-                        self.fix_round_stalled(
+                        self.engine.fix_round_stalled(
                             project,
                             slug,
                             format!(
@@ -562,7 +469,7 @@ impl Gerdr {
                     }
                     Plan::Gone if round.stalled.is_none() => {
                         let title = &feature.title;
-                        self.fix_round_stalled(
+                        self.engine.fix_round_stalled(
                             project,
                             slug,
                             format!(
@@ -585,7 +492,10 @@ impl Gerdr {
         let now = Instant::now();
         // A fresh agent's work starts once its prompt goes.
         if run.is_some_and(|r| r.unsent()) {
-            self.fix_watch(project, slug, Work::Fixes).agent.hold(now);
+            self.engine
+                .fix_watch(project, slug, Work::Fixes)
+                .agent
+                .hold(now);
             return;
         }
         let path = build_log(&store::dir(None, project, slug));
@@ -603,7 +513,7 @@ impl Gerdr {
         let told_now = (run.and_then(|r| r.pane.as_deref())).is_some_and(|pane| {
             self.machine_line_pending(pane) || self.chat_jobs.lines_watched.contains(pane)
         });
-        let watch = self.fix_watch(project, slug, Work::Fixes);
+        let watch = self.engine.fix_watch(project, slug, Work::Fixes);
         if watch.log != at || told_now {
             watch.log = at;
             watch.agent.touched(now);
@@ -660,7 +570,7 @@ impl Gerdr {
             Fixes::Wait => {}
             Fixes::Worked => {
                 if round.stalled.is_some() {
-                    self.fix_round_going(project, slug);
+                    self.engine.fix_round_going(project, slug);
                 }
             }
             Fixes::Done => self.fixes_made(feature),
@@ -708,7 +618,7 @@ impl Gerdr {
                 ),
             );
         }
-        let watch = self.fix_watch(project, slug, Work::Fixes);
+        let watch = self.engine.fix_watch(project, slug, Work::Fixes);
         watch.agent.tell(Instant::now());
         if let Some(f) = self.feature_mut(project, slug) {
             f.log(
@@ -788,17 +698,6 @@ impl Gerdr {
         self.show_success(format!("Every fix of \u{201c}{title}\u{201d} is made"));
     }
 
-    /// The agent works on a plan again.
-    fn fix_round_going(&mut self, project: &str, slug: &str) {
-        if let Some(round) = self
-            .feature_mut(project, slug)
-            .and_then(|f| f.fix_round.as_mut())
-        {
-            round.stalled = None;
-        }
-        self.save_feature(project, slug);
-    }
-
     /// Read the plan at `path`, new with stamp `at`: up for review if good.
     fn fix_plan_read(
         &mut self,
@@ -825,9 +724,11 @@ impl Gerdr {
             }
         };
         if !missing.is_empty() {
-            self.fix_watch(project, slug, Work::PlanFixes).refused = at;
+            self.engine
+                .fix_watch(project, slug, Work::PlanFixes)
+                .refused = at;
             let lacks = missing.join(", ");
-            return self.fix_round_stalled(
+            return self.engine.fix_round_stalled(
                 project,
                 slug,
                 format!("The fix plan of \u{201c}{title}\u{201d} needs {lacks}"),
@@ -850,7 +751,7 @@ impl Gerdr {
         }
         f.log(now, "Fix plan ready for review");
         self.save_feature(project, slug);
-        self.forget_fix_watch(project, slug);
+        self.engine.forget_fix_watch(project, slug);
         self.doc_reread_shown(project, slug, DocFile::FixPlan);
         // Code review's page shows it.
         self.probe_feature(project, slug);
@@ -941,7 +842,7 @@ impl Gerdr {
         }
         f.log(now, format!("Fix plan sent back ({back})"));
         self.save_feature(project, slug);
-        self.forget_fix_watch(project, slug);
+        self.engine.forget_fix_watch(project, slug);
         self.doc_done(project, slug, DocFile::FixPlan);
         self.show_success(text);
     }
@@ -1045,38 +946,9 @@ impl Gerdr {
         };
         let went = self.send_fixes(project, slug, &why);
         if went {
-            self.fixes_went(project, slug, go);
+            self.engine.fixes_went(project, slug, go);
         }
         went
-    }
-
-    /// What follows once the fixes of feature `slug`'s round went as `go`
-    /// says: a round sent again takes nothing to give back, as it took
-    /// nothing, and is over only once each of its fixes is ticked anew.
-    fn fixes_went(&mut self, project: &str, slug: &str, go: Go) {
-        if go != Go::Again {
-            return;
-        }
-        let Some(f) = self.feature_mut(project, slug) else {
-            return;
-        };
-        let Some(round) = f.fix_round.as_mut() else {
-            return;
-        };
-        round.give_back = GiveBack::Nothing;
-        round.done = 0;
-        let n = round.n;
-        self.save_feature(project, slug);
-        let path = build_log(&store::dir(None, project, slug));
-        let unticked = std::fs::read_to_string(&path)
-            .map(|log| fix_round::untick(&log, n))
-            .and_then(|log| crate::projects::write_atomic(&path, log.as_bytes()));
-        if let Err(err) = unticked {
-            tracing::warn!("unticking round {n} in {}: {err}", path.display());
-            self.show_error(format!(
-                "Couldn't untick the fixes in the build log: the round may end at once ({err})"
-            ));
-        }
     }
 
     /// Fixes that couldn't go after the compact: the plan waits again.
@@ -1091,7 +963,7 @@ impl Gerdr {
         }
         f.log(now, "Fixes not sent: the fix plan waits again");
         self.save_feature(project, slug);
-        self.forget_fix_watch(project, slug);
+        self.engine.forget_fix_watch(project, slug);
     }
 
     /// Tell the Build agent of feature `slug`, or a fresh one, to make the
@@ -1156,7 +1028,7 @@ impl Gerdr {
             to = FRESH_BUILD_AGENT;
         }
         let now = feature::now();
-        let heads = self.last_heads(project, slug);
+        let heads = self.engine.last_heads(project, slug);
         let Some(f) = self.feature_mut(project, slug) else {
             return false;
         };
@@ -1174,7 +1046,7 @@ impl Gerdr {
         }
         f.log(now, format!("{why}: fixes sent to {to}"));
         self.save_feature(project, slug);
-        self.forget_fix_watch(project, slug);
+        self.engine.forget_fix_watch(project, slug);
         // Build's page lists them from now on.
         self.probe_feature(project, slug);
         self.show_success(format!("Sent the fixes of \u{201c}{title}\u{201d} to {to}"));
@@ -1284,7 +1156,7 @@ impl Gerdr {
             }
         }
         self.save_feature(project, slug);
-        self.forget_fix_watch(project, slug);
+        self.engine.forget_fix_watch(project, slug);
         self.doc_done(project, slug, DocFile::FixPlan);
         self.close_done_doc_tabs(project, slug, |file| file == DocFile::FixPlan);
         // Code review's page shows its fixes again, whatever was looked at
@@ -1295,31 +1167,8 @@ impl Gerdr {
             panel.review_view_by_stand();
         }
         if back {
-            self.drop_unticked(project, slug, n);
+            self.engine.drop_unticked(project, slug, n);
             self.give_back(project, slug, round.give_back);
-        }
-    }
-
-    /// Take dropped round `n`'s fixes not made from the build log: Build's
-    /// page would list them as still to do for good.
-    fn drop_unticked(&mut self, project: &str, slug: &str, n: u32) {
-        let path = build_log(&store::dir(None, project, slug));
-        let log = match std::fs::read_to_string(&path) {
-            Ok(log) => log,
-            // No log, no list: a round dropped before its fixes went.
-            Err(err) if err.kind() == std::io::ErrorKind::NotFound => return,
-            Err(err) => {
-                tracing::warn!("reading {}: {err}", path.display());
-                self.show_error(format!("Couldn't read {}: {err}", path.display()));
-                return;
-            }
-        };
-        let tidy = fix_round::without_unticked(&log, n);
-        if tidy != log
-            && let Err(err) = crate::projects::write_atomic(&path, tidy.as_bytes())
-        {
-            tracing::warn!("writing {}: {err}", path.display());
-            self.show_error(format!("Couldn't tidy {}: {err}", path.display()));
         }
     }
 
@@ -1429,29 +1278,6 @@ impl Gerdr {
         self.verify_fixes_of(project, slug, failures, false, None);
     }
 
-    /// What feature `slug`'s Verify run failed for its code that its open
-    /// round, planned while the checks ran, wasn't sent: none while they run,
-    /// or once the fixes go. They are added to the round's input as they are
-    /// told.
-    fn late_verify_failures(&self, feature: &Feature) -> Vec<String> {
-        let round =
-            (feature.fix_round.as_ref()).filter(|r| r.stage == Stage::Verify && r.before_fixing());
-        let run = (feature.verify.as_ref()).filter(|v| v.finished.is_some());
-        let (Some(round), Some(run)) = (round, run) else {
-            return Vec::new();
-        };
-        if round.trail.run != Some(run.n) {
-            return Vec::new();
-        }
-        let sent = std::fs::read_to_string(&round.input).unwrap_or_else(|err| {
-            tracing::warn!("reading {}: {err}", round.input.display());
-            String::new()
-        });
-        (feature::verify::code_failures(run).into_iter())
-            .filter(|failure| !sent.contains(failure.as_str()))
-            .collect()
-    }
-
     /// Send the plan of feature `slug`'s round back for the Verify failures
     /// that came after it was asked for, once the agent rests with it: they
     /// go in the round's input too. Whether it did.
@@ -1459,7 +1285,7 @@ impl Gerdr {
         let Some(feature) = self.feature(project, slug).cloned() else {
             return false;
         };
-        let late = self.late_verify_failures(&feature);
+        let late = self.engine.late_verify_failures(&feature);
         let Some(round) = feature.fix_round.as_ref().filter(|_| !late.is_empty()) else {
             return false;
         };
@@ -1626,6 +1452,188 @@ fn archive_plan(data: &Path, n: u32) -> Result<(), String> {
     match std::fs::remove_file(fix_round::comments_path(data)) {
         Err(err) if err.kind() != std::io::ErrorKind::NotFound => Err(err.to_string()),
         _ => Ok(()),
+    }
+}
+
+impl crate::flow::engine::Engine {
+    /// The watch of feature `slug`'s Build agent, given `work` by its fix
+    /// round: a fresh one when it had other work.
+    fn fix_watch(&mut self, project: &str, slug: &str, work: Work) -> &mut Watch {
+        let now = Instant::now();
+        let watch = (self.jobs.agents)
+            .entry(build_key(project, slug))
+            .or_insert_with(|| Watch::for_work(work, now));
+        if watch.agent.work() != work {
+            *watch = Watch::for_work(work, now);
+        }
+        watch
+    }
+
+    /// Feature `slug`'s Build agent was told something new by its fix
+    /// round, or the round is over: its watch starts again.
+    pub(crate) fn forget_fix_watch(&mut self, project: &str, slug: &str) {
+        let key = build_key(project, slug);
+        if (self.jobs.agents.get(&key)).is_some_and(|w| w.agent.work() != Work::Stage) {
+            self.jobs.agents.remove(&key);
+        }
+    }
+
+    /// Whether feature `slug`'s Build agent makes a round's fixes and its
+    /// code wasn't read since it rested: Verify's checks wait for it.
+    pub(crate) fn fixing(&self, project: &str, slug: &str) -> bool {
+        (self.jobs.agents.get(&build_key(project, slug)))
+            .is_some_and(|w| w.agent.work() == Work::Fixes && !w.probed)
+    }
+
+    /// Move `feature`'s last plan out of the way of a new round. A failure
+    /// says so.
+    fn keep_last_plan(&mut self, feature: &Feature) -> bool {
+        let (project, slug) = (feature.project.as_str(), feature.slug.as_str());
+        let data = store::dir(None, project, slug);
+        match archive_plan(&data, feature.fix_rounds) {
+            Ok(()) => true,
+            Err(why) => {
+                tracing::warn!("keeping the last fix plan of {project}/{slug}: {why}");
+                self.show_error(format!("Couldn't keep the last fix plan: {why}"));
+                false
+            }
+        }
+    }
+
+    /// Each touched repository's HEAD of feature `slug`, as its code was last
+    /// read, if it could be.
+    fn last_heads(&self, project: &str, slug: &str) -> Option<BTreeMap<String, String>> {
+        let reading = self.feature_reading(project, slug)?;
+        (!reading.heads.is_empty()).then(|| reading.heads.clone())
+    }
+
+    /// Say what the open round of feature `slug` was asked to fix, as the
+    /// stage asking says it now (see `fix_round::Trail::asked`).
+    pub(crate) fn fix_round_asked(&mut self, project: &str, slug: &str, asked: Vec<Asked>) {
+        let Some(round) = (self.feature_mut(project, slug)).and_then(|f| f.fix_round.as_mut())
+        else {
+            return;
+        };
+        round.trail.asked = asked;
+    }
+
+    /// Say what the open round of feature `slug` gives back if it is
+    /// dropped: what its starter took, known once that took it.
+    pub(crate) fn fix_round_gives_back(&mut self, project: &str, slug: &str, back: GiveBack) {
+        let Some(round) = self
+            .feature_mut(project, slug)
+            .and_then(|f| f.fix_round.as_mut())
+        else {
+            return;
+        };
+        round.give_back = back;
+        self.save_feature(project, slug);
+    }
+
+    /// Why the round of feature `slug` isn't getting on, said once.
+    fn fix_round_stalled(&mut self, project: &str, slug: &str, why: String) {
+        self.show_warning(why.clone());
+        self.fix_round_stalled_quietly(project, slug, why);
+    }
+
+    /// The same, already said.
+    fn fix_round_stalled_quietly(&mut self, project: &str, slug: &str, why: String) {
+        let Some(f) = self.feature_mut(project, slug) else {
+            return;
+        };
+        let now = feature::now();
+        f.log(now, format!("Fix plan stalled: {why}"));
+        if let Some(round) = f.fix_round.as_mut() {
+            round.phase = FixPhase::Planning;
+            round.stalled = Some(why);
+        }
+        self.save_feature(project, slug);
+    }
+
+    /// The agent works on a plan again.
+    fn fix_round_going(&mut self, project: &str, slug: &str) {
+        if let Some(round) = self
+            .feature_mut(project, slug)
+            .and_then(|f| f.fix_round.as_mut())
+        {
+            round.stalled = None;
+        }
+        self.save_feature(project, slug);
+    }
+
+    /// What follows once the fixes of feature `slug`'s round went as `go`
+    /// says: a round sent again takes nothing to give back, as it took
+    /// nothing, and is over only once each of its fixes is ticked anew.
+    fn fixes_went(&mut self, project: &str, slug: &str, go: Go) {
+        if go != Go::Again {
+            return;
+        }
+        let Some(f) = self.feature_mut(project, slug) else {
+            return;
+        };
+        let Some(round) = f.fix_round.as_mut() else {
+            return;
+        };
+        round.give_back = GiveBack::Nothing;
+        round.done = 0;
+        let n = round.n;
+        self.save_feature(project, slug);
+        let path = build_log(&store::dir(None, project, slug));
+        let unticked = std::fs::read_to_string(&path)
+            .map(|log| fix_round::untick(&log, n))
+            .and_then(|log| crate::projects::write_atomic(&path, log.as_bytes()));
+        if let Err(err) = unticked {
+            tracing::warn!("unticking round {n} in {}: {err}", path.display());
+            self.show_error(format!(
+                "Couldn't untick the fixes in the build log: the round may end at once ({err})"
+            ));
+        }
+    }
+
+    /// Take dropped round `n`'s fixes not made from the build log: Build's
+    /// page would list them as still to do for good.
+    fn drop_unticked(&mut self, project: &str, slug: &str, n: u32) {
+        let path = build_log(&store::dir(None, project, slug));
+        let log = match std::fs::read_to_string(&path) {
+            Ok(log) => log,
+            // No log, no list: a round dropped before its fixes went.
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => return,
+            Err(err) => {
+                tracing::warn!("reading {}: {err}", path.display());
+                self.show_error(format!("Couldn't read {}: {err}", path.display()));
+                return;
+            }
+        };
+        let tidy = fix_round::without_unticked(&log, n);
+        if tidy != log
+            && let Err(err) = crate::projects::write_atomic(&path, tidy.as_bytes())
+        {
+            tracing::warn!("writing {}: {err}", path.display());
+            self.show_error(format!("Couldn't tidy {}: {err}", path.display()));
+        }
+    }
+
+    /// What feature `slug`'s Verify run failed for its code that its open
+    /// round, planned while the checks ran, wasn't sent: none while they run,
+    /// or once the fixes go. They are added to the round's input as they are
+    /// told.
+    fn late_verify_failures(&self, feature: &Feature) -> Vec<String> {
+        let round =
+            (feature.fix_round.as_ref()).filter(|r| r.stage == Stage::Verify && r.before_fixing());
+        let run = (feature.verify.as_ref()).filter(|v| v.finished.is_some());
+        let (Some(round), Some(run)) = (round, run) else {
+            return Vec::new();
+        };
+        if round.trail.run != Some(run.n) {
+            return Vec::new();
+        }
+        let sent = std::fs::read_to_string(&round.input).unwrap_or_else(|err| {
+            tracing::warn!("reading {}: {err}", round.input.display());
+            String::new()
+        });
+        (feature::verify::code_failures(run).into_iter())
+            .filter(|failure| !sent.contains(failure.as_str()))
+            .collect()
     }
 }
 
