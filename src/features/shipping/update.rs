@@ -180,7 +180,7 @@ impl Gerdr {
                 self.show_error(format!("Couldn't pull {base} of {repo}: {why}"));
             }
         }
-        self.engine.probe_feature(project, slug);
+        self.probe_feature(project, slug);
     }
 
     /// Feature `slug`'s branch took the bases of its repositories in, or
@@ -237,6 +237,6 @@ impl Gerdr {
         {
             self.flow_act::<()>(project, slug, crate::flow::Act::Recheck);
         }
-        self.engine.probe_feature(project, slug);
+        self.probe_feature(project, slug);
     }
 }

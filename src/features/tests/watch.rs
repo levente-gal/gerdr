@@ -234,3 +234,22 @@ fn a_finished_features_probe_is_for_its_tab_and_what_it_ships_more() {
     );
     assert!(jobs.ship_waits.is_empty());
 }
+
+#[test]
+fn a_probe_from_the_daemon_crosses_the_wire_and_keeps_what_it_did_not_read() {
+    let mut features = Features::default();
+    let read = Probe {
+        prs: Some(BTreeMap::new()),
+        ..probe(None)
+    };
+    let wire = |p: Probe| serde_json::from_str(&serde_json::to_string(&p).unwrap()).unwrap();
+    features.took_probe(&key(), wire(read.clone()));
+    assert_eq!(features.probes[&key()].last.as_ref(), Some(&read));
+    // The next one didn't ask GitHub: the pull requests read stay.
+    features.took_probe(&key(), wire(probe(None)));
+    assert_eq!(features.probes[&key()].last.as_ref().unwrap().prs, Some(BTreeMap::new()));
+    // Asked now: the next probe reads them again.
+    features.probes.get_mut(&key()).unwrap().prs_at = Some(std::time::Instant::now());
+    features.due_now(&key(), true, false);
+    assert!(features.probes[&key()].prs_at.is_none());
+}

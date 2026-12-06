@@ -100,7 +100,7 @@ fi
 "#;
 
 /// Whether pushes from a worktree are guarded.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Guard {
     On,
     /// Not guarded, and why, in words: "its hooks folder .husky/_ isn't

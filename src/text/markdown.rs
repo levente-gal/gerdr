@@ -25,7 +25,7 @@ use comrak::{
 };
 
 /// What a list item starts with.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum ItemMark {
     Bullet,
     Number(usize),
@@ -37,7 +37,7 @@ pub enum ItemMark {
 
 /// How a run of a block's words is set, other than plain. A run is set
 /// one way: where they nest, the later one here wins (`Inline::over`).
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Inline {
     Italic,
     Bold,
@@ -72,7 +72,7 @@ impl Inline {
 }
 
 /// How a table's column sets its cells' words.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Align {
     #[default]
     Left,
@@ -81,7 +81,7 @@ pub enum Align {
 }
 
 /// What a GitHub alert (`> [!NOTE]`) says it is.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Alert {
     Note,
     Tip,
@@ -105,7 +105,7 @@ impl Alert {
 
 /// A block's words, and the runs of them set other than plain: by byte,
 /// in order, apart, none empty.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Styled {
     pub text: String,
     pub runs: Vec<(Range<usize>, Inline)>,
@@ -233,7 +233,7 @@ pub fn spans<'a>(
 }
 
 /// A block of a markdown file.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum DocBlock {
     Heading {
         level: u8,

@@ -1918,7 +1918,7 @@ impl Gerdr {
                 counts.comments = own.own();
             }
             // With no diff open its file is what counts them.
-            self.engine.probe_feature(project, slug);
+            self.probe_feature(project, slug);
         }
         self.show_success("Comment added, to go to Build when you make or plan fixes".into());
     }
@@ -2166,7 +2166,7 @@ impl Gerdr {
         if let Some(panel) = self.ui.overlays.feature_tab.on_mut(project, slug) {
             panel.review_view_by_stand();
         }
-        self.engine.probe_feature(project, slug);
+        self.probe_feature(project, slug);
     }
 
     /// Save the user's comments in the open code review, if they changed:

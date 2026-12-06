@@ -385,7 +385,7 @@ impl Gerdr {
                 .and_then(|r| r.wd.doc())
                 .map(|d| (d.project.clone(), d.slug.clone()))
             {
-                self.engine.probe_feature(&project, &slug);
+                self.probe_feature(&project, &slug);
             }
         }
         // No file's tab: a feature's review on its page paints the same way.

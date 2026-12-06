@@ -327,7 +327,7 @@ impl Gerdr {
         feature.shipping.resolving = Some(resolving);
         feature.log(now, what.to_owned());
         self.save_feature(project, slug);
-        self.engine.probe_feature(project, slug);
+        self.probe_feature(project, slug);
     }
 
     /// Ask before stopping the conflicts feature `slug`'s agent takes on.
@@ -428,13 +428,13 @@ impl Gerdr {
             );
             self.save_feature(project, slug);
             // The read that follows takes them back to Verify, and says so.
-            return self.engine.probe_feature(project, slug);
+            return self.probe_feature(project, slug);
         }
         if let Some(r) = feature.shipping.resolving.take() {
             feature.log(now, format!("Conflicts in {}: stopped", r.names()));
         }
         self.save_feature(project, slug);
-        self.engine.probe_feature(project, slug);
+        self.probe_feature(project, slug);
         self.show_success(format!(
             "Stopped taking on the conflicts of \u{201c}{title}\u{201d}"
         ));

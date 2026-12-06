@@ -164,7 +164,7 @@ impl Gerdr {
                 .and_then(|p| p.at)
                 .is_some_and(|at| now.duration_since(at) + slack < every);
             if !fresh && !probed.is_some_and(|p| p.running) {
-                self.engine.probe_feature(&project, &slug);
+                self.probe_feature(&project, &slug);
             }
         }
     }
@@ -236,29 +236,52 @@ impl Gerdr {
         }
     }
 
+    /// Have the daemon probe feature `slug` of `project` (`Act::Probe`):
+    /// what it reads comes back to every desktop (`probe_came`). Its
+    /// criteria are read again here, for its page.
+    pub(crate) fn probe_feature(&mut self, project: &str, slug: &str) {
+        self.probe_feature_now(project, slug, false, false);
+    }
+
+    fn probe_feature_now(&mut self, project: &str, slug: &str, prs: bool, fetch: bool) {
+        self.engine.load_criteria(project, slug);
+        let key = (project.to_owned(), slug.to_owned());
+        self.engine.features.probes.entry(key).or_default().at = Some(Instant::now());
+        let () = self.flow_act(project, slug, crate::flow::Act::Probe { prs, fetch });
+    }
+
+    /// A probe of feature `slug` of `project` came back: what it read shows.
+    /// The flow acted on it where it ran; a Ship that waited for it asks here.
+    pub(crate) fn probe_came(&mut self, project: String, slug: String, probe: Probe) {
+        // The diff's comments may be others now: the keyboard stays on its card.
+        let key = (project.clone(), slug.clone());
+        let on_tab = (self.ui.overlays.feature_tab.panel.as_ref())
+            .is_some_and(|p| p.project == project && p.slug == slug);
+        let notes_changed = on_tab && self.engine.features.notes_changed(&key, &probe);
+        let selected = notes_changed.then(|| self.selected_review_card()).flatten();
+        self.engine.features.took_probe(&key, probe);
+        self.reselect_review_card(selected);
+        let asks = (self.feature(&project, &slug))
+            .is_some_and(|f| f.status == Status::Open || f.ships_more());
+        if self.engine.jobs.ship_waits.remove(&key) && asks {
+            self.ask_ship_checked(&project, &slug, true);
+        }
+    }
+
     /// Read feature `slug`'s pull requests on GitHub again now, with the
     /// rest of its probe, not after the minute a probe waits for them.
     pub(crate) fn read_prs_now(&mut self, project: &str, slug: &str) {
-        let key = (project.to_owned(), slug.to_owned());
-        if let Some(probed) = self.engine.features.probes.get_mut(&key) {
-            probed.prs_at = None;
-        }
-        self.engine.probe_feature(project, slug);
+        self.probe_feature_now(project, slug, true, false);
     }
 
     /// Read Ship's check of feature `slug` of `project` again now, as its
     /// Check again button asks: fetching origin and asking for its pull
     /// requests too, which a probe does only every few minutes.
     pub(super) fn check_ship_again(&mut self, project: &str, slug: &str) {
-        let key = (project.to_owned(), slug.to_owned());
-        if let Some(probed) = self.engine.features.probes.get_mut(&key) {
-            probed.fetch_at = None;
-            probed.prs_at = None;
-        }
         let Some(title) = self.feature(project, slug).map(|f| f.title.clone()) else {
             return;
         };
-        self.engine.probe_feature(project, slug);
+        self.probe_feature_now(project, slug, true, true);
         self.show_notice(format!("Checking \u{201c}{title}\u{201d} again"));
     }
 }

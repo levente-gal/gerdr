@@ -149,7 +149,7 @@ impl Gerdr {
             ("Undo".to_owned(), then)
         });
         self.toast_with(text, Level::Success, undo);
-        self.engine.probe_feature(project, slug);
+        self.probe_feature(project, slug);
     }
 
     /// The AI work takes feature `slug` of `project` as it is now, telling
@@ -730,16 +730,7 @@ impl Gerdr {
                 project,
                 slug,
                 probe,
-            } => {
-                // The diff's comments may be others now: the keyboard stays on its card.
-                let key = (project.clone(), slug.clone());
-                let on_tab = (self.ui.overlays.feature_tab.panel.as_ref())
-                    .is_some_and(|p| p.project == project && p.slug == slug);
-                let notes_changed = on_tab && self.engine.features.notes_changed(&key, &probe);
-                let selected = notes_changed.then(|| self.selected_review_card()).flatten();
-                self.engine.feature_probed(&project, &slug, *probe);
-                self.reselect_review_card(selected);
-            }
+            } => self.probe_came(project, slug, *probe),
             Done::Tail { pane, lines } => self.engine.jobs.feature_tail_read(&pane, lines),
             Done::CheckTail { pane, lines } => {
                 if let Some(tail) = self.engine.jobs.check_tails.get_mut(&pane) {

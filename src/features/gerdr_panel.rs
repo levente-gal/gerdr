@@ -121,7 +121,7 @@ impl Gerdr {
         self.sync_feature_page();
         // Showing its tab read the feature again, unless it showed already.
         if shown {
-            self.engine.probe_feature(project, slug);
+            self.probe_feature(project, slug);
         }
     }
 
@@ -151,7 +151,7 @@ impl Gerdr {
                 slug,
                 fresh,
             } => {
-                self.engine.probe_feature(&project, &slug);
+                self.probe_feature(&project, &slug);
                 self.watch_feature_tail();
                 if fresh && self.feature_writer(&project, &slug).is_none() {
                     self.find_repo_sources();
@@ -395,7 +395,7 @@ impl Gerdr {
                     by: "you".into(),
                 };
                 self.flow_act::<()>(project, slug, act);
-                self.engine.probe_feature(project, slug);
+                self.probe_feature(project, slug);
             }
             None => self.show_warning("Nothing left to mark done".into()),
         }
@@ -890,6 +890,6 @@ impl Gerdr {
         feature.log(feature::now(), format!("touched {repo}"));
         self.save_feature(project, slug);
         self.show_success(format!("{label} is on {branch} now"));
-        self.engine.probe_feature(project, slug);
+        self.probe_feature(project, slug);
     }
 }

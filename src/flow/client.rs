@@ -91,6 +91,12 @@ pub enum Push {
     Said(Box<super::engine::Effect>),
     /// What the flow has under way now.
     Mirror(Box<crate::features::Mirror>),
+    /// What a probe of a feature read.
+    Probed {
+        project: String,
+        slug: String,
+        probe: Box<crate::feature::ship::Probe>,
+    },
     /// The daemon went away from subscription `.0`.
     Lost(u64),
 }
@@ -285,6 +291,15 @@ fn subscribe(
                                 return;
                             }
                         }
+                        Ok(Reply::Probed {
+                            project,
+                            slug,
+                            probe,
+                        }) => {
+                            if tx.send(Push::Probed { project, slug, probe }).is_err() {
+                                return;
+                            }
+                        }
                         Ok(_) => {}
                         Err(err) => tracing::warn!("flow: a change unread: {err}"),
                     },
@@ -393,6 +408,11 @@ impl Gerdr {
                 self.engine_said();
             }
             Push::Mirror(mirror) => self.engine.jobs.mirror = *mirror,
+            Push::Probed {
+                project,
+                slug,
+                probe,
+            } => self.probe_came(project, slug, *probe),
         }
     }
 

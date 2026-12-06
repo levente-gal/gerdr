@@ -488,7 +488,7 @@ impl Gerdr {
         };
         self.notes_are(project, slug, own);
         self.reselect_review_card(selected);
-        self.engine.probe_feature(project, slug);
+        self.probe_feature(project, slug);
         Some(done)
     }
 

@@ -7,7 +7,7 @@
 use std::ops::Range;
 
 /// What a run of a line is.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Kind {
     Keyword,
     String,

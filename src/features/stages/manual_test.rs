@@ -620,7 +620,7 @@ impl Gerdr {
             .position(|r| r.found.is_none())
             .unwrap_or(0);
         self.select_criterion(first);
-        self.engine.probe_feature(project, slug);
+        self.probe_feature(project, slug);
     }
 
     /// Card `i` has the keyboard, and shows.
@@ -1079,7 +1079,7 @@ impl Gerdr {
             let title = self
                 .feature(project, slug)
                 .map_or(String::new(), |f| f.title.clone());
-            self.engine.probe_feature(project, slug);
+            self.probe_feature(project, slug);
             self.show_warning(format!(
                 "Still reading the code of \u{201c}{title}\u{201d}; try again in a moment"
             ));

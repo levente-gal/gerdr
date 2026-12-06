@@ -350,7 +350,7 @@ impl Gerdr {
         self.save_feature(project, slug);
         self.show_success(done.join(", "));
         // Its code is read: new code sends it back to AI review.
-        self.engine.probe_feature(project, slug);
+        self.probe_feature(project, slug);
         self.feature_cursor_to_current_of(project, slug);
     }
 
@@ -415,6 +415,6 @@ impl Gerdr {
         self.save_feature(project, slug);
         self.after_ship(project, slug);
         self.show_shipped(project, slug, text);
-        self.engine.probe_feature(project, slug);
+        self.probe_feature(project, slug);
     }
 }

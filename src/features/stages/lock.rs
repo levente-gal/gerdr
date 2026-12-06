@@ -205,7 +205,7 @@ impl Gerdr {
         };
         let text = format!("{} reopened", stage.label());
         self.toast_with(text, Level::Success, Some(("Undo".to_owned(), undo)));
-        self.engine.probe_feature(project, slug);
+        self.probe_feature(project, slug);
         self.feature_cursor_to_current_of(project, slug);
     }
 
@@ -303,7 +303,7 @@ impl Gerdr {
             ),
             true => format!("{} started over", stage.label()),
         });
-        self.engine.probe_feature(project, slug);
+        self.probe_feature(project, slug);
         self.feature_cursor_to_current_of(project, slug);
     }
 

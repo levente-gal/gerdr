@@ -282,7 +282,7 @@ impl Gerdr {
             "\u{201c}{title}\u{201d} reviews {} too",
             numbers.join(", ")
         ));
-        self.engine.probe_feature(project, slug);
+        self.probe_feature(project, slug);
         self.rebuild_feature_graphs(project, slug);
         // Someone else's code runs only when asked, as when it was made.
         let ours: Vec<String> = (all.iter())

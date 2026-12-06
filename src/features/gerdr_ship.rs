@@ -227,7 +227,7 @@ impl Gerdr {
         if !failed.is_empty() {
             self.show_error(format!("Couldn't remove {}", failed.join("; ")));
         }
-        self.engine.probe_feature(project, slug);
+        self.probe_feature(project, slug);
     }
 
     /// Look at what removing feature `slug`'s worktrees loses, off the
@@ -344,7 +344,7 @@ impl Gerdr {
         self.feature_cursor_to_current_of(project, slug);
         self.after_ship(project, slug);
         self.show_shipped(project, slug, text);
-        self.engine.probe_feature(project, slug);
+        self.probe_feature(project, slug);
     }
 
     /// Squash feature `slug` (`squash`, its Squash steps) off the event
@@ -414,7 +414,7 @@ impl Gerdr {
             tracing::warn!("shipping feature {project}/{slug}: {text}");
             self.ship_failed(project, slug, text);
         }
-        self.engine.probe_feature(project, slug);
+        self.probe_feature(project, slug);
     }
 
     pub(crate) fn last_probe(&self, project: &str, slug: &str) -> Option<&Probe> {
@@ -455,7 +455,7 @@ impl Gerdr {
                 self.show_notice(format!(
                     "Checking \u{201c}{title}\u{201d}: Ship asks once that is done"
                 ));
-                self.engine.probe_feature(project, slug);
+                self.probe_feature(project, slug);
             }
             // Held up only by a base to pull: that is offered.
             ShipAsk::Blocked(why) => match pull_first_of(&feature, probe) {
@@ -554,7 +554,7 @@ impl Gerdr {
                 self.show_shipped(project, slug, text);
             }
         }
-        self.engine.probe_feature(project, slug);
+        self.probe_feature(project, slug);
     }
 
     /// Feature `slug` is shipped or finished, whichever way: what it runs

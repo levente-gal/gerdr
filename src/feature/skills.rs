@@ -113,7 +113,7 @@ pub fn clone_url(source: &str) -> String {
 }
 
 /// A skill found under `home`: its name, and its `SKILL.md` relative to it.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Found {
     pub name: String,
     pub rel: PathBuf,
@@ -209,7 +209,7 @@ pub fn commit(home: &Path) -> Option<String> {
 /// Another machine a stage's agent runs on, as the skills check reaches
 /// it: its id and name, its link's SSH target and master socket, and its
 /// gerdr data folder.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Remote {
     pub id: String,
     pub name: String,
@@ -238,7 +238,7 @@ pub enum On {
 
 /// Skills a feature's stages name that gerdr's folder doesn't hold, on
 /// this machine or on the one `there`.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Missing {
     pub names: Vec<String>,
     pub there: Option<Remote>,
@@ -247,7 +247,7 @@ pub struct Missing {
 /// What the skills check found: those `missing`; by machine id, those
 /// found on other machines (their stages' prompts name only those); and why
 /// a machine wasn't checked, a sentence each.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Checked {
     pub missing: Vec<Missing>,
     pub there: BTreeMap<String, Vec<Found>>,

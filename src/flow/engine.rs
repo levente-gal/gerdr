@@ -1146,6 +1146,10 @@ impl Engine {
             Act::ReadAndTick { stage } => self.read_and_tick(p, s, stage),
             Act::Tick { patch, by } => self.tick_feature(p, s, patch.as_deref(), &by),
             Act::RefreshGraphs { only_missing } => self.refresh_feature_graphs(p, s, only_missing),
+            Act::Probe { prs, fetch } => {
+                (self.features).due_now(&(p.to_owned(), s.to_owned()), prs, fetch);
+                self.probe_feature(p, s);
+            }
         }
         Value::Null
     }

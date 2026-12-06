@@ -231,6 +231,12 @@ pub enum Act {
     RefreshGraphs {
         only_missing: bool,
     },
+    /// Read the feature's code and files again (`probe_feature`); `prs`
+    /// and `fetch` ask GitHub and origin now, not when next due.
+    Probe {
+        prs: bool,
+        fetch: bool,
+    },
 }
 
 /// How a piece of news is shown.
@@ -313,6 +319,12 @@ pub enum Reply {
     /// What the flow has under way, to every desktop, as it changes.
     Mirror {
         mirror: Box<crate::features::Mirror>,
+    },
+    /// What a probe of a feature read, to the desktops showing its project.
+    Probed {
+        project: String,
+        slug: String,
+        probe: Box<crate::feature::ship::Probe>,
     },
 }
 
@@ -475,7 +487,15 @@ impl State {
     /// Send `held` to everyone showing its project; one that can't take it
     /// is let go.
     fn send(&mut self, held: &Held) {
-        let project = &held.feature.project;
+        let changed = || Reply::Changed {
+            held: Box::new(held.clone()),
+        };
+        self.tell(&held.feature.project, changed);
+    }
+
+    /// Send `reply` to everyone showing `project`; one that can't take it
+    /// is let go.
+    fn tell(&mut self, project: &str, reply: impl FnOnce() -> Reply) {
         if !self
             .subscribers
             .iter()
@@ -483,9 +503,7 @@ impl State {
         {
             return;
         }
-        let line = match serde_json::to_string(&Reply::Changed {
-            held: Box::new(held.clone()),
-        }) {
+        let line = match serde_json::to_string(&reply()) {
             Ok(line) => line,
             Err(err) => return tracing::warn!("flow: {err}"),
         };
@@ -799,10 +817,25 @@ fn jobs_done(
         let Event::Msg(done) = event else { return };
         let Ok(mut daemon) = state.lock() else { return };
         daemon.sync();
+        let probed = match &done {
+            crate::features::Done::Probed { project, slug, .. } => Some((project.clone(), slug.clone())),
+            _ => None,
+        };
         match daemon.engine.daemon_done(done) {
             Ok(project) => {
                 daemon.said(&project);
                 daemon.mirror();
+                // What it read, kept with what it didn't read this time.
+                if let Some((project, slug)) = probed
+                    && let Some(probe) = daemon.engine.features.last_probe(&project, &slug).cloned()
+                {
+                    let reply = || Reply::Probed {
+                        project: project.clone(),
+                        slug,
+                        probe: Box::new(probe),
+                    };
+                    daemon.state.tell(&project, reply);
+                }
             }
             Err(_) => tracing::warn!("flow: a result of work the daemon doesn't take"),
         }

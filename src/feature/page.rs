@@ -32,7 +32,7 @@ pub const TAIL_LINES: usize = 3;
 const READ_LINES: usize = 40;
 
 /// The stage files of a feature's data dir, as last read.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Docs {
     /// The stages whose file is there (`artifacts::outputs`).
     pub written: BTreeSet<Stage>,
@@ -313,7 +313,7 @@ pub fn numstat(out: &str) -> (usize, usize) {
 }
 
 /// What a touched repository changes against its base.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Stat {
     /// The files its code review lists: untracked ones too, which `added`
     /// doesn't count, and a folder untracked whole as one.
@@ -364,7 +364,7 @@ pub fn stats<'a>(repos: impl Iterator<Item = &'a Repo>) -> BTreeMap<String, Stat
 }
 
 /// What a fix round's fixes changed in one repository.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct RoundStat {
     /// `Repo::key`.
     pub repo: String,

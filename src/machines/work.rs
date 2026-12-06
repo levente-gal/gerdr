@@ -1474,7 +1474,7 @@ impl Gerdr {
                 }
                 (self.engine.features.code_here).insert((project.clone(), slug.clone()), state);
                 if here {
-                    self.engine.probe_feature(&project, &slug);
+                    self.probe_feature(&project, &slug);
                 }
             }
             WorkEvent::ViewTrouble(why) => {

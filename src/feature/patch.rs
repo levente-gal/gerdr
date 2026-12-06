@@ -22,7 +22,7 @@ use super::{
 use crate::git::runner::{self, Reach};
 
 /// What reading a feature's worktrees found.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Reading {
     /// The feature's patch-id: 40 hex digits. The same for a feature
     /// without commits as for any other one without.

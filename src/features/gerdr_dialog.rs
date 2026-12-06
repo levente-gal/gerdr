@@ -709,7 +709,7 @@ impl Gerdr {
                 .select_repo(&self.engine.features, project, slug, key);
         }
         self.show_success(linked_text(&title, names, &root, &ignores));
-        self.engine.probe_feature(project, slug);
+        self.probe_feature(project, slug);
         self.rebuild_feature_graphs(project, slug);
         self.flow_act::<bool>(
             project,

@@ -98,7 +98,7 @@ impl Action {
 }
 
 /// What can stop a feature shipping, however its ticks stand.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct ShipCheck {
     /// What stops any shipping, one line each ("services-api has uncommitted
     /// changes"). Finishing without shipping goes on regardless.
@@ -114,7 +114,7 @@ pub struct ShipCheck {
 }
 
 /// A repository `ShipCheck` found to ship.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct RepoCheck {
     /// Its `Repo::key`.
     pub key: String,
@@ -367,7 +367,7 @@ pub fn removable(feature: &Feature, check: &ShipCheck) -> bool {
 }
 
 /// What `probe` read of a feature.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Probe {
     /// Its patch-id and uncommitted changes, or why they couldn't be read.
     pub reading: Result<Reading, String>,
@@ -430,7 +430,7 @@ pub const BASE_CI_FOR: u64 = 2 * 86_400;
 
 /// The CI of a base shipping pushed: the commit pushed, and its checks as
 /// GitHub Actions ran them.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct BaseCi {
     pub base: String,
     pub sha: String,
@@ -478,7 +478,7 @@ pub fn read_base_ci(feature: &Feature, now: u64) -> BTreeMap<String, BaseCi> {
 }
 
 /// A pull request as GitHub has it now.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct PrState {
     pub number: u64,
     /// `OPEN`, `MERGED` or `CLOSED`.
@@ -1163,7 +1163,7 @@ pub fn run_steps(
 }
 
 /// How a repository's branch stands against its base on origin.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct BaseState {
     /// What it is held against: `origin/main`, else the local `main`.
     pub onto: String,
@@ -1394,7 +1394,7 @@ pub fn conflict_ends(feature: &Feature, key: &str) -> Result<MergeBegun, String>
 }
 
 /// How the conflicts an agent takes on stand (see `super::Resolving`).
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Resolution {
     /// The take it was read for (`Resolving::at`, `planning`): a read for
     /// another is old by the time it is back.
@@ -1408,7 +1408,7 @@ pub struct Resolution {
 }
 
 /// How a repository whose conflicts an agent takes on stands.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct RepoResolution {
     /// The repository's `Repo::key`.
     pub repo: String,

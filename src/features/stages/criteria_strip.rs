@@ -1007,7 +1007,7 @@ impl Gerdr {
             .is_none()
         {
             let title = (self.feature(&target.project, &target.slug)).map(|f| f.title.clone());
-            self.engine.probe_feature(&target.project, &target.slug);
+            self.probe_feature(&target.project, &target.slug);
             self.show_warning(format!(
                 "Still reading the code of \u{201c}{}\u{201d}; try again in a moment",
                 title.unwrap_or_default()
@@ -1498,7 +1498,7 @@ impl Gerdr {
     /// The sandbox's app of feature `slug` opened: the strip over it reads
     /// the feature's criteria and code.
     pub(crate) fn sandbox_shown(&mut self, project: &str, slug: &str) {
-        self.engine.probe_feature(project, slug);
+        self.probe_feature(project, slug);
     }
 }
 

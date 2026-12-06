@@ -233,7 +233,7 @@ impl Gerdr {
         {
             tracing::warn!("keeping {}: {err}", body.display());
         }
-        self.engine.probe_feature(project, slug);
+        self.probe_feature(project, slug);
         self.refresh_pr_reviews();
     }
 
@@ -429,7 +429,7 @@ impl Gerdr {
         }
         self.save_feature(project, slug);
         self.show_success(done.join(", "));
-        self.engine.probe_feature(project, slug);
+        self.probe_feature(project, slug);
         self.refresh_pr_reviews();
     }
 }
@@ -613,7 +613,7 @@ impl Gerdr {
         {
             self.flow_act::<bool>(project, slug, crate::flow::Act::StartSetup { only: None });
         }
-        self.engine.probe_feature(project, slug);
+        self.probe_feature(project, slug);
     }
 }
 

@@ -127,7 +127,7 @@ impl Gerdr {
             feature.untick(feature::Stage::Ship, now);
         }
         self.save_feature(project, slug);
-        self.engine.probe_feature(project, slug);
+        self.probe_feature(project, slug);
         match failed {
             Some(why) => {
                 tracing::warn!("undoing what shipped {project}/{slug}: {why}");

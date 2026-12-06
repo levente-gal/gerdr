@@ -123,6 +123,35 @@ impl Features {
         effects
     }
 
+    /// A probe of `key` the daemon read came: it is the last read, keeping
+    /// what it didn't read this time. The flow acted on it there.
+    pub(crate) fn took_probe(&mut self, key: &(String, String), mut probe: Probe) {
+        let probed = self.probes.entry(key.clone()).or_default();
+        probed.running = false;
+        let last = probed.last.as_ref();
+        let docs = std::mem::take(&mut probe.docs);
+        probe.docs = docs.keeping(last.map(|last| &last.docs));
+        if probe.prs.is_none() {
+            probe.prs = last.and_then(|last| last.prs.clone());
+        }
+        if probe.base_ci.is_none() {
+            probe.base_ci = last.and_then(|last| last.base_ci.clone());
+        }
+        probed.last = Some(probe);
+    }
+
+    /// The next probe of `key` asks GitHub for its pull requests (`prs`)
+    /// and fetches its bases (`fetch`) now, not when next due.
+    pub(crate) fn due_now(&mut self, key: &(String, String), prs: bool, fetch: bool) {
+        let probed = self.probes.entry(key.clone()).or_default();
+        if prs {
+            probed.prs_at = None;
+        }
+        if fetch {
+            probed.fetch_at = None;
+        }
+    }
+
     /// Whether the probe of `key` back now reads other comments of its diff
     /// than the last one did.
     pub(crate) fn notes_changed(&self, key: &(String, String), probe: &Probe) -> bool {
