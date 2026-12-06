@@ -1423,10 +1423,12 @@ impl Gerdr {
         };
         let (checks, skip) = (feature.checks.clone(), feature.skip_checks.clone());
         dialog.apply_own(&mut feature.checks, &mut feature.skip_checks);
-        if let Err(err) = crate::feature::store::save(None, feature) {
+        if let Err(err) = self.flow_put(&scope.project, slug) {
             tracing::warn!("saving the checks of {}/{slug}: {err}", scope.project);
-            feature.checks = checks;
-            feature.skip_checks = skip;
+            if let Some(feature) = self.feature_mut(&scope.project, slug) {
+                feature.checks = checks;
+                feature.skip_checks = skip;
+            }
             return Err("gerdr couldn't write the feature's record. See its log.".into());
         }
         Ok(Some(OwnChecksBefore {
@@ -1453,9 +1455,11 @@ impl Gerdr {
         };
         let (checks, was) = (feature.checks.clone(), feature.skip_checks.clone());
         set_skipped(&mut feature.skip_checks, repo, command, skip);
-        if let Err(err) = crate::feature::store::save(None, feature) {
+        if let Err(err) = self.flow_put(project, slug) {
             tracing::warn!("saving the checks of {project}/{slug}: {err}");
-            feature.skip_checks = was;
+            if let Some(feature) = self.feature_mut(project, slug) {
+                feature.skip_checks = was;
+            }
             return self.show_error("gerdr couldn't write the feature's record".into());
         }
         let undo = CommandsUndo {
@@ -1486,7 +1490,7 @@ impl Gerdr {
         };
         feature.checks = was.checks.clone();
         feature.skip_checks = was.skip.clone();
-        crate::feature::store::save(None, feature).map_err(|err| {
+        self.flow_put(&was.project, &was.slug).map_err(|err| {
             tracing::warn!("saving the checks of {}/{}: {err}", was.project, was.slug);
             "gerdr couldn't write the feature's record".to_owned()
         })

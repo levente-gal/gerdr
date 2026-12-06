@@ -1,0 +1,453 @@
+//! The flow daemon (`gerdr --flow`): the one writer of feature records.
+//!
+//! One runs per user, on `flow.sock` in gerdr's runtime folder. It holds
+//! every feature of the projects asked for, whole (history and review rounds
+//! too), each at a `Version`. A desktop asks for a project's features
+//! (`Load`), says which projects it shows (`Subscribe`), and sends a record
+//! back whole when it changes (`Put`), naming the version it changed. A put
+//! on an older version is refused (`Stale`) with the record as it is now.
+//! Every change goes to every desktop showing that project (`Changed`).
+//!
+//! The wire is JSON, a message a line. Every connection starts with
+//! `Hello`: a desktop of another `PROTOCOL` tells the daemon to `Quit` and
+//! starts its own. See ADR 0013.
+
+pub mod client;
+
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    io::{BufRead, BufReader, Write},
+    os::unix::net::{UnixListener, UnixStream},
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex},
+    time::Duration,
+};
+
+use serde::{Deserialize, Serialize};
+
+use crate::feature::{Feature, store};
+
+/// What a desktop and the daemon must both speak; a daemon of another is
+/// told to quit.
+pub const PROTOCOL: u32 = 1;
+
+/// The command line option that runs the daemon.
+pub const COMMAND: &str = "--flow";
+
+/// A record's version: the daemon's start, and a count of its changes since.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Version {
+    pub boot: u64,
+    pub n: u64,
+}
+
+/// A record as the daemon holds it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Held {
+    pub feature: Feature,
+    pub version: Version,
+}
+
+/// What a desktop asks.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case")]
+pub enum Request {
+    Hello {
+        protocol: u32,
+    },
+    /// Read project `project`'s features from disk again, and answer them.
+    Load {
+        project: String,
+    },
+    /// This connection hears the changes of `projects` from now on.
+    Subscribe {
+        projects: Vec<String>,
+    },
+    /// Save `feature`, changed from version `base` (`None`: new).
+    Put {
+        feature: Box<Feature>,
+        base: Option<Version>,
+    },
+    Quit,
+}
+
+/// What the daemon answers, or sends unasked (`Changed`).
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(tag = "reply", rename_all = "snake_case")]
+pub enum Reply {
+    Hello {
+        protocol: u32,
+        boot: u64,
+    },
+    Loaded {
+        features: Vec<Held>,
+    },
+    Subscribed,
+    Accepted {
+        version: Version,
+    },
+    /// The put was on an older version: this is the record now.
+    Stale {
+        now: Box<Held>,
+    },
+    Changed {
+        held: Box<Held>,
+    },
+    Error {
+        why: String,
+    },
+}
+
+/// The daemon's socket.
+pub fn socket() -> Option<PathBuf> {
+    Some(crate::phone::control::dir()?.join("flow.sock"))
+}
+
+/// Where a daemon the desktop starts logs.
+pub fn log_path() -> Option<PathBuf> {
+    Some(crate::phone::control::dir()?.join("flow.log"))
+}
+
+/// A connection hearing changes.
+struct Subscriber {
+    id: u64,
+    out: UnixStream,
+    projects: BTreeSet<String>,
+}
+
+/// What the daemon holds.
+pub struct State {
+    /// Where the features are (`None`: the data folder).
+    root: Option<PathBuf>,
+    boot: u64,
+    n: u64,
+    /// By project, then slug: each record, its version and its JSON.
+    held: BTreeMap<String, BTreeMap<String, (Held, Vec<u8>)>>,
+    subscribers: Vec<Subscriber>,
+}
+
+impl State {
+    pub fn new(root: Option<PathBuf>, boot: u64) -> Self {
+        Self {
+            root,
+            boot,
+            n: 0,
+            held: BTreeMap::new(),
+            subscribers: Vec::new(),
+        }
+    }
+
+    fn next(&mut self) -> Version {
+        self.n += 1;
+        Version {
+            boot: self.boot,
+            n: self.n,
+        }
+    }
+
+    /// Read project `project` from disk again: a record the same as held
+    /// keeps its version, a changed one gets a new one and is sent on.
+    pub fn load(&mut self, project: &str) -> Result<Vec<Held>, String> {
+        let features = store::load_all(self.root.as_deref(), project)?;
+        let mut old = self.held.remove(project).unwrap_or_default();
+        let mut now = BTreeMap::new();
+        let mut out = Vec::new();
+        for feature in features {
+            let bytes = serde_json::to_vec(&feature).map_err(|e| e.to_string())?;
+            let held = match old.remove(&feature.slug) {
+                Some((held, was)) if was == bytes => held,
+                _ => {
+                    let held = Held {
+                        version: self.next(),
+                        feature,
+                    };
+                    self.send(&held);
+                    held
+                }
+            };
+            now.insert(held.feature.slug.clone(), (held.clone(), bytes));
+            out.push(held);
+        }
+        self.held.insert(project.to_owned(), now);
+        Ok(out)
+    }
+
+    /// Save `feature` if it was changed from the version held.
+    pub fn put(&mut self, mut feature: Feature, base: Option<Version>) -> Reply {
+        // As the record is saved, so a load finds it the same.
+        feature.version = crate::feature::VERSION;
+        let project = feature.project.clone();
+        if !self.held.contains_key(&project)
+            && let Err(why) = self.load(&project)
+        {
+            return Reply::Error { why };
+        }
+        let held = self.held.get(&project).and_then(|p| p.get(&feature.slug));
+        if let Some((now, _)) = held
+            && Some(now.version) != base
+        {
+            return Reply::Stale {
+                now: Box::new(now.clone()),
+            };
+        }
+        if let Err(err) = store::save(self.root.as_deref(), &feature) {
+            return Reply::Error {
+                why: err.to_string(),
+            };
+        }
+        let bytes = match serde_json::to_vec(&feature) {
+            Ok(bytes) => bytes,
+            Err(err) => {
+                return Reply::Error {
+                    why: err.to_string(),
+                };
+            }
+        };
+        let held = Held {
+            version: self.next(),
+            feature,
+        };
+        self.send(&held);
+        let version = held.version;
+        (self.held.entry(project).or_default()).insert(held.feature.slug.clone(), (held, bytes));
+        Reply::Accepted { version }
+    }
+
+    /// Send `held` to everyone showing its project; one that can't take it
+    /// is let go.
+    fn send(&mut self, held: &Held) {
+        let project = &held.feature.project;
+        if !self
+            .subscribers
+            .iter()
+            .any(|s| s.projects.contains(project))
+        {
+            return;
+        }
+        let line = match serde_json::to_string(&Reply::Changed {
+            held: Box::new(held.clone()),
+        }) {
+            Ok(line) => line,
+            Err(err) => return tracing::warn!("flow: {err}"),
+        };
+        self.subscribers.retain_mut(|s| {
+            !s.projects.contains(project)
+                || writeln!(s.out, "{line}")
+                    .inspect_err(|err| tracing::info!("flow: subscriber {} gone: {err}", s.id))
+                    .is_ok()
+        });
+    }
+
+    fn subscribe(&mut self, id: u64, out: &UnixStream, projects: Vec<String>) -> Reply {
+        let projects = projects.into_iter().collect();
+        if let Some(s) = self.subscribers.iter_mut().find(|s| s.id == id) {
+            s.projects = projects;
+            return Reply::Subscribed;
+        }
+        match out.try_clone() {
+            Ok(out) => {
+                // A desktop that stops reading doesn't hold up the others.
+                if let Err(err) = out.set_write_timeout(Some(Duration::from_secs(2))) {
+                    tracing::warn!("flow: subscriber {id}: {err}");
+                }
+                self.subscribers.push(Subscriber { id, out, projects });
+                Reply::Subscribed
+            }
+            Err(err) => Reply::Error {
+                why: err.to_string(),
+            },
+        }
+    }
+}
+
+/// Run the daemon: `gerdr --flow`. Another already running, this one ends.
+pub fn run() {
+    use tracing_subscriber::{EnvFilter, fmt};
+    fmt()
+        .with_writer(std::io::stderr)
+        .with_env_filter(
+            EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info")),
+        )
+        .init();
+    let Some(path) = socket() else {
+        tracing::error!("flow: no runtime folder");
+        std::process::exit(1);
+    };
+    if let Err(err) = serve(&path) {
+        tracing::error!("flow {}: {err}", path.display());
+        std::process::exit(1);
+    }
+}
+
+fn serve(path: &Path) -> std::io::Result<()> {
+    let dir = path.parent().unwrap_or(Path::new("."));
+    std::fs::create_dir_all(dir)?;
+    // One daemon: the lock is held while it lives, and goes with it.
+    let lock = std::fs::File::create(dir.join("flow.lock"))?;
+    // SAFETY: flock on a file this process owns.
+    if unsafe {
+        libc::flock(
+            std::os::fd::AsRawFd::as_raw_fd(&lock),
+            libc::LOCK_EX | libc::LOCK_NB,
+        )
+    } != 0
+    {
+        tracing::info!("flow: another daemon runs");
+        return Ok(());
+    }
+    match std::fs::remove_file(path) {
+        Err(err) if err.kind() != std::io::ErrorKind::NotFound => return Err(err),
+        _ => {}
+    }
+    let listener = UnixListener::bind(path)?;
+    let boot = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos() as u64)
+        ^ u64::from(std::process::id());
+    tracing::info!("flow: daemon {boot} on {}", path.display());
+    let state = Arc::new(Mutex::new(State::new(None, boot)));
+    for (id, stream) in (1u64..).zip(listener.incoming()) {
+        match stream {
+            Ok(stream) => {
+                let state = state.clone();
+                let path = path.to_owned();
+                std::thread::spawn(move || connection(id, stream, &state, &path));
+            }
+            Err(err) => tracing::warn!("flow: {err}"),
+        }
+    }
+    drop(lock);
+    Ok(())
+}
+
+/// Answer connection `id`'s requests until it ends.
+fn connection(id: u64, stream: UnixStream, state: &Mutex<State>, path: &Path) {
+    let Ok(read) = stream.try_clone() else {
+        return;
+    };
+    let mut out = stream;
+    for line in BufReader::new(read).lines() {
+        let Ok(line) = line else { break };
+        let reply = match serde_json::from_str::<Request>(&line) {
+            Err(err) => Reply::Error {
+                why: format!("bad request: {err}"),
+            },
+            Ok(Request::Quit) => {
+                tracing::info!("flow: told to quit");
+                let _ = std::fs::remove_file(path);
+                let _ = writeln!(out, "{}", json(&Reply::Subscribed));
+                std::process::exit(0);
+            }
+            Ok(request) => {
+                let Ok(mut state) = state.lock() else { break };
+                match request {
+                    Request::Hello { protocol } => {
+                        if protocol != PROTOCOL {
+                            tracing::info!("flow: a desktop speaks protocol {protocol}");
+                        }
+                        Reply::Hello {
+                            protocol: PROTOCOL,
+                            boot: state.boot,
+                        }
+                    }
+                    Request::Load { project } => match state.load(&project) {
+                        Ok(features) => Reply::Loaded { features },
+                        Err(why) => Reply::Error { why },
+                    },
+                    Request::Subscribe { projects } => state.subscribe(id, &out, projects),
+                    Request::Put { feature, base } => state.put(*feature, base),
+                    Request::Quit => unreachable!(),
+                }
+            }
+        };
+        if writeln!(out, "{}", json(&reply)).is_err() {
+            break;
+        }
+    }
+    if let Ok(mut state) = state.lock() {
+        state.subscribers.retain(|s| s.id != id);
+    }
+}
+
+fn json(reply: &Reply) -> String {
+    serde_json::to_string(reply).unwrap_or_else(|err| {
+        serde_json::json!({ "reply": "error", "why": err.to_string() }).to_string()
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn feature(project: &str, slug: &str) -> Feature {
+        Feature {
+            project: project.into(),
+            slug: slug.into(),
+            title: slug.into(),
+            ..Default::default()
+        }
+    }
+
+    fn root() -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "gerdr-flow-test-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        dir
+    }
+
+    #[test]
+    fn a_put_on_the_version_held_is_saved_and_one_on_an_older_is_stale() {
+        let root = root();
+        let mut state = State::new(Some(root.clone()), 7);
+        let Reply::Accepted { version: v1 } = state.put(feature("p", "a"), None) else {
+            panic!("new feature refused");
+        };
+        assert_eq!(v1, Version { boot: 7, n: 1 });
+        let mut changed = feature("p", "a");
+        changed.title = "two".into();
+        let Reply::Accepted { version: v2 } = state.put(changed, Some(v1)) else {
+            panic!("put on the held version refused");
+        };
+        let Reply::Stale { now } = state.put(feature("p", "a"), Some(v1)) else {
+            panic!("put on an older version taken");
+        };
+        assert_eq!((now.version, now.feature.title.as_str()), (v2, "two"));
+        // A new daemon reads it back from disk.
+        let mut again = State::new(Some(root.clone()), 8);
+        let loaded = again.load("p").unwrap();
+        assert_eq!(loaded[0].feature.title, "two");
+        assert_eq!(loaded[0].version.boot, 8);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_load_keeps_the_version_of_a_record_unchanged_on_disk() {
+        let root = root();
+        let mut state = State::new(Some(root.clone()), 1);
+        let Reply::Accepted { version } = state.put(feature("p", "a"), None) else {
+            panic!();
+        };
+        assert_eq!(state.load("p").unwrap()[0].version, version);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn requests_and_replies_read_back() {
+        let put = Request::Put {
+            feature: Box::new(feature("p", "a")),
+            base: Some(Version { boot: 1, n: 2 }),
+        };
+        let line = serde_json::to_string(&put).unwrap();
+        assert!(line.starts_with(r#"{"op":"put""#), "{line}");
+        assert!(matches!(
+            serde_json::from_str::<Request>(&line).unwrap(),
+            Request::Put {
+                base: Some(Version { boot: 1, n: 2 }),
+                ..
+            }
+        ));
+    }
+}

@@ -27,6 +27,7 @@ mod chrome;
 mod config;
 mod feature;
 mod features;
+mod flow;
 mod git;
 mod github;
 mod handlers;
@@ -1059,9 +1060,11 @@ fn project_detail(dirs: &[&Path], home: Option<&Path>) -> String {
 const USAGE: &str = "\
 usage: gerdr [--project <name>] [--attach] [--] [folder…]
        gerdr --phone [port]
+       gerdr --flow
   --project <name>  show this project (created if new)
   --attach          join a project even if another gerdr has it open
   --phone [port]    serve the phone view on localhost (default 8390)
+  --flow            run the flow daemon, which saves the features (gerdr starts it)
   -h, --help        show this help
   -V, --version     show the version
 
@@ -1419,6 +1422,8 @@ pub struct Gerdr {
     pub features: features::Features,
     /// The features' work off the thread, and its timers.
     pub feature_jobs: features::FeatureJobs,
+    /// The link to the flow daemon, which saves the features.
+    pub flow: flow::client::Client,
     /// Each feature's code review counts, once read (see `feature_diff`).
     pub code_reviews: features::stages::code_review::Lines,
     pub sidebar_width: i32,
@@ -7263,6 +7268,11 @@ fn command_line() -> Option<Args> {
         phone::run(args.next().as_deref());
         return None;
     }
+    // The flow daemon, on its own: the one writer of feature records.
+    if std::env::args().nth(1).as_deref() == Some(flow::COMMAND) {
+        flow::run();
+        return None;
+    }
     // Before anything starts: a mistyped option must not open a gerdr.
     match parse_args(std::env::args_os().skip(1)) {
         Ok(args) => Some(args),
@@ -7481,6 +7491,7 @@ fn new_gerdr(
         machines: machines::Machines::default(),
         features: features::Features::default(),
         feature_jobs: features::FeatureJobs::default(),
+        flow: Default::default(),
         code_reviews: Default::default(),
         next_pane: 0,
         sidebar_scroll: ui::scroll::Scroll::default(),

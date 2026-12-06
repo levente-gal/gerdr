@@ -15,6 +15,11 @@ impl Gerdr {
             .iter()
             .map(|p| (p.id.clone(), p.name.clone()))
             .collect();
+        // No daemon, nothing is read: what is here stays, and the user is
+        // told with a way to start it again.
+        if !self.flow_start() {
+            return;
+        }
         let mut all = BTreeMap::new();
         self.feature_jobs.kept.clear();
         for (id, name) in ids {
@@ -22,7 +27,7 @@ impl Gerdr {
             for kept in crate::machines::lease::load_kept(&id) {
                 (self.feature_jobs.kept).insert((kept.project.clone(), kept.slug.clone()), kept);
             }
-            match store::load_all(None, &id) {
+            match self.flow_load(&id) {
                 Ok(features) => {
                     all.insert(id, features);
                 }
@@ -36,6 +41,7 @@ impl Gerdr {
             }
         }
         self.features.all = all;
+        self.flow_subscribe();
         // Abandoned before this check was made, or on another machine.
         self.free_abandoned_retros();
         match store::take_moved() {
@@ -91,11 +97,14 @@ impl Gerdr {
         let Some(feature) = self.feature(project, slug).filter(|f| f.writer.is_none()) else {
             return;
         };
-        match store::save(None, feature) {
+        let title = feature.title.clone();
+        match self.flow_put(project, slug) {
             Ok(()) => self.ai_work_saved(project, slug),
+            // Told already: the daemon's toast says it.
+            Err(err) if err == crate::flow::client::NOT_RUNNING => {}
+            Err(err) if err == crate::flow::client::STALE => {}
             Err(err) => {
                 tracing::warn!("saving feature {project}/{slug}: {err}");
-                let title = feature.title.clone();
                 self.show_error(format!("Couldn't save \u{201c}{title}\u{201d}: {err}"));
             }
         }

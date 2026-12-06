@@ -25,6 +25,8 @@ use crate::{
 #[derive(Clone, Debug, PartialEq)]
 pub enum MenuAction {
     NewTerminal,
+    /// Start the flow daemon again: the toast saying it isn't running.
+    RestartFlow,
     /// Put back the files gerdr changed to hear agents live: its toast's
     /// Undo (see `Gerdr::install_live_hooks`).
     UndoLiveHooks(Vec<crate::agents::integrations::common::install::Changed>),
@@ -743,6 +745,7 @@ impl Gerdr {
             } => self.inbox_undelete(&project, todo, at, triage),
             MenuAction::ServiceErrorsRestore(before) => self.restore_service_errors(*before),
             MenuAction::RestoreProjectCommands(before) => self.restore_project_commands(before),
+            MenuAction::RestartFlow => self.restart_flow(),
             MenuAction::EditCommands { project, slug, tab } => {
                 self.open_project_commands(&project, slug.as_deref(), tab);
             }

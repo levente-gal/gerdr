@@ -1,0 +1,411 @@
+//! The desktop's side of the flow daemon: it reads features from it, saves
+//! them through it, and hears the changes others make.
+
+use std::{
+    collections::{BTreeSet, HashMap},
+    io::{BufRead, BufReader, Write},
+    os::unix::net::UnixStream,
+    time::{Duration, Instant},
+};
+
+use smithay::reexports::calloop::channel;
+
+use super::{Held, PROTOCOL, Reply, Request, Version};
+use crate::{Gerdr, feature::Feature, ui::menu::MenuAction, ui::toast::Level};
+
+/// How long a save waits for the daemon before saying it isn't running.
+const PUT_TIME: Duration = Duration::from_millis(500);
+
+/// How long reading a project waits: the daemon reads it from disk.
+const LOAD_TIME: Duration = Duration::from_secs(30);
+
+/// How long a daemon just started has to listen.
+const START_TIME: Duration = Duration::from_secs(5);
+
+/// What the toast says when the daemon doesn't answer.
+pub const NOT_RUNNING: &str = "Flow not running";
+
+/// What a save refused for a change made elsewhere says; told already.
+pub const STALE: &str = "it changed elsewhere";
+
+/// The problems' source for a daemon not running.
+const PROBLEM: &str = "flow daemon";
+
+/// A connection to the daemon, asked one thing at a time.
+struct Conn {
+    read: BufReader<UnixStream>,
+    write: UnixStream,
+}
+
+impl Conn {
+    fn open() -> std::io::Result<(Self, u64, u32)> {
+        let path = super::socket().ok_or_else(|| std::io::Error::other("no runtime folder"))?;
+        let write = UnixStream::connect(path)?;
+        let read = BufReader::new(write.try_clone()?);
+        let mut conn = Self { read, write };
+        match conn.call(&Request::Hello { protocol: PROTOCOL }, PUT_TIME)? {
+            Reply::Hello { protocol, boot } => Ok((conn, boot, protocol)),
+            other => Err(std::io::Error::other(format!("hello answered {other:?}"))),
+        }
+    }
+
+    fn call(&mut self, request: &Request, time: Duration) -> std::io::Result<Reply> {
+        let line = serde_json::to_string(request).map_err(std::io::Error::other)?;
+        self.write.set_write_timeout(Some(time))?;
+        writeln!(self.write, "{line}")?;
+        self.read.get_ref().set_read_timeout(Some(time))?;
+        let mut answer = String::new();
+        if self.read.read_line(&mut answer)? == 0 {
+            return Err(std::io::ErrorKind::UnexpectedEof.into());
+        }
+        serde_json::from_str(&answer).map_err(std::io::Error::other)
+    }
+}
+
+/// What the subscription's thread passes to the loop.
+pub enum Push {
+    Changed(Box<Held>),
+    /// The daemon went away from subscription `.0`.
+    Lost(u64),
+}
+
+/// The desktop's link to the daemon.
+#[derive(Default)]
+pub struct Client {
+    conn: Option<Conn>,
+    /// The subscription's writing side, to change its projects.
+    sub: Option<UnixStream>,
+    /// Which subscription is the live one: a lost older one says nothing.
+    sub_gen: u64,
+    /// The version each feature here was read or saved at.
+    versions: HashMap<(String, String), Version>,
+    /// Features changed here that the daemon didn't take: saved again when
+    /// it runs again.
+    unsaved: BTreeSet<(String, String)>,
+    /// The toast for a daemon not running was shown, and nothing was saved since.
+    told: bool,
+}
+
+impl Client {
+    /// Connect, starting a daemon when none runs or one speaks another
+    /// protocol.
+    fn start(&mut self) -> Result<(), String> {
+        if self.conn.is_some() {
+            return Ok(());
+        }
+        match Conn::open() {
+            Ok((conn, _, PROTOCOL)) => {
+                self.conn = Some(conn);
+                return Ok(());
+            }
+            Ok((mut old, _, protocol)) => {
+                tracing::info!("flow: the daemon speaks protocol {protocol}, starting ours");
+                let _ = old.call(&Request::Quit, PUT_TIME);
+            }
+            Err(err) => tracing::info!("flow: no daemon ({err}), starting one"),
+        }
+        spawn()?;
+        let until = Instant::now() + START_TIME;
+        loop {
+            match Conn::open() {
+                Ok((conn, _, PROTOCOL)) => {
+                    self.conn = Some(conn);
+                    return Ok(());
+                }
+                Ok((_, _, protocol)) => {
+                    return Err(format!("the daemon speaks protocol {protocol}"));
+                }
+                Err(err) if Instant::now() >= until => return Err(err.to_string()),
+                Err(_) => std::thread::sleep(Duration::from_millis(50)),
+            }
+        }
+    }
+
+    fn call(&mut self, request: &Request, time: Duration) -> Result<Reply, String> {
+        if self.conn.is_none() {
+            // Not started again here: a save waits for no new daemon.
+            let (conn, _, protocol) = Conn::open().map_err(|e| e.to_string())?;
+            if protocol != PROTOCOL {
+                return Err(format!("the daemon speaks protocol {protocol}"));
+            }
+            self.conn = Some(conn);
+        }
+        let conn = self.conn.as_mut().ok_or("no connection")?;
+        conn.call(request, time).map_err(|err| {
+            self.conn = None;
+            err.to_string()
+        })
+    }
+
+    /// Forget the daemon: the next call connects again.
+    fn drop_links(&mut self) {
+        self.conn = None;
+        if let Some(sub) = self.sub.take() {
+            let _ = sub.shutdown(std::net::Shutdown::Both);
+        }
+        self.sub_gen += 1;
+    }
+}
+
+/// Start a daemon, on its own: it outlives this gerdr.
+fn spawn() -> Result<(), String> {
+    use std::os::unix::process::CommandExt;
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let log = super::log_path().ok_or("no runtime folder")?;
+    if let Some(dir) = log.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    }
+    let log = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&log)
+        .map_err(|e| format!("{}: {e}", log.display()))?;
+    let mut command = std::process::Command::new(exe);
+    command
+        .arg(super::COMMAND)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(log);
+    // SAFETY: setsid only, between fork and exec.
+    unsafe {
+        command.pre_exec(|| {
+            libc::setsid();
+            Ok(())
+        });
+    }
+    let mut child = command.spawn().map_err(|e| e.to_string())?;
+    // Reaped when it ends, while this gerdr runs.
+    std::thread::spawn(move || child.wait());
+    Ok(())
+}
+
+/// Hear the changes of `projects` on a connection of its own, passed to the
+/// loop by `tx`.
+fn subscribe(
+    projects: Vec<String>,
+    round: u64,
+    tx: channel::Sender<Push>,
+) -> Result<UnixStream, String> {
+    let (mut conn, _, _) = Conn::open().map_err(|e| e.to_string())?;
+    match conn.call(&Request::Subscribe { projects }, PUT_TIME) {
+        Ok(Reply::Subscribed) => {}
+        Ok(other) => return Err(format!("subscribe answered {other:?}")),
+        Err(err) => return Err(err.to_string()),
+    }
+    let Conn { mut read, write } = conn;
+    read.get_ref()
+        .set_read_timeout(None)
+        .map_err(|e| e.to_string())?;
+    std::thread::Builder::new()
+        .name("flow changes".into())
+        .spawn(move || {
+            let mut line = String::new();
+            loop {
+                line.clear();
+                match read.read_line(&mut line) {
+                    Ok(0) | Err(_) => break,
+                    Ok(_) => match serde_json::from_str::<Reply>(&line) {
+                        Ok(Reply::Changed { held }) => {
+                            if tx.send(Push::Changed(held)).is_err() {
+                                return;
+                            }
+                        }
+                        Ok(_) => {}
+                        Err(err) => tracing::warn!("flow: a change unread: {err}"),
+                    },
+                }
+            }
+            let _ = tx.send(Push::Lost(round));
+        })
+        .map_err(|e| e.to_string())?;
+    Ok(write)
+}
+
+impl Gerdr {
+    /// Connect to the flow daemon, starting it when none runs. Failing, the
+    /// user is told, with a way to try again.
+    pub(crate) fn flow_start(&mut self) -> bool {
+        match self.flow.start() {
+            Ok(()) => true,
+            Err(err) => {
+                tracing::warn!("flow: {err}");
+                self.flow_down();
+                false
+            }
+        }
+    }
+
+    /// Project `project`'s features, read from disk again by the daemon.
+    pub(crate) fn flow_load(&mut self, project: &str) -> Result<Vec<Feature>, String> {
+        let request = Request::Load {
+            project: project.to_owned(),
+        };
+        match self.flow.call(&request, LOAD_TIME)? {
+            Reply::Loaded { features } => Ok(features
+                .into_iter()
+                .map(|held| {
+                    let key = (held.feature.project.clone(), held.feature.slug.clone());
+                    self.flow.versions.insert(key, held.version);
+                    held.feature
+                })
+                .collect()),
+            Reply::Error { why } => Err(why),
+            other => Err(format!("the flow daemon answered {other:?}")),
+        }
+    }
+
+    /// Hear the changes of the projects shown here.
+    pub(crate) fn flow_subscribe(&mut self) {
+        let projects: Vec<String> = self
+            .projects
+            .projects
+            .iter()
+            .map(|p| p.id.clone())
+            .collect();
+        if let Some(sub) = &mut self.flow.sub {
+            let line = serde_json::to_string(&Request::Subscribe {
+                projects: projects.clone(),
+            });
+            if line.is_ok_and(|line| writeln!(sub, "{line}").is_ok()) {
+                return;
+            }
+        }
+        self.flow.sub_gen += 1;
+        let round = self.flow.sub_gen;
+        let (tx, rx) = channel::channel();
+        let inserted = self.loop_handle.insert_source(rx, |event, _, gerdr| {
+            if let channel::Event::Msg(push) = event {
+                gerdr.flow_pushed(push);
+            }
+        });
+        if let Err(err) = inserted {
+            return tracing::warn!("flow: {err}");
+        }
+        match subscribe(projects, round, tx) {
+            Ok(write) => self.flow.sub = Some(write),
+            Err(err) => tracing::warn!("flow: hearing changes: {err}"),
+        }
+    }
+
+    fn flow_pushed(&mut self, push: Push) {
+        match push {
+            Push::Lost(round) if round == self.flow.sub_gen => {
+                tracing::warn!("flow: the daemon went away");
+                self.flow.drop_links();
+                self.flow_down();
+            }
+            Push::Lost(_) => {}
+            Push::Changed(held) => self.flow_take(*held, None),
+        }
+    }
+
+    /// Take record `held` from the daemon in place of the one here, unless
+    /// it is already the one here. `told`: what the user is told it changed.
+    fn flow_take(&mut self, held: Held, told: Option<String>) {
+        let key = (held.feature.project.clone(), held.feature.slug.clone());
+        if self.flow.versions.get(&key) == Some(&held.version) {
+            return;
+        }
+        let Some(all) = self.features.all.get_mut(&key.0) else {
+            return;
+        };
+        self.flow.versions.insert(key.clone(), held.version);
+        self.flow.unsaved.remove(&key);
+        // shortcut: what a record never saves (`log`, a sandbox's `stopping`)
+        // goes with the record here; carry it over if that shows.
+        match all.iter_mut().find(|f| f.slug == key.1) {
+            Some(here) => *here = held.feature,
+            None => all.push(held.feature),
+        }
+        if let Some(text) = told {
+            self.show_warning(text);
+        }
+        self.sync_feature_panel();
+    }
+
+    /// Save feature `slug` of `project` through the daemon. Refused for
+    /// being changed elsewhere, the record here becomes the daemon's.
+    pub(crate) fn flow_put(&mut self, project: &str, slug: &str) -> Result<(), String> {
+        let Some(feature) = self.feature(project, slug).cloned() else {
+            return Ok(());
+        };
+        let key = (project.to_owned(), slug.to_owned());
+        let base = self.flow.versions.get(&key).copied();
+        let request = Request::Put {
+            feature: Box::new(feature),
+            base,
+        };
+        match self.flow.call(&request, PUT_TIME) {
+            Ok(Reply::Accepted { version }) => {
+                self.flow.versions.insert(key.clone(), version);
+                self.flow.unsaved.remove(&key);
+                if std::mem::take(&mut self.flow.told) {
+                    crate::problems::clear(PROBLEM);
+                }
+                Ok(())
+            }
+            Ok(Reply::Stale { now }) => {
+                let text = format!("Changed elsewhere: {}", now.feature.title);
+                self.flow_take(*now, Some(text));
+                Err(STALE.into())
+            }
+            Ok(Reply::Error { why }) => Err(why),
+            Ok(other) => Err(format!("the flow daemon answered {other:?}")),
+            Err(err) => {
+                tracing::warn!("flow: saving {project}/{slug}: {err}");
+                self.flow.unsaved.insert(key);
+                self.flow_down();
+                Err(NOT_RUNNING.into())
+            }
+        }
+    }
+
+    /// Say the daemon isn't running, once until something is saved again.
+    fn flow_down(&mut self) {
+        if std::mem::replace(&mut self.flow.told, true) {
+            return;
+        }
+        crate::problems::report(
+            PROBLEM,
+            "The flow daemon isn't running: features aren't saved until it runs again",
+        );
+        self.toast_with(
+            NOT_RUNNING.into(),
+            Level::Error,
+            Some(("Restart".into(), MenuAction::RestartFlow)),
+        );
+    }
+
+    /// Start the daemon again: the versions here become its own, and what
+    /// it didn't take is saved again.
+    pub(crate) fn restart_flow(&mut self) {
+        self.flow.drop_links();
+        self.flow.told = false;
+        if !self.flow_start() {
+            return;
+        }
+        let projects: Vec<String> = self.features.all.keys().cloned().collect();
+        for project in projects {
+            // Only the versions: what is here was never taken, and goes on.
+            if let Ok(Reply::Loaded { features }) = self.flow.call(
+                &Request::Load {
+                    project: project.clone(),
+                },
+                LOAD_TIME,
+            ) {
+                for held in features {
+                    let key = (held.feature.project, held.feature.slug);
+                    self.flow.versions.insert(key, held.version);
+                }
+            }
+        }
+        self.flow_subscribe();
+        for (project, slug) in std::mem::take(&mut self.flow.unsaved) {
+            self.save_feature(&project, &slug);
+        }
+        if !self.flow.told {
+            crate::problems::clear(PROBLEM);
+            self.show_success("Flow running again".into());
+        }
+    }
+}
