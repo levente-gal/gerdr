@@ -485,13 +485,13 @@ impl Gerdr {
                     let text = format!("The checks of \u{201c}{}\u{201d} run already", f.title);
                     self.show_warning(text);
                 }
-                Some(_) => self.run_verify(&project, &slug),
+                Some(_) => self.engine.run_verify(&project, &slug),
                 None => {}
             },
-            PanelOutcome::RunFailed => self.rerun_failed_checks(&project, &slug),
-            PanelOutcome::RerunCheck(index) => self.rerun_check(&project, &slug, index),
-            PanelOutcome::StopCheck(index) => self.stop_checks(&project, &slug, Some(index)),
-            PanelOutcome::StopChecks => self.stop_checks(&project, &slug, None),
+            PanelOutcome::RunFailed => self.engine.rerun_failed_checks(&project, &slug),
+            PanelOutcome::RerunCheck(index) => self.engine.rerun_check(&project, &slug, index),
+            PanelOutcome::StopCheck(index) => self.engine.stop_checks(&project, &slug, Some(index)),
+            PanelOutcome::StopChecks => self.engine.stop_checks(&project, &slug, None),
             PanelOutcome::ShowCheck(index) => self.show_check(&project, &slug, index),
             PanelOutcome::SkipCheck {
                 repo,

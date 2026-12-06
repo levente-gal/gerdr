@@ -936,7 +936,7 @@ impl Gerdr {
                 // Fixes landed while it was tried: the stages after Build go
                 // over them again first.
                 if feature.unverified.is_some() {
-                    return self.back_to_verify(&project, &slug);
+                    return self.engine.back_to_verify(&project, &slug);
                 }
                 self.engine
                     .read_and_tick(&project, &slug, Stage::ManualTest);

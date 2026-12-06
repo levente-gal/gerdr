@@ -283,7 +283,7 @@ impl Gerdr {
     ) -> Result<(), Refusal> {
         match read {
             Read::Plan(_) => self.engine.stage_ready(project, slug, Stage::Plan),
-            Read::Build(reading) => self.build_done(project, slug, &reading.patch),
+            Read::Build(reading) => self.engine.build_done(project, slug, &reading.patch),
             Read::Review(read) => return self.take_review(project, slug, n, *read),
             Read::PlanReview(read) => return self.take_plan_review(project, slug, n, stamp, *read),
         }

@@ -429,6 +429,10 @@ impl Gerdr {
                 super::engine::Effect::CursorToCurrent { project, slug } => {
                     self.feature_cursor_to_current_of(&project, &slug)
                 }
+                super::engine::Effect::CheckCards => self.sync_check_cards(),
+                super::engine::Effect::ShowStagePage { project, slug } => {
+                    self.show_stage_page(&project, &slug)
+                }
             }
         }
     }

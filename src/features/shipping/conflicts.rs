@@ -405,7 +405,7 @@ impl Gerdr {
         }
         let key = (project.to_owned(), slug.to_owned());
         if !self.engine.jobs.build.verifying.contains(&key) {
-            self.recheck(project, slug);
+            self.engine.recheck(project, slug);
         }
         true
     }

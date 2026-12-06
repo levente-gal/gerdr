@@ -793,7 +793,7 @@ impl Gerdr {
             }
             MenuAction::WriteFinalPlan(project, slug) => self.write_final_plan(&project, &slug),
             MenuAction::RunFailedChecks { project, slug } => {
-                self.rerun_failed_checks(&project, &slug);
+                self.engine.rerun_failed_checks(&project, &slug);
             }
             MenuAction::SetFeatureBase {
                 project,

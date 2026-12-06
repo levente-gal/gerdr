@@ -917,13 +917,13 @@ impl Gerdr {
                 slug,
                 n,
                 begun,
-            } => self.checks_begun(&project, &slug, n, begun),
+            } => self.engine.checks_begun(&project, &slug, n, begun),
             Done::ChecksOpened {
                 project,
                 slug,
                 n,
                 panes,
-            } => self.checks_opened(&project, &slug, n, panes),
+            } => self.engine.checks_opened(&project, &slug, n, panes),
             Done::SetupPane {
                 project,
                 slug,
@@ -950,7 +950,7 @@ impl Gerdr {
                 n,
                 index,
                 turn,
-            } => self.check_turn(&project, &slug, n, index, turn),
+            } => self.engine.check_turn(&project, &slug, n, index, turn),
             Done::AiStats { scope, result } => self.ai_stats_read(scope, result),
             Done::AiWork(report) => self.ai_work_done(report),
         }

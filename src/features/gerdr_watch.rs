@@ -367,7 +367,7 @@ impl Gerdr {
                     self.save_feature(project, slug);
                 }
                 // Checks held while an agent fixed a review run once it is done.
-                self.due_checks_read(project, slug, false);
+                self.engine.due_checks_read(project, slug, false);
             }
             CodeIs::Changed { stage, own, pr } => {
                 self.save_feature(project, slug);
@@ -376,7 +376,8 @@ impl Gerdr {
                     self.show_warning(changed_text(&title, stage));
                 }
                 // No Build agent marks a review's Build done, which starts the checks.
-                self.due_checks_read(project, slug, pr && stage == Stage::Verify);
+                self.engine
+                    .due_checks_read(project, slug, pr && stage == Stage::Verify);
             }
         }
     }
@@ -546,7 +547,7 @@ impl Gerdr {
                 } else if fixed {
                     // Fixes landed while it was tried: the stages after
                     // Build go over them again first.
-                    self.back_to_verify(project, slug);
+                    self.engine.back_to_verify(project, slug);
                 } else {
                     let comments = criteria.iter().filter(|c| c.comment).count();
                     let n = criteria.len() - comments;

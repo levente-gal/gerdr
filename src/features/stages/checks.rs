@@ -192,268 +192,6 @@ pub(crate) fn not_started(row: &CheckRun, why: String) -> Outcome {
 }
 
 impl Gerdr {
-    /// The code of run `n` of feature `slug`'s checks was read as `begun`:
-    /// they start, in their terminals.
-    pub(crate) fn checks_begun(&mut self, project: &str, slug: &str, n: u32, begun: Begun) {
-        let key = (project.to_owned(), slug.to_owned());
-        let scope = self
-            .engine
-            .jobs
-            .build
-            .scopes
-            .remove(&key)
-            .unwrap_or_default();
-        let feature = self.feature(project, slug).cloned();
-        let run = (feature.as_ref())
-            .and_then(|f| f.verify.as_ref())
-            .filter(|v| v.n == n);
-        let (Some(feature), Some(run)) = (feature.as_ref(), run) else {
-            // The feature or the run went meanwhile: nothing to run.
-            self.engine.jobs.build.verifying.remove(&key);
-            return self.unbusy(project, slug, Job::Verify);
-        };
-        let config = self
-            .engine
-            .projects
-            .workflows(feature, |w| w.verify.clone());
-        let checks = verify::checks(feature, &config);
-        let holds = |repo: &str| run.holds(&begun, repo);
-        let mut rows = verify::plan(&checks, &run.checks, &holds, &scope, n);
-        // On the same code the user asked for just these: on changed code,
-        // why the others don't run is worth a word.
-        let same = run.patch.as_deref() == Some(begun.patch.as_str());
-        let stands = rows.iter().filter(|row| row.outcome.is_some()).count();
-        let total = rows.len();
-        let dir = verify::run_dir(&store::dir(None, project, slug), n);
-        // On another machine what opens them can't wait: it is told in the
-        // thread that waits for them (`checks_there`).
-        let there = run.machine.is_some();
-        if !there {
-            (self.engine).open_check_terminals(project, slug, feature, &mut rows, &dir);
-        }
-        if let Some(f) = self.feature_mut(project, slug)
-            && let Some(run) = f.verify.as_mut()
-        {
-            run.checks = rows;
-            run.patch = Some(begun.patch).filter(|p| !p.is_empty());
-            run.heads = begun.heads;
-            run.opened = !there;
-        }
-        if stands > 0 && !same {
-            let why = "keep their results: their code didn't change";
-            let title = &feature.title;
-            self.show_notice(format!(
-                "{stands} of {total} checks of \u{201c}{title}\u{201d} {why}"
-            ));
-            if let Some(f) = self.feature_mut(project, slug) {
-                let line = format!("Verify run {n}: {stands} of {total} checks {why}");
-                f.log(crate::feature::now(), line);
-            }
-        }
-        self.save_feature(project, slug);
-        self.watch_checks(project, slug, None);
-        self.sync_check_cards();
-    }
-
-    /// Wait off the thread for the checks of feature `slug`'s run that have
-    /// not ended, and end it.
-    pub(crate) fn watch_checks(&mut self, project: &str, slug: &str, busy: Option<Busy>) {
-        let Some(feature) = self.feature(project, slug).cloned() else {
-            return;
-        };
-        let Some(run) = feature.verify.clone() else {
-            return;
-        };
-        let timeout = (self.engine.projects.project(project))
-            .and_then(|p| p.workflow.verify_timeout)
-            .map_or(verify::TIMEOUT, std::time::Duration::from_secs);
-        let there = match &run.machine {
-            Some(id) => match self.engine.machine_remote(id, &feature) {
-                Some(remote) => Some(remote),
-                // It goes on there: `adopt_checks` waits for it once it is back.
-                None if run.opened => {
-                    return tracing::info!(
-                        "feature {project}/{slug}: its checks' machine isn't up"
-                    );
-                }
-                // Gone before anything started there: nothing will start.
-                None => {
-                    return self
-                        .engine
-                        .checks_never_opened(project, slug, id, &feature, &run);
-                }
-            },
-            None => None,
-        };
-        let socket = self
-            .session
-            .herdr
-            .as_ref()
-            .map(|h| h.socket().to_path_buf());
-        if there.is_none() && socket.is_none() {
-            return;
-        }
-        let stops: Arc<Vec<AtomicBool>> =
-            Arc::new(run.checks.iter().map(|_| AtomicBool::new(false)).collect());
-        let key = (project.to_owned(), slug.to_owned());
-        self.engine.jobs.build.stops.insert(key, Arc::clone(&stops));
-        let data = store::dir(None, project, slug);
-        let kept = self.engine.ai_work.dir(project, slug);
-        let (project, slug) = (project.to_owned(), slug.to_owned());
-        self.engine.feature_work(busy, move |tx| {
-            let mut run = run;
-            let n = run.n;
-            let run_key = crate::ai_work::observe::verify_key(&run);
-            verify::prune_runs(&data, n);
-            let dir = verify::run_dir(&data, n);
-            let begun = Begun {
-                patch: run.patch.clone().unwrap_or_default(),
-                heads: run.heads.clone(),
-            };
-            let at = (project.as_str(), slug.as_str(), n);
-            let mut ran_on = None;
-            if let Some(remote) = &there {
-                ran_on = Some(remote.name.clone());
-                if !run.opened
-                    && let Some(evidence) = remote.open_checks(&feature, at, &mut run, &begun, &tx)
-                {
-                    let evidence =
-                        crate::features::stages::build::write_evidence(&feature, &data, evidence);
-                    return Done::Verified {
-                        project,
-                        slug,
-                        n,
-                        evidence,
-                    };
-                }
-            }
-            let mut outcomes: Vec<Option<Outcome>> =
-                run.checks.iter().map(|c| c.outcome.clone()).collect();
-            let waited: Vec<Waited> = (run.checks.iter().enumerate())
-                .filter(|(_, c)| c.outcome.is_none())
-                .map(|(index, c)| Waited {
-                    index,
-                    repo: c.repo.clone(),
-                    command: c.command.clone(),
-                    pane: c
-                        .pane
-                        .as_deref()
-                        .map(|p| crate::machines::work::split_pane(p).map_or(p, |(_, bare)| bare))
-                        .unwrap_or_default()
-                        .to_owned(),
-                })
-                .collect();
-            let mut panes = HerdrPanes {
-                herdr: Herdr::on_socket(match &there {
-                    Some(remote) => remote.socket.clone(),
-                    None => socket.unwrap_or_default(),
-                }),
-                missed: HashMap::new(),
-                busy: false,
-                over_link: there.is_some(),
-                keep_logs: kept.is_some(),
-            };
-            let title = feature.title.clone();
-            let total = outcomes.len();
-            let turn_tx = tx.clone();
-            let (turn_project, turn_slug) = (project.clone(), slug.clone());
-            let mut turn = |index, turn: Turn| {
-                // As for `CheckEnded` below.
-                let _ = turn_tx.send(Done::CheckTurn {
-                    project: turn_project.clone(),
-                    slug: turn_slug.clone(),
-                    n,
-                    index,
-                    turn,
-                });
-            };
-            let back = there.as_ref().map(|remote| remote.paths.back());
-            let mut ended = |index, mut outcome: Outcome| {
-                let log = outcome.log.take();
-                // What comes from there reads as it does here.
-                if let Some(back) = &back {
-                    outcome.tail = back.text(&outcome.tail);
-                    outcome.excerpt = (outcome.excerpt.iter()).map(|l| back.text(l)).collect();
-                }
-                if let (Some(dir), Some(log)) = (&kept, log) {
-                    let log = match &back {
-                        Some(back) => back.text(&log),
-                        None => log,
-                    };
-                    keep_check_log(dir, &run_key, index, &outcome, &log);
-                }
-                outcomes[index] = Some(outcome.clone());
-                let done = outcomes.iter().flatten().count();
-                // They fail only once gerdr quits: nothing is left to
-                // show them in, and a new gerdr reads what the files say.
-                let _ = tx.send(Done::CheckEnded {
-                    project: project.clone(),
-                    slug: slug.clone(),
-                    n,
-                    index,
-                    outcome,
-                });
-                let _ = tx.send(Done::Progress {
-                    project: project.clone(),
-                    slug: slug.clone(),
-                    job: Job::Verify,
-                    what: format!("Verifying \u{201c}{title}\u{201d}: {done} of {total} done"),
-                });
-            };
-            match &there {
-                Some(remote) => {
-                    let mut files = remote.files(n);
-                    verify::watch_files(
-                        waited, &mut files, timeout, &stops, &mut panes, &mut turn, &mut ended,
-                    );
-                }
-                None => verify::watch(
-                    waited, &dir, timeout, &stops, &mut panes, &mut turn, &mut ended,
-                ),
-            }
-            let ended = outcomes.into_iter().flatten().collect();
-            let mut evidence = verify::finish(&feature, &begun, run.started, ended);
-            evidence.ran_on = ran_on;
-            if let Some(remote) = &there {
-                remote.after_checks(&feature, &begun, &mut evidence);
-            }
-            let evidence =
-                crate::features::stages::build::write_evidence(&feature, &data, evidence);
-            Done::Verified {
-                project,
-                slug,
-                n,
-                evidence,
-            }
-        });
-    }
-
-    /// The panes of run `n` of feature `slug`'s checks on another machine
-    /// opened, or why not: they can be shown, and a gerdr started later waits
-    /// for them.
-    pub(crate) fn checks_opened(
-        &mut self,
-        project: &str,
-        slug: &str,
-        n: u32,
-        panes: Vec<(usize, Result<String, String>)>,
-    ) {
-        let run = (self.feature_mut(project, slug))
-            .and_then(|f| f.verify.as_mut())
-            .filter(|v| v.n == n);
-        let Some(run) = run else {
-            return;
-        };
-        run.opened = true;
-        for (i, pane) in panes {
-            if let (Some(row), Ok(pane)) = (run.checks.get_mut(i), pane) {
-                row.pane = Some(pane);
-            }
-        }
-        self.save_feature(project, slug);
-        self.sync_check_cards();
-    }
-
     /// Check `index` of run `n` of feature `slug` ended.
     pub(crate) fn check_ended(
         &mut self,
@@ -478,69 +216,11 @@ impl Gerdr {
         self.plan_verify_fixes_early(project, slug);
     }
 
-    /// Check `index` of run `n` of feature `slug` has to wait for its folder,
-    /// or started.
-    pub(crate) fn check_turn(
-        &mut self,
-        project: &str,
-        slug: &str,
-        n: u32,
-        index: usize,
-        turn: Turn,
-    ) {
-        let row = (self.feature_mut(project, slug))
-            .and_then(|f| f.verify.as_mut())
-            .filter(|v| v.n == n)
-            .and_then(|v| v.checks.get_mut(index));
-        let Some(row) = row else {
-            return;
-        };
-        match turn {
-            Turn::Queued => row.queued = true,
-            Turn::Began(at) => {
-                row.queued = false;
-                row.began = Some(at);
-            }
-        }
-        self.save_feature(project, slug);
-        self.sync_check_cards();
-    }
-
     /// Wait again for the runs of the shown project's features that were
     /// under way when gerdr last stopped: their terminals went on.
     pub(crate) fn adopt_checks(&mut self, project: &str) {
         let here = self.session.herdr.is_some() && !self.session.tabs.is_empty();
-        let Some(all) = self.engine.features.all.get(project) else {
-            return;
-        };
-        let lost: Vec<(String, String)> = all
-            .iter()
-            .filter(|f| f.status == Status::Open)
-            .filter(|f| {
-                (f.verify.as_ref()).is_some_and(|v| {
-                    let place = match &v.machine {
-                        Some(id) => self.work_of(id).is_some(),
-                        None => here,
-                    };
-                    place && v.opened && v.finished.is_none()
-                }) && !(self.engine.jobs.build.verifying)
-                    .contains(&(project.to_owned(), f.slug.clone()))
-            })
-            .map(|f| (f.slug.clone(), f.title.clone()))
-            .collect();
-        for (slug, title) in lost {
-            tracing::info!("feature {project}/{slug}: waiting for its checks again");
-            let key = (project.to_owned(), slug.clone());
-            self.engine.jobs.build.verifying.insert(key);
-            let busy = Busy {
-                project: project.to_owned(),
-                slug: slug.clone(),
-                job: Job::Verify,
-                repo: None,
-                what: format!("Verifying \u{201c}{title}\u{201d}"),
-            };
-            self.watch_checks(project, &slug, Some(busy));
-        }
+        self.engine.adopt_checks_of(project, here);
     }
 
     /// Show the terminal of feature `slug`'s check `index`.
@@ -556,65 +236,6 @@ impl Gerdr {
         if !pane.is_some_and(|pane| self.focus_test_run(&pane)) && !there {
             self.show_warning("That check's terminal isn't open: Run again opens one".into());
         }
-    }
-
-    /// Run again feature `slug`'s check `index`. What the others said stands,
-    /// where their code is the same.
-    pub(crate) fn rerun_check(&mut self, project: &str, slug: &str, index: usize) {
-        let row = (self.feature(project, slug))
-            .and_then(|f| f.verify.as_ref())
-            .and_then(|v| v.checks.get(index))
-            .map(CheckRun::key);
-        if let Some(key) = row {
-            self.run_checks(project, slug, Scope::Only(vec![key]));
-        }
-    }
-
-    /// Run again the checks of feature `slug` that didn't pass, and those
-    /// of a repository that changed since they did.
-    pub(crate) fn rerun_failed_checks(&mut self, project: &str, slug: &str) {
-        let keys = (self.feature(project, slug))
-            .and_then(|f| f.verify.as_ref())
-            .map(verify::VerifyRun::not_passed)
-            .unwrap_or_default();
-        if keys.is_empty() {
-            return self.show_warning("No check failed".into());
-        }
-        self.run_checks(project, slug, Scope::Only(keys));
-    }
-
-    /// Stop feature `slug`'s check `index`, or all of them, what they ran
-    /// ended as Ctrl+C ends it. They can run again: nothing is lost.
-    pub(crate) fn stop_checks(&mut self, project: &str, slug: &str, index: Option<usize>) {
-        if !self.halt_checks(project, slug, index) {
-            self.show_warning("No check runs now".into());
-        }
-    }
-
-    /// `stop_checks` that says nothing: whether a run was under way. Its
-    /// checks go when what asked for this no longer wants them.
-    pub(crate) fn halt_checks(&mut self, project: &str, slug: &str, index: Option<usize>) -> bool {
-        let key = (project.to_owned(), slug.to_owned());
-        let Some(stops) = self.engine.jobs.build.stops.get(&key) else {
-            return false;
-        };
-        for (i, stop) in stops.iter().enumerate() {
-            if index.is_none_or(|index| index == i) {
-                stop.store(true, Ordering::Relaxed);
-            }
-        }
-        // It may take a moment to end: its card says so meanwhile.
-        if let Some(run) = self
-            .feature_mut(project, slug)
-            .and_then(|f| f.verify.as_mut())
-        {
-            for (i, row) in run.checks.iter_mut().enumerate() {
-                if index.is_none_or(|index| index == i) && row.outcome.is_none() {
-                    row.stopping = true;
-                }
-            }
-        }
-        true
     }
 }
 
@@ -890,6 +511,376 @@ fn open_terminal_tab(
         }
     }
     opened
+}
+
+impl crate::flow::engine::Engine {
+    /// The code of run `n` of feature `slug`'s checks was read as `begun`:
+    /// they start, in their terminals.
+    pub(crate) fn checks_begun(&mut self, project: &str, slug: &str, n: u32, begun: Begun) {
+        let key = (project.to_owned(), slug.to_owned());
+        let scope = self.jobs.build.scopes.remove(&key).unwrap_or_default();
+        let feature = self.feature(project, slug).cloned();
+        let run = (feature.as_ref())
+            .and_then(|f| f.verify.as_ref())
+            .filter(|v| v.n == n);
+        let (Some(feature), Some(run)) = (feature.as_ref(), run) else {
+            // The feature or the run went meanwhile: nothing to run.
+            self.jobs.build.verifying.remove(&key);
+            return self.jobs.unbusy(project, slug, Job::Verify);
+        };
+        let config = self.projects.workflows(feature, |w| w.verify.clone());
+        let checks = verify::checks(feature, &config);
+        let holds = |repo: &str| run.holds(&begun, repo);
+        let mut rows = verify::plan(&checks, &run.checks, &holds, &scope, n);
+        // On the same code the user asked for just these: on changed code,
+        // why the others don't run is worth a word.
+        let same = run.patch.as_deref() == Some(begun.patch.as_str());
+        let stands = rows.iter().filter(|row| row.outcome.is_some()).count();
+        let total = rows.len();
+        let dir = verify::run_dir(&store::dir(None, project, slug), n);
+        // On another machine what opens them can't wait: it is told in the
+        // thread that waits for them (`checks_there`).
+        let there = run.machine.is_some();
+        if !there {
+            self.open_check_terminals(project, slug, feature, &mut rows, &dir);
+        }
+        if let Some(f) = self.feature_mut(project, slug)
+            && let Some(run) = f.verify.as_mut()
+        {
+            run.checks = rows;
+            run.patch = Some(begun.patch).filter(|p| !p.is_empty());
+            run.heads = begun.heads;
+            run.opened = !there;
+        }
+        if stands > 0 && !same {
+            let why = "keep their results: their code didn't change";
+            let title = &feature.title;
+            self.show_notice(format!(
+                "{stands} of {total} checks of \u{201c}{title}\u{201d} {why}"
+            ));
+            if let Some(f) = self.feature_mut(project, slug) {
+                let line = format!("Verify run {n}: {stands} of {total} checks {why}");
+                f.log(crate::feature::now(), line);
+            }
+        }
+        self.save_feature(project, slug);
+        self.watch_checks(project, slug, None);
+        self.sync_check_cards();
+    }
+
+    /// Wait off the thread for the checks of feature `slug`'s run that have
+    /// not ended, and end it.
+    pub(crate) fn watch_checks(&mut self, project: &str, slug: &str, busy: Option<Busy>) {
+        let Some(feature) = self.feature(project, slug).cloned() else {
+            return;
+        };
+        let Some(run) = feature.verify.clone() else {
+            return;
+        };
+        let timeout = (self.projects.project(project))
+            .and_then(|p| p.workflow.verify_timeout)
+            .map_or(verify::TIMEOUT, std::time::Duration::from_secs);
+        let there = match &run.machine {
+            Some(id) => match self.machine_remote(id, &feature) {
+                Some(remote) => Some(remote),
+                // It goes on there: `adopt_checks` waits for it once it is back.
+                None if run.opened => {
+                    return tracing::info!(
+                        "feature {project}/{slug}: its checks' machine isn't up"
+                    );
+                }
+                // Gone before anything started there: nothing will start.
+                None => {
+                    return self.checks_never_opened(project, slug, id, &feature, &run);
+                }
+            },
+            None => None,
+        };
+        let socket = (self.session(project)).map(|s| crate::panes::herdr::socket_path(&s));
+        if there.is_none() && socket.is_none() {
+            return;
+        }
+        let stops: Arc<Vec<AtomicBool>> =
+            Arc::new(run.checks.iter().map(|_| AtomicBool::new(false)).collect());
+        let key = (project.to_owned(), slug.to_owned());
+        self.jobs.build.stops.insert(key, Arc::clone(&stops));
+        let data = store::dir(None, project, slug);
+        let kept = self.ai_work.dir(project, slug);
+        let (project, slug) = (project.to_owned(), slug.to_owned());
+        self.feature_work(busy, move |tx| {
+            let mut run = run;
+            let n = run.n;
+            let run_key = crate::ai_work::observe::verify_key(&run);
+            verify::prune_runs(&data, n);
+            let dir = verify::run_dir(&data, n);
+            let begun = Begun {
+                patch: run.patch.clone().unwrap_or_default(),
+                heads: run.heads.clone(),
+            };
+            let at = (project.as_str(), slug.as_str(), n);
+            let mut ran_on = None;
+            if let Some(remote) = &there {
+                ran_on = Some(remote.name.clone());
+                if !run.opened
+                    && let Some(evidence) = remote.open_checks(&feature, at, &mut run, &begun, &tx)
+                {
+                    let evidence =
+                        crate::features::stages::build::write_evidence(&feature, &data, evidence);
+                    return Done::Verified {
+                        project,
+                        slug,
+                        n,
+                        evidence,
+                    };
+                }
+            }
+            let mut outcomes: Vec<Option<Outcome>> =
+                run.checks.iter().map(|c| c.outcome.clone()).collect();
+            let waited: Vec<Waited> = (run.checks.iter().enumerate())
+                .filter(|(_, c)| c.outcome.is_none())
+                .map(|(index, c)| Waited {
+                    index,
+                    repo: c.repo.clone(),
+                    command: c.command.clone(),
+                    pane: c
+                        .pane
+                        .as_deref()
+                        .map(|p| crate::machines::work::split_pane(p).map_or(p, |(_, bare)| bare))
+                        .unwrap_or_default()
+                        .to_owned(),
+                })
+                .collect();
+            let mut panes = HerdrPanes {
+                herdr: Herdr::on_socket(match &there {
+                    Some(remote) => remote.socket.clone(),
+                    None => socket.unwrap_or_default(),
+                }),
+                missed: HashMap::new(),
+                busy: false,
+                over_link: there.is_some(),
+                keep_logs: kept.is_some(),
+            };
+            let title = feature.title.clone();
+            let total = outcomes.len();
+            let turn_tx = tx.clone();
+            let (turn_project, turn_slug) = (project.clone(), slug.clone());
+            let mut turn = |index, turn: Turn| {
+                // As for `CheckEnded` below.
+                let _ = turn_tx.send(Done::CheckTurn {
+                    project: turn_project.clone(),
+                    slug: turn_slug.clone(),
+                    n,
+                    index,
+                    turn,
+                });
+            };
+            let back = there.as_ref().map(|remote| remote.paths.back());
+            let mut ended = |index, mut outcome: Outcome| {
+                let log = outcome.log.take();
+                // What comes from there reads as it does here.
+                if let Some(back) = &back {
+                    outcome.tail = back.text(&outcome.tail);
+                    outcome.excerpt = (outcome.excerpt.iter()).map(|l| back.text(l)).collect();
+                }
+                if let (Some(dir), Some(log)) = (&kept, log) {
+                    let log = match &back {
+                        Some(back) => back.text(&log),
+                        None => log,
+                    };
+                    keep_check_log(dir, &run_key, index, &outcome, &log);
+                }
+                outcomes[index] = Some(outcome.clone());
+                let done = outcomes.iter().flatten().count();
+                // They fail only once gerdr quits: nothing is left to
+                // show them in, and a new gerdr reads what the files say.
+                let _ = tx.send(Done::CheckEnded {
+                    project: project.clone(),
+                    slug: slug.clone(),
+                    n,
+                    index,
+                    outcome,
+                });
+                let _ = tx.send(Done::Progress {
+                    project: project.clone(),
+                    slug: slug.clone(),
+                    job: Job::Verify,
+                    what: format!("Verifying \u{201c}{title}\u{201d}: {done} of {total} done"),
+                });
+            };
+            match &there {
+                Some(remote) => {
+                    let mut files = remote.files(n);
+                    verify::watch_files(
+                        waited, &mut files, timeout, &stops, &mut panes, &mut turn, &mut ended,
+                    );
+                }
+                None => verify::watch(
+                    waited, &dir, timeout, &stops, &mut panes, &mut turn, &mut ended,
+                ),
+            }
+            let ended = outcomes.into_iter().flatten().collect();
+            let mut evidence = verify::finish(&feature, &begun, run.started, ended);
+            evidence.ran_on = ran_on;
+            if let Some(remote) = &there {
+                remote.after_checks(&feature, &begun, &mut evidence);
+            }
+            let evidence =
+                crate::features::stages::build::write_evidence(&feature, &data, evidence);
+            Done::Verified {
+                project,
+                slug,
+                n,
+                evidence,
+            }
+        });
+    }
+
+    /// The panes of run `n` of feature `slug`'s checks on another machine
+    /// opened, or why not: they can be shown, and a gerdr started later waits
+    /// for them.
+    pub(crate) fn checks_opened(
+        &mut self,
+        project: &str,
+        slug: &str,
+        n: u32,
+        panes: Vec<(usize, Result<String, String>)>,
+    ) {
+        let run = (self.feature_mut(project, slug))
+            .and_then(|f| f.verify.as_mut())
+            .filter(|v| v.n == n);
+        let Some(run) = run else {
+            return;
+        };
+        run.opened = true;
+        for (i, pane) in panes {
+            if let (Some(row), Ok(pane)) = (run.checks.get_mut(i), pane) {
+                row.pane = Some(pane);
+            }
+        }
+        self.save_feature(project, slug);
+        self.sync_check_cards();
+    }
+
+    /// Check `index` of run `n` of feature `slug` has to wait for its folder,
+    /// or started.
+    pub(crate) fn check_turn(
+        &mut self,
+        project: &str,
+        slug: &str,
+        n: u32,
+        index: usize,
+        turn: Turn,
+    ) {
+        let row = (self.feature_mut(project, slug))
+            .and_then(|f| f.verify.as_mut())
+            .filter(|v| v.n == n)
+            .and_then(|v| v.checks.get_mut(index));
+        let Some(row) = row else {
+            return;
+        };
+        match turn {
+            Turn::Queued => row.queued = true,
+            Turn::Began(at) => {
+                row.queued = false;
+                row.began = Some(at);
+            }
+        }
+        self.save_feature(project, slug);
+        self.sync_check_cards();
+    }
+
+    /// `adopt_checks`, `here` whether this machine's herdr has its panes.
+    pub(crate) fn adopt_checks_of(&mut self, project: &str, here: bool) {
+        let Some(all) = self.features.all.get(project) else {
+            return;
+        };
+        let lost: Vec<(String, String)> = all
+            .iter()
+            .filter(|f| f.status == Status::Open)
+            .filter(|f| {
+                (f.verify.as_ref()).is_some_and(|v| {
+                    let place = match &v.machine {
+                        Some(id) => self.machines.work_of(id).is_some(),
+                        None => here,
+                    };
+                    place && v.opened && v.finished.is_none()
+                }) && !(self.jobs.build.verifying).contains(&(project.to_owned(), f.slug.clone()))
+            })
+            .map(|f| (f.slug.clone(), f.title.clone()))
+            .collect();
+        for (slug, title) in lost {
+            tracing::info!("feature {project}/{slug}: waiting for its checks again");
+            let key = (project.to_owned(), slug.clone());
+            self.jobs.build.verifying.insert(key);
+            let busy = Busy {
+                project: project.to_owned(),
+                slug: slug.clone(),
+                job: Job::Verify,
+                repo: None,
+                what: format!("Verifying \u{201c}{title}\u{201d}"),
+            };
+            self.watch_checks(project, &slug, Some(busy));
+        }
+    }
+
+    /// Run again feature `slug`'s check `index`. What the others said stands,
+    /// where their code is the same.
+    pub(crate) fn rerun_check(&mut self, project: &str, slug: &str, index: usize) {
+        let row = (self.feature(project, slug))
+            .and_then(|f| f.verify.as_ref())
+            .and_then(|v| v.checks.get(index))
+            .map(CheckRun::key);
+        if let Some(key) = row {
+            self.run_checks(project, slug, Scope::Only(vec![key]));
+        }
+    }
+
+    /// Run again the checks of feature `slug` that didn't pass, and those
+    /// of a repository that changed since they did.
+    pub(crate) fn rerun_failed_checks(&mut self, project: &str, slug: &str) {
+        let keys = (self.feature(project, slug))
+            .and_then(|f| f.verify.as_ref())
+            .map(verify::VerifyRun::not_passed)
+            .unwrap_or_default();
+        if keys.is_empty() {
+            return self.show_warning("No check failed".into());
+        }
+        self.run_checks(project, slug, Scope::Only(keys));
+    }
+
+    /// Stop feature `slug`'s check `index`, or all of them, what they ran
+    /// ended as Ctrl+C ends it. They can run again: nothing is lost.
+    pub(crate) fn stop_checks(&mut self, project: &str, slug: &str, index: Option<usize>) {
+        if !self.halt_checks(project, slug, index) {
+            self.show_warning("No check runs now".into());
+        }
+    }
+
+    /// `stop_checks` that says nothing: whether a run was under way. Its
+    /// checks go when what asked for this no longer wants them.
+    pub(crate) fn halt_checks(&mut self, project: &str, slug: &str, index: Option<usize>) -> bool {
+        let key = (project.to_owned(), slug.to_owned());
+        let Some(stops) = self.jobs.build.stops.get(&key) else {
+            return false;
+        };
+        for (i, stop) in stops.iter().enumerate() {
+            if index.is_none_or(|index| index == i) {
+                stop.store(true, Ordering::Relaxed);
+            }
+        }
+        // It may take a moment to end: its card says so meanwhile.
+        if let Some(run) = self
+            .feature_mut(project, slug)
+            .and_then(|f| f.verify.as_mut())
+        {
+            for (i, row) in run.checks.iter_mut().enumerate() {
+                if index.is_none_or(|index| index == i) && row.outcome.is_none() {
+                    row.stopping = true;
+                }
+            }
+        }
+        true
+    }
 }
 
 #[cfg(test)]

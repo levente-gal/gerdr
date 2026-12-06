@@ -575,7 +575,7 @@ impl Gerdr {
             );
         }
         crate::panes::launch::remove_sandbox_profiles(project, slug);
-        self.halt_checks(project, slug, None);
+        self.engine.halt_checks(project, slug, None);
         if let Some(mut feature) = self.feature(project, slug).cloned() {
             // Its sandbox went its own way just now.
             feature.sandbox = None;

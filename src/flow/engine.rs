@@ -127,6 +127,13 @@ pub enum Effect {
     },
     /// Drop the toasts whose button does `action`.
     DropToasts(crate::ui::menu::MenuAction),
+    /// Make the check cards say what the features' Verify checks are at.
+    CheckCards,
+    /// Bring feature `slug`'s stage page to the front of its workspace.
+    ShowStagePage {
+        project: String,
+        slug: String,
+    },
     /// Save the feature: a desktop saves through the daemon.
     Save {
         project: String,
@@ -452,6 +459,19 @@ impl Engine {
     /// Close pane `pane`, and whatever shows it.
     pub(crate) fn close_herdr_pane(&mut self, pane: &str) {
         self.out.push(Effect::ClosePane(pane.to_owned()));
+    }
+
+    /// Make the check cards say what the features' Verify checks are at.
+    pub(crate) fn sync_check_cards(&mut self) {
+        self.out.push(Effect::CheckCards);
+    }
+
+    /// Bring feature `slug`'s stage page to the front of its workspace.
+    pub(crate) fn show_stage_page(&mut self, project: &str, slug: &str) {
+        self.out.push(Effect::ShowStagePage {
+            project: project.to_owned(),
+            slug: slug.to_owned(),
+        });
     }
 
     /// Put the feature tab's cursor on the stage feature `slug` is at.

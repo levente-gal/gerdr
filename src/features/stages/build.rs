@@ -262,7 +262,7 @@ fn verify_refusal(feature: &Feature, running: bool, checks: usize) -> Result<(),
 /// does with them now.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum DueChecks {
-    /// An agent still fixes it, or its project isn't shown.
+    /// An agent still fixes it.
     Wait,
     Run,
     /// Not at Verify any more, run already, or no checks to run.
@@ -270,15 +270,9 @@ enum DueChecks {
 }
 
 /// What `feature` does with its due checks (`checks` set, `running`
-/// now); `fixing`: an agent fixes it, `here`: its project is shown.
-fn due_checks(
-    feature: &Feature,
-    fixing: bool,
-    here: bool,
-    running: bool,
-    checks: usize,
-) -> DueChecks {
-    if feature.fix_round.is_some() || fixing || !here {
+/// now); `fixing`: an agent fixes it.
+fn due_checks(feature: &Feature, fixing: bool, running: bool, checks: usize) -> DueChecks {
+    if feature.fix_round.is_some() || fixing {
         DueChecks::Wait
     } else if feature.writer.is_none() && verify_refusal(feature, running, checks).is_ok() {
         DueChecks::Run
@@ -400,7 +394,7 @@ impl Gerdr {
             }
         }
         if checks {
-            self.run_verify(project, slug);
+            self.engine.run_verify(project, slug);
         }
         if sandbox {
             self.start_sandbox(project, slug);
@@ -417,83 +411,6 @@ impl Gerdr {
     }
 
     // ------------------------------------------------------------ build
-
-    /// The Build of feature `slug` holds on the code `patch`: marked done
-    /// by gerdr, and Verify runs.
-    pub(super) fn build_done(&mut self, project: &str, slug: &str, patch: &str) {
-        let now = feature::now();
-        let config = match self.feature(project, slug) {
-            Some(feature) => self
-                .engine
-                .projects
-                .workflows(feature, |w| w.verify.clone()),
-            None => return,
-        };
-        let Some(feature) = self.feature_mut(project, slug) else {
-            return;
-        };
-        if feature.status != Status::Open || feature.current() != Some(Stage::Build) {
-            return;
-        }
-        let said = "done: every milestone ticked and committed";
-        feature.tick_said(now, "gerdr", Some(patch), said);
-        if let Some(run) = feature.runs.get_mut(&Stage::Build) {
-            run.at_gate(now);
-        }
-        let title = feature.title.clone();
-        let checks = verify::checks(feature, &config).len();
-        self.save_feature(project, slug);
-        self.feature_cursor_to_current_of(project, slug);
-        if checks == 0 {
-            return self.toast_with(
-                format!(
-                    "Build of \u{201c}{title}\u{201d} is done; no checks for its repositories: set some, or mark Verify done"
-                ),
-                Level::Warning,
-                Some(set_checks(project, slug)),
-            );
-        }
-        self.show_success(format!(
-            "Build of \u{201c}{title}\u{201d} is done; verifying"
-        ));
-        // Checks running already run again on this code once they end.
-        let key = (project.to_owned(), slug.to_owned());
-        if !self.engine.jobs.build.verifying.contains(&key) {
-            self.recheck(project, slug);
-        }
-    }
-
-    /// Manual test of feature `slug` passed, but fixes it asked for changed
-    /// the code since Verify passed: Verify runs on it again, then AI review
-    /// and Code review look at what changed, and Manual test comes back with
-    /// what was found kept.
-    pub(crate) fn back_to_verify(&mut self, project: &str, slug: &str) {
-        let now = feature::now();
-        let Some(feature) = self.feature_mut(project, slug) else {
-            return;
-        };
-        if !feature.untick(Stage::Verify, now) {
-            return;
-        }
-        // The fixes it carried are over: what comes now is the usual way.
-        feature.carry = None;
-        // The rail shows the turn, as it does for fixes sent back to Build.
-        feature.back_from = Some(Stage::ManualTest);
-        feature.log(now, "Manual test fixes changed the code: back to Verify");
-        let title = feature.title.clone();
-        self.save_feature(project, slug);
-        tracing::info!("feature {project}/{slug}: Manual test fixes go back to Verify");
-        // Short: its page says the rest, for as long as the loop goes.
-        self.show_notice(format!(
-            "Fixes changed \u{201c}{title}\u{201d}: back to Verify"
-        ));
-        self.feature_cursor_to_current_of(project, slug);
-        self.show_stage_page(project, slug);
-        let key = (project.to_owned(), slug.to_owned());
-        if !self.engine.jobs.build.verifying.contains(&key) {
-            self.recheck(project, slug);
-        }
-    }
 
     /// Let `stage`'s agent of feature `slug` go on after a milestone stop.
     pub fn continue_stage_agent(&mut self, project: &str, slug: &str, stage: Stage) {
@@ -632,175 +549,6 @@ impl Gerdr {
 
     // ----------------------------------------------------------- verify
 
-    /// Run all of Verify's checks on feature `slug`.
-    pub fn run_verify(&mut self, project: &str, slug: &str) {
-        self.run_checks(project, slug, Scope::All);
-    }
-
-    /// Run Verify's checks on feature `slug` as its code changed: only where
-    /// that can say something new (`Scope::after_changes`). All of them if
-    /// none ran yet.
-    pub(crate) fn recheck(&mut self, project: &str, slug: &str) {
-        let scope =
-            Scope::after_changes(self.feature(project, slug).and_then(|f| f.verify.as_ref()));
-        self.run_checks(project, slug, scope);
-    }
-
-    /// The code of feature `slug` was read, a pull request review's
-    /// `changed` since Verify last ran (its author pushed, or fixes landed):
-    /// Verify's checks due on it run once no agent is fixing it, as
-    /// `build_done` starts them for a feature gerdr built. One sent back to
-    /// Build by its code drops them: `build_done` runs them in time.
-    pub(crate) fn due_checks_read(&mut self, project: &str, slug: &str, changed: bool) {
-        let key = (project.to_owned(), slug.to_owned());
-        let Some(feature) = self.feature_mut(project, slug) else {
-            return;
-        };
-        if changed && !feature.checks_due {
-            feature.checks_due = true;
-            self.save_feature(project, slug);
-        }
-        let Some(feature) = self.feature(project, slug).filter(|f| f.checks_due) else {
-            return;
-        };
-        let config = self
-            .engine
-            .projects
-            .workflows(feature, |w| w.verify.clone());
-        let now = due_checks(
-            feature,
-            self.engine.fixing(project, slug),
-            self.project.as_deref() == Some(project),
-            self.engine.jobs.build.verifying.contains(&key),
-            verify::checks(feature, &config).len(),
-        );
-        if now == DueChecks::Wait {
-            return;
-        }
-        if let Some(f) = self.feature_mut(project, slug) {
-            f.checks_due = false;
-        }
-        self.save_feature(project, slug);
-        if now == DueChecks::Run {
-            self.recheck(project, slug);
-        }
-    }
-
-    /// Run `scope`'s checks of Verify on feature `slug`, in terminals.
-    pub(crate) fn run_checks(&mut self, project: &str, slug: &str, scope: Scope) {
-        let Some(feature) = self.feature(project, slug).cloned() else {
-            return;
-        };
-        let config = self
-            .engine
-            .projects
-            .workflows(&feature, |w| w.verify.clone());
-        let checks = verify::checks(&feature, &config);
-        let skipped: Vec<String> = (verify::skipped(&feature, &config).iter())
-            .map(verify::Check::skipped_line)
-            .collect();
-        let key = (project.to_owned(), slug.to_owned());
-        let running = self.engine.jobs.build.verifying.contains(&key);
-        if let Err(why) = verify_refusal(&feature, running, checks.len()) {
-            // Fine with a check to run: setting some is the way on.
-            let fix = verify_refusal(&feature, running, 1).is_ok();
-            let action = fix.then(|| set_checks(project, slug));
-            return self.toast_with(why, Level::Warning, action);
-        }
-        // They run in terminals, of the project shown.
-        if self.project.as_deref() != Some(project) {
-            let title = &feature.title;
-            return self.show_error(format!(
-                "\u{201c}{title}\u{201d} is a feature of another project: switch to it to run its checks"
-            ));
-        }
-        let machine = match self.engine.placed(&feature, Stage::Verify) {
-            Placed::Here => None,
-            Placed::There(id) => Some(id),
-            Placed::Away(name) => {
-                return self.show_warning(format!(
-                    "{name} can't be reached: connect it, or pick another place for Verify"
-                ));
-            }
-        };
-        if machine.is_none() && self.session.herdr.is_none() {
-            return self.show_error(
-                "The checks run in herdr's terminals, and herdr isn't connected".into(),
-            );
-        }
-        // The checks need what the setup copies. A feature made before it
-        // copied anything hasn't had one. Each machine has its own worktrees.
-        let now = SetupNow {
-            has_commands: setup::has_work(&feature),
-            run: setup::standing(&feature, machine.as_deref()),
-            running: self.engine.jobs.build.setting_up.contains(&key),
-        };
-        let first = setup_first(now, false);
-        let waits = match first {
-            SetupFirst::No => false,
-            SetupFirst::Wait => true,
-            SetupFirst::Run => self
-                .engine
-                .start_setup_on(project, slug, None, machine.clone()),
-        };
-        if waits {
-            self.engine.jobs.build.pending_verify.insert(key);
-            let title = &feature.title;
-            return self.show_warning(format!(
-                "Setting up \u{201c}{title}\u{201d}; its checks run once it is done"
-            ));
-        }
-        let now = feature::now();
-        let last = feature.verify.as_ref();
-        let n = last.map_or(1, |v| v.n + 1);
-        // What the last run said stays until its code is read: then the
-        // checks that are not run again keep it, where the code is the same.
-        let (checks, patch, heads) = last.map_or((Vec::new(), None, Vec::new()), |v| {
-            (v.checks.clone(), v.patch.clone(), v.heads.clone())
-        });
-        if let Some(f) = self.feature_mut(project, slug) {
-            f.verify = Some(VerifyRun {
-                n,
-                started: now,
-                checks,
-                patch,
-                skipped,
-                heads,
-                machine,
-                ..VerifyRun::default()
-            });
-            f.log(now, format!("Verify run {n} started"));
-            self.save_feature(project, slug);
-        }
-        self.engine.jobs.build.scopes.insert(key.clone(), scope);
-        self.engine.jobs.build.verifying.insert(key);
-        let title = feature.title.clone();
-        let busy = Busy {
-            project: project.to_owned(),
-            slug: slug.to_owned(),
-            job: Job::Verify,
-            repo: None,
-            what: format!("Verifying \u{201c}{title}\u{201d}"),
-        };
-        let data = store::dir(None, project, slug);
-        let (project, slug) = (project.to_owned(), slug.to_owned());
-        self.engine
-            .feature_work(Some(busy), move |_| match verify::begin(&feature) {
-                Ok(begun) => Done::ChecksBegun {
-                    project,
-                    slug,
-                    n,
-                    begun,
-                },
-                Err(evidence) => Done::Verified {
-                    project,
-                    slug,
-                    n,
-                    evidence: write_evidence(&feature, &data, *evidence),
-                },
-            });
-    }
-
     /// Run `n` of Verify's checks of feature `slug` came back with
     /// `evidence`: written, then marked done, or the failures sent to the
     /// Build agent.
@@ -855,7 +603,7 @@ impl Gerdr {
             // Build was marked done on other code while the checks ran:
             // they run again on it.
             tracing::info!("feature {project}/{slug}: Verify ran on older code; again");
-            return self.recheck(project, slug);
+            return self.engine.recheck(project, slug);
         }
         if passed {
             if !verify_holds(&snapshot, &evidence) {
@@ -1282,6 +1030,234 @@ impl crate::flow::engine::Engine {
     }
 }
 
+impl crate::flow::engine::Engine {
+    /// The Build of feature `slug` holds on the code `patch`: marked done
+    /// by gerdr, and Verify runs.
+    pub(super) fn build_done(&mut self, project: &str, slug: &str, patch: &str) {
+        let now = feature::now();
+        let config = match self.feature(project, slug) {
+            Some(feature) => self.projects.workflows(feature, |w| w.verify.clone()),
+            None => return,
+        };
+        let Some(feature) = self.feature_mut(project, slug) else {
+            return;
+        };
+        if feature.status != Status::Open || feature.current() != Some(Stage::Build) {
+            return;
+        }
+        let said = "done: every milestone ticked and committed";
+        feature.tick_said(now, "gerdr", Some(patch), said);
+        if let Some(run) = feature.runs.get_mut(&Stage::Build) {
+            run.at_gate(now);
+        }
+        let title = feature.title.clone();
+        let checks = verify::checks(feature, &config).len();
+        self.save_feature(project, slug);
+        self.feature_cursor_to_current_of(project, slug);
+        if checks == 0 {
+            return self.toast_with(
+                format!(
+                    "Build of \u{201c}{title}\u{201d} is done; no checks for its repositories: set some, or mark Verify done"
+                ),
+                Level::Warning,
+                Some(set_checks(project, slug)),
+            );
+        }
+        self.show_success(format!(
+            "Build of \u{201c}{title}\u{201d} is done; verifying"
+        ));
+        // Checks running already run again on this code once they end.
+        let key = (project.to_owned(), slug.to_owned());
+        if !self.jobs.build.verifying.contains(&key) {
+            self.recheck(project, slug);
+        }
+    }
+
+    /// Manual test of feature `slug` passed, but fixes it asked for changed
+    /// the code since Verify passed: Verify runs on it again, then AI review
+    /// and Code review look at what changed, and Manual test comes back with
+    /// what was found kept.
+    pub(crate) fn back_to_verify(&mut self, project: &str, slug: &str) {
+        let now = feature::now();
+        let Some(feature) = self.feature_mut(project, slug) else {
+            return;
+        };
+        if !feature.untick(Stage::Verify, now) {
+            return;
+        }
+        // The fixes it carried are over: what comes now is the usual way.
+        feature.carry = None;
+        // The rail shows the turn, as it does for fixes sent back to Build.
+        feature.back_from = Some(Stage::ManualTest);
+        feature.log(now, "Manual test fixes changed the code: back to Verify");
+        let title = feature.title.clone();
+        self.save_feature(project, slug);
+        tracing::info!("feature {project}/{slug}: Manual test fixes go back to Verify");
+        // Short: its page says the rest, for as long as the loop goes.
+        self.show_notice(format!(
+            "Fixes changed \u{201c}{title}\u{201d}: back to Verify"
+        ));
+        self.feature_cursor_to_current_of(project, slug);
+        self.show_stage_page(project, slug);
+        let key = (project.to_owned(), slug.to_owned());
+        if !self.jobs.build.verifying.contains(&key) {
+            self.recheck(project, slug);
+        }
+    }
+
+    /// Run all of Verify's checks on feature `slug`.
+    pub fn run_verify(&mut self, project: &str, slug: &str) {
+        self.run_checks(project, slug, Scope::All);
+    }
+
+    /// Run Verify's checks on feature `slug` as its code changed: only where
+    /// that can say something new (`Scope::after_changes`). All of them if
+    /// none ran yet.
+    pub(crate) fn recheck(&mut self, project: &str, slug: &str) {
+        let scope =
+            Scope::after_changes(self.feature(project, slug).and_then(|f| f.verify.as_ref()));
+        self.run_checks(project, slug, scope);
+    }
+
+    /// The code of feature `slug` was read, a pull request review's
+    /// `changed` since Verify last ran (its author pushed, or fixes landed):
+    /// Verify's checks due on it run once no agent is fixing it, as
+    /// `build_done` starts them for a feature gerdr built. One sent back to
+    /// Build by its code drops them: `build_done` runs them in time.
+    pub(crate) fn due_checks_read(&mut self, project: &str, slug: &str, changed: bool) {
+        let key = (project.to_owned(), slug.to_owned());
+        let Some(feature) = self.feature_mut(project, slug) else {
+            return;
+        };
+        if changed && !feature.checks_due {
+            feature.checks_due = true;
+            self.save_feature(project, slug);
+        }
+        let Some(feature) = self.feature(project, slug).filter(|f| f.checks_due) else {
+            return;
+        };
+        let config = self.projects.workflows(feature, |w| w.verify.clone());
+        let now = due_checks(
+            feature,
+            self.fixing(project, slug),
+            self.jobs.build.verifying.contains(&key),
+            verify::checks(feature, &config).len(),
+        );
+        if now == DueChecks::Wait {
+            return;
+        }
+        if let Some(f) = self.feature_mut(project, slug) {
+            f.checks_due = false;
+        }
+        self.save_feature(project, slug);
+        if now == DueChecks::Run {
+            self.recheck(project, slug);
+        }
+    }
+
+    /// Run `scope`'s checks of Verify on feature `slug`, in terminals.
+    pub(crate) fn run_checks(&mut self, project: &str, slug: &str, scope: Scope) {
+        let Some(feature) = self.feature(project, slug).cloned() else {
+            return;
+        };
+        let config = self.projects.workflows(&feature, |w| w.verify.clone());
+        let checks = verify::checks(&feature, &config);
+        let skipped: Vec<String> = (verify::skipped(&feature, &config).iter())
+            .map(verify::Check::skipped_line)
+            .collect();
+        let key = (project.to_owned(), slug.to_owned());
+        let running = self.jobs.build.verifying.contains(&key);
+        if let Err(why) = verify_refusal(&feature, running, checks.len()) {
+            // Fine with a check to run: setting some is the way on.
+            let fix = verify_refusal(&feature, running, 1).is_ok();
+            let action = fix.then(|| set_checks(project, slug));
+            return self.toast_with(why, Level::Warning, action);
+        }
+        let machine = match self.placed(&feature, Stage::Verify) {
+            Placed::Here => None,
+            Placed::There(id) => Some(id),
+            Placed::Away(name) => {
+                return self.show_warning(format!(
+                    "{name} can't be reached: connect it, or pick another place for Verify"
+                ));
+            }
+        };
+        if machine.is_none() && self.session(project).is_none() {
+            return self.show_error(
+                "The checks run in herdr's terminals, and herdr isn't connected".into(),
+            );
+        }
+        // The checks need what the setup copies. A feature made before it
+        // copied anything hasn't had one. Each machine has its own worktrees.
+        let now = SetupNow {
+            has_commands: setup::has_work(&feature),
+            run: setup::standing(&feature, machine.as_deref()),
+            running: self.jobs.build.setting_up.contains(&key),
+        };
+        let first = setup_first(now, false);
+        let waits = match first {
+            SetupFirst::No => false,
+            SetupFirst::Wait => true,
+            SetupFirst::Run => self.start_setup_on(project, slug, None, machine.clone()),
+        };
+        if waits {
+            self.jobs.build.pending_verify.insert(key);
+            let title = &feature.title;
+            return self.show_warning(format!(
+                "Setting up \u{201c}{title}\u{201d}; its checks run once it is done"
+            ));
+        }
+        let now = feature::now();
+        let last = feature.verify.as_ref();
+        let n = last.map_or(1, |v| v.n + 1);
+        // What the last run said stays until its code is read: then the
+        // checks that are not run again keep it, where the code is the same.
+        let (checks, patch, heads) = last.map_or((Vec::new(), None, Vec::new()), |v| {
+            (v.checks.clone(), v.patch.clone(), v.heads.clone())
+        });
+        if let Some(f) = self.feature_mut(project, slug) {
+            f.verify = Some(VerifyRun {
+                n,
+                started: now,
+                checks,
+                patch,
+                skipped,
+                heads,
+                machine,
+                ..VerifyRun::default()
+            });
+            f.log(now, format!("Verify run {n} started"));
+            self.save_feature(project, slug);
+        }
+        self.jobs.build.scopes.insert(key.clone(), scope);
+        self.jobs.build.verifying.insert(key);
+        let title = feature.title.clone();
+        let busy = Busy {
+            project: project.to_owned(),
+            slug: slug.to_owned(),
+            job: Job::Verify,
+            repo: None,
+            what: format!("Verifying \u{201c}{title}\u{201d}"),
+        };
+        let data = store::dir(None, project, slug);
+        let (project, slug) = (project.to_owned(), slug.to_owned());
+        self.feature_work(Some(busy), move |_| match verify::begin(&feature) {
+            Ok(begun) => Done::ChecksBegun {
+                project,
+                slug,
+                n,
+                begun,
+            },
+            Err(evidence) => Done::Verified {
+                project,
+                slug,
+                n,
+                evidence: write_evidence(&feature, &data, *evidence),
+            },
+        });
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1422,25 +1398,18 @@ mod tests {
     #[test]
     fn due_checks_run_once_nothing_fixes_the_code() {
         let f = feature("a", vec![repo("api", true)], 4);
-        assert_eq!(due_checks(&f, false, true, false, 2), DueChecks::Run);
-        assert_eq!(due_checks(&f, true, true, false, 2), DueChecks::Wait);
-        assert_eq!(due_checks(&f, false, false, false, 2), DueChecks::Wait);
+        assert_eq!(due_checks(&f, false, false, 2), DueChecks::Run);
+        assert_eq!(due_checks(&f, true, false, 2), DueChecks::Wait);
         let fixing = crate::feature::fix_round::FixPhase::Fixing;
         let round = crate::features::tests::in_round(f.clone(), Stage::Verify, fixing);
-        assert_eq!(due_checks(&round, false, true, false, 2), DueChecks::Wait);
-        assert_eq!(due_checks(&f, false, true, true, 2), DueChecks::Drop);
-        assert_eq!(due_checks(&f, false, true, false, 0), DueChecks::Drop);
+        assert_eq!(due_checks(&round, false, false, 2), DueChecks::Wait);
+        assert_eq!(due_checks(&f, false, true, 2), DueChecks::Drop);
+        assert_eq!(due_checks(&f, false, false, 0), DueChecks::Drop);
         let reviewing = feature("a", vec![repo("api", true)], 5);
-        assert_eq!(
-            due_checks(&reviewing, false, true, false, 2),
-            DueChecks::Drop
-        );
+        assert_eq!(due_checks(&reviewing, false, false, 2), DueChecks::Drop);
         // Sent back to Build by its fixes' code: Build's end runs them.
         let building = feature("a", vec![repo("api", true)], 3);
-        assert_eq!(
-            due_checks(&building, false, true, false, 2),
-            DueChecks::Drop
-        );
+        assert_eq!(due_checks(&building, false, false, 2), DueChecks::Drop);
     }
 
     #[test]
