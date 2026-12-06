@@ -1840,7 +1840,7 @@ impl Gerdr {
         self.agent_lines_tick();
         self.machine_work_tick();
         self.starts_overdue_tick();
-        self.fix_rounds_tick(&project);
+        self.engine.fix_rounds_tick(&project);
         self.adopt_checks(&project);
         self.engine.conflicts_agents_tick(&project);
         self.engine.own_agents_tick(&project);

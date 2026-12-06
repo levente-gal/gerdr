@@ -943,7 +943,7 @@ impl Gerdr {
                 n,
                 index,
                 outcome,
-            } => self.check_ended(&project, &slug, n, index, outcome),
+            } => self.engine.check_ended(&project, &slug, n, index, outcome),
             Done::CheckTurn {
                 project,
                 slug,

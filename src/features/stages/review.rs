@@ -635,135 +635,25 @@ impl Gerdr {
     /// with the comments they left in its diff; they are sent then, and the
     /// next review checks them.
     pub fn send_findings(&mut self, project: &str, slug: &str) {
-        self.findings_go(project, slug, false);
+        // A toast's button can come while the open diff has comments unsaved.
+        self.feature_save_review();
+        self.engine.findings_go(project, slug, false);
     }
 
     /// The same with no fix plan: the Build agent makes the fixes at once,
     /// what the user wrote with them as written.
     pub fn make_finding_fixes(&mut self, project: &str, slug: &str) {
-        self.findings_go(project, slug, true);
+        self.feature_save_review();
+        self.engine.findings_go(project, slug, true);
     }
 
-    pub(crate) fn findings_go(&mut self, project: &str, slug: &str, unplanned: bool) {
-        self.drop_fix_toasts(project, slug);
-        // A toast's button can come while the open diff has comments unsaved.
-        self.feature_save_review();
-        let Some(f) = self.feature(project, slug) else {
-            return;
-        };
-        let title = f.title.clone();
-        if f.status != Status::Open || f.current() != Some(Stage::AiReview) {
-            return self.show_warning(format!("\u{201c}{title}\u{201d} isn't at AI review"));
-        }
-        if f.posts_review() {
-            return self.show_warning(
-                "On someone else's pull request, findings go to GitHub when you submit the review"
-                    .into(),
-            );
-        }
-        let Some(review) = f.review.as_ref() else {
-            return self.show_warning(format!("\u{201c}{title}\u{201d} has no findings to fix"));
-        };
-        let undecided = review.count(FindingState::Open);
-        if undecided > 0 {
-            return self.show_warning(decide_first(undecided));
-        }
-        let ids: Vec<String> = (review.findings.iter())
-            .filter(|f| f.state == FindingState::Fix)
-            .map(|f| f.id.clone())
-            .collect();
-        let (n, mut text) = review_import::fixes_markdown(review, &title, f.many_repos());
-        if n == 0 {
-            return self.show_warning(format!("\u{201c}{title}\u{201d} has no findings to fix"));
-        }
-        let path = store::dir(None, project, slug).join(COMMENTS);
-        let own = review::load_file(&path);
-        let comments = own.own();
-        let mut what = plural(n, "finding");
-        if comments > 0 {
-            let names = self.engine.projects.names(f);
-            let roots: Vec<(PathBuf, String)> = f
-                .touched()
-                .map(|r| (r.worktree.clone(), names.label(r)))
-                .collect();
-            text.push_str(&own_comments_markdown(&own, &roots));
-            what.push_str(&format!(" and {}", plural(comments, "comment")));
-        }
-        let again = FixStart::Findings { unplanned };
-        let plan = unplanned.then(|| {
-            let mut plan = review_import::fixes_plan(review, &title, f.many_repos());
-            if comments > 0 {
-                let names = self.engine.projects.names(f);
-                let label = |root: &Path| {
-                    (f.touched().find(|r| r.worktree == root)).map(|r| names.label(r))
-                };
-                plan.push_str(&review::plan_items(&own, label));
-            }
-            plan
-        });
-        let started = match plan {
-            Some(plan) => self
-                .engine
-                .fix_input(project, slug, &what, &text, Some(again))
-                .is_some_and(|input| {
-                    self.engine.start_unplanned_fix_round(
-                        project,
-                        slug,
-                        Stage::AiReview,
-                        &what,
-                        input,
-                        &plan,
-                    )
-                }),
-            None => {
-                self.engine
-                    .send_to_build(project, slug, Stage::AiReview, &what, text, Some(again))
-            }
-        };
-        if !started {
-            return;
-        }
-        // Sent, so they don't wait for Code review as well.
-        let kept = (comments > 0)
-            .then(|| self.engine.keep_comments(project, slug))
-            .flatten();
-        let asked = review_import::asked(
-            self.feature(project, slug).and_then(|f| f.review.as_ref()),
-            &ids,
-        );
-        self.engine.fix_round_asked(project, slug, asked);
-        self.engine.fix_round_gives_back(
-            project,
-            slug,
-            GiveBack::Findings {
-                ids,
-                comments: kept,
-            },
-        );
-        if comments > 0 {
-            if let Err(err) = review::save_file(&path, &review::Review::default()) {
-                tracing::warn!("deleting {}: {err}", path.display());
-                self.show_error(format!("Couldn't delete the sent comments: {err}"));
-            }
-            // Their cards go with them, with no wait for the probe.
+    /// Feature `slug`'s findings went to its Build agent: from its diff,
+    /// that closes, what it sent gone from it, back on the page; with
+    /// `comments`, their cards go with them, with no wait for the probe.
+    pub(crate) fn findings_sent(&mut self, project: &str, slug: &str, comments: bool) {
+        if comments {
             self.notes_are(project, slug, Vec::new());
-            self.engine.probe_feature(project, slug);
         }
-        let Some(f) = self.feature_mut(project, slug) else {
-            return;
-        };
-        if let Some(review) = f.review.as_mut() {
-            for finding in &mut review.findings {
-                if finding.state == FindingState::Fix {
-                    finding.state = FindingState::Sent;
-                    finding.made = false;
-                    finding.kept = false;
-                }
-            }
-        }
-        self.save_feature(project, slug);
-        // From its diff: that closes, what it sent gone from it, back on
-        // the page.
         let open = (self.feature_of()).is_some_and(|fe| fe.project == project && fe.slug == slug);
         if open {
             if let Some(wd) = self.wd_mut() {
@@ -771,10 +661,6 @@ impl Gerdr {
                 wd.diff.review_dirty = false;
             }
             self.close_feature_diff(false);
-        }
-        // Not sent: its plan waits on the page, with what was said of why.
-        if !unplanned || self.engine.make_unplanned_fixes(project, slug) {
-            self.show_build_agent(project, slug);
         }
     }
 
@@ -1176,6 +1062,125 @@ impl crate::flow::engine::Engine {
                 self.show_error(why);
                 None
             }
+        }
+    }
+}
+
+impl crate::flow::engine::Engine {
+    pub(crate) fn findings_go(&mut self, project: &str, slug: &str, unplanned: bool) {
+        self.drop_fix_toasts(project, slug);
+        let Some(f) = self.feature(project, slug) else {
+            return;
+        };
+        let title = f.title.clone();
+        if f.status != Status::Open || f.current() != Some(Stage::AiReview) {
+            return self.show_warning(format!("\u{201c}{title}\u{201d} isn't at AI review"));
+        }
+        if f.posts_review() {
+            return self.show_warning(
+                "On someone else's pull request, findings go to GitHub when you submit the review"
+                    .into(),
+            );
+        }
+        let Some(review) = f.review.as_ref() else {
+            return self.show_warning(format!("\u{201c}{title}\u{201d} has no findings to fix"));
+        };
+        let undecided = review.count(FindingState::Open);
+        if undecided > 0 {
+            return self.show_warning(decide_first(undecided));
+        }
+        let ids: Vec<String> = (review.findings.iter())
+            .filter(|f| f.state == FindingState::Fix)
+            .map(|f| f.id.clone())
+            .collect();
+        let (n, mut text) = review_import::fixes_markdown(review, &title, f.many_repos());
+        if n == 0 {
+            return self.show_warning(format!("\u{201c}{title}\u{201d} has no findings to fix"));
+        }
+        let path = store::dir(None, project, slug).join(COMMENTS);
+        let own = review::load_file(&path);
+        let comments = own.own();
+        let mut what = plural(n, "finding");
+        if comments > 0 {
+            let names = self.projects.names(f);
+            let roots: Vec<(PathBuf, String)> = f
+                .touched()
+                .map(|r| (r.worktree.clone(), names.label(r)))
+                .collect();
+            text.push_str(&own_comments_markdown(&own, &roots));
+            what.push_str(&format!(" and {}", plural(comments, "comment")));
+        }
+        let again = FixStart::Findings { unplanned };
+        let plan = unplanned.then(|| {
+            let mut plan = review_import::fixes_plan(review, &title, f.many_repos());
+            if comments > 0 {
+                let names = self.projects.names(f);
+                let label = |root: &Path| {
+                    (f.touched().find(|r| r.worktree == root)).map(|r| names.label(r))
+                };
+                plan.push_str(&review::plan_items(&own, label));
+            }
+            plan
+        });
+        let started = match plan {
+            Some(plan) => self
+                .fix_input(project, slug, &what, &text, Some(again))
+                .is_some_and(|input| {
+                    self.start_unplanned_fix_round(
+                        project,
+                        slug,
+                        Stage::AiReview,
+                        &what,
+                        input,
+                        &plan,
+                    )
+                }),
+            None => self.send_to_build(project, slug, Stage::AiReview, &what, text, Some(again)),
+        };
+        if !started {
+            return;
+        }
+        // Sent, so they don't wait for Code review as well.
+        let kept = (comments > 0)
+            .then(|| self.keep_comments(project, slug))
+            .flatten();
+        let asked = review_import::asked(
+            self.feature(project, slug).and_then(|f| f.review.as_ref()),
+            &ids,
+        );
+        self.fix_round_asked(project, slug, asked);
+        self.fix_round_gives_back(
+            project,
+            slug,
+            GiveBack::Findings {
+                ids,
+                comments: kept,
+            },
+        );
+        if comments > 0 {
+            if let Err(err) = review::save_file(&path, &review::Review::default()) {
+                tracing::warn!("deleting {}: {err}", path.display());
+                self.show_error(format!("Couldn't delete the sent comments: {err}"));
+            }
+            self.probe_feature(project, slug);
+        }
+        let Some(f) = self.feature_mut(project, slug) else {
+            return;
+        };
+        if let Some(review) = f.review.as_mut() {
+            for finding in &mut review.findings {
+                if finding.state == FindingState::Fix {
+                    finding.state = FindingState::Sent;
+                    finding.made = false;
+                    finding.kept = false;
+                }
+            }
+        }
+        self.save_feature(project, slug);
+        self.findings_sent(project, slug, comments > 0);
+        // Not sent: its plan waits on the page, with what was said of why.
+        if !unplanned || self.make_unplanned_fixes(project, slug) {
+            self.show_build_agent(project, slug);
         }
     }
 }

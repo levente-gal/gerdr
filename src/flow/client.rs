@@ -423,6 +423,14 @@ impl Gerdr {
                     slug,
                     stage,
                 } => self.close_done_doc_tabs(&project, &slug, |file| file.stage() == stage),
+                super::engine::Effect::ShowBuildAgent { project, slug } => {
+                    self.show_build_agent(&project, &slug);
+                }
+                super::engine::Effect::FindingsSent {
+                    project,
+                    slug,
+                    comments,
+                } => self.findings_sent(&project, &slug, comments),
                 super::engine::Effect::DropToasts(action) => {
                     self.drop_toast_actions(|a| *a == action)
                 }

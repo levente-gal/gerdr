@@ -192,30 +192,6 @@ pub(crate) fn not_started(row: &CheckRun, why: String) -> Outcome {
 }
 
 impl Gerdr {
-    /// Check `index` of run `n` of feature `slug` ended.
-    pub(crate) fn check_ended(
-        &mut self,
-        project: &str,
-        slug: &str,
-        n: u32,
-        index: usize,
-        outcome: Outcome,
-    ) {
-        let row = (self.feature_mut(project, slug))
-            .and_then(|f| f.verify.as_mut())
-            .filter(|v| v.n == n)
-            .and_then(|v| v.checks.get_mut(index));
-        let Some(row) = row else {
-            return;
-        };
-        row.outcome = Some(outcome);
-        row.queued = false;
-        row.stopping = false;
-        self.save_feature(project, slug);
-        self.sync_check_cards();
-        self.plan_verify_fixes_early(project, slug);
-    }
-
     /// Wait again for the runs of the shown project's features that were
     /// under way when gerdr last stopped: their terminals went on.
     pub(crate) fn adopt_checks(&mut self, project: &str) {
@@ -880,6 +856,32 @@ impl crate::flow::engine::Engine {
             }
         }
         true
+    }
+}
+
+impl crate::flow::engine::Engine {
+    /// Check `index` of run `n` of feature `slug` ended.
+    pub(crate) fn check_ended(
+        &mut self,
+        project: &str,
+        slug: &str,
+        n: u32,
+        index: usize,
+        outcome: Outcome,
+    ) {
+        let row = (self.feature_mut(project, slug))
+            .and_then(|f| f.verify.as_mut())
+            .filter(|v| v.n == n)
+            .and_then(|v| v.checks.get_mut(index));
+        let Some(row) = row else {
+            return;
+        };
+        row.outcome = Some(outcome);
+        row.queued = false;
+        row.stopping = false;
+        self.save_feature(project, slug);
+        self.sync_check_cards();
+        self.plan_verify_fixes_early(project, slug);
     }
 }
 

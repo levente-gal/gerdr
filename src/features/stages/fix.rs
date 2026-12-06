@@ -54,8 +54,11 @@ impl Gerdr {
     /// Start the fix round `start` of feature `slug` again.
     fn start_fixes(&mut self, project: &str, slug: &str, start: FixStart) {
         match start {
-            FixStart::Findings { unplanned } => self.findings_go(project, slug, unplanned),
-            FixStart::Verify { unplanned } => self.verify_fixes_go(project, slug, unplanned),
+            FixStart::Findings { unplanned } => {
+                self.feature_save_review();
+                self.engine.findings_go(project, slug, unplanned);
+            }
+            FixStart::Verify { unplanned } => self.engine.verify_fixes_go(project, slug, unplanned),
             FixStart::ManualTest { unplanned } => {
                 self.send_manual_fixes(project, slug, unplanned);
             }
@@ -79,133 +82,6 @@ impl Gerdr {
         self.engine.jobs.build.fix_agent_picked = true;
         self.start_fixes(project, slug, again);
         self.engine.jobs.build.fix_agent_picked = false;
-    }
-
-    /// Look at the open fix rounds of `project`. Called after each read of
-    /// herdr's agents.
-    pub(crate) fn fix_rounds_tick(&mut self, project: &str) {
-        let Some(all) = self.engine.features.all.get(project) else {
-            return;
-        };
-        let open: Vec<Feature> = (all.iter())
-            .filter(|f| f.fix_round.is_some())
-            .cloned()
-            .collect();
-        for feature in open {
-            self.fix_round_tick(&feature);
-        }
-    }
-
-    fn fix_round_tick(&mut self, feature: &Feature) {
-        let (project, slug) = (feature.project.as_str(), feature.slug.as_str());
-        let Some(round) = feature.fix_round.as_ref() else {
-            return;
-        };
-        if feature.status != Status::Open {
-            return self.engine.end_fix_round(project, slug, false);
-        }
-        if round.before_fixing() && feature.current() != Some(round.stage) {
-            let (title, stage) = (&feature.title, round.stage.label());
-            self.show_warning(format!(
-                "\u{201c}{title}\u{201d} left {stage}, so its fix plan was dropped"
-            ));
-            return self.engine.end_fix_round(project, slug, true);
-        }
-        let run = feature.runs.get(&Stage::Build);
-        // Paused, or on a machine out of reach: nothing it shows says anything.
-        let Some(seen) = self.engine.fix_agent_seen(run) else {
-            return;
-        };
-        let now = Instant::now();
-        self.fix_round_phase_tick(feature, round, run, seen, now);
-        // Its pane gone for good, the run forgets it, so Build's card and its
-        // buttons see it gone too: the stage watch leaves it to the round.
-        let key = build_key(project, slug);
-        let gone = (self.engine.jobs.agents.get(&key))
-            .is_some_and(|w| w.agent.work() != Work::Stage && w.agent.gone(now));
-        if gone && run.is_some_and(|r| r.live()) {
-            self.engine.forget_pane(project, slug, Stage::Build);
-        }
-    }
-
-    fn fix_round_phase_tick(
-        &mut self,
-        feature: &Feature,
-        round: &FixRound,
-        run: Option<&feature::agents::StageRun>,
-        seen: Seen,
-        now: Instant,
-    ) {
-        let (project, slug) = (feature.project.as_str(), feature.slug.as_str());
-        match round.phase {
-            FixPhase::Ready => {}
-            FixPhase::Fixing => self.engine.fixes_tick(feature, round, seen),
-            // Only a round saved before each round got a fresh agent is told
-            // to compact: it goes on from there.
-            FixPhase::Compacting | FixPhase::CompactingToFix => {
-                let watch = self.engine.fix_watch(project, slug, Work::Compact);
-                match fix_round::compact_next(watch.agent.look(seen, now)) {
-                    Compact::Wait | Compact::Worked => {}
-                    Compact::Go if round.phase == FixPhase::Compacting => {
-                        self.engine.ask_fix_plan(project, slug);
-                    }
-                    Compact::Go => {
-                        if !self.engine.send_fixes(project, slug, "Chat compacted") {
-                            // It said why: they can go again from the plan.
-                            self.engine.fix_plan_waits_again(project, slug);
-                        }
-                    }
-                }
-            }
-            FixPhase::Planning => {
-                // Not at work yet: picking its model isn't planning.
-                if run.is_some_and(|r| r.unsent()) {
-                    self.engine
-                        .fix_watch(project, slug, Work::PlanFixes)
-                        .agent
-                        .hold(now);
-                    return;
-                }
-                let data = store::dir(None, project, slug);
-                let path = fix_round::path(&data);
-                let at = stamp(&path);
-                let written = at.is_some_and(|(at, _)| at >= round.asked);
-                let watch = self.engine.fix_watch(project, slug, Work::PlanFixes);
-                let look = watch.agent.look(seen, now);
-                let refused = watch.refused;
-                match fix_round::plan_next(look, written) {
-                    Plan::Wait => {}
-                    Plan::Worked => {
-                        if round.stalled.is_some() {
-                            self.engine.fix_round_going(project, slug);
-                        }
-                    }
-                    Plan::Read if at != refused => self.engine.fix_plan_read(feature, &path, at),
-                    Plan::Read => {}
-                    Plan::Stopped if round.stalled.is_none() => {
-                        let title = &feature.title;
-                        self.engine.fix_round_stalled(
-                            project,
-                            slug,
-                            format!(
-                                "The Build agent of \u{201c}{title}\u{201d} stopped without writing its fix plan"
-                            ),
-                        );
-                    }
-                    Plan::Gone if round.stalled.is_none() => {
-                        let title = &feature.title;
-                        self.engine.fix_round_stalled(
-                            project,
-                            slug,
-                            format!(
-                                "The Build agent of \u{201c}{title}\u{201d} is gone before writing its fix plan"
-                            ),
-                        );
-                    }
-                    Plan::Stopped | Plan::Gone => {}
-                }
-            }
-        }
     }
 
     /// Send the fixes of feature `slug`'s last round, over, once more: its
@@ -245,121 +121,6 @@ impl Gerdr {
             action,
             Then::DropFixPlan { project, slug },
         );
-    }
-
-    /// Plan fixes for feature `slug`'s failed Verify run.
-    pub(crate) fn plan_verify_fixes(&mut self, project: &str, slug: &str) {
-        self.verify_fixes_go(project, slug, false);
-    }
-
-    /// Make the fixes of feature `slug`'s failed Verify run with no plan:
-    /// nothing in them is the user's, so gerdr writes it.
-    pub(crate) fn make_verify_fixes(&mut self, project: &str, slug: &str) {
-        self.verify_fixes_go(project, slug, true);
-    }
-
-    fn verify_fixes_go(&mut self, project: &str, slug: &str, unplanned: bool) {
-        let Some(feature) = self.feature(project, slug) else {
-            return;
-        };
-        let title = feature.title.clone();
-        let Some(failures) = feature.verify.as_ref().and_then(feature::verify::to_fix) else {
-            return self.show_warning(format!(
-                "\u{201c}{title}\u{201d} has no failed checks to fix"
-            ));
-        };
-        let again = Some(FixStart::Verify { unplanned });
-        self.verify_fixes_of(project, slug, failures, unplanned, again);
-    }
-
-    /// A check of feature `slug`'s Verify run failed for its code while
-    /// others still run: planning its fixes reads code only, so it starts now
-    /// on what failed so far, and what fails later joins the plan before the
-    /// user can approve it (`late_verify_failures`). The fixes themselves wait
-    /// for the checks to end. Nothing starts where a round couldn't, quietly:
-    /// the user wasn't asking.
-    pub(crate) fn plan_verify_fixes_early(&mut self, project: &str, slug: &str) {
-        let Some(feature) = self.feature(project, slug) else {
-            return;
-        };
-        let Some(run) = (feature.verify.as_ref()).filter(|v| feature::verify::plans_early(v))
-        else {
-            return;
-        };
-        let can = feature.status == Status::Open
-            && feature.current() == Some(Stage::Verify)
-            && feature.is_done(Stage::Build)
-            && self.engine.fix_round_refusal(feature).is_none();
-        if !can {
-            return;
-        }
-        let failures = feature::verify::code_failures(run);
-        // Not the user's press: it goes to the agent picked, unasked.
-        self.verify_fixes_of(project, slug, failures, false, None);
-    }
-
-    /// Start the round of `failures` of feature `slug`'s Verify run: planned,
-    /// or made at once by a plan gerdr writes (`unplanned`).
-    fn verify_fixes_of(
-        &mut self,
-        project: &str,
-        slug: &str,
-        failures: Vec<String>,
-        unplanned: bool,
-        again: Option<FixStart>,
-    ) {
-        let Some(feature) = self.feature(project, slug) else {
-            return;
-        };
-        let title = feature.title.clone();
-        let run = feature.verify.clone().unwrap_or_default();
-        let data = store::dir(None, project, slug);
-        let evidence = data.join(feature::verify::EVIDENCE);
-        let text = format!(
-            "# Verify failures\n\nThe checks of \u{201c}{title}\u{201d} failed:\n\n{}\n\nThe checks and their output are in {}.\n",
-            failures
-                .iter()
-                .map(|f| format!("- {f}"))
-                .collect::<Vec<_>>()
-                .join("\n"),
-            evidence.display()
-        );
-        let what = "Verify failures";
-        let started = match unplanned {
-            true => {
-                let plan = feature::verify::fixes_plan(&failures, &title, &evidence);
-                (self.engine.fix_input(project, slug, what, &text, again)).is_some_and(|input| {
-                    self.engine.start_unplanned_fix_round(
-                        project,
-                        slug,
-                        Stage::Verify,
-                        what,
-                        input,
-                        &plan,
-                    )
-                })
-            }
-            false => self
-                .engine
-                .send_to_build(project, slug, Stage::Verify, what, text, again),
-        };
-        if !started {
-            return;
-        }
-        if let Some(f) = self.feature_mut(project, slug) {
-            let agent = (f.runs.get(&Stage::Build)).map_or_else(String::new, |r| r.agent.clone());
-            let mut fix = VerifyFix::new(f.fix_rounds, &run, agent);
-            // Asked while the checks run: what failed so far.
-            if fix.failures.is_empty() {
-                fix.failures = failures;
-            }
-            f.verify_fixes.push(fix);
-            self.save_feature(project, slug);
-        }
-        // Not sent: its plan waits on the page, with what was said of why.
-        if !unplanned || self.engine.make_unplanned_fixes(project, slug) {
-            self.show_build_agent(project, slug);
-        }
     }
 }
 
@@ -1644,6 +1405,240 @@ impl crate::flow::engine::Engine {
             then: switch,
         });
         true
+    }
+}
+
+impl crate::flow::engine::Engine {
+    /// Look at the open fix rounds of `project`. Called after each read of
+    /// herdr's agents.
+    pub(crate) fn fix_rounds_tick(&mut self, project: &str) {
+        let Some(all) = self.features.all.get(project) else {
+            return;
+        };
+        let open: Vec<Feature> = (all.iter())
+            .filter(|f| f.fix_round.is_some())
+            .cloned()
+            .collect();
+        for feature in open {
+            self.fix_round_tick(&feature);
+        }
+    }
+
+    fn fix_round_tick(&mut self, feature: &Feature) {
+        let (project, slug) = (feature.project.as_str(), feature.slug.as_str());
+        let Some(round) = feature.fix_round.as_ref() else {
+            return;
+        };
+        if feature.status != Status::Open {
+            return self.end_fix_round(project, slug, false);
+        }
+        if round.before_fixing() && feature.current() != Some(round.stage) {
+            let (title, stage) = (&feature.title, round.stage.label());
+            self.show_warning(format!(
+                "\u{201c}{title}\u{201d} left {stage}, so its fix plan was dropped"
+            ));
+            return self.end_fix_round(project, slug, true);
+        }
+        let run = feature.runs.get(&Stage::Build);
+        // Paused, or on a machine out of reach: nothing it shows says anything.
+        let Some(seen) = self.fix_agent_seen(run) else {
+            return;
+        };
+        let now = Instant::now();
+        self.fix_round_phase_tick(feature, round, run, seen, now);
+        // Its pane gone for good, the run forgets it, so Build's card and its
+        // buttons see it gone too: the stage watch leaves it to the round.
+        let key = build_key(project, slug);
+        let gone = (self.jobs.agents.get(&key))
+            .is_some_and(|w| w.agent.work() != Work::Stage && w.agent.gone(now));
+        if gone && run.is_some_and(|r| r.live()) {
+            self.forget_pane(project, slug, Stage::Build);
+        }
+    }
+
+    fn fix_round_phase_tick(
+        &mut self,
+        feature: &Feature,
+        round: &FixRound,
+        run: Option<&feature::agents::StageRun>,
+        seen: Seen,
+        now: Instant,
+    ) {
+        let (project, slug) = (feature.project.as_str(), feature.slug.as_str());
+        match round.phase {
+            FixPhase::Ready => {}
+            FixPhase::Fixing => self.fixes_tick(feature, round, seen),
+            // Only a round saved before each round got a fresh agent is told
+            // to compact: it goes on from there.
+            FixPhase::Compacting | FixPhase::CompactingToFix => {
+                let watch = self.fix_watch(project, slug, Work::Compact);
+                match fix_round::compact_next(watch.agent.look(seen, now)) {
+                    Compact::Wait | Compact::Worked => {}
+                    Compact::Go if round.phase == FixPhase::Compacting => {
+                        self.ask_fix_plan(project, slug);
+                    }
+                    Compact::Go => {
+                        if !self.send_fixes(project, slug, "Chat compacted") {
+                            // It said why: they can go again from the plan.
+                            self.fix_plan_waits_again(project, slug);
+                        }
+                    }
+                }
+            }
+            FixPhase::Planning => {
+                // Not at work yet: picking its model isn't planning.
+                if run.is_some_and(|r| r.unsent()) {
+                    self.fix_watch(project, slug, Work::PlanFixes)
+                        .agent
+                        .hold(now);
+                    return;
+                }
+                let data = store::dir(None, project, slug);
+                let path = fix_round::path(&data);
+                let at = stamp(&path);
+                let written = at.is_some_and(|(at, _)| at >= round.asked);
+                let watch = self.fix_watch(project, slug, Work::PlanFixes);
+                let look = watch.agent.look(seen, now);
+                let refused = watch.refused;
+                match fix_round::plan_next(look, written) {
+                    Plan::Wait => {}
+                    Plan::Worked => {
+                        if round.stalled.is_some() {
+                            self.fix_round_going(project, slug);
+                        }
+                    }
+                    Plan::Read if at != refused => self.fix_plan_read(feature, &path, at),
+                    Plan::Read => {}
+                    Plan::Stopped if round.stalled.is_none() => {
+                        let title = &feature.title;
+                        self.fix_round_stalled(
+                            project,
+                            slug,
+                            format!(
+                                "The Build agent of \u{201c}{title}\u{201d} stopped without writing its fix plan"
+                            ),
+                        );
+                    }
+                    Plan::Gone if round.stalled.is_none() => {
+                        let title = &feature.title;
+                        self.fix_round_stalled(
+                            project,
+                            slug,
+                            format!(
+                                "The Build agent of \u{201c}{title}\u{201d} is gone before writing its fix plan"
+                            ),
+                        );
+                    }
+                    Plan::Stopped | Plan::Gone => {}
+                }
+            }
+        }
+    }
+
+    /// Plan fixes for feature `slug`'s failed Verify run.
+    pub(crate) fn plan_verify_fixes(&mut self, project: &str, slug: &str) {
+        self.verify_fixes_go(project, slug, false);
+    }
+
+    /// Make the fixes of feature `slug`'s failed Verify run with no plan:
+    /// nothing in them is the user's, so gerdr writes it.
+    pub(crate) fn make_verify_fixes(&mut self, project: &str, slug: &str) {
+        self.verify_fixes_go(project, slug, true);
+    }
+
+    fn verify_fixes_go(&mut self, project: &str, slug: &str, unplanned: bool) {
+        let Some(feature) = self.feature(project, slug) else {
+            return;
+        };
+        let title = feature.title.clone();
+        let Some(failures) = feature.verify.as_ref().and_then(feature::verify::to_fix) else {
+            return self.show_warning(format!(
+                "\u{201c}{title}\u{201d} has no failed checks to fix"
+            ));
+        };
+        let again = Some(FixStart::Verify { unplanned });
+        self.verify_fixes_of(project, slug, failures, unplanned, again);
+    }
+
+    /// A check of feature `slug`'s Verify run failed for its code while
+    /// others still run: planning its fixes reads code only, so it starts now
+    /// on what failed so far, and what fails later joins the plan before the
+    /// user can approve it (`late_verify_failures`). The fixes themselves wait
+    /// for the checks to end. Nothing starts where a round couldn't, quietly:
+    /// the user wasn't asking.
+    pub(crate) fn plan_verify_fixes_early(&mut self, project: &str, slug: &str) {
+        let Some(feature) = self.feature(project, slug) else {
+            return;
+        };
+        let Some(run) = (feature.verify.as_ref()).filter(|v| feature::verify::plans_early(v))
+        else {
+            return;
+        };
+        let can = feature.status == Status::Open
+            && feature.current() == Some(Stage::Verify)
+            && feature.is_done(Stage::Build)
+            && self.fix_round_refusal(feature).is_none();
+        if !can {
+            return;
+        }
+        let failures = feature::verify::code_failures(run);
+        // Not the user's press: it goes to the agent picked, unasked.
+        self.verify_fixes_of(project, slug, failures, false, None);
+    }
+
+    /// Start the round of `failures` of feature `slug`'s Verify run: planned,
+    /// or made at once by a plan gerdr writes (`unplanned`).
+    fn verify_fixes_of(
+        &mut self,
+        project: &str,
+        slug: &str,
+        failures: Vec<String>,
+        unplanned: bool,
+        again: Option<FixStart>,
+    ) {
+        let Some(feature) = self.feature(project, slug) else {
+            return;
+        };
+        let title = feature.title.clone();
+        let run = feature.verify.clone().unwrap_or_default();
+        let data = store::dir(None, project, slug);
+        let evidence = data.join(feature::verify::EVIDENCE);
+        let text = format!(
+            "# Verify failures\n\nThe checks of \u{201c}{title}\u{201d} failed:\n\n{}\n\nThe checks and their output are in {}.\n",
+            failures
+                .iter()
+                .map(|f| format!("- {f}"))
+                .collect::<Vec<_>>()
+                .join("\n"),
+            evidence.display()
+        );
+        let what = "Verify failures";
+        let started = match unplanned {
+            true => {
+                let plan = feature::verify::fixes_plan(&failures, &title, &evidence);
+                (self.fix_input(project, slug, what, &text, again)).is_some_and(|input| {
+                    self.start_unplanned_fix_round(project, slug, Stage::Verify, what, input, &plan)
+                })
+            }
+            false => self.send_to_build(project, slug, Stage::Verify, what, text, again),
+        };
+        if !started {
+            return;
+        }
+        if let Some(f) = self.feature_mut(project, slug) {
+            let agent = (f.runs.get(&Stage::Build)).map_or_else(String::new, |r| r.agent.clone());
+            let mut fix = VerifyFix::new(f.fix_rounds, &run, agent);
+            // Asked while the checks run: what failed so far.
+            if fix.failures.is_empty() {
+                fix.failures = failures;
+            }
+            f.verify_fixes.push(fix);
+            self.save_feature(project, slug);
+        }
+        // Not sent: its plan waits on the page, with what was said of why.
+        if !unplanned || self.make_unplanned_fixes(project, slug) {
+            self.show_build_agent(project, slug);
+        }
     }
 }
 

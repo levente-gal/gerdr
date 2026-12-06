@@ -177,6 +177,20 @@ pub enum Effect {
         go: &'static str,
         then: crate::ui::confirm::Then,
     },
+    /// Bring feature `slug`'s Build agent up, if it waits for the user to
+    /// send what it was just given.
+    ShowBuildAgent {
+        project: String,
+        slug: String,
+    },
+    /// Feature `slug`'s AI review findings went to its Build agent: their
+    /// diff closes if it is open, and with `comments` the cards of the
+    /// comments sent go.
+    FindingsSent {
+        project: String,
+        slug: String,
+        comments: bool,
+    },
     /// Save the feature: a desktop saves through the daemon.
     Save {
         project: String,
@@ -488,6 +502,33 @@ impl Engine {
     /// Drop the toasts whose button does `action`.
     pub(crate) fn drop_toasts_doing(&mut self, action: crate::ui::menu::MenuAction) {
         self.out.push(Effect::DropToasts(action));
+    }
+
+    /// The toasts offering to send feature `slug`'s fixes or write its
+    /// final plan go: that was just done, or is under way.
+    pub(crate) fn drop_fix_toasts(&mut self, project: &str, slug: &str) {
+        use crate::ui::menu::MenuAction;
+        let (p, s) = (project.to_owned(), slug.to_owned());
+        self.drop_toasts_doing(MenuAction::PlanFixes(p.clone(), s.clone()));
+        self.drop_toasts_doing(MenuAction::MakeFindingFixes(p.clone(), s.clone()));
+        self.drop_toasts_doing(MenuAction::WriteFinalPlan(p, s));
+    }
+
+    /// Bring feature `slug`'s Build agent up if it waits for the user.
+    pub(crate) fn show_build_agent(&mut self, project: &str, slug: &str) {
+        self.out.push(Effect::ShowBuildAgent {
+            project: project.to_owned(),
+            slug: slug.to_owned(),
+        });
+    }
+
+    /// Feature `slug`'s findings went to its Build agent (`FindingsSent`).
+    pub(crate) fn findings_sent(&mut self, project: &str, slug: &str, comments: bool) {
+        self.out.push(Effect::FindingsSent {
+            project: project.to_owned(),
+            slug: slug.to_owned(),
+            comments,
+        });
     }
 
     /// Close feature `slug`'s doc tabs of `stage`, which is done.
