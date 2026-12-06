@@ -422,7 +422,7 @@ impl Gerdr {
         if self.flow.versions.get(&key) == Some(&held.version) {
             return;
         }
-        let Some(all) = self.features.all.get_mut(&key.0) else {
+        let Some(all) = self.engine.features.all.get_mut(&key.0) else {
             return;
         };
         self.flow.versions.insert(key.clone(), held.version);
@@ -505,7 +505,7 @@ impl Gerdr {
         if !self.flow_start() {
             return;
         }
-        let projects: Vec<String> = self.features.all.keys().cloned().collect();
+        let projects: Vec<String> = self.engine.features.all.keys().cloned().collect();
         for project in projects {
             // Only the versions: what is here was never taken, and goes on.
             if let Ok(Reply::Loaded {

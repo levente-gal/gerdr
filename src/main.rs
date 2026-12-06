@@ -1418,10 +1418,9 @@ pub struct Gerdr {
     pub inotify: sys::inotify_limit::Watch,
     /// Other machines, and the dialog connecting one (see `machines`).
     pub machines: machines::Machines,
-    /// The features of every project, and the dialog and panel on them.
-    pub features: features::Features,
-    /// The features' work off the thread, and its timers.
-    pub feature_jobs: features::FeatureJobs,
+    /// The flow: the features of every project and the work under way on
+    /// them (ADR 0014).
+    pub engine: flow::engine::Engine,
     /// The link to the flow daemon, which saves the features.
     pub flow: flow::client::Client,
     /// Each feature's code review counts, once read (see `feature_diff`).
@@ -3515,7 +3514,12 @@ impl Gerdr {
         for record in records {
             // A feature's workspace comes back with only its panel tab.
             let feature = (self.project.as_ref()).is_some_and(|id| {
-                let own = self.features.all.get(id).map_or(&[][..], Vec::as_slice);
+                let own = self
+                    .engine
+                    .features
+                    .all
+                    .get(id)
+                    .map_or(&[][..], Vec::as_slice);
                 features::workspace::feature_on(own, &record.dir).is_some()
                     || features::workspace::feature_on(self.viewed_of(id), &record.dir).is_some()
             });
@@ -7494,8 +7498,7 @@ fn new_gerdr(
         sidebar_width: at_text(store.sidebar_width.unwrap_or(SIDEBAR_WIDTH))
             .clamp(at_text(SIDEBAR_MIN_WIDTH), at_text(SIDEBAR_MAX_WIDTH)),
         machines: machines::Machines::default(),
-        features: features::Features::default(),
-        feature_jobs: features::FeatureJobs::default(),
+        engine: flow::engine::Engine::new(Box::new(flow::engine::Sessions::default())),
         flow: Default::default(),
         code_reviews: Default::default(),
         next_pane: 0,

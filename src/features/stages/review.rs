@@ -354,7 +354,7 @@ impl Gerdr {
                 );
                 self.save_feature(project, slug);
             }
-            self.feature_jobs.agents.remove(&key);
+            self.engine.jobs.agents.remove(&key);
             self.feature_code_is(project, slug, &patch);
             let still = self
                 .feature(project, slug)
@@ -411,7 +411,7 @@ impl Gerdr {
         let Some(summary) = waiting else {
             f.tick(now, "gerdr", Some(&patch));
             self.save_feature(project, slug);
-            self.feature_jobs.agents.remove(&key);
+            self.engine.jobs.agents.remove(&key);
             self.feature_cursor_to_current_of(project, slug);
             let summary = if got.fixed > 0 {
                 format!("AI review of \u{201c}{title}\u{201d}: every finding fixed")

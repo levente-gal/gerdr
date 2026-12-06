@@ -1104,7 +1104,8 @@ impl Gerdr {
             }
             Some((id, bare)) => {
                 // In its writer's own session: no socket to that one comes here.
-                if (self.features.seen.get(pane)).is_some_and(|seen| seen.session.is_some()) {
+                if (self.engine.features.seen.get(pane)).is_some_and(|seen| seen.session.is_some())
+                {
                     return None;
                 }
                 let work = self.machines.work_of(id)?;
@@ -1140,8 +1141,8 @@ impl Gerdr {
 
     /// The feature whose stage agent or check runs in `pane`.
     fn owner_of_pane(&self, pane: &str) -> Option<&Feature> {
-        let viewed = self.features.viewed.values().flatten();
-        (self.features.all.values().flatten().chain(viewed))
+        let viewed = self.engine.features.viewed.values().flatten();
+        (self.engine.features.all.values().flatten().chain(viewed))
             .find(|f| crate::feature::view::panes_of(f).contains(&pane))
     }
 
@@ -1362,7 +1363,7 @@ impl Gerdr {
     /// The runs whose agent is on its way up on another machine, by key,
     /// with that machine's id.
     fn starting_runs(&self) -> Vec<(WatchKey, String)> {
-        (self.features.all.iter())
+        (self.engine.features.all.iter())
             .flat_map(|(project, all)| all.iter().map(move |f| (project, f)))
             .flat_map(|(project, f)| {
                 (f.runs.iter())
@@ -1397,7 +1398,7 @@ impl Gerdr {
     /// still taken.
     pub(crate) fn starts_overdue_tick(&mut self) {
         let now = feature::now();
-        let overdue: Vec<(WatchKey, String)> = (self.features.all.iter())
+        let overdue: Vec<(WatchKey, String)> = (self.engine.features.all.iter())
             .flat_map(|(project, all)| all.iter().map(move |f| (project, f)))
             .flat_map(|(project, f)| {
                 (f.runs.iter())
@@ -1491,7 +1492,7 @@ impl Gerdr {
                 if let crate::machines::views::CodeHere::Failed(why) = &state {
                     tracing::warn!("the code of {project}/{slug} didn't come: {why}");
                 }
-                (self.features.code_here).insert((project.clone(), slug.clone()), state);
+                (self.engine.features.code_here).insert((project.clone(), slug.clone()), state);
                 if here {
                     self.probe_feature(&project, &slug);
                 }
@@ -1706,7 +1707,7 @@ impl Gerdr {
             format!("{} agent runs on {name}, in {cwd}", stage.label()),
         );
         self.save_feature(project, slug);
-        self.feature_jobs.agents.remove(&key);
+        self.engine.jobs.agents.remove(&key);
         match kind {
             StartKind::Sent => {
                 // What it asks shows on its card: the screen stays the user's.
@@ -1746,7 +1747,10 @@ impl Gerdr {
         self.views_tick();
         self.same_repos_tick();
         let mut pulls: HashMap<String, Vec<Pull>> = HashMap::new();
-        let listed = self.project.iter().filter_map(|p| self.features.all.get(p));
+        let listed = self
+            .project
+            .iter()
+            .filter_map(|p| self.engine.features.all.get(p));
         for feature in listed.flatten().filter(|f| f.status == Status::Open) {
             let mut machines: Vec<&str> = (feature.runs.values())
                 .filter(|run| run.ready().is_none() || self.run_at_work(run))

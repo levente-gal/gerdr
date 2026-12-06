@@ -351,7 +351,7 @@ impl Gerdr {
                     })
                 });
                 let sides = self.phone_sides(&pane);
-                let models = &self.features.listed_models;
+                let models = &self.engine.features.listed_models;
                 if read_models
                     && models.offers.is_empty()
                     && models.reading == crate::features::stages::models::Reading::Idle
@@ -359,7 +359,7 @@ impl Gerdr {
                 {
                     self.read_listed_models(cli);
                 }
-                let listed: Vec<Value> = (self.features.listed_models.offers.iter())
+                let listed: Vec<Value> = (self.engine.features.listed_models.offers.iter())
                     .filter(|_| read_models)
                     .map(|o| json!({ "id": o.id, "name": o.name }))
                     .collect();

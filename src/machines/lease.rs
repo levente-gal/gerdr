@@ -532,7 +532,7 @@ impl Gerdr {
             return;
         };
         let (name, title) = (self.machine_name(&id), feature.title.clone());
-        if self.feature_jobs.taking.contains_key(&key) {
+        if self.engine.jobs.taking.contains_key(&key) {
             return self.show_warning(format!(
                 "\u{201c}{title}\u{201d} is being taken over from {name}"
             ));
@@ -568,7 +568,7 @@ impl Gerdr {
                 None => "What was done there since it was last seen is kept aside once it is back"
                     .to_owned(),
             };
-            self.feature_jobs.take_asked.insert(key, press);
+            self.engine.jobs.take_asked.insert(key, press);
             return self.ask(
                 format!("Take over \u{201c}{title}\u{201d}?"),
                 format!("{name} can't be reached. {says}"),
@@ -578,7 +578,7 @@ impl Gerdr {
         }
         match left {
             Some(blocker) if blocker.stale => {
-                self.feature_jobs.take_asked.insert(key, press);
+                self.engine.jobs.take_asked.insert(key, press);
                 self.ask(
                     format!("Take over \u{201c}{title}\u{201d}?"),
                     format!("{}. Nothing here follows it", blocker.why),
@@ -594,7 +594,7 @@ impl Gerdr {
     /// The user said to take it over all the same.
     pub(crate) fn take_feature_anyway(&mut self, project: &str, slug: &str) {
         let key = (project.to_owned(), slug.to_owned());
-        let press = self.feature_jobs.take_asked.remove(&key).flatten();
+        let press = self.engine.jobs.take_asked.remove(&key).flatten();
         self.start_take(project, slug, press, true);
     }
 
@@ -645,9 +645,9 @@ impl Gerdr {
             root,
             before,
             forced,
-            handed: self.feature_jobs.taking_back.remove(&key),
+            handed: self.engine.jobs.taking_back.remove(&key),
         };
-        self.feature_jobs.taking.insert(
+        self.engine.jobs.taking.insert(
             key.clone(),
             Taking {
                 from: id.clone(),
@@ -687,7 +687,7 @@ impl Gerdr {
             .spawn(thread)
         {
             tracing::warn!("taking over {slug}: {err}");
-            self.feature_jobs.taking.remove(&key);
+            self.engine.jobs.taking.remove(&key);
             self.show_error(format!(
                 "\u{201c}{title}\u{201d} can't be taken over: {err}"
             ));
@@ -703,7 +703,7 @@ impl Gerdr {
                 slug,
                 what,
             } => {
-                if let Some(taking) = self.feature_jobs.taking.get_mut(&(project, slug)) {
+                if let Some(taking) = self.engine.jobs.taking.get_mut(&(project, slug)) {
                     taking.step = what;
                 }
                 self.sync_feature_page();
@@ -720,7 +720,7 @@ impl Gerdr {
 
     fn take_ended(&mut self, project: &str, slug: &str, result: Result<Box<Taken>, TakeEnd>) {
         let key = (project.to_owned(), slug.to_owned());
-        let Some(taking) = self.feature_jobs.taking.remove(&key) else {
+        let Some(taking) = self.engine.jobs.taking.remove(&key) else {
             return;
         };
         let name = self.machine_name(&taking.from);
@@ -736,7 +736,7 @@ impl Gerdr {
                     }
                     TakeEnd::Refused(why) => self.show_warning(why),
                     TakeEnd::NoAnswer => {
-                        self.feature_jobs.take_asked.insert(key, taking.press);
+                        self.engine.jobs.take_asked.insert(key, taking.press);
                         self.ask(
                             format!("Take over \u{201c}{title}\u{201d}?"),
                             format!(
@@ -764,14 +764,14 @@ impl Gerdr {
             .into_iter()
             .map(str::to_owned)
             .collect();
-        if let Some(list) = self.features.viewed.get_mut(project) {
+        if let Some(list) = self.engine.features.viewed.get_mut(project) {
             if let Some(old) = list.iter().find(|f| f.slug == slug) {
                 let names: Vec<String> = (view::panes_of(old).into_iter())
                     .filter(|pane| !still.iter().any(|p| p == pane))
                     .map(str::to_owned)
                     .collect();
                 for pane in names {
-                    self.features.seen.remove(&pane);
+                    self.engine.features.seen.remove(&pane);
                 }
             }
             list.retain(|f| f.slug != slug);
@@ -782,11 +782,17 @@ impl Gerdr {
         let lan_again = self.end_kept(project, slug, started_here);
         let kept_there = (feature.sandbox.as_ref())
             .is_some_and(|run| run.kept && run.machine.as_deref() == Some(taking.from.as_str()));
-        self.features.code_here.remove(&key);
-        self.features
+        self.engine.features.code_here.remove(&key);
+        self.engine
+            .features
             .clashes
             .remove(&(taking.from.clone(), slug.to_owned()));
-        let all = self.features.all.entry(project.to_owned()).or_default();
+        let all = self
+            .engine
+            .features
+            .all
+            .entry(project.to_owned())
+            .or_default();
         all.retain(|f| f.slug != slug);
         all.push(feature);
         all.sort_by(|a, b| a.created.cmp(&b.created).then_with(|| a.slug.cmp(&b.slug)));
@@ -940,7 +946,7 @@ impl Gerdr {
             });
         }
         let at_work = |pane: &str, what: &str| {
-            let seen = self.features.seen.get(pane)?;
+            let seen = self.engine.features.seen.get(pane)?;
             let works = seen.alive
                 && matches!(
                     seen.status,
@@ -985,7 +991,7 @@ impl Gerdr {
                 .filter_map(|c| c.pane.as_deref())
                 .find(|pane| {
                     let on = split_pane(pane).map(|(id, _)| id);
-                    let seen = self.features.seen.get(*pane);
+                    let seen = self.engine.features.seen.get(*pane);
                     on == Some(me) || seen.is_some_and(|s| s.session.is_some())
                 });
             if unwatched.is_some() {
@@ -1013,7 +1019,8 @@ impl Gerdr {
     /// Stop taking this feature over (the tasks panel).
     pub(crate) fn stop_take(&mut self, project: &str, slug: &str) {
         if let Some(taking) = self
-            .feature_jobs
+            .engine
+            .jobs
             .taking
             .get(&(project.to_owned(), slug.to_owned()))
         {
@@ -1023,7 +1030,7 @@ impl Gerdr {
 
     /// Features being taken over, for the tasks panel.
     pub fn take_tasks(&self) -> Vec<Task> {
-        (self.feature_jobs.taking.iter())
+        (self.engine.jobs.taking.iter())
             .map(|((project, slug), taking)| {
                 let name = self.machine_name(&taking.from);
                 let title = (self.feature(project, slug)).map_or(slug.as_str(), |f| &f.title);
@@ -1044,7 +1051,8 @@ impl Gerdr {
     /// What the page of a feature being taken over says of that.
     pub(crate) fn take_note(&self, f: &Feature) -> Option<(String, bool)> {
         let taking = self
-            .feature_jobs
+            .engine
+            .jobs
             .taking
             .get(&(f.project.clone(), f.slug.clone()))?;
         let name = self.machine_name(&taking.from);
@@ -1061,27 +1069,28 @@ impl Gerdr {
         let Some(project) = self.project.clone() else {
             return;
         };
-        let asked: Vec<(String, Request)> = (self.features.all.get(&project).into_iter().flatten())
-            .filter(|f| f.status == Status::Open)
-            .filter_map(|f| {
-                let file = store::dir(None, &project, &f.slug).join(lease::REQUEST);
-                let age = std::fs::metadata(&file)
-                    .ok()?
-                    .modified()
-                    .ok()?
-                    .elapsed()
-                    .ok();
-                let raw = std::fs::read(&file).ok()?;
-                // Nobody waits for that one any more.
-                if age.is_some_and(|age| age > lease::REQUEST_STANDS) {
-                    if let Err(err) = std::fs::remove_file(&file) {
-                        tracing::warn!("removing {}: {err}", file.display());
+        let asked: Vec<(String, Request)> =
+            (self.engine.features.all.get(&project).into_iter().flatten())
+                .filter(|f| f.status == Status::Open)
+                .filter_map(|f| {
+                    let file = store::dir(None, &project, &f.slug).join(lease::REQUEST);
+                    let age = std::fs::metadata(&file)
+                        .ok()?
+                        .modified()
+                        .ok()?
+                        .elapsed()
+                        .ok();
+                    let raw = std::fs::read(&file).ok()?;
+                    // Nobody waits for that one any more.
+                    if age.is_some_and(|age| age > lease::REQUEST_STANDS) {
+                        if let Err(err) = std::fs::remove_file(&file) {
+                            tracing::warn!("removing {}: {err}", file.display());
+                        }
+                        return None;
                     }
-                    return None;
-                }
-                Some((f.slug.clone(), serde_json::from_slice(&raw).ok()?))
-            })
-            .collect();
+                    Some((f.slug.clone(), serde_json::from_slice(&raw).ok()?))
+                })
+                .collect();
         for (slug, request) in asked {
             self.answer_request(&project, &slug, &request);
         }
@@ -1103,7 +1112,7 @@ impl Gerdr {
                 tracing::warn!("removing {}: {err}", file.display());
             }
         };
-        let slugs: Vec<String> = (self.features.all.get(project).into_iter().flatten())
+        let slugs: Vec<String> = (self.engine.features.all.get(project).into_iter().flatten())
             .filter(|f| f.status == Status::Open)
             .map(|f| f.slug.clone())
             .collect();
@@ -1138,20 +1147,21 @@ impl Gerdr {
     /// Features of the project that left while it wasn't shown here: their records
     /// went with no gerdr to ask, and what's held of them here is out of date.
     fn notice_moved(&mut self, project: &str) {
-        let moved: Vec<(Feature, String)> = (self.features.all.get(project).into_iter().flatten())
-            .filter(|f| {
-                let key = (project.to_owned(), f.slug.clone());
-                !self.feature_jobs.handing.contains_key(&key)
-            })
-            .filter_map(|f| {
-                let dir = store::project_dir(None, project).join(&f.slug);
-                if dir.join(store::FILE).exists() {
-                    return None;
-                }
-                let to = std::fs::read_to_string(dir.join(lease::HANDED_TO)).ok()?;
-                Some((f.clone(), to.trim().to_owned()))
-            })
-            .collect();
+        let moved: Vec<(Feature, String)> =
+            (self.engine.features.all.get(project).into_iter().flatten())
+                .filter(|f| {
+                    let key = (project.to_owned(), f.slug.clone());
+                    !self.engine.jobs.handing.contains_key(&key)
+                })
+                .filter_map(|f| {
+                    let dir = store::project_dir(None, project).join(&f.slug);
+                    if dir.join(store::FILE).exists() {
+                        return None;
+                    }
+                    let to = std::fs::read_to_string(dir.join(lease::HANDED_TO)).ok()?;
+                    Some((f.clone(), to.trim().to_owned()))
+                })
+                .collect();
         for (feature, to) in moved {
             self.leave_feature(project, &feature.slug, &to, &feature, true);
             self.say_moved(project, &feature.slug, &feature.title, &to, true);
@@ -1224,7 +1234,7 @@ impl Gerdr {
             refused: None,
         });
         let name = self.machine_name(&request.machine);
-        self.feature_jobs.handing.insert(
+        self.engine.jobs.handing.insert(
             (project.to_owned(), slug.to_owned()),
             Handing {
                 title: feature.title.clone(),
@@ -1290,7 +1300,7 @@ impl Gerdr {
         feature: &Feature,
         keep_sandbox: bool,
     ) {
-        if let Some(all) = self.features.all.get_mut(project) {
+        if let Some(all) = self.engine.features.all.get_mut(project) {
             all.retain(|f| f.slug != slug);
         }
         // With that machine connected it shows from there in a moment. Until then
@@ -1300,7 +1310,12 @@ impl Gerdr {
         if self.work_of(to).is_some() || self.machine_saved(to) {
             let mut shown = feature.clone();
             shown.writer = Some(to.to_owned());
-            let list = self.features.viewed.entry(project.to_owned()).or_default();
+            let list = self
+                .engine
+                .features
+                .viewed
+                .entry(project.to_owned())
+                .or_default();
             list.retain(|f| f.slug != slug);
             list.push(shown);
             list.sort_by(|a, b| a.created.cmp(&b.created).then_with(|| a.slug.cmp(&b.slug)));
@@ -1308,8 +1323,8 @@ impl Gerdr {
         let key = (project.to_owned(), slug.to_owned());
         // Its checks go on where they are, and another waits for them now. What
         // this one's thread still finds no longer finds a feature to change.
-        self.feature_jobs.build.verifying.remove(&key);
-        self.feature_jobs.build.stops.remove(&key);
+        self.engine.jobs.build.verifying.remove(&key);
+        self.engine.jobs.build.stops.remove(&key);
         self.unbusy(project, slug, Job::Verify);
         // Its stopped sandbox's data stays with nobody's record if it isn't taken
         // away now, and one still running stops with it, unless it goes on.
@@ -1355,7 +1370,8 @@ impl Gerdr {
     ) {
         let name = self.machine_name(to);
         let kept = match self
-            .feature_jobs
+            .engine
+            .jobs
             .kept
             .contains_key(&(project.to_owned(), slug.to_owned()))
         {
@@ -1425,7 +1441,12 @@ impl Gerdr {
             let title = feature.title.clone();
             if self.machine_saved(&to) {
                 feature.writer = Some(to.clone());
-                let list = self.features.viewed.entry(project.to_owned()).or_default();
+                let list = self
+                    .engine
+                    .features
+                    .viewed
+                    .entry(project.to_owned())
+                    .or_default();
                 list.push(feature);
                 list.sort_by(|a, b| a.created.cmp(&b.created).then_with(|| a.slug.cmp(&b.slug)));
                 changed = true;
@@ -1494,7 +1515,7 @@ impl Gerdr {
 
     /// Put back what was handed over and not taken in time, or was given back.
     fn restore_handed(&mut self) {
-        let keys: Vec<(String, String)> = self.feature_jobs.handing.keys().cloned().collect();
+        let keys: Vec<(String, String)> = self.engine.jobs.handing.keys().cloned().collect();
         for key in keys {
             let (project, slug) = (&key.0, &key.1);
             let dir = store::project_dir(None, project).join(slug);
@@ -1508,7 +1529,7 @@ impl Gerdr {
                 // Claimed, it comes back only if the new writer gives it back.
                 if !dir.join(lease::TAKEN).exists() {
                     // The new writer has it all.
-                    self.feature_jobs.handing.remove(&key);
+                    self.engine.jobs.handing.remove(&key);
                 }
                 continue;
             };
@@ -1521,7 +1542,7 @@ impl Gerdr {
                     Err(err) if err.kind() == std::io::ErrorKind::NotFound => continue,
                     Err(err) => {
                         tracing::warn!("putting {slug} back: {err}");
-                        self.feature_jobs.handing.remove(&key);
+                        self.engine.jobs.handing.remove(&key);
                         continue;
                     }
                     Ok(()) => {}
@@ -1533,7 +1554,7 @@ impl Gerdr {
 
     /// The record of a feature handed over is back: it never moved.
     fn record_back(&mut self, project: &str, slug: &str, key: &(String, String)) {
-        let Some(handing) = self.feature_jobs.handing.remove(key) else {
+        let Some(handing) = self.engine.jobs.handing.remove(key) else {
             return;
         };
         let read = store::read_at(&store::project_dir(None, project).join(slug));
@@ -1548,10 +1569,15 @@ impl Gerdr {
             .map(|run| run.started);
         let lan_again = self.end_kept(project, slug, started_here);
         // Shown from there meanwhile: it isn't written there.
-        if let Some(list) = self.features.viewed.get_mut(project) {
+        if let Some(list) = self.engine.features.viewed.get_mut(project) {
             list.retain(|f| f.slug != slug);
         }
-        let all = self.features.all.entry(project.to_owned()).or_default();
+        let all = self
+            .engine
+            .features
+            .all
+            .entry(project.to_owned())
+            .or_default();
         all.retain(|f| f.slug != slug);
         all.push(feature);
         all.sort_by(|a, b| a.created.cmp(&b.created).then_with(|| a.slug.cmp(&b.slug)));
@@ -1575,7 +1601,7 @@ impl Gerdr {
     /// history and review rounds (`lease::SIDES`), with it: the winner's,
     /// coming here later, is never mixed with this one's.
     pub(crate) fn lost_feature(&mut self, project: &str, slug: &str, to: &str) {
-        let Some(feature) = (self.features.all.get(project).into_iter().flatten())
+        let Some(feature) = (self.engine.features.all.get(project).into_iter().flatten())
             .find(|f| f.slug == slug)
             .cloned()
         else {
@@ -1607,7 +1633,8 @@ impl Gerdr {
                 aside.display()
             ),
         );
-        self.feature_jobs
+        self.engine
+            .jobs
             .handing
             .remove(&(project.to_owned(), slug.to_owned()));
         // What won may not know of its sandbox: it stops here, as ever.
@@ -1642,7 +1669,7 @@ impl Gerdr {
         let key = (project.clone(), slug.clone());
         // Only the writer opens one to the network: what reached it goes, and
         // comes back with the feature (`end_kept`).
-        kept.lan = self.feature_jobs.build.sandbox_lan.remove(&key).is_some();
+        kept.lan = self.engine.jobs.build.sandbox_lan.remove(&key).is_some();
         let dir = own_sandbox_dir(&project, &slug);
         if let Err(err) = lease::write_kept(&dir, &kept) {
             tracing::warn!("{project}/{slug}: noting that its sandbox goes on here: {err}");
@@ -1660,7 +1687,7 @@ impl Gerdr {
             ));
         }
         // Told of from now on, noted or not.
-        self.feature_jobs.kept.insert(key, kept);
+        self.engine.jobs.kept.insert(key, kept);
     }
 
     /// Feature `slug`'s sandbox no longer runs here for another writer: its
@@ -1670,7 +1697,8 @@ impl Gerdr {
     /// once the feature is here.
     fn end_kept(&mut self, project: &str, slug: &str, started_here: Option<u64>) -> bool {
         let Some(kept) = self
-            .feature_jobs
+            .engine
+            .jobs
             .kept
             .remove(&(project.to_owned(), slug.to_owned()))
         else {
@@ -1689,7 +1717,7 @@ impl Gerdr {
     /// Close the tabs of the sandboxes kept here once they are gone: stopped,
     /// or started again, by the gerdr that writes their features.
     fn kept_tick(&mut self) {
-        let gone: Vec<(String, String)> = (self.feature_jobs.kept.iter())
+        let gone: Vec<(String, String)> = (self.engine.jobs.kept.iter())
             .filter(|(_, kept)| !kept.holder.as_ref().is_some_and(|h| h.alive()))
             .map(|(key, _)| key.clone())
             .collect();
@@ -1703,7 +1731,7 @@ impl Gerdr {
     /// machine's: tell it to go, now and again, for it may not have heard.
     pub(crate) fn claim_feature(&mut self, id: &str, project: &str, slug: &str) {
         let key = (id.to_owned(), project.to_owned(), slug.to_owned());
-        let due = (self.feature_jobs.claims.get(&key)).is_none_or(|at| at.elapsed() >= CLAIM_EVERY);
+        let due = (self.engine.jobs.claims.get(&key)).is_none_or(|at| at.elapsed() >= CLAIM_EVERY);
         if !due {
             return;
         }
@@ -1723,7 +1751,7 @@ impl Gerdr {
         let dir = format!("{data}/gerdr/features/{project}/{slug}");
         let lock_data = format!("{data}/gerdr");
         let project = project.to_owned();
-        self.feature_jobs.claims.insert(key, Instant::now());
+        self.engine.jobs.claims.insert(key, Instant::now());
         let spawned = std::thread::Builder::new()
             .name("claim a feature".into())
             .spawn(move || {

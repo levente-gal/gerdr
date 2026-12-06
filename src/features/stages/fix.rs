@@ -55,7 +55,7 @@ impl Gerdr {
     /// round: a fresh one when it had other work.
     fn fix_watch(&mut self, project: &str, slug: &str, work: Work) -> &mut Watch {
         let now = Instant::now();
-        let watch = (self.feature_jobs.agents)
+        let watch = (self.engine.jobs.agents)
             .entry(build_key(project, slug))
             .or_insert_with(|| Watch::for_work(work, now));
         if watch.agent.work() != work {
@@ -68,15 +68,15 @@ impl Gerdr {
     /// round, or the round is over: its watch starts again.
     pub(crate) fn forget_fix_watch(&mut self, project: &str, slug: &str) {
         let key = build_key(project, slug);
-        if (self.feature_jobs.agents.get(&key)).is_some_and(|w| w.agent.work() != Work::Stage) {
-            self.feature_jobs.agents.remove(&key);
+        if (self.engine.jobs.agents.get(&key)).is_some_and(|w| w.agent.work() != Work::Stage) {
+            self.engine.jobs.agents.remove(&key);
         }
     }
 
     /// Whether feature `slug`'s Build agent makes a round's fixes and its
     /// code wasn't read since it rested: Verify's checks wait for it.
     pub(crate) fn fixing(&self, project: &str, slug: &str) -> bool {
-        (self.feature_jobs.agents.get(&build_key(project, slug)))
+        (self.engine.jobs.agents.get(&build_key(project, slug)))
             .is_some_and(|w| w.agent.work() == Work::Fixes && !w.probed)
     }
 
@@ -104,7 +104,7 @@ impl Gerdr {
     /// the open Build agent's context says the other pick may be better
     /// (`fix_round::agent_hint`), ask which one takes it. Whether it asked.
     pub(crate) fn ask_fix_agent(&mut self, feature: &Feature, again: FixStart) -> bool {
-        if self.feature_jobs.build.fix_agent_picked {
+        if self.engine.jobs.build.fix_agent_picked {
             return false;
         }
         let context = (self.last_probe(&feature.project, &feature.slug))
@@ -159,9 +159,9 @@ impl Gerdr {
         again: FixStart,
     ) {
         self.set_fresh_fixes(project, slug, fresh);
-        self.feature_jobs.build.fix_agent_picked = true;
+        self.engine.jobs.build.fix_agent_picked = true;
         self.start_fixes(project, slug, again);
-        self.feature_jobs.build.fix_agent_picked = false;
+        self.engine.jobs.build.fix_agent_picked = false;
     }
 
     /// Why feature's fix work can't go to its Build agent now. None: it can.
@@ -453,7 +453,7 @@ impl Gerdr {
     /// Look at the open fix rounds of `project`. Called after each read of
     /// herdr's agents.
     pub(crate) fn fix_rounds_tick(&mut self, project: &str) {
-        let Some(all) = self.features.all.get(project) else {
+        let Some(all) = self.engine.features.all.get(project) else {
             return;
         };
         let open: Vec<Feature> = (all.iter())
@@ -490,7 +490,7 @@ impl Gerdr {
         // Its pane gone for good, the run forgets it, so Build's card and its
         // buttons see it gone too: the stage watch leaves it to the round.
         let key = build_key(project, slug);
-        let gone = (self.feature_jobs.agents.get(&key))
+        let gone = (self.engine.jobs.agents.get(&key))
             .is_some_and(|w| w.agent.work() != Work::Stage && w.agent.gone(now));
         if gone && run.is_some_and(|r| r.live()) {
             self.forget_pane(project, slug, Stage::Build);

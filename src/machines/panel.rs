@@ -1345,8 +1345,15 @@ impl Gerdr {
     /// gone features left there: rows, and what their buttons press.
     fn machine_runs(&self, ids: &[String]) -> Vec<(MachineRunView, Vec<Press>)> {
         let on = |machine: Option<&String>| machine.is_some_and(|m| ids.contains(m));
-        let viewed = self.features.viewed.values().flatten();
-        let features: Vec<&Feature> = self.features.all.values().flatten().chain(viewed).collect();
+        let viewed = self.engine.features.viewed.values().flatten();
+        let features: Vec<&Feature> = self
+            .engine
+            .features
+            .all
+            .values()
+            .flatten()
+            .chain(viewed)
+            .collect();
         let mut runs = Vec::new();
         for f in &features {
             for (stage, run) in &f.runs {
@@ -1631,7 +1638,7 @@ impl Gerdr {
                 ..Content::default()
             };
         };
-        let features = (self.features.all.get(&project.id)).map_or(&[][..], Vec::as_slice);
+        let features = (self.engine.features.all.get(&project.id)).map_or(&[][..], Vec::as_slice);
         let up = |name: &str| {
             (self.machines.links.get(name)).is_some_and(|l| matches!(l.state, LinkState::Up(_)))
         };

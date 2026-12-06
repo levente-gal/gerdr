@@ -419,9 +419,10 @@ fn serve(path: &Path) -> std::io::Result<()> {
         .map_or(0, |d| d.as_nanos() as u64)
         ^ u64::from(std::process::id());
     tracing::info!("flow: daemon {boot} on {}", path.display());
-    let state = State::new(None, boot);
-    let engine = engine::Engine::new(state, Box::new(engine::Sessions::default()));
-    let state = Arc::new(Mutex::new(engine));
+    let state = Arc::new(Mutex::new(Daemon {
+        state: State::new(None, boot),
+        engine: engine::Engine::new(Box::new(engine::Sessions::default())),
+    }));
     let polled = state.clone();
     std::thread::Builder::new()
         .name("flow poll".into())
@@ -429,7 +430,11 @@ fn serve(path: &Path) -> std::io::Result<()> {
             loop {
                 std::thread::sleep(engine::POLL);
                 match polled.lock() {
-                    Ok(mut engine) => engine.poll(),
+                    Ok(mut daemon) => {
+                        let Daemon { state, engine } = &mut *daemon;
+                        let features = state.held.values().flat_map(|p| p.values());
+                        engine.poll(features.map(|(h, _)| &h.feature));
+                    }
                     Err(_) => break,
                 }
             }
@@ -449,7 +454,13 @@ fn serve(path: &Path) -> std::io::Result<()> {
 }
 
 /// Answer connection `id`'s requests until it ends.
-fn connection(id: u64, stream: UnixStream, state: &Mutex<engine::Engine>, path: &Path) {
+/// What the daemon runs: the records, and the flow.
+struct Daemon {
+    state: State,
+    engine: engine::Engine,
+}
+
+fn connection(id: u64, stream: UnixStream, state: &Mutex<Daemon>, path: &Path) {
     let Ok(read) = stream.try_clone() else {
         return;
     };
@@ -467,9 +478,8 @@ fn connection(id: u64, stream: UnixStream, state: &Mutex<engine::Engine>, path: 
                 std::process::exit(0);
             }
             Ok(request) => {
-                let Ok(mut engine) = state.lock() else { break };
-                let engine = &mut *engine;
-                let state = &mut engine.state;
+                let Ok(mut daemon) = state.lock() else { break };
+                let Daemon { state, engine } = &mut *daemon;
                 match request {
                     Request::Hello { protocol, display } => {
                         if protocol != PROTOCOL {
@@ -480,7 +490,7 @@ fn connection(id: u64, stream: UnixStream, state: &Mutex<engine::Engine>, path: 
                         }
                         Reply::Hello {
                             protocol: PROTOCOL,
-                            boot: engine.state.boot,
+                            boot: state.boot,
                             build: build(),
                         }
                     }
@@ -494,7 +504,9 @@ fn connection(id: u64, stream: UnixStream, state: &Mutex<engine::Engine>, path: 
                     },
                     Request::Subscribe { projects } => state.subscribe(id, &out, projects),
                     Request::Put { feature, base } => state.put(*feature, base),
-                    Request::Command { project, slug, act } => engine.command(&project, &slug, act),
+                    Request::Command { project, slug, act } => {
+                        engine.command(state, &project, &slug, act)
+                    }
                     Request::Quit => unreachable!(),
                 }
             }
@@ -503,8 +515,8 @@ fn connection(id: u64, stream: UnixStream, state: &Mutex<engine::Engine>, path: 
             break;
         }
     }
-    if let Ok(mut engine) = state.lock() {
-        engine.state.subscribers.retain(|s| s.id != id);
+    if let Ok(mut daemon) = state.lock() {
+        daemon.state.subscribers.retain(|s| s.id != id);
     }
 }
 

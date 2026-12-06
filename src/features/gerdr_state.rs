@@ -21,11 +21,11 @@ impl Gerdr {
             return;
         }
         let mut all = BTreeMap::new();
-        self.feature_jobs.kept.clear();
+        self.engine.jobs.kept.clear();
         for (id, name) in ids {
             crate::machines::lease::restore_left_records(&id);
             for kept in crate::machines::lease::load_kept(&id) {
-                (self.feature_jobs.kept).insert((kept.project.clone(), kept.slug.clone()), kept);
+                (self.engine.jobs.kept).insert((kept.project.clone(), kept.slug.clone()), kept);
             }
             match self.flow_load(&id) {
                 Ok(features) => {
@@ -34,13 +34,13 @@ impl Gerdr {
                 Err(why) => {
                     tracing::warn!("reading the features of {id}: {why}");
                     self.show_error(format!("Couldn't read the features of {name}: {why}"));
-                    if let Some(kept) = self.features.all.remove(&id) {
+                    if let Some(kept) = self.engine.features.all.remove(&id) {
                         all.insert(id, kept);
                     }
                 }
             }
         }
-        self.features.all = all;
+        self.engine.features.all = all;
         self.flow_subscribe();
         // Abandoned before this check was made, or on another machine.
         self.free_abandoned_retros();
@@ -54,7 +54,7 @@ impl Gerdr {
         // What the records hold already happened: the AI work tells only
         // what changes from here.
         self.ai_work.seen.clear();
-        let keys: Vec<(String, String)> = (self.features.all.iter())
+        let keys: Vec<(String, String)> = (self.engine.features.all.iter())
             .flat_map(|(id, fs)| fs.iter().map(move |f| (id.clone(), f.slug.clone())))
             .collect();
         for (project, slug) in keys {
@@ -63,19 +63,19 @@ impl Gerdr {
         // Chats at work before gerdr started, or before the projects were
         // read again, are kept again while they last.
         if self.ai_work.is_on() {
-            let chats = self.features.ai_work_chats();
+            let chats = self.engine.features.ai_work_chats();
             self.ai_work.send(ai_work::thread::Job::Watch { chats });
         }
         self.seen_folders_changed();
-        let all = &self.features.all;
-        let viewed = &self.features.viewed;
+        let all = &self.engine.features.all;
+        let viewed = &self.engine.features.viewed;
         let kept = |(project, slug): &(String, String)| {
             [all, viewed].into_iter().any(|map| {
                 map.get(project)
                     .is_some_and(|fs| fs.iter().any(|f| f.slug == *slug))
             })
         };
-        self.features.probes.retain(|key, _| kept(key));
+        self.engine.features.probes.retain(|key, _| kept(key));
         self.ui.overlays.feature_tab.keep_asked_of(kept);
         self.watch_features();
         // The workspaces on features get their tab, those on features gone
@@ -85,11 +85,11 @@ impl Gerdr {
     }
 
     pub fn feature(&self, project: &str, slug: &str) -> Option<&Feature> {
-        self.features.feature(project, slug)
+        self.engine.features.feature(project, slug)
     }
 
     pub(crate) fn feature_mut(&mut self, project: &str, slug: &str) -> Option<&mut Feature> {
-        self.features.feature_mut(project, slug)
+        self.engine.features.feature_mut(project, slug)
     }
 
     /// Save feature `slug` of `project` as it is now; a failure says so.
@@ -156,8 +156,8 @@ impl Gerdr {
         if !self.ai_work.is_on() {
             return;
         }
-        let feature =
-            (self.features.all.get(project)).and_then(|fs| fs.iter().find(|f| f.slug == slug));
+        let feature = (self.engine.features.all.get(project))
+            .and_then(|fs| fs.iter().find(|f| f.slug == slug));
         if let Some(feature) = feature {
             let digest = ai_work::observe::digest(feature);
             (self.ai_work.seen).insert((project.to_owned(), slug.to_owned()), digest);
@@ -171,8 +171,8 @@ impl Gerdr {
             return;
         }
         let key = (project.to_owned(), slug.to_owned());
-        let feature =
-            (self.features.all.get(project)).and_then(|fs| fs.iter().find(|f| f.slug == slug));
+        let feature = (self.engine.features.all.get(project))
+            .and_then(|fs| fs.iter().find(|f| f.slug == slug));
         let Some(feature) = feature else {
             return;
         };
@@ -285,7 +285,7 @@ impl Gerdr {
                         .and_then(|record| append(Event::Snapshot { record }, None)),
                 ),
                 Follow::Watch => self.ai_work.send(Job::Watch {
-                    chats: self.features.ai_work_chats(),
+                    chats: self.engine.features.ai_work_chats(),
                 }),
             }
         }
@@ -314,7 +314,7 @@ impl Gerdr {
 
     /// The slugs of the features the panel lists for `project`.
     pub(super) fn listed_slugs(&self, project: &str) -> Vec<String> {
-        let own = self.features.all.get(project).map(|all| listed(all));
+        let own = self.engine.features.all.get(project).map(|all| listed(all));
         let viewed = listed(self.viewed_of(project));
         (own.unwrap_or_default().into_iter().chain(viewed))
             .map(|f| f.slug.clone())
@@ -323,7 +323,7 @@ impl Gerdr {
 
     /// Where the threads send what they came to; set up the first time.
     pub(crate) fn feature_sender(&mut self) -> Option<channel::Sender<Done>> {
-        if self.feature_jobs.done.is_none() {
+        if self.engine.jobs.done.is_none() {
             let (tx, rx) = channel::channel::<Done>();
             let inserted = self
                 .loop_handle
@@ -332,7 +332,7 @@ impl Gerdr {
                     channel::Event::Closed => {}
                 });
             match inserted {
-                Ok(_) => self.feature_jobs.done = Some(tx),
+                Ok(_) => self.engine.jobs.done = Some(tx),
                 Err(err) => {
                     tracing::warn!("working on features: {err}");
                     self.show_error(format!("Couldn't start the work on features: {err}"));
@@ -340,7 +340,7 @@ impl Gerdr {
                 }
             }
         }
-        self.feature_jobs.done.clone()
+        self.engine.jobs.done.clone()
     }
 
     /// Run `work` off the thread, its result sent back as a `Done`; `busy`
@@ -355,13 +355,14 @@ impl Gerdr {
         };
         if let Some(b) = &busy {
             let key = (b.project.clone(), b.slug.clone(), b.job);
-            self.feature_jobs
+            self.engine
+                .jobs
                 .since
                 .entry(key)
                 .or_insert_with(Instant::now);
         }
         let waits = (busy.as_ref()).map(|b| (b.project.clone(), b.slug.clone(), b.job));
-        self.feature_jobs.busy.extend(busy);
+        self.engine.jobs.busy.extend(busy);
         std::thread::spawn(move || {
             // A feature being made says each repository whose worktree it
             // begins, for its Starting page.
@@ -526,7 +527,7 @@ impl Gerdr {
                     Ok(root) => Finding::Found(root),
                     Err(why) => Finding::Failed(why),
                 };
-                let feature = (self.features.all.get(&project))
+                let feature = (self.engine.features.all.get(&project))
                     .and_then(|list| list.iter().find(|f| f.slug == slug));
                 if let Some(panel) = self.ui.overlays.feature_tab.panel_of_mut(&project, &slug)
                     && let Some(feature) = feature
@@ -721,10 +722,10 @@ impl Gerdr {
                 repo,
                 result,
             } => {
-                self.feature_jobs.busy.retain(|b| {
+                self.engine.jobs.busy.retain(|b| {
                     !(b.project == project && b.slug == slug && b.repo.as_ref() == Some(&repo))
                 });
-                self.feature_jobs.forget_ended();
+                self.engine.jobs.forget_ended();
                 self.feature_touched(&project, &slug, &repo, result);
             }
             Done::Losses {
@@ -779,9 +780,9 @@ impl Gerdr {
                 slug,
                 probe,
             } => self.feature_probed(&project, &slug, *probe),
-            Done::Tail { pane, lines } => self.feature_jobs.feature_tail_read(&pane, lines),
+            Done::Tail { pane, lines } => self.engine.jobs.feature_tail_read(&pane, lines),
             Done::CheckTail { pane, lines } => {
-                if let Some(tail) = self.feature_jobs.check_tails.get_mut(&pane) {
+                if let Some(tail) = self.engine.jobs.check_tails.get_mut(&pane) {
                     tail.read(&pane, lines);
                 }
             }
@@ -923,7 +924,7 @@ impl Gerdr {
                 if job == Job::Create {
                     self.starting_waits(&project, &slug, what.clone());
                 }
-                self.feature_jobs.waits(project, slug, job, what)
+                self.engine.jobs.waits(project, slug, job, what)
             }
             Done::Progress {
                 project,
@@ -938,7 +939,8 @@ impl Gerdr {
                 what,
             } => {
                 if let Some(busy) = self
-                    .feature_jobs
+                    .engine
+                    .jobs
                     .busy
                     .iter_mut()
                     .find(|b| b.project == project && b.slug == slug && b.job == job)
@@ -1034,7 +1036,7 @@ impl Gerdr {
     }
 
     pub(crate) fn unbusy(&mut self, project: &str, slug: &str, job: Job) {
-        self.feature_jobs.unbusy(project, slug, job);
+        self.engine.jobs.unbusy(project, slug, job);
         // Ship merges, squashes and pushes bases in the project's own
         // checkouts, which no agent works in: their marks wait otherwise.
         if job == Job::Ship {
@@ -1043,19 +1045,19 @@ impl Gerdr {
     }
 
     pub(crate) fn feature_busy(&self, project: &str, slug: &str) -> bool {
-        self.feature_jobs.feature_busy(project, slug)
+        self.engine.jobs.feature_busy(project, slug)
     }
 
     pub(crate) fn busy_with(&self, project: &str, slug: &str, job: Job) -> Option<&Busy> {
-        self.feature_jobs.busy_with(project, slug, job)
+        self.engine.jobs.busy_with(project, slug, job)
     }
 
     pub(crate) fn feature_reading(&self, project: &str, slug: &str) -> Option<&Reading> {
-        self.features.feature_reading(project, slug)
+        self.engine.features.feature_reading(project, slug)
     }
 
     pub(crate) fn feature_docs(&self, project: &str, slug: &str) -> Option<&feature::page::Docs> {
-        self.features.feature_docs(project, slug)
+        self.engine.features.feature_docs(project, slug)
     }
 
     /// The checks `feature`'s Verify page lists (see `verify::plan_cards`).
@@ -1072,7 +1074,7 @@ impl Gerdr {
         let criteria = self.criteria(&feature.project, &feature.slug).len();
         let manual = self.manual_counts(feature).unwrap_or_default();
         let key = (feature.project.clone(), feature.slug.clone());
-        let last = (self.features.probes.get(&key)).and_then(|p| p.last.as_ref());
+        let last = (self.engine.features.probes.get(&key)).and_then(|p| p.last.as_ref());
         let docs = last.map(|p| &p.docs);
         let written = Stage::ALL.map(|stage| docs.is_some_and(|d| d.written.contains(&stage)));
         let away = Stage::ALL.map(|stage| {
@@ -1092,7 +1094,7 @@ impl Gerdr {
             written,
             away,
             fixing: self.build_agent_fixing(feature),
-            sandbox_busy: (self.feature_jobs.build.sandbox_stops)
+            sandbox_busy: (self.engine.jobs.build.sandbox_stops)
                 .contains_key(&(feature.project.clone(), feature.slug.clone()))
                 || (feature.writer.is_some()
                     && (feature.sandbox.as_ref()).is_some_and(|run| {
@@ -1113,7 +1115,7 @@ impl Gerdr {
             setting_up: self.setting_up(&feature.project, &feature.slug),
             feature_busy: self.feature_busy(&feature.project, &feature.slug),
             comments,
-            lan_open: (self.feature_jobs.build.sandbox_lan)
+            lan_open: (self.engine.jobs.build.sandbox_lan)
                 .contains_key(&(feature.project.clone(), feature.slug.clone())),
             on_head: on_head(feature, last.map(|p| &p.reading)),
             decisions: docs.map_or(0, |d| d.decisions),

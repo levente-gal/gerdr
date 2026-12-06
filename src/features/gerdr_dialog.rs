@@ -191,8 +191,9 @@ impl Gerdr {
     /// out before, it gets a new branch.
     pub(super) fn add_repo_to_feature(&mut self, project: &str, slug: &str, key: &str) {
         if self
+            .engine
             .features
-            .repos_locked(&mut ui!(self), &self.feature_jobs, project, slug)
+            .repos_locked(&mut ui!(self), &self.engine.jobs, project, slug)
         {
             return;
         }
@@ -218,8 +219,9 @@ impl Gerdr {
     /// which the toast says.
     pub(super) fn add_context_repo(&mut self, project: &str, slug: &str, key: &str) {
         if self
+            .engine
             .features
-            .repos_locked(&mut ui!(self), &self.feature_jobs, project, slug)
+            .repos_locked(&mut ui!(self), &self.engine.jobs, project, slug)
         {
             return;
         }
@@ -242,7 +244,7 @@ impl Gerdr {
         self.ui
             .overlays
             .feature_tab
-            .select_repo(&self.features, project, slug, key);
+            .select_repo(&self.engine.features, project, slug, key);
         self.show_success(context_text(&self.repo_name(project, slug, key)));
     }
 
@@ -250,8 +252,9 @@ impl Gerdr {
     /// is lost, and the toast can undo it (checklist C4).
     pub(super) fn drop_context_repo(&mut self, project: &str, slug: &str, key: &str) {
         if self
+            .engine
             .features
-            .repos_locked(&mut ui!(self), &self.feature_jobs, project, slug)
+            .repos_locked(&mut ui!(self), &self.engine.jobs, project, slug)
         {
             return;
         }
@@ -267,7 +270,7 @@ impl Gerdr {
         self.ui
             .overlays
             .feature_tab
-            .select_repo(&self.features, project, slug, key);
+            .select_repo(&self.engine.features, project, slug, key);
         let undo = MenuAction::RestoreContextRepo {
             project: project.to_owned(),
             slug: slug.to_owned(),
@@ -298,7 +301,7 @@ impl Gerdr {
         self.ui
             .overlays
             .feature_tab
-            .select_repo(&self.features, project, slug, &key);
+            .select_repo(&self.engine.features, project, slug, &key);
     }
 
     /// List the store's other projects in the dialog's picker, once, and
@@ -502,7 +505,7 @@ impl Gerdr {
     /// The slug a new feature of `project` titled `title` gets: one no
     /// feature has, here or one another machine has shown here.
     pub(crate) fn new_feature_slug(&self, project: &str, title: &str) -> String {
-        let all = (self.features.all.get(project)).map_or(&[][..], Vec::as_slice);
+        let all = (self.engine.features.all.get(project)).map_or(&[][..], Vec::as_slice);
         let shown: Vec<Feature> = (all.iter().chain(self.viewed_of(project)))
             .cloned()
             .collect();
@@ -527,7 +530,7 @@ impl Gerdr {
             }
         };
         // A slug used before: this folder has no link yet.
-        self.features.docs_linked.remove(&created.dir);
+        self.engine.features.docs_linked.remove(&created.dir);
         let mut ignores = created.ignores.clone();
         ignores.extend(linked.iter().flat_map(|(_, c)| c.ignores.iter().cloned()));
         let text = created_text(&title, &root.path, &ignores);
@@ -607,7 +610,8 @@ impl Gerdr {
             checks_due: false,
             back_from: None,
         };
-        self.features
+        self.engine
+            .features
             .all
             .entry(project.clone())
             .or_default()
@@ -710,7 +714,7 @@ impl Gerdr {
             self.ui
                 .overlays
                 .feature_tab
-                .select_repo(&self.features, project, slug, key);
+                .select_repo(&self.engine.features, project, slug, key);
         }
         self.show_success(linked_text(&title, names, &root, &ignores));
         self.probe_feature(project, slug);

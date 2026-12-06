@@ -215,7 +215,7 @@ impl Gerdr {
         if let Some(next) = next {
             feature.forget_run(next);
             let key = (project.to_owned(), slug.to_owned(), next);
-            self.feature_jobs.agents.remove(&key);
+            self.engine.jobs.agents.remove(&key);
         }
         artifacts::forget_approved(&store::dir(None, project, slug), stage);
         self.save_feature(project, slug);
@@ -301,7 +301,8 @@ impl Gerdr {
         };
         feature.start_over(stage, now);
         let (project_id, slug_id) = (project.to_owned(), slug.to_owned());
-        self.feature_jobs
+        self.engine
+            .jobs
             .agents
             .remove(&(project_id.clone(), slug_id.clone(), stage));
         if stage == Stage::CodeReview {

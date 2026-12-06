@@ -180,7 +180,7 @@ impl Gerdr {
     /// feature leaves the retro open.
     pub(crate) fn free_abandoned_retros(&mut self) {
         let now = feature::now();
-        for (project, slug, into) in abandoned_retros(&self.features.all) {
+        for (project, slug, into) in abandoned_retros(&self.engine.features.all) {
             if let Some(f) = self.feature_mut(&project, &slug) {
                 f.retro_into = None;
                 f.log(
@@ -285,13 +285,13 @@ impl Gerdr {
             return RetroAgent::None;
         };
         let key = (feature.project.clone(), feature.slug.clone(), own.n);
-        (self.feature_jobs.retros.get(&key)).map_or(RetroAgent::Writing, |w| w.stands)
+        (self.engine.jobs.retros.get(&key)).map_or(RetroAgent::Writing, |w| w.stands)
     }
 
     /// Whether `pane` is a retro agent's whose retro waits on the user, as
     /// its card says: the sidebar's row, "Needs you" and its tab say so too.
     pub(crate) fn retro_turn_at(&self, pane: &str) -> bool {
-        (self.features.all.values().flatten()).any(|f| {
+        (self.engine.features.all.values().flatten()).any(|f| {
             live_retro(f).is_some_and(|a| a.pane.as_deref() == Some(pane))
                 && self.retro_agent(f) == RetroAgent::Written
         })
@@ -302,7 +302,7 @@ impl Gerdr {
     /// time one has rested with its retro written anew: noted, with a
     /// Review button.
     pub(crate) fn retro_agents_tick(&mut self, project: &str) {
-        let Some(all) = self.features.all.get(project) else {
+        let Some(all) = self.engine.features.all.get(project) else {
             return;
         };
         let live: Vec<(String, u32, String, u64, Option<u64>)> = (all.iter())
@@ -319,7 +319,7 @@ impl Gerdr {
             })
             .collect();
         // A retro agent whose tab is gone has nothing to watch.
-        (self.feature_jobs.retros).retain(|(p, slug, n), _| {
+        (self.engine.jobs.retros).retain(|(p, slug, n), _| {
             p != project || live.iter().any(|(s, m, ..)| s == slug && m == n)
         });
         let now = Instant::now();
@@ -330,7 +330,7 @@ impl Gerdr {
             let (status, alive) =
                 self.agent_key_state(&crate::agents::AgentKey::Herdr(pane.clone()));
             let written = written_at(&store::dir(None, project, &slug)).filter(|at| *at >= started);
-            let watch = (self.feature_jobs.retros)
+            let watch = (self.engine.jobs.retros)
                 .entry((project.to_owned(), slug.clone(), n))
                 .or_insert_with(|| RetroWatch {
                     agent: AgentWatch::new(Work::Retro, now),

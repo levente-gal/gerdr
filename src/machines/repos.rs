@@ -273,6 +273,7 @@ impl Gerdr {
                 .collect()
         };
         for feature in self
+            .engine
             .features
             .all
             .get(project)

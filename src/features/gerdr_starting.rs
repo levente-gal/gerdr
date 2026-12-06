@@ -13,11 +13,11 @@ use crate::ui::toast::Level;
 impl Gerdr {
     /// Feature `slug` of `project`, being made, if it is.
     pub(crate) fn starting(&self, project: &str, slug: &str) -> Option<&Starting> {
-        (self.feature_jobs.starting).get(&(project.to_owned(), slug.to_owned()))
+        (self.engine.jobs.starting).get(&(project.to_owned(), slug.to_owned()))
     }
 
     fn starting_mut(&mut self, project: &str, slug: &str) -> Option<&mut Starting> {
-        (self.feature_jobs.starting).get_mut(&(project.to_owned(), slug.to_owned()))
+        (self.engine.jobs.starting).get_mut(&(project.to_owned(), slug.to_owned()))
     }
 
     /// The workspace of feature `slug` being made, if it is open.
@@ -41,7 +41,7 @@ impl Gerdr {
         let mut starting = Starting::new(title.to_owned(), steps, then, now);
         starting.back = (self.workspaces.get(self.active_workspace)).map(|ws| ws.record.clone());
         let key = (project.to_owned(), slug.to_owned());
-        self.feature_jobs.starting.insert(key, starting);
+        self.engine.jobs.starting.insert(key, starting);
         self.open_starting_workspace(project, slug, title, focus);
     }
 
@@ -106,11 +106,11 @@ impl Gerdr {
     /// before its dialog), goes on as feature `new`.
     pub(crate) fn rekey_starting(&mut self, project: &str, old: &str, new: &str, title: &str) {
         let key = (project.to_owned(), old.to_owned());
-        let Some(mut s) = self.feature_jobs.starting.remove(&key) else {
+        let Some(mut s) = self.engine.jobs.starting.remove(&key) else {
             return;
         };
         s.title = title.to_owned();
-        (self.feature_jobs.starting).insert((project.to_owned(), new.to_owned()), s);
+        (self.engine.jobs.starting).insert((project.to_owned(), new.to_owned()), s);
         if let Some(w) = self.starting_workspace(old) {
             let ws = &mut self.workspaces[w];
             ws.starting = Some(new.to_owned());
@@ -214,7 +214,7 @@ impl Gerdr {
             return None;
         }
         s.made(Instant::now());
-        let s = (self.feature_jobs.starting).remove(&(project.to_owned(), slug.to_owned()))?;
+        let s = (self.engine.jobs.starting).remove(&(project.to_owned(), slug.to_owned()))?;
         Some(s.then)
     }
 
@@ -275,7 +275,7 @@ impl Gerdr {
     /// they started it from if they were on it.
     fn end_starting(&mut self, project: &str, slug: &str) {
         let key = (project.to_owned(), slug.to_owned());
-        let Some(s) = self.feature_jobs.starting.remove(&key) else {
+        let Some(s) = self.engine.jobs.starting.remove(&key) else {
             return;
         };
         if let Some(c) = s.claimed {
@@ -348,7 +348,7 @@ impl Gerdr {
     /// Stop or discard feature `slug`'s start, as asked: what runs ends
     /// first, at the end of its step.
     pub(crate) fn stop_starting(&mut self, project: &str, slug: &str) {
-        let busy = (self.feature_jobs.busy.iter())
+        let busy = (self.engine.jobs.busy.iter())
             .any(|b| b.project == project && b.slug == slug && b.job == Job::Create);
         let Some(s) = self.starting_mut(project, slug) else {
             return;

@@ -45,7 +45,9 @@ impl Gerdr {
         slug: &str,
         number: u64,
     ) -> Option<String> {
-        self.features.pr_review_of(project, host, slug, number)
+        self.engine
+            .features
+            .pr_review_of(project, host, slug, number)
     }
 
     /// Review the pull request whose page is `url` in the open project:
@@ -58,7 +60,7 @@ impl Gerdr {
             return self.show_warning(format!("{url} isn't a pull request"));
         };
         if let Some(id) = self.project.clone()
-            && let Some(open) = self.features.pr_review_of(&id, &host, &slug, number)
+            && let Some(open) = self.engine.features.pr_review_of(&id, &host, &slug, number)
         {
             return self.open_feature(&id, &open);
         }
@@ -79,7 +81,7 @@ impl Gerdr {
         title: String,
         reviewer: Option<String>,
     ) {
-        let taken: Vec<String> = (self.features.all.get(&project).into_iter().flatten())
+        let taken: Vec<String> = (self.engine.features.all.get(&project).into_iter().flatten())
             .chain(self.viewed_of(&project))
             .map(|f| f.slug.clone())
             .collect();
@@ -312,8 +314,8 @@ impl Gerdr {
             }
         };
         let text = crate::features::created_text(&feature.title, &feature.root, &ignores);
-        self.features.docs_linked.remove(&feature.dir);
-        (self.features.all.entry(project.clone()).or_default()).push(feature);
+        self.engine.features.docs_linked.remove(&feature.dir);
+        (self.engine.features.all.entry(project.clone()).or_default()).push(feature);
         self.save_feature(&project, &slug);
         if self.project.as_deref() == Some(project.as_str()) {
             self.open_feature(&project, &slug);

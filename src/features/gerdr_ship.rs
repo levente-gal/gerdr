@@ -221,7 +221,7 @@ impl Gerdr {
             self.ui
                 .overlays
                 .feature_tab
-                .select_repo(&self.features, project, slug, key);
+                .select_repo(&self.engine.features, project, slug, key);
         }
         if !failed.is_empty() {
             self.show_error(format!("Couldn't remove {}", failed.join("; ")));
@@ -278,7 +278,7 @@ impl Gerdr {
         let message = message.map_or_else(|| ship::squash_message(&feature), str::to_owned);
         let key = (project.to_owned(), slug.to_owned());
         let asked = self.ui.overlays.feature_tab.take_asked(&key).or_else(|| {
-            let probe = self.features.probes.get(&key)?.last.as_ref();
+            let probe = self.engine.features.probes.get(&key)?.last.as_ref();
             match ship_ask(&feature, probe) {
                 ShipAsk::Ready(asked) => Some(asked),
                 _ => None,
@@ -416,7 +416,7 @@ impl Gerdr {
     }
 
     pub(crate) fn last_probe(&self, project: &str, slug: &str) -> Option<&Probe> {
-        self.features.last_probe(project, slug)
+        self.engine.features.last_probe(project, slug)
     }
 
     /// Ship was asked for on feature `slug`: say what stops it, or ask
@@ -438,13 +438,18 @@ impl Gerdr {
             ));
         }
         let key = (project.to_owned(), slug.to_owned());
-        let probe = self.features.probes.get(&key).and_then(|p| p.last.as_ref());
+        let probe = self
+            .engine
+            .features
+            .probes
+            .get(&key)
+            .and_then(|p| p.last.as_ref());
         match ship_ask(&feature, probe) {
             ShipAsk::Checking if waited => self.show_warning(format!(
                 "Couldn't check \u{201c}{title}\u{201d}; try again in a moment"
             )),
             ShipAsk::Checking => {
-                self.feature_jobs.ship_waits.insert(key);
+                self.engine.jobs.ship_waits.insert(key);
                 self.show_notice(format!(
                     "Checking \u{201c}{title}\u{201d}: Ship asks once that is done"
                 ));
@@ -625,7 +630,7 @@ impl Gerdr {
     /// changed since it was ticked.
     fn settle_ship_plan(&mut self, project: &str, slug: &str) {
         let key = (project.to_owned(), slug.to_owned());
-        let check = (self.features.probes.get(&key))
+        let check = (self.engine.features.probes.get(&key))
             .and_then(|p| p.last.as_ref())
             .and_then(|p| p.ship.clone());
         let Some(check) = check else {
@@ -671,8 +676,9 @@ impl Gerdr {
     /// its branch and worktrees stay.
     pub fn finish_unshipped(&mut self, project: &str, slug: &str) {
         if !self
+            .engine
             .features
-            .ship_plan_open(&mut ui!(self), &self.feature_jobs, project, slug)
+            .ship_plan_open(&mut ui!(self), &self.engine.jobs, project, slug)
         {
             return;
         }
@@ -682,12 +688,13 @@ impl Gerdr {
     /// Send repository `repo` of feature `slug` the way `route` says.
     pub(super) fn set_ship_route(&mut self, project: &str, slug: &str, repo: &str, route: Route) {
         if !self
+            .engine
             .features
-            .ship_plan_open(&mut ui!(self), &self.feature_jobs, project, slug)
+            .ship_plan_open(&mut ui!(self), &self.engine.jobs, project, slug)
         {
             return;
         }
-        if let Some(plan) = self.features.ship_repo_plan(project, slug, repo) {
+        if let Some(plan) = self.engine.features.ship_repo_plan(project, slug, repo) {
             plan.route = route;
             self.save_feature(project, slug);
         }
@@ -708,12 +715,13 @@ impl Gerdr {
     /// Flip tick `step` of repository `repo` of feature `slug`.
     pub(super) fn tick_ship_step(&mut self, project: &str, slug: &str, repo: &str, step: ShipStep) {
         if !self
+            .engine
             .features
-            .ship_plan_open(&mut ui!(self), &self.feature_jobs, project, slug)
+            .ship_plan_open(&mut ui!(self), &self.engine.jobs, project, slug)
         {
             return;
         }
-        if let Some(plan) = self.features.ship_repo_plan(project, slug, repo) {
+        if let Some(plan) = self.engine.features.ship_repo_plan(project, slug, repo) {
             plan.toggle(step);
             self.save_feature(project, slug);
         }
@@ -722,13 +730,14 @@ impl Gerdr {
     /// Flip a tick of what follows shipping feature `slug`.
     pub(super) fn tick_ship_after(&mut self, project: &str, slug: &str, after: ShipAfter) {
         if !self
+            .engine
             .features
-            .ship_plan_open(&mut ui!(self), &self.feature_jobs, project, slug)
+            .ship_plan_open(&mut ui!(self), &self.engine.jobs, project, slug)
         {
             return;
         }
         let key = (project.to_owned(), slug.to_owned());
-        let check = (self.features.probes.get(&key))
+        let check = (self.engine.features.probes.get(&key))
             .and_then(|p| p.last.as_ref())
             .and_then(|p| p.ship.clone());
         let Some(feature) = self.feature_mut(project, slug) else {

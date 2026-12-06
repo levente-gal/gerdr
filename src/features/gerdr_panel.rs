@@ -138,7 +138,12 @@ impl Gerdr {
                 .or_else(|| g.workspaces.get(w)?.starting.clone())
         };
         let shown = (self.project.clone()).zip(on_tab.then(|| slug(self)).flatten());
-        match self.ui.overlays.feature_tab.sync(&self.features, shown) {
+        match self
+            .ui
+            .overlays
+            .feature_tab
+            .sync(&self.engine.features, shown)
+        {
             Synced::Same => return,
             Synced::Left => {}
             Synced::Shown {
@@ -190,7 +195,7 @@ impl Gerdr {
             .ui
             .overlays
             .feature_tab
-            .panel_feature(&self.features)
+            .panel_feature(&self.engine.features)
             .cloned()
         else {
             return;
@@ -211,7 +216,7 @@ impl Gerdr {
         self.ui
             .overlays
             .feature_tab
-            .sync_feature_page(&self.features)
+            .sync_feature_page(&self.engine.features)
     }
 
     /// A key while the feature panel has the keyboard.
@@ -235,7 +240,7 @@ impl Gerdr {
                 .ui
                 .overlays
                 .feature_tab
-                .panel_feature(&self.features)
+                .panel_feature(&self.engine.features)
                 .is_some(),
             inline: self.inline_wd().is_some(),
             keys: (self.ui.overlays.feature_tab.panel.as_ref()).is_some_and(|p| p.keys),
@@ -247,7 +252,7 @@ impl Gerdr {
                     .ui
                     .overlays
                     .feature_tab
-                    .panel_feature(&self.features)
+                    .panel_feature(&self.engine.features)
                     .cloned()?;
                 let ctx = self.row_ctx(&feature);
                 self.open_feature_menu(&feature, ctx);
@@ -278,7 +283,7 @@ impl Gerdr {
         let ctx = self.row_ctx(&feature);
         let plan = self.planned_checks(&feature);
         let key = (feature.project.clone(), feature.slug.clone());
-        let probe = (self.features.probes.get(&key)).and_then(|p| p.last.as_ref());
+        let probe = (self.engine.features.probes.get(&key)).and_then(|p| p.last.as_ref());
         let ships = ship_rows(&feature, probe);
         // Ship's buttons, by their keys, while the keys list and notes are
         // away and the page has the keyboard.
@@ -582,7 +587,7 @@ impl Gerdr {
                 self.ui
                     .overlays
                     .feature_tab
-                    .fold_card(&self.features, i, open)
+                    .fold_card(&self.engine.features, i, open)
             }
             PanelOutcome::FoldCriteria(scope, open) => self.fold_criteria(scope, open),
             PanelOutcome::NoteSave => {
@@ -790,7 +795,8 @@ impl Gerdr {
             return;
         };
         let doing = self
-            .feature_jobs
+            .engine
+            .jobs
             .busy
             .iter()
             .any(|b| b.project == project && b.slug == slug && b.repo.as_ref() == Some(&repo));

@@ -2572,7 +2572,7 @@ impl Gerdr {
     /// (`Feature::folders`, the home one first) as `launch::zed_roots` has
     /// them, then its stage files (`DOCS_LINK`). Else `zed_roots` of `root`.
     pub(crate) fn zed_folders(&self, root: &Path) -> Vec<PathBuf> {
-        let mut features = self.features.all.values().flatten();
+        let mut features = self.engine.features.all.values().flatten();
         let Some(feature) =
             features.find(|f| f.folders().iter().any(|(_, dir)| root.starts_with(dir)))
         else {

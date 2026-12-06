@@ -72,7 +72,7 @@ impl Gerdr {
             }
         });
         match inserted {
-            Ok(_) => self.features.listed_models.tx = Some(tx),
+            Ok(_) => self.engine.features.listed_models.tx = Some(tx),
             Err(err) => tracing::warn!("reading the models agents list: {err}"),
         }
     }
@@ -80,12 +80,12 @@ impl Gerdr {
     /// Read the models the CLI `base` runs lists, off the event loop,
     /// unless a read is under way.
     pub(crate) fn read_listed_models(&mut self, base: &str) {
-        self.features.listed_models.read(base);
+        self.engine.features.listed_models.read(base);
     }
 
     fn listed_models_read(&mut self, agent: &str, read: Result<Vec<Offer>, String>) {
         let waiting = self.model_picker_open();
-        let models = &mut self.features.listed_models;
+        let models = &mut self.engine.features.listed_models;
         match read {
             Ok(offers) => {
                 models.offers = offers;

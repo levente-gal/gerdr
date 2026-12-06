@@ -262,7 +262,7 @@ impl Gerdr {
                 continue;
             }
             let key = (project.to_owned(), slug.clone());
-            if self.feature_jobs.taking.contains_key(&key) {
+            if self.engine.jobs.taking.contains_key(&key) {
                 continue;
             }
             if let Some(title) = self.feature(project, &slug).map(|f| f.title.clone()) {
@@ -271,10 +271,10 @@ impl Gerdr {
                     request.name
                 ));
             }
-            self.feature_jobs.taking_back.insert(key.clone());
+            self.engine.jobs.taking_back.insert(key.clone());
             self.start_take(project, &slug, None, false);
             // Still there: it didn't start, and said why.
-            self.feature_jobs.taking_back.remove(&key);
+            self.engine.jobs.taking_back.remove(&key);
         }
     }
 
@@ -296,7 +296,7 @@ impl Gerdr {
                 request.name
             ));
         }
-        if (self.feature_jobs.taking).contains_key(&(project.to_owned(), slug.to_owned())) {
+        if (self.engine.jobs.taking).contains_key(&(project.to_owned(), slug.to_owned())) {
             return None;
         }
         let Some(me) = own_id_made() else {

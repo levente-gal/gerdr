@@ -1513,7 +1513,14 @@ impl Gerdr {
             return;
         };
         let mut changed = Vec::new();
-        for feature in self.features.all.get_mut(project).into_iter().flatten() {
+        for feature in self
+            .engine
+            .features
+            .all
+            .get_mut(project)
+            .into_iter()
+            .flatten()
+        {
             let Some(run) = feature.sandbox.as_mut() else {
                 continue;
             };
@@ -1671,7 +1678,13 @@ impl Gerdr {
     /// What listens in the running sandbox of `scope`'s feature, else of a
     /// feature of its project: the ports a page can be at.
     fn listening_said(&self, scope: &CommandsScope) -> Option<String> {
-        let features = self.features.all.get(&scope.project).into_iter().flatten();
+        let features = self
+            .engine
+            .features
+            .all
+            .get(&scope.project)
+            .into_iter()
+            .flatten();
         let mut alive = features
             .filter(|f| scope.slug.as_ref().is_none_or(|slug| f.slug == *slug))
             .filter_map(|f| f.sandbox.as_ref().filter(|run| run.alive()));

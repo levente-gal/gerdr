@@ -1914,7 +1914,7 @@ impl Gerdr {
     /// The tabs of the features' own agents of `project` that stay gone: their
     /// records forget them, and their pages stop showing them.
     fn own_agents_tick(&mut self, project: &str) {
-        let Some(all) = self.features.all.get(project) else {
+        let Some(all) = self.engine.features.all.get(project) else {
             return;
         };
         let panes: Vec<(String, u32, String)> = (all.iter())
@@ -1927,24 +1927,20 @@ impl Gerdr {
         for (slug, n, pane) in panes {
             // Paused, or on a machine out of reach: not gone.
             if self.pane_out_of_reach(&pane) || self.pane_paused(&pane) {
-                self.feature_jobs.own_gone.remove(&pane);
+                self.engine.jobs.own_gone.remove(&pane);
                 continue;
             }
             let alive = self
                 .agent_key_state(&agents::AgentKey::Herdr(pane.clone()))
                 .1;
             if alive {
-                self.feature_jobs.own_gone.remove(&pane);
+                self.engine.jobs.own_gone.remove(&pane);
                 continue;
             }
             // herdr may only be coming back.
-            let since = *self
-                .feature_jobs
-                .own_gone
-                .entry(pane.clone())
-                .or_insert(now);
+            let since = *self.engine.jobs.own_gone.entry(pane.clone()).or_insert(now);
             if now.duration_since(since) >= STABLE {
-                self.feature_jobs.own_gone.remove(&pane);
+                self.engine.jobs.own_gone.remove(&pane);
                 gone.push((slug, n));
             }
         }
@@ -2299,7 +2295,8 @@ impl Gerdr {
             format!("{} agent's tab opened again: {agent}", stage.label()),
         );
         self.save_feature(project, slug);
-        self.feature_jobs
+        self.engine
+            .jobs
             .agents
             .remove(&(project.to_owned(), slug.to_owned(), stage));
         self.show_success(sent_text(&agent, stage, model.as_deref()));
@@ -2309,7 +2306,7 @@ impl Gerdr {
     /// its prompt in herdr pane `pane`. Panes are named per project's
     /// session, so only the active project's can be it.
     pub(crate) fn waiting_stage(&self, pane: &str) -> Option<(String, Stage)> {
-        let all = self.features.all.get(self.project.as_ref()?)?;
+        let all = self.engine.features.all.get(self.project.as_ref()?)?;
         all.iter()
             .filter(|f| f.status == Status::Open)
             .find_map(|f| {
@@ -2405,7 +2402,7 @@ impl Gerdr {
         r.started = now;
         f.log(now, format!("{} prompt sent to {agent}", stage.label()));
         self.save_feature(project, slug);
-        self.feature_jobs.watch_its_work(project, slug, stage);
+        self.engine.jobs.watch_its_work(project, slug, stage);
         self.show_success(format!("Sent the prompt to {agent}"));
     }
 
@@ -2526,7 +2523,8 @@ impl Gerdr {
             format!("{} agent resumed: {agent}", stage.label()),
         );
         self.save_feature(project, slug);
-        self.feature_jobs
+        self.engine
+            .jobs
             .agents
             .remove(&(project.to_owned(), slug.to_owned(), stage));
         self.show_success(format!("Resumed {agent} on {}", stage.label()));
@@ -2617,7 +2615,7 @@ impl Gerdr {
             // shortcut: another machine's are as the probe last found them,
             // none in the seconds after gerdr starts before it has asked.
             Some(id) => {
-                let found = self.features.skills_there.get(id);
+                let found = self.engine.features.skills_there.get(id);
                 let found = found.map_or(&[][..], Vec::as_slice);
                 (wanted.iter())
                     .filter_map(|n| found.iter().find(|f| &f.name == n).cloned())
@@ -2781,7 +2779,8 @@ impl Gerdr {
         feature.log(now, what);
         let title = feature.title.clone();
         self.save_feature(project, slug);
-        self.feature_jobs
+        self.engine
+            .jobs
             .agents
             .remove(&(project.to_owned(), slug.to_owned(), stage));
         if let Some(old) = replaced {
@@ -2828,13 +2827,13 @@ impl Gerdr {
         self.retro_agents_tick(&project);
         self.research_tick(&project);
         self.idle_runs_tick(&project);
-        let Some(all) = self.features.all.get(&project) else {
+        let Some(all) = self.engine.features.all.get(&project) else {
             return;
         };
         // Watches of features closed or gone, or of conflicts no longer
         // taken on (Ship runs no agent of its own), have nothing to watch.
         let open = |slug: &str| (all.iter()).find(|f| f.slug == slug && f.status == Status::Open);
-        (self.feature_jobs.agents).retain(|(p, slug, stage), _| {
+        (self.engine.jobs.agents).retain(|(p, slug, stage), _| {
             p != &project
                 || open(slug)
                     .is_some_and(|f| *stage != Stage::Ship || f.shipping.resolving.is_some())
@@ -2864,7 +2863,7 @@ impl Gerdr {
                 // No work to judge yet, only a tab to lose, unless the user
                 // told it what to do themselves and its file shows it.
                 let alive = self.stage_run_state(&run).1;
-                let watch = self.feature_jobs.agents.entry(key.clone()).or_default();
+                let watch = self.engine.jobs.agents.entry(key.clone()).or_default();
                 if held_tab_gone(watch, alive, now) && run.live() {
                     self.forget_pane(&project, &slug, stage);
                     continue;
@@ -2887,7 +2886,7 @@ impl Gerdr {
             let (status, alive) = self.stage_run_state(&run);
             // Its agent left its tab, herdr not just missing it for a moment.
             let left = status.is_none() && alive && exited(&run, feature::now());
-            let watch = self.feature_jobs.agents.entry(key.clone()).or_default();
+            let watch = self.engine.jobs.agents.entry(key.clone()).or_default();
             let since = match left {
                 true => *watch.left.get_or_insert(now),
                 false => {
@@ -2927,7 +2926,7 @@ impl Gerdr {
             if fixing {
                 continue;
             }
-            let watch = self.feature_jobs.agents.entry(key.clone()).or_default();
+            let watch = self.engine.jobs.agents.entry(key.clone()).or_default();
             if watch.n != run.n || watch.agent.work() != Work::Stage {
                 // Seen first now: after a restart, a file there already
                 // stands for the work done. A build log of any age counts:
@@ -2950,8 +2949,8 @@ impl Gerdr {
                 // What it was told it lacked is its to mend: read anew.
                 watch.check.clear();
             }
-            // By field, not `self.feature`: `watch` holds `self.feature_jobs.agents`.
-            let Some(feature) = (self.features.all.get(&project))
+            // By field, not `self.feature`: `watch` holds `self.engine.jobs.agents`.
+            let Some(feature) = (self.engine.features.all.get(&project))
                 .and_then(|all| all.iter().find(|f| f.slug == slug))
             else {
                 continue;
@@ -3080,7 +3079,7 @@ impl Gerdr {
         );
         f.log(feature::now(), what);
         self.save_feature(project, slug);
-        self.feature_jobs.watch_its_work(project, slug, stage);
+        self.engine.jobs.watch_its_work(project, slug, stage);
     }
 
     /// What agent `key` does, if known, and whether it is still there.
@@ -3116,7 +3115,7 @@ impl Gerdr {
         let run = f.runs.get(&stage).filter(|r| r.live())?;
         let run = as_read(f, stage, run);
         let key = (f.project.clone(), f.slug.clone(), stage);
-        if gerdr_reads(self.feature_jobs.agents.get(&key), &run) {
+        if gerdr_reads(self.engine.jobs.agents.get(&key), &run) {
             return Some(Standing::Working);
         }
         let status = self.stage_run_state(&run).0;
@@ -3128,7 +3127,7 @@ impl Gerdr {
     /// or blocked herdr sees it idle, so the sidebar's row, "Needs you" and
     /// its tab ask this too. A done stage's old run is not asked.
     pub(crate) fn stage_turn_at(&self, pane: &str) -> bool {
-        self.features.all.values().flatten().any(|f| {
+        self.engine.features.all.values().flatten().any(|f| {
             f.current()
                 .and_then(|stage| f.runs.get(&stage))
                 .is_some_and(|r| r.pane.as_deref() == Some(pane))
@@ -3158,7 +3157,7 @@ impl Gerdr {
     /// is gone for `STABLE`, so the page and the press see it gone alike.
     /// One on a machine out of reach, or paused, is left as it is.
     fn idle_runs_tick(&mut self, project: &str) {
-        let Some(all) = self.features.all.get(project) else {
+        let Some(all) = self.engine.features.all.get(project) else {
             return;
         };
         let idle = idle_panes(all);
@@ -3169,7 +3168,8 @@ impl Gerdr {
                 continue;
             }
             let since = self
-                .feature_jobs
+                .engine
+                .jobs
                 .idle_gone
                 .get(&pane)
                 .copied()
@@ -3180,14 +3180,14 @@ impl Gerdr {
                 seen.insert(pane, since);
             }
         }
-        self.feature_jobs.idle_gone = seen;
+        self.engine.jobs.idle_gone = seen;
     }
 
     /// gerdr closed tab `pane`, and herdr said so: a run held for its
     /// prompt there forgets it now, not after `STABLE` as when herdr only
     /// stops listing it.
     pub(crate) fn held_tab_closed(&mut self, pane: &str) {
-        for (project, slug, stage) in held_in(self.features.all.values().flatten(), pane) {
+        for (project, slug, stage) in held_in(self.engine.features.all.values().flatten(), pane) {
             self.forget_pane(&project, &slug, stage);
         }
     }
@@ -3213,7 +3213,7 @@ impl Gerdr {
         // A fresh agent waits on the setup to take over from this one (see
         // `setup_before_build`).
         let key = (project.to_owned(), slug.to_owned());
-        if self.feature_jobs.build.pending.contains(&key) {
+        if self.engine.jobs.build.pending.contains(&key) {
             return;
         }
         let at = feature::now();
@@ -3235,7 +3235,7 @@ impl Gerdr {
         // A fresh agent waits on the setup to take over from this one: its
         // stop is over (see `setup_before_build`).
         let key = (project.to_owned(), slug.to_owned());
-        if self.feature_jobs.build.pending.contains(&key) {
+        if self.engine.jobs.build.pending.contains(&key) {
             return;
         }
         let at = feature::now();
@@ -3300,7 +3300,7 @@ impl Gerdr {
     /// agents: one that rests with its work not done (no plan or questions
     /// written; the merge not committed) is told once (`Resolving::nudged`).
     fn conflicts_agents_tick(&mut self, project: &str) {
-        let Some(all) = self.features.all.get(project) else {
+        let Some(all) = self.engine.features.all.get(project) else {
             return;
         };
         let taking: Vec<(String, feature::Resolving)> = (all.iter())
@@ -3336,7 +3336,7 @@ impl Gerdr {
                 File::Absent
             };
             let key = (project.to_owned(), slug.clone(), Stage::Ship);
-            let watch = self.feature_jobs.agents.entry(key).or_default();
+            let watch = self.engine.jobs.agents.entry(key).or_default();
             if watch.n != r.n || watch.after != r.at {
                 *watch = Watch {
                     n: r.n,
@@ -3602,7 +3602,7 @@ impl Gerdr {
             let passed = n.passed - n.comments_done;
             Some((count(passed), count(n.total() - n.comments())))
         };
-        gates(&self.features.all, manual)
+        gates(&self.engine.features.all, manual)
     }
 
     /// Why `stage` of feature `slug` can't be approved now, as
@@ -3643,7 +3643,7 @@ impl Gerdr {
             let title = feature.title.clone();
             let stamp = path.as_deref().and_then(stamp).unwrap_or_default();
             let key = (project.to_owned(), slug.to_owned(), stage);
-            let watch = self.feature_jobs.agents.entry(key).or_default();
+            let watch = self.engine.jobs.agents.entry(key).or_default();
             if watch.n != n {
                 *watch = Watch::of(n);
             }
@@ -3674,7 +3674,8 @@ impl Gerdr {
         // One line in the activity, the toast saying it as every approval's.
         let done = crate::features::done_toast(feature, stage);
         self.save_feature(project, slug);
-        self.feature_jobs
+        self.engine
+            .jobs
             .agents
             .remove(&(project.to_owned(), slug.to_owned(), stage));
         self.feature_cursor_to_current_of(project, slug);
@@ -3743,7 +3744,7 @@ impl Gerdr {
         let key = (project.to_owned(), slug.to_owned(), stage);
         match sent {
             Ok(()) => {
-                let watch = self.feature_jobs.agents.entry(key).or_default();
+                let watch = self.engine.jobs.agents.entry(key).or_default();
                 *watch = Watch {
                     n: run.n,
                     after: now,
@@ -3755,7 +3756,7 @@ impl Gerdr {
                 if alive {
                     tracing::warn!("sending {project}/{slug} back to its agent: {why}");
                 }
-                self.feature_jobs.agents.remove(&key);
+                self.engine.jobs.agents.remove(&key);
                 self.launch_stage_agent(project, slug, stage, &[("comments", comments)]);
             }
         }

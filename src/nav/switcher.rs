@@ -1339,7 +1339,7 @@ impl Gerdr {
         if matches!(of, ModelFor::StageEffort { .. }) {
             return "Effort for this stage's next start…";
         }
-        let models = &self.features.listed_models;
+        let models = &self.engine.features.listed_models;
         if agent.models_read() && models.offers.is_empty() {
             return match models.reading {
                 Reading::Busy => agent.reading_hint(false),
@@ -1375,7 +1375,7 @@ impl Gerdr {
             return effort_rows(slot, pick, &levels);
         }
         let listed = match agent.models_read() {
-            true => self.features.listed_models.offers.clone(),
+            true => self.engine.features.listed_models.offers.clone(),
             false => Vec::new(),
         };
         self.weighed(model_rows(slot, pick, &listed))
@@ -1591,6 +1591,7 @@ impl Gerdr {
             return Vec::new();
         };
         let open = self
+            .engine
             .features
             .all
             .get(project)
@@ -1619,6 +1620,7 @@ impl Gerdr {
         let mut history = Vec::new();
         let now = crate::feature::now();
         let all = self
+            .engine
             .features
             .all
             .get(project)

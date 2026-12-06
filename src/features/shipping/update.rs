@@ -230,7 +230,7 @@ impl Gerdr {
             )),
         }
         let key = (project.to_owned(), slug.to_owned());
-        if !self.feature_jobs.build.verifying.contains(&key) {
+        if !self.engine.jobs.build.verifying.contains(&key) {
             self.recheck(project, slug);
         }
         self.probe_feature(project, slug);

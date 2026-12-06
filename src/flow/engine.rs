@@ -1,7 +1,8 @@
-//! The flow as the daemon runs it (ADR 0014): one engine for every project
-//! in the project list, whether or not a desktop shows it. It holds the
-//! records (`State`), makes the agents' panes in each project's herdr
-//! session, and watches them there.
+//! The flow (ADR 0014): the features and the work under way on them, the
+//! agents' panes it makes in each project's herdr session, and its watch of
+//! them there. The flow daemon runs it for every project in the project
+//! list, whether or not a desktop shows it; until its code is all here, a
+//! desktop runs it too, on the features it shows.
 //!
 //! herdr is behind `Herdr`, so the flow is tested without a server.
 
@@ -12,6 +13,8 @@ use std::{
 };
 
 use super::{Act, Display, Level, Reply, State};
+use crate::feature::Feature;
+use crate::features::{FeatureJobs, Features};
 use crate::{Theme, panes::herdr::AgentStatus};
 
 /// What a session's poll found.
@@ -58,7 +61,10 @@ const PROJECTS_AGAIN: Duration = Duration::from_secs(10);
 
 /// The flow of every project.
 pub struct Engine {
-    pub state: State,
+    /// The features, by project.
+    pub features: Features,
+    /// The work under way on them.
+    pub jobs: FeatureJobs,
     herdr: Box<dyn Herdr>,
     /// The last desktop's display, for the panes made.
     display: Option<Display>,
@@ -70,9 +76,10 @@ pub struct Engine {
 }
 
 impl Engine {
-    pub fn new(state: State, herdr: Box<dyn Herdr>) -> Self {
+    pub fn new(herdr: Box<dyn Herdr>) -> Self {
         Self {
-            state,
+            features: Features::default(),
+            jobs: FeatureJobs::default(),
             herdr,
             display: None,
             sessions: BTreeMap::new(),
@@ -107,15 +114,15 @@ impl Engine {
         self.sessions.get(project).cloned()
     }
 
-    /// Do `act` to feature `slug` of `project`.
-    pub fn command(&mut self, project: &str, slug: &str, act: Act) -> Reply {
-        let held = self.state.held.get(project).and_then(|p| p.get(slug));
+    /// Do `act` to feature `slug` of `project`, held in `state`.
+    pub fn command(&mut self, state: &mut State, project: &str, slug: &str, act: Act) -> Reply {
+        let held = state.held.get(project).and_then(|p| p.get(slug));
         if held.is_none()
-            && let Err(why) = self.state.load(project)
+            && let Err(why) = state.load(project)
         {
             return refused(why, Level::Error);
         }
-        if self.state.feature(project, slug).is_none() {
+        if state.feature(project, slug).is_none() {
             return refused(format!("No feature {slug} in {project}"), Level::Warning);
         }
         match act {
@@ -126,13 +133,12 @@ impl Engine {
         }
     }
 
-    /// Ask every session that has a feature's agent in it what runs there.
-    pub fn poll(&mut self) {
-        let projects: Vec<String> = (self.state.held.iter())
-            .filter(|(_, features)| {
-                (features.values()).any(|(h, _)| h.feature.runs.values().any(|r| r.pane.is_some()))
-            })
-            .map(|(project, _)| project.clone())
+    /// Ask every session that has an agent of `features` in it what runs
+    /// there.
+    pub fn poll<'a>(&mut self, features: impl IntoIterator<Item = &'a Feature>) {
+        let projects: BTreeSet<String> = (features.into_iter())
+            .filter(|f| f.runs.values().any(|r| r.pane.is_some()))
+            .map(|f| f.project.clone())
             .collect();
         let sessions: BTreeSet<String> =
             (projects.iter()).filter_map(|p| self.session(p)).collect();
@@ -161,16 +167,14 @@ impl Engine {
         (status, status.is_some() || seen.panes.contains(pane))
     }
 
-    /// Open a tab of feature `slug`'s workspace running `command`: its pane.
+    /// Open a tab of `feature`'s workspace running `command`: its pane.
     pub fn open_feature_tab(
         &mut self,
-        project: &str,
-        slug: &str,
+        feature: &Feature,
         cwd: &Path,
         command: &str,
     ) -> Result<String, String> {
-        let feature = (self.state.feature(project, slug)).ok_or("the feature is gone")?;
-        let (dir, title) = (feature.dir.clone(), feature.title.clone());
+        let (project, dir, title) = (&feature.project, &feature.dir, &feature.title);
         let session = self.session(project).ok_or("its project is gone")?;
         let display = self
             .display
@@ -178,8 +182,8 @@ impl Engine {
             .ok_or("no gerdr told its display yet")?;
         let at = Place {
             session: &session,
-            dir: &dir,
-            title: &title,
+            dir,
+            title,
         };
         self.herdr.open(&at, cwd, command, &display)
     }
@@ -340,8 +344,9 @@ mod tests {
             opened: fake.opened.clone(),
             sessions: fake.sessions.clone(),
         };
-        let mut engine = Engine::new(State::new(Some(root.to_owned()), 1), Box::new(herdr));
+        let mut engine = Engine::new(Box::new(herdr));
         engine.set_sessions([("p".into(), "gerdr-p".into())].into());
+        let _ = root;
         (engine, fake)
     }
 
@@ -360,15 +365,14 @@ mod tests {
             slug: "a".into(),
             ..Default::default()
         };
-        engine.state.put(f.clone(), None);
-        engine.poll();
+        engine.poll([&f]);
         assert_eq!(engine.pane_state("p", "p1"), (None, false));
         let seen = Seen {
             panes: ["p1".into()].into(),
             agents: [("p1".into(), AgentStatus::Working)].into(),
         };
         fake.sessions.lock().unwrap().insert("gerdr-p".into(), seen);
-        engine.poll();
+        engine.poll([&f]);
         // No run has a pane: the session isn't asked.
         assert_eq!(engine.pane_state("p", "p1"), (None, false));
         f.runs.insert(
@@ -378,9 +382,7 @@ mod tests {
                 ..Default::default()
             },
         );
-        let base = engine.state.feature_version("p", "a");
-        engine.state.put(f, base);
-        engine.poll();
+        engine.poll([&f]);
         assert_eq!(
             engine.pane_state("p", "p1"),
             (Some(AgentStatus::Working), true)
@@ -399,12 +401,11 @@ mod tests {
             dir: root.join("a"),
             ..Default::default()
         };
-        engine.state.put(f, None);
         let dir = root.join("a");
-        let none = engine.open_feature_tab("p", "a", &dir, "claude");
+        let none = engine.open_feature_tab(&f, &dir, "claude");
         assert!(none.is_err(), "{none:?}");
         engine.display(Display::default());
-        let pane = engine.open_feature_tab("p", "a", &dir, "claude").unwrap();
+        let pane = engine.open_feature_tab(&f, &dir, "claude").unwrap();
         assert_eq!(pane, "p1");
         let opened = fake.opened.lock().unwrap().clone();
         assert_eq!(opened, [("gerdr-p".into(), dir, "claude".into())]);
@@ -415,11 +416,12 @@ mod tests {
     fn a_command_on_a_feature_not_there_is_refused() {
         let root = root("refused");
         let (mut engine, _) = engine(&root);
+        let mut state = State::new(Some(root.clone()), 1);
         let act = Act::Start {
             stage: Stage::Plan,
             fresh: false,
         };
-        let Reply::Refused { why, .. } = engine.command("p", "nope", act) else {
+        let Reply::Refused { why, .. } = engine.command(&mut state, "p", "nope", act) else {
             panic!();
         };
         assert!(why.contains("nope"), "{why}");

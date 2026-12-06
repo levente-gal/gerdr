@@ -284,7 +284,7 @@ impl Gerdr {
         self.save_feature(project, slug);
         // Its folders link to its stage files again once its workspace opens.
         for dir in &dirs {
-            self.features.docs_linked.remove(dir);
+            self.engine.features.docs_linked.remove(dir);
         }
         let setting_up = self.start_setup(project, slug);
         self.reopen_with_tabs(project, slug, &done);

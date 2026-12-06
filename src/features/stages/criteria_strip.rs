@@ -586,7 +586,11 @@ impl Gerdr {
         let project = self.project.clone()?;
         let feature = self.workspace_feature(self.active_workspace)?;
         if !marks_criteria(feature, Stage::ManualTest)
-            || self.features.criteria(&project, &feature.slug).is_empty()
+            || self
+                .engine
+                .features
+                .criteria(&project, &feature.slug)
+                .is_empty()
         {
             return None;
         }
@@ -1018,6 +1022,7 @@ impl Gerdr {
         match outcome {
             Outcome::Write(i) => {
                 let Some(c) = self
+                    .engine
                     .features
                     .criteria(&target.project, &target.slug)
                     .get(i)
@@ -1143,8 +1148,12 @@ impl Gerdr {
         if note.is_empty() {
             return true;
         }
-        let i = (self.features.criteria(&target.project, &target.slug).iter())
-            .position(|c| *c == draft.criterion);
+        let i = (self
+            .engine
+            .features
+            .criteria(&target.project, &target.slug)
+            .iter())
+        .position(|c| *c == draft.criterion);
         let Some(i) = i else {
             // The brief changed under it: the note isn't lost.
             self.criteria_strip.drafts.insert(key, draft);
@@ -1180,6 +1189,7 @@ impl Gerdr {
             return;
         };
         let Some(c) = self
+            .engine
             .features
             .criteria(&target.project, &target.slug)
             .get(i)
@@ -1410,7 +1420,7 @@ impl Gerdr {
     /// can't be written is said, the place kept still.
     pub(crate) fn keep_pick(&mut self, project: &str, slug: &str, id: &str, pick: Pick) {
         let shot = save_manual_shot(project, slug, id, &pick.png);
-        let c = (self.features.criteria(project, slug).iter())
+        let c = (self.engine.features.criteria(project, slug).iter())
             .find(|c| c.id == id)
             .cloned();
         let Some(f) = self.feature_mut(project, slug) else {

@@ -9,7 +9,7 @@ impl Gerdr {
     /// feature shown, and the watched ones not probed for as long as
     /// `watch_every` says.
     pub(super) fn watch_features(&mut self) {
-        if self.feature_jobs.watching {
+        if self.engine.jobs.watching {
             return;
         }
         let timer = Timer::from_duration(PANEL_EVERY);
@@ -18,7 +18,7 @@ impl Gerdr {
             TimeoutAction::ToDuration(PANEL_EVERY)
         });
         match inserted {
-            Ok(_) => self.feature_jobs.watching = true,
+            Ok(_) => self.engine.jobs.watching = true,
             Err(err) => tracing::warn!("watching the features' code: {err}"),
         }
     }
@@ -28,7 +28,7 @@ impl Gerdr {
     /// once none does.
     pub(super) fn watch_feature_tail(&mut self) {
         self.feature_tail_tick();
-        if self.feature_jobs.tailing {
+        if self.engine.jobs.tailing {
             return;
         }
         let every = feature::page::TAIL_EVERY;
@@ -38,12 +38,12 @@ impl Gerdr {
                     if state.feature_tail_tick() {
                         TimeoutAction::ToDuration(every)
                     } else {
-                        state.feature_jobs.tailing = false;
+                        state.engine.jobs.tailing = false;
                         TimeoutAction::Drop
                     }
                 });
         match inserted {
-            Ok(_) => self.feature_jobs.tailing = true,
+            Ok(_) => self.engine.jobs.tailing = true,
             Err(err) => tracing::warn!("reading the feature agent's pane: {err}"),
         }
     }
@@ -51,7 +51,11 @@ impl Gerdr {
     /// The pane of the shown feature's current stage agent, while it is
     /// there.
     fn tail_pane(&self) -> Option<String> {
-        let feature = self.ui.overlays.feature_tab.panel_feature(&self.features)?;
+        let feature = self
+            .ui
+            .overlays
+            .feature_tab
+            .panel_feature(&self.engine.features)?;
         let stage = feature.current().filter(|s| needs(*s).is_some())?;
         let pane = feature.runs.get(&stage)?.pane.clone()?;
         self.pane_there(&pane).then_some(pane)
@@ -62,19 +66,16 @@ impl Gerdr {
     /// still shows.
     fn feature_tail_tick(&mut self) -> bool {
         if self.ui.overlays.feature_tab.panel.is_none() {
-            self.feature_jobs.tail = None;
-            self.feature_jobs.check_tails.clear();
+            self.engine.jobs.tail = None;
+            self.engine.jobs.check_tails.clear();
             return false;
         }
         self.check_tails_tick();
         let Some(pane) = self.tail_pane() else {
-            self.feature_jobs.tail = None;
+            self.engine.jobs.tail = None;
             return true;
         };
-        let tail = self
-            .feature_jobs
-            .tail
-            .get_or_insert_with(AgentTail::default);
+        let tail = self.engine.jobs.tail.get_or_insert_with(AgentTail::default);
         if tail.pane != pane {
             *tail = AgentTail {
                 pane: pane.clone(),
@@ -87,7 +88,7 @@ impl Gerdr {
         let Some((socket, bare)) = self.pane_socket(&pane) else {
             return true;
         };
-        if let Some(tail) = self.feature_jobs.tail.as_mut() {
+        if let Some(tail) = self.engine.jobs.tail.as_mut() {
             tail.reading = true;
         }
         self.feature_work(None, move |_| Done::Tail {
@@ -105,7 +106,7 @@ impl Gerdr {
             .ui
             .overlays
             .feature_tab
-            .panel_feature(&self.features)
+            .panel_feature(&self.engine.features)
             .zip(self.ui.overlays.feature_tab.panel.as_ref()))
         .filter(|(feature, panel)| panel.page_stage(feature) == Stage::Verify && !panel.keys)
         .map(|(feature, _)| {
@@ -116,12 +117,12 @@ impl Gerdr {
                 .collect()
         })
         .unwrap_or_default();
-        (self.feature_jobs.check_tails).retain(|pane, _| panes.iter().any(|(p, _)| p == pane));
+        (self.engine.jobs.check_tails).retain(|pane, _| panes.iter().any(|(p, _)| p == pane));
         for (pane, began) in panes {
             let Some((socket, there)) = self.pane_socket(&pane) else {
                 continue;
             };
-            let tail = (self.feature_jobs.check_tails.entry(pane.clone())).or_default();
+            let tail = (self.engine.jobs.check_tails.entry(pane.clone())).or_default();
             if tail.reading {
                 continue;
             }
@@ -145,7 +146,7 @@ impl Gerdr {
         if let Some(doc) = (self.tab().and_then(|t| t.review())).and_then(|r| r.wd.doc()) {
             due.push((doc.project.clone(), doc.slug.clone(), PANEL_EVERY));
         }
-        for (project, all) in &self.features.all {
+        for (project, all) in &self.engine.features.all {
             for feature in all.iter().filter(|f| watched(f)) {
                 due.push((project.clone(), feature.slug.clone(), watch_every(feature)));
             }
@@ -154,7 +155,11 @@ impl Gerdr {
         // The timer's own jitter doesn't skip a round.
         let slack = Duration::from_secs(1);
         for (project, slug, every) in due {
-            let probed = self.features.probes.get(&(project.clone(), slug.clone()));
+            let probed = self
+                .engine
+                .features
+                .probes
+                .get(&(project.clone(), slug.clone()));
             let fresh = probed
                 .and_then(|p| p.at)
                 .is_some_and(|at| now.duration_since(at) + slack < every);
@@ -182,6 +187,7 @@ impl Gerdr {
         }
         let modes = self.projects.workflows(&feature, |w| w.ship);
         let probed = self
+            .engine
             .features
             .probes
             .entry((project.to_owned(), slug.to_owned()))
@@ -219,7 +225,7 @@ impl Gerdr {
         // to run lack, here. Another machine is asked once since start: the
         // prompts of its stages name the skills it has.
         let at_stage = feature.current().is_some();
-        let known = &self.features.skills_there;
+        let known = &self.engine.features.skills_there;
         let unknown = |ask: &feature::skills::Ask| match &ask.on {
             feature::skills::On::There(remote) => !known.contains_key(&remote.id),
             _ => false,
@@ -268,7 +274,7 @@ impl Gerdr {
     /// clipboard. The next probe sees them installed.
     pub(crate) fn install_skills(&mut self, project: &str, slug: &str) {
         let key = (project.to_owned(), slug.to_owned());
-        let probed = (self.features.probes.get(&key)).and_then(|p| p.last.as_ref());
+        let probed = (self.engine.features.probes.get(&key)).and_then(|p| p.last.as_ref());
         let missing = probed.map(|p| p.skills.missing.clone()).unwrap_or_default();
         if missing.is_empty() {
             return self.show_notice("Its stages' skills are installed".to_owned());
@@ -333,7 +339,7 @@ impl Gerdr {
     /// rest of its probe, not after the minute a probe waits for them.
     pub(crate) fn read_prs_now(&mut self, project: &str, slug: &str) {
         let key = (project.to_owned(), slug.to_owned());
-        if let Some(probed) = self.features.probes.get_mut(&key) {
+        if let Some(probed) = self.engine.features.probes.get_mut(&key) {
             probed.prs_at = None;
         }
         self.probe_feature(project, slug);
@@ -344,7 +350,7 @@ impl Gerdr {
     /// requests too, which a probe does only every few minutes.
     pub(super) fn check_ship_again(&mut self, project: &str, slug: &str) {
         let key = (project.to_owned(), slug.to_owned());
-        if let Some(probed) = self.features.probes.get_mut(&key) {
+        if let Some(probed) = self.engine.features.probes.get_mut(&key) {
             probed.fetch_at = None;
             probed.prs_at = None;
         }
@@ -363,6 +369,7 @@ impl Gerdr {
             return;
         }
         let probed = self
+            .engine
             .features
             .probes
             .entry((project.to_owned(), slug.to_owned()))
@@ -400,27 +407,33 @@ impl Gerdr {
         {
             self.save_feature(project, slug);
         }
-        (self.features.skills_there).append(&mut probe.skills.there);
+        (self.engine.features.skills_there).append(&mut probe.skills.there);
         let key = (project.to_owned(), slug.to_owned());
         // The diff's comments may be others now: the keyboard stays on its card.
         let on_tab = (self.ui.overlays.feature_tab.panel.as_ref())
             .is_some_and(|p| p.project == project && p.slug == slug);
-        let notes_changed = on_tab && self.features.notes_changed(&key, &probe);
+        let notes_changed = on_tab && self.engine.features.notes_changed(&key, &probe);
         let mut selected = notes_changed.then(|| self.selected_review_card()).flatten();
         // Written elsewhere, what its code says is for its writer to act on.
         let open = (self.feature(project, slug))
             .is_some_and(|f| f.status == Status::Open && f.writer.is_none());
         for effect in self
+            .engine
             .features
-            .probed(&key, probe, open, &mut self.feature_jobs)
+            .probed(&key, probe, open, &mut self.engine.jobs)
         {
             match effect {
                 ProbeEffect::ClearBaseProblem => {
                     crate::problems::clear_at(BASE_PROBLEM, &format!("{project}/{slug}"));
                 }
                 ProbeEffect::BasesRead { was, sits } => {
-                    self.features
-                        .feature_bases_read(&mut ui!(self), project, slug, &was, &sits);
+                    self.engine.features.feature_bases_read(
+                        &mut ui!(self),
+                        project,
+                        slug,
+                        &was,
+                        &sits,
+                    );
                 }
                 ProbeEffect::ResolutionRead { found, patch } => {
                     self.resolution_read(project, slug, &found, patch.as_deref());
@@ -441,12 +454,12 @@ impl Gerdr {
                 ProbeEffect::Merged(patch) => self.feature_merged(project, slug, patch.as_deref()),
                 ProbeEffect::Summary => {
                     let data = store::dir(None, project, slug);
-                    if !self.feature_jobs.summary_tried.contains(&key)
+                    if !self.engine.jobs.summary_tried.contains(&key)
                         && (self.feature(project, slug)).is_some_and(|f| {
                             crate::features::shipping::summary::wants_summary(f, &data)
                         })
                     {
-                        self.feature_jobs.summary_tried.insert(key.clone());
+                        self.engine.jobs.summary_tried.insert(key.clone());
                         self.write_ship_summary(project, slug, false);
                     }
                 }
@@ -811,7 +824,8 @@ impl Gerdr {
     }
 
     pub fn feature_tasks(&self) -> Vec<Task> {
-        self.features
-            .feature_tasks(&self.feature_jobs, &self.projects)
+        self.engine
+            .features
+            .feature_tasks(&self.engine.jobs, &self.projects)
     }
 }

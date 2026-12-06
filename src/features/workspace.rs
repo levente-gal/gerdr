@@ -184,6 +184,7 @@ impl Gerdr {
     pub(crate) fn feature_of_workspace(&self, ws: &Workspace) -> Option<&Feature> {
         let project = self.project.as_ref()?;
         let own = self
+            .engine
             .features
             .all
             .get(project)
@@ -343,14 +344,14 @@ impl Gerdr {
                 .chain(feature.links.iter().map(|l| l.root.clone()))
                 .collect();
             for root in roots {
-                if self.features.cursor_freed.insert(root.clone()) {
+                if self.engine.features.cursor_freed.insert(root.clone()) {
                     self.feature_work(None, move |_| Done::CursorFreed {
                         result: layout::free_for_cursor(&root),
                         root,
                     });
                 }
             }
-            if !self.features.docs_linked.insert(dir.clone()) {
+            if !self.engine.features.docs_linked.insert(dir.clone()) {
                 continue;
             }
             let data = store::dir(None, &project, &slug);

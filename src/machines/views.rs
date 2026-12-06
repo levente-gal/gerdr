@@ -496,7 +496,11 @@ impl Gerdr {
 
     /// This project's features other machines write.
     pub(crate) fn viewed_of(&self, project: &str) -> &[Feature] {
-        self.features.viewed.get(project).map_or(&[], Vec::as_slice)
+        self.engine
+            .features
+            .viewed
+            .get(project)
+            .map_or(&[], Vec::as_slice)
     }
 
     /// Whether this machine is `id`.
@@ -510,7 +514,7 @@ impl Gerdr {
         &self,
         pane: &str,
     ) -> Option<(Option<crate::panes::herdr::AgentStatus>, bool)> {
-        let seen = self.features.seen.get(pane)?;
+        let seen = self.engine.features.seen.get(pane)?;
         let known = seen.stands(feature::now()) && self.machines.work_of(&seen.writer).is_some();
         Some(match known {
             true => (seen.status, seen.alive),
@@ -520,7 +524,7 @@ impl Gerdr {
 
     /// Whether what pane `pane`'s writer says can't be told now.
     pub(crate) fn seen_out_of_reach(&self, pane: &str) -> Option<bool> {
-        let seen = self.features.seen.get(pane)?;
+        let seen = self.engine.features.seen.get(pane)?;
         Some(!seen.stands(feature::now()) || self.machines.work_of(&seen.writer).is_none())
     }
 
@@ -529,7 +533,7 @@ impl Gerdr {
     /// in that machine's gerdr: it is only looked at. One on a worker goes to
     /// whoever asks last, as there nothing is taken from anyone's screen.
     pub(crate) fn seen_pane_line(&self, pane: &str) -> Option<Result<String, String>> {
-        let seen = self.features.seen.get(pane)?;
+        let seen = self.engine.features.seen.get(pane)?;
         let (id, _) = split_pane(pane)?;
         let writer = self.machines.machine_name(&seen.writer);
         let Some(terminal) = seen.terminal.as_deref().filter(|_| seen.alive) else {
@@ -585,7 +589,7 @@ impl Gerdr {
                 }
             }
         }
-        let own: Vec<String> = (self.features.all.get(&project).into_iter().flatten())
+        let own: Vec<String> = (self.engine.features.all.get(&project).into_iter().flatten())
             .map(|f| f.slug.clone())
             .collect();
         let others: Vec<String> = (self.viewed_of(&project).iter())
@@ -596,6 +600,7 @@ impl Gerdr {
             .partition(|f| !own.contains(&f.slug) && !others.contains(&f.slug));
         for feature in clashing {
             if self
+                .engine
                 .features
                 .clashes
                 .insert((id.to_owned(), feature.slug.clone()))
@@ -617,7 +622,7 @@ impl Gerdr {
         let me = own_id().unwrap_or_default();
         let mut kept = Vec::with_capacity(features.len());
         for feature in features {
-            let mine = (self.features.all.get(project).into_iter().flatten())
+            let mine = (self.engine.features.all.get(project).into_iter().flatten())
                 .find(|f| f.slug == feature.slug);
             match mine.map(|mine| lease::rival(mine, &me, &feature, id)) {
                 Some(Rival::IWin) => {
@@ -638,7 +643,7 @@ impl Gerdr {
                 if lease::rival(&other, &writer, &feature, id) == Rival::IWin {
                     continue;
                 }
-                if let Some(list) = self.features.viewed.get_mut(project) {
+                if let Some(list) = self.engine.features.viewed.get_mut(project) {
                     list.retain(|f| f.slug != feature.slug);
                 }
             }
@@ -663,7 +668,7 @@ impl Gerdr {
         // takes the feature back.
         let holds = |slug: &str| {
             let key = (project.to_owned(), slug.to_owned());
-            self.feature_jobs.taking.contains_key(&key)
+            self.engine.jobs.taking.contains_key(&key)
                 || moved.get(slug).is_some_and(|to| {
                     self.machines.work_of(to).is_some() || Self::is_this_machine(to)
                 })
@@ -688,9 +693,14 @@ impl Gerdr {
                 Some(to) => self.say_moved(project, &slug, &title, to, false),
                 None => self.close_gone_workspace(id, project, &slug, &title),
             }
-            (self.features.code_here).remove(&(project.to_owned(), slug));
+            (self.engine.features.code_here).remove(&(project.to_owned(), slug));
         }
-        let list = self.features.viewed.entry(project.to_owned()).or_default();
+        let list = self
+            .engine
+            .features
+            .viewed
+            .entry(project.to_owned())
+            .or_default();
         let before: Vec<Feature> = (list.iter())
             .filter(|f| f.writer.as_deref() == Some(id))
             .cloned()
@@ -699,8 +709,8 @@ impl Gerdr {
         list.retain(|f| f.writer.as_deref() != Some(id));
         list.extend(features);
         list.sort_by(|a, b| a.created.cmp(&b.created).then_with(|| a.slug.cmp(&b.slug)));
-        self.features.seen.retain(|_, s| s.writer != id);
-        self.features.seen.extend(panes);
+        self.engine.features.seen.retain(|_, s| s.writer != id);
+        self.engine.features.seen.extend(panes);
         if changed {
             self.seen_folders_changed();
             self.prune();
@@ -753,9 +763,9 @@ impl Gerdr {
     pub(crate) fn seen_folders_changed(&self) {
         let data = crate::projects::data_dir();
         let own = |project: &str, slug: &str| {
-            (self.features.all.get(project).into_iter().flatten()).any(|f| f.slug == slug)
+            (self.engine.features.all.get(project).into_iter().flatten()).any(|f| f.slug == slug)
         };
-        let seen = (self.features.viewed.iter())
+        let seen = (self.engine.features.viewed.iter())
             .flat_map(|(project, all)| all.iter().map(move |f| (project, f)))
             .filter(|(project, f)| !own(project, &f.slug))
             .filter_map(|(project, f)| {
@@ -866,7 +876,7 @@ impl Gerdr {
                 continue;
             };
             let id = work.id.clone();
-            let holding: Vec<String> = (self.feature_jobs.taking.keys())
+            let holding: Vec<String> = (self.engine.jobs.taking.keys())
                 .filter(|(p, _)| *p == project)
                 .map(|(_, slug)| slug.clone())
                 .collect();
@@ -881,11 +891,11 @@ impl Gerdr {
                 .map(|f| f.slug.clone())
                 .collect();
             for slug in &code {
-                (self.features.code_here)
+                (self.engine.features.code_here)
                     .entry((project.clone(), slug.clone()))
                     .or_insert(CodeHere::Coming);
             }
-            let panes: Vec<String> = (self.features.all.get(&project).into_iter().flatten())
+            let panes: Vec<String> = (self.engine.features.all.get(&project).into_iter().flatten())
                 .filter(|f| f.status == Status::Open)
                 .filter_map(|f| f.sandbox.as_ref())
                 .filter(|run| run.kept && run.machine.as_deref() == Some(id.as_str()))
@@ -912,13 +922,14 @@ impl Gerdr {
             return;
         };
         let all = self
+            .engine
             .features
             .all
             .get(&project)
             .map_or(&[][..], Vec::as_slice);
         // Sandboxes running here for features written elsewhere now: their
         // writers show the tabs by what this says.
-        let kept: Vec<&lease::Kept> = (self.feature_jobs.kept.values())
+        let kept: Vec<&lease::Kept> = (self.engine.jobs.kept.values())
             .filter(|k| k.project == project)
             .collect();
         if all.is_empty() && kept.is_empty() {
@@ -951,7 +962,7 @@ impl Gerdr {
             for pane in view::panes_of(feature) {
                 // A tab of the gerdr its sandbox runs on, as that one says.
                 if tabs_there.iter().any(|tab| tab == pane) {
-                    let seen = self.features.seen.get(pane);
+                    let seen = self.engine.features.seen.get(pane);
                     let shown = LivePane {
                         terminal: seen.and_then(|s| s.terminal.clone()),
                         status: seen.and_then(|s| s.status),
@@ -998,13 +1009,13 @@ impl Gerdr {
             panes,
         };
         let now = feature::now();
-        let due = (self.features.live_last.as_ref()).is_none_or(|(last, at)| {
+        let due = (self.engine.features.live_last.as_ref()).is_none_or(|(last, at)| {
             *last != live || (!live.panes.is_empty() && now.saturating_sub(*at) >= view::LIVE_EVERY)
         });
         if !due {
             return;
         }
-        self.features.live_last = Some((live.clone(), now));
+        self.engine.features.live_last = Some((live.clone(), now));
         live.at = now;
         let path = store::project_dir(None, &project).join(view::LIVE);
         let written = serde_json::to_vec_pretty(&live)
@@ -1032,7 +1043,7 @@ impl Gerdr {
     /// Machine `id` is taken away: what was kept of it goes, off the thread, and
     /// its features no longer show.
     fn forget_viewed(&mut self, id: &str) {
-        let projects: Vec<String> = self.features.viewed.keys().cloned().collect();
+        let projects: Vec<String> = self.engine.features.viewed.keys().cloned().collect();
         for project in projects {
             self.set_viewed(id, &project, Vec::new(), BTreeMap::new(), &BTreeMap::new());
         }
@@ -1067,7 +1078,7 @@ impl Gerdr {
             ));
         }
         let key = (f.project.clone(), f.slug.clone());
-        match self.features.code_here.get(&key) {
+        match self.engine.features.code_here.get(&key) {
             Some(CodeHere::Failed(why)) => {
                 return Some((
                     format!("Written on {name}. Its code didn't come: {why}"),
@@ -1081,7 +1092,7 @@ impl Gerdr {
         }
         let stands = view::panes_of(f)
             .into_iter()
-            .filter_map(|pane| self.features.seen.get(pane))
+            .filter_map(|pane| self.engine.features.seen.get(pane))
             .all(|seen| seen.stands(feature::now()));
         if !stands {
             return Some((
