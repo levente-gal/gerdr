@@ -154,14 +154,16 @@ impl Gerdr {
         let text = hook_text(&title, why, log);
         let again = Some(crate::features::stages::fix::FixStart::ShipProblem { planning });
         let started = match planning {
-            true => self.send_to_build(project, slug, Stage::Ship, WHAT, text, again),
+            true => self
+                .engine
+                .send_to_build(project, slug, Stage::Ship, WHAT, text, again),
             false => {
                 let mut plan = feature::fix_round::header(
                     &title,
                     "a git hook refusing to ship it: the user wrote nothing of their own, so no plan was asked for. Run what the hook runs before you change code.",
                 );
                 plan.push_str(&format!("\n### {why}\n"));
-                (self.fix_input(project, slug, WHAT, &text, again)).is_some_and(|input| {
+                (self.engine.fix_input(project, slug, WHAT, &text, again)).is_some_and(|input| {
                     self.engine.start_unplanned_fix_round(
                         project,
                         slug,

@@ -1649,6 +1649,7 @@ impl Gerdr {
         // Terminals read it when they start: only new ones change.
         self.settings.live_config_reload = settings.terminal.live_config_reload;
         self.settings.fixes = settings.fixes;
+        self.engine.fixes = settings.fixes;
         self.settings.chat = settings.chat;
         self.arrange();
         settings.problems

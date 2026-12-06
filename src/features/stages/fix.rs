@@ -65,54 +65,6 @@ impl Gerdr {
         }
     }
 
-    /// Before the round the user started (`again`) goes to an agent: when
-    /// the open Build agent's context says the other pick may be better
-    /// (`fix_round::agent_hint`), ask which one takes it. Whether it asked.
-    pub(crate) fn ask_fix_agent(&mut self, feature: &Feature, again: FixStart) -> bool {
-        if self.engine.jobs.build.fix_agent_picked {
-            return false;
-        }
-        let context = (self.last_probe(&feature.project, &feature.slug))
-            .and_then(|p| p.context_of(feature, Stage::Build));
-        let limits = self.settings.fixes;
-        let Some(hint) = fix_round::agent_hint(feature.fresh_fixes, context, limits) else {
-            return false;
-        };
-        let short = crate::ai_work::context::short;
-        let (title, body, other, go) = match hint {
-            AgentHint::Full(c) => (
-                "Fix with a fresh agent?",
-                format!(
-                    "The Build agent is at {}, past the {} set for fixes: a fresh one starts clean",
-                    c.said(),
-                    short(limits.fresh_above)
-                ),
-                "Keep this agent",
-                "Fresh agent",
-            ),
-            AgentHint::Small(c) => (
-                "Fix with the open agent?",
-                format!(
-                    "The Build agent is only at {}, under the {} set for fixes: it knows the code already",
-                    c.said(),
-                    short(limits.same_below)
-                ),
-                "Fresh agent",
-                "Open agent",
-            ),
-        };
-        // Go switches the pick; the other button keeps it.
-        let then = |fresh| Then::FixAgent {
-            project: feature.project.clone(),
-            slug: feature.slug.clone(),
-            fresh,
-            again: again.clone(),
-        };
-        let (keep, switch) = (then(feature.fresh_fixes), then(!feature.fresh_fixes));
-        self.ask_or(title.to_owned(), body, Some((other, keep)), go, switch);
-        true
-    }
-
     /// The user picked the agent of the fix round `again` of feature `slug`
     /// (`ask_fix_agent`): a fresh one each round or the open one, as the
     /// page's switch picks it, and the round starts again without asking.
@@ -376,7 +328,7 @@ impl Gerdr {
         let started = match unplanned {
             true => {
                 let plan = feature::verify::fixes_plan(&failures, &title, &evidence);
-                (self.fix_input(project, slug, what, &text, again)).is_some_and(|input| {
+                (self.engine.fix_input(project, slug, what, &text, again)).is_some_and(|input| {
                     self.engine.start_unplanned_fix_round(
                         project,
                         slug,
@@ -387,7 +339,9 @@ impl Gerdr {
                     )
                 })
             }
-            false => self.send_to_build(project, slug, Stage::Verify, what, text, again),
+            false => self
+                .engine
+                .send_to_build(project, slug, Stage::Verify, what, text, again),
         };
         if !started {
             return;
@@ -1634,6 +1588,62 @@ impl crate::flow::engine::Engine {
     /// its ticks as they are.
     pub(crate) fn continue_fixes(&mut self, project: &str, slug: &str) -> bool {
         self.fixes_go(project, slug, Go::Continue)
+    }
+}
+
+impl crate::flow::engine::Engine {
+    /// Before the round the user started (`again`) goes to an agent: when
+    /// the open Build agent's context says the other pick may be better
+    /// (`fix_round::agent_hint`), ask which one takes it. Whether it asked.
+    pub(crate) fn ask_fix_agent(&mut self, feature: &Feature, again: FixStart) -> bool {
+        if self.jobs.build.fix_agent_picked {
+            return false;
+        }
+        let context = (self.last_probe(&feature.project, &feature.slug))
+            .and_then(|p| p.context_of(feature, Stage::Build));
+        let limits = self.fixes;
+        let Some(hint) = fix_round::agent_hint(feature.fresh_fixes, context, limits) else {
+            return false;
+        };
+        let short = crate::ai_work::context::short;
+        let (title, body, other, go) = match hint {
+            AgentHint::Full(c) => (
+                "Fix with a fresh agent?",
+                format!(
+                    "The Build agent is at {}, past the {} set for fixes: a fresh one starts clean",
+                    c.said(),
+                    short(limits.fresh_above)
+                ),
+                "Keep this agent",
+                "Fresh agent",
+            ),
+            AgentHint::Small(c) => (
+                "Fix with the open agent?",
+                format!(
+                    "The Build agent is only at {}, under the {} set for fixes: it knows the code already",
+                    c.said(),
+                    short(limits.same_below)
+                ),
+                "Fresh agent",
+                "Open agent",
+            ),
+        };
+        // Go switches the pick; the other button keeps it.
+        let then = |fresh| Then::FixAgent {
+            project: feature.project.clone(),
+            slug: feature.slug.clone(),
+            fresh,
+            again: again.clone(),
+        };
+        let (keep, switch) = (then(feature.fresh_fixes), then(!feature.fresh_fixes));
+        self.out.push(crate::flow::engine::Effect::Ask {
+            title: title.to_owned(),
+            body,
+            other: Some((other, keep)),
+            go,
+            then: switch,
+        });
+        true
     }
 }
 

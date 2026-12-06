@@ -992,10 +992,13 @@ impl Gerdr {
         };
         let again = Some(crate::features::stages::fix::FixStart::ManualTest { unplanned });
         let started = match unplanned {
-            false => self.send_to_build(project, slug, Stage::ManualTest, what, text, again),
+            false => self
+                .engine
+                .send_to_build(project, slug, Stage::ManualTest, what, text, again),
             true => {
                 let plan = manual::fixes_plan(test, &criteria, &title);
-                self.fix_input(project, slug, what, &text, again)
+                self.engine
+                    .fix_input(project, slug, what, &text, again)
                     .is_some_and(|input| {
                         let asked = Stage::ManualTest;
                         self.engine

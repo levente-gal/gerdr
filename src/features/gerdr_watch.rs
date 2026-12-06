@@ -314,7 +314,7 @@ impl Gerdr {
                     }
                 }
                 ProbeEffect::CodeIs(patch) => {
-                    self.feature_code_is(project, slug, &patch);
+                    self.engine.feature_code_is(project, slug, &patch);
                     self.engine.feature_criteria_are(project, slug);
                 }
                 ProbeEffect::Merged(patch) => self.feature_merged(project, slug, patch.as_deref()),
@@ -342,42 +342,6 @@ impl Gerdr {
                         self.ask_ship_checked(project, slug, true);
                     }
                 }
-            }
-        }
-    }
-
-    /// The code of feature `slug` is `patch`'s now: the marks that no
-    /// longer hold go, and the toast says so (`Feature::code_read`). The
-    /// fixes Manual test asked for leave them, and Verify runs on them.
-    pub(crate) fn feature_code_is(&mut self, project: &str, slug: &str, patch: &str) {
-        // Shipping: its own renames are its to mark (`feature_shipped`),
-        // and it reads the code again once through.
-        if self.busy_with(project, slug, Job::Ship).is_some() {
-            return;
-        }
-        let Some(feature) = self.feature_mut(project, slug) else {
-            return;
-        };
-        let title = feature.title.clone();
-        match feature.code_read(patch, feature::now()) {
-            CodeIs::Merging => {}
-            CodeIs::FixesLanded => self.engine.fixes_landed(project, slug, patch),
-            CodeIs::Holds { saved } => {
-                if saved {
-                    self.save_feature(project, slug);
-                }
-                // Checks held while an agent fixed a review run once it is done.
-                self.engine.due_checks_read(project, slug, false);
-            }
-            CodeIs::Changed { stage, own, pr } => {
-                self.save_feature(project, slug);
-                self.feature_cursor_to_current_of(project, slug);
-                if !own {
-                    self.show_warning(changed_text(&title, stage));
-                }
-                // No Build agent marks a review's Build done, which starts the checks.
-                self.engine
-                    .due_checks_read(project, slug, pr && stage == Stage::Verify);
             }
         }
     }
@@ -511,7 +475,7 @@ impl Gerdr {
                 reading.dirty.join(", ")
             ));
         }
-        self.feature_code_is(project, slug, &reading.patch);
+        self.engine.feature_code_is(project, slug, &reading.patch);
         let still = self
             .feature(project, slug)
             .is_some_and(|f| f.status == Status::Open && f.current() == Some(stage));
@@ -832,5 +796,42 @@ impl crate::flow::engine::Engine {
             slug,
             stage,
         });
+    }
+}
+
+impl crate::flow::engine::Engine {
+    /// The code of feature `slug` is `patch`'s now: the marks that no
+    /// longer hold go, and the toast says so (`Feature::code_read`). The
+    /// fixes Manual test asked for leave them, and Verify runs on them.
+    pub(crate) fn feature_code_is(&mut self, project: &str, slug: &str, patch: &str) {
+        // Shipping: its own renames are its to mark (`feature_shipped`),
+        // and it reads the code again once through.
+        if self.jobs.busy_with(project, slug, Job::Ship).is_some() {
+            return;
+        }
+        let Some(feature) = self.feature_mut(project, slug) else {
+            return;
+        };
+        let title = feature.title.clone();
+        match feature.code_read(patch, feature::now()) {
+            CodeIs::Merging => {}
+            CodeIs::FixesLanded => self.fixes_landed(project, slug, patch),
+            CodeIs::Holds { saved } => {
+                if saved {
+                    self.save_feature(project, slug);
+                }
+                // Checks held while an agent fixed a review run once it is done.
+                self.due_checks_read(project, slug, false);
+            }
+            CodeIs::Changed { stage, own, pr } => {
+                self.save_feature(project, slug);
+                self.feature_cursor_to_current_of(project, slug);
+                if !own {
+                    self.show_warning(changed_text(&title, stage));
+                }
+                // No Build agent marks a review's Build done, which starts the checks.
+                self.due_checks_read(project, slug, pr && stage == Stage::Verify);
+            }
+        }
     }
 }

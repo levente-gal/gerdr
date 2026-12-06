@@ -2037,7 +2037,8 @@ impl Gerdr {
                                 .milestone_stop(&project, &slug, run.n, done, total);
                         }
                         AtRest::GoOn if long => {
-                            self.milestone_go_on(&project, &slug, run.n, done, total);
+                            self.engine
+                                .milestone_go_on(&project, &slug, run.n, done, total);
                         }
                         AtRest::GoOn => {}
                     }
@@ -2081,26 +2082,6 @@ impl Gerdr {
                 r.go_on();
                 self.save_feature(&project, &slug);
             }
-        }
-    }
-
-    /// The Build agent of feature `slug` (run `n`) rests with `done` of
-    /// `total` milestones ticked: it goes on, with nobody asked.
-    fn milestone_go_on(&mut self, project: &str, slug: &str, n: u32, done: u32, total: u32) {
-        // A fresh agent waits on the setup to take over from this one (see
-        // `setup_before_build`).
-        let key = (project.to_owned(), slug.to_owned());
-        if self.engine.jobs.build.pending.contains(&key) {
-            return;
-        }
-        let at = feature::now();
-        let current = self.feature(project, slug).is_some_and(|feature| {
-            feature.current() == Some(Stage::Build)
-                && feature.runs.get(&Stage::Build).is_some_and(|r| r.n == n)
-        });
-        if current {
-            let stop = Stop { done, total, at };
-            self.go_on_from(project, slug, Stage::Build, stop, false);
         }
     }
 
@@ -3951,6 +3932,28 @@ impl crate::flow::engine::Engine {
                 self.jobs.agents.remove(&key);
                 self.launch_stage_agent(project, slug, stage, &[("comments", comments)]);
             }
+        }
+    }
+}
+
+impl crate::flow::engine::Engine {
+    /// The Build agent of feature `slug` (run `n`) rests with `done` of
+    /// `total` milestones ticked: it goes on, with nobody asked.
+    fn milestone_go_on(&mut self, project: &str, slug: &str, n: u32, done: u32, total: u32) {
+        // A fresh agent waits on the setup to take over from this one (see
+        // `setup_before_build`).
+        let key = (project.to_owned(), slug.to_owned());
+        if self.jobs.build.pending.contains(&key) {
+            return;
+        }
+        let at = feature::now();
+        let current = self.feature(project, slug).is_some_and(|feature| {
+            feature.current() == Some(Stage::Build)
+                && feature.runs.get(&Stage::Build).is_some_and(|r| r.n == n)
+        });
+        if current {
+            let stop = Stop { done, total, at };
+            self.go_on_from(project, slug, Stage::Build, stop, false);
         }
     }
 }

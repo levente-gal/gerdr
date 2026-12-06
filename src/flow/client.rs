@@ -465,6 +465,16 @@ impl Gerdr {
                     file,
                     done: false,
                 } => self.doc_reread_shown(&project, &slug, file),
+                super::engine::Effect::StartSandbox { project, slug } => {
+                    self.start_sandbox(&project, &slug)
+                }
+                super::engine::Effect::Ask {
+                    title,
+                    body,
+                    other,
+                    go,
+                    then,
+                } => self.ask_or(title, body, other, go, then),
                 super::engine::Effect::CommentsBack {
                     project,
                     slug,

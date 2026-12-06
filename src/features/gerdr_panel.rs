@@ -483,7 +483,9 @@ impl Gerdr {
             }
             PanelOutcome::OpenBlocked => self.open_blocked(&project, &slug),
             PanelOutcome::ApproveDoc(stage) => self.approve_doc(&project, &slug, stage),
-            PanelOutcome::Continue(stage) => self.continue_stage_agent(&project, &slug, stage),
+            PanelOutcome::Continue(stage) => {
+                self.engine.continue_stage_agent(&project, &slug, stage)
+            }
             PanelOutcome::RunChecks => match self.feature(&project, &slug) {
                 Some(f) if self.busy_with(&project, &slug, Job::Verify).is_some() => {
                     let text = format!("The checks of \u{201c}{}\u{201d} run already", f.title);

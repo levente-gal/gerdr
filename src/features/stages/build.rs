@@ -342,346 +342,9 @@ fn setup_done_text(title: &str, report: &setup::Report) -> String {
 impl Gerdr {
     // ------------------------------------------------------------ setup
 
-    /// The setup of feature `slug` ended: kept, and a Build agent waiting
-    /// on it starts.
-    pub(crate) fn setup_done(&mut self, project: &str, slug: &str, report: setup::Report) {
-        let key = (project.to_owned(), slug.to_owned());
-        self.engine.jobs.build.setting_up.remove(&key);
-        let pending = self.engine.jobs.build.pending.remove(&key);
-        let checks = self.engine.jobs.build.pending_verify.remove(&key);
-        let sandbox = self.engine.jobs.build.pending_sandbox.remove(&key);
-        let now = feature::now();
-        let Some(feature) = self.feature_mut(project, slug) else {
-            return;
-        };
-        let title = feature.title.clone();
-        let run = feature.setup.get_or_insert_with(|| SetupRun {
-            started: now,
-            ..SetupRun::default()
-        });
-        run.finished = Some(now);
-        run.pane = None;
-        run.failed = report.failed.clone();
-        run.copied = report.copied.clone();
-        run.not_copied = report.not_copied.clone();
-        run.ran = report.ran.clone();
-        match &report.failed {
-            None => feature.log(now, "Setup done"),
-            Some(why) => feature.log(now, format!("Setup failed: {why}")),
-        }
-        self.save_feature(project, slug);
-        let log = || {
-            let action = MenuAction::SetupLog(project.to_owned(), slug.to_owned());
-            Some(("Show log".to_owned(), action))
-        };
-        if !report.not_copied.is_empty() {
-            let text = setup_copies_text(&title, &report.not_copied);
-            crate::problems::report("features", text.clone());
-            self.toast_with(text, Level::Warning, log());
-        }
-        match &report.failed {
-            None if report.not_copied.is_empty() => {
-                self.show_success(setup_done_text(&title, &report));
-            }
-            None => {}
-            Some(why) => {
-                let mut text = setup_failed_text(&title, why);
-                crate::problems::report("features", text.clone());
-                if pending {
-                    text.push_str("; starting the Build agent anyway");
-                }
-                self.toast_with(text, Level::Warning, log());
-            }
-        }
-        if checks {
-            self.engine.run_verify(project, slug);
-        }
-        if sandbox {
-            self.start_sandbox(project, slug);
-        }
-        if !pending {
-            return;
-        }
-        let startable = self
-            .feature(project, slug)
-            .is_some_and(|f| f.status == Status::Open && f.current() == Some(Stage::Build));
-        if startable {
-            self.engine
-                .launch_stage_agent(project, slug, Stage::Build, &[]);
-        }
-    }
-
     // ------------------------------------------------------------ build
 
-    /// Let `stage`'s agent of feature `slug` go on after a milestone stop.
-    pub fn continue_stage_agent(&mut self, project: &str, slug: &str, stage: Stage) {
-        let Some(feature) = self.feature(project, slug) else {
-            return;
-        };
-        let run = feature
-            .runs
-            .get(&stage)
-            .filter(|_| feature.status == Status::Open && feature.current() == Some(stage));
-        let Some(stop) = run.and_then(|r| r.stop()) else {
-            let title = &feature.title;
-            return self.show_warning(format!(
-                "The {} agent of \u{201c}{title}\u{201d} isn't stopped at a milestone",
-                stage.label()
-            ));
-        };
-        // Its agent can't be told, and a fresh one would build beside it.
-        let away = |r: &&feature::agents::StageRun| {
-            r.pane.as_deref().is_some_and(|p| self.pane_out_of_reach(p))
-        };
-        if let Some(run) = run.filter(away) {
-            let name = run.machine.as_deref().map(|id| self.machine_name(id));
-            let name = name.unwrap_or_else(|| "Its machine".to_owned());
-            return self.show_warning(format!("{name} can't be reached: Continue once it is back"));
-        }
-        self.go_on_from(project, slug, stage, stop, true);
-    }
-
-    /// `stage`'s agent of feature `slug` goes on from `stop`. `asked`: the user
-    /// said so, and hears it did.
-    pub(crate) fn go_on_from(
-        &mut self,
-        project: &str,
-        slug: &str,
-        stage: Stage,
-        stop: feature::agents::Stop,
-        asked: bool,
-    ) {
-        let Some(feature) = self.feature(project, slug).cloned() else {
-            return;
-        };
-        let title = &feature.title;
-        let Some(run) = feature.runs.get(&stage).cloned() else {
-            return;
-        };
-        // Past the plan's milestones what's left is fixes an agent wrote in as
-        // milestones: they go as the round they came from, not one by one.
-        let names = self.engine.projects.names(&feature);
-        let values = agents::vars(&feature, &names, &store::dir(None, project, slug), stage);
-        if feature.fix_round.is_none()
-            && feature.last_fix_round.is_some()
-            && planned_milestones(&values).is_some_and(|n| stop.done as usize >= n)
-        {
-            self.engine.continue_fixes(project, slug);
-            return;
-        }
-        let alive = run.agent_key().is_some() && self.engine.stage_run_state(&run).1;
-        let fresh = feature.fresh_milestones;
-        let mut sent = Err(String::from(TAB_GONE));
-        if fresh {
-            sent = Err(String::from("each milestone gets a fresh agent"));
-        } else if alive {
-            sent = crate::features::prompts::render_builtin("continue", &values)
-                .map_err(|e| e.to_string())
-                .and_then(|line| {
-                    self.engine
-                        .tell_build_agent(&feature, SendKind::Continue, line.trim())
-                });
-        }
-        if let Err(why) = sent {
-            if alive && !fresh {
-                tracing::warn!("letting the Build agent of {project}/{slug} go on: {why}");
-            }
-            // A fresh agent goes on from build.md.
-            if !self.engine.launch_stage_agent(project, slug, stage, &[]) {
-                return;
-            }
-            // Until it ticks more, the log still says the stop it went on from.
-            let n = self
-                .feature(project, slug)
-                .and_then(|f| f.runs.get(&stage))
-                .map_or(0, |r| r.n);
-            let mut watch = Watch::of(n);
-            watch.went_on = Some(stop.done);
-            let key = (project.to_owned(), slug.to_owned(), stage);
-            self.engine.jobs.agents.insert(key, watch);
-            // The one before has done its milestone: its idle chat goes,
-            // or a tab would pile up per milestone. One at work stays.
-            let working = matches!(
-                self.engine.stage_run_state(&run).0,
-                Some(AgentStatus::Working | AgentStatus::Blocked)
-            );
-            if fresh
-                && alive
-                && !working
-                && let Some(pane) = run.pane.as_deref()
-            {
-                self.close_herdr_pane(pane);
-            }
-            return;
-        }
-        let now = feature::now();
-        if let Some(r) = self
-            .feature_mut(project, slug)
-            .and_then(|f| f.runs.get_mut(&stage))
-        {
-            r.went_on();
-        }
-        if let Some(f) = self.feature_mut(project, slug) {
-            f.log(
-                now,
-                format!(
-                    "{} goes on after milestone {} of {}",
-                    stage.label(),
-                    stop.done,
-                    stop.total
-                ),
-            );
-            self.save_feature(project, slug);
-        }
-        // It waits for the agent to work again.
-        let key = (project.to_owned(), slug.to_owned(), stage);
-        let mut watch = Watch::of(run.n);
-        watch.went_on = Some(stop.done);
-        self.engine.jobs.agents.insert(key, watch);
-        if asked {
-            self.show_success(format!(
-                "{} of \u{201c}{title}\u{201d} goes on with milestone {} of {}",
-                stage.label(),
-                stop.done + 1,
-                stop.total
-            ));
-        }
-    }
-
     // ----------------------------------------------------------- verify
-
-    /// Run `n` of Verify's checks of feature `slug` came back with
-    /// `evidence`: written, then marked done, or the failures sent to the
-    /// Build agent.
-    pub(crate) fn verify_done(&mut self, project: &str, slug: &str, n: u32, evidence: Evidence) {
-        let key = (project.to_owned(), slug.to_owned());
-        self.engine.jobs.build.verifying.remove(&key);
-        self.engine.jobs.build.stops.remove(&key);
-        self.engine.jobs.build.scopes.remove(&key);
-        let now = feature::now();
-        let passed = evidence.passed();
-        let failures = evidence.failures();
-        let Some(feature) = self.feature_mut(project, slug) else {
-            return;
-        };
-        let Some(run) = feature.verify.as_mut().filter(|v| v.n == n) else {
-            return;
-        };
-        run.finished = Some(now);
-        run.patch = Some(evidence.patch.clone()).filter(|p| !p.is_empty());
-        run.passed = Some(passed);
-        run.failures = failures.clone();
-        // Nothing ran on this code: the last run's say nothing of it.
-        if evidence.outcomes.is_empty() {
-            for check in &mut run.checks {
-                check.outcome = None;
-            }
-        }
-        // A run on older code goes again: that one will say.
-        if !outdated(feature, &evidence) {
-            feature::fix_round::verify_ended(&mut feature.verify_fixes, n, &evidence);
-            feature.verify_failed.extend(failures.iter().cloned());
-        }
-        // A round asked while it ran keeps what it failed in the end.
-        let ran = feature.verify.clone().unwrap_or_default();
-        if let Some(fix) = feature.verify_fixes.last_mut().filter(|f| f.run == n) {
-            let ended = feature::fix_round::VerifyFix::new(fix.round, &ran, fix.agent.clone());
-            (fix.failures, fix.why, fix.at) = (ended.failures, ended.why, ended.at);
-        }
-        let first = failures
-            .first()
-            .cloned()
-            .unwrap_or_else(|| "see evidence.md".into());
-        if passed {
-            feature.log(now, format!("Verify run {n} passed"));
-        } else {
-            feature.log(now, format!("Verify run {n} failed: {first}"));
-        }
-        let title = feature.title.clone();
-        let snapshot = feature.clone();
-        self.save_feature(project, slug);
-        if outdated(&snapshot, &evidence) {
-            // Build was marked done on other code while the checks ran:
-            // they run again on it.
-            tracing::info!("feature {project}/{slug}: Verify ran on older code; again");
-            return self.engine.recheck(project, slug);
-        }
-        if passed {
-            if !verify_holds(&snapshot, &evidence) {
-                return self.show_warning(format!(
-                    "\u{201c}{title}\u{201d} passed Verify, but its code couldn't be read; run the checks again"
-                ));
-            }
-            if let Some(f) = self.feature_mut(project, slug) {
-                f.tick(now, "gerdr", Some(&evidence.patch));
-                self.save_feature(project, slug);
-            }
-            // A round Verify asked is done with once it passes, its fixes
-            // ticked or not: nothing it was for is left.
-            let asker = (snapshot.fix_round.as_ref()).and_then(|r| {
-                feature::fix_round::asker(r.n, &snapshot.verify_fixes, &snapshot.fix_asked)
-            });
-            if asker == Some(Stage::Verify) {
-                self.engine.end_fix_round(project, slug, false);
-            }
-            self.feature_cursor_to_current_of(project, slug);
-            return self.start_reviewer(project, slug, &title);
-        }
-        if snapshot.status != Status::Open || snapshot.current() != Some(Stage::Verify) {
-            return self.show_warning(format!("Verify of \u{201c}{title}\u{201d} failed: {first}"));
-        }
-        // A plan asked while the checks ran takes what failed after; one still
-        // being written takes it once written (`fix_plan_read`).
-        let ready = (snapshot.fix_round.as_ref())
-            .is_some_and(|r| r.phase == feature::fix_round::FixPhase::Ready);
-        if ready && self.engine.send_late_verify_failures(project, slug) {
-            return;
-        }
-        // A check cut short says nothing of the code: no fix to ask for.
-        if let Some(cut) = evidence.outcomes.iter().find(|o| o.interrupted) {
-            let (command, how) = (&cut.command, cut.how());
-            return self.show_warning(format!(
-                "The checks of \u{201c}{title}\u{201d} didn't all run: `{command}` {how}"
-            ));
-        }
-        // Nor does the machine failing them: they run again, with no agent.
-        if let Some(error) = (snapshot.verify.as_ref()).and_then(feature::verify::machine_failure) {
-            let again = MenuAction::RunFailedChecks {
-                project: project.to_owned(),
-                slug: slug.to_owned(),
-            };
-            return self.toast_with(
-                format!(
-                    "Verify of \u{201c}{title}\u{201d} failed because of the machine, not its code: {error}"
-                ),
-                Level::Warning,
-                Some(("Run failed".into(), again)),
-            );
-        }
-        self.show_warning(format!("Verify of \u{201c}{title}\u{201d} failed: {first}"));
-    }
-
-    /// Verify of feature `slug` (`title`) passed: AI review's page shows and
-    /// its agent starts on it behind that, and the toast says so. A reviewer
-    /// that can't start says why itself, and the panel's Enter starts it
-    /// later.
-    /// A later review with nothing left to check reads what changed first:
-    /// only tests, and it passes with no agent (`review_scope`).
-    pub(crate) fn start_reviewer(&mut self, project: &str, slug: &str, title: &str) {
-        let reviewing = self
-            .feature(project, slug)
-            .is_some_and(|f| f.status == Status::Open && f.current() == Some(Stage::AiReview));
-        if !reviewing {
-            return self.show_success(format!("\u{201c}{title}\u{201d} passed Verify"));
-        }
-        self.show_stage_page(project, slug);
-        if let Some(reviewed) = self.engine.review_may_skip(project, slug) {
-            return self
-                .engine
-                .read_review_scope(project, slug, title, reviewed);
-        }
-        self.engine.launch_reviewer(project, slug, title);
-    }
 }
 
 /// Whether Build holds on `reading` of `feature`'s code: every milestone
@@ -1258,6 +921,342 @@ impl crate::flow::engine::Engine {
             false => format!("{agent} is reviewing it"),
         };
         self.show_success(format!("\u{201c}{title}\u{201d} passed Verify; {what}"));
+    }
+}
+
+impl crate::flow::engine::Engine {
+    /// The setup of feature `slug` ended: kept, and a Build agent waiting
+    /// on it starts.
+    pub(crate) fn setup_done(&mut self, project: &str, slug: &str, report: setup::Report) {
+        let key = (project.to_owned(), slug.to_owned());
+        self.jobs.build.setting_up.remove(&key);
+        let pending = self.jobs.build.pending.remove(&key);
+        let checks = self.jobs.build.pending_verify.remove(&key);
+        let sandbox = self.jobs.build.pending_sandbox.remove(&key);
+        let now = feature::now();
+        let Some(feature) = self.feature_mut(project, slug) else {
+            return;
+        };
+        let title = feature.title.clone();
+        let run = feature.setup.get_or_insert_with(|| SetupRun {
+            started: now,
+            ..SetupRun::default()
+        });
+        run.finished = Some(now);
+        run.pane = None;
+        run.failed = report.failed.clone();
+        run.copied = report.copied.clone();
+        run.not_copied = report.not_copied.clone();
+        run.ran = report.ran.clone();
+        match &report.failed {
+            None => feature.log(now, "Setup done"),
+            Some(why) => feature.log(now, format!("Setup failed: {why}")),
+        }
+        self.save_feature(project, slug);
+        let log = || {
+            let action = MenuAction::SetupLog(project.to_owned(), slug.to_owned());
+            Some(("Show log".to_owned(), action))
+        };
+        if !report.not_copied.is_empty() {
+            let text = setup_copies_text(&title, &report.not_copied);
+            crate::problems::report("features", text.clone());
+            self.toast_with(text, Level::Warning, log());
+        }
+        match &report.failed {
+            None if report.not_copied.is_empty() => {
+                self.show_success(setup_done_text(&title, &report));
+            }
+            None => {}
+            Some(why) => {
+                let mut text = setup_failed_text(&title, why);
+                crate::problems::report("features", text.clone());
+                if pending {
+                    text.push_str("; starting the Build agent anyway");
+                }
+                self.toast_with(text, Level::Warning, log());
+            }
+        }
+        if checks {
+            self.run_verify(project, slug);
+        }
+        if sandbox {
+            self.out.push(crate::flow::engine::Effect::StartSandbox {
+                project: project.to_owned(),
+                slug: slug.to_owned(),
+            });
+        }
+        if !pending {
+            return;
+        }
+        let startable = self
+            .feature(project, slug)
+            .is_some_and(|f| f.status == Status::Open && f.current() == Some(Stage::Build));
+        if startable {
+            self.launch_stage_agent(project, slug, Stage::Build, &[]);
+        }
+    }
+
+    /// Let `stage`'s agent of feature `slug` go on after a milestone stop.
+    pub fn continue_stage_agent(&mut self, project: &str, slug: &str, stage: Stage) {
+        let Some(feature) = self.feature(project, slug) else {
+            return;
+        };
+        let run = feature
+            .runs
+            .get(&stage)
+            .filter(|_| feature.status == Status::Open && feature.current() == Some(stage));
+        let Some(stop) = run.and_then(|r| r.stop()) else {
+            let title = &feature.title;
+            return self.show_warning(format!(
+                "The {} agent of \u{201c}{title}\u{201d} isn't stopped at a milestone",
+                stage.label()
+            ));
+        };
+        // Its agent can't be told, and a fresh one would build beside it.
+        let away = |r: &&feature::agents::StageRun| {
+            r.pane.as_deref().is_some_and(|p| self.pane_out_of_reach(p))
+        };
+        if let Some(run) = run.filter(away) {
+            let name = run.machine.as_deref().map(|id| self.machine_name(id));
+            let name = name.unwrap_or_else(|| "Its machine".to_owned());
+            return self.show_warning(format!("{name} can't be reached: Continue once it is back"));
+        }
+        self.go_on_from(project, slug, stage, stop, true);
+    }
+
+    /// `stage`'s agent of feature `slug` goes on from `stop`. `asked`: the user
+    /// said so, and hears it did.
+    pub(crate) fn go_on_from(
+        &mut self,
+        project: &str,
+        slug: &str,
+        stage: Stage,
+        stop: feature::agents::Stop,
+        asked: bool,
+    ) {
+        let Some(feature) = self.feature(project, slug).cloned() else {
+            return;
+        };
+        let title = &feature.title;
+        let Some(run) = feature.runs.get(&stage).cloned() else {
+            return;
+        };
+        // Past the plan's milestones what's left is fixes an agent wrote in as
+        // milestones: they go as the round they came from, not one by one.
+        let names = self.projects.names(&feature);
+        let values = agents::vars(&feature, &names, &store::dir(None, project, slug), stage);
+        if feature.fix_round.is_none()
+            && feature.last_fix_round.is_some()
+            && planned_milestones(&values).is_some_and(|n| stop.done as usize >= n)
+        {
+            self.continue_fixes(project, slug);
+            return;
+        }
+        let alive = run.agent_key().is_some() && self.stage_run_state(&run).1;
+        let fresh = feature.fresh_milestones;
+        let mut sent = Err(String::from(TAB_GONE));
+        if fresh {
+            sent = Err(String::from("each milestone gets a fresh agent"));
+        } else if alive {
+            sent = crate::features::prompts::render_builtin("continue", &values)
+                .map_err(|e| e.to_string())
+                .and_then(|line| self.tell_build_agent(&feature, SendKind::Continue, line.trim()));
+        }
+        if let Err(why) = sent {
+            if alive && !fresh {
+                tracing::warn!("letting the Build agent of {project}/{slug} go on: {why}");
+            }
+            // A fresh agent goes on from build.md.
+            if !self.launch_stage_agent(project, slug, stage, &[]) {
+                return;
+            }
+            // Until it ticks more, the log still says the stop it went on from.
+            let n = self
+                .feature(project, slug)
+                .and_then(|f| f.runs.get(&stage))
+                .map_or(0, |r| r.n);
+            let mut watch = Watch::of(n);
+            watch.went_on = Some(stop.done);
+            let key = (project.to_owned(), slug.to_owned(), stage);
+            self.jobs.agents.insert(key, watch);
+            // The one before has done its milestone: its idle chat goes,
+            // or a tab would pile up per milestone. One at work stays.
+            let working = matches!(
+                self.stage_run_state(&run).0,
+                Some(AgentStatus::Working | AgentStatus::Blocked)
+            );
+            if fresh
+                && alive
+                && !working
+                && let Some(pane) = run.pane.as_deref()
+            {
+                self.close_herdr_pane(pane);
+            }
+            return;
+        }
+        let now = feature::now();
+        if let Some(r) = self
+            .feature_mut(project, slug)
+            .and_then(|f| f.runs.get_mut(&stage))
+        {
+            r.went_on();
+        }
+        if let Some(f) = self.feature_mut(project, slug) {
+            f.log(
+                now,
+                format!(
+                    "{} goes on after milestone {} of {}",
+                    stage.label(),
+                    stop.done,
+                    stop.total
+                ),
+            );
+            self.save_feature(project, slug);
+        }
+        // It waits for the agent to work again.
+        let key = (project.to_owned(), slug.to_owned(), stage);
+        let mut watch = Watch::of(run.n);
+        watch.went_on = Some(stop.done);
+        self.jobs.agents.insert(key, watch);
+        if asked {
+            self.show_success(format!(
+                "{} of \u{201c}{title}\u{201d} goes on with milestone {} of {}",
+                stage.label(),
+                stop.done + 1,
+                stop.total
+            ));
+        }
+    }
+
+    /// Run `n` of Verify's checks of feature `slug` came back with
+    /// `evidence`: written, then marked done, or the failures sent to the
+    /// Build agent.
+    pub(crate) fn verify_done(&mut self, project: &str, slug: &str, n: u32, evidence: Evidence) {
+        let key = (project.to_owned(), slug.to_owned());
+        self.jobs.build.verifying.remove(&key);
+        self.jobs.build.stops.remove(&key);
+        self.jobs.build.scopes.remove(&key);
+        let now = feature::now();
+        let passed = evidence.passed();
+        let failures = evidence.failures();
+        let Some(feature) = self.feature_mut(project, slug) else {
+            return;
+        };
+        let Some(run) = feature.verify.as_mut().filter(|v| v.n == n) else {
+            return;
+        };
+        run.finished = Some(now);
+        run.patch = Some(evidence.patch.clone()).filter(|p| !p.is_empty());
+        run.passed = Some(passed);
+        run.failures = failures.clone();
+        // Nothing ran on this code: the last run's say nothing of it.
+        if evidence.outcomes.is_empty() {
+            for check in &mut run.checks {
+                check.outcome = None;
+            }
+        }
+        // A run on older code goes again: that one will say.
+        if !outdated(feature, &evidence) {
+            feature::fix_round::verify_ended(&mut feature.verify_fixes, n, &evidence);
+            feature.verify_failed.extend(failures.iter().cloned());
+        }
+        // A round asked while it ran keeps what it failed in the end.
+        let ran = feature.verify.clone().unwrap_or_default();
+        if let Some(fix) = feature.verify_fixes.last_mut().filter(|f| f.run == n) {
+            let ended = feature::fix_round::VerifyFix::new(fix.round, &ran, fix.agent.clone());
+            (fix.failures, fix.why, fix.at) = (ended.failures, ended.why, ended.at);
+        }
+        let first = failures
+            .first()
+            .cloned()
+            .unwrap_or_else(|| "see evidence.md".into());
+        if passed {
+            feature.log(now, format!("Verify run {n} passed"));
+        } else {
+            feature.log(now, format!("Verify run {n} failed: {first}"));
+        }
+        let title = feature.title.clone();
+        let snapshot = feature.clone();
+        self.save_feature(project, slug);
+        if outdated(&snapshot, &evidence) {
+            // Build was marked done on other code while the checks ran:
+            // they run again on it.
+            tracing::info!("feature {project}/{slug}: Verify ran on older code; again");
+            return self.recheck(project, slug);
+        }
+        if passed {
+            if !verify_holds(&snapshot, &evidence) {
+                return self.show_warning(format!(
+                    "\u{201c}{title}\u{201d} passed Verify, but its code couldn't be read; run the checks again"
+                ));
+            }
+            if let Some(f) = self.feature_mut(project, slug) {
+                f.tick(now, "gerdr", Some(&evidence.patch));
+                self.save_feature(project, slug);
+            }
+            // A round Verify asked is done with once it passes, its fixes
+            // ticked or not: nothing it was for is left.
+            let asker = (snapshot.fix_round.as_ref()).and_then(|r| {
+                feature::fix_round::asker(r.n, &snapshot.verify_fixes, &snapshot.fix_asked)
+            });
+            if asker == Some(Stage::Verify) {
+                self.end_fix_round(project, slug, false);
+            }
+            self.feature_cursor_to_current_of(project, slug);
+            return self.start_reviewer(project, slug, &title);
+        }
+        if snapshot.status != Status::Open || snapshot.current() != Some(Stage::Verify) {
+            return self.show_warning(format!("Verify of \u{201c}{title}\u{201d} failed: {first}"));
+        }
+        // A plan asked while the checks ran takes what failed after; one still
+        // being written takes it once written (`fix_plan_read`).
+        let ready = (snapshot.fix_round.as_ref())
+            .is_some_and(|r| r.phase == feature::fix_round::FixPhase::Ready);
+        if ready && self.send_late_verify_failures(project, slug) {
+            return;
+        }
+        // A check cut short says nothing of the code: no fix to ask for.
+        if let Some(cut) = evidence.outcomes.iter().find(|o| o.interrupted) {
+            let (command, how) = (&cut.command, cut.how());
+            return self.show_warning(format!(
+                "The checks of \u{201c}{title}\u{201d} didn't all run: `{command}` {how}"
+            ));
+        }
+        // Nor does the machine failing them: they run again, with no agent.
+        if let Some(error) = (snapshot.verify.as_ref()).and_then(feature::verify::machine_failure) {
+            let again = MenuAction::RunFailedChecks {
+                project: project.to_owned(),
+                slug: slug.to_owned(),
+            };
+            return self.toast_with(
+                format!(
+                    "Verify of \u{201c}{title}\u{201d} failed because of the machine, not its code: {error}"
+                ),
+                Level::Warning,
+                Some(("Run failed".into(), again)),
+            );
+        }
+        self.show_warning(format!("Verify of \u{201c}{title}\u{201d} failed: {first}"));
+    }
+
+    /// Verify of feature `slug` (`title`) passed: AI review's page shows and
+    /// its agent starts on it behind that, and the toast says so. A reviewer
+    /// that can't start says why itself, and the panel's Enter starts it
+    /// later.
+    /// A later review with nothing left to check reads what changed first:
+    /// only tests, and it passes with no agent (`review_scope`).
+    pub(crate) fn start_reviewer(&mut self, project: &str, slug: &str, title: &str) {
+        let reviewing = self
+            .feature(project, slug)
+            .is_some_and(|f| f.status == Status::Open && f.current() == Some(Stage::AiReview));
+        if !reviewing {
+            return self.show_success(format!("\u{201c}{title}\u{201d} passed Verify"));
+        }
+        self.show_stage_page(project, slug);
+        if let Some(reviewed) = self.review_may_skip(project, slug) {
+            return self.read_review_scope(project, slug, title, reviewed);
+        }
+        self.launch_reviewer(project, slug, title);
     }
 }
 

@@ -164,6 +164,19 @@ pub enum Effect {
         file: crate::features::stages::doc_review::DocFile,
         done: bool,
     },
+    /// Start feature `slug`'s sandbox, which waited on its setup.
+    StartSandbox {
+        project: String,
+        slug: String,
+    },
+    /// Ask the user `title`: `go` does `then`, `other` its own.
+    Ask {
+        title: String,
+        body: String,
+        other: Option<(&'static str, crate::ui::confirm::Then)>,
+        go: &'static str,
+        then: crate::ui::confirm::Then,
+    },
     /// Save the feature: a desktop saves through the daemon.
     Save {
         project: String,
@@ -207,6 +220,8 @@ pub struct Engine {
     pub cli_agents: Vec<crate::agents::cli::CliAgent>,
     /// The skills feature stages name, from the config file's `[skills]`.
     pub skills: crate::feature::skills::Settings,
+    /// Which agent fix rounds suggest, from the config file's `[fixes]`.
+    pub fixes: crate::config::FixesSettings,
     /// The features' AI work: what their agents were told and did.
     pub ai_work: crate::ai_work::Live,
     /// Other machines, and the dialog connecting one (see `machines`).
@@ -233,6 +248,7 @@ impl Engine {
             projects: crate::projects::Store::default(),
             cli_agents: Vec::new(),
             skills: Default::default(),
+            fixes: Default::default(),
             ai_work: crate::ai_work::Live::off(),
             machines: crate::machines::Machines::default(),
             herdr,

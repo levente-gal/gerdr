@@ -2024,7 +2024,10 @@ impl Gerdr {
         let what = "review comments";
         let started = match unplanned {
             true => self.comment_fixes_unplanned(&project, &slug, &path, &text, again),
-            false => self.send_to_build(&project, &slug, Stage::CodeReview, what, text, again),
+            false => {
+                self.engine
+                    .send_to_build(&project, &slug, Stage::CodeReview, what, text, again)
+            }
         };
         if !started {
             return;
@@ -2074,7 +2077,7 @@ impl Gerdr {
         );
         plan.push_str(&review::plan_items(&review::load_file(path), label));
         let what = "review comments";
-        (self.fix_input(project, slug, what, text, again)).is_some_and(|input| {
+        (self.engine.fix_input(project, slug, what, text, again)).is_some_and(|input| {
             self.engine.start_unplanned_fix_round(
                 project,
                 slug,

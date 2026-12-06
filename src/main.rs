@@ -7539,6 +7539,7 @@ fn new_gerdr(
             let mut engine = flow::engine::Engine::new(Box::new(flow::engine::Sessions::default()));
             engine.cli_agents = agents::cli::installed(&agent_config);
             engine.skills = skills.clone();
+            engine.fixes = fixes;
             engine
         },
         flow: Default::default(),

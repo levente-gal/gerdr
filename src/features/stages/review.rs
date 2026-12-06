@@ -219,175 +219,6 @@ pub(super) fn judge(read: &CodeRead) -> Result<(), Refusal> {
 }
 
 impl Gerdr {
-    /// What changed in feature `slug` since its last review was read: only
-    /// its base (on a pull request too) or only tests (not on one, as the
-    /// author's tests are theirs to review), and AI review passes on that
-    /// code with no agent, said in the log and a toast; else, or if it
-    /// couldn't be read, its agent starts.
-    pub(crate) fn review_scope(
-        &mut self,
-        project: &str,
-        slug: &str,
-        title: &str,
-        n: Option<u32>,
-        result: Result<SinceReview, String>,
-    ) {
-        // The user may have started a reviewer meanwhile: it has it then.
-        let still = self.feature(project, slug).is_some_and(|f| {
-            f.status == Status::Open
-                && f.current() == Some(Stage::AiReview)
-                && f.runs.get(&Stage::AiReview).map(|r| r.n) == n
-        });
-        if !still || self.engine.review_may_skip(project, slug).is_none() {
-            return;
-        }
-        let pull = self
-            .feature(project, slug)
-            .is_some_and(|f| f.pull().is_some());
-        let (since, why, reopen) = match result {
-            Ok(since) if since.base_only() => (
-                since,
-                "only its base came in since the last review".to_owned(),
-                "Reopen it to review anyway",
-            ),
-            Ok(since) if !pull && since.tests_only() => {
-                let files = plural(since.files.len(), "test file");
-                let why = format!("only {files} changed since the last review");
-                (since, why, "Reopen it to have them reviewed")
-            }
-            Ok(_) => return self.engine.launch_reviewer(project, slug, title),
-            Err(why) => {
-                tracing::warn!(
-                    "feature {project}/{slug}: what changed since the last review: {why}"
-                );
-                return self.engine.launch_reviewer(project, slug, title);
-            }
-        };
-        let now = feature::now();
-        let Some(f) = self.feature_mut(project, slug) else {
-            return;
-        };
-        let Some(patch) = (f.marks.get(&Stage::Verify)).and_then(|m| m.patch.clone()) else {
-            return self.engine.launch_reviewer(project, slug, title);
-        };
-        if let Some(review) = f.review.as_mut() {
-            review.reviewed = since.heads;
-            review.patch = Some(patch.clone());
-        }
-        f.log(now, format!("AI review skipped: {why}"));
-        f.tick(now, "gerdr", Some(&patch));
-        self.save_feature(project, slug);
-        self.feature_cursor_to_current_of(project, slug);
-        self.show_success(format!(
-            "AI review of \u{201c}{title}\u{201d} skipped: {why}; {reopen}"
-        ));
-    }
-
-    /// Take the findings of run `n` of feature `slug`'s AI review, `read`
-    /// once its agent left the code as Verify passed it (`judge`). Code
-    /// other than Verify's goes back through Build and Verify. AI review
-    /// is marked done when no finding holds up, else its gate waits.
-    pub(super) fn take_review(
-        &mut self,
-        project: &str,
-        slug: &str,
-        n: u32,
-        read: CodeRead,
-    ) -> Result<(), Refusal> {
-        let key = (project.to_owned(), slug.to_owned(), Stage::AiReview);
-        let Some(feature) = self.feature(project, slug).cloned() else {
-            return Ok(());
-        };
-        let title = feature.title.clone();
-        let patch = read.reading.patch.clone();
-        let verified = feature
-            .marks
-            .get(&Stage::Verify)
-            .and_then(|m| m.patch.as_deref());
-        if verified != Some(patch.as_str()) {
-            // Reviewed on other code than Verify passed: that code goes
-            // through Build and Verify, and is reviewed again.
-            if let Some(f) = self.feature_mut(project, slug) {
-                f.log(
-                    feature::now(),
-                    "AI review not read: the code changed since Verify",
-                );
-                self.save_feature(project, slug);
-            }
-            self.engine.jobs.agents.remove(&key);
-            self.feature_code_is(project, slug, &patch);
-            let still = self
-                .feature(project, slug)
-                .is_some_and(|f| f.current() == Some(Stage::AiReview));
-            if still {
-                self.show_warning(format!(
-                    "The code of \u{201c}{title}\u{201d} changed since Verify; mark Verify again"
-                ));
-            }
-            return Ok(());
-        }
-        let raws = match read
-            .text
-            .clone()
-            .and_then(|text| review_import::parse(&text).map_err(|lacks| lacks.join("; ")))
-        {
-            Ok(raws) => raws,
-            Err(why) => {
-                let text = format!("Couldn't read AI review's findings: {why}");
-                let why = format!("couldn't read {}: {why}", review_import::REVIEW);
-                return Err(Refusal::new(why, text));
-            }
-        };
-        let repos: Vec<(String, PathBuf)> = feature
-            .touched()
-            .map(|r| (r.key(), r.worktree.clone()))
-            .collect();
-        let now = feature::now();
-        let Some(f) = self.feature_mut(project, slug) else {
-            return Ok(());
-        };
-        let posts = f.posts_review();
-        let review = f.review.get_or_insert_with(AiReview::default);
-        review.posts = posts;
-        let got = review_import::import(review, n, raws, &repos, &read.diff);
-        // A review of what changed since may not say it again.
-        if let Some(danger) = read.text.as_deref().ok().and_then(review_import::danger) {
-            review.danger = Some(danger);
-        }
-        review.reviewed = read.heads.clone();
-        review.patch = Some(patch.clone());
-        let waiting = waiting_text(&title, review);
-        let pane = f.runs.get_mut(&Stage::AiReview).and_then(|r| {
-            r.at_gate(now);
-            r.pane.clone()
-        });
-        f.log(
-            now,
-            format!(
-                "AI review run {n} read: {} new, {} raised again, {} fixed",
-                got.new, got.again, got.fixed
-            ),
-        );
-        let Some(summary) = waiting else {
-            f.tick(now, "gerdr", Some(&patch));
-            self.save_feature(project, slug);
-            self.engine.jobs.agents.remove(&key);
-            self.feature_cursor_to_current_of(project, slug);
-            let summary = if got.fixed > 0 {
-                format!("AI review of \u{201c}{title}\u{201d}: every finding fixed")
-            } else {
-                format!("AI review of \u{201c}{title}\u{201d} found nothing to fix")
-            };
-            self.notify_feature(project, slug, pane, &summary);
-            self.show_success(summary);
-            return Ok(());
-        };
-        self.save_feature(project, slug);
-        self.notify_feature(project, slug, pane, &summary);
-        self.show_warning(summary);
-        Ok(())
-    }
-
     /// Decide finding `id` of feature `slug`'s AI review: Fix, Dismiss
     /// with a reason, or back to undecided. Saves the record; tells the
     /// user why when it can't (the feature isn't at AI review, no such
@@ -872,6 +703,7 @@ impl Gerdr {
         });
         let started = match plan {
             Some(plan) => self
+                .engine
                 .fix_input(project, slug, &what, &text, Some(again))
                 .is_some_and(|input| {
                     self.engine.start_unplanned_fix_round(
@@ -883,7 +715,10 @@ impl Gerdr {
                         &plan,
                     )
                 }),
-            None => self.send_to_build(project, slug, Stage::AiReview, &what, text, Some(again)),
+            None => {
+                self.engine
+                    .send_to_build(project, slug, Stage::AiReview, &what, text, Some(again))
+            }
         };
         if !started {
             return;
@@ -957,84 +792,6 @@ impl Gerdr {
         }
         if let Some(pane) = (run.pane.clone()).filter(|p| self.pane_there(p)) {
             self.focus_agent(&crate::agents::AgentKey::Herdr(pane));
-        }
-    }
-
-    /// Start a fix round on `text` (Markdown) of feature `slug`, for its
-    /// Build agent: see `feature_fix`. `asked` is the stage sending it, and
-    /// `what` names it for the log, the toasts and the prompts: "review
-    /// comments", "2 findings". Whether it
-    /// started: a refusal says why, and nothing is taken.
-    ///
-    /// It goes to `prompts/build-<n>-<what>-<k>.md`, and the agent is told
-    /// where. Build stays done: the fixes' commits send the feature back to
-    /// it, and gerdr reads the code once the agent rests. `again` is how
-    /// the user started it, to start it again from (`fix_input`).
-    pub(crate) fn send_to_build(
-        &mut self,
-        project: &str,
-        slug: &str,
-        asked: Stage,
-        what: &str,
-        text: String,
-        again: Option<FixStart>,
-    ) -> bool {
-        self.fix_input(project, slug, what, &text, again)
-            .is_some_and(|input| {
-                self.engine
-                    .start_fix_round(project, slug, asked, what, input)
-            })
-    }
-
-    /// Where `text` went for a new fix round of feature `slug`: none if a
-    /// round can't start now, as is said. Started by the user (`again`), it
-    /// can't either while they are asked which agent takes it: their answer
-    /// starts it again (`ask_fix_agent`).
-    pub(crate) fn fix_input(
-        &mut self,
-        project: &str,
-        slug: &str,
-        what: &str,
-        text: &str,
-        again: Option<FixStart>,
-    ) -> Option<PathBuf> {
-        let feature = self.feature(project, slug)?.clone();
-        let title = &feature.title;
-        if feature.status != Status::Open || !feature.is_done(Stage::Build) {
-            self.show_warning(format!(
-                "\u{201c}{title}\u{201d} isn't built yet; nothing to send {what} to"
-            ));
-            return None;
-        }
-        if let Some(why) = self.engine.fix_round_refusal(&feature) {
-            self.show_warning(why);
-            return None;
-        }
-        if let Some(again) = again
-            && self.ask_fix_agent(&feature, again)
-        {
-            return None;
-        }
-        let data = store::dir(None, project, slug);
-        let dir = data.join("prompts");
-        let n = feature.runs.get(&Stage::Build).map_or(0, |r| r.n);
-        let key = file_key(what);
-        let name = (1..)
-            .map(|k| format!("build-{n}-{key}-{k}.md"))
-            .find(|name| !dir.join(name).exists())
-            .unwrap_or_default();
-        // Its agent names the criteria its fixes change, from these.
-        let mut criteria = crate::features::stages::manual_test::criteria_in(&data);
-        criteria.extend(feature::manual::comment_criteria(feature.manual.as_ref()));
-        let criteria = feature::manual::criteria_block(&criteria);
-        let text = format!("{text}{criteria}");
-        match crate::features::stages::agents::write_prompt(&data, &name, &text) {
-            Ok(path) => Some(path),
-            Err(why) => {
-                tracing::warn!("{why}");
-                self.show_error(why);
-                None
-            }
         }
     }
 }
@@ -1174,6 +931,252 @@ impl crate::flow::engine::Engine {
         }
         self.save_feature(project, slug);
         true
+    }
+}
+
+impl crate::flow::engine::Engine {
+    /// What changed in feature `slug` since its last review was read: only
+    /// its base (on a pull request too) or only tests (not on one, as the
+    /// author's tests are theirs to review), and AI review passes on that
+    /// code with no agent, said in the log and a toast; else, or if it
+    /// couldn't be read, its agent starts.
+    pub(crate) fn review_scope(
+        &mut self,
+        project: &str,
+        slug: &str,
+        title: &str,
+        n: Option<u32>,
+        result: Result<SinceReview, String>,
+    ) {
+        // The user may have started a reviewer meanwhile: it has it then.
+        let still = self.feature(project, slug).is_some_and(|f| {
+            f.status == Status::Open
+                && f.current() == Some(Stage::AiReview)
+                && f.runs.get(&Stage::AiReview).map(|r| r.n) == n
+        });
+        if !still || self.review_may_skip(project, slug).is_none() {
+            return;
+        }
+        let pull = self
+            .feature(project, slug)
+            .is_some_and(|f| f.pull().is_some());
+        let (since, why, reopen) = match result {
+            Ok(since) if since.base_only() => (
+                since,
+                "only its base came in since the last review".to_owned(),
+                "Reopen it to review anyway",
+            ),
+            Ok(since) if !pull && since.tests_only() => {
+                let files = plural(since.files.len(), "test file");
+                let why = format!("only {files} changed since the last review");
+                (since, why, "Reopen it to have them reviewed")
+            }
+            Ok(_) => return self.launch_reviewer(project, slug, title),
+            Err(why) => {
+                tracing::warn!(
+                    "feature {project}/{slug}: what changed since the last review: {why}"
+                );
+                return self.launch_reviewer(project, slug, title);
+            }
+        };
+        let now = feature::now();
+        let Some(f) = self.feature_mut(project, slug) else {
+            return;
+        };
+        let Some(patch) = (f.marks.get(&Stage::Verify)).and_then(|m| m.patch.clone()) else {
+            return self.launch_reviewer(project, slug, title);
+        };
+        if let Some(review) = f.review.as_mut() {
+            review.reviewed = since.heads;
+            review.patch = Some(patch.clone());
+        }
+        f.log(now, format!("AI review skipped: {why}"));
+        f.tick(now, "gerdr", Some(&patch));
+        self.save_feature(project, slug);
+        self.feature_cursor_to_current_of(project, slug);
+        self.show_success(format!(
+            "AI review of \u{201c}{title}\u{201d} skipped: {why}; {reopen}"
+        ));
+    }
+
+    /// Take the findings of run `n` of feature `slug`'s AI review, `read`
+    /// once its agent left the code as Verify passed it (`judge`). Code
+    /// other than Verify's goes back through Build and Verify. AI review
+    /// is marked done when no finding holds up, else its gate waits.
+    pub(super) fn take_review(
+        &mut self,
+        project: &str,
+        slug: &str,
+        n: u32,
+        read: CodeRead,
+    ) -> Result<(), Refusal> {
+        let key = (project.to_owned(), slug.to_owned(), Stage::AiReview);
+        let Some(feature) = self.feature(project, slug).cloned() else {
+            return Ok(());
+        };
+        let title = feature.title.clone();
+        let patch = read.reading.patch.clone();
+        let verified = feature
+            .marks
+            .get(&Stage::Verify)
+            .and_then(|m| m.patch.as_deref());
+        if verified != Some(patch.as_str()) {
+            // Reviewed on other code than Verify passed: that code goes
+            // through Build and Verify, and is reviewed again.
+            if let Some(f) = self.feature_mut(project, slug) {
+                f.log(
+                    feature::now(),
+                    "AI review not read: the code changed since Verify",
+                );
+                self.save_feature(project, slug);
+            }
+            self.jobs.agents.remove(&key);
+            self.feature_code_is(project, slug, &patch);
+            let still = self
+                .feature(project, slug)
+                .is_some_and(|f| f.current() == Some(Stage::AiReview));
+            if still {
+                self.show_warning(format!(
+                    "The code of \u{201c}{title}\u{201d} changed since Verify; mark Verify again"
+                ));
+            }
+            return Ok(());
+        }
+        let raws = match read
+            .text
+            .clone()
+            .and_then(|text| review_import::parse(&text).map_err(|lacks| lacks.join("; ")))
+        {
+            Ok(raws) => raws,
+            Err(why) => {
+                let text = format!("Couldn't read AI review's findings: {why}");
+                let why = format!("couldn't read {}: {why}", review_import::REVIEW);
+                return Err(Refusal::new(why, text));
+            }
+        };
+        let repos: Vec<(String, PathBuf)> = feature
+            .touched()
+            .map(|r| (r.key(), r.worktree.clone()))
+            .collect();
+        let now = feature::now();
+        let Some(f) = self.feature_mut(project, slug) else {
+            return Ok(());
+        };
+        let posts = f.posts_review();
+        let review = f.review.get_or_insert_with(AiReview::default);
+        review.posts = posts;
+        let got = review_import::import(review, n, raws, &repos, &read.diff);
+        // A review of what changed since may not say it again.
+        if let Some(danger) = read.text.as_deref().ok().and_then(review_import::danger) {
+            review.danger = Some(danger);
+        }
+        review.reviewed = read.heads.clone();
+        review.patch = Some(patch.clone());
+        let waiting = waiting_text(&title, review);
+        let pane = f.runs.get_mut(&Stage::AiReview).and_then(|r| {
+            r.at_gate(now);
+            r.pane.clone()
+        });
+        f.log(
+            now,
+            format!(
+                "AI review run {n} read: {} new, {} raised again, {} fixed",
+                got.new, got.again, got.fixed
+            ),
+        );
+        let Some(summary) = waiting else {
+            f.tick(now, "gerdr", Some(&patch));
+            self.save_feature(project, slug);
+            self.jobs.agents.remove(&key);
+            self.feature_cursor_to_current_of(project, slug);
+            let summary = if got.fixed > 0 {
+                format!("AI review of \u{201c}{title}\u{201d}: every finding fixed")
+            } else {
+                format!("AI review of \u{201c}{title}\u{201d} found nothing to fix")
+            };
+            self.notify_feature(project, slug, pane, &summary);
+            self.show_success(summary);
+            return Ok(());
+        };
+        self.save_feature(project, slug);
+        self.notify_feature(project, slug, pane, &summary);
+        self.show_warning(summary);
+        Ok(())
+    }
+
+    /// Start a fix round on `text` (Markdown) of feature `slug`, for its
+    /// Build agent: see `feature_fix`. `asked` is the stage sending it, and
+    /// `what` names it for the log, the toasts and the prompts: "review
+    /// comments", "2 findings". Whether it
+    /// started: a refusal says why, and nothing is taken.
+    ///
+    /// It goes to `prompts/build-<n>-<what>-<k>.md`, and the agent is told
+    /// where. Build stays done: the fixes' commits send the feature back to
+    /// it, and gerdr reads the code once the agent rests. `again` is how
+    /// the user started it, to start it again from (`fix_input`).
+    pub(crate) fn send_to_build(
+        &mut self,
+        project: &str,
+        slug: &str,
+        asked: Stage,
+        what: &str,
+        text: String,
+        again: Option<FixStart>,
+    ) -> bool {
+        self.fix_input(project, slug, what, &text, again)
+            .is_some_and(|input| self.start_fix_round(project, slug, asked, what, input))
+    }
+
+    /// Where `text` went for a new fix round of feature `slug`: none if a
+    /// round can't start now, as is said. Started by the user (`again`), it
+    /// can't either while they are asked which agent takes it: their answer
+    /// starts it again (`ask_fix_agent`).
+    pub(crate) fn fix_input(
+        &mut self,
+        project: &str,
+        slug: &str,
+        what: &str,
+        text: &str,
+        again: Option<FixStart>,
+    ) -> Option<PathBuf> {
+        let feature = self.feature(project, slug)?.clone();
+        let title = &feature.title;
+        if feature.status != Status::Open || !feature.is_done(Stage::Build) {
+            self.show_warning(format!(
+                "\u{201c}{title}\u{201d} isn't built yet; nothing to send {what} to"
+            ));
+            return None;
+        }
+        if let Some(why) = self.fix_round_refusal(&feature) {
+            self.show_warning(why);
+            return None;
+        }
+        if let Some(again) = again
+            && self.ask_fix_agent(&feature, again)
+        {
+            return None;
+        }
+        let data = store::dir(None, project, slug);
+        let dir = data.join("prompts");
+        let n = feature.runs.get(&Stage::Build).map_or(0, |r| r.n);
+        let key = file_key(what);
+        let name = (1..)
+            .map(|k| format!("build-{n}-{key}-{k}.md"))
+            .find(|name| !dir.join(name).exists())
+            .unwrap_or_default();
+        // Its agent names the criteria its fixes change, from these.
+        let mut criteria = crate::features::stages::manual_test::criteria_in(&data);
+        criteria.extend(feature::manual::comment_criteria(feature.manual.as_ref()));
+        let criteria = feature::manual::criteria_block(&criteria);
+        let text = format!("{text}{criteria}");
+        match crate::features::stages::agents::write_prompt(&data, &name, &text) {
+            Ok(path) => Some(path),
+            Err(why) => {
+                tracing::warn!("{why}");
+                self.show_error(why);
+                None
+            }
+        }
     }
 }
 

@@ -756,7 +756,7 @@ impl Gerdr {
                 title,
                 n,
                 result,
-            } => self.review_scope(&project, &slug, &title, n, result),
+            } => self.engine.review_scope(&project, &slug, &title, n, result),
             Done::PlanReviewBaseline {
                 project,
                 slug,
@@ -901,7 +901,7 @@ impl Gerdr {
                 report,
             } => {
                 self.unbusy(&project, &slug, Job::Setup);
-                self.setup_done(&project, &slug, report);
+                self.engine.setup_done(&project, &slug, report);
             }
             Done::Verified {
                 project,
@@ -910,7 +910,7 @@ impl Gerdr {
                 evidence,
             } => {
                 self.unbusy(&project, &slug, Job::Verify);
-                self.verify_done(&project, &slug, n, evidence);
+                self.engine.verify_done(&project, &slug, n, evidence);
             }
             Done::ChecksBegun {
                 project,

@@ -139,10 +139,12 @@ impl Gerdr {
         let text = failures_text(&title, &failing);
         let again = Some(crate::features::stages::fix::FixStart::ShipCi { planning });
         let started = match planning {
-            true => self.send_to_build(project, slug, Stage::Ship, WHAT, text, again),
+            true => self
+                .engine
+                .send_to_build(project, slug, Stage::Ship, WHAT, text, again),
             false => {
                 let plan = fixes_plan(&title, &failing);
-                (self.fix_input(project, slug, WHAT, &text, again)).is_some_and(|input| {
+                (self.engine.fix_input(project, slug, WHAT, &text, again)).is_some_and(|input| {
                     self.engine.start_unplanned_fix_round(
                         project,
                         slug,
