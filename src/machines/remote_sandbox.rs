@@ -971,7 +971,7 @@ impl Gerdr {
         let now = crate::features::stages::build::SetupNow {
             has_commands: crate::feature::setup::has_work(feature),
             run: crate::feature::setup::standing(feature, Some(id)),
-            running: self.setting_up(project, slug),
+            running: self.engine.setting_up(project, slug),
         };
         let first = crate::features::stages::build::setup_first(now, false);
         let waits = match first {

@@ -928,7 +928,7 @@ impl Gerdr {
         };
         let names = self.engine.projects.names(&feature);
         let mut values = crate::features::stages::agents::vars(&feature, &names, &data, STAGE);
-        self.sandbox_var(&feature, &mut values);
+        self.engine.sandbox_var(&feature, &mut values);
         values.insert("comments.path".into(), file.display().to_string());
         let sent = prompts::render_builtin("plan-review-back", &values)
             .map_err(|e| e.to_string())

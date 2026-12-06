@@ -1200,7 +1200,7 @@ impl Gerdr {
             Err(why) => return self.show_warning(why.into()),
         };
         // Not ready: said before its comments are asked about.
-        if let Some(why) = self.approve_refusal(project, slug, stage) {
+        if let Some(why) = self.engine.approve_refusal(project, slug, stage) {
             return self.show_warning(why);
         }
         if count > 0 {
@@ -1266,13 +1266,13 @@ impl Gerdr {
                 r.stage == Stage::Verify && r.trail.run == f.verify.as_ref().map(|v| v.n)
             })
         });
-        if planned_early && self.checks_under_way(project, slug) {
+        if planned_early && self.engine.checks_under_way(project, slug) {
             let title = (self.feature(project, slug)).map_or("", |f| f.title.as_str());
             return Some(format!(
                 "The checks of \u{201c}{title}\u{201d} still run: make the fixes once they end, as what fails later joins the plan"
             ));
         }
-        self.checks_refusal(project, slug)
+        self.engine.checks_refusal(project, slug)
     }
 
     /// Send the file under review back to its agent with `comments`

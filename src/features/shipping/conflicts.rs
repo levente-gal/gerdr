@@ -128,7 +128,7 @@ impl Gerdr {
                 r.names()
             ));
         }
-        if let Err(why) = self.summary_agent(&feature) {
+        if let Err(why) = self.engine.summary_agent(&feature) {
             return self.show_warning(format!("Couldn't take the conflicts on: {why}"));
         }
         let bases = self.last_probe(project, slug).map(|p| p.bases.clone());
@@ -235,7 +235,7 @@ impl Gerdr {
             let what = format!("Merges into {names} started for their conflicts");
             self.set_resolving(project, slug, resolving.clone(), &what);
         }
-        let (agent, base) = match self.summary_agent(&feature) {
+        let (agent, base) = match self.engine.summary_agent(&feature) {
             Ok(pick) => pick,
             Err(why) => return self.show_warning(format!("Couldn't take the conflicts on: {why}")),
         };
@@ -259,7 +259,7 @@ impl Gerdr {
         };
         let names_vars = self.engine.projects.names(&feature);
         let mut values = vars(&feature, &names_vars, &data, Stage::Ship);
-        self.sandbox_var(&feature, &mut values);
+        self.engine.sandbox_var(&feature, &mut values);
         values.insert(
             "conflicts.repos".into(),
             listed(&resolving.repos, &dirs, planning),

@@ -158,7 +158,7 @@ impl Gerdr {
         fresh: bool,
         again: FixStart,
     ) {
-        self.set_fresh_fixes(project, slug, fresh);
+        self.engine.set_fresh_fixes(project, slug, fresh);
         self.engine.jobs.build.fix_agent_picked = true;
         self.start_fixes(project, slug, again);
         self.engine.jobs.build.fix_agent_picked = false;

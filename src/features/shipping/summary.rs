@@ -59,7 +59,7 @@ impl Gerdr {
                 ));
             }
         };
-        let (agent, base) = match self.summary_agent(&feature) {
+        let (agent, base) = match self.engine.summary_agent(&feature) {
             Ok(pick) => pick,
             Err(why) => return say(self, why),
         };
@@ -67,7 +67,7 @@ impl Gerdr {
         let n = feature.shipping.summary.as_ref().map_or(1, |run| run.n + 1);
         let names = self.engine.projects.names(&feature);
         let mut values = vars(&feature, &names, &data, Stage::Ship);
-        self.sandbox_var(&feature, &mut values);
+        self.engine.sandbox_var(&feature, &mut values);
         values.insert(
             "summary.path".into(),
             data.join(SUMMARY_FILE).display().to_string(),

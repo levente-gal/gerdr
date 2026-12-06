@@ -95,7 +95,7 @@ impl Gerdr {
         }
         let check = self.last_probe(project, slug).and_then(|p| p.ship.as_ref());
         let bases = bases(&feature, check);
-        let (_, command) = match self.picked_cli(&feature, Stage::Build) {
+        let (_, command) = match self.engine.picked_cli(&feature, Stage::Build) {
             Ok(picked) => picked,
             Err(why) => return self.show_warning(why),
         };

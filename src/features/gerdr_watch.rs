@@ -293,7 +293,7 @@ impl Gerdr {
         what: &str,
         without: crate::ui::confirm::Then,
     ) -> bool {
-        let found = feature::skills::found(&self.skills_home(), wanted);
+        let found = feature::skills::found(&self.engine.skills_home(), wanted);
         let names: Vec<String> = (wanted.iter())
             .filter(|n| feature::skills::plain(n) && !found.iter().any(|f| &f.name == *n))
             .cloned()
@@ -540,7 +540,7 @@ impl Gerdr {
         let title = feature.title.clone();
         match feature.code_read(patch, feature::now()) {
             CodeIs::Merging => {}
-            CodeIs::FixesLanded => self.fixes_landed(project, slug, patch),
+            CodeIs::FixesLanded => self.engine.fixes_landed(project, slug, patch),
             CodeIs::Holds { saved } => {
                 if saved {
                     self.save_feature(project, slug);

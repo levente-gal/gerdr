@@ -266,7 +266,7 @@ impl Gerdr {
         let Some(run) = feature.research.iter().find(|r| r.id == id) else {
             return;
         };
-        let (agent, base) = match self.discover_agent(&feature) {
+        let (agent, base) = match self.engine.discover_agent(&feature) {
             Ok(pick) => pick,
             Err(why) => return self.research_stopped(project, slug, id, why),
         };
@@ -319,7 +319,7 @@ impl Gerdr {
         let data = store::dir(None, project, slug);
         let names = self.engine.projects.names(feature);
         let mut values = vars(feature, &names, &data, Stage::Discover);
-        self.sandbox_var(feature, &mut values);
+        self.engine.sandbox_var(feature, &mut values);
         values.insert("research.id".into(), ask.id.to_string());
         values.insert("research.question".into(), ask.question.clone());
         values.insert("research.why".into(), ask.why.clone().unwrap_or_default());
@@ -329,6 +329,7 @@ impl Gerdr {
             .map_err(|err| format!("Couldn't write the research prompt: {err}"))?;
         let prompt = write_prompt(&data, &format!("research-R{}.md", ask.id), &text)?;
         let start = self
+            .engine
             .start_line(feature, project, slug, Stage::Discover, &prompt)
             .map_err(|err| format!("Couldn't write the research prompt: {err}"))?;
         let line = allowed_into(base, &feature.agent_dirs_for(base, &data));

@@ -4014,7 +4014,7 @@ impl Gerdr {
                 _ => false,
             };
             if closed && let Some(pane) = &pane {
-                self.held_tab_closed(&pane.pane_id);
+                self.engine.held_tab_closed(&pane.pane_id);
             }
             if let Some(window) = window {
                 if !closed && let Some(toplevel) = window.toplevel() {

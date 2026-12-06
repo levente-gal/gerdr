@@ -386,7 +386,7 @@ impl Gerdr {
         if approved(&feature) {
             return self.show_warning(MADE.into());
         }
-        let (_, command) = match self.picked_cli(&feature, Stage::AiReview) {
+        let (_, command) = match self.engine.picked_cli(&feature, Stage::AiReview) {
             Ok(picked) => picked,
             Err(why) => return self.show_warning(why),
         };
@@ -396,7 +396,7 @@ impl Gerdr {
             unreachable!("a retro works by a skill");
         };
         let rest: Vec<String> = rest.iter().map(|n| (*n).to_owned()).collect();
-        let home = self.skills_home();
+        let home = self.engine.skills_home();
         let skills = feature::skills::found(&home, &rest);
         // Its agents' chats, kept by AI work: where they searched and what
         // their tools cost.

@@ -1118,8 +1118,8 @@ impl Gerdr {
             ship_blocked: ship_planned(feature, last).is_some_and(|p| !p.blockers.is_empty())
                 || feature.shipping.resolving.is_some()
                 || last.is_some_and(|p| p.bases.values().any(|b| !b.conflicts.is_empty())),
-            checks_busy: self.checks_busy(&feature.project, &feature.slug),
-            setting_up: self.setting_up(&feature.project, &feature.slug),
+            checks_busy: self.engine.checks_busy(&feature.project, &feature.slug),
+            setting_up: self.engine.setting_up(&feature.project, &feature.slug),
             feature_busy: self.feature_busy(&feature.project, &feature.slug),
             comments,
             lan_open: (self.engine.jobs.build.sandbox_lan)

@@ -693,7 +693,7 @@ impl Gerdr {
         .map(|(k, v)| (k.to_owned(), v))
         .collect();
         let mut vars = vars;
-        let home = self.skills_home();
+        let home = self.engine.skills_home();
         let skills = feature::skills::found(&home, &run.kind.skills()[1..]);
         vars.insert("skills".into(), feature::skills::listed(&home, &skills));
         let method = feature::skills::method(&home, run.kind.method());

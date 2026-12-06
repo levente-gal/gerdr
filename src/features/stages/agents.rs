@@ -931,28 +931,6 @@ fn with_picks(feature: &Feature, stage: Stage, agent: &str, base: &str) -> Strin
 }
 
 impl Gerdr {
-    /// Set `sandbox.run` in `values` for an agent of `feature`: the path of
-    /// its `sandbox_run::RUN_SCRIPT`, when its projects run commands in a
-    /// sandbox (`workflow.run`).
-    pub(crate) fn sandbox_var(&self, feature: &Feature, values: &mut Vars) {
-        let runs = self.engine.projects.workflows(feature, |w| w.run.clone());
-        let none = |run: &BTreeMap<String, Vec<String>>| run.values().all(Vec::is_empty);
-        if none(&runs.home) && runs.links.values().all(none) {
-            return;
-        }
-        let data = feature::store::dir(None, &feature.project, &feature.slug);
-        if let Err(why) = feature::sandbox_run::write_script(&data, &feature.slug) {
-            // The agent is only not told of it.
-            return tracing::warn!("writing {}: {why}", feature::sandbox_run::RUN_SCRIPT);
-        }
-        let script = data.join(feature::sandbox_run::RUN_SCRIPT);
-        values.insert("sandbox.run".to_owned(), script.display().to_string());
-    }
-    /// The folder gerdr keeps the `[skills]` source's skills in, here.
-    pub(crate) fn skills_home(&self) -> PathBuf {
-        feature::skills::home(&crate::projects::data_dir(), &self.settings.skills.source)
-    }
-
     /// Each stage of `feature` still to run with skills to name: those
     /// skills and the machine its agent runs on, for `skills::check`.
     pub(crate) fn skill_asks(&self, feature: &Feature) -> Vec<feature::skills::Ask> {
@@ -1697,31 +1675,6 @@ pub(crate) struct OwnTask {
 }
 
 impl Gerdr {
-    /// Note in feature `slug`'s history, once, that run `n` of `stage`'s agent
-    /// left its tab: where AI work's stats end the run, not when the next
-    /// thing happens.
-    fn log_exited(&mut self, project: &str, slug: &str, stage: Stage, n: u32) {
-        let line = crate::ai_work::exited_line(stage, n);
-        let Some(f) = self.feature_mut(project, slug) else {
-            return;
-        };
-        if f.history.iter().rev().any(|e| e.what == line) {
-            return;
-        }
-        f.log(feature::now(), line);
-        self.save_feature(project, slug);
-    }
-
-    /// Note in feature `slug`'s history that `stage`'s agent couldn't
-    /// start, `why`: the toast goes, the activity keeps it.
-    fn log_not_started(&mut self, project: &str, slug: &str, stage: Stage, why: &str) {
-        if let Some(f) = self.feature_mut(project, slug) {
-            let what = format!("{} agent couldn't start: {why}", stage.label());
-            f.log(feature::now(), what);
-            self.save_feature(project, slug);
-        }
-    }
-
     /// The chips on `stage`'s page of feature `slug` (see `stage_chips`).
     pub(crate) fn chips_of(&self, project: &str, slug: &str, stage: Stage) -> Vec<AgentChip> {
         let workflow = self.engine.projects.project(project).map(|p| &p.workflow);
@@ -1766,7 +1719,7 @@ impl Gerdr {
         let Some(feature) = self.feature(project, slug) else {
             return;
         };
-        if !self.stage_agent_moved(feature, stage) {
+        if !self.engine.stage_agent_moved(feature, stage) {
             return;
         }
         match stage {
@@ -1783,27 +1736,6 @@ impl Gerdr {
                 "The {} agent already open goes on: restart it to use the pick",
                 stage.label()
             )),
-        }
-    }
-
-    /// Whether `stage`'s agent of `feature` is open, but isn't the one its
-    /// pick starts now: another agent, or another model.
-    pub(crate) fn stage_agent_moved(&self, feature: &Feature, stage: Stage) -> bool {
-        let Some(run) = feature.runs.get(&stage).filter(|r| r.live()) else {
-            return false;
-        };
-        let workflow = self
-            .engine
-            .projects
-            .project(&feature.project)
-            .map(|p| &p.workflow);
-        match stage_pick(feature, stage, workflow, &self.launcher.cli_agents) {
-            Pick::Agent(agent, base) => {
-                run.base != base
-                    || run.asked_model != picked(feature, stage, &agent, &base, PickKind::Model)
-                    || run.asked_effort != picked(feature, stage, &agent, &base, PickKind::Effort)
-            }
-            _ => false,
         }
     }
 
@@ -1882,7 +1814,10 @@ impl Gerdr {
             written: None,
         };
         let line = match told {
-            true => match self.own_agent_prompt(&feature, project, slug, n, task) {
+            true => match self
+                .engine
+                .own_agent_prompt(&feature, project, slug, n, task)
+            {
                 Ok(start) => with_prompt(&line, &start),
                 Err(why) => {
                     tracing::warn!("{why}");
@@ -1912,32 +1847,6 @@ impl Gerdr {
         f.log(now, format!("{called} started: {agent} (agent {n})"));
         self.save_feature(project, slug);
         true
-    }
-
-    /// The line that tells own agent `n` of `feature` what the feature is,
-    /// and `task` if it has one: its prompt written to the feature's data
-    /// folder, as stage agents' are.
-    fn own_agent_prompt(
-        &self,
-        feature: &Feature,
-        project: &str,
-        slug: &str,
-        n: u32,
-        task: Option<OwnTask>,
-    ) -> Result<String, String> {
-        let data = store::dir(None, project, slug);
-        let stage = feature.current().unwrap_or(Stage::Ship);
-        let names = self.engine.projects.names(feature);
-        let mut values = vars(feature, &names, &data, stage);
-        self.sandbox_var(feature, &mut values);
-        values.insert("stage".into(), stage.label().to_owned());
-        let template = task.as_ref().map_or("agent", |t| t.template);
-        values.extend(task.into_iter().flat_map(|t| t.vars));
-        let text = prompts::render_builtin(template, &values)
-            .map_err(|err| format!("Couldn't write the agent's prompt: {err}"))?;
-        let prompt = write_prompt(&data, &format!("agent-{n}.md"), &text)?;
-        self.start_line(feature, project, slug, stage, &prompt)
-            .map_err(|err| format!("Couldn't write the agent's prompt: {err}"))
     }
 
     /// The tabs of the features' own agents of `project` that stay gone: their
@@ -2057,43 +1966,6 @@ impl Gerdr {
         self.picked_now(project, slug, stage);
     }
 
-    /// Whether Build of feature `slug` starts a fresh agent per milestone.
-    /// It applies from the next milestone on: an agent at work goes on.
-    pub(crate) fn set_fresh_milestones(&mut self, project: &str, slug: &str, fresh: bool) {
-        let Some(feature) = self.feature_mut(project, slug) else {
-            return;
-        };
-        if feature.fresh_milestones != fresh {
-            feature.fresh_milestones = fresh;
-            self.save_feature(project, slug);
-        }
-    }
-
-    /// Whether the fixes of feature `slug` go to a fresh Build agent each
-    /// round, or to the one open. It applies from the next fixes sent.
-    pub(crate) fn set_fresh_fixes(&mut self, project: &str, slug: &str, fresh: bool) {
-        let Some(feature) = self.feature_mut(project, slug) else {
-            return;
-        };
-        if feature.fresh_fixes != fresh {
-            feature.fresh_fixes = fresh;
-            self.save_feature(project, slug);
-        }
-    }
-
-    /// The name of the agent `stage`'s next start runs, if one can.
-    pub(crate) fn next_stage_agent(&self, feature: &Feature, stage: Stage) -> Option<String> {
-        let workflow = self
-            .engine
-            .projects
-            .project(&feature.project)
-            .map(|p| &p.workflow);
-        match stage_pick(feature, stage, workflow, &self.launcher.cli_agents) {
-            Pick::Agent(name, _) => Some(name),
-            _ => None,
-        }
-    }
-
     /// Pick the next agent `stage`'s chips offer (Ctrl+Shift+A).
     pub(crate) fn cycle_stage_agent(&mut self, project: &str, slug: &str, stage: Stage) {
         let chips = self.chips_of(project, slug, stage);
@@ -2107,35 +1979,6 @@ impl Gerdr {
                 true => format!("Fixes go to {}", next.name),
                 false => format!("Next {} agent: {}", stage.label(), next.name),
             });
-        }
-    }
-
-    /// The agent that writes `feature`'s summary and resolves its conflicts:
-    /// the one picked on Ship (else the one fixes go to), its name and
-    /// command with its model; why none can, if so.
-    pub(crate) fn summary_agent(&self, feature: &Feature) -> Result<(String, String), String> {
-        self.picked_cli(feature, Stage::Ship)
-    }
-
-    /// The CLI agent picked on `stage` of `feature` (Build's: the one fixes go
-    /// to), its name and command with its model; why none can, if so.
-    pub(crate) fn picked_cli(
-        &self,
-        feature: &Feature,
-        stage: Stage,
-    ) -> Result<(String, String), String> {
-        let workflow = self
-            .engine
-            .projects
-            .project(&feature.project)
-            .map(|p| &p.workflow);
-        match stage_pick(feature, stage, workflow, &self.launcher.cli_agents) {
-            Pick::Agent(agent, base) => {
-                let base = with_picks(feature, stage, &agent, &base);
-                Ok((agent, base))
-            }
-            Pick::NoCli => Err("No coding agent CLI is installed".into()),
-            Pick::Refused(why) => Err(why),
         }
     }
 
@@ -2261,7 +2104,7 @@ impl Gerdr {
         if !moved && let Some(pane) = (run.pane.clone()).filter(|p| self.pane_there(p)) {
             return self.focus_agent(&agents::AgentKey::Herdr(pane));
         }
-        if let Some(why) = self.prompt_refusal(project, slug, stage) {
+        if let Some(why) = self.engine.prompt_refusal(project, slug, stage) {
             return self.show_warning(why);
         }
         let line = command_line(
@@ -2269,7 +2112,10 @@ impl Gerdr {
             &run.prompt,
             &feature.agent_dirs_for(&base, &store::dir(None, project, slug)),
         );
-        let command = match self.start_line(&feature, project, slug, stage, &run.prompt) {
+        let command = match self
+            .engine
+            .start_line(&feature, project, slug, stage, &run.prompt)
+        {
             Ok(text) => with_prompt(&line, &text),
             Err(err) => {
                 tracing::warn!("rendering the start of {}: {err}", stage.label());
@@ -2390,7 +2236,7 @@ impl Gerdr {
             let title = &feature.title;
             return self.show_warning(format!("\u{201c}{title}\u{201d} isn't open"));
         }
-        if let Some(why) = self.prompt_refusal(project, slug, stage) {
+        if let Some(why) = self.engine.prompt_refusal(project, slug, stage) {
             return self.show_warning(why);
         }
         let pane = (run.pane.clone()).filter(|p| self.pane_there(p));
@@ -2400,6 +2246,7 @@ impl Gerdr {
         let sent = match &pane {
             None => Err(String::from(crate::features::stages::build::TAB_GONE)),
             Some(_) => self
+                .engine
                 .start_line(&feature, project, slug, stage, &run.prompt)
                 .and_then(|line| {
                     self.tell_stage_agent(project, slug, stage, SendKind::Start, &line)
@@ -2441,47 +2288,6 @@ impl Gerdr {
         self.save_feature(project, slug);
         self.engine.jobs.watch_its_work(project, slug, stage);
         self.show_success(format!("Sent the prompt to {agent}"));
-    }
-
-    /// The agent Discover of `feature` starts, as its page picked it, with
-    /// its picked model: its name and command. Why none, for an agent gerdr
-    /// can't hand a prompt as it starts (OpenCode).
-    pub(crate) fn discover_agent(&self, feature: &Feature) -> Result<(String, String), String> {
-        let stage = Stage::Discover;
-        let workflow = self
-            .engine
-            .projects
-            .project(&feature.project)
-            .map(|p| &p.workflow);
-        match stage_pick(feature, stage, workflow, &self.launcher.cli_agents) {
-            Pick::Agent(agent, base) if by_command(&base).adds_dirs() => {
-                let base = with_picks(feature, stage, &agent, &base);
-                Ok((agent, base))
-            }
-            Pick::Agent(agent, _) => Err(format!(
-                "gerdr can't hand {agent} its question: pick Claude Code, Codex or Cursor for Discover"
-            )),
-            Pick::NoCli => Err("No coding agent CLI is installed".into()),
-            Pick::Refused(why) => Err(why),
-        }
-    }
-
-    /// The line that tells `stage`'s agent to do what `prompt` says.
-    pub(crate) fn start_line(
-        &self,
-        feature: &Feature,
-        project: &str,
-        slug: &str,
-        stage: Stage,
-        prompt: &Path,
-    ) -> Result<String, String> {
-        let data = store::dir(None, project, slug);
-        let names = self.engine.projects.names(feature);
-        let mut values = vars(feature, &names, &data, stage);
-        self.sandbox_var(feature, &mut values);
-        values.insert("prompt.path".into(), prompt.display().to_string());
-        let line = prompts::render_builtin("start", &values).map_err(|e| e.to_string())?;
-        Ok(line.trim().to_owned())
     }
 
     /// Go back to the chat of `stage`'s last agent of feature `slug`, its
@@ -2608,11 +2414,12 @@ impl Gerdr {
                 let why = "No coding agent CLI is installed: install Claude Code, Codex or Cursor Agent, or set one under [agents] in Settings";
                 crate::problems::report("features", why);
                 self.show_error(why.to_owned());
-                self.log_not_started(project, slug, stage, "no coding agent CLI installed");
+                self.engine
+                    .log_not_started(project, slug, stage, "no coding agent CLI installed");
                 return false;
             }
             Pick::Refused(why) => {
-                self.log_not_started(project, slug, stage, &why);
+                self.engine.log_not_started(project, slug, stage, &why);
                 self.show_warning(why);
                 return false;
             }
@@ -2625,7 +2432,7 @@ impl Gerdr {
                     "{name} isn't connected: connect it, or run {} here",
                     stage.label()
                 );
-                self.log_not_started(project, slug, stage, &why);
+                self.engine.log_not_started(project, slug, stage, &why);
                 self.show_warning(why);
                 return false;
             }
@@ -2634,7 +2441,7 @@ impl Gerdr {
         let last = feature.runs.get(&stage);
         let n = feature.next_run(stage);
         let mut values = vars(&feature, &names, &data, stage);
-        self.sandbox_var(&feature, &mut values);
+        self.engine.sandbox_var(&feature, &mut values);
         if stage == Stage::AiReview {
             let heads = self.feature_reading(project, slug).map(|r| &r.heads);
             values.extend(crate::features::stages::review::review_vars(
@@ -2657,7 +2464,7 @@ impl Gerdr {
         let wanted = feature::skills::wanted(&set, &self.settings.skills, stage, &feature.skills);
         // Named by their files in gerdr's folder here: on another machine the
         // prompt's paths are made its own, as its data folder holds them.
-        let skills_home = self.skills_home();
+        let skills_home = self.engine.skills_home();
         let skills = match &machine {
             None => feature::skills::found(&skills_home, &wanted),
             // shortcut: another machine's are as the probe last found them,
@@ -2702,7 +2509,8 @@ impl Gerdr {
                     "Couldn't write the {} prompt: {err}",
                     stage.label()
                 ));
-                self.log_not_started(project, slug, stage, "its prompt couldn't be written");
+                self.engine
+                    .log_not_started(project, slug, stage, "its prompt couldn't be written");
                 return false;
             }
         };
@@ -2719,13 +2527,14 @@ impl Gerdr {
             Err(why) => {
                 tracing::warn!("{why}");
                 self.show_error(why);
-                self.log_not_started(project, slug, stage, "its prompt couldn't be written");
+                self.engine
+                    .log_not_started(project, slug, stage, "its prompt couldn't be written");
                 return false;
             }
         };
         // A new tab's agent is told as it starts. One already waiting is told
         // once its run is new; checks running on the code hold off both.
-        let refused = self.prompt_refusal(project, slug, stage);
+        let refused = self.engine.prompt_refusal(project, slug, stage);
         let at_once = waiting.is_none() && refused.is_none();
         let started = with_picks(&feature, stage, &agent, &base);
         let mut dirs = feature.agent_dirs_for(&base, &data);
@@ -2734,7 +2543,10 @@ impl Gerdr {
         }
         let line = command_line(&started, &prompt, &dirs);
         let command = if at_once {
-            match self.start_line(&feature, project, slug, stage, &prompt) {
+            match self
+                .engine
+                .start_line(&feature, project, slug, stage, &prompt)
+            {
                 Ok(text) => with_prompt(&line, &text),
                 Err(err) => {
                     tracing::warn!("rendering the start of {}: {err}", stage.label());
@@ -2742,7 +2554,12 @@ impl Gerdr {
                         "Couldn't write the {} prompt: {err}",
                         stage.label()
                     ));
-                    self.log_not_started(project, slug, stage, "its prompt couldn't be written");
+                    self.engine.log_not_started(
+                        project,
+                        slug,
+                        stage,
+                        "its prompt couldn't be written",
+                    );
                     return false;
                 }
             }
@@ -2776,7 +2593,7 @@ impl Gerdr {
                 let job = self.machine_start_job(id, &feature, (stage, n, kind), &base, &command);
                 let Some(job) = job else {
                     let why = format!("{} can't be reached", self.machine_name(id));
-                    self.log_not_started(project, slug, stage, &why);
+                    self.engine.log_not_started(project, slug, stage, &why);
                     self.show_warning(why);
                     return false;
                 };
@@ -2927,7 +2744,7 @@ impl Gerdr {
                 let listed = stage == Stage::Build
                     && (feature.fix_round.as_ref()).is_some_and(|r| !r.before_fixing());
                 if alive && !listed && wrote.is_some_and(|file| file.finished().is_some()) {
-                    self.held_agent_wrote(&project, &slug, stage);
+                    self.engine.held_agent_wrote(&project, &slug, stage);
                 }
                 continue;
             }
@@ -2943,7 +2760,7 @@ impl Gerdr {
                 }
             };
             if left && now.duration_since(since) >= STABLE {
-                self.log_exited(&project, &slug, stage, run.n);
+                self.engine.log_exited(&project, &slug, stage, run.n);
             }
             let Some(feature) = self.feature(&project, &slug) else {
                 continue;
@@ -3088,7 +2905,7 @@ impl Gerdr {
                         && watch.told_bad != Some(*stamp)
                     {
                         watch.told_bad = Some(*stamp);
-                        self.tell_bad_file(&project, &slug, stage, lacks);
+                        self.engine.tell_bad_file(&project, &slug, stage, lacks);
                     }
                     if verdict == Verdict::Gone && run.live() {
                         self.engine.forget_pane(&project, &slug, stage);
@@ -3107,27 +2924,6 @@ impl Gerdr {
                 self.save_feature(&project, &slug);
             }
         }
-    }
-
-    /// The agent waiting on `stage` of feature `slug` wrote the stage's file,
-    /// told by the user in its tab: its prompt isn't needed, and from here it
-    /// is watched like any other.
-    fn held_agent_wrote(&mut self, project: &str, slug: &str, stage: Stage) {
-        let Some(f) = self.feature_mut(project, slug) else {
-            return;
-        };
-        let Some(r) = f.runs.get_mut(&stage) else {
-            return;
-        };
-        r.sent();
-        let agent = r.agent.clone();
-        let what = format!(
-            "{} agent wrote its file with no prompt sent: {agent}",
-            stage.label()
-        );
-        f.log(feature::now(), what);
-        self.save_feature(project, slug);
-        self.engine.jobs.watch_its_work(project, slug, stage);
     }
 
     /// What agent `key` does, if known, and whether it is still there.
@@ -3229,15 +3025,6 @@ impl Gerdr {
             }
         }
         self.engine.jobs.idle_gone = seen;
-    }
-
-    /// gerdr closed tab `pane`, and herdr said so: a run held for its
-    /// prompt there forgets it now, not after `STABLE` as when herdr only
-    /// stops listing it.
-    pub(crate) fn held_tab_closed(&mut self, pane: &str) {
-        for (project, slug, stage) in held_in(self.engine.features.all.values().flatten(), pane) {
-            self.engine.forget_pane(&project, &slug, stage);
-        }
     }
 
     /// The Build agent of feature `slug` (run `n`) rests with `done` of
@@ -3462,7 +3249,7 @@ impl Gerdr {
         let names = self.engine.projects.names(feature);
         let data = store::dir(None, &project, &slug);
         let mut values = vars(feature, &names, &data, stage);
-        self.sandbox_var(feature, &mut values);
+        self.engine.sandbox_var(feature, &mut values);
         values.insert(
             "absent".into(),
             if absent { "yes".into() } else { String::new() },
@@ -3503,23 +3290,6 @@ impl Gerdr {
             }
         }
         self.save_feature(&project, &slug);
-    }
-
-    /// `stage`'s agent left a file that can't be read and won't be told again:
-    /// the page shows nothing new, so the user is told what it lacks.
-    fn tell_bad_file(&mut self, project: &str, slug: &str, stage: Stage, lacks: &[String]) {
-        let label = stage.label();
-        let why = lacks.join("; ");
-        let title = (self.feature(project, slug)).map_or_else(String::new, |f| f.title.clone());
-        tracing::warn!("feature {project}/{slug}: {label} not read: {why}");
-        if let Some(f) = self.feature_mut(project, slug) {
-            f.log(feature::now(), format!("{label} not read: {why}"));
-            self.save_feature(project, slug);
-        }
-        let lack = lacks.first().map_or("", String::as_str);
-        self.show_warning(format!(
-            "{label} of \u{201c}{title}\u{201d} can't be read: {lack}. Tell its agent, or edit its file"
-        ));
     }
 
     /// `stage` of feature `slug` is done with a good file: its gate waits.
@@ -3639,23 +3409,6 @@ impl Gerdr {
         gates(&self.engine.features.all, manual)
     }
 
-    /// Why `stage` of feature `slug` can't be approved now, as
-    /// `approve_stage` says it: asked first, so nothing is asked in vain.
-    pub(crate) fn approve_refusal(
-        &self,
-        project: &str,
-        slug: &str,
-        stage: Stage,
-    ) -> Option<String> {
-        let feature = self.feature(project, slug)?;
-        let data = store::dir(None, project, slug);
-        let path = artifacts::path(&data, stage);
-        let text = path
-            .as_deref()
-            .and_then(|p| std::fs::read_to_string(p).ok());
-        approval(feature, stage, text.as_deref(), &data).err()
-    }
-
     /// Approve `stage` of feature `slug`: its file as it is now. Marks
     /// the stage done. False when it isn't approved, the user told why.
     ///
@@ -3663,7 +3416,7 @@ impl Gerdr {
     /// as if the agent were done, and gerdr marks it done if it holds (see
     /// `code_checked`); false.
     pub fn approve_stage(&mut self, project: &str, slug: &str, stage: Stage) -> bool {
-        if let Some(why) = self.approve_refusal(project, slug, stage) {
+        if let Some(why) = self.engine.approve_refusal(project, slug, stage) {
             self.show_warning(why);
             return false;
         }
@@ -3747,7 +3500,7 @@ impl Gerdr {
                 .and_then(|file| {
                     let names = self.engine.projects.names(&feature);
                     let mut values = vars(&feature, &names, &data, stage);
-                    self.sandbox_var(&feature, &mut values);
+                    self.engine.sandbox_var(&feature, &mut values);
                     values.insert("comments".into(), comments.clone());
                     values.insert("comments.path".into(), file.display().to_string());
                     prompts::render_builtin("send-back", &values).map_err(|e| e.to_string())
@@ -3985,6 +3738,258 @@ fn pull_checks(pull: &crate::feature::pr::PullRef) -> String {
         ));
     }
     text
+}
+
+impl crate::flow::engine::Engine {
+    /// Set `sandbox.run` in `values` for an agent of `feature`: the path of
+    /// its `sandbox_run::RUN_SCRIPT`, when its projects run commands in a
+    /// sandbox (`workflow.run`).
+    pub(crate) fn sandbox_var(&self, feature: &Feature, values: &mut Vars) {
+        let runs = self.projects.workflows(feature, |w| w.run.clone());
+        let none = |run: &BTreeMap<String, Vec<String>>| run.values().all(Vec::is_empty);
+        if none(&runs.home) && runs.links.values().all(none) {
+            return;
+        }
+        let data = feature::store::dir(None, &feature.project, &feature.slug);
+        if let Err(why) = feature::sandbox_run::write_script(&data, &feature.slug) {
+            // The agent is only not told of it.
+            return tracing::warn!("writing {}: {why}", feature::sandbox_run::RUN_SCRIPT);
+        }
+        let script = data.join(feature::sandbox_run::RUN_SCRIPT);
+        values.insert("sandbox.run".to_owned(), script.display().to_string());
+    }
+
+    /// The folder gerdr keeps the `[skills]` source's skills in, here.
+    pub(crate) fn skills_home(&self) -> PathBuf {
+        feature::skills::home(&crate::projects::data_dir(), &self.skills.source)
+    }
+
+    /// Note in feature `slug`'s history, once, that run `n` of `stage`'s agent
+    /// left its tab: where AI work's stats end the run, not when the next
+    /// thing happens.
+    fn log_exited(&mut self, project: &str, slug: &str, stage: Stage, n: u32) {
+        let line = crate::ai_work::exited_line(stage, n);
+        let Some(f) = self.feature_mut(project, slug) else {
+            return;
+        };
+        if f.history.iter().rev().any(|e| e.what == line) {
+            return;
+        }
+        f.log(feature::now(), line);
+        self.save_feature(project, slug);
+    }
+
+    /// Note in feature `slug`'s history that `stage`'s agent couldn't
+    /// start, `why`: the toast goes, the activity keeps it.
+    fn log_not_started(&mut self, project: &str, slug: &str, stage: Stage, why: &str) {
+        if let Some(f) = self.feature_mut(project, slug) {
+            let what = format!("{} agent couldn't start: {why}", stage.label());
+            f.log(feature::now(), what);
+            self.save_feature(project, slug);
+        }
+    }
+
+    /// Whether `stage`'s agent of `feature` is open, but isn't the one its
+    /// pick starts now: another agent, or another model.
+    pub(crate) fn stage_agent_moved(&self, feature: &Feature, stage: Stage) -> bool {
+        let Some(run) = feature.runs.get(&stage).filter(|r| r.live()) else {
+            return false;
+        };
+        let workflow = self.projects.project(&feature.project).map(|p| &p.workflow);
+        match stage_pick(feature, stage, workflow, &self.cli_agents) {
+            Pick::Agent(agent, base) => {
+                run.base != base
+                    || run.asked_model != picked(feature, stage, &agent, &base, PickKind::Model)
+                    || run.asked_effort != picked(feature, stage, &agent, &base, PickKind::Effort)
+            }
+            _ => false,
+        }
+    }
+
+    /// The line that tells own agent `n` of `feature` what the feature is,
+    /// and `task` if it has one: its prompt written to the feature's data
+    /// folder, as stage agents' are.
+    fn own_agent_prompt(
+        &self,
+        feature: &Feature,
+        project: &str,
+        slug: &str,
+        n: u32,
+        task: Option<OwnTask>,
+    ) -> Result<String, String> {
+        let data = store::dir(None, project, slug);
+        let stage = feature.current().unwrap_or(Stage::Ship);
+        let names = self.projects.names(feature);
+        let mut values = vars(feature, &names, &data, stage);
+        self.sandbox_var(feature, &mut values);
+        values.insert("stage".into(), stage.label().to_owned());
+        let template = task.as_ref().map_or("agent", |t| t.template);
+        values.extend(task.into_iter().flat_map(|t| t.vars));
+        let text = prompts::render_builtin(template, &values)
+            .map_err(|err| format!("Couldn't write the agent's prompt: {err}"))?;
+        let prompt = write_prompt(&data, &format!("agent-{n}.md"), &text)?;
+        self.start_line(feature, project, slug, stage, &prompt)
+            .map_err(|err| format!("Couldn't write the agent's prompt: {err}"))
+    }
+
+    /// Whether Build of feature `slug` starts a fresh agent per milestone.
+    /// It applies from the next milestone on: an agent at work goes on.
+    pub(crate) fn set_fresh_milestones(&mut self, project: &str, slug: &str, fresh: bool) {
+        let Some(feature) = self.feature_mut(project, slug) else {
+            return;
+        };
+        if feature.fresh_milestones != fresh {
+            feature.fresh_milestones = fresh;
+            self.save_feature(project, slug);
+        }
+    }
+
+    /// Whether the fixes of feature `slug` go to a fresh Build agent each
+    /// round, or to the one open. It applies from the next fixes sent.
+    pub(crate) fn set_fresh_fixes(&mut self, project: &str, slug: &str, fresh: bool) {
+        let Some(feature) = self.feature_mut(project, slug) else {
+            return;
+        };
+        if feature.fresh_fixes != fresh {
+            feature.fresh_fixes = fresh;
+            self.save_feature(project, slug);
+        }
+    }
+
+    /// The name of the agent `stage`'s next start runs, if one can.
+    pub(crate) fn next_stage_agent(&self, feature: &Feature, stage: Stage) -> Option<String> {
+        let workflow = self.projects.project(&feature.project).map(|p| &p.workflow);
+        match stage_pick(feature, stage, workflow, &self.cli_agents) {
+            Pick::Agent(name, _) => Some(name),
+            _ => None,
+        }
+    }
+
+    /// The agent that writes `feature`'s summary and resolves its conflicts:
+    /// the one picked on Ship (else the one fixes go to), its name and
+    /// command with its model; why none can, if so.
+    pub(crate) fn summary_agent(&self, feature: &Feature) -> Result<(String, String), String> {
+        self.picked_cli(feature, Stage::Ship)
+    }
+
+    /// The CLI agent picked on `stage` of `feature` (Build's: the one fixes go
+    /// to), its name and command with its model; why none can, if so.
+    pub(crate) fn picked_cli(
+        &self,
+        feature: &Feature,
+        stage: Stage,
+    ) -> Result<(String, String), String> {
+        let workflow = self.projects.project(&feature.project).map(|p| &p.workflow);
+        match stage_pick(feature, stage, workflow, &self.cli_agents) {
+            Pick::Agent(agent, base) => {
+                let base = with_picks(feature, stage, &agent, &base);
+                Ok((agent, base))
+            }
+            Pick::NoCli => Err("No coding agent CLI is installed".into()),
+            Pick::Refused(why) => Err(why),
+        }
+    }
+
+    /// The agent Discover of `feature` starts, as its page picked it, with
+    /// its picked model: its name and command. Why none, for an agent gerdr
+    /// can't hand a prompt as it starts (OpenCode).
+    pub(crate) fn discover_agent(&self, feature: &Feature) -> Result<(String, String), String> {
+        let stage = Stage::Discover;
+        let workflow = self.projects.project(&feature.project).map(|p| &p.workflow);
+        match stage_pick(feature, stage, workflow, &self.cli_agents) {
+            Pick::Agent(agent, base) if by_command(&base).adds_dirs() => {
+                let base = with_picks(feature, stage, &agent, &base);
+                Ok((agent, base))
+            }
+            Pick::Agent(agent, _) => Err(format!(
+                "gerdr can't hand {agent} its question: pick Claude Code, Codex or Cursor for Discover"
+            )),
+            Pick::NoCli => Err("No coding agent CLI is installed".into()),
+            Pick::Refused(why) => Err(why),
+        }
+    }
+
+    /// The line that tells `stage`'s agent to do what `prompt` says.
+    pub(crate) fn start_line(
+        &self,
+        feature: &Feature,
+        project: &str,
+        slug: &str,
+        stage: Stage,
+        prompt: &Path,
+    ) -> Result<String, String> {
+        let data = store::dir(None, project, slug);
+        let names = self.projects.names(feature);
+        let mut values = vars(feature, &names, &data, stage);
+        self.sandbox_var(feature, &mut values);
+        values.insert("prompt.path".into(), prompt.display().to_string());
+        let line = prompts::render_builtin("start", &values).map_err(|e| e.to_string())?;
+        Ok(line.trim().to_owned())
+    }
+
+    /// The agent waiting on `stage` of feature `slug` wrote the stage's file,
+    /// told by the user in its tab: its prompt isn't needed, and from here it
+    /// is watched like any other.
+    fn held_agent_wrote(&mut self, project: &str, slug: &str, stage: Stage) {
+        let Some(f) = self.feature_mut(project, slug) else {
+            return;
+        };
+        let Some(r) = f.runs.get_mut(&stage) else {
+            return;
+        };
+        r.sent();
+        let agent = r.agent.clone();
+        let what = format!(
+            "{} agent wrote its file with no prompt sent: {agent}",
+            stage.label()
+        );
+        f.log(feature::now(), what);
+        self.save_feature(project, slug);
+        self.jobs.watch_its_work(project, slug, stage);
+    }
+
+    /// gerdr closed tab `pane`, and herdr said so: a run held for its
+    /// prompt there forgets it now, not after `STABLE` as when herdr only
+    /// stops listing it.
+    pub(crate) fn held_tab_closed(&mut self, pane: &str) {
+        for (project, slug, stage) in held_in(self.features.all.values().flatten(), pane) {
+            self.forget_pane(&project, &slug, stage);
+        }
+    }
+
+    /// `stage`'s agent left a file that can't be read and won't be told again:
+    /// the page shows nothing new, so the user is told what it lacks.
+    fn tell_bad_file(&mut self, project: &str, slug: &str, stage: Stage, lacks: &[String]) {
+        let label = stage.label();
+        let why = lacks.join("; ");
+        let title = (self.feature(project, slug)).map_or_else(String::new, |f| f.title.clone());
+        tracing::warn!("feature {project}/{slug}: {label} not read: {why}");
+        if let Some(f) = self.feature_mut(project, slug) {
+            f.log(feature::now(), format!("{label} not read: {why}"));
+            self.save_feature(project, slug);
+        }
+        let lack = lacks.first().map_or("", String::as_str);
+        self.show_warning(format!(
+            "{label} of \u{201c}{title}\u{201d} can't be read: {lack}. Tell its agent, or edit its file"
+        ));
+    }
+
+    /// Why `stage` of feature `slug` can't be approved now, as
+    /// `approve_stage` says it: asked first, so nothing is asked in vain.
+    pub(crate) fn approve_refusal(
+        &self,
+        project: &str,
+        slug: &str,
+        stage: Stage,
+    ) -> Option<String> {
+        let feature = self.feature(project, slug)?;
+        let data = store::dir(None, project, slug);
+        let path = artifacts::path(&data, stage);
+        let text = path
+            .as_deref()
+            .and_then(|p| std::fs::read_to_string(p).ok());
+        approval(feature, stage, text.as_deref(), &data).err()
+    }
 }
 
 #[cfg(test)]

@@ -1615,7 +1615,8 @@ impl Gerdr {
                 .to_owned(),
         };
         // Another agent picked takes its place: say which.
-        let next = (self.feature(project, slug)).and_then(|f| self.next_stage_agent(f, stage));
+        let next =
+            (self.feature(project, slug)).and_then(|f| self.engine.next_stage_agent(f, stage));
         let title = match next {
             Some(next) if !next.eq_ignore_ascii_case(&run.agent) => {
                 format!("Start {next} in {}'s place?", run.agent)

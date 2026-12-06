@@ -393,60 +393,17 @@ impl Gerdr {
         true
     }
 
-    /// Whether feature `slug` is being set up.
-    pub(crate) fn setting_up(&self, project: &str, slug: &str) -> bool {
-        self.engine.jobs.build.setting_up(project, slug)
-    }
-
     /// Set up feature `slug`'s worktrees off the thread, unless it is being
     /// set up.
     pub fn start_setup(&mut self, project: &str, slug: &str) -> bool {
         self.start_setup_of(project, slug, None)
     }
 
-    /// Whether feature `slug`'s checks are being started or run.
-    pub(crate) fn checks_under_way(&self, project: &str, slug: &str) -> bool {
-        let key = (project.to_owned(), slug.to_owned());
-        self.engine.jobs.build.verifying.contains(&key)
-            || (self.feature(project, slug)).is_some_and(checks_running)
-    }
-
-    /// Whether feature `slug`'s checks are being started or run, or wait for
-    /// its setup to end.
-    pub(crate) fn checks_busy(&self, project: &str, slug: &str) -> bool {
-        let key = (project.to_owned(), slug.to_owned());
-        self.engine.jobs.build.pending_verify.contains(&key) || self.checks_under_way(project, slug)
-    }
-
-    /// Why the code of feature `slug` can't be changed now: its checks run on
-    /// it. A key can still ask, with no button showing.
-    pub(crate) fn checks_refusal(&self, project: &str, slug: &str) -> Option<String> {
-        let title = &self.feature(project, slug)?.title;
-        if self.checks_under_way(project, slug) {
-            return Some(format!(
-                "The checks of \u{201c}{title}\u{201d} are running: stop them first"
-            ));
-        }
-        self.checks_busy(project, slug).then(|| {
-            format!("The checks of \u{201c}{title}\u{201d} run once its setup ends: wait for them")
-        })
-    }
-
-    /// Why `stage`'s agent of feature `slug` can't be told its prompt now:
-    /// `checks_refusal`, except for a fix plan, which reads the code and
-    /// changes none (`plan_verify_fixes_early`).
-    pub(crate) fn prompt_refusal(&self, project: &str, slug: &str, stage: Stage) -> Option<String> {
-        let plans = stage == Stage::Build
-            && (self.feature(project, slug)?.fix_round.as_ref())
-                .is_some_and(|r| r.phase == feature::fix_round::FixPhase::Planning);
-        self.checks_refusal(project, slug).filter(|_| !plans)
-    }
-
     /// The user asks to set feature `slug` up again: it copies what is
     /// missing and runs the commands. It says so when it can't start.
     pub(crate) fn set_up_again(&mut self, project: &str, slug: &str) {
-        if self.checks_under_way(project, slug)
-            && let Some(why) = self.checks_refusal(project, slug)
+        if self.engine.checks_under_way(project, slug)
+            && let Some(why) = self.engine.checks_refusal(project, slug)
         {
             return self.show_warning(why);
         }
@@ -724,33 +681,6 @@ impl Gerdr {
         let key = (project.to_owned(), slug.to_owned());
         if !self.engine.jobs.build.verifying.contains(&key) {
             self.recheck(project, slug);
-        }
-    }
-
-    /// The fixes Manual test asked for made feature `slug`'s code `patch`'s,
-    /// its marks kept (see `Feature::keep_marks`): the user goes on trying
-    /// it, and marking Manual test passed takes it back to Verify (see
-    /// `back_to_verify`).
-    pub(crate) fn fixes_landed(&mut self, project: &str, slug: &str, patch: &str) {
-        let config = match self.feature(project, slug) {
-            Some(feature) => self
-                .engine
-                .projects
-                .workflows(feature, |w| w.verify.clone()),
-            None => return,
-        };
-        let Some(feature) = self.feature_mut(project, slug) else {
-            return;
-        };
-        let checks = verify::checks(feature, &config).len();
-        let first = feature.unverified.is_none();
-        feature.unverified = (checks > 0).then(|| patch.to_owned());
-        let title = feature.title.clone();
-        self.save_feature(project, slug);
-        if checks > 0 && first {
-            self.show_notice(format!(
-                "\u{201c}{title}\u{201d} changed by its fixes; marking Manual test passed takes it back to Verify"
-            ));
         }
     }
 
@@ -1272,6 +1202,75 @@ pub(super) fn judge(feature: &Feature, reading: &Reading) -> Result<(), Refusal>
         _ => format!("Build of \u{201c}{title}\u{201d} isn't done: {why}"),
     };
     Err(Refusal::new(why, text).telling(check.nudge(&feature.branch())))
+}
+
+impl crate::flow::engine::Engine {
+    /// Whether feature `slug` is being set up.
+    pub(crate) fn setting_up(&self, project: &str, slug: &str) -> bool {
+        self.jobs.build.setting_up(project, slug)
+    }
+
+    /// Whether feature `slug`'s checks are being started or run.
+    pub(crate) fn checks_under_way(&self, project: &str, slug: &str) -> bool {
+        let key = (project.to_owned(), slug.to_owned());
+        self.jobs.build.verifying.contains(&key)
+            || (self.feature(project, slug)).is_some_and(checks_running)
+    }
+
+    /// Whether feature `slug`'s checks are being started or run, or wait for
+    /// its setup to end.
+    pub(crate) fn checks_busy(&self, project: &str, slug: &str) -> bool {
+        let key = (project.to_owned(), slug.to_owned());
+        self.jobs.build.pending_verify.contains(&key) || self.checks_under_way(project, slug)
+    }
+
+    /// Why the code of feature `slug` can't be changed now: its checks run on
+    /// it. A key can still ask, with no button showing.
+    pub(crate) fn checks_refusal(&self, project: &str, slug: &str) -> Option<String> {
+        let title = &self.feature(project, slug)?.title;
+        if self.checks_under_way(project, slug) {
+            return Some(format!(
+                "The checks of \u{201c}{title}\u{201d} are running: stop them first"
+            ));
+        }
+        self.checks_busy(project, slug).then(|| {
+            format!("The checks of \u{201c}{title}\u{201d} run once its setup ends: wait for them")
+        })
+    }
+
+    /// Why `stage`'s agent of feature `slug` can't be told its prompt now:
+    /// `checks_refusal`, except for a fix plan, which reads the code and
+    /// changes none (`plan_verify_fixes_early`).
+    pub(crate) fn prompt_refusal(&self, project: &str, slug: &str, stage: Stage) -> Option<String> {
+        let plans = stage == Stage::Build
+            && (self.feature(project, slug)?.fix_round.as_ref())
+                .is_some_and(|r| r.phase == feature::fix_round::FixPhase::Planning);
+        self.checks_refusal(project, slug).filter(|_| !plans)
+    }
+
+    /// The fixes Manual test asked for made feature `slug`'s code `patch`'s,
+    /// its marks kept (see `Feature::keep_marks`): the user goes on trying
+    /// it, and marking Manual test passed takes it back to Verify (see
+    /// `back_to_verify`).
+    pub(crate) fn fixes_landed(&mut self, project: &str, slug: &str, patch: &str) {
+        let config = match self.feature(project, slug) {
+            Some(feature) => self.projects.workflows(feature, |w| w.verify.clone()),
+            None => return,
+        };
+        let Some(feature) = self.feature_mut(project, slug) else {
+            return;
+        };
+        let checks = verify::checks(feature, &config).len();
+        let first = feature.unverified.is_none();
+        feature.unverified = (checks > 0).then(|| patch.to_owned());
+        let title = feature.title.clone();
+        self.save_feature(project, slug);
+        if checks > 0 && first {
+            self.show_notice(format!(
+                "\u{201c}{title}\u{201d} changed by its fixes; marking Manual test passed takes it back to Verify"
+            ));
+        }
+    }
 }
 
 #[cfg(test)]
