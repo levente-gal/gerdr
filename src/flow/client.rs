@@ -360,15 +360,18 @@ impl Gerdr {
         }
     }
 
-    /// Say the daemon isn't running, once until something is saved again.
+    /// Say the daemon isn't running: with a toast unless one is shown, and
+    /// in the problems until it runs again.
     fn flow_down(&mut self) {
-        if std::mem::replace(&mut self.flow.told, true) {
+        if !std::mem::replace(&mut self.flow.told, true) {
+            crate::problems::report(
+                PROBLEM,
+                "The flow daemon isn't running: features aren't saved until it runs again",
+            );
+        }
+        if self.ui.toasts.iter().any(|t| t.text == NOT_RUNNING) {
             return;
         }
-        crate::problems::report(
-            PROBLEM,
-            "The flow daemon isn't running: features aren't saved until it runs again",
-        );
         self.toast_with(
             NOT_RUNNING.into(),
             Level::Error,
