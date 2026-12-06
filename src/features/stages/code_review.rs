@@ -2046,7 +2046,7 @@ impl Gerdr {
         self.sent_comments_gone(&project, &slug);
         self.close_feature_diff(false);
         // Not sent: its plan waits on the page, with what was said of why.
-        if !unplanned || self.make_unplanned_fixes(&project, &slug) {
+        if !unplanned || self.engine.make_unplanned_fixes(&project, &slug) {
             self.show_build_agent(&project, &slug);
         }
     }

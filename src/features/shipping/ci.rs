@@ -159,7 +159,7 @@ impl Gerdr {
         }
         tracing::info!("feature {project}/{slug}: CI failures sent to Build");
         // Not sent: its plan waits on the page.
-        if planning || self.make_unplanned_fixes(project, slug) {
+        if planning || self.engine.make_unplanned_fixes(project, slug) {
             self.show_build_agent(project, slug);
         }
     }

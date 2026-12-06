@@ -541,7 +541,7 @@ impl Gerdr {
                     panel.toggle_fix_round(n);
                 }
             }
-            PanelOutcome::AskFixPlan => self.ask_fix_plan(&project, &slug),
+            PanelOutcome::AskFixPlan => self.engine.ask_fix_plan(&project, &slug),
             PanelOutcome::DropFixPlan => self.ask_drop_fix_plan(project.clone(), slug.clone()),
             PanelOutcome::EditCommands(tab) => {
                 // With nothing to run yet, what a repository always checks

@@ -156,6 +156,14 @@ pub enum Effect {
         back: Vec<crate::git::repos::review::Comment>,
         own: usize,
     },
+    /// Feature `slug`'s `file` is done with (`done`: its comments go and
+    /// its tab gives way), or is new on disk: its tab, if it shows, reads it.
+    Doc {
+        project: String,
+        slug: String,
+        file: crate::features::stages::doc_review::DocFile,
+        done: bool,
+    },
     /// Save the feature: a desktop saves through the daemon.
     Save {
         project: String,
@@ -496,6 +504,36 @@ impl Engine {
         self.out.push(Effect::FindingsChanged {
             project: project.to_owned(),
             slug: slug.to_owned(),
+        });
+    }
+
+    /// `file` of feature `slug` is approved or sent back (`Effect::Doc`).
+    pub(crate) fn doc_done(
+        &mut self,
+        project: &str,
+        slug: &str,
+        file: crate::features::stages::doc_review::DocFile,
+    ) {
+        self.out.push(Effect::Doc {
+            project: project.to_owned(),
+            slug: slug.to_owned(),
+            file,
+            done: true,
+        });
+    }
+
+    /// Read `file` of feature `slug` again if its tab shows.
+    pub(crate) fn doc_reread_shown(
+        &mut self,
+        project: &str,
+        slug: &str,
+        file: crate::features::stages::doc_review::DocFile,
+    ) {
+        self.out.push(Effect::Doc {
+            project: project.to_owned(),
+            slug: slug.to_owned(),
+            file,
+            done: false,
         });
     }
 

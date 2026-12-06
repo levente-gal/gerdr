@@ -453,6 +453,18 @@ impl Gerdr {
                         panel.review_view_by_stand();
                     }
                 }
+                super::engine::Effect::Doc {
+                    project,
+                    slug,
+                    file,
+                    done: true,
+                } => self.doc_done(&project, &slug, file),
+                super::engine::Effect::Doc {
+                    project,
+                    slug,
+                    file,
+                    done: false,
+                } => self.doc_reread_shown(&project, &slug, file),
                 super::engine::Effect::CommentsBack {
                     project,
                     slug,

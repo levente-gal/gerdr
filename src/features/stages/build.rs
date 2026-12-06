@@ -466,7 +466,7 @@ impl Gerdr {
             && feature.last_fix_round.is_some()
             && planned_milestones(&values).is_some_and(|n| stop.done as usize >= n)
         {
-            self.continue_fixes(project, slug);
+            self.engine.continue_fixes(project, slug);
             return;
         }
         let alive = run.agent_key().is_some() && self.engine.stage_run_state(&run).1;
@@ -634,7 +634,7 @@ impl Gerdr {
         // being written takes it once written (`fix_plan_read`).
         let ready = (snapshot.fix_round.as_ref())
             .is_some_and(|r| r.phase == feature::fix_round::FixPhase::Ready);
-        if ready && self.send_late_verify_failures(project, slug) {
+        if ready && self.engine.send_late_verify_failures(project, slug) {
             return;
         }
         // A check cut short says nothing of the code: no fix to ask for.

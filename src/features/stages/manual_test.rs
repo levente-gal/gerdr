@@ -1014,7 +1014,7 @@ impl Gerdr {
         }
         tracing::info!("sent {n} {what} of {project}/{slug} to Build");
         self.save_feature(project, slug);
-        if !unplanned || self.make_unplanned_fixes(project, slug) {
+        if !unplanned || self.engine.make_unplanned_fixes(project, slug) {
             self.show_build_agent(project, slug);
         }
     }

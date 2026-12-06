@@ -1251,7 +1251,7 @@ impl Gerdr {
         if let Some(why) = self.fixes_refusal(project, slug) {
             return self.show_warning(why);
         }
-        if self.make_fixes(project, slug) {
+        if self.engine.make_fixes(project, slug) {
             self.doc_done(project, slug, DocFile::FixPlan);
             self.close_done_doc_tabs(project, slug, |file| file == DocFile::FixPlan);
             self.show_build_agent(project, slug);
@@ -1322,7 +1322,7 @@ impl Gerdr {
             return;
         }
         if file == DocFile::FixPlan {
-            return self.fix_plan_send_back(project, slug, comments);
+            return self.engine.fix_plan_send_back(project, slug, comments);
         }
         // The suggestions' notes go back to their reviewer.
         if file == DocFile::Suggestions {
