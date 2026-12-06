@@ -730,6 +730,8 @@ impl Daemon {
                 continue;
             };
             self.engine.facts = facts.clone();
+            // Checks under way when the daemon last stopped went on in their terminals.
+            self.engine.adopt_checks_of(&project, true);
             self.engine.flow_tick(&project);
             self.said(&project);
         }

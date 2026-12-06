@@ -192,11 +192,11 @@ pub(crate) fn not_started(row: &CheckRun, why: String) -> Outcome {
 }
 
 impl Gerdr {
-    /// Wait again for the runs of the shown project's features that were
-    /// under way when gerdr last stopped: their terminals went on.
+    /// Wait again for the runs on other machines of the shown project's
+    /// features that were under way when gerdr last stopped: their terminals
+    /// went on. The flow daemon waits for the ones on this machine.
     pub(crate) fn adopt_checks(&mut self, project: &str) {
-        let here = self.session.herdr.is_some() && !self.session.tabs.is_empty();
-        self.engine.adopt_checks_of(project, here);
+        self.engine.adopt_checks_of(project, false);
     }
 
     /// Show the terminal of feature `slug`'s check `index`.
@@ -781,6 +781,7 @@ impl crate::flow::engine::Engine {
                     };
                     place && v.opened && v.finished.is_none()
                 }) && !(self.jobs.build.verifying).contains(&(project.to_owned(), f.slug.clone()))
+                    && !(self.jobs.mirror.verifying).contains(&(project.to_owned(), f.slug.clone()))
             })
             .map(|f| (f.slug.clone(), f.title.clone()))
             .collect();

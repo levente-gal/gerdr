@@ -577,14 +577,6 @@ impl Gerdr {
                     self.show_warning(format!("Cursor agents can't edit feature folders: {why}"));
                 }
             },
-            Done::Graphed {
-                project,
-                slug,
-                title,
-                built,
-            } => self
-                .engine
-                .feature_graphs_built(&project, &slug, &title, built),
             Done::Linked {
                 project,
                 slug,
@@ -737,40 +729,6 @@ impl Gerdr {
                     tail.read(&pane, lines);
                 }
             }
-            Done::Read {
-                project,
-                slug,
-                stage,
-                result,
-            } => {
-                self.unbusy(&project, &slug, Job::Read);
-                self.engine.feature_read(&project, &slug, stage, result);
-            }
-            Done::Checked {
-                project,
-                slug,
-                stage,
-                n,
-                stamp,
-                result,
-            } => {
-                // The cards come and go around the one the user is on: it stays theirs.
-                let selected = self.selected_review_card();
-                (self.engine).code_checked(&project, &slug, stage, n, stamp, result);
-                self.reselect_review_card(selected);
-            }
-            Done::ReviewScope {
-                project,
-                slug,
-                title,
-                n,
-                result,
-            } => self.engine.review_scope(&project, &slug, &title, n, result),
-            Done::PlanReviewBaseline {
-                project,
-                slug,
-                result,
-            } => self.engine.plan_review_baseline(&project, &slug, result),
             Done::Shipped {
                 project,
                 slug,
@@ -839,16 +797,6 @@ impl Gerdr {
             } => {
                 self.unbusy(&project, &slug, Job::Ship);
                 self.ship_undone(&project, &slug, undone, failed);
-            }
-            Done::BasesPushed {
-                project,
-                slug,
-                results,
-                finishing,
-            } => {
-                self.unbusy(&project, &slug, Job::Ship);
-                self.engine
-                    .bases_pushed(&project, &slug, results, finishing);
             }
             Done::MemoryKept {
                 project,
@@ -961,6 +909,13 @@ impl Gerdr {
                 index,
                 turn,
             } => self.engine.check_turn(&project, &slug, n, index, turn),
+            // The flow daemon does these, with the stage flow they start.
+            Done::Graphed { .. }
+            | Done::Read { .. }
+            | Done::Checked { .. }
+            | Done::ReviewScope { .. }
+            | Done::PlanReviewBaseline { .. }
+            | Done::BasesPushed { .. } => tracing::warn!("a flow result came to a desktop"),
             Done::AiStats { scope, result } => self.ai_stats_read(scope, result),
             Done::AiWork(report) => self.ai_work_done(report),
         }

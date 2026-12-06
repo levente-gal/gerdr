@@ -1585,4 +1585,30 @@ mod tests {
         assert!(why.contains("nope"), "{why}");
         let _ = std::fs::remove_dir_all(&root);
     }
+
+    #[test]
+    fn checks_under_way_are_waited_for_once_and_here_only_by_the_daemon() {
+        let root = root("adopt");
+        let (mut engine, _) = engine(&root);
+        let f = Feature {
+            project: "p".into(),
+            slug: "a".into(),
+            status: crate::feature::Status::Open,
+            verify: Some(crate::feature::verify::VerifyRun {
+                opened: true,
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        engine.features.all.insert("p".into(), vec![f]);
+        let key = ("p".to_owned(), "a".to_owned());
+        // A desktop waits only for checks on other machines.
+        engine.adopt_checks_of("p", false);
+        assert!(engine.jobs.build.verifying.is_empty());
+        // The daemon's mirror says it waits for them: nobody else does.
+        engine.jobs.mirror.verifying.push(key);
+        engine.adopt_checks_of("p", true);
+        assert!(engine.jobs.build.verifying.is_empty());
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }
