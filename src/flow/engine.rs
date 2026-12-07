@@ -25,6 +25,8 @@ use crate::{
 pub struct Seen {
     /// Every pane there.
     pub panes: BTreeSet<String>,
+    /// herdr's terminal in each pane, by pane: another machine shows it by it.
+    pub terminals: BTreeMap<String, String>,
     /// What herdr says each pane's agent does, by pane.
     pub agents: BTreeMap<String, AgentStatus>,
 }
@@ -259,6 +261,35 @@ pub enum Effect {
         project: String,
         slug: String,
     },
+    /// The feature is no longer written here: its record left its folder
+    /// (the daemon forgets it).
+    Gone {
+        project: String,
+        slug: String,
+    },
+    /// Feature `slug` is no longer shown here: close its workspace and say
+    /// `closed`, unless what the user started runs in it, then say `running`.
+    /// To every desktop.
+    LeftHere {
+        project: String,
+        slug: String,
+        running: String,
+        closed: String,
+    },
+    /// Taking feature `slug` over ended: to every desktop, for the one whose
+    /// press waits on it.
+    TakeEnded {
+        project: String,
+        slug: String,
+        end: crate::machines::lease::TakeOutcome,
+    },
+}
+
+impl Effect {
+    /// Whether every desktop does it, not only the one running the flow.
+    pub fn to_every_desktop(&self) -> bool {
+        matches!(self, Self::LeftHere { .. } | Self::TakeEnded { .. })
+    }
 }
 
 /// Ask the user `title`: `go` does `then`, `other` its own.
@@ -488,6 +519,10 @@ pub struct PaneFacts {
     /// daemon's patch watch probes them every `PANEL_EVERY`.
     #[serde(default)]
     pub watching: BTreeSet<(String, String)>,
+    /// The features of other machines the desktop shows or has a workspace
+    /// of, by project and slug: their code comes here (`views_tick`).
+    #[serde(default)]
+    pub code_wanted: BTreeSet<(String, String)>,
 }
 
 /// How often the engine asks the sessions what runs.
@@ -523,7 +558,7 @@ pub struct Engine {
     /// reads it itself (the daemon's); a desktop's keeps its own.
     projects_read: Option<Option<Instant>>,
     /// What each running session was last seen to hold, by session.
-    seen: BTreeMap<String, Seen>,
+    pub(crate) seen: BTreeMap<String, Seen>,
     /// The sessions whose last poll failed, told in the log once.
     poll_failing: BTreeSet<String>,
     /// What the desktops are to do, in order.
@@ -562,6 +597,34 @@ impl Engine {
             machine_troubles: (self.machines.links.iter())
                 .filter_map(|(name, link)| link.work.as_ref()?.flow.as_ref()?.trouble(name))
                 .collect(),
+            viewed: self.features.viewed.clone(),
+            writers: (self.features.viewed.values().flatten())
+                .filter_map(|f| Some(((f.project.clone(), f.slug.clone()), f.writer.clone()?)))
+                .collect(),
+            seen: self.features.seen.clone(),
+            code_here: (self.features.code_here.iter())
+                .map(|(k, v)| (k.clone(), v.clone()))
+                .collect(),
+            names: (self.machines.names.iter())
+                .map(|(id, name)| (id.clone(), name.clone()))
+                .collect(),
+            taking: self.takes_shown(),
+            problems: (self.features.problems.iter())
+                .map(|(source, texts)| (source.clone(), texts.iter().cloned().collect()))
+                .collect(),
+        }
+    }
+
+    /// Tell the user `text` in the problems list, under `source`, until it
+    /// is taken back (`problem_over`).
+    pub(crate) fn problem(&mut self, source: &str, text: String) {
+        (self.features.problems.entry(source.to_owned()).or_default()).insert(text);
+    }
+
+    /// `text` is no longer a problem.
+    pub(crate) fn problem_over(&mut self, source: &str, text: &str) {
+        if let Some(texts) = self.features.problems.get_mut(source) {
+            texts.remove(text);
         }
     }
 
@@ -1142,6 +1205,9 @@ impl Engine {
             Act::ReadAndTick { stage } => self.read_and_tick(p, s, stage),
             Act::PlaceStage { stage, place } => return json!(self.place_stage(p, s, stage, place)),
             Act::StopOnMachine { stage } => self.stop_on_machine(p, s, stage),
+            Act::Take { forced } => return json!(self.take(p, s, forced)),
+            Act::StopTake => self.stop_take(p, s),
+            Act::HandBack => self.hand_back(p, s),
             Act::Tick { patch, by } => self.tick_feature(p, s, patch.as_deref(), &by),
             Act::RefreshGraphs { only_missing } => self.refresh_feature_graphs(p, s, only_missing),
             Act::PlanReview { change } => return self.change_plan_review(p, s, change),
@@ -1395,6 +1461,8 @@ impl Herdr for Sessions {
             }
             for w in herdr.workspace_list()? {
                 for pane in herdr.pane_list(&w.workspace_id)? {
+                    seen.terminals
+                        .insert(pane.pane_id.clone(), pane.terminal_id);
                     seen.panes.insert(pane.pane_id);
                 }
             }
@@ -1647,6 +1715,7 @@ mod tests {
         let seen = Seen {
             panes: ["p1".into()].into(),
             agents: [("p1".into(), AgentStatus::Working)].into(),
+            ..Default::default()
         };
         fake.sessions.lock().unwrap().insert("gerdr-p".into(), seen);
         engine.poll([&f]);

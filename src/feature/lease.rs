@@ -2,11 +2,13 @@
 //!
 //! Each feature has one writer (see `view`). A press on another machine's feature
 //! moves it here: the writer stops writing and leaves its record for the new one,
-//! whose `Feature::epoch` is one higher. All of it goes through files in the
-//! feature's folder on the old writer, as no gerdr listens on the network:
+//! whose `Feature::epoch` is one higher. The flow daemon there is asked over the
+//! machines' link (`LeaseAsk`); the rest goes through files in the feature's
+//! folder on the old writer, which outlive both daemons:
 //!
-//! - `REQUEST` asks a gerdr open there to let go, and `ANSWER` is what it says.
-//!   With none open (`LOCK` is free) there is nobody to ask.
+//! - `LeaseAsk::LetGo` asks the flow daemon there to let go, and it says why
+//!   not, if not. With none there (its link is down and `LOCK` is free) there is
+//!   nobody to ask.
 //! - `HANDED` is the record, out of the way of that machine's own reading, until
 //!   the new writer has all of it and removes the file. If it never does, the
 //!   record goes back (`RESTORE_AFTER`): a feature is never left with no writer.
@@ -38,7 +40,8 @@ use serde::{Deserialize, Serialize};
 use super::{Feature, remote::Paths, setup::SetupRun, store, view};
 use crate::{machines::work::HERE, panes::desktop::shell_quote};
 
-/// In a feature's folder there: the request to let go.
+/// In a feature's folder there: the request to let go, of gerdrs before
+/// the flow daemons asked each other: cleared from a folder taken.
 pub const REQUEST: &str = ".take.json";
 /// In a feature's folder there: what a gerdr open there says to it.
 pub const ANSWER: &str = ".take-answer.json";
@@ -203,12 +206,6 @@ pub fn forget_kept(dir: &Path) {
     }
 }
 
-/// In a feature's folder on the machine it was taken over from: the machine
-/// writing it now asks that one's gerdr to take it back.
-pub const HAND_BACK: &str = ".hand-back.json";
-/// Beside `HAND_BACK`: what the gerdr there says to it.
-pub const HAND_BACK_ANSWER: &str = ".hand-back-answer.json";
-
 /// A machine writing a feature asks the one it took it from to take it back.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HandBack {
@@ -218,40 +215,6 @@ pub struct HandBack {
     pub name: String,
     /// The record's epoch as it asks: one moved since is another matter.
     pub epoch: u64,
-}
-
-/// What a gerdr says to a `HandBack`.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct HandBackAnswer {
-    /// Why it doesn't take it; none: it takes it now.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub refused: Option<String>,
-}
-
-/// The script asking the gerdr there to take a feature back: `json`, a
-/// `HandBack`. An answer to an earlier one goes first.
-pub fn hand_back_script(dir: &str, json: &str) -> String {
-    format!(
-        "cd {} || exit 3\nrm -f {HAND_BACK_ANSWER}\nprintf '%s' {} > {HAND_BACK}.tmp && mv {HAND_BACK}.tmp {HAND_BACK}\n",
-        shell_quote(dir),
-        shell_quote(json)
-    )
-}
-
-/// The script saying `WAITS` while a hand back isn't taken up there yet.
-pub fn hand_back_waits_script(dir: &str) -> String {
-    format!(
-        "cd {} || exit 3\nif [ -e {HAND_BACK} ]; then echo WAITS; fi\n",
-        shell_quote(dir)
-    )
-}
-
-/// The script taking a hand back back, nobody having taken it up.
-pub fn hand_back_unask_script(dir: &str) -> String {
-    format!(
-        "cd {} || exit 0\nrm -f {HAND_BACK}\nexit 0\n",
-        shell_quote(dir)
-    )
 }
 
 /// How long a gerdr open on the writer gets to answer.
@@ -299,13 +262,14 @@ pub struct SandboxRefusal {
     pub why: String,
 }
 
-/// What a gerdr open on the writer says to a `Request`.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Answer {
-    pub epoch: u64,
-    /// Why it keeps the feature; none: it let go.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub refused: Option<String>,
+/// What one machine's flow daemon asks of another's, about a feature
+/// written there (`flow::Request::Lease`): answered with why not, if not.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum LeaseAsk {
+    /// Let go of it, for the machine that takes it (forced: it lost).
+    LetGo(Request),
+    /// Take it back, from the machine that writes it now.
+    HandBack(HandBack),
 }
 
 /// How a record here stands against one of another machine with the same slug.
@@ -458,16 +422,6 @@ command -v flock >/dev/null 2>&1 || {{ echo UNKNOWN; exit 0; }}
 if flock -n -x "$f" true; then echo FREE; else echo HELD; fi
 "#,
         shell_quote(&lock)
-    )
-}
-
-/// The script asking a gerdr open there to let go: `request`, as JSON. An answer
-/// to an earlier one goes first.
-pub fn ask_script(dir: &str, request: &str) -> String {
-    format!(
-        "cd {} || exit 3\nrm -f {ANSWER}\nprintf '%s' {} > {REQUEST}.tmp && mv {REQUEST}.tmp {REQUEST}\n",
-        shell_quote(dir),
-        shell_quote(request)
     )
 }
 
@@ -1069,11 +1023,8 @@ mod tests {
         let dir = t.0.to_string_lossy().into_owned();
         std::fs::write(t.0.join(store::FILE), "{}").unwrap();
         sh(&yield_script(&dir, "me"));
-        sh(&ask_script(&dir, "{\"it's\":1}"));
-        assert_eq!(
-            std::fs::read_to_string(t.0.join(REQUEST)).unwrap(),
-            "{\"it's\":1}"
-        );
+        // Left by a gerdr from before the flow daemons asked each other.
+        std::fs::write(t.0.join(REQUEST), "{}").unwrap();
         sh(&done_script(&dir));
         assert!(!t.0.join(HANDED).exists());
         assert!(!t.0.join(REQUEST).exists());

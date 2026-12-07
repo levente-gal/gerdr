@@ -22,12 +22,7 @@ impl Gerdr {
             return;
         }
         let mut all = BTreeMap::new();
-        self.engine.jobs.kept.clear();
         for (id, name) in ids {
-            crate::machines::lease::restore_left_records(&id);
-            for kept in crate::machines::lease::load_kept(&id) {
-                (self.engine.jobs.kept).insert((kept.project.clone(), kept.slug.clone()), kept);
-            }
             match self.flow_load(&id) {
                 Ok(features) => {
                     all.insert(id, features);
@@ -386,11 +381,10 @@ impl Gerdr {
                 self.unbusy(&project, &slug, Job::Sandbox);
                 self.sandbox_stopped(&project, &slug, what, result);
             }
-            Done::HandBack {
-                project,
-                slug,
-                result,
-            } => self.handed_back(&project, &slug, result),
+            // The flow daemon's: none comes here.
+            Done::HandBack { project, slug, .. } => {
+                tracing::debug!("{project}/{slug}: a hand back is the flow daemon's");
+            }
             Done::SameRepos {
                 id,
                 project,
@@ -1286,6 +1280,25 @@ impl crate::flow::engine::Engine {
             } => {
                 self.check_turn(&project, &slug, n, index, turn);
                 Ok(project)
+            }
+            Done::HandBack {
+                project,
+                slug,
+                result,
+            } => {
+                self.handed_back(&project, &slug, result);
+                Ok(project)
+            }
+            // What came of bringing a feature's AI work from the machine it left.
+            Done::AiWork(crate::ai_work::Report::PullEnded { project, slug }) => {
+                self.ai_work.pulls.remove(&(project.clone(), slug));
+                Ok(project)
+            }
+            Done::AiWork(crate::ai_work::Report::NotBrought { title, from, why }) => {
+                self.show_warning(format!(
+                    "The AI work of \u{201c}{title}\u{201d} stays on {from}: {why}"
+                ));
+                Ok(String::new())
             }
             other => Err(Box::new(other)),
         }

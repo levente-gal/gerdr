@@ -7,9 +7,11 @@
 //! Then the press goes on as if nothing happened, unless the feature changed on
 //! the way: what the user pressed on isn't there to press any more.
 //!
-//! The other side is `lease_tick`: a gerdr open on the writer looks for a request,
-//! and refuses it while something of the feature only it can follow is at work.
-//! With the writer out of reach the user is asked, and whichever record lost goes
+//! It all runs in the flow daemon: a desktop asks for it (`flow::Act::Take`),
+//! and its press waits for the end (`Effect::TakeEnded`). The other side is the
+//! writer's flow daemon, asked over the machines' link (`answer_lease`): it
+//! refuses while something of the feature only it can follow is at work. With
+//! the writer out of reach the user is asked, and whichever record lost goes
 //! aside once both can be seen (`rivals`).
 
 use std::{
@@ -27,13 +29,15 @@ use crate::{
     chrome::Dot,
     feature::{
         self, Feature, Status,
-        lease::{self, Answer, Request},
+        lease::{self, LeaseAsk, Request},
         remote::{self, Paths, Reach, Side, Trouble},
         sandbox_run::{self, SandboxRun},
         setup, store, view,
     },
     features::stages::checks::checks_running,
     features::{Job, PanelOutcome},
+    flow::engine::{Effect, Engine},
+    machines::flow_link::Peer,
     machines::views::{flipped, own_id},
     machines::work::{WorkEvent, split_pane},
     panes::herdr::AgentStatus,
@@ -42,8 +46,6 @@ use crate::{
     ui::tasks::Task,
 };
 
-/// How often the thread looks for the answer of a gerdr open on the writer.
-const ANSWER_EVERY: Duration = Duration::from_millis(400);
 /// How often a record that lost is told again to go, on a machine that keeps it.
 const CLAIM_EVERY: Duration = Duration::from_secs(15);
 
@@ -52,8 +54,6 @@ const CLAIM_EVERY: Duration = Duration::from_secs(15);
 pub struct Taking {
     /// The machine that wrote it.
     pub from: String,
-    /// What was pressed: it goes on once this is over.
-    pub press: Option<PanelOutcome>,
     /// What it does now, for the page and the tasks panel.
     pub step: String,
     stop: Arc<AtomicBool>,
@@ -111,6 +111,8 @@ struct TakeJob {
     from: String,
     from_name: String,
     reach: Option<Reach>,
+    /// The flow daemon there, asked to let go.
+    peer: Option<Peer>,
     there: Side,
     here: Side,
     /// The project's folders there to here.
@@ -400,15 +402,20 @@ impl TakeJob {
         missed
     }
 
-    /// Get the writer to let go, as it has to with a gerdr open there.
+    /// Get the writer to let go: its flow daemon says yes, or why not. With
+    /// none there to ask, nothing writes it there, and it is taken.
     fn let_go(&self, reach: &Reach, record: &Feature, cancel: &AtomicBool) -> Result<(), TakeEnd> {
         let dir = self.dir_there();
+        if let Some(peer) = self.peer.as_ref().filter(|p| !self.forced && p.up()) {
+            return self.ask(reach, peer, record);
+        }
         let open = match self.forced {
             true => "FREE".to_owned(),
             false => reach.script(&lease::open_script(&self.there.data, &self.project), cancel)?,
         };
+        // A gerdr holds it there, and its flow daemon can't be reached.
         if open.trim() != "FREE" {
-            return self.ask(reach, record, cancel);
+            return Err(TakeEnd::NoAnswer);
         }
         // Its sandbox goes on there with no gerdr to say so: it is noted there
         // first, for that gerdr's next start to tell of its tabs.
@@ -433,54 +440,39 @@ impl TakeJob {
         Ok(())
     }
 
-    /// Ask a gerdr open there, and wait for what it says.
-    fn ask(&self, reach: &Reach, record: &Feature, cancel: &AtomicBool) -> Result<(), TakeEnd> {
-        let dir = self.dir_there();
-        let epoch = record.epoch + 1;
+    /// Ask the flow daemon there to let go, and wait for what it says.
+    fn ask(&self, reach: &Reach, peer: &Peer, record: &Feature) -> Result<(), TakeEnd> {
         let request = Request {
             machine: self.me.clone(),
             name: self.my_name.clone(),
-            epoch,
+            epoch: record.epoch + 1,
             forced: false,
         };
-        let json = serde_json::to_string(&request).map_err(|e| TakeEnd::Failed(e.to_string()))?;
-        reach.script(&lease::ask_script(&dir, &json), cancel)?;
-        let answer = self.wait_for_answer(reach, epoch, cancel);
+        let ask = crate::flow::Request::Lease {
+            project: self.project.clone(),
+            slug: self.slug.clone(),
+            ask: LeaseAsk::LetGo(request),
+        };
+        let answer = match peer.ask(&ask, lease::ASK_FOR) {
+            Ok(crate::flow::Reply::Leased { refused: None }) => Ok(()),
+            Ok(crate::flow::Reply::Leased { refused: Some(why) }) => Err(TakeEnd::Refused(why)),
+            Ok(other) => Err(TakeEnd::Failed(format!(
+                "gerdr on {} answered {other:?}",
+                self.from_name
+            ))),
+            Err(why) => {
+                tracing::info!("{}/{}: asking to let go: {why}", self.project, self.slug);
+                Err(TakeEnd::NoAnswer)
+            }
+        };
         // What was asked may have been said yes to just now: the record goes back.
         if !matches!(answer, Ok(()) | Err(TakeEnd::Refused(_))) {
             let quiet = AtomicBool::new(false);
-            if let Err(trouble) = reach.script(&lease::undo_script(&dir), &quiet) {
+            if let Err(trouble) = reach.script(&lease::undo_script(&self.dir_there()), &quiet) {
                 tracing::warn!("taking back a request: {}", trouble.text());
             }
         }
         answer
-    }
-
-    /// What a gerdr open there says to the request for `epoch`.
-    fn wait_for_answer(
-        &self,
-        reach: &Reach,
-        epoch: u64,
-        cancel: &AtomicBool,
-    ) -> Result<(), TakeEnd> {
-        let dir = self.dir_there();
-        let until = Instant::now() + lease::ASK_FOR;
-        while Instant::now() < until {
-            if cancel.load(Ordering::Relaxed) {
-                return Err(TakeEnd::Stopped);
-            }
-            let raw = reach.script(&lease::record_script(&dir, lease::ANSWER), cancel)?;
-            if let Ok(answer) = serde_json::from_str::<Answer>(&raw)
-                && answer.epoch == epoch
-            {
-                return match answer.refused {
-                    Some(why) => Err(TakeEnd::Refused(why)),
-                    None => Ok(()),
-                };
-            }
-            std::thread::sleep(ANSWER_EVERY);
-        }
-        Err(TakeEnd::NoAnswer)
     }
 
     /// Take it from what's kept here: the writer can't be asked.
@@ -520,43 +512,78 @@ impl TakeJob {
     }
 }
 
-impl Gerdr {
-    /// The user pressed `press` on a feature another machine writes, or asked for
-    /// it as such: start moving it here.
-    pub(crate) fn take_feature(&mut self, project: &str, slug: &str, press: Option<PanelOutcome>) {
+/// What the press on a feature another machine writes comes to
+/// (`flow::Act::Take`).
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum TakeAnswer {
+    /// Taking it over started: the press goes on once it ends
+    /// (`Effect::TakeEnded`).
+    Started,
+    /// It can't move now: why.
+    Not(String),
+    /// Ask the user first, then take it over all the same.
+    Ask { title: String, body: String },
+}
+
+/// How taking a feature over ended, for the desktop whose press waits on it.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum TakeOutcome {
+    /// It is this machine's now; `same`: as it was when the user pressed.
+    Taken { same: bool },
+    /// The writer doesn't answer: ask the user, then take it all the same.
+    Ask { title: String, body: String },
+    /// It stays where it is: the user was told why.
+    Over,
+}
+
+impl Engine {
+    /// The user pressed on feature `slug`, which another machine writes, or
+    /// asked for it as such: start moving it here, unless it can't move or
+    /// the user is to be asked first. `forced`: the user said to take it all
+    /// the same.
+    pub(crate) fn take(&mut self, project: &str, slug: &str, forced: bool) -> TakeAnswer {
         let key = (project.to_owned(), slug.to_owned());
         let Some(feature) = self.feature(project, slug).cloned() else {
-            return;
+            return TakeAnswer::Not(format!("{slug} isn't shown here any more"));
         };
         let Some(id) = feature.writer.clone() else {
-            return;
+            return TakeAnswer::Not(format!(
+                "\u{201c}{}\u{201d} is written here already",
+                feature.title
+            ));
         };
-        let (name, title) = (self.machine_name(&id), feature.title.clone());
-        if self.engine.jobs.taking.contains_key(&key) {
-            return self.show_warning(format!(
+        let (name, title) = (self.machines.machine_name(&id), feature.title.clone());
+        if self.jobs.taking.contains_key(&key) {
+            return TakeAnswer::Not(format!(
                 "\u{201c}{title}\u{201d} is being taken over from {name}"
             ));
         }
+        if forced {
+            return match self.start_take(project, slug, true) {
+                Ok(()) => TakeAnswer::Started,
+                Err(why) => TakeAnswer::Not(why),
+            };
+        }
         if feature.status != Status::Open {
-            return self.show_warning(format!(
+            return TakeAnswer::Not(format!(
                 "\u{201c}{title}\u{201d} is over on {name}: only gerdr there can change it"
             ));
         }
         let Some(me) = own_id_made() else {
-            return self.show_error("gerdr couldn't save this machine's id".to_owned());
+            return TakeAnswer::Not("gerdr couldn't save this machine's id".to_owned());
         };
         let left = self.take_blocker(&feature, &me);
-        if self.work_of(&id).is_none() {
+        if self.machines.work_of(&id).is_none() {
             let root = view::root(&crate::projects::data_dir(), &id);
             if !view::placed_slugs(&root, project).iter().any(|s| s == slug) {
                 // Shown as it left here: what was done there since is there only.
                 let dir = store::project_dir(None, project).join(slug);
                 if lease::left_here(&dir).is_some_and(|(_, to)| to == id) {
-                    return self.show_warning(format!(
+                    return TakeAnswer::Not(format!(
                         "{name} can't be reached, and \u{201c}{title}\u{201d} went on there: it can change once {name} is back"
                     ));
                 }
-                return self.show_warning(format!(
+                return TakeAnswer::Not(format!(
                     "{name} can't be reached, and the code of \u{201c}{title}\u{201d} never came here"
                 ));
             }
@@ -568,53 +595,43 @@ impl Gerdr {
                 None => "What was done there since it was last seen is kept aside once it is back"
                     .to_owned(),
             };
-            self.engine.jobs.take_asked.insert(key, press);
-            return self.ask(
-                format!("Take over \u{201c}{title}\u{201d}?"),
-                format!("{name} can't be reached. {says}"),
-                "Take over",
-                Then::TakeOver(project.to_owned(), slug.to_owned()),
-            );
+            return TakeAnswer::Ask {
+                title: format!("Take over \u{201c}{title}\u{201d}?"),
+                body: format!("{name} can't be reached. {says}"),
+            };
         }
         match left {
-            Some(blocker) if blocker.stale => {
-                self.engine.jobs.take_asked.insert(key, press);
-                self.ask(
-                    format!("Take over \u{201c}{title}\u{201d}?"),
-                    format!("{}. Nothing here follows it", blocker.why),
-                    "Take over",
-                    Then::TakeOver(project.to_owned(), slug.to_owned()),
-                );
-            }
-            Some(blocker) => self.show_warning(blocker.why),
-            None => self.start_take(project, slug, press, false),
+            Some(blocker) if blocker.stale => TakeAnswer::Ask {
+                title: format!("Take over \u{201c}{title}\u{201d}?"),
+                body: format!("{}. Nothing here follows it", blocker.why),
+            },
+            Some(blocker) => TakeAnswer::Not(blocker.why),
+            None => match self.start_take(project, slug, false) {
+                Ok(()) => TakeAnswer::Started,
+                Err(why) => TakeAnswer::Not(why),
+            },
         }
     }
 
-    /// The user said to take it over all the same.
-    pub(crate) fn take_feature_anyway(&mut self, project: &str, slug: &str) {
-        let key = (project.to_owned(), slug.to_owned());
-        let press = self.engine.jobs.take_asked.remove(&key).flatten();
-        self.start_take(project, slug, press, true);
-    }
-
-    /// Start the thread taking it over.
+    /// Start the thread taking it over: why not, if not.
     pub(crate) fn start_take(
         &mut self,
         project: &str,
         slug: &str,
-        press: Option<PanelOutcome>,
         forced: bool,
-    ) {
+    ) -> Result<(), String> {
         let key = (project.to_owned(), slug.to_owned());
         let Some(before) = self.feature(project, slug).cloned() else {
-            return;
+            return Err(format!("{slug} isn't shown here any more"));
         };
         let Some(id) = before.writer.clone() else {
-            return;
+            return Err(format!(
+                "\u{201c}{}\u{201d} is written here already",
+                before.title
+            ));
         };
         let title = before.title.clone();
-        let from_name = self.machine_name(&id);
+        let from_name = self.machines.machine_name(&id);
         let data = crate::projects::data_dir();
         let root = view::root(&data, &id);
         let (Some(me), Some(home), Some(place)) = (
@@ -622,14 +639,15 @@ impl Gerdr {
             crate::home_dir().map(|h| h.to_string_lossy().into_owned()),
             view::read_place(&root),
         ) else {
-            return self.show_error(format!(
+            return Err(format!(
                 "\u{201c}{title}\u{201d} can't be taken over: gerdr doesn't know how {from_name} is laid out"
             ));
         };
-        let Some(tx) = self.work_sender() else {
-            return self.show_error(format!("\u{201c}{title}\u{201d} can't be taken over"));
+        let Some(tx) = self.machines.jobs.work_tx.clone() else {
+            return Err(format!("\u{201c}{title}\u{201d} can't be taken over"));
         };
         let stop = Arc::new(AtomicBool::new(false));
+        let work = self.machines.work_of(&id);
         let job = TakeJob {
             project: project.to_owned(),
             slug: slug.to_owned(),
@@ -638,20 +656,20 @@ impl Gerdr {
             my_name: this_machines_name(),
             from: id.clone(),
             from_name,
-            reach: self.work_of(&id).map(|work| work.reach()),
+            reach: work.map(|work| work.reach()),
+            peer: work.map(|work| work.peer.clone()),
             there: place.side(),
             here: view::side_here(&home, &data),
             folders: self.folders_from(&place.name, project),
             root,
             before,
             forced,
-            handed: self.engine.jobs.taking_back.remove(&key),
+            handed: self.jobs.taking_back.remove(&key),
         };
-        self.engine.jobs.taking.insert(
+        self.jobs.taking.insert(
             key.clone(),
             Taking {
                 from: id.clone(),
-                press,
                 step: "starting".to_owned(),
                 stop: stop.clone(),
             },
@@ -660,7 +678,6 @@ impl Gerdr {
         self.views_tick();
         let thread = {
             let (id, project, slug) = (id.clone(), project.to_owned(), slug.to_owned());
-            let tx = tx.clone();
             move || {
                 let say = |event| {
                     if let Err(err) = tx.send((id.clone(), WorkEvent::Take(event))) {
@@ -687,12 +704,12 @@ impl Gerdr {
             .spawn(thread)
         {
             tracing::warn!("taking over {slug}: {err}");
-            self.engine.jobs.taking.remove(&key);
-            self.show_error(format!(
+            self.jobs.taking.remove(&key);
+            return Err(format!(
                 "\u{201c}{title}\u{201d} can't be taken over: {err}"
             ));
         }
-        self.sync_feature_page();
+        Ok(())
     }
 
     /// What a take's thread says.
@@ -703,54 +720,56 @@ impl Gerdr {
                 slug,
                 what,
             } => {
-                if let Some(taking) = self.engine.jobs.taking.get_mut(&(project, slug)) {
+                if let Some(taking) = self.jobs.taking.get_mut(&(project, slug)) {
                     taking.step = what;
                 }
-                self.sync_feature_page();
             }
             TakeEvent::Ended {
                 project,
                 slug,
                 result,
             } => {
-                self.take_ended(&project, &slug, result);
+                let end = self.take_ended(&project, &slug, result);
+                self.out.push(Effect::TakeEnded { project, slug, end });
             }
         }
     }
 
-    fn take_ended(&mut self, project: &str, slug: &str, result: Result<Box<Taken>, TakeEnd>) {
+    fn take_ended(
+        &mut self,
+        project: &str,
+        slug: &str,
+        result: Result<Box<Taken>, TakeEnd>,
+    ) -> TakeOutcome {
         let key = (project.to_owned(), slug.to_owned());
-        let Some(taking) = self.engine.jobs.taking.remove(&key) else {
-            return;
+        let Some(taking) = self.jobs.taking.remove(&key) else {
+            return TakeOutcome::Over;
         };
-        let name = self.machine_name(&taking.from);
+        let name = self.machines.machine_name(&taking.from);
         let title =
             (self.feature(project, slug)).map_or_else(|| slug.to_owned(), |f| f.title.clone());
         let taken = match result {
             Ok(taken) => taken,
-            Err(end) => {
-                self.sync_feature_page();
-                return match end {
-                    TakeEnd::Stopped => {
-                        self.show_notice(format!("\u{201c}{title}\u{201d} stays on {name}"));
-                    }
-                    TakeEnd::Refused(why) => self.show_warning(why),
-                    TakeEnd::NoAnswer => {
-                        self.engine.jobs.take_asked.insert(key, taking.press);
-                        self.ask(
-                            format!("Take over \u{201c}{title}\u{201d}?"),
-                            format!(
-                                "gerdr on {name} doesn't answer. What it does from now on is kept aside"
-                            ),
-                            "Take over",
-                            Then::TakeOver(project.to_owned(), slug.to_owned()),
-                        );
-                    }
-                    TakeEnd::Failed(why) => {
-                        tracing::warn!("{project}/{slug}: taking it over: {why}");
-                        self.show_error(format!("\u{201c}{title}\u{201d} stays on {name}: {why}"));
-                    }
+            Err(TakeEnd::Stopped) => {
+                self.show_notice(format!("\u{201c}{title}\u{201d} stays on {name}"));
+                return TakeOutcome::Over;
+            }
+            Err(TakeEnd::Refused(why)) => {
+                self.show_warning(why);
+                return TakeOutcome::Over;
+            }
+            Err(TakeEnd::NoAnswer) => {
+                return TakeOutcome::Ask {
+                    title: format!("Take over \u{201c}{title}\u{201d}?"),
+                    body: format!(
+                        "gerdr on {name} doesn't answer. What it does from now on is kept aside"
+                    ),
                 };
+            }
+            Err(TakeEnd::Failed(why)) => {
+                tracing::warn!("{project}/{slug}: taking it over: {why}");
+                self.show_error(format!("\u{201c}{title}\u{201d} stays on {name}: {why}"));
+                return TakeOutcome::Over;
             }
         };
         let Taken {
@@ -764,14 +783,14 @@ impl Gerdr {
             .into_iter()
             .map(str::to_owned)
             .collect();
-        if let Some(list) = self.engine.features.viewed.get_mut(project) {
+        if let Some(list) = self.features.viewed.get_mut(project) {
             if let Some(old) = list.iter().find(|f| f.slug == slug) {
                 let names: Vec<String> = (view::panes_of(old).into_iter())
                     .filter(|pane| !still.iter().any(|p| p == pane))
                     .map(str::to_owned)
                     .collect();
                 for pane in names {
-                    self.engine.features.seen.remove(&pane);
+                    self.features.seen.remove(&pane);
                 }
             }
             list.retain(|f| f.slug != slug);
@@ -779,36 +798,24 @@ impl Gerdr {
         let started_here = (feature.sandbox.as_ref())
             .filter(|run| run.machine.is_none())
             .map(|run| run.started);
-        let lan_again = self.end_kept(project, slug, started_here);
+        self.end_kept(project, slug, started_here);
         let kept_there = (feature.sandbox.as_ref())
             .is_some_and(|run| run.kept && run.machine.as_deref() == Some(taking.from.as_str()));
-        self.engine.features.code_here.remove(&key);
-        self.engine
-            .features
+        self.features.code_here.remove(&key);
+        self.features
             .clashes
             .remove(&(taking.from.clone(), slug.to_owned()));
-        let all = self
-            .engine
-            .features
-            .all
-            .entry(project.to_owned())
-            .or_default();
+        let all = self.features.all.entry(project.to_owned()).or_default();
         all.retain(|f| f.slug != slug);
         all.push(feature);
         all.sort_by(|a, b| a.created.cmp(&b.created).then_with(|| a.slug.cmp(&b.slug)));
+        // Settled on disk by the take: the daemon holds it from now on.
+        self.save_feature(project, slug);
         // What it holds happened there: the AI work tells what changes here.
         self.ai_work_seed(project, slug);
         self.pull_ai_work(project, slug, &taking.from, &title);
         self.seen_folders_changed();
-        self.prune();
-        self.sync_feature_panel();
-        self.sync_feature_page();
-        self.probe_feature(project, slug);
-        self.find_repo_sources();
-        self.adopt_checks(project);
-        if lan_again {
-            self.open_sandbox_lan(project, slug);
-        }
+        self.adopt_checks_of(project, true);
         self.show_success(match kept_there {
             true => format!(
                 "\u{201c}{title}\u{201d} is written here now. Its sandbox keeps running on {name}"
@@ -821,18 +828,18 @@ impl Gerdr {
                 missed.join("; ")
             ));
         }
-        let Some(press) = taking.press else {
+        TakeOutcome::Taken { same }
+    }
+
+    /// The AI work takes feature `slug` of `project` as it is now, telling
+    /// nothing of it: what it holds already happened.
+    fn ai_work_seed(&mut self, project: &str, slug: &str) {
+        if !self.ai_work.is_on() {
             return;
-        };
-        let on_it = (self.ui.overlays.feature_tab.panel.as_ref())
-            .is_some_and(|p| p.project == project && p.slug == slug);
-        if !same {
-            return self.show_warning(format!(
-                "\u{201c}{title}\u{201d} changed on {name} just before: look, then press again"
-            ));
         }
-        if on_it {
-            self.apply_feature_panel(press);
+        if let Some(feature) = self.feature(project, slug) {
+            let digest = crate::ai_work::observe::digest(feature);
+            (self.ai_work.seen).insert((project.to_owned(), slug.to_owned()), digest);
         }
     }
 
@@ -841,16 +848,16 @@ impl Gerdr {
     /// Only what is newer there comes, and nothing here goes. With no link
     /// it stays there; a copy that fails is said, and stays there too.
     fn pull_ai_work(&mut self, project: &str, slug: &str, from: &str, title: &str) {
-        let Some(local) = self.engine.ai_work.dir(project, slug) else {
+        let Some(local) = self.ai_work.dir(project, slug) else {
             return;
         };
-        let Some((reach, side)) = self.archive_reach(from) else {
+        let Some((reach, side)) = self.machines.archive_reach(from) else {
             return tracing::info!("{project}/{slug}: its AI work stays on {from}: no link");
         };
         let there = crate::ai_work::dir(Path::new(&side.data), project, slug);
         let there = there.to_string_lossy().into_owned();
-        let (jobs, done) = (self.engine.ai_work.sender(), self.feature_sender());
-        let (name, shown) = (self.machine_name(from), title.to_owned());
+        let (jobs, done) = (self.ai_work.sender(), self.feature_sender());
+        let (name, shown) = (self.machines.machine_name(from), title.to_owned());
         let (project, slug) = (project.to_owned(), slug.to_owned());
         let (title, name_there, from) = (title.to_owned(), name.clone(), from.to_owned());
         let history = self.feature(&project, &slug).map_or(0, |f| f.history.len());
@@ -908,7 +915,7 @@ impl Gerdr {
             .spawn(pull)
         {
             Ok(_) => {
-                self.engine.ai_work.pulls.insert(key, pulling);
+                self.ai_work.pulls.insert(key, pulling);
             }
             Err(err) => {
                 tracing::warn!("bringing the AI work of {shown} from {name}: {err}");
@@ -923,14 +930,17 @@ impl Gerdr {
     /// work that nothing here could follow.
     pub(crate) fn take_blocker(&self, feature: &Feature, me: &str) -> Option<Blocker> {
         let writer = feature.writer.as_deref()?;
-        let name = self.machine_name(writer);
+        let name = self.machines.machine_name(writer);
         // One running there goes on there, followed as one on a worker is: over
         // the link, once it is up.
         if let Some(run) = (feature.sandbox.as_ref())
             .filter(|run| run.machine.as_deref() == Some(writer))
             .filter(|run| run.may_run_there())
         {
-            let why = match (self.work_of(writer).is_some(), run.finished.is_some()) {
+            let why = match (
+                self.machines.work_of(writer).is_some(),
+                run.finished.is_some(),
+            ) {
                 (true, true) => None,
                 (true, false) => Some(format!("Its sandbox is starting on {name}: wait for it")),
                 (false, _) => Some(format!("Its sandbox runs on {name}: stop it first")),
@@ -946,7 +956,7 @@ impl Gerdr {
             });
         }
         let at_work = |pane: &str, what: &str| {
-            let seen = self.engine.features.seen.get(pane)?;
+            let seen = self.features.seen.get(pane)?;
             let works = seen.alive
                 && matches!(
                     seen.status,
@@ -969,10 +979,10 @@ impl Gerdr {
                 });
             }
             let elsewhere = on.filter(|id| *id != writer && *id != me)?;
-            (works && self.work_of(elsewhere).is_none()).then(|| Blocker {
+            (works && self.machines.work_of(elsewhere).is_none()).then(|| Blocker {
                 why: format!(
                     "{what} works on {}: connect it here first",
-                    self.machine_name(elsewhere)
+                    self.machines.machine_name(elsewhere)
                 ),
                 stale: false,
             })
@@ -991,7 +1001,7 @@ impl Gerdr {
                 .filter_map(|c| c.pane.as_deref())
                 .find(|pane| {
                     let on = split_pane(pane).map(|(id, _)| id);
-                    let seen = self.engine.features.seen.get(*pane);
+                    let seen = self.features.seen.get(*pane);
                     on == Some(me) || seen.is_some_and(|s| s.session.is_some())
                 });
             if unwatched.is_some() {
@@ -1002,12 +1012,12 @@ impl Gerdr {
             }
             if let Some(id) = verify.machine.as_deref()
                 && id != writer
-                && self.work_of(id).is_none()
+                && self.machines.work_of(id).is_none()
             {
                 return Some(Blocker {
                     why: format!(
                         "Its checks run on {}: connect it here first",
-                        self.machine_name(id)
+                        self.machines.machine_name(id)
                     ),
                     stale: false,
                 });
@@ -1018,177 +1028,78 @@ impl Gerdr {
 
     /// Stop taking this feature over (the tasks panel).
     pub(crate) fn stop_take(&mut self, project: &str, slug: &str) {
-        if let Some(taking) = self
-            .engine
-            .jobs
-            .taking
-            .get(&(project.to_owned(), slug.to_owned()))
-        {
+        if let Some(taking) = (self.jobs.taking).get(&(project.to_owned(), slug.to_owned())) {
             taking.stop.store(true, Ordering::Relaxed);
         }
     }
 
-    /// Features being taken over, for the tasks panel.
-    pub fn take_tasks(&self) -> Vec<Task> {
-        (self.engine.jobs.taking.iter())
-            .map(|((project, slug), taking)| {
-                let name = self.machine_name(&taking.from);
-                let title = (self.feature(project, slug)).map_or(slug.as_str(), |f| &f.title);
-                Task {
-                    title: format!("Taking over \u{201c}{title}\u{201d} from {name}"),
-                    chip: "taking over".to_owned(),
-                    detail: taking.step.clone(),
-                    dot: Dot::Working,
-                    actions: vec![(
-                        "Stop",
-                        MenuAction::StopTakeOver(project.clone(), slug.clone()),
-                    )],
-                }
-            })
+    /// The features being taken over, as the desktops show them: by project
+    /// and slug, the machine they come from and what the take does now.
+    pub(crate) fn takes_shown(&self) -> Vec<((String, String), String, String)> {
+        (self.jobs.taking.iter())
+            .map(|(key, t)| (key.clone(), t.from.clone(), t.step.clone()))
             .collect()
     }
 
-    /// What the page of a feature being taken over says of that.
-    pub(crate) fn take_note(&self, f: &Feature) -> Option<(String, bool)> {
-        let taking = self
-            .engine
-            .jobs
-            .taking
-            .get(&(f.project.clone(), f.slug.clone()))?;
-        let name = self.machine_name(&taking.from);
-        Some((
-            format!("Taking it over from {name}: {}", taking.step),
-            false,
-        ))
-    }
-
-    /// Look for what other machines ask of this gerdr's features, and put back
-    /// what they asked for and never finished taking.
+    /// Put back what was handed over and not taken in time, or was given
+    /// back, and close the tabs of sandboxes kept here that are gone.
     pub(crate) fn lease_tick(&mut self) {
         self.kept_tick();
-        let Some(project) = self.project.clone() else {
-            return;
-        };
-        let asked: Vec<(String, Request)> =
-            (self.engine.features.all.get(&project).into_iter().flatten())
-                .filter(|f| f.status == Status::Open)
-                .filter_map(|f| {
-                    let file = store::dir(None, &project, &f.slug).join(lease::REQUEST);
-                    let age = std::fs::metadata(&file)
-                        .ok()?
-                        .modified()
-                        .ok()?
-                        .elapsed()
-                        .ok();
-                    let raw = std::fs::read(&file).ok()?;
-                    // Nobody waits for that one any more.
-                    if age.is_some_and(|age| age > lease::REQUEST_STANDS) {
-                        if let Err(err) = std::fs::remove_file(&file) {
-                            tracing::warn!("removing {}: {err}", file.display());
-                        }
-                        return None;
-                    }
-                    Some((f.slug.clone(), serde_json::from_slice(&raw).ok()?))
-                })
-                .collect();
-        for (slug, request) in asked {
-            self.answer_request(&project, &slug, &request);
-        }
-        self.answer_hand_backs(&project);
-        self.answer_sandbox_asks(&project);
         self.restore_handed();
-        self.notice_moved(&project);
-    }
-
-    /// What other machines asked of the sandboxes of the features written here, or
-    /// did with no gerdr to ask. Taken at once: the one asking only waits to see that
-    /// it was, and to read why not.
-    fn answer_sandbox_asks(&mut self, project: &str) {
-        let read = |file: &Path| -> Option<lease::SandboxAsk> {
-            serde_json::from_slice(&std::fs::read(file).ok()?).ok()
-        };
-        let gone = |file: &Path| {
-            if let Err(err) = std::fs::remove_file(file) {
-                tracing::warn!("removing {}: {err}", file.display());
-            }
-        };
-        let slugs: Vec<String> = (self.engine.features.all.get(project).into_iter().flatten())
-            .filter(|f| f.status == Status::Open)
-            .map(|f| f.slug.clone())
-            .collect();
-        for slug in slugs {
-            let dir = store::dir(None, project, &slug);
-            let told = dir.join(lease::SANDBOX_TOLD);
-            if told.exists() {
-                let ask = read(&told);
-                gone(&told);
-                if let Some(ask) = ask {
-                    self.sandbox_told(project, &slug, &ask);
-                }
-            }
-            let file = dir.join(lease::SANDBOX_ASK);
-            if !file.exists() {
-                continue;
-            }
-            let fresh = (std::fs::metadata(&file).and_then(|m| m.modified()).ok())
-                .and_then(|at| at.elapsed().ok())
-                .is_none_or(|age| age <= lease::REQUEST_STANDS);
-            if let Some(ask) = read(&file).filter(|_| fresh) {
-                match self.sandbox_refusal(project, &slug, &ask) {
-                    Some(why) => write_refusal(&dir, why),
-                    None => self.answer_sandbox_ask(project, &slug, &ask),
-                }
-            }
-            // Last: the one asking reads the answer once this is gone.
-            gone(&file);
+        let projects: Vec<String> = self.features.all.keys().cloned().collect();
+        for project in projects {
+            self.notice_moved(&project);
         }
     }
 
-    /// Features of the project that left while it wasn't shown here: their records
-    /// went with no gerdr to ask, and what's held of them here is out of date.
+    /// What the flow daemon of another machine asks of feature `slug`:
+    /// why not, if not.
+    pub(crate) fn answer_lease(
+        &mut self,
+        project: &str,
+        slug: &str,
+        ask: LeaseAsk,
+    ) -> Option<String> {
+        match ask {
+            LeaseAsk::LetGo(request) => self.answer_request(project, slug, &request),
+            LeaseAsk::HandBack(request) => self.answer_hand_back(project, slug, &request),
+        }
+    }
+
+    /// Features of the project that left with no gerdr to ask: their records
+    /// went, and what's held of them here is out of date.
     fn notice_moved(&mut self, project: &str) {
-        let moved: Vec<(Feature, String)> =
-            (self.engine.features.all.get(project).into_iter().flatten())
-                .filter(|f| {
-                    let key = (project.to_owned(), f.slug.clone());
-                    !self.engine.jobs.handing.contains_key(&key)
-                })
-                .filter_map(|f| {
-                    let dir = store::project_dir(None, project).join(&f.slug);
-                    if dir.join(store::FILE).exists() {
-                        return None;
-                    }
-                    let to = std::fs::read_to_string(dir.join(lease::HANDED_TO)).ok()?;
-                    Some((f.clone(), to.trim().to_owned()))
-                })
-                .collect();
+        let moved: Vec<(Feature, String)> = (self.features.all.get(project).into_iter().flatten())
+            .filter(|f| {
+                let key = (project.to_owned(), f.slug.clone());
+                !self.jobs.handing.contains_key(&key)
+            })
+            .filter_map(|f| {
+                let dir = store::project_dir(None, project).join(&f.slug);
+                if dir.join(store::FILE).exists() {
+                    return None;
+                }
+                let to = std::fs::read_to_string(dir.join(lease::HANDED_TO)).ok()?;
+                Some((f.clone(), to.trim().to_owned()))
+            })
+            .collect();
         for (feature, to) in moved {
             self.leave_feature(project, &feature.slug, &to, &feature, true);
             self.say_moved(project, &feature.slug, &feature.title, &to, true);
         }
     }
 
-    /// Machine `request.machine` wants feature `slug`.
-    fn answer_request(&mut self, project: &str, slug: &str, request: &Request) {
-        let dir = store::project_dir(None, project).join(slug);
-        let say = |answer: &Answer| {
-            let written = serde_json::to_vec(answer)
-                .map_err(std::io::Error::other)
-                .and_then(|bytes| crate::projects::write_atomic(&dir.join(lease::ANSWER), &bytes));
-            if let Err(err) = written {
-                tracing::warn!("answering a request for {slug}: {err}");
-            }
-        };
-        if let Err(err) = std::fs::remove_file(dir.join(lease::REQUEST)) {
-            tracing::warn!("removing a request for {slug}: {err}");
-        }
-        self.engine
-            .machines
+    /// Machine `request.machine` wants feature `slug`: why not, if not.
+    fn answer_request(&mut self, project: &str, slug: &str, request: &Request) -> Option<String> {
+        self.machines
             .names
             .entry(request.machine.clone())
             .or_insert_with(|| request.name.clone());
         let Some(feature) = self.feature(project, slug).cloned() else {
-            return;
+            return Some(format!(
+                "It isn't written on {} any more",
+                this_machines_name()
+            ));
         };
         if request.forced {
             // From before this machine took it back itself, it says nothing now.
@@ -1196,24 +1107,16 @@ impl Gerdr {
             if (request.epoch, request.machine.as_str()) > (feature.epoch, me.as_str()) {
                 self.lost_feature(project, slug, &request.machine);
             }
-            return;
+            return None;
         }
         let why = (request.epoch != feature.epoch + 1)
             .then(|| "It moved in the meantime: look, then press again".to_owned())
             .or_else(|| self.keeps_feature(&feature));
-        if let Some(why) = why {
-            return say(&Answer {
-                epoch: request.epoch,
-                refused: Some(why),
-            });
+        if why.is_some() {
+            return why;
         }
-        if let Err(err) = store::save(None, &feature) {
-            tracing::warn!("saving {slug} for its new writer: {err}");
-            return say(&Answer {
-                epoch: request.epoch,
-                refused: Some(format!("It couldn't be saved there: {err}")),
-            });
-        }
+        // Saved as held: the daemon saves each change as it is made.
+        let dir = store::project_dir(None, project).join(slug);
         let handed = dir.join(lease::HANDED);
         // It shows by this while that machine can't be reached (`show_left`).
         if let Err(err) = std::fs::copy(dir.join(store::FILE), dir.join(lease::LEFT)) {
@@ -1224,26 +1127,20 @@ impl Gerdr {
                 .and_then(|()| std::fs::rename(dir.join(store::FILE), &handed));
         if let Err(err) = moved {
             tracing::warn!("handing {slug} over: {err}");
-            return say(&Answer {
-                epoch: request.epoch,
-                refused: Some(format!("It couldn't be handed over: {err}")),
-            });
+            return Some(format!("It couldn't be handed over: {err}"));
         }
         touch(&handed);
-        say(&Answer {
-            epoch: request.epoch,
-            refused: None,
-        });
-        let name = self.machine_name(&request.machine);
-        self.engine.jobs.handing.insert(
+        let name = self.machines.machine_name(&request.machine);
+        self.jobs.handing.insert(
             (project.to_owned(), slug.to_owned()),
             Handing {
                 title: feature.title.clone(),
-                to: name.clone(),
+                to: name,
             },
         );
         self.leave_feature(project, slug, &request.machine, &feature, true);
         self.say_moved(project, slug, &feature.title, &request.machine, true);
+        None
     }
 
     /// Why this gerdr keeps `feature`: something of it at work that only it can
@@ -1256,15 +1153,15 @@ impl Gerdr {
         let starting = (feature.sandbox.as_ref()).is_some_and(|run| {
             run.machine.is_none() && !run.stopped && run.failed.is_none() && run.finished.is_none()
         });
-        if starting || self.busy_with(project, slug, Job::Sandbox).is_some() {
+        if starting || self.jobs.busy_with(project, slug, Job::Sandbox).is_some() {
             return Some(format!(
                 "Its sandbox is being started or stopped on {name}: wait for it"
             ));
         }
-        if self.busy_with(project, slug, Job::Setup).is_some() {
+        if self.jobs.busy_with(project, slug, Job::Setup).is_some() {
             return Some(format!("Its setup runs on {name}: wait for it"));
         }
-        if self.busy_with(project, slug, Job::Ship).is_some() {
+        if self.jobs.busy_with(project, slug, Job::Ship).is_some() {
             return Some(format!("It is being shipped on {name}: wait for it"));
         }
         let own_pane_works = view::panes_of(feature)
@@ -1273,7 +1170,7 @@ impl Gerdr {
             .any(|pane| {
                 let key = crate::agents::AgentKey::Herdr(pane.to_owned());
                 matches!(
-                    self.engine.agent_key_state(&key).0,
+                    self.agent_key_state(&key).0,
                     Some(AgentStatus::Working | AgentStatus::Blocked)
                 )
             });
@@ -1290,9 +1187,9 @@ impl Gerdr {
         None
     }
 
-    /// `feature` is no longer this gerdr's to write: it goes from what's walked.
-    /// Its sandbox running here goes on for machine `to` with `keep_sandbox`, as
-    /// that one's record has it then (`lease::taken`).
+    /// `feature` is no longer this gerdr's to write: it goes from what's walked,
+    /// and from the desktops. Its sandbox running here goes on for machine `to`
+    /// with `keep_sandbox`, as that one's record has it then (`lease::taken`).
     fn leave_feature(
         &mut self,
         project: &str,
@@ -1301,22 +1198,21 @@ impl Gerdr {
         feature: &Feature,
         keep_sandbox: bool,
     ) {
-        if let Some(all) = self.engine.features.all.get_mut(project) {
+        self.out.push(Effect::Gone {
+            project: project.to_owned(),
+            slug: slug.to_owned(),
+        });
+        if let Some(all) = self.features.all.get_mut(project) {
             all.retain(|f| f.slug != slug);
         }
         // With that machine connected it shows from there in a moment. Until then
         // it shows as it was, or its workspace would go with it: its files are
         // still here, and only what that machine tells replaces it. So does one
         // gone to a machine saved here and away: it tells once it is back.
-        if self.work_of(to).is_some() || self.machine_saved(to) {
+        if self.machines.work_of(to).is_some() || self.machines.machine_saved(to) {
             let mut shown = feature.clone();
             shown.writer = Some(to.to_owned());
-            let list = self
-                .engine
-                .features
-                .viewed
-                .entry(project.to_owned())
-                .or_default();
+            let list = self.features.viewed.entry(project.to_owned()).or_default();
             list.retain(|f| f.slug != slug);
             list.push(shown);
             list.sort_by(|a, b| a.created.cmp(&b.created).then_with(|| a.slug.cmp(&b.slug)));
@@ -1324,9 +1220,9 @@ impl Gerdr {
         let key = (project.to_owned(), slug.to_owned());
         // Its checks go on where they are, and another waits for them now. What
         // this one's thread still finds no longer finds a feature to change.
-        self.engine.jobs.build.verifying.remove(&key);
-        self.engine.jobs.build.stops.remove(&key);
-        self.unbusy(project, slug, Job::Verify);
+        self.jobs.build.verifying.remove(&key);
+        self.jobs.build.stops.remove(&key);
+        self.jobs.unbusy(project, slug, Job::Verify);
         // Its stopped sandbox's data stays with nobody's record if it isn't taken
         // away now, and one still running stops with it, unless it goes on.
         let goes_on =
@@ -1337,7 +1233,7 @@ impl Gerdr {
             self.keep_sandbox(feature, to);
         } else if let Some(run) = feature.sandbox.clone().filter(|run| run.machine.is_none()) {
             for pane in &run.panes {
-                self.close_herdr_pane(pane);
+                self.out.push(Effect::ClosePane(pane.clone()));
             }
             let dir = crate::features::stages::gerdr_sandbox::sandbox_dir(project, slug);
             let spawned = std::thread::Builder::new()
@@ -1353,9 +1249,6 @@ impl Gerdr {
             }
         }
         self.seen_folders_changed();
-        self.prune();
-        self.sync_feature_panel();
-        self.sync_feature_page();
     }
 
     /// Say that feature `title` went to machine `to`, from this one with
@@ -1369,9 +1262,8 @@ impl Gerdr {
         to: &str,
         from_here: bool,
     ) {
-        let name = self.machine_name(to);
+        let name = self.machines.machine_name(to);
         let kept = match self
-            .engine
             .jobs
             .kept
             .contains_key(&(project.to_owned(), slug.to_owned()))
@@ -1380,23 +1272,26 @@ impl Gerdr {
             false => "",
         };
         lease::mark_told(&store::project_dir(None, project).join(slug));
-        if self.work_of(to).is_some() {
+        if self.machines.work_of(to).is_some() {
             return self.show_notice(format!(
                 "\u{201c}{title}\u{201d} is written on {name} now{kept}"
             ));
         }
-        if from_here && self.machine_saved(to) {
+        if from_here && self.machines.machine_saved(to) {
             return self.show_notice(format!(
                 "\u{201c}{title}\u{201d} is written on {name} now: until {name} is connected, it shows as it left here{kept}"
             ));
         }
-        let running = format!(
-            "\u{201c}{title}\u{201d} is written on {name} now: connect it here to see it. Its folder here stays{kept}"
-        );
-        let closed = format!(
-            "\u{201c}{title}\u{201d} is written on {name} now: connect it here to see it{kept}"
-        );
-        self.close_feature_workspace(project, slug, running, closed);
+        self.out.push(Effect::LeftHere {
+            project: project.to_owned(),
+            slug: slug.to_owned(),
+            running: format!(
+                "\u{201c}{title}\u{201d} is written on {name} now: connect it here to see it. Its folder here stays{kept}"
+            ),
+            closed: format!(
+                "\u{201c}{title}\u{201d} is written on {name} now: connect it here to see it{kept}"
+            ),
+        });
     }
 
     /// The features of `project` that left this machine, and that no machine
@@ -1440,14 +1335,9 @@ impl Gerdr {
             store::attach_sides(&dir, &mut feature);
             feature.migrate(feature::now());
             let title = feature.title.clone();
-            if self.machine_saved(&to) {
+            if self.machines.machine_saved(&to) {
                 feature.writer = Some(to.clone());
-                let list = self
-                    .engine
-                    .features
-                    .viewed
-                    .entry(project.to_owned())
-                    .or_default();
+                let list = self.features.viewed.entry(project.to_owned()).or_default();
                 list.push(feature);
                 list.sort_by(|a, b| a.created.cmp(&b.created).then_with(|| a.slug.cmp(&b.slug)));
                 changed = true;
@@ -1458,9 +1348,6 @@ impl Gerdr {
         }
         if changed {
             self.seen_folders_changed();
-            self.prune();
-            self.sync_feature_panel();
-            self.sync_feature_page();
         }
     }
 
@@ -1480,7 +1367,7 @@ impl Gerdr {
     /// Machine `id` is back: what take-overs from it couldn't clear up there
     /// runs now, off the thread. A note goes once its script ran as it still says.
     pub(crate) fn pay_lease_owed(&self, id: &str) {
-        let Some(work) = self.work_of(id) else {
+        let Some(work) = self.machines.work_of(id) else {
             return;
         };
         let dir = view::root(&crate::projects::data_dir(), id).join(OWED);
@@ -1516,7 +1403,7 @@ impl Gerdr {
 
     /// Put back what was handed over and not taken in time, or was given back.
     fn restore_handed(&mut self) {
-        let keys: Vec<(String, String)> = self.engine.jobs.handing.keys().cloned().collect();
+        let keys: Vec<(String, String)> = self.jobs.handing.keys().cloned().collect();
         for key in keys {
             let (project, slug) = (&key.0, &key.1);
             let dir = store::project_dir(None, project).join(slug);
@@ -1530,7 +1417,7 @@ impl Gerdr {
                 // Claimed, it comes back only if the new writer gives it back.
                 if !dir.join(lease::TAKEN).exists() {
                     // The new writer has it all.
-                    self.engine.jobs.handing.remove(&key);
+                    self.jobs.handing.remove(&key);
                 }
                 continue;
             };
@@ -1543,7 +1430,7 @@ impl Gerdr {
                     Err(err) if err.kind() == std::io::ErrorKind::NotFound => continue,
                     Err(err) => {
                         tracing::warn!("putting {slug} back: {err}");
-                        self.engine.jobs.handing.remove(&key);
+                        self.jobs.handing.remove(&key);
                         continue;
                     }
                     Ok(()) => {}
@@ -1555,7 +1442,7 @@ impl Gerdr {
 
     /// The record of a feature handed over is back: it never moved.
     fn record_back(&mut self, project: &str, slug: &str, key: &(String, String)) {
-        let Some(handing) = self.engine.jobs.handing.remove(key) else {
+        let Some(handing) = self.jobs.handing.remove(key) else {
             return;
         };
         let read = store::read_at(&store::project_dir(None, project).join(slug));
@@ -1568,28 +1455,19 @@ impl Gerdr {
         let started_here = (feature.sandbox.as_ref())
             .filter(|run| run.machine.is_none())
             .map(|run| run.started);
-        let lan_again = self.end_kept(project, slug, started_here);
+        self.end_kept(project, slug, started_here);
         // Shown from there meanwhile: it isn't written there.
-        if let Some(list) = self.engine.features.viewed.get_mut(project) {
+        if let Some(list) = self.features.viewed.get_mut(project) {
             list.retain(|f| f.slug != slug);
         }
-        let all = self
-            .engine
-            .features
-            .all
-            .entry(project.to_owned())
-            .or_default();
+        let all = self.features.all.entry(project.to_owned()).or_default();
         all.retain(|f| f.slug != slug);
         all.push(feature);
         all.sort_by(|a, b| a.created.cmp(&b.created).then_with(|| a.slug.cmp(&b.slug)));
+        self.save_feature(project, slug);
         self.ai_work_seed(project, slug);
         self.seen_folders_changed();
-        self.sync_feature_panel();
-        self.sync_feature_page();
-        self.adopt_checks(project);
-        if lan_again {
-            self.open_sandbox_lan(project, slug);
-        }
+        self.adopt_checks_of(project, true);
         self.show_warning(format!(
             "\u{201c}{}\u{201d} stays here: {} didn't finish taking it over",
             handing.title, handing.to
@@ -1602,16 +1480,13 @@ impl Gerdr {
     /// history and review rounds (`lease::SIDES`), with it: the winner's,
     /// coming here later, is never mixed with this one's.
     pub(crate) fn lost_feature(&mut self, project: &str, slug: &str, to: &str) {
-        let Some(feature) = (self.engine.features.all.get(project).into_iter().flatten())
-            .find(|f| f.slug == slug)
-            .cloned()
-        else {
+        let Some(feature) = self.feature(project, slug).cloned() else {
             return;
         };
         let dir = store::project_dir(None, project).join(slug);
         let at = feature::now();
         let aside = dir.join(lease::aside_name(store::FILE, at));
-        let name = self.machine_name(to);
+        let name = self.machines.machine_name(to);
         let moved = crate::projects::write_atomic(&dir.join(lease::HANDED_TO), to.as_bytes())
             .and_then(|()| std::fs::rename(dir.join(store::FILE), &aside));
         set_sides_aside(&dir, at);
@@ -1626,16 +1501,12 @@ impl Gerdr {
                 feature.title
             ));
         }
-        crate::problems::report(
-            "lease",
-            format!(
-                "\u{201c}{}\u{201d} was taken over by {name} while this machine couldn't be reached: what was written here is kept in {}, and its commits stay on its branch here",
-                feature.title,
-                aside.display()
-            ),
-        );
-        self.engine
-            .jobs
+        self.problem("lease", format!(
+            "\u{201c}{}\u{201d} was taken over by {name} while this machine couldn't be reached: what was written here is kept in {}, and its commits stay on its branch here",
+            feature.title,
+            aside.display()
+        ));
+        self.jobs
             .handing
             .remove(&(project.to_owned(), slug.to_owned()));
         // What won may not know of its sandbox: it stops here, as ever.
@@ -1644,7 +1515,7 @@ impl Gerdr {
             split_pane(pane).is_none() && {
                 let key = crate::agents::AgentKey::Herdr(pane.to_owned());
                 matches!(
-                    self.engine.agent_key_state(&key).0,
+                    self.agent_key_state(&key).0,
                     Some(AgentStatus::Working | AgentStatus::Blocked)
                 )
             }
@@ -1661,64 +1532,49 @@ impl Gerdr {
 
     /// Feature `feature`'s running sandbox goes on running here for machine `to`,
     /// which writes it now: this gerdr's tabs run its commands, and it tells of
-    /// them (`publish_live`) until the sandbox is gone (`kept_tick`).
+    /// them (`live_of`) until the sandbox is gone (`kept_tick`).
     fn keep_sandbox(&mut self, feature: &Feature, to: &str) {
         let (project, slug) = (feature.project.clone(), feature.slug.clone());
-        let Some(mut kept) = lease::kept_of(feature) else {
+        let Some(kept) = lease::kept_of(feature) else {
             return;
         };
         let key = (project.clone(), slug.clone());
-        // Only the writer opens one to the network: what reached it goes, and
-        // comes back with the feature (`end_kept`).
-        kept.lan = self.engine.jobs.build.sandbox_lan.remove(&key).is_some();
         let dir = own_sandbox_dir(&project, &slug);
         if let Err(err) = lease::write_kept(&dir, &kept) {
             tracing::warn!("{project}/{slug}: noting that its sandbox goes on here: {err}");
-            let name = self.machine_name(to);
+            let name = self.machines.machine_name(to);
             self.show_error(format!(
                 "The sandbox of \u{201c}{}\u{201d} keeps running here, but gerdr couldn't note that: {err}. Its terminals won't show on {name} after a restart here",
                 feature.title
             ));
         }
-        if kept.lan {
-            let name = self.machine_name(to);
-            self.show_notice(format!(
-                "The sandbox of \u{201c}{}\u{201d} is closed to the network while {name} writes it",
-                feature.title
-            ));
-        }
         // Told of from now on, noted or not.
-        self.engine.jobs.kept.insert(key, kept);
+        self.jobs.kept.insert(key, kept);
     }
 
     /// Feature `slug`'s sandbox no longer runs here for another writer: its
     /// feature is back, and has the sandbox that started at `started_here` as its
-    /// own. Tabs of any other are closed. Whether the sandbox comes back open
-    /// to the network, as it was when the feature left: for the caller to open,
-    /// once the feature is here.
-    fn end_kept(&mut self, project: &str, slug: &str, started_here: Option<u64>) -> bool {
+    /// own. Tabs of any other are closed.
+    fn end_kept(&mut self, project: &str, slug: &str, started_here: Option<u64>) {
         let Some(kept) = self
-            .engine
             .jobs
             .kept
             .remove(&(project.to_owned(), slug.to_owned()))
         else {
-            return false;
+            return;
         };
-        let same = started_here == Some(kept.started);
-        if !same {
+        if started_here != Some(kept.started) {
             for pane in &kept.panes {
-                self.close_herdr_pane(pane);
+                self.out.push(Effect::ClosePane(pane.clone()));
             }
         }
         lease::forget_kept(&own_sandbox_dir(project, slug));
-        same && kept.lan
     }
 
     /// Close the tabs of the sandboxes kept here once they are gone: stopped,
     /// or started again, by the gerdr that writes their features.
     fn kept_tick(&mut self) {
-        let gone: Vec<(String, String)> = (self.engine.jobs.kept.iter())
+        let gone: Vec<(String, String)> = (self.jobs.kept.iter())
             .filter(|(_, kept)| !kept.holder.as_ref().is_some_and(|h| h.alive()))
             .map(|(key, _)| key.clone())
             .collect();
@@ -1732,13 +1588,15 @@ impl Gerdr {
     /// machine's: tell it to go, now and again, for it may not have heard.
     pub(crate) fn claim_feature(&mut self, id: &str, project: &str, slug: &str) {
         let key = (id.to_owned(), project.to_owned(), slug.to_owned());
-        let due = (self.engine.jobs.claims.get(&key)).is_none_or(|at| at.elapsed() >= CLAIM_EVERY);
+        let due = (self.jobs.claims.get(&key)).is_none_or(|at| at.elapsed() >= CLAIM_EVERY);
         if !due {
             return;
         }
-        let (Some(work), Some(me), Some(feature)) =
-            (self.work_of(id), own_id_made(), self.feature(project, slug))
-        else {
+        let (Some(work), Some(me), Some(feature)) = (
+            self.machines.work_of(id),
+            own_id_made(),
+            self.feature(project, slug),
+        ) else {
             return;
         };
         let request = Request {
@@ -1747,34 +1605,217 @@ impl Gerdr {
             epoch: feature.epoch,
             forced: true,
         };
-        let reach = work.reach();
+        let (reach, peer) = (work.reach(), work.peer.clone());
         let data = work.info.site.data.clone();
         let dir = format!("{data}/gerdr/features/{project}/{slug}");
-        let lock_data = format!("{data}/gerdr");
-        let project = project.to_owned();
-        self.engine.jobs.claims.insert(key, Instant::now());
+        let (project, slug) = (project.to_owned(), slug.to_owned());
+        self.jobs.claims.insert(key, Instant::now());
         let spawned = std::thread::Builder::new()
             .name("claim a feature".into())
             .spawn(move || {
-                let quiet = AtomicBool::new(false);
-                let told = (|| {
-                    let open = reach.script(&lease::open_script(&lock_data, &project), &quiet)?;
-                    let script = match open.trim() {
-                        "HELD" => {
-                            let json = serde_json::to_string(&request)
-                                .map_err(|e| Trouble::Work(e.to_string()))?;
-                            lease::ask_script(&dir, &json)
-                        }
-                        _ => lease::aside_script(&dir, &me, feature::now()),
+                // With its flow daemon there, that one sets it aside.
+                if peer.up() {
+                    let ask = crate::flow::Request::Lease {
+                        project,
+                        slug,
+                        ask: LeaseAsk::LetGo(request),
                     };
-                    reach.script(&script, &quiet)
-                })();
-                if let Err(trouble) = told {
+                    if let Err(why) = peer.ask(&ask, lease::ASK_FOR) {
+                        tracing::warn!("telling a machine its record lost: {why}");
+                    }
+                    return;
+                }
+                let quiet = AtomicBool::new(false);
+                let script = lease::aside_script(&dir, &me, feature::now());
+                if let Err(trouble) = reach.script(&script, &quiet) {
                     tracing::warn!("telling a machine its record lost: {}", trouble.text());
                 }
             });
         if let Err(err) = spawned {
             tracing::warn!("telling a machine its record lost: {err}");
+        }
+    }
+}
+
+impl Gerdr {
+    /// The user pressed `press` on a feature another machine writes, or asked
+    /// for it as such: the flow daemon starts moving it here, and the press
+    /// goes on once it is (`take_ended_here`).
+    pub(crate) fn take_feature(&mut self, project: &str, slug: &str, press: Option<PanelOutcome>) {
+        self.take_or_ask(project, slug, press, false);
+    }
+
+    /// The user said to take it over all the same.
+    pub(crate) fn take_feature_anyway(&mut self, project: &str, slug: &str) {
+        let key = (project.to_owned(), slug.to_owned());
+        let press = self.engine.jobs.take_asked.remove(&key).flatten();
+        self.take_or_ask(project, slug, press, true);
+    }
+
+    fn take_or_ask(
+        &mut self,
+        project: &str,
+        slug: &str,
+        press: Option<PanelOutcome>,
+        forced: bool,
+    ) {
+        let key = (project.to_owned(), slug.to_owned());
+        let answer: Option<TakeAnswer> =
+            self.flow_act(project, slug, crate::flow::Act::Take { forced });
+        match answer {
+            Some(TakeAnswer::Started) => {
+                self.engine.jobs.take_presses.insert(key, press);
+            }
+            Some(TakeAnswer::Not(why)) => self.show_warning(why),
+            Some(TakeAnswer::Ask { title, body }) => {
+                self.engine.jobs.take_asked.insert(key, press);
+                self.ask(
+                    title,
+                    body,
+                    "Take over",
+                    Then::TakeOver(project.to_owned(), slug.to_owned()),
+                );
+            }
+            // Refused: the flow daemon said why.
+            None => {}
+        }
+        self.sync_feature_page();
+    }
+
+    /// Taking feature `slug` over ended (`Effect::TakeEnded`): the press of
+    /// this desktop waiting on it goes on, or the user is asked.
+    pub(crate) fn take_ended_here(&mut self, project: &str, slug: &str, end: TakeOutcome) {
+        let key = (project.to_owned(), slug.to_owned());
+        // Another desktop's, or none's (a hand back): nothing waits here.
+        let Some(press) = self.engine.jobs.take_presses.remove(&key) else {
+            return self.sync_feature_page();
+        };
+        match end {
+            TakeOutcome::Over => self.sync_feature_page(),
+            TakeOutcome::Ask { title, body } => {
+                self.engine.jobs.take_asked.insert(key, press);
+                self.ask(
+                    title,
+                    body,
+                    "Take over",
+                    Then::TakeOver(project.to_owned(), slug.to_owned()),
+                );
+            }
+            TakeOutcome::Taken { same } => {
+                self.sync_feature_panel();
+                self.sync_feature_page();
+                self.find_repo_sources();
+                let Some(press) = press else {
+                    return;
+                };
+                if !same {
+                    let title = (self.feature(project, slug))
+                        .map_or_else(|| slug.to_owned(), |f| f.title.clone());
+                    let name = (self.feature(project, slug))
+                        .and_then(|f| f.came_from.clone())
+                        .map_or_else(String::new, |id| self.engine.machines.machine_name(&id));
+                    return self.show_warning(format!(
+                        "\u{201c}{title}\u{201d} changed on {name} just before: look, then press again"
+                    ));
+                }
+                let on_it = (self.ui.overlays.feature_tab.panel.as_ref())
+                    .is_some_and(|p| p.project == project && p.slug == slug);
+                if on_it {
+                    self.apply_feature_panel(press);
+                }
+            }
+        }
+    }
+
+    /// Stop taking this feature over (the tasks panel).
+    pub(crate) fn stop_take(&mut self, project: &str, slug: &str) {
+        self.flow_act::<()>(project, slug, crate::flow::Act::StopTake);
+    }
+
+    /// The features the flow daemon takes over: by project and slug, where
+    /// from and what it does now.
+    fn takes(&self) -> &[((String, String), String, String)] {
+        &self.engine.jobs.mirror.taking
+    }
+
+    /// Features being taken over, for the tasks panel.
+    pub fn take_tasks(&self) -> Vec<Task> {
+        (self.takes().iter())
+            .map(|((project, slug), from, step)| {
+                let name = self.engine.machines.machine_name(from);
+                let title = (self.feature(project, slug)).map_or(slug.as_str(), |f| &f.title);
+                Task {
+                    title: format!("Taking over \u{201c}{title}\u{201d} from {name}"),
+                    chip: "taking over".to_owned(),
+                    detail: step.clone(),
+                    dot: Dot::Working,
+                    actions: vec![(
+                        "Stop",
+                        MenuAction::StopTakeOver(project.clone(), slug.clone()),
+                    )],
+                }
+            })
+            .collect()
+    }
+
+    /// What the page of a feature being taken over says of that.
+    pub(crate) fn take_note(&self, f: &Feature) -> Option<(String, bool)> {
+        let (_, from, step) =
+            (self.takes().iter()).find(|((p, s), _, _)| *p == f.project && *s == f.slug)?;
+        let name = self.engine.machines.machine_name(from);
+        Some((format!("Taking it over from {name}: {step}"), false))
+    }
+
+    /// Look for what other machines did to the sandboxes of this desktop's
+    /// project with nobody to ask, or ask of them.
+    pub(crate) fn lease_tick(&mut self) {
+        let Some(project) = self.project.clone() else {
+            return;
+        };
+        self.answer_sandbox_asks(&project);
+    }
+
+    /// What other machines asked of the sandboxes of the features written here, or
+    /// did with no gerdr to ask. Taken at once: the one asking only waits to see that
+    /// it was, and to read why not.
+    fn answer_sandbox_asks(&mut self, project: &str) {
+        let read = |file: &Path| -> Option<lease::SandboxAsk> {
+            serde_json::from_slice(&std::fs::read(file).ok()?).ok()
+        };
+        let gone = |file: &Path| {
+            if let Err(err) = std::fs::remove_file(file) {
+                tracing::warn!("removing {}: {err}", file.display());
+            }
+        };
+        let slugs: Vec<String> = (self.engine.features.all.get(project).into_iter().flatten())
+            .filter(|f| f.status == Status::Open)
+            .map(|f| f.slug.clone())
+            .collect();
+        for slug in slugs {
+            let dir = store::dir(None, project, &slug);
+            let told = dir.join(lease::SANDBOX_TOLD);
+            if told.exists() {
+                let ask = read(&told);
+                gone(&told);
+                if let Some(ask) = ask {
+                    self.sandbox_told(project, &slug, &ask);
+                }
+            }
+            let file = dir.join(lease::SANDBOX_ASK);
+            if !file.exists() {
+                continue;
+            }
+            let fresh = (std::fs::metadata(&file).and_then(|m| m.modified()).ok())
+                .and_then(|at| at.elapsed().ok())
+                .is_none_or(|age| age <= lease::REQUEST_STANDS);
+            if let Some(ask) = read(&file).filter(|_| fresh) {
+                match self.sandbox_refusal(project, &slug, &ask) {
+                    Some(why) => write_refusal(&dir, why),
+                    None => self.answer_sandbox_ask(project, &slug, &ask),
+                }
+            }
+            // Last: the one asking reads the answer once this is gone.
+            gone(&file);
         }
     }
 }
@@ -2049,6 +2090,7 @@ mod tests {
             from: "m1".into(),
             from_name: "ana".into(),
             reach: None,
+            peer: None,
             there,
             here,
             folders: BTreeMap::new(),

@@ -39,6 +39,8 @@ const PROBLEM: &str = "flow daemon";
 
 /// The problems' source for what keeps the daemon from other machines'.
 const MACHINES: &str = "machine flow";
+/// The problems the flow daemon tells of, by source (`Mirror::problems`).
+const MIRRORED_PROBLEMS: [&str; 2] = ["lease", crate::machines::work::VIEW_PROBLEMS];
 
 /// A connection to the daemon, asked one thing at a time.
 pub(crate) struct Conn {
@@ -110,6 +112,11 @@ impl Conn {
 /// What the subscription's thread passes to the loop.
 pub enum Push {
     Changed(Box<Held>),
+    /// The feature is no longer written on this machine.
+    Gone {
+        project: String,
+        slug: String,
+    },
     /// What the flow did on its own.
     News {
         project: String,
@@ -314,6 +321,11 @@ fn subscribe(
                                 return;
                             }
                         }
+                        Ok(Reply::Gone { project, slug }) => {
+                            if tx.send(Push::Gone { project, slug }).is_err() {
+                                return;
+                            }
+                        }
                         Ok(Reply::News {
                             project,
                             slug,
@@ -453,6 +465,7 @@ impl Gerdr {
             }
             Push::Lost(_) => {}
             Push::Changed(held) => self.flow_take(*held, None),
+            Push::Gone { project, slug } => self.flow_gone(&project, &slug),
             Push::News {
                 project,
                 slug,
@@ -465,6 +478,11 @@ impl Gerdr {
             }
             Push::Mirror(mirror) => {
                 crate::problems::set(MACHINES, mirror.machine_troubles.clone());
+                for source in MIRRORED_PROBLEMS {
+                    let texts = mirror.problems.get(source).cloned().unwrap_or_default();
+                    crate::problems::set(source, texts);
+                }
+                self.viewed_came(&mirror);
                 self.engine.jobs.mirror = *mirror;
             }
             Push::Probed {
@@ -518,6 +536,17 @@ impl Gerdr {
                 } => self.toast_with(text, level, button),
                 super::engine::Effect::Focus(key) => self.focus_agent(&key),
                 super::engine::Effect::Save { project, slug } => self.save_feature(&project, &slug),
+                // The daemon's own: it forgets the record, and says so.
+                super::engine::Effect::Gone { .. } => {}
+                super::engine::Effect::LeftHere {
+                    project,
+                    slug,
+                    running,
+                    closed,
+                } => self.close_feature_workspace(&project, &slug, running, closed),
+                super::engine::Effect::TakeEnded { project, slug, end } => {
+                    self.take_ended_here(&project, &slug, end)
+                }
                 super::engine::Effect::Notify {
                     project,
                     slug,
@@ -744,6 +773,23 @@ impl Gerdr {
             self.show_warning(text);
         }
         self.sync_feature_panel();
+    }
+
+    /// Feature `slug` of `project` is no longer written on this machine: it
+    /// moved, or its record went aside. What shows it here goes with it.
+    fn flow_gone(&mut self, project: &str, slug: &str) {
+        let key = (project.to_owned(), slug.to_owned());
+        self.flow.versions.remove(&key);
+        self.flow.unsaved.remove(&key);
+        if let Some(all) = self.engine.features.all.get_mut(project) {
+            all.retain(|f| f.slug != slug);
+        }
+        // Only the writer opens its sandbox to the network.
+        self.engine.jobs.build.sandbox_lan.remove(&key);
+        self.seen_folders_changed();
+        self.prune();
+        self.sync_feature_panel();
+        self.sync_feature_page();
     }
 
     /// Save feature `slug` of `project` through the daemon. Refused for

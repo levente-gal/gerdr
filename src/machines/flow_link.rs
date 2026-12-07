@@ -7,11 +7,15 @@
 //! the daemon is started there, as a desktop there would start it. One of
 //! another protocol is refused, and said: the user updates one of the two.
 //! Lost, it is tried again, with longer waits; what runs there goes on.
+//!
+//! While it is up, what this daemon asks of that one goes through `Peer`: how
+//! the panes there stand (`flow::Request::View`), and what a feature moving
+//! asks of its writer (`flow::Request::Lease`).
 
 use std::{
     path::Path,
     sync::{
-        Arc,
+        Arc, Mutex,
         atomic::{AtomicBool, Ordering},
     },
     time::{Duration, Instant},
@@ -22,6 +26,47 @@ use crate::{
     machines::{COMMAND, LinkInfo, in_sh, over_master, run},
     panes::desktop::shell_quote,
 };
+
+/// The link to a machine's flow daemon, while it is up: what asks it
+/// something, from any thread.
+#[derive(Clone, Default)]
+pub(crate) struct Peer(Arc<Mutex<Option<Conn>>>);
+
+impl std::fmt::Debug for Peer {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Peer")
+    }
+}
+
+impl Peer {
+    /// Ask `request`, waiting up to `wait`: its reply, or why there is none.
+    /// A link that fails is let go, and tried again (`hold`).
+    pub(crate) fn ask(
+        &self,
+        request: &crate::flow::Request,
+        wait: Duration,
+    ) -> Result<Reply, String> {
+        let mut held = self.0.lock().map_err(|_| "its link broke".to_owned())?;
+        let Some(conn) = held.as_mut() else {
+            return Err("its gerdr can't be reached".to_owned());
+        };
+        conn.call(request, wait).map_err(|err| {
+            *held = None;
+            err.to_string()
+        })
+    }
+
+    /// Whether it is up.
+    pub(crate) fn up(&self) -> bool {
+        self.0.lock().is_ok_and(|held| held.is_some())
+    }
+
+    fn set(&self, conn: Option<Conn>) {
+        if let Ok(mut held) = self.0.lock() {
+            *held = conn;
+        }
+    }
+}
 
 /// How the link to a machine's flow daemon stands.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -65,7 +110,13 @@ const RETRY_MOST: Duration = Duration::from_secs(300);
 
 /// Hold the link to the flow daemon of the machine at `target`, up as
 /// `info`, until `stop`; say how it stands each time it changes.
-pub(crate) fn hold(target: &str, info: &LinkInfo, stop: &AtomicBool, tell: impl Fn(FlowStanding)) {
+pub(crate) fn hold(
+    target: &str,
+    info: &LinkInfo,
+    peer: &Peer,
+    stop: &AtomicBool,
+    tell: impl Fn(FlowStanding),
+) {
     let local = info.socket.with_extension("flow");
     let mut wait = RETRY_FIRST;
     let mut last = None;
@@ -79,9 +130,12 @@ pub(crate) fn hold(target: &str, info: &LinkInfo, stop: &AtomicBool, tell: impl 
     while !stop.load(Ordering::Relaxed) {
         let standing = match connect(target, info, &local, stop) {
             Ok((conn, version)) => {
+                peer.set(Some(conn));
                 say(FlowStanding::Up { version });
                 wait = RETRY_FIRST;
-                FlowStanding::Down(held(conn, stop))
+                let why = held(peer, stop);
+                peer.set(None);
+                FlowStanding::Down(why)
             }
             Err(standing) => standing,
         };
@@ -193,8 +247,8 @@ fn start_there(
     }
 }
 
-/// Hold `conn` while it answers: why it stopped.
-fn held(mut conn: Conn, stop: &AtomicBool) -> String {
+/// Hold the link while it answers: why it stopped.
+fn held(peer: &Peer, stop: &AtomicBool) -> String {
     let hello = crate::flow::Request::Hello {
         protocol: PROTOCOL,
         display: None,
@@ -206,8 +260,8 @@ fn held(mut conn: Conn, stop: &AtomicBool) -> String {
             continue;
         }
         asked = Instant::now();
-        if let Err(err) = conn.call(&hello, PING) {
-            return err.to_string();
+        if let Err(why) = peer.ask(&hello, PING) {
+            return why;
         }
     }
     "stopped".into()
@@ -217,12 +271,13 @@ fn held(mut conn: Conn, stop: &AtomicBool) -> String {
 pub(crate) fn spawn(
     target: String,
     info: LinkInfo,
+    peer: Peer,
     stop: Arc<AtomicBool>,
     tell: impl Fn(FlowStanding) + Send + 'static,
 ) -> std::io::Result<()> {
     std::thread::Builder::new()
         .name("machine flow".into())
-        .spawn(move || hold(&target, &info, &stop, tell))
+        .spawn(move || hold(&target, &info, &peer, &stop, tell))
         .map(drop)
 }
 

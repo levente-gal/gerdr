@@ -1,17 +1,20 @@
 //! Features other machines' gerdrs write, shown here (see `feature::view`).
 //!
-//! A link that is up has one more thread: while a project is open here, it keeps
-//! a copy of what that machine has of the same project, and tells what changed.
-//! The features it tells of stay apart from this machine's own
+//! The flow daemon views them: a link that is up has one more thread, which
+//! keeps a copy of what that machine has of each project, and tells what
+//! changed. The flow daemon there says when anything did, and how the panes of
+//! its features stand (`flow::Request::View`): only then is the copy brought
+//! up to date. The features it tells of stay apart from this machine's own
 //! (`Features::viewed`), so nothing that walks those runs for them: no agent is
-//! started or judged, no check waited for, and no record saved. What is pressed
-//! on one goes through `PanelOutcome::reads_only`.
+//! started or judged, no check waited for, and no record saved. The desktops
+//! show them as the daemon mirrors them; what is pressed on one goes through
+//! `PanelOutcome::reads_only`.
 //!
-//! This also says how this gerdr's own panes stand, for those looking from
-//! elsewhere (`publish_live`).
+//! This also says how this machine's own panes stand, for the flow daemons
+//! looking from elsewhere (`live_of`).
 
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, BTreeSet, HashMap},
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex,
@@ -29,17 +32,27 @@ use crate::{
         sandbox_run, store,
         view::{self, Live, LivePane, Placed, PlacedRepo, SeenPane},
     },
-    machines::work::{WorkEvent, split_pane},
+    flow::engine::{Effect, Engine},
+    machines::{
+        flow_link::Peer,
+        work::{WorkEvent, split_pane},
+    },
 };
 
 /// How often a machine's copy is brought up to date.
 const VIEW_EVERY: Duration = Duration::from_secs(3);
+/// How long the flow daemon there gets to say how its panes stand.
+const VIEW_WAIT: Duration = Duration::from_secs(10);
 
-/// What this gerdr wants of a machine now.
+/// What the flow daemon wants of a machine now, by project.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ViewAsk {
-    /// The project open here; `None`: nothing.
-    pub project: Option<String>,
+    pub projects: BTreeMap<String, ProjectAsk>,
+}
+
+/// What the flow daemon wants of a machine's features of one project.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ProjectAsk {
     /// Its folders there to here, where they don't follow the home.
     pub folders: BTreeMap<String, String>,
     /// The features whose code is wanted here now.
@@ -64,7 +77,7 @@ pub struct ViewNews {
 }
 
 /// Where a feature's code here stands.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum CodeHere {
     /// Asked for: the first time, all its history comes.
     Coming,
@@ -78,23 +91,25 @@ pub enum CodeHere {
 pub struct ViewPlace {
     pub id: String,
     pub reach: Reach,
+    /// Its flow daemon.
+    pub(crate) peer: Peer,
     pub there: Side,
     pub home: String,
     /// What's kept of it here.
     pub root: PathBuf,
 }
 
-/// Bring machine `place`'s features of the project asked for here, until told to
-/// stop. What can't be read now changes nothing: what was read last still shows.
-/// Their code comes on a thread of its own: a first fetch can take long, and how
-/// things stand goes on coming meanwhile.
+/// Bring machine `place`'s features of the projects asked for here, until told
+/// to stop. What can't be read now changes nothing: what was read last still
+/// shows. Their code comes on a thread of its own: a first fetch can take long,
+/// and how things stand goes on coming meanwhile.
 pub fn watch_views(
     place: ViewPlace,
     ask: Arc<Mutex<ViewAsk>>,
     stop: Arc<AtomicBool>,
     tell: impl Fn(WorkEvent) + Clone + Send + 'static,
 ) {
-    let latest: Arc<Mutex<Option<Latest>>> = Arc::default();
+    let latest: Arc<Mutex<BTreeMap<String, Latest>>> = Arc::default();
     let code = {
         let (place, ask, latest, stop, tell) = (
             place.clone(),
@@ -127,22 +142,33 @@ pub fn watch_views(
             }
         }
         let asked = ask.lock().map(|a| a.clone()).unwrap_or_default();
-        if asked.project.is_some() {
-            match view_round(&place, &asked, &mut rounds, &latest, &stop, &tell) {
-                Ok(()) => {
-                    if let Some(over) = rounds.said.take() {
-                        tell(WorkEvent::ViewTroubleOver(over));
-                    }
-                }
+        let mut trouble = None;
+        for (project, pask) in &asked.projects {
+            match view_round(&place, project, pask, &mut rounds, &latest, &stop, &tell) {
+                Ok(()) => {}
                 // The link says for itself that it is lost.
-                Err(Trouble::Link(why)) => tracing::debug!("machine {}: {why}", place.id),
+                Err(Trouble::Link(why)) => {
+                    tracing::debug!("machine {}: {why}", place.id);
+                    break;
+                }
                 Err(Trouble::Work(why)) => {
-                    if rounds.said.as_ref() != Some(&why) {
-                        rounds.said = Some(why.clone());
-                        tell(WorkEvent::ViewTrouble(why));
-                    }
+                    trouble.get_or_insert(why);
                 }
             }
+        }
+        match trouble {
+            None => {
+                if let Some(over) = rounds.said.take() {
+                    tell(WorkEvent::ViewTroubleOver(over));
+                }
+            }
+            Some(why) if rounds.said.as_ref() != Some(&why) => {
+                if let Some(over) = rounds.said.replace(why.clone()) {
+                    tell(WorkEvent::ViewTroubleOver(over));
+                }
+                tell(WorkEvent::ViewTrouble(why));
+            }
+            Some(_) => {}
         }
         rest(VIEW_EVERY, &stop);
     }
@@ -156,32 +182,33 @@ fn rest(time: Duration, stop: &AtomicBool) {
     }
 }
 
-/// The features a machine's project has, as last read: the project, those read
-/// and the folders that hold a record.
-type Latest = (String, Vec<Feature>, Vec<String>, BTreeMap<String, String>);
+/// The features a machine's project has, as last read: those read and the
+/// folders that hold a record, and those that moved where.
+type Latest = (Vec<Feature>, Vec<String>, BTreeMap<String, String>);
 
 /// Bring the code of the features asked for here, and take away that of those
 /// over, until told to stop.
 fn watch_code(
     place: ViewPlace,
     ask: Arc<Mutex<ViewAsk>>,
-    latest: Arc<Mutex<Option<Latest>>>,
+    latest: Arc<Mutex<BTreeMap<String, Latest>>>,
     stop: Arc<AtomicBool>,
     tell: impl Fn(WorkEvent),
 ) {
     let mut code = CodeRounds::default();
     while !stop.load(Ordering::Relaxed) {
         let asked = ask.lock().map(|a| a.clone()).unwrap_or_default();
-        let read = latest.lock().ok().and_then(|l| l.clone());
-        if let Some((project, features, with, moved)) = read
-            && asked.project.as_deref() == Some(project.as_str())
-        {
-            let told = Told {
-                features: &features,
-                with: &with,
-                moved: &moved,
+        let read = latest.lock().map(|l| l.clone()).unwrap_or_default();
+        for (project, pask) in &asked.projects {
+            let Some((features, with, moved)) = read.get(project) else {
+                continue;
             };
-            code_round(&place, &asked, &project, told, &mut code, &stop, &tell);
+            let told = Told {
+                features,
+                with,
+                moved,
+            };
+            code_round(&place, pask, project, told, &mut code, &stop, &tell);
         }
         rest(VIEW_EVERY, &stop);
     }
@@ -206,7 +233,7 @@ struct Told<'a> {
 
 fn code_round(
     place: &ViewPlace,
-    asked: &ViewAsk,
+    asked: &ProjectAsk,
     project: &str,
     told: Told,
     rounds: &mut CodeRounds,
@@ -277,67 +304,97 @@ fn code_round(
     }
 }
 
+/// The folders of a project there that hold a record, those that don't,
+/// and those that moved where.
+type Listed = (Vec<String>, Vec<String>, BTreeMap<String, String>);
+
 /// What's kept from one round to the next.
 #[derive(Default)]
 struct Rounds {
     /// Each record as it came, how the files beside it stood, and as it reads
     /// here.
     records: HashMap<(String, String), (Vec<u8>, store::Stamp, Feature)>,
-    /// The project last told of, and what.
-    told: Option<(String, Vec<Feature>, BTreeMap<String, SeenPane>)>,
+    /// By project: what was told of it last.
+    told: HashMap<String, (Vec<Feature>, BTreeMap<String, SeenPane>)>,
+    /// By project: what the flow daemon there last said of it, and when.
+    live: HashMap<String, (u64, Live)>,
+    /// By project: the folders that hold a record, those that don't, and those
+    /// that moved where, as last listed.
+    listed: HashMap<String, Listed>,
     /// The trouble last said.
     said: Option<String>,
 }
 
 fn view_round(
     place: &ViewPlace,
-    asked: &ViewAsk,
+    project: &str,
+    asked: &ProjectAsk,
     rounds: &mut Rounds,
-    latest: &Mutex<Option<Latest>>,
+    latest: &Mutex<BTreeMap<String, Latest>>,
     cancel: &AtomicBool,
     tell: &impl Fn(WorkEvent),
 ) -> Result<(), Trouble> {
-    let Some(project) = asked.project.as_deref() else {
-        return Ok(());
-    };
     let there = format!("{}/features/{project}", place.there.data);
-    let listed = place.reach.script(&view::list_script(&there), cancel)?;
-    let (with, without) = view::parse_list(&listed);
-    let moved = view::parse_moved(&listed);
     let local = store::project_dir(Some(&place.root), project);
-    if with.is_empty() {
-        // That machine has none now: none is kept.
-        if let Err(err) = std::fs::remove_dir_all(&local)
-            && err.kind() != std::io::ErrorKind::NotFound
-        {
-            tracing::warn!("removing {}: {err}", local.display());
+    // The flow daemon there says whether anything changed since.
+    let known = rounds.live.get(project).map_or(0, |(stamp, _)| *stamp);
+    let view = crate::flow::Request::View {
+        project: project.to_owned(),
+        known,
+    };
+    let fresh = match place.peer.ask(&view, VIEW_WAIT) {
+        Ok(crate::flow::Reply::View {
+            stamp,
+            live: Some(live),
+        }) => {
+            rounds.live.insert(project.to_owned(), (stamp, *live));
+            true
         }
-        // Only what it says of its tabs, for sandboxes there of features here.
-        if !asked.panes.is_empty() {
-            std::fs::create_dir_all(&local).map_err(|err| Trouble::Work(err.to_string()))?;
-            let file = format!("{there}/{}", view::LIVE);
-            // Its gerdr may never have said: the page says that, by what's missing.
-            if let Err(trouble) = place
-                .reach
-                .pull_file(&local.join(view::LIVE), &file, cancel)
-            {
-                tracing::debug!("{project}: what {file} says: {}", trouble.text());
-            }
-        }
-    } else {
-        std::fs::create_dir_all(&local).map_err(|err| Trouble::Work(err.to_string()))?;
-        place.reach.mirror(&there, &local, &without, cancel)?;
-        // What's left out above stays as it was: a record that isn't there any more
-        // would read as one next time.
-        for slug in &without {
-            let gone = local.join(slug);
-            if let Err(err) = std::fs::remove_dir_all(&gone)
+        Ok(crate::flow::Reply::View { live: None, .. }) => false,
+        Ok(other) => return Err(Trouble::Work(format!("its gerdr answered {other:?}"))),
+        Err(why) => return Err(Trouble::Link(why)),
+    };
+    if fresh || !rounds.listed.contains_key(project) {
+        let listed = place.reach.script(&view::list_script(&there), cancel)?;
+        let (with, without) = view::parse_list(&listed);
+        let moved = view::parse_moved(&listed);
+        if with.is_empty() {
+            // That machine has none now: none is kept.
+            if let Err(err) = std::fs::remove_dir_all(&local)
                 && err.kind() != std::io::ErrorKind::NotFound
             {
-                tracing::warn!("removing {}: {err}", gone.display());
+                tracing::warn!("removing {}: {err}", local.display());
+            }
+        } else {
+            std::fs::create_dir_all(&local).map_err(|err| Trouble::Work(err.to_string()))?;
+            place.reach.mirror(&there, &local, &without, cancel)?;
+            // What's left out above stays as it was: a record that isn't there any
+            // more would read as one next time.
+            for slug in &without {
+                let gone = local.join(slug);
+                if let Err(err) = std::fs::remove_dir_all(&gone)
+                    && err.kind() != std::io::ErrorKind::NotFound
+                {
+                    tracing::warn!("removing {}: {err}", gone.display());
+                }
+            }
+            // Kept with the copy: it shows as it was with the machine away.
+            if let Some((_, live)) = rounds.live.get(project) {
+                let kept = serde_json::to_vec(live)
+                    .map_err(std::io::Error::other)
+                    .and_then(|bytes| {
+                        crate::projects::write_atomic(&local.join(view::LIVE), &bytes)
+                    });
+                if let Err(err) = kept {
+                    tracing::warn!("keeping how the panes of {project} stand there: {err}");
+                }
             }
         }
+        rounds
+            .listed
+            .insert(project.to_owned(), (with, without, moved));
     }
+    let (with, _, moved) = rounds.listed.get(project).cloned().unwrap_or_default();
     let here = view::side_here(&place.home, &place.root);
     let mut features = Vec::with_capacity(with.len());
     for slug in &with {
@@ -366,24 +423,25 @@ fn view_round(
     }
     features.sort_by(|a, b| a.created.cmp(&b.created).then_with(|| a.slug.cmp(&b.slug)));
     ask_sandboxes(place, &mut features, cancel)?;
-    let live = view::read_live(&place.root, project);
-    let mut panes = view::seen_panes(&features, live.as_ref(), &place.id);
+    let live = rounds.live.get(project).map(|(_, live)| live);
+    let mut panes = view::seen_panes(&features, live, &place.id);
     let tabs = asked.panes.iter().map(String::as_str);
-    panes.extend(view::seen_of(tabs, live.as_ref(), &place.id));
-    let news = (rounds.told.as_ref())
-        .is_none_or(|(p, f, s)| (p.as_str(), f, s) != (project, &features, &panes));
+    panes.extend(view::seen_of(tabs, live, &place.id));
+    let news = (rounds.told.get(project)).is_none_or(|(f, s)| (f, s) != (&features, &panes));
     if news {
-        rounds.told = Some((project.to_owned(), features.clone(), panes.clone()));
+        rounds
+            .told
+            .insert(project.to_owned(), (features.clone(), panes.clone()));
         tell(WorkEvent::Viewed(Box::new(ViewNews {
             project: project.to_owned(),
             features: features.clone(),
             panes,
-            names: live.map(|l| l.names).unwrap_or_default(),
+            names: live.map(|l| l.names.clone()).unwrap_or_default(),
             moved: moved.clone(),
         })));
     }
     if let Ok(mut mine) = latest.lock() {
-        *mine = Some((project.to_owned(), features, with, moved));
+        mine.insert(project.to_owned(), (features, with, moved));
     }
     Ok(())
 }
@@ -444,7 +502,7 @@ fn bring_code(
     place: &ViewPlace,
     feature: &Feature,
     known: &mut BTreeMap<String, (String, String)>,
-    asked: &ViewAsk,
+    asked: &ProjectAsk,
     cancel: &AtomicBool,
 ) -> Result<bool, Trouble> {
     let here = view::side_here(&place.home, &place.root);
@@ -496,11 +554,7 @@ impl Gerdr {
 
     /// This project's features other machines write.
     pub(crate) fn viewed_of(&self, project: &str) -> &[Feature] {
-        self.engine
-            .features
-            .viewed
-            .get(project)
-            .map_or(&[], Vec::as_slice)
+        self.engine.viewed_of(project)
     }
 
     /// Whether this machine is `id`.
@@ -558,178 +612,43 @@ impl Gerdr {
         }))
     }
 
-    /// What a machine told of its features: they replace what it told before.
-    pub(crate) fn machine_viewed(&mut self, id: &str, news: ViewNews) {
-        let ViewNews {
-            project,
-            features,
-            panes,
-            names,
-            moved,
-        } = news;
-        for (machine, name) in names {
-            self.engine.machines.names.entry(machine).or_insert(name);
+    /// What the flow daemon views of other machines came as it mirrors it:
+    /// the workspaces of those gone with no word close.
+    pub(crate) fn viewed_came(&mut self, mirror: &crate::features::Mirror) {
+        for (id, name) in &mirror.names {
+            (self.engine.machines.names)
+                .entry(id.clone())
+                .or_insert_with(|| name.clone());
         }
-        let mut features = self.rivals(id, &project, features);
-        // One running on this very machine: its numbers mean what they say here.
-        for feature in &mut features {
-            if let Some(run) = feature
-                .sandbox
-                .as_mut()
-                .filter(|run| run.machine.as_deref().is_some_and(Self::is_this_machine))
-            {
-                run.machine = None;
-                run.elsewhere = None;
-                // Kept here when it moved: its tabs are this gerdr's own.
-                if run.kept {
-                    for pane in &mut run.panes {
-                        if let Some(bare) = split_pane(pane).map(|(_, bare)| bare.to_owned()) {
-                            *pane = bare;
-                        }
-                    }
-                }
-            }
+        self.engine.features.seen = mirror.seen.clone();
+        self.engine.features.code_here = mirror.code_here.iter().cloned().collect();
+        let mut viewed = mirror.viewed.clone();
+        for f in viewed.values_mut().flatten() {
+            f.writer = (mirror.writers.iter())
+                .find(|((p, s), _)| *p == f.project && *s == f.slug)
+                .map(|(_, writer)| writer.clone());
         }
-        let own: Vec<String> = (self.engine.features.all.get(&project).into_iter().flatten())
-            .map(|f| f.slug.clone())
-            .collect();
-        let others: Vec<String> = (self.viewed_of(&project).iter())
-            .filter(|f| f.writer.as_deref() != Some(id))
-            .map(|f| f.slug.clone())
-            .collect();
-        let (kept, clashing): (Vec<Feature>, Vec<Feature>) = (features.into_iter())
-            .partition(|f| !own.contains(&f.slug) && !others.contains(&f.slug));
-        for feature in clashing {
-            if self
-                .engine
-                .features
-                .clashes
-                .insert((id.to_owned(), feature.slug.clone()))
-            {
-                let name = self.engine.machines.machine_name(id);
-                self.show_warning(format!(
-                    "\u{201c}{}\u{201d} on {name} isn't shown: a feature here has its name",
-                    feature.title
-                ));
-            }
+        if self.engine.features.viewed == viewed {
+            return;
         }
-        self.set_viewed(id, &project, kept, panes, &moved);
+        self.engine.features.viewed = viewed;
+        self.seen_folders_changed();
+        self.prune();
+        self.sync_feature_panel();
+        self.sync_feature_page();
     }
 
-    /// The features machine `id` tells of, without those that lost to a record
-    /// seen here of the same feature. A record of this machine's that lost goes,
-    /// and that machine is told of one of its own.
-    fn rivals(&mut self, id: &str, project: &str, features: Vec<Feature>) -> Vec<Feature> {
-        let me = own_id().unwrap_or_default();
-        let mut kept = Vec::with_capacity(features.len());
-        for feature in features {
-            let mine = (self.engine.features.all.get(project).into_iter().flatten())
-                .find(|f| f.slug == feature.slug);
-            match mine.map(|mine| lease::rival(mine, &me, &feature, id)) {
-                Some(Rival::IWin) => {
-                    self.claim_feature(id, project, &feature.slug);
-                    continue;
-                }
-                Some(Rival::TheyWin) => self.lost_feature(project, &feature.slug, id),
-                Some(Rival::Clash) | None => {}
-            }
-            // Two others having it, the higher shows.
-            let shown = (self.viewed_of(project).iter())
-                .find(|f| f.slug == feature.slug && f.writer.as_deref() != Some(id))
-                .map(|f| (f.created, f.writer.clone().unwrap_or_default(), f.clone()));
-            if let Some((created, writer, other)) = shown
-                && created == feature.created
-                && (other.epoch != 0 || feature.epoch != 0)
-            {
-                if lease::rival(&other, &writer, &feature, id) == Rival::IWin {
-                    continue;
-                }
-                if let Some(list) = self.engine.features.viewed.get_mut(project) {
-                    list.retain(|f| f.slug != feature.slug);
-                }
-            }
-            kept.push(feature);
-        }
-        kept
-    }
-
-    /// Machine `id`'s features of `project` are `features` now.
-    fn set_viewed(
-        &mut self,
-        id: &str,
-        project: &str,
-        mut features: Vec<Feature>,
-        panes: BTreeMap<String, SeenPane>,
-        moved: &BTreeMap<String, String>,
-    ) {
-        // While it is being taken over it shows as it was, whatever that machine
-        // has of it by now, and so does one that moved to a machine connected here,
-        // until that one tells of it: its workspace would go with it. Said to have
-        // moved here, it is what that machine kept from an earlier move, while it
-        // takes the feature back.
-        let holds = |slug: &str| {
-            let key = (project.to_owned(), slug.to_owned());
-            self.engine.jobs.taking.contains_key(&key)
-                || moved.get(slug).is_some_and(|to| {
-                    self.engine.machines.work_of(to).is_some() || Self::is_this_machine(to)
-                })
-        };
-        let held: Vec<Feature> = (self.viewed_of(project).iter())
-            .filter(|f| f.writer.as_deref() == Some(id) && holds(&f.slug))
-            .cloned()
-            .collect();
-        features.retain(|f| !holds(&f.slug));
-        features.extend(held);
-        // Over there, or not open any more: its code here goes the same. What only
-        // moved to another machine shows from there.
-        let gone: Vec<(String, String)> = (self.viewed_of(project).iter())
-            .filter(|f| f.writer.as_deref() == Some(id) && f.status == Status::Open)
+    /// The viewed features whose code this desktop wants here: those shown or
+    /// with a workspace.
+    pub(crate) fn code_wanted(&self) -> BTreeSet<(String, String)> {
+        (self.engine.features.viewed.values().flatten())
             .filter(|f| {
-                !(features.iter()).any(|new| new.slug == f.slug && new.status == Status::Open)
+                let shown = (self.ui.overlays.feature_tab.panel.as_ref())
+                    .is_some_and(|p| p.project == f.project && p.slug == f.slug);
+                shown || self.feature_workspace(&f.project, &f.slug).is_some()
             })
-            .map(|f| (f.slug.clone(), f.title.clone()))
-            .collect();
-        for (slug, title) in gone {
-            match moved.get(&slug) {
-                Some(to) => self.say_moved(project, &slug, &title, to, false),
-                None => self.close_gone_workspace(id, project, &slug, &title),
-            }
-            (self.engine.features.code_here).remove(&(project.to_owned(), slug));
-        }
-        let list = self
-            .engine
-            .features
-            .viewed
-            .entry(project.to_owned())
-            .or_default();
-        let before: Vec<Feature> = (list.iter())
-            .filter(|f| f.writer.as_deref() == Some(id))
-            .cloned()
-            .collect();
-        let changed = before != features;
-        list.retain(|f| f.writer.as_deref() != Some(id));
-        list.extend(features);
-        list.sort_by(|a, b| a.created.cmp(&b.created).then_with(|| a.slug.cmp(&b.slug)));
-        self.engine.features.seen.retain(|_, s| s.writer != id);
-        self.engine.features.seen.extend(panes);
-        if changed {
-            self.seen_folders_changed();
-            self.prune();
-            self.sync_feature_panel();
-            self.sync_feature_page();
-        }
-    }
-
-    /// Feature `slug` is over on machine `id`, and its code goes from here: its
-    /// workspace here goes first, unless what the user started runs in it. Views
-    /// of what ran there aren't that.
-    fn close_gone_workspace(&mut self, id: &str, project: &str, slug: &str, title: &str) {
-        let name = self.engine.machines.machine_name(id);
-        let running = format!(
-            "\u{201c}{title}\u{201d} is over on {name}: its folder here goes, and something runs in it"
-        );
-        let closed = format!("\u{201c}{title}\u{201d} is over on {name}");
-        self.close_feature_workspace(project, slug, running, closed);
+            .map(|f| (f.project.clone(), f.slug.clone()))
+            .collect()
     }
 
     /// Close feature `slug`'s workspace here and say `closed`, unless what the user
@@ -762,11 +681,226 @@ impl Gerdr {
 
     /// Everything reading a feature's files finds those of the ones shown here.
     pub(crate) fn seen_folders_changed(&self) {
+        self.engine.seen_folders_changed();
+    }
+
+    /// What the page of feature `f`, written on another machine, says of that.
+    pub(crate) fn seen_note(&self, f: &Feature) -> Option<(String, bool)> {
+        if let Some(note) = self.take_note(f) {
+            return Some(note);
+        }
+        let id = f.writer.as_deref()?;
+        let name = self.engine.machines.machine_name(id);
+        if self.engine.machines.work_of(id).is_none() {
+            return Some((
+                format!(
+                    "Written on {name}, which can't be reached: this is how it last was. Changing it here asks first"
+                ),
+                true,
+            ));
+        }
+        let key = (f.project.clone(), f.slug.clone());
+        match self.engine.features.code_here.get(&key) {
+            Some(CodeHere::Failed(why)) => {
+                return Some((
+                    format!("Written on {name}. Its code didn't come: {why}"),
+                    true,
+                ));
+            }
+            Some(CodeHere::Coming) => {
+                return Some((format!("Written on {name}. Its code is on its way"), false));
+            }
+            _ => {}
+        }
+        let stands = view::panes_of(f)
+            .into_iter()
+            .filter_map(|pane| self.engine.features.seen.get(pane))
+            .all(|seen| seen.stands(feature::now()));
+        if !stands {
+            return Some((
+                format!("Written on {name}, whose gerdr isn't open: agents there keep running"),
+                true,
+            ));
+        }
+        Some((
+            format!("Written on {name}: changing it here moves it here. Only its commits show"),
+            false,
+        ))
+    }
+}
+
+impl Engine {
+    /// This project's features other machines write.
+    pub(crate) fn viewed_of(&self, project: &str) -> &[Feature] {
+        self.features.viewed.get(project).map_or(&[], Vec::as_slice)
+    }
+
+    /// What a machine told of its features: they replace what it told before.
+    pub(crate) fn machine_viewed(&mut self, id: &str, news: ViewNews) {
+        let ViewNews {
+            project,
+            features,
+            panes,
+            names,
+            moved,
+        } = news;
+        for (machine, name) in names {
+            self.machines.names.entry(machine).or_insert(name);
+        }
+        let mut features = self.rivals(id, &project, features);
+        // One running on this very machine: its numbers mean what they say here.
+        for feature in &mut features {
+            if let Some(run) = feature
+                .sandbox
+                .as_mut()
+                .filter(|run| run.machine.as_deref().is_some_and(Self::is_this_machine))
+            {
+                run.machine = None;
+                run.elsewhere = None;
+                // Kept here when it moved: its tabs are this gerdr's own.
+                if run.kept {
+                    for pane in &mut run.panes {
+                        if let Some(bare) = split_pane(pane).map(|(_, bare)| bare.to_owned()) {
+                            *pane = bare;
+                        }
+                    }
+                }
+            }
+        }
+        let own: Vec<String> = (self.features.all.get(&project).into_iter().flatten())
+            .map(|f| f.slug.clone())
+            .collect();
+        let others: Vec<String> = (self.viewed_of(&project).iter())
+            .filter(|f| f.writer.as_deref() != Some(id))
+            .map(|f| f.slug.clone())
+            .collect();
+        let (kept, clashing): (Vec<Feature>, Vec<Feature>) = (features.into_iter())
+            .partition(|f| !own.contains(&f.slug) && !others.contains(&f.slug));
+        for feature in clashing {
+            if (self.features.clashes).insert((id.to_owned(), feature.slug.clone())) {
+                let name = self.machines.machine_name(id);
+                self.show_warning(format!(
+                    "\u{201c}{}\u{201d} on {name} isn't shown: a feature here has its name",
+                    feature.title
+                ));
+            }
+        }
+        self.set_machine_viewed(id, &project, kept, panes, &moved);
+    }
+
+    /// The features machine `id` tells of, without those that lost to a record
+    /// seen here of the same feature. A record of this machine's that lost goes,
+    /// and that machine is told of one of its own.
+    fn rivals(&mut self, id: &str, project: &str, features: Vec<Feature>) -> Vec<Feature> {
+        let me = own_id().unwrap_or_default();
+        let mut kept = Vec::with_capacity(features.len());
+        for feature in features {
+            let mine = (self.features.all.get(project).into_iter().flatten())
+                .find(|f| f.slug == feature.slug);
+            match mine.map(|mine| lease::rival(mine, &me, &feature, id)) {
+                Some(Rival::IWin) => {
+                    self.claim_feature(id, project, &feature.slug);
+                    continue;
+                }
+                Some(Rival::TheyWin) => self.lost_feature(project, &feature.slug, id),
+                Some(Rival::Clash) | None => {}
+            }
+            // Two others having it, the higher shows.
+            let shown = (self.viewed_of(project).iter())
+                .find(|f| f.slug == feature.slug && f.writer.as_deref() != Some(id))
+                .map(|f| (f.created, f.writer.clone().unwrap_or_default(), f.clone()));
+            if let Some((created, writer, other)) = shown
+                && created == feature.created
+                && (other.epoch != 0 || feature.epoch != 0)
+            {
+                if lease::rival(&other, &writer, &feature, id) == Rival::IWin {
+                    continue;
+                }
+                if let Some(list) = self.features.viewed.get_mut(project) {
+                    list.retain(|f| f.slug != feature.slug);
+                }
+            }
+            kept.push(feature);
+        }
+        kept
+    }
+
+    /// Machine `id`'s features of `project` are `features` now.
+    fn set_machine_viewed(
+        &mut self,
+        id: &str,
+        project: &str,
+        mut features: Vec<Feature>,
+        panes: BTreeMap<String, SeenPane>,
+        moved: &BTreeMap<String, String>,
+    ) {
+        // While it is being taken over it shows as it was, whatever that machine
+        // has of it by now, and so does one that moved to a machine connected here,
+        // until that one tells of it: its workspace would go with it. Said to have
+        // moved here, it is what that machine kept from an earlier move, while it
+        // takes the feature back.
+        let holds = |slug: &str| {
+            let key = (project.to_owned(), slug.to_owned());
+            self.jobs.taking.contains_key(&key)
+                || moved.get(slug).is_some_and(|to| {
+                    self.machines.work_of(to).is_some() || Self::is_this_machine(to)
+                })
+        };
+        let held: Vec<Feature> = (self.viewed_of(project).iter())
+            .filter(|f| f.writer.as_deref() == Some(id) && holds(&f.slug))
+            .cloned()
+            .collect();
+        features.retain(|f| !holds(&f.slug));
+        features.extend(held);
+        // Over there, or not open any more: its code here goes the same. What only
+        // moved to another machine shows from there.
+        let gone: Vec<(String, String)> = (self.viewed_of(project).iter())
+            .filter(|f| f.writer.as_deref() == Some(id) && f.status == Status::Open)
+            .filter(|f| {
+                !(features.iter()).any(|new| new.slug == f.slug && new.status == Status::Open)
+            })
+            .map(|f| (f.slug.clone(), f.title.clone()))
+            .collect();
+        for (slug, title) in gone {
+            match moved.get(&slug) {
+                Some(to) => self.say_moved(project, &slug, &title, to, false),
+                None => {
+                    let name = self.machines.machine_name(id);
+                    self.out.push(Effect::LeftHere {
+                        project: project.to_owned(),
+                        slug: slug.clone(),
+                        running: format!(
+                            "\u{201c}{title}\u{201d} is over on {name}: its folder here goes, and something runs in it"
+                        ),
+                        closed: format!("\u{201c}{title}\u{201d} is over on {name}"),
+                    });
+                }
+            }
+            (self.features.code_here).remove(&(project.to_owned(), slug));
+        }
+        let list = self.features.viewed.entry(project.to_owned()).or_default();
+        let before: Vec<Feature> = (list.iter())
+            .filter(|f| f.writer.as_deref() == Some(id))
+            .cloned()
+            .collect();
+        let changed = before != features;
+        list.retain(|f| f.writer.as_deref() != Some(id));
+        list.extend(features);
+        list.sort_by(|a, b| a.created.cmp(&b.created).then_with(|| a.slug.cmp(&b.slug)));
+        self.features.seen.retain(|_, s| s.writer != id);
+        self.features.seen.extend(panes);
+        if changed {
+            self.seen_folders_changed();
+        }
+    }
+
+    /// Everything reading a feature's files finds those of the ones shown here.
+    pub(crate) fn seen_folders_changed(&self) {
         let data = crate::projects::data_dir();
         let own = |project: &str, slug: &str| {
-            (self.engine.features.all.get(project).into_iter().flatten()).any(|f| f.slug == slug)
+            (self.features.all.get(project).into_iter().flatten()).any(|f| f.slug == slug)
         };
-        let seen = (self.engine.features.viewed.iter())
+        let seen = (self.features.viewed.iter())
             .flat_map(|(project, all)| all.iter().map(move |f| (project, f)))
             .filter(|(project, f)| !own(project, &f.slug))
             .filter_map(|(project, f)| {
@@ -788,7 +922,7 @@ impl Gerdr {
         let Some(home) = crate::home_dir().map(|h| h.to_string_lossy().into_owned()) else {
             return;
         };
-        let projects: Vec<String> = (self.engine.projects.projects.iter())
+        let projects: Vec<String> = (self.projects.projects.iter())
             .map(|p| p.id.clone())
             .collect();
         for id in view::kept_ids(&data) {
@@ -796,11 +930,10 @@ impl Gerdr {
             let Some(place) = view::read_place(&root) else {
                 continue;
             };
-            if !self.engine.machines.saved.contains_key(&place.name) {
+            if !self.machines.saved.contains_key(&place.name) {
                 continue;
             }
-            self.engine
-                .machines
+            self.machines
                 .names
                 .entry(id.clone())
                 .or_insert_with(|| place.name.clone());
@@ -861,110 +994,92 @@ impl Gerdr {
     /// `project`'s folders on machine `name` to here: its file says them the
     /// other way, as work goes there.
     pub(crate) fn folders_from(&self, name: &str, project: &str) -> BTreeMap<String, String> {
-        (self.engine.projects.project(project))
+        (self.projects.project(project))
             .and_then(|p| p.workflow.machine_folders.get(name))
             .map(flipped)
             .unwrap_or_default()
     }
 
-    /// Say what's wanted of each machine, and how this gerdr's panes stand.
+    /// Say what's wanted of each machine: every project's features, and the
+    /// code of those a desktop shows (`Features::code_wanted`).
     pub(crate) fn views_tick(&mut self) {
-        let Some(project) = self.project.clone() else {
-            return;
-        };
-        let names: Vec<String> = self.engine.machines.links.keys().cloned().collect();
+        let projects: Vec<String> = (self.projects.projects.iter())
+            .map(|p| p.id.clone())
+            .collect();
+        let names: Vec<String> = self.machines.links.keys().cloned().collect();
         for name in names {
-            let Some(work) = self
-                .engine
-                .machines
-                .links
-                .get(&name)
+            let Some(id) = (self.machines.links.get(&name))
                 .and_then(|l| l.work.as_ref())
+                .map(|work| work.id.clone())
             else {
                 continue;
             };
-            let id = work.id.clone();
-            let holding: Vec<String> = (self.engine.jobs.taking.keys())
-                .filter(|(p, _)| *p == project)
-                .map(|(_, slug)| slug.clone())
-                .collect();
-            let code: Vec<String> = (self.viewed_of(&project).iter())
-                .filter(|f| f.writer.as_deref() == Some(id.as_str()))
-                .filter(|f| !holding.contains(&f.slug))
-                .filter(|f| {
-                    let shown = (self.ui.overlays.feature_tab.panel.as_ref())
-                        .is_some_and(|p| p.project == project && p.slug == f.slug);
-                    shown || self.feature_workspace(&project, &f.slug).is_some()
-                })
-                .map(|f| f.slug.clone())
-                .collect();
-            for slug in &code {
-                (self.engine.features.code_here)
-                    .entry((project.clone(), slug.clone()))
-                    .or_insert(CodeHere::Coming);
+            let mut ask = ViewAsk::default();
+            for project in &projects {
+                let holding: Vec<String> = (self.jobs.taking.keys())
+                    .filter(|(p, _)| p == project)
+                    .map(|(_, slug)| slug.clone())
+                    .collect();
+                let code: Vec<String> = (self.viewed_of(project).iter())
+                    .filter(|f| f.writer.as_deref() == Some(id.as_str()))
+                    .filter(|f| !holding.contains(&f.slug))
+                    .filter(|f| {
+                        (self.features.code_wanted).contains(&(project.clone(), f.slug.clone()))
+                    })
+                    .map(|f| f.slug.clone())
+                    .collect();
+                for slug in &code {
+                    (self.features.code_here)
+                        .entry((project.clone(), slug.clone()))
+                        .or_insert(CodeHere::Coming);
+                }
+                let panes: Vec<String> = (self.features.all.get(project).into_iter().flatten())
+                    .filter(|f| f.status == Status::Open)
+                    .filter_map(|f| f.sandbox.as_ref())
+                    .filter(|run| run.kept && run.machine.as_deref() == Some(id.as_str()))
+                    .flat_map(|run| run.panes.clone())
+                    .collect();
+                let asked = ProjectAsk {
+                    folders: self.folders_from(&name, project),
+                    code,
+                    holding,
+                    panes,
+                };
+                ask.projects.insert(project.clone(), asked);
             }
-            let panes: Vec<String> = (self.engine.features.all.get(&project).into_iter().flatten())
-                .filter(|f| f.status == Status::Open)
-                .filter_map(|f| f.sandbox.as_ref())
-                .filter(|run| run.kept && run.machine.as_deref() == Some(id.as_str()))
-                .flat_map(|run| run.panes.clone())
-                .collect();
-            let ask = ViewAsk {
-                project: Some(project.clone()),
-                folders: self.folders_from(&name, &project),
-                code,
-                holding,
-                panes,
-            };
-            if let Some(work) = self
-                .engine
-                .machines
-                .links
-                .get(&name)
-                .and_then(|l| l.work.as_ref())
-            {
+            if let Some(work) = (self.machines.links.get(&name)).and_then(|l| l.work.as_ref()) {
                 work.ask_views(ask);
             }
         }
     }
 
-    /// Say how the panes of this gerdr's own features stand, when that changed or
-    /// it has been a while: another gerdr looking can't ask them itself, and may
-    /// have no link to the machines they are on.
-    pub(crate) fn publish_live(&mut self) {
-        let Some(project) = self.project.clone() else {
-            return;
-        };
+    /// How the panes of this machine's own features of `project` stand, for
+    /// the flow daemons of other machines: they can't ask them themselves, and
+    /// may have no link to the machines they are on. Said anew when that
+    /// changed or it has been a while (`view::LIVE_EVERY`).
+    pub(crate) fn live_of(&mut self, project: &str) -> Live {
         let all = self
-            .engine
             .features
             .all
-            .get(&project)
+            .get(project)
             .map_or(&[][..], Vec::as_slice);
         // Sandboxes running here for features written elsewhere now: their
         // writers show the tabs by what this says.
-        let kept: Vec<&lease::Kept> = (self.engine.jobs.kept.values())
+        let kept: Vec<&lease::Kept> = (self.jobs.kept.values())
             .filter(|k| k.project == project)
             .collect();
-        if all.is_empty() && kept.is_empty() {
-            return;
-        }
-        let local = |pane: &str| {
-            (self.session.tabs.values())
-                .flat_map(|d| &d.panes)
-                .find(|p| p.pane_id == pane)
-        };
+        let session = (self.projects.project(project))
+            .map(|p| p.session.clone())
+            .unwrap_or_default();
+        let terminals = (self.seen.get(&session)).map(|seen| &seen.terminals);
         let here = |pane: &str| {
             let key = crate::agents::AgentKey::Herdr(pane.to_owned());
-            let (status, alive) = self.engine.agent_key_state(&key);
-            let here = local(pane);
+            let (status, alive) = self.agent_key_state(&key);
             LivePane {
-                terminal: here.map(|p| p.terminal_id.clone()),
+                terminal: terminals.and_then(|t| t.get(pane).cloned()),
                 status,
                 alive,
-                rows: here
-                    .and_then(|p| p.scroll.as_ref())
-                    .map(|s| s.viewport_rows as u32),
+                rows: None,
                 session: None,
             }
         };
@@ -976,7 +1091,7 @@ impl Gerdr {
             for pane in view::panes_of(feature) {
                 // A tab of the gerdr its sandbox runs on, as that one says.
                 if tabs_there.iter().any(|tab| tab == pane) {
-                    let seen = self.engine.features.seen.get(pane);
+                    let seen = self.features.seen.get(pane);
                     let shown = LivePane {
                         terminal: seen.and_then(|s| s.terminal.clone()),
                         status: seen.and_then(|s| s.status),
@@ -990,9 +1105,9 @@ impl Gerdr {
                 let shown = match split_pane(pane) {
                     Some((id, bare)) => {
                         let key = crate::agents::AgentKey::Herdr(pane.to_owned());
-                        let (status, alive) = self.engine.agent_key_state(&key);
+                        let (status, alive) = self.agent_key_state(&key);
                         LivePane {
-                            terminal: (self.engine.machines.work_of(id))
+                            terminal: (self.machines.work_of(id))
                                 .and_then(|w| w.panes.as_ref())
                                 .and_then(|p| p.get(bare))
                                 .map(|l| l.terminal.clone()),
@@ -1010,10 +1125,7 @@ impl Gerdr {
         for pane in kept.iter().flat_map(|k| &k.panes) {
             panes.insert(pane.clone(), here(pane));
         }
-        let session = (self.engine.projects.project(&project))
-            .map(|p| p.session.clone())
-            .unwrap_or_default();
-        let names = (self.engine.machines.names.iter())
+        let names = (self.machines.names.iter())
             .map(|(id, name)| (id.clone(), name.clone()))
             .collect();
         let mut live = Live {
@@ -1023,33 +1135,29 @@ impl Gerdr {
             panes,
         };
         let now = feature::now();
-        let due = (self.engine.features.live_last.as_ref()).is_none_or(|(last, at)| {
+        let last = self.features.live_last.get(project);
+        let due = last.is_none_or(|(last, at)| {
             *last != live || (!live.panes.is_empty() && now.saturating_sub(*at) >= view::LIVE_EVERY)
         });
-        if !due {
-            return;
+        if !due && let Some((_, at)) = last {
+            live.at = *at;
+            return live;
         }
-        self.engine.features.live_last = Some((live.clone(), now));
+        (self.features.live_last).insert(project.to_owned(), (live.clone(), now));
         live.at = now;
-        let path = store::project_dir(None, &project).join(view::LIVE);
-        let written = serde_json::to_vec_pretty(&live)
-            .map_err(std::io::Error::other)
-            .and_then(|bytes| crate::projects::write_atomic(&path, &bytes));
-        if let Err(err) = written {
-            tracing::warn!("saying how the panes of {project} stand: {err}");
-        }
+        live
     }
 
     /// The machine called `name` is taken away: every id seen under that name,
     /// as a machine set up anew gets another.
     pub(crate) fn forget_viewed_of(&mut self, name: &str) {
-        let ids: Vec<String> = (self.engine.machines.names.iter())
+        let ids: Vec<String> = (self.machines.names.iter())
             .filter(|(_, called)| called.as_str() == name)
             .map(|(id, _)| id.clone())
             .collect();
         for id in ids {
-            self.engine.machines.left_there_forgotten(&id);
-            self.engine.machines.names.remove(&id);
+            self.machines.left_there_forgotten(&id);
+            self.machines.names.remove(&id);
             self.forget_viewed(&id);
         }
     }
@@ -1057,9 +1165,9 @@ impl Gerdr {
     /// Machine `id` is taken away: what was kept of it goes, off the thread, and
     /// its features no longer show.
     fn forget_viewed(&mut self, id: &str) {
-        let projects: Vec<String> = self.engine.features.viewed.keys().cloned().collect();
+        let projects: Vec<String> = self.features.viewed.keys().cloned().collect();
         for project in projects {
-            self.set_viewed(id, &project, Vec::new(), BTreeMap::new(), &BTreeMap::new());
+            self.set_machine_viewed(id, &project, Vec::new(), BTreeMap::new(), &BTreeMap::new());
         }
         let root = view::root(&crate::projects::data_dir(), id);
         let spawned = std::thread::Builder::new()
@@ -1074,50 +1182,6 @@ impl Gerdr {
         if let Err(err) = spawned {
             tracing::warn!("removing what's kept of a machine: {err}");
         }
-    }
-
-    /// What the page of feature `f`, written on another machine, says of that.
-    pub(crate) fn seen_note(&self, f: &Feature) -> Option<(String, bool)> {
-        if let Some(note) = self.take_note(f) {
-            return Some(note);
-        }
-        let id = f.writer.as_deref()?;
-        let name = self.engine.machines.machine_name(id);
-        if self.engine.machines.work_of(id).is_none() {
-            return Some((
-                format!(
-                    "Written on {name}, which can't be reached: this is how it last was. Changing it here asks first"
-                ),
-                true,
-            ));
-        }
-        let key = (f.project.clone(), f.slug.clone());
-        match self.engine.features.code_here.get(&key) {
-            Some(CodeHere::Failed(why)) => {
-                return Some((
-                    format!("Written on {name}. Its code didn't come: {why}"),
-                    true,
-                ));
-            }
-            Some(CodeHere::Coming) => {
-                return Some((format!("Written on {name}. Its code is on its way"), false));
-            }
-            _ => {}
-        }
-        let stands = view::panes_of(f)
-            .into_iter()
-            .filter_map(|pane| self.engine.features.seen.get(pane))
-            .all(|seen| seen.stands(feature::now()));
-        if !stands {
-            return Some((
-                format!("Written on {name}, whose gerdr isn't open: agents there keep running"),
-                true,
-            ));
-        }
-        Some((
-            format!("Written on {name}: changing it here moves it here. Only its commits show"),
-            false,
-        ))
     }
 }
 

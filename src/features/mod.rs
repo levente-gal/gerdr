@@ -220,8 +220,14 @@ pub struct Features {
     /// machine id, as last checked (`Checked::there`): their stages'
     /// prompts name only those.
     pub(crate) skills_there: BTreeMap<String, Vec<crate::feature::skills::Found>>,
-    /// What was last said of this gerdr's own panes, and when.
-    pub(crate) live_last: Option<(feature::view::Live, u64)>,
+    /// What was last said of this gerdr's own panes of each project, and when.
+    pub(crate) live_last: BTreeMap<String, (feature::view::Live, u64)>,
+    /// The viewed features whose code the desktops want here, by project
+    /// and slug (`engine::PaneFacts::code_wanted`).
+    pub(crate) code_wanted: BTreeSet<(String, String)>,
+    /// What the flow daemon has to tell of the features of other machines,
+    /// by source of the problems list, for the desktops to list.
+    pub(crate) problems: BTreeMap<String, BTreeSet<String>>,
     /// How the code of those shown here stands, by project and slug.
     pub(crate) code_here: BTreeMap<(String, String), crate::machines::views::CodeHere>,
     /// The features of other machines already said not to show, by machine and
@@ -289,6 +295,9 @@ pub struct FeatureJobs {
     pub(crate) taking: BTreeMap<(String, String), crate::machines::lease::Taking>,
     /// What was pressed on one, while the user is asked whether to take it over.
     pub(crate) take_asked: BTreeMap<(String, String), Option<PanelOutcome>>,
+    /// What was pressed on one the flow daemon takes over now, for when it
+    /// has it (`Effect::TakeEnded`).
+    pub(crate) take_presses: BTreeMap<(String, String), Option<PanelOutcome>>,
     /// This gerdr's features another machine was told it can have, until it has.
     pub(crate) handing: BTreeMap<(String, String), crate::machines::lease::Handing>,
     /// Sandboxes running here for features another machine writes now, by
@@ -346,6 +355,29 @@ pub struct Mirror {
     /// for the problems list.
     #[serde(default)]
     pub(crate) machine_troubles: Vec<String>,
+    /// The features other machines write, by project, as the flow daemon
+    /// views them (`Features::viewed`), and the panes they name.
+    #[serde(default)]
+    pub(crate) viewed: BTreeMap<String, Vec<Feature>>,
+    /// Who writes each of those, by project and slug: a record never
+    /// carries that (`Feature::writer`).
+    #[serde(default)]
+    pub(crate) writers: Vec<((String, String), String)>,
+    #[serde(default)]
+    pub(crate) seen: BTreeMap<String, feature::view::SeenPane>,
+    #[serde(default)]
+    pub(crate) code_here: Vec<((String, String), crate::machines::views::CodeHere)>,
+    /// What the machines' ids are called.
+    #[serde(default)]
+    pub(crate) names: BTreeMap<String, String>,
+    /// The features being taken over, by project and slug: where from, and
+    /// what the take does now.
+    #[serde(default)]
+    pub(crate) taking: Vec<((String, String), String, String)>,
+    /// What the flow daemon tells of other machines' features, by source of
+    /// the problems list (`Features::problems`).
+    #[serde(default)]
+    pub(crate) problems: BTreeMap<String, Vec<String>>,
 }
 
 /// The last lines of a stage agent's pane (see `page::tail`).

@@ -81,7 +81,7 @@ pub struct LivePane {
 }
 
 /// A pane of a feature another machine writes, as last said by that machine.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SeenPane {
     /// The machine that says.
     pub writer: String,

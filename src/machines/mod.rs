@@ -1060,13 +1060,17 @@ pub struct MachineJobs {
     pub(crate) tx: Option<channel::Sender<(String, u64, LinkEvent)>>,
     /// Where links' work threads say things.
     pub(crate) work_tx: Option<channel::Sender<(String, WorkEvent)>>,
+    /// These are the flow daemon's links: they view the machines' features
+    /// (`machines::views`), which the desktops show as it mirrors them.
+    pub(crate) flow: bool,
 }
 
 impl crate::flow::engine::Engine {
     /// The settings say these machines: the flow's links to them start, or
     /// stop, as a desktop's do (`set_saved_machines`). The flow daemon's.
     pub(crate) fn set_flow_machines(&mut self, saved: BTreeMap<String, crate::config::Addresses>) {
-        if self.machines.saved == saved {
+        let first = self.machines.links.is_empty() && self.machines.saved.is_empty();
+        if self.machines.saved == saved && !first {
             return;
         }
         let old = std::mem::replace(&mut self.machines.saved, saved.clone());
@@ -1075,6 +1079,21 @@ impl crate::flow::engine::Engine {
                 && let Some(link) = self.machines.links.remove(name)
             {
                 link.stop();
+            }
+            // Taken out of the settings: what was kept of it goes.
+            if !saved.contains_key(name) {
+                self.forget_viewed_of(name);
+            }
+        }
+        // What's kept of the machines from before shows with them away too, and
+        // what left here while no gerdr ran is told once.
+        if first {
+            self.load_viewed();
+            let projects: Vec<String> = (self.projects.projects.iter())
+                .map(|p| p.id.clone())
+                .collect();
+            for project in projects {
+                self.show_left(&project);
             }
         }
         for (name, addresses) in saved {
@@ -1120,12 +1139,16 @@ impl crate::flow::engine::Engine {
                 link.last_seen = link.connected_since;
                 link.lost = false;
                 let linked = (self.start_work(&name, target, *info)).and_then(|id| {
-                    self.machines
-                        .work_of_mut(&id)
+                    (self.machines.work_of_mut(&id))
                         .map_or(Ok(()), Work::start_flow_link)
+                        .map(|()| id)
                 });
-                if let Err(err) = linked {
-                    tracing::warn!("flow: machine {name}: starting its work: {err}");
+                match linked {
+                    Ok(id) => {
+                        self.pay_lease_owed(&id);
+                        self.views_tick();
+                    }
+                    Err(err) => tracing::warn!("flow: machine {name}: starting its work: {err}"),
                 }
             }
             LinkEvent::Down {
@@ -1665,13 +1688,6 @@ impl Gerdr {
     pub fn watch_machines(&mut self, saved: BTreeMap<String, crate::config::Addresses>) {
         clear_leftovers();
         self.set_saved_machines(saved);
-        self.load_viewed();
-        let projects: Vec<String> = (self.engine.projects.projects.iter())
-            .map(|p| p.id.clone())
-            .collect();
-        for project in projects {
-            self.show_left(&project);
-        }
     }
 
     /// The settings say these machines: start what is new or changed, and
@@ -1694,7 +1710,6 @@ impl Gerdr {
                         stays.join(", ")
                     ));
                 }
-                self.forget_viewed_of(name);
             }
         }
         for (name, target) in saved {
@@ -2099,7 +2114,6 @@ impl Gerdr {
         if let Some(link) = self.engine.machines.links.remove(name) {
             link.stop();
         }
-        self.forget_viewed_of(name);
         self.engine.machines.saved.remove(name);
         self.engine.machines.report_machines();
         match crate::config::write_machine(name, None) {

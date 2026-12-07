@@ -264,6 +264,8 @@ pub struct Work {
     /// How the flow daemon's link to the flow daemon there stands, if it
     /// has one (see `flow_link`).
     pub(crate) flow: Option<crate::machines::flow_link::FlowStanding>,
+    /// What asks the flow daemon there something, while that link is up.
+    pub(crate) peer: crate::machines::flow_link::Peer,
 }
 
 impl Drop for Work {
@@ -272,12 +274,23 @@ impl Drop for Work {
     }
 }
 
+/// The problems list's source for machines whose features can't be viewed.
+pub(crate) const VIEW_PROBLEMS: &str = "machine features";
+
 /// How a link's threads say things.
 pub(crate) type WorkTx = channel::Sender<(String, WorkEvent)>;
 
 impl Work {
     /// Start the threads of a link that is up.
-    fn start(id: String, target: String, info: LinkInfo, tx: WorkTx) -> std::io::Result<Self> {
+    /// Start the threads of a link that is up; the flow daemon's (`views`)
+    /// view the machine's features too.
+    fn start(
+        id: String,
+        target: String,
+        info: LinkInfo,
+        tx: WorkTx,
+        views: bool,
+    ) -> std::io::Result<Self> {
         let (jobs, rx) = mpsc::channel();
         let stop = Arc::new(AtomicBool::new(false));
         let shared = Arc::new(Shared::default());
@@ -317,13 +330,15 @@ impl Work {
         std::thread::Builder::new()
             .name("machine work".into())
             .spawn(worker)?;
-        let views = Arc::new(Mutex::new(crate::machines::views::ViewAsk::default()));
+        let peer = crate::machines::flow_link::Peer::default();
+        let asked = Arc::new(Mutex::new(crate::machines::views::ViewAsk::default()));
         let place = crate::machines::views::ViewPlace {
             id: id.clone(),
             reach: Reach {
                 target: target.clone(),
                 control: info.control.clone(),
             },
+            peer: peer.clone(),
             there: Side {
                 home: info.site.home.clone(),
                 data: format!("{}/gerdr", info.site.data),
@@ -332,17 +347,20 @@ impl Work {
             root: feature::view::root(&crate::projects::data_dir(), &id),
         };
         let viewer = {
-            let (ask, stop, id) = (views.clone(), stop.clone(), id.clone());
+            let (ask, stop, id) = (asked.clone(), stop.clone(), id.clone());
             move || {
                 let tell = move |event| send(&view_tx, &id, event);
                 crate::machines::views::watch_views(place, ask, stop, tell)
             }
         };
-        std::thread::Builder::new()
-            .name("machine views".into())
-            .spawn(viewer)?;
+        if views {
+            std::thread::Builder::new()
+                .name("machine views".into())
+                .spawn(viewer)?;
+        }
         Ok(Self {
-            views,
+            views: asked,
+            peer,
             id,
             target,
             info,
@@ -365,6 +383,7 @@ impl Work {
         crate::machines::flow_link::spawn(
             self.target.clone(),
             self.info.clone(),
+            self.peer.clone(),
             self.stop.clone(),
             move |standing| send(&tx, &id, WorkEvent::Flow(standing)),
         )?;
@@ -980,10 +999,6 @@ impl Gerdr {
         self.engine.machines.archive_reach(machine_id)
     }
 
-    pub(crate) fn machine_saved(&self, id: &str) -> bool {
-        self.engine.machines.machine_saved(id)
-    }
-
     pub(crate) fn machine_name(&self, id: &str) -> String {
         self.engine.machines.machine_name(id)
     }
@@ -1021,7 +1036,6 @@ impl Gerdr {
         match self.engine.start_work(name, target, info) {
             Ok(id) => {
                 self.clean_left_there(&id);
-                self.pay_lease_owed(&id);
                 self.look_for_sandbox_leftovers_there(&id);
             }
             Err(err) => {
@@ -1048,6 +1062,7 @@ impl Gerdr {
             machines,
             lines_watched: self.chat_jobs.lines_watched.iter().cloned().collect(),
             watching: self.features_shown(),
+            code_wanted: self.code_wanted(),
         }
     }
 
@@ -1262,37 +1277,6 @@ impl Gerdr {
                 self.engine.machines.machine_seen(id);
                 self.engine.machines.sandboxes_looked(id, sandboxes);
             }
-            WorkEvent::Viewed(news) => {
-                let project = news.project.clone();
-                self.machine_viewed(id, *news);
-                self.forget_left_of(id, &project);
-            }
-            WorkEvent::Take(event) => self.take_event(event),
-            WorkEvent::ViewCode {
-                project,
-                slug,
-                state,
-            } => {
-                let here = state == crate::machines::views::CodeHere::Here;
-                if let crate::machines::views::CodeHere::Failed(why) = &state {
-                    tracing::warn!("the code of {project}/{slug} didn't come: {why}");
-                }
-                (self.engine.features.code_here).insert((project.clone(), slug.clone()), state);
-                if here {
-                    self.probe_feature(&project, &slug);
-                }
-            }
-            WorkEvent::ViewTrouble(why) => {
-                let name = self.engine.machines.machine_name(id);
-                tracing::warn!("machine {name}: {why}");
-                let text = crate::machines::views::view_trouble_text(&name, &why);
-                self.report_problem("machine features", text);
-            }
-            WorkEvent::ViewTroubleOver(why) => {
-                let name = self.engine.machines.machine_name(id);
-                let text = crate::machines::views::view_trouble_text(&name, &why);
-                crate::problems::forget("machine features", &text);
-            }
             // Asked of the flow daemon's own link: none comes on this one.
             other => tracing::debug!("machine {id}: {other:?} is the flow daemon's"),
         }
@@ -1368,11 +1352,10 @@ impl Gerdr {
     }
 
     /// Look after what this desktop shows of other machines: who reached
-    /// this one, the features and sandboxes there, and takes asked of it.
+    /// this one, and the sandboxes there.
     pub(crate) fn machine_work_tick(&mut self) {
         let mut ui = ui!(self);
         self.engine.machines.reach_tick(&mut ui);
-        self.publish_live();
         // Asked over another machine's link to this one: this one may have none.
         self.lease_tick();
         // Before anything that needs a link: losing the last closes what used it.
@@ -1388,7 +1371,6 @@ impl Gerdr {
         {
             return;
         }
-        self.views_tick();
         self.same_repos_tick();
     }
 
@@ -2011,8 +1993,37 @@ impl crate::flow::engine::Engine {
                     work.flow = Some(standing);
                 }
             }
-            // What this daemon asks nothing of: a desktop's.
-            other => tracing::debug!("machine {id}: {other:?} isn't the flow's"),
+            WorkEvent::Viewed(news) => {
+                let project = news.project.clone();
+                self.machine_viewed(id, *news);
+                self.forget_left_of(id, &project);
+            }
+            WorkEvent::Take(event) => self.take_event(event),
+            WorkEvent::ViewCode {
+                project,
+                slug,
+                state,
+            } => {
+                let here = state == crate::machines::views::CodeHere::Here;
+                if let crate::machines::views::CodeHere::Failed(why) = &state {
+                    tracing::warn!("the code of {project}/{slug} didn't come: {why}");
+                }
+                (self.features.code_here).insert((project.clone(), slug.clone()), state);
+                if here {
+                    self.probe_feature(&project, &slug);
+                }
+            }
+            WorkEvent::ViewTrouble(why) => {
+                let name = self.machines.machine_name(id);
+                tracing::warn!("machine {name}: {why}");
+                let text = crate::machines::views::view_trouble_text(&name, &why);
+                self.problem(VIEW_PROBLEMS, text);
+            }
+            WorkEvent::ViewTroubleOver(why) => {
+                let name = self.machines.machine_name(id);
+                let text = crate::machines::views::view_trouble_text(&name, &why);
+                self.problem_over(VIEW_PROBLEMS, &text);
+            }
         }
     }
 
@@ -2094,7 +2105,7 @@ impl crate::flow::engine::Engine {
         if let Err(err) = feature::view::write_place(&root, &place) {
             tracing::warn!("machine {name}: noting where things are there: {err}");
         }
-        let work = Work::start(id.clone(), target, info, tx)?;
+        let work = Work::start(id.clone(), target, info, tx, self.machines.jobs.flow)?;
         if let Some(link) = self.machines.links.get_mut(name) {
             link.work = Some(work);
         }
@@ -2276,6 +2287,7 @@ mod tests {
         Work {
             tx,
             flow: None,
+            peer: Default::default(),
             views: Arc::default(),
             load: None,
             id: "m".into(),

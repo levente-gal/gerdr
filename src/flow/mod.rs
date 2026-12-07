@@ -34,7 +34,7 @@ use crate::machines::work::WorkEvent;
 
 /// What a desktop and the daemon must both speak; a daemon of another is
 /// told to quit.
-pub const PROTOCOL: u32 = 1;
+pub const PROTOCOL: u32 = 2;
 
 /// The command line option that runs the daemon.
 pub const COMMAND: &str = "--flow";
@@ -90,6 +90,20 @@ pub enum Request {
     /// and this desktop does what the flow asks of it there. Not answered.
     Facts {
         facts: Box<engine::PaneFacts>,
+    },
+    /// Asked by the flow daemon of another machine: how the panes of
+    /// `project`'s features written here stand, unless that is still what
+    /// it was at `known` (a `Reply::View`'s `stamp`).
+    View {
+        project: String,
+        known: u64,
+    },
+    /// Asked by the flow daemon of another machine of feature `slug` of
+    /// `project`, written here or taken from here (`lease::LeaseAsk`).
+    Lease {
+        project: String,
+        slug: String,
+        ask: crate::feature::lease::LeaseAsk,
     },
     Quit,
 }
@@ -238,6 +252,15 @@ pub enum Act {
     StopOnMachine {
         stage: Stage,
     },
+    /// Move the feature, written on another machine, here (`forced`: all the
+    /// same): answers a `lease::TakeAnswer`.
+    Take {
+        forced: bool,
+    },
+    /// Stop moving it here.
+    StopTake,
+    /// Hand it back to the machine it was taken over from.
+    HandBack,
     ReadAndTick {
         stage: Stage,
     },
@@ -448,6 +471,22 @@ pub enum Reply {
     Mirror {
         mirror: Box<crate::features::Mirror>,
     },
+    /// Feature `slug` of `project` is no longer written here: it moved to
+    /// another machine, or its record went aside.
+    Gone {
+        project: String,
+        slug: String,
+    },
+    /// How the panes of the project asked for stand, and its features
+    /// changed since: as `stamp` says. `None`: still as known.
+    View {
+        stamp: u64,
+        live: Option<Box<crate::feature::view::Live>>,
+    },
+    /// What was asked (`Request::Lease`) was done, or why not.
+    Leased {
+        refused: Option<String>,
+    },
     /// What a probe of a feature read, to the desktops showing its project.
     Probed {
         project: String,
@@ -494,6 +533,25 @@ pub fn log_path() -> Option<PathBuf> {
 /// `problems::report_at`'s place prefix.
 pub fn files_under(root: Option<&Path>, project: &str) -> String {
     format!("{}/", store::project_dir(root, project).display())
+}
+
+/// The last time anything under `dir` changed, `depth` folders down: in
+/// seconds and nanoseconds, nothing when there is nothing.
+fn files_changed(dir: &Path, depth: u32) -> Option<(u64, u32)> {
+    let mut last = None;
+    for entry in std::fs::read_dir(dir).ok()?.filter_map(Result::ok) {
+        let Ok(meta) = entry.metadata() else {
+            continue;
+        };
+        let at = (meta.modified().ok())
+            .and_then(|at| at.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|d| (d.as_secs(), d.subsec_nanos()));
+        last = last.max(at);
+        if meta.is_dir() && depth > 0 {
+            last = last.max(files_changed(&entry.path(), depth - 1));
+        }
+    }
+    last
 }
 
 /// A connection hearing changes.
@@ -557,6 +615,10 @@ impl State {
     /// Read project `project` from disk again: a record the same as held
     /// keeps its version, a changed one gets a new one and is sent on.
     pub fn load(&mut self, project: &str) -> Result<Vec<Held>, String> {
+        // What was handed over and never taken goes back first.
+        if self.root.is_none() && !self.held.contains_key(project) {
+            crate::machines::lease::restore_left_records(project);
+        }
         let features = store::load_all(self.root.as_deref(), project)?;
         let mut old = self.held.remove(project).unwrap_or_default();
         let mut now = BTreeMap::new();
@@ -620,6 +682,23 @@ impl State {
         let version = held.version;
         (self.held.entry(project).or_default()).insert(held.feature.slug.clone(), (held, bytes));
         Reply::Accepted { version }
+    }
+
+    /// Feature `slug` of `project` is no longer written here: its record
+    /// went from its folder. Held no more, and gone from the desktops.
+    pub fn forget(&mut self, project: &str, slug: &str) {
+        if (self.held.get_mut(project))
+            .and_then(|p| p.remove(slug))
+            .is_none()
+        {
+            return;
+        }
+        self.n += 1;
+        let gone = || Reply::Gone {
+            project: project.to_owned(),
+            slug: slug.to_owned(),
+        };
+        self.tell(project, gone);
     }
 
     /// Send `held` to everyone showing its project; one that can't take it
@@ -689,6 +768,14 @@ impl State {
                     .inspect_err(|err| tracing::info!("flow: subscriber {} gone: {err}", s.id))
                     .is_ok()
         });
+    }
+
+    /// Have every desktop do `effect`.
+    fn say_all(&mut self, effect: engine::Effect) {
+        let ids: Vec<u64> = self.subscribers.iter().map(|s| s.id).collect();
+        for id in ids {
+            self.say(id, effect.clone());
+        }
     }
 
     /// Send the desktops what the flow has under way, if it changed or
@@ -795,6 +882,7 @@ fn serve(path: &Path) -> std::io::Result<()> {
     let (work, work_events) = smithay::reexports::calloop::channel::channel();
     engine.machines.jobs.tx = Some(links);
     engine.machines.jobs.work_tx = Some(work);
+    engine.machines.jobs.flow = true;
     take_settings(&mut engine);
     let kept = display_path().and_then(|p| std::fs::read(p).ok());
     if let Some(display) = kept.and_then(|b| serde_json::from_slice(&b).ok()) {
@@ -810,6 +898,7 @@ fn serve(path: &Path) -> std::io::Result<()> {
         listed: None,
         notifier: None,
         pusher: None,
+        kept_read: BTreeSet::new(),
     }));
     let polled = state.clone();
     std::thread::Builder::new()
@@ -855,6 +944,8 @@ struct Daemon {
     /// The notifications it sends itself while no desktop is there.
     notifier: Option<crate::sys::notify::Notifier>,
     pusher: Option<crate::phone::web_push::Pusher>,
+    /// The projects whose kept sandboxes were read (`lease::KEPT`).
+    kept_read: BTreeSet<String>,
 }
 
 /// How often the daemon reads the project list again for projects it
@@ -896,6 +987,20 @@ impl Daemon {
             })
             .collect();
         self.synced = Some(self.state.n);
+        // The sandboxes running here for features written elsewhere now.
+        let new: Vec<String> = (self.state.held.keys())
+            .filter(|p| !self.kept_read.contains(*p))
+            .cloned()
+            .collect();
+        for project in new {
+            if self.state.root.is_none() {
+                for kept in crate::machines::lease::load_kept(&project) {
+                    let key = (kept.project.clone(), kept.slug.clone());
+                    self.engine.jobs.kept.insert(key, kept);
+                }
+            }
+            self.kept_read.insert(project);
+        }
     }
 
     /// What is known of project `project`'s panes: what the desktop
@@ -961,6 +1066,14 @@ impl Daemon {
             .flat_map(|f| f.watching.iter().cloned())
             .collect();
         self.engine.watch_tick(&shown);
+        // Other machines' features, and what moving them leaves to do here.
+        self.engine.features.code_wanted = (self.state.subscribers.iter())
+            .filter_map(|s| s.facts.as_ref())
+            .flat_map(|f| f.code_wanted.iter().cloned())
+            .collect();
+        self.engine.views_tick();
+        self.engine.lease_tick();
+        self.said_anywhere();
         self.mirror();
     }
 
@@ -1017,17 +1130,71 @@ impl Daemon {
         .send(note);
     }
 
+    /// How the panes of `project`'s features stand here, and whether its
+    /// features changed, for the flow daemon of another machine: nothing
+    /// but the stamp when that one knows it (`known`).
+    fn view(&mut self, project: &str, known: u64) -> Reply {
+        use std::hash::{Hash, Hasher};
+        if !self.state.held.contains_key(project)
+            && let Err(why) = self.state.load(project)
+        {
+            return Reply::Error { why };
+        }
+        self.sync();
+        self.engine.facts = self.facts(project).unwrap_or_default();
+        let live = self.engine.live_of(project);
+        let mut hasher = std::hash::DefaultHasher::new();
+        serde_json::to_string(&live)
+            .unwrap_or_default()
+            .hash(&mut hasher);
+        for (slug, (held, _)) in self.state.held.get(project).into_iter().flatten() {
+            (slug, held.version.boot, held.version.n).hash(&mut hasher);
+        }
+        // Their docs change with no record changing.
+        files_changed(&store::project_dir(self.state.root.as_deref(), project), 3)
+            .hash(&mut hasher);
+        let stamp = hasher.finish();
+        Reply::View {
+            stamp,
+            live: (stamp != known).then(|| Box::new(live)),
+        }
+    }
+
+    /// What the flow daemon of another machine asks of feature `slug` of
+    /// `project`: done, or why not.
+    fn lease(&mut self, project: &str, slug: &str, ask: crate::feature::lease::LeaseAsk) -> Reply {
+        if !self.state.held.contains_key(project)
+            && let Err(why) = self.state.load(project)
+        {
+            return Reply::Error { why };
+        }
+        self.sync();
+        self.engine.facts = self.facts(project).unwrap_or_default();
+        let refused = self.engine.answer_lease(project, slug, ask);
+        self.said(project);
+        self.mirror();
+        Reply::Leased { refused }
+    }
+
     /// Do `act` to feature `slug` of `project`, for the desktop that asked:
     /// what the flow says, but a save, goes back to it.
     fn command(&mut self, project: &str, slug: &str, act: Act) -> Reply {
         let new = matches!(act, Act::Create { .. } | Act::CreateReview { .. });
-        if let Err(reply) = engine::Engine::commanded(&mut self.state, project, slug, new) {
+        // One written on another machine isn't held here: it is viewed.
+        let viewed = matches!(act, Act::Take { .. } | Act::StopTake);
+        if !viewed
+            && let Err(reply) = engine::Engine::commanded(&mut self.state, project, slug, new)
+        {
             return reply;
         }
         self.sync();
         self.engine.facts = self.facts(project).unwrap_or_default();
         let value = self.engine.act(project, slug, act);
         let (said, changed) = self.saved();
+        let (every, said): (Vec<_>, Vec<_>) = said.into_iter().partition(|e| e.to_every_desktop());
+        for effect in every {
+            self.state.say_all(effect);
+        }
         self.mirror();
         Reply::Done {
             pane: None,
@@ -1042,6 +1209,11 @@ impl Daemon {
     fn saved(&mut self) -> (Vec<engine::Effect>, Vec<Held>) {
         let (mut rest, mut changed) = (Vec::new(), Vec::<Held>::new());
         for effect in std::mem::take(&mut self.engine.out) {
+            if let engine::Effect::Gone { project, slug } = &effect {
+                self.state.forget(project, slug);
+                changed.retain(|h| (&h.feature.project, &h.feature.slug) != (project, slug));
+                continue;
+            }
             let engine::Effect::Save { project, slug } = effect else {
                 rest.push(effect);
                 continue;
@@ -1072,6 +1244,10 @@ impl Daemon {
     /// any desktop; with none, a notification is the daemon's to send.
     fn said_anywhere(&mut self) {
         for effect in self.saved().0 {
+            if effect.to_every_desktop() {
+                self.state.say_all(effect);
+                continue;
+            }
             match (self.state.any_desktop(), &effect) {
                 (Some(id), _) => self.state.say(id, effect),
                 (
@@ -1095,6 +1271,10 @@ impl Daemon {
     /// rest by the desktop running its flow.
     fn said(&mut self, project: &str) {
         for effect in self.saved().0 {
+            if effect.to_every_desktop() {
+                self.state.say_all(effect);
+                continue;
+            }
             match (self.state.runner(project), &effect) {
                 (Some((id, _)), _) => self.state.say(id, effect),
                 // Any desktop tells the user; with none, the daemon does.
@@ -1153,7 +1333,10 @@ fn jobs_done(
         };
         match daemon.engine.daemon_done(done) {
             Ok(project) => {
-                daemon.said(&project);
+                match project.is_empty() {
+                    true => daemon.said_anywhere(),
+                    false => daemon.said(&project),
+                }
                 daemon.mirror();
                 // What it read, kept with what it didn't read this time.
                 if let Some((project, slug)) = probed
@@ -1277,6 +1460,8 @@ fn connection(id: u64, stream: UnixStream, state: &Mutex<Daemon>, path: &Path) {
                     Request::Subscribe { projects } => daemon.state.subscribe(id, &out, projects),
                     Request::Put { feature, base } => daemon.state.put(*feature, base),
                     Request::Command { project, slug, act } => daemon.command(&project, &slug, act),
+                    Request::View { project, known } => daemon.view(&project, known),
+                    Request::Lease { project, slug, ask } => daemon.lease(&project, &slug, ask),
                     Request::Facts { facts } => {
                         if let Some(s) = daemon.state.subscribers.iter_mut().find(|s| s.id == id) {
                             s.facts = Some(*facts);
@@ -1326,6 +1511,21 @@ mod tests {
     }
 
     #[test]
+    fn a_doc_written_with_no_record_changing_changes_the_view() {
+        let t = std::env::temp_dir().join(format!("gerdr-files-changed-{}", std::process::id()));
+        let docs = t.join("a/drafts");
+        std::fs::create_dir_all(&docs).unwrap();
+        std::fs::write(t.join("a/plan.md"), "one").unwrap();
+        let before = files_changed(&t, 3);
+        assert!(before.is_some());
+        std::thread::sleep(Duration::from_millis(20));
+        std::fs::write(docs.join("plan.md"), "two").unwrap();
+        assert!(files_changed(&t, 3) > before);
+        assert_eq!(files_changed(&t.join("none"), 3), None);
+        std::fs::remove_dir_all(&t).unwrap();
+    }
+
+    #[test]
     fn what_the_flow_asks_goes_to_the_first_desktop_showing_the_project() {
         let mut state = State::new(Some(root()), 1);
         let (a, a_read) = UnixStream::pair().unwrap();
@@ -1366,6 +1566,7 @@ mod tests {
             listed: None,
             notifier: None,
             pusher: None,
+            kept_read: BTreeSet::new(),
         };
         let (a, a_read) = UnixStream::pair().unwrap();
         daemon.state.subscribe(1, &a, vec!["p".into()]);
@@ -1415,6 +1616,7 @@ mod tests {
             listed: None,
             notifier: None,
             pusher: None,
+            kept_read: BTreeSet::new(),
         };
         let mut f = feature("p", "a");
         f.fresh_fixes = false;
@@ -1496,6 +1698,7 @@ mod tests {
             listed: None,
             notifier: None,
             pusher: None,
+            kept_read: BTreeSet::new(),
         };
         let Reply::Accepted { version } = daemon.state.put(feature("p", "a"), None) else {
             panic!("new feature refused");
@@ -1584,6 +1787,7 @@ mod tests {
             listed: None,
             notifier: None,
             pusher: None,
+            kept_read: BTreeSet::new(),
         };
         daemon
             .engine
