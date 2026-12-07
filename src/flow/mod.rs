@@ -231,6 +231,59 @@ pub enum Act {
     RefreshGraphs {
         only_missing: bool,
     },
+    /// Reopen done `stage`, the next stage's agent stopped.
+    Reopen {
+        stage: Stage,
+    },
+    /// Start current `stage` over: answers whether it was.
+    StartOver {
+        stage: Stage,
+    },
+    /// Run `stage` with agent `name` from its next start on; none: the one
+    /// it gets anyway.
+    PickAgent {
+        stage: Stage,
+        name: Option<String>,
+    },
+    /// Start `stage`'s `agent` on `value` of `kind`; none: its own default.
+    StagePick {
+        stage: Stage,
+        agent: String,
+        kind: crate::features::stages::agents::PickKind,
+        value: Option<String>,
+    },
+    /// Tick files viewed, or untick them, in Code review: `one`, a single
+    /// file toggled; else as a folder's checkbox sets them all. Answers how
+    /// many were left out for changes not committed; none when refused.
+    Viewed {
+        files: Vec<crate::feature::viewed::ManyFile>,
+        one: bool,
+    },
+    /// Code review's comments went to a fix round: its fixes show as made.
+    CommentFixRound,
+    /// Delete screenshot `name` of criterion `id`: answers whether it was
+    /// on it.
+    DeleteShot {
+        id: String,
+        name: String,
+    },
+    /// Keep comments `sent` with `stage`'s draft just sent back.
+    SentBackComments {
+        stage: Stage,
+        sent: Vec<crate::feature::fix_round::Asked>,
+    },
+    /// A change the user makes to the feature's manual test.
+    Manual {
+        change: crate::features::stages::manual_test::ManualChange,
+    },
+    /// A change the user makes to the feature's plan review suggestions.
+    PlanReview {
+        change: crate::features::stages::plan_review::PlanChange,
+    },
+    /// A change the user makes to the feature's AI review.
+    Review {
+        change: crate::features::stages::review::ReviewChange,
+    },
     /// Read the feature's code and files again (`probe_feature`); `prs`
     /// and `fetch` ask GitHub and origin now, not when next due.
     Probe {

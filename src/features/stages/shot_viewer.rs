@@ -222,14 +222,42 @@ impl Gerdr {
         if self.feature_writer(project, slug).is_some() {
             return self.take_feature(project, slug, None);
         }
+        let (id_, name_) = (id.to_owned(), name.to_owned());
+        let act = crate::flow::Act::DeleteShot {
+            id: id_,
+            name: name_,
+        };
+        if !self.flow_act::<bool>(project, slug, act) {
+            return;
+        }
+        let path = shot_path(project, slug, name);
+        if (self.ui.overlays.shot_viewer.as_mut()).is_some_and(|v| v.dropped(&path)) {
+            self.close_shot_viewer();
+        }
+    }
+}
+
+/// Its glue to the popup router (see `crate::overlay::Popup`).
+pub(crate) struct ShotViewerPopup;
+
+/// Where screenshot `name` of feature `slug` is kept.
+fn shot_path(project: &str, slug: &str, name: &str) -> std::path::PathBuf {
+    let dir = crate::feature::store::dir(None, project, slug);
+    dir.join(crate::feature::manual::SHOTS_DIR).join(name)
+}
+
+impl crate::flow::engine::Engine {
+    /// Delete screenshot `name` of criterion `id` of feature `slug`: off its
+    /// failure, then its file. Whether it was on it; why not is said.
+    pub(crate) fn delete_shot(&mut self, project: &str, slug: &str, id: &str, name: &str) -> bool {
         let dropped = (self.feature_mut(project, slug))
             .is_some_and(|f| crate::feature::manual::drop_shot(&mut f.manual, id, name));
         if !dropped {
-            return self.show_warning(format!("{id} no longer has {name}"));
+            self.show_warning(format!("{id} no longer has {name}"));
+            return false;
         }
         self.save_feature(project, slug);
-        let dir = crate::feature::store::dir(None, project, slug);
-        let path = dir.join(crate::feature::manual::SHOTS_DIR).join(name);
+        let path = shot_path(project, slug, name);
         match std::fs::remove_file(&path) {
             // A file already gone is as good as deleted.
             Err(err) if err.kind() != std::io::ErrorKind::NotFound => {
@@ -240,14 +268,9 @@ impl Gerdr {
             }
             _ => self.show_success(format!("Screenshot {name} deleted")),
         }
-        if (self.ui.overlays.shot_viewer.as_mut()).is_some_and(|v| v.dropped(&path)) {
-            self.close_shot_viewer();
-        }
+        true
     }
 }
-
-/// Its glue to the popup router (see `crate::overlay::Popup`).
-pub(crate) struct ShotViewerPopup;
 
 impl crate::overlay::Popup for ShotViewerPopup {
     fn facts(&self) -> crate::overlay::Facts {

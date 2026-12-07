@@ -183,7 +183,7 @@ impl Finding {
 }
 
 /// What the user decides of a finding.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Decision {
     Fix,
     /// Dismissed, with the reason (not empty).

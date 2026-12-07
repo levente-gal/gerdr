@@ -176,53 +176,13 @@ impl Gerdr {
     /// Reopen done `stage` of feature `slug`, the next stage's agent
     /// stopped: it starts afresh once it is reached again.
     pub(crate) fn reopen_stage_now(&mut self, project: &str, slug: &str, stage: Stage) {
-        if let Some(why) = self.engine.stage_lock_warning(project, slug, stage) {
-            return self.show_warning(why);
-        }
-        let next = stage.next();
-        if let Some(pane) = next.and_then(|next| self.live_stage_pane(project, slug, next)) {
-            self.close_herdr_pane(&pane);
-        }
-        let now = feature::now();
-        let Some(feature) = self.feature_mut(project, slug) else {
-            return;
-        };
-        if !feature.untick(stage, now) {
-            return self.show_warning(format!("{} isn't done", stage.label()));
-        }
-        if let Some(next) = next {
-            feature.forget_run(next);
-            let key = (project.to_owned(), slug.to_owned(), next);
-            self.engine.jobs.agents.remove(&key);
-        }
-        artifacts::forget_approved(&store::dir(None, project, slug), stage);
-        self.save_feature(project, slug);
-        // Nothing was lost, so it didn't ask: Undo marks it done again.
-        let undo = crate::ui::menu::MenuAction::Redone {
-            project: project.to_owned(),
-            slug: slug.to_owned(),
-            stage,
-        };
-        let text = format!("{} reopened", stage.label());
-        self.toast_with(text, Level::Success, Some(("Undo".to_owned(), undo)));
-        self.probe_feature(project, slug);
-        self.feature_cursor_to_current_of(project, slug);
+        self.flow_act::<()>(project, slug, crate::flow::Act::Reopen { stage });
     }
 
     /// Why current `stage` of feature `slug` can't start over now.
     fn start_over_refused(&self, project: &str, slug: &str, stage: Stage) -> Option<String> {
-        let Some(feature) = self.feature(project, slug) else {
-            return Some("That feature is gone".into());
-        };
-        if feature.status != Status::Open {
-            return Some("The feature is closed".into());
-        }
-        if feature.current() != Some(stage) {
-            return Some(format!("{} isn't the current stage", stage.label()));
-        }
-        // What runs would write its result into the stage started over.
-        self.feature_busy(project, slug)
-            .then(|| format!("{} has work running: wait for it", feature.title))
+        let busy = || self.feature_busy(project, slug);
+        start_over_refused(self.feature(project, slug), stage, busy)
     }
 
     /// Ask before starting current `stage` of feature `slug` over.
@@ -249,42 +209,10 @@ impl Gerdr {
     /// it recorded forgotten; what shows its file gone. The stage before it
     /// can be reopened again.
     pub(crate) fn start_over_now(&mut self, project: &str, slug: &str, stage: Stage) {
-        // What runs of the stage goes with it, its terminals staying.
-        if stage == Stage::Verify {
-            self.flow_act::<bool>(project, slug, crate::flow::Act::HaltChecks { index: None });
-        }
-        if let Some(why) = self.start_over_refused(project, slug, stage) {
-            return self.show_warning(why);
-        }
-        let dir = store::dir(None, project, slug);
-        let moved = match artifacts::archive_stage(&dir, stage) {
-            Ok(moved) => moved,
-            Err(why) => {
-                tracing::warn!("archiving {project}/{slug}'s {stage:?}: {why}");
-                return self.toast(
-                    format!("Couldn't start {} over: {why}", stage.label()),
-                    Level::Error,
-                );
-            }
-        };
-        if let Some(pane) = self.live_stage_pane(project, slug, stage) {
-            self.close_herdr_pane(&pane);
-        }
-        if stage == Stage::PlanReview {
-            self.flow_act::<()>(project, slug, crate::flow::Act::CloseParkedReviewer);
-        }
-        let now = feature::now();
-        let Some(feature) = self.feature_mut(project, slug) else {
-            return;
-        };
-        feature.start_over(stage, now);
-        let (project_id, slug_id) = (project.to_owned(), slug.to_owned());
-        self.engine
-            .jobs
-            .agents
-            .remove(&(project_id.clone(), slug_id.clone(), stage));
-        if stage == Stage::CodeReview {
-            self.code_reviews.remove(&(project_id, slug_id));
+        let done = self.flow_act::<bool>(project, slug, crate::flow::Act::StartOver { stage });
+        if done && stage == Stage::CodeReview {
+            self.code_reviews
+                .remove(&(project.to_owned(), slug.to_owned()));
             let open = self
                 .feature_of()
                 .is_some_and(|fe| fe.project == project && fe.slug == slug);
@@ -292,19 +220,6 @@ impl Gerdr {
                 self.close_feature_diff(false);
             }
         }
-        self.forget_doc_tabs(project, slug, stage);
-        self.save_feature(project, slug);
-        // The files' names are gerdr's own: what the user needs is that the
-        // earlier work is kept.
-        self.show_success(match moved.is_empty() {
-            false => format!(
-                "{} started over: what it made before is kept in the feature's archive",
-                stage.label()
-            ),
-            true => format!("{} started over", stage.label()),
-        });
-        self.probe_feature(project, slug);
-        self.feature_cursor_to_current_of(project, slug);
     }
 
     /// `stage`'s file of feature `slug` went to the archive folder: its
@@ -332,6 +247,129 @@ impl Gerdr {
         for idx in here.into_iter().rev() {
             self.close_tab_now(idx);
         }
+    }
+}
+
+/// Why current `stage` of `feature` can't start over now; `busy`: whether
+/// work runs for it.
+fn start_over_refused(
+    feature: Option<&Feature>,
+    stage: Stage,
+    busy: impl FnOnce() -> bool,
+) -> Option<String> {
+    let Some(feature) = feature else {
+        return Some("That feature is gone".into());
+    };
+    if feature.status != Status::Open {
+        return Some("The feature is closed".into());
+    }
+    if feature.current() != Some(stage) {
+        return Some(format!("{} isn't the current stage", stage.label()));
+    }
+    // What runs would write its result into the stage started over.
+    busy().then(|| format!("{} has work running: wait for it", feature.title))
+}
+
+impl crate::flow::engine::Engine {
+    /// Reopen done `stage` of feature `slug`, the next stage's agent
+    /// stopped: it starts afresh once it is reached again.
+    pub(crate) fn reopen_stage_now(&mut self, project: &str, slug: &str, stage: Stage) {
+        if let Some(why) = self.stage_lock_warning(project, slug, stage) {
+            return self.show_warning(why);
+        }
+        let next = stage.next();
+        if let Some(pane) = next.and_then(|next| self.live_stage_pane(project, slug, next)) {
+            self.close_herdr_pane(&pane);
+        }
+        let now = feature::now();
+        let Some(feature) = self.feature_mut(project, slug) else {
+            return;
+        };
+        if !feature.untick(stage, now) {
+            return self.show_warning(format!("{} isn't done", stage.label()));
+        }
+        if let Some(next) = next {
+            feature.forget_run(next);
+            let key = (project.to_owned(), slug.to_owned(), next);
+            self.jobs.agents.remove(&key);
+        }
+        artifacts::forget_approved(&store::dir(None, project, slug), stage);
+        self.save_feature(project, slug);
+        // Nothing was lost, so it didn't ask: Undo marks it done again.
+        let undo = crate::ui::menu::MenuAction::Redone {
+            project: project.to_owned(),
+            slug: slug.to_owned(),
+            stage,
+        };
+        let text = format!("{} reopened", stage.label());
+        self.toast_with(text, Level::Success, Some(("Undo".to_owned(), undo)));
+        self.probe_feature(project, slug);
+        self.feature_cursor_to_current_of(project, slug);
+    }
+
+    /// Start current `stage` of feature `slug` over: what it wrote moved
+    /// to the archive folder, first as it can fail; its agent stopped; what
+    /// it recorded forgotten; what shows its file gone. The stage before it
+    /// can be reopened again.
+    pub(crate) fn start_over_now(&mut self, project: &str, slug: &str, stage: Stage) -> bool {
+        // What runs of the stage goes with it, its terminals staying.
+        if stage == Stage::Verify {
+            self.halt_checks(project, slug, None);
+        }
+        if let Some(why) = self.start_over_refused(project, slug, stage) {
+            self.show_warning(why);
+            return false;
+        }
+        let dir = store::dir(None, project, slug);
+        let moved = match artifacts::archive_stage(&dir, stage) {
+            Ok(moved) => moved,
+            Err(why) => {
+                tracing::warn!("archiving {project}/{slug}'s {stage:?}: {why}");
+                let text = format!("Couldn't start {} over: {why}", stage.label());
+                self.show_error(text);
+                return false;
+            }
+        };
+        if let Some(pane) = self.live_stage_pane(project, slug, stage) {
+            self.close_herdr_pane(&pane);
+        }
+        if stage == Stage::PlanReview {
+            self.close_parked_reviewer(project, slug);
+        }
+        let now = feature::now();
+        let Some(feature) = self.feature_mut(project, slug) else {
+            return false;
+        };
+        feature.start_over(stage, now);
+        let key = (project.to_owned(), slug.to_owned(), stage);
+        self.jobs.agents.remove(&key);
+        self.forget_doc_tabs(project, slug, stage);
+        self.save_feature(project, slug);
+        // The files' names are gerdr's own: what the user needs is that the
+        // earlier work is kept.
+        self.show_success(match moved.is_empty() {
+            false => format!(
+                "{} started over: what it made before is kept in the feature's archive",
+                stage.label()
+            ),
+            true => format!("{} started over", stage.label()),
+        });
+        self.probe_feature(project, slug);
+        self.feature_cursor_to_current_of(project, slug);
+        true
+    }
+
+    /// `stage`'s agent pane of feature `slug`, if it is still there.
+    fn live_stage_pane(&self, project: &str, slug: &str, stage: Stage) -> Option<String> {
+        let run = self.feature(project, slug)?.runs.get(&stage)?;
+        let pane = run.pane.clone()?;
+        self.pane_there(&pane).then_some(pane)
+    }
+
+    /// Why current `stage` of feature `slug` can't start over now.
+    fn start_over_refused(&self, project: &str, slug: &str, stage: Stage) -> Option<String> {
+        let busy = || self.feature_busy(project, slug);
+        start_over_refused(self.feature(project, slug), stage, busy)
     }
 }
 

@@ -1153,6 +1153,22 @@ impl Engine {
             Act::ReadAndTick { stage } => self.read_and_tick(p, s, stage),
             Act::Tick { patch, by } => self.tick_feature(p, s, patch.as_deref(), &by),
             Act::RefreshGraphs { only_missing } => self.refresh_feature_graphs(p, s, only_missing),
+            Act::PlanReview { change } => return self.change_plan_review(p, s, change),
+            Act::Review { change } => return self.change_review(p, s, change),
+            Act::Reopen { stage } => self.reopen_stage_now(p, s, stage),
+            Act::StartOver { stage } => return json!(self.start_over_now(p, s, stage)),
+            Act::PickAgent { stage, name } => self.pick_stage_agent(p, s, stage, name),
+            Act::StagePick {
+                stage,
+                agent,
+                kind,
+                value,
+            } => self.set_stage_pick(p, s, stage, &agent, kind, value),
+            Act::Viewed { files, one } => return json!(self.set_viewed(p, s, &files, one)),
+            Act::CommentFixRound => self.comment_fix_round(p, s),
+            Act::DeleteShot { id, name } => return json!(self.delete_shot(p, s, &id, &name)),
+            Act::SentBackComments { stage, sent } => self.sent_back_comments(p, s, stage, sent),
+            Act::Manual { change } => return self.change_manual(p, s, change),
             Act::Probe { prs, fetch } => {
                 (self.features).due_now(&(p.to_owned(), s.to_owned()), prs, fetch);
                 self.probe_feature(p, s);

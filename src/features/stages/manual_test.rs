@@ -454,6 +454,59 @@ impl crate::features::FeatureTab {
     }
 }
 
+/// A change the user makes to a feature's manual test, on its page or its
+/// criteria strip: the flow makes it (`Engine::change_manual`).
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ManualChange {
+    /// Fail criterion `id` saying `note`, or with none toggle it passed,
+    /// tried on `patch`.
+    Mark {
+        id: String,
+        patch: String,
+        note: Option<String>,
+    },
+    Clear {
+        id: String,
+    },
+    /// Keep screenshots `shots` with failed criterion `id`: answers whether
+    /// it is failed to keep them.
+    AddShots {
+        id: String,
+        shots: Vec<String>,
+    },
+    /// Keep where on the page comment `id` is, and `shot` as its
+    /// screenshot.
+    Place {
+        id: String,
+        place: manual::Place,
+        shot: Option<String>,
+    },
+    /// The failures and comments `asked` went to Build.
+    Sent {
+        asked: Vec<crate::feature::fix_round::Asked>,
+    },
+    /// Answers the new comment's id.
+    AddComment {
+        text: String,
+        patch: String,
+    },
+    /// Answers what it said before, none when it is unchanged.
+    EditComment {
+        id: String,
+        text: String,
+        patch: String,
+    },
+    /// Answers what was taken out, to put back.
+    DeleteComment {
+        id: String,
+    },
+    /// Answers whether it went back.
+    RestoreComment {
+        removed: Box<manual::Removed>,
+    },
+}
+
 impl Gerdr {
     /// See `Features::criteria`.
     pub(crate) fn criteria(&self, project: &str, slug: &str) -> &[Criterion] {
@@ -851,35 +904,19 @@ impl Gerdr {
                     }
                     return self.show_warning(reading_text);
                 };
-                let Some(f) = self.feature_mut(&project, &slug) else {
-                    return;
-                };
-                let passed =
-                    manual::check(f.manual.as_ref(), c).is_some_and(|k| k.state == Verdict::Pass);
+                let passed = (self.feature(&project, &slug))
+                    .and_then(|f| manual::check(f.manual.as_ref(), c))
+                    .is_some_and(|k| k.state == Verdict::Pass);
                 let text = c.text.clone();
                 // Marked, it was read; passed, it folds: what is left to try
                 // is what stays open.
                 let passes = !passed && matches!(outcome, Outcome::Toggle(_));
-                match outcome {
-                    Outcome::Fail(_, note) => {
-                        manual::set(
-                            &mut f.manual,
-                            c,
-                            &patch,
-                            Verdict::Fail,
-                            &note,
-                            feature::now(),
-                        );
-                    }
-                    // A comment done is open again, not untried.
-                    _ if passed && c.comment => {
-                        let now = feature::now();
-                        manual::set(&mut f.manual, c, &patch, Verdict::Fail, "", now);
-                    }
-                    _ if passed => _ = manual::clear(&mut f.manual, &c.id),
-                    _ => manual::set(&mut f.manual, c, &patch, Verdict::Pass, "", feature::now()),
-                }
-                self.save_feature(&project, &slug);
+                let note = match outcome {
+                    Outcome::Fail(_, note) => Some(note),
+                    _ => None,
+                };
+                let id = c.id.clone();
+                self.manual_change::<()>(&project, &slug, ManualChange::Mark { id, patch, note });
                 self.change_folds(&project, &slug, |folds, _| {
                     let folded = passes && folds.open.remove(&text);
                     folds.see(&text) || folded
@@ -889,12 +926,8 @@ impl Gerdr {
                 let Some(c) = criteria.get(i) else {
                     return;
                 };
-                let Some(f) = self.feature_mut(&project, &slug) else {
-                    return;
-                };
-                if manual::clear(&mut f.manual, &c.id) {
-                    self.save_feature(&project, &slug);
-                }
+                let id = c.id.clone();
+                self.manual_change::<()>(&project, &slug, ManualChange::Clear { id });
             }
             Outcome::MarkPassed => {
                 let Some(feature) = self.feature(&project, &slug) else {
@@ -1036,14 +1069,8 @@ impl Gerdr {
         if !started {
             return;
         }
-        if let Some(f) = self.feature_mut(project, slug) {
-            let checks = manual::mark_sent(&mut f.manual, &criteria);
-            let back = crate::feature::fix_round::GiveBack::Manual { checks };
-            self.flow_act::<()>(project, slug, crate::flow::Act::FixRoundGivesBack { back });
-            self.flow_act::<()>(project, slug, crate::flow::Act::FixRoundAsked { asked });
-        }
+        self.manual_change::<()>(project, slug, ManualChange::Sent { asked });
         tracing::info!("sent {n} {what} of {project}/{slug} to Build");
-        self.save_feature(project, slug);
         if !unplanned || self.flow_act::<bool>(project, slug, crate::flow::Act::MakeUnplannedFixes)
         {
             self.show_build_agent(project, slug);
@@ -1100,8 +1127,9 @@ impl Gerdr {
             return None;
         }
         let patch = self.comment_patch(project, slug)?;
-        let f = self.feature_mut(project, slug)?;
-        let id = manual::add_comment(&mut f.manual, text.trim(), &patch, feature::now());
+        let text = text.trim().to_owned();
+        let change = ManualChange::AddComment { text, patch };
+        let id = self.manual_change::<Option<String>>(project, slug, change)?;
         self.comments_changed(project, slug);
         // It lands at the end of the sheet, selected, and shows on the strip.
         self.show_comment(project, slug, &id);
@@ -1134,11 +1162,12 @@ impl Gerdr {
         let Some(patch) = self.comment_patch(project, slug) else {
             return false;
         };
-        let Some(f) = self.feature_mut(project, slug) else {
-            return false;
+        let change = ManualChange::EditComment {
+            id: id.to_owned(),
+            text: text.trim().to_owned(),
+            patch,
         };
-        let now = feature::now();
-        let Some(was) = manual::edit_comment(&mut f.manual, id, text.trim(), &patch, now) else {
+        let Some(was) = self.manual_change::<Option<String>>(project, slug, change) else {
             return true;
         };
         // It stays open or folded, and read, as it was.
@@ -1164,10 +1193,9 @@ impl Gerdr {
         if !self.comments_open_to(project, slug) {
             return;
         }
-        let Some(f) = self.feature_mut(project, slug) else {
-            return;
-        };
-        let Some(removed) = manual::delete_comment(&mut f.manual, id) else {
+        let change = ManualChange::DeleteComment { id: id.to_owned() };
+        let Some(removed) = self.manual_change::<Option<manual::Removed>>(project, slug, change)
+        else {
             return self.show_warning(format!("There's no issue {id}"));
         };
         self.comments_changed(project, slug);
@@ -1194,10 +1222,8 @@ impl Gerdr {
             return;
         }
         let id = removed.comment.id.clone();
-        let Some(f) = self.feature_mut(project, slug) else {
-            return self.show_warning("That feature is gone".into());
-        };
-        if !manual::restore_comment(&mut f.manual, removed) {
+        let removed = Box::new(removed);
+        if !self.manual_change::<bool>(project, slug, ManualChange::RestoreComment { removed }) {
             return self.show_warning(format!("Issue {id} is there already"));
         }
         self.comments_changed(project, slug);
@@ -1221,9 +1247,19 @@ impl Gerdr {
 
     /// Feature `slug`'s comments changed: saved, and its sheet reads them.
     fn comments_changed(&mut self, project: &str, slug: &str) {
-        self.save_feature(project, slug);
-        self.flow_act::<()>(project, slug, crate::flow::Act::LoadCriteria);
+        self.engine.load_criteria(project, slug);
         self.sync_feature_page();
+    }
+
+    /// Have the flow make `change` to feature `slug`'s manual test: what it
+    /// answers.
+    pub(crate) fn manual_change<T: serde::de::DeserializeOwned + Default>(
+        &mut self,
+        project: &str,
+        slug: &str,
+        change: ManualChange,
+    ) -> T {
+        self.flow_act(project, slug, crate::flow::Act::Manual { change })
     }
 
     /// Start writing criterion `i`'s note, from `note`, on its card.
@@ -1476,5 +1512,127 @@ mod tests {
         );
         tab.panel.as_mut().unwrap().note = Some(note);
         assert!(tab.writing_criterion_note());
+    }
+}
+
+impl crate::flow::engine::Engine {
+    /// Criterion `id` of feature `slug`, as its brief and comments say now.
+    fn criterion(&mut self, project: &str, slug: &str, id: &str) -> Option<Criterion> {
+        self.load_criteria(project, slug);
+        (self.features.criteria(project, slug).iter())
+            .find(|c| c.id == id)
+            .cloned()
+    }
+
+    /// Make `change` to feature `slug`'s manual test and save it: what it
+    /// answers.
+    pub(crate) fn change_manual(
+        &mut self,
+        project: &str,
+        slug: &str,
+        change: ManualChange,
+    ) -> serde_json::Value {
+        use serde_json::{Value, json};
+        let gone = |e: &mut Self, id: &str| {
+            tracing::warn!("criterion {id} of {project}/{slug} gone: not changed");
+            e.show_warning(format!("{id} changed in the brief: try again"));
+            Value::Null
+        };
+        let criterion = match &change {
+            ManualChange::Mark { id, .. } | ManualChange::AddShots { id, .. } => {
+                match self.criterion(project, slug, id) {
+                    Some(c) => Some(c),
+                    None => return gone(self, id),
+                }
+            }
+            _ => None,
+        };
+        let criteria = match &change {
+            ManualChange::Sent { .. } => {
+                self.load_criteria(project, slug);
+                self.features.criteria(project, slug).to_vec()
+            }
+            _ => Vec::new(),
+        };
+        let Some(f) = self.feature_mut(project, slug) else {
+            return Value::Null;
+        };
+        let now = feature::now();
+        let test = &mut f.manual;
+        let (out, comments) = match change {
+            ManualChange::Mark { patch, note, .. } => {
+                let c = criterion.as_ref().expect("looked up above");
+                let passed =
+                    manual::check(test.as_ref(), c).is_some_and(|k| k.state == Verdict::Pass);
+                match note {
+                    Some(note) => manual::set(test, c, &patch, Verdict::Fail, &note, now),
+                    // A comment done is open again, not untried.
+                    None if passed && c.comment => {
+                        manual::set(test, c, &patch, Verdict::Fail, "", now)
+                    }
+                    None if passed => _ = manual::clear(test, &c.id),
+                    None => manual::set(test, c, &patch, Verdict::Pass, "", now),
+                }
+                (Value::Null, false)
+            }
+            ManualChange::Clear { id } => {
+                if !manual::clear(test, &id) {
+                    return Value::Null;
+                }
+                (Value::Null, false)
+            }
+            ManualChange::AddShots { shots, .. } => {
+                let c = criterion.as_ref().expect("looked up above");
+                if !manual::add_shots(test, c, &shots) {
+                    return json!(false);
+                }
+                (json!(true), false)
+            }
+            ManualChange::Place { id, place, shot } => {
+                if !manual::set_place(test, &id, place) {
+                    tracing::warn!("comment {id} of {project}/{slug} gone: its place isn't kept");
+                }
+                let c = manual::comment_criteria(test.as_ref())
+                    .into_iter()
+                    .find(|c| c.id == id);
+                if let (Some(name), Some(c)) = (shot, c)
+                    && !manual::add_shots(test, &c, std::slice::from_ref(&name))
+                {
+                    tracing::warn!("screenshot {name} of {project}/{slug} kept on no comment {id}");
+                }
+                (Value::Null, false)
+            }
+            ManualChange::Sent { asked } => {
+                let checks = manual::mark_sent(test, &criteria);
+                let back = crate::feature::fix_round::GiveBack::Manual { checks };
+                self.fix_round_gives_back(project, slug, back);
+                self.fix_round_asked(project, slug, asked);
+                (Value::Null, false)
+            }
+            ManualChange::AddComment { text, patch } => {
+                (json!(manual::add_comment(test, &text, &patch, now)), true)
+            }
+            ManualChange::EditComment { id, text, patch } => {
+                match manual::edit_comment(test, &id, &text, &patch, now) {
+                    Some(was) => (json!(was), true),
+                    None => return Value::Null,
+                }
+            }
+            ManualChange::DeleteComment { id } => match manual::delete_comment(test, &id) {
+                Some(removed) => (json!(removed), true),
+                None => return Value::Null,
+            },
+            ManualChange::RestoreComment { removed } => {
+                if !manual::restore_comment(test, *removed) {
+                    return json!(false);
+                }
+                (json!(true), true)
+            }
+        };
+        self.save_feature(project, slug);
+        if comments {
+            self.load_criteria(project, slug);
+        }
+        out
     }
 }

@@ -875,8 +875,9 @@ pub(crate) struct ModelSlot {
 }
 
 /// Which of a stage's two picks per agent: its model or its effort.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum PickKind {
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PickKind {
     Model,
     Effort,
 }
@@ -1639,6 +1640,45 @@ impl crate::flow::engine::Engine {
     }
 }
 
+impl crate::flow::engine::Engine {
+    /// Run `stage` of feature `slug` with agent `name` from its next start
+    /// on; none: the one it gets anyway.
+    pub(crate) fn pick_stage_agent(
+        &mut self,
+        project: &str,
+        slug: &str,
+        stage: Stage,
+        name: Option<String>,
+    ) {
+        let Some(feature) = self.feature_mut(project, slug) else {
+            return;
+        };
+        match name {
+            Some(name) => feature.stage_agents.insert(stage, name),
+            None => feature.stage_agents.remove(&stage),
+        };
+        self.save_feature(project, slug);
+    }
+
+    /// Start `stage`'s `agent` on `value` of `kind` (none: its own default)
+    /// from its next start on.
+    pub(crate) fn set_stage_pick(
+        &mut self,
+        project: &str,
+        slug: &str,
+        stage: Stage,
+        agent: &str,
+        kind: PickKind,
+        value: Option<String>,
+    ) {
+        let Some(feature) = self.feature_mut(project, slug) else {
+            return;
+        };
+        put_pick(feature, stage, agent, kind, value);
+        self.save_feature(project, slug);
+    }
+}
+
 impl crate::features::FeatureJobs {
     /// The agent that waited on `stage` of feature `slug` is at work: its
     /// watch starts again, keeping the milestone it goes on from.
@@ -1690,15 +1730,8 @@ impl Gerdr {
             unpicked(feature, stage, workflow, &self.launcher.cli_agents),
             Pick::Agent(agent, _) if agent.eq_ignore_ascii_case(name)
         );
-        let Some(feature) = self.feature_mut(project, slug) else {
-            return;
-        };
-        if by_default {
-            feature.stage_agents.remove(&stage);
-        } else {
-            feature.stage_agents.insert(stage, name.to_owned());
-        }
-        self.save_feature(project, slug);
+        let name = (!by_default).then(|| name.to_owned());
+        self.flow_act::<()>(project, slug, crate::flow::Act::PickAgent { stage, name });
         self.picked_now(project, slug, stage);
     }
 
@@ -1813,11 +1846,14 @@ impl Gerdr {
         kind: PickKind,
         value: Option<String>,
     ) {
-        let Some(feature) = self.feature_mut(project, slug) else {
-            return;
+        let agent = agent.to_owned();
+        let act = crate::flow::Act::StagePick {
+            stage,
+            agent,
+            kind,
+            value,
         };
-        put_pick(feature, stage, agent, kind, value);
-        self.save_feature(project, slug);
+        self.flow_act::<()>(project, slug, act);
         self.picked_now(project, slug, stage);
     }
 

@@ -372,7 +372,7 @@ pub fn edit_comment(
 
 /// A comment taken out of a manual test, with what was found of it, to put
 /// back as it was.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Removed {
     pub at: usize,
     pub comment: Comment,

@@ -622,7 +622,7 @@ impl RunItem for Suggestion {
 }
 
 /// What the user decides of a suggestion.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Decision {
     Accept,
     /// Rejected, with the reason (not empty): it goes to the next reviewer

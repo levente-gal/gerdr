@@ -1163,11 +1163,12 @@ impl Gerdr {
         };
         self.apply_manual_test_on(&target.project, &target.slug, Outcome::Fail(i, note));
         if !draft.shots.is_empty() {
-            let added = (self.feature_mut(&target.project, &target.slug))
-                .is_some_and(|f| manual::add_shots(&mut f.manual, &draft.criterion, &draft.shots));
-            if added {
-                self.save_feature(&target.project, &target.slug);
-            } else {
+            let change = crate::features::stages::manual_test::ManualChange::AddShots {
+                id: draft.criterion.id.clone(),
+                shots: draft.shots.clone(),
+            };
+            let added = self.manual_change::<bool>(&target.project, &target.slug, change);
+            if !added {
                 tracing::warn!(
                     "screenshots of {} in {}/{} kept on no failure",
                     draft.criterion.id,
@@ -1265,15 +1266,16 @@ impl Gerdr {
             Some(draft) if draft.criterion == wait.criterion => draft.shots.push(name),
             // Its note was saved meanwhile: it goes with the failure.
             _ => {
-                let added = (self.feature_mut(project, slug))
-                    .is_some_and(|f| manual::add_shots(&mut f.manual, &wait.criterion, &[name]));
-                if !added {
+                let change = crate::features::stages::manual_test::ManualChange::AddShots {
+                    id: id.clone(),
+                    shots: vec![name],
+                };
+                let (project, slug) = (project.clone(), slug.clone());
+                if !self.manual_change::<bool>(&project, &slug, change) {
                     return self.show_warning(format!(
                         "The screenshot of {id} is saved, but {id} isn't failed to keep it"
                     ));
                 }
-                let (project, slug) = (project.clone(), slug.clone());
-                self.save_feature(&project, &slug);
             }
         }
         self.show_success(format!("Screenshot added to {id}"));
@@ -1421,21 +1423,12 @@ impl Gerdr {
     /// can't be written is said, the place kept still.
     pub(crate) fn keep_pick(&mut self, project: &str, slug: &str, id: &str, pick: Pick) {
         let shot = save_manual_shot(project, slug, id, &pick.png);
-        let c = (self.engine.features.criteria(project, slug).iter())
-            .find(|c| c.id == id)
-            .cloned();
-        let Some(f) = self.feature_mut(project, slug) else {
-            return;
+        let change = crate::features::stages::manual_test::ManualChange::Place {
+            id: id.to_owned(),
+            place: pick.place,
+            shot: shot.as_ref().ok().cloned(),
         };
-        if !manual::set_place(&mut f.manual, id, pick.place) {
-            tracing::warn!("comment {id} of {project}/{slug} gone: its place isn't kept");
-        }
-        if let (Ok(name), Some(c)) = (&shot, &c)
-            && !manual::add_shots(&mut f.manual, c, std::slice::from_ref(name))
-        {
-            tracing::warn!("screenshot {name} of {project}/{slug} kept on no comment {id}");
-        }
-        self.save_feature(project, slug);
+        self.manual_change::<()>(project, slug, change);
         self.sync_feature_page();
         if let Err(why) = shot {
             self.show_error(why);

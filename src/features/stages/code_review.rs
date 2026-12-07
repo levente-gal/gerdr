@@ -1729,24 +1729,35 @@ impl Gerdr {
             return;
         };
         let key = viewed::key(&repo.name, path);
-        let blob = repo.blobs.get(path).cloned();
-        let dirty = repo.dirty.contains(path);
+        let file = (
+            key,
+            repo.blobs.get(path).cloned(),
+            repo.dirty.contains(path),
+        );
         let (project, slug) = (fe.project.clone(), fe.slug.clone());
-        let Some(feature) = self.feature_mut(&project, &slug) else {
-            return self.show_warning("That feature is gone".into());
-        };
-        if feature.is_done(Stage::CodeReview) {
-            return self.show_warning("Code review is done: reopen it first".into());
-        }
-        if let Err(why) = feature.viewed.toggle(&key, blob.as_deref(), dirty) {
-            return self.show_warning(why.into());
-        }
-        let viewed = feature.viewed.clone();
-        self.save_feature(&project, &slug);
-        if let Some(fe) = self.wd_mut().and_then(|wd| wd.feature_mut()) {
+        self.tick_viewed(&project, &slug, vec![file], true);
+    }
+
+    /// Have the flow tick `files` viewed (`one`: toggle it), and the open
+    /// diff show them as the record has them now: how many were left out,
+    /// none when refused (why is said).
+    fn tick_viewed(
+        &mut self,
+        project: &str,
+        slug: &str,
+        files: Vec<viewed::ManyFile>,
+        one: bool,
+    ) -> Option<usize> {
+        let act = crate::flow::Act::Viewed { files, one };
+        let left = self.flow_act::<Option<usize>>(project, slug, act)?;
+        let viewed = self.feature(project, slug).map(|f| f.viewed.clone());
+        if let Some(fe) = self.wd_mut().and_then(|wd| wd.feature_mut())
+            && let Some(viewed) = viewed
+        {
             fe.viewed = viewed;
         }
         self.code_review_counted();
+        Some(left)
     }
 
     /// Tick files `paths` of the repository at `root` viewed, or untick them,
@@ -1774,22 +1785,9 @@ impl Gerdr {
             })
             .collect();
         let (project, slug) = (fe.project.clone(), fe.slug.clone());
-        let Some(feature) = self.feature_mut(&project, &slug) else {
-            return self.show_warning("That feature is gone".into());
+        let Some(left) = self.tick_viewed(&project, &slug, files, false) else {
+            return;
         };
-        if feature.is_done(Stage::CodeReview) {
-            return self.show_warning("Code review is done: reopen it first".into());
-        }
-        let left = match feature.viewed.set_many(&files) {
-            Ok(left) => left,
-            Err(why) => return self.show_warning(why.into()),
-        };
-        let viewed = feature.viewed.clone();
-        self.save_feature(&project, &slug);
-        if let Some(fe) = self.wd_mut().and_then(|wd| wd.feature_mut()) {
-            fe.viewed = viewed;
-        }
-        self.code_review_counted();
         match left {
             0 => {}
             1 => self.show_warning("1 file left out: commit it first".into()),
@@ -2155,13 +2153,8 @@ impl Gerdr {
     /// `kept` for the page to show: the page goes to its fixes whatever view was
     /// picked last, and they show at once.
     fn code_review_round_opened(&mut self, project: &str, slug: &str, kept: bool) {
-        if kept && let Some(f) = self.feature_mut(project, slug) {
-            let round = f.fix_rounds;
-            f.comment_fixes.push(crate::feature::fix_round::CommentFix {
-                round,
-                made: Vec::new(),
-            });
-            self.save_feature(project, slug);
+        if kept {
+            self.flow_act::<()>(project, slug, crate::flow::Act::CommentFixRound);
         }
         if let Some(panel) = self.ui.overlays.feature_tab.on_mut(project, slug) {
             panel.review_view_by_stand();
@@ -4185,5 +4178,57 @@ mod posts_tests {
             text,
             "All 3 files viewed \u{b7} 2 comments for GitHub \u{b7} Approve to go on to Manual test"
         );
+    }
+}
+
+impl crate::flow::engine::Engine {
+    /// Tick `files` of feature `slug` viewed in Code review, or untick them
+    /// (`one`: toggle the one): how many were left out for changes not
+    /// committed; none when refused, and why is said.
+    pub(crate) fn set_viewed(
+        &mut self,
+        project: &str,
+        slug: &str,
+        files: &[viewed::ManyFile],
+        one: bool,
+    ) -> Option<usize> {
+        let Some(feature) = self.feature_mut(project, slug) else {
+            self.show_warning("That feature is gone".into());
+            return None;
+        };
+        if feature.is_done(Stage::CodeReview) {
+            self.show_warning("Code review is done: reopen it first".into());
+            return None;
+        }
+        let set = match (one, files) {
+            (true, [(key, blob, dirty)]) => {
+                (feature.viewed.toggle(key, blob.as_deref(), *dirty)).map(|_| 0)
+            }
+            _ => feature.viewed.set_many(files),
+        };
+        match set {
+            Ok(left) => {
+                self.save_feature(project, slug);
+                Some(left)
+            }
+            Err(why) => {
+                self.show_warning(why.into());
+                None
+            }
+        }
+    }
+
+    /// Feature `slug`'s Code review just started a fix round with its
+    /// comments: they show as that round's fixes.
+    pub(crate) fn comment_fix_round(&mut self, project: &str, slug: &str) {
+        let Some(f) = self.feature_mut(project, slug) else {
+            return;
+        };
+        let round = f.fix_rounds;
+        f.comment_fixes.push(crate::feature::fix_round::CommentFix {
+            round,
+            made: Vec::new(),
+        });
+        self.save_feature(project, slug);
     }
 }

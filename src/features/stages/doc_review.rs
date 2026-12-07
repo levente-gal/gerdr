@@ -1325,9 +1325,7 @@ impl Gerdr {
             return self.flow_act::<()>(
                 project,
                 slug,
-                crate::flow::Act::FixPlanSendBack {
-                    comments,
-                },
+                crate::flow::Act::FixPlanSendBack { comments },
             );
         }
         // The suggestions' notes go back to their reviewer.
@@ -1353,13 +1351,8 @@ impl Gerdr {
             },
         );
         let stage = file.stage();
-        if let Some(f) = self.feature_mut(project, slug)
-            && let Some(draft) = crate::feature::drafts::latest(&mut f.drafts, stage)
-                .filter(|d| d.sent_back.is_some() && d.comments.is_empty())
-        {
-            draft.comments = sent;
-            self.save_feature(project, slug);
-        }
+        let act = crate::flow::Act::SentBackComments { stage, sent };
+        self.flow_act::<()>(project, slug, act);
     }
 
     /// `file` of feature `slug` is approved or sent back: its comments
@@ -1748,5 +1741,25 @@ mod tests {
             ("C1", "line 4: Run nightly")
         );
         assert_eq!(sent[0].note, "Hourly?");
+    }
+}
+
+impl crate::flow::engine::Engine {
+    /// Keep comments `sent` with feature `slug`'s `stage` draft just sent
+    /// back, for its card.
+    pub(crate) fn sent_back_comments(
+        &mut self,
+        project: &str,
+        slug: &str,
+        stage: crate::feature::Stage,
+        sent: Vec<crate::feature::fix_round::Asked>,
+    ) {
+        if let Some(f) = self.feature_mut(project, slug)
+            && let Some(draft) = crate::feature::drafts::latest(&mut f.drafts, stage)
+                .filter(|d| d.sent_back.is_some() && d.comments.is_empty())
+        {
+            draft.comments = sent;
+            self.save_feature(project, slug);
+        }
     }
 }

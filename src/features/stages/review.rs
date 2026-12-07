@@ -218,6 +218,45 @@ pub(super) fn judge(read: &CodeRead) -> Result<(), Refusal> {
     ))
 }
 
+/// A change the user makes to a feature's AI review, on its page: the flow
+/// makes it (`Engine::change_review`).
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ReviewChange {
+    Decide {
+        id: String,
+        decision: Decision,
+    },
+    /// Mark every undecided finding to fix: answers how many.
+    FixAll,
+    /// Set the user's comment on finding `id`; empty deletes it.
+    Note {
+        id: String,
+        note: String,
+    },
+    /// Delete an item of the user's own: answers where it was, and it.
+    DeleteOwn {
+        id: String,
+    },
+    RestoreOwn {
+        at: usize,
+        finding: Box<Finding>,
+    },
+    /// Reword finding `id`'s fix.
+    Edit {
+        id: String,
+        fix: String,
+    },
+    EditOwn {
+        id: String,
+        text: String,
+    },
+    /// Add an item of the user's own: answers its id.
+    Add {
+        text: String,
+    },
+}
+
 impl Gerdr {
     /// Decide finding `id` of feature `slug`'s AI review: Fix, Dismiss
     /// with a reason, or back to undecided. Saves the record; tells the
@@ -235,21 +274,16 @@ impl Gerdr {
             true => self.after_decided_card(crate::feature::review_items::ItemOf::Finding, id),
             false => self.selected_review_card(),
         };
-        let Some(f) = self.feature_mut(project, slug) else {
+        let change = ReviewChange::Decide {
+            id: id.to_owned(),
+            decision: decision.clone(),
+        };
+        if !self.review_change::<bool>(project, slug, change) {
+            return;
+        }
+        let Some(f) = self.feature(project, slug) else {
             return;
         };
-        let title = f.title.clone();
-        if f.status != Status::Open || f.current() != Some(Stage::AiReview) {
-            return self.show_warning(format!("\u{201c}{title}\u{201d} isn't at AI review"));
-        }
-        let Some(review) = f.review.as_mut() else {
-            return self.show_warning(format!("There's no finding {id}"));
-        };
-        let what = match review_import::decide(review, id, &decision) {
-            Ok(what) => what,
-            Err(why) => return self.show_warning(why),
-        };
-        f.log(feature::now(), format!("Finding {id}: {what}"));
         let posts = f.posts_review();
         // Undo while others are left to decide: once none is, the toast
         // offers what comes next instead.
@@ -260,7 +294,6 @@ impl Gerdr {
             of: crate::feature::review_items::ItemOf::Finding,
             id: id.to_owned(),
         });
-        self.save_feature(project, slug);
         match was_open && !reopen {
             true => self.go_to_decided_card(next),
             false => self.reselect_review_card(next),
@@ -296,22 +329,8 @@ impl Gerdr {
 
     /// Mark every undecided finding of feature `slug`'s AI review to fix.
     pub(crate) fn fix_all_findings(&mut self, project: &str, slug: &str) {
-        let mut marked = 0;
-        let done = self.change_review(project, slug, |review| {
-            let open: Vec<String> = (review.findings.iter())
-                .filter(|f| f.state == FindingState::Open)
-                .map(|f| f.id.clone())
-                .collect();
-            if open.is_empty() {
-                return Err("No finding left to decide".to_owned());
-            }
-            for id in &open {
-                review_import::decide(review, id, &Decision::Fix)?;
-            }
-            marked = open.len();
-            Ok(format!("Marked to fix: {}", open.join(", ")))
-        });
-        if done {
+        let marked = self.review_change::<Option<usize>>(project, slug, ReviewChange::FixAll);
+        if let Some(marked) = marked {
             let posts = self
                 .feature(project, slug)
                 .is_some_and(Feature::posts_review);
@@ -320,50 +339,19 @@ impl Gerdr {
                 return self.decided(project, slug, text, None);
             }
             let text = format!("{} marked to fix", plural(marked, "finding"));
-            self.flow_act::<()>(
-                project,
-                slug,
-                crate::flow::Act::OfferFixes {
-                    text,
-                },
-            );
+            self.flow_act::<()>(project, slug, crate::flow::Act::OfferFixes { text });
         }
     }
 
-    /// Change feature `slug`'s AI review by `what` and keep it: `change`
-    /// says what it did, for the log, else why it can't, and so does the
-    /// toast. Whether it did.
-    fn change_review(
+    /// Have the flow make `change` to feature `slug`'s AI review: what it
+    /// answers, its default when it didn't (why is said).
+    fn review_change<T: serde::de::DeserializeOwned + Default>(
         &mut self,
         project: &str,
         slug: &str,
-        change: impl FnOnce(&mut AiReview) -> Result<String, String>,
-    ) -> bool {
-        let Some(f) = self.feature_mut(project, slug) else {
-            return false;
-        };
-        let title = f.title.clone();
-        if f.status != Status::Open || f.current() != Some(Stage::AiReview) {
-            self.show_warning(format!("\u{201c}{title}\u{201d} isn't at AI review"));
-            return false;
-        }
-        let Some(review) = f.review.as_mut() else {
-            self.show_warning(format!(
-                "\u{201c}{title}\u{201d} has no findings read in yet"
-            ));
-            return false;
-        };
-        let what = match change(review) {
-            Ok(what) => what,
-            Err(why) => {
-                self.show_warning(why);
-                return false;
-            }
-        };
-        f.log(feature::now(), what);
-        self.save_feature(project, slug);
-        self.feature_findings_changed(project, slug);
-        true
+        change: ReviewChange,
+    ) -> T {
+        self.flow_act(project, slug, crate::flow::Act::Review { change })
     }
 
     /// Set the user's comment on finding `id`; empty deletes it. Whether it
@@ -377,10 +365,8 @@ impl Gerdr {
         {
             return true;
         }
-        self.change_review(project, slug, |review| {
-            let what = review_import::set_note(review, id, text)?;
-            Ok(format!("Finding {id}: {what}"))
-        })
+        let (id, note) = (id.to_owned(), text.to_owned());
+        self.review_change::<bool>(project, slug, ReviewChange::Note { id, note })
     }
 
     /// Delete the user's comment on finding `id`: the toast can bring it back
@@ -412,12 +398,9 @@ impl Gerdr {
     /// goes for good, not dismissed. The toast can bring it back (checklist C4).
     pub(crate) fn delete_own_finding(&mut self, project: &str, slug: &str, id: &str) {
         let selected = self.selected_review_card();
-        let mut gone = None;
-        let done = self.change_review(project, slug, |review| {
-            gone = Some(review_import::delete_own(review, id)?);
-            Ok(format!("You deleted comment {id}"))
-        });
-        let Some((at, finding)) = gone.filter(|_| done) else {
+        let change = ReviewChange::DeleteOwn { id: id.to_owned() };
+        let gone = self.review_change::<Option<(usize, Finding)>>(project, slug, change);
+        let Some((at, finding)) = gone else {
             return;
         };
         self.feature_findings_changed(project, slug);
@@ -440,12 +423,10 @@ impl Gerdr {
         at: usize,
         finding: review_import::Finding,
     ) {
-        let id = finding.id.clone();
         let selected = self.selected_review_card();
-        let done = self.change_review(project, slug, |review| {
-            review_import::restore_own(review, at, finding);
-            Ok(format!("You brought back comment {id}"))
-        });
+        let finding = Box::new(finding);
+        let done =
+            self.review_change::<bool>(project, slug, ReviewChange::RestoreOwn { at, finding });
         if done {
             self.feature_findings_changed(project, slug);
             self.reselect_review_card(selected);
@@ -599,10 +580,8 @@ impl Gerdr {
 
     /// Reword finding `id`'s fix.
     pub(crate) fn edit_finding(&mut self, project: &str, slug: &str, id: &str, fix: &str) {
-        let done = self.change_review(project, slug, |review| {
-            let what = review_import::edit(review, id, fix)?;
-            Ok(format!("Finding {id}: {what}"))
-        });
+        let (id_, fix) = (id.to_owned(), fix.to_owned());
+        let done = self.review_change::<bool>(project, slug, ReviewChange::Edit { id: id_, fix });
         if !done {
             return;
         }
@@ -610,23 +589,16 @@ impl Gerdr {
         let left = review.map_or(1, |r| r.count(FindingState::Open));
         let text = format!("Finding {id} edited and marked to fix");
         match left {
-            0 => self.flow_act::<()>(
-                project,
-                slug,
-                crate::flow::Act::OfferFixes {
-                    text,
-                },
-            ),
+            0 => self.flow_act::<()>(project, slug, crate::flow::Act::OfferFixes { text }),
             _ => self.show_success(text),
         }
     }
 
     /// Rewrite item `id` of the user's own.
     pub(crate) fn edit_own_finding(&mut self, project: &str, slug: &str, id: &str, text: &str) {
-        let done = self.change_review(project, slug, |review| {
-            let what = review_import::edit_own(review, id, text)?;
-            Ok(format!("Your comment {id}: {what}"))
-        });
+        let (id_, text) = (id.to_owned(), text.to_owned());
+        let done =
+            self.review_change::<bool>(project, slug, ReviewChange::EditOwn { id: id_, text });
         if done {
             self.show_success(format!("Comment {id} edited"));
         }
@@ -640,12 +612,9 @@ impl Gerdr {
         if stage == Some(Stage::CodeReview) {
             return self.add_general_comment(project, slug, text);
         }
-        let mut added = String::new();
-        let done = self.change_review(project, slug, |review| {
-            added = review_import::add(review, text)?;
-            Ok(format!("You added comment {added}"))
-        });
-        if done {
+        let text = text.to_owned();
+        let added = self.review_change::<Option<String>>(project, slug, ReviewChange::Add { text });
+        if let Some(added) = added {
             if let Some(fe) = (self.wd_mut().and_then(|wd| wd.feature_mut()))
                 .filter(|fe| fe.project == project && fe.slug == slug)
             {
@@ -1419,5 +1388,88 @@ mod tests {
         );
         review.findings[2].state = FindingState::Dismissed;
         assert_eq!(waiting_text("T", &review), None);
+    }
+}
+
+impl crate::flow::engine::Engine {
+    /// Make `change` to feature `slug`'s AI review, log and save it: what it
+    /// answers (true for a change that answers nothing), null when it can't
+    /// be made, and why is said.
+    pub(crate) fn change_review(
+        &mut self,
+        project: &str,
+        slug: &str,
+        change: ReviewChange,
+    ) -> serde_json::Value {
+        use serde_json::json;
+        let changed = (|| {
+            let f = (self.feature_mut(project, slug)).ok_or("That feature is gone")?;
+            let title = f.title.clone();
+            if f.status != Status::Open || f.current() != Some(Stage::AiReview) {
+                return Err(format!("\u{201c}{title}\u{201d} isn't at AI review"));
+            }
+            let review = (f.review.as_mut())
+                .ok_or_else(|| format!("\u{201c}{title}\u{201d} has no findings read in yet"))?;
+            let (what, out) = match change {
+                ReviewChange::Decide { id, decision } => {
+                    let what = review_import::decide(review, &id, &decision)?;
+                    (format!("Finding {id}: {what}"), json!(true))
+                }
+                ReviewChange::FixAll => {
+                    let open: Vec<String> = (review.findings.iter())
+                        .filter(|f| f.state == FindingState::Open)
+                        .map(|f| f.id.clone())
+                        .collect();
+                    if open.is_empty() {
+                        return Err("No finding left to decide".to_owned());
+                    }
+                    for id in &open {
+                        review_import::decide(review, id, &Decision::Fix)?;
+                    }
+                    (
+                        format!("Marked to fix: {}", open.join(", ")),
+                        json!(open.len()),
+                    )
+                }
+                ReviewChange::Note { id, note } => {
+                    let what = review_import::set_note(review, &id, &note)?;
+                    (format!("Finding {id}: {what}"), json!(true))
+                }
+                ReviewChange::DeleteOwn { id } => {
+                    let gone = review_import::delete_own(review, &id)?;
+                    (format!("You deleted comment {id}"), json!(gone))
+                }
+                ReviewChange::RestoreOwn { at, finding } => {
+                    let id = finding.id.clone();
+                    review_import::restore_own(review, at, *finding);
+                    (format!("You brought back comment {id}"), json!(true))
+                }
+                ReviewChange::Edit { id, fix } => {
+                    let what = review_import::edit(review, &id, &fix)?;
+                    (format!("Finding {id}: {what}"), json!(true))
+                }
+                ReviewChange::EditOwn { id, text } => {
+                    let what = review_import::edit_own(review, &id, &text)?;
+                    (format!("Your comment {id}: {what}"), json!(true))
+                }
+                ReviewChange::Add { text } => {
+                    let added = review_import::add(review, &text)?;
+                    (format!("You added comment {added}"), json!(added))
+                }
+            };
+            f.log(feature::now(), what);
+            Ok::<_, String>(out)
+        })();
+        match changed {
+            Ok(out) => {
+                self.save_feature(project, slug);
+                self.feature_findings_changed(project, slug);
+                out
+            }
+            Err(why) => {
+                self.show_warning(why);
+                serde_json::Value::Null
+            }
+        }
     }
 }

@@ -37,6 +37,51 @@ use crate::{
 
 const STAGE: Stage = Stage::PlanReview;
 
+/// A change the user makes to a feature's suggestions, on its page: the
+/// flow makes it (`Engine::change_plan_review`).
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PlanChange {
+    /// Decide suggestion `id`, `logged` saying so in the feature's log.
+    Decide {
+        id: String,
+        decision: Decision,
+        logged: String,
+    },
+    /// Accept every open suggestion but the questions still to answer:
+    /// answers the ids accepted.
+    AcceptAll,
+    /// Open again those of `ids` still accepted: answers how many.
+    ReopenAll {
+        ids: Vec<String>,
+    },
+    /// Set suggestion `id`'s note; empty deletes it.
+    Note {
+        id: String,
+        note: String,
+    },
+    /// Add a suggestion of the user's own: answers its id.
+    Add {
+        text: String,
+    },
+    EditChange {
+        id: String,
+        text: String,
+    },
+    EditOwn {
+        id: String,
+        text: String,
+    },
+    /// Delete one of the user's own: answers where it was, and it.
+    DeleteOwn {
+        id: String,
+    },
+    Restore {
+        at: usize,
+        suggestion: Box<Suggestion>,
+    },
+}
+
 /// What was read off the thread once the stage's agent rested.
 #[derive(Debug)]
 pub struct PlanRead {
@@ -245,34 +290,15 @@ fn all_decided_text(review: &PlanReview) -> String {
 }
 
 impl Gerdr {
-    /// Change feature `slug`'s suggestions by `change` and keep them:
-    /// `change` says what it did, for the log, else why it can't. Why not
-    /// is said, as when they can't be changed now (`decidable`). Whether it
-    /// did.
-    fn change_plan_review(
+    /// Have the flow make `change` to feature `slug`'s suggestions: what it
+    /// answers, its default when it didn't (why is said).
+    fn plan_change<T: serde::de::DeserializeOwned + Default>(
         &mut self,
         project: &str,
         slug: &str,
-        change: impl FnOnce(&mut PlanReview) -> Result<String, String>,
-    ) -> bool {
-        let changed = (|| {
-            let f = (self.feature_mut(project, slug)).ok_or("That feature is gone")?;
-            decidable(f).map(|_| ())?;
-            let review = (f.plan_review.as_mut()).ok_or("The suggestions aren't read yet")?;
-            let what = change(review)?;
-            f.log(feature::now(), what);
-            Ok::<(), String>(())
-        })();
-        match changed {
-            Ok(()) => {
-                self.save_feature(project, slug);
-                true
-            }
-            Err(why) => {
-                self.show_warning(why);
-                false
-            }
-        }
+        change: PlanChange,
+    ) -> T {
+        self.flow_act(project, slug, crate::flow::Act::PlanReview { change })
     }
 
     /// Suggestion `id` of feature `slug`, as it is now.
@@ -306,10 +332,15 @@ impl Gerdr {
             Decision::Reject(why) => format!("{done}: {}", why.trim()),
             _ => done.clone(),
         };
-        let decided = self.change_plan_review(project, slug, |review| {
-            plan_review::decide(review, id, decision)?;
-            Ok(logged)
-        });
+        let decided = self.plan_change::<bool>(
+            project,
+            slug,
+            PlanChange::Decide {
+                id: id.to_owned(),
+                decision,
+                logged,
+            },
+        );
         if decided {
             match decides {
                 true => self.go_to_decided_card(next),
@@ -388,18 +419,11 @@ impl Gerdr {
     /// still to answer and those a later run left out; its toast's Undo
     /// opens them again.
     pub(crate) fn accept_all_suggestions(&mut self, project: &str, slug: &str) {
-        let mut accepted = Vec::new();
-        let done = self.change_plan_review(project, slug, |review| {
-            accepted = plan_review::accept_all(review);
-            match (accepted.len(), review.waiting_answer()) {
-                (0, 0) => Err("No suggestion left to decide".to_owned()),
-                (0, waiting) => Err(waiting_text(waiting)),
-                (n, _) => Ok(format!("Accepted all open: {n}")),
-            }
-        });
-        let Some(review) = (self.feature(project, slug))
+        let accepted =
+            self.plan_change::<Option<Vec<String>>>(project, slug, PlanChange::AcceptAll);
+        let Some((review, accepted)) = (self.feature(project, slug))
             .and_then(|f| f.plan_review.as_ref())
-            .filter(|_| done)
+            .zip(accepted)
         else {
             return;
         };
@@ -419,23 +443,9 @@ impl Gerdr {
     /// Undo `accept_all_suggestions`: open again those of `ids` still
     /// accepted.
     pub(crate) fn reopen_suggestions(&mut self, project: &str, slug: &str, ids: &[String]) {
-        let mut n = 0;
-        let done = self.change_plan_review(project, slug, |review| {
-            for id in ids {
-                if review
-                    .suggestion(id)
-                    .is_some_and(|s| s.state == State::Accepted)
-                {
-                    plan_review::decide(review, id, Decision::Clear)?;
-                    n += 1;
-                }
-            }
-            match n {
-                0 => Err("Nothing to undo: they were decided again since".to_owned()),
-                n => Ok(format!("Accept all open undone: {n}")),
-            }
-        });
-        if done {
+        let ids = ids.to_vec();
+        let n = self.plan_change::<Option<usize>>(project, slug, PlanChange::ReopenAll { ids });
+        if let Some(n) = n {
             self.show_success(format!("{} open again", plural(n, "suggestion")));
         }
     }
@@ -462,10 +472,8 @@ impl Gerdr {
             );
             return false;
         }
-        self.change_plan_review(project, slug, |review| {
-            let what = plan_review::set_note(review, id, note)?;
-            Ok(format!("Suggestion {id}: {what}"))
-        })
+        let (id, note) = (id.to_owned(), note.to_owned());
+        self.plan_change::<bool>(project, slug, PlanChange::Note { id, note })
     }
 
     /// Keep what the user wrote on suggestion `id`'s card, and accept it
@@ -535,12 +543,10 @@ impl Gerdr {
     /// Add the user's own suggestion saying `text`, and select it; say why
     /// when it can't be. Whether it was added.
     pub(crate) fn add_suggestion(&mut self, project: &str, slug: &str, text: &str) -> bool {
-        let mut added = String::new();
-        let done = self.change_plan_review(project, slug, |review| {
-            added = plan_review::add_own(review, text)?;
-            Ok(format!("You added suggestion {added}"))
-        });
-        if done {
+        let text = text.to_owned();
+        let added = self.plan_change::<Option<String>>(project, slug, PlanChange::Add { text });
+        let done = added.is_some();
+        if let Some(added) = added {
             // It lands at the top of the page's list.
             self.select_panel_item(ItemOf::Suggestion, &added);
             self.show_success(format!(
@@ -559,10 +565,9 @@ impl Gerdr {
         id: &str,
         text: &str,
     ) -> bool {
-        let done = self.change_plan_review(project, slug, |review| {
-            let what = plan_review::edit_change(review, id, text)?;
-            Ok(format!("Suggestion {id}: {what}"))
-        });
+        let (id_, text) = (id.to_owned(), text.to_owned());
+        let change = PlanChange::EditChange { id: id_, text };
+        let done = self.plan_change::<bool>(project, slug, change);
         let Some(review) = (self.feature(project, slug))
             .and_then(|f| f.plan_review.as_ref())
             .filter(|_| done)
@@ -591,10 +596,8 @@ impl Gerdr {
         id: &str,
         text: &str,
     ) -> bool {
-        let done = self.change_plan_review(project, slug, |review| {
-            let what = plan_review::edit_own(review, id, text)?;
-            Ok(format!("Your suggestion {id}: {what}"))
-        });
+        let (id_, text) = (id.to_owned(), text.to_owned());
+        let done = self.plan_change::<bool>(project, slug, PlanChange::EditOwn { id: id_, text });
         if done {
             self.show_success(format!("Suggestion {id} edited"));
         }
@@ -605,12 +608,13 @@ impl Gerdr {
     /// rejected. The toast can bring it back (checklist C4).
     fn delete_own_suggestion_said(&mut self, project: &str, slug: &str, id: &str) {
         let selected = self.selected_review_card();
-        let mut gone = None;
-        let done = self.change_plan_review(project, slug, |review| {
-            gone = Some(plan_review::delete_own(review, id)?);
-            Ok(format!("You deleted suggestion {id}"))
-        });
-        let Some((at, suggestion)) = gone.filter(|_| done) else {
+        let id_ = id.to_owned();
+        let gone = self.plan_change::<Option<(usize, Suggestion)>>(
+            project,
+            slug,
+            PlanChange::DeleteOwn { id: id_ },
+        );
+        let Some((at, suggestion)) = gone else {
             return;
         };
         self.reselect_review_card(selected);
@@ -643,12 +647,8 @@ impl Gerdr {
             return self.show_warning(format!("Can't put {id} back: {why}"));
         }
         let selected = self.selected_review_card();
-        let done = self.change_plan_review(project, slug, |review| {
-            match plan_review::restore(review, at, suggestion) {
-                true => Ok(format!("You brought back suggestion {id}")),
-                false => Err(format!("Can't put {id} back: its id is taken")),
-            }
-        });
+        let suggestion = Box::new(suggestion);
+        let done = self.plan_change::<bool>(project, slug, PlanChange::Restore { at, suggestion });
         if done {
             self.reselect_review_card(selected);
         }
@@ -1385,5 +1385,96 @@ mod tests {
         assert_eq!(found, [Some(true), Some(false)]);
         assert_eq!(review.not_found(), 1);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+impl crate::flow::engine::Engine {
+    /// Make `change` to feature `slug`'s suggestions, log and save it: what
+    /// it answers (true for a change that answers nothing), null when it
+    /// can't be made, as when they can't be changed now (`decidable`), and
+    /// why is said.
+    pub(crate) fn change_plan_review(
+        &mut self,
+        project: &str,
+        slug: &str,
+        change: PlanChange,
+    ) -> serde_json::Value {
+        use serde_json::json;
+        let changed = (|| {
+            let f = (self.feature_mut(project, slug)).ok_or("That feature is gone")?;
+            decidable(f).map(|_| ())?;
+            let review = (f.plan_review.as_mut()).ok_or("The suggestions aren't read yet")?;
+            let (what, out) = match change {
+                PlanChange::Decide {
+                    id,
+                    decision,
+                    logged,
+                } => {
+                    plan_review::decide(review, &id, decision)?;
+                    (logged, json!(true))
+                }
+                PlanChange::AcceptAll => {
+                    let accepted = plan_review::accept_all(review);
+                    match (accepted.len(), review.waiting_answer()) {
+                        (0, 0) => return Err("No suggestion left to decide".to_owned()),
+                        (0, waiting) => return Err(waiting_text(waiting)),
+                        (n, _) => (format!("Accepted all open: {n}"), json!(accepted)),
+                    }
+                }
+                PlanChange::ReopenAll { ids } => {
+                    let mut n = 0;
+                    for id in &ids {
+                        let accepted = review.suggestion(id).map(|s| s.state);
+                        if accepted == Some(State::Accepted) {
+                            plan_review::decide(review, id, Decision::Clear)?;
+                            n += 1;
+                        }
+                    }
+                    if n == 0 {
+                        return Err("Nothing to undo: they were decided again since".to_owned());
+                    }
+                    (format!("Accept all open undone: {n}"), json!(n))
+                }
+                PlanChange::Note { id, note } => {
+                    let what = plan_review::set_note(review, &id, &note)?;
+                    (format!("Suggestion {id}: {what}"), json!(true))
+                }
+                PlanChange::Add { text } => {
+                    let added = plan_review::add_own(review, &text)?;
+                    (format!("You added suggestion {added}"), json!(added))
+                }
+                PlanChange::EditChange { id, text } => {
+                    let what = plan_review::edit_change(review, &id, &text)?;
+                    (format!("Suggestion {id}: {what}"), json!(true))
+                }
+                PlanChange::EditOwn { id, text } => {
+                    let what = plan_review::edit_own(review, &id, &text)?;
+                    (format!("Your suggestion {id}: {what}"), json!(true))
+                }
+                PlanChange::DeleteOwn { id } => {
+                    let gone = plan_review::delete_own(review, &id)?;
+                    (format!("You deleted suggestion {id}"), json!(gone))
+                }
+                PlanChange::Restore { at, suggestion } => {
+                    let id = suggestion.id.clone();
+                    if !plan_review::restore(review, at, *suggestion) {
+                        return Err(format!("Can't put {id} back: its id is taken"));
+                    }
+                    (format!("You brought back suggestion {id}"), json!(true))
+                }
+            };
+            f.log(feature::now(), what);
+            Ok::<_, String>(out)
+        })();
+        match changed {
+            Ok(out) => {
+                self.save_feature(project, slug);
+                out
+            }
+            Err(why) => {
+                self.show_warning(why);
+                serde_json::Value::Null
+            }
+        }
     }
 }
