@@ -501,11 +501,6 @@ impl Gerdr {
                         self.show_error(format!("Couldn't type to the agent: {why}"));
                     }
                 }
-                super::engine::Effect::TellMachine { pane, told } => {
-                    if let Err(why) = self.tell_machine_pane(&pane, &told) {
-                        self.show_warning(format!("Couldn't tell the agent: {why}"));
-                    }
-                }
                 super::engine::Effect::ClosePane(pane) => self.close_herdr_pane(&pane),
                 super::engine::Effect::CloseDoneDocs {
                     project,

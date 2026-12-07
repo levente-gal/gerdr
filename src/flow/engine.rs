@@ -114,11 +114,6 @@ pub enum Effect {
         act: crate::chat::drive::Act,
         then: crate::chat::LineFor,
     },
-    /// Type `told` into the agent in `pane` on another machine.
-    TellMachine {
-        pane: String,
-        told: crate::features::stages::tell::Told,
-    },
     /// Close the pane, and whatever shows it.
     ClosePane(String),
     /// Close feature `slug`'s doc tabs of `stage`, which is done.
@@ -799,20 +794,6 @@ impl Engine {
         self.drive(pane, crate::chat::drive::Act::Line(line.to_owned()), then)
     }
 
-    /// Type `told` into the agent in `pane` on another machine: a failure
-    /// comes later, as a warning.
-    pub(crate) fn tell_machine_pane(
-        &mut self,
-        pane: &str,
-        told: &crate::features::stages::tell::Told,
-    ) -> Result<(), String> {
-        self.out.push(Effect::TellMachine {
-            pane: pane.to_owned(),
-            told: told.clone(),
-        });
-        Ok(())
-    }
-
     /// Drop the toasts whose button does `action`.
     pub(crate) fn drop_toasts_doing(&mut self, action: crate::ui::menu::MenuAction) {
         self.out.push(Effect::DropToasts(action));
@@ -1156,6 +1137,8 @@ impl Engine {
             Act::StartRetro { sent } => self.start_retro(p, s, sent),
             Act::CloseRetroAgent => self.close_retro_agent(p, s),
             Act::ReadAndTick { stage } => self.read_and_tick(p, s, stage),
+            Act::PlaceStage { stage, place } => return json!(self.place_stage(p, s, stage, place)),
+            Act::StopOnMachine { stage } => self.stop_on_machine(p, s, stage),
             Act::Tick { patch, by } => self.tick_feature(p, s, patch.as_deref(), &by),
             Act::RefreshGraphs { only_missing } => self.refresh_feature_graphs(p, s, only_missing),
             Act::PlanReview { change } => return self.change_plan_review(p, s, change),
@@ -1546,7 +1529,7 @@ impl Herdr for Fake {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::feature::Feature;
+    use crate::feature::{Feature, Stage};
 
     fn engine(root: &Path) -> (Engine, Fake) {
         let fake = Fake::default();
@@ -1618,6 +1601,30 @@ mod tests {
         let first = at(&engine);
         engine.watch_tick(&shown);
         assert_eq!(at(&engine), first);
+    }
+
+    #[test]
+    fn a_stage_placed_where_its_project_puts_it_keeps_no_pick() {
+        let (mut engine, _) = engine(&root("place"));
+        let f = Feature {
+            project: "p".into(),
+            slug: "a".into(),
+            ..Default::default()
+        };
+        engine.features.all.insert("p".into(), vec![f]);
+        let picked = |e: &Engine| {
+            e.feature("p", "a")
+                .unwrap()
+                .stage_machines
+                .get(&Stage::Build)
+                .cloned()
+        };
+        assert!(engine.place_stage("p", "a", Stage::Build, "m1".into()));
+        assert_eq!(picked(&engine).as_deref(), Some("m1"));
+        // Here is where the project runs it: back to no pick.
+        assert!(engine.place_stage("p", "a", Stage::Build, crate::machines::work::HERE.into()));
+        assert_eq!(picked(&engine), None);
+        assert!(!engine.place_stage("p", "gone", Stage::Build, "m1".into()));
     }
 
     #[test]

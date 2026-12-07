@@ -496,7 +496,6 @@ impl Gerdr {
         if let Some(panel) = self.ui.overlays.machines_panel.as_mut() {
             panel.edit_trying();
         }
-        self.starts_lost();
         self.engine.machines.report_machines();
     }
 
@@ -541,7 +540,6 @@ impl Gerdr {
         self.settings.settings_modified = crate::config::modified();
         (self.engine.machines.saved).insert(name.to_owned(), target.clone());
         self.start_link(name.to_owned(), target.clone(), true);
-        self.starts_lost();
         self.engine.machines.report_machines();
         self.show_success(format!("Saved {name}, not connected yet"));
         self.edit_closed(Some(name));
@@ -560,7 +558,6 @@ impl Gerdr {
         if let Some(panel) = self.ui.overlays.machines_panel.as_mut() {
             panel.edit_stopped();
         }
-        self.starts_lost();
         self.engine.machines.report_machines();
     }
 
@@ -628,7 +625,6 @@ impl Gerdr {
                 why.trim_end_matches('.')
             ));
         }
-        self.starts_lost();
         self.engine.machines.report_machines();
     }
 
@@ -856,7 +852,6 @@ impl Gerdr {
         if let (Some(panel), Some(row)) = (self.ui.overlays.machines_panel.as_mut(), row) {
             panel.merged(drop, row, (page, count));
         }
-        self.starts_lost();
         self.engine.machines.report_machines();
         match trouble {
             true => self.toast_with(

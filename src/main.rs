@@ -1454,7 +1454,6 @@ pub struct Gerdr {
     /// What reads for the inbox off the event loop (see `inbox`).
     pub inbox_jobs: inbox::InboxJobs,
     /// The machines' link threads and where they say things.
-    pub machine_jobs: machines::MachineJobs,
     /// The repositories panel and its batches.
     pub repos: git::repos::Repos,
     /// The repositories panel's jobs: their channel, stop flags and ids.
@@ -7557,7 +7556,6 @@ fn new_gerdr(
         test_runs: Vec::new(),
         worktree_jobs: git::worktrees::WorktreeJobs::default(),
         inbox_jobs: inbox::InboxJobs::default(),
-        machine_jobs: machines::MachineJobs::default(),
         repos: git::repos::Repos {
             same_branches: git_config.same_branches,
             top_branches: git_config.top_branches,

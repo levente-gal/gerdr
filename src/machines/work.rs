@@ -971,7 +971,7 @@ impl Gerdr {
 
     /// Where the threads of links say things; set up the first time.
     pub(crate) fn work_sender(&mut self) -> Option<WorkTx> {
-        if self.machine_jobs.work_tx.is_none() {
+        if self.engine.machines.jobs.work_tx.is_none() {
             let (tx, rx) = channel::channel::<(String, WorkEvent)>();
             let inserted = self.loop_handle.insert_source(rx, |event, _, state| {
                 if let channel::Event::Msg((id, event)) = event {
@@ -979,49 +979,27 @@ impl Gerdr {
                 }
             });
             match inserted {
-                Ok(_) => self.machine_jobs.work_tx = Some(tx),
+                Ok(_) => self.engine.machines.jobs.work_tx = Some(tx),
                 Err(err) => {
                     tracing::warn!("machines: {err}");
                     return None;
                 }
             }
         }
-        self.machine_jobs.work_tx.clone()
+        self.engine.machines.jobs.work_tx.clone()
     }
 
-    /// Machine `name`'s link is up: its work can start, and go on with what
-    /// ran there.
+    /// Machine `name`'s link is up: what this desktop looks at there can
+    /// start. The flow's work there is the flow daemon's, on its own link.
     pub(crate) fn start_work(&mut self, name: &str, target: String, info: LinkInfo) {
-        let Some(tx) = self.work_sender() else {
+        if self.work_sender().is_none() {
             return self.show_error(format!("gerdr can't run work on {name}"));
-        };
-        let id = info.site.id.clone();
-        self.engine
-            .machines
-            .names
-            .insert(id.clone(), name.to_owned());
-        let place = feature::view::Place {
-            name: name.to_owned(),
-            home: info.site.home.clone(),
-            data: format!("{}/gerdr", info.site.data),
-        };
-        let root = feature::view::root(&crate::projects::data_dir(), &id);
-        if let Err(err) = feature::view::write_place(&root, &place) {
-            tracing::warn!("machine {name}: noting where things are there: {err}");
         }
-        let place_id = id.clone();
-        match Work::start(id, target, info, tx) {
-            Ok(work) => {
-                if let Some(link) = self.engine.machines.links.get_mut(name) {
-                    link.work = Some(work);
-                }
-                // Checks that went on there while nobody could wait for them.
-                if let Some(project) = self.project.clone() {
-                    self.adopt_checks(&project);
-                }
-                self.clean_left_there(&place_id);
-                self.pay_lease_owed(&place_id);
-                self.look_for_sandbox_leftovers_there(&place_id);
+        match self.engine.start_work(name, target, info) {
+            Ok(id) => {
+                self.clean_left_there(&id);
+                self.pay_lease_owed(&id);
+                self.look_for_sandbox_leftovers_there(&id);
             }
             Err(err) => {
                 tracing::warn!("machine {name}: starting its work: {err}");
@@ -1033,28 +1011,7 @@ impl Gerdr {
     /// What this desktop knows of the panes, for the flow it runs
     /// (`flow::engine::PaneFacts`).
     pub(crate) fn pane_facts(&self) -> crate::flow::engine::PaneFacts {
-        let now = Instant::now();
-        let machines = (self.engine.machines.links.values())
-            .filter_map(|link| link.work.as_ref())
-            .map(|work| {
-                let panes = work.panes.as_ref().map(|panes| {
-                    (panes.iter())
-                        .map(|(bare, listed)| {
-                            let pane = format!("{}/{bare}", work.id);
-                            let key = (self.owner_of_pane(&pane))
-                                .map(|f| (f.project.clone(), f.slug.clone()));
-                            let settling = key.is_some_and(|key| work.settling(bare, &key, now));
-                            let status = match settling {
-                                true => Some(AgentStatus::Working),
-                                false => listed.status,
-                            };
-                            (bare.clone(), status)
-                        })
-                        .collect()
-                });
-                (work.id.clone(), panes)
-            })
-            .collect();
+        let machines = self.engine.machine_facts();
         crate::flow::engine::PaneFacts {
             shown: self.project.clone(),
             agents: (self.session.agents.iter())
@@ -1135,39 +1092,6 @@ impl Gerdr {
         let viewed = self.engine.features.viewed.values().flatten();
         (self.engine.features.all.values().flatten().chain(viewed))
             .find(|f| crate::feature::view::panes_of(f).contains(&pane))
-    }
-
-    /// Type the line `told` to the agent in `pane` on another machine, its
-    /// paths as they read there. It goes in the machine's turn: a failure
-    /// comes later, as a warning.
-    pub(crate) fn tell_machine_pane(&mut self, pane: &str, told: &Told) -> Result<(), String> {
-        let (id, bare) = split_pane(pane).ok_or_else(|| String::from("no such pane"))?;
-        let name = self.engine.machines.machine_name(id);
-        let Some(work) = self.engine.machines.work_of(id) else {
-            return Err(format!("{name} can't be reached"));
-        };
-        let Some(feature) = self.owner_of_pane(pane) else {
-            return Err("its feature is gone".into());
-        };
-        let Some(paths) = self.machine_paths(id, Some(feature)) else {
-            return Err(format!("{name} can't be reached"));
-        };
-        let data = store::dir(None, &feature.project, &feature.slug);
-        let job = Job::Tell {
-            pane: bare.to_owned(),
-            line: paths.text(&told.text),
-            data_there: paths.there(&data),
-            data,
-            told: Box::new(told.clone()),
-        };
-        work.jobs
-            .send(job)
-            .map_err(|_| format!("{name} can't be reached"))?;
-        self.engine
-            .machines
-            .lines
-            .insert(pane.to_owned(), Instant::now());
-        Ok(())
     }
 
     /// Close every agent and check `feature` has on other machines: it is
@@ -1300,85 +1224,7 @@ impl Gerdr {
         true
     }
 
-    /// The runs whose agent is on its way up on another machine, by key,
-    /// with that machine's id.
-    fn starting_runs(&self) -> Vec<(WatchKey, String)> {
-        (self.engine.features.all.iter())
-            .flat_map(|(project, all)| all.iter().map(move |f| (project, f)))
-            .flat_map(|(project, f)| {
-                (f.runs.iter())
-                    .filter(|(_, r)| r.starting.is_some())
-                    .filter_map(move |(stage, r)| {
-                        let key = (project.clone(), f.slug.clone(), *stage);
-                        Some((key, r.machine.clone()?))
-                    })
-            })
-            .collect()
-    }
-
-    /// The agents on their way up on a machine whose link has gone won't get
-    /// there: their runs wait for Start agent.
-    pub(crate) fn starts_lost(&mut self) {
-        let lost: Vec<(WatchKey, String)> = (self.starting_runs().into_iter())
-            .filter(|(_, id)| self.engine.machines.work_of(id).is_none())
-            .collect();
-        for ((project, slug, stage), id) in lost {
-            self.start_lost(&project, &slug, stage);
-            let name = self.engine.machines.machine_name(&id);
-            let stage = stage.label();
-            tracing::warn!("{project}/{slug}: lost {name} while starting {stage}");
-            self.show_warning(format!(
-                "{stage}'s agent didn't start: {name} went away. Start agent tries again"
-            ));
-        }
-    }
-
-    /// The starts on another machine not answered in `START_WAIT` are
-    /// given up: their runs wait for Start agent. One answering later is
-    /// still taken.
-    pub(crate) fn starts_overdue_tick(&mut self) {
-        let now = feature::now();
-        let overdue: Vec<(WatchKey, String)> = (self.engine.features.all.iter())
-            .flat_map(|(project, all)| all.iter().map(move |f| (project, f)))
-            .flat_map(|(project, f)| {
-                (f.runs.iter())
-                    .filter(|(_, r)| r.start_overdue(now))
-                    .map(move |(stage, r)| {
-                        let on = r
-                            .starting
-                            .as_ref()
-                            .map_or_else(String::new, |s| s.on.clone());
-                        ((project.clone(), f.slug.clone(), *stage), on)
-                    })
-            })
-            .collect();
-        for ((project, slug, stage), on) in overdue {
-            self.start_lost(&project, &slug, stage);
-            tracing::warn!(
-                "{project}/{slug}: start of {} on {on} not answered",
-                stage.label()
-            );
-            self.show_warning(format!(
-                "Start on {on} didn't answer: Start agent tries again"
-            ));
-        }
-    }
-
-    /// `stage`'s start of feature `slug` on another machine won't come.
-    fn start_lost(&mut self, project: &str, slug: &str, stage: Stage) {
-        if let Some(f) = self.feature_mut(project, slug)
-            && let Some(r) = f.runs.get_mut(&stage)
-        {
-            r.start_lost();
-            f.log(
-                feature::now(),
-                format!("{} agent didn't start", stage.label()),
-            );
-            self.save_feature(project, slug);
-        }
-    }
-
-    /// What the threads of machine `id`'s link say.
+    /// What this desktop's threads on machine `id` came to.
     fn work_event(&mut self, id: &str, event: WorkEvent) {
         match event {
             WorkEvent::Panes(panes) => {
@@ -1392,31 +1238,6 @@ impl Gerdr {
                 }
                 self.engine.machines.machine_seen(id);
                 self.engine.machines.sandboxes_looked(id, sandboxes);
-            }
-            WorkEvent::Started {
-                project,
-                slug,
-                stage,
-                n,
-                kind,
-                result,
-            } => self.machine_started(id, (&project, &slug, stage), n, kind, result),
-            WorkEvent::NotTold {
-                pane,
-                why,
-                quit,
-                told,
-            } => {
-                let name = self.engine.machines.machine_name(id);
-                tracing::warn!("telling pane {pane} on {name}: {why}");
-                self.engine
-                    .told_failed(&told, crate::ai_work::Via::Machine, &why);
-                let then = if quit {
-                    ""
-                } else {
-                    ": try again once it is back"
-                };
-                self.show_warning(format!("The agent on {name} wasn't told: {why}{then}"));
             }
             WorkEvent::Viewed(news) => {
                 let project = news.project.clone();
@@ -1449,48 +1270,8 @@ impl Gerdr {
                 let text = crate::machines::views::view_trouble_text(&name, &why);
                 crate::problems::forget("machine features", &text);
             }
-            WorkEvent::NotForgotten(why) => {
-                let name = self.engine.machines.machine_name(id);
-                self.show_warning(format!("A removed feature's copy stayed on {name}: {why}"));
-            }
-            WorkEvent::LineIgnored(pane) => {
-                let name = self.engine.machines.machine_name(id);
-                tracing::warn!("pane {pane} on {name} never took the line typed to it");
-                self.show_warning(format!(
-                    "An agent on {name} didn't take the line typed to it: Show agent, then press Enter"
-                ));
-            }
-            WorkEvent::Pulled {
-                project,
-                slug,
-                began,
-                dirty,
-                trouble,
-            } => {
-                let key = (project, slug);
-                let told = self.engine.machines.troubles.get(&key) == trouble.as_ref();
-                match &trouble {
-                    Some(text) => {
-                        tracing::warn!("{}/{}: {text}", key.0, key.1);
-                        (self.engine.machines.troubles).insert(key.clone(), text.clone());
-                    }
-                    None => {
-                        self.engine.machines.troubles.remove(&key);
-                    }
-                }
-                self.engine.machines.report_work_troubles();
-                if let Some(work) = self.engine.machines.work_of_mut(id) {
-                    work.dirty.insert(key.clone(), dirty);
-                    // Nothing can be decided on code that couldn't come back.
-                    if trouble.is_none() {
-                        work.pulled.insert(key, began);
-                    }
-                }
-                if !told && let Some(text) = trouble {
-                    let name = self.engine.machines.machine_name(id);
-                    self.show_warning(format!("Work on {name} can't come back: {text}"));
-                }
-            }
+            // Asked of the flow daemon's own link: none comes on this one.
+            other => tracing::debug!("machine {id}: {other:?} is the flow daemon's"),
         }
     }
 
@@ -1503,7 +1284,7 @@ impl Gerdr {
         let Some(id) = run.machine.clone().filter(|_| run.pane.is_some()) else {
             return self.show_warning(format!("{} has no agent on another machine", stage.label()));
         };
-        if !self.run_at_work(run) {
+        if !self.engine.run_at_work(run) {
             return self.stop_on_machine(project, slug, stage);
         }
         let name = self.engine.machines.machine_name(&id);
@@ -1518,18 +1299,8 @@ impl Gerdr {
     /// Stop `stage`'s agent on another machine. Out of reach, it runs on, and
     /// its run still knows it.
     pub(crate) fn stop_on_machine(&mut self, project: &str, slug: &str, stage: Stage) {
-        let run = self.feature(project, slug).and_then(|f| f.runs.get(&stage));
-        let Some((id, pane)) = run.and_then(|r| Some((r.machine.clone()?, r.pane.clone()?))) else {
-            return;
-        };
-        if self.engine.machines.work_of(&id).is_none() {
-            let name = self.engine.machines.machine_name(&id);
-            return self.show_warning(format!(
-                "{name} can't be reached: its agent keeps running there"
-            ));
-        }
-        self.engine.close_machine_pane(&pane);
-        self.engine.forget_pane(project, slug, stage);
+        let stop = crate::flow::Act::StopOnMachine { stage };
+        self.flow_act::<()>(project, slug, stop);
     }
 
     /// Whether a fresh start of `stage`'s agent would end an agent at work,
@@ -1573,111 +1344,8 @@ impl Gerdr {
         true
     }
 
-    /// What came of starting a run's agent on machine `id`. One no longer the
-    /// stage's, started meanwhile, has no place to be: its pane goes.
-    fn machine_started(
-        &mut self,
-        id: &str,
-        (project, slug, stage): (&str, &str, Stage),
-        n: u32,
-        kind: StartKind,
-        result: Result<(String, String), String>,
-    ) {
-        let key = (project.to_owned(), slug.to_owned(), stage);
-        // Said already if its link went first, or it was given up on: it is
-        // only that coming back.
-        let awaited = (self.feature(project, slug).and_then(|f| f.runs.get(&stage)))
-            .is_some_and(|r| r.starting.is_some());
-        let name = self.engine.machines.machine_name(id);
-        let run = self.feature(project, slug).and_then(|f| f.runs.get(&stage));
-        let wanted = run.is_some_and(|r| r.n == n && r.machine.as_deref() == Some(id));
-        let agent = run.map_or_else(String::new, |r| r.agent.clone());
-        let cwd = (self.feature(project, slug))
-            .and_then(|f| Some(self.machine_paths(id, Some(f))?.there(&f.dir)))
-            .unwrap_or_default();
-        let (pane, terminal) = match result {
-            Ok((pane, _)) if !wanted => {
-                let pane = qualified(id, &pane);
-                tracing::info!("{project}/{slug}: pane {pane} started for a run that is over");
-                return self.engine.close_machine_pane(&pane);
-            }
-            Err(why) if !wanted || !awaited => {
-                return tracing::info!("{project}/{slug}: a run that is over didn't start: {why}");
-            }
-            Err(why) => {
-                tracing::warn!("{project}/{slug}: starting on {name}: {why}");
-                self.show_warning(format!(
-                    "Couldn't start {agent} on {name}: {why}; Start agent tries again"
-                ));
-                if let Some(f) = self.feature_mut(project, slug) {
-                    if let Some(r) = f.runs.get_mut(&stage) {
-                        r.start_lost();
-                    }
-                    f.log(
-                        feature::now(),
-                        format!("{} agent couldn't start on {name}: {why}", stage.label()),
-                    );
-                }
-                self.save_feature(project, slug);
-                return;
-            }
-            Ok(found) => found,
-        };
-        // There by now, whatever the last list of its panes said.
-        if let Some(panes) = self
-            .engine
-            .machines
-            .work_of_mut(id)
-            .and_then(|w| w.panes.as_mut())
-        {
-            let status = None;
-            panes.insert(pane.clone(), Listed { terminal, status });
-        }
-        let pane = qualified(id, &pane);
-        let now = feature::now();
-        let Some(f) = self.feature_mut(project, slug) else {
-            return;
-        };
-        let Some(r) = f.runs.get_mut(&stage) else {
-            return;
-        };
-        r.pane = Some(pane.clone());
-        r.start_answered();
-        r.nudge_owed();
-        if kind == StartKind::Sent {
-            r.took_prompt();
-            // Its work starts now: what it writes is new from here.
-            r.started = now;
-        }
-        f.log(
-            now,
-            format!("{} agent runs on {name}, in {cwd}", stage.label()),
-        );
-        self.save_feature(project, slug);
-        self.engine.jobs.agents.remove(&key);
-        match kind {
-            StartKind::Sent => {
-                // What it asks shows on its card: the screen stays the user's.
-                self.show_success(format!("{agent} is on {} on {name}", stage.label()));
-            }
-            StartKind::Resumed => {
-                self.show_success(format!("Resumed {agent} on {name}"));
-            }
-            StartKind::Held => {
-                let text = format!(
-                    "{agent} waits on {name} for its {} prompt: send it from its page",
-                    stage.label()
-                );
-                self.notify_feature(project, slug, Some(pane), &text);
-                self.show_success(text);
-            }
-        }
-    }
-
-    /// Say to each machine what is due to come back: what its agents in the
-    /// shown project may be writing. A run done and at rest writes nothing
-    /// more until it is told to, and a file taken away here must not come
-    /// back from there.
+    /// Look after what this desktop shows of other machines: who reached
+    /// this one, the features and sandboxes there, and takes asked of it.
     pub(crate) fn machine_work_tick(&mut self) {
         let mut ui = ui!(self);
         self.engine.machines.reach_tick(&mut ui);
@@ -1699,57 +1367,6 @@ impl Gerdr {
         }
         self.views_tick();
         self.same_repos_tick();
-        let mut pulls: HashMap<String, Vec<Pull>> = HashMap::new();
-        let listed = self
-            .project
-            .iter()
-            .filter_map(|p| self.engine.features.all.get(p));
-        for feature in listed.flatten().filter(|f| f.status == Status::Open) {
-            let mut machines: Vec<&str> = (feature.runs.values())
-                .filter(|run| run.ready().is_none() || self.run_at_work(run))
-                .filter(|run| run.pane.is_some())
-                .filter_map(|run| run.machine.as_deref())
-                .collect();
-            machines.sort_unstable();
-            machines.dedup();
-            for id in machines {
-                let Some(paths) = self.machine_paths(id, Some(feature)) else {
-                    continue;
-                };
-                let data = store::dir(None, &feature.project, &feature.slug);
-                pulls.entry(id.to_owned()).or_default().push(Pull {
-                    project: feature.project.clone(),
-                    slug: feature.slug.clone(),
-                    data_there: paths.there(&data),
-                    data,
-                    places: remote::places(feature, &paths),
-                });
-            }
-        }
-        // What no longer comes back has nothing in its way any more.
-        let coming = |key: &(String, String)| {
-            pulls
-                .values()
-                .flatten()
-                .any(|p| (&p.project, &p.slug) == (&key.0, &key.1))
-        };
-        let before = self.engine.machines.troubles.len();
-        self.engine.machines.troubles.retain(|key, _| coming(key));
-        if self.engine.machines.troubles.len() != before {
-            self.engine.machines.report_work_troubles();
-        }
-        for work in (self.engine.machines.links.values()).filter_map(|link| link.work.as_ref()) {
-            if let Ok(mut mine) = work.shared.pulls.lock() {
-                *mine = pulls.remove(&work.id).unwrap_or_default();
-            }
-        }
-    }
-
-    fn run_at_work(&self, run: &feature::agents::StageRun) -> bool {
-        matches!(
-            self.engine.stage_run_state(run).0,
-            Some(AgentStatus::Working | AgentStatus::Blocked)
-        )
     }
 
     /// What the button placing `stage`'s next agent says: none with no
@@ -1824,21 +1441,12 @@ impl Gerdr {
         let stays = (feature.runs.get(&stage))
             .filter(|r| r.live())
             .is_some_and(|r| r.machine.as_deref().unwrap_or(HERE) != next);
-        let Some(f) = self.feature_mut(project, slug) else {
-            return;
+        let place = crate::flow::Act::PlaceStage {
+            stage,
+            place: next.clone(),
         };
-        f.stage_machines.insert(stage, next.clone());
-        self.save_feature(project, slug);
-        if let Some(f) = self.feature(project, slug)
-            && self
-                .engine
-                .machines
-                .default_place(&self.engine.projects, f, stage)
-                == next
-        {
-            let f = self.feature_mut(project, slug);
-            f.map(|f| f.stage_machines.remove(&stage));
-            self.save_feature(project, slug);
+        if !self.flow_act::<bool>(project, slug, place) {
+            return;
         }
         if stays {
             let place = match next.as_str() {
@@ -2002,6 +1610,465 @@ impl crate::flow::engine::Engine {
             Some(id) if self.machines.work_of(&id).is_some() => Placed::There(id),
             _ => Placed::Away(name.clone()),
         }
+    }
+}
+
+impl crate::flow::engine::Engine {
+    /// Run `stage`'s next agent of feature `slug` at `place`: a machine's
+    /// id, `HERE` or `LEAST_BUSY`; the project's own place is no pick.
+    /// Whether it was taken.
+    pub(crate) fn place_stage(
+        &mut self,
+        project: &str,
+        slug: &str,
+        stage: Stage,
+        place: String,
+    ) -> bool {
+        let Some(f) = self.feature(project, slug) else {
+            return false;
+        };
+        let default = self.machines.default_place(&self.projects, f, stage) == place;
+        let Some(f) = self.feature_mut(project, slug) else {
+            return false;
+        };
+        match default {
+            true => f.stage_machines.remove(&stage),
+            false => f.stage_machines.insert(stage, place),
+        };
+        self.save_feature(project, slug);
+        true
+    }
+
+    /// Stop `stage`'s agent on another machine. Out of reach, it runs on, and
+    /// its run still knows it.
+    pub(crate) fn stop_on_machine(&mut self, project: &str, slug: &str, stage: Stage) {
+        let run = self.feature(project, slug).and_then(|f| f.runs.get(&stage));
+        let Some((id, pane)) = run.and_then(|r| Some((r.machine.clone()?, r.pane.clone()?))) else {
+            return;
+        };
+        if self.machines.work_of(&id).is_none() {
+            let name = self.machines.machine_name(&id);
+            return self.show_warning(format!(
+                "{name} can't be reached: its agent keeps running there"
+            ));
+        }
+        self.close_machine_pane(&pane);
+        self.forget_pane(project, slug, stage);
+    }
+
+    /// The panes each machine's link listed last, by machine id (bare, with
+    /// its agent's status, one settling as working), if it listed any.
+    pub(crate) fn machine_facts(
+        &self,
+    ) -> HashMap<String, Option<HashMap<String, Option<AgentStatus>>>> {
+        let now = Instant::now();
+        (self.machines.links.values())
+            .filter_map(|link| link.work.as_ref())
+            .map(|work| {
+                let panes = work.panes.as_ref().map(|panes| {
+                    (panes.iter())
+                        .map(|(bare, listed)| {
+                            let pane = format!("{}/{bare}", work.id);
+                            let key = (self.owner_of_pane(&pane))
+                                .map(|f| (f.project.clone(), f.slug.clone()));
+                            let settling = key.is_some_and(|key| work.settling(bare, &key, now));
+                            let status = match settling {
+                                true => Some(AgentStatus::Working),
+                                false => listed.status,
+                            };
+                            (bare.clone(), status)
+                        })
+                        .collect()
+                });
+                (work.id.clone(), panes)
+            })
+            .collect()
+    }
+
+    /// The feature whose stage agent or check runs in `pane`.
+    fn owner_of_pane(&self, pane: &str) -> Option<&Feature> {
+        let viewed = self.features.viewed.values().flatten();
+        (self.features.all.values().flatten().chain(viewed))
+            .find(|f| crate::feature::view::panes_of(f).contains(&pane))
+    }
+
+    /// Type the line `told` to the agent in `pane` on another machine, its
+    /// paths as they read there. It goes in the machine's turn: a failure
+    /// comes later, as a warning.
+    pub(crate) fn tell_machine_pane(&mut self, pane: &str, told: &Told) -> Result<(), String> {
+        let (id, bare) = split_pane(pane).ok_or_else(|| String::from("no such pane"))?;
+        let name = self.machines.machine_name(id);
+        let Some(work) = self.machines.work_of(id) else {
+            return Err(format!("{name} can't be reached"));
+        };
+        let Some(feature) = self.owner_of_pane(pane) else {
+            return Err("its feature is gone".into());
+        };
+        let Some(paths) = self.machine_paths(id, Some(feature), Some(&feature.project)) else {
+            return Err(format!("{name} can't be reached"));
+        };
+        let data = store::dir(None, &feature.project, &feature.slug);
+        let job = Job::Tell {
+            pane: bare.to_owned(),
+            line: paths.text(&told.text),
+            data_there: paths.there(&data),
+            data,
+            told: Box::new(told.clone()),
+        };
+        work.jobs
+            .send(job)
+            .map_err(|_| format!("{name} can't be reached"))?;
+        self.machines.lines.insert(pane.to_owned(), Instant::now());
+        Ok(())
+    }
+
+    /// The runs whose agent is on its way up on another machine, by key,
+    /// with that machine's id.
+    fn starting_runs(&self) -> Vec<(WatchKey, String)> {
+        (self.features.all.iter())
+            .flat_map(|(project, all)| all.iter().map(move |f| (project, f)))
+            .flat_map(|(project, f)| {
+                (f.runs.iter())
+                    .filter(|(_, r)| r.starting.is_some())
+                    .filter_map(move |(stage, r)| {
+                        let key = (project.clone(), f.slug.clone(), *stage);
+                        Some((key, r.machine.clone()?))
+                    })
+            })
+            .collect()
+    }
+
+    /// The agents on their way up on a machine whose link has gone won't get
+    /// there: their runs wait for Start agent.
+    pub(crate) fn starts_lost(&mut self) {
+        let lost: Vec<(WatchKey, String)> = (self.starting_runs().into_iter())
+            .filter(|(_, id)| self.machines.work_of(id).is_none())
+            .collect();
+        for ((project, slug, stage), id) in lost {
+            self.start_lost(&project, &slug, stage);
+            let name = self.machines.machine_name(&id);
+            let stage = stage.label();
+            tracing::warn!("{project}/{slug}: lost {name} while starting {stage}");
+            self.show_warning(format!(
+                "{stage}'s agent didn't start: {name} went away. Start agent tries again"
+            ));
+        }
+    }
+
+    /// The starts on another machine not answered in `START_WAIT` are
+    /// given up: their runs wait for Start agent. One answering later is
+    /// still taken.
+    pub(crate) fn starts_overdue_tick(&mut self) {
+        let now = feature::now();
+        let overdue: Vec<(WatchKey, String)> = (self.features.all.iter())
+            .flat_map(|(project, all)| all.iter().map(move |f| (project, f)))
+            .flat_map(|(project, f)| {
+                (f.runs.iter())
+                    .filter(|(_, r)| r.start_overdue(now))
+                    .map(move |(stage, r)| {
+                        let on = r
+                            .starting
+                            .as_ref()
+                            .map_or_else(String::new, |s| s.on.clone());
+                        ((project.clone(), f.slug.clone(), *stage), on)
+                    })
+            })
+            .collect();
+        for ((project, slug, stage), on) in overdue {
+            self.start_lost(&project, &slug, stage);
+            tracing::warn!(
+                "{project}/{slug}: start of {} on {on} not answered",
+                stage.label()
+            );
+            self.show_warning(format!(
+                "Start on {on} didn't answer: Start agent tries again"
+            ));
+        }
+    }
+
+    /// `stage`'s start of feature `slug` on another machine won't come.
+    fn start_lost(&mut self, project: &str, slug: &str, stage: Stage) {
+        if let Some(f) = self.feature_mut(project, slug)
+            && let Some(r) = f.runs.get_mut(&stage)
+        {
+            r.start_lost();
+            f.log(
+                feature::now(),
+                format!("{} agent didn't start", stage.label()),
+            );
+            self.save_feature(project, slug);
+        }
+    }
+
+    /// What came of starting a run's agent on machine `id`. One no longer the
+    /// stage's, started meanwhile, has no place to be: its pane goes.
+    pub(crate) fn machine_started(
+        &mut self,
+        id: &str,
+        (project, slug, stage): (&str, &str, Stage),
+        n: u32,
+        kind: StartKind,
+        result: Result<(String, String), String>,
+    ) {
+        let key = (project.to_owned(), slug.to_owned(), stage);
+        // Said already if its link went first, or it was given up on: it is
+        // only that coming back.
+        let awaited = (self.feature(project, slug).and_then(|f| f.runs.get(&stage)))
+            .is_some_and(|r| r.starting.is_some());
+        let name = self.machines.machine_name(id);
+        let run = self.feature(project, slug).and_then(|f| f.runs.get(&stage));
+        let wanted = run.is_some_and(|r| r.n == n && r.machine.as_deref() == Some(id));
+        let agent = run.map_or_else(String::new, |r| r.agent.clone());
+        let cwd = (self.feature(project, slug))
+            .and_then(|f| {
+                Some(
+                    self.machine_paths(id, Some(f), Some(project))?
+                        .there(&f.dir),
+                )
+            })
+            .unwrap_or_default();
+        let (pane, terminal) = match result {
+            Ok((pane, _)) if !wanted => {
+                let pane = qualified(id, &pane);
+                tracing::info!("{project}/{slug}: pane {pane} started for a run that is over");
+                return self.close_machine_pane(&pane);
+            }
+            Err(why) if !wanted || !awaited => {
+                return tracing::info!("{project}/{slug}: a run that is over didn't start: {why}");
+            }
+            Err(why) => {
+                tracing::warn!("{project}/{slug}: starting on {name}: {why}");
+                self.show_warning(format!(
+                    "Couldn't start {agent} on {name}: {why}; Start agent tries again"
+                ));
+                if let Some(f) = self.feature_mut(project, slug) {
+                    if let Some(r) = f.runs.get_mut(&stage) {
+                        r.start_lost();
+                    }
+                    f.log(
+                        feature::now(),
+                        format!("{} agent couldn't start on {name}: {why}", stage.label()),
+                    );
+                }
+                self.save_feature(project, slug);
+                return;
+            }
+            Ok(found) => found,
+        };
+        // There by now, whatever the last list of its panes said.
+        if let Some(panes) = (self.machines.work_of_mut(id)).and_then(|w| w.panes.as_mut()) {
+            let status = None;
+            panes.insert(pane.clone(), Listed { terminal, status });
+        }
+        let pane = qualified(id, &pane);
+        let now = feature::now();
+        let Some(f) = self.feature_mut(project, slug) else {
+            return;
+        };
+        let Some(r) = f.runs.get_mut(&stage) else {
+            return;
+        };
+        r.pane = Some(pane.clone());
+        r.start_answered();
+        r.nudge_owed();
+        if kind == StartKind::Sent {
+            r.took_prompt();
+            // Its work starts now: what it writes is new from here.
+            r.started = now;
+        }
+        f.log(
+            now,
+            format!("{} agent runs on {name}, in {cwd}", stage.label()),
+        );
+        self.save_feature(project, slug);
+        self.jobs.agents.remove(&key);
+        match kind {
+            StartKind::Sent => {
+                // What it asks shows on its card: the screen stays the user's.
+                self.show_success(format!("{agent} is on {} on {name}", stage.label()));
+            }
+            StartKind::Resumed => {
+                self.show_success(format!("Resumed {agent} on {name}"));
+            }
+            StartKind::Held => {
+                let text = format!(
+                    "{agent} waits on {name} for its {} prompt: send it from its page",
+                    stage.label()
+                );
+                self.notify_feature(project, slug, Some(pane), &text);
+                self.show_success(text);
+            }
+        }
+    }
+
+    /// What the flow's threads on machine `id` came to.
+    pub(crate) fn machine_work_event(&mut self, id: &str, event: WorkEvent) {
+        match event {
+            WorkEvent::Panes(panes) => {
+                if let Some(work) = self.machines.work_of_mut(id) {
+                    work.listed(panes, Instant::now());
+                }
+            }
+            WorkEvent::Looked { load, .. } => {
+                if let Some(work) = self.machines.work_of_mut(id) {
+                    work.load = load;
+                }
+                self.machines.machine_seen(id);
+            }
+            WorkEvent::Started {
+                project,
+                slug,
+                stage,
+                n,
+                kind,
+                result,
+            } => self.machine_started(id, (&project, &slug, stage), n, kind, result),
+            WorkEvent::NotTold {
+                pane,
+                why,
+                quit,
+                told,
+            } => {
+                let name = self.machines.machine_name(id);
+                tracing::warn!("telling pane {pane} on {name}: {why}");
+                self.told_failed(&told, crate::ai_work::Via::Machine, &why);
+                let then = if quit {
+                    ""
+                } else {
+                    ": try again once it is back"
+                };
+                self.show_warning(format!("The agent on {name} wasn't told: {why}{then}"));
+            }
+            WorkEvent::NotForgotten(why) => {
+                let name = self.machines.machine_name(id);
+                self.show_warning(format!("A removed feature's copy stayed on {name}: {why}"));
+            }
+            WorkEvent::LineIgnored(pane) => {
+                let name = self.machines.machine_name(id);
+                tracing::warn!("pane {pane} on {name} never took the line typed to it");
+                self.show_warning(format!(
+                    "An agent on {name} didn't take the line typed to it: Show agent, then press Enter"
+                ));
+            }
+            WorkEvent::Pulled {
+                project,
+                slug,
+                began,
+                dirty,
+                trouble,
+            } => {
+                let key = (project, slug);
+                let told = self.machines.troubles.get(&key) == trouble.as_ref();
+                match &trouble {
+                    Some(text) => {
+                        tracing::warn!("{}/{}: {text}", key.0, key.1);
+                        (self.machines.troubles).insert(key.clone(), text.clone());
+                    }
+                    None => {
+                        self.machines.troubles.remove(&key);
+                    }
+                }
+                self.machines.report_work_troubles();
+                if let Some(work) = self.machines.work_of_mut(id) {
+                    work.dirty.insert(key.clone(), dirty);
+                    // Nothing can be decided on code that couldn't come back.
+                    if trouble.is_none() {
+                        work.pulled.insert(key, began);
+                    }
+                }
+                if !told && let Some(text) = trouble {
+                    let name = self.machines.machine_name(id);
+                    self.show_warning(format!("Work on {name} can't come back: {text}"));
+                }
+            }
+            // What this daemon asks nothing of: a desktop's.
+            other => tracing::debug!("machine {id}: {other:?} isn't the flow's"),
+        }
+    }
+
+    /// Say to each machine what is due to come back: what its agents may be
+    /// writing. A run done and at rest writes nothing more until it is told
+    /// to, and a file taken away here must not come back from there.
+    pub(crate) fn machine_pulls_tick(&mut self) {
+        let mut pulls: HashMap<String, Vec<Pull>> = HashMap::new();
+        for feature in (self.features.all.values().flatten()).filter(|f| f.status == Status::Open) {
+            let mut machines: Vec<&str> = (feature.runs.values())
+                .filter(|run| run.ready().is_none() || self.run_at_work(run))
+                .filter(|run| run.pane.is_some())
+                .filter_map(|run| run.machine.as_deref())
+                .collect();
+            machines.sort_unstable();
+            machines.dedup();
+            for id in machines {
+                let Some(paths) = self.machine_paths(id, Some(feature), Some(&feature.project))
+                else {
+                    continue;
+                };
+                let data = store::dir(None, &feature.project, &feature.slug);
+                pulls.entry(id.to_owned()).or_default().push(Pull {
+                    project: feature.project.clone(),
+                    slug: feature.slug.clone(),
+                    data_there: paths.there(&data),
+                    data,
+                    places: remote::places(feature, &paths),
+                });
+            }
+        }
+        // What no longer comes back has nothing in its way any more.
+        let coming = |key: &(String, String)| {
+            pulls
+                .values()
+                .flatten()
+                .any(|p| (&p.project, &p.slug) == (&key.0, &key.1))
+        };
+        let before = self.machines.troubles.len();
+        self.machines.troubles.retain(|key, _| coming(key));
+        if self.machines.troubles.len() != before {
+            self.machines.report_work_troubles();
+        }
+        for work in (self.machines.links.values()).filter_map(|link| link.work.as_ref()) {
+            if let Ok(mut mine) = work.shared.pulls.lock() {
+                *mine = pulls.remove(&work.id).unwrap_or_default();
+            }
+        }
+    }
+
+    pub(crate) fn run_at_work(&self, run: &feature::agents::StageRun) -> bool {
+        matches!(
+            self.stage_run_state(run).0,
+            Some(AgentStatus::Working | AgentStatus::Blocked)
+        )
+    }
+}
+
+impl crate::flow::engine::Engine {
+    /// Machine `name`'s link is up as `info`: its work starts, on what
+    /// `machines.jobs` says things to, which must be set. Its id.
+    pub(crate) fn start_work(
+        &mut self,
+        name: &str,
+        target: String,
+        info: LinkInfo,
+    ) -> std::io::Result<String> {
+        let Some(tx) = self.machines.jobs.work_tx.clone() else {
+            return Err(std::io::Error::other("nowhere to say what work comes to"));
+        };
+        let id = info.site.id.clone();
+        self.machines.names.insert(id.clone(), name.to_owned());
+        let place = feature::view::Place {
+            name: name.to_owned(),
+            home: info.site.home.clone(),
+            data: format!("{}/gerdr", info.site.data),
+        };
+        let root = feature::view::root(&crate::projects::data_dir(), &id);
+        if let Err(err) = feature::view::write_place(&root, &place) {
+            tracing::warn!("machine {name}: noting where things are there: {err}");
+        }
+        let work = Work::start(id.clone(), target, info, tx)?;
+        if let Some(link) = self.machines.links.get_mut(name) {
+            link.work = Some(work);
+        }
+        Ok(id)
     }
 }
 

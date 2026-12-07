@@ -30,6 +30,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::feature::{Feature, Stage, store};
 use crate::features::stages::fix::{FixStart, Go};
+use crate::machines::work::WorkEvent;
 
 /// What a desktop and the daemon must both speak; a daemon of another is
 /// told to quit.
@@ -226,6 +227,16 @@ pub enum Act {
     OwnAgent {
         command: String,
         task: Option<Box<crate::features::stages::agents::OwnTask>>,
+    },
+    /// Run `stage`'s next agent at `place` (`Engine::place_stage`):
+    /// answers whether it was taken.
+    PlaceStage {
+        stage: Stage,
+        place: String,
+    },
+    /// Stop `stage`'s agent on the machine it runs on.
+    StopOnMachine {
+        stage: Stage,
     },
     ReadAndTick {
         stage: Stage,
@@ -776,6 +787,11 @@ fn serve(path: &Path) -> std::io::Result<()> {
     tracing::info!("flow: daemon {boot} on {}", path.display());
     let mut engine = engine::Engine::reading_projects(Box::new(engine::Sessions::default()));
     let settings_at = settings_changed();
+    // The flow's own links to other machines, and their work.
+    let (links, link_events) = smithay::reexports::calloop::channel::channel();
+    let (work, work_events) = smithay::reexports::calloop::channel::channel();
+    engine.machines.jobs.tx = Some(links);
+    engine.machines.jobs.work_tx = Some(work);
     take_settings(&mut engine);
     let kept = display_path().and_then(|p| std::fs::read(p).ok());
     if let Some(display) = kept.and_then(|b| serde_json::from_slice(&b).ok()) {
@@ -807,7 +823,7 @@ fn serve(path: &Path) -> std::io::Result<()> {
     let taken = state.clone();
     std::thread::Builder::new()
         .name("flow jobs".into())
-        .spawn(move || jobs_done(done, &taken))?;
+        .spawn(move || jobs_done(done, (link_events, work_events), &taken))?;
     for (id, stream) in (1u64..).zip(listener.incoming()) {
         match stream {
             Ok(stream) => {
@@ -858,6 +874,7 @@ fn take_settings(engine: &mut engine::Engine) {
     engine.fixes = settings.fixes;
     engine.linear = settings.linear;
     crate::feature::agents::set_effort_defaults(settings.effort);
+    engine.set_flow_machines(settings.machines);
 }
 
 impl Daemon {
@@ -881,10 +898,16 @@ impl Daemon {
     /// What is known of project `project`'s panes: what the desktop
     /// running its flow knows, else what the daemon polled.
     fn facts(&mut self, project: &str) -> Option<engine::PaneFacts> {
+        // Other machines' panes are as the daemon's own links list them.
+        let machines = self.engine.machine_facts();
         if let Some((_, facts)) = self.state.runner(project) {
-            return Some(facts.clone());
+            return Some(engine::PaneFacts {
+                machines,
+                ..facts.clone()
+            });
         }
         let mut facts = self.engine.own_facts(project)?;
+        facts.machines = machines;
         // A line waiting for a desktop isn't taken yet.
         let waiting = self.state.waiting.get(project).into_iter().flatten();
         facts.lines_watched = waiting
@@ -910,6 +933,10 @@ impl Daemon {
         self.sync();
         let features = self.state.held.values().flat_map(|p| p.values());
         self.engine.poll(features.map(|(h, _)| &h.feature));
+        // What runs on other machines comes back, and starts not answered end.
+        self.engine.machine_pulls_tick();
+        self.engine.starts_overdue_tick();
+        self.said_anywhere();
         let projects: Vec<String> = self.state.held.keys().cloned().collect();
         for project in projects {
             if let Some((id, _)) = self.state.runner(&project) {
@@ -1038,6 +1065,29 @@ impl Daemon {
         self.state.mirror(mirror);
     }
 
+    /// Do what the flow said of no one project: a save here, the rest by
+    /// any desktop; with none, a notification is the daemon's to send.
+    fn said_anywhere(&mut self) {
+        for effect in self.saved().0 {
+            match (self.state.any_desktop(), &effect) {
+                (Some(id), _) => self.state.say(id, effect),
+                (
+                    None,
+                    engine::Effect::Notify {
+                        project,
+                        slug,
+                        summary,
+                        ..
+                    },
+                ) => {
+                    let (project, slug, summary) = (project.clone(), slug.clone(), summary.clone());
+                    self.notify(&project, &slug, &summary);
+                }
+                (None, _) => tracing::info!("flow: no desktop: {effect:?} dropped"),
+            }
+        }
+    }
+
     /// Do what the flow said while at project `project`: a save here, the
     /// rest by the desktop running its flow.
     fn said(&mut self, project: &str) {
@@ -1063,7 +1113,6 @@ impl Daemon {
                 (
                     None,
                     engine::Effect::Drive { .. }
-                    | engine::Effect::TellMachine { .. }
                     | engine::Effect::ClosePane(_)
                     | engine::Effect::Say { .. },
                 ) => {
@@ -1080,6 +1129,7 @@ impl Daemon {
 /// Take the results of the flow's work off the thread, as they come.
 fn jobs_done(
     done: smithay::reexports::calloop::channel::Channel<crate::features::Done>,
+    (links, work): MachineEvents,
     state: &Arc<Mutex<Daemon>>,
 ) {
     use smithay::reexports::calloop::{EventLoop, channel::Event};
@@ -1087,10 +1137,10 @@ fn jobs_done(
         Ok(events) => events,
         Err(err) => return tracing::error!("flow: taking work's results: {err}"),
     };
-    let state = state.clone();
+    let taken = state.clone();
     let inserted = events.handle().insert_source(done, move |event, _, _| {
         let Event::Msg(done) = event else { return };
-        let Ok(mut daemon) = state.lock() else { return };
+        let Ok(mut daemon) = taken.lock() else { return };
         daemon.sync();
         let probed = match &done {
             crate::features::Done::Probed { project, slug, .. } => {
@@ -1120,8 +1170,55 @@ fn jobs_done(
     if let Err(err) = inserted {
         return tracing::error!("flow: taking work's results: {err}");
     }
+    let linked = state.clone();
+    let inserted = events.handle().insert_source(links, move |event, _, _| {
+        let Event::Msg((_, serial, event)) = event else {
+            return;
+        };
+        let Ok(mut daemon) = linked.lock() else {
+            return;
+        };
+        daemon.sync();
+        daemon.engine.flow_link_event(serial, event);
+        daemon.said_anywhere();
+    });
+    if let Err(err) = inserted {
+        return tracing::error!("flow: taking what links come to: {err}");
+    }
+    let worked = state.clone();
+    let inserted = events.handle().insert_source(work, move |event, _, _| {
+        let Event::Msg((id, event)) = event else {
+            return;
+        };
+        let Ok(mut daemon) = worked.lock() else {
+            return;
+        };
+        daemon.sync();
+        let project = match &event {
+            WorkEvent::Started { project, .. } | WorkEvent::Pulled { project, .. } => {
+                Some(project.clone())
+            }
+            WorkEvent::NotTold { told, .. } => Some(told.project.clone()),
+            _ => None,
+        };
+        daemon.engine.machine_work_event(&id, event);
+        match project {
+            Some(project) => daemon.said(&project),
+            None => daemon.said_anywhere(),
+        }
+        daemon.mirror();
+    });
+    if let Err(err) = inserted {
+        return tracing::error!("flow: taking what machines' work comes to: {err}");
+    }
     while events.dispatch(None, &mut ()).is_ok() {}
 }
+
+/// What the flow's links to other machines and their work say.
+type MachineEvents = (
+    smithay::reexports::calloop::channel::Channel<(String, u64, crate::machines::LinkEvent)>,
+    smithay::reexports::calloop::channel::Channel<(String, WorkEvent)>,
+);
 
 /// Answer connection `id`'s requests until it ends.
 fn connection(id: u64, stream: UnixStream, state: &Mutex<Daemon>, path: &Path) {

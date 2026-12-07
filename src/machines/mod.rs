@@ -1048,9 +1048,90 @@ impl Link {
 #[derive(Debug, Default)]
 pub struct MachineJobs {
     next_serial: u64,
-    tx: Option<channel::Sender<(String, u64, LinkEvent)>>,
+    pub(crate) tx: Option<channel::Sender<(String, u64, LinkEvent)>>,
     /// Where links' work threads say things.
-    work_tx: Option<channel::Sender<(String, WorkEvent)>>,
+    pub(crate) work_tx: Option<channel::Sender<(String, WorkEvent)>>,
+}
+
+impl crate::flow::engine::Engine {
+    /// The settings say these machines: the flow's links to them start, or
+    /// stop, as a desktop's do (`set_saved_machines`). The flow daemon's.
+    pub(crate) fn set_flow_machines(&mut self, saved: BTreeMap<String, crate::config::Addresses>) {
+        if self.machines.saved == saved {
+            return;
+        }
+        let old = std::mem::replace(&mut self.machines.saved, saved.clone());
+        for (name, target) in &old {
+            if saved.get(name) != Some(target)
+                && let Some(link) = self.machines.links.remove(name)
+            {
+                link.stop();
+            }
+        }
+        for (name, addresses) in saved {
+            // What its runs are called by before it is up.
+            for id in self.projects.machine_ids.get(&name).into_iter().flatten() {
+                self.machines
+                    .names
+                    .entry(id.clone())
+                    .or_insert_with(|| name.clone());
+            }
+            if old.get(&name) == Some(&addresses) || self.machines.links.contains_key(&name) {
+                continue;
+            }
+            if let Err(err) =
+                self.machines
+                    .start_link(&self.projects, name.clone(), addresses, true)
+            {
+                tracing::warn!("flow: connecting to {name}: {err}");
+            }
+        }
+    }
+
+    /// What the thread of the flow's link `serial` came to.
+    pub(crate) fn flow_link_event(&mut self, serial: u64, event: LinkEvent) {
+        let Some(name) = self.machines.link_named(serial) else {
+            return;
+        };
+        let Some(link) = self.machines.links.get_mut(&name) else {
+            return;
+        };
+        match event {
+            LinkEvent::Step { target, text } => {
+                if !matches!(link.state, LinkState::Retrying(_)) {
+                    link.target = target;
+                    link.state = LinkState::Connecting(text);
+                }
+            }
+            LinkEvent::Up { target, info } => {
+                tracing::info!("flow: machine {name} connected at {target}");
+                link.target = target.clone();
+                link.state = LinkState::Up(info.clone());
+                link.connected_since = Some(Instant::now());
+                link.last_seen = link.connected_since;
+                link.lost = false;
+                if let Err(err) = self.start_work(&name, target, info) {
+                    tracing::warn!("flow: machine {name}: starting its work: {err}");
+                }
+            }
+            LinkEvent::Down {
+                target,
+                failure,
+                retrying,
+            } => {
+                tracing::warn!("flow: machine {name} at {target}: {failure:?}");
+                link.lost |= matches!(link.state, LinkState::Up(_));
+                link.target = target;
+                link.work = None;
+                link.connected_since = None;
+                link.state = match retrying {
+                    true => LinkState::Retrying(failure),
+                    false => LinkState::Failed(failure),
+                };
+            }
+        }
+        self.starts_lost();
+    }
 }
 
 /// The machines: their addresses, links and what is known of them.
@@ -1089,9 +1170,59 @@ pub struct Machines {
     /// The new address of a machine tried from the machines panel's edit
     /// form, while it is: kept only once that machine answers there.
     pub(crate) editing: Option<crate::machines::edit::EditTry>,
+    /// The links' threads, and where they say things.
+    pub(crate) jobs: MachineJobs,
 }
 
 impl Machines {
+    /// Start the thread of machine `name`'s link, to its addresses in turn:
+    /// the one that answered last first, and only as the machine it was
+    /// seen to be (`machine_ids`). It says what it comes to where `jobs`
+    /// takes it, which must be set.
+    pub(crate) fn start_link(
+        &mut self,
+        projects: &crate::projects::Store,
+        name: String,
+        addresses: crate::config::Addresses,
+        retry: bool,
+    ) -> std::io::Result<()> {
+        let Some(tx) = self.jobs.tx.clone() else {
+            return Err(std::io::Error::other("nowhere to say what links come to"));
+        };
+        let last = projects.machine_last.get(&name).map(String::as_str);
+        let order = try_order(&addresses.0, last);
+        let target = order.first().cloned().unwrap_or_default();
+        // Before this link takes the old one's place: what it was up as.
+        let known = self.machine_ids(projects, &name);
+        self.jobs.next_serial += 1;
+        let serial = self.jobs.next_serial;
+        let cancel = Arc::new(AtomicBool::new(false));
+        let last_seen = self.links.get(&name).and_then(|l| l.last_seen);
+        let link = Link {
+            target,
+            addresses,
+            serial,
+            cancel: cancel.clone(),
+            state: LinkState::Connecting("connecting\u{2026}".into()),
+            lost: false,
+            work: None,
+            connected_since: None,
+            last_seen,
+        };
+        if let Some(old) = self.links.insert(name.clone(), link) {
+            old.stop();
+        }
+        std::thread::Builder::new()
+            .name(format!("machine {name}"))
+            .spawn(move || {
+                let started_as = name.clone();
+                run_link(started_as, order, known, retry, cancel, |event| {
+                    let _ = tx.send((name.clone(), serial, event));
+                });
+            })
+            .map(drop)
+    }
+
     /// The name of the machine whose link thread is `serial`, if it still has
     /// that one.
     pub(crate) fn link_named(&self, serial: u64) -> Option<String> {
@@ -1561,7 +1692,7 @@ impl Gerdr {
 
     /// Where a link's thread sends what it comes to; set up the first time.
     fn machines_sender(&mut self) -> Option<channel::Sender<(String, u64, LinkEvent)>> {
-        if self.machine_jobs.tx.is_none() {
+        if self.engine.machines.jobs.tx.is_none() {
             let (tx, rx) = channel::channel();
             let inserted = self.loop_handle.insert_source(rx, |event, _, state| {
                 if let channel::Event::Msg((name, serial, event)) = event {
@@ -1569,14 +1700,14 @@ impl Gerdr {
                 }
             });
             match inserted {
-                Ok(_) => self.machine_jobs.tx = Some(tx),
+                Ok(_) => self.engine.machines.jobs.tx = Some(tx),
                 Err(err) => {
                     tracing::warn!("machines: {err}");
                     return None;
                 }
             }
         }
-        self.machine_jobs.tx.clone()
+        self.engine.machines.jobs.tx.clone()
     }
 
     /// Start the thread of machine `name`'s link, to its addresses in turn:
@@ -1588,56 +1719,15 @@ impl Gerdr {
         addresses: crate::config::Addresses,
         retry: bool,
     ) {
-        let last = self
-            .engine
-            .projects
-            .machine_last
-            .get(&name)
-            .map(String::as_str);
-        let order = try_order(&addresses.0, last);
-        let target = order.first().cloned().unwrap_or_default();
-        // Before this link takes the old one's place: what it was up as.
-        let known = self
-            .engine
-            .machines
-            .machine_ids(&self.engine.projects, &name);
-        let Some(tx) = self.machines_sender() else {
-            self.show_error(format!("gerdr couldn't start connecting to {name}"));
-            return;
-        };
-        self.machine_jobs.next_serial += 1;
-        let serial = self.machine_jobs.next_serial;
-        let cancel = Arc::new(AtomicBool::new(false));
-        let last_seen = self
-            .engine
-            .machines
-            .links
-            .get(&name)
-            .and_then(|l| l.last_seen);
-        let link = Link {
-            target: target.clone(),
-            addresses,
-            serial,
-            cancel: cancel.clone(),
-            state: LinkState::Connecting("connecting\u{2026}".into()),
-            lost: false,
-            work: None,
-            connected_since: None,
-            last_seen,
-        };
-        if let Some(old) = self.engine.machines.links.insert(name.clone(), link) {
-            old.stop();
+        if self.machines_sender().is_none() {
+            return self.show_error(format!("gerdr couldn't start connecting to {name}"));
         }
-        let spawned = std::thread::Builder::new()
-            .name(format!("machine {name}"))
-            .spawn(move || {
-                let started_as = name.clone();
-                run_link(started_as, order, known, retry, cancel, |event| {
-                    let _ = tx.send((name.clone(), serial, event));
-                });
-            });
-        if let Err(err) = spawned {
-            tracing::warn!("machines: {err}");
+        let projects = &self.engine.projects;
+        if let Err(err) = self
+            .engine
+            .machines
+            .start_link(projects, name, addresses, retry)
+        {
             self.show_error(format!("gerdr couldn't start connecting: {err}"));
         }
     }
@@ -1743,7 +1833,6 @@ impl Gerdr {
                 }
             }
         }
-        self.starts_lost();
         self.engine.machines.report_machines();
     }
 
@@ -1968,7 +2057,6 @@ impl Gerdr {
         link.work = None;
         link.connected_since = None;
         link.state = LinkState::Off;
-        self.starts_lost();
         self.engine.machines.report_machines();
         self.show_success(format!(
             "Disconnected {name}; its herdr keeps running there"
@@ -1999,7 +2087,6 @@ impl Gerdr {
         }
         self.forget_viewed_of(name);
         self.engine.machines.saved.remove(name);
-        self.starts_lost();
         self.engine.machines.report_machines();
         match crate::config::write_machine(name, None) {
             Ok(()) => {
