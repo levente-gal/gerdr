@@ -495,7 +495,7 @@ impl crate::flow::engine::Engine {
         let (Some(feature), Some(run)) = (feature.as_ref(), run) else {
             // The feature or the run went meanwhile: nothing to run.
             self.jobs.build.verifying.remove(&key);
-            return self.jobs.unbusy(project, slug, Job::Verify);
+            return self.unbusy(project, slug, Job::Verify);
         };
         let config = self.projects.workflows(feature, |w| w.verify.clone());
         let checks = verify::checks(feature, &config);
@@ -782,6 +782,7 @@ impl crate::flow::engine::Engine {
             tracing::info!("feature {project}/{slug}: waiting for its checks again");
             let key = (project.to_owned(), slug.clone());
             self.jobs.build.verifying.insert(key);
+            self.publish();
             let busy = Busy {
                 project: project.to_owned(),
                 slug: slug.clone(),

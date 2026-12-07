@@ -328,6 +328,10 @@ pub struct FeatureJobs {
     pub(crate) claims: HashMap<(String, String, String), Instant>,
     /// What Build and Verify keep while gerdr runs (see `feature_build`).
     pub(crate) build: crate::features::stages::build::BuildState,
+    /// The run state the flow daemon last sent, under this engine's own in
+    /// `Engine::publish`: a desktop's, empty in the daemon.
+    // shortcut: only while a desktop still runs feature work of its own; goes with step 6 of ADR 0016.
+    pub(crate) pushed: Mirror,
     /// When the tab of each of the features' own agents was first seen gone,
     /// by its pane: it forgets the tab only once it stays gone.
     pub(crate) own_gone: HashMap<String, Instant>,

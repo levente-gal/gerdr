@@ -567,9 +567,53 @@ pub struct Engine {
 }
 
 impl Engine {
-    /// What the flow has under way, for the desktops (`FeatureJobs::mirror`);
-    /// work in `was` keeps the start it had there.
+    /// What the flow has under way, for the desktops; work in `was` keeps
+    /// the start it had there.
     pub(crate) fn mirror(&self, was: &crate::features::Mirror) -> crate::features::Mirror {
+        crate::features::Mirror {
+            machine_troubles: (self.machines.links.iter())
+                .filter_map(|(name, link)| link.work.as_ref()?.flow.as_ref()?.trouble(name))
+                .collect(),
+            viewed: self.view.features.viewed.clone(),
+            writers: (self.view.features.viewed.values().flatten())
+                .filter_map(|f| Some(((f.project.clone(), f.slug.clone()), f.writer.clone()?)))
+                .collect(),
+            seen: self.view.features.seen.clone(),
+            code_here: (self.view.features.code_here.iter())
+                .map(|(k, v)| (k.clone(), v.clone()))
+                .collect(),
+            names: (self.machines.names.iter())
+                .map(|(id, name)| (id.clone(), name.clone()))
+                .collect(),
+            taking: self.takes_shown(),
+            links: self.machines.ridden(),
+            problems: (self.view.features.problems.iter())
+                .map(|(source, texts)| (source.clone(), texts.iter().cloned().collect()))
+                .collect(),
+            ..self.run_state(was)
+        }
+    }
+
+    /// Keep the view's mirror current with the work this engine runs, over
+    /// the run state the daemon last sent (`FeatureJobs::pushed`): call it
+    /// where that work starts, ends or changes.
+    pub(crate) fn publish(&mut self) {
+        let run = self.run_state(&self.view.mirror);
+        let base = &self.jobs.pushed;
+        let m = &mut self.view.mirror;
+        m.busy = base.busy.iter().cloned().chain(run.busy).collect();
+        m.agents = base.agents.iter().cloned().chain(run.agents).collect();
+        m.retros = base.retros.iter().cloned().chain(run.retros).collect();
+        m.verifying = base.verifying.iter().cloned().chain(run.verifying).collect();
+        m.pending_verify = (base.pending_verify.iter().cloned())
+            .chain(run.pending_verify)
+            .collect();
+        m.setting_up = base.setting_up.iter().cloned().chain(run.setting_up).collect();
+    }
+
+    /// The run state part of the mirror: the work running off the thread,
+    /// the stage agents' and retro agents' watches, and the checks.
+    fn run_state(&self, was: &crate::features::Mirror) -> crate::features::Mirror {
         let now = crate::sys::clock::now_secs();
         let jobs = &self.jobs;
         let started = |b: &crate::features::Busy| {
@@ -593,25 +637,7 @@ impl Engine {
             verifying: jobs.build.verifying.iter().cloned().collect(),
             pending_verify: jobs.build.pending_verify.iter().cloned().collect(),
             setting_up: jobs.build.setting_up.iter().cloned().collect(),
-            machine_troubles: (self.machines.links.iter())
-                .filter_map(|(name, link)| link.work.as_ref()?.flow.as_ref()?.trouble(name))
-                .collect(),
-            viewed: self.view.features.viewed.clone(),
-            writers: (self.view.features.viewed.values().flatten())
-                .filter_map(|f| Some(((f.project.clone(), f.slug.clone()), f.writer.clone()?)))
-                .collect(),
-            seen: self.view.features.seen.clone(),
-            code_here: (self.view.features.code_here.iter())
-                .map(|(k, v)| (k.clone(), v.clone()))
-                .collect(),
-            names: (self.machines.names.iter())
-                .map(|(id, name)| (id.clone(), name.clone()))
-                .collect(),
-            taking: self.takes_shown(),
-            links: self.machines.ridden(),
-            problems: (self.view.features.problems.iter())
-                .map(|(source, texts)| (source.clone(), texts.iter().cloned().collect()))
-                .collect(),
+            ..Default::default()
         }
     }
 
@@ -1986,6 +2012,7 @@ mod tests {
         assert!(engine.jobs.build.pending_sandbox.is_empty());
         // A setup running: the sandbox starts once it is done.
         engine.jobs.build.setting_up.insert(key.clone());
+        engine.publish();
         assert_eq!(engine.act("p", "a", act), serde_json::json!(true));
         assert!(engine.jobs.build.pending_sandbox.contains(&key));
         let _ = std::fs::remove_dir_all(&root);

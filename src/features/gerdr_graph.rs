@@ -136,7 +136,7 @@ impl crate::flow::engine::Engine {
         title: &str,
         built: graph::Built,
     ) {
-        self.jobs.unbusy(project, slug, Job::Graph);
+        self.unbusy(project, slug, Job::Graph);
         let key = (project.to_owned(), slug.to_owned());
         self.jobs.graphs.remove(&key);
         let again = self.jobs.graphs_again.remove(&key);

@@ -90,13 +90,6 @@ pub(crate) struct BuildState {
     pub(crate) fix_agent_picked: bool,
 }
 
-impl BuildState {
-    /// Whether feature `slug` is being set up.
-    pub(crate) fn setting_up(&self, project: &str, slug: &str) -> bool {
-        let key = (project.to_owned(), slug.to_owned());
-        self.setting_up.contains(&key)
-    }
-}
 
 /// Whether the Build agent's start waits for the feature's setup.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -368,14 +361,13 @@ impl crate::flow::engine::Engine {
     /// Whether feature `slug` is being set up.
     pub(crate) fn setting_up(&self, project: &str, slug: &str) -> bool {
         let key = (project.to_owned(), slug.to_owned());
-        self.jobs.build.setting_up(project, slug) || self.view.mirror.setting_up.contains(&key)
+        self.view.mirror.setting_up.contains(&key)
     }
 
     /// Whether feature `slug`'s checks are being started or run.
     pub(crate) fn checks_under_way(&self, project: &str, slug: &str) -> bool {
         let key = (project.to_owned(), slug.to_owned());
-        self.jobs.build.verifying.contains(&key)
-            || self.view.mirror.verifying.contains(&key)
+        self.view.mirror.verifying.contains(&key)
             || (self.feature(project, slug)).is_some_and(checks_running)
     }
 
@@ -383,8 +375,7 @@ impl crate::flow::engine::Engine {
     /// its setup to end.
     pub(crate) fn checks_busy(&self, project: &str, slug: &str) -> bool {
         let key = (project.to_owned(), slug.to_owned());
-        self.jobs.build.pending_verify.contains(&key)
-            || self.view.mirror.pending_verify.contains(&key)
+        self.view.mirror.pending_verify.contains(&key)
             || self.checks_under_way(project, slug)
     }
 
@@ -600,6 +591,7 @@ impl crate::flow::engine::Engine {
         if !self.jobs.build.setting_up.insert(key) {
             return false;
         }
+        self.publish();
         let now = feature::now();
         if let Some(f) = self.feature_mut(project, slug) {
             // A failure an earlier setup put in the problems list goes: this
@@ -849,6 +841,7 @@ impl crate::flow::engine::Engine {
         };
         if waits {
             self.jobs.build.pending_verify.insert(key);
+            self.publish();
             let title = &feature.title;
             return self.show_warning(format!(
                 "Setting up \u{201c}{title}\u{201d}; its checks run once it is done"
@@ -878,6 +871,7 @@ impl crate::flow::engine::Engine {
         }
         self.jobs.build.scopes.insert(key.clone(), scope);
         self.jobs.build.verifying.insert(key);
+        self.publish();
         let title = feature.title.clone();
         let busy = Busy {
             project: project.to_owned(),
@@ -931,6 +925,7 @@ impl crate::flow::engine::Engine {
         let pending = self.jobs.build.pending.remove(&key);
         let checks = self.jobs.build.pending_verify.remove(&key);
         let sandbox = self.jobs.build.pending_sandbox.remove(&key);
+        self.publish();
         let now = feature::now();
         let Some(feature) = self.feature_mut(project, slug) else {
             return;
@@ -1134,6 +1129,7 @@ impl crate::flow::engine::Engine {
         self.jobs.build.verifying.remove(&key);
         self.jobs.build.stops.remove(&key);
         self.jobs.build.scopes.remove(&key);
+        self.publish();
         let now = feature::now();
         let passed = evidence.passed();
         let failures = evidence.failures();
@@ -1451,11 +1447,15 @@ mod tests {
     }
 
     #[test]
-    fn build_state_knows_what_is_set_up() {
-        let mut build = BuildState::default();
-        let key = ("p".to_owned(), "s".to_owned());
-        assert!(!build.setting_up("p", "s"));
-        build.setting_up.insert(key.clone());
-        assert!(build.setting_up("p", "s") && !build.setting_up("p", "t"));
+    fn a_setup_shows_once_published_over_the_daemons() {
+        let mut engine =
+            crate::flow::engine::Engine::new(Box::new(crate::flow::engine::Fake::default()));
+        let key = |slug: &str| ("p".to_owned(), slug.to_owned());
+        engine.jobs.pushed.setting_up = vec![key("d")];
+        engine.jobs.build.setting_up.insert(key("s"));
+        assert!(!engine.setting_up("p", "s"), "the view only, until published");
+        engine.publish();
+        assert!(engine.setting_up("p", "s") && engine.setting_up("p", "d"));
+        assert!(!engine.setting_up("p", "t"));
     }
 }

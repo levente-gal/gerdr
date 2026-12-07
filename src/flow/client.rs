@@ -460,7 +460,9 @@ impl Gerdr {
             Push::Lost(round) if round == self.flow.sub_gen => {
                 tracing::warn!("flow: the daemon went away");
                 // What it had under way isn't known until it is back.
+                self.engine.jobs.pushed = Default::default();
                 self.engine.view.mirror = Default::default();
+                self.engine.publish();
                 self.flow.drop_links();
                 self.flow_down();
             }
@@ -485,7 +487,9 @@ impl Gerdr {
                     crate::problems::set(source, texts);
                 }
                 self.viewed_came(&mirror);
+                self.engine.jobs.pushed = (*mirror).clone();
                 self.engine.view.mirror = *mirror;
+                self.engine.publish();
             }
             Push::Probed {
                 project,

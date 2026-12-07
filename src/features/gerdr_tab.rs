@@ -625,11 +625,7 @@ impl Gerdr {
         };
         let slugs = self.listed_slugs(&panel.project);
         let mine = || {
-            self.engine
-                .jobs
-                .busy
-                .iter()
-                .filter(|b| b.project == panel.project && b.slug == panel.slug)
+            (self.engine.all_busy()).filter(|b| b.project == panel.project && b.slug == panel.slug)
         };
         let busy: Vec<&str> = mine().filter_map(|b| b.repo.as_deref()).collect();
         let shipping = mine().any(|b| b.job == Job::Ship);

@@ -458,6 +458,7 @@ impl Gerdr {
                     !(b.project == project && b.slug == slug && b.repo.as_ref() == Some(&repo))
                 });
                 self.engine.jobs.forget_ended();
+                self.engine.publish();
                 self.feature_touched(&project, &slug, &repo, result);
             }
             Done::Losses {
@@ -618,7 +619,8 @@ impl Gerdr {
                 if job == Job::Create {
                     self.engine.starting_waits(&project, &slug, what.clone());
                 }
-                self.engine.jobs.waits(project, slug, job, what)
+                self.engine.jobs.waits(project, slug, job, what);
+                self.engine.publish();
             }
             Done::Progress {
                 project,
@@ -688,7 +690,7 @@ impl Gerdr {
     }
 
     pub(crate) fn unbusy(&mut self, project: &str, slug: &str, job: Job) {
-        self.engine.jobs.unbusy(project, slug, job);
+        self.engine.unbusy(project, slug, job);
         // Ship merges, squashes and pushes bases in the project's own
         // checkouts, which no agent works in: their marks wait otherwise.
         if job == Job::Ship {
@@ -952,6 +954,7 @@ impl crate::flow::engine::Engine {
         }
         let waits = (busy.as_ref()).map(|b| (b.project.clone(), b.slug.clone(), b.job));
         self.jobs.busy.extend(busy);
+        self.publish();
         std::thread::spawn(move || {
             // A feature being made says each repository whose worktree it
             // begins, for its Starting page.
@@ -1036,6 +1039,7 @@ impl crate::flow::engine::Engine {
                     self.starting_waits(&project, &slug, what.clone());
                 }
                 self.jobs.waits(project.clone(), slug, job, what);
+                self.publish();
                 Ok(project)
             }
             Done::Progress {
@@ -1052,6 +1056,7 @@ impl crate::flow::engine::Engine {
                         if let Some(busy) = busy {
                             busy.what = what;
                         }
+                        self.publish();
                     }
                 }
                 Ok(project)
@@ -1062,7 +1067,7 @@ impl crate::flow::engine::Engine {
                 stage,
                 result,
             } => {
-                self.jobs.unbusy(&project, &slug, Job::Read);
+                self.unbusy(&project, &slug, Job::Read);
                 self.feature_read(&project, &slug, stage, result);
                 Ok(project)
             }
@@ -1090,7 +1095,7 @@ impl crate::flow::engine::Engine {
                 results,
                 finishing,
             } => {
-                self.jobs.unbusy(&project, &slug, Job::Ship);
+                self.unbusy(&project, &slug, Job::Ship);
                 self.bases_pushed(&project, &slug, results, finishing);
                 Ok(project)
             }
@@ -1099,7 +1104,7 @@ impl crate::flow::engine::Engine {
                 slug,
                 report,
             } => {
-                self.jobs.unbusy(&project, &slug, Job::Setup);
+                self.unbusy(&project, &slug, Job::Setup);
                 self.setup_done(&project, &slug, report);
                 Ok(project)
             }
@@ -1109,7 +1114,7 @@ impl crate::flow::engine::Engine {
                 n,
                 evidence,
             } => {
-                self.jobs.unbusy(&project, &slug, Job::Verify);
+                self.unbusy(&project, &slug, Job::Verify);
                 self.verify_done(&project, &slug, n, evidence);
                 Ok(project)
             }

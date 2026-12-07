@@ -1408,7 +1408,7 @@ impl crate::flow::engine::Engine {
         slug: &str,
         result: Result<StopAfar, String>,
     ) {
-        self.jobs.unbusy(project, slug, Job::Sandbox);
+        self.unbusy(project, slug, Job::Sandbox);
         let writer = (self.feature(project, slug)).and_then(|f| f.writer.clone());
         let name = writer.map_or_else(String::new, |id| self.machines.machine_name(&id));
         match result {
@@ -1501,7 +1501,7 @@ impl crate::flow::engine::Engine {
         what: StopFor,
         result: Result<(), String>,
     ) {
-        self.jobs.unbusy(project, slug, Job::Sandbox);
+        self.unbusy(project, slug, Job::Sandbox);
         let change = match result {
             Ok(()) => SandboxChange::Stopped { what },
             Err(why) => {

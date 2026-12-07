@@ -244,11 +244,9 @@ impl crate::flow::engine::Engine {
             return RetroAgent::None;
         };
         let key = (feature.project.clone(), feature.slug.clone(), own.n);
-        let mirrored = self.view.mirror.retros.iter().find(|(k, _)| *k == key);
-        match mirrored {
-            Some((_, stands)) => *stands,
-            None => (self.jobs.retros.get(&key)).map_or(RetroAgent::Writing, |w| w.stands),
-        }
+        (self.view.mirror.retros.iter())
+            .find(|(k, _)| *k == key)
+            .map_or(RetroAgent::Writing, |(_, stands)| *stands)
     }
 
     /// Whether shipped feature `slug`'s retro starts as it ships: its

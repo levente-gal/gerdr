@@ -152,7 +152,7 @@ impl Engine {
     /// A hand back of feature `slug` ended: taken up there, it moves there in a
     /// moment, as any take does; refused, the user hears why.
     pub(crate) fn handed_back(&mut self, project: &str, slug: &str, result: Result<(), String>) {
-        self.jobs.unbusy(project, slug, Job::HandBack);
+        self.unbusy(project, slug, Job::HandBack);
         if let Err(why) = result {
             tracing::warn!("{project}/{slug}: handing it back: {why}");
             self.show_warning(why);

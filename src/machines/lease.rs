@@ -1240,7 +1240,7 @@ impl Engine {
         // this one's thread still finds no longer finds a feature to change.
         self.jobs.build.verifying.remove(&key);
         self.jobs.build.stops.remove(&key);
-        self.jobs.unbusy(project, slug, Job::Verify);
+        self.unbusy(project, slug, Job::Verify);
         // Its stopped sandbox's data stays with nobody's record if it isn't taken
         // away now, and one still running stops with it, unless it goes on.
         let goes_on =

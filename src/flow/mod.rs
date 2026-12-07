@@ -1325,8 +1325,8 @@ impl Daemon {
 
     /// Send the desktops what the flow has under way now.
     fn mirror(&mut self) {
-        let mirror = self.engine.mirror(&self.state.mirror);
-        self.state.mirror(mirror);
+        self.engine.view.mirror = self.engine.mirror(&self.engine.view.mirror);
+        self.state.mirror(self.engine.view.mirror.clone());
     }
 
     /// Do what the flow said of no one project: a save here, the rest by
