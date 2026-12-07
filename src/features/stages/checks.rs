@@ -192,13 +192,6 @@ pub(crate) fn not_started(row: &CheckRun, why: String) -> Outcome {
 }
 
 impl Gerdr {
-    /// Wait again for the runs on other machines of the shown project's
-    /// features that were under way when gerdr last stopped: their terminals
-    /// went on. The flow daemon waits for the ones on this machine.
-    pub(crate) fn adopt_checks(&mut self, project: &str) {
-        self.engine.adopt_checks_of(project, false);
-    }
-
     /// Show the terminal of feature `slug`'s check `index`.
     pub(crate) fn show_check(&mut self, project: &str, slug: &str, index: usize) {
         let pane = (self.feature(project, slug))
@@ -765,8 +758,9 @@ impl crate::flow::engine::Engine {
         self.sync_check_cards();
     }
 
-    /// `adopt_checks`, `here` whether this machine's herdr has its panes.
-    pub(crate) fn adopt_checks_of(&mut self, project: &str, here: bool) {
+    /// Wait again for project `project`'s checks under way when the daemon
+    /// last stopped, here or on a machine linked: their terminals went on.
+    pub(crate) fn adopt_checks_of(&mut self, project: &str) {
         let Some(all) = self.features.all.get(project) else {
             return;
         };
@@ -777,11 +771,10 @@ impl crate::flow::engine::Engine {
                 (f.verify.as_ref()).is_some_and(|v| {
                     let place = match &v.machine {
                         Some(id) => self.machines.work_of(id).is_some(),
-                        None => here,
+                        None => true,
                     };
                     place && v.opened && v.finished.is_none()
                 }) && !(self.jobs.build.verifying).contains(&(project.to_owned(), f.slug.clone()))
-                    && !(self.jobs.mirror.verifying).contains(&(project.to_owned(), f.slug.clone()))
             })
             .map(|f| (f.slug.clone(), f.title.clone()))
             .collect();

@@ -217,6 +217,11 @@ pub enum Act {
         only: Option<Vec<String>>,
     },
     SetUpAgain,
+    /// Its sandbox starts on machine `machine`: set it up there first if
+    /// it has to be. Answers whether the sandbox waits for that setup.
+    SandboxSetUpOn {
+        machine: String,
+    },
     RunVerify,
     Recheck,
     BackToVerify,
@@ -1102,7 +1107,7 @@ impl Daemon {
             };
             self.engine.facts = facts;
             // Checks under way when the daemon last stopped went on in their terminals.
-            self.engine.adopt_checks_of(&project, true);
+            self.engine.adopt_checks_of(&project);
             self.engine.flow_tick(&project);
             self.said(&project);
         }

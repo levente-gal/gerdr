@@ -958,23 +958,9 @@ impl Gerdr {
     /// each machine has its own worktrees: it starts by itself after that.
     pub(crate) fn set_up_there_first(&mut self, feature: &Feature, id: &str) -> bool {
         let (project, slug) = (feature.project.as_str(), feature.slug.as_str());
-        let key = (project.to_owned(), slug.to_owned());
-        let now = crate::features::stages::build::SetupNow {
-            has_commands: crate::feature::setup::has_work(feature),
-            run: crate::feature::setup::standing(feature, Some(id)),
-            running: self.engine.setting_up(project, slug),
-        };
-        let first = crate::features::stages::build::setup_first(now, false);
-        let waits = match first {
-            crate::features::stages::build::SetupFirst::No => false,
-            crate::features::stages::build::SetupFirst::Wait => true,
-            crate::features::stages::build::SetupFirst::Run => {
-                self.engine
-                    .start_setup_on(project, slug, None, Some(id.to_owned()))
-            }
-        };
+        let machine = id.to_owned();
+        let waits = self.flow_act(project, slug, crate::flow::Act::SandboxSetUpOn { machine });
         if waits {
-            self.engine.jobs.build.pending_sandbox.insert(key);
             self.show_warning(format!(
                 "Setting up \u{201c}{}\u{201d} on {}; its sandbox starts once that is done",
                 feature.title,
@@ -1568,6 +1554,33 @@ impl crate::flow::engine::Engine {
     }
 }
 
+impl crate::flow::engine::Engine {
+    /// Whether feature `slug`'s sandbox has to wait for a setup on machine
+    /// `id`: that setup started, or one runs. It starts once that is done.
+    pub(crate) fn sandbox_set_up_on(&mut self, project: &str, slug: &str, id: &str) -> bool {
+        let Some(feature) = self.feature(project, slug) else {
+            return false;
+        };
+        let now = crate::features::stages::build::SetupNow {
+            has_commands: crate::feature::setup::has_work(feature),
+            run: crate::feature::setup::standing(feature, Some(id)),
+            running: self.setting_up(project, slug),
+        };
+        let waits = match crate::features::stages::build::setup_first(now, false) {
+            crate::features::stages::build::SetupFirst::No => false,
+            crate::features::stages::build::SetupFirst::Wait => true,
+            crate::features::stages::build::SetupFirst::Run => {
+                self.start_setup_on(project, slug, None, Some(id.to_owned()))
+            }
+        };
+        if waits {
+            let key = (project.to_owned(), slug.to_owned());
+            self.jobs.build.pending_sandbox.insert(key);
+        }
+        waits
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::{net::Shutdown, os::unix::process::ExitStatusExt, process::Stdio};
@@ -1826,3 +1839,4 @@ mod tests {
         assert!(machines.sandbox_seen(&Feature::default()).is_none());
     }
 }
+

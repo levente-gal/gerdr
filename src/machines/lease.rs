@@ -815,7 +815,7 @@ impl Engine {
         self.ai_work_seed(project, slug);
         self.pull_ai_work(project, slug, &taking.from, &title);
         self.seen_folders_changed();
-        self.adopt_checks_of(project, true);
+        self.adopt_checks_of(project);
         self.show_success(match kept_there {
             true => format!(
                 "\u{201c}{title}\u{201d} is written here now. Its sandbox keeps running on {name}"
@@ -1485,7 +1485,7 @@ impl Engine {
         self.save_feature(project, slug);
         self.ai_work_seed(project, slug);
         self.seen_folders_changed();
-        self.adopt_checks_of(project, true);
+        self.adopt_checks_of(project);
         self.show_warning(format!(
             "\u{201c}{}\u{201d} stays here: {} didn't finish taking it over",
             handing.title, handing.to

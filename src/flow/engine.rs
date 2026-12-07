@@ -1200,6 +1200,7 @@ impl Engine {
             Act::CloseParkedReviewer => self.close_parked_reviewer(p, s),
             Act::StartSetup { only } => return json!(self.start_setup_of(p, s, only)),
             Act::SetUpAgain => self.set_up_again(p, s),
+            Act::SandboxSetUpOn { machine } => return json!(self.sandbox_set_up_on(p, s, &machine)),
             Act::RunVerify => self.run_verify(p, s),
             Act::Recheck => self.recheck(p, s),
             Act::BackToVerify => self.back_to_verify(p, s),
@@ -1972,7 +1973,43 @@ mod tests {
     }
 
     #[test]
-    fn checks_under_way_are_waited_for_once_and_here_only_by_the_daemon() {
+    fn a_sandbox_on_another_machine_waits_for_the_setup_there() {
+        let root = root("sandbox-setup");
+        let (mut engine, _) = engine(&root);
+        let worktree = root.join("wt");
+        std::fs::create_dir_all(&worktree).unwrap();
+        let f = Feature {
+            project: "p".into(),
+            slug: "a".into(),
+            repos: vec![crate::feature::Repo {
+                name: "r".into(),
+                main: root.join("main"),
+                base: "main".into(),
+                base_commit: "abc".into(),
+                worktree,
+                touched: true,
+                branch: None,
+                project: None,
+            }],
+            ..Default::default()
+        };
+        engine.features.all.insert("p".into(), vec![f]);
+        let key = ("p".to_owned(), "a".to_owned());
+        // No link to the machine: no setup, and nothing waits.
+        let act = Act::SandboxSetUpOn {
+            machine: "box".into(),
+        };
+        assert_eq!(engine.act("p", "a", act.clone()), serde_json::json!(false));
+        assert!(engine.jobs.build.pending_sandbox.is_empty());
+        // A setup running: the sandbox starts once it is done.
+        engine.jobs.build.setting_up.insert(key.clone());
+        assert_eq!(engine.act("p", "a", act), serde_json::json!(true));
+        assert!(engine.jobs.build.pending_sandbox.contains(&key));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn checks_under_way_are_waited_for_once() {
         let root = root("adopt");
         let (mut engine, _) = engine(&root);
         let f = Feature {
@@ -1987,13 +2024,11 @@ mod tests {
         };
         engine.features.all.insert("p".into(), vec![f]);
         let key = ("p".to_owned(), "a".to_owned());
-        // A desktop waits only for checks on other machines.
-        engine.adopt_checks_of("p", false);
-        assert!(engine.jobs.build.verifying.is_empty());
-        // The daemon's mirror says it waits for them: nobody else does.
-        engine.jobs.mirror.verifying.push(key);
-        engine.adopt_checks_of("p", true);
-        assert!(engine.jobs.build.verifying.is_empty());
+        // Waited for already: not twice.
+        engine.jobs.build.verifying.insert(key);
+        engine.adopt_checks_of("p");
+        assert_eq!(engine.jobs.build.verifying.len(), 1);
+        assert!(engine.jobs.busy.is_empty());
         let _ = std::fs::remove_dir_all(&root);
     }
 }

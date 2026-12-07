@@ -1910,7 +1910,6 @@ impl Gerdr {
         };
         self.agent_lines_tick();
         self.machine_work_tick();
-        self.adopt_checks(&project);
         self.research_tick(&project);
         // The daemon runs the flow, with what this desktop knows of the panes.
         self.flow_facts();

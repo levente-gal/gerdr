@@ -642,31 +642,11 @@ impl Gerdr {
                     busy.what = what;
                 }
             }
-            Done::SetUp {
-                project,
-                slug,
-                report,
-            } => {
-                self.unbusy(&project, &slug, Job::Setup);
-                self.engine.setup_done(&project, &slug, report);
-            }
-            Done::Verified {
-                project,
-                slug,
-                n,
-                evidence,
-            } => {
-                self.unbusy(&project, &slug, Job::Verify);
-                self.engine.verify_done(&project, &slug, n, evidence);
-            }
-            Done::ChecksBegun {
-                project,
-                slug,
-                n,
-                begun,
-            } => self.engine.checks_begun(&project, &slug, n, begun),
             // The flow daemon does these, with the stage flow they start.
-            Done::Graphed { .. }
+            Done::SetUp { .. }
+            | Done::Verified { .. }
+            | Done::ChecksBegun { .. }
+            | Done::Graphed { .. }
             | Done::ChecksOpened { .. }
             | Done::SetupPane { .. }
             | Done::CheckEnded { .. }
