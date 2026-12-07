@@ -261,6 +261,10 @@ pub enum Act {
     StopTake,
     /// Hand it back to the machine it was taken over from.
     HandBack,
+    /// Do `what` to the sandbox of the feature, written on another machine.
+    SandboxAfar {
+        what: crate::features::stages::gerdr_sandbox::StopFor,
+    },
     ReadAndTick {
         stage: Stage,
     },
@@ -1163,6 +1167,7 @@ impl Daemon {
     /// What the flow daemon of another machine asks of feature `slug` of
     /// `project`: done, or why not.
     fn lease(&mut self, project: &str, slug: &str, ask: crate::feature::lease::LeaseAsk) -> Reply {
+        use crate::feature::lease::LeaseAsk;
         if !self.state.held.contains_key(project)
             && let Err(why) = self.state.load(project)
         {
@@ -1170,8 +1175,15 @@ impl Daemon {
         }
         self.sync();
         self.engine.facts = self.facts(project).unwrap_or_default();
+        let starts = matches!(&ask, LeaseAsk::Sandbox(a) if a.what.starts_again());
+        if starts && self.state.any_desktop().is_none() {
+            let here = crate::machines::lease::this_machines_name();
+            return Reply::Leased {
+                refused: Some(format!("open gerdr on {here} to start it again there")),
+            };
+        }
         let refused = self.engine.answer_lease(project, slug, ask);
-        self.said(project);
+        self.said_anywhere();
         self.mirror();
         Reply::Leased { refused }
     }
@@ -1181,7 +1193,10 @@ impl Daemon {
     fn command(&mut self, project: &str, slug: &str, act: Act) -> Reply {
         let new = matches!(act, Act::Create { .. } | Act::CreateReview { .. });
         // One written on another machine isn't held here: it is viewed.
-        let viewed = matches!(act, Act::Take { .. } | Act::StopTake);
+        let viewed = matches!(
+            act,
+            Act::Take { .. } | Act::StopTake | Act::SandboxAfar { .. }
+        );
         if !viewed
             && let Err(reply) = engine::Engine::commanded(&mut self.state, project, slug, new)
         {

@@ -1356,8 +1356,6 @@ impl Gerdr {
     pub(crate) fn machine_work_tick(&mut self) {
         let mut ui = ui!(self);
         self.engine.machines.reach_tick(&mut ui);
-        // Asked over another machine's link to this one: this one may have none.
-        self.lease_tick();
         // Before anything that needs a link: losing the last closes what used it.
         self.sandbox_places_tick();
         self.sandbox_views_tick();

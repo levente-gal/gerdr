@@ -276,6 +276,13 @@ pub enum Effect {
         running: String,
         closed: String,
     },
+    /// Another machine's flow daemon asks to start feature `slug`'s sandbox
+    /// again: a desktop does that.
+    SandboxAsked {
+        project: String,
+        slug: String,
+        ask: crate::feature::lease::SandboxAsk,
+    },
     /// Taking feature `slug` over ended: to every desktop, for the one whose
     /// press waits on it.
     TakeEnded {
@@ -1208,6 +1215,7 @@ impl Engine {
             Act::Take { forced } => return json!(self.take(p, s, forced)),
             Act::StopTake => self.stop_take(p, s),
             Act::HandBack => self.hand_back(p, s),
+            Act::SandboxAfar { what } => self.stop_from_afar(p, s, what),
             Act::Tick { patch, by } => self.tick_feature(p, s, patch.as_deref(), &by),
             Act::RefreshGraphs { only_missing } => self.refresh_feature_graphs(p, s, only_missing),
             Act::PlanReview { change } => return self.change_plan_review(p, s, change),

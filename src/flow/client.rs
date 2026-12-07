@@ -544,6 +544,9 @@ impl Gerdr {
                     running,
                     closed,
                 } => self.close_feature_workspace(&project, &slug, running, closed),
+                super::engine::Effect::SandboxAsked { project, slug, ask } => {
+                    self.sandbox_asked_here(&project, &slug, &ask)
+                }
                 super::engine::Effect::TakeEnded { project, slug, end } => {
                     self.take_ended_here(&project, &slug, end)
                 }

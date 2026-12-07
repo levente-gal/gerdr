@@ -1127,8 +1127,8 @@ impl Gerdr {
                 "The sandbox of \u{201c}{title}\u{201d} is being started or stopped"
             ));
         }
-        if let Some(writer) = writer {
-            return self.stop_from_afar(project, slug, what, &writer);
+        if writer.is_some() {
+            return self.stop_from_afar(project, slug, what);
         }
         let host = match self.sandbox_host(&run) {
             Ok(host) => host,

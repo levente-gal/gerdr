@@ -270,13 +270,16 @@ pub enum StopAfar {
     Told,
 }
 
-/// All a stop from another machine needs, off the UI thread.
+/// All a stop from another machine needs, off the thread.
 struct AfarJob {
     what: StopFor,
-    /// The machine writing the feature, if it can be reached: its link and data
-    /// folder, and the feature's folder there.
-    writer: Option<(Reach, String, String)>,
+    /// The flow daemon of the machine writing the feature, if it can be
+    /// reached, and how to leave it word with none: its link, and the
+    /// feature's folder there.
+    peer: Option<crate::machines::flow_link::Peer>,
+    writer: Option<(Reach, String)>,
     project: String,
+    slug: String,
     writer_name: String,
     my_name: String,
     run: SandboxRun,
@@ -287,19 +290,14 @@ struct AfarJob {
 
 impl AfarJob {
     fn go(&self) -> Result<StopAfar, String> {
-        let never = AtomicBool::new(false);
-        if let Some((reach, data, dir)) = &self.writer {
-            let open = (reach.script(&lease::open_script(data, &self.project), &never))
-                .map_err(|t| t.text().to_owned())?;
-            if open.trim() == "HELD" {
-                match self.ask(reach, dir)? {
-                    AskEnd::Taken => return Ok(StopAfar::Asked),
-                    AskEnd::Refused(why) if self.what.starts_again() || self.host.is_err() => {
-                        return Err(why);
-                    }
-                    // This machine may reach what that one can't.
-                    AskEnd::Refused(_) | AskEnd::NoAnswer => {}
+        if let Some(peer) = self.peer.as_ref().filter(|p| p.up()) {
+            match self.ask(peer, lease::LeaseAsk::Sandbox(self.asked())) {
+                AskEnd::Taken => return Ok(StopAfar::Asked),
+                AskEnd::Refused(why) if self.what.starts_again() || self.host.is_err() => {
+                    return Err(why);
                 }
+                // This machine may reach what that one can't.
+                AskEnd::Refused(_) | AskEnd::NoAnswer => {}
             }
         }
         if self.what.starts_again() {
@@ -317,63 +315,57 @@ impl AfarJob {
         Ok(StopAfar::Told)
     }
 
-    /// What this asks of a gerdr on the writer, as JSON.
-    fn ask_json(&self) -> Result<String, String> {
-        serde_json::to_string(&lease::SandboxAsk {
+    /// What this asks of the writer's flow daemon.
+    fn asked(&self) -> lease::SandboxAsk {
+        lease::SandboxAsk {
             what: self.what,
             name: self.my_name.clone(),
             started: self.run.started,
-        })
-        .map_err(|err| err.to_string())
+        }
     }
 
-    /// Have the writer's record catch up with what was just done. It can't be told
-    /// when out of reach: its page then reads that the network ended, which is so.
+    /// Have the writer's record catch up with what was just done: its flow
+    /// daemon is told, or word is left for it there. It can't be told when out
+    /// of reach: its page then reads that the network ended, which is so.
     fn leave_note(&self) {
-        let never = AtomicBool::new(false);
-        let Some((reach, _, dir)) = &self.writer else {
+        if let Some(peer) = self.peer.as_ref().filter(|p| p.up())
+            && let AskEnd::Taken = self.ask(peer, lease::LeaseAsk::SandboxTold(self.asked()))
+        {
+            return;
+        }
+        let Some((reach, dir)) = &self.writer else {
             return;
         };
-        let told = (self.ask_json()).and_then(|json| {
-            let script = lease::sandbox_told_script(dir, &json);
-            reach
-                .script(&script, &never)
-                .map_err(|t| t.text().to_owned())
-        });
+        let never = AtomicBool::new(false);
+        let told = (serde_json::to_string(&self.asked()).map_err(|err| err.to_string())).and_then(
+            |json| {
+                let script = lease::sandbox_told_script(dir, &json);
+                (reach.script(&script, &never)).map_err(|t| t.text().to_owned())
+            },
+        );
         if let Err(why) = told {
             tracing::warn!("leaving word of a sandbox on its writer: {why}");
         }
     }
 
-    /// Ask a gerdr open on the writer, and wait to see what comes of it.
-    fn ask(&self, reach: &Reach, dir: &str) -> Result<AskEnd, String> {
-        let never = AtomicBool::new(false);
-        let json = self.ask_json()?;
-        (reach.script(&lease::sandbox_ask_script(dir, &json), &never))
-            .map_err(|t| t.text().to_owned())?;
-        let until = Instant::now() + lease::ASK_FOR;
-        while Instant::now() < until {
-            let said = (reach.script(&lease::sandbox_waits_script(dir), &never))
-                .map_err(|t| t.text().to_owned())?;
-            if said.trim().is_empty() {
-                let script = lease::record_script(dir, lease::SANDBOX_ANSWER);
-                let said = reach
-                    .script(&script, &never)
-                    .map_err(|t| t.text().to_owned())?;
-                return Ok(match serde_json::from_str::<lease::SandboxRefusal>(&said) {
-                    Ok(refusal) => AskEnd::Refused(refusal.why),
-                    Err(_) => AskEnd::Taken,
-                });
+    /// Ask the writer's flow daemon, and say what came of it.
+    fn ask(&self, peer: &crate::machines::flow_link::Peer, ask: lease::LeaseAsk) -> AskEnd {
+        let request = crate::flow::Request::Lease {
+            project: self.project.clone(),
+            slug: self.slug.clone(),
+            ask,
+        };
+        match peer.ask(&request, lease::ASK_FOR) {
+            Ok(crate::flow::Reply::Leased { refused: None }) => AskEnd::Taken,
+            Ok(crate::flow::Reply::Leased { refused: Some(why) }) => AskEnd::Refused(why),
+            Ok(other) => {
+                AskEnd::Refused(format!("gerdr on {} answered {other:?}", self.writer_name))
             }
-            std::thread::sleep(ASK_EVERY);
+            Err(why) => {
+                tracing::info!("asking {} of a sandbox: {why}", self.writer_name);
+                AskEnd::NoAnswer
+            }
         }
-        if let Err(trouble) = reach.script(&lease::sandbox_unask_script(dir), &never) {
-            tracing::warn!(
-                "taking back what was asked of a sandbox: {}",
-                trouble.text()
-            );
-        }
-        Ok(AskEnd::NoAnswer)
     }
 }
 
@@ -406,8 +398,6 @@ fn listen_on(port: u16) -> io::Result<Vec<TcpListener>> {
     Ok(out)
 }
 
-/// How often what was asked of a sandbox is looked at, to see it was taken.
-const ASK_EVERY: Duration = Duration::from_millis(400);
 /// Under what's kept of a machine: the records of features removed here whose
 /// sandboxes that machine still has.
 pub(crate) const LEFT: &str = "sandboxes-left";
@@ -994,116 +984,24 @@ impl Gerdr {
         waits
     }
 
-    /// Feature `slug`, written on machine `writer`: do `what` to its sandbox from
-    /// here, off the thread.
-    pub(crate) fn stop_from_afar(
-        &mut self,
-        project: &str,
-        slug: &str,
-        what: StopFor,
-        writer: &str,
-    ) {
-        let Some(feature) = self.feature(project, slug) else {
-            return;
-        };
-        let Some(run) = feature.sandbox.clone() else {
-            return;
-        };
-        let job = AfarJob {
-            what,
-            writer: self.engine.machines.work_of(writer).and_then(|work| {
-                let data = format!("{}/gerdr", work.info.site.data);
-                Some((
-                    work.reach(),
-                    data,
-                    self.engine.machines.data_there(writer, project, slug)?,
-                ))
-            }),
-            project: project.to_owned(),
-            writer_name: self.engine.machines.machine_name(writer),
-            my_name: crate::machines::lease::this_machines_name(),
-            host: self.engine.machines.sandbox_host(&run),
-            dir: self.engine.machines.sandbox_dir_of(project, slug, &run),
-            run,
-        };
-        let title = feature.title.clone();
-        let key = (project.to_owned(), slug.to_owned());
-        let stop = Arc::new(AtomicBool::new(false));
-        self.engine.jobs.build.sandbox_stops.insert(key, stop);
-        let busy = Busy {
-            project: project.to_owned(),
-            slug: slug.to_owned(),
-            job: Job::Sandbox,
-            repo: None,
-            what: format!("Stopping the sandbox of \u{201c}{title}\u{201d}"),
-        };
-        let (project, slug) = (project.to_owned(), slug.to_owned());
-        self.engine
-            .feature_work(Some(busy), move |_| Done::SandboxAsked {
-                result: job.go(),
-                project,
-                slug,
-            });
+    /// Feature `slug`, written on another machine: have the flow daemon do
+    /// `what` to its sandbox from here.
+    pub(crate) fn stop_from_afar(&mut self, project: &str, slug: &str, what: StopFor) {
+        self.flow_act::<()>(project, slug, crate::flow::Act::SandboxAfar { what });
     }
 
-    /// A stop from here of a sandbox another machine's gerdr writes of ended.
-    pub(crate) fn sandbox_asked(
+    /// Another machine's flow daemon asked this desktop to do `ask` to
+    /// feature `slug`'s sandbox: start it again (`Effect::SandboxAsked`).
+    pub(crate) fn sandbox_asked_here(
         &mut self,
-        project: &str,
-        slug: &str,
-        result: Result<StopAfar, String>,
-    ) {
-        let key = (project.to_owned(), slug.to_owned());
-        self.engine.jobs.build.sandbox_stops.remove(&key);
-        let writer = self.feature_writer(project, slug).map(str::to_owned);
-        let name = writer.map_or_else(String::new, |id| self.engine.machines.machine_name(&id));
-        match result {
-            Ok(StopAfar::Asked) => self.show_success(format!("gerdr on {name} is doing that")),
-            Ok(StopAfar::Told) => {
-                self.show_success(format!("That's done, and gerdr on {name} is told"))
-            }
-            Err(why) => {
-                tracing::warn!("a sandbox from another machine: {why}");
-                self.show_error(format!("The sandbox is as it was: {why}"));
-            }
-        }
-    }
-
-    /// Why feature `slug`'s sandbox can't have `ask` done to it from here now.
-    pub(crate) fn sandbox_refusal(
-        &self,
         project: &str,
         slug: &str,
         ask: &lease::SandboxAsk,
-    ) -> Option<String> {
-        let key = (project.to_owned(), slug.to_owned());
-        if self.engine.jobs.build.sandbox_stops.contains_key(&key) {
-            return (ask.what.starts_again()).then(|| "it is being started or stopped".to_owned());
+    ) {
+        match self.engine.sandbox_refusal(project, slug, ask) {
+            Some(why) => self.show_warning(format!("{} asked of the sandbox: {why}", ask.name)),
+            None => self.answer_sandbox_ask(project, slug, ask),
         }
-        let run = self.feature(project, slug)?.sandbox.as_ref()?;
-        (self.engine.machines.sandbox_host(run).err())
-            .map(|name| format!("{name} can't be reached from there"))
-    }
-
-    /// Another machine did `ask` to feature `slug`'s sandbox while no gerdr could
-    /// be asked: the record catches up. One that started since is another sandbox.
-    pub(crate) fn sandbox_told(&mut self, project: &str, slug: &str, ask: &lease::SandboxAsk) {
-        let Some(feature) = self.feature(project, slug) else {
-            return;
-        };
-        if feature
-            .sandbox
-            .as_ref()
-            .is_none_or(|run| run.started != ask.started)
-        {
-            return;
-        }
-        let change = SandboxChange::AskedFrom {
-            what: ask.what,
-            name: ask.name.clone(),
-        };
-        self.sandbox_change::<()>(project, slug, change);
-        self.sandbox_stopped(project, slug, ask.what, Ok(()));
     }
 
     /// What it takes to take down the sandbox `run` of `feature`, which is removed.
@@ -1462,6 +1360,209 @@ impl Gerdr {
             if !self.show_machine_pane(&pane) {
                 // It said why, and the others would say the same.
                 return;
+            }
+        }
+    }
+}
+
+impl crate::flow::engine::Engine {
+    /// Feature `slug`, written on machine `writer`: do `what` to its sandbox from
+    /// here, off the thread. Its flow daemon is asked; with none to ask, the
+    /// machine it runs on is told directly.
+    pub(crate) fn stop_from_afar(&mut self, project: &str, slug: &str, what: StopFor) {
+        let Some(feature) = self.feature(project, slug) else {
+            return;
+        };
+        let (Some(run), Some(writer)) = (feature.sandbox.clone(), feature.writer.clone()) else {
+            return;
+        };
+        let title = feature.title.clone();
+        if self.jobs.busy_with(project, slug, Job::Sandbox).is_some() {
+            return self.show_warning(format!(
+                "The sandbox of \u{201c}{title}\u{201d} is being started or stopped"
+            ));
+        }
+        let work = self.machines.work_of(&writer);
+        let job = AfarJob {
+            what,
+            peer: work.map(|work| work.peer.clone()),
+            writer: work.and_then(|work| {
+                Some((
+                    work.reach(),
+                    self.machines.data_there(&writer, project, slug)?,
+                ))
+            }),
+            project: project.to_owned(),
+            slug: slug.to_owned(),
+            writer_name: self.machines.machine_name(&writer),
+            my_name: crate::machines::lease::this_machines_name(),
+            host: self.machines.sandbox_host(&run),
+            dir: self.machines.sandbox_dir_of(project, slug, &run),
+            run,
+        };
+        let busy = Busy {
+            project: project.to_owned(),
+            slug: slug.to_owned(),
+            job: Job::Sandbox,
+            repo: None,
+            what: format!("Stopping the sandbox of \u{201c}{title}\u{201d}"),
+        };
+        let (project, slug) = (project.to_owned(), slug.to_owned());
+        self.feature_work(Some(busy), move |_| Done::SandboxAsked {
+            result: job.go(),
+            project,
+            slug,
+        });
+    }
+
+    /// A stop from here of a sandbox another machine's gerdr writes of ended.
+    pub(crate) fn sandbox_asked(
+        &mut self,
+        project: &str,
+        slug: &str,
+        result: Result<StopAfar, String>,
+    ) {
+        self.jobs.unbusy(project, slug, Job::Sandbox);
+        let writer = (self.feature(project, slug)).and_then(|f| f.writer.clone());
+        let name = writer.map_or_else(String::new, |id| self.machines.machine_name(&id));
+        match result {
+            Ok(StopAfar::Asked) => self.show_success(format!("gerdr on {name} is doing that")),
+            Ok(StopAfar::Told) => {
+                self.show_success(format!("That's done, and gerdr on {name} is told"))
+            }
+            Err(why) => {
+                tracing::warn!("a sandbox from another machine: {why}");
+                self.show_error(format!("The sandbox is as it was: {why}"));
+            }
+        }
+    }
+
+    /// Why feature `slug`'s sandbox can't have `ask` done to it from here now.
+    pub(crate) fn sandbox_refusal(
+        &self,
+        project: &str,
+        slug: &str,
+        ask: &lease::SandboxAsk,
+    ) -> Option<String> {
+        if self.jobs.busy_with(project, slug, Job::Sandbox).is_some() {
+            return Some("it is being started or stopped: try again in a moment".to_owned());
+        }
+        let Some(run) = (self.features.all.get(project).into_iter().flatten())
+            .find(|f| f.slug == slug)
+            .and_then(|f| f.sandbox.as_ref())
+        else {
+            return Some("it has no sandbox any more".to_owned());
+        };
+        if run.started != ask.started {
+            return Some("it is another sandbox now".to_owned());
+        }
+        (self.machines.sandbox_host(run).err())
+            .map(|name| format!("{name} can't be reached from there"))
+    }
+
+    /// Another machine's flow daemon asks to do `ask` to feature `slug`'s
+    /// sandbox: stopped or removed here and now; started again only by a
+    /// desktop (`Effect::SandboxAsked`), which the caller sees to.
+    pub(crate) fn answer_sandbox(
+        &mut self,
+        project: &str,
+        slug: &str,
+        ask: &lease::SandboxAsk,
+    ) -> Option<String> {
+        if let Some(why) = self.sandbox_refusal(project, slug, ask) {
+            return Some(why);
+        }
+        let feature = self.feature(project, slug)?.clone();
+        let run = feature.sandbox.clone()?;
+        let Ok(host) = self.machines.sandbox_host(&run) else {
+            return Some("its machine can't be reached from there".to_owned());
+        };
+        let dir = self.machines.sandbox_dir_of(project, slug, &run)?;
+        let change = SandboxChange::AskedFrom {
+            what: ask.what,
+            name: ask.name.clone(),
+        };
+        self.change_sandbox(project, slug, change);
+        // The tabs of one kept on its old writer are that gerdr's: it closes them
+        // once the sandbox is gone.
+        for pane in run.panes.iter().filter(|_| !run.kept) {
+            self.out
+                .push(crate::flow::engine::Effect::ClosePane(pane.clone()));
+        }
+        let what = ask.what;
+        let busy = Busy {
+            project: project.to_owned(),
+            slug: slug.to_owned(),
+            job: Job::Sandbox,
+            repo: None,
+            what: format!("Stopping the sandbox of \u{201c}{}\u{201d}", feature.title),
+        };
+        let (project, slug) = (project.to_owned(), slug.to_owned());
+        self.feature_work(Some(busy), move |_| Done::SandboxStopped {
+            result: sandbox_run::stop(&run, &dir, what.removes(), &host),
+            project,
+            slug,
+            what,
+        });
+        None
+    }
+
+    /// Stopping feature `slug`'s sandbox, as another machine asked, ended.
+    pub(crate) fn sandbox_stopped_afar(
+        &mut self,
+        project: &str,
+        slug: &str,
+        what: StopFor,
+        result: Result<(), String>,
+    ) {
+        self.jobs.unbusy(project, slug, Job::Sandbox);
+        let change = match result {
+            Ok(()) => SandboxChange::Stopped { what },
+            Err(why) => {
+                tracing::warn!("stopping the sandbox of {slug}: {why}");
+                SandboxChange::StopFailed { why }
+            }
+        };
+        self.change_sandbox(project, slug, change);
+    }
+
+    /// Another machine did `ask` to feature `slug`'s sandbox while nobody
+    /// here could be asked: the record catches up. One that started since is
+    /// another sandbox.
+    pub(crate) fn sandbox_told(&mut self, project: &str, slug: &str, ask: &lease::SandboxAsk) {
+        let same = (self.features.all.get(project).into_iter().flatten())
+            .find(|f| f.slug == slug)
+            .and_then(|f| f.sandbox.as_ref())
+            .is_some_and(|run| run.started == ask.started);
+        if !same {
+            return;
+        }
+        let change = SandboxChange::AskedFrom {
+            what: ask.what,
+            name: ask.name.clone(),
+        };
+        self.change_sandbox(project, slug, change);
+        self.change_sandbox(project, slug, SandboxChange::Stopped { what: ask.what });
+    }
+
+    /// The words other machines left of what they did to the sandboxes of
+    /// `project`'s features with nobody to ask (`lease::SANDBOX_TOLD`).
+    pub(crate) fn sandbox_notes_tick(&mut self, project: &str) {
+        let slugs: Vec<String> = (self.features.all.get(project).into_iter().flatten())
+            .filter(|f| f.status == Status::Open)
+            .map(|f| f.slug.clone())
+            .collect();
+        for slug in slugs {
+            let told = crate::feature::store::dir(None, project, &slug).join(lease::SANDBOX_TOLD);
+            let Ok(raw) = std::fs::read(&told) else {
+                continue;
+            };
+            if let Err(err) = std::fs::remove_file(&told) {
+                tracing::warn!("removing {}: {err}", told.display());
+            }
+            match serde_json::from_slice::<lease::SandboxAsk>(&raw) {
+                Ok(ask) => self.sandbox_told(project, &slug, &ask),
+                Err(err) => tracing::warn!("reading {}: {err}", told.display()),
             }
         }
     }

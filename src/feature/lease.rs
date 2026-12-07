@@ -123,9 +123,10 @@ pub fn forget_left(dir: &Path) {
     }
 }
 
-/// In a feature's folder there: what another machine asks of its sandbox.
+/// In a feature's folder there: what another machine asked of its sandbox,
+/// and why not, of gerdrs before the flow daemons asked each other: never
+/// copied between machines.
 pub const SANDBOX_ASK: &str = ".sandbox-ask.json";
-/// In a feature's folder there: why a gerdr open there didn't do what was asked.
 pub const SANDBOX_ANSWER: &str = ".sandbox-answer.json";
 /// In a feature's folder there: what another machine did to its sandbox with no
 /// gerdr open there, for its record to catch up with when one opens.
@@ -221,8 +222,6 @@ pub struct HandBack {
 pub const ASK_FOR: Duration = Duration::from_secs(12);
 /// How long a record may wait for its new writer before it goes back.
 pub const RESTORE_AFTER: Duration = Duration::from_secs(60);
-/// How old a request can be before nobody waits for its answer any more.
-pub const REQUEST_STANDS: Duration = Duration::from_secs(30);
 
 /// The file a gerdr holds a shared lock on while it shows `project`, under its
 /// features folder: found from another machine by the data folder alone, where
@@ -256,12 +255,6 @@ pub struct SandboxAsk {
     pub started: u64,
 }
 
-/// A gerdr open on the writer won't do what was asked of a sandbox.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct SandboxRefusal {
-    pub why: String,
-}
-
 /// What one machine's flow daemon asks of another's, about a feature
 /// written there (`flow::Request::Lease`): answered with why not, if not.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -270,6 +263,10 @@ pub enum LeaseAsk {
     LetGo(Request),
     /// Take it back, from the machine that writes it now.
     HandBack(HandBack),
+    /// Do this to its sandbox.
+    Sandbox(SandboxAsk),
+    /// This was done to its sandbox, with nobody there to ask.
+    SandboxTold(SandboxAsk),
 }
 
 /// How a record here stands against one of another machine with the same slug.
@@ -425,16 +422,6 @@ if flock -n -x "$f" true; then echo FREE; else echo HELD; fi
     )
 }
 
-/// The script asking a gerdr open there to do `ask`, as JSON, to a sandbox. An
-/// answer to an earlier one goes first.
-pub fn sandbox_ask_script(dir: &str, ask: &str) -> String {
-    format!(
-        "cd {} || exit 3\nrm -f {SANDBOX_ANSWER}\nprintf '%s' {} > {SANDBOX_ASK}.tmp && mv {SANDBOX_ASK}.tmp {SANDBOX_ASK}\n",
-        shell_quote(dir),
-        shell_quote(ask)
-    )
-}
-
 /// The script leaving `ask`, as JSON, for a gerdr that opens there later.
 pub fn sandbox_told_script(dir: &str, ask: &str) -> String {
     format!(
@@ -442,19 +429,6 @@ pub fn sandbox_told_script(dir: &str, ask: &str) -> String {
         shell_quote(dir),
         shell_quote(ask)
     )
-}
-
-/// The script saying `WAITS` while what was asked of a sandbox isn't taken yet.
-pub fn sandbox_waits_script(dir: &str) -> String {
-    format!(
-        "cd {} || exit 3\nif [ -e {SANDBOX_ASK} ]; then echo WAITS; fi\n",
-        shell_quote(dir)
-    )
-}
-
-/// The script taking back what was asked of a sandbox.
-pub fn sandbox_unask_script(dir: &str) -> String {
-    format!("cd {} || exit 3\nrm -f {SANDBOX_ASK}\n", shell_quote(dir))
 }
 
 /// The script taking the record out of the way there, with no gerdr to ask. Says
@@ -1098,10 +1072,9 @@ mod tests {
     }
 
     #[test]
-    fn what_is_asked_of_a_sandbox_waits_until_it_is_taken_or_taken_back() {
+    fn what_was_done_to_a_sandbox_is_left_for_its_writer() {
         let t = Temp::new();
         let dir = t.0.to_string_lossy().into_owned();
-        assert_eq!(sh(&sandbox_waits_script(&dir)), "");
         let ask = SandboxAsk {
             what: crate::features::stages::gerdr_sandbox::StopFor::Stop,
             name: "lap'top".into(),
@@ -1109,16 +1082,6 @@ mod tests {
         };
         let json = serde_json::to_string(&ask).unwrap();
         assert!(json.contains("\"stop\""), "{json}");
-        sh(&sandbox_ask_script(&dir, &json));
-        assert_eq!(sh(&sandbox_waits_script(&dir)).trim(), "WAITS");
-        let raw = std::fs::read(t.0.join(SANDBOX_ASK)).unwrap();
-        assert_eq!(serde_json::from_slice::<SandboxAsk>(&raw).unwrap(), ask);
-        sh(&sandbox_unask_script(&dir));
-        assert_eq!(sh(&sandbox_waits_script(&dir)), "");
-        // An answer left from before says nothing of a new request.
-        std::fs::write(t.0.join(SANDBOX_ANSWER), "{}").unwrap();
-        sh(&sandbox_ask_script(&dir, &json));
-        assert!(!t.0.join(SANDBOX_ANSWER).exists());
         sh(&sandbox_told_script(&dir, &json));
         let raw = std::fs::read(t.0.join(SANDBOX_TOLD)).unwrap();
         assert_eq!(

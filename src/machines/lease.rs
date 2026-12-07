@@ -1049,6 +1049,7 @@ impl Engine {
         let projects: Vec<String> = self.features.all.keys().cloned().collect();
         for project in projects {
             self.notice_moved(&project);
+            self.sandbox_notes_tick(&project);
         }
     }
 
@@ -1063,6 +1064,23 @@ impl Engine {
         match ask {
             LeaseAsk::LetGo(request) => self.answer_request(project, slug, &request),
             LeaseAsk::HandBack(request) => self.answer_hand_back(project, slug, &request),
+            // Started again by a desktop: one is there (`Daemon::lease`).
+            LeaseAsk::Sandbox(ask) if ask.what.starts_again() => {
+                let why = self.sandbox_refusal(project, slug, &ask);
+                if why.is_none() {
+                    self.out.push(Effect::SandboxAsked {
+                        project: project.to_owned(),
+                        slug: slug.to_owned(),
+                        ask,
+                    });
+                }
+                why
+            }
+            LeaseAsk::Sandbox(ask) => self.answer_sandbox(project, slug, &ask),
+            LeaseAsk::SandboxTold(ask) => {
+                self.sandbox_told(project, slug, &ask);
+                None
+            }
         }
     }
 
@@ -1765,59 +1783,6 @@ impl Gerdr {
         let name = self.engine.machines.machine_name(from);
         Some((format!("Taking it over from {name}: {step}"), false))
     }
-
-    /// Look for what other machines did to the sandboxes of this desktop's
-    /// project with nobody to ask, or ask of them.
-    pub(crate) fn lease_tick(&mut self) {
-        let Some(project) = self.project.clone() else {
-            return;
-        };
-        self.answer_sandbox_asks(&project);
-    }
-
-    /// What other machines asked of the sandboxes of the features written here, or
-    /// did with no gerdr to ask. Taken at once: the one asking only waits to see that
-    /// it was, and to read why not.
-    fn answer_sandbox_asks(&mut self, project: &str) {
-        let read = |file: &Path| -> Option<lease::SandboxAsk> {
-            serde_json::from_slice(&std::fs::read(file).ok()?).ok()
-        };
-        let gone = |file: &Path| {
-            if let Err(err) = std::fs::remove_file(file) {
-                tracing::warn!("removing {}: {err}", file.display());
-            }
-        };
-        let slugs: Vec<String> = (self.engine.features.all.get(project).into_iter().flatten())
-            .filter(|f| f.status == Status::Open)
-            .map(|f| f.slug.clone())
-            .collect();
-        for slug in slugs {
-            let dir = store::dir(None, project, &slug);
-            let told = dir.join(lease::SANDBOX_TOLD);
-            if told.exists() {
-                let ask = read(&told);
-                gone(&told);
-                if let Some(ask) = ask {
-                    self.sandbox_told(project, &slug, &ask);
-                }
-            }
-            let file = dir.join(lease::SANDBOX_ASK);
-            if !file.exists() {
-                continue;
-            }
-            let fresh = (std::fs::metadata(&file).and_then(|m| m.modified()).ok())
-                .and_then(|at| at.elapsed().ok())
-                .is_none_or(|age| age <= lease::REQUEST_STANDS);
-            if let Some(ask) = read(&file).filter(|_| fresh) {
-                match self.sandbox_refusal(project, &slug, &ask) {
-                    Some(why) => write_refusal(&dir, why),
-                    None => self.answer_sandbox_ask(project, &slug, &ask),
-                }
-            }
-            // Last: the one asking reads the answer once this is gone.
-            gone(&file);
-        }
-    }
 }
 
 /// Something at work that keeps a feature from moving.
@@ -1888,16 +1853,6 @@ pub(crate) fn load_kept(project: &str) -> Vec<lease::Kept> {
         .filter_map(|path| lease::read_kept(&path.join(SANDBOX)))
         .filter(|kept| kept.project == project)
         .collect()
-}
-
-/// Say why what was asked of a sandbox isn't done, for the one who asked.
-fn write_refusal(dir: &Path, why: String) {
-    let said = serde_json::to_vec(&lease::SandboxRefusal { why })
-        .map_err(std::io::Error::other)
-        .and_then(|text| std::fs::write(dir.join(lease::SANDBOX_ANSWER), text));
-    if let Err(err) = said {
-        tracing::warn!("answering what was asked of a sandbox: {err}");
-    }
 }
 
 /// Put `HANDED` back in folder `dir`. A rename: `NotFound` when the new writer

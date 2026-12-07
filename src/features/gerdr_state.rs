@@ -398,13 +398,9 @@ impl Gerdr {
                 self.unbusy(&project, &slug, Job::Sandbox);
                 self.sandbox_tools_found(&project, &slug, missing);
             }
-            Done::SandboxAsked {
-                project,
-                slug,
-                result,
-            } => {
-                self.unbusy(&project, &slug, Job::Sandbox);
-                self.sandbox_asked(&project, &slug, result);
+            // The flow daemon's: none comes here.
+            Done::SandboxAsked { project, slug, .. } => {
+                tracing::debug!("{project}/{slug}: a stop from afar is the flow daemon's");
             }
             Done::SandboxShellThere {
                 project,
@@ -1287,6 +1283,23 @@ impl crate::flow::engine::Engine {
                 result,
             } => {
                 self.handed_back(&project, &slug, result);
+                Ok(project)
+            }
+            Done::SandboxAsked {
+                project,
+                slug,
+                result,
+            } => {
+                self.sandbox_asked(&project, &slug, result);
+                Ok(project)
+            }
+            Done::SandboxStopped {
+                project,
+                slug,
+                what,
+                result,
+            } => {
+                self.sandbox_stopped_afar(&project, &slug, what, result);
                 Ok(project)
             }
             // What came of bringing a feature's AI work from the machine it left.
