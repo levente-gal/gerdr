@@ -12,7 +12,7 @@ use crate::{
     Gerdr, agents,
     ai_work::SendKind,
     feature::{
-        self, Feature, Stage, Status,
+        Feature, Stage, Status,
         agents::{ResearchRun, allowed_into, with_prompt},
         artifacts::{self, Ask},
         store,
@@ -95,6 +95,8 @@ pub(crate) fn unanswered(feature: &Feature) -> Option<String> {
     })
 }
 
+use super::research_change::ResearchChange;
+
 impl Gerdr {
     /// Look at the research of every open feature of `project` at Discover,
     /// written here: start what was newly asked, as room allows, and take
@@ -143,15 +145,7 @@ impl Gerdr {
             }
         };
         let asks = artifacts::research_asks(&text);
-        let Some(f) = self.feature_mut(project, slug) else {
-            return;
-        };
-        let new = new_runs(f, &asks);
-        if new.is_empty() {
-            return;
-        }
-        f.research.extend(new);
-        self.save_feature(project, slug);
+        self.research_change::<bool>(project, slug, ResearchChange::Asked { asks });
     }
 
     /// Take in what feature `slug`'s running research agents came to.
@@ -217,18 +211,10 @@ impl Gerdr {
         if let Some(pane) = &pane {
             self.close_herdr_pane(pane);
         }
-        let Some(f) = self.feature_mut(project, slug) else {
+        // Taken in already, by another desktop.
+        if !self.research_change::<bool>(project, slug, ResearchChange::Answered { id }) {
             return;
-        };
-        let Some(run) = f.research.iter_mut().find(|r| r.id == id) else {
-            return;
-        };
-        let now = feature::now();
-        run.done = Some(now);
-        run.pane = None;
-        let what = format!("Research R{id} answered: {}", run.question);
-        f.log(now, what);
-        self.save_feature(project, slug);
+        }
         let path = artifacts::research_path(&store::dir(None, project, slug), id);
         let line = format!(
             "Research R{id} is answered in {}. Read it, and cite (R{id}) on the brief's lines it settles.",
@@ -245,18 +231,7 @@ impl Gerdr {
 
     /// Research `id` of feature `slug` stopped without an answer: `why`.
     fn research_stopped(&mut self, project: &str, slug: &str, id: u32, why: String) {
-        let Some(f) = self.feature_mut(project, slug) else {
-            return;
-        };
-        let now = feature::now();
-        let Some(run) = f.research.iter_mut().find(|r| r.id == id) else {
-            return;
-        };
-        run.pane = None;
-        run.started.get_or_insert(now);
-        run.stopped = Some(why.clone());
-        f.log(now, format!("Research R{id} stopped: {why}"));
-        self.save_feature(project, slug);
+        self.research_change::<()>(project, slug, ResearchChange::Stopped { id, why });
     }
 
     /// Start the agent of research `id` of feature `slug`, in a new tab of
@@ -295,18 +270,17 @@ impl Gerdr {
         if let Some((w, t)) = self.herdr_pane_place(&pane) {
             self.rename_tab(w, t, tab_label(&agent, id));
         }
-        let Some(f) = self.feature_mut(project, slug) else {
-            return;
+        let label = tab_label(&agent, id);
+        let started = ResearchChange::Started {
+            id,
+            agent,
+            pane: pane.clone(),
         };
-        let Some(run) = f.research.iter_mut().find(|r| r.id == id) else {
-            return;
-        };
-        let now = feature::now();
-        run.agent.clone_from(&agent);
-        run.pane = Some(pane);
-        run.started = Some(now);
-        f.log(now, format!("Research R{id} started: {agent}"));
-        self.save_feature(project, slug);
+        // Started meanwhile from another desktop: this tab is one too many.
+        if !self.research_change::<bool>(project, slug, started) {
+            tracing::info!("closing {label} of {project}/{slug}: it runs already");
+            self.close_herdr_pane(&pane);
+        }
     }
 
     /// The command that starts agent CLI `base` on research question `ask`
@@ -342,22 +316,11 @@ impl Gerdr {
     /// Run research `id` of feature `slug` again, from its card: a fresh
     /// agent once there is room.
     pub(crate) fn rerun_research(&mut self, project: &str, slug: &str, id: u32) {
-        let Some(f) = self.feature_mut(project, slug) else {
-            return;
-        };
-        let Some(run) = f.research.iter_mut().find(|r| r.id == id) else {
-            return;
-        };
-        if run.running() {
-            return self.show_warning(format!("Research R{id} is running already"));
+        let refused: Option<String> =
+            self.research_change(project, slug, ResearchChange::Rerun { id });
+        if let Some(why) = refused {
+            return self.show_warning(why);
         }
-        *run = ResearchRun {
-            id,
-            question: run.question.clone(),
-            why: run.why.clone(),
-            ..ResearchRun::default()
-        };
-        self.save_feature(project, slug);
         if let Some(f) = self.feature(project, slug)
             && may_start(f).contains(&id)
         {

@@ -313,6 +313,20 @@ pub enum Act {
     Sandbox {
         change: Box<crate::features::stages::sandbox_change::SandboxChange>,
     },
+    /// A change research makes to the feature's record.
+    Research {
+        change: crate::features::stages::research_change::ResearchChange,
+    },
+    /// A change reviewing or watching its pull requests makes to the
+    /// feature's record.
+    Pr {
+        change: Box<crate::features::pr::change::PrChange>,
+    },
+    /// Keep a new pull request review's record, made off the thread:
+    /// answers whether it was kept. Like `Create`, for a slug not held yet.
+    CreateReview {
+        feature: Box<crate::feature::Feature>,
+    },
     /// A change the user makes to the feature's manual test.
     Manual {
         change: crate::features::stages::manual_test::ManualChange,
@@ -970,7 +984,7 @@ impl Daemon {
     /// Do `act` to feature `slug` of `project`, for the desktop that asked:
     /// what the flow says, but a save, goes back to it.
     fn command(&mut self, project: &str, slug: &str, act: Act) -> Reply {
-        let new = matches!(act, Act::Create { .. });
+        let new = matches!(act, Act::Create { .. } | Act::CreateReview { .. });
         if let Err(reply) = engine::Engine::commanded(&mut self.state, project, slug, new) {
             return reply;
         }

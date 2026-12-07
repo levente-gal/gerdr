@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use crate::{
     Gerdr,
     feature::{self, Feature, Status, layout, pr, store},
-    features::{Busy, Done, Job},
+    features::{Busy, Done, Job, pr::change::PrChange},
     github::ci,
 };
 
@@ -174,12 +174,19 @@ impl Gerdr {
     /// Title review `slug` `title`, logged and saved; its workspace follows,
     /// unless the user named it.
     pub(crate) fn set_review_title(&mut self, project: &str, slug: &str, title: &str) {
-        let Some(f) = self.feature_mut(project, slug) else {
-            return;
+        let change = PrChange::Title {
+            title: title.to_owned(),
         };
-        let old = std::mem::replace(&mut f.title, title.to_owned());
-        f.log(feature::now(), format!("titled \u{201c}{title}\u{201d}"));
-        self.save_feature(project, slug);
+        let old: String = self.pr_change(project, slug, change);
+        self.review_retitled(slug, &old, title);
+    }
+
+    /// Review `slug` was titled `title` from `old`: its workspace follows,
+    /// unless the user named it.
+    fn review_retitled(&mut self, slug: &str, old: &str, title: &str) {
+        if old.is_empty() || old == title {
+            return;
+        }
         let named: Vec<usize> = (0..self.workspaces.len())
             .filter(|&w| self.workspaces[w].name == old)
             .filter(|&w| self.workspace_feature(w).is_some_and(|g| g.slug == slug))
@@ -234,29 +241,14 @@ impl Gerdr {
                 return self.show_error(format!("Couldn't add the pull requests: {why}"));
             }
         };
-        let Some(f) = self.feature_mut(project, slug) else {
+        let pulls = all.iter().map(|d| d.pull.clone()).collect();
+        let change = PrChange::Added { made, repos, pulls };
+        let (old, title): (String, String) = self.pr_change(project, slug, change);
+        self.review_retitled(slug, &old, &title);
+        // Not kept: the daemon's refusal said why.
+        if title.is_empty() {
             return;
-        };
-        let auto = f.auto_title();
-        let now = feature::now();
-        let mut joined = repos;
-        for (link, created) in made {
-            f.log(now, format!("linked project {}", link.project));
-            f.links.push(link);
-            joined.extend(created.repos);
         }
-        f.insert_repos(joined);
-        if let feature::Kind::PrReview(pulls) = &mut f.kind {
-            pulls.extend(all.iter().map(|d| d.pull.clone()));
-        }
-        for d in &all {
-            f.log(
-                now,
-                format!("added #{} at {}", d.pull.number, d.pull.short_head()),
-            );
-        }
-        self.follow_auto_title(project, slug, auto);
-        let title = (self.feature(project, slug)).map_or_else(String::new, |f| f.title.clone());
         let data = store::dir(None, project, slug);
         let brief = feature::artifacts::path(&data, feature::Stage::Discover)
             .unwrap_or_else(|| data.join("brief.md"));
@@ -276,7 +268,6 @@ impl Gerdr {
                 tracing::warn!("adding to the brief {}: {err}", brief.display());
             }
         }
-        self.save_feature(project, slug);
         let numbers: Vec<String> = all.iter().map(|d| format!("#{}", d.pull.number)).collect();
         self.show_success(format!(
             "\u{201c}{title}\u{201d} reviews {} too",
@@ -319,8 +310,14 @@ impl Gerdr {
         };
         let text = crate::features::created_text(&feature.title, &feature.root, &ignores);
         self.engine.features.docs_linked.remove(&feature.dir);
-        (self.engine.features.all.entry(project.clone()).or_default()).push(feature);
-        self.save_feature(&project, &slug);
+        // Its record comes back from the daemon into this project's list.
+        self.engine.features.all.entry(project.clone()).or_default();
+        let act = crate::flow::Act::CreateReview {
+            feature: Box::new(feature),
+        };
+        if !self.flow_act::<bool>(&project, &slug, act) {
+            return;
+        }
         if self.project.as_deref() == Some(project.as_str()) {
             self.open_feature(&project, &slug);
         }

@@ -1176,6 +1176,9 @@ impl Engine {
             Act::Manual { change } => return self.change_manual(p, s, change),
             Act::Ship { change } => return self.change_ship(p, s, *change),
             Act::Sandbox { change } => return self.change_sandbox(p, s, *change),
+            Act::Research { change } => return self.change_research(p, s, change),
+            Act::Pr { change } => return self.change_pr(p, s, *change),
+            Act::CreateReview { feature } => return json!(self.create_review(p, *feature)),
             Act::Create { new } => return json!(self.create_feature(p, s, *new)),
             Act::Linked { made, repos } => return json!(self.link_feature(p, s, made, repos)),
             Act::AddContext { repo } => return json!(self.add_context_repo(p, s, repo)),
@@ -1726,7 +1729,7 @@ mod tests {
                 "p",
                 "a",
                 Act::Ship {
-                    change: ShipChange::OpenForFix { log },
+                    change: Box::new(ShipChange::OpenForFix { log }),
                 },
             )
         };
@@ -1744,6 +1747,86 @@ mod tests {
             f.history.iter().filter(|e| e.what == "CI failed").count(),
             1
         );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_research_starts_and_is_answered_once() {
+        use crate::feature::agents::ResearchRun;
+        use crate::features::stages::research_change::ResearchChange;
+        use serde_json::{Value, json};
+        let root = root("research");
+        let (mut engine, _) = engine(&root);
+        let waiting = ResearchRun {
+            id: 1,
+            question: "Which?".into(),
+            ..ResearchRun::default()
+        };
+        let f = Feature {
+            project: "p".into(),
+            slug: "a".into(),
+            research: vec![waiting],
+            ..Default::default()
+        };
+        engine.features.all.insert("p".into(), vec![f]);
+        let change = |e: &mut Engine, change| e.act("p", "a", Act::Research { change });
+        let start = |pane: &str| ResearchChange::Started {
+            id: 1,
+            agent: "claude".into(),
+            pane: pane.into(),
+        };
+        assert_eq!(change(&mut engine, start("w1:p1")), json!(true));
+        // A second desktop's tab for it is one too many.
+        assert_eq!(change(&mut engine, start("w1:p2")), json!(false));
+        let answered = ResearchChange::Answered { id: 1 };
+        assert_eq!(change(&mut engine, answered.clone()), json!(true));
+        assert_eq!(change(&mut engine, answered), json!(false));
+        let run = &engine.feature("p", "a").unwrap().research[0];
+        assert!(run.done.is_some() && run.pane.is_none());
+        assert_eq!(
+            change(&mut engine, ResearchChange::Rerun { id: 1 }),
+            Value::Null
+        );
+        assert!(engine.feature("p", "a").unwrap().research[0].waits());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_review_titled_by_its_pull_requests_follows_those_added() {
+        use crate::feature::{Kind, pr::PullRef};
+        use crate::features::pr::change::PrChange;
+        use serde_json::json;
+        let root = root("pr-added");
+        let (mut engine, _) = engine(&root);
+        let pull = |number: u64, title: &str| PullRef {
+            number,
+            title: title.into(),
+            ..Default::default()
+        };
+        let f = Feature {
+            project: "p".into(),
+            slug: "a".into(),
+            title: "#12 Fix it".into(),
+            kind: Kind::PrReview(vec![pull(12, "Fix it")]),
+            ..Default::default()
+        };
+        engine.features.all.insert("p".into(), vec![f]);
+        let added = PrChange::Added {
+            made: Vec::new(),
+            repos: Vec::new(),
+            pulls: vec![pull(14, "More")],
+        };
+        let answer = engine.act(
+            "p",
+            "a",
+            Act::Pr {
+                change: Box::new(added),
+            },
+        );
+        assert_eq!(answer, json!(["#12 Fix it", "#12 Fix it +1"]));
+        let f = engine.feature("p", "a").unwrap();
+        assert_eq!(f.pulls().len(), 2);
+        assert!(f.history.iter().any(|e| e.what == "added #14 at "));
         let _ = std::fs::remove_dir_all(&root);
     }
 

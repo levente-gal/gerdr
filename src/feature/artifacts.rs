@@ -629,7 +629,7 @@ pub fn research_path(dir: &Path, id: u32) -> PathBuf {
 }
 
 /// A question to research, as `research.md` asks it.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Ask {
     pub id: u32,
     /// As written, its case kept.

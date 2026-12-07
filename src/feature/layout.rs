@@ -1062,7 +1062,7 @@ fn undo_review(created: &Created, pulls: &[PullRef]) {
 
 /// Where a review's worktree went once moved to its pull request's head on
 /// GitHub (`update_pr`).
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct MovedPr {
     pub head_sha: String,
     /// `origin/<base>`, as `Repo::base` has it.

@@ -17,7 +17,7 @@ use smithay::reexports::calloop::timer::{TimeoutAction, Timer};
 use crate::{
     Gerdr,
     feature::{self, Status, layout, pr},
-    features::{Busy, Done, Job},
+    features::{Busy, Done, Job, pr::change::PrChange},
     ui::confirm::Then,
     ui::menu::MenuAction,
     ui::toast::Level,
@@ -118,49 +118,9 @@ impl Gerdr {
                     continue;
                 }
             };
-            // Gone meanwhile, or moved to another machine: nothing to keep.
-            let Some(f) = self.feature_mut(&project, &slug) else {
-                continue;
-            };
-            if f.status != Status::Open {
-                continue;
-            }
-            // By repository: two can each have a #12.
-            let Some(pull) = f.pulls_mut().iter_mut().find(|p| p.repo == key) else {
-                continue;
-            };
-            let first = pull.remote.is_none();
-            match pull.take_remote(read) {
-                pr::Change::Nothing => continue,
-                pr::Change::Checks => {
-                    self.save_feature(&project, &slug);
-                    continue;
-                }
-                // Read the first time as it was reviewed: nothing to tell.
-                pr::Change::Pull if first && pull.ended().is_none() && pull.moved().is_none() => {
-                    self.save_feature(&project, &slug);
-                    continue;
-                }
-                pr::Change::Pull => {}
-            }
-            let number = pull.number;
-            let (what, tell) = match (pull.ended(), pull.moved()) {
-                (Some(end), _) => {
-                    let how = if end.merged() { "merged" } else { "closed" };
-                    let text = format!("#{number} was {how} on GitHub: its review can finish");
-                    (format!("#{number} {how} on GitHub"), Some(text))
-                }
-                (None, Some(_)) => (
-                    format!("#{number} has new commits on GitHub"),
-                    Some(format!("#{number} has new commits on GitHub")),
-                ),
-                // Back where the worktree is: an update elsewhere, or undone.
-                (None, None) => (format!("#{number} is as reviewed again"), None),
-            };
-            let moved = pull.moved().is_some();
-            f.log(feature::now(), what);
-            self.save_feature(&project, &slug);
-            let Some(text) = tell else { continue };
+            let change = PrChange::Read { key, read };
+            let told: Option<(String, bool)> = self.pr_change(&project, &slug, change);
+            let Some((text, moved)) = told else { continue };
             let button = match moved {
                 true => ("Update".to_owned(), MenuAction::UpdatePrHead(project, slug)),
                 false => ("Open".to_owned(), MenuAction::OpenFeature(project, slug)),
@@ -326,28 +286,15 @@ impl Gerdr {
                     continue;
                 }
             };
-            let Some(f) = self.feature_mut(project, slug) else {
-                return;
-            };
-            if let Some(repo) = f.repos.iter_mut().find(|r| r.key() == key) {
-                repo.base = moved.base.clone();
-                repo.base_commit = moved.base_commit.clone();
-            }
-            let first = f.repos.first().is_some_and(|r| r.key() == key);
-            let Some(pull) =
-                (f.pulls_mut().iter_mut()).find(|p| p.repo == key || (p.repo.is_empty() && first))
-            else {
-                continue;
-            };
-            pull.moved_to(&moved.head_sha, &moved.base_ref);
-            let text = format!("#{} updated to {}", pull.number, pull.short_head());
-            f.log(feature::now(), text.clone());
-            done.push(text);
+            done.push((key, moved));
         }
         if done.is_empty() {
             return;
         }
-        self.save_feature(project, slug);
+        let done: Vec<String> = self.pr_change(project, slug, PrChange::HeadMoved { moved: done });
+        if done.is_empty() {
+            return;
+        }
         self.show_success(done.join(", "));
         // Its code is read: new code sends it back to AI review.
         self.probe_feature(project, slug);
@@ -392,27 +339,10 @@ impl Gerdr {
     /// Finish review `slug`, its pull request ended: done, its workspace
     /// closed unless its Ship page keeps it.
     pub(crate) fn finish_pr_review(&mut self, project: &str, slug: &str) {
-        let Some(f) = self.feature_mut(project, slug) else {
+        let finished: Option<String> = self.pr_change(project, slug, PrChange::Finish);
+        let Some(text) = finished else {
             return;
         };
-        if f.pull().is_none() || f.status != Status::Open {
-            return;
-        }
-        let how = match (f.pr_ended(), f.shipping.reviews.last()) {
-            (Some(end), _) if end.merged() => "merged on GitHub".to_owned(),
-            (Some(_), _) => "closed on GitHub".to_owned(),
-            (None, Some(r)) => format!("{} on GitHub", r.event.done()),
-            (None, None) => "nothing posted".to_owned(),
-        };
-        let now = feature::now();
-        // Ship marked done, its Reopen brings the review back for new commits.
-        if f.current() == Some(feature::Stage::Ship) {
-            f.tick(now, "you", None);
-        }
-        f.status = Status::Done;
-        f.log(now, format!("Finished: {how}"));
-        let text = format!("“{}” finished", f.title);
-        self.save_feature(project, slug);
         self.after_ship(project, slug);
         self.show_shipped(project, slug, text);
         self.probe_feature(project, slug);
