@@ -761,7 +761,7 @@ impl crate::flow::engine::Engine {
     /// Wait again for project `project`'s checks under way when the daemon
     /// last stopped, here or on a machine linked: their terminals went on.
     pub(crate) fn adopt_checks_of(&mut self, project: &str) {
-        let Some(all) = self.features.all.get(project) else {
+        let Some(all) = self.view.features.all.get(project) else {
             return;
         };
         let lost: Vec<(String, String)> = all

@@ -90,7 +90,7 @@ impl crate::flow::engine::Engine {
             return;
         };
         if feature.status != Status::Open
-            || self.jobs.busy_with(project, slug, Job::Graph).is_some()
+            || self.busy_with(project, slug, Job::Graph).is_some()
         {
             return;
         }

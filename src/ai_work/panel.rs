@@ -1779,7 +1779,7 @@ impl Gerdr {
     /// Ask before deleting the AI work kept of a feature: it can't be
     /// undone.
     fn ask_delete_ai_work(&mut self, kept: Kept) {
-        let feature = (self.engine.features.all.get(&kept.project))
+        let feature = (self.engine.view.features.all.get(&kept.project))
             .and_then(|fs| fs.iter().find(|f| f.slug == kept.slug));
         // Its record isn't this: say where the feature itself stays.
         let then = match feature.map(|f| f.status) {
@@ -1818,7 +1818,7 @@ impl Gerdr {
                 "Couldn't delete the AI work of \u{201c}{title}\u{201d}: {why}"
             ));
         };
-        let going_on = (self.engine.features.all.get(project))
+        let going_on = (self.engine.view.features.all.get(project))
             .and_then(|fs| fs.iter().find(|f| f.slug == slug))
             .map(|f| f.history.len());
         // What is on its way from another machine would land in it again.

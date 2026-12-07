@@ -510,7 +510,7 @@ pub enum ManualChange {
 impl Gerdr {
     /// See `Features::criteria`.
     pub(crate) fn criteria(&self, project: &str, slug: &str) -> &[Criterion] {
-        self.engine.features.criteria(project, slug)
+        self.engine.view.features.criteria(project, slug)
     }
 
     /// The patch-id of feature `slug`'s code as last read, if it was.
@@ -521,7 +521,7 @@ impl Gerdr {
     /// How far feature `f`'s manual test went; `None` when its brief has no
     /// criteria.
     pub(crate) fn manual_counts(&self, f: &Feature) -> Option<manual::Counts> {
-        let criteria = self.engine.features.criteria(&f.project, &f.slug);
+        let criteria = self.engine.view.features.criteria(&f.project, &f.slug);
         if criteria.is_empty() {
             return None;
         }
@@ -541,7 +541,7 @@ impl Gerdr {
         let planning = feature::fix_round::planning(f.fix_round.as_ref(), Stage::ManualTest);
         let mut rows = rows(
             f.manual.as_ref(),
-            self.engine.features.criteria(&f.project, &f.slug),
+            self.engine.view.features.criteria(&f.project, &f.slug),
             patch.as_deref(),
             self.engine
                 .projects
@@ -568,7 +568,7 @@ impl Gerdr {
         slug: &str,
         change: impl FnOnce(&mut manual::Folds, &[Criterion]) -> bool,
     ) {
-        let criteria = self.engine.features.criteria(project, slug).to_vec();
+        let criteria = self.engine.view.features.criteria(project, slug).to_vec();
         if criteria.is_empty() {
             return;
         }
@@ -664,7 +664,7 @@ impl Gerdr {
             return self.show_warning("That feature is gone".into());
         };
         let title = feature.title.clone();
-        if self.engine.features.criteria(project, slug).is_empty() {
+        if self.engine.view.features.criteria(project, slug).is_empty() {
             return self.show_warning(format!(
                 "The brief of \u{201c}{title}\u{201d} has no acceptance criteria to try"
             ));
@@ -800,7 +800,7 @@ impl Gerdr {
         let Some((CardNote::Criterion(i), _)) = &panel.note else {
             return None;
         };
-        let criteria = self.engine.features.criteria(&panel.project, &panel.slug);
+        let criteria = self.engine.view.features.criteria(&panel.project, &panel.slug);
         criteria.get(*i).filter(|c| c.comment).map(|_| *i)
     }
 
@@ -862,7 +862,7 @@ impl Gerdr {
         };
         let title = feature.title.clone();
         let marks = crate::features::marks_criteria(feature, Stage::ManualTest);
-        let criteria = self.engine.features.criteria(&project, &slug).to_vec();
+        let criteria = self.engine.view.features.criteria(&project, &slug).to_vec();
         let reading = self.feature_reading(&project, &slug).cloned();
         let patch = reading.as_ref().map(|r| r.patch.clone());
         let reading_text =
@@ -1011,7 +1011,7 @@ impl Gerdr {
             );
         }
         let title = feature.title.clone();
-        let criteria = self.engine.features.criteria(project, slug).to_vec();
+        let criteria = self.engine.view.features.criteria(project, slug).to_vec();
         let test = feature.manual.as_ref();
         let (n, text) = manual::failures_markdown(test, &criteria, &title);
         let asked = manual::asked(test, &criteria);
@@ -1235,7 +1235,7 @@ impl Gerdr {
     /// shown on its criteria strip.
     fn show_comment(&mut self, project: &str, slug: &str, id: &str) {
         let Some(at) =
-            (self.engine.features.criteria(project, slug).iter()).position(|c| c.id == id)
+            (self.engine.view.features.criteria(project, slug).iter()).position(|c| c.id == id)
         else {
             return;
         };
@@ -1282,9 +1282,9 @@ impl crate::flow::engine::Engine {
         criteria.extend(manual::comment_criteria(manual));
         let key = (project.to_owned(), slug.to_owned());
         if criteria.is_empty() {
-            self.features.criteria.remove(&key);
+            self.view.features.criteria.remove(&key);
         } else {
-            self.features.criteria.insert(key, criteria);
+            self.view.features.criteria.insert(key, criteria);
         }
     }
 }
@@ -1293,7 +1293,7 @@ impl crate::flow::engine::Engine {
     /// Criterion `id` of feature `slug`, as its brief and comments say now.
     fn criterion(&mut self, project: &str, slug: &str, id: &str) -> Option<Criterion> {
         self.load_criteria(project, slug);
-        (self.features.criteria(project, slug).iter())
+        (self.view.features.criteria(project, slug).iter())
             .find(|c| c.id == id)
             .cloned()
     }
@@ -1324,7 +1324,7 @@ impl crate::flow::engine::Engine {
         let criteria = match &change {
             ManualChange::Sent { .. } => {
                 self.load_criteria(project, slug);
-                self.features.criteria(project, slug).to_vec()
+                self.view.features.criteria(project, slug).to_vec()
             }
             _ => Vec::new(),
         };

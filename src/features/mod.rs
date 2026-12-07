@@ -346,9 +346,6 @@ pub struct FeatureJobs {
     /// The features being made (Starting), by project and slug: kept in
     /// memory only, until their worktrees are (see `starting`).
     pub(crate) starting: BTreeMap<(String, String), starting::Starting>,
-    /// What the daemon's flow has under way, as it last said: a desktop
-    /// shows it over its own (empty in the daemon).
-    pub(crate) mirror: Mirror,
 }
 
 /// What the daemon's flow has under way, for the desktops to show

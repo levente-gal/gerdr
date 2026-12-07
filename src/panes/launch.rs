@@ -384,7 +384,7 @@ impl Gerdr {
             return;
         };
         let own = (self.project.clone()).and_then(|project| {
-            let all = self.engine.features.all.get(&project)?;
+            let all = self.engine.view.features.all.get(&project)?;
             let slug = crate::features::workspace::feature_on(all, &dir)?
                 .slug
                 .clone();
@@ -416,7 +416,7 @@ impl Gerdr {
     /// Look for the installed agent CLIs again (see `cli_agents`).
     pub fn refresh_cli_agents(&mut self) {
         self.launcher.cli_agents = cli::installed(&self.settings.agent_config);
-        self.engine.cli_agents = self.launcher.cli_agents.clone();
+        self.engine.view.cli_agents = self.launcher.cli_agents.clone();
     }
 
     /// Show Cursor chat `id`: the project's Cursor, started if it isn't

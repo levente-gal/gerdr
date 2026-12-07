@@ -46,7 +46,7 @@ impl Gerdr {
         number: u64,
     ) -> Option<String> {
         self.engine
-            .features
+            .view.features
             .pr_review_of(project, host, slug, number)
     }
 
@@ -60,7 +60,7 @@ impl Gerdr {
             return self.show_warning(format!("{url} isn't a pull request"));
         };
         if let Some(id) = self.project.clone()
-            && let Some(open) = self.engine.features.pr_review_of(&id, &host, &slug, number)
+            && let Some(open) = self.engine.view.features.pr_review_of(&id, &host, &slug, number)
         {
             return self.open_feature(&id, &open);
         }
@@ -81,7 +81,7 @@ impl Gerdr {
         title: String,
         reviewer: Option<String>,
     ) {
-        let taken: Vec<String> = (self.engine.features.all.get(&project).into_iter().flatten())
+        let taken: Vec<String> = (self.engine.view.features.all.get(&project).into_iter().flatten())
             .chain(self.viewed_of(&project))
             .map(|f| f.slug.clone())
             .collect();
@@ -309,9 +309,9 @@ impl Gerdr {
             }
         };
         let text = crate::features::created_text(&feature.title, &feature.root, &ignores);
-        self.engine.features.docs_linked.remove(&feature.dir);
+        self.engine.view.features.docs_linked.remove(&feature.dir);
         // Its record comes back from the daemon into this project's list.
-        self.engine.features.all.entry(project.clone()).or_default();
+        self.engine.view.features.all.entry(project.clone()).or_default();
         let act = crate::flow::Act::CreateReview {
             feature: Box::new(feature),
         };

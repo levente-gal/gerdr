@@ -104,7 +104,7 @@ impl Engine {
         if feature.status != Status::Open {
             return self.show_warning(format!("\u{201c}{title}\u{201d} is over: it stays here"));
         }
-        if self.jobs.busy_with(project, slug, Job::HandBack).is_some() {
+        if self.busy_with(project, slug, Job::HandBack).is_some() {
             return self.show_warning(format!(
                 "\u{201c}{title}\u{201d} is being handed back to {name}"
             ));

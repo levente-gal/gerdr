@@ -16,6 +16,7 @@
 
 pub mod client;
 pub mod engine;
+pub mod view;
 
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -995,10 +996,10 @@ fn settings_changed() -> Option<std::time::SystemTime> {
 /// saving it (`apply_settings`).
 fn take_settings(engine: &mut engine::Engine) {
     let settings = crate::config::load();
-    engine.cli_agents = crate::agents::cli::installed(&settings.agents);
-    engine.skills = settings.skills;
-    engine.fixes = settings.fixes;
-    engine.linear = settings.linear;
+    engine.view.cli_agents = crate::agents::cli::installed(&settings.agents);
+    engine.view.skills = settings.skills;
+    engine.view.fixes = settings.fixes;
+    engine.view.linear = settings.linear;
     crate::feature::agents::set_effort_defaults(settings.effort);
     engine.set_flow_machines(settings.machines);
 }
@@ -1010,7 +1011,7 @@ impl Daemon {
             return;
         }
         let held = self.state.held.iter();
-        self.engine.features.all = held
+        self.engine.view.features.all = held
             .map(|(project, held)| {
                 let mut features: Vec<Feature> =
                     held.values().map(|(h, _)| h.feature.clone()).collect();
@@ -1021,7 +1022,7 @@ impl Daemon {
         self.synced = Some(self.state.n);
         // What a record read holds already happened: the AI work tells only
         // what changes from here.
-        let unseen: Vec<(String, String)> = (self.engine.features.all.iter())
+        let unseen: Vec<(String, String)> = (self.engine.view.features.all.iter())
             .flat_map(|(p, fs)| fs.iter().map(move |f| (p.clone(), f.slug.clone())))
             .filter(|key| !self.engine.ai_work.seen.contains_key(key))
             .collect();
@@ -1045,7 +1046,7 @@ impl Daemon {
             self.kept_read.insert(project);
             // Chats at work before the daemon started are kept again while they last.
             if self.engine.ai_work.is_on() {
-                let chats = self.engine.features.ai_work_chats();
+                let chats = self.engine.view.features.ai_work_chats();
                 (self.engine.ai_work).send(crate::ai_work::thread::Job::Watch { chats });
             }
         }
@@ -1115,7 +1116,7 @@ impl Daemon {
             .collect();
         self.engine.watch_tick(&shown);
         // Other machines' features, and what moving them leaves to do here.
-        self.engine.features.code_wanted = (self.state.subscribers.iter())
+        self.engine.view.features.code_wanted = (self.state.subscribers.iter())
             .filter_map(|s| s.facts.as_ref())
             .flat_map(|f| f.code_wanted.iter().cloned())
             .collect();
@@ -1428,7 +1429,7 @@ fn jobs_done(
                 daemon.mirror();
                 // What it read, kept with what it didn't read this time.
                 if let Some((project, slug)) = probed
-                    && let Some(probe) = daemon.engine.features.last_probe(&project, &slug).cloned()
+                    && let Some(probe) = daemon.engine.view.features.last_probe(&project, &slug).cloned()
                 {
                     let reply = || Reply::Probed {
                         project: project.clone(),

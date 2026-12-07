@@ -274,7 +274,7 @@ impl Gerdr {
         };
         for feature in self
             .engine
-            .features
+            .view.features
             .all
             .get(project)
             .into_iter()

@@ -102,7 +102,7 @@ impl Gerdr {
         let Some(feature) = self.feature(project, slug) else {
             return Vec::new();
         };
-        (self.engine.features.last_probe(project, slug))
+        (self.engine.view.features.last_probe(project, slug))
             .and_then(|p| p.prs.as_ref())
             .map_or_else(Vec::new, |prs| failing(feature, prs))
     }
@@ -182,7 +182,7 @@ impl Gerdr {
     /// shipping pushed.
     pub(crate) fn rerun_ship_ci(&mut self, project: &str, slug: &str, repo: &str) {
         let pr = (self.ci_failing(project, slug).into_iter()).find(|f| f.repo == repo);
-        let base = (self.engine.features.last_probe(project, slug))
+        let base = (self.engine.view.features.last_probe(project, slug))
             .and_then(|p| p.base_ci.as_ref()?.get(repo).cloned());
         let dir = self
             .feature(project, slug)

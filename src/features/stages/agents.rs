@@ -1887,7 +1887,7 @@ impl Gerdr {
     /// its prompt in herdr pane `pane`. Panes are named per project's
     /// session, so only the active project's can be it.
     pub(crate) fn waiting_stage(&self, pane: &str) -> Option<(String, Stage)> {
-        let all = self.engine.features.all.get(self.project.as_ref()?)?;
+        let all = self.engine.view.features.all.get(self.project.as_ref()?)?;
         all.iter()
             .filter(|f| f.status == Status::Open)
             .find_map(|f| {
@@ -1966,7 +1966,7 @@ impl Gerdr {
             let passed = n.passed - n.comments_done;
             Some((count(passed), count(n.total() - n.comments())))
         };
-        gates(&self.engine.features.all, manual)
+        gates(&self.engine.view.features.all, manual)
     }
 }
 
@@ -2181,7 +2181,7 @@ impl crate::flow::engine::Engine {
 
     /// The folder gerdr keeps the `[skills]` source's skills in, here.
     pub(crate) fn skills_home(&self) -> PathBuf {
-        feature::skills::home(&crate::projects::data_dir(), &self.skills.source)
+        feature::skills::home(&crate::projects::data_dir(), &self.view.skills.source)
     }
 
     /// Note in feature `slug`'s history, once, that run `n` of `stage`'s agent
@@ -2216,7 +2216,7 @@ impl crate::flow::engine::Engine {
             return false;
         };
         let workflow = self.projects.project(&feature.project).map(|p| &p.workflow);
-        match stage_pick(feature, stage, workflow, &self.cli_agents) {
+        match stage_pick(feature, stage, workflow, &self.view.cli_agents) {
             Pick::Agent(agent, base) => {
                 run.base != base
                     || run.asked_model != picked(feature, stage, &agent, &base, PickKind::Model)
@@ -2281,7 +2281,7 @@ impl crate::flow::engine::Engine {
     /// The name of the agent `stage`'s next start runs, if one can.
     pub(crate) fn next_stage_agent(&self, feature: &Feature, stage: Stage) -> Option<String> {
         let workflow = self.projects.project(&feature.project).map(|p| &p.workflow);
-        match stage_pick(feature, stage, workflow, &self.cli_agents) {
+        match stage_pick(feature, stage, workflow, &self.view.cli_agents) {
             Pick::Agent(name, _) => Some(name),
             _ => None,
         }
@@ -2302,7 +2302,7 @@ impl crate::flow::engine::Engine {
         stage: Stage,
     ) -> Result<(String, String), String> {
         let workflow = self.projects.project(&feature.project).map(|p| &p.workflow);
-        match stage_pick(feature, stage, workflow, &self.cli_agents) {
+        match stage_pick(feature, stage, workflow, &self.view.cli_agents) {
             Pick::Agent(agent, base) => {
                 let base = with_picks(feature, stage, &agent, &base);
                 Ok((agent, base))
@@ -2318,7 +2318,7 @@ impl crate::flow::engine::Engine {
     pub(crate) fn discover_agent(&self, feature: &Feature) -> Result<(String, String), String> {
         let stage = Stage::Discover;
         let workflow = self.projects.project(&feature.project).map(|p| &p.workflow);
-        match stage_pick(feature, stage, workflow, &self.cli_agents) {
+        match stage_pick(feature, stage, workflow, &self.view.cli_agents) {
             Pick::Agent(agent, base) if by_command(&base).adds_dirs() => {
                 let base = with_picks(feature, stage, &agent, &base);
                 Ok((agent, base))
@@ -2374,7 +2374,7 @@ impl crate::flow::engine::Engine {
     /// prompt there forgets it now, not after `STABLE` as when herdr only
     /// stops listing it.
     pub(crate) fn held_tab_closed(&mut self, pane: &str) {
-        for (project, slug, stage) in held_in(self.features.all.values().flatten(), pane) {
+        for (project, slug, stage) in held_in(self.view.features.all.values().flatten(), pane) {
             self.forget_pane(&project, &slug, stage);
         }
     }
@@ -2445,7 +2445,7 @@ impl crate::flow::engine::Engine {
         let run = f.runs.get(&stage).filter(|r| r.live())?;
         let run = as_read(f, stage, run);
         let key = (f.project.clone(), f.slug.clone(), stage);
-        if gerdr_reads(self.jobs.watch_view(&key).as_ref(), &run) {
+        if gerdr_reads(self.watch_view(&key).as_ref(), &run) {
             return Some(Standing::Working);
         }
         let status = self.stage_run_state(&run).0;
@@ -2457,7 +2457,7 @@ impl crate::flow::engine::Engine {
     /// or blocked herdr sees it idle, so the sidebar's row, "Needs you" and
     /// its tab ask this too. A done stage's old run is not asked.
     pub(crate) fn stage_turn_at(&self, pane: &str) -> bool {
-        self.features.all.values().flatten().any(|f| {
+        self.view.features.all.values().flatten().any(|f| {
             f.current()
                 .and_then(|stage| f.runs.get(&stage))
                 .is_some_and(|r| r.pane.as_deref() == Some(pane))
@@ -2516,8 +2516,8 @@ impl crate::flow::engine::Engine {
         (Stage::ALL.into_iter())
             .filter(|stage| fires(feature, *stage))
             .filter_map(|stage| {
-                let names = feature::skills::wanted(&set, &self.skills, stage, &feature.skills);
-                let picked = stage_pick(feature, stage, workflow, &self.cli_agents);
+                let names = feature::skills::wanted(&set, &self.view.skills, stage, &feature.skills);
+                let picked = stage_pick(feature, stage, workflow, &self.view.cli_agents);
                 if names.is_empty() || !matches!(picked, Pick::Agent(..)) {
                     return None;
                 }
@@ -2548,7 +2548,7 @@ impl crate::flow::engine::Engine {
     /// The tabs of the features' own agents of `project` that stay gone: their
     /// records forget them, and their pages stop showing them.
     fn own_agents_tick(&mut self, project: &str) {
-        let Some(all) = self.features.all.get(project) else {
+        let Some(all) = self.view.features.all.get(project) else {
             return;
         };
         let panes: Vec<(String, u32, String)> = (all.iter())
@@ -2596,7 +2596,7 @@ impl crate::flow::engine::Engine {
     /// is gone for `STABLE`, so the page and the press see it gone alike.
     /// One on a machine out of reach, or paused, is left as it is.
     fn idle_runs_tick(&mut self, project: &str) {
-        let Some(all) = self.features.all.get(project) else {
+        let Some(all) = self.view.features.all.get(project) else {
             return;
         };
         let idle = idle_panes(all);
@@ -2689,7 +2689,7 @@ impl crate::flow::engine::Engine {
     /// agents: one that rests with its work not done (no plan or questions
     /// written; the merge not committed) is told once (`Resolving::nudged`).
     fn conflicts_agents_tick(&mut self, project: &str) {
-        let Some(all) = self.features.all.get(project) else {
+        let Some(all) = self.view.features.all.get(project) else {
             return;
         };
         let taking: Vec<(String, feature::Resolving)> = (all.iter())
@@ -2948,7 +2948,7 @@ impl crate::flow::engine::Engine {
         dirs.extend(task.iter().flat_map(|t| t.dirs.iter().cloned()));
         let line = feature::agents::allowed_into(command, &dirs);
         let n = feature.own_agents.last().map_or(1, |a| a.n + 1);
-        let agent = (self.cli_agents.iter())
+        let agent = (self.view.cli_agents.iter())
             .find(|a| command == a.command || command.starts_with(&format!("{} ", a.command)))
             .map_or_else(
                 || feature::agents::program(command).to_owned(),
@@ -3030,7 +3030,7 @@ impl crate::flow::engine::Engine {
         // Its agent and model may have been picked since: nothing has run
         // on the old, which keeps its tab (`picked_now`).
         let workflow = self.projects.project(project).map(|p| &p.workflow);
-        let (agent, base) = match stage_pick(&feature, stage, workflow, &self.cli_agents) {
+        let (agent, base) = match stage_pick(&feature, stage, workflow, &self.view.cli_agents) {
             Pick::Agent(agent, base) => (agent, base),
             _ => (run.agent.clone(), run.base.clone()),
         };
@@ -3439,7 +3439,7 @@ impl crate::flow::engine::Engine {
         self.refresh_feature_graphs(project, slug, false);
         let names = self.projects.names(&feature);
         let workflow = self.projects.project(project).map(|p| &p.workflow);
-        let (agent, base) = match stage_pick(&feature, stage, workflow, &self.cli_agents) {
+        let (agent, base) = match stage_pick(&feature, stage, workflow, &self.view.cli_agents) {
             Pick::Agent(agent, base) => (agent, base),
             Pick::NoCli => {
                 let why = "No coding agent CLI is installed: install Claude Code, Codex or Cursor Agent, or set one under [agents] in Settings";
@@ -3484,7 +3484,7 @@ impl crate::flow::engine::Engine {
             checks_list(&verify::checks(&feature, &config)),
         );
         let set = self.projects.workflows(&feature, |w| w.skills.clone()).home;
-        let wanted = feature::skills::wanted(&set, &self.skills, stage, &feature.skills);
+        let wanted = feature::skills::wanted(&set, &self.view.skills, stage, &feature.skills);
         // Named by their files in gerdr's folder here: on another machine the
         // prompt's paths are made its own, as its data folder holds them.
         let skills_home = self.skills_home();
@@ -3493,7 +3493,7 @@ impl crate::flow::engine::Engine {
             // shortcut: another machine's are as the probe last found them,
             // none in the seconds after gerdr starts before it has asked.
             Some(id) => {
-                let found = self.features.skills_there.get(id);
+                let found = self.view.features.skills_there.get(id);
                 let found = found.map_or(&[][..], Vec::as_slice);
                 (wanted.iter())
                     .filter_map(|n| found.iter().find(|f| &f.name == n).cloned())
@@ -3802,7 +3802,7 @@ impl crate::flow::engine::Engine {
         self.own_agents_tick(&project);
         self.retro_agents_tick(&project);
         self.idle_runs_tick(&project);
-        let Some(all) = self.features.all.get(&project) else {
+        let Some(all) = self.view.features.all.get(&project) else {
             return;
         };
         // Watches of features closed or gone, or of conflicts no longer
@@ -3925,7 +3925,7 @@ impl crate::flow::engine::Engine {
                 watch.check.clear();
             }
             // By field, not `self.feature`: `watch` holds `self.jobs.agents`.
-            let Some(feature) = (self.features.all.get(&project))
+            let Some(feature) = (self.view.features.all.get(&project))
                 .and_then(|all| all.iter().find(|f| f.slug == slug))
             else {
                 continue;

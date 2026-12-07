@@ -55,7 +55,7 @@ impl Gerdr {
             .ui
             .overlays
             .feature_tab
-            .panel_feature(&self.engine.features)?;
+            .panel_feature(&self.engine.view.features)?;
         let stage = feature.current().filter(|s| needs(*s).is_some())?;
         let pane = feature.runs.get(&stage)?.pane.clone()?;
         self.pane_there(&pane).then_some(pane)
@@ -106,7 +106,7 @@ impl Gerdr {
             .ui
             .overlays
             .feature_tab
-            .panel_feature(&self.engine.features)
+            .panel_feature(&self.engine.view.features)
             .zip(self.ui.overlays.feature_tab.panel.as_ref()))
         .filter(|(feature, panel)| panel.page_stage(feature) == Stage::Verify && !panel.keys)
         .map(|(feature, _)| {
@@ -163,7 +163,7 @@ impl Gerdr {
     /// clipboard. The next probe sees them installed.
     pub(crate) fn install_skills(&mut self, project: &str, slug: &str) {
         let key = (project.to_owned(), slug.to_owned());
-        let probed = (self.engine.features.probes.get(&key)).and_then(|p| p.last.as_ref());
+        let probed = (self.engine.view.features.probes.get(&key)).and_then(|p| p.last.as_ref());
         let missing = probed.map(|p| p.skills.missing.clone()).unwrap_or_default();
         if missing.is_empty() {
             return self.show_notice("Its stages' skills are installed".to_owned());
@@ -238,7 +238,7 @@ impl Gerdr {
         }
         self.engine.load_criteria(project, slug);
         let key = (project.to_owned(), slug.to_owned());
-        self.engine.features.probes.entry(key).or_default().at = Some(Instant::now());
+        self.engine.view.features.probes.entry(key).or_default().at = Some(Instant::now());
         let () = self.flow_act(project, slug, crate::flow::Act::Probe { prs, fetch });
     }
 
@@ -249,9 +249,9 @@ impl Gerdr {
         let key = (project.clone(), slug.clone());
         let on_tab = (self.ui.overlays.feature_tab.panel.as_ref())
             .is_some_and(|p| p.project == project && p.slug == slug);
-        let notes_changed = on_tab && self.engine.features.notes_changed(&key, &probe);
+        let notes_changed = on_tab && self.engine.view.features.notes_changed(&key, &probe);
         let selected = notes_changed.then(|| self.selected_review_card()).flatten();
-        self.engine.features.took_probe(&key, probe);
+        self.engine.view.features.took_probe(&key, probe);
         self.reselect_review_card(selected);
         let asks = (self.feature(&project, &slug))
             .is_some_and(|f| f.status == Status::Open || f.ships_more());
@@ -323,10 +323,6 @@ impl crate::flow::engine::Engine {
             "The acceptance criteria of \u{201c}{title}\u{201d} changed: back to Manual test"
         ));
     }
-
-    pub fn feature_tasks(&self) -> Vec<Task> {
-        self.features.feature_tasks(&self.jobs, &self.projects)
-    }
 }
 
 impl crate::flow::engine::Engine {
@@ -337,7 +333,7 @@ impl crate::flow::engine::Engine {
         let mut due: Vec<_> = (shown.iter())
             .map(|(project, slug)| (project.clone(), slug.clone(), PANEL_EVERY))
             .collect();
-        for (project, all) in &self.features.all {
+        for (project, all) in &self.view.features.all {
             for feature in all.iter().filter(|f| watched(f)) {
                 due.push((project.clone(), feature.slug.clone(), watch_every(feature)));
             }
@@ -346,7 +342,7 @@ impl crate::flow::engine::Engine {
         // The timer's own jitter doesn't skip a round.
         let slack = Duration::from_secs(1);
         for (project, slug, every) in due {
-            let probed = self.features.probes.get(&(project.clone(), slug.clone()));
+            let probed = self.view.features.probes.get(&(project.clone(), slug.clone()));
             let fresh = probed
                 .and_then(|p| p.at)
                 .is_some_and(|at| now.duration_since(at) + slack < every);
@@ -376,7 +372,7 @@ impl crate::flow::engine::Engine {
         }
         let modes = self.projects.workflows(&feature, |w| w.ship);
         let probed = self
-            .features
+            .view.features
             .probes
             .entry((project.to_owned(), slug.to_owned()))
             .or_default();
@@ -413,7 +409,7 @@ impl crate::flow::engine::Engine {
         // to run lack, here. Another machine is asked once since start: the
         // prompts of its stages name the skills it has.
         let at_stage = feature.current().is_some();
-        let known = &self.features.skills_there;
+        let known = &self.view.features.skills_there;
         let unknown = |ask: &feature::skills::Ask| match &ask.on {
             feature::skills::On::There(remote) => !known.contains_key(&remote.id),
             _ => false,
@@ -425,7 +421,7 @@ impl crate::flow::engine::Engine {
                 .collect(),
         };
         let (project, slug) = (project.to_owned(), slug.to_owned());
-        let source = self.skills.source.clone();
+        let source = self.view.skills.source.clone();
         self.feature_work(None, move |_| {
             let here = crate::projects::data_dir();
             let skills = feature::skills::check(&here, &source, &skill_asks);
@@ -464,7 +460,7 @@ impl crate::flow::engine::Engine {
             return;
         }
         let probed = self
-            .features
+            .view.features
             .probes
             .entry((project.to_owned(), slug.to_owned()))
             .or_default();
@@ -527,7 +523,7 @@ impl crate::flow::engine::Engine {
     pub(crate) fn feature_code_is(&mut self, project: &str, slug: &str, patch: &str) {
         // Shipping: its own renames are its to mark (`feature_shipped`),
         // and it reads the code again once through.
-        if self.jobs.busy_with(project, slug, Job::Ship).is_some() {
+        if self.busy_with(project, slug, Job::Ship).is_some() {
             return;
         }
         let Some(feature) = self.feature_mut(project, slug) else {
@@ -568,18 +564,18 @@ impl crate::flow::engine::Engine {
         {
             self.save_feature(project, slug);
         }
-        (self.features.skills_there).append(&mut probe.skills.there);
+        (self.view.features.skills_there).append(&mut probe.skills.there);
         let key = (project.to_owned(), slug.to_owned());
         // Written elsewhere, what its code says is for its writer to act on.
         let open = (self.feature(project, slug))
             .is_some_and(|f| f.status == Status::Open && f.writer.is_none());
-        for effect in self.features.probed(&key, probe, open, &mut self.jobs) {
+        for effect in self.view.features.probed(&key, probe, open, &mut self.jobs) {
             match effect {
                 ProbeEffect::ClearBaseProblem => {
                     crate::problems::clear_at(BASE_PROBLEM, &format!("{project}/{slug}"));
                 }
                 ProbeEffect::BasesRead { was, sits } => {
-                    let toasts = (self.features).feature_bases_read(project, slug, &was, &sits);
+                    let toasts = (self.view.features).feature_bases_read(project, slug, &was, &sits);
                     for (text, then) in toasts {
                         let button = Some(("Use as base".into(), then));
                         self.toast_with(text, crate::ui::toast::Level::Warning, button);

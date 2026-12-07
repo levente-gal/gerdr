@@ -115,7 +115,7 @@ impl crate::flow::engine::Engine {
     fn started_lately(&self, id: Option<&str>) -> u32 {
         let since = now().saturating_sub(RECENT_SECS);
         let mut count = 0;
-        for feature in self.features.all.values().flatten() {
+        for feature in self.view.features.all.values().flatten() {
             let runs = feature.runs.values();
             count += runs
                 .filter(|r| r.machine.as_deref() == id && r.started >= since)

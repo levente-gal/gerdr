@@ -571,7 +571,7 @@ impl Gerdr {
                 "{name}\u{2019}s project file changed outside gerdr: reload it first"
             ));
         }
-        let features = self.engine.features.all.get(id).into_iter().flatten();
+        let features = self.engine.view.features.all.get(id).into_iter().flatten();
         if let Some(why) = features.filter_map(feature_holds).next() {
             return Err(why);
         }
@@ -604,7 +604,7 @@ impl Gerdr {
                 users.join(", ")
             ));
         }
-        let elsewhere = (self.engine.features.all.get(id).into_iter().flatten()).any(ran_elsewhere);
+        let elsewhere = (self.engine.view.features.all.get(id).into_iter().flatten()).any(ran_elsewhere);
         let rewrite = Rewrite::new(id, new, &data);
         let moved = match move_data(&data, &rewrite) {
             Ok(moved) => moved,

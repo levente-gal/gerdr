@@ -1366,7 +1366,7 @@ impl crate::flow::engine::Engine {
         }
         let context = (self.last_probe(&feature.project, &feature.slug))
             .and_then(|p| p.context_of(feature, Stage::Build));
-        let limits = self.fixes;
+        let limits = self.view.fixes;
         let Some(hint) = fix_round::agent_hint(feature.fresh_fixes, context, limits) else {
             return false;
         };
@@ -1418,7 +1418,7 @@ impl crate::flow::engine::Engine {
     /// Look at the open fix rounds of `project`. Called after each read of
     /// herdr's agents.
     pub(crate) fn fix_rounds_tick(&mut self, project: &str) {
-        let Some(all) = self.features.all.get(project) else {
+        let Some(all) = self.view.features.all.get(project) else {
             return;
         };
         let open: Vec<Feature> = (all.iter())

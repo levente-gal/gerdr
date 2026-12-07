@@ -324,8 +324,8 @@ impl Gerdr {
         }
         let same = |a: &Path, b: &Path| a == b || a.canonicalize().ok() == b.canonicalize().ok();
         // Seen from a machine that runs it for another's feature, it is here too.
-        let feature = (self.engine.features.all.values().flatten())
-            .chain(self.engine.features.viewed.values().flatten())
+        let feature = (self.engine.view.features.all.values().flatten())
+            .chain(self.engine.view.features.viewed.values().flatten())
             .find(|f| {
                 same(&f.dir, dir)
                     && (f.sandbox.as_ref())
@@ -510,7 +510,7 @@ impl Gerdr {
         }
         let outside = self.sandbox_outside(&feature);
         // A port is only taken on the machine that holds it.
-        let taken: Vec<u16> = (self.engine.features.all.values().flatten())
+        let taken: Vec<u16> = (self.engine.view.features.all.values().flatten())
             .filter(|f| !(f.project == project && f.slug == slug))
             .filter_map(|f| f.sandbox.as_ref())
             .filter(|run| run.machine == machine)
@@ -1202,7 +1202,7 @@ impl Gerdr {
     pub(crate) fn look_for_sandbox_leftovers(&mut self) {
         self.report_left_there();
         // A gerdr that died copying left main's containers paused.
-        let paused_in = (self.engine.features.all.values().flatten())
+        let paused_in = (self.engine.view.features.all.values().flatten())
             .filter(|f| (f.sandbox.as_ref()).is_none_or(|run| run.machine.is_none()))
             .map(|f| sandbox_dir(&f.project, &f.slug))
             .collect();

@@ -460,7 +460,7 @@ impl Gerdr {
             Push::Lost(round) if round == self.flow.sub_gen => {
                 tracing::warn!("flow: the daemon went away");
                 // What it had under way isn't known until it is back.
-                self.engine.jobs.mirror = Default::default();
+                self.engine.view.mirror = Default::default();
                 self.flow.drop_links();
                 self.flow_down();
             }
@@ -485,7 +485,7 @@ impl Gerdr {
                     crate::problems::set(source, texts);
                 }
                 self.viewed_came(&mirror);
-                self.engine.jobs.mirror = *mirror;
+                self.engine.view.mirror = *mirror;
             }
             Push::Probed {
                 project,
@@ -764,7 +764,7 @@ impl Gerdr {
         if self.flow.versions.get(&key) == Some(&held.version) {
             return;
         }
-        let Some(all) = self.engine.features.all.get_mut(&key.0) else {
+        let Some(all) = self.engine.view.features.all.get_mut(&key.0) else {
             return;
         };
         self.flow.versions.insert(key.clone(), held.version);
@@ -800,7 +800,7 @@ impl Gerdr {
     fn flow_gone(&mut self, project: &str, slug: &str) {
         let key = (project.to_owned(), slug.to_owned());
         self.flow.versions.remove(&key);
-        if let Some(all) = self.engine.features.all.get_mut(project) {
+        if let Some(all) = self.engine.view.features.all.get_mut(project) {
             all.retain(|f| f.slug != slug);
         }
         // Only the writer opens its sandbox to the network.
@@ -931,7 +931,7 @@ impl Gerdr {
 
     /// Restarted, the daemon takes what this desktop holds.
     fn flow_restarted(&mut self) {
-        let projects: Vec<String> = self.engine.features.all.keys().cloned().collect();
+        let projects: Vec<String> = self.engine.view.features.all.keys().cloned().collect();
         for project in projects {
             // Only the versions: what is here was never taken, and goes on.
             if let Ok(Reply::Loaded {

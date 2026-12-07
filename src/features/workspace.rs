@@ -185,7 +185,7 @@ impl Gerdr {
         let project = self.project.as_ref()?;
         let own = self
             .engine
-            .features
+            .view.features
             .all
             .get(project)
             .map(|all| feature_on(all, &ws.dir));
@@ -352,7 +352,7 @@ impl Gerdr {
                     });
                 }
             }
-            if !self.engine.features.docs_linked.insert(dir.clone()) {
+            if !self.engine.view.features.docs_linked.insert(dir.clone()) {
                 continue;
             }
             let data = store::dir(None, &project, &slug);

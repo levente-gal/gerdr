@@ -56,7 +56,7 @@ impl Gerdr {
             .loop_handle
             .insert_source(Timer::immediate(), |_, _, state| {
                 state.refresh_pr_reviews();
-                TimeoutAction::ToDuration(state.engine.features.pr_interval())
+                TimeoutAction::ToDuration(state.engine.view.features.pr_interval())
             });
         if let Err(err) = timer {
             tracing::warn!("watching pull requests: {err}");
@@ -66,7 +66,7 @@ impl Gerdr {
     /// Read how the pull request of each open review written here stands on
     /// GitHub, off the thread, all side by side.
     pub fn refresh_pr_reviews(&mut self) {
-        let asked: Vec<Asked> = (self.engine.features.all.iter())
+        let asked: Vec<Asked> = (self.engine.view.features.all.iter())
             .flat_map(|(project, all)| all.iter().map(move |f| (project, f)))
             .filter(|(_, f)| f.status == Status::Open && f.writer.is_none())
             .flat_map(|(project, f)| {

@@ -653,7 +653,7 @@ impl Gerdr {
                 _ => None,
             })
             .collect();
-        let criteria = self.engine.features.criteria(project, slug);
+        let criteria = self.engine.view.features.criteria(project, slug);
         let buttons: Vec<Option<PhoneButton>> = (actions.into_iter().enumerate())
             .map(|(i, (b, outcome))| {
                 let mut button = PhoneButton::new(

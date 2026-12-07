@@ -119,7 +119,7 @@ impl crate::flow::engine::Engine {
     /// Make Ship's `change` to feature `slug`, and save it: its answer.
     pub(crate) fn change_ship(&mut self, project: &str, slug: &str, change: ShipChange) -> Value {
         let check = (self
-            .features
+            .view.features
             .probes
             .get(&(project.to_owned(), slug.to_owned())))
         .and_then(|p| p.last.as_ref())
@@ -129,7 +129,7 @@ impl crate::flow::engine::Engine {
         let criteria = match &change {
             ShipChange::Posted { manual: true, .. } => {
                 self.load_criteria(project, slug);
-                self.features.criteria(project, slug).to_vec()
+                self.view.features.criteria(project, slug).to_vec()
             }
             _ => Vec::new(),
         };
@@ -152,7 +152,7 @@ impl crate::flow::engine::Engine {
         }
         // A repository's plan starts as the Ship check reads it.
         if let ShipChange::Route { repo, .. } | ShipChange::Step { repo, .. } = &change {
-            let Some(plan) = self.features.ship_repo_plan(project, slug, repo) else {
+            let Some(plan) = self.view.features.ship_repo_plan(project, slug, repo) else {
                 return Value::Null;
             };
             match change {

@@ -259,7 +259,7 @@ impl Gerdr {
         };
         // Its folders link to its stage files again once its workspace opens.
         for dir in &dirs {
-            self.engine.features.docs_linked.remove(dir);
+            self.engine.view.features.docs_linked.remove(dir);
         }
         let setting_up =
             self.flow_act::<bool>(project, slug, crate::flow::Act::StartSetup { only: None });

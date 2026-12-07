@@ -547,7 +547,7 @@ impl Gerdr {
         let Some(project) = self.project.clone() else {
             return;
         };
-        let held: Vec<String> = (self.engine.features.all.get(&project).into_iter().flatten())
+        let held: Vec<String> = (self.engine.view.features.all.get(&project).into_iter().flatten())
             .filter(|f| {
                 (f.verify.as_ref())
                     .is_some_and(|v| v.checks.iter().any(|c| c.pane.as_deref() == Some(pane_id)))
@@ -567,7 +567,7 @@ impl Gerdr {
     /// records, so they are there again after a gerdr restart or a project
     /// switch. A check ended before the card was made has been seen.
     pub(crate) fn sync_check_cards(&mut self) {
-        let Some(all) = (self.project.as_ref()).and_then(|p| self.engine.features.all.get(p))
+        let Some(all) = (self.project.as_ref()).and_then(|p| self.engine.view.features.all.get(p))
         else {
             return;
         };

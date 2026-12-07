@@ -220,7 +220,7 @@ impl crate::flow::engine::Engine {
     /// feature leaves the retro open.
     pub(crate) fn free_abandoned_retros(&mut self) {
         let now = feature::now();
-        for (project, slug, into) in abandoned_retros(&self.features.all) {
+        for (project, slug, into) in abandoned_retros(&self.view.features.all) {
             if let Some(f) = self.feature_mut(&project, &slug) {
                 f.retro_into = None;
                 f.log(
@@ -244,7 +244,7 @@ impl crate::flow::engine::Engine {
             return RetroAgent::None;
         };
         let key = (feature.project.clone(), feature.slug.clone(), own.n);
-        let mirrored = self.jobs.mirror.retros.iter().find(|(k, _)| *k == key);
+        let mirrored = self.view.mirror.retros.iter().find(|(k, _)| *k == key);
         match mirrored {
             Some((_, stands)) => *stands,
             None => (self.jobs.retros.get(&key)).map_or(RetroAgent::Writing, |w| w.stands),
@@ -275,7 +275,7 @@ impl crate::flow::engine::Engine {
     /// Whether `pane` is a retro agent's whose retro waits on the user, as
     /// its card says: the sidebar's row, "Needs you" and its tab say so too.
     pub(crate) fn retro_turn_at(&self, pane: &str) -> bool {
-        (self.features.all.values().flatten()).any(|f| {
+        (self.view.features.all.values().flatten()).any(|f| {
             live_retro(f).is_some_and(|a| a.pane.as_deref() == Some(pane))
                 && self.retro_agent(f) == RetroAgent::Written
         })
@@ -343,7 +343,7 @@ impl crate::flow::engine::Engine {
     /// time one has rested with its retro written anew: noted, with a
     /// Review button.
     pub(crate) fn retro_agents_tick(&mut self, project: &str) {
-        let Some(all) = self.features.all.get(project) else {
+        let Some(all) = self.view.features.all.get(project) else {
             return;
         };
         let live: Vec<(String, u32, String, u64, Option<u64>)> = (all.iter())

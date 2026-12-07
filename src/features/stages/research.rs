@@ -102,7 +102,7 @@ impl Gerdr {
     /// written here: start what was newly asked, as room allows, and take
     /// in what was answered or stopped.
     pub(crate) fn research_tick(&mut self, project: &str) {
-        let Some(all) = self.engine.features.all.get(project) else {
+        let Some(all) = self.engine.view.features.all.get(project) else {
             return;
         };
         let slugs: Vec<String> = (all.iter())

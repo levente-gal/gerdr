@@ -796,7 +796,7 @@ impl Gerdr {
         if !self.engine.ai_work.is_on() {
             return;
         }
-        let features: Vec<(String, String)> = (self.engine.features.all.iter())
+        let features: Vec<(String, String)> = (self.engine.view.features.all.iter())
             .flat_map(|(project, fs)| {
                 (fs.iter().filter(|f| f.writer.is_none()))
                     .map(move |f| (project.clone(), f.slug.clone()))

@@ -588,7 +588,7 @@ impl Gerdr {
         if !marks_criteria(feature, Stage::ManualTest)
             || self
                 .engine
-                .features
+                .view.features
                 .criteria(&project, &feature.slug)
                 .is_empty()
         {
@@ -1024,7 +1024,7 @@ impl Gerdr {
             Outcome::Write(i) => {
                 let Some(c) = self
                     .engine
-                    .features
+                    .view.features
                     .criteria(&target.project, &target.slug)
                     .get(i)
                     .cloned()
@@ -1151,7 +1151,7 @@ impl Gerdr {
         }
         let i = (self
             .engine
-            .features
+            .view.features
             .criteria(&target.project, &target.slug)
             .iter())
         .position(|c| *c == draft.criterion);
@@ -1192,7 +1192,7 @@ impl Gerdr {
         };
         let Some(c) = self
             .engine
-            .features
+            .view.features
             .criteria(&target.project, &target.slug)
             .get(i)
             .cloned()

@@ -1104,7 +1104,7 @@ impl Gerdr {
             }
             Some((id, bare)) => {
                 // In its writer's own session: no socket to that one comes here.
-                if (self.engine.features.seen.get(pane)).is_some_and(|seen| seen.session.is_some())
+                if (self.engine.view.features.seen.get(pane)).is_some_and(|seen| seen.session.is_some())
                 {
                     return None;
                 }
@@ -1123,8 +1123,8 @@ impl Gerdr {
 
     /// The feature whose stage agent or check runs in `pane`.
     fn owner_of_pane(&self, pane: &str) -> Option<&Feature> {
-        let viewed = self.engine.features.viewed.values().flatten();
-        (self.engine.features.all.values().flatten().chain(viewed))
+        let viewed = self.engine.view.features.viewed.values().flatten();
+        (self.engine.view.features.all.values().flatten().chain(viewed))
             .find(|f| crate::feature::view::panes_of(f).contains(&pane))
     }
 
@@ -1686,8 +1686,8 @@ impl crate::flow::engine::Engine {
 
     /// The feature whose stage agent or check runs in `pane`.
     fn owner_of_pane(&self, pane: &str) -> Option<&Feature> {
-        let viewed = self.features.viewed.values().flatten();
-        (self.features.all.values().flatten().chain(viewed))
+        let viewed = self.view.features.viewed.values().flatten();
+        (self.view.features.all.values().flatten().chain(viewed))
             .find(|f| crate::feature::view::panes_of(f).contains(&pane))
     }
 
@@ -1724,7 +1724,7 @@ impl crate::flow::engine::Engine {
     /// The runs whose agent is on its way up on another machine, by key,
     /// with that machine's id.
     fn starting_runs(&self) -> Vec<(WatchKey, String)> {
-        (self.features.all.iter())
+        (self.view.features.all.iter())
             .flat_map(|(project, all)| all.iter().map(move |f| (project, f)))
             .flat_map(|(project, f)| {
                 (f.runs.iter())
@@ -1759,7 +1759,7 @@ impl crate::flow::engine::Engine {
     /// still taken.
     pub(crate) fn starts_overdue_tick(&mut self) {
         let now = feature::now();
-        let overdue: Vec<(WatchKey, String)> = (self.features.all.iter())
+        let overdue: Vec<(WatchKey, String)> = (self.view.features.all.iter())
             .flat_map(|(project, all)| all.iter().map(move |f| (project, f)))
             .flat_map(|(project, f)| {
                 (f.runs.iter())
@@ -2002,7 +2002,7 @@ impl crate::flow::engine::Engine {
                 if let crate::machines::views::CodeHere::Failed(why) = &state {
                     tracing::warn!("the code of {project}/{slug} didn't come: {why}");
                 }
-                (self.features.code_here).insert((project.clone(), slug.clone()), state);
+                (self.view.features.code_here).insert((project.clone(), slug.clone()), state);
                 if here {
                     self.probe_feature(&project, &slug);
                 }
@@ -2026,7 +2026,7 @@ impl crate::flow::engine::Engine {
     /// to, and a file taken away here must not come back from there.
     pub(crate) fn machine_pulls_tick(&mut self) {
         let mut pulls: HashMap<String, Vec<Pull>> = HashMap::new();
-        for feature in (self.features.all.values().flatten()).filter(|f| f.status == Status::Open) {
+        for feature in (self.view.features.all.values().flatten()).filter(|f| f.status == Status::Open) {
             let mut machines: Vec<&str> = (feature.runs.values())
                 .filter(|run| run.ready().is_none() || self.run_at_work(run))
                 .filter(|run| run.pane.is_some())

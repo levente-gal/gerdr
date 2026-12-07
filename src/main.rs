@@ -3539,7 +3539,7 @@ impl Gerdr {
             let feature = (self.project.as_ref()).is_some_and(|id| {
                 let own = self
                     .engine
-                    .features
+                    .view.features
                     .all
                     .get(id)
                     .map_or(&[][..], Vec::as_slice);
@@ -7537,9 +7537,9 @@ fn new_gerdr(
             .clamp(at_text(SIDEBAR_MIN_WIDTH), at_text(SIDEBAR_MAX_WIDTH)),
         engine: {
             let mut engine = flow::engine::Engine::new(Box::new(flow::engine::Sessions::default()));
-            engine.cli_agents = agents::cli::installed(&agent_config);
-            engine.skills = skills.clone();
-            engine.fixes = fixes;
+            engine.view.cli_agents = agents::cli::installed(&agent_config);
+            engine.view.skills = skills.clone();
+            engine.view.fixes = fixes;
             engine
         },
         desktop: Default::default(),

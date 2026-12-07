@@ -181,10 +181,11 @@ impl Gerdr {
     /// worktree from its base. Taken
     /// out before, it gets a new branch.
     pub(super) fn add_repo_to_feature(&mut self, project: &str, slug: &str, key: &str) {
+        let busy = self.engine.feature_busy(project, slug);
         if self
             .engine
-            .features
-            .repos_locked(&mut ui!(self), &self.engine.jobs, project, slug)
+            .view.features
+            .repos_locked(&mut ui!(self), busy, project, slug)
         {
             return;
         }
@@ -209,10 +210,11 @@ impl Gerdr {
     /// no git, no worktree. An agent running keeps what it started with,
     /// which the toast says.
     pub(super) fn add_context_repo(&mut self, project: &str, slug: &str, key: &str) {
+        let busy = self.engine.feature_busy(project, slug);
         if self
             .engine
-            .features
-            .repos_locked(&mut ui!(self), &self.engine.jobs, project, slug)
+            .view.features
+            .repos_locked(&mut ui!(self), busy, project, slug)
         {
             return;
         }
@@ -233,17 +235,18 @@ impl Gerdr {
         self.ui
             .overlays
             .feature_tab
-            .select_repo(&self.engine.features, project, slug, key);
+            .select_repo(&self.engine.view.features, project, slug, key);
         self.show_success(context_text(&self.repo_name(project, slug, key)));
     }
 
     /// Stop offering repository `key` to agents of feature `slug`: nothing
     /// is lost, and the toast can undo it (checklist C4).
     pub(super) fn drop_context_repo(&mut self, project: &str, slug: &str, key: &str) {
+        let busy = self.engine.feature_busy(project, slug);
         if self
             .engine
-            .features
-            .repos_locked(&mut ui!(self), &self.engine.jobs, project, slug)
+            .view.features
+            .repos_locked(&mut ui!(self), busy, project, slug)
         {
             return;
         }
@@ -261,7 +264,7 @@ impl Gerdr {
         self.ui
             .overlays
             .feature_tab
-            .select_repo(&self.engine.features, project, slug, key);
+            .select_repo(&self.engine.view.features, project, slug, key);
         let undo = MenuAction::RestoreContextRepo {
             project: project.to_owned(),
             slug: slug.to_owned(),
@@ -288,7 +291,7 @@ impl Gerdr {
         self.ui
             .overlays
             .feature_tab
-            .select_repo(&self.engine.features, project, slug, &key);
+            .select_repo(&self.engine.view.features, project, slug, &key);
     }
 
     /// List the store's other projects in the dialog's picker, once, and
@@ -514,7 +517,7 @@ impl Gerdr {
             }
         };
         // A slug used before: this folder has no link yet.
-        self.engine.features.docs_linked.remove(&created.dir);
+        self.engine.view.features.docs_linked.remove(&created.dir);
         let mut ignores = created.ignores.clone();
         ignores.extend(linked.iter().flat_map(|(_, c)| c.ignores.iter().cloned()));
         let text = created_text(&title, &root.path, &ignores);
@@ -634,7 +637,7 @@ impl Gerdr {
             self.ui
                 .overlays
                 .feature_tab
-                .select_repo(&self.engine.features, project, slug, key);
+                .select_repo(&self.engine.view.features, project, slug, key);
         }
         self.show_success(linked_text(&title, names, &root, &ignores));
         self.probe_feature(project, slug);
@@ -780,10 +783,10 @@ impl crate::flow::engine::Engine {
     /// The slug a new feature of `project` titled `title` gets: one no
     /// feature has, here or one another machine has shown here.
     pub(crate) fn new_feature_slug(&self, project: &str, title: &str) -> String {
-        let all = (self.features.all.get(project)).map_or(&[][..], Vec::as_slice);
+        let all = (self.view.features.all.get(project)).map_or(&[][..], Vec::as_slice);
         let shown: Vec<Feature> = (all
             .iter()
-            .chain(self.features.viewed.get(project).into_iter().flatten()))
+            .chain(self.view.features.viewed.get(project).into_iter().flatten()))
         .cloned()
         .collect();
         new_slug(title, &shown)
@@ -820,7 +823,7 @@ impl crate::flow::engine::Engine {
             return false;
         }
         // A slug used before: this folder has no link yet.
-        self.features.docs_linked.remove(&new.created.dir);
+        self.view.features.docs_linked.remove(&new.created.dir);
         let now = feature::now();
         let mut repos = new.created.repos;
         let mut links = Vec::new();
@@ -900,7 +903,7 @@ impl crate::flow::engine::Engine {
         if let Some(from) = new.seeded.from {
             feature.log(now, format!("Started from {from}"));
         }
-        (self.features.all.entry(project.to_owned()).or_default()).push(feature);
+        (self.view.features.all.entry(project.to_owned()).or_default()).push(feature);
         self.save_feature(project, slug);
         true
     }

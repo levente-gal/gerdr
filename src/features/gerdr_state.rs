@@ -30,13 +30,13 @@ impl Gerdr {
                 Err(why) => {
                     tracing::warn!("reading the features of {id}: {why}");
                     self.show_error(format!("Couldn't read the features of {name}: {why}"));
-                    if let Some(kept) = self.engine.features.all.remove(&id) {
+                    if let Some(kept) = self.engine.view.features.all.remove(&id) {
                         all.insert(id, kept);
                     }
                 }
             }
         }
-        self.engine.features.all = all;
+        self.engine.view.features.all = all;
         self.flow_subscribe();
         match store::take_moved() {
             0 => {}
@@ -46,15 +46,15 @@ impl Gerdr {
             )),
         }
         self.seen_folders_changed();
-        let all = &self.engine.features.all;
-        let viewed = &self.engine.features.viewed;
+        let all = &self.engine.view.features.all;
+        let viewed = &self.engine.view.features.viewed;
         let kept = |(project, slug): &(String, String)| {
             [all, viewed].into_iter().any(|map| {
                 map.get(project)
                     .is_some_and(|fs| fs.iter().any(|f| f.slug == *slug))
             })
         };
-        self.engine.features.probes.retain(|key, _| kept(key));
+        self.engine.view.features.probes.retain(|key, _| kept(key));
         self.ui.overlays.feature_tab.keep_asked_of(kept);
         self.watch_features();
         // The workspaces on features get their tab, those on features gone
@@ -64,7 +64,7 @@ impl Gerdr {
     }
 
     pub fn feature(&self, project: &str, slug: &str) -> Option<&Feature> {
-        self.engine.features.feature(project, slug)
+        self.engine.view.features.feature(project, slug)
     }
 
     /// Make branch `to.0`, at commit `to.1`, the base of repository `key` of
@@ -104,7 +104,7 @@ impl Gerdr {
 
     /// The slugs of the features the panel lists for `project`.
     pub(super) fn listed_slugs(&self, project: &str) -> Vec<String> {
-        let own = self.engine.features.all.get(project).map(|all| listed(all));
+        let own = self.engine.view.features.all.get(project).map(|all| listed(all));
         let viewed = listed(self.viewed_of(project));
         (own.unwrap_or_default().into_iter().chain(viewed))
             .map(|f| f.slug.clone())
@@ -253,7 +253,7 @@ impl Gerdr {
                     Ok(root) => Finding::Found(root),
                     Err(why) => Finding::Failed(why),
                 };
-                let feature = (self.engine.features.all.get(&project))
+                let feature = (self.engine.view.features.all.get(&project))
                     .and_then(|list| list.iter().find(|f| f.slug == slug));
                 if let Some(panel) = self.ui.overlays.feature_tab.panel_of_mut(&project, &slug)
                     && let Some(feature) = feature
@@ -697,19 +697,19 @@ impl Gerdr {
     }
 
     pub(crate) fn feature_busy(&self, project: &str, slug: &str) -> bool {
-        self.engine.jobs.feature_busy(project, slug)
+        self.engine.feature_busy(project, slug)
     }
 
     pub(crate) fn busy_with(&self, project: &str, slug: &str, job: Job) -> Option<&Busy> {
-        self.engine.jobs.busy_with(project, slug, job)
+        self.engine.busy_with(project, slug, job)
     }
 
     pub(crate) fn feature_reading(&self, project: &str, slug: &str) -> Option<&Reading> {
-        self.engine.features.feature_reading(project, slug)
+        self.engine.view.features.feature_reading(project, slug)
     }
 
     pub(crate) fn feature_docs(&self, project: &str, slug: &str) -> Option<&feature::page::Docs> {
-        self.engine.features.feature_docs(project, slug)
+        self.engine.view.features.feature_docs(project, slug)
     }
 
     /// The checks `feature`'s Verify page lists (see `verify::plan_cards`).
@@ -732,7 +732,7 @@ impl Gerdr {
         let criteria = self.criteria(&feature.project, &feature.slug).len();
         let manual = self.manual_counts(feature).unwrap_or_default();
         let key = (feature.project.clone(), feature.slug.clone());
-        let last = (self.engine.features.probes.get(&key)).and_then(|p| p.last.as_ref());
+        let last = (self.engine.view.features.probes.get(&key)).and_then(|p| p.last.as_ref());
         let docs = last.map(|p| &p.docs);
         let written = Stage::ALL.map(|stage| docs.is_some_and(|d| d.written.contains(&stage)));
         let away = Stage::ALL.map(|stage| {
@@ -796,7 +796,7 @@ impl crate::flow::engine::Engine {
         }
         let key = (project.to_owned(), slug.to_owned());
         let feature =
-            (self.features.all.get(project)).and_then(|fs| fs.iter().find(|f| f.slug == slug));
+            (self.view.features.all.get(project)).and_then(|fs| fs.iter().find(|f| f.slug == slug));
         let Some(feature) = feature else {
             return;
         };
@@ -909,7 +909,7 @@ impl crate::flow::engine::Engine {
                         .and_then(|record| append(Event::Snapshot { record }, None)),
                 ),
                 Follow::Watch => self.ai_work.send(Job::Watch {
-                    chats: self.features.ai_work_chats(),
+                    chats: self.view.features.ai_work_chats(),
                 }),
             }
         }

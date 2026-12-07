@@ -35,12 +35,20 @@ impl FeatureJobs {
         b
     }
 
+    /// `job` on feature `slug` of `project` is over.
+    pub(crate) fn unbusy(&mut self, project: &str, slug: &str, job: Job) {
+        self.busy
+            .retain(|b| !(b.project == project && b.slug == slug && b.job == job));
+        self.forget_ended();
+    }
+}
+
+/// The work under way, the daemon's own and as its mirror says.
+impl crate::flow::engine::Engine {
     /// The work running off the thread: this process's, then the daemon's
     /// flow's as it last said.
     pub(crate) fn all_busy(&self) -> impl Iterator<Item = &Busy> {
-        self.busy
-            .iter()
-            .chain(self.mirror.busy.iter().map(|(b, _)| b))
+        (self.jobs.busy.iter()).chain(self.view.mirror.busy.iter().map(|(b, _)| b))
     }
 
     /// Stage agent `key`'s watch, as the daemon's flow last said, else as
@@ -49,17 +57,10 @@ impl FeatureJobs {
         &self,
         key: &crate::features::stages::agents::WatchKey,
     ) -> Option<crate::features::stages::agents::WatchView> {
-        match self.mirror.agents.iter().find(|(k, _)| k == key) {
+        match self.view.mirror.agents.iter().find(|(k, _)| k == key) {
             Some((_, view)) => Some(view.clone()),
-            None => self.agents.get(key).map(|w| w.view()),
+            None => self.jobs.agents.get(key).map(|w| w.view()),
         }
-    }
-
-    /// `job` on feature `slug` of `project` is over.
-    pub(crate) fn unbusy(&mut self, project: &str, slug: &str, job: Job) {
-        self.busy
-            .retain(|b| !(b.project == project && b.slug == slug && b.job == job));
-        self.forget_ended();
     }
 
     /// Whether feature `slug` of `project` has work running off the thread
@@ -86,23 +87,38 @@ impl FeatureJobs {
     ) -> (Vec<(chrome::RunningRow, Job)>, usize) {
         let since = |b: &Busy| {
             let key = (b.project.clone(), b.slug.clone(), b.job);
-            self.since.get(&key).copied()
+            self.jobs.since.get(&key).copied()
         };
         let mine = |b: &Busy| b.project == project && b.slug == slug;
         let now = crate::sys::clock::now_secs();
-        let mirrored = (self.mirror.busy.iter())
+        let mirrored = (self.view.mirror.busy.iter())
             .filter(|(b, _)| mine(b))
             .filter_map(|(b, at)| {
                 let ago = std::time::Duration::from_secs(now.saturating_sub(*at));
                 Some((b.clone(), Instant::now().checked_sub(ago)?))
             });
-        let shown: Vec<_> = (self.busy.iter())
+        let shown: Vec<_> = (self.jobs.busy.iter())
             .filter(|b| mine(b))
-            .filter_map(|b| Some((self.shown(b), since(b)?)))
+            .filter_map(|b| Some((self.jobs.shown(b), since(b)?)))
             .chain(mirrored)
             .collect();
         let busy: Vec<_> = shown.iter().map(|(b, at)| (b, *at)).collect();
         running_rows(&busy, title, Instant::now())
+    }
+
+    /// The tasks running on features, for the tasks panel.
+    pub(crate) fn feature_tasks(&self) -> Vec<Task> {
+        let projects = &self.projects;
+        self.all_busy()
+            .map(|b| {
+                let project = projects
+                    .project(&b.project)
+                    .map_or(b.project.as_str(), |p| p.name.as_str());
+                let title = (self.view.features.feature(&b.project, &b.slug))
+                    .map(|f| f.title.as_str());
+                task_of(&self.jobs.shown(b), title, project)
+            })
+            .collect()
     }
 }
 
@@ -215,29 +231,12 @@ impl Features {
         Some(&self.probes.get(&key)?.last.as_ref()?.docs)
     }
 
-    /// The tasks running on features, for the tasks panel.
-    pub(crate) fn feature_tasks(
-        &self,
-        jobs: &FeatureJobs,
-        projects: &projects::Store,
-    ) -> Vec<Task> {
-        jobs.all_busy()
-            .map(|b| {
-                let project = projects
-                    .project(&b.project)
-                    .map_or(b.project.as_str(), |p| p.name.as_str());
-                let title = self.feature(&b.project, &b.slug).map(|f| f.title.as_str());
-                task_of(&jobs.shown(b), title, project)
-            })
-            .collect()
-    }
-
     /// Why feature `slug` can't change its repositories now, said; `false`
     /// when it can.
     pub(crate) fn repos_locked(
         &mut self,
         ui: &mut crate::ui::toast::Ui,
-        jobs: &FeatureJobs,
+        busy: bool,
         project: &str,
         slug: &str,
     ) -> bool {
@@ -252,7 +251,7 @@ impl Features {
             ));
             return true;
         }
-        if jobs.feature_busy(project, slug) {
+        if busy {
             ui.show_warning(format!(
                 "\u{201c}{title}\u{201d} is busy; try again once it is done"
             ));
@@ -272,11 +271,11 @@ impl Features {
     pub(crate) fn ship_plan_open(
         &mut self,
         ui: &mut crate::ui::toast::Ui,
-        jobs: &FeatureJobs,
+        busy: bool,
         project: &str,
         slug: &str,
     ) -> bool {
-        if !jobs.feature_busy(project, slug) {
+        if !busy {
             return true;
         }
         let title = (self.feature(project, slug)).map_or(String::new(), |f| f.title.clone());
@@ -467,6 +466,7 @@ impl FeatureTab {
 
 #[cfg(test)]
 mod access_tests {
+    use crate::flow::engine::Engine;
     use super::{
         tests::{feature, repo},
         *,
@@ -523,28 +523,28 @@ mod access_tests {
 
     #[test]
     fn busy_work_counts_until_it_is_over_and_a_graph_holds_nothing_up() {
-        let mut jobs = FeatureJobs::default();
+        let mut engine = Engine::new(Box::new(crate::flow::engine::Fake::default()));
+        let jobs = &mut engine.jobs;
         jobs.busy.push(busy("f", Job::Graph));
-        assert!(!jobs.feature_busy("acme", "f"));
-        assert!(jobs.busy_with("acme", "f", Job::Graph).is_some());
-        jobs.busy.push(busy("f", Job::Verify));
-        jobs.since
-            .insert(("acme".into(), "f".into(), Job::Verify), Instant::now());
-        assert!(jobs.feature_busy("acme", "f"));
-        assert!(!jobs.feature_busy("acme", "g"));
-        jobs.unbusy("acme", "f", Job::Verify);
-        assert!(!jobs.feature_busy("acme", "f"));
-        assert!(jobs.busy_with("acme", "f", Job::Verify).is_none());
-        assert!(jobs.since.is_empty(), "the start time goes with it");
-        assert_eq!(jobs.busy.len(), 1);
+        assert!(!engine.feature_busy("acme", "f"));
+        assert!(engine.busy_with("acme", "f", Job::Graph).is_some());
+        engine.jobs.busy.push(busy("f", Job::Verify));
+        (engine.jobs.since).insert(("acme".into(), "f".into(), Job::Verify), Instant::now());
+        assert!(engine.feature_busy("acme", "f"));
+        assert!(!engine.feature_busy("acme", "g"));
+        engine.jobs.unbusy("acme", "f", Job::Verify);
+        assert!(!engine.feature_busy("acme", "f"));
+        assert!(engine.busy_with("acme", "f", Job::Verify).is_none());
+        assert!(engine.jobs.since.is_empty(), "the start time goes with it");
+        assert_eq!(engine.jobs.busy.len(), 1);
     }
 
     #[test]
     fn the_tasks_panel_lists_busy_work_by_its_feature() {
-        let features = with(vec![feature("f", Vec::new(), 1)], Vec::new());
-        let mut jobs = FeatureJobs::default();
-        jobs.busy.push(busy("f", Job::Setup));
-        let tasks = features.feature_tasks(&jobs, &projects::Store::default());
+        let mut engine = Engine::new(Box::new(crate::flow::engine::Fake::default()));
+        engine.view.features = with(vec![feature("f", Vec::new(), 1)], Vec::new());
+        engine.jobs.busy.push(busy("f", Job::Setup));
+        let tasks = engine.feature_tasks();
         assert_eq!(tasks.len(), 1);
         assert_eq!(tasks[0].chip, "setup");
         assert_eq!(tasks[0].detail, "\u{201c}Feature f\u{201d} \u{b7} acme");
@@ -592,7 +592,8 @@ mod access_tests {
 
     #[test]
     fn the_strip_shows_only_the_features_work() {
-        let mut jobs = FeatureJobs::default();
+        let mut engine = Engine::new(Box::new(crate::flow::engine::Fake::default()));
+        let jobs = &mut engine.jobs;
         jobs.busy.push(busy("f", Job::Verify));
         jobs.busy.push(busy("g", Job::Verify));
         let long_ago = Instant::now() - Duration::from_secs(60);
@@ -600,7 +601,7 @@ mod access_tests {
             jobs.since
                 .insert(("acme".into(), slug.into(), Job::Verify), long_ago);
         }
-        let (rows, more) = jobs.running_of("acme", "f", "Feature f");
+        let (rows, more) = engine.running_of("acme", "f", "Feature f");
         assert_eq!((rows.len(), more), (1, 0));
         assert_eq!(rows[0].1, Job::Verify);
     }

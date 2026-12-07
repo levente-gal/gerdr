@@ -368,14 +368,14 @@ impl crate::flow::engine::Engine {
     /// Whether feature `slug` is being set up.
     pub(crate) fn setting_up(&self, project: &str, slug: &str) -> bool {
         let key = (project.to_owned(), slug.to_owned());
-        self.jobs.build.setting_up(project, slug) || self.jobs.mirror.setting_up.contains(&key)
+        self.jobs.build.setting_up(project, slug) || self.view.mirror.setting_up.contains(&key)
     }
 
     /// Whether feature `slug`'s checks are being started or run.
     pub(crate) fn checks_under_way(&self, project: &str, slug: &str) -> bool {
         let key = (project.to_owned(), slug.to_owned());
         self.jobs.build.verifying.contains(&key)
-            || self.jobs.mirror.verifying.contains(&key)
+            || self.view.mirror.verifying.contains(&key)
             || (self.feature(project, slug)).is_some_and(checks_running)
     }
 
@@ -384,7 +384,7 @@ impl crate::flow::engine::Engine {
     pub(crate) fn checks_busy(&self, project: &str, slug: &str) -> bool {
         let key = (project.to_owned(), slug.to_owned());
         self.jobs.build.pending_verify.contains(&key)
-            || self.jobs.mirror.pending_verify.contains(&key)
+            || self.view.mirror.pending_verify.contains(&key)
             || self.checks_under_way(project, slug)
     }
 
@@ -447,7 +447,7 @@ impl crate::flow::engine::Engine {
             return None;
         }
         let key = (feature.project.clone(), feature.slug.clone(), Stage::Build);
-        let sent = self.jobs.watch_view(&key).is_some_and(|w| w.fixing);
+        let sent = self.watch_view(&key).is_some_and(|w| w.fixing);
         match self.stage_run_state(run).0 {
             Some(status @ (AgentStatus::Working | AgentStatus::Blocked)) => {
                 Some(Dot::of_status(status))

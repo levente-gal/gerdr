@@ -1533,7 +1533,7 @@ impl Gerdr {
             return;
         };
         let mut changed = Vec::new();
-        for feature in self.engine.features.all.get(project).into_iter().flatten() {
+        for feature in self.engine.view.features.all.get(project).into_iter().flatten() {
             let Some(run) = feature.sandbox.as_ref() else {
                 continue;
             };
@@ -1693,7 +1693,7 @@ impl Gerdr {
     fn listening_said(&self, scope: &CommandsScope) -> Option<String> {
         let features = self
             .engine
-            .features
+            .view.features
             .all
             .get(&scope.project)
             .into_iter()

@@ -783,14 +783,14 @@ impl Engine {
             .into_iter()
             .map(str::to_owned)
             .collect();
-        if let Some(list) = self.features.viewed.get_mut(project) {
+        if let Some(list) = self.view.features.viewed.get_mut(project) {
             if let Some(old) = list.iter().find(|f| f.slug == slug) {
                 let names: Vec<String> = (view::panes_of(old).into_iter())
                     .filter(|pane| !still.iter().any(|p| p == pane))
                     .map(str::to_owned)
                     .collect();
                 for pane in names {
-                    self.features.seen.remove(&pane);
+                    self.view.features.seen.remove(&pane);
                 }
             }
             list.retain(|f| f.slug != slug);
@@ -801,11 +801,11 @@ impl Engine {
         self.end_kept(project, slug, started_here);
         let kept_there = (feature.sandbox.as_ref())
             .is_some_and(|run| run.kept && run.machine.as_deref() == Some(taking.from.as_str()));
-        self.features.code_here.remove(&key);
-        self.features
+        self.view.features.code_here.remove(&key);
+        self.view.features
             .clashes
             .remove(&(taking.from.clone(), slug.to_owned()));
-        let all = self.features.all.entry(project.to_owned()).or_default();
+        let all = self.view.features.all.entry(project.to_owned()).or_default();
         all.retain(|f| f.slug != slug);
         all.push(feature);
         all.sort_by(|a, b| a.created.cmp(&b.created).then_with(|| a.slug.cmp(&b.slug)));
@@ -956,7 +956,7 @@ impl Engine {
             });
         }
         let at_work = |pane: &str, what: &str| {
-            let seen = self.features.seen.get(pane)?;
+            let seen = self.view.features.seen.get(pane)?;
             let works = seen.alive
                 && matches!(
                     seen.status,
@@ -1001,7 +1001,7 @@ impl Engine {
                 .filter_map(|c| c.pane.as_deref())
                 .find(|pane| {
                     let on = split_pane(pane).map(|(id, _)| id);
-                    let seen = self.features.seen.get(*pane);
+                    let seen = self.view.features.seen.get(*pane);
                     on == Some(me) || seen.is_some_and(|s| s.session.is_some())
                 });
             if unwatched.is_some() {
@@ -1046,7 +1046,7 @@ impl Engine {
     pub(crate) fn lease_tick(&mut self) {
         self.kept_tick();
         self.restore_handed();
-        let projects: Vec<String> = self.features.all.keys().cloned().collect();
+        let projects: Vec<String> = self.view.features.all.keys().cloned().collect();
         for project in projects {
             self.notice_moved(&project);
             self.sandbox_notes_tick(&project);
@@ -1087,7 +1087,7 @@ impl Engine {
     /// Features of the project that left with no gerdr to ask: their records
     /// went, and what's held of them here is out of date.
     fn notice_moved(&mut self, project: &str) {
-        let moved: Vec<(Feature, String)> = (self.features.all.get(project).into_iter().flatten())
+        let moved: Vec<(Feature, String)> = (self.view.features.all.get(project).into_iter().flatten())
             .filter(|f| {
                 let key = (project.to_owned(), f.slug.clone());
                 !self.jobs.handing.contains_key(&key)
@@ -1171,15 +1171,15 @@ impl Engine {
         let starting = (feature.sandbox.as_ref()).is_some_and(|run| {
             run.machine.is_none() && !run.stopped && run.failed.is_none() && run.finished.is_none()
         });
-        if starting || self.jobs.busy_with(project, slug, Job::Sandbox).is_some() {
+        if starting || self.busy_with(project, slug, Job::Sandbox).is_some() {
             return Some(format!(
                 "Its sandbox is being started or stopped on {name}: wait for it"
             ));
         }
-        if self.jobs.busy_with(project, slug, Job::Setup).is_some() {
+        if self.busy_with(project, slug, Job::Setup).is_some() {
             return Some(format!("Its setup runs on {name}: wait for it"));
         }
-        if self.jobs.busy_with(project, slug, Job::Ship).is_some() {
+        if self.busy_with(project, slug, Job::Ship).is_some() {
             return Some(format!("It is being shipped on {name}: wait for it"));
         }
         let own_pane_works = view::panes_of(feature)
@@ -1220,7 +1220,7 @@ impl Engine {
             project: project.to_owned(),
             slug: slug.to_owned(),
         });
-        if let Some(all) = self.features.all.get_mut(project) {
+        if let Some(all) = self.view.features.all.get_mut(project) {
             all.retain(|f| f.slug != slug);
         }
         // With that machine connected it shows from there in a moment. Until then
@@ -1230,7 +1230,7 @@ impl Engine {
         if self.machines.work_of(to).is_some() || self.machines.machine_saved(to) {
             let mut shown = feature.clone();
             shown.writer = Some(to.to_owned());
-            let list = self.features.viewed.entry(project.to_owned()).or_default();
+            let list = self.view.features.viewed.entry(project.to_owned()).or_default();
             list.retain(|f| f.slug != slug);
             list.push(shown);
             list.sort_by(|a, b| a.created.cmp(&b.created).then_with(|| a.slug.cmp(&b.slug)));
@@ -1355,7 +1355,7 @@ impl Engine {
             let title = feature.title.clone();
             if self.machines.machine_saved(&to) {
                 feature.writer = Some(to.clone());
-                let list = self.features.viewed.entry(project.to_owned()).or_default();
+                let list = self.view.features.viewed.entry(project.to_owned()).or_default();
                 list.push(feature);
                 list.sort_by(|a, b| a.created.cmp(&b.created).then_with(|| a.slug.cmp(&b.slug)));
                 changed = true;
@@ -1475,10 +1475,10 @@ impl Engine {
             .map(|run| run.started);
         self.end_kept(project, slug, started_here);
         // Shown from there meanwhile: it isn't written there.
-        if let Some(list) = self.features.viewed.get_mut(project) {
+        if let Some(list) = self.view.features.viewed.get_mut(project) {
             list.retain(|f| f.slug != slug);
         }
-        let all = self.features.all.entry(project.to_owned()).or_default();
+        let all = self.view.features.all.entry(project.to_owned()).or_default();
         all.retain(|f| f.slug != slug);
         all.push(feature);
         all.sort_by(|a, b| a.created.cmp(&b.created).then_with(|| a.slug.cmp(&b.slug)));
@@ -1753,7 +1753,7 @@ impl Gerdr {
     /// The features the flow daemon takes over: by project and slug, where
     /// from and what it does now.
     fn takes(&self) -> &[((String, String), String, String)] {
-        &self.engine.jobs.mirror.taking
+        &self.engine.view.mirror.taking
     }
 
     /// Features being taken over, for the tasks panel.

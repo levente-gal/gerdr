@@ -338,7 +338,7 @@ impl crate::flow::engine::Engine {
 
     /// Give back issue `c` taken for a start, off the thread.
     fn give_issue_back(&mut self, c: Claimed) {
-        let linear = self.linear.clone();
+        let linear = self.view.linear.clone();
         self.feature_work(None, move |_| Done::GivenBack {
             result: super::from_issue::give_back(&c, linear.as_ref()),
             key: c.issue.key.clone(),
@@ -358,7 +358,7 @@ impl crate::flow::engine::Engine {
         let Some(home) = self.starting(project, slug).and_then(|s| s.from.clone()) else {
             return;
         };
-        let linear = self.linear.clone();
+        let linear = self.view.linear.clone();
         let busy = Busy {
             project: project.to_owned(),
             slug: slug.to_owned(),

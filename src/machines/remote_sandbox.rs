@@ -1034,7 +1034,7 @@ impl Gerdr {
     pub(crate) fn sandboxes_on(&self, name: &str) -> Vec<String> {
         let mut titles = Vec::new();
         for (id, _) in (self.engine.machines.names.iter()).filter(|(_, called)| *called == name) {
-            let runs = (self.engine.features.all.values().flatten()).filter(|f| {
+            let runs = (self.engine.view.features.all.values().flatten()).filter(|f| {
                 (f.sandbox.as_ref()).is_some_and(|run| run.machine.as_deref() == Some(id))
             });
             titles.extend(runs.map(|f| f.title.clone()));
@@ -1095,8 +1095,8 @@ impl Gerdr {
     /// Ask each machine how the sandboxes on it stand, those not asked of through
     /// the machine writing them, and put what's known in their records.
     pub(crate) fn sandbox_places_tick(&mut self) {
-        let features = (self.engine.features.all.values().flatten())
-            .chain(self.engine.features.viewed.values().flatten());
+        let features = (self.engine.view.features.all.values().flatten())
+            .chain(self.engine.view.features.viewed.values().flatten());
         let mut asked: BTreeMap<String, Vec<(String, String, SandboxRun)>> = BTreeMap::new();
         let mut wanted: BTreeSet<(String, String)> = BTreeSet::new();
         for feature in features.filter(|f| f.status == Status::Open) {
@@ -1127,8 +1127,8 @@ impl Gerdr {
         (self.engine.machines.sandboxes_there)
             .retain(|key, (id, _)| wanted.contains(key) && up.contains(id));
         let known = &self.engine.machines.sandboxes_there;
-        let features = (self.engine.features.all.values_mut().flatten())
-            .chain(self.engine.features.viewed.values_mut().flatten());
+        let features = (self.engine.view.features.all.values_mut().flatten())
+            .chain(self.engine.view.features.viewed.values_mut().flatten());
         for feature in features {
             let key = (feature.project.clone(), feature.slug.clone());
             let Some(run) = feature.sandbox.as_mut().filter(|run| run.machine.is_some()) else {
@@ -1149,8 +1149,8 @@ impl Gerdr {
     /// no longer is. It follows what is so: it opens again after a lost link or a
     /// restart, with the page still there.
     pub(crate) fn sandbox_views_tick(&mut self) {
-        let wanted: Vec<(String, String)> = (self.engine.features.viewed.values().flatten())
-            .chain(self.engine.features.all.values().flatten())
+        let wanted: Vec<(String, String)> = (self.engine.view.features.viewed.values().flatten())
+            .chain(self.engine.view.features.all.values().flatten())
             .filter(|f| f.status == Status::Open)
             .filter(|f| {
                 Self::seen_sandbox(f)
@@ -1332,7 +1332,7 @@ impl Gerdr {
         let now = crate::feature::now();
         let told = |pane: &String| {
             self.engine
-                .features
+                .view.features
                 .seen
                 .get(pane)
                 .is_some_and(|s| s.stands(now))
@@ -1363,7 +1363,7 @@ impl crate::flow::engine::Engine {
             return;
         };
         let title = feature.title.clone();
-        if self.jobs.busy_with(project, slug, Job::Sandbox).is_some() {
+        if self.busy_with(project, slug, Job::Sandbox).is_some() {
             return self.show_warning(format!(
                 "The sandbox of \u{201c}{title}\u{201d} is being started or stopped"
             ));
@@ -1430,10 +1430,10 @@ impl crate::flow::engine::Engine {
         slug: &str,
         ask: &lease::SandboxAsk,
     ) -> Option<String> {
-        if self.jobs.busy_with(project, slug, Job::Sandbox).is_some() {
+        if self.busy_with(project, slug, Job::Sandbox).is_some() {
             return Some("it is being started or stopped: try again in a moment".to_owned());
         }
-        let Some(run) = (self.features.all.get(project).into_iter().flatten())
+        let Some(run) = (self.view.features.all.get(project).into_iter().flatten())
             .find(|f| f.slug == slug)
             .and_then(|f| f.sandbox.as_ref())
         else {
@@ -1516,7 +1516,7 @@ impl crate::flow::engine::Engine {
     /// here could be asked: the record catches up. One that started since is
     /// another sandbox.
     pub(crate) fn sandbox_told(&mut self, project: &str, slug: &str, ask: &lease::SandboxAsk) {
-        let same = (self.features.all.get(project).into_iter().flatten())
+        let same = (self.view.features.all.get(project).into_iter().flatten())
             .find(|f| f.slug == slug)
             .and_then(|f| f.sandbox.as_ref())
             .is_some_and(|run| run.started == ask.started);
@@ -1534,7 +1534,7 @@ impl crate::flow::engine::Engine {
     /// The words other machines left of what they did to the sandboxes of
     /// `project`'s features with nobody to ask (`lease::SANDBOX_TOLD`).
     pub(crate) fn sandbox_notes_tick(&mut self, project: &str) {
-        let slugs: Vec<String> = (self.features.all.get(project).into_iter().flatten())
+        let slugs: Vec<String> = (self.view.features.all.get(project).into_iter().flatten())
             .filter(|f| f.status == Status::Open)
             .map(|f| f.slug.clone())
             .collect();

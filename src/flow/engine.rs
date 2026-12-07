@@ -14,7 +14,7 @@ use std::{
 
 use super::{Act, Display, Level, Reply, State};
 use crate::feature::Feature;
-use crate::features::{FeatureJobs, Features};
+use crate::features::FeatureJobs;
 use crate::{
     Theme,
     panes::{herdr::AgentStatus, layout::Dir, prepare::Prep},
@@ -540,20 +540,12 @@ const PROJECTS_AGAIN: Duration = Duration::from_secs(10);
 
 /// The flow of every project.
 pub struct Engine {
-    /// The features, by project.
-    pub features: Features,
-    /// The work under way on them.
+    /// The records, the mirror and the flow settings (ADR 0016).
+    pub view: super::view::View,
+    /// The work under way on the features.
     pub jobs: FeatureJobs,
     /// The projects gerdr knows, and what it remembers of them.
     pub projects: crate::projects::Store,
-    /// The agent CLIs installed, as the launcher found them.
-    pub cli_agents: Vec<crate::agents::cli::CliAgent>,
-    /// The skills feature stages name, from the config file's `[skills]`.
-    pub skills: crate::feature::skills::Settings,
-    /// Which agent fix rounds suggest, from the config file's `[fixes]`.
-    pub fixes: crate::config::FixesSettings,
-    /// Linear, if set up: issues are taken and given back there.
-    pub linear: Option<crate::config::Linear>,
     /// The features' AI work: what their agents were told and did.
     pub ai_work: crate::ai_work::Live,
     /// Other machines, and the dialog connecting one (see `machines`).
@@ -604,12 +596,12 @@ impl Engine {
             machine_troubles: (self.machines.links.iter())
                 .filter_map(|(name, link)| link.work.as_ref()?.flow.as_ref()?.trouble(name))
                 .collect(),
-            viewed: self.features.viewed.clone(),
-            writers: (self.features.viewed.values().flatten())
+            viewed: self.view.features.viewed.clone(),
+            writers: (self.view.features.viewed.values().flatten())
                 .filter_map(|f| Some(((f.project.clone(), f.slug.clone()), f.writer.clone()?)))
                 .collect(),
-            seen: self.features.seen.clone(),
-            code_here: (self.features.code_here.iter())
+            seen: self.view.features.seen.clone(),
+            code_here: (self.view.features.code_here.iter())
                 .map(|(k, v)| (k.clone(), v.clone()))
                 .collect(),
             names: (self.machines.names.iter())
@@ -617,7 +609,7 @@ impl Engine {
                 .collect(),
             taking: self.takes_shown(),
             links: self.machines.ridden(),
-            problems: (self.features.problems.iter())
+            problems: (self.view.features.problems.iter())
                 .map(|(source, texts)| (source.clone(), texts.iter().cloned().collect()))
                 .collect(),
         }
@@ -626,25 +618,21 @@ impl Engine {
     /// Tell the user `text` in the problems list, under `source`, until it
     /// is taken back (`problem_over`).
     pub(crate) fn problem(&mut self, source: &str, text: String) {
-        (self.features.problems.entry(source.to_owned()).or_default()).insert(text);
+        (self.view.features.problems.entry(source.to_owned()).or_default()).insert(text);
     }
 
     /// `text` is no longer a problem.
     pub(crate) fn problem_over(&mut self, source: &str, text: &str) {
-        if let Some(texts) = self.features.problems.get_mut(source) {
+        if let Some(texts) = self.view.features.problems.get_mut(source) {
             texts.remove(text);
         }
     }
 
     pub fn new(herdr: Box<dyn Herdr>) -> Self {
         Self {
-            features: Features::default(),
+            view: Default::default(),
             jobs: FeatureJobs::default(),
             projects: crate::projects::Store::default(),
-            cli_agents: Vec::new(),
-            skills: Default::default(),
-            fixes: Default::default(),
-            linear: None,
             ai_work: crate::ai_work::Live::off(),
             machines: crate::machines::Machines::default(),
             herdr,
@@ -665,7 +653,7 @@ impl Engine {
     /// What the writer of the feature pane `pane` is in says of it: its
     /// agent's status and whether it is there.
     pub(crate) fn seen_pane_state(&self, pane: &str) -> Option<(Option<AgentStatus>, bool)> {
-        let seen = self.features.seen.get(pane)?;
+        let seen = self.view.features.seen.get(pane)?;
         let known =
             seen.stands(crate::feature::now()) && self.facts.machines.contains_key(&seen.writer);
         Some(match known {
@@ -676,7 +664,7 @@ impl Engine {
 
     /// Whether what pane `pane`'s writer says can't be told now.
     pub(crate) fn seen_out_of_reach(&self, pane: &str) -> Option<bool> {
-        let seen = self.features.seen.get(pane)?;
+        let seen = self.view.features.seen.get(pane)?;
         Some(!seen.stands(crate::feature::now()) || !self.facts.machines.contains_key(&seen.writer))
     }
 
@@ -743,12 +731,12 @@ impl Engine {
 
     /// Feature `slug` of `project`.
     pub fn feature(&self, project: &str, slug: &str) -> Option<&Feature> {
-        self.features.feature(project, slug)
+        self.view.features.feature(project, slug)
     }
 
     /// Feature `slug` of `project`, to change: only this machine's own.
     pub fn feature_mut(&mut self, project: &str, slug: &str) -> Option<&mut Feature> {
-        self.features.feature_mut(project, slug)
+        self.view.features.feature_mut(project, slug)
     }
 
     /// Save feature `slug` of `project` as it is now.
@@ -778,11 +766,6 @@ impl Engine {
         crate::Gerdr::is_this_machine(id)
     }
 
-    /// Whether some work on feature `slug` runs off the thread.
-    pub(crate) fn feature_busy(&self, project: &str, slug: &str) -> bool {
-        self.jobs.feature_busy(project, slug)
-    }
-
     /// Where the threads send what they came to (set up by the desktop).
     pub(crate) fn feature_sender(
         &self,
@@ -796,7 +779,7 @@ impl Engine {
         project: &str,
         slug: &str,
     ) -> Option<&crate::feature::patch::Reading> {
-        self.features.feature_reading(project, slug)
+        self.view.features.feature_reading(project, slug)
     }
 
     /// The latest probe of feature `slug`, if one is back.
@@ -805,7 +788,7 @@ impl Engine {
         project: &str,
         slug: &str,
     ) -> Option<&crate::feature::ship::Probe> {
-        self.features.last_probe(project, slug)
+        self.view.features.last_probe(project, slug)
     }
 
     /// The acceptance criteria of feature `slug`'s brief, as last read.
@@ -814,7 +797,7 @@ impl Engine {
         project: &str,
         slug: &str,
     ) -> &[crate::feature::manual::Criterion] {
-        self.features.criteria(project, slug)
+        self.view.features.criteria(project, slug)
     }
 
     /// Tell the user `summary` happened to feature `slug`, outside gerdr if
@@ -1255,7 +1238,7 @@ impl Engine {
             }
             Act::RetroFiled { filing, filed } => self.retro_filed(p, s, filing, filed),
             Act::Probe { prs, fetch } => {
-                (self.features).due_now(&(p.to_owned(), s.to_owned()), prs, fetch);
+                (self.view.features).due_now(&(p.to_owned(), s.to_owned()), prs, fetch);
                 self.probe_feature(p, s);
             }
         }
@@ -1664,10 +1647,10 @@ mod tests {
             ..feature("watched")
         };
         let all = vec![watched, feature("shown"), feature("other")];
-        engine.features.all.insert("p".into(), all);
+        engine.view.features.all.insert("p".into(), all);
         let shown = BTreeSet::from([("p".to_owned(), "shown".to_owned())]);
         let running = |e: &Engine, slug: &str| {
-            (e.features.probes.get(&("p".to_owned(), slug.to_owned()))).is_some_and(|p| p.running)
+            (e.view.features.probes.get(&("p".to_owned(), slug.to_owned()))).is_some_and(|p| p.running)
         };
         engine.watch_tick(&shown);
         assert!(running(&engine, "watched"));
@@ -1675,7 +1658,7 @@ mod tests {
         assert!(!running(&engine, "other"));
         // One running isn't started again.
         let at = |e: &Engine| {
-            e.features
+            e.view.features
                 .probes
                 .get(&("p".to_owned(), "watched".to_owned()))
                 .and_then(|p| p.at)
@@ -1693,7 +1676,7 @@ mod tests {
             slug: "a".into(),
             ..Default::default()
         };
-        engine.features.all.insert("p".into(), vec![f]);
+        engine.view.features.all.insert("p".into(), vec![f]);
         let picked = |e: &Engine| {
             e.feature("p", "a")
                 .unwrap()
@@ -1718,7 +1701,7 @@ mod tests {
             slug: "a".into(),
             ..Default::default()
         };
-        engine.features.all.insert("p".into(), vec![f.clone()]);
+        engine.view.features.all.insert("p".into(), vec![f.clone()]);
         // Its session not running, as once stopped: the flow waits.
         engine.poll([&f]);
         assert_eq!(engine.pane_state("p", "p1"), (None, false));
@@ -1815,7 +1798,7 @@ mod tests {
             patch: None,
         };
         f.marks.insert(crate::feature::Stage::Ship, mark);
-        engine.features.all.insert("p".into(), vec![f]);
+        engine.view.features.all.insert("p".into(), vec![f]);
         let open = |e: &mut Engine| {
             let log = "CI failed".to_owned();
             e.act(
@@ -1855,7 +1838,7 @@ mod tests {
             repos: vec![crate::features::tests::repo("r", true)],
             ..Default::default()
         };
-        engine.features.all.insert("p".into(), vec![f]);
+        engine.view.features.all.insert("p".into(), vec![f]);
         let set = |e: &mut Engine, to: (&str, &str)| {
             let change = RecordChange::SetBase {
                 repo: "r".into(),
@@ -1886,7 +1869,7 @@ mod tests {
             research: vec![waiting],
             ..Default::default()
         };
-        engine.features.all.insert("p".into(), vec![f]);
+        engine.view.features.all.insert("p".into(), vec![f]);
         let change = |e: &mut Engine, change| e.act("p", "a", Act::Research { change });
         let start = |pane: &str| ResearchChange::Started {
             id: 1,
@@ -1952,7 +1935,7 @@ mod tests {
             kind: Kind::PrReview(vec![pull(12, "Fix it")]),
             ..Default::default()
         };
-        engine.features.all.insert("p".into(), vec![f]);
+        engine.view.features.all.insert("p".into(), vec![f]);
         let added = PrChange::Added {
             made: Vec::new(),
             repos: Vec::new(),
@@ -1993,7 +1976,7 @@ mod tests {
             }],
             ..Default::default()
         };
-        engine.features.all.insert("p".into(), vec![f]);
+        engine.view.features.all.insert("p".into(), vec![f]);
         let key = ("p".to_owned(), "a".to_owned());
         // No link to the machine: no setup, and nothing waits.
         let act = Act::SandboxSetUpOn {
@@ -2022,7 +2005,7 @@ mod tests {
             }),
             ..Default::default()
         };
-        engine.features.all.insert("p".into(), vec![f]);
+        engine.view.features.all.insert("p".into(), vec![f]);
         let key = ("p".to_owned(), "a".to_owned());
         // Waited for already: not twice.
         engine.jobs.build.verifying.insert(key);
