@@ -374,6 +374,13 @@ pub struct Mirror {
     /// what the take does now.
     #[serde(default)]
     pub(crate) taking: Vec<((String, String), String, String)>,
+    /// How the flow daemon's links stand, by address: a desktop's ride them
+    /// (`machines::ride`).
+    #[serde(default)]
+    pub(crate) links: Vec<(
+        String,
+        Result<crate::machines::LinkInfo, crate::machines::Failure>,
+    )>,
     /// What the flow daemon tells of other machines' features, by source of
     /// the problems list (`Features::problems`).
     #[serde(default)]

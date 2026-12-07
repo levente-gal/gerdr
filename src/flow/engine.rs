@@ -616,6 +616,7 @@ impl Engine {
                 .map(|(id, name)| (id.clone(), name.clone()))
                 .collect(),
             taking: self.takes_shown(),
+            links: self.machines.ridden(),
             problems: (self.features.problems.iter())
                 .map(|(source, texts)| (source.clone(), texts.iter().cloned().collect()))
                 .collect(),

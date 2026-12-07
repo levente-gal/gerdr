@@ -91,6 +91,11 @@ pub enum Request {
     Facts {
         facts: Box<engine::PaneFacts>,
     },
+    /// Connect machine `name` again, its link starting over. Not answered
+    /// but with `Subscribed`.
+    RetryMachine {
+        name: String,
+    },
     /// Asked by the flow daemon of another machine: how the panes of
     /// `project`'s features written here stand, unless that is still what
     /// it was at `known` (a `Reply::View`'s `stamp`).
@@ -1476,6 +1481,10 @@ fn connection(id: u64, stream: UnixStream, state: &Mutex<Daemon>, path: &Path) {
                     Request::Put { feature, base } => daemon.state.put(*feature, base),
                     Request::Command { project, slug, act } => daemon.command(&project, &slug, act),
                     Request::View { project, known } => daemon.view(&project, known),
+                    Request::RetryMachine { name } => {
+                        daemon.engine.retry_flow_link(&name);
+                        Reply::Subscribed
+                    }
                     Request::Lease { project, slug, ask } => daemon.lease(&project, &slug, ask),
                     Request::Facts { facts } => {
                         if let Some(s) = daemon.state.subscribers.iter_mut().find(|s| s.id == id) {

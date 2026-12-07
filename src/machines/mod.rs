@@ -84,7 +84,7 @@ const RETRY_FIRST: u64 = 5;
 const RETRY_MOST: u64 = 60;
 
 /// Why a machine can't be reached, as the user can act on it.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Failure {
     /// Not something `ssh` takes as a target.
     BadTarget,
@@ -115,6 +115,8 @@ pub enum Failure {
     /// A new address of the machine of this name answered as another
     /// machine (another gerdr machine id): never tried again.
     OtherMachine(String),
+    /// A desktop's link waits for the flow daemon's, which it rides.
+    NoFlowLink,
     Other(String),
 }
 
@@ -166,6 +168,7 @@ impl Failure {
             Self::OtherMachine(name) => {
                 format!("That address reaches another machine, not {name}.")
             }
+            Self::NoFlowLink => "gerdr's flow daemon isn't connected to it yet.".into(),
             Self::Other(line) => format!("SSH said: {}.", line.trim_end_matches('.')),
         }
     }
@@ -207,6 +210,7 @@ impl Failure {
         matches!(
             self,
             Self::Unreachable(_)
+                | Self::NoFlowLink
                 | Self::LinkLost
                 | Self::HerdrDown
                 | Self::TimedOut
@@ -264,7 +268,7 @@ pub fn default_name(target: &str) -> String {
 }
 
 /// What a look around a machine found.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Site {
     pub home: String,
     /// Its `XDG_CONFIG_HOME`: herdr's sessions are under it.
@@ -382,7 +386,7 @@ pub fn parse_site(text: &str) -> Site {
 }
 
 /// What is left to say about a machine that is up.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct LinkInfo {
     pub site: Site,
     /// The forward to its worker session's server, here.
@@ -596,6 +600,90 @@ impl Connection {
             }
         }
     }
+}
+
+/// How the flow daemon's links stand, by address, as it last mirrored them:
+/// a desktop's links ride those (`ride`).
+static RIDES: std::sync::Mutex<BTreeMap<String, Result<LinkInfo, Failure>>> =
+    std::sync::Mutex::new(BTreeMap::new());
+
+/// The flow daemon's links are now `rides`, by address.
+pub(crate) fn set_rides(rides: BTreeMap<String, Result<LinkInfo, Failure>>) {
+    if let Ok(mut held) = RIDES.lock() {
+        *held = rides;
+    }
+}
+
+/// How the flow daemon's link to `target` stands, if it has one.
+fn ridden(target: &str) -> Option<Result<LinkInfo, Failure>> {
+    RIDES.lock().ok()?.get(target).cloned()
+}
+
+/// A desktop's link to a machine: the flow daemon's, ridden. It starts no
+/// connection of its own, and ends with the daemon's.
+struct Riding {
+    target: String,
+    info: LinkInfo,
+}
+
+impl Held for Riding {
+    fn info(&self) -> &LinkInfo {
+        &self.info
+    }
+
+    fn hold(&mut self, cancel: &AtomicBool) -> Failure {
+        let mut herdr = Herdr::on_socket(self.info.socket.clone());
+        let mut looks = 0;
+        let mut missed = 0;
+        loop {
+            std::thread::sleep(LOOK);
+            if cancel.load(Ordering::Relaxed) {
+                return Failure::Stopped;
+            }
+            looks += 1;
+            if looks < LOOKS_PER_PING {
+                continue;
+            }
+            looks = 0;
+            // The daemon's link went, or another took its place.
+            if ridden(&self.target).and_then(Result::ok).as_ref() != Some(&self.info) {
+                return Failure::LinkLost;
+            }
+            let mut check = over_master(&self.info.control, &self.target);
+            check.args(["-O", "check"]);
+            if !run(check, Duration::from_secs(3), cancel).is_ok_and(|out| out.status.success()) {
+                return Failure::LinkLost;
+            }
+            missed = match herdr.call("ping", json!({})) {
+                Ok(_) => 0,
+                Err(_) => missed + 1,
+            };
+            if missed >= 2 {
+                return Failure::HerdrDown;
+            }
+        }
+    }
+}
+
+/// Ride the flow daemon's link to `target`, once it is up: what it fails
+/// with, else.
+fn ride(
+    target: &str,
+    _several: bool,
+    cancel: &AtomicBool,
+    step: &mut dyn FnMut(String),
+) -> Result<Riding, Failure> {
+    step("waiting for gerdr's flow daemon to reach it\u{2026}".into());
+    let info = ridden(target).ok_or(Failure::NoFlowLink)??;
+    let mut check = over_master(&info.control, target);
+    check.args(["-O", "check"]);
+    if !run(check, Duration::from_secs(3), cancel).is_ok_and(|out| out.status.success()) {
+        return Err(Failure::NoFlowLink);
+    }
+    Ok(Riding {
+        target: target.to_owned(),
+        info,
+    })
 }
 
 /// Start the master connection to `target`, and wait for it to take
@@ -844,10 +932,13 @@ pub(crate) fn try_order(addresses: &[String], last: Option<&str>) -> Vec<String>
 /// answering says most.
 fn telling(failure: &Failure) -> u8 {
     match failure {
-        Failure::TimedOut => 0,
-        Failure::Unreachable(_) => 1,
-        Failure::OtherMachine(_) => 3,
-        _ => 2,
+        // An address the flow daemon's link isn't on: what is on the one it
+        // is on says more.
+        Failure::NoFlowLink => 0,
+        Failure::TimedOut => 1,
+        Failure::Unreachable(_) => 2,
+        Failure::OtherMachine(_) => 4,
+        _ => 3,
     }
 }
 
@@ -904,11 +995,14 @@ fn run_link(
     name: String,
     order: Vec<String>,
     known: Vec<String>,
-    retry: bool,
+    (retry, rides): (bool, bool),
     cancel: Arc<AtomicBool>,
     tx: impl Fn(LinkEvent),
 ) {
-    run_link_with(name, order, known, retry, &cancel, tx, connect);
+    match rides {
+        true => run_link_with(name, order, known, retry, &cancel, tx, ride),
+        false => run_link_with(name, order, known, retry, &cancel, tx, connect),
+    }
 }
 
 /// `run_link`, connecting with `connect` (see `connect`).
@@ -967,6 +1061,7 @@ fn run_link_with<H: Held>(
         if failure == Failure::Stopped {
             return;
         }
+        let waits_for_daemon = failure == Failure::NoFlowLink;
         let retrying = (retry || was_up) && retries;
         tx(LinkEvent::Down {
             target,
@@ -983,7 +1078,10 @@ fn run_link_with<H: Held>(
             }
             std::thread::sleep(LOOK);
         }
-        wait = (wait * 2).min(RETRY_MOST);
+        // The flow daemon's link comes up by itself: looked for again soon.
+        if !waits_for_daemon {
+            wait = (wait * 2).min(RETRY_MOST);
+        }
     }
 }
 
@@ -1065,7 +1163,35 @@ pub struct MachineJobs {
     pub(crate) flow: bool,
 }
 
+impl Machines {
+    /// How the links stand, by address, for the desktops to ride.
+    pub(crate) fn ridden(&self) -> Vec<(String, Result<LinkInfo, Failure>)> {
+        (self.links.values())
+            .filter_map(|link| {
+                let state = match &link.state {
+                    LinkState::Up(info) => Ok((**info).clone()),
+                    LinkState::Retrying(failure) | LinkState::Failed(failure) => {
+                        Err(failure.clone())
+                    }
+                    LinkState::Connecting(_) | LinkState::Off => return None,
+                };
+                Some((link.target.clone(), state))
+            })
+            .collect()
+    }
+}
+
 impl crate::flow::engine::Engine {
+    /// Connect machine `name` again, as a desktop asked: its link starts over.
+    pub(crate) fn retry_flow_link(&mut self, name: &str) {
+        if let Some(addresses) = self.machines.saved.get(name).cloned()
+            && let Err(err) =
+                (self.machines).start_link(&self.projects, name.to_owned(), addresses, true)
+        {
+            tracing::warn!("flow: connecting to {name} again: {err}");
+        }
+    }
+
     /// The settings say these machines: the flow's links to them start, or
     /// stop, as a desktop's do (`set_saved_machines`). The flow daemon's.
     pub(crate) fn set_flow_machines(&mut self, saved: BTreeMap<String, crate::config::Addresses>) {
@@ -1249,11 +1375,14 @@ impl Machines {
         if let Some(old) = self.links.insert(name.clone(), link) {
             old.stop();
         }
+        // A desktop's saved machines ride the flow daemon's links; an address
+        // only tried (`retry` off) connects on its own, as no daemon knows it.
+        let rides = retry && !self.jobs.flow;
         std::thread::Builder::new()
             .name(format!("machine {name}"))
             .spawn(move || {
                 let started_as = name.clone();
-                run_link(started_as, order, known, retry, cancel, |event| {
+                run_link(started_as, order, known, (retry, rides), cancel, |event| {
                     let _ = tx.send((name.clone(), serial, event));
                 });
             })
@@ -2065,8 +2194,10 @@ impl Gerdr {
         self.ui.overlays.connect.view()
     }
 
-    /// Connect a saved machine again, from its task.
+    /// Connect a saved machine again, from its task: the flow daemon's link
+    /// too, which this one rides.
     pub fn connect_machine(&mut self, name: &str) {
+        self.flow_retry_machine(name);
         if let Some(target) = self.engine.machines.saved.get(name).cloned() {
             self.start_link(name.to_owned(), target, true);
             self.engine.machines.report_machines();

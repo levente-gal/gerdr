@@ -8,7 +8,10 @@ use std::{
     time::{Duration, Instant},
 };
 
-use smithay::reexports::calloop::channel;
+use smithay::reexports::calloop::{
+    channel,
+    timer::{TimeoutAction, Timer},
+};
 
 use super::{Act, Display, Held, PROTOCOL, Reply, Request, Version};
 use crate::{Gerdr, feature::Feature, ui::menu::MenuAction, ui::toast::Level};
@@ -24,6 +27,8 @@ const COMMAND_TIME: Duration = Duration::from_secs(5);
 
 /// How long a daemon just started has to listen.
 const START_TIME: Duration = Duration::from_secs(5);
+/// How often a desktop looks for a daemon while none runs.
+const REJOIN_EVERY: Duration = Duration::from_secs(3);
 
 /// What the toast says when the daemon doesn't answer.
 pub const NOT_RUNNING: &str = "Flow not running";
@@ -157,6 +162,8 @@ pub struct Client {
     display: Option<Display>,
     /// A daemon was started, and isn't listening yet.
     starting: bool,
+    /// While it isn't running, it is looked for (`flow_rejoin`).
+    rejoining: bool,
 }
 
 impl Client {
@@ -478,6 +485,7 @@ impl Gerdr {
             }
             Push::Mirror(mirror) => {
                 crate::problems::set(MACHINES, mirror.machine_troubles.clone());
+                crate::machines::set_rides(mirror.links.iter().cloned().collect());
                 for source in MIRRORED_PROBLEMS {
                     let texts = mirror.problems.get(source).cloned().unwrap_or_default();
                     crate::problems::set(source, texts);
@@ -778,6 +786,16 @@ impl Gerdr {
         self.sync_feature_panel();
     }
 
+    /// Have the flow daemon connect machine `name` again.
+    pub(crate) fn flow_retry_machine(&mut self, name: &str) {
+        let request = Request::RetryMachine {
+            name: name.to_owned(),
+        };
+        if let Err(why) = self.flow.call(&request, PUT_TIME) {
+            tracing::warn!("flow: connecting {name} again: {why}");
+        }
+    }
+
     /// Feature `slug` of `project` is no longer written on this machine: it
     /// moved, or its record went aside. What shows it here goes with it.
     fn flow_gone(&mut self, project: &str, slug: &str) {
@@ -853,6 +871,7 @@ impl Gerdr {
     /// Say the daemon isn't running: with a toast unless one is shown, and
     /// in the problems until it runs again.
     fn flow_down(&mut self) {
+        self.flow_rejoin();
         if !std::mem::replace(&mut self.flow.told, true) {
             crate::problems::report(
                 PROBLEM,
@@ -867,6 +886,39 @@ impl Gerdr {
             Level::Error,
             Some(("Restart".into(), MenuAction::RestartFlow)),
         );
+    }
+
+    /// While the daemon isn't running, look for it every `REJOIN_EVERY`:
+    /// another machine's starts it too (`machines::flow_link`), and this
+    /// desktop joins it as if restarted.
+    fn flow_rejoin(&mut self) {
+        if std::mem::replace(&mut self.flow.rejoining, true) {
+            return;
+        }
+        let timer = Timer::from_duration(REJOIN_EVERY);
+        let inserted = self.loop_handle.insert_source(timer, |_, _, gerdr| {
+            if !gerdr.flow.told || gerdr.flow.starting {
+                gerdr.flow.rejoining = false;
+                return TimeoutAction::Drop;
+            }
+            match Conn::open(gerdr.flow.display.as_ref()) {
+                Ok((conn, Ok(()))) => {
+                    tracing::info!("flow: a daemon runs again: joined");
+                    gerdr.flow.drop_links();
+                    gerdr.flow.conn = Some(conn);
+                    gerdr.flow.told = false;
+                    gerdr.flow.rejoining = false;
+                    gerdr.drop_toasts(|t| t.text == NOT_RUNNING);
+                    gerdr.flow_restarted();
+                    TimeoutAction::Drop
+                }
+                _ => TimeoutAction::ToDuration(REJOIN_EVERY),
+            }
+        });
+        if let Err(err) = inserted {
+            tracing::warn!("flow: {err}");
+            self.flow.rejoining = false;
+        }
     }
 
     /// Start the daemon again, off the event loop: the versions here
