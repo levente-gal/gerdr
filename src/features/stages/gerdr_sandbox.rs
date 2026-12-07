@@ -1081,18 +1081,19 @@ impl Gerdr {
             ("sandbox.log", log),
         ];
         let task = crate::features::stages::agents::OwnTask {
-            template: "sandbox-fix",
+            template: "sandbox-fix".into(),
             dirs: Vec::new(),
             vars: vars.into_iter().map(|(k, v)| (k.to_owned(), v)).collect(),
-            called: "Sandbox fix agent",
-            picked: "fix agent",
+            called: "Sandbox fix agent".into(),
+            picked: "fix agent".into(),
         };
         if self.ensure_feature_workspace(project, slug).is_none() {
             return;
         }
         // Its tab opens in front, the feature's log saying so.
-        self.engine
-            .start_own_agent(project, slug, &command, Some(task));
+        let task = Some(Box::new(task));
+        let act = crate::flow::Act::OwnAgent { command, task };
+        self.flow_act::<bool>(project, slug, act);
     }
 
     pub(crate) fn ask_remove_sandbox(&mut self, project: &str, slug: &str) {

@@ -1179,6 +1179,9 @@ impl Engine {
             Act::Research { change } => return self.change_research(p, s, change),
             Act::Pr { change } => return self.change_pr(p, s, *change),
             Act::CreateReview { feature } => return json!(self.create_review(p, *feature)),
+            Act::OwnAgent { command, task } => {
+                return json!(self.start_own_agent(p, s, &command, task.map(|t| *t)));
+            }
             Act::Create { new } => return json!(self.create_feature(p, s, *new)),
             Act::Linked { made, repos } => return json!(self.link_feature(p, s, made, repos)),
             Act::AddContext { repo } => return json!(self.add_context_repo(p, s, repo)),
@@ -1789,6 +1792,30 @@ mod tests {
         );
         assert!(engine.feature("p", "a").unwrap().research[0].waits());
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn an_own_agent_s_task_crosses_the_wire_whole() {
+        let task = crate::features::stages::agents::OwnTask {
+            template: "ship-fix".into(),
+            vars: [("ship.why".to_owned(), "hook said no".to_owned())].into(),
+            dirs: vec!["/x".into()],
+            called: "Ship fix agent".into(),
+            picked: "fix agent".into(),
+        };
+        let act = Act::OwnAgent {
+            command: "claude".into(),
+            task: Some(Box::new(task.clone())),
+        };
+        let back: Act = serde_json::from_str(&serde_json::to_string(&act).unwrap()).unwrap();
+        let Act::OwnAgent {
+            command,
+            task: Some(got),
+        } = back
+        else {
+            panic!("not an own agent: {back:?}");
+        };
+        assert_eq!((command.as_str(), *got), ("claude", task));
     }
 
     #[test]

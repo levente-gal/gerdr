@@ -462,11 +462,11 @@ impl crate::flow::engine::Engine {
         let skill_dir = (!method.is_empty() || !skills.is_empty()).then(|| home.clone());
         vars.extend(method);
         let task = crate::features::stages::agents::OwnTask {
-            template: "retro",
+            template: "retro".into(),
             dirs: chats.into_iter().chain(skill_dir).collect(),
             vars,
-            called: "Retro agent",
-            picked: "AI review agent",
+            called: "Retro agent".into(),
+            picked: "AI review agent".into(),
         };
         // One retro agent at a time: a quiet one gives way to the new one,
         // closed after it starts: herdr ends a workspace with its last tab.

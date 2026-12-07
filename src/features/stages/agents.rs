@@ -1692,17 +1692,18 @@ impl crate::features::FeatureJobs {
 }
 
 /// What an own agent is started for, past knowing the feature.
-pub(crate) struct OwnTask {
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct OwnTask {
     /// Its built-in prompt (`prompts::builtin`), in place of `agent`.
-    pub template: &'static str,
+    pub template: String,
     /// The values that prompt takes past a stage agent's.
     pub vars: Vars,
     /// Folders its agent reads past the feature's own.
     pub dirs: Vec<PathBuf>,
     /// What the feature's log calls it.
-    pub called: &'static str,
+    pub called: String,
     /// The pick it comes from, in the words of the page.
-    pub picked: &'static str,
+    pub picked: String,
 }
 
 impl Gerdr {
@@ -2244,9 +2245,11 @@ impl crate::flow::engine::Engine {
         let mut values = vars(feature, &names, &data, stage);
         self.sandbox_var(feature, &mut values);
         values.insert("stage".into(), stage.label().to_owned());
-        let template = task.as_ref().map_or("agent", |t| t.template);
+        let template = task
+            .as_ref()
+            .map_or("agent".to_owned(), |t| t.template.clone());
         values.extend(task.into_iter().flat_map(|t| t.vars));
-        let text = prompts::render_builtin(template, &values)
+        let text = prompts::render_builtin(&template, &values)
             .map_err(|err| format!("Couldn't write the agent's prompt: {err}"))?;
         let prompt = write_prompt(&data, &format!("agent-{n}.md"), &text)?;
         self.start_line(feature, project, slug, stage, &prompt)
@@ -2963,8 +2966,10 @@ impl crate::flow::engine::Engine {
             ));
             return true;
         }
-        let called = task.as_ref().map_or("Own agent", |t| t.called);
-        let template = task.as_ref().map(|t| t.template.to_owned());
+        let called = task
+            .as_ref()
+            .map_or("Own agent".to_owned(), |t| t.called.clone());
+        let template = task.as_ref().map(|t| t.template.clone());
         let run = feature::agents::OwnRun {
             n,
             agent: agent.clone(),

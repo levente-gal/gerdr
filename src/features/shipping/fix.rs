@@ -102,18 +102,19 @@ impl Gerdr {
             ("ship.plan", plan.to_owned()),
         ];
         let task = crate::features::stages::agents::OwnTask {
-            template: "ship-fix",
+            template: "ship-fix".into(),
             dirs: Vec::new(),
             vars: vars.into_iter().map(|(k, v)| (k.to_owned(), v)).collect(),
-            called: "Ship fix agent",
-            picked: "fix agent",
+            called: "Ship fix agent".into(),
+            picked: "fix agent".into(),
         };
         if self.ensure_feature_workspace(project, slug).is_none() {
             return;
         }
         // Its tab opens in front, the feature's log saying so.
-        self.engine
-            .start_own_agent(project, slug, &command, Some(task));
+        let task = Some(Box::new(task));
+        let act = crate::flow::Act::OwnAgent { command, task };
+        self.flow_act::<bool>(project, slug, act);
     }
 
     /// Send the hook's refusal `why` of feature `slug` to its Build agent as

@@ -391,7 +391,14 @@ impl Gerdr {
             Some((project, slug))
         });
         if let Some((project, slug)) = own
-            && self.engine.start_own_agent(&project, &slug, command, None)
+            && self.flow_act::<bool>(
+                &project,
+                &slug,
+                crate::flow::Act::OwnAgent {
+                    command: command.to_owned(),
+                    task: None,
+                },
+            )
         {
             return;
         }

@@ -221,6 +221,12 @@ pub enum Act {
         sent: Option<PathBuf>,
     },
     CloseRetroAgent,
+    /// Start agent CLI `command` as the feature's own agent, for `task`
+    /// if any (`Engine::start_own_agent`): answers whether it started one.
+    OwnAgent {
+        command: String,
+        task: Option<Box<crate::features::stages::agents::OwnTask>>,
+    },
     ReadAndTick {
         stage: Stage,
     },
