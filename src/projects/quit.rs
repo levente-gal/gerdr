@@ -85,8 +85,8 @@ impl QuitDialog {
             flow: stops.flow && flow,
             ..stops
         };
-        Self {
-            selected: if stops.any() { CANCEL } else { GO },
+        let mut dialog = Self {
+            selected: GO,
             stops,
             dont_ask,
             apps,
@@ -95,7 +95,18 @@ impl QuitDialog {
             cursor: 0,
             hover: None,
             switch: None,
-        }
+        };
+        dialog.select_default();
+        dialog
+    }
+
+    /// Quit selected unless a shown row stops something, Cancel then: a
+    /// pick left from before with no row here (no project shown, no apps)
+    /// doesn't count, as it doesn't for the Quit button's colour.
+    fn select_default(&mut self) {
+        let stops = (self.rows().into_iter())
+            .any(|check| check != Check::DontAsk && self.checked(check));
+        self.selected = if stops { CANCEL } else { GO };
     }
 
     /// Asking about `switch`, with `stops` checked: Switch selected,
@@ -276,6 +287,7 @@ impl Gerdr {
         ));
         if let Some(dialog) = self.ui.overlays.quit.as_mut() {
             dialog.project = self.project.is_some();
+            dialog.select_default();
         }
         // It takes the pointer from the client under it.
         self.refresh_pointer_focus();
@@ -644,6 +656,10 @@ mod tests {
         // No project shown: only the daemon is asked about.
         dialog.project = false;
         assert_eq!(dialog.rows(), [Check::Flow, Check::DontAsk]);
+        // A session pick left from before has no row then: Enter quits.
+        dialog.stops.session = true;
+        dialog.select_default();
+        assert_eq!(dialog.selected, GO);
         // Switching keeps gerdr, and the daemon.
         let dialog = QuitDialog::switching(picked, Vec::new(), switch());
         assert!(!dialog.rows().contains(&Check::Flow));
