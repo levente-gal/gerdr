@@ -5983,10 +5983,6 @@ impl Gerdr {
         let left = self.project.clone();
         self.detach_project();
         self.life.project_lock = lock;
-        let lease_dir = feature::lease::lock_dir(&projects::data_dir());
-        self.life.lease_lock = projects::lock::ProjectLock::take(&lease_dir, id)
-            .inspect_err(|err| tracing::warn!("saying project {id} is open: {err}"))
-            .ok();
         self.ui.overlays.welcome = None;
         self.ui.overlays.quit = None;
         self.ui.overlays.restart = None;
@@ -7674,7 +7670,6 @@ fn new_gerdr(
         life: state::Life {
             stop_left: None,
             project_lock: None,
-            lease_lock: None,
             attach: args.attach,
             running: HashMap::new(),
             running_status: None,

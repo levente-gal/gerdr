@@ -588,6 +588,9 @@ pub struct State {
     /// By project: what the flow asked a desktop to do while none showed
     /// it, for the first one that does.
     waiting: BTreeMap<String, Vec<engine::Effect>>,
+    /// By project: the lock saying a gerdr writes its features here, for
+    /// another machine taking one over (`lease::open_script`).
+    locks: BTreeMap<String, crate::projects::lock::ProjectLock>,
 }
 
 impl State {
@@ -600,6 +603,7 @@ impl State {
             subscribers: Vec::new(),
             mirror: Default::default(),
             waiting: BTreeMap::new(),
+            locks: BTreeMap::new(),
         }
     }
 
@@ -627,6 +631,13 @@ impl State {
         // What was handed over and never taken goes back first.
         if self.root.is_none() && !self.held.contains_key(project) {
             crate::machines::lease::restore_left_records(project);
+        }
+        if self.root.is_none() && !self.locks.contains_key(project) {
+            let dir = crate::feature::lease::lock_dir(&crate::projects::data_dir());
+            match crate::projects::lock::ProjectLock::take(&dir, project) {
+                Ok(lock) => drop(self.locks.insert(project.to_owned(), lock)),
+                Err(err) => tracing::warn!("flow: saying {project} is written here: {err}"),
+            }
         }
         let features = store::load_all(self.root.as_deref(), project)?;
         let mut old = self.held.remove(project).unwrap_or_default();
@@ -908,6 +919,7 @@ fn serve(path: &Path) -> std::io::Result<()> {
         notifier: None,
         pusher: None,
         kept_read: BTreeSet::new(),
+        idle_since: None,
     }));
     let polled = state.clone();
     std::thread::Builder::new()
@@ -955,7 +967,15 @@ struct Daemon {
     pusher: Option<crate::phone::web_push::Pusher>,
     /// The projects whose kept sandboxes were read (`lease::KEPT`).
     kept_read: BTreeSet<String>,
+    /// Since when it has had nothing to do (`idle`).
+    idle_since: Option<std::time::Instant>,
 }
+
+/// How long the daemon runs with nothing to do before it ends.
+const IDLE: Duration = Duration::from_secs(10 * 60);
+
+/// How many connections are open: desktops, and other machines' daemons.
+static CONNECTIONS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
 /// How often the daemon reads the project list again for projects it
 /// doesn't hold yet: their features are watched with no desktop open.
@@ -1084,6 +1104,35 @@ impl Daemon {
         self.engine.lease_tick();
         self.said_anywhere();
         self.mirror();
+        self.end_if_idle();
+    }
+
+    /// End once it has had nothing to do for `IDLE`: no feature unfinished,
+    /// no link to another machine up, and no desktop or other machine's
+    /// daemon connected. A desktop starts it again, as does another
+    /// machine's daemon.
+    fn end_if_idle(&mut self) {
+        let open = (self.state.held.values().flat_map(|p| p.values()))
+            .any(|(held, _)| held.feature.status == crate::feature::Status::Open);
+        let linked = (self.engine.machines.links.values())
+            .any(|link| matches!(link.state, crate::machines::LinkState::Up(_)));
+        let connected = CONNECTIONS.load(std::sync::atomic::Ordering::Relaxed) > 0;
+        if self.state.root.is_some() || open || linked || connected {
+            self.idle_since = None;
+            return;
+        }
+        let since = *self.idle_since.get_or_insert_with(std::time::Instant::now);
+        if since.elapsed() < IDLE {
+            return;
+        }
+        tracing::info!(
+            "flow: nothing to do for {} minutes: ending",
+            IDLE.as_secs() / 60
+        );
+        if let Some(path) = socket() {
+            let _ = std::fs::remove_file(path);
+        }
+        std::process::exit(0);
     }
 
     /// Read the features of every project not held yet, now and then: the
@@ -1428,6 +1477,15 @@ type MachineEvents = (
 
 /// Answer connection `id`'s requests until it ends.
 fn connection(id: u64, stream: UnixStream, state: &Mutex<Daemon>, path: &Path) {
+    /// Counts the connection in `CONNECTIONS` while it is open.
+    struct Open;
+    impl Drop for Open {
+        fn drop(&mut self) {
+            CONNECTIONS.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
+        }
+    }
+    CONNECTIONS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let _open = Open;
     let Ok(read) = stream.try_clone() else {
         return;
     };
@@ -1591,6 +1649,7 @@ mod tests {
             notifier: None,
             pusher: None,
             kept_read: BTreeSet::new(),
+            idle_since: None,
         };
         let (a, a_read) = UnixStream::pair().unwrap();
         daemon.state.subscribe(1, &a, vec!["p".into()]);
@@ -1641,6 +1700,7 @@ mod tests {
             notifier: None,
             pusher: None,
             kept_read: BTreeSet::new(),
+            idle_since: None,
         };
         let mut f = feature("p", "a");
         f.fresh_fixes = false;
@@ -1723,6 +1783,7 @@ mod tests {
             notifier: None,
             pusher: None,
             kept_read: BTreeSet::new(),
+            idle_since: None,
         };
         let Reply::Accepted { version } = daemon.state.put(feature("p", "a"), None) else {
             panic!("new feature refused");
@@ -1812,6 +1873,7 @@ mod tests {
             notifier: None,
             pusher: None,
             kept_read: BTreeSet::new(),
+            idle_since: None,
         };
         daemon
             .engine

@@ -413,7 +413,7 @@ impl TakeJob {
             true => "FREE".to_owned(),
             false => reach.script(&lease::open_script(&self.there.data, &self.project), cancel)?,
         };
-        // A gerdr holds it there, and its flow daemon can't be reached.
+        // A flow daemon writes it there, and can't be reached.
         if open.trim() != "FREE" {
             return Err(TakeEnd::NoAnswer);
         }

@@ -366,9 +366,6 @@ pub struct Life {
     /// The lock that tells other gerdrs the project shown is open here;
     /// kept while it is shown again after a reload.
     pub project_lock: Option<projects::lock::ProjectLock>,
-    /// Says to other machines that this gerdr shows the project: `project_lock`
-    /// is under a runtime folder they can't name (see `feature::lease`).
-    pub lease_lock: Option<projects::lock::ProjectLock>,
     /// Started with `--attach`: projects another gerdr has open may be
     /// shown here too.
     pub attach: bool,

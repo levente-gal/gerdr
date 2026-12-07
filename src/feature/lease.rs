@@ -223,9 +223,9 @@ pub const ASK_FOR: Duration = Duration::from_secs(12);
 /// How long a record may wait for its new writer before it goes back.
 pub const RESTORE_AFTER: Duration = Duration::from_secs(60);
 
-/// The file a gerdr holds a shared lock on while it shows `project`, under its
-/// features folder: found from another machine by the data folder alone, where
-/// the runtime folder isn't known.
+/// The folder of the file the flow daemon holds a shared lock on while it
+/// writes `project`'s features: found from another machine by the data
+/// folder alone, where the runtime folder isn't known.
 pub fn lock_dir(data: &Path) -> std::path::PathBuf {
     data.join("features")
 }
@@ -408,8 +408,8 @@ pub fn record_script(dir: &str, file: &str) -> String {
     format!("cat {}/{file} 2>/dev/null\nexit 0\n", shell_quote(dir))
 }
 
-/// The script saying whether a gerdr shows `project` there: `HELD`, `FREE`, or
-/// `UNKNOWN` with no way to tell.
+/// The script saying whether a flow daemon writes `project`'s features
+/// there: `HELD`, `FREE`, or `UNKNOWN` with no way to tell.
 pub fn open_script(data: &str, project: &str) -> String {
     let lock = format!("{data}/features/{project}.lock");
     format!(
