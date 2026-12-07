@@ -1074,7 +1074,7 @@ impl Engine {
 
     /// Whether feature `slug` of `project` is held in `state`, read from
     /// disk if its project wasn't yet: refused, why not.
-    pub fn commanded(state: &mut State, project: &str, slug: &str) -> Result<(), Reply> {
+    pub fn commanded(state: &mut State, project: &str, slug: &str, new: bool) -> Result<(), Reply> {
         let held = state.held.get(project).and_then(|p| p.get(slug));
         if held.is_none()
             && let Err(why) = state.load(project)
@@ -1082,7 +1082,12 @@ impl Engine {
             return Err(refused(why, Level::Error));
         }
         match state.feature(project, slug) {
+            Some(_) if new => Err(refused(
+                format!("Feature {slug} of {project} is there already"),
+                Level::Warning,
+            )),
             Some(_) => Ok(()),
+            None if new => Ok(()),
             None => Err(refused(
                 format!("No feature {slug} in {project}"),
                 Level::Warning,
@@ -1169,6 +1174,15 @@ impl Engine {
             Act::DeleteShot { id, name } => return json!(self.delete_shot(p, s, &id, &name)),
             Act::SentBackComments { stage, sent } => self.sent_back_comments(p, s, stage, sent),
             Act::Manual { change } => return self.change_manual(p, s, change),
+            Act::Create { new } => return json!(self.create_feature(p, s, *new)),
+            Act::Linked { made, repos } => return json!(self.link_feature(p, s, made, repos)),
+            Act::AddContext { repo } => return json!(self.add_context_repo(p, s, repo)),
+            Act::DropContext { key } => return json!(self.drop_context_repo(p, s, &key)),
+            Act::RestoreContext { repo } => return json!(self.restore_context_repo(p, s, repo)),
+            Act::RetroCreated { from, title } => {
+                self.retro_created(from, p.to_owned(), title, s.to_owned())
+            }
+            Act::RetroFiled { filing, filed } => self.retro_filed(p, s, filing, filed),
             Act::Probe { prs, fetch } => {
                 (self.features).due_now(&(p.to_owned(), s.to_owned()), prs, fetch);
                 self.probe_feature(p, s);
@@ -1662,10 +1676,25 @@ mod tests {
         let root = root("refused");
         let _engine = engine(&root);
         let mut state = State::new(Some(root.clone()), 1);
-        let Err(Reply::Refused { why, .. }) = Engine::commanded(&mut state, "p", "nope") else {
+        let Err(Reply::Refused { why, .. }) = Engine::commanded(&mut state, "p", "nope", false)
+        else {
             panic!();
         };
         assert!(why.contains("nope"), "{why}");
+        // Creating it is the one act it takes; once there, not again.
+        assert!(Engine::commanded(&mut state, "p", "nope", true).is_ok());
+        let f = Feature {
+            project: "p".into(),
+            slug: "nope".into(),
+            ..Default::default()
+        };
+        assert!(matches!(state.put(f, None), Reply::Accepted { .. }));
+        assert!(Engine::commanded(&mut state, "p", "nope", false).is_ok());
+        let Err(Reply::Refused { why, .. }) = Engine::commanded(&mut state, "p", "nope", true)
+        else {
+            panic!();
+        };
+        assert!(why.contains("there already"), "{why}");
         let _ = std::fs::remove_dir_all(&root);
     }
 

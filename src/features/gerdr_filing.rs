@@ -172,19 +172,11 @@ impl Gerdr {
         filing.went(&went);
         match &origin {
             Origin::Retro { project, slug, .. } => {
-                if let Some(f) = self.feature_mut(project, slug) {
-                    let now = feature::now();
-                    for one in &went.filed {
-                        f.log(
-                            now,
-                            format!("Retro proposal filed as {} ({})", one.key, one.url),
-                        );
-                    }
-                    f.keep_retro_filing(&filing);
-                    self.save_feature(project, slug);
-                    // Its work is done: its tab goes, unless it still works.
-                    self.flow_act::<()>(project, slug, crate::flow::Act::CloseRetroAgent);
-                }
+                let act = crate::flow::Act::RetroFiled {
+                    filing: filing.clone(),
+                    filed: went.filed.clone(),
+                };
+                self.flow_act::<()>(project, slug, act);
             }
             Origin::Run { kind, id } => {
                 if let Some(mut run) = project_run::load(*id) {
@@ -347,5 +339,31 @@ impl crate::flow::engine::Engine {
                 None
             }
         }
+    }
+}
+
+impl crate::flow::engine::Engine {
+    /// Retro proposals of feature `slug` were filed (`filed`): logged, its
+    /// filing kept, and its agent's tab closed unless it still works.
+    pub(crate) fn retro_filed(
+        &mut self,
+        project: &str,
+        slug: &str,
+        filing: Filing,
+        filed: Vec<crate::inbox::tracker::Filed>,
+    ) {
+        let Some(f) = self.feature_mut(project, slug) else {
+            return;
+        };
+        let now = feature::now();
+        for one in &filed {
+            f.log(
+                now,
+                format!("Retro proposal filed as {} ({})", one.key, one.url),
+            );
+        }
+        f.keep_retro_filing(&filing);
+        self.save_feature(project, slug);
+        self.close_retro_agent(project, slug);
     }
 }

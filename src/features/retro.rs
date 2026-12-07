@@ -600,7 +600,7 @@ impl crate::flow::engine::Engine {
     /// The worktrees of the feature feature `from`'s retro becomes were
     /// made, or not: kept as any new feature is, its brief the retro,
     /// Discover approved.
-    pub(super) fn retro_created(
+    pub(crate) fn retro_created(
         &mut self,
         from: String,
         project: String,

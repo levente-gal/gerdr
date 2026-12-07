@@ -14,7 +14,7 @@ use super::proposals::{self, Proposal};
 use crate::{features::project_run::RunKind, inbox::tracker::Filed};
 
 /// What became of a retro's or a project run's proposals so far.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Filing {
     /// The issues the first proposals not made features were filed as, in
     /// order.

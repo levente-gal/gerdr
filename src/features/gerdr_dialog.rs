@@ -226,12 +226,10 @@ impl Gerdr {
             main: found.main,
             project: source.project,
         };
-        let Some(feature) = self.feature_mut(project, slug) else {
+        let act = crate::flow::Act::AddContext { repo };
+        if !self.flow_act::<bool>(project, slug, act) {
             return;
-        };
-        feature.log(feature::now(), format!("added {key} as context"));
-        feature.add_context(repo);
-        self.save_feature(project, slug);
+        }
         self.ui
             .overlays
             .feature_tab
@@ -250,14 +248,16 @@ impl Gerdr {
             return;
         }
         let named = self.repo_name(project, slug, key);
-        let Some(feature) = self.feature_mut(project, slug) else {
+        let act = crate::flow::Act::DropContext {
+            key: key.to_owned(),
+        };
+        let Some(repo) = self.flow_act::<Option<feature::ContextRepo>>(project, slug, act) else {
             return;
         };
-        let Some(repo) = feature.drop_context(feature::now(), key) else {
-            return;
-        };
-        let title = feature.title.clone();
-        self.save_feature(project, slug);
+        let title = self
+            .feature(project, slug)
+            .map(|f| f.title.clone())
+            .unwrap_or_default();
         self.ui
             .overlays
             .feature_tab
@@ -281,14 +281,10 @@ impl Gerdr {
         slug: &str,
         repo: feature::ContextRepo,
     ) {
-        let Some(feature) = self.feature_mut(project, slug) else {
-            return self.show_warning("That feature is gone".into());
-        };
         let key = repo.key();
-        if !feature.restore_context(feature::now(), repo) {
+        if !self.flow_act::<bool>(project, slug, crate::flow::Act::RestoreContext { repo }) {
             return;
         }
-        self.save_feature(project, slug);
         self.ui
             .overlays
             .feature_tab
@@ -508,6 +504,7 @@ impl Gerdr {
         slug: String,
         root: Root,
         result: Result<(Created, Vec<(feature::Link, Created)>), String>,
+        seeded: Seeded,
     ) {
         let (created, linked) = match result {
             Ok(made) => made,
@@ -521,89 +518,18 @@ impl Gerdr {
         let mut ignores = created.ignores.clone();
         ignores.extend(linked.iter().flat_map(|(_, c)| c.ignores.iter().cloned()));
         let text = created_text(&title, &root.path, &ignores);
-        let now = feature::now();
-        let mut repos = created.repos;
-        let mut links = Vec::new();
-        for (link, made) in linked {
-            links.push(link);
-            repos.extend(made.repos);
-        }
-        let feature = Feature {
-            version: feature::VERSION,
-            kind: Default::default(),
-            writer: None,
-            slug: slug.clone(),
+        let new = NewFeature {
             title: title.clone(),
-            project: project.clone(),
-            created: now,
             root: root.path,
-            dir: created.dir,
             multi: root.multi,
-            repos,
-            links,
-            status: Status::Open,
-            marks: BTreeMap::new(),
-            run_counts: BTreeMap::new(),
-            context: Vec::new(),
-            removed: Vec::new(),
-            history: vec![Event {
-                at: now,
-                what: "Created".into(),
-            }],
-            shipping: Default::default(),
-            ship_plan: Default::default(),
-            runs: Default::default(),
-            own_agents: Vec::new(),
-            research: Vec::new(),
-            stage_agents: Default::default(),
-            stage_machines: Default::default(),
-            setups_elsewhere: Vec::new(),
-            came_from: None,
-            epoch: 0,
-            stage_models: Default::default(),
-            stage_efforts: Default::default(),
-            effort_defaults: true,
-            retro_into: None,
-            retro_filed: Vec::new(),
-            skills: Vec::new(),
-            issue: None,
-            // A fresh agent per milestone keeps each one's context small;
-            // Ctrl+Shift+B on its page turns it off.
-            fresh_milestones: true,
-            milestone_tokens: Vec::new(),
-            fresh_fixes: false,
-            setup: None,
-            checks: Default::default(),
-            skip_checks: Default::default(),
-            verify: None,
-            sandbox: None,
-            sandbox_picks: Default::default(),
-            review: None,
-            plan_review: None,
-            viewed: Default::default(),
-            manual: None,
-            fix_round: None,
-            last_fix_round: None,
-            verify_fixes: Vec::new(),
-            verify_failed: Vec::new(),
-            fix_asked: Default::default(),
-            comment_fixes: Vec::new(),
-            ran_once: Default::default(),
-            fix_rounds: 0,
-            past_rounds: Vec::new(),
-            drafts: Vec::new(),
-            carry: None,
-            unverified: None,
-            checks_due: false,
-            back_from: None,
+            created,
+            linked,
+            seeded,
         };
-        self.engine
-            .features
-            .all
-            .entry(project.clone())
-            .or_default()
-            .push(feature);
-        self.save_feature(&project, &slug);
+        let act = crate::flow::Act::Create { new: Box::new(new) };
+        if !self.flow_act::<bool>(&project, &slug, act) {
+            return;
+        }
         // Its Starting page turns into its own where it shows; else it waits
         // there, a toast's Go away.
         if self.starting_made(&project, &slug) {
@@ -695,13 +621,15 @@ impl Gerdr {
                 return self.show_error(format!("Couldn't link {}: {why}", names.join(", ")));
             }
         };
-        let Some(feature) = self.feature_mut(project, slug) else {
+        let act = crate::flow::Act::Linked { made, repos };
+        let linked = self.flow_act::<Option<(Vec<String>, Vec<PathBuf>)>>(project, slug, act);
+        let Some((keys, ignores)) = linked else {
             return;
         };
-        let root = feature.root.clone();
-        let (keys, ignores) = feature.linked(feature::now(), made, repos);
-        let title = feature.title.clone();
-        self.save_feature(project, slug);
+        let Some(feature) = self.feature(project, slug) else {
+            return;
+        };
+        let (root, title) = (feature.root.clone(), feature.title.clone());
         if let Some(key) = keys.first() {
             self.ui
                 .overlays
@@ -859,5 +787,185 @@ impl crate::flow::engine::Engine {
         .cloned()
         .collect();
         new_slug(title, &shown)
+    }
+}
+
+/// What a new feature's record is made of: its worktrees as made, and what
+/// it was started from (`Act::Create`).
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct NewFeature {
+    pub title: String,
+    pub root: PathBuf,
+    pub multi: bool,
+    pub created: Created,
+    pub linked: Vec<(feature::Link, Created)>,
+    pub seeded: Seeded,
+}
+
+/// What a seeded dialog's feature brings along: where it came from, its
+/// issue, the skills of the run that proposed it.
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Seeded {
+    pub from: Option<String>,
+    pub issue: Option<feature::IssueRef>,
+    pub skills: Vec<String>,
+}
+
+impl crate::flow::engine::Engine {
+    /// Keep new feature `slug`'s record, its worktrees made: false when
+    /// one of that slug is there already.
+    pub(crate) fn create_feature(&mut self, project: &str, slug: &str, new: NewFeature) -> bool {
+        if self.feature(project, slug).is_some() {
+            tracing::warn!("creating feature {project}/{slug}: it is there already");
+            return false;
+        }
+        // A slug used before: this folder has no link yet.
+        self.features.docs_linked.remove(&new.created.dir);
+        let now = feature::now();
+        let mut repos = new.created.repos;
+        let mut links = Vec::new();
+        for (link, made) in new.linked {
+            links.push(link);
+            repos.extend(made.repos);
+        }
+        let mut feature = Feature {
+            version: feature::VERSION,
+            kind: Default::default(),
+            writer: None,
+            slug: slug.to_owned(),
+            title: new.title,
+            project: project.to_owned(),
+            created: now,
+            root: new.root,
+            dir: new.created.dir,
+            multi: new.multi,
+            repos,
+            links,
+            status: Status::Open,
+            marks: BTreeMap::new(),
+            run_counts: BTreeMap::new(),
+            context: Vec::new(),
+            removed: Vec::new(),
+            history: vec![Event {
+                at: now,
+                what: "Created".into(),
+            }],
+            shipping: Default::default(),
+            ship_plan: Default::default(),
+            runs: Default::default(),
+            own_agents: Vec::new(),
+            research: Vec::new(),
+            stage_agents: Default::default(),
+            stage_machines: Default::default(),
+            setups_elsewhere: Vec::new(),
+            came_from: None,
+            epoch: 0,
+            stage_models: Default::default(),
+            stage_efforts: Default::default(),
+            effort_defaults: true,
+            retro_into: None,
+            retro_filed: Vec::new(),
+            skills: new.seeded.skills,
+            issue: new.seeded.issue,
+            // A fresh agent per milestone keeps each one's context small;
+            // Ctrl+Shift+B on its page turns it off.
+            fresh_milestones: true,
+            milestone_tokens: Vec::new(),
+            fresh_fixes: false,
+            setup: None,
+            checks: Default::default(),
+            skip_checks: Default::default(),
+            verify: None,
+            sandbox: None,
+            sandbox_picks: Default::default(),
+            review: None,
+            plan_review: None,
+            viewed: Default::default(),
+            manual: None,
+            fix_round: None,
+            last_fix_round: None,
+            verify_fixes: Vec::new(),
+            verify_failed: Vec::new(),
+            fix_asked: Default::default(),
+            comment_fixes: Vec::new(),
+            ran_once: Default::default(),
+            fix_rounds: 0,
+            past_rounds: Vec::new(),
+            drafts: Vec::new(),
+            carry: None,
+            unverified: None,
+            checks_due: false,
+            back_from: None,
+        };
+        if let Some(from) = new.seeded.from {
+            feature.log(now, format!("Started from {from}"));
+        }
+        (self.features.all.entry(project.to_owned()).or_default()).push(feature);
+        self.save_feature(project, slug);
+        true
+    }
+
+    /// Take in projects linked and repositories joined to feature `slug`:
+    /// the keys joined and the ignore files changed.
+    pub(crate) fn link_feature(
+        &mut self,
+        project: &str,
+        slug: &str,
+        made: Vec<(feature::Link, Created)>,
+        repos: Vec<Repo>,
+    ) -> Option<(Vec<String>, Vec<PathBuf>)> {
+        let linked = self
+            .feature_mut(project, slug)?
+            .linked(feature::now(), made, repos);
+        self.save_feature(project, slug);
+        Some(linked)
+    }
+
+    /// Let agents of feature `slug` read `repo`'s main checkout.
+    pub(crate) fn add_context_repo(
+        &mut self,
+        project: &str,
+        slug: &str,
+        repo: feature::ContextRepo,
+    ) -> bool {
+        let Some(feature) = self.feature_mut(project, slug) else {
+            return false;
+        };
+        feature.log(feature::now(), format!("added {} as context", repo.key()));
+        feature.add_context(repo);
+        self.save_feature(project, slug);
+        true
+    }
+
+    /// Stop offering repository `key` to agents of feature `slug`: the
+    /// repository dropped, for Undo.
+    pub(crate) fn drop_context_repo(
+        &mut self,
+        project: &str,
+        slug: &str,
+        key: &str,
+    ) -> Option<feature::ContextRepo> {
+        let repo = self
+            .feature_mut(project, slug)?
+            .drop_context(feature::now(), key)?;
+        self.save_feature(project, slug);
+        Some(repo)
+    }
+
+    /// Undo `drop_context_repo`: false when the feature holds it since.
+    pub(crate) fn restore_context_repo(
+        &mut self,
+        project: &str,
+        slug: &str,
+        repo: feature::ContextRepo,
+    ) -> bool {
+        let Some(feature) = self.feature_mut(project, slug) else {
+            return false;
+        };
+        if !feature.restore_context(feature::now(), repo) {
+            return false;
+        }
+        self.save_feature(project, slug);
+        true
     }
 }

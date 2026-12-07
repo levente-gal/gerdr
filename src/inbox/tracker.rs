@@ -56,7 +56,7 @@ pub struct Before {
 }
 
 /// An issue filed, or the last umbrella found.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, Deserialize)]
 pub struct Filed {
     /// As shown: `#12`, `ENG-123`.
     pub key: String,

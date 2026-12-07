@@ -360,7 +360,7 @@ pub fn follow_origin(found: &mut Found) {
 
 /// What `create` did to files outside the feature's folder, to tell the
 /// user (checklist D1).
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Created {
     pub repos: Vec<Repo>,
     /// `<root>/.features/<slug>`.

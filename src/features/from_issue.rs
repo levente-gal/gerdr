@@ -115,18 +115,18 @@ impl Gerdr {
         root: layout::Root,
         result: Result<(layout::Created, Vec<(feature::Link, layout::Created)>), String>,
     ) {
-        self.feature_created(project.clone(), title, slug.clone(), root, result);
+        // A run's proposal brings the skills it was written by.
+        let skills = (seed.run.and_then(|(id, _)| super::project_run::load(id)))
+            .map(|run| run.kind.kept())
+            .unwrap_or_default();
+        let seeded = super::gerdr_dialog::Seeded {
+            from: Some(seed.from.clone()),
+            issue: seed.issue.clone(),
+            skills,
+        };
+        self.feature_created(project.clone(), title, slug.clone(), root, result, seeded);
         if self.feature(&project, &slug).is_none() {
             return;
-        }
-        if let Some(f) = self.feature_mut(&project, &slug) {
-            f.log(feature::now(), format!("Started from {}", seed.from));
-            f.issue = seed.issue;
-            // A run's proposal brings the skills it was written by.
-            if let Some(run) = seed.run.and_then(|(id, _)| super::project_run::load(id)) {
-                f.skills = run.kind.kept();
-            }
-            self.save_feature(&project, &slug);
         }
         if let Some((id, n)) = seed.run {
             self.run_made(id, n, &slug);

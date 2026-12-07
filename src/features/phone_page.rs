@@ -590,7 +590,7 @@ impl Gerdr {
         result: Result<(layout::Created, Vec<(feature::Link, layout::Created)>), String>,
     ) {
         let (p, s) = (project.clone(), slug.clone());
-        self.feature_created(project, title, slug, root, result);
+        self.feature_created(project, title, slug, root, result, Default::default());
         if self.feature(&p, &s).is_none() {
             return;
         }

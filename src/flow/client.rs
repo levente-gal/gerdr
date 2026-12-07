@@ -674,6 +674,7 @@ impl Gerdr {
                 serde_json::from_value(value).unwrap_or_default()
             }
             Ok(Reply::Refused { why, level }) => {
+                tracing::debug!("flow: refused {request:?}: {why}");
                 self.toast_with(why, toast_level(level), None);
                 T::default()
             }

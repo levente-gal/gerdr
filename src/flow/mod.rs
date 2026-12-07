@@ -272,6 +272,39 @@ pub enum Act {
         stage: Stage,
         sent: Vec<crate::feature::fix_round::Asked>,
     },
+    /// Keep a new feature's record, its worktrees made: answers whether
+    /// it was kept. The one act for a slug not held yet.
+    Create {
+        new: Box<crate::features::gerdr_dialog::NewFeature>,
+    },
+    /// Projects linked (`made`) and repositories joined: answers the keys
+    /// joined and the ignore files changed.
+    Linked {
+        made: Vec<(crate::feature::Link, crate::feature::layout::Created)>,
+        repos: Vec<crate::feature::Repo>,
+    },
+    /// Let the feature's agents read `repo`'s main checkout.
+    AddContext {
+        repo: crate::feature::ContextRepo,
+    },
+    /// Stop offering context repository `key`: answers it, for Undo.
+    DropContext {
+        key: String,
+    },
+    /// Undo `DropContext`: answers whether it came back.
+    RestoreContext {
+        repo: crate::feature::ContextRepo,
+    },
+    /// The feature was made from feature `from`'s approved retro.
+    RetroCreated {
+        from: String,
+        title: String,
+    },
+    /// The feature's retro proposals `filed` were filed.
+    RetroFiled {
+        filing: crate::feature::filing::Filing,
+        filed: Vec<crate::inbox::tracker::Filed>,
+    },
     /// A change the user makes to the feature's manual test.
     Manual {
         change: crate::features::stages::manual_test::ManualChange,
@@ -929,7 +962,8 @@ impl Daemon {
     /// Do `act` to feature `slug` of `project`, for the desktop that asked:
     /// what the flow says, but a save, goes back to it.
     fn command(&mut self, project: &str, slug: &str, act: Act) -> Reply {
-        if let Err(reply) = engine::Engine::commanded(&mut self.state, project, slug) {
+        let new = matches!(act, Act::Create { .. });
+        if let Err(reply) = engine::Engine::commanded(&mut self.state, project, slug, new) {
             return reply;
         }
         self.sync();

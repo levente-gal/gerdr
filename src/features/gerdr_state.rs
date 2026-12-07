@@ -648,14 +648,24 @@ impl Gerdr {
                     }
                     starting::Then::Retro(from) => {
                         let (p, t, s) = (project.clone(), title.clone(), slug.clone());
-                        self.feature_created(project, title, slug, root, result);
-                        self.engine.retro_created(from, p, t, s);
+                        self.feature_created(
+                            project,
+                            title,
+                            slug,
+                            root,
+                            result,
+                            Default::default(),
+                        );
+                        if self.feature(&p, &s).is_some() {
+                            let act = crate::flow::Act::RetroCreated { from, title: t };
+                            self.flow_act::<()>(&p, &s, act);
+                        }
                     }
                     starting::Then::Seeded(seed) => {
                         self.seeded_created(seed, project, title, slug, root, result)
                     }
                     starting::Then::Plain => {
-                        self.feature_created(project, title, slug, root, result)
+                        self.feature_created(project, title, slug, root, result, Default::default())
                     }
                 }
             }

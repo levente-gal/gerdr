@@ -232,6 +232,10 @@ impl Gerdr {
     }
 
     fn probe_feature_now(&mut self, project: &str, slug: &str, prs: bool, fetch: bool) {
+        // A feature being made (its Starting page) has no record to read yet.
+        if self.feature(project, slug).is_none() {
+            return;
+        }
         self.engine.load_criteria(project, slug);
         let key = (project.to_owned(), slug.to_owned());
         self.engine.features.probes.entry(key).or_default().at = Some(Instant::now());
