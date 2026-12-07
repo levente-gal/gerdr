@@ -1025,6 +1025,8 @@ impl Daemon {
         for (project, slug) in unseen {
             self.engine.ai_work_seed(&project, &slug);
         }
+        // A feature a retro became abandoned, here or on another machine.
+        self.engine.free_abandoned_retros();
         // The sandboxes running here for features written elsewhere now.
         let new: Vec<String> = (self.state.held.keys())
             .filter(|p| !self.kept_read.contains(*p))
@@ -1811,6 +1813,38 @@ mod tests {
         assert_eq!(daemon.state.feature("p", "a").unwrap().title, "two");
         let read = State::new(Some(root), 2).load("p").unwrap();
         assert_eq!(read[0].feature.title, "two");
+    }
+
+    #[test]
+    fn a_retro_made_into_a_feature_since_abandoned_opens_again() {
+        let root = root();
+        let mut daemon = Daemon {
+            state: State::new(Some(root.clone()), 1),
+            engine: engine::Engine::new(Box::new(engine::Fake::default())),
+            synced: None,
+            settings_at: settings_changed(),
+            listed: None,
+            notifier: None,
+            pusher: None,
+            kept_read: BTreeSet::new(),
+            idle_since: None,
+        };
+        let retro = Feature {
+            retro_into: Some("b".into()),
+            ..feature("p", "a")
+        };
+        let abandoned = Feature {
+            status: crate::feature::Status::Abandoned,
+            ..feature("p", "b")
+        };
+        daemon.state.put(retro, None);
+        daemon.state.put(abandoned, None);
+        daemon.sync();
+        daemon.said("p");
+        assert_eq!(daemon.state.feature("p", "a").unwrap().retro_into, None);
+        let read = State::new(Some(root), 2).load("p").unwrap();
+        let a = read.iter().find(|h| h.feature.slug == "a").unwrap();
+        assert_eq!(a.feature.retro_into, None);
     }
 
     #[test]
