@@ -58,6 +58,7 @@ pub(crate) mod page_search;
 pub(crate) mod page_text;
 pub(crate) mod pr;
 pub(crate) mod prompts;
+pub(crate) mod record_change;
 pub(crate) mod shipping;
 pub(crate) mod stages;
 pub(crate) mod workspace;

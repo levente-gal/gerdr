@@ -1238,6 +1238,7 @@ impl Engine {
             Act::Ship { change } => return self.change_ship(p, s, *change),
             Act::Sandbox { change } => return self.change_sandbox(p, s, *change),
             Act::Research { change } => return self.change_research(p, s, change),
+            Act::Record { change } => return self.change_record(p, s, change),
             Act::Pr { change } => return self.change_pr(p, s, *change),
             Act::CreateReview { feature } => return json!(self.create_review(p, *feature)),
             Act::OwnAgent { command, task } => {
@@ -1838,6 +1839,31 @@ mod tests {
             f.history.iter().filter(|e| e.what == "CI failed").count(),
             1
         );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_base_set_answers_the_one_before() {
+        use crate::features::record_change::RecordChange;
+        use serde_json::json;
+        let root = root("base");
+        let (mut engine, _) = engine(&root);
+        let f = Feature {
+            project: "p".into(),
+            slug: "a".into(),
+            repos: vec![crate::features::tests::repo("r", true)],
+            ..Default::default()
+        };
+        engine.features.all.insert("p".into(), vec![f]);
+        let set = |e: &mut Engine, to: (&str, &str)| {
+            let change = RecordChange::SetBase {
+                repo: "r".into(),
+                to: (to.0.into(), to.1.into()),
+            };
+            e.act("p", "a", Act::Record { change })
+        };
+        assert_eq!(set(&mut engine, ("dev", "c2")), json!(["main", "abc123"]));
+        assert_eq!(set(&mut engine, ("main", "abc123")), json!(["dev", "c2"]));
         let _ = std::fs::remove_dir_all(&root);
     }
 

@@ -902,10 +902,6 @@ impl Gerdr {
         if abandon || !heads.is_empty() {
             self.note_after_ship(project, slug, feature::AfterStep::Remove, tabs, heads);
         }
-        // Abandoned, it closed as it was saved.
-        if !abandon {
-            self.ai_work_close(project, slug);
-        }
         let text = match abandon {
             true => format!("Abandoned \u{201c}{title}\u{201d}"),
             false => format!("Removed the worktrees of \u{201c}{title}\u{201d}"),

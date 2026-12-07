@@ -3,16 +3,16 @@
 //! One runs per user, on `flow.sock` in gerdr's runtime folder. It holds
 //! every feature of the projects asked for, whole (history and review rounds
 //! too), each at a `Version`. A desktop asks for a project's features
-//! (`Load`), says which projects it shows (`Subscribe`), and sends a record
-//! back whole when it changes (`Put`), naming the version it changed. A put
-//! on an older version is refused (`Stale`) with the record as it is now.
-//! Every change goes to every desktop showing that project (`Changed`).
+//! (`Load`), says which projects it shows (`Subscribe`), and has the flow
+//! change a record by a command (`Command`): no desktop writes one. Every
+//! change goes to every desktop showing that project (`Changed`).
 //!
 //! The wire is JSON, a message a line. Every connection starts with
 //! `Hello`: a desktop of another `PROTOCOL`, or of another build (`build`),
 //! tells the daemon to `Quit` and starts its own. A daemon outlives the
 //! desktop that started it, and an old build would drop the fields it
-//! doesn't know from every record it saves. See ADR 0013.
+//! doesn't know from every record it saves. It ends once idle (`IDLE`).
+//! See ADRs 0013 and 0015.
 
 pub mod client;
 pub mod engine;
@@ -34,7 +34,7 @@ use crate::machines::work::WorkEvent;
 
 /// What a desktop and the daemon must both speak; a daemon of another is
 /// told to quit.
-pub const PROTOCOL: u32 = 2;
+pub const PROTOCOL: u32 = 3;
 
 /// The command line option that runs the daemon.
 pub const COMMAND: &str = "--flow";
@@ -73,11 +73,6 @@ pub enum Request {
     /// This connection hears the changes of `projects` from now on.
     Subscribe {
         projects: Vec<String>,
-    },
-    /// Save `feature`, changed from version `base` (`None`: new).
-    Put {
-        feature: Box<Feature>,
-        base: Option<Version>,
     },
     /// Have the flow do `act` to feature `slug` of `project`.
     Command {
@@ -361,6 +356,10 @@ pub enum Act {
     /// A change the sandbox makes to the feature's record.
     Sandbox {
         change: Box<crate::features::stages::sandbox_change::SandboxChange>,
+    },
+    /// A small change a desktop makes to the feature's record.
+    Record {
+        change: crate::features::record_change::RecordChange,
     },
     /// A change research makes to the feature's record.
     Research {
@@ -909,6 +908,7 @@ fn serve(path: &Path) -> std::io::Result<()> {
         engine.display(display);
     }
     let (jobs, done) = smithay::reexports::calloop::channel::channel();
+    engine.ai_work = crate::ai_work::Live::start(&crate::projects::data_dir(), jobs.clone());
     engine.jobs.done = Some(jobs);
     let state = Arc::new(Mutex::new(Daemon {
         state: State::new(None, boot),
@@ -1016,6 +1016,15 @@ impl Daemon {
             })
             .collect();
         self.synced = Some(self.state.n);
+        // What a record read holds already happened: the AI work tells only
+        // what changes from here.
+        let unseen: Vec<(String, String)> = (self.engine.features.all.iter())
+            .flat_map(|(p, fs)| fs.iter().map(move |f| (p.clone(), f.slug.clone())))
+            .filter(|key| !self.engine.ai_work.seen.contains_key(key))
+            .collect();
+        for (project, slug) in unseen {
+            self.engine.ai_work_seed(&project, &slug);
+        }
         // The sandboxes running here for features written elsewhere now.
         let new: Vec<String> = (self.state.held.keys())
             .filter(|p| !self.kept_read.contains(*p))
@@ -1029,6 +1038,11 @@ impl Daemon {
                 }
             }
             self.kept_read.insert(project);
+            // Chats at work before the daemon started are kept again while they last.
+            if self.engine.ai_work.is_on() {
+                let chats = self.engine.features.ai_work_chats();
+                (self.engine.ai_work).send(crate::ai_work::thread::Job::Watch { chats });
+            }
         }
     }
 
@@ -1293,6 +1307,7 @@ impl Daemon {
             let base = self.state.feature_version(&project, &slug);
             match self.state.put(feature, base) {
                 Reply::Accepted { .. } => {
+                    self.engine.ai_work_saved(&project, &slug);
                     let held = self.state.held.get(&project).and_then(|p| p.get(&slug));
                     changed.retain(|h| (&h.feature.project, &h.feature.slug) != (&project, &slug));
                     changed.extend(held.map(|(h, _)| h.clone()));
@@ -1536,7 +1551,6 @@ fn connection(id: u64, stream: UnixStream, state: &Mutex<Daemon>, path: &Path) {
                         Err(why) => Reply::Error { why },
                     },
                     Request::Subscribe { projects } => daemon.state.subscribe(id, &out, projects),
-                    Request::Put { feature, base } => daemon.state.put(*feature, base),
                     Request::Command { project, slug, act } => daemon.command(&project, &slug, act),
                     Request::View { project, known } => daemon.view(&project, known),
                     Request::RetryMachine { name } => {
@@ -1992,19 +2006,6 @@ mod tests {
             serde_json::from_str::<Request>(&line).unwrap(),
             Request::Command {
                 act: Act::Start { fresh: true, .. },
-                ..
-            }
-        ));
-        let put = Request::Put {
-            feature: Box::new(f),
-            base: Some(Version { boot: 1, n: 2 }),
-        };
-        let line = serde_json::to_string(&put).unwrap();
-        assert!(line.starts_with(r#"{"put":"#), "{line}");
-        assert!(matches!(
-            serde_json::from_str::<Request>(&line).unwrap(),
-            Request::Put {
-                base: Some(Version { boot: 1, n: 2 }),
                 ..
             }
         ));

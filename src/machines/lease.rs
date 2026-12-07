@@ -833,7 +833,7 @@ impl Engine {
 
     /// The AI work takes feature `slug` of `project` as it is now, telling
     /// nothing of it: what it holds already happened.
-    fn ai_work_seed(&mut self, project: &str, slug: &str) {
+    pub(crate) fn ai_work_seed(&mut self, project: &str, slug: &str) {
         if !self.ai_work.is_on() {
             return;
         }

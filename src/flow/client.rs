@@ -2,7 +2,7 @@
 //! them through it, and hears the changes others make.
 
 use std::{
-    collections::{BTreeSet, HashMap},
+    collections::HashMap,
     io::{BufRead, BufReader, Write},
     os::unix::net::UnixStream,
     time::{Duration, Instant},
@@ -35,9 +35,6 @@ pub const NOT_RUNNING: &str = "Flow not running";
 
 /// What the toast says while a daemon restarted doesn't listen yet.
 const STARTING: &str = "Starting the flow daemon\u{2026}";
-
-/// What a save refused for a change made elsewhere says; told already.
-pub const STALE: &str = "it changed elsewhere";
 
 /// The problems' source for a daemon not running.
 const PROBLEM: &str = "flow daemon";
@@ -153,9 +150,6 @@ pub struct Client {
     sub_gen: u64,
     /// The version each feature here was read or saved at.
     versions: HashMap<(String, String), Version>,
-    /// Features changed here that the daemon didn't take: saved again when
-    /// it runs again.
-    unsaved: BTreeSet<(String, String)>,
     /// The toast for a daemon not running was shown, and nothing was saved since.
     told: bool,
     /// This desktop's display, told the daemon with each hello.
@@ -543,7 +537,10 @@ impl Gerdr {
                     button,
                 } => self.toast_with(text, level, button),
                 super::engine::Effect::Focus(key) => self.focus_agent(&key),
-                super::engine::Effect::Save { project, slug } => self.save_feature(&project, &slug),
+                // Only the daemon saves records.
+                super::engine::Effect::Save { project, slug } => {
+                    tracing::warn!("flow: {project}/{slug} was changed on a desktop, not saved")
+                }
                 // The daemon's own: it forgets the record, and says so.
                 super::engine::Effect::Gone { .. } => {}
                 super::engine::Effect::LeftHere {
@@ -771,7 +768,6 @@ impl Gerdr {
             return;
         };
         self.flow.versions.insert(key.clone(), held.version);
-        self.flow.unsaved.remove(&key);
         let mut feature = held.feature;
         match all.iter_mut().find(|f| f.slug == key.1) {
             Some(here) => {
@@ -783,6 +779,9 @@ impl Gerdr {
         if let Some(text) = told {
             self.show_warning(text);
         }
+        // What shows it follows the record now.
+        self.plan_doc_follows();
+        self.feature_diff_stands(&key.0, &key.1);
         self.sync_feature_panel();
     }
 
@@ -801,7 +800,6 @@ impl Gerdr {
     fn flow_gone(&mut self, project: &str, slug: &str) {
         let key = (project.to_owned(), slug.to_owned());
         self.flow.versions.remove(&key);
-        self.flow.unsaved.remove(&key);
         if let Some(all) = self.engine.features.all.get_mut(project) {
             all.retain(|f| f.slug != slug);
         }
@@ -811,43 +809,6 @@ impl Gerdr {
         self.prune();
         self.sync_feature_panel();
         self.sync_feature_page();
-    }
-
-    /// Save feature `slug` of `project` through the daemon. Refused for
-    /// being changed elsewhere, the record here becomes the daemon's.
-    pub(crate) fn flow_put(&mut self, project: &str, slug: &str) -> Result<(), String> {
-        let Some(feature) = self.feature(project, slug).cloned() else {
-            return Ok(());
-        };
-        let key = (project.to_owned(), slug.to_owned());
-        let base = self.flow.versions.get(&key).copied();
-        let request = Request::Put {
-            feature: Box::new(feature),
-            base,
-        };
-        match self.flow.call(&request, PUT_TIME) {
-            Ok(Reply::Accepted { version }) => {
-                self.flow.versions.insert(key.clone(), version);
-                self.flow.unsaved.remove(&key);
-                if std::mem::take(&mut self.flow.told) {
-                    crate::problems::clear(PROBLEM);
-                }
-                Ok(())
-            }
-            Ok(Reply::Stale { now }) => {
-                let text = format!("Changed elsewhere: {}", now.feature.title);
-                self.flow_take(*now, Some(text));
-                Err(STALE.into())
-            }
-            Ok(Reply::Error { why }) => Err(why),
-            Ok(other) => Err(unexpected(&other)),
-            Err(err) => {
-                tracing::warn!("flow: saving {project}/{slug}: {err}");
-                self.flow.unsaved.insert(key);
-                self.flow_down();
-                Err(NOT_RUNNING.into())
-            }
-        }
     }
 
     /// Whether this desktop is connected to a running flow daemon.
@@ -991,9 +952,6 @@ impl Gerdr {
             }
         }
         self.flow_subscribe();
-        for (project, slug) in std::mem::take(&mut self.flow.unsaved) {
-            self.save_feature(&project, &slug);
-        }
         if !self.flow.told {
             crate::problems::clear(PROBLEM);
             self.show_success("Flow running again".into());

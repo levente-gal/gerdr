@@ -29,6 +29,10 @@ pub enum SandboxChange {
     AskedFrom { what: StopFor, name: String },
     /// It goes with its worktrees: answers the run taken off.
     Take,
+    /// The pages it shows are `pages`, as the project file says now.
+    Pages {
+        pages: Vec<crate::feature::sandbox_pages::Page>,
+    },
 }
 
 impl crate::Gerdr {
@@ -124,6 +128,13 @@ impl crate::flow::engine::Engine {
                     return Value::Null;
                 };
                 json!(run)
+            }
+            SandboxChange::Pages { pages } => {
+                match f.sandbox.as_mut() {
+                    Some(run) if run.pages != pages => run.pages = pages,
+                    _ => return Value::Null,
+                }
+                Value::Null
             }
         };
         self.save_feature(project, slug);

@@ -2955,10 +2955,8 @@ impl Gerdr {
 
     /// Log `what` with feature `slug` of `project`, if it is still there.
     fn log_line_went(&mut self, project: &str, slug: &str, what: String) {
-        if let Some(f) = self.feature_mut(project, slug) {
-            f.log(crate::feature::now(), what);
-            self.save_feature(project, slug);
-        }
+        let change = crate::features::record_change::RecordChange::Log { line: what };
+        self.record_change::<()>(project, slug, change);
     }
 
     /// Switch pane `pane_id`'s agent to mode `want`, picked in its chat:

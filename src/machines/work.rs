@@ -995,10 +995,6 @@ impl Gerdr {
         self.engine.machines.work_of(id)
     }
 
-    pub(crate) fn archive_reach(&self, machine_id: &str) -> Option<(Reach, Side)> {
-        self.engine.machines.archive_reach(machine_id)
-    }
-
     pub(crate) fn machine_name(&self, id: &str) -> String {
         self.engine.machines.machine_name(id)
     }

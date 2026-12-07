@@ -20,6 +20,7 @@
 //! those it skips: `Feature::checks` and `skip_checks`, in its record and not
 //! in the project file.
 
+use crate::features::record_change::RecordChange;
 use std::collections::{BTreeMap, BTreeSet};
 
 use smithay::{
@@ -1429,18 +1430,18 @@ impl Gerdr {
         let Some(slug) = &scope.slug else {
             return Ok(None);
         };
-        let Some(feature) = self.feature_mut(&scope.project, slug) else {
+        let Some(feature) = self.feature(&scope.project, slug) else {
             return Err("That feature is gone.".into());
         };
         let (checks, skip) = (feature.checks.clone(), feature.skip_checks.clone());
-        dialog.apply_own(&mut feature.checks, &mut feature.skip_checks);
-        if let Err(err) = self.flow_put(&scope.project, slug) {
-            tracing::warn!("saving the checks of {}/{slug}: {err}", scope.project);
-            if let Some(feature) = self.feature_mut(&scope.project, slug) {
-                feature.checks = checks;
-                feature.skip_checks = skip;
-            }
-            return Err("gerdr couldn't write the feature's record. See its log.".into());
+        let (mut now, mut now_skip) = (checks.clone(), skip.clone());
+        dialog.apply_own(&mut now, &mut now_skip);
+        let change = RecordChange::Checks {
+            checks: now,
+            skip: now_skip,
+        };
+        if !self.record_change::<bool>(&scope.project, slug, change) {
+            return Err("gerdr couldn't write the feature's record.".into());
         }
         Ok(Some(OwnChecksBefore {
             project: scope.project.clone(),
@@ -1461,17 +1462,19 @@ impl Gerdr {
         command: &str,
         skip: bool,
     ) {
-        let Some(feature) = self.feature_mut(project, slug) else {
+        let Some(feature) = self.feature(project, slug) else {
             return self.show_error("That feature is gone".into());
         };
         let (checks, was) = (feature.checks.clone(), feature.skip_checks.clone());
-        set_skipped(&mut feature.skip_checks, repo, command, skip);
-        if let Err(err) = self.flow_put(project, slug) {
-            tracing::warn!("saving the checks of {project}/{slug}: {err}");
-            if let Some(feature) = self.feature_mut(project, slug) {
-                feature.skip_checks = was;
-            }
-            return self.show_error("gerdr couldn't write the feature's record".into());
+        let mut now = was.clone();
+        set_skipped(&mut now, repo, command, skip);
+        let change = RecordChange::Checks {
+            checks: checks.clone(),
+            skip: now,
+        };
+        // Not written: the flow said why.
+        if !self.record_change::<bool>(project, slug, change) {
+            return;
         }
         let undo = CommandsUndo {
             projects: Vec::new(),
@@ -1496,15 +1499,17 @@ impl Gerdr {
     /// Put a feature's own checks back; else why they couldn't be, in a
     /// toast's words.
     fn put_own_checks_back(&mut self, was: &OwnChecksBefore) -> Result<(), String> {
-        let Some(feature) = self.feature_mut(&was.project, &was.slug) else {
+        if self.feature(&was.project, &was.slug).is_none() {
             return Err("That feature is gone".into());
+        }
+        let change = RecordChange::Checks {
+            checks: was.checks.clone(),
+            skip: was.skip.clone(),
         };
-        feature.checks = was.checks.clone();
-        feature.skip_checks = was.skip.clone();
-        self.flow_put(&was.project, &was.slug).map_err(|err| {
-            tracing::warn!("saving the checks of {}/{}: {err}", was.project, was.slug);
-            "gerdr couldn't write the feature's record".to_owned()
-        })
+        match self.record_change::<bool>(&was.project, &was.slug, change) {
+            true => Ok(()),
+            false => Err("gerdr couldn't write the feature's record".to_owned()),
+        }
     }
 
     fn put_commands_back(&mut self, before: &[CommandsBefore]) {
@@ -1528,26 +1533,19 @@ impl Gerdr {
             return;
         };
         let mut changed = Vec::new();
-        for feature in self
-            .engine
-            .features
-            .all
-            .get_mut(project)
-            .into_iter()
-            .flatten()
-        {
-            let Some(run) = feature.sandbox.as_mut() else {
+        for feature in self.engine.features.all.get(project).into_iter().flatten() {
+            let Some(run) = feature.sandbox.as_ref() else {
                 continue;
             };
             let pages =
                 sandbox_pages::settled(&w.sandbox_pages, w.sandbox_url.as_deref(), &run.guessed);
             if run.pages != pages {
-                run.pages = pages;
-                changed.push(feature.slug.clone());
+                changed.push((feature.slug.clone(), pages));
             }
         }
-        for slug in changed {
-            self.save_feature(project, &slug);
+        for (slug, pages) in changed {
+            let change = crate::features::stages::sandbox_change::SandboxChange::Pages { pages };
+            self.sandbox_change::<()>(project, &slug, change);
         }
     }
 

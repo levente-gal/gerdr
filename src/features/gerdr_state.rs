@@ -47,23 +47,6 @@ impl Gerdr {
                 "Moved the activity of {n} features to files of their own"
             )),
         }
-        // What the records hold already happened: the AI work tells only
-        // what changes from here.
-        self.engine.ai_work.seen.clear();
-        let keys: Vec<(String, String)> = (self.engine.features.all.iter())
-            .flat_map(|(id, fs)| fs.iter().map(move |f| (id.clone(), f.slug.clone())))
-            .collect();
-        for (project, slug) in keys {
-            self.ai_work_seed(&project, &slug);
-        }
-        // Chats at work before gerdr started, or before the projects were
-        // read again, are kept again while they last.
-        if self.engine.ai_work.is_on() {
-            let chats = self.engine.features.ai_work_chats();
-            self.engine
-                .ai_work
-                .send(ai_work::thread::Job::Watch { chats });
-        }
         self.seen_folders_changed();
         let all = &self.engine.features.all;
         let viewed = &self.engine.features.viewed;
@@ -86,30 +69,6 @@ impl Gerdr {
         self.engine.features.feature(project, slug)
     }
 
-    pub(crate) fn feature_mut(&mut self, project: &str, slug: &str) -> Option<&mut Feature> {
-        self.engine.features.feature_mut(project, slug)
-    }
-
-    /// Save feature `slug` of `project` as it is now; a failure says so.
-    pub(crate) fn save_feature(&mut self, project: &str, slug: &str) {
-        let Some(feature) = self.feature(project, slug).filter(|f| f.writer.is_none()) else {
-            return;
-        };
-        let title = feature.title.clone();
-        match self.flow_put(project, slug) {
-            Ok(()) => self.ai_work_saved(project, slug),
-            // Told already: the daemon's toast says it.
-            Err(err) if err == crate::flow::client::NOT_RUNNING => {}
-            Err(err) if err == crate::flow::client::STALE => {}
-            Err(err) => {
-                tracing::warn!("saving feature {project}/{slug}: {err}");
-                self.show_error(format!("Couldn't save \u{201c}{title}\u{201d}: {err}"));
-            }
-        }
-        self.plan_doc_follows();
-        self.feature_diff_stands(project, slug);
-    }
-
     /// Make branch `to.0`, at commit `to.1`, the base of repository `key` of
     /// feature `slug`, with an Undo unless `undoing` already. Its diff and
     /// patch-id are taken against it from now on.
@@ -121,17 +80,15 @@ impl Gerdr {
         to: (String, String),
         undoing: bool,
     ) {
-        let repo = (self.feature_mut(project, slug))
-            .and_then(|f| f.repos.iter_mut().find(|r| r.key() == key));
-        let Some(repo) = repo else {
+        let branch = to.0.clone();
+        let change = crate::features::record_change::RecordChange::SetBase {
+            repo: key.to_owned(),
+            to,
+        };
+        let Some(old) = self.record_change::<Option<(String, String)>>(project, slug, change)
+        else {
             return self.show_warning(format!("{key} isn't in that feature any more"));
         };
-        let branch = to.0.clone();
-        let old = (
-            std::mem::replace(&mut repo.base, to.0),
-            std::mem::replace(&mut repo.base_commit, to.1),
-        );
-        self.save_feature(project, slug);
         let text = format!("{key} now has base {branch}");
         let undo = (!undoing).then(|| {
             let then = MenuAction::SetFeatureBase {
@@ -145,172 +102,6 @@ impl Gerdr {
         });
         self.toast_with(text, Level::Success, undo);
         self.probe_feature(project, slug);
-    }
-
-    /// The AI work takes feature `slug` of `project` as it is now, telling
-    /// nothing of it: what it holds already happened. For a record read
-    /// from disk, or brought from another machine.
-    pub(crate) fn ai_work_seed(&mut self, project: &str, slug: &str) {
-        if !self.engine.ai_work.is_on() {
-            return;
-        }
-        let feature = (self.engine.features.all.get(project))
-            .and_then(|fs| fs.iter().find(|f| f.slug == slug));
-        if let Some(feature) = feature {
-            let digest = ai_work::observe::digest(feature);
-            (self.engine.ai_work.seen).insert((project.to_owned(), slug.to_owned()), digest);
-        }
-    }
-
-    /// Feature `slug` of `project` was saved: what changed since the save
-    /// before goes to its AI work. One made since gerdr started is all new.
-    fn ai_work_saved(&mut self, project: &str, slug: &str) {
-        if !self.engine.ai_work.is_on() {
-            return;
-        }
-        let key = (project.to_owned(), slug.to_owned());
-        let feature = (self.engine.features.all.get(project))
-            .and_then(|fs| fs.iter().find(|f| f.slug == slug));
-        let Some(feature) = feature else {
-            return;
-        };
-        let prev = self.engine.ai_work.seen.remove(&key).unwrap_or_default();
-        let diffed = ai_work::observe::diff(Some(&prev), feature);
-        self.ai_work_keep(feature, diffed.events, diffed.follow);
-        self.engine.ai_work.seen.insert(key, diffed.digest);
-    }
-
-    /// Feature `slug` of `project` is closed for good, its worktrees gone:
-    /// its record and its chats are kept as they are now. Nothing of its
-    /// AI work goes with it.
-    pub(super) fn ai_work_close(&self, project: &str, slug: &str) {
-        let Some(feature) = self
-            .feature(project, slug)
-            .filter(|_| self.engine.ai_work.is_on())
-        else {
-            return;
-        };
-        let mut follow: Vec<Follow> = (ai_work::observe::runs_of(feature))
-            .map(|(stage, run)| {
-                Follow::Capture(ai_work::observe::chat(feature, stage, run, run.session()))
-            })
-            .collect();
-        follow.push(Follow::Snapshot);
-        self.ai_work_keep(feature, Vec::new(), follow);
-    }
-
-    /// Append `events` of `feature` to its AI work, and give the thread what
-    /// `follow` asks. A failed write is said as a problem, gone once one
-    /// works again.
-    fn ai_work_keep(
-        &self,
-        feature: &Feature,
-        events: Vec<(Option<u64>, ai_work::Event)>,
-        follow: Vec<Follow>,
-    ) {
-        use ai_work::{Event, Line, thread::Job, write};
-        let (project, slug) = (feature.project.as_str(), feature.slug.as_str());
-        let Some(dir) = self.engine.ai_work.dir(project, slug) else {
-            return;
-        };
-        let now = ai_work::now_ms();
-        let append = |event: Event, at: Option<u64>| {
-            let line = Line {
-                at_ms: at.unwrap_or(now),
-                ..Line::now(event)
-            };
-            write::append(&dir, &line)
-        };
-        let mut written = Vec::new();
-        for (at, mut event) in events {
-            if let Event::RunStarted {
-                stage, n, prompt, ..
-            } = &mut event
-            {
-                *prompt = keep_prompt(&dir, feature, *stage, *n);
-            }
-            written.push(append(event, at));
-        }
-        let data = store::dir(None, project, slug);
-        let (p, s) = (project.to_owned(), slug.to_owned());
-        for follow in follow {
-            match follow {
-                Follow::Capture(mut chat) => {
-                    let there = match chat.machine.as_deref() {
-                        Some(id) => match self.archive_reach(id) {
-                            Some(there) => {
-                                // Found there by its folders as that machine has them.
-                                if let Some(paths) = self.machine_paths(id, Some(feature)) {
-                                    chat.folders =
-                                        chat.folders.iter().map(|f| paths.map(f)).collect();
-                                }
-                                Some(there)
-                            }
-                            // Its chat stays there: it is kept once watched again.
-                            None => {
-                                tracing::info!(
-                                    "{project}/{slug}: {}'s chat isn't kept now: its machine can't be reached",
-                                    chat.stage.label()
-                                );
-                                continue;
-                            }
-                        },
-                        None => None,
-                    };
-                    self.engine.ai_work.send(Job::Capture {
-                        project: p.clone(),
-                        slug: s.clone(),
-                        chat,
-                        there,
-                    });
-                }
-                Follow::Outputs { files, reason } => self.engine.ai_work.send(Job::Outputs {
-                    project: p.clone(),
-                    slug: s.clone(),
-                    files: (files.into_iter())
-                        .map(|name| {
-                            let path = data.join(&name);
-                            (name, path)
-                        })
-                        .collect(),
-                    reason,
-                }),
-                Follow::SetupSlice { run } => self.engine.ai_work.send(Job::SetupSlice {
-                    project: p.clone(),
-                    slug: s.clone(),
-                    run,
-                    log: feature::setup::log_path(&data),
-                }),
-                Follow::Snapshot => written.push(
-                    snapshot(&dir, feature)
-                        .and_then(|record| append(Event::Snapshot { record }, None)),
-                ),
-                Follow::Watch => self.engine.ai_work.send(Job::Watch {
-                    chats: self.engine.features.ai_work_chats(),
-                }),
-            }
-        }
-        let wrote = written.iter().any(Result::is_ok);
-        // Each feature's own: one that keeps failing keeps its problem.
-        let at = format!("{p}/{s}");
-        match written.into_iter().find_map(Result::err) {
-            Some(err) => crate::problems::report_at(
-                "ai-work",
-                &at,
-                format!(
-                    "Couldn't keep the AI work of \u{201c}{}\u{201d}: {err}",
-                    feature.title
-                ),
-            ),
-            None if wrote => crate::problems::clear_at("ai-work", &at),
-            None => {}
-        }
-        if wrote {
-            self.engine.ai_work.send(Job::Index {
-                project: p,
-                slug: s,
-            });
-        }
     }
 
     /// The slugs of the features the panel lists for `project`.
@@ -876,41 +667,12 @@ impl Gerdr {
                 n,
                 begun,
             } => self.engine.checks_begun(&project, &slug, n, begun),
-            Done::ChecksOpened {
-                project,
-                slug,
-                n,
-                panes,
-            } => self.engine.checks_opened(&project, &slug, n, panes),
-            Done::SetupPane {
-                project,
-                slug,
-                pane,
-            } => {
-                let run = self
-                    .feature_mut(&project, &slug)
-                    .and_then(|f| f.setup.as_mut());
-                if let Some(run) = run {
-                    run.pane = Some(pane);
-                    self.save_feature(&project, &slug);
-                }
-            }
-            Done::CheckEnded {
-                project,
-                slug,
-                n,
-                index,
-                outcome,
-            } => self.engine.check_ended(&project, &slug, n, index, outcome),
-            Done::CheckTurn {
-                project,
-                slug,
-                n,
-                index,
-                turn,
-            } => self.engine.check_turn(&project, &slug, n, index, turn),
             // The flow daemon does these, with the stage flow they start.
             Done::Graphed { .. }
+            | Done::ChecksOpened { .. }
+            | Done::SetupPane { .. }
+            | Done::CheckEnded { .. }
+            | Done::CheckTurn { .. }
             | Done::Read { .. }
             | Done::Checked { .. }
             | Done::ReviewScope { .. }
@@ -924,7 +686,7 @@ impl Gerdr {
     /// Feature `slug`'s memory went into the home folder, or couldn't:
     /// said, and logged on the feature.
     fn memory_kept(&mut self, project: &str, slug: &str, result: Result<Option<String>, String>) {
-        let Some(feature) = self.feature_mut(project, slug) else {
+        let Some(feature) = self.feature(project, slug) else {
             return;
         };
         let title = feature.title.clone();
@@ -933,8 +695,8 @@ impl Gerdr {
             Ok(Some(did)) => format!("Shipped: {did}"),
             Err(why) => format!("Couldn't add to the project's memory: {why}"),
         };
-        feature.log(feature::now(), line);
-        self.save_feature(project, slug);
+        let change = crate::features::record_change::RecordChange::Log { line };
+        self.record_change::<()>(project, slug, change);
         match result {
             Ok(Some(did)) => self.show_success(format!("\u{201c}{title}\u{201d} {did}")),
             Err(why) => {
@@ -1048,6 +810,154 @@ impl Gerdr {
 }
 
 impl crate::flow::engine::Engine {
+    /// Feature `slug` of `project` was saved: what changed since the save
+    /// before goes to its AI work. One made since gerdr started is all new.
+    pub(crate) fn ai_work_saved(&mut self, project: &str, slug: &str) {
+        if !self.ai_work.is_on() {
+            return;
+        }
+        let key = (project.to_owned(), slug.to_owned());
+        let feature =
+            (self.features.all.get(project)).and_then(|fs| fs.iter().find(|f| f.slug == slug));
+        let Some(feature) = feature else {
+            return;
+        };
+        let prev = self.ai_work.seen.remove(&key).unwrap_or_default();
+        let diffed = ai_work::observe::diff(Some(&prev), feature);
+        self.ai_work_keep(feature, diffed.events, diffed.follow);
+        self.ai_work.seen.insert(key, diffed.digest);
+    }
+
+    /// Feature `slug` of `project` is closed for good, its worktrees gone:
+    /// its record and its chats are kept as they are now. Nothing of its
+    /// AI work goes with it.
+    pub(crate) fn ai_work_close(&self, project: &str, slug: &str) {
+        let Some(feature) = self.feature(project, slug).filter(|_| self.ai_work.is_on()) else {
+            return;
+        };
+        let mut follow: Vec<Follow> = (ai_work::observe::runs_of(feature))
+            .map(|(stage, run)| {
+                Follow::Capture(ai_work::observe::chat(feature, stage, run, run.session()))
+            })
+            .collect();
+        follow.push(Follow::Snapshot);
+        self.ai_work_keep(feature, Vec::new(), follow);
+    }
+
+    /// Append `events` of `feature` to its AI work, and give the thread what
+    /// `follow` asks. A failed write is said as a problem, gone once one
+    /// works again.
+    fn ai_work_keep(
+        &self,
+        feature: &Feature,
+        events: Vec<(Option<u64>, ai_work::Event)>,
+        follow: Vec<Follow>,
+    ) {
+        use ai_work::{Event, Line, thread::Job, write};
+        let (project, slug) = (feature.project.as_str(), feature.slug.as_str());
+        let Some(dir) = self.ai_work.dir(project, slug) else {
+            return;
+        };
+        let now = ai_work::now_ms();
+        let append = |event: Event, at: Option<u64>| {
+            let line = Line {
+                at_ms: at.unwrap_or(now),
+                ..Line::now(event)
+            };
+            write::append(&dir, &line)
+        };
+        let mut written = Vec::new();
+        for (at, mut event) in events {
+            if let Event::RunStarted {
+                stage, n, prompt, ..
+            } = &mut event
+            {
+                *prompt = keep_prompt(&dir, feature, *stage, *n);
+            }
+            written.push(append(event, at));
+        }
+        let data = store::dir(None, project, slug);
+        let (p, s) = (project.to_owned(), slug.to_owned());
+        for follow in follow {
+            match follow {
+                Follow::Capture(mut chat) => {
+                    let there = match chat.machine.as_deref() {
+                        Some(id) => match self.machines.archive_reach(id) {
+                            Some(there) => {
+                                // Found there by its folders as that machine has them.
+                                if let Some(paths) = self.machine_paths(id, Some(feature), None) {
+                                    chat.folders =
+                                        chat.folders.iter().map(|f| paths.map(f)).collect();
+                                }
+                                Some(there)
+                            }
+                            // Its chat stays there: it is kept once watched again.
+                            None => {
+                                tracing::info!(
+                                    "{project}/{slug}: {}'s chat isn't kept now: its machine can't be reached",
+                                    chat.stage.label()
+                                );
+                                continue;
+                            }
+                        },
+                        None => None,
+                    };
+                    self.ai_work.send(Job::Capture {
+                        project: p.clone(),
+                        slug: s.clone(),
+                        chat,
+                        there,
+                    });
+                }
+                Follow::Outputs { files, reason } => self.ai_work.send(Job::Outputs {
+                    project: p.clone(),
+                    slug: s.clone(),
+                    files: (files.into_iter())
+                        .map(|name| {
+                            let path = data.join(&name);
+                            (name, path)
+                        })
+                        .collect(),
+                    reason,
+                }),
+                Follow::SetupSlice { run } => self.ai_work.send(Job::SetupSlice {
+                    project: p.clone(),
+                    slug: s.clone(),
+                    run,
+                    log: feature::setup::log_path(&data),
+                }),
+                Follow::Snapshot => written.push(
+                    snapshot(&dir, feature)
+                        .and_then(|record| append(Event::Snapshot { record }, None)),
+                ),
+                Follow::Watch => self.ai_work.send(Job::Watch {
+                    chats: self.features.ai_work_chats(),
+                }),
+            }
+        }
+        let wrote = written.iter().any(Result::is_ok);
+        // Each feature's own: one that keeps failing keeps its problem.
+        let at = format!("{p}/{s}");
+        match written.into_iter().find_map(Result::err) {
+            Some(err) => crate::problems::report_at(
+                "ai-work",
+                &at,
+                format!(
+                    "Couldn't keep the AI work of \u{201c}{}\u{201d}: {err}",
+                    feature.title
+                ),
+            ),
+            None if wrote => crate::problems::clear_at("ai-work", &at),
+            None => {}
+        }
+        if wrote {
+            self.ai_work.send(Job::Index {
+                project: p,
+                slug: s,
+            });
+        }
+    }
+
     /// Run `work` off the thread, its result sent back as a `Done`; `busy`
     /// shows in the tasks panel meanwhile.
     pub(crate) fn feature_work(
@@ -1311,6 +1221,14 @@ impl crate::flow::engine::Engine {
                 self.show_warning(format!(
                     "The AI work of \u{201c}{title}\u{201d} stays on {from}: {why}"
                 ));
+                Ok(String::new())
+            }
+            // What its thread did with what the daemon kept: no one to show it.
+            Done::AiWork(
+                crate::ai_work::Report::Worked { .. } | crate::ai_work::Report::Indexed { .. },
+            ) => Ok(String::new()),
+            Done::AiWork(crate::ai_work::Report::Failed { at, what, why }) => {
+                tracing::warn!("ai-work: {at}: {what}: {why}");
                 Ok(String::new())
             }
             other => Err(Box::new(other)),

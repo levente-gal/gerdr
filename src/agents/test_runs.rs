@@ -555,12 +555,10 @@ impl Gerdr {
             .map(|f| f.slug.clone())
             .collect();
         for slug in held {
-            if let Some(run) = (self.feature_mut(&project, &slug)).and_then(|f| f.verify.as_mut()) {
-                for c in &mut run.checks {
-                    c.card_off |= c.pane.as_deref() == Some(pane_id);
-                }
-            }
-            self.save_feature(&project, &slug);
+            let change = crate::features::record_change::RecordChange::CheckCardOff {
+                pane: pane_id.to_owned(),
+            };
+            self.record_change::<()>(&project, &slug, change);
         }
     }
 

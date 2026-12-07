@@ -1,5 +1,7 @@
 # 0013: The flow daemon is the one writer of features
 
+Partly replaced by ADR 0015: there is no `Put`, and the daemon ends when idle.
+
 ## Context
 
 Each gerdr read every feature from disk once, at start and when its projects were read again, then kept its own copy in memory and wrote `feature.json` whenever it changed. Two gerdrs, or a gerdr and another client, each wrote from their own copy: the last save won, and what the other had saved was lost without a word (see the stale-copies note). Keeping a copy per client and merging new fields into it was ruled out: every field added would need merge code, and every merge is another way to fail. So was stopping one side while the other runs.

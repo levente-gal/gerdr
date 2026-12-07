@@ -757,15 +757,8 @@ impl Gerdr {
             let name = self.machine_name(writer);
             return self.show_warning(format!("{}'s agent isn't running on {name}", stage.label()));
         }
-        let mut resumes = false;
-        if let Some(run) = self
-            .feature_mut(project, slug)
-            .and_then(|f| f.runs.get_mut(&stage))
-        {
-            run.pane = None;
-            resumes = run.resumes();
-            self.save_feature(project, slug);
-        }
+        let change = crate::features::record_change::RecordChange::StagePaneGone { stage };
+        let resumes: bool = self.record_change(project, slug, change);
         // Build is locked by the stage that asked for the fix plan, and what
         // comes of its chat is the round's to say.
         let round = stage == Stage::Build
@@ -879,16 +872,15 @@ impl Gerdr {
                 return self.show_error(format!("Couldn't touch {label}: {why}"));
             }
         };
-        let Some(feature) = self.feature_mut(project, slug) else {
+        let Some(feature) = self.feature(project, slug) else {
             return;
         };
         let branch = touched.branch.clone().unwrap_or_else(|| feature.branch());
-        match feature.repos.iter_mut().find(|r| r.key() == repo) {
-            Some(r) => *r = touched,
-            None => feature.repos.push(touched),
-        }
-        feature.log(feature::now(), format!("touched {repo}"));
-        self.save_feature(project, slug);
+        let change = crate::features::record_change::RecordChange::Touched {
+            repo: repo.to_owned(),
+            touched: Box::new(touched),
+        };
+        self.record_change::<()>(project, slug, change);
         self.show_success(format!("{label} is on {branch} now"));
         self.probe_feature(project, slug);
     }

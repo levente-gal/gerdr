@@ -124,6 +124,8 @@ impl crate::flow::engine::Engine {
             .get(&(project.to_owned(), slug.to_owned())))
         .and_then(|p| p.last.as_ref())
         .and_then(|p| p.ship.clone());
+        // Closed for good, its worktrees gone: its record and chats are kept as they are.
+        let closes = matches!(change, ShipChange::Removed { abandon: false });
         let criteria = match &change {
             ShipChange::Posted { manual: true, .. } => {
                 self.load_criteria(project, slug);
@@ -431,6 +433,9 @@ impl crate::flow::engine::Engine {
             }
         };
         self.save_feature(project, slug);
+        if closes {
+            self.ai_work_close(project, slug);
+        }
         out
     }
 }

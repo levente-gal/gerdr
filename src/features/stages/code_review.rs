@@ -1549,7 +1549,7 @@ impl Gerdr {
         self.worktree_diff_read();
     }
 
-    /// The record of `project`'s `slug` was saved: its open diff, if any,
+    /// The record of `project`'s `slug` changed: its open diff, if any,
     /// goes by where the feature stands now, with no reading.
     pub(crate) fn feature_diff_stands(&mut self, project: &str, slug: &str) {
         let Some(standing) = self.feature(project, slug).map(Standing::of) else {

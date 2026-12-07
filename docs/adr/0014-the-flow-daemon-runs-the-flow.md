@@ -1,5 +1,7 @@
 # 0014: The flow daemon runs the flow
 
+Partly replaced by ADR 0015: plain edits are commands too, not `edit(slug, |f| …)`.
+
 ## Context
 
 ADR 0013 made the flow daemon (`gerdr --flow`) the one writer of feature records, but the flow still ran in every gerdr: each watched the stage agents, started the next stage and saved after it had acted. Two gerdrs showing one feature both drove it. Each started an agent before its save was refused, so one press could start two agents, and with every gerdr quit nothing went on at all. Letting only one gerdr drive a feature was ruled out: who drives moves when gerdrs come and go, and the flow would still stop with the last one.
