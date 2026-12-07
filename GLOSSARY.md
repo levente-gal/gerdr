@@ -73,9 +73,14 @@ _Avoid_: team config, workflow settings (those are each user's, but for the port
 **Home repository**: a repository holding a project's other repositories, which it ignores (ao-app). It is a root's `home`, not one of its repositories: every feature holds it, on the feature's branch, and its worktree is the feature folder, the others' worktrees inside it. It ships last. See ADR 0011.
 _Avoid_: root repository, parent repository.
 
-**Flow daemon**: `gerdr --flow`, one per user: the one writer of features' `feature.json`. A gerdr loads features from it, changes them only by commands, and hears every change. It also runs the flow: its engine watches the stage agents and starts them, on a gerdr's commands and on its own. It links to other machines' flow daemons, and ends after 10 minutes with nothing to do. See ADRs 0013, 0014 and 0015.
+**Flow daemon**: `gerdr --flow`, one per user: the one writer of features' `feature.json`. A gerdr loads features from it, changes them only by commands, and hears every change. It also runs the flow: its engine watches the stage agents and starts them, on a gerdr's commands and on its own. It links to other machines' flow daemons, and ends after 10 minutes with nothing to do. See ADRs 0013, 0014, 0015 and 0016.
 
-**Command** (flow): what a gerdr asks the flow daemon's engine to do to a feature (`flow::Act`: start, resume, stop, tell, nudge, ready, approve, send back). Answered `Done`, with the agent's pane if one started, or `Refused` with why.
+**Flow view**: what a client holds of the flow: the records, the mirror and the flow settings, as the flow daemon sends them (`flow::View`). A client reads it and changes it only by commands; the daemon's engine holds one too and keeps it current. See ADR 0016.
+_Avoid_: cache, snapshot, client engine.
+
+**Mirror**: what the flow daemon tells its clients of what runs: the jobs under way, the stage agents' standing, the retros, the checks, the features being started, other machines' views and load (`flow::engine::Mirror`). Part of the flow view: the daemon keeps it current where the run changes and sends it when it differs.
+
+**Command** (flow): what a gerdr asks the flow daemon's engine to do to a feature (`flow::Act`: start, resume, stop, tell, nudge, ready, approve, send back). Answered `Done`, with what the act answers and the records it changed, or `Refused` with why.
 _Avoid_: flow server, state server.
 
 **Workspace record**: what a project remembers of a workspace: its kind, folder, herdr id, tabs and the commands its panes ran, to bring it back. `projects::records` decides when each is forgotten.

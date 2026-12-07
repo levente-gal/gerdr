@@ -446,11 +446,9 @@ pub enum Reply {
     Changed {
         held: Box<Held>,
     },
-    /// The command was done: `pane` is the agent's it started or showed,
-    /// `value` what its act answers, `said` what the flow asks of the
-    /// desktop that sent it.
+    /// The command was done: `value` is what its act answers, `said` what
+    /// the flow asks of the desktop that sent it.
     Done {
-        pane: Option<String>,
         #[serde(default)]
         value: serde_json::Value,
         #[serde(default)]
@@ -1287,7 +1285,6 @@ impl Daemon {
         }
         self.mirror();
         Reply::Done {
-            pane: None,
             value,
             said,
             changed,
@@ -1772,7 +1769,6 @@ mod tests {
             engine::Effect::Focus(crate::agents::AgentKey::Herdr("p1".into())),
         ];
         let done = Reply::Done {
-            pane: None,
             value: serde_json::Value::Null,
             said,
             changed: Vec::new(),

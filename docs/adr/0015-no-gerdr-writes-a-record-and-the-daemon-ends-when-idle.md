@@ -27,6 +27,6 @@ A gerdr never sends a record. Every change to one is a command (`Request::Comman
 - This replaces ADR 0013's "it keeps running after that gerdr quits", its `Put`, and ADR 0014's `edit(slug, |f| …)` for plain edits.
 - A new edit of a record from gerdr needs a change in its area's enum, or in `RecordChange`.
 - A gerdr refreshes what shows a record (its panel, the open diff, the Plan review suggestions) when the daemon sends it on, not when it saves.
-- A sandbox on another machine can be restarted only with a gerdr open there; stopping it needs none.
+- A sandbox on another machine can be restarted only with a gerdr open there; stopping it needs none. (Replaced by ADR 0016: the daemon starts it.)
 - A link a machine dialog tries is gerdr's own, and a kept one stays so until gerdr starts again.
 - The AI work's errors in the daemon go to its log, not to gerdr's problems. The tasks panel no longer lists the AI work the daemon brings from another machine.
