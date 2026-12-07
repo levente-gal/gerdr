@@ -1192,6 +1192,89 @@ impl crate::flow::engine::Engine {
     }
 }
 
+impl crate::flow::engine::Engine {
+    /// Make `change` to feature `slug`'s AI review, log and save it: what it
+    /// answers (true for a change that answers nothing), null when it can't
+    /// be made, and why is said.
+    pub(crate) fn change_review(
+        &mut self,
+        project: &str,
+        slug: &str,
+        change: ReviewChange,
+    ) -> serde_json::Value {
+        use serde_json::json;
+        let changed = (|| {
+            let f = (self.feature_mut(project, slug)).ok_or("That feature is gone")?;
+            let title = f.title.clone();
+            if f.status != Status::Open || f.current() != Some(Stage::AiReview) {
+                return Err(format!("\u{201c}{title}\u{201d} isn't at AI review"));
+            }
+            let review = (f.review.as_mut())
+                .ok_or_else(|| format!("\u{201c}{title}\u{201d} has no findings read in yet"))?;
+            let (what, out) = match change {
+                ReviewChange::Decide { id, decision } => {
+                    let what = review_import::decide(review, &id, &decision)?;
+                    (format!("Finding {id}: {what}"), json!(true))
+                }
+                ReviewChange::FixAll => {
+                    let open: Vec<String> = (review.findings.iter())
+                        .filter(|f| f.state == FindingState::Open)
+                        .map(|f| f.id.clone())
+                        .collect();
+                    if open.is_empty() {
+                        return Err("No finding left to decide".to_owned());
+                    }
+                    for id in &open {
+                        review_import::decide(review, id, &Decision::Fix)?;
+                    }
+                    (
+                        format!("Marked to fix: {}", open.join(", ")),
+                        json!(open.len()),
+                    )
+                }
+                ReviewChange::Note { id, note } => {
+                    let what = review_import::set_note(review, &id, &note)?;
+                    (format!("Finding {id}: {what}"), json!(true))
+                }
+                ReviewChange::DeleteOwn { id } => {
+                    let gone = review_import::delete_own(review, &id)?;
+                    (format!("You deleted comment {id}"), json!(gone))
+                }
+                ReviewChange::RestoreOwn { at, finding } => {
+                    let id = finding.id.clone();
+                    review_import::restore_own(review, at, *finding);
+                    (format!("You brought back comment {id}"), json!(true))
+                }
+                ReviewChange::Edit { id, fix } => {
+                    let what = review_import::edit(review, &id, &fix)?;
+                    (format!("Finding {id}: {what}"), json!(true))
+                }
+                ReviewChange::EditOwn { id, text } => {
+                    let what = review_import::edit_own(review, &id, &text)?;
+                    (format!("Your comment {id}: {what}"), json!(true))
+                }
+                ReviewChange::Add { text } => {
+                    let added = review_import::add(review, &text)?;
+                    (format!("You added comment {added}"), json!(added))
+                }
+            };
+            f.log(feature::now(), what);
+            Ok::<_, String>(out)
+        })();
+        match changed {
+            Ok(out) => {
+                self.save_feature(project, slug);
+                self.feature_findings_changed(project, slug);
+                out
+            }
+            Err(why) => {
+                self.show_warning(why);
+                serde_json::Value::Null
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1388,88 +1471,5 @@ mod tests {
         );
         review.findings[2].state = FindingState::Dismissed;
         assert_eq!(waiting_text("T", &review), None);
-    }
-}
-
-impl crate::flow::engine::Engine {
-    /// Make `change` to feature `slug`'s AI review, log and save it: what it
-    /// answers (true for a change that answers nothing), null when it can't
-    /// be made, and why is said.
-    pub(crate) fn change_review(
-        &mut self,
-        project: &str,
-        slug: &str,
-        change: ReviewChange,
-    ) -> serde_json::Value {
-        use serde_json::json;
-        let changed = (|| {
-            let f = (self.feature_mut(project, slug)).ok_or("That feature is gone")?;
-            let title = f.title.clone();
-            if f.status != Status::Open || f.current() != Some(Stage::AiReview) {
-                return Err(format!("\u{201c}{title}\u{201d} isn't at AI review"));
-            }
-            let review = (f.review.as_mut())
-                .ok_or_else(|| format!("\u{201c}{title}\u{201d} has no findings read in yet"))?;
-            let (what, out) = match change {
-                ReviewChange::Decide { id, decision } => {
-                    let what = review_import::decide(review, &id, &decision)?;
-                    (format!("Finding {id}: {what}"), json!(true))
-                }
-                ReviewChange::FixAll => {
-                    let open: Vec<String> = (review.findings.iter())
-                        .filter(|f| f.state == FindingState::Open)
-                        .map(|f| f.id.clone())
-                        .collect();
-                    if open.is_empty() {
-                        return Err("No finding left to decide".to_owned());
-                    }
-                    for id in &open {
-                        review_import::decide(review, id, &Decision::Fix)?;
-                    }
-                    (
-                        format!("Marked to fix: {}", open.join(", ")),
-                        json!(open.len()),
-                    )
-                }
-                ReviewChange::Note { id, note } => {
-                    let what = review_import::set_note(review, &id, &note)?;
-                    (format!("Finding {id}: {what}"), json!(true))
-                }
-                ReviewChange::DeleteOwn { id } => {
-                    let gone = review_import::delete_own(review, &id)?;
-                    (format!("You deleted comment {id}"), json!(gone))
-                }
-                ReviewChange::RestoreOwn { at, finding } => {
-                    let id = finding.id.clone();
-                    review_import::restore_own(review, at, *finding);
-                    (format!("You brought back comment {id}"), json!(true))
-                }
-                ReviewChange::Edit { id, fix } => {
-                    let what = review_import::edit(review, &id, &fix)?;
-                    (format!("Finding {id}: {what}"), json!(true))
-                }
-                ReviewChange::EditOwn { id, text } => {
-                    let what = review_import::edit_own(review, &id, &text)?;
-                    (format!("Your comment {id}: {what}"), json!(true))
-                }
-                ReviewChange::Add { text } => {
-                    let added = review_import::add(review, &text)?;
-                    (format!("You added comment {added}"), json!(added))
-                }
-            };
-            f.log(feature::now(), what);
-            Ok::<_, String>(out)
-        })();
-        match changed {
-            Ok(out) => {
-                self.save_feature(project, slug);
-                self.feature_findings_changed(project, slug);
-                out
-            }
-            Err(why) => {
-                self.show_warning(why);
-                serde_json::Value::Null
-            }
-        }
     }
 }

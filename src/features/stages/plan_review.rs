@@ -1171,6 +1171,97 @@ impl crate::flow::engine::Engine {
     }
 }
 
+impl crate::flow::engine::Engine {
+    /// Make `change` to feature `slug`'s suggestions, log and save it: what
+    /// it answers (true for a change that answers nothing), null when it
+    /// can't be made, as when they can't be changed now (`decidable`), and
+    /// why is said.
+    pub(crate) fn change_plan_review(
+        &mut self,
+        project: &str,
+        slug: &str,
+        change: PlanChange,
+    ) -> serde_json::Value {
+        use serde_json::json;
+        let changed = (|| {
+            let f = (self.feature_mut(project, slug)).ok_or("That feature is gone")?;
+            decidable(f).map(|_| ())?;
+            let review = (f.plan_review.as_mut()).ok_or("The suggestions aren't read yet")?;
+            let (what, out) = match change {
+                PlanChange::Decide {
+                    id,
+                    decision,
+                    logged,
+                } => {
+                    plan_review::decide(review, &id, decision)?;
+                    (logged, json!(true))
+                }
+                PlanChange::AcceptAll => {
+                    let accepted = plan_review::accept_all(review);
+                    match (accepted.len(), review.waiting_answer()) {
+                        (0, 0) => return Err("No suggestion left to decide".to_owned()),
+                        (0, waiting) => return Err(waiting_text(waiting)),
+                        (n, _) => (format!("Accepted all open: {n}"), json!(accepted)),
+                    }
+                }
+                PlanChange::ReopenAll { ids } => {
+                    let mut n = 0;
+                    for id in &ids {
+                        let accepted = review.suggestion(id).map(|s| s.state);
+                        if accepted == Some(State::Accepted) {
+                            plan_review::decide(review, id, Decision::Clear)?;
+                            n += 1;
+                        }
+                    }
+                    if n == 0 {
+                        return Err("Nothing to undo: they were decided again since".to_owned());
+                    }
+                    (format!("Accept all open undone: {n}"), json!(n))
+                }
+                PlanChange::Note { id, note } => {
+                    let what = plan_review::set_note(review, &id, &note)?;
+                    (format!("Suggestion {id}: {what}"), json!(true))
+                }
+                PlanChange::Add { text } => {
+                    let added = plan_review::add_own(review, &text)?;
+                    (format!("You added suggestion {added}"), json!(added))
+                }
+                PlanChange::EditChange { id, text } => {
+                    let what = plan_review::edit_change(review, &id, &text)?;
+                    (format!("Suggestion {id}: {what}"), json!(true))
+                }
+                PlanChange::EditOwn { id, text } => {
+                    let what = plan_review::edit_own(review, &id, &text)?;
+                    (format!("Your suggestion {id}: {what}"), json!(true))
+                }
+                PlanChange::DeleteOwn { id } => {
+                    let gone = plan_review::delete_own(review, &id)?;
+                    (format!("You deleted suggestion {id}"), json!(gone))
+                }
+                PlanChange::Restore { at, suggestion } => {
+                    let id = suggestion.id.clone();
+                    if !plan_review::restore(review, at, *suggestion) {
+                        return Err(format!("Can't put {id} back: its id is taken"));
+                    }
+                    (format!("You brought back suggestion {id}"), json!(true))
+                }
+            };
+            f.log(feature::now(), what);
+            Ok::<_, String>(out)
+        })();
+        match changed {
+            Ok(out) => {
+                self.save_feature(project, slug);
+                out
+            }
+            Err(why) => {
+                self.show_warning(why);
+                serde_json::Value::Null
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeMap;
@@ -1385,96 +1476,5 @@ mod tests {
         assert_eq!(found, [Some(true), Some(false)]);
         assert_eq!(review.not_found(), 1);
         let _ = std::fs::remove_dir_all(&dir);
-    }
-}
-
-impl crate::flow::engine::Engine {
-    /// Make `change` to feature `slug`'s suggestions, log and save it: what
-    /// it answers (true for a change that answers nothing), null when it
-    /// can't be made, as when they can't be changed now (`decidable`), and
-    /// why is said.
-    pub(crate) fn change_plan_review(
-        &mut self,
-        project: &str,
-        slug: &str,
-        change: PlanChange,
-    ) -> serde_json::Value {
-        use serde_json::json;
-        let changed = (|| {
-            let f = (self.feature_mut(project, slug)).ok_or("That feature is gone")?;
-            decidable(f).map(|_| ())?;
-            let review = (f.plan_review.as_mut()).ok_or("The suggestions aren't read yet")?;
-            let (what, out) = match change {
-                PlanChange::Decide {
-                    id,
-                    decision,
-                    logged,
-                } => {
-                    plan_review::decide(review, &id, decision)?;
-                    (logged, json!(true))
-                }
-                PlanChange::AcceptAll => {
-                    let accepted = plan_review::accept_all(review);
-                    match (accepted.len(), review.waiting_answer()) {
-                        (0, 0) => return Err("No suggestion left to decide".to_owned()),
-                        (0, waiting) => return Err(waiting_text(waiting)),
-                        (n, _) => (format!("Accepted all open: {n}"), json!(accepted)),
-                    }
-                }
-                PlanChange::ReopenAll { ids } => {
-                    let mut n = 0;
-                    for id in &ids {
-                        let accepted = review.suggestion(id).map(|s| s.state);
-                        if accepted == Some(State::Accepted) {
-                            plan_review::decide(review, id, Decision::Clear)?;
-                            n += 1;
-                        }
-                    }
-                    if n == 0 {
-                        return Err("Nothing to undo: they were decided again since".to_owned());
-                    }
-                    (format!("Accept all open undone: {n}"), json!(n))
-                }
-                PlanChange::Note { id, note } => {
-                    let what = plan_review::set_note(review, &id, &note)?;
-                    (format!("Suggestion {id}: {what}"), json!(true))
-                }
-                PlanChange::Add { text } => {
-                    let added = plan_review::add_own(review, &text)?;
-                    (format!("You added suggestion {added}"), json!(added))
-                }
-                PlanChange::EditChange { id, text } => {
-                    let what = plan_review::edit_change(review, &id, &text)?;
-                    (format!("Suggestion {id}: {what}"), json!(true))
-                }
-                PlanChange::EditOwn { id, text } => {
-                    let what = plan_review::edit_own(review, &id, &text)?;
-                    (format!("Your suggestion {id}: {what}"), json!(true))
-                }
-                PlanChange::DeleteOwn { id } => {
-                    let gone = plan_review::delete_own(review, &id)?;
-                    (format!("You deleted suggestion {id}"), json!(gone))
-                }
-                PlanChange::Restore { at, suggestion } => {
-                    let id = suggestion.id.clone();
-                    if !plan_review::restore(review, at, *suggestion) {
-                        return Err(format!("Can't put {id} back: its id is taken"));
-                    }
-                    (format!("You brought back suggestion {id}"), json!(true))
-                }
-            };
-            f.log(feature::now(), what);
-            Ok::<_, String>(out)
-        })();
-        match changed {
-            Ok(out) => {
-                self.save_feature(project, slug);
-                out
-            }
-            Err(why) => {
-                self.show_warning(why);
-                serde_json::Value::Null
-            }
-        }
     }
 }

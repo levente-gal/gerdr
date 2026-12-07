@@ -1400,6 +1400,26 @@ impl Gerdr {
     }
 }
 
+impl crate::flow::engine::Engine {
+    /// Keep comments `sent` with feature `slug`'s `stage` draft just sent
+    /// back, for its card.
+    pub(crate) fn sent_back_comments(
+        &mut self,
+        project: &str,
+        slug: &str,
+        stage: crate::feature::Stage,
+        sent: Vec<crate::feature::fix_round::Asked>,
+    ) {
+        if let Some(f) = self.feature_mut(project, slug)
+            && let Some(draft) = crate::feature::drafts::latest(&mut f.drafts, stage)
+                .filter(|d| d.sent_back.is_some() && d.comments.is_empty())
+        {
+            draft.comments = sent;
+            self.save_feature(project, slug);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1741,25 +1761,5 @@ mod tests {
             ("C1", "line 4: Run nightly")
         );
         assert_eq!(sent[0].note, "Hourly?");
-    }
-}
-
-impl crate::flow::engine::Engine {
-    /// Keep comments `sent` with feature `slug`'s `stage` draft just sent
-    /// back, for its card.
-    pub(crate) fn sent_back_comments(
-        &mut self,
-        project: &str,
-        slug: &str,
-        stage: crate::feature::Stage,
-        sent: Vec<crate::feature::fix_round::Asked>,
-    ) {
-        if let Some(f) = self.feature_mut(project, slug)
-            && let Some(draft) = crate::feature::drafts::latest(&mut f.drafts, stage)
-                .filter(|d| d.sent_back.is_some() && d.comments.is_empty())
-        {
-            draft.comments = sent;
-            self.save_feature(project, slug);
-        }
     }
 }
