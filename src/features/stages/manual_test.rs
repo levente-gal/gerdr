@@ -1003,7 +1003,7 @@ impl Gerdr {
                 crate::flow::Act::SendToBuild {
                     asked: Stage::ManualTest,
                     what: (what).into(),
-                    text: (text).into(),
+                    text,
                     again,
                 },
             ),

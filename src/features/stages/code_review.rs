@@ -2035,7 +2035,7 @@ impl Gerdr {
                 crate::flow::Act::SendToBuild {
                     asked: Stage::CodeReview,
                     what: (what).into(),
-                    text: (text).into(),
+                    text,
                     again,
                 },
             ),
@@ -2103,7 +2103,7 @@ impl Gerdr {
             slug,
             crate::flow::Act::FixInput {
                 what: (what).into(),
-                text: (text).into(),
+                text: text.into(),
                 again,
             },
         ))

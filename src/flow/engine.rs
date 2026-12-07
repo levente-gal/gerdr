@@ -525,6 +525,8 @@ pub struct Engine {
     projects_read: Option<Option<Instant>>,
     /// What each running session was last seen to hold, by session.
     seen: BTreeMap<String, Seen>,
+    /// The sessions whose last poll failed, told in the log once.
+    poll_failing: BTreeSet<String>,
     /// What the desktops are to do, in order.
     pub out: Vec<Effect>,
     /// What the desktop running the flow knows of the panes.
@@ -576,6 +578,7 @@ impl Engine {
             display: None,
             projects_read: None,
             seen: BTreeMap::new(),
+            poll_failing: BTreeSet::new(),
             out: Vec::new(),
             facts: PaneFacts::default(),
         }
@@ -1154,18 +1157,20 @@ impl Engine {
         Value::Null
     }
 
-    /// Ask every session that has an agent of `features` in it what runs
-    /// there.
+    /// Ask the session of every project of `features` what runs there.
     pub fn poll<'a>(&mut self, features: impl IntoIterator<Item = &'a Feature>) {
         let projects: BTreeSet<String> = (features.into_iter())
-            .filter(|f| f.runs.values().any(|r| r.pane.is_some()))
             .map(|f| f.project.clone())
             .collect();
         let sessions: BTreeSet<String> =
             (projects.iter()).filter_map(|p| self.session(p)).collect();
         self.seen.retain(|s, _| sessions.contains(s));
         for session in sessions {
-            match self.herdr.seen(&session) {
+            let polled = self.herdr.seen(&session);
+            if polled.is_ok() {
+                self.poll_failing.remove(&session);
+            }
+            match polled {
                 Ok(Some(seen)) => {
                     self.seen.insert(session, seen);
                 }
@@ -1173,6 +1178,9 @@ impl Engine {
                     self.seen.remove(&session);
                 }
                 // Not known now: it stays as last seen.
+                Err(err) if self.poll_failing.insert(session.clone()) => {
+                    tracing::warn!("flow: polling {session}: {err}")
+                }
                 Err(err) => tracing::debug!("flow: polling {session}: {err}"),
             }
         }
@@ -1191,27 +1199,18 @@ impl Engine {
 
     /// What the daemon's own poll knows of project `project`'s panes, for
     /// when no desktop shows it. Other machines' panes are out of reach.
-    /// None while its agents' session isn't known: better wait than call
-    /// their panes gone.
+    /// None while its session isn't seen running: better wait than call
+    /// its panes gone, and a project stopped or forgotten isn't started
+    /// again by its flow.
     pub fn own_facts(&mut self, project: &str) -> Option<PaneFacts> {
         let session = self.session(project)?;
-        let mut facts = PaneFacts {
+        let seen = self.seen.get(&session)?;
+        Some(PaneFacts {
             shown: Some(project.to_owned()),
+            here: seen.panes.clone(),
+            agents: seen.agents.iter().map(|(p, s)| (p.clone(), *s)).collect(),
             ..Default::default()
-        };
-        match self.seen.get(&session) {
-            Some(seen) => {
-                facts.here = seen.panes.clone();
-                facts.agents = seen.agents.iter().map(|(p, s)| (p.clone(), *s)).collect();
-            }
-            None if (self.features.all.get(project).into_iter().flatten())
-                .any(|f| f.runs.values().any(|r| r.pane.is_some())) =>
-            {
-                return None;
-            }
-            None => {}
-        }
-        Some(facts)
+        })
     }
 
     /// Open a tab named `tab` of `feature`'s workspace running `command`:
@@ -1508,7 +1507,7 @@ impl Herdr for Fake {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::feature::{Feature, Stage, agents::StageRun};
+    use crate::feature::Feature;
 
     fn engine(root: &Path) -> (Engine, Fake) {
         let fake = Fake::default();
@@ -1542,31 +1541,24 @@ mod tests {
     }
 
     #[test]
-    fn the_poll_asks_only_sessions_with_an_agent_and_tells_its_panes() {
+    fn the_poll_asks_each_projects_session_and_tells_its_panes() {
         let root = root("poll");
         let (mut engine, fake) = engine(&root);
-        let mut f = Feature {
+        let f = Feature {
             project: "p".into(),
             slug: "a".into(),
             ..Default::default()
         };
+        engine.features.all.insert("p".into(), vec![f.clone()]);
+        // Its session not running, as once stopped: the flow waits.
         engine.poll([&f]);
         assert_eq!(engine.pane_state("p", "p1"), (None, false));
+        assert!(engine.own_facts("p").is_none());
         let seen = Seen {
             panes: ["p1".into()].into(),
             agents: [("p1".into(), AgentStatus::Working)].into(),
         };
         fake.sessions.lock().unwrap().insert("gerdr-p".into(), seen);
-        engine.poll([&f]);
-        // No run has a pane: the session isn't asked.
-        assert_eq!(engine.pane_state("p", "p1"), (None, false));
-        f.runs.insert(
-            Stage::Plan,
-            StageRun {
-                pane: Some("p1".into()),
-                ..Default::default()
-            },
-        );
         engine.poll([&f]);
         assert_eq!(
             engine.pane_state("p", "p1"),
@@ -1574,7 +1566,6 @@ mod tests {
         );
         assert_eq!(engine.pane_state("p", "p2"), (None, false));
         // With no desktop on it, the flow goes by what the poll saw.
-        engine.features.all.insert("p".into(), vec![f.clone()]);
         let facts = engine.own_facts("p").unwrap();
         assert_eq!(facts.shown.as_deref(), Some("p"));
         assert_eq!(facts.here, BTreeSet::from(["p1".to_owned()]));

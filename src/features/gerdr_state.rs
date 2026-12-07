@@ -1108,7 +1108,7 @@ impl crate::flow::engine::Engine {
     /// What the flow daemon does with a thread's result: the flow's own
     /// work (code checks, probes, code graphs, waits) is taken, and the
     /// project it was for answered; another's comes back.
-    pub(crate) fn daemon_done(&mut self, done: Done) -> Result<String, Done> {
+    pub(crate) fn daemon_done(&mut self, done: Done) -> Result<String, Box<Done>> {
         match done {
             Done::Checked {
                 project,
@@ -1277,7 +1277,7 @@ impl crate::flow::engine::Engine {
                 self.check_turn(&project, &slug, n, index, turn);
                 Ok(project)
             }
-            other => Err(other),
+            other => Err(Box::new(other)),
         }
     }
 }

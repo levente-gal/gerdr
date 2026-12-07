@@ -763,7 +763,7 @@ mod tests {
     }
 
     fn quit() -> crate::projects::quit::QuitDialog {
-        crate::projects::quit::QuitDialog::quitting(Default::default(), Vec::new(), false)
+        crate::projects::quit::QuitDialog::quitting(Default::default(), Vec::new(), false, false)
     }
 
     /// Each popup tells from the UI model whether it shows, but those

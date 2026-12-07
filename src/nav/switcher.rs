@@ -120,6 +120,8 @@ pub enum Target {
     TextSize(ZoomStep),
     /// The dialog raising the inotify limit (see `inotify_limit`).
     RaiseInotifyLimit,
+    /// Start the flow daemon again (see `Gerdr::restart_flow`).
+    RestartFlow,
     /// The tasks running in the background (see `tasks`).
     Tasks,
     /// The Phone connections dialog (see `phone_devices`).
@@ -204,6 +206,7 @@ impl Target {
             | Target::Zoom(_)
             | Target::TextSize(_)
             | Target::RaiseInotifyLimit
+            | Target::RestartFlow
             | Target::Tasks
             | Target::Phones
             | Target::AiStats
@@ -242,6 +245,7 @@ impl Target {
             | Target::Zoom(_)
             | Target::TextSize(_)
             | Target::RaiseInotifyLimit
+            | Target::RestartFlow
             | Target::Tasks
             | Target::Phones
             | Target::AiStats
@@ -1107,6 +1111,7 @@ fn frecency_key(
         | Target::Zoom(_)
         | Target::TextSize(_)
         | Target::RaiseInotifyLimit
+        | Target::RestartFlow
         | Target::Tasks
         | Target::Phones
         | Target::AiStats
@@ -1890,6 +1895,7 @@ impl Gerdr {
             Target::Zoom(step) => self.step_zoom(step),
             Target::TextSize(step) => self.step_text_size(step),
             Target::RaiseInotifyLimit => self.ask_raise_inotify(),
+            Target::RestartFlow => self.restart_flow(),
             Target::Tasks => self.open_tasks(0),
             Target::Phones => self.open_phones(),
             Target::AiStats => self.open_ai_stats(),
@@ -2224,6 +2230,14 @@ impl Gerdr {
                 "Raise inotify limit…",
                 "running low: Zed and terminals need them to start",
                 Target::RaiseInotifyLimit,
+            ));
+        }
+        if self.flow_is_down() {
+            items.push(Item::new(
+                ItemIcon::Command,
+                "Restart flow daemon",
+                "not running: what moves features on, also with gerdr closed",
+                Target::RestartFlow,
             ));
         }
         // A shipped feature whose worktrees went is found here too.

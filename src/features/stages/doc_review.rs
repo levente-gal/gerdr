@@ -1326,7 +1326,7 @@ impl Gerdr {
                 project,
                 slug,
                 crate::flow::Act::FixPlanSendBack {
-                    comments: (comments).into(),
+                    comments,
                 },
             );
         }
@@ -1349,7 +1349,7 @@ impl Gerdr {
             slug,
             crate::flow::Act::SendBack {
                 stage: file.stage(),
-                comments: (comments).into(),
+                comments,
             },
         );
         let stage = file.stage();

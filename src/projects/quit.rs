@@ -47,6 +47,8 @@ pub enum Check {
     Session,
     /// Stop the apps kept running.
     Apps,
+    /// Stop the flow daemon.
+    Flow,
     DontAsk,
 }
 
@@ -62,6 +64,10 @@ pub struct QuitDialog {
     /// The apps the project keeps running, as named for people: no row
     /// for them when there are none.
     pub apps: Vec<String>,
+    /// The flow daemon runs: quitting asks whether to stop it too.
+    pub flow: bool,
+    /// A project is shown, whose session it asks about.
+    pub project: bool,
     /// The row under the keyboard's cursor.
     pub cursor: usize,
     /// What the pointer is over.
@@ -73,12 +79,19 @@ pub struct QuitDialog {
 impl QuitDialog {
     /// Asking to quit, with `stops` checked: Quit selected unless it
     /// stops something, Cancel then.
-    pub(crate) fn quitting(stops: Stops, apps: Vec<String>, dont_ask: bool) -> Self {
+    pub(crate) fn quitting(stops: Stops, apps: Vec<String>, dont_ask: bool, flow: bool) -> Self {
+        // A daemon not running isn't stopped: not checked, it asks nothing.
+        let stops = Stops {
+            flow: stops.flow && flow,
+            ..stops
+        };
         Self {
             selected: if stops.any() { CANCEL } else { GO },
             stops,
             dont_ask,
             apps,
+            flow,
+            project: true,
             cursor: 0,
             hover: None,
             switch: None,
@@ -90,15 +103,22 @@ impl QuitDialog {
     fn switching(stops: Stops, apps: Vec<String>, switch: Switch) -> Self {
         Self {
             switch: Some(switch),
-            ..Self::quitting(stops, apps, false)
+            // Switching keeps gerdr, and so the flow daemon.
+            ..Self::quitting(Stops { flow: false, ..stops }, apps, false, false)
         }
     }
 
     /// The checkboxes, in order.
     fn rows(&self) -> Vec<Check> {
-        let mut rows = vec![Check::Session];
+        let mut rows = Vec::new();
+        if self.project {
+            rows.push(Check::Session);
+        }
         if !self.apps.is_empty() {
             rows.push(Check::Apps);
+        }
+        if self.flow {
+            rows.push(Check::Flow);
         }
         if self.switch.is_none() {
             rows.push(Check::DontAsk);
@@ -110,6 +130,7 @@ impl QuitDialog {
         match check {
             Check::Session => self.stops.session,
             Check::Apps => self.stops.apps,
+            Check::Flow => self.stops.flow,
             Check::DontAsk => self.dont_ask,
         }
     }
@@ -119,6 +140,7 @@ impl QuitDialog {
         match self.rows().get(i) {
             Some(Check::Session) => self.stops.session = !self.stops.session,
             Some(Check::Apps) => self.stops.apps = !self.stops.apps,
+            Some(Check::Flow) => self.stops.flow = !self.stops.flow,
             Some(Check::DontAsk) => self.dont_ask = !self.dont_ask,
             None => {}
         }
@@ -209,13 +231,24 @@ impl Gerdr {
     /// The window is closing: quit right away without a project, do what
     /// was remembered, or ask.
     pub fn request_quit(&mut self) {
+        // The flow daemon outlives gerdr: whether it should is asked.
+        let flow = self.flow_running();
         let Some(id) = self.project.as_deref() else {
-            self.quit_app(Stops::default());
+            match self.engine.projects.quit_choice {
+                _ if !flow => self.quit_app(Stops::default()),
+                Some(choice) => self.quit_app(Stops {
+                    session: false,
+                    apps: false,
+                    ..choice.stops()
+                }),
+                None => self.open_quit(),
+            }
             return;
         };
         // Not connected to its session: ask only if it or its apps run all
-        // the same.
-        if self.session.herdr.is_none()
+        // the same, or the flow daemon.
+        if !flow
+            && self.session.herdr.is_none()
             && !self
                 .engine
                 .projects
@@ -239,7 +272,11 @@ impl Gerdr {
             self.stop_picks(),
             self.shown_apps(),
             self.engine.projects.quit_choice.is_some(),
+            self.flow_running(),
         ));
+        if let Some(dialog) = self.ui.overlays.quit.as_mut() {
+            dialog.project = self.project.is_some();
+        }
         // It takes the pointer from the client under it.
         self.refresh_pointer_focus();
     }
@@ -434,6 +471,10 @@ impl Gerdr {
                         "the project's session".into(),
                     ),
                     Check::Apps => (dialog.apps.join(", "), "kept running".into()),
+                    Check::Flow => (
+                        "Flow daemon".into(),
+                        "moves features on with gerdr closed, for every gerdr".into(),
+                    ),
                     Check::DontAsk => ("Don't ask again".into(), ask_again.clone()),
                 };
                 QuitRow {
@@ -557,8 +598,9 @@ mod tests {
         let stops = Stops {
             session: true,
             apps: false,
+            flow: false,
         };
-        let mut dialog = QuitDialog::quitting(stops, cursor(), false);
+        let mut dialog = QuitDialog::quitting(stops, cursor(), false, false);
         // It stops the session: Enter cancels, Q quits.
         assert_eq!(dialog.selected, CANCEL);
         assert_eq!(press(&mut dialog, Keysym::Return), Some(Outcome::Cancel));
@@ -570,7 +612,7 @@ mod tests {
             })
         );
         // Stopping nothing, Enter quits.
-        let mut dialog = QuitDialog::quitting(Stops::default(), cursor(), false);
+        let mut dialog = QuitDialog::quitting(Stops::default(), cursor(), false, false);
         assert_eq!(dialog.selected, GO);
         assert_eq!(
             press(&mut dialog, Keysym::Return),
@@ -582,8 +624,35 @@ mod tests {
     }
 
     #[test]
+    fn quitting_asks_about_the_flow_daemon_only_while_it_runs() {
+        let picked = Stops {
+            flow: true,
+            ..Stops::default()
+        };
+        // Not running: no row, and a pick left from before stops nothing.
+        let dialog = QuitDialog::quitting(picked, Vec::new(), false, false);
+        assert_eq!(dialog.rows(), [Check::Session, Check::DontAsk]);
+        assert!(!dialog.stops.any());
+        assert_eq!(dialog.selected, GO);
+        // Running: its row, checked as picked, and Enter cancels.
+        let mut dialog = QuitDialog::quitting(picked, Vec::new(), false, true);
+        assert_eq!(dialog.rows(), [Check::Session, Check::Flow, Check::DontAsk]);
+        assert_eq!(dialog.selected, CANCEL);
+        press(&mut dialog, Keysym::Down);
+        press(&mut dialog, Keysym::space);
+        assert!(!dialog.stops.flow);
+        // No project shown: only the daemon is asked about.
+        dialog.project = false;
+        assert_eq!(dialog.rows(), [Check::Flow, Check::DontAsk]);
+        // Switching keeps gerdr, and the daemon.
+        let dialog = QuitDialog::switching(picked, Vec::new(), switch());
+        assert!(!dialog.rows().contains(&Check::Flow));
+        assert!(!dialog.stops.flow);
+    }
+
+    #[test]
     fn rows_check_with_space() {
-        let mut dialog = QuitDialog::quitting(Stops::default(), cursor(), false);
+        let mut dialog = QuitDialog::quitting(Stops::default(), cursor(), false, false);
         assert_eq!(dialog.rows(), [Check::Session, Check::Apps, Check::DontAsk]);
         press(&mut dialog, Keysym::Down);
         assert_eq!(press(&mut dialog, Keysym::space), None);
@@ -592,6 +661,7 @@ mod tests {
             Stops {
                 session: false,
                 apps: true,
+                flow: false,
             }
         );
         press(&mut dialog, Keysym::Down);
@@ -613,7 +683,7 @@ mod tests {
 
     #[test]
     fn no_apps_row_without_apps() {
-        let dialog = QuitDialog::quitting(Stops::ALL, Vec::new(), true);
+        let dialog = QuitDialog::quitting(Stops::ALL, Vec::new(), true, false);
         assert_eq!(dialog.rows(), [Check::Session, Check::DontAsk]);
         let dialog = QuitDialog::switching(Stops::ALL, cursor(), switch());
         assert_eq!(dialog.rows(), [Check::Session, Check::Apps]);
@@ -621,7 +691,7 @@ mod tests {
 
     #[test]
     fn selection_cycles_and_wraps() {
-        let mut dialog = QuitDialog::quitting(Stops::default(), Vec::new(), false);
+        let mut dialog = QuitDialog::quitting(Stops::default(), Vec::new(), false, false);
         assert_eq!(press(&mut dialog, Keysym::Right), None);
         assert_eq!(dialog.selected, 0);
         press(&mut dialog, Keysym::Left);
@@ -640,6 +710,7 @@ mod tests {
         let stops = Stops {
             session: false,
             apps: true,
+            flow: false,
         };
         let mut dialog = QuitDialog::switching(stops, cursor(), switch());
         assert_eq!(press(&mut dialog, Keysym::Return), Some(Outcome::Cancel));
@@ -666,7 +737,7 @@ mod tests {
 
     #[test]
     fn escape_and_other_keys() {
-        let mut dialog = QuitDialog::quitting(Stops::default(), Vec::new(), true);
+        let mut dialog = QuitDialog::quitting(Stops::default(), Vec::new(), true, false);
         assert_eq!(press(&mut dialog, Keysym::Escape), Some(Outcome::Cancel));
         let ctrl = ModifiersState {
             ctrl: true,

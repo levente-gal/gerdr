@@ -292,6 +292,10 @@ pub struct Stops {
     /// Its apps kept running (see `keep`), Cursor by default.
     #[serde(default)]
     pub apps: bool,
+    /// The flow daemon, on quitting: not the project's own, it moves the
+    /// features of every project on, and every gerdr's.
+    #[serde(default)]
+    pub flow: bool,
 }
 
 impl Stops {
@@ -299,11 +303,12 @@ impl Stops {
     pub const ALL: Self = Self {
         session: true,
         apps: true,
+        flow: false,
     };
 
     /// Whether it stops anything.
     pub fn any(self) -> bool {
-        self.session || self.apps
+        self.session || self.apps || self.flow
     }
 }
 
@@ -2161,10 +2166,12 @@ mod tests {
             quit_choice: Some(QuitChoice::Stops(Stops {
                 session: false,
                 apps: true,
+                flow: false,
             })),
             stop_picks: Some(Stops {
                 session: true,
                 apps: false,
+                flow: false,
             }),
             cursor_history: History::default(),
             ci_watched: Default::default(),
@@ -3560,6 +3567,7 @@ MISE_VERSION=x\0MISE_PYTHON_VERSION=3.12=rc\0HOME=/home/me\0garbage\0";
             Stops {
                 session: false,
                 apps: true,
+                flow: false,
             }
         );
     }

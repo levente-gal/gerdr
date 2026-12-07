@@ -199,6 +199,8 @@ impl Painter {
                 "Switching stops what is checked of \u{201c}{}\u{201d}",
                 view.project
             )
+        } else if view.project.is_empty() {
+            "Stop what is checked; the rest keeps running".to_owned()
         } else {
             format!(
                 "Stop what is checked of \u{201c}{}\u{201d}; the rest keeps running",

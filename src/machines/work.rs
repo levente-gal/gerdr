@@ -969,19 +969,6 @@ impl Gerdr {
         self.engine.machines.is_machine_view(pane)
     }
 
-    pub(crate) fn machine_pulled_since(
-        machines: &Machines,
-        id: &str,
-        key: (&str, &str),
-        since: Instant,
-    ) -> bool {
-        machines.machine_pulled_since(id, key, since)
-    }
-
-    pub(crate) fn machine_dirt(&self, project: &str, slug: &str) -> Vec<String> {
-        self.engine.machines.machine_dirt(project, slug)
-    }
-
     /// Where the threads of links say things; set up the first time.
     pub(crate) fn work_sender(&mut self) -> Option<WorkTx> {
         if self.machine_jobs.work_tx.is_none() {
@@ -1098,33 +1085,6 @@ impl Gerdr {
             .work_of(id)
             .and_then(|w| w.panes.as_ref()))
         .is_none_or(|p| p.contains_key(bare))
-    }
-
-    /// What's known of pane `pane` on another machine, unless it is here.
-    /// Not reachable, its agent isn't known to do anything.
-    pub(crate) fn machine_pane_state(&self, pane: &str) -> Option<(Option<AgentStatus>, bool)> {
-        if let Some(state) = self.seen_pane_state(pane) {
-            return Some(state);
-        }
-        let (id, bare) = split_pane(pane)?;
-        let Some(panes) = self
-            .engine
-            .machines
-            .work_of(id)
-            .and_then(|w| w.panes.as_ref())
-        else {
-            return Some((Some(AgentStatus::Unknown), true));
-        };
-        let key = self
-            .owner_of_pane(pane)
-            .map(|f| (f.project.clone(), f.slug.clone()));
-        let settling = (self.engine.machines.work_of(id).zip(key.as_ref()))
-            .is_some_and(|(work, key)| work.settling(bare, key, Instant::now()));
-        Some(match panes.get(bare) {
-            Some(_) if settling => (Some(AgentStatus::Working), true),
-            Some(listed) => (listed.status, true),
-            None => (None, false),
-        })
     }
 
     /// Whether the machine of `pane` can't say how it stands now: nothing

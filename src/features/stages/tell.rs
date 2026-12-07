@@ -20,7 +20,7 @@ use crate::{
 /// A line typed into a stage's agent, as the AI work keeps it. It goes
 /// along to where it can still fail later: another machine.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub(crate) struct Told {
+pub struct Told {
     pub project: String,
     pub slug: String,
     pub stage: Stage,

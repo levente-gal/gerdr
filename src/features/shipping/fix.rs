@@ -160,7 +160,7 @@ impl Gerdr {
                 crate::flow::Act::SendToBuild {
                     asked: Stage::Ship,
                     what: (WHAT).into(),
-                    text: (text).into(),
+                    text,
                     again,
                 },
             ),

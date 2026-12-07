@@ -28,6 +28,9 @@ const START_TIME: Duration = Duration::from_secs(5);
 /// What the toast says when the daemon doesn't answer.
 pub const NOT_RUNNING: &str = "Flow not running";
 
+/// What the toast says while a daemon restarted doesn't listen yet.
+const STARTING: &str = "Starting the flow daemon\u{2026}";
+
 /// What a save refused for a change made elsewhere says; told already.
 pub const STALE: &str = "it changed elsewhere";
 
@@ -118,19 +121,29 @@ pub struct Client {
     told: bool,
     /// This desktop's display, told the daemon with each hello.
     display: Option<Display>,
+    /// A daemon was started, and isn't listening yet.
+    starting: bool,
 }
 
 impl Client {
     /// Connect, starting a daemon when none runs or the one running isn't
     /// this gerdr's own (`Conn::open`).
     fn start(&mut self) -> Result<(), String> {
-        if self.conn.is_some() {
+        if self.conn.is_some() || self.connect_or_spawn()? {
             return Ok(());
         }
+        self.conn = Some(started(self.display.as_ref())?);
+        Ok(())
+    }
+
+    /// Connect if this gerdr's own daemon runs; else tell one of another
+    /// build to quit, and start ours: `false` then, as it isn't listening
+    /// yet (`started`).
+    fn connect_or_spawn(&mut self) -> Result<bool, String> {
         match Conn::open(self.display.as_ref()) {
             Ok((conn, Ok(()))) => {
                 self.conn = Some(conn);
-                return Ok(());
+                return Ok(true);
             }
             Ok((mut old, Err(why))) => {
                 tracing::info!("flow: {why}, starting ours");
@@ -139,22 +152,7 @@ impl Client {
             Err(err) => tracing::info!("flow: no daemon ({err}), starting one"),
         }
         spawn()?;
-        let until = Instant::now() + START_TIME;
-        loop {
-            let why = match Conn::open(self.display.as_ref()) {
-                Ok((conn, Ok(()))) => {
-                    self.conn = Some(conn);
-                    return Ok(());
-                }
-                // The old one may not have gone yet.
-                Ok((_, Err(why))) => why,
-                Err(err) => err.to_string(),
-            };
-            if Instant::now() >= until {
-                return Err(why);
-            }
-            std::thread::sleep(Duration::from_millis(50));
-        }
+        Ok(false)
     }
 
     fn call(&mut self, request: &Request, time: Duration) -> Result<Reply, String> {
@@ -181,12 +179,36 @@ impl Client {
     }
 }
 
+/// What the user is told of an answer that isn't one of the request's;
+/// the answer itself goes to the log.
+fn unexpected(reply: &Reply) -> String {
+    tracing::warn!("flow: unexpected answer: {reply:?}");
+    "the flow daemon answered something unexpected".into()
+}
+
 fn toast_level(level: super::Level) -> Level {
     match level {
         super::Level::Success => Level::Success,
         super::Level::Notice => Level::Info,
         super::Level::Warning => Level::Warning,
         super::Level::Error => Level::Error,
+    }
+}
+
+/// Connect to a daemon just started, once it listens.
+fn started(display: Option<&Display>) -> Result<Conn, String> {
+    let until = Instant::now() + START_TIME;
+    loop {
+        let why = match Conn::open(display) {
+            Ok((conn, Ok(()))) => return Ok(conn),
+            // The old one may not have gone yet.
+            Ok((_, Err(why))) => why,
+            Err(err) => err.to_string(),
+        };
+        if Instant::now() >= until {
+            return Err(why);
+        }
+        std::thread::sleep(Duration::from_millis(50));
     }
 }
 
@@ -348,7 +370,7 @@ impl Gerdr {
                     .collect())
             }
             Reply::Error { why } => Err(why),
-            other => Err(format!("the flow daemon answered {other:?}")),
+            other => Err(unexpected(&other)),
         }
     }
 
@@ -426,7 +448,9 @@ impl Gerdr {
         match serde_json::to_string(&Request::Facts { facts }) {
             Ok(line) => {
                 if let Err(err) = writeln!(sub, "{line}") {
-                    tracing::debug!("flow: telling the panes: {err}");
+                    // Not told again each tick: it is lost, and said so.
+                    tracing::warn!("flow: telling the panes: {err}");
+                    self.flow.sub = None;
                 }
             }
             Err(err) => tracing::warn!("flow: {err}"),
@@ -651,7 +675,8 @@ impl Gerdr {
                 T::default()
             }
             Ok(other) => {
-                self.show_error(format!("the flow daemon answered {other:?}"));
+                unexpected(&other);
+                self.show_error("The flow daemon answered something unexpected".into());
                 T::default()
             }
             Err(err) => {
@@ -715,7 +740,7 @@ impl Gerdr {
                 Err(STALE.into())
             }
             Ok(Reply::Error { why }) => Err(why),
-            Ok(other) => Err(format!("the flow daemon answered {other:?}")),
+            Ok(other) => Err(unexpected(&other)),
             Err(err) => {
                 tracing::warn!("flow: saving {project}/{slug}: {err}");
                 self.flow.unsaved.insert(key);
@@ -723,6 +748,24 @@ impl Gerdr {
                 Err(NOT_RUNNING.into())
             }
         }
+    }
+
+    /// Whether this desktop is connected to a running flow daemon.
+    pub(crate) fn flow_running(&self) -> bool {
+        self.flow.conn.is_some()
+    }
+
+    /// Stop the flow daemon, for every desktop: quitting, asked to.
+    pub(crate) fn stop_flow(&mut self) {
+        if let Err(err) = self.flow.call(&Request::Quit, PUT_TIME) {
+            tracing::warn!("flow: stopping the daemon: {err}");
+        }
+        self.flow.drop_links();
+    }
+
+    /// Whether the daemon was found not running, and not started since.
+    pub(crate) fn flow_is_down(&self) -> bool {
+        self.flow.told
     }
 
     /// Say the daemon isn't running: with a toast unless one is shown, and
@@ -744,14 +787,55 @@ impl Gerdr {
         );
     }
 
-    /// Start the daemon again: the versions here become its own, and what
-    /// it didn't take is saved again.
+    /// Start the daemon again, off the event loop: the versions here
+    /// become its own, and what it didn't take is saved again.
     pub(crate) fn restart_flow(&mut self) {
-        self.flow.drop_links();
-        self.flow.told = false;
-        if !self.flow_start() {
+        if self.flow.starting {
             return;
         }
+        self.flow.drop_links();
+        self.flow.told = false;
+        self.flow.display = Some(self.flow_display());
+        match self.flow.connect_or_spawn() {
+            Ok(true) => return self.flow_restarted(),
+            Ok(false) => {}
+            Err(err) => {
+                tracing::warn!("flow: {err}");
+                return self.flow_down();
+            }
+        }
+        let (tx, rx) = channel::channel();
+        let inserted = self.loop_handle.insert_source(rx, |event, _, gerdr| {
+            let channel::Event::Msg(conn) = event else {
+                return;
+            };
+            gerdr.flow.starting = false;
+            gerdr.drop_toasts(|t| t.text == STARTING);
+            match conn {
+                Ok(conn) => {
+                    gerdr.flow.conn = Some(conn);
+                    gerdr.flow_restarted();
+                }
+                Err(err) => {
+                    tracing::warn!("flow: {err}");
+                    gerdr.flow_down();
+                }
+            }
+        });
+        if let Err(err) = inserted {
+            tracing::warn!("flow: {err}");
+            return self.flow_down();
+        }
+        self.flow.starting = true;
+        self.show_notice(STARTING.into());
+        let display = self.flow.display.clone();
+        std::thread::spawn(move || {
+            let _ = tx.send(started(display.as_ref()));
+        });
+    }
+
+    /// Restarted, the daemon takes what this desktop holds.
+    fn flow_restarted(&mut self) {
         let projects: Vec<String> = self.engine.features.all.keys().cloned().collect();
         for project in projects {
             // Only the versions: what is here was never taken, and goes on.

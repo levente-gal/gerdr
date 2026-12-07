@@ -650,18 +650,15 @@ fn serve(path: &Path) -> std::io::Result<()> {
         ^ u64::from(std::process::id());
     tracing::info!("flow: daemon {boot} on {}", path.display());
     let mut engine = engine::Engine::reading_projects(Box::new(engine::Sessions::default()));
-    let settings = crate::config::load();
-    engine.cli_agents = crate::agents::cli::installed(&settings.agents);
-    engine.skills = settings.skills;
-    engine.fixes = settings.fixes;
-    engine.linear = settings.linear;
-    crate::feature::agents::set_effort_defaults(settings.effort);
+    let settings_at = settings_changed();
+    take_settings(&mut engine);
     let (jobs, done) = smithay::reexports::calloop::channel::channel();
     engine.jobs.done = Some(jobs);
     let state = Arc::new(Mutex::new(Daemon {
         state: State::new(None, boot),
         engine,
         synced: None,
+        settings_at,
     }));
     let polled = state.clone();
     std::thread::Builder::new()
@@ -700,6 +697,24 @@ struct Daemon {
     /// The change count of `state` the engine's features were last made
     /// the same as.
     synced: Option<u64>,
+    /// When the settings file was changed, as last read.
+    settings_at: Option<std::time::SystemTime>,
+}
+
+/// When the settings file was last changed: none while it isn't there.
+fn settings_changed() -> Option<std::time::SystemTime> {
+    std::fs::metadata(crate::config::config_file()).and_then(|m| m.modified()).ok()
+}
+
+/// Run the flow by the settings file as it is now, as a desktop does on
+/// saving it (`apply_settings`).
+fn take_settings(engine: &mut engine::Engine) {
+    let settings = crate::config::load();
+    engine.cli_agents = crate::agents::cli::installed(&settings.agents);
+    engine.skills = settings.skills;
+    engine.fixes = settings.fixes;
+    engine.linear = settings.linear;
+    crate::feature::agents::set_effort_defaults(settings.effort);
 }
 
 impl Daemon {
@@ -742,6 +757,12 @@ impl Daemon {
     /// with what the desktop showing it knows of its panes, else with what
     /// the daemon polled.
     fn tick(&mut self) {
+        let at = settings_changed();
+        if at != self.settings_at {
+            self.settings_at = at;
+            tracing::info!("flow: the settings changed, read again");
+            take_settings(&mut self.engine);
+        }
         self.sync();
         let features = self.state.held.values().flat_map(|p| p.values());
         self.engine.poll(features.map(|(h, _)| &h.feature));
@@ -820,13 +841,16 @@ impl Daemon {
         for effect in self.saved().0 {
             match (self.state.runner(project), &effect) {
                 (Some((id, _)), _) => self.state.say(id, effect),
-                // What only a desktop types or closes waits for one; the
-                // rest is for eyes on it now.
+                // What only a desktop types or closes waits for one, and
+                // what it tells the user, who wasn't there; the rest is for
+                // eyes on it now.
                 (
                     None,
                     engine::Effect::Drive { .. }
                     | engine::Effect::TellMachine { .. }
-                    | engine::Effect::ClosePane(_),
+                    | engine::Effect::ClosePane(_)
+                    | engine::Effect::Say { .. }
+                    | engine::Effect::Notify { .. },
                 ) => {
                     tracing::info!("flow: no desktop runs {project}: {effect:?} waits");
                     let waiting = self.state.waiting.entry(project.to_owned()).or_default();
@@ -883,7 +907,6 @@ fn jobs_done(
 }
 
 /// Answer connection `id`'s requests until it ends.
-
 fn connection(id: u64, stream: UnixStream, state: &Mutex<Daemon>, path: &Path) {
     let Ok(read) = stream.try_clone() else {
         return;
@@ -1012,6 +1035,8 @@ mod tests {
             state: State::new(Some(root()), 1),
             engine: engine::Engine::new(Box::new(engine::Fake::default())),
             synced: None,
+            // As read: a tick doesn't read this user's settings.
+            settings_at: settings_changed(),
         };
         let (a, a_read) = UnixStream::pair().unwrap();
         daemon.state.subscribe(1, &a, vec!["p".into()]);
@@ -1056,6 +1081,8 @@ mod tests {
             state: State::new(Some(root()), 1),
             engine: engine::Engine::new(Box::new(engine::Fake::default())),
             synced: None,
+            // As read: a tick doesn't read this user's settings.
+            settings_at: settings_changed(),
         };
         let mut f = feature("p", "a");
         f.fresh_fixes = false;
@@ -1132,6 +1159,8 @@ mod tests {
             state: State::new(Some(root.clone()), 1),
             engine: engine::Engine::new(Box::new(engine::Fake::default())),
             synced: None,
+            // As read: a tick doesn't read this user's settings.
+            settings_at: settings_changed(),
         };
         let Reply::Accepted { version } = daemon.state.put(feature("p", "a"), None) else {
             panic!("new feature refused");
@@ -1209,10 +1238,14 @@ mod tests {
 
     #[test]
     fn what_a_desktop_must_do_waits_for_one_while_none_shows_the_project() {
+        let herdr = engine::Fake::default();
+        let sessions = herdr.sessions.clone();
         let mut daemon = Daemon {
             state: State::new(Some(root()), 1),
-            engine: engine::Engine::new(Box::new(engine::Fake::default())),
+            engine: engine::Engine::new(Box::new(herdr)),
             synced: None,
+            // As read: a tick doesn't read this user's settings.
+            settings_at: settings_changed(),
         };
         daemon.engine.projects.projects.push(crate::projects::Project {
             id: "p".into(),
@@ -1243,6 +1276,12 @@ mod tests {
             &daemon.state.waiting["p"][..],
             [engine::Effect::Drive { pane, .. }] if pane == "p1"
         ));
+        // Its session not running, it was stopped: the flow waits.
+        daemon.engine.poll([daemon.state.feature("p", "a").unwrap()]);
+        assert!(daemon.facts("p").is_none());
+        sessions.lock().unwrap().insert("gerdr-p".into(), Default::default());
+        let held = daemon.state.feature("p", "a").unwrap().clone();
+        daemon.engine.poll([&held]);
         let facts = daemon.facts("p").expect("no runs: nothing to wait for");
         assert_eq!(facts.shown.as_deref(), Some("p"));
         assert!(facts.here.is_empty());
@@ -1256,7 +1295,7 @@ mod tests {
         });
         daemon.tick();
         daemon.tick();
-        assert!(daemon.state.waiting.get("p").is_none());
+        assert!(!daemon.state.waiting.contains_key("p"));
         drop((daemon, a));
         let said: Vec<Reply> = (BufReader::new(a_read).lines())
             .map(|l| serde_json::from_str(&l.unwrap()).unwrap())

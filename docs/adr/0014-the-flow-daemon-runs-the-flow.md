@@ -21,7 +21,7 @@ The flow runs in the flow daemon, in one `flow::Engine`, for every project in th
 ## Why
 
 - One engine starts each agent once: there is no second gerdr to start another.
-- The flow goes on with every gerdr quit: a stage ready starts the next, and the user is told.
+- The flow goes on with every gerdr quit: a stage ready starts the next, and the user is told. Quitting asks whether to stop the daemon too (the quit dialog's Flow daemon row). With no gerdr, the daemon runs a project's flow only while its session runs, so a project stopped or forgotten isn't started again; what it tells the user, and what only a gerdr types or closes, waits for the next gerdr showing the project. It reads the settings file again when it changes.
 - Commands, not whole records, for what the flow does: the daemon decides on the record as it is now, not on a copy a gerdr held.
 
 ## Consequences

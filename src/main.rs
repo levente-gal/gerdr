@@ -6594,6 +6594,9 @@ impl Gerdr {
         self.record_tabs();
         self.web.close_web_control();
         let stopped = stops.session && self.stop_session();
+        if stops.flow {
+            self.stop_flow();
+        }
         // Its apps kept running go if asked: their windows close with the
         // others (see `close_windows`).
         if stops.apps

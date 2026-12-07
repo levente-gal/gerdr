@@ -324,7 +324,7 @@ impl Gerdr {
                 project,
                 slug,
                 crate::flow::Act::OfferFixes {
-                    text: (text).into(),
+                    text,
                 },
             );
         }
@@ -614,7 +614,7 @@ impl Gerdr {
                 project,
                 slug,
                 crate::flow::Act::OfferFixes {
-                    text: (text).into(),
+                    text,
                 },
             ),
             _ => self.show_success(text),
