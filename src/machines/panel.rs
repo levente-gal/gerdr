@@ -2118,7 +2118,7 @@ mod tests {
     use crate::machines::{LinkInfo, Site};
 
     fn up() -> LinkState {
-        LinkState::Up(LinkInfo {
+        LinkState::Up(Box::new(LinkInfo {
             site: Site {
                 version: "0.9.3".into(),
                 id: "0123456789abcdef".into(),
@@ -2126,7 +2126,7 @@ mod tests {
             },
             socket: "/s".into(),
             control: "/c".into(),
-        })
+        }))
     }
 
     fn row(name: &str) -> MachineRowView {

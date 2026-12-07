@@ -559,6 +559,9 @@ impl Engine {
             verifying: jobs.build.verifying.iter().cloned().collect(),
             pending_verify: jobs.build.pending_verify.iter().cloned().collect(),
             setting_up: jobs.build.setting_up.iter().cloned().collect(),
+            machine_troubles: (self.machines.links.iter())
+                .filter_map(|(name, link)| link.work.as_ref()?.flow.as_ref()?.trouble(name))
+                .collect(),
         }
     }
 

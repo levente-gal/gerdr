@@ -20,6 +20,7 @@
 
 pub(crate) mod checks;
 pub(crate) mod edit;
+pub(crate) mod flow_link;
 pub(crate) mod handback;
 pub(crate) mod lease;
 pub(crate) mod load;
@@ -281,6 +282,10 @@ pub struct Site {
     /// Those of `AGENT_ENV` its login shell sets: where its agent CLIs keep
     /// their folders, when not where they do by default.
     pub env: std::collections::BTreeMap<String, String>,
+    /// Its `XDG_RUNTIME_DIR`: its flow daemon's socket is under it.
+    pub runtime: String,
+    /// Where gerdr is there, found as herdr is, if it is.
+    pub gerdr: Option<String>,
 }
 
 impl Site {
@@ -324,6 +329,8 @@ echo "HOME=$HOME"; echo "DATA=$d"; echo "CONFIG=$c"
 for n in {agent_env}; do echo "ENV_$n=$(pick "$n")"; done
 h=$(PATH="$p:$HOME/.local/bin:$HOME/.cargo/bin:$PATH"; export PATH; command -v herdr)
 echo "HERDR=$h"
+echo "GERDR=$(PATH="$p:$HOME/.local/bin:$HOME/.cargo/bin:$PATH"; export PATH; command -v gerdr)"
+r=$(pick XDG_RUNTIME_DIR); echo "RUNTIME=${{r:-${{XDG_RUNTIME_DIR:-/run/user/$(id -u)}}}}"
 if [ -n "$h" ]; then echo "VERSION=$("$h" --version 2>/dev/null)"; fi
 f="$d/gerdr/machine-id"
 mkdir -p "$d/gerdr" && {{ [ -s "$f" ] || echo {new_id} > "$f"; }}
@@ -361,6 +368,8 @@ pub fn parse_site(text: &str) -> Site {
                     .to_owned()
             }
             "MACHINE" => site.id = value.to_owned(),
+            "RUNTIME" => site.runtime = value.to_owned(),
+            "GERDR" if value.starts_with('/') => site.gerdr = Some(value.to_owned()),
             "NOW" => site.now = value.parse().unwrap_or_default(),
             _ if !value.is_empty() && key.starts_with("ENV_") => {
                 site.env
@@ -388,7 +397,7 @@ pub enum LinkEvent {
     /// How far connecting to address `target` got.
     Step { target: String, text: String },
     /// Up at address `target`.
-    Up { target: String, info: LinkInfo },
+    Up { target: String, info: Box<LinkInfo> },
     /// It went down, or couldn't come up at any address: `target` is the
     /// one `failure` is for. `retrying` if it keeps trying.
     Down {
@@ -937,7 +946,7 @@ fn run_link_with<H: Held>(
                 }
                 tx(LinkEvent::Up {
                     target: target.clone(),
-                    info,
+                    info: Box::new(info),
                 });
                 was_up = true;
                 wait = RETRY_FIRST;
@@ -983,7 +992,7 @@ fn run_link_with<H: Held>(
 pub enum LinkState {
     /// Saying how far it got.
     Connecting(String),
-    Up(LinkInfo),
+    Up(Box<LinkInfo>),
     /// Lost or away; its thread keeps trying.
     Retrying(Failure),
     /// Given up: the user has to do something.
@@ -1110,7 +1119,12 @@ impl crate::flow::engine::Engine {
                 link.connected_since = Some(Instant::now());
                 link.last_seen = link.connected_since;
                 link.lost = false;
-                if let Err(err) = self.start_work(&name, target, info) {
+                let linked = (self.start_work(&name, target, *info)).and_then(|id| {
+                    self.machines
+                        .work_of_mut(&id)
+                        .map_or(Ok(()), Work::start_flow_link)
+                });
+                if let Err(err) = linked {
                     tracing::warn!("flow: machine {name}: starting its work: {err}");
                 }
             }
@@ -1788,7 +1802,7 @@ impl Gerdr {
                 link.last_seen = link.connected_since;
                 let link_was_lost = std::mem::take(&mut link.lost);
                 self.answered_at(&name, &target, &info.site.id);
-                self.start_work(&name, target.clone(), info);
+                self.start_work(&name, target.clone(), *info);
                 if let Some(tried) = kept {
                     self.edit_kept(tried);
                 } else if asked {
@@ -2522,14 +2536,14 @@ mod tests {
     #[test]
     fn a_task_names_the_address_in_use_and_the_others() {
         let two = crate::config::Addresses(vec!["a@office".into(), "a@home".into()]);
-        let up = LinkState::Up(LinkInfo {
+        let up = LinkState::Up(Box::new(LinkInfo {
             site: Site {
                 version: "0.9.1".into(),
                 ..Site::default()
             },
             socket: PathBuf::new(),
             control: PathBuf::new(),
-        });
+        }));
         let task = machine_task("b", &two, Some(("a@home", &up)));
         assert_eq!(task.detail, "a@home · herdr 0.9.1 · also: a@office");
         // Not connected: its first.
@@ -2890,11 +2904,11 @@ mod tests {
     }
 
     fn up() -> LinkState {
-        LinkState::Up(LinkInfo {
+        LinkState::Up(Box::new(LinkInfo {
             site: Site::default(),
             socket: PathBuf::new(),
             control: PathBuf::new(),
-        })
+        }))
     }
 
     #[test]

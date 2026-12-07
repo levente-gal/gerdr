@@ -223,6 +223,8 @@ pub enum WorkEvent {
     ViewTrouble(String),
     /// What it last said of that holds no more.
     ViewTroubleOver(String),
+    /// How the flow daemon's link to the one there stands.
+    Flow(crate::machines::flow_link::FlowStanding),
     Pulled {
         project: String,
         slug: String,
@@ -257,6 +259,11 @@ pub struct Work {
     views: Arc<Mutex<crate::machines::views::ViewAsk>>,
     /// How busy it last said it is.
     pub load: Option<Load>,
+    /// Where its threads say things.
+    tx: WorkTx,
+    /// How the flow daemon's link to the flow daemon there stands, if it
+    /// has one (see `flow_link`).
+    pub(crate) flow: Option<crate::machines::flow_link::FlowStanding>,
 }
 
 impl Drop for Work {
@@ -279,6 +286,7 @@ impl Work {
             control: info.control.clone(),
         };
         let view_tx = tx.clone();
+        let view_tx_kept = tx.clone();
         let lister = {
             let (socket, stop, tx, id) =
                 (info.socket.clone(), stop.clone(), tx.clone(), id.clone());
@@ -346,7 +354,22 @@ impl Work {
             dirty: HashMap::new(),
             rested: HashMap::new(),
             load: None,
+            tx: view_tx_kept,
+            flow: None,
         })
+    }
+
+    /// Link to the flow daemon there, for as long as this work runs.
+    pub(crate) fn start_flow_link(&mut self) -> std::io::Result<()> {
+        let (tx, id) = (self.tx.clone(), self.id.clone());
+        crate::machines::flow_link::spawn(
+            self.target.clone(),
+            self.info.clone(),
+            self.stop.clone(),
+            move |standing| send(&tx, &id, WorkEvent::Flow(standing)),
+        )?;
+        self.flow = Some(crate::machines::flow_link::FlowStanding::Connecting);
+        Ok(())
     }
 
     /// Have the sandboxes in `asked` asked about from now on.
@@ -856,7 +879,7 @@ impl Machines {
         Some((work.reach(), work.side()))
     }
 
-    fn work_of_mut(&mut self, id: &str) -> Option<&mut Work> {
+    pub(crate) fn work_of_mut(&mut self, id: &str) -> Option<&mut Work> {
         (self.links.values_mut())
             .filter_map(|link| link.work.as_mut())
             .find(|work| work.id == id)
@@ -1981,6 +2004,13 @@ impl crate::flow::engine::Engine {
                     self.show_warning(format!("Work on {name} can't come back: {text}"));
                 }
             }
+            WorkEvent::Flow(standing) => {
+                let name = self.machines.machine_name(id);
+                tracing::info!("flow: machine {name}'s flow daemon: {standing:?}");
+                if let Some(work) = self.machines.work_of_mut(id) {
+                    work.flow = Some(standing);
+                }
+            }
             // What this daemon asks nothing of: a desktop's.
             other => tracing::debug!("machine {id}: {other:?} isn't the flow's"),
         }
@@ -2242,7 +2272,10 @@ mod tests {
 
     fn work() -> Work {
         let (jobs, _rx) = mpsc::channel();
+        let (tx, _) = channel::channel();
         Work {
+            tx,
+            flow: None,
             views: Arc::default(),
             load: None,
             id: "m".into(),

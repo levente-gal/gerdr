@@ -342,6 +342,10 @@ pub struct Mirror {
     pub(crate) pending_verify: Vec<(String, String)>,
     #[serde(default)]
     pub(crate) setting_up: Vec<(String, String)>,
+    /// What keeps the flow daemon from the flow daemons of other machines,
+    /// for the problems list.
+    #[serde(default)]
+    pub(crate) machine_troubles: Vec<String>,
 }
 
 /// The last lines of a stage agent's pane (see `page::tail`).

@@ -37,8 +37,11 @@ pub const STALE: &str = "it changed elsewhere";
 /// The problems' source for a daemon not running.
 const PROBLEM: &str = "flow daemon";
 
+/// The problems' source for what keeps the daemon from other machines'.
+const MACHINES: &str = "machine flow";
+
 /// A connection to the daemon, asked one thing at a time.
-struct Conn {
+pub(crate) struct Conn {
     read: BufReader<UnixStream>,
     write: UnixStream,
 }
@@ -67,7 +70,31 @@ impl Conn {
         }
     }
 
-    fn call(&mut self, request: &Request, time: Duration) -> std::io::Result<Reply> {
+    /// Connect to the daemon on `path` as another daemon does: what it
+    /// says hello with.
+    pub(crate) fn hello_at(path: &std::path::Path) -> std::io::Result<(Self, Reply)> {
+        let write = UnixStream::connect(path)?;
+        let read = BufReader::new(write.try_clone()?);
+        let mut conn = Self { read, write };
+        let hello = Request::Hello {
+            protocol: PROTOCOL,
+            display: None,
+        };
+        let reply = conn.call(&hello, PUT_TIME)?;
+        Ok((conn, reply))
+    }
+
+    /// A connection on `stream`, as tests make one.
+    #[cfg(test)]
+    pub(crate) fn for_test(stream: UnixStream) -> Self {
+        let read = BufReader::new(stream.try_clone().unwrap());
+        Self {
+            read,
+            write: stream,
+        }
+    }
+
+    pub(crate) fn call(&mut self, request: &Request, time: Duration) -> std::io::Result<Reply> {
         let line = serde_json::to_string(request).map_err(std::io::Error::other)?;
         self.write.set_write_timeout(Some(time))?;
         writeln!(self.write, "{line}")?;
@@ -436,7 +463,10 @@ impl Gerdr {
                 self.engine.out.push(*effect);
                 self.engine_said();
             }
-            Push::Mirror(mirror) => self.engine.jobs.mirror = *mirror,
+            Push::Mirror(mirror) => {
+                crate::problems::set(MACHINES, mirror.machine_troubles.clone());
+                self.engine.jobs.mirror = *mirror;
+            }
             Push::Probed {
                 project,
                 slug,

@@ -384,6 +384,9 @@ pub enum Reply {
         /// The daemon's `build`: none from one older than this field.
         #[serde(default)]
         build: String,
+        /// The gerdr version it is, as its user knows it.
+        #[serde(default)]
+        version: String,
     },
     Loaded {
         features: Vec<Held>,
@@ -1260,6 +1263,7 @@ fn connection(id: u64, stream: UnixStream, state: &Mutex<Daemon>, path: &Path) {
                             protocol: PROTOCOL,
                             boot: daemon.state.boot,
                             build: build(),
+                            version: env!("CARGO_PKG_VERSION").to_owned(),
                         }
                     }
                     Request::Load { project } => match daemon.state.load(&project) {
