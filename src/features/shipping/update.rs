@@ -3,6 +3,7 @@
 //! merge or a rebase in the feature's worktree. The feature then goes
 //! through Verify again, as the code it would merge changed.
 
+use crate::features::shipping::change::ShipChange;
 use crate::{
     Gerdr,
     feature::{self, UpdateWay, ship},
@@ -192,33 +193,25 @@ impl Gerdr {
         slug: &str,
         results: Vec<Result<(feature::BaseUpdate, Option<String>), String>>,
     ) {
-        let Some(feature) = self.feature_mut(project, slug) else {
+        let Some(title) = self.feature(project, slug).map(|f| f.title.clone()) else {
             return;
         };
-        let title = feature.title.clone();
         let (mut said, mut failed) = (Vec::new(), Vec::new());
-        for result in results {
+        for result in &results {
             match result {
-                Ok((update, patch)) => {
-                    said.push(format!(
-                        "{} {} {}",
-                        update.repo,
-                        update.way.done_word(),
-                        update.onto
-                    ));
-                    feature.updated_from_base(update, patch.as_deref(), feature::now());
-                }
+                Ok((update, _)) => said.push(format!(
+                    "{} {} {}",
+                    update.repo,
+                    update.way.done_word(),
+                    update.onto
+                )),
                 Err(why) => {
                     tracing::warn!("updating feature {project}/{slug} from its base: {why}");
-                    feature.log(
-                        feature::now(),
-                        format!("Update from the base stopped: {why}"),
-                    );
-                    failed.push(why);
+                    failed.push(why.clone());
                 }
             }
         }
-        self.save_feature(project, slug);
+        self.ship_change::<()>(project, slug, ShipChange::BaseUpdated { results });
         let (said, failed) = (said.join(", "), failed.join("; "));
         if said.is_empty() {
             return self.show_error(format!("Couldn't update \u{201c}{title}\u{201d}: {failed}"));

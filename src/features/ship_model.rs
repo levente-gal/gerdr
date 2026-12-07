@@ -30,7 +30,7 @@ pub(super) fn split_ship(actions: Vec<Action>) -> (Vec<Action>, Vec<Action>, Vec
 
 /// What `Gerdr` says once a ship's steps through origin ran
 /// (`Feature::shipped`).
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(crate) enum Shipped {
     /// It stopped: `why` is logged and kept as its problem.
     Failed { why: String },
@@ -43,7 +43,7 @@ pub(crate) enum Shipped {
 }
 
 /// What `Gerdr` says once a squash ran (`Feature::squashed`).
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(crate) struct SquashEnd {
     /// What a commit hook changed, as toasts: a notice when only layout.
     pub hooked: Vec<(String, bool)>,

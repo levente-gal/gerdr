@@ -4,12 +4,13 @@
 //! their body and its squash as its message (`ship::pr_body`,
 //! `ship::squash_message`).
 
+use crate::features::shipping::change::ShipChange;
 use std::path::Path;
 
 use crate::{
     Gerdr,
     feature::{
-        self, Feature, SUMMARY_FILE, Stage, Status, SummaryRun,
+        Feature, SUMMARY_FILE, Stage, Status,
         agents::{command_line, with_prompt},
         store,
     },
@@ -98,18 +99,14 @@ impl Gerdr {
             &pane,
             crate::features::stages::agents::summary_tab_label(&agent),
         );
-        let now = feature::now();
-        let Some(feature) = self.feature_mut(project, slug) else {
-            return;
-        };
-        feature.shipping.summary = Some(SummaryRun {
-            at: now,
+        let change = ShipChange::SummaryAsked {
             agent: agent.clone(),
-            pane: Some(pane),
+            pane,
             n,
-        });
-        feature.log(now, format!("Summary asked of {agent}"));
-        self.save_feature(project, slug);
+        };
+        if !self.ship_change::<bool>(project, slug, change) {
+            return;
+        }
         if asked {
             self.show_success(format!("{agent} is writing the summary"));
         }

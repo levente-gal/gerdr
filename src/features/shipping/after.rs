@@ -5,6 +5,7 @@
 //! (Alt+Z), and, for worktrees, the launcher. An abandoned feature comes back
 //! the same way, open again, with what it had uncommitted (`layout::keep`).
 
+use crate::features::shipping::change::ShipChange;
 use crate::{
     Gerdr, Tab,
     feature::{self, AfterDone, AfterStep, layout},
@@ -99,17 +100,8 @@ impl Gerdr {
         tabs: Vec<serde_json::Value>,
         heads: Vec<feature::KeptHead>,
     ) {
-        let Some(feature) = self.feature_mut(project, slug) else {
-            return;
-        };
-        feature.after_ran(AfterDone {
-            at: feature::now(),
-            step,
-            tabs,
-            heads,
-            undone: None,
-        });
-        self.save_feature(project, slug);
+        let change = ShipChange::AfterRan { step, tabs, heads };
+        self.ship_change::<()>(project, slug, change);
     }
 
     /// Say `text`, a success of shipping feature `slug`: with a Reopen
@@ -175,19 +167,13 @@ impl Gerdr {
         if !self.reopen_with_tabs(project, slug, &done) {
             return;
         }
-        let Some(feature) = self.feature_mut(project, slug) else {
+        let Some(title) = self.feature(project, slug).map(|f| f.title.clone()) else {
             return;
         };
-        let now = feature::now();
-        feature.after_undid(step, now);
+        if !self.ship_change::<bool>(project, slug, ShipChange::AfterUndid { step }) {
+            return;
+        }
         let tabs = step == AfterStep::CloseTabs;
-        let said = match tabs {
-            true => "tabs reopened",
-            false => "workspace reopened",
-        };
-        feature.log(now, said);
-        let title = feature.title.clone();
-        self.save_feature(project, slug);
         self.show_success(match tabs {
             true => format!("Reopened the tabs of \u{201c}{title}\u{201d}"),
             false => format!("Reopened the workspace of \u{201c}{title}\u{201d}"),
@@ -251,7 +237,7 @@ impl Gerdr {
         slug: &str,
         result: Result<(), String>,
     ) {
-        let Some(feature) = self.feature_mut(project, slug) else {
+        let Some(feature) = self.feature(project, slug).cloned() else {
             return;
         };
         let title = feature.title.clone();
@@ -264,25 +250,13 @@ impl Gerdr {
         let Some(done) = feature.after_done(AfterStep::Remove).cloned() else {
             return;
         };
-        let now = feature::now();
-        feature.after_undid(AfterStep::Remove, now);
-        // Abandoned, it is open again, as it was.
-        let abandoned = feature.status == feature::Status::Abandoned;
-        if abandoned {
-            feature.status = feature::Status::Open;
-        }
-        feature.log(
-            now,
-            if abandoned {
-                "restored"
-            } else {
-                "worktrees restored"
-            },
-        );
-        let dirs: Vec<std::path::PathBuf> = (feature.folders().into_iter())
-            .map(|(_, dir)| dir.to_path_buf())
-            .collect();
-        self.save_feature(project, slug);
+        let Some((abandoned, dirs)) = self.ship_change::<Option<(bool, Vec<std::path::PathBuf>)>>(
+            project,
+            slug,
+            ShipChange::Restored,
+        ) else {
+            return;
+        };
         // Its folders link to its stage files again once its workspace opens.
         for dir in &dirs {
             self.engine.features.docs_linked.remove(dir);

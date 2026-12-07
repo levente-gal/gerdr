@@ -29,6 +29,7 @@
 //! `localhost`, its sandbox runs and the link is up: a page closed, or a link
 //! lost, closes them, and a link back or a restarted gerdr opens them again.
 
+use crate::features::stages::sandbox_change::SandboxChange;
 use std::{
     collections::{BTreeMap, BTreeSet},
     io::{self, ErrorKind, Read, Write},
@@ -1097,14 +1098,11 @@ impl Gerdr {
         {
             return;
         }
-        let name = ask.name.clone();
-        if let Some(f) = self.feature_mut(project, slug) {
-            let what = match ask.what {
-                StopFor::Remove => "Sandbox removed",
-                _ => "Sandbox stopped",
-            };
-            f.log(crate::feature::now(), format!("{what} from {name}"));
-        }
+        let change = SandboxChange::AskedFrom {
+            what: ask.what,
+            name: ask.name.clone(),
+        };
+        self.sandbox_change::<()>(project, slug, change);
         self.sandbox_stopped(project, slug, ask.what, Ok(()));
     }
 
@@ -1202,18 +1200,11 @@ impl Gerdr {
             }
             return;
         }
-        let name = ask.name.clone();
-        if let Some(f) = self.feature_mut(project, slug) {
-            let now = crate::feature::now();
-            let what = match ask.what {
-                StopFor::Stop => "Sandbox stopped",
-                StopFor::Remove => "Sandbox removed",
-                StopFor::Restart => "Sandbox restarted",
-                StopFor::Reset => "Sandbox data reset",
-            };
-            f.log(now, format!("{what} from {name}"));
-        }
-        self.save_feature(project, slug);
+        let change = SandboxChange::AskedFrom {
+            what: ask.what,
+            name: ask.name.clone(),
+        };
+        self.sandbox_change::<()>(project, slug, change);
         self.finish_stop(project, slug, ask.what);
     }
 
@@ -1431,12 +1422,8 @@ impl Gerdr {
                 return self.show_error(format!("Couldn't open a shell in the sandbox: {why}"));
             }
         };
-        if let Some(f) = self.feature_mut(project, slug)
-            && let Some(run) = f.sandbox.as_mut()
-        {
-            run.panes.push(pane.clone());
-        }
-        self.save_feature(project, slug);
+        let change = SandboxChange::Shell { pane: pane.clone() };
+        self.sandbox_change::<()>(project, slug, change);
         self.show_machine_pane(&pane);
     }
 

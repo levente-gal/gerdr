@@ -6,6 +6,7 @@ use super::*;
 
 /// What taking repositories out of a feature did, by key: those gone,
 /// those that failed and why, and the pull requests left out with them.
+#[derive(serde::Serialize, serde::Deserialize, Default)]
 pub(super) struct Removed {
     pub(super) gone: Vec<String>,
     pub(super) failed: Vec<(String, String)>,

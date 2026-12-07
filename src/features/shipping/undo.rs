@@ -3,9 +3,10 @@
 //! comes off the base. What went to origin's base stays: that would rewrite
 //! what others may have.
 
+use crate::features::shipping::change::ShipChange;
 use crate::{
     Gerdr,
-    feature::{self, ShipStep, ship},
+    feature::{ShipStep, ship},
     features::{Busy, Done, Job},
     ui::confirm::Then,
 };
@@ -99,34 +100,14 @@ impl Gerdr {
         undone: Vec<(String, ShipStep)>,
         failed: Option<String>,
     ) {
-        let Some(feature) = self.feature_mut(project, slug) else {
+        let Some(title) = self.feature(project, slug).map(|f| f.title.clone()) else {
             return;
         };
-        let title = feature.title.clone();
-        let branch = feature.branch();
-        let now = feature::now();
-        let mut said = Vec::new();
-        for (repo, step) in &undone {
-            let base = feature.repo(repo).map_or("its base", |r| r.base.as_str());
-            let what = (feature.ship_done(repo, *step)).map(|d| d.said(&branch, base));
-            if let Some(what) = what {
-                said.push(format!("{repo}: {what}"));
-            }
-            feature.ship_undid(repo, *step, now);
-        }
-        if !said.is_empty() {
-            feature.log(now, format!("Undone: {}", said.join(", ")));
-        }
-        if let Some(why) = &failed {
-            feature.log(now, format!("Undo stopped: {why}"));
-        }
-        // Nothing it shipped stands any more: it isn't shipped, so Ship is
-        // to do again (not once its worktrees went: there is nothing to ship).
-        if feature.status == feature::Status::Done && !feature.shipped_any() && feature.dir.exists()
-        {
-            feature.untick(feature::Stage::Ship, now);
-        }
-        self.save_feature(project, slug);
+        let change = ShipChange::Undone {
+            undone,
+            failed: failed.clone(),
+        };
+        let said: Vec<String> = self.ship_change(project, slug, change);
         self.probe_feature(project, slug);
         match failed {
             Some(why) => {

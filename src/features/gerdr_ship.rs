@@ -1,6 +1,9 @@
 //! `Gerdr`'s side of taking repositories out, shipping and removing a feature.
 
 use super::*;
+use crate::feature::sandbox_run::SandboxRun;
+use crate::features::shipping::change::ShipChange;
+use crate::features::stages::sandbox_change::SandboxChange;
 
 impl Gerdr {
     /// Whether repositories `keys` can leave feature `slug` now, whatever
@@ -187,16 +190,20 @@ impl Gerdr {
         let labels: HashMap<String, String> = (results.iter())
             .map(|(key, _)| (key.clone(), self.repo_label(feature, key)))
             .collect();
-        let Some(feature) = self.feature_mut(project, slug) else {
-            return;
-        };
         let auto = feature.auto_title();
         let title = feature.title.clone();
-        let Removed {
+        let change = ShipChange::ReposRemoved {
+            to_context,
+            results,
+        };
+        let Some(Removed {
             gone,
             failed,
             left_out,
-        } = feature.repos_removed(feature::now(), to_context, results);
+        }) = self.ship_change(project, slug, change)
+        else {
+            return;
+        };
         let label = |key: &String| labels.get(key).cloned().unwrap_or_else(|| key.clone());
         let named: Vec<String> = gone.iter().map(label).collect();
         let failed: Vec<String> = (failed.iter())
@@ -206,7 +213,6 @@ impl Gerdr {
             })
             .collect();
         if !gone.is_empty() {
-            self.save_feature(project, slug);
             crate::features::pr::review::brief_drops(project, slug, &left_out);
             self.follow_auto_title(project, slug, auto);
             self.show_success(match to_context {
@@ -294,7 +300,7 @@ impl Gerdr {
             ));
         }
         let (squash, prs, pushed) = split_ship(actions);
-        self.settle_ship_plan(project, slug);
+        self.ship_change::<()>(project, slug, ShipChange::Settle);
         // Shipping again: what stopped it last time is past.
         self.set_ship_problem(project, slug, None);
         let busy = Busy {
@@ -333,14 +339,10 @@ impl Gerdr {
     /// Finish feature `slug` at Ship (`unshipped`: with nothing shipped,
     /// its branch and worktrees stay), every step ticked having run.
     fn finish_ship(&mut self, project: &str, slug: &str, unshipped: bool) {
-        self.settle_ship_plan(project, slug);
-        let Some(feature) = self.feature_mut(project, slug) else {
+        let change = ShipChange::Finish { unshipped };
+        let Some(text) = self.ship_change::<Option<String>>(project, slug, change) else {
             return;
         };
-        let Some(text) = feature.finish_ship(feature::now(), unshipped) else {
-            return;
-        };
-        self.save_feature(project, slug);
         self.feature_cursor_to_current_of(project, slug);
         self.after_ship(project, slug);
         self.show_shipped(project, slug, text);
@@ -398,17 +400,19 @@ impl Gerdr {
         (squash, message): (&[Action], String),
         done: ship::Squashed,
     ) {
-        let Some(feature) = self.feature_mut(project, slug) else {
+        let change = ShipChange::Squashed {
+            squash: squash.to_vec(),
+            done,
+        };
+        let Some(SquashEnd { hooked, failed }) = self.ship_change(project, slug, change) else {
             return;
         };
-        let SquashEnd { hooked, failed } = feature.squashed(feature::now(), squash, done);
         for (text, layout) in hooked {
             match layout {
                 true => self.show_notice(text),
                 false => self.show_warning(text),
             }
         }
-        self.save_feature(project, slug);
         if let Some(text) = failed {
             self.keep_squash_draft(project, slug, "", message);
             tracing::warn!("shipping feature {project}/{slug}: {text}");
@@ -528,13 +532,20 @@ impl Gerdr {
         result: Result<Vec<Pr>, (String, Vec<Pr>)>,
     ) {
         let ok = result.is_ok();
-        let Some(feature) = self.feature_mut(project, slug) else {
+        let Some(title) = self.feature(project, slug).map(|f| f.title.clone()) else {
             return;
         };
-        let title = feature.title.clone();
         let squashing = !squash.0.is_empty();
-        let shipped = feature.shipped(feature::now(), patch, squashing, pushed, ran, result);
-        self.save_feature(project, slug);
+        let change = ShipChange::Shipped {
+            patch: patch.map(str::to_owned),
+            squashing,
+            pushed,
+            ran,
+            result,
+        };
+        let Some(shipped) = self.ship_change(project, slug, change) else {
+            return;
+        };
         if ok && squashing {
             self.start_squash(project, slug, squash);
         }
@@ -627,23 +638,6 @@ impl Gerdr {
         });
     }
 
-    /// The tick removing the worktrees holds only as long as what is ticked
-    /// merges everything: settled before shipping, as a route may have
-    /// changed since it was ticked.
-    fn settle_ship_plan(&mut self, project: &str, slug: &str) {
-        let key = (project.to_owned(), slug.to_owned());
-        let check = (self.engine.features.probes.get(&key))
-            .and_then(|p| p.last.as_ref())
-            .and_then(|p| p.ship.clone());
-        let Some(check) = check else {
-            return;
-        };
-        let settled = (self.feature_mut(project, slug)).is_some_and(|f| f.settle_ship_plan(&check));
-        if settled {
-            self.save_feature(project, slug);
-        }
-    }
-
     /// Feature `slug`'s tick was to remove its worktrees: with nothing to
     /// lose they go at once, as asked; else it asks, naming what would.
     fn check_removing_after_ship(&mut self, project: &str, slug: &str) {
@@ -697,10 +691,8 @@ impl Gerdr {
         {
             return;
         }
-        if let Some(plan) = self.engine.features.ship_repo_plan(project, slug, repo) {
-            plan.route = route;
-            self.save_feature(project, slug);
-        }
+        let repo = repo.to_owned();
+        self.ship_change::<()>(project, slug, ShipChange::Route { repo, route });
     }
 
     /// Tick pushing the base of repository `repo` of feature `slug`, merged
@@ -724,10 +716,8 @@ impl Gerdr {
         {
             return;
         }
-        if let Some(plan) = self.engine.features.ship_repo_plan(project, slug, repo) {
-            plan.toggle(step);
-            self.save_feature(project, slug);
-        }
+        let repo = repo.to_owned();
+        self.ship_change::<()>(project, slug, ShipChange::Step { repo, step });
     }
 
     /// Flip a tick of what follows shipping feature `slug`.
@@ -739,17 +729,7 @@ impl Gerdr {
         {
             return;
         }
-        let key = (project.to_owned(), slug.to_owned());
-        let check = (self.engine.features.probes.get(&key))
-            .and_then(|p| p.last.as_ref())
-            .and_then(|p| p.ship.clone());
-        let Some(feature) = self.feature_mut(project, slug) else {
-            return;
-        };
-        match feature.tick_ship_after(after, check.as_ref()) {
-            Ok(()) => self.save_feature(project, slug),
-            Err(why) => self.show_warning(why.into()),
-        }
+        self.ship_change::<()>(project, slug, ShipChange::After { after });
     }
 
     /// Ask before removing feature `slug`'s worktrees, naming what goes
@@ -803,12 +783,10 @@ impl Gerdr {
             ),
         };
         // Its sandbox goes with it: nothing else would ever stop it.
-        let sandbox = self
-            .feature_mut(project, slug)
-            .and_then(|f| f.sandbox.take());
-        if sandbox.is_some() {
-            self.save_feature(project, slug);
-        }
+        let sandbox: Option<SandboxRun> = match feature.sandbox {
+            Some(_) => self.sandbox_change(project, slug, SandboxChange::Take),
+            None => None,
+        };
         let removal = sandbox
             .as_ref()
             .map(|run| self.sandbox_removal(&feature, run));
@@ -880,12 +858,13 @@ impl Gerdr {
     /// says what its commands printed.
     fn cleanup_failed(&mut self, project: &str, slug: &str, failed: &str) {
         tracing::warn!("cleaning up after feature {project}/{slug}: {failed}");
-        let Some(feature) = self.feature_mut(project, slug) else {
+        let Some(title) = self.feature(project, slug).map(|f| f.title.clone()) else {
             return;
         };
-        feature.log(feature::now(), format!("cleanup failed: {failed}"));
-        let title = feature.title.clone();
-        self.save_feature(project, slug);
+        let change = ShipChange::CleanupFailed {
+            failed: failed.to_owned(),
+        };
+        self.ship_change::<()>(project, slug, change);
         let log =
             crate::feature::setup::cleanup_log_path(&feature::store::dir(None, project, slug));
         self.show_warning(format!(
@@ -906,26 +885,20 @@ impl Gerdr {
         if !cleanup.is_empty() {
             self.cleanup_failed(project, slug, &cleanup.join("; "));
         }
-        let Some(feature) = self.feature_mut(project, slug) else {
+        let Some(title) = self.feature(project, slug).map(|f| f.title.clone()) else {
             return;
         };
-        let title = feature.title.clone();
         if let Err(why) = result {
             tracing::warn!("removing the worktrees of feature {project}/{slug}: {why}");
             return self.show_error(format!(
                 "Couldn't remove the worktrees of \u{201c}{title}\u{201d}: {why}"
             ));
         }
-        let now = feature::now();
         forget_problems_of(&title);
         if abandon {
-            feature.status = Status::Abandoned;
-            feature.log(now, "abandoned");
             crate::panes::launch::remove_sandbox_profiles(project, slug);
-        } else {
-            feature.log(now, "worktrees removed");
         }
-        self.save_feature(project, slug);
+        self.ship_change::<()>(project, slug, ShipChange::Removed { abandon });
         if abandon || !heads.is_empty() {
             self.note_after_ship(project, slug, feature::AfterStep::Remove, tabs, heads);
         }

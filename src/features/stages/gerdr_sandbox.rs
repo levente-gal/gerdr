@@ -19,6 +19,7 @@
 //! run the same without asking. A command the feature hasn't been asked about
 //! runs, unless the project's line for it is a comment.
 
+use crate::features::stages::sandbox_change::SandboxChange;
 use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
@@ -455,13 +456,10 @@ impl Gerdr {
         slug: &str,
         picks: &[(SandboxLine, bool)],
     ) {
-        if let Some(f) = self.feature_mut(project, slug) {
-            for (line, on) in picks {
-                (f.sandbox_picks.entry(line.repo.clone()).or_default())
-                    .insert(line.words.clone(), *on);
-            }
-            self.save_feature(project, slug);
-        }
+        let picks = (picks.iter())
+            .map(|(line, on)| (line.repo.clone(), line.words.clone(), *on))
+            .collect();
+        self.sandbox_change::<()>(project, slug, SandboxChange::Picked { picks });
         self.start_sandbox(project, slug);
     }
 
@@ -531,18 +529,10 @@ impl Gerdr {
             crate::problems::forget(PROBLEMS, &failed_text(&title, why));
         }
         forget_out_of_reach(&feature);
-        if let Some(f) = self.feature_mut(project, slug) {
-            let now = feature::now();
-            // Its panes go with the run they belonged to: none outlive a stop.
-            f.sandbox = Some(SandboxRun {
-                machine: machine.clone(),
-                started: now,
-                ..SandboxRun::default()
-            });
-            // Started for real only once it runs: a failure says so after.
-            f.log(now, "Sandbox starting");
-            self.save_feature(project, slug);
-        }
+        let change = SandboxChange::Starting {
+            machine: machine.clone(),
+        };
+        self.sandbox_change::<()>(project, slug, change);
         let busy = Busy {
             project: project.to_owned(),
             slug: slug.to_owned(),
@@ -731,13 +721,14 @@ impl Gerdr {
                     }
                 });
             }
-            if let Some(f) = self.feature_mut(project, slug) {
-                f.sandbox = Some(run);
-                if !stopped {
-                    f.log(feature::now(), format!("Sandbox failed to start: {why}"));
-                }
-            }
-            self.save_feature(project, slug);
+            self.sandbox_change::<()>(
+                project,
+                slug,
+                SandboxChange::Started {
+                    run: Box::new(run),
+                    stopped,
+                },
+            );
             if stopped {
                 // What it got started goes too: asked for, it isn't a failure.
                 return self.finish_stop(project, slug, StopFor::Stop);
@@ -774,11 +765,14 @@ impl Gerdr {
         }
         let holder = run.holder.as_ref().map(|h| h.pid);
         self.note_sandbox_there(project, slug, &run);
-        if let Some(f) = self.feature_mut(project, slug) {
-            f.sandbox = Some(run);
-            f.log(feature::now(), "Sandbox started");
-        }
-        self.save_feature(project, slug);
+        self.sandbox_change::<()>(
+            project,
+            slug,
+            SandboxChange::Started {
+                run: Box::new(run),
+                stopped,
+            },
+        );
         if let Some(missing) = opened {
             return self.say_sandbox_opened(&title, &missing);
         }
@@ -848,12 +842,7 @@ impl Gerdr {
         let missing: Vec<String> = (lines.iter().skip(panes.len()))
             .map(|line| format!("`{}`", line.command))
             .collect();
-        if let Some(f) = self.feature_mut(project, slug)
-            && let Some(run) = f.sandbox.as_mut()
-        {
-            run.panes = panes;
-        }
-        self.save_feature(project, slug);
+        self.sandbox_change::<()>(project, slug, SandboxChange::Panes { panes });
         self.say_sandbox_opened(&feature.title, &missing);
     }
 
@@ -906,12 +895,8 @@ impl Gerdr {
         if let Some(socket) = (self.session.herdr.as_ref()).map(|h| h.socket().to_path_buf()) {
             spawn_prepare(socket, vec![prep]);
         }
-        if let Some(f) = self.feature_mut(project, slug)
-            && let Some(run) = f.sandbox.as_mut()
-        {
-            run.panes.push(pane.clone());
-        }
-        self.save_feature(project, slug);
+        let change = SandboxChange::Shell { pane: pane.clone() };
+        self.sandbox_change::<()>(project, slug, change);
         self.show_herdr_pane(&pane);
     }
 
@@ -1195,19 +1180,14 @@ impl Gerdr {
         if let Err(why) = result {
             tracing::warn!("stopping the sandbox of {slug}: {why}");
             // On its page too, as the one who asked may be on another machine.
-            if let Some(f) = self.feature_mut(project, slug) {
-                f.log(feature::now(), format!("Sandbox couldn't stop: {why}"));
-            }
-            self.save_feature(project, slug);
+            let change = SandboxChange::StopFailed { why: why.clone() };
+            self.sandbox_change::<()>(project, slug, change);
             return self.show_error(format!("The sandbox didn't stop cleanly: {why}"));
         }
         if let Some(feature) = self.feature(project, slug) {
             forget_out_of_reach(feature);
         }
-        if let Some(f) = self.feature_mut(project, slug) {
-            f.sandbox_stopped(what);
-            self.save_feature(project, slug);
-        }
+        self.sandbox_change::<()>(project, slug, SandboxChange::Stopped { what });
         if what.starts_again() {
             self.start_sandbox(project, slug);
         } else if what.removes() {

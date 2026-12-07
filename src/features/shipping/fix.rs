@@ -6,9 +6,10 @@
 //! staged, a folder on the wrong branch, a login) goes to an agent of the
 //! feature's own, told what failed and where git's output is.
 
+use crate::features::shipping::change::ShipChange;
 use crate::{
     Gerdr,
-    feature::{self, Feature, Stage, Status, ship},
+    feature::{self, Feature, Stage, ship},
 };
 
 /// What a fix round from a Ship problem is about, in its toasts, log and
@@ -57,17 +58,11 @@ impl Gerdr {
 
     /// Keep `why` as why shipping feature `slug` stopped, or clear it.
     pub(crate) fn set_ship_problem(&mut self, project: &str, slug: &str, why: Option<String>) {
-        let Some(f) = self.feature_mut(project, slug) else {
-            return;
-        };
-        if f.shipping.problem.as_ref().map(|p| &p.why) == why.as_ref() {
-            return;
+        let unchanged = (self.feature(project, slug))
+            .is_none_or(|f| f.shipping.problem.as_ref().map(|p| &p.why) == why.as_ref());
+        if !unchanged {
+            self.ship_change::<()>(project, slug, ShipChange::Problem { why });
         }
-        f.shipping.problem = why.map(|why| feature::ShipProblem {
-            at: feature::now(),
-            why,
-        });
-        self.save_feature(project, slug);
     }
 
     /// Have an agent fix why shipping feature `slug` stopped: plan first
@@ -136,20 +131,12 @@ impl Gerdr {
             return;
         };
         let title = feature.title.clone();
-        let now = feature::now();
-        if feature.status == Status::Done {
-            // Refused before it opens, so a refusal changes nothing.
-            let mut open = feature.clone();
-            open.untick(Stage::Ship, now);
-            if let Some(why) = self.engine.fix_round_refusal(&open) {
-                return self.show_warning(why);
-            }
-            let Some(f) = self.feature_mut(project, slug) else {
-                return;
-            };
-            f.untick(Stage::Ship, now);
-            f.log(now, "A hook refused shipping: Ship to do again once fixed");
-            self.save_feature(project, slug);
+        // Refused before it opens, so a refusal changes nothing.
+        let change = ShipChange::OpenForFix {
+            log: "A hook refused shipping: Ship to do again once fixed".into(),
+        };
+        if !self.ship_change::<bool>(project, slug, change) {
+            return;
         }
         let text = hook_text(&title, why, log);
         let again = Some(crate::features::stages::fix::FixStart::ShipProblem { planning });

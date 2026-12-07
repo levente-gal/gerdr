@@ -6,6 +6,7 @@
 //! goes over the new code from Verify on (`pr_watch`), what was posted kept
 //! as posted, and a later review posts only what is new.
 
+use crate::features::shipping::change::ShipChange;
 use std::path::Path;
 
 use crate::git::runner::{self, Reach};
@@ -14,7 +15,6 @@ use crate::{
     feature::{
         self, Feature, Stage, Status, manual,
         pr_submit::{self, BODY_FILE, Event, From, Posted},
-        review_import::FindingState,
         store,
     },
     features::stages::code_review::COMMENTS,
@@ -269,39 +269,22 @@ impl Gerdr {
                 ));
             }
         }
-        let criteria = self.engine.features.criteria(project, slug).to_vec();
-        let Some(f) = self.feature_mut(project, slug) else {
+        let findings: Vec<String> = (done.from.iter())
+            .filter_map(|from| match from {
+                From::Finding(id) => Some(id.clone()),
+                _ => None,
+            })
+            .collect();
+        let manual = done.from.iter().any(|from| matches!(from, From::Manual(_)));
+        let url = done.posted.url.clone();
+        let change = ShipChange::Posted {
+            findings,
+            manual,
+            posted: done.posted,
+        };
+        let Some(text) = self.ship_change::<Option<String>>(project, slug, change) else {
             return;
         };
-        for from in &done.from {
-            if let From::Finding(id) = from
-                && let Some(found) = f
-                    .review
-                    .as_mut()
-                    .and_then(|r| r.findings.iter_mut().find(|x| x.id == *id))
-            {
-                found.state = FindingState::Posted;
-            }
-        }
-        if done.from.iter().any(|from| matches!(from, From::Manual(_))) {
-            manual::mark_sent(&mut f.manual, &criteria);
-        }
-        let posted = done.posted;
-        let number = f.pull_of(&posted.repo).map_or(0, |p| p.number);
-        let mut text = format!("Review of #{number} submitted: {}", posted.event.done());
-        match (posted.inline, posted.in_body) {
-            (0, 0) => {}
-            (i, 0) => text.push_str(&format!(", {i} on lines")),
-            (0, b) => text.push_str(&format!(", {b} in its text")),
-            (i, b) => text.push_str(&format!(", {i} on lines, {b} in its text")),
-        }
-        if posted.flattened {
-            text.push_str(" (GitHub refused the lines: all in its text)");
-        }
-        f.log(feature::now(), text.clone());
-        let url = posted.url.clone();
-        f.shipping.reviews.push(posted);
-        self.save_feature(project, slug);
         let w = self
             .feature_workspace(project, slug)
             .unwrap_or(self.active_workspace);
@@ -402,32 +385,23 @@ impl Gerdr {
         results: Vec<(String, u64, Result<String, String>)>,
     ) {
         self.unbusy(project, slug, Job::PrHead);
-        let mut done = Vec::new();
+        let mut heads = Vec::new();
         for (key, number, result) in results {
-            let head = match result {
-                Ok(head) => head,
+            match result {
+                Ok(head) => heads.push((key, head)),
                 Err(why) => {
                     tracing::warn!("pushing #{number} of {project}/{slug}: {why}");
                     self.show_error(format!("Couldn't push #{number}: {why}"));
-                    continue;
                 }
-            };
-            let Some(f) = self.feature_mut(project, slug) else {
-                return;
-            };
-            let Some(pull) = f.pulls_mut().iter_mut().find(|p| p.repo == key) else {
-                continue;
-            };
-            let base = pull.base_ref.clone();
-            pull.moved_to(&head, &base);
-            let text = format!("Pushed to {} at {}", pull.head_ref, pull.short_head());
-            f.log(feature::now(), text.clone());
-            done.push(text);
+            }
         }
+        if heads.is_empty() {
+            return;
+        }
+        let done: Vec<String> = self.ship_change(project, slug, ShipChange::PrPushed { heads });
         if done.is_empty() {
             return;
         }
-        self.save_feature(project, slug);
         self.show_success(done.join(", "));
         self.probe_feature(project, slug);
         self.refresh_pr_reviews();
@@ -553,45 +527,13 @@ impl Gerdr {
         slug: &str,
         head_repos: Option<Vec<(String, String)>>,
     ) {
-        let Some(f) = self.feature_mut(project, slug) else {
-            return;
-        };
         let on = head_repos.is_some();
-        // The switch is the review's: every pull request of someone else's.
-        for pull in f.pulls_mut().iter_mut().filter(|p| !p.own()) {
-            pull.fix_here = on;
-            let to = (head_repos.iter().flatten()).find(|(key, _)| *key == pull.repo);
-            if let Some((_, head_repo)) = to {
-                pull.head_repo = head_repo.clone();
-            }
-        }
-        let Some(pull) = f.pull() else {
+        let change = ShipChange::FixHere { head_repos };
+        let Some((text, back, goes_on)) =
+            self.ship_change::<Option<(String, bool, bool)>>(project, slug, change)
+        else {
             return;
         };
-        let (number, head_ref) = (pull.number, pull.head_ref.clone());
-        if let Some(review) = f.review.as_mut() {
-            review.posts = !on;
-        }
-        // Findings wanted hold AI review up only while they are fixed here:
-        // done, it opens again for them to be sent; at it, it goes on.
-        let now = feature::now();
-        let back = on && f.findings_wait_again(now);
-        let goes_on = !on
-            && f.current() == Some(Stage::AiReview)
-            && f.review.as_ref().is_some_and(|r| r.open() == 0);
-        let mut text = match on {
-            true => format!(
-                "Fixing #{number} here: its fixes go to an agent, and Push… on Ship sends them to {head_ref}"
-            ),
-            false => {
-                format!("#{number} is commented on again: what its review wants goes to GitHub")
-            }
-        };
-        if back {
-            text.push_str(", and AI review is open again for its findings to fix");
-        }
-        f.log(now, text.clone());
-        self.save_feature(project, slug);
         self.show_success(text);
         if back {
             self.feature_cursor_to_current_of(project, slug);

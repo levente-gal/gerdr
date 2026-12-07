@@ -6,6 +6,7 @@
 //! commits land, the feature goes back to Verify as any update from the base
 //! does (`Feature::updated_from_base`).
 
+use crate::features::shipping::change::ShipChange;
 use crate::{
     Gerdr,
     feature::{
@@ -320,13 +321,8 @@ impl Gerdr {
 
     /// Keep `resolving` on feature `slug`, logging `what`.
     fn set_resolving(&mut self, project: &str, slug: &str, resolving: Resolving, what: &str) {
-        let Some(feature) = self.feature_mut(project, slug) else {
-            return;
-        };
-        let now = feature::now();
-        feature.shipping.resolving = Some(resolving);
-        feature.log(now, what.to_owned());
-        self.save_feature(project, slug);
+        let what = what.to_owned();
+        self.ship_change::<()>(project, slug, ShipChange::Resolving { resolving, what });
         self.probe_feature(project, slug);
     }
 
@@ -408,10 +404,9 @@ impl Gerdr {
         slug: &str,
         result: Result<Vec<String>, String>,
     ) {
-        let Some(feature) = self.feature_mut(project, slug) else {
+        let Some(title) = self.feature(project, slug).map(|f| f.title.clone()) else {
             return;
         };
-        let title = feature.title.clone();
         let committed = match result {
             Ok(committed) => committed,
             Err(why) => {
@@ -419,22 +414,14 @@ impl Gerdr {
                 return self.show_error(why);
             }
         };
-        let now = feature::now();
-        if !committed.is_empty() {
-            let committed = committed.join(", ");
-            feature.log(
-                now,
-                format!("Conflicts stopped; the merge in {committed} was committed already"),
-            );
-            self.save_feature(project, slug);
-            // The read that follows takes them back to Verify, and says so.
-            return self.probe_feature(project, slug);
-        }
-        if let Some(r) = feature.shipping.resolving.take() {
-            feature.log(now, format!("Conflicts in {}: stopped", r.names()));
-        }
-        self.save_feature(project, slug);
+        let change = ShipChange::ResolvingStopped { committed };
+        let stopped = self.ship_change::<bool>(project, slug, change);
         self.probe_feature(project, slug);
+        // Some committed already: the read that follows takes them back to
+        // Verify, and says so.
+        if !stopped {
+            return;
+        }
         self.show_success(format!(
             "Stopped taking on the conflicts of \u{201c}{title}\u{201d}"
         ));

@@ -5,12 +5,13 @@
 //! updates the pull requests. A failed GitHub Actions run can also run
 //! again as it is, for a check that failed by chance.
 
+use crate::features::shipping::change::ShipChange;
 use std::collections::BTreeMap;
 
 use crate::{
     Gerdr,
     feature::{
-        self, Feature, Stage, Status,
+        self, Feature, Stage,
         pr::{self, CiCheck},
         ship::PrState,
     },
@@ -121,20 +122,12 @@ impl Gerdr {
                 "No check of \u{201c}{title}\u{201d}'s pull requests failed, as GitHub was last read"
             ));
         }
-        let now = feature::now();
-        if feature.status == Status::Done {
-            // Refused before it opens, so a refusal changes nothing.
-            let mut open = feature.clone();
-            open.untick(Stage::Ship, now);
-            if let Some(why) = self.engine.fix_round_refusal(&open) {
-                return self.show_warning(why);
-            }
-            let Some(f) = self.feature_mut(project, slug) else {
-                return;
-            };
-            f.untick(Stage::Ship, now);
-            f.log(now, "CI failed on GitHub: Ship to do again once fixed");
-            self.save_feature(project, slug);
+        // Refused before it opens, so a refusal changes nothing.
+        let change = ShipChange::OpenForFix {
+            log: "CI failed on GitHub: Ship to do again once fixed".into(),
+        };
+        if !self.ship_change::<bool>(project, slug, change) {
+            return;
         }
         let text = failures_text(&title, &failing);
         let again = Some(crate::features::stages::fix::FixStart::ShipCi { planning });

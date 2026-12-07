@@ -1174,6 +1174,8 @@ impl Engine {
             Act::DeleteShot { id, name } => return json!(self.delete_shot(p, s, &id, &name)),
             Act::SentBackComments { stage, sent } => self.sent_back_comments(p, s, stage, sent),
             Act::Manual { change } => return self.change_manual(p, s, change),
+            Act::Ship { change } => return self.change_ship(p, s, *change),
+            Act::Sandbox { change } => return self.change_sandbox(p, s, *change),
             Act::Create { new } => return json!(self.create_feature(p, s, *new)),
             Act::Linked { made, repos } => return json!(self.link_feature(p, s, made, repos)),
             Act::AddContext { repo } => return json!(self.add_context_repo(p, s, repo)),
@@ -1695,6 +1697,53 @@ mod tests {
             panic!();
         };
         assert!(why.contains("there already"), "{why}");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn ship_opens_a_shipped_feature_for_a_fix_once_and_logs_why() {
+        use crate::features::shipping::change::ShipChange;
+        use serde_json::json;
+        let root = root("ship-open");
+        let (mut engine, _) = engine(&root);
+        let mut f = Feature {
+            project: "p".into(),
+            slug: "a".into(),
+            status: crate::feature::Status::Done,
+            ..Default::default()
+        };
+        let mark = crate::feature::Mark {
+            at: 1,
+            by: "you".into(),
+            note: String::new(),
+            patch: None,
+        };
+        f.marks.insert(crate::feature::Stage::Ship, mark);
+        engine.features.all.insert("p".into(), vec![f]);
+        let open = |e: &mut Engine| {
+            let log = "CI failed".to_owned();
+            e.act(
+                "p",
+                "a",
+                Act::Ship {
+                    change: ShipChange::OpenForFix { log },
+                },
+            )
+        };
+        assert_eq!(open(&mut engine), json!(true));
+        let f = engine.feature("p", "a").unwrap();
+        assert_ne!(f.status, crate::feature::Status::Done);
+        assert_eq!(
+            f.history.iter().filter(|e| e.what == "CI failed").count(),
+            1
+        );
+        // Open already: nothing more to log.
+        assert_eq!(open(&mut engine), json!(true));
+        let f = engine.feature("p", "a").unwrap();
+        assert_eq!(
+            f.history.iter().filter(|e| e.what == "CI failed").count(),
+            1
+        );
         let _ = std::fs::remove_dir_all(&root);
     }
 

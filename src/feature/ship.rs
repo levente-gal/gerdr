@@ -44,7 +44,7 @@ use crate::{
 };
 
 /// One step of shipping, in the order they run.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Action {
     /// Put `feature/<slug>` of `repo` back on its worktree, on no branch
     /// (a detached HEAD), at its commit: the branch is in that commit's
@@ -1013,7 +1013,7 @@ pub fn open_prs(
 
 /// What `run_steps` did: each step it ran, and the pull requests it opened or
 /// kept, in order.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Ran {
     pub done: Vec<ShipDone>,
     pub prs: Vec<Pr>,
@@ -2053,7 +2053,7 @@ pub fn squash_message(feature: &Feature) -> String {
 
 /// What a squash of a feature did: each repository squashed, with its
 /// commit, and the one it stopped at, with why.
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Squashed {
     pub went: Vec<(String, String)>,
     pub failed: Option<(String, String)>,
@@ -2067,7 +2067,7 @@ pub struct Squashed {
 /// What a commit hook changed in a squash: the files whose content isn't
 /// the branch's merged, and whether only spacing, line breaks, commas and
 /// semicolons differ, as a formatter changes them.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Hooked {
     pub files: Vec<String>,
     pub layout: bool,

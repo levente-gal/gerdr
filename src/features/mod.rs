@@ -1298,7 +1298,7 @@ pub struct FeaturePanel {
 }
 
 /// What follows shipping, as the Ship page ticks it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum ShipAfter {
     /// The worktrees and branches go.
     Remove,

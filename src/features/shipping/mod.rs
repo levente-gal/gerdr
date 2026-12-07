@@ -2,6 +2,7 @@
 //! shipping or undoes it.
 
 pub(crate) mod after;
+pub(crate) mod change;
 pub(crate) mod ci;
 pub(crate) mod conflicts;
 pub(crate) mod fix;

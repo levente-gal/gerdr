@@ -19,6 +19,7 @@ pub(crate) mod plan_review;
 pub(crate) mod research;
 pub(crate) mod review;
 pub(crate) mod review_cards;
+pub(crate) mod sandbox_change;
 pub(crate) mod sandbox_model;
 pub(crate) mod shot_images;
 pub(crate) mod shot_viewer;

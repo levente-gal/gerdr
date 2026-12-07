@@ -305,6 +305,14 @@ pub enum Act {
         filing: crate::feature::filing::Filing,
         filed: Vec<crate::inbox::tracker::Filed>,
     },
+    /// A change Ship makes to the feature's record.
+    Ship {
+        change: Box<crate::features::shipping::change::ShipChange>,
+    },
+    /// A change the sandbox makes to the feature's record.
+    Sandbox {
+        change: Box<crate::features::stages::sandbox_change::SandboxChange>,
+    },
     /// A change the user makes to the feature's manual test.
     Manual {
         change: crate::features::stages::manual_test::ManualChange,
