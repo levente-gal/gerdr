@@ -1067,6 +1067,7 @@ impl Gerdr {
                 .collect(),
             machines,
             lines_watched: self.chat_jobs.lines_watched.iter().cloned().collect(),
+            watching: self.features_shown(),
         }
     }
 

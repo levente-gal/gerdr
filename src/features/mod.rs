@@ -231,7 +231,7 @@ pub struct Features {
     /// Cursor's models, for the picker of a stage's model.
     pub listed_models: crate::features::stages::models::ListedModels,
     /// The latest probe of each feature, by project and slug.
-    probes: BTreeMap<(String, String), Probed>,
+    pub(crate) probes: BTreeMap<(String, String), Probed>,
     /// The feature folders whose docs link was seen to this run:
     /// `link_feature_docs` goes once for each.
     pub(crate) docs_linked: BTreeSet<PathBuf>,
@@ -388,13 +388,13 @@ const PAGE_KEEP: i32 = 48;
 
 /// A feature's probes (see `ship::probe`).
 #[derive(Debug, Default)]
-struct Probed {
+pub(crate) struct Probed {
     /// The latest one that came back.
     last: Option<Probe>,
     /// When the latest one started.
-    at: Option<Instant>,
+    pub(crate) at: Option<Instant>,
     /// One runs now: only one at a time per feature.
-    running: bool,
+    pub(crate) running: bool,
     /// Probe again once the one running is back: what it reads may be
     /// from before a change.
     again: bool,

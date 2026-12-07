@@ -135,37 +135,25 @@ impl Gerdr {
         }
     }
 
-    /// Probe what is due.
+    /// The features whose page shows here, by project and slug: the
+    /// feature tab's, and the one of a file's tab, which says whether its
+    /// stage is locked by now.
+    pub(crate) fn features_shown(&self) -> BTreeSet<(String, String)> {
+        let panel = (self.ui.overlays.feature_tab.panel.as_ref())
+            .map(|p| (p.project.clone(), p.slug.clone()));
+        let doc = (self.tab().and_then(|t| t.review()))
+            .and_then(|r| r.wd.doc())
+            .map(|d| (d.project.clone(), d.slug.clone()));
+        panel.into_iter().chain(doc).collect()
+    }
+
+    /// Read the criteria of the features shown again, for their pages. The
+    /// daemon probes them (`Engine::watch_tick`): it is told them with the
+    /// panes (`pane_facts`).
     fn feature_watch_tick(&mut self) {
         self.plan_doc_follows();
-        let mut due = Vec::new();
-        if let Some(panel) = &self.ui.overlays.feature_tab.panel {
-            due.push((panel.project.clone(), panel.slug.clone(), PANEL_EVERY));
-        }
-        // A file's tab says whether its stage is locked by now.
-        if let Some(doc) = (self.tab().and_then(|t| t.review())).and_then(|r| r.wd.doc()) {
-            due.push((doc.project.clone(), doc.slug.clone(), PANEL_EVERY));
-        }
-        for (project, all) in &self.engine.features.all {
-            for feature in all.iter().filter(|f| watched(f)) {
-                due.push((project.clone(), feature.slug.clone(), watch_every(feature)));
-            }
-        }
-        let now = Instant::now();
-        // The timer's own jitter doesn't skip a round.
-        let slack = Duration::from_secs(1);
-        for (project, slug, every) in due {
-            let probed = self
-                .engine
-                .features
-                .probes
-                .get(&(project.clone(), slug.clone()));
-            let fresh = probed
-                .and_then(|p| p.at)
-                .is_some_and(|at| now.duration_since(at) + slack < every);
-            if !fresh && !probed.is_some_and(|p| p.running) {
-                self.probe_feature(&project, &slug);
-            }
+        for (project, slug) in self.features_shown() {
+            self.engine.load_criteria(&project, &slug);
         }
     }
 
@@ -334,6 +322,34 @@ impl crate::flow::engine::Engine {
 
     pub fn feature_tasks(&self) -> Vec<Task> {
         self.features.feature_tasks(&self.jobs, &self.projects)
+    }
+}
+
+impl crate::flow::engine::Engine {
+    /// The patch watch, run by the daemon each tick: probe the features
+    /// a desktop shows (`shown`) every `PANEL_EVERY`, and the watched ones
+    /// as often as `watch_every` says, unless probed since or one runs.
+    pub(crate) fn watch_tick(&mut self, shown: &BTreeSet<(String, String)>) {
+        let mut due: Vec<_> = (shown.iter())
+            .map(|(project, slug)| (project.clone(), slug.clone(), PANEL_EVERY))
+            .collect();
+        for (project, all) in &self.features.all {
+            for feature in all.iter().filter(|f| watched(f)) {
+                due.push((project.clone(), feature.slug.clone(), watch_every(feature)));
+            }
+        }
+        let now = Instant::now();
+        // The timer's own jitter doesn't skip a round.
+        let slack = Duration::from_secs(1);
+        for (project, slug, every) in due {
+            let probed = self.features.probes.get(&(project.clone(), slug.clone()));
+            let fresh = probed
+                .and_then(|p| p.at)
+                .is_some_and(|at| now.duration_since(at) + slack < every);
+            if !fresh && !probed.is_some_and(|p| p.running) {
+                self.probe_feature(&project, &slug);
+            }
+        }
     }
 }
 

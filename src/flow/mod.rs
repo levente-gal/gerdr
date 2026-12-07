@@ -351,6 +351,12 @@ pub fn socket() -> Option<PathBuf> {
     Some(crate::phone::control::dir()?.join("flow.sock"))
 }
 
+/// Where the daemon keeps the display a desktop last told it: a daemon
+/// started with none open makes its panes on it.
+fn display_path() -> Option<PathBuf> {
+    Some(crate::phone::control::dir()?.join("flow-display.json"))
+}
+
 /// Where a daemon the desktop starts logs.
 pub fn log_path() -> Option<PathBuf> {
     Some(crate::phone::control::dir()?.join("flow.log"))
@@ -536,6 +542,11 @@ impl State {
         })
     }
 
+    /// A desktop, the first there: any tells the user of any feature.
+    fn any_desktop(&self) -> Option<u64> {
+        self.subscribers.first().map(|s| s.id)
+    }
+
     /// Have desktop `id` do `effect`; one that can't take it is let go.
     fn say(&mut self, id: u64, effect: engine::Effect) {
         let line = match serde_json::to_string(&Reply::Said {
@@ -652,6 +663,10 @@ fn serve(path: &Path) -> std::io::Result<()> {
     let mut engine = engine::Engine::reading_projects(Box::new(engine::Sessions::default()));
     let settings_at = settings_changed();
     take_settings(&mut engine);
+    let kept = display_path().and_then(|p| std::fs::read(p).ok());
+    if let Some(display) = kept.and_then(|b| serde_json::from_slice(&b).ok()) {
+        engine.display(display);
+    }
     let (jobs, done) = smithay::reexports::calloop::channel::channel();
     engine.jobs.done = Some(jobs);
     let state = Arc::new(Mutex::new(Daemon {
@@ -659,6 +674,9 @@ fn serve(path: &Path) -> std::io::Result<()> {
         engine,
         synced: None,
         settings_at,
+        listed: None,
+        notifier: None,
+        pusher: None,
     }));
     let polled = state.clone();
     std::thread::Builder::new()
@@ -699,11 +717,22 @@ struct Daemon {
     synced: Option<u64>,
     /// When the settings file was changed, as last read.
     settings_at: Option<std::time::SystemTime>,
+    /// When every project's features were last read, if they were.
+    listed: Option<std::time::Instant>,
+    /// The notifications it sends itself while no desktop is there.
+    notifier: Option<crate::sys::notify::Notifier>,
+    pusher: Option<crate::phone::web_push::Pusher>,
 }
+
+/// How often the daemon reads the project list again for projects it
+/// doesn't hold yet: their features are watched with no desktop open.
+const LIST_AGAIN: Duration = Duration::from_secs(10);
 
 /// When the settings file was last changed: none while it isn't there.
 fn settings_changed() -> Option<std::time::SystemTime> {
-    std::fs::metadata(crate::config::config_file()).and_then(|m| m.modified()).ok()
+    std::fs::metadata(crate::config::config_file())
+        .and_then(|m| m.modified())
+        .ok()
 }
 
 /// Run the flow by the settings file as it is now, as a desktop does on
@@ -763,6 +792,7 @@ impl Daemon {
             tracing::info!("flow: the settings changed, read again");
             take_settings(&mut self.engine);
         }
+        self.hold_every_project();
         self.sync();
         let features = self.state.held.values().flat_map(|p| p.values());
         self.engine.poll(features.map(|(h, _)| &h.feature));
@@ -782,7 +812,65 @@ impl Daemon {
             self.engine.flow_tick(&project);
             self.said(&project);
         }
+        let shown: BTreeSet<(String, String)> = (self.state.subscribers.iter())
+            .filter_map(|s| s.facts.as_ref())
+            .flat_map(|f| f.watching.iter().cloned())
+            .collect();
+        self.engine.watch_tick(&shown);
         self.mirror();
+    }
+
+    /// Read the features of every project not held yet, now and then: the
+    /// flow and the patch watch go on in each with no desktop open.
+    fn hold_every_project(&mut self) {
+        // A daemon of another folder (a test's) holds only what it's asked.
+        if self.state.root.is_some() || self.listed.is_some_and(|t| t.elapsed() < LIST_AGAIN) {
+            return;
+        }
+        self.listed = Some(std::time::Instant::now());
+        for project in crate::projects::Store::load().0.projects {
+            if !self.state.held.contains_key(&project.id)
+                && let Err(why) = self.state.load(&project.id)
+            {
+                // Tried again every `LIST_AGAIN`: a desktop's load tells the user.
+                tracing::debug!("flow: reading {}: {why}", project.id);
+            }
+        }
+    }
+
+    /// Tell the user `summary` of feature `slug` of `project` with no
+    /// desktop there: a desktop notification, and a push to the phones.
+    fn notify(&mut self, project: &str, slug: &str, summary: &str) {
+        let body =
+            (self.engine.projects.project(project)).map_or_else(String::new, |p| p.name.clone());
+        let settings = crate::config::load_notifications();
+        if settings.enabled {
+            if self.notifier.is_none() {
+                match crate::sys::notify::Notifier::connect(settings) {
+                    Ok(notifier) => self.notifier = Some(notifier),
+                    Err(err) => tracing::warn!("flow: notifications: {err}"),
+                }
+            }
+            if let Some(notifier) = &mut self.notifier {
+                notifier.send(&format!("feature:{project}/{slug}"), summary, &body);
+                // Its clicks are of no use with no desktop to show; a bus
+                // gone is connected to again next time.
+                if notifier.dispatch().is_err() {
+                    tracing::warn!("flow: the notification bus is gone");
+                    self.notifier = None;
+                }
+            }
+        }
+        let note = crate::phone::web_push::Note {
+            title: summary.to_owned(),
+            body,
+            tag: format!("feature:{project}/{slug}"),
+            url: format!("/#/f/{project}/{slug}"),
+        };
+        (self
+            .pusher
+            .get_or_insert_with(crate::phone::web_push::Pusher::start))
+        .send(note);
     }
 
     /// Do `act` to feature `slug` of `project`, for the desktop that asked:
@@ -841,6 +929,19 @@ impl Daemon {
         for effect in self.saved().0 {
             match (self.state.runner(project), &effect) {
                 (Some((id, _)), _) => self.state.say(id, effect),
+                // Any desktop tells the user; with none, the daemon does.
+                (None, engine::Effect::Notify { slug, summary, .. }) => {
+                    match self.state.any_desktop() {
+                        Some(id) => self.state.say(id, effect),
+                        None => {
+                            let (slug, summary) = (slug.clone(), summary.clone());
+                            tracing::info!(
+                                "flow: no desktop: notifying {project}/{slug}: {summary}"
+                            );
+                            self.notify(project, &slug, &summary);
+                        }
+                    }
+                }
                 // What only a desktop types or closes waits for one, and
                 // what it tells the user, who wasn't there; the rest is for
                 // eyes on it now.
@@ -849,8 +950,7 @@ impl Daemon {
                     engine::Effect::Drive { .. }
                     | engine::Effect::TellMachine { .. }
                     | engine::Effect::ClosePane(_)
-                    | engine::Effect::Say { .. }
-                    | engine::Effect::Notify { .. },
+                    | engine::Effect::Say { .. },
                 ) => {
                     tracing::info!("flow: no desktop runs {project}: {effect:?} waits");
                     let waiting = self.state.waiting.entry(project.to_owned()).or_default();
@@ -878,7 +978,9 @@ fn jobs_done(
         let Ok(mut daemon) = state.lock() else { return };
         daemon.sync();
         let probed = match &done {
-            crate::features::Done::Probed { project, slug, .. } => Some((project.clone(), slug.clone())),
+            crate::features::Done::Probed { project, slug, .. } => {
+                Some((project.clone(), slug.clone()))
+            }
             _ => None,
         };
         match daemon.engine.daemon_done(done) {
@@ -932,6 +1034,14 @@ fn connection(id: u64, stream: UnixStream, state: &Mutex<Daemon>, path: &Path) {
                             tracing::info!("flow: a desktop speaks protocol {protocol}");
                         }
                         if let Some(display) = display {
+                            let kept = serde_json::to_vec(&display).map_err(|e| e.to_string());
+                            if let Some(path) = display_path()
+                                && let Err(err) = kept.and_then(|bytes| {
+                                    std::fs::write(path, bytes).map_err(|e| e.to_string())
+                                })
+                            {
+                                tracing::warn!("flow: keeping the display: {err}");
+                            }
                             daemon.engine.display(display);
                         }
                         Reply::Hello {
@@ -1037,6 +1147,9 @@ mod tests {
             synced: None,
             // As read: a tick doesn't read this user's settings.
             settings_at: settings_changed(),
+            listed: None,
+            notifier: None,
+            pusher: None,
         };
         let (a, a_read) = UnixStream::pair().unwrap();
         daemon.state.subscribe(1, &a, vec!["p".into()]);
@@ -1083,6 +1196,9 @@ mod tests {
             synced: None,
             // As read: a tick doesn't read this user's settings.
             settings_at: settings_changed(),
+            listed: None,
+            notifier: None,
+            pusher: None,
         };
         let mut f = feature("p", "a");
         f.fresh_fixes = false;
@@ -1161,6 +1277,9 @@ mod tests {
             synced: None,
             // As read: a tick doesn't read this user's settings.
             settings_at: settings_changed(),
+            listed: None,
+            notifier: None,
+            pusher: None,
         };
         let Reply::Accepted { version } = daemon.state.put(feature("p", "a"), None) else {
             panic!("new feature refused");
@@ -1246,21 +1365,28 @@ mod tests {
             synced: None,
             // As read: a tick doesn't read this user's settings.
             settings_at: settings_changed(),
+            listed: None,
+            notifier: None,
+            pusher: None,
         };
-        daemon.engine.projects.projects.push(crate::projects::Project {
-            id: "p".into(),
-            name: "P".into(),
-            session: "gerdr-p".into(),
-            created: 0,
-            last_used: 0,
-            state: crate::projects::RunState::Kept,
-            workspaces: Vec::new(),
-            before_start: String::new(),
-            after_stop: String::new(),
-            tickets: Vec::new(),
-            workflow: Default::default(),
-            shared_base: None,
-        });
+        daemon
+            .engine
+            .projects
+            .projects
+            .push(crate::projects::Project {
+                id: "p".into(),
+                name: "P".into(),
+                session: "gerdr-p".into(),
+                created: 0,
+                last_used: 0,
+                state: crate::projects::RunState::Kept,
+                workspaces: Vec::new(),
+                before_start: String::new(),
+                after_stop: String::new(),
+                tickets: Vec::new(),
+                workflow: Default::default(),
+                shared_base: None,
+            });
         let Reply::Accepted { .. } = daemon.state.put(feature("p", "a"), None) else {
             panic!("new feature refused");
         };
@@ -1277,9 +1403,14 @@ mod tests {
             [engine::Effect::Drive { pane, .. }] if pane == "p1"
         ));
         // Its session not running, it was stopped: the flow waits.
-        daemon.engine.poll([daemon.state.feature("p", "a").unwrap()]);
+        daemon
+            .engine
+            .poll([daemon.state.feature("p", "a").unwrap()]);
         assert!(daemon.facts("p").is_none());
-        sessions.lock().unwrap().insert("gerdr-p".into(), Default::default());
+        sessions
+            .lock()
+            .unwrap()
+            .insert("gerdr-p".into(), Default::default());
         let held = daemon.state.feature("p", "a").unwrap().clone();
         daemon.engine.poll([&held]);
         let facts = daemon.facts("p").expect("no runs: nothing to wait for");

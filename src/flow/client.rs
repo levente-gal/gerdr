@@ -318,7 +318,14 @@ fn subscribe(
                             slug,
                             probe,
                         }) => {
-                            if tx.send(Push::Probed { project, slug, probe }).is_err() {
+                            if tx
+                                .send(Push::Probed {
+                                    project,
+                                    slug,
+                                    probe,
+                                })
+                                .is_err()
+                            {
                                 return;
                             }
                         }

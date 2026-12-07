@@ -489,6 +489,10 @@ pub struct PaneFacts {
     pub machines: HashMap<String, Option<HashMap<String, Option<AgentStatus>>>>,
     /// The panes whose line typed by the chat isn't seen taken yet.
     pub lines_watched: BTreeSet<String>,
+    /// The features whose page the desktop shows, by project and slug: the
+    /// daemon's patch watch probes them every `PANEL_EVERY`.
+    #[serde(default)]
+    pub watching: BTreeSet<(String, String)>,
 }
 
 /// How often the engine asks the sessions what runs.
@@ -1159,9 +1163,8 @@ impl Engine {
 
     /// Ask the session of every project of `features` what runs there.
     pub fn poll<'a>(&mut self, features: impl IntoIterator<Item = &'a Feature>) {
-        let projects: BTreeSet<String> = (features.into_iter())
-            .map(|f| f.project.clone())
-            .collect();
+        let projects: BTreeSet<String> =
+            (features.into_iter()).map(|f| f.project.clone()).collect();
         let sessions: BTreeSet<String> =
             (projects.iter()).filter_map(|p| self.session(p)).collect();
         self.seen.retain(|s, _| sessions.contains(s));
@@ -1246,10 +1249,8 @@ impl Engine {
         let workspace = (self.projects.project(project))
             .and_then(|p| p.workspaces.iter().find(|w| &w.dir == dir))
             .and_then(|w| w.herdr_id.clone());
-        let display = self
-            .display
-            .clone()
-            .ok_or("no gerdr told its display yet")?;
+        // No gerdr ever told it one: its panes show no windows.
+        let display = self.display.clone().unwrap_or_default();
         Ok((session, workspace, display))
     }
 }
@@ -1541,6 +1542,47 @@ mod tests {
     }
 
     #[test]
+    fn the_patch_watch_probes_the_watched_and_shown_features_once_at_a_time() {
+        let root = root("watch");
+        let (mut engine, _) = engine(&root);
+        let (tx, _rx) = smithay::reexports::calloop::channel::channel();
+        engine.jobs.done = Some(tx);
+        let feature = |slug: &str| Feature {
+            project: "p".into(),
+            slug: slug.into(),
+            ..Default::default()
+        };
+        // A squash under way is watched; the others only while shown.
+        let watched = Feature {
+            shipping: crate::feature::Shipping {
+                squash_at: Some(1),
+                ..Default::default()
+            },
+            ..feature("watched")
+        };
+        let all = vec![watched, feature("shown"), feature("other")];
+        engine.features.all.insert("p".into(), all);
+        let shown = BTreeSet::from([("p".to_owned(), "shown".to_owned())]);
+        let running = |e: &Engine, slug: &str| {
+            (e.features.probes.get(&("p".to_owned(), slug.to_owned()))).is_some_and(|p| p.running)
+        };
+        engine.watch_tick(&shown);
+        assert!(running(&engine, "watched"));
+        assert!(running(&engine, "shown"));
+        assert!(!running(&engine, "other"));
+        // One running isn't started again.
+        let at = |e: &Engine| {
+            e.features
+                .probes
+                .get(&("p".to_owned(), "watched".to_owned()))
+                .and_then(|p| p.at)
+        };
+        let first = at(&engine);
+        engine.watch_tick(&shown);
+        assert_eq!(at(&engine), first);
+    }
+
+    #[test]
     fn the_poll_asks_each_projects_session_and_tells_its_panes() {
         let root = root("poll");
         let (mut engine, fake) = engine(&root);
@@ -1579,7 +1621,7 @@ mod tests {
     }
 
     #[test]
-    fn a_feature_tab_opens_in_the_projects_session_once_a_display_is_known() {
+    fn a_feature_tab_opens_in_the_projects_session_with_or_without_a_display() {
         let root = root("open");
         let (mut engine, fake) = engine(&root);
         let f = Feature {
@@ -1589,9 +1631,7 @@ mod tests {
             ..Default::default()
         };
         let dir = root.join("a");
-        let none = engine.open_feature_tab(&f, "claude · Plan", &dir, "claude");
-        assert!(none.is_err(), "{none:?}");
-        engine.display(Display::default());
+        // No desktop told one: the pane shows no windows, and opens.
         let pane = engine
             .open_feature_tab(&f, "claude · Plan", &dir, "claude")
             .unwrap();
