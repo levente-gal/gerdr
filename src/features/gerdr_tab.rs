@@ -662,7 +662,7 @@ impl Gerdr {
         });
         let manual_counts = self.manual_counts(feature);
         let pane = run.and_then(|(_, run)| run.pane.as_deref());
-        let tail = (self.engine.jobs.tail.as_ref())
+        let tail = (self.desktop.tail.as_ref())
             .filter(|t| Some(t.pane.as_str()) == pane)
             .map_or(&[][..], |t| t.lines.as_slice());
         let state = PanelState {
@@ -699,7 +699,7 @@ impl Gerdr {
             sandbox: doing(Job::Sandbox),
             verify: doing(Job::Verify),
             plan: self.planned_checks(feature),
-            check_tails: Some(&self.engine.jobs.check_tails),
+            check_tails: Some(&self.desktop.check_tails),
             code_review: self.code_review_line(&panel.project, &panel.slug),
             code_counts: self
                 .code_reviews

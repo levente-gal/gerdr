@@ -234,20 +234,50 @@ pub struct Features {
     /// The features of other machines already said not to show, by machine and
     /// slug: their names are taken here.
     pub(crate) clashes: BTreeSet<(String, String)>,
-    /// When the tab of each of the features' own agents was first seen gone,
-    /// Cursor's models, for the picker of a stage's model.
-    pub listed_models: crate::features::stages::models::ListedModels,
     /// The latest probe of each feature, by project and slug.
     pub(crate) probes: BTreeMap<(String, String), Probed>,
     /// The feature folders whose docs link was seen to this run:
     /// `link_feature_docs` goes once for each.
     pub(crate) docs_linked: BTreeSet<PathBuf>,
-    /// The project roots `layout::free_for_cursor` went over this run.
-    pub(crate) cursor_freed: BTreeSet<PathBuf>,
-    /// Since when each pane of a run the agent watch skips (a done stage's,
     /// The acceptance criteria of each open feature's brief, by project
     /// and slug, as last read: none kept for a brief without.
     pub(crate) criteria: BTreeMap<(String, String), Vec<feature::manual::Criterion>>,
+}
+
+/// What a desktop keeps of the features for itself: never the flow's, so
+/// never the daemon's (ADR 0016).
+#[derive(Default)]
+pub struct Desktop {
+    /// Cursor's models, for the picker of a stage's model.
+    pub listed_models: crate::features::stages::models::ListedModels,
+    /// The project roots `layout::free_for_cursor` went over this run.
+    pub(crate) cursor_freed: BTreeSet<PathBuf>,
+    /// The last lines of the shown feature's current stage agent's pane,
+    /// while its tab shows and the pane is there.
+    pub(crate) tail: Option<AgentTail>,
+    /// The last lines of the panes of the Verify checks running on the page
+    /// shown, by pane.
+    pub(crate) check_tails: HashMap<String, AgentTail>,
+    /// Whether the tail's timer runs: only while a feature's tab shows.
+    pub(crate) tailing: bool,
+    /// What was pressed on a feature of another machine, while the user is
+    /// asked whether to take it over.
+    pub(crate) take_asked: BTreeMap<(String, String), Option<PanelOutcome>>,
+    /// What was pressed on one the flow daemon takes over now, for when it
+    /// has it (`Effect::TakeEnded`).
+    pub(crate) take_presses: BTreeMap<(String, String), Option<PanelOutcome>>,
+}
+
+impl Desktop {
+    /// A read of pane `pane`'s tail is back. One for a pane no longer the
+    /// tail's (the agent or the tab changed meanwhile) is dropped: the
+    /// tail of the new one is read on its own.
+    pub(crate) fn feature_tail_read(&mut self, pane: &str, lines: Result<Vec<String>, String>) {
+        let Some(tail) = self.tail.as_mut().filter(|t| t.pane == pane) else {
+            return;
+        };
+        tail.read(pane, lines);
+    }
 }
 
 /// The features' work off the thread: its sender, what runs and since
@@ -281,24 +311,11 @@ pub struct FeatureJobs {
     pub(crate) watching: bool,
     /// Where the features' work off the thread sends what came of it.
     pub(crate) done: Option<channel::Sender<Done>>,
-    /// The last lines of the shown feature's current stage agent's pane,
-    /// while its tab shows and the pane is there.
-    pub(crate) tail: Option<AgentTail>,
-    /// The last lines of the panes of the Verify checks running on the page
-    /// shown, by pane.
-    pub(crate) check_tails: HashMap<String, AgentTail>,
-    /// Whether the tail's timer runs: only while a feature's tab shows.
-    pub(crate) tailing: bool,
     /// The stage agents being watched (see `feature_agents`).
     pub(crate) agents:
         BTreeMap<crate::features::stages::agents::WatchKey, crate::features::stages::agents::Watch>,
     /// Those being taken over from another machine, by project and slug.
     pub(crate) taking: BTreeMap<(String, String), crate::machines::lease::Taking>,
-    /// What was pressed on one, while the user is asked whether to take it over.
-    pub(crate) take_asked: BTreeMap<(String, String), Option<PanelOutcome>>,
-    /// What was pressed on one the flow daemon takes over now, for when it
-    /// has it (`Effect::TakeEnded`).
-    pub(crate) take_presses: BTreeMap<(String, String), Option<PanelOutcome>>,
     /// This gerdr's features another machine was told it can have, until it has.
     pub(crate) handing: BTreeMap<(String, String), crate::machines::lease::Handing>,
     /// Sandboxes running here for features another machine writes now, by
@@ -311,10 +328,12 @@ pub struct FeatureJobs {
     pub(crate) claims: HashMap<(String, String, String), Instant>,
     /// What Build and Verify keep while gerdr runs (see `feature_build`).
     pub(crate) build: crate::features::stages::build::BuildState,
+    /// When the tab of each of the features' own agents was first seen gone,
     /// by its pane: it forgets the tab only once it stays gone.
     pub(crate) own_gone: HashMap<String, Instant>,
     /// Each retro agent's watch, by project, slug and `OwnRun::n`.
     pub(crate) retros: HashMap<(String, String, u32), retro::RetroWatch>,
+    /// Since when each pane of a run the agent watch skips (a done stage's,
     /// one at its gate) was seen gone (see `idle_runs_tick`).
     pub(crate) idle_gone: BTreeMap<String, std::time::Instant>,
     /// Since when each research agent's tab has looked done or gone, by its

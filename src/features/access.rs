@@ -75,16 +75,6 @@ impl FeatureJobs {
             .find(|b| b.project == project && b.slug == slug && b.job == job)
     }
 
-    /// A read of pane `pane`'s tail is back. One for a pane no longer the
-    /// tail's (the agent or the tab changed meanwhile) is dropped: the
-    /// tail of the new one is read on its own.
-    pub(crate) fn feature_tail_read(&mut self, pane: &str, lines: Result<Vec<String>, String>) {
-        let Some(tail) = self.tail.as_mut().filter(|t| t.pane == pane) else {
-            return;
-        };
-        tail.read(pane, lines);
-    }
-
     /// The feature tab's strip of what runs on feature `slug` of
     /// `project`, called `title`, each row with its job (see
     /// `running_rows`).

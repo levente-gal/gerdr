@@ -1419,6 +1419,8 @@ pub struct Gerdr {
     /// The flow: the features of every project and the work under way on
     /// them (ADR 0014).
     pub engine: flow::engine::Engine,
+    /// What this desktop keeps of the features for itself.
+    pub desktop: features::Desktop,
     /// The link to the flow daemon, which saves the features.
     pub flow: flow::client::Client,
     /// Each feature's code review counts, once read (see `feature_diff`).
@@ -7540,6 +7542,7 @@ fn new_gerdr(
             engine.fixes = fixes;
             engine
         },
+        desktop: Default::default(),
         flow: Default::default(),
         code_reviews: Default::default(),
         next_pane: 0,

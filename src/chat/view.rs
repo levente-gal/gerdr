@@ -2529,7 +2529,7 @@ impl Gerdr {
         Some(match lists {
             true => {
                 let agent = crate::agents::integrations::of(kind);
-                let listed = &self.engine.features.listed_models.offers;
+                let listed = &self.desktop.listed_models.offers;
                 offers.listed(kind, listed, |model| agent.efforts(model))
             }
             false => offers,
@@ -3119,7 +3119,7 @@ impl Gerdr {
     fn chat_models_note(&self, kind: AgentKind) -> Option<String> {
         use crate::features::stages::models::Reading;
         let name = model::name(kind);
-        match self.engine.features.listed_models.reading {
+        match self.desktop.listed_models.reading {
             Reading::Failed => Some(format!("Couldn't read {name}'s models")),
             _ if model::read(kind) => Some(format!("Reading {name}'s models…")),
             _ => None,

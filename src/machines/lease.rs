@@ -1666,7 +1666,7 @@ impl Gerdr {
     /// The user said to take it over all the same.
     pub(crate) fn take_feature_anyway(&mut self, project: &str, slug: &str) {
         let key = (project.to_owned(), slug.to_owned());
-        let press = self.engine.jobs.take_asked.remove(&key).flatten();
+        let press = self.desktop.take_asked.remove(&key).flatten();
         self.take_or_ask(project, slug, press, true);
     }
 
@@ -1682,11 +1682,11 @@ impl Gerdr {
             self.flow_act(project, slug, crate::flow::Act::Take { forced });
         match answer {
             Some(TakeAnswer::Started) => {
-                self.engine.jobs.take_presses.insert(key, press);
+                self.desktop.take_presses.insert(key, press);
             }
             Some(TakeAnswer::Not(why)) => self.show_warning(why),
             Some(TakeAnswer::Ask { title, body }) => {
-                self.engine.jobs.take_asked.insert(key, press);
+                self.desktop.take_asked.insert(key, press);
                 self.ask(
                     title,
                     body,
@@ -1705,13 +1705,13 @@ impl Gerdr {
     pub(crate) fn take_ended_here(&mut self, project: &str, slug: &str, end: TakeOutcome) {
         let key = (project.to_owned(), slug.to_owned());
         // Another desktop's, or none's (a hand back): nothing waits here.
-        let Some(press) = self.engine.jobs.take_presses.remove(&key) else {
+        let Some(press) = self.desktop.take_presses.remove(&key) else {
             return self.sync_feature_page();
         };
         match end {
             TakeOutcome::Over => self.sync_feature_page(),
             TakeOutcome::Ask { title, body } => {
-                self.engine.jobs.take_asked.insert(key, press);
+                self.desktop.take_asked.insert(key, press);
                 self.ask(
                     title,
                     body,

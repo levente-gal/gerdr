@@ -28,7 +28,7 @@ impl Gerdr {
     /// once none does.
     pub(super) fn watch_feature_tail(&mut self) {
         self.feature_tail_tick();
-        if self.engine.jobs.tailing {
+        if self.desktop.tailing {
             return;
         }
         let every = feature::page::TAIL_EVERY;
@@ -38,12 +38,12 @@ impl Gerdr {
                     if state.feature_tail_tick() {
                         TimeoutAction::ToDuration(every)
                     } else {
-                        state.engine.jobs.tailing = false;
+                        state.desktop.tailing = false;
                         TimeoutAction::Drop
                     }
                 });
         match inserted {
-            Ok(_) => self.engine.jobs.tailing = true,
+            Ok(_) => self.desktop.tailing = true,
             Err(err) => tracing::warn!("reading the feature agent's pane: {err}"),
         }
     }
@@ -66,16 +66,16 @@ impl Gerdr {
     /// still shows.
     fn feature_tail_tick(&mut self) -> bool {
         if self.ui.overlays.feature_tab.panel.is_none() {
-            self.engine.jobs.tail = None;
-            self.engine.jobs.check_tails.clear();
+            self.desktop.tail = None;
+            self.desktop.check_tails.clear();
             return false;
         }
         self.check_tails_tick();
         let Some(pane) = self.tail_pane() else {
-            self.engine.jobs.tail = None;
+            self.desktop.tail = None;
             return true;
         };
-        let tail = self.engine.jobs.tail.get_or_insert_with(AgentTail::default);
+        let tail = self.desktop.tail.get_or_insert_with(AgentTail::default);
         if tail.pane != pane {
             *tail = AgentTail {
                 pane: pane.clone(),
@@ -88,7 +88,7 @@ impl Gerdr {
         let Some((socket, bare)) = self.pane_socket(&pane) else {
             return true;
         };
-        if let Some(tail) = self.engine.jobs.tail.as_mut() {
+        if let Some(tail) = self.desktop.tail.as_mut() {
             tail.reading = true;
         }
         self.engine.feature_work(None, move |_| Done::Tail {
@@ -117,12 +117,12 @@ impl Gerdr {
                 .collect()
         })
         .unwrap_or_default();
-        (self.engine.jobs.check_tails).retain(|pane, _| panes.iter().any(|(p, _)| p == pane));
+        (self.desktop.check_tails).retain(|pane, _| panes.iter().any(|(p, _)| p == pane));
         for (pane, began) in panes {
             let Some((socket, there)) = self.pane_socket(&pane) else {
                 continue;
             };
-            let tail = (self.engine.jobs.check_tails.entry(pane.clone())).or_default();
+            let tail = (self.desktop.check_tails.entry(pane.clone())).or_default();
             if tail.reading {
                 continue;
             }

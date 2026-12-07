@@ -345,7 +345,7 @@ impl Gerdr {
                 .chain(feature.links.iter().map(|l| l.root.clone()))
                 .collect();
             for root in roots {
-                if self.engine.features.cursor_freed.insert(root.clone()) {
+                if self.desktop.cursor_freed.insert(root.clone()) {
                     self.engine.feature_work(None, move |_| Done::CursorFreed {
                         result: layout::free_for_cursor(&root),
                         root,

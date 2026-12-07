@@ -512,9 +512,9 @@ impl Gerdr {
                 slug,
                 probe,
             } => self.probe_came(project, slug, *probe),
-            Done::Tail { pane, lines } => self.engine.jobs.feature_tail_read(&pane, lines),
+            Done::Tail { pane, lines } => self.desktop.feature_tail_read(&pane, lines),
             Done::CheckTail { pane, lines } => {
-                if let Some(tail) = self.engine.jobs.check_tails.get_mut(&pane) {
+                if let Some(tail) = self.desktop.check_tails.get_mut(&pane) {
                     tail.read(&pane, lines);
                 }
             }
