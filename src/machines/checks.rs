@@ -41,6 +41,7 @@ use crate::{
     panes::desktop::shell_quote,
     panes::herdr::Herdr,
     panes::prepare,
+    sys::process::Signal,
     sys::remote::guarded_script as guarded,
 };
 
@@ -120,18 +121,18 @@ impl Files for CheckFiles {
 
     // `still_check` stays `true` here: its rule runs there, in the same
     // shell as the kill (`guarded`), so the pid can't change in between.
-    fn kill_group(&mut self, i: usize, group: i32, signal: i32) {
-        // Signalled there, by a shell: `process::kill_group` can't, so its
+    fn kill_group(&mut self, i: usize, group: i32, signal: Signal) {
+        // Signalled there, by a shell: `process::signal_group` can't, so its
         // guard against init's group and bad ids is here.
         if group <= 1 {
             return;
         }
-        let kill = remote::kill_group_script(group, signal_name(signal));
+        let kill = remote::kill_group_script(group, signal.name());
         self.signal(i, group, &kill);
     }
 
-    fn kill_group_of(&mut self, i: usize, pid: i32, signal: i32) {
-        let kill = remote::kill_group_of_script(pid, signal_name(signal));
+    fn kill_group_of(&mut self, i: usize, pid: i32, signal: Signal) {
+        let kill = remote::kill_group_of_script(pid, signal.name());
         self.signal(i, pid, &kill);
     }
 
@@ -156,13 +157,6 @@ impl CheckFiles {
         if let Err(trouble) = self.reach.script(&script, &AtomicBool::new(false)) {
             tracing::warn!("signalling a check on {}: {}", self.name, trouble.text());
         }
-    }
-}
-
-fn signal_name(signal: i32) -> &'static str {
-    match signal {
-        libc::SIGKILL => "KILL",
-        _ => "TERM",
     }
 }
 
@@ -838,12 +832,6 @@ mod tests {
             changed_problems(&moved, &begun(), "box"),
             ["the checks changed the code in the feature's commits on box"]
         );
-    }
-
-    #[test]
-    fn signals_keep_to_the_two_they_are_meant_to_be() {
-        assert_eq!(signal_name(libc::SIGKILL), "KILL");
-        assert_eq!(signal_name(libc::SIGTERM), "TERM");
     }
 
     #[test]

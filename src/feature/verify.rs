@@ -63,7 +63,7 @@ use serde::{Deserialize, Serialize};
 use super::{Feature, PerProject, now, patch, setup::minutes};
 use crate::git::runner::{self, Reach};
 use crate::panes::desktop::shell_quote;
-use crate::sys::process::{self, Pid, kill_group};
+use crate::sys::process::{self, Pid, Signal};
 
 /// The checks' key for the feature folder as a whole.
 pub const FEATURE_KEY: &str = "_feature";
@@ -667,10 +667,10 @@ pub trait Files {
     /// How long ago `at` was, by the clock of where the check runs.
     fn age(&self, at: SystemTime) -> Duration;
     /// Send `signal` to process group `group`, from check `i`'s pid file.
-    fn kill_group(&mut self, i: usize, group: i32, signal: i32);
+    fn kill_group(&mut self, i: usize, group: i32, signal: Signal);
     /// Send `signal` to the process group `pid` is in, from check `i`'s pid
     /// file.
-    fn kill_group_of(&mut self, i: usize, pid: i32, signal: i32);
+    fn kill_group_of(&mut self, i: usize, pid: i32, signal: Signal);
     /// Whether `pid`, from check `i`'s pid file, may still be its script's,
     /// so its group can be signalled: a file left from before a reboot or a
     /// crash names whatever took the pid since.
@@ -709,17 +709,20 @@ impl Files for LocalFiles<'_> {
         at.elapsed().unwrap_or_default()
     }
 
-    fn kill_group(&mut self, _i: usize, group: i32, signal: i32) {
-        kill_group(group, signal);
+    fn kill_group(&mut self, _i: usize, group: i32, signal: Signal) {
+        // A bad id (-1 from a failed lookup) is left alone, as before.
+        if let Ok(group) = u32::try_from(group) {
+            let _ = process::signal_group(Pid(group), signal);
+        }
     }
 
-    fn kill_group_of(&mut self, _i: usize, pid: i32, signal: i32) {
+    fn kill_group_of(&mut self, _i: usize, pid: i32, signal: Signal) {
         // A pid gone has no group, and is left alone.
         let group = u32::try_from(pid)
             .ok()
             .and_then(|p| process::group_of_pid(Pid(p)));
-        if let Some(group) = group.and_then(|g| i32::try_from(g.0).ok()) {
-            kill_group(group, signal);
+        if let Some(group) = group {
+            let _ = process::signal_group(group, signal);
         }
     }
 
@@ -981,14 +984,14 @@ pub fn watch_files(
                 // What it left running in the background goes with it, as
                 // nothing else would stop it: a server would hold its port.
                 if let Some(pid) = pid.filter(|&p| files.still_check(i, p)) {
-                    files.kill_group(i, pid, libc::SIGTERM);
+                    files.kill_group(i, pid, Signal::End);
                 }
                 ended(i, o);
                 return false;
             }
             if ask && panes.gone(&w.check.pane) {
                 if let Some(pid) = pid.filter(|&p| files.still_check(i, p)) {
-                    files.kill_group(i, pid, libc::SIGTERM);
+                    files.kill_group(i, pid, Signal::End);
                 }
                 ended(i, outcome(None, Some("its terminal was closed"), true, 0));
                 return false;
@@ -1024,7 +1027,7 @@ pub fn watch_files(
                 Some((at, _)) if !w.killed && at.elapsed() >= STOP_GRACE => {
                     w.killed = true;
                     if files.still_check(i, pid) {
-                        files.kill_group_of(i, pid, libc::SIGKILL);
+                        files.kill_group_of(i, pid, Signal::Kill);
                     }
                 }
                 Some((at, cut))
@@ -1715,7 +1718,7 @@ mod tests {
         script: Vec<Option<Seen>>,
         now: Vec<u64>,
         look: usize,
-        kills: Vec<(i32, i32)>,
+        kills: Vec<(i32, Signal)>,
     }
 
     impl FarFiles {
@@ -1762,11 +1765,11 @@ mod tests {
                 .unwrap_or_default()
         }
 
-        fn kill_group(&mut self, _i: usize, group: i32, signal: i32) {
+        fn kill_group(&mut self, _i: usize, group: i32, signal: Signal) {
             self.kills.push((group, signal));
         }
 
-        fn kill_group_of(&mut self, _i: usize, pid: i32, signal: i32) {
+        fn kill_group_of(&mut self, _i: usize, pid: i32, signal: Signal) {
             self.kills.push((pid, signal));
         }
 
@@ -1970,7 +1973,7 @@ mod tests {
         let mut panes = FarPanes::default();
         let outcomes = far_watch(&mut files, &mut panes, false);
         assert_eq!(outcomes[0].exit, Some(1));
-        assert_eq!(files.kills, [(4_000_000, libc::SIGTERM)]);
+        assert_eq!(files.kills, [(4_000_000, Signal::End)]);
     }
 
     /// Terminals made of plain processes, each with its output in a file.
@@ -2002,7 +2005,7 @@ mod tests {
         }
 
         fn interrupt(&mut self, pane: &str) {
-            kill_group(self.group[pane], libc::SIGINT);
+            let _ = process::signal_group(Pid(self.group[pane] as u32), Signal::Interrupt);
         }
     }
 

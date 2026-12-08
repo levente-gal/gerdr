@@ -21,13 +21,11 @@ src/chat/live.rs                            # wave 1: D
 src/chat/live/serve.rs                      # wave 1: D
 src/chat/tail.rs                            # wave 1: D
 src/config.rs                               # wave 1: F
-src/feature/verify.rs                       # wave 1: A
 src/git/repos/diff_edit.rs                  # wave 1: E
 src/git/runner.rs                           # wave 1: E
 src/github/ci.rs                            # wave 1: E
 src/handlers.rs                             # frontend: Wayland handlers hold the client fds
 src/inbox/store.rs                          # wave 1: E
-src/machines/checks.rs                      # wave 1: C
 src/main.rs                                 # wave 1: F
 src/nav/switcher.rs                         # wave 1: F
 src/panes/herdr.rs                          # by design: herdr is told XDG_CONFIG_HOME, its own interface on every OS; its event sockets give the event loop their AsFd (ADR 0017)
