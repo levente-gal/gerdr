@@ -7954,7 +7954,6 @@ fn start(
     state.notices.idle = sys::host_idle::HostIdle::new(state.backend.window());
     state.watch_web_pages();
     state.watch_ci();
-    state.watch_pr_reviews();
     state.watch_issues();
     if state.settings.notify {
         state.connect_notifier();

@@ -51,6 +51,12 @@ pub enum ShipRun {
         keys: Vec<String>,
         how: crate::features::RepoRemoval,
     },
+    /// Submit its review as `event` on GitHub.
+    SubmitReview {
+        event: crate::feature::pr_submit::Event,
+    },
+    /// Push its fixes to its pull requests' branches (only `only`'s).
+    PushPr { only: Option<String> },
     /// Take its worktrees away as `how` says, its workspace closed already
     /// with `tabs` (kept to bring it back).
     Remove {
@@ -85,6 +91,8 @@ impl crate::flow::engine::Engine {
             }
             ShipRun::StopResolving => self.stop_resolving(project, slug),
             ShipRun::Restore => self.restore_worktrees(project, slug),
+            ShipRun::SubmitReview { event } => self.submit_review(project, slug, event),
+            ShipRun::PushPr { only } => self.push_pr(project, slug, only.as_deref()),
             ShipRun::RemoveRepos { keys, how } => self.remove_repos_now(project, slug, keys, how),
             ShipRun::Finished { text } => {
                 self.after_ship(project, slug);

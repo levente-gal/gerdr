@@ -471,7 +471,17 @@ impl Gerdr {
                 picks,
                 into: Some(slug),
                 ..
-            } => return self.change_pulls(dialog.project, slug, root, links, picks, title),
+            } => {
+                let root = Box::new(root);
+                let act = crate::flow::Act::AddPulls {
+                    root,
+                    links,
+                    picks,
+                    title,
+                };
+                self.flow_act::<()>(&dialog.project, &slug, act);
+                return;
+            }
             DialogOutcome::Review {
                 title,
                 root,
@@ -481,7 +491,16 @@ impl Gerdr {
                 reviewer,
             } => {
                 let project = dialog.project;
-                return self.start_review_of(project, root, links, picks, title, reviewer);
+                let root = Box::new(root);
+                let act = crate::flow::Act::StartReview {
+                    root,
+                    links,
+                    picks,
+                    title,
+                    reviewer,
+                };
+                self.flow_act::<()>(&project, "", act);
+                return;
             }
         };
         let project = dialog.project;

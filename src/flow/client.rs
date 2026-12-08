@@ -42,7 +42,8 @@ const PROBLEM: &str = "flow daemon";
 /// The problems' source for what keeps the daemon from other machines'.
 const MACHINES: &str = "machine flow";
 /// The problems the flow daemon tells of, by source (`Mirror::problems`).
-const MIRRORED_PROBLEMS: [&str; 3] = [
+const MIRRORED_PROBLEMS: [&str; 4] = [
+    crate::features::pr::watch::PROBLEMS,
     "lease",
     crate::machines::work::VIEW_PROBLEMS,
     crate::features::stages::gerdr_sandbox::RUN_PROBLEMS,
@@ -615,6 +616,30 @@ impl Gerdr {
                     let features = &self.engine.view.features;
                     (self.ui.overlays.feature_tab).select_repo(features, &project, &slug, &key);
                 }
+                super::engine::Effect::ReviewPosted {
+                    project,
+                    slug,
+                    text,
+                    url,
+                } => {
+                    let w =
+                        (self.feature_workspace(&project, &slug)).unwrap_or(self.active_workspace);
+                    let open = (
+                        "Open".to_owned(),
+                        crate::ui::menu::MenuAction::OpenPage(w, url),
+                    );
+                    self.toast_with(text, crate::ui::toast::Level::Success, Some(open));
+                }
+                super::engine::Effect::OpenReview { project, slug } => {
+                    if self.project.as_deref() == Some(project.as_str()) {
+                        self.open_feature(&project, &slug);
+                    }
+                }
+                super::engine::Effect::DropRepos {
+                    project,
+                    slug,
+                    keys,
+                } => self.check_remove_repos(project, slug, keys, false),
                 super::engine::Effect::ReviewRetitled { slug, old, title } => {
                     self.review_retitled(&slug, &old, &title)
                 }

@@ -599,7 +599,9 @@ impl Gerdr {
             MenuAction::OpenPageInNewTab(w, url) => self.open_page_in_new_tab(w, url),
             MenuAction::Unwatch(key, n) => self.unwatch(&key, n),
             MenuAction::ReviewPr(w, url) => self.start_pr_review(Some(w), &url),
-            MenuAction::UpdatePrHead(project, slug) => self.update_pr_head(&project, &slug),
+            MenuAction::UpdatePrHead(project, slug) => {
+                self.flow_act::<()>(&project, &slug, crate::flow::Act::UpdatePrHead)
+            }
             MenuAction::OpenFolder => self.pick_workspace(WorkspaceKind::Terminal),
             MenuAction::NewProject => self.run_action(Action::NewProject),
             MenuAction::CloseWorkspace(w) => self.close_workspace(w),

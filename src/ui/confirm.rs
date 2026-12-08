@@ -994,12 +994,12 @@ impl Gerdr {
                 project,
                 slug,
                 event,
-            } => self.submit_review(&project, &slug, event),
+            } => self.ship_run(&project, &slug, ShipRun::SubmitReview { event }),
             Then::PushPr {
                 project,
                 slug,
                 only,
-            } => self.push_pr(&project, &slug, only.as_deref()),
+            } => self.ship_run(&project, &slug, ShipRun::PushPr { only }),
             Then::FixHere {
                 project,
                 slug,

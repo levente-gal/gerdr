@@ -229,6 +229,27 @@ pub enum Effect {
         slug: String,
         key: String,
     },
+    /// Review `slug`'s review went to GitHub (`url`): `text` says so, with
+    /// a way to open it.
+    ReviewPosted {
+        project: String,
+        slug: String,
+        text: String,
+        url: String,
+    },
+    /// Review `slug` of `project` was made: a desktop showing the project
+    /// opens it.
+    OpenReview {
+        project: String,
+        slug: String,
+    },
+    /// Repositories `keys` of review `slug` lost their pull requests: taken
+    /// out, asking first when that would lose work.
+    DropRepos {
+        project: String,
+        slug: String,
+        keys: Vec<String>,
+    },
     /// Review `slug` was titled `title` from `old`: its workspace follows,
     /// unless the user named it.
     ReviewRetitled {
@@ -402,6 +423,8 @@ mod button {
         SetupLog(String, String),
         RunFailedChecks(String, String),
         SandboxLog(String, String),
+        UpdatePrHead(String, String),
+        OpenFeature(String, String),
     }
 
     fn wire(action: &MenuAction) -> Option<Wire> {
@@ -414,6 +437,8 @@ mod button {
             MenuAction::ReopenStage(p, f, st) => Wire::ReopenStage(p.clone(), f.clone(), *st),
             MenuAction::SetupLog(p, f) => Wire::SetupLog(p.clone(), f.clone()),
             MenuAction::SandboxLog(p, f) => Wire::SandboxLog(p.clone(), f.clone()),
+            MenuAction::UpdatePrHead(p, f) => Wire::UpdatePrHead(p.clone(), f.clone()),
+            MenuAction::OpenFeature(p, f) => Wire::OpenFeature(p.clone(), f.clone()),
             MenuAction::RunFailedChecks { project, slug } => {
                 Wire::RunFailedChecks(project.clone(), slug.clone())
             }
@@ -431,6 +456,8 @@ mod button {
             Wire::ReopenStage(p, f, st) => MenuAction::ReopenStage(p, f, st),
             Wire::SetupLog(p, f) => MenuAction::SetupLog(p, f),
             Wire::SandboxLog(p, f) => MenuAction::SandboxLog(p, f),
+            Wire::UpdatePrHead(p, f) => MenuAction::UpdatePrHead(p, f),
+            Wire::OpenFeature(p, f) => MenuAction::OpenFeature(p, f),
             Wire::RunFailedChecks(project, slug) => MenuAction::RunFailedChecks { project, slug },
         }
     }
@@ -1378,6 +1405,22 @@ impl Engine {
             Act::Ship { change } => return self.change_ship(p, s, *change),
             Act::ShipRun { run } => self.ship_run(p, s, *run),
             Act::TabClosed { pane } => self.held_tab_closed(&pane),
+            Act::Touch { repo } => self.touch_repo(p, s, repo),
+            Act::UpdatePrHead => self.update_pr_head(p, s),
+            Act::StartReview {
+                root,
+                links,
+                picks,
+                title,
+                reviewer,
+            } => self.start_review_of(p.to_owned(), *root, links, picks, title, reviewer),
+            Act::AddPulls {
+                root,
+                links,
+                picks,
+                title,
+            } => self.change_pulls(p.to_owned(), s.to_owned(), *root, links, picks, title),
+            Act::ReadPrReviews => self.refresh_pr_reviews(),
             Act::SandboxRun { run } => {
                 use crate::features::stages::gerdr_sandbox::SandboxAct;
                 match run {

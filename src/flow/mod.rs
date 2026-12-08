@@ -388,6 +388,32 @@ pub enum Act {
     TabClosed {
         pane: String,
     },
+    /// Make repository `repo` (a `Repo::key`) one the feature changes.
+    Touch {
+        repo: String,
+    },
+    /// Move the review's worktrees to the heads GitHub has now.
+    UpdatePrHead,
+    /// Read the pull requests under review now. Sent with no slug.
+    ReadPrReviews,
+    /// Review pull requests `picks` as one new feature, of the repositories
+    /// of `root` and linked projects `links`, titled `title` (empty: after
+    /// the first), its AI review started by `reviewer`. Sent with no slug.
+    StartReview {
+        root: Box<crate::feature::layout::Root>,
+        links: Vec<crate::feature::layout::LinkSpec>,
+        picks: Vec<crate::features::pr::review::Pick>,
+        title: String,
+        reviewer: Option<String>,
+    },
+    /// Change the review's pull requests to `picks`, as the review dialog
+    /// has them; a `title` given titles it so.
+    AddPulls {
+        root: Box<crate::feature::layout::Root>,
+        links: Vec<crate::feature::layout::LinkSpec>,
+        picks: Vec<crate::features::pr::review::Pick>,
+        title: String,
+    },
     /// Ship's git work, run by the daemon.
     ShipRun {
         run: Box<crate::features::shipping::run::ShipRun>,
@@ -1130,6 +1156,7 @@ impl Daemon {
         // What runs on other machines comes back, and starts not answered end.
         self.engine.machine_pulls_tick();
         self.engine.starts_overdue_tick();
+        self.engine.pr_watch_tick();
         self.said_anywhere();
         let projects: Vec<String> = self.state.held.keys().cloned().collect();
         for project in projects {
@@ -1303,11 +1330,16 @@ impl Daemon {
                 | Act::MakeFeature { .. }
                 | Act::StartFromIssue { .. }
                 | Act::Starting { .. }
+                | Act::StartReview { .. }
         );
         // One written on another machine isn't held here: it is viewed.
         let viewed = matches!(
             act,
-            Act::Take { .. } | Act::StopTake | Act::SandboxAfar { .. } | Act::TabClosed { .. }
+            Act::Take { .. }
+                | Act::StopTake
+                | Act::SandboxAfar { .. }
+                | Act::TabClosed { .. }
+                | Act::ReadPrReviews
         );
         if !viewed
             && let Err(reply) = engine::Engine::commanded(&mut self.state, project, slug, new)

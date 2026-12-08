@@ -649,7 +649,9 @@ impl Gerdr {
             PanelOutcome::ChangeDecisions => self.ask_change_decisions(&project, &slug),
             PanelOutcome::OpenPr(url) => self.open_feature_page(&project, &slug, url),
             PanelOutcome::OpenRepos(key) => self.open_feature_repos(&project, &slug, &key),
-            PanelOutcome::UpdatePrHead => self.update_pr_head(&project, &slug),
+            PanelOutcome::UpdatePrHead => {
+                self.flow_act::<()>(&project, &slug, crate::flow::Act::UpdatePrHead);
+            }
             PanelOutcome::SubmitReview(event) => self.ask_submit_review(&project, &slug, event),
             PanelOutcome::PushPr(only) => self.ask_push_pr(&project, &slug, only.as_deref()),
             PanelOutcome::FixHere => self.toggle_fix_here(&project, &slug),
@@ -711,7 +713,9 @@ impl Gerdr {
             PanelOutcome::NotYet(first) => {
                 self.show_warning(format!("Mark {} done first", first.label()));
             }
-            PanelOutcome::Touch(repo) => self.touch_repo(&project, &slug, repo),
+            PanelOutcome::Touch(repo) => {
+                self.flow_act::<()>(&project, &slug, crate::flow::Act::Touch { repo });
+            }
             PanelOutcome::RemoveRepo(key) => {
                 let keys = vec![key];
                 if self.may_remove_repos(&project, &slug, &keys, false) {
@@ -831,20 +835,22 @@ impl Gerdr {
             _ => key.to_owned(),
         }
     }
+}
 
+impl crate::flow::engine::Engine {
     /// Make `repo` (a `Repo::key`) one feature `slug` changes, off the
     /// thread.
-    fn touch_repo(&mut self, project: &str, slug: &str, repo: String) {
+    pub(crate) fn touch_repo(&mut self, project: &str, slug: &str, repo: String) {
         let Some(feature) = self.feature(project, slug).cloned() else {
             return;
         };
         let doing = self
-            .engine
             .jobs
             .busy
             .iter()
             .any(|b| b.project == project && b.slug == slug && b.repo.as_ref() == Some(&repo));
-        let label = self.repo_label(&feature, &repo);
+        let label = (feature.repo(&repo))
+            .map_or_else(|| repo.clone(), |r| self.projects.names(&feature).label(r));
         if doing {
             return self.show_warning(format!("{label} is being touched already"));
         }
@@ -856,7 +862,7 @@ impl Gerdr {
             what: format!("Touching {label} for \u{201c}{}\u{201d}", feature.title),
         };
         let (project, slug) = (project.to_owned(), slug.to_owned());
-        self.engine.feature_work(Some(busy), move |_| {
+        self.feature_work(Some(busy), move |_| {
             let result = layout::touch(&feature, &repo);
             Done::Touched {
                 project,
@@ -867,17 +873,16 @@ impl Gerdr {
         });
     }
 
-    pub(super) fn feature_touched(
+    pub(crate) fn feature_touched(
         &mut self,
         project: &str,
         slug: &str,
         repo: &str,
         result: Result<feature::Repo, String>,
     ) {
-        let label = match self.feature(project, slug) {
-            Some(feature) => self.repo_label(feature, repo),
-            None => repo.to_owned(),
-        };
+        let label = (self.feature(project, slug))
+            .and_then(|f| Some(self.projects.names(f).label(f.repo(repo)?)))
+            .unwrap_or_else(|| repo.to_owned());
         let touched = match result {
             Ok(touched) => touched,
             Err(why) => {
@@ -893,7 +898,7 @@ impl Gerdr {
             repo: repo.to_owned(),
             touched: Box::new(touched),
         };
-        self.record_change::<()>(project, slug, change);
+        self.change_record(project, slug, change);
         self.show_success(format!("{label} is on {branch} now"));
         self.probe_feature(project, slug);
     }

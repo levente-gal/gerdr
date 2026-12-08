@@ -353,6 +353,8 @@ pub struct FeatureJobs {
     /// The features being made (Starting), by project and slug: kept in
     /// memory only, until their worktrees are (see `starting`).
     pub(crate) starting: BTreeMap<(String, String), starting::Starting>,
+    /// When the pull requests under review were last read (`pr_watch_tick`).
+    pub(crate) prs_read_at: Option<Instant>,
 }
 
 /// What the daemon's flow has under way, for the desktops to show

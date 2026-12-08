@@ -277,15 +277,6 @@ impl Gerdr {
                     dialog.pulls_listed(&repo, result);
                 }
             }
-            Done::ReviewAdded {
-                project,
-                slug,
-                drops,
-                result,
-            } => {
-                self.unbusy(&project, &slug, Job::Link);
-                self.review_added(&project, &slug, drops, result);
-            }
             Done::RemoteBase {
                 serial,
                 repo,
@@ -335,17 +326,6 @@ impl Gerdr {
                 self.unbusy(&project, &slug, Job::Link);
                 self.feature_linked(&project, &slug, &names, result);
             }
-            Done::PrRead { reads } => self.pr_reviews_read(reads),
-            Done::ReviewPosted {
-                project,
-                slug,
-                results,
-            } => self.review_posted(&project, &slug, results),
-            Done::PrPushed {
-                project,
-                slug,
-                results,
-            } => self.pr_pushed(&project, &slug, results),
             Done::PushAccess {
                 project,
                 slug,
@@ -358,39 +338,12 @@ impl Gerdr {
                 ran,
                 failed,
             } => self.ci_rerun(&project, &slug, number, ran, failed),
-            Done::PrMoved {
-                project,
-                slug,
-                results,
-            } => self.pr_head_moved(&project, &slug, results),
             Done::ReopenChecked {
                 project,
                 slug,
                 stage,
                 refusal,
             } => self.reopen_ci_read(&project, &slug, stage, refusal),
-            Done::PrReview {
-                project,
-                slug,
-                numbers,
-                result,
-            } => {
-                self.unbusy(&project, &slug, Job::Create);
-                self.pr_review_made(project, slug, numbers, result);
-            }
-            Done::Touched {
-                project,
-                slug,
-                repo,
-                result,
-            } => {
-                self.engine.jobs.busy.retain(|b| {
-                    !(b.project == project && b.slug == slug && b.repo.as_ref() == Some(&repo))
-                });
-                self.engine.jobs.forget_ended();
-                self.engine.publish();
-                self.feature_touched(&project, &slug, &repo, result);
-            }
             Done::Losses {
                 project,
                 slug,
@@ -486,7 +439,14 @@ impl Gerdr {
             | Done::ReposRemoved { .. }
             | Done::Sandbox { .. }
             | Done::SandboxStopped { .. }
-            | Done::SandboxShellThere { .. } => tracing::warn!("a flow result came to a desktop"),
+            | Done::SandboxShellThere { .. }
+            | Done::Touched { .. }
+            | Done::PrRead { .. }
+            | Done::PrMoved { .. }
+            | Done::ReviewAdded { .. }
+            | Done::PrReview { .. }
+            | Done::ReviewPosted { .. }
+            | Done::PrPushed { .. } => tracing::warn!("a flow result came to a desktop"),
             Done::AiStats { scope, result } => self.ai_stats_read(scope, result),
             Done::AiWork(report) => self.ai_work_done(report),
         }
@@ -912,6 +872,68 @@ impl crate::flow::engine::Engine {
             } => {
                 self.unbusy(&project, &slug, Job::RemoveRepos);
                 self.feature_repos_removed(&project, &slug, to_context, results);
+                Ok(project)
+            }
+            Done::Touched {
+                project,
+                slug,
+                repo,
+                result,
+            } => {
+                self.jobs.busy.retain(|b| {
+                    !(b.project == project && b.slug == slug && b.repo.as_ref() == Some(&repo))
+                });
+                self.jobs.forget_ended();
+                self.publish();
+                self.feature_touched(&project, &slug, &repo, result);
+                Ok(project)
+            }
+            Done::ReviewAdded {
+                project,
+                slug,
+                drops,
+                result,
+            } => {
+                self.unbusy(&project, &slug, Job::Link);
+                self.review_added(&project, &slug, drops, result);
+                Ok(project)
+            }
+            Done::PrReview {
+                project,
+                slug,
+                numbers,
+                result,
+            } => {
+                self.unbusy(&project, &slug, Job::Create);
+                self.pr_review_made(project.clone(), slug, numbers, result);
+                Ok(project)
+            }
+            Done::ReviewPosted {
+                project,
+                slug,
+                results,
+            } => {
+                self.review_posted(&project, &slug, results);
+                Ok(project)
+            }
+            Done::PrPushed {
+                project,
+                slug,
+                results,
+            } => {
+                self.pr_pushed(&project, &slug, results);
+                Ok(project)
+            }
+            Done::PrRead { reads } => {
+                self.pr_reviews_read(reads);
+                Ok(String::new())
+            }
+            Done::PrMoved {
+                project,
+                slug,
+                results,
+            } => {
+                self.pr_head_moved(&project, &slug, results);
                 Ok(project)
             }
             Done::BaseUpdated {
