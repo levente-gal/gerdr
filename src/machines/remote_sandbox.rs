@@ -779,6 +779,26 @@ fn has_local_page(ws: &crate::Workspace) -> bool {
 }
 
 impl crate::machines::Machines {
+    pub(crate) fn sandbox_removal(
+        &self,
+        projects: &crate::projects::Store,
+        feature: &Feature,
+        run: &SandboxRun,
+    ) -> SandboxRemoval {
+        let (project, slug) = (&feature.project, &feature.slug);
+        let id = run.machine.as_deref();
+        SandboxRemoval {
+            run: run.clone(),
+            host: self.sandbox_host(run),
+            dir: self.sandbox_dir_of(project, slug, run),
+            forget: id.and_then(|id| self.forget_script(projects, id, feature)),
+            left: id.map(|id| {
+                let file = left_file(id, project, slug);
+                (self.machine_name(id), file, Box::new(feature.clone()))
+            }),
+        }
+    }
+
     /// Where `run` runs. `Err`: on a machine with no link now, by that name.
     pub(crate) fn sandbox_host(&self, run: &SandboxRun) -> Result<Host, String> {
         let Some(id) = run.machine.as_deref() else {
@@ -909,7 +929,7 @@ impl Gerdr {
 
     /// What it takes to take down the sandbox `run` of `feature`, which is removed.
     pub(crate) fn sandbox_removal(&self, feature: &Feature, run: &SandboxRun) -> SandboxRemoval {
-        self.engine.sandbox_removal(feature, run)
+        (self.engine.machines).sandbox_removal(&self.engine.projects, feature, run)
     }
 
     /// Machine `id` is back: what removed features left on it goes.
@@ -1409,22 +1429,7 @@ impl crate::flow::engine::Engine {
 impl crate::flow::engine::Engine {
     /// What it takes to take down the sandbox `run` of `feature`, which is removed.
     pub(crate) fn sandbox_removal(&self, feature: &Feature, run: &SandboxRun) -> SandboxRemoval {
-        let (project, slug) = (&feature.project, &feature.slug);
-        let id = run.machine.as_deref();
-        SandboxRemoval {
-            run: run.clone(),
-            host: self.machines.sandbox_host(run),
-            dir: self.machines.sandbox_dir_of(project, slug, run),
-            forget: id.and_then(|id| self.forget_script(id, feature)),
-            left: id.map(|id| {
-                let file = left_file(id, project, slug);
-                (
-                    self.machines.machine_name(id),
-                    file,
-                    Box::new(feature.clone()),
-                )
-            }),
-        }
+        self.machines.sandbox_removal(&self.projects, feature, run)
     }
 }
 

@@ -279,24 +279,6 @@ impl crate::flow::engine::Engine {
             self.save_feature(project, slug);
         }
     }
-
-    /// Type `line` into own agent pane `pane` while an agent still runs
-    /// there: one back at its shell's prompt would run it as a command.
-    pub(super) fn tell_own_agent(
-        &mut self,
-        project: &str,
-        pane: &str,
-        line: &str,
-        then: crate::chat::LineFor,
-    ) -> Result<(), String> {
-        if !self.pane_there(project, pane) || crate::machines::work::split_pane(pane).is_some() {
-            return Err(crate::features::stages::build::TAB_GONE.into());
-        }
-        if !self.pane_runs(pane)? {
-            return Err(crate::features::stages::build::AGENT_QUIT.into());
-        }
-        self.type_to_agent(pane, line, then)
-    }
 }
 
 impl crate::flow::engine::Engine {

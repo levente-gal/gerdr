@@ -1907,7 +1907,6 @@ impl Gerdr {
     /// done without a good file is nudged once. Called after each read of
     /// herdr's agents.
     pub fn stage_agents_tick(&mut self) {
-        self.engine.facts = self.pane_facts();
         self.select_tick();
         if self.project.is_none() {
             return;

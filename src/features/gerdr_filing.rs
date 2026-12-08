@@ -86,7 +86,7 @@ impl Gerdr {
         let Some(of) = self.proposals_of(&origin) else {
             return self.show_warning(origin.gone().into());
         };
-        let Some(found) = self.engine.proposals_read(&origin, &of.path) else {
+        let Some(found) = self.proposals_read(&origin, &of.path) else {
             return;
         };
         let open = of.filing.open(found).len();
@@ -133,7 +133,7 @@ impl Gerdr {
         let Some(of) = self.proposals_of(&origin) else {
             return self.show_warning(origin.gone().into());
         };
-        let Some(found) = self.engine.proposals_read(&origin, &of.path) else {
+        let Some(found) = self.proposals_read(&origin, &of.path) else {
             return;
         };
         if of
@@ -228,9 +228,7 @@ impl Gerdr {
                 Origin::Retro { project, .. } => project.clone(),
                 Origin::Run { .. } => self.project.clone().unwrap_or_default(),
             };
-            self.engine
-                .tell_own_agent(&project, &pane, line.trim(), then)
-                .ok()
+            self.tell_own_agent(&project, &pane, line.trim(), then).ok()
         });
         if told.is_some() {
             return;
@@ -326,23 +324,17 @@ fn file_on_tracker(
 impl crate::flow::engine::Engine {
     /// The proposals in `origin`'s file `path`, or `None`, said why.
     pub(super) fn proposals_read(&mut self, origin: &Origin, path: &Path) -> Option<Vec<Proposal>> {
-        let text = match std::fs::read_to_string(path) {
-            Ok(text) => text,
-            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
-                self.show_warning(origin.none_yet().into());
-                return None;
+        match read_proposals(origin, path) {
+            Ok(found) => {
+                // Read now: an earlier failure to is stale.
+                self.drop_toasts_saying(UNREAD);
+                Some(found)
             }
-            Err(err) => {
-                tracing::warn!("reading {}: {err}", path.display());
-                self.show_error(format!("{UNREAD}: {err}"));
-                return None;
+            Err((true, why)) => {
+                self.show_error(why);
+                None
             }
-        };
-        // Read now: an earlier failure to is stale.
-        self.drop_toasts_saying(UNREAD);
-        match origin.read(&text) {
-            Ok(found) => Some(found),
-            Err(why) => {
+            Err((false, why)) => {
                 self.show_warning(why);
                 None
             }
@@ -374,4 +366,64 @@ impl crate::flow::engine::Engine {
         self.save_feature(project, slug);
         self.close_retro_agent(project, slug);
     }
+}
+
+impl Gerdr {
+    /// The proposals `origin`'s agent wrote at `path`, read; the user hears
+    /// why not.
+    pub(super) fn proposals_read(&mut self, origin: &Origin, path: &Path) -> Option<Vec<Proposal>> {
+        match read_proposals(origin, path) {
+            Ok(found) => {
+                // Read now: an earlier failure to is stale.
+                self.drop_toasts(|t| t.text.starts_with(UNREAD));
+                Some(found)
+            }
+            Err((true, why)) => {
+                self.show_error(why);
+                None
+            }
+            Err((false, why)) => {
+                self.show_warning(why);
+                None
+            }
+        }
+    }
+
+    /// Tell the agent in herdr pane `pane` of `project` `line`, if it still
+    /// runs there: a pane back at its shell's prompt would run it.
+    pub(super) fn tell_own_agent(
+        &mut self,
+        project: &str,
+        pane: &str,
+        line: &str,
+        then: crate::chat::LineFor,
+    ) -> Result<(), String> {
+        let there = self.engine.view.pane_there(project, pane);
+        if !there || crate::machines::work::split_pane(pane).is_some() {
+            return Err(crate::features::stages::build::TAB_GONE.into());
+        }
+        let herdr = self.session.herdr.as_mut().ok_or("herdr isn't connected")?;
+        if crate::panes::prepare::step(&herdr.process_info(pane))
+            != crate::panes::prepare::Step::Busy
+        {
+            return Err(crate::features::stages::build::AGENT_QUIT.into());
+        }
+        self.type_to_agent(pane, line, then)
+    }
+}
+
+/// The proposals `origin`'s agent wrote at `path`. Err with whether it is
+/// an error, and what to say.
+fn read_proposals(origin: &Origin, path: &Path) -> Result<Vec<Proposal>, (bool, String)> {
+    let text = match std::fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+            return Err((false, origin.none_yet().into()));
+        }
+        Err(err) => {
+            tracing::warn!("reading {}: {err}", path.display());
+            return Err((true, format!("{UNREAD}: {err}")));
+        }
+    };
+    origin.read(&text).map_err(|why| (false, why))
 }

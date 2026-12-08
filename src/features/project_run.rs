@@ -808,7 +808,7 @@ impl Gerdr {
             self.show_warning("That run is gone".into());
             return None;
         };
-        let found = self.engine.proposals_read(&run.origin(), &path(id))?;
+        let found = self.proposals_read(&run.origin(), &path(id))?;
         Some((run, found))
     }
 

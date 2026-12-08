@@ -480,7 +480,7 @@ impl Gerdr {
                 level,
             } => self.flow_news(&project, &slug, text, level),
             Push::Said(effect) => {
-                self.engine.out.push(*effect);
+                self.desktop.said.push(*effect);
                 self.engine_said();
             }
             Push::Mirror(mirror) => {
@@ -506,10 +506,10 @@ impl Gerdr {
     /// Tell the daemon what this desktop knows of the panes of the project
     /// it shows: it runs that project's flow with them.
     pub(crate) fn flow_facts(&mut self) {
+        let facts = Box::new(self.pane_facts());
         let Some(sub) = &mut self.flow.sub else {
             return;
         };
-        let facts = Box::new(self.engine.facts.clone());
         match serde_json::to_string(&Request::Facts { facts }) {
             Ok(line) => {
                 if let Err(err) = writeln!(sub, "{line}") {
@@ -522,7 +522,6 @@ impl Gerdr {
         }
     }
 
-    /// Do what the flow asked of this desktop (`Engine::out`).
     /// This desktop's display, as the panes the flow makes take it.
     pub(crate) fn flow_display(&self) -> Display {
         Display {
@@ -532,12 +531,9 @@ impl Gerdr {
         }
     }
 
+    /// Do what the flow daemon asked of this desktop (`Desktop::said`).
     pub(crate) fn engine_said(&mut self) {
-        self.engine.facts = self.pane_facts();
-        // The look or the X bridge may have changed since.
-        let display = self.flow_display();
-        self.engine.display(display);
-        for effect in std::mem::take(&mut self.engine.out) {
+        for effect in std::mem::take(&mut self.desktop.said) {
             match effect {
                 super::engine::Effect::Say {
                     text,
@@ -815,7 +811,7 @@ impl Gerdr {
                 for held in changed {
                     self.flow_take(held, None);
                 }
-                self.engine.out.extend(said);
+                self.desktop.said.extend(said);
                 serde_json::from_value(value).unwrap_or_default()
             }
             Ok(Reply::Refused { why, level }) => {

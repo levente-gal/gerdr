@@ -286,6 +286,9 @@ pub struct Desktop {
     pub(crate) sandbox_lan: BTreeMap<(String, String), crate::phone::sandbox_lan::LanOpen>,
     /// Whether the patch watch's timer runs.
     pub(crate) watching: bool,
+    /// What the flow daemon asked of this desktop, to do once the event
+    /// that brought it is done.
+    pub(crate) said: Vec<crate::flow::engine::Effect>,
 }
 
 impl Desktop {

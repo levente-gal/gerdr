@@ -885,6 +885,104 @@ pub enum Placed {
 }
 
 impl Machines {
+    /// Machine `name`'s link is up as `info`: its work starts, on what
+    /// `machines.jobs` says things to, which must be set. Its id.
+    pub(crate) fn start_work(
+        &mut self,
+        name: &str,
+        target: String,
+        info: LinkInfo,
+    ) -> std::io::Result<String> {
+        let Some(tx) = self.jobs.work_tx.clone() else {
+            return Err(std::io::Error::other("nowhere to say what work comes to"));
+        };
+        let id = info.site.id.clone();
+        self.names.insert(id.clone(), name.to_owned());
+        let place = feature::view::Place {
+            name: name.to_owned(),
+            home: info.site.home.clone(),
+            data: format!("{}/gerdr", info.site.data),
+        };
+        let root = feature::view::root(&crate::projects::data_dir(), &id);
+        if let Err(err) = feature::view::write_place(&root, &place) {
+            tracing::warn!("machine {name}: noting where things are there: {err}");
+        }
+        let work = Work::start(id.clone(), target, info, tx, self.jobs.flow)?;
+        if let Some(link) = self.links.get_mut(name) {
+            link.work = Some(work);
+        }
+        Ok(id)
+    }
+
+    /// Close `pane` on another machine. Err with the machine's name when it
+    /// is out of reach: it keeps the pane until it is asked again.
+    pub(crate) fn close_pane(&self, pane: &str) -> Result<(), String> {
+        let Some((id, bare)) = split_pane(pane) else {
+            return Ok(());
+        };
+        let sent = (self.work_of(id)).is_some_and(|work| {
+            work.jobs
+                .send(Job::Close {
+                    pane: bare.to_owned(),
+                })
+                .is_ok()
+        });
+        if !sent {
+            let name = self.machine_name(id);
+            tracing::warn!("{name} is out of reach: pane {bare} stays there");
+            return Err(name);
+        }
+        Ok(())
+    }
+
+    /// This machine's folders and the ones of machine `id`, for `feature`
+    /// and project `also`.
+    pub(crate) fn paths(
+        &self,
+        projects: &crate::projects::Store,
+        id: &str,
+        feature: Option<&Feature>,
+        also: Option<&str>,
+    ) -> Option<Paths> {
+        let work = self.work_of(id)?;
+        let name = self.machine_name(id);
+        let here = Side {
+            home: crate::home_dir()?.to_string_lossy().into_owned(),
+            data: crate::projects::data_dir().to_string_lossy().into_owned(),
+        };
+        let mut folders = std::collections::BTreeMap::new();
+        let named = (feature.iter())
+            .flat_map(|f| {
+                std::iter::once(f.project.as_str())
+                    .chain(f.links.iter().map(|l| l.project.as_str()))
+            })
+            .chain(also);
+        for project in named {
+            if let Some(project) = projects.project(project)
+                && let Some(mine) = project.workflow.machine_folders.get(&name)
+            {
+                folders.extend(mine.iter().map(|(f, t)| (f.clone(), t.clone())));
+            }
+        }
+        Some(Paths::new(&here, &work.side(), &folders, feature))
+    }
+
+    /// The script taking what `feature` left off machine `id`.
+    pub(crate) fn forget_script(
+        &self,
+        projects: &crate::projects::Store,
+        id: &str,
+        feature: &Feature,
+    ) -> Option<String> {
+        let paths = self.paths(projects, id, Some(feature), Some(&feature.project))?;
+        let data = store::dir(None, &feature.project, &feature.slug);
+        Some(remote::forget_script(
+            &remote::places(feature, &paths),
+            &remote::doc_dirs(feature, &paths),
+            &paths.there(&data),
+        ))
+    }
+
     pub(crate) fn work_of(&self, id: &str) -> Option<&Work> {
         (self.links.values())
             .filter_map(|link| link.work.as_ref())
@@ -1029,7 +1127,7 @@ impl Gerdr {
         if self.work_sender().is_none() {
             return self.show_error(format!("gerdr can't run work on {name}"));
         }
-        match self.engine.start_work(name, target, info) {
+        match self.engine.machines.start_work(name, target, info) {
             Ok(id) => {
                 self.clean_left_there(&id);
                 self.look_for_sandbox_leftovers_there(&id);
@@ -1118,8 +1216,8 @@ impl Gerdr {
     /// This machine's folders and the ones of machine `id`, for `feature`
     /// and the shown project.
     pub(crate) fn machine_paths(&self, id: &str, feature: Option<&Feature>) -> Option<Paths> {
-        self.engine
-            .machine_paths(id, feature, self.project.as_deref())
+        let (machines, projects) = (&self.engine.machines, &self.engine.projects);
+        machines.paths(projects, id, feature, self.project.as_deref())
     }
 
     /// The feature whose stage agent or check runs in `pane`.
@@ -1532,13 +1630,7 @@ impl crate::flow::engine::Engine {
 
     /// The script taking what `feature` left off machine `id`.
     pub(crate) fn forget_script(&self, id: &str, feature: &Feature) -> Option<String> {
-        let paths = self.machine_paths(id, Some(feature), Some(&feature.project))?;
-        let data = store::dir(None, &feature.project, &feature.slug);
-        Some(remote::forget_script(
-            &remote::places(feature, &paths),
-            &remote::doc_dirs(feature, &paths),
-            &paths.there(&data),
-        ))
+        self.machines.forget_script(&self.projects, id, feature)
     }
 
     /// This machine's folders and the ones of machine `id`, for `feature`
@@ -1549,27 +1641,7 @@ impl crate::flow::engine::Engine {
         feature: Option<&Feature>,
         also: Option<&str>,
     ) -> Option<Paths> {
-        let work = self.machines.work_of(id)?;
-        let name = self.machines.machine_name(id);
-        let here = Side {
-            home: crate::home_dir()?.to_string_lossy().into_owned(),
-            data: crate::projects::data_dir().to_string_lossy().into_owned(),
-        };
-        let mut folders = std::collections::BTreeMap::new();
-        let projects = (feature.iter())
-            .flat_map(|f| {
-                std::iter::once(f.project.as_str())
-                    .chain(f.links.iter().map(|l| l.project.as_str()))
-            })
-            .chain(also);
-        for project in projects {
-            if let Some(project) = self.projects.project(project)
-                && let Some(mine) = project.workflow.machine_folders.get(&name)
-            {
-                folders.extend(mine.iter().map(|(f, t)| (f.clone(), t.clone())));
-            }
-        }
-        Some(Paths::new(&here, &work.side(), &folders, feature))
+        self.machines.paths(&self.projects, id, feature, also)
     }
 
     /// Where `stage`'s next agent of `feature` is to run, by its pick or else
@@ -2107,37 +2179,6 @@ impl crate::flow::engine::Engine {
 }
 
 impl crate::flow::engine::Engine {
-    /// Machine `name`'s link is up as `info`: its work starts, on what
-    /// `machines.jobs` says things to, which must be set. Its id.
-    pub(crate) fn start_work(
-        &mut self,
-        name: &str,
-        target: String,
-        info: LinkInfo,
-    ) -> std::io::Result<String> {
-        let Some(tx) = self.machines.jobs.work_tx.clone() else {
-            return Err(std::io::Error::other("nowhere to say what work comes to"));
-        };
-        let id = info.site.id.clone();
-        self.machines.names.insert(id.clone(), name.to_owned());
-        let place = feature::view::Place {
-            name: name.to_owned(),
-            home: info.site.home.clone(),
-            data: format!("{}/gerdr", info.site.data),
-        };
-        let root = feature::view::root(&crate::projects::data_dir(), &id);
-        if let Err(err) = feature::view::write_place(&root, &place) {
-            tracing::warn!("machine {name}: noting where things are there: {err}");
-        }
-        let work = Work::start(id.clone(), target, info, tx, self.machines.jobs.flow)?;
-        if let Some(link) = self.machines.links.get_mut(name) {
-            link.work = Some(work);
-        }
-        Ok(id)
-    }
-}
-
-impl crate::flow::engine::Engine {
     /// Start `job` on machine `id`. The run waits meanwhile: `machine_started`
     /// says what came of it.
     pub(crate) fn start_on_machine(&mut self, id: &str, job: StartJob) {
@@ -2199,19 +2240,7 @@ impl crate::flow::engine::Engine {
     /// machine out of reach keeps it until it is asked again: its run forgets
     /// it either way, so it is said.
     pub(crate) fn close_machine_pane(&mut self, pane: &str) {
-        let Some((id, bare)) = split_pane(pane) else {
-            return;
-        };
-        let sent = (self.machines.work_of(id)).is_some_and(|work| {
-            work.jobs
-                .send(Job::Close {
-                    pane: bare.to_owned(),
-                })
-                .is_ok()
-        });
-        if !sent {
-            let name = self.machines.machine_name(id);
-            tracing::warn!("{name} is out of reach: pane {bare} stays there");
+        if let Err(name) = self.machines.close_pane(pane) {
             self.show_warning(format!(
                 "{name} can't be reached: what ran there keeps running"
             ));

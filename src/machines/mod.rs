@@ -1264,7 +1264,7 @@ impl crate::flow::engine::Engine {
                 link.connected_since = Some(Instant::now());
                 link.last_seen = link.connected_since;
                 link.lost = false;
-                let linked = (self.start_work(&name, target, *info)).and_then(|id| {
+                let linked = (self.machines.start_work(&name, target, *info)).and_then(|id| {
                     (self.machines.work_of_mut(&id))
                         .map_or(Ok(()), Work::start_flow_link)
                         .map(|()| id)
