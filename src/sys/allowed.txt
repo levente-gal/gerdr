@@ -21,12 +21,6 @@ src/chat/live.rs                            # wave 1: D
 src/chat/live/serve.rs                      # wave 1: D
 src/chat/tail.rs                            # wave 1: D
 src/config.rs                               # wave 1: F
-src/feature/graph.rs                        # wave 1: A
-src/feature/hook.rs                         # wave 1: A
-src/feature/layout.rs                       # wave 1: A
-src/feature/remote.rs                       # wave 1: A
-src/feature/sandbox_run.rs                  # wave 1: A
-src/feature/setup.rs                        # wave 1: A
 src/feature/verify.rs                       # wave 1: A
 src/flow/client.rs                          # wave 1: C
 src/flow/mod.rs                             # wave 1: C
