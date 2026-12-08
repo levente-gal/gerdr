@@ -48,7 +48,7 @@ impl Peer {
     ) -> Result<Reply, String> {
         let mut held = self.0.lock().map_err(|_| "its link broke".to_owned())?;
         let Some(conn) = held.as_mut() else {
-            return Err("its gerdr can't be reached".to_owned());
+            return Err("its link closed".to_owned());
         };
         conn.call(request, wait).map_err(|err| {
             *held = None;

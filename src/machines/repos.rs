@@ -261,7 +261,9 @@ impl Gerdr {
     /// The repositories the open project uses here, and those of the features
     /// other machines write that aren't here under the names they come as.
     fn project_repos(&self, project: &str) -> (Vec<PathBuf>, Vec<PathBuf>) {
-        let is_repo = |dir: &Path| dir.join(".git").exists();
+        // A repository itself: a feature's worktree (`.git` a file) is one of
+        // its, not another to pair.
+        let is_repo = |dir: &Path| dir.join(".git").is_dir();
         let mut used: BTreeSet<PathBuf> = (self.workspaces.iter())
             .map(|ws| ws.dir.clone())
             .filter(|dir| is_repo(dir))
