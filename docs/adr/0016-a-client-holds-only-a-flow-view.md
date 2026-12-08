@@ -14,6 +14,7 @@ A client (a gerdr, later a web client) holds only a **flow view** (`flow::View`)
 - The daemon runs the whole flow from start to Ship: starting a feature, Ship's git work, and starting sandboxes, here and on other machines. The features being started come in the mirror.
 - What only a gerdr's window uses (tails, the machine dialog, sandbox pages, what was asked to take, what is shown) is that gerdr's own state, not the view's.
 - A command's `Done` no longer carries a pane: a client learns of a new pane from the records.
+- A gerdr still reads what a question needs before it asks (what removing worktrees loses, what a sandbox needs here, who can push to a pull request) and files proposals on the team's tracker; what follows the answer is a command.
 
 The split is made wall first: a gerdr's engine becomes a view, and what then fails to build is moved, one area per commit.
 
