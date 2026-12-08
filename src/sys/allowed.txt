@@ -22,27 +22,16 @@ src/chat/live/serve.rs                      # wave 1: D
 src/chat/tail.rs                            # wave 1: D
 src/config.rs                               # wave 1: F
 src/feature/verify.rs                       # wave 1: A
-src/flow/client.rs                          # wave 1: C
-src/flow/mod.rs                             # wave 1: C
 src/git/repos/diff_edit.rs                  # wave 1: E
 src/git/runner.rs                           # wave 1: E
 src/github/ci.rs                            # wave 1: E
 src/handlers.rs                             # frontend: Wayland handlers hold the client fds
 src/inbox/store.rs                          # wave 1: E
 src/machines/checks.rs                      # wave 1: C
-src/machines/lease.rs                       # wave 1: C
-src/machines/load.rs                        # wave 1: C
-src/machines/mod.rs                         # wave 1: C
-src/machines/remote_sandbox.rs              # wave 1: C
 src/main.rs                                 # wave 1: F
 src/nav/switcher.rs                         # wave 1: F
 src/panes/herdr.rs                          # by design: herdr is told XDG_CONFIG_HOME, its own interface on every OS; its event sockets give the event loop their AsFd (ADR 0017)
 src/panes/x11.rs                            # frontend: the X11 bridge
-src/phone/control.rs                        # wave 1: C
-src/phone/devices.rs                        # wave 1: C
-src/phone/mod.rs                            # wave 1: C
-src/phone/sandbox_lan.rs                    # wave 1: C
-src/phone/web_push.rs                       # wave 1: C
 src/projects/hooks.rs                       # wave 1: E
 src/projects/mod.rs                         # wave 1: E; then by design: "sudo" is a word of the rerun deny list, not a call
 src/projects/quit.rs                        # wave 1: E

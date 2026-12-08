@@ -20,7 +20,6 @@ use std::{
     collections::HashMap,
     io::{BufRead, BufReader, Read, Write},
     net::{TcpListener, TcpStream},
-    os::unix::net::UnixStream,
     path::{Path, PathBuf},
     sync::{LazyLock, Mutex, Once, PoisonError},
     time::{Duration, Instant},
@@ -636,7 +635,7 @@ fn gerdr_within(project: Option<&str>, request: &Value, time: Duration) -> Resul
         sockets.sort_by_key(|(_, path)| !socket_holds(path, &lock));
     }
     for (_, path) in sockets {
-        let mut stream = match UnixStream::connect(&path) {
+        let mut stream = match crate::sys::ipc::Stream::connect(&path) {
             Ok(stream) => stream,
             Err(err) => {
                 // Left by a gerdr that ended: nothing listens on it any more.
@@ -671,11 +670,7 @@ fn socket_holds(socket: &Path, lock: &Path) -> bool {
     let Some(pid) = pid.filter(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit())) else {
         return false;
     };
-    let mut fds = std::fs::read_dir(format!("/proc/{pid}/fd"))
-        .into_iter()
-        .flatten()
-        .flatten();
-    fds.any(|fd| std::fs::read_link(fd.path()).is_ok_and(|to| to == lock))
+    pid.parse().is_ok_and(|pid| crate::sys::process::holds_open(crate::sys::process::Pid(pid), lock))
 }
 
 /// The agent driver of each herdr session, shared by the requests: each

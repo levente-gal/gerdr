@@ -18,7 +18,6 @@ use std::{
     collections::BTreeMap,
     io,
     net::{IpAddr, Ipv4Addr, SocketAddr, TcpListener, UdpSocket},
-    process::Command,
 };
 
 use crate::{
@@ -26,7 +25,7 @@ use crate::{
     feature::Status,
     features::stages::gerdr_sandbox,
     machines::remote_sandbox::{Missing, Relay, relay_script, start_relay_on},
-    sys::net as port_holder,
+    sys::net,
 };
 
 /// What is said when this machine has no network to open a sandbox on.
@@ -115,7 +114,7 @@ impl LanOpen {
                     if !self.taken.contains_key(&port) {
                         tracing::warn!("port {port} on the network for the sandbox: {err}");
                         let text =
-                            taken_text(&self.title, port, port_holder::holder_of(port).as_ref());
+                            taken_text(&self.title, port, net::holder_of(port).as_ref());
                         self.taken.insert(port, text.clone());
                         newly.push((port, text));
                     }
@@ -136,7 +135,7 @@ impl Drop for LanOpen {
 
 /// What's said of `port` being held here, by `holder` when it can be told: it
 /// goes on the badge too, as what holds it is for the user to stop.
-fn taken_text(title: &str, port: u16, holder: Option<&port_holder::Holder>) -> String {
+fn taken_text(title: &str, port: u16, holder: Option<&net::Holder>) -> String {
     match holder {
         Some(holder) => format!(
             "Port {port} is taken here by {}: stop it so a phone can reach the sandbox of \u{201c}{title}\u{201d}",
@@ -154,12 +153,9 @@ fn relay_into(ip: Ipv4Addr, holder: i32, port: u16, missing: Missing) -> io::Res
     let listener = TcpListener::bind(SocketAddr::from((ip, port)))?;
     listener.set_nonblocking(true)?;
     let command = move || {
-        let mut command = Command::new("nsenter");
-        command
-            .args(["--user", "--net", "--preserve-credentials", "-t"])
-            .arg(holder.to_string())
-            .args(["--", "bash", "-c"])
-            .arg(relay_script(port));
+        // A pid is never negative.
+        let mut command = crate::sys::isolate::enter(holder as u32);
+        command.args(["bash", "-c"]).arg(relay_script(port));
         command
     };
     start_relay_on(vec![listener], port, command, missing)
@@ -332,6 +328,7 @@ fn local_only(run: &crate::feature::sandbox_run::SandboxRun) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::process::Command;
 
     #[test]
     fn lan_ip_in_a_variable_is_the_address_or_localhost() {

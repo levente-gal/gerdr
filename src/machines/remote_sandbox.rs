@@ -34,7 +34,6 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     io::{self, ErrorKind, Read, Write},
     net::{Ipv4Addr, Ipv6Addr, SocketAddr, TcpListener, TcpStream},
-    os::fd::AsRawFd,
     process::{Command, Stdio},
     sync::{
         Arc, Mutex,
@@ -58,11 +57,11 @@ use crate::{
     panes::desktop::shell_quote,
     panes::herdr::Herdr,
     panes::prepare,
-    sys::net::{self as port_holder, Holder},
+    sys::net::{self, Holder},
 };
 
 /// How long a look at the listening sockets waits before seeing whether to stop.
-const POLL_MS: i32 = 200;
+const POLL: Duration = Duration::from_millis(200);
 /// How long a relay's command gets to end, once the connection has.
 const END_WAIT: Duration = Duration::from_secs(2);
 /// What the shell's `exec` ends with when a program isn't there.
@@ -552,17 +551,11 @@ fn serve(
 
 /// Wait until one of `listeners` has a connection, or a while.
 fn wait_for_any(listeners: &[TcpListener]) {
-    let mut fds: Vec<libc::pollfd> = listeners
-        .iter()
-        .map(|l| libc::pollfd {
-            fd: l.as_raw_fd(),
-            events: libc::POLLIN,
-            revents: 0,
-        })
+    let sources: Vec<&dyn crate::sys::tty::Waitable> = (listeners.iter())
+        .map(|l| l as &dyn crate::sys::tty::Waitable)
         .collect();
-    // SAFETY: `fds` holds `fds.len()` entries and outlives the call. A failure
-    // only means the sockets get looked at sooner.
-    unsafe { libc::poll(fds.as_mut_ptr(), fds.len() as libc::nfds_t, POLL_MS) };
+    // A failure only means the sockets get looked at sooner.
+    crate::sys::tty::wait_readable(&sources, POLL);
 }
 
 /// Give `stream` a thread that passes it on through `command`, until either ends.
@@ -745,7 +738,7 @@ impl SandboxView {
                     if !self.taken.contains_key(&port) {
                         tracing::warn!("port {port} for the sandbox here: {err}");
                         let text =
-                            taken_text(&self.title, port, port_holder::holder_of(port).as_ref());
+                            taken_text(&self.title, port, net::holder_of(port).as_ref());
                         self.taken.insert(port, text.clone());
                         newly.push((port, text));
                     }
