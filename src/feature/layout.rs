@@ -1378,7 +1378,7 @@ fn link_root(root: &Path, dir: &Path) -> Result<Vec<PathBuf>, String> {
     let mut links = Vec::new();
     for name in names {
         let link = dir.join(&name);
-        std::os::unix::fs::symlink(root.join(&name), &link)
+        crate::sys::fs::link(&root.join(&name), &link)
             .map_err(|err| format!("couldn't link {}: {err}", shown(&link)))?;
         links.push(link);
     }
@@ -1543,7 +1543,7 @@ pub fn link_docs(dir: &Path, multi: bool, data: &Path) -> Result<Option<PathBuf>
         // A link to nothing makes the tools that list files complain.
         std::fs::create_dir_all(data)
             .map_err(|err| format!("couldn't make {}: {err}", shown(data)))?;
-        match std::os::unix::fs::symlink(data, &link) {
+        match crate::sys::fs::link(data, &link) {
             Ok(()) => {}
             // Made meanwhile by another desktop, to the same place.
             Err(err)

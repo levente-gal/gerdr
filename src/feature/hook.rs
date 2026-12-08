@@ -15,7 +15,6 @@
 
 use std::{
     io::ErrorKind,
-    os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
 };
 
@@ -168,7 +167,7 @@ fn write_hook(hooks: &Path, path: &Path) -> Result<(), String> {
     let tmp = hooks.join(format!(".pre-push.gerdr-{}-{n}", std::process::id()));
     let write = || -> std::io::Result<()> {
         std::fs::write(&tmp, HOOK)?;
-        std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o755))?;
+        crate::sys::fs::make_executable(&tmp)?;
         std::fs::rename(&tmp, path)
     };
     write().map_err(|err| {
@@ -316,6 +315,7 @@ pub fn guard_if_missing(dir: &Path, branch: &str) -> Result<bool, String> {
 mod tests {
     use super::*;
     use crate::feature::tests::{Temp, commit, run};
+    use std::os::unix::fs::PermissionsExt;
 
     /// A repository `app` on main with a bare origin, and a worktree `wt`
     /// on branch `feature/x` with a commit of its own.

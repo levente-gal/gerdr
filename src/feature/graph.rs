@@ -292,7 +292,7 @@ fn link_ignore_files(folder: &Folder, linked: &mut Vec<PathBuf>) -> Result<(), S
         if !from.exists() || to.symlink_metadata().is_ok() {
             return Ok(());
         }
-        std::os::unix::fs::symlink(from, to)
+        crate::sys::fs::link(from, to)
             .map_err(|err| format!("couldn't link {}: {err}", shown(to)))?;
         linked.push(to.to_path_buf());
         Ok::<(), String>(())
