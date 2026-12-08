@@ -38,7 +38,10 @@ use super::{
     setup::{self, Exit},
 };
 use crate::panes::desktop::shell_quote;
+use crate::sys::fs as fs_seam;
+use crate::sys::isolate;
 use crate::sys::isolate::{HOLDER_SCRIPT, proxy_script as pasta_script};
+use crate::sys::process::{self, Pid, Signal};
 
 /// How long one container command may run: pulling an image can take a while.
 const ENGINE_TIMEOUT: Duration = Duration::from_secs(10 * 60);
@@ -80,10 +83,7 @@ pub fn script_text(slug: &str) -> String {
 pub fn write_script(feature_dir: &Path, slug: &str) -> Result<(), String> {
     let path = feature_dir.join(RUN_SCRIPT);
     let text = script_text(slug);
-    let runnable = fs::metadata(&path).is_ok_and(|m| {
-        use std::os::unix::fs::PermissionsExt;
-        m.permissions().mode() & 0o100 != 0
-    });
+    let runnable = fs::metadata(&path).is_ok_and(|m| fs_seam::owner_can_run(&m));
     if runnable && fs::read_to_string(&path).is_ok_and(|had| had == text) {
         return Ok(());
     }
@@ -365,13 +365,10 @@ fn listening_of(holder: &Proc) -> Vec<(u16, bool)> {
         return ports;
     }
     let mut ports = Vec::new();
-    if holder.alive() {
-        for table in ["tcp", "tcp6"] {
-            let path = format!("/proc/{}/net/{table}", holder.pid);
-            // Unreadable counts as nothing listening: the holder just ended.
-            let text = fs::read_to_string(path).unwrap_or_default();
-            ports.extend(crate::sys::net::listening_rows(&text));
-        }
+    if holder.alive()
+        && let Ok(pid) = u32::try_from(holder.pid)
+    {
+        ports = crate::sys::net::listening(Pid(pid));
     }
     ports.sort_unstable();
     ports.dedup();
@@ -397,9 +394,10 @@ pub fn there_script<'a>(runs: impl IntoIterator<Item = (&'a str, &'a SandboxRun)
         };
         let name = shell_quote(name);
         let (holder, pasta) = (holder.pid, pasta.pid);
+        let proxy = isolate::PROXY;
         script.push_str(&format!(
             "echo '@holder' {name}; cat /proc/{holder}/stat 2>/dev/null\n\
-             echo '@pasta' {name}; cat /proc/{pasta}/stat 2>/dev/null\n\
+             echo '@{proxy}' {name}; cat /proc/{pasta}/stat 2>/dev/null\n\
              echo '@ports' {name}; cat /proc/{holder}/net/tcp /proc/{holder}/net/tcp6 2>/dev/null\n"
         ));
     }
@@ -458,7 +456,7 @@ pub fn read_there(said: &str, name: &str, run: &SandboxRun) -> Elsewhere {
         proc.as_ref()
             .is_some_and(|p| start_in_stat(&section(what)) == Some(p.start))
     };
-    let alive = same(&run.holder, "holder") && same(&run.pasta, "pasta");
+    let alive = same(&run.holder, "holder") && same(&run.pasta, isolate::PROXY);
     let mut ports = Vec::new();
     if alive {
         // Two tables, each with its heading: a heading has no port to read.
@@ -649,8 +647,7 @@ impl Host {
         self.write(path, text)?;
         let shown = path.display();
         let Self::There(reach) = self else {
-            use std::os::unix::fs::PermissionsExt;
-            return fs::set_permissions(path, fs::Permissions::from_mode(0o755))
+            return fs_seam::make_executable(path)
                 .map_err(|e| format!("couldn't make {shown} a program: {e}"));
         };
         let script = format!("chmod 755 {}\n", shell_quote(&path.to_string_lossy()));
@@ -845,17 +842,20 @@ impl Proc {
     }
 
     fn kill(&self) {
-        if self.pid > 1 && self.alive() {
-            // SAFETY: a plain signal to the process `alive` just told from any
-            // later one with this pid.
-            unsafe { libc::kill(self.pid, libc::SIGTERM) };
+        if self.pid > 1
+            && self.alive()
+            && let Ok(pid) = u32::try_from(self.pid)
+        {
+            // To the process `alive` just told from any later one with this pid.
+            let _ = process::signal(Pid(pid), Signal::End);
         }
     }
 }
 
 /// When process `pid` started; `None` when it is gone or a zombie.
 fn start_of(pid: i32) -> Option<u64> {
-    start_in_stat(&fs::read_to_string(format!("/proc/{pid}/stat")).ok()?)
+    let stat = process::stat(Pid(u32::try_from(pid).ok()?))?;
+    (!stat.zombie()).then_some(stat.start)
 }
 
 /// The start time in the text of a `/proc/<pid>/stat`, whose second field (the
@@ -996,8 +996,7 @@ fn tool(host: &Host, engine: Engine, args: &[&str], stop: &AtomicBool) -> Result
 /// Which tool is missing for a sandbox's network, in words. What runs its
 /// containers is `engines`' to find.
 pub fn tools_missing(host: &Host) -> Option<String> {
-    let tools = ["pasta", "unshare", "nsenter"];
-    let tools = tools.iter().chain(match host {
+    let tools = isolate::TOOLS.iter().chain(match host {
         Host::Here => &[][..],
         // A sandbox's terminals and a look at its app need it there; the
         // holder and the proxy start through it.
@@ -1679,8 +1678,8 @@ fn copy_data(
             "-v",
             &to,
             &image,
-            "-a",
-            "--reflink=auto",
+            fs_seam::CLONE_COPY[0],
+            fs_seam::CLONE_COPY[1],
             "/from/.",
             "/to/",
         ];
@@ -1711,9 +1710,11 @@ fn copy_data(
             job.host.make_dir(parent)?;
         }
         let (from, to) = (bind.from.to_string_lossy(), bind.to.to_string_lossy());
-        let args = ["-a", "--reflink=auto", from.as_ref(), to.as_ref()];
-        (job.host.output("cp", &args, COPY_TIMEOUT, job.stop))
-            .map_err(|why| format!("Couldn't copy {from}: {why}"))?;
+        let [all, clone] = fs_seam::CLONE_COPY;
+        let args = [all, clone, from.as_ref(), to.as_ref()];
+        (job.host
+            .output(fs_seam::COPY_PROGRAM, &args, COPY_TIMEOUT, job.stop))
+        .map_err(|why| format!("Couldn't copy {from}: {why}"))?;
         job.host.write(&mark, "")?;
     }
     run.fresh
@@ -2017,24 +2018,16 @@ fn pasta_args(holder: i32, forwards: &[Forward]) -> Vec<String> {
 /// Wait until the loopback address inside is up, which is pasta's to do. Without
 /// `ip` to ask, the first connection will tell.
 fn wait_loopback(host: &Host, holder: &Proc) {
-    let pid = holder.pid.to_string();
-    let args = [
-        "--user",
-        "--net",
-        "--preserve-credentials",
-        "-t",
-        &pid,
-        "--",
-        "ip",
-        "-o",
-        "addr",
-        "show",
-        "lo",
-    ];
+    let Ok(pid) = u32::try_from(holder.pid) else {
+        return;
+    };
+    let mut args = isolate::enter_args(pid);
+    args.extend(["ip", "-o", "addr", "show", "lo"].map(str::to_owned));
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
     let stop = AtomicBool::new(false);
     let started = Instant::now();
     while started.elapsed() < Duration::from_secs(3) {
-        match host.output("nsenter", &args, Duration::from_secs(2), &stop) {
+        match host.output(isolate::ENTER, &args, Duration::from_secs(2), &stop) {
             Ok(text) if text.contains("127.0.0.1") => return,
             Ok(_) | Err(_) => std::thread::sleep(Duration::from_millis(50)),
         }
