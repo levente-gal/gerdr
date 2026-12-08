@@ -28,8 +28,6 @@ src/feature/remote.rs                       # wave 1: A
 src/feature/sandbox_run.rs                  # wave 1: A
 src/feature/setup.rs                        # wave 1: A
 src/feature/verify.rs                       # wave 1: A
-src/flow/client.rs                          # wave 1: C
-src/flow/mod.rs                             # wave 1: C
 src/git/repos/diff_edit.rs                  # wave 1: E
 src/git/runner.rs                           # wave 1: E
 src/github/ci.rs                            # wave 1: E

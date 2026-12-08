@@ -313,7 +313,7 @@ mod tests {
             build: String::new(),
             version: "9.9.9".into(),
         };
-        let (a, _b) = std::os::unix::net::UnixStream::pair().unwrap();
+        let (a, _b) = crate::sys::ipc::Stream::pair().unwrap();
         let conn = Conn::for_test(a);
         let Err(FlowStanding::OtherVersion { there }) = said_hello((conn, other)) else {
             panic!("spoken to");

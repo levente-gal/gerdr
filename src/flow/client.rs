@@ -4,7 +4,6 @@
 use std::{
     collections::HashMap,
     io::{BufRead, BufReader, Write},
-    os::unix::net::UnixStream,
     time::{Duration, Instant},
 };
 
@@ -14,7 +13,7 @@ use smithay::reexports::calloop::{
 };
 
 use super::{Act, Display, Held, PROTOCOL, Reply, Request, Version};
-use crate::{Gerdr, feature::Feature, ui::menu::MenuAction, ui::toast::Level};
+use crate::{Gerdr, feature::Feature, sys::ipc::Stream, ui::menu::MenuAction, ui::toast::Level};
 
 /// How long a save waits for the daemon before saying it isn't running.
 const PUT_TIME: Duration = Duration::from_millis(500);
@@ -51,8 +50,8 @@ const MIRRORED_PROBLEMS: [&str; 4] = [
 
 /// A connection to the daemon, asked one thing at a time.
 pub(crate) struct Conn {
-    read: BufReader<UnixStream>,
-    write: UnixStream,
+    read: BufReader<Stream>,
+    write: Stream,
 }
 
 impl Conn {
@@ -60,7 +59,7 @@ impl Conn {
     /// why not: another protocol, another build.
     fn open(display: Option<&Display>) -> std::io::Result<(Self, Result<(), String>)> {
         let path = super::socket().ok_or_else(|| std::io::Error::other("no runtime folder"))?;
-        let write = UnixStream::connect(path)?;
+        let write = Stream::connect(&path)?;
         let read = BufReader::new(write.try_clone()?);
         let mut conn = Self { read, write };
         let hello = Request::Hello {
@@ -82,7 +81,7 @@ impl Conn {
     /// Connect to the daemon on `path` as another daemon does: what it
     /// says hello with.
     pub(crate) fn hello_at(path: &std::path::Path) -> std::io::Result<(Self, Reply)> {
-        let write = UnixStream::connect(path)?;
+        let write = Stream::connect(path)?;
         let read = BufReader::new(write.try_clone()?);
         let mut conn = Self { read, write };
         let hello = Request::Hello {
@@ -95,7 +94,7 @@ impl Conn {
 
     /// A connection on `stream`, as tests make one.
     #[cfg(test)]
-    pub(crate) fn for_test(stream: UnixStream) -> Self {
+    pub(crate) fn for_test(stream: Stream) -> Self {
         let read = BufReader::new(stream.try_clone().unwrap());
         Self {
             read,
@@ -150,7 +149,7 @@ pub enum Push {
 pub struct Client {
     conn: Option<Conn>,
     /// The subscription's writing side, to change its projects.
-    sub: Option<UnixStream>,
+    sub: Option<Stream>,
     /// Which subscription is the live one: a lost older one says nothing.
     sub_gen: u64,
     /// The version each feature here was read or saved at.
@@ -254,7 +253,6 @@ fn started(display: Option<&Display>) -> Result<Conn, String> {
 
 /// Start a daemon, on its own: it outlives this gerdr.
 fn spawn() -> Result<(), String> {
-    use std::os::unix::process::CommandExt;
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let log = super::log_path().ok_or("no runtime folder")?;
     if let Some(dir) = log.parent() {
@@ -271,13 +269,7 @@ fn spawn() -> Result<(), String> {
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(log);
-    // SAFETY: setsid only, between fork and exec.
-    unsafe {
-        command.pre_exec(|| {
-            libc::setsid();
-            Ok(())
-        });
-    }
+    crate::sys::process::detach(&mut command);
     let mut child = command.spawn().map_err(|e| e.to_string())?;
     // Reaped when it ends, while this gerdr runs.
     std::thread::spawn(move || child.wait());
@@ -301,7 +293,7 @@ fn subscribe(
     projects: Vec<String>,
     round: u64,
     tx: channel::Sender<Push>,
-) -> Result<UnixStream, String> {
+) -> Result<Stream, String> {
     let (mut conn, ours) = Conn::open(None).map_err(|e| e.to_string())?;
     ours?;
     match conn.call(&Request::Subscribe { projects }, PUT_TIME) {
