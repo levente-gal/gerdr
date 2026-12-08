@@ -1332,7 +1332,8 @@ impl Gerdr {
         let now = crate::feature::now();
         let told = |pane: &String| {
             self.engine
-                .view.features
+                .view
+                .features
                 .seen
                 .get(pane)
                 .is_some_and(|s| s.stands(now))
@@ -1839,4 +1840,3 @@ mod tests {
         assert!(machines.sandbox_seen(&Feature::default()).is_none());
     }
 }
-

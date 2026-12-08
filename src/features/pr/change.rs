@@ -65,7 +65,13 @@ impl crate::flow::engine::Engine {
             tracing::warn!("making review {project}/{slug}: it is there already");
             return false;
         }
-        (self.view.features.all.entry(project.to_owned()).or_default()).push(feature);
+        (self
+            .view
+            .features
+            .all
+            .entry(project.to_owned())
+            .or_default())
+        .push(feature);
         self.save_feature(project, &slug);
         true
     }

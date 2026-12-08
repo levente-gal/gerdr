@@ -604,7 +604,8 @@ impl Gerdr {
                 users.join(", ")
             ));
         }
-        let elsewhere = (self.engine.view.features.all.get(id).into_iter().flatten()).any(ran_elsewhere);
+        let elsewhere =
+            (self.engine.view.features.all.get(id).into_iter().flatten()).any(ran_elsewhere);
         let rewrite = Rewrite::new(id, new, &data);
         let moved = match move_data(&data, &rewrite) {
             Ok(moved) => moved,

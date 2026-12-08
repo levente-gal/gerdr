@@ -247,7 +247,10 @@ fn a_probe_from_the_daemon_crosses_the_wire_and_keeps_what_it_did_not_read() {
     assert_eq!(features.probes[&key()].last.as_ref(), Some(&read));
     // The next one didn't ask GitHub: the pull requests read stay.
     features.took_probe(&key(), wire(probe(None)));
-    assert_eq!(features.probes[&key()].last.as_ref().unwrap().prs, Some(BTreeMap::new()));
+    assert_eq!(
+        features.probes[&key()].last.as_ref().unwrap().prs,
+        Some(BTreeMap::new())
+    );
     // Asked now: the next probe reads them again.
     features.probes.get_mut(&key()).unwrap().prs_at = Some(std::time::Instant::now());
     features.due_now(&key(), true, false);

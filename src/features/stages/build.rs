@@ -90,7 +90,6 @@ pub(crate) struct BuildState {
     pub(crate) fix_agent_picked: bool,
 }
 
-
 /// Whether the Build agent's start waits for the feature's setup.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum SetupFirst {
@@ -375,8 +374,7 @@ impl crate::flow::engine::Engine {
     /// its setup to end.
     pub(crate) fn checks_busy(&self, project: &str, slug: &str) -> bool {
         let key = (project.to_owned(), slug.to_owned());
-        self.view.mirror.pending_verify.contains(&key)
-            || self.checks_under_way(project, slug)
+        self.view.mirror.pending_verify.contains(&key) || self.checks_under_way(project, slug)
     }
 
     /// Why the code of feature `slug` can't be changed now: its checks run on
@@ -1453,7 +1451,10 @@ mod tests {
         let key = |slug: &str| ("p".to_owned(), slug.to_owned());
         engine.jobs.pushed.setting_up = vec![key("d")];
         engine.jobs.build.setting_up.insert(key("s"));
-        assert!(!engine.setting_up("p", "s"), "the view only, until published");
+        assert!(
+            !engine.setting_up("p", "s"),
+            "the view only, until published"
+        );
         engine.publish();
         assert!(engine.setting_up("p", "s") && engine.setting_up("p", "d"));
         assert!(!engine.setting_up("p", "t"));

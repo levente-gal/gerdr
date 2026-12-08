@@ -184,7 +184,8 @@ impl Gerdr {
         let busy = self.engine.feature_busy(project, slug);
         if self
             .engine
-            .view.features
+            .view
+            .features
             .repos_locked(&mut ui!(self), busy, project, slug)
         {
             return;
@@ -213,7 +214,8 @@ impl Gerdr {
         let busy = self.engine.feature_busy(project, slug);
         if self
             .engine
-            .view.features
+            .view
+            .features
             .repos_locked(&mut ui!(self), busy, project, slug)
         {
             return;
@@ -245,7 +247,8 @@ impl Gerdr {
         let busy = self.engine.feature_busy(project, slug);
         if self
             .engine
-            .view.features
+            .view
+            .features
             .repos_locked(&mut ui!(self), busy, project, slug)
         {
             return;
@@ -634,10 +637,12 @@ impl Gerdr {
         };
         let (root, title) = (feature.root.clone(), feature.title.clone());
         if let Some(key) = keys.first() {
-            self.ui
-                .overlays
-                .feature_tab
-                .select_repo(&self.engine.view.features, project, slug, key);
+            self.ui.overlays.feature_tab.select_repo(
+                &self.engine.view.features,
+                project,
+                slug,
+                key,
+            );
         }
         self.show_success(linked_text(&title, names, &root, &ignores));
         self.probe_feature(project, slug);
@@ -903,7 +908,13 @@ impl crate::flow::engine::Engine {
         if let Some(from) = new.seeded.from {
             feature.log(now, format!("Started from {from}"));
         }
-        (self.view.features.all.entry(project.to_owned()).or_default()).push(feature);
+        (self
+            .view
+            .features
+            .all
+            .entry(project.to_owned())
+            .or_default())
+        .push(feature);
         self.save_feature(project, slug);
         true
     }

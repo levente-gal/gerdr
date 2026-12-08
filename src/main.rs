@@ -3539,7 +3539,8 @@ impl Gerdr {
             let feature = (self.project.as_ref()).is_some_and(|id| {
                 let own = self
                     .engine
-                    .view.features
+                    .view
+                    .features
                     .all
                     .get(id)
                     .map_or(&[][..], Vec::as_slice);

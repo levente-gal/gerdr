@@ -802,10 +802,16 @@ impl Engine {
         let kept_there = (feature.sandbox.as_ref())
             .is_some_and(|run| run.kept && run.machine.as_deref() == Some(taking.from.as_str()));
         self.view.features.code_here.remove(&key);
-        self.view.features
+        self.view
+            .features
             .clashes
             .remove(&(taking.from.clone(), slug.to_owned()));
-        let all = self.view.features.all.entry(project.to_owned()).or_default();
+        let all = self
+            .view
+            .features
+            .all
+            .entry(project.to_owned())
+            .or_default();
         all.retain(|f| f.slug != slug);
         all.push(feature);
         all.sort_by(|a, b| a.created.cmp(&b.created).then_with(|| a.slug.cmp(&b.slug)));
@@ -1087,20 +1093,21 @@ impl Engine {
     /// Features of the project that left with no gerdr to ask: their records
     /// went, and what's held of them here is out of date.
     fn notice_moved(&mut self, project: &str) {
-        let moved: Vec<(Feature, String)> = (self.view.features.all.get(project).into_iter().flatten())
-            .filter(|f| {
-                let key = (project.to_owned(), f.slug.clone());
-                !self.jobs.handing.contains_key(&key)
-            })
-            .filter_map(|f| {
-                let dir = store::project_dir(None, project).join(&f.slug);
-                if dir.join(store::FILE).exists() {
-                    return None;
-                }
-                let to = std::fs::read_to_string(dir.join(lease::HANDED_TO)).ok()?;
-                Some((f.clone(), to.trim().to_owned()))
-            })
-            .collect();
+        let moved: Vec<(Feature, String)> =
+            (self.view.features.all.get(project).into_iter().flatten())
+                .filter(|f| {
+                    let key = (project.to_owned(), f.slug.clone());
+                    !self.jobs.handing.contains_key(&key)
+                })
+                .filter_map(|f| {
+                    let dir = store::project_dir(None, project).join(&f.slug);
+                    if dir.join(store::FILE).exists() {
+                        return None;
+                    }
+                    let to = std::fs::read_to_string(dir.join(lease::HANDED_TO)).ok()?;
+                    Some((f.clone(), to.trim().to_owned()))
+                })
+                .collect();
         for (feature, to) in moved {
             self.leave_feature(project, &feature.slug, &to, &feature, true);
             self.say_moved(project, &feature.slug, &feature.title, &to, true);
@@ -1230,7 +1237,12 @@ impl Engine {
         if self.machines.work_of(to).is_some() || self.machines.machine_saved(to) {
             let mut shown = feature.clone();
             shown.writer = Some(to.to_owned());
-            let list = self.view.features.viewed.entry(project.to_owned()).or_default();
+            let list = self
+                .view
+                .features
+                .viewed
+                .entry(project.to_owned())
+                .or_default();
             list.retain(|f| f.slug != slug);
             list.push(shown);
             list.sort_by(|a, b| a.created.cmp(&b.created).then_with(|| a.slug.cmp(&b.slug)));
@@ -1355,7 +1367,12 @@ impl Engine {
             let title = feature.title.clone();
             if self.machines.machine_saved(&to) {
                 feature.writer = Some(to.clone());
-                let list = self.view.features.viewed.entry(project.to_owned()).or_default();
+                let list = self
+                    .view
+                    .features
+                    .viewed
+                    .entry(project.to_owned())
+                    .or_default();
                 list.push(feature);
                 list.sort_by(|a, b| a.created.cmp(&b.created).then_with(|| a.slug.cmp(&b.slug)));
                 changed = true;
@@ -1478,7 +1495,12 @@ impl Engine {
         if let Some(list) = self.view.features.viewed.get_mut(project) {
             list.retain(|f| f.slug != slug);
         }
-        let all = self.view.features.all.entry(project.to_owned()).or_default();
+        let all = self
+            .view
+            .features
+            .all
+            .entry(project.to_owned())
+            .or_default();
         all.retain(|f| f.slug != slug);
         all.push(feature);
         all.sort_by(|a, b| a.created.cmp(&b.created).then_with(|| a.slug.cmp(&b.slug)));

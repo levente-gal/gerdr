@@ -1597,7 +1597,8 @@ impl Gerdr {
         };
         let open = self
             .engine
-            .view.features
+            .view
+            .features
             .all
             .get(project)
             .map_or(0, |all| crate::features::listed(all).len());
@@ -1626,7 +1627,8 @@ impl Gerdr {
         let now = crate::feature::now();
         let all = self
             .engine
-            .view.features
+            .view
+            .features
             .all
             .get(project)
             .map_or(&[][..], Vec::as_slice);

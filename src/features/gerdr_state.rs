@@ -104,7 +104,13 @@ impl Gerdr {
 
     /// The slugs of the features the panel lists for `project`.
     pub(super) fn listed_slugs(&self, project: &str) -> Vec<String> {
-        let own = self.engine.view.features.all.get(project).map(|all| listed(all));
+        let own = self
+            .engine
+            .view
+            .features
+            .all
+            .get(project)
+            .map(|all| listed(all));
         let viewed = listed(self.viewed_of(project));
         (own.unwrap_or_default().into_iter().chain(viewed))
             .map(|f| f.slug.clone())

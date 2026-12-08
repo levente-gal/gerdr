@@ -119,7 +119,8 @@ impl crate::flow::engine::Engine {
     /// Make Ship's `change` to feature `slug`, and save it: its answer.
     pub(crate) fn change_ship(&mut self, project: &str, slug: &str, change: ShipChange) -> Value {
         let check = (self
-            .view.features
+            .view
+            .features
             .probes
             .get(&(project.to_owned(), slug.to_owned())))
         .and_then(|p| p.last.as_ref())

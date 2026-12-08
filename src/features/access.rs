@@ -107,8 +107,8 @@ impl crate::flow::engine::Engine {
                 let project = projects
                     .project(&b.project)
                     .map_or(b.project.as_str(), |p| p.name.as_str());
-                let title = (self.view.features.feature(&b.project, &b.slug))
-                    .map(|f| f.title.as_str());
+                let title =
+                    (self.view.features.feature(&b.project, &b.slug)).map(|f| f.title.as_str());
                 task_of(b, title, project)
             })
             .collect()
@@ -459,11 +459,11 @@ impl FeatureTab {
 
 #[cfg(test)]
 mod access_tests {
-    use crate::flow::engine::Engine;
     use super::{
         tests::{feature, repo},
         *,
     };
+    use crate::flow::engine::Engine;
 
     fn busy(slug: &str, job: Job) -> Busy {
         Busy {

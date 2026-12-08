@@ -185,7 +185,8 @@ impl Gerdr {
         let project = self.project.as_ref()?;
         let own = self
             .engine
-            .view.features
+            .view
+            .features
             .all
             .get(project)
             .map(|all| feature_on(all, &ws.dir));

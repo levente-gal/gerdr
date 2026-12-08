@@ -800,7 +800,11 @@ impl Gerdr {
         let Some((CardNote::Criterion(i), _)) = &panel.note else {
             return None;
         };
-        let criteria = self.engine.view.features.criteria(&panel.project, &panel.slug);
+        let criteria = self
+            .engine
+            .view
+            .features
+            .criteria(&panel.project, &panel.slug);
         criteria.get(*i).filter(|c| c.comment).map(|_| *i)
     }
 

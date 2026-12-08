@@ -2516,7 +2516,8 @@ impl crate::flow::engine::Engine {
         (Stage::ALL.into_iter())
             .filter(|stage| fires(feature, *stage))
             .filter_map(|stage| {
-                let names = feature::skills::wanted(&set, &self.view.skills, stage, &feature.skills);
+                let names =
+                    feature::skills::wanted(&set, &self.view.skills, stage, &feature.skills);
                 let picked = stage_pick(feature, stage, workflow, &self.view.cli_agents);
                 if names.is_empty() || !matches!(picked, Pick::Agent(..)) {
                     return None;

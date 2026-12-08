@@ -342,7 +342,11 @@ impl crate::flow::engine::Engine {
         // The timer's own jitter doesn't skip a round.
         let slack = Duration::from_secs(1);
         for (project, slug, every) in due {
-            let probed = self.view.features.probes.get(&(project.clone(), slug.clone()));
+            let probed = self
+                .view
+                .features
+                .probes
+                .get(&(project.clone(), slug.clone()));
             let fresh = probed
                 .and_then(|p| p.at)
                 .is_some_and(|at| now.duration_since(at) + slack < every);
@@ -372,7 +376,8 @@ impl crate::flow::engine::Engine {
         }
         let modes = self.projects.workflows(&feature, |w| w.ship);
         let probed = self
-            .view.features
+            .view
+            .features
             .probes
             .entry((project.to_owned(), slug.to_owned()))
             .or_default();
@@ -460,7 +465,8 @@ impl crate::flow::engine::Engine {
             return;
         }
         let probed = self
-            .view.features
+            .view
+            .features
             .probes
             .entry((project.to_owned(), slug.to_owned()))
             .or_default();
@@ -575,7 +581,8 @@ impl crate::flow::engine::Engine {
                     crate::problems::clear_at(BASE_PROBLEM, &format!("{project}/{slug}"));
                 }
                 ProbeEffect::BasesRead { was, sits } => {
-                    let toasts = (self.view.features).feature_bases_read(project, slug, &was, &sits);
+                    let toasts =
+                        (self.view.features).feature_bases_read(project, slug, &was, &sits);
                     for (text, then) in toasts {
                         let button = Some(("Use as base".into(), then));
                         self.toast_with(text, crate::ui::toast::Level::Warning, button);

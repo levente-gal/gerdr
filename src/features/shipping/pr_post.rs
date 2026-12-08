@@ -39,7 +39,12 @@ impl Gerdr {
     fn submit_items(&self, f: &Feature) -> Vec<pr_submit::Item> {
         let data = store::dir(None, &f.project, &f.slug);
         let own = review::load_file(&data.join(COMMENTS));
-        let criteria = self.engine.view.features.criteria(&f.project, &f.slug).to_vec();
+        let criteria = self
+            .engine
+            .view
+            .features
+            .criteria(&f.project, &f.slug)
+            .to_vec();
         let unsent = manual::unsent(f.manual.as_ref(), &criteria);
         pr_submit::items(f, &own, &unsent)
     }

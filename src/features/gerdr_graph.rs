@@ -89,9 +89,7 @@ impl crate::flow::engine::Engine {
         let Some(feature) = self.feature(project, slug) else {
             return;
         };
-        if feature.status != Status::Open
-            || self.busy_with(project, slug, Job::Graph).is_some()
-        {
+        if feature.status != Status::Open || self.busy_with(project, slug, Job::Graph).is_some() {
             return;
         }
         let mut folders = graph::folders(feature);

@@ -633,7 +633,8 @@ impl Gerdr {
         let key = (panel.project.clone(), panel.slug.clone());
         let probe = self
             .engine
-            .view.features
+            .view
+            .features
             .probes
             .get(&key)
             .and_then(|p| p.last.as_ref());
@@ -744,9 +745,9 @@ impl Gerdr {
             fix_rounds_flipped: panel.fix_rounds_flipped.clone(),
         };
         let mut view = tab_view(panel, feature, &slugs, &state, now);
-        let (running, more) =
-            self.engine
-                .running_of(&panel.project, &panel.slug, &feature.title);
+        let (running, more) = self
+            .engine
+            .running_of(&panel.project, &panel.slug, &feature.title);
         view.running = running.into_iter().map(|(row, _)| row).collect();
         view.running_more = more;
         // Under a dialog or a panel the page takes no keys: its footer
@@ -859,7 +860,8 @@ impl Gerdr {
         let dirs: Vec<&Path> = self.workspaces.iter().map(|ws| ws.dir.as_path()).collect();
         let own = self
             .engine
-            .view.features
+            .view
+            .features
             .all
             .get(project)
             .map(|all| sidebar_features(all));

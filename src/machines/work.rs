@@ -1104,7 +1104,8 @@ impl Gerdr {
             }
             Some((id, bare)) => {
                 // In its writer's own session: no socket to that one comes here.
-                if (self.engine.view.features.seen.get(pane)).is_some_and(|seen| seen.session.is_some())
+                if (self.engine.view.features.seen.get(pane))
+                    .is_some_and(|seen| seen.session.is_some())
                 {
                     return None;
                 }
@@ -1124,8 +1125,15 @@ impl Gerdr {
     /// The feature whose stage agent or check runs in `pane`.
     fn owner_of_pane(&self, pane: &str) -> Option<&Feature> {
         let viewed = self.engine.view.features.viewed.values().flatten();
-        (self.engine.view.features.all.values().flatten().chain(viewed))
-            .find(|f| crate::feature::view::panes_of(f).contains(&pane))
+        (self
+            .engine
+            .view
+            .features
+            .all
+            .values()
+            .flatten()
+            .chain(viewed))
+        .find(|f| crate::feature::view::panes_of(f).contains(&pane))
     }
 
     /// Close every agent and check `feature` has on other machines: it is
@@ -2026,7 +2034,9 @@ impl crate::flow::engine::Engine {
     /// to, and a file taken away here must not come back from there.
     pub(crate) fn machine_pulls_tick(&mut self) {
         let mut pulls: HashMap<String, Vec<Pull>> = HashMap::new();
-        for feature in (self.view.features.all.values().flatten()).filter(|f| f.status == Status::Open) {
+        for feature in
+            (self.view.features.all.values().flatten()).filter(|f| f.status == Status::Open)
+        {
             let mut machines: Vec<&str> = (feature.runs.values())
                 .filter(|run| run.ready().is_none() || self.run_at_work(run))
                 .filter(|run| run.pane.is_some())

@@ -1429,7 +1429,12 @@ fn jobs_done(
                 daemon.mirror();
                 // What it read, kept with what it didn't read this time.
                 if let Some((project, slug)) = probed
-                    && let Some(probe) = daemon.engine.view.features.last_probe(&project, &slug).cloned()
+                    && let Some(probe) = daemon
+                        .engine
+                        .view
+                        .features
+                        .last_probe(&project, &slug)
+                        .cloned()
                 {
                     let reply = || Reply::Probed {
                         project: project.clone(),

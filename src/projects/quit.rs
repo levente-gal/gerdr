@@ -104,8 +104,8 @@ impl QuitDialog {
     /// pick left from before with no row here (no project shown, no apps)
     /// doesn't count, as it doesn't for the Quit button's colour.
     fn select_default(&mut self) {
-        let stops = (self.rows().into_iter())
-            .any(|check| check != Check::DontAsk && self.checked(check));
+        let stops =
+            (self.rows().into_iter()).any(|check| check != Check::DontAsk && self.checked(check));
         self.selected = if stops { CANCEL } else { GO };
     }
 
@@ -115,7 +115,15 @@ impl QuitDialog {
         Self {
             switch: Some(switch),
             // Switching keeps gerdr, and so the flow daemon.
-            ..Self::quitting(Stops { flow: false, ..stops }, apps, false, false)
+            ..Self::quitting(
+                Stops {
+                    flow: false,
+                    ..stops
+                },
+                apps,
+                false,
+                false,
+            )
         }
     }
 

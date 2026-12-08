@@ -225,10 +225,12 @@ impl Gerdr {
             self.rebuild_feature_graphs(project, slug);
         }
         if let Some(key) = gone.first() {
-            self.ui
-                .overlays
-                .feature_tab
-                .select_repo(&self.engine.view.features, project, slug, key);
+            self.ui.overlays.feature_tab.select_repo(
+                &self.engine.view.features,
+                project,
+                slug,
+                key,
+            );
         }
         if !failed.is_empty() {
             self.show_error(format!("Couldn't remove {}", failed.join("; ")));
@@ -446,7 +448,8 @@ impl Gerdr {
         let key = (project.to_owned(), slug.to_owned());
         let probe = self
             .engine
-            .view.features
+            .view
+            .features
             .probes
             .get(&key)
             .and_then(|p| p.last.as_ref());
@@ -675,7 +678,8 @@ impl Gerdr {
         let busy = self.engine.feature_busy(project, slug);
         if !self
             .engine
-            .view.features
+            .view
+            .features
             .ship_plan_open(&mut ui!(self), busy, project, slug)
         {
             return;
@@ -688,7 +692,8 @@ impl Gerdr {
         let busy = self.engine.feature_busy(project, slug);
         if !self
             .engine
-            .view.features
+            .view
+            .features
             .ship_plan_open(&mut ui!(self), busy, project, slug)
         {
             return;
@@ -714,7 +719,8 @@ impl Gerdr {
         let busy = self.engine.feature_busy(project, slug);
         if !self
             .engine
-            .view.features
+            .view
+            .features
             .ship_plan_open(&mut ui!(self), busy, project, slug)
         {
             return;
@@ -728,7 +734,8 @@ impl Gerdr {
         let busy = self.engine.feature_busy(project, slug);
         if !self
             .engine
-            .view.features
+            .view
+            .features
             .ship_plan_open(&mut ui!(self), busy, project, slug)
         {
             return;

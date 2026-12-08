@@ -547,13 +547,20 @@ impl Gerdr {
         let Some(project) = self.project.clone() else {
             return;
         };
-        let held: Vec<String> = (self.engine.view.features.all.get(&project).into_iter().flatten())
-            .filter(|f| {
-                (f.verify.as_ref())
-                    .is_some_and(|v| v.checks.iter().any(|c| c.pane.as_deref() == Some(pane_id)))
-            })
-            .map(|f| f.slug.clone())
-            .collect();
+        let held: Vec<String> = (self
+            .engine
+            .view
+            .features
+            .all
+            .get(&project)
+            .into_iter()
+            .flatten())
+        .filter(|f| {
+            (f.verify.as_ref())
+                .is_some_and(|v| v.checks.iter().any(|c| c.pane.as_deref() == Some(pane_id)))
+        })
+        .map(|f| f.slug.clone())
+        .collect();
         for slug in held {
             let change = crate::features::record_change::RecordChange::CheckCardOff {
                 pane: pane_id.to_owned(),

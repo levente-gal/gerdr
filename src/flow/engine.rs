@@ -604,11 +604,21 @@ impl Engine {
         m.busy = base.busy.iter().cloned().chain(run.busy).collect();
         m.agents = base.agents.iter().cloned().chain(run.agents).collect();
         m.retros = base.retros.iter().cloned().chain(run.retros).collect();
-        m.verifying = base.verifying.iter().cloned().chain(run.verifying).collect();
+        m.verifying = base
+            .verifying
+            .iter()
+            .cloned()
+            .chain(run.verifying)
+            .collect();
         m.pending_verify = (base.pending_verify.iter().cloned())
             .chain(run.pending_verify)
             .collect();
-        m.setting_up = base.setting_up.iter().cloned().chain(run.setting_up).collect();
+        m.setting_up = base
+            .setting_up
+            .iter()
+            .cloned()
+            .chain(run.setting_up)
+            .collect();
     }
 
     /// The run state part of the mirror: the work running off the thread,
@@ -644,7 +654,13 @@ impl Engine {
     /// Tell the user `text` in the problems list, under `source`, until it
     /// is taken back (`problem_over`).
     pub(crate) fn problem(&mut self, source: &str, text: String) {
-        (self.view.features.problems.entry(source.to_owned()).or_default()).insert(text);
+        (self
+            .view
+            .features
+            .problems
+            .entry(source.to_owned())
+            .or_default())
+        .insert(text);
     }
 
     /// `text` is no longer a problem.
@@ -1209,7 +1225,9 @@ impl Engine {
             Act::CloseParkedReviewer => self.close_parked_reviewer(p, s),
             Act::StartSetup { only } => return json!(self.start_setup_of(p, s, only)),
             Act::SetUpAgain => self.set_up_again(p, s),
-            Act::SandboxSetUpOn { machine } => return json!(self.sandbox_set_up_on(p, s, &machine)),
+            Act::SandboxSetUpOn { machine } => {
+                return json!(self.sandbox_set_up_on(p, s, &machine));
+            }
             Act::RunVerify => self.run_verify(p, s),
             Act::Recheck => self.recheck(p, s),
             Act::BackToVerify => self.back_to_verify(p, s),
@@ -1676,7 +1694,11 @@ mod tests {
         engine.view.features.all.insert("p".into(), all);
         let shown = BTreeSet::from([("p".to_owned(), "shown".to_owned())]);
         let running = |e: &Engine, slug: &str| {
-            (e.view.features.probes.get(&("p".to_owned(), slug.to_owned()))).is_some_and(|p| p.running)
+            (e.view
+                .features
+                .probes
+                .get(&("p".to_owned(), slug.to_owned())))
+            .is_some_and(|p| p.running)
         };
         engine.watch_tick(&shown);
         assert!(running(&engine, "watched"));
@@ -1684,7 +1706,8 @@ mod tests {
         assert!(!running(&engine, "other"));
         // One running isn't started again.
         let at = |e: &Engine| {
-            e.view.features
+            e.view
+                .features
                 .probes
                 .get(&("p".to_owned(), "watched".to_owned()))
                 .and_then(|p| p.at)

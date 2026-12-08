@@ -732,7 +732,11 @@ impl Gerdr {
 impl Engine {
     /// This project's features other machines write.
     pub(crate) fn viewed_of(&self, project: &str) -> &[Feature] {
-        self.view.features.viewed.get(project).map_or(&[], Vec::as_slice)
+        self.view
+            .features
+            .viewed
+            .get(project)
+            .map_or(&[], Vec::as_slice)
     }
 
     /// What a machine told of its features: they replace what it told before.
@@ -878,7 +882,12 @@ impl Engine {
             }
             (self.view.features.code_here).remove(&(project.to_owned(), slug));
         }
-        let list = self.view.features.viewed.entry(project.to_owned()).or_default();
+        let list = self
+            .view
+            .features
+            .viewed
+            .entry(project.to_owned())
+            .or_default();
         let before: Vec<Feature> = (list.iter())
             .filter(|f| f.writer.as_deref() == Some(id))
             .cloned()
@@ -1024,7 +1033,8 @@ impl Engine {
                     .filter(|f| f.writer.as_deref() == Some(id.as_str()))
                     .filter(|f| !holding.contains(&f.slug))
                     .filter(|f| {
-                        (self.view.features.code_wanted).contains(&(project.clone(), f.slug.clone()))
+                        (self.view.features.code_wanted)
+                            .contains(&(project.clone(), f.slug.clone()))
                     })
                     .map(|f| f.slug.clone())
                     .collect();
@@ -1033,12 +1043,13 @@ impl Engine {
                         .entry((project.clone(), slug.clone()))
                         .or_insert(CodeHere::Coming);
                 }
-                let panes: Vec<String> = (self.view.features.all.get(project).into_iter().flatten())
-                    .filter(|f| f.status == Status::Open)
-                    .filter_map(|f| f.sandbox.as_ref())
-                    .filter(|run| run.kept && run.machine.as_deref() == Some(id.as_str()))
-                    .flat_map(|run| run.panes.clone())
-                    .collect();
+                let panes: Vec<String> =
+                    (self.view.features.all.get(project).into_iter().flatten())
+                        .filter(|f| f.status == Status::Open)
+                        .filter_map(|f| f.sandbox.as_ref())
+                        .filter(|run| run.kept && run.machine.as_deref() == Some(id.as_str()))
+                        .flat_map(|run| run.panes.clone())
+                        .collect();
                 let asked = ProjectAsk {
                     folders: self.folders_from(&name, project),
                     code,
@@ -1059,7 +1070,8 @@ impl Engine {
     /// changed or it has been a while (`view::LIVE_EVERY`).
     pub(crate) fn live_of(&mut self, project: &str) -> Live {
         let all = self
-            .view.features
+            .view
+            .features
             .all
             .get(project)
             .map_or(&[][..], Vec::as_slice);
