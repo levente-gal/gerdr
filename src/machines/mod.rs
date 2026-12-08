@@ -144,7 +144,10 @@ impl Failure {
         match self {
             Self::BadTarget => "Write it as user@host, the way you'd give it to ssh.".into(),
             Self::NoSsh => "gerdr can't find ssh on this machine.".into(),
-            Self::NoRuntime => "gerdr has no XDG_RUNTIME_DIR to keep the connection in.".into(),
+            Self::NoRuntime => format!(
+                "gerdr has no {} to keep the connection in.",
+                crate::sys::dirs::RUNTIME_VAR
+            ),
             Self::HostKey => "SSH doesn't trust this machine's host key.".into(),
             Self::Auth => "It didn't accept any of your SSH keys.".into(),
             Self::Unreachable(line) => {
@@ -738,7 +741,7 @@ fn connect(
         return Err(Failure::BadTarget);
     }
     let dir = links_dir().ok_or(Failure::NoRuntime)?;
-    create_private_dir(&dir).map_err(|err| Failure::Other(err.to_string()))?;
+    crate::sys::fs::create_private_dir(&dir).map_err(|err| Failure::Other(err.to_string()))?;
     let stem = link_stem(&dir, target);
     let control = stem.with_extension("ctl");
     let socket = stem.with_extension("sock");
@@ -850,14 +853,6 @@ fn why_not_answering(control: &Path, target: &str, site: &Site, cancel: &AtomicB
         Ok(_) => Failure::ServerStart(format!("{}/herdr-server.log", site.session())),
         Err(failure) => failure,
     }
-}
-
-fn create_private_dir(dir: &Path) -> std::io::Result<()> {
-    use std::os::unix::fs::DirBuilderExt;
-    std::fs::DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
-        .create(dir)
 }
 
 /// The addresses in the order a link tries them: as the machine has them,

@@ -39,8 +39,7 @@ pub struct Load {
 impl Load {
     /// This machine's. Not being able to tell leaves it out.
     fn here() -> Option<Self> {
-        let text = std::fs::read_to_string("/proc/loadavg").ok()?;
-        let average = text.split_whitespace().next()?.parse().ok()?;
+        let average = crate::sys::host::load()? as f32;
         let cores = std::thread::available_parallelism().map_or(1, |n| n.get() as u32);
         Some(Self { average, cores })
     }

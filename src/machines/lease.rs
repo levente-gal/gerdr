@@ -1923,11 +1923,7 @@ fn touch(path: &Path) {
 
 /// What other machines hear this one called: there is no name it has for itself.
 pub fn this_machines_name() -> String {
-    std::fs::read_to_string("/proc/sys/kernel/hostname")
-        .ok()
-        .map(|name| name.trim().to_owned())
-        .filter(|name| !name.is_empty())
-        .unwrap_or_else(|| "another machine".to_owned())
+    crate::sys::host::hostname().unwrap_or_else(|| "another machine".to_owned())
 }
 
 /// This machine's id, made now if no other machine has connected to it yet: a

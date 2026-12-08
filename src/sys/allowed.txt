@@ -34,10 +34,6 @@ src/github/ci.rs                            # wave 1: E
 src/handlers.rs                             # frontend: Wayland handlers hold the client fds
 src/inbox/store.rs                          # wave 1: E
 src/machines/checks.rs                      # wave 1: C
-src/machines/lease.rs                       # wave 1: C
-src/machines/load.rs                        # wave 1: C
-src/machines/mod.rs                         # wave 1: C
-src/machines/remote_sandbox.rs              # wave 1: C
 src/main.rs                                 # wave 1: F
 src/nav/switcher.rs                         # wave 1: F
 src/panes/control.rs                        # wave 1: B
