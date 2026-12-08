@@ -26,7 +26,7 @@ use crate::{
     feature::Status,
     features::stages::gerdr_sandbox,
     machines::remote_sandbox::{Missing, Relay, relay_script, start_relay_on},
-    sys::port_holder,
+    sys::net as port_holder,
 };
 
 /// What is said when this machine has no network to open a sandbox on.
@@ -114,7 +114,8 @@ impl LanOpen {
                 Err(err) => {
                     if !self.taken.contains_key(&port) {
                         tracing::warn!("port {port} on the network for the sandbox: {err}");
-                        let text = taken_text(&self.title, port, port_holder::of(port).as_ref());
+                        let text =
+                            taken_text(&self.title, port, port_holder::holder_of(port).as_ref());
                         self.taken.insert(port, text.clone());
                         newly.push((port, text));
                     }

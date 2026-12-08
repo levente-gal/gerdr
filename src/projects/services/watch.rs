@@ -26,12 +26,8 @@
 
 use std::{
     collections::HashMap,
-    fs::OpenOptions,
-    os::{
-        fd::{AsFd, AsRawFd},
-        unix::fs::{FileTypeExt, OpenOptionsExt},
-    },
-    path::{Path, PathBuf},
+    os::fd::{AsFd, AsRawFd},
+    path::PathBuf,
     sync::mpsc,
     time::{Duration, Instant},
 };
@@ -361,10 +357,10 @@ fn check(
 /// until it has. Should a read fail, it counts as a service, as it did
 /// before anything was known.
 fn draws_own_screen(herdr: &mut Herdr, pane_id: &str, info: &ProcessInfo, command: &str) -> bool {
-    let raw = info
-        .foreground_processes
-        .iter()
-        .find_map(|process| terminal_raw(process.pid));
+    let raw = info.foreground_processes.iter().find_map(|process| {
+        let pid = u32::try_from(process.pid).ok()?;
+        crate::sys::tty::is_raw(crate::sys::process::Pid(pid))
+    });
     if raw != Some(true) {
         return false;
     }
@@ -394,33 +390,6 @@ fn typed_at_prompt(line: &str, command: &str) -> bool {
             .chars()
             .last()
             .is_none_or(|sign| !sign.is_alphanumeric())
-}
-
-/// Whether the terminal of process `pid` is in raw mode, by the first of
-/// its standard streams that is one; `None` if none is (or can't be read:
-/// another user's).
-fn terminal_raw(pid: i32) -> Option<bool> {
-    (0..3).find_map(|fd| path_raw(Path::new(&format!("/proc/{pid}/fd/{fd}"))))
-}
-
-/// Whether the terminal at `path` is in raw mode (no line editing), `None`
-/// if it is no terminal. Anything but a character device stays unopened: a
-/// pipe opened again would gain a reader. `O_NOCTTY`, or the terminal could
-/// become gerdr's own.
-fn path_raw(path: &Path) -> Option<bool> {
-    if !std::fs::metadata(path).ok()?.file_type().is_char_device() {
-        return None;
-    }
-    let file = OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NOCTTY | libc::O_NONBLOCK)
-        .open(path)
-        .ok()?;
-    // SAFETY: an all-zero `termios` is valid plain data, filled in by
-    // `tcgetattr` on a descriptor `file` holds open.
-    let mut termios: libc::termios = unsafe { std::mem::zeroed() };
-    let read = unsafe { libc::tcgetattr(file.as_raw_fd(), &mut termios) };
-    (read == 0).then_some(termios.c_lflag & libc::ICANON == 0)
 }
 
 /// Open pane `pane_id`'s doorbell if it has none, once its command's line
@@ -500,44 +469,6 @@ mod tests {
         ] {
             assert!(!typed_at_prompt(line, "htop"), "{line}");
         }
-    }
-
-    #[test]
-    fn a_terminal_tells_if_it_is_in_raw_mode() {
-        let (mut leader, mut follower) = (0, 0);
-        let null = std::ptr::null_mut();
-        // SAFETY: both out pointers are valid; the others may be null. The
-        // descriptors are closed below.
-        let opened = unsafe {
-            libc::openpty(
-                &mut leader,
-                &mut follower,
-                null,
-                std::ptr::null(),
-                std::ptr::null(),
-            )
-        };
-        assert_eq!(opened, 0);
-        let path = format!("/proc/self/fd/{follower}");
-        let path = Path::new(&path);
-        assert_eq!(path_raw(path), Some(false));
-        // SAFETY: `termios` is filled in by `tcgetattr` before it is used.
-        unsafe {
-            let mut termios: libc::termios = std::mem::zeroed();
-            assert_eq!(libc::tcgetattr(follower, &mut termios), 0);
-            libc::cfmakeraw(&mut termios);
-            assert_eq!(libc::tcsetattr(follower, libc::TCSANOW, &termios), 0);
-        }
-        assert_eq!(path_raw(path), Some(true));
-        // SAFETY: opened above and not used after.
-        unsafe {
-            libc::close(follower);
-            libc::close(leader);
-        }
-        // A character device that is no terminal, a file, nothing at all.
-        assert_eq!(path_raw(Path::new("/dev/null")), None);
-        assert_eq!(path_raw(Path::new("/proc/self/exe")), None);
-        assert_eq!(path_raw(Path::new("/no/such/path")), None);
     }
 
     /// Needs a scratch herdr server, with panes that have no scrollback:

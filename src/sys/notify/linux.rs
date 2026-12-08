@@ -1,7 +1,5 @@
-//! Desktop notifications, for agents that want attention while their pane is
-//! out of sight. They go to the host's notification daemon over the session
-//! bus, on a connection the event loop polls like any other source: there is
-//! no thread or process waiting for the user to answer.
+//! Notifications on Linux: the desktop's notification daemon over the
+//! session bus (D-Bus).
 
 use std::{
     collections::HashMap,
@@ -9,6 +7,7 @@ use std::{
     time::Duration,
 };
 
+use super::Click;
 use crate::config::Notifications;
 use dbus::{
     Message,
@@ -36,18 +35,14 @@ pub struct Notifier {
     tokens: HashMap<u32, String>,
 }
 
-/// A click on one of gerdr's notifications.
-pub struct Click {
-    /// The notification's key.
-    pub key: String,
-    /// The daemon's token to raise gerdr's window with, if it sent one.
-    pub token: Option<String>,
-}
-
 impl Notifier {
     /// Connect to the session bus and listen for clicks. Blocks until the bus
     /// has answered, which it does at once.
-    pub fn connect(settings: Notifications) -> Result<Self, dbus::Error> {
+    pub fn connect(settings: Notifications) -> Result<Self, String> {
+        Self::open(settings).map_err(|err| err.to_string())
+    }
+
+    fn open(settings: Notifications) -> Result<Self, dbus::Error> {
         let mut channel = Channel::get_private(BusType::Session)?;
         channel.set_watch_enabled(true);
         for member in ["ActionInvoked", "ActivationToken", "NotificationClosed"] {

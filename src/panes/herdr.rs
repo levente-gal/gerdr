@@ -25,8 +25,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::{
-    Theme, agents::integrations::cursor::launch as cursor_launch, home_dir, panes::layout::Dir,
-    state_dir,
+    Theme, agents::integrations::cursor::launch as cursor_launch, panes::layout::Dir, state_dir,
 };
 
 /// Who gerdr's workspace metadata is reported as.
@@ -70,23 +69,12 @@ const SERVER_LOG: &str = "herdr-server.log";
 /// A server log bigger than this is started over.
 const SERVER_LOG_MAX: u64 = 1 << 20;
 
-/// herdr's config folder's parent: `$XDG_CONFIG_HOME`, by default
-/// `~/.config`. herdr keeps its sessions under it.
-pub(crate) fn config_home() -> PathBuf {
-    std::env::var_os("XDG_CONFIG_HOME")
-        .map(PathBuf::from)
-        .filter(|dir| dir.is_absolute())
-        .unwrap_or_else(|| home_dir().unwrap_or_default().join(".config"))
-}
+/// herdr's config folder's parent: the user's config folder. herdr keeps
+/// its sessions under it.
+pub(crate) use crate::sys::dirs::config as config_home;
 
-/// `$XDG_RUNTIME_DIR`, the user's own private folder for sockets; none
-/// without it (a world-writable temp folder is no place for a config
-/// link another user could plant first).
-pub(crate) fn runtime_dir() -> Option<PathBuf> {
-    std::env::var_os("XDG_RUNTIME_DIR")
-        .map(PathBuf::from)
-        .filter(|dir| dir.is_absolute())
-}
+/// The user's own private folder for sockets (see `sys::dirs::runtime`).
+pub(crate) use crate::sys::dirs::runtime as runtime_dir;
 
 /// The socket of `session` under the config folder `config`, as the
 /// server puts it (herdr 0.9 takes no socket path: `HERDR_SOCKET_PATH` is
@@ -276,41 +264,9 @@ const SERVER_SLICE: &str = "gerdr-herdr.slice";
 const SERVER_MEMORY_HIGH: &str = "MemoryHigh=60%";
 
 /// The command starting a herdr server: in `SERVER_SLICE` when the user's
-/// systemd takes its cap, else plain `herdr`.
+/// service manager takes its cap, else plain `herdr`.
 fn server_command() -> Command {
-    let capped = Command::new("systemctl")
-        .args(["--user", "set-property", "--runtime", SERVER_SLICE])
-        .arg(SERVER_MEMORY_HIGH)
-        .stdin(Stdio::null())
-        .output();
-    match capped {
-        Ok(out) if out.status.success() => in_slice(true),
-        Ok(out) => {
-            let said = String::from_utf8_lossy(&out.stderr);
-            tracing::warn!(
-                "herdr server starts without a memory cap: systemctl: {}",
-                said.trim()
-            );
-            in_slice(false)
-        }
-        Err(err) => {
-            tracing::warn!("herdr server starts without a memory cap: systemctl: {err}");
-            in_slice(false)
-        }
-    }
-}
-
-/// `herdr`, run through `systemd-run` in `SERVER_SLICE` when `slice`: a
-/// scope keeps the process, so its pid, session and env stay as spawned.
-fn in_slice(slice: bool) -> Command {
-    if !slice {
-        return Command::new("herdr");
-    }
-    let mut cmd = Command::new("systemd-run");
-    cmd.args(["--user", "--scope", "--quiet", "--collect"])
-        .arg(format!("--slice={SERVER_SLICE}"))
-        .args(["--description=herdr server started by gerdr", "--", "herdr"]);
-    cmd
+    crate::sys::service::capped("herdr", SERVER_SLICE, SERVER_MEMORY_HIGH, "herdr server")
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -1607,22 +1563,6 @@ fn moved_pane(mut result: Value) -> Result<PaneInfo, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_capped_server_runs_herdr_in_the_slice() {
-        let args = |cmd: &Command| -> Vec<String> {
-            let program = cmd.get_program().to_string_lossy().into_owned();
-            std::iter::once(program)
-                .chain(cmd.get_args().map(|a| a.to_string_lossy().into_owned()))
-                .collect()
-        };
-        let capped = args(&in_slice(true));
-        assert_eq!(capped[0], "systemd-run");
-        assert!(capped.contains(&"--scope".to_owned()));
-        assert!(capped.contains(&format!("--slice={SERVER_SLICE}")));
-        assert_eq!(capped[capped.len() - 2..], ["--", "herdr"]);
-        assert_eq!(args(&in_slice(false)), ["herdr"]);
-    }
 
     #[test]
     fn a_cursor_pane_is_grok_when_its_program_is_groks() {

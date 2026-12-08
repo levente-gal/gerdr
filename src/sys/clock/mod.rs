@@ -1,6 +1,54 @@
-//! The time now and how long things took, in the words the chrome uses.
+//! The time now and how long things took, in the words the chrome uses;
+//! and the local time, as the system's time zone has it.
+//!
+//! The OS seam for the clock (ADR 0017): the time zone is the system's.
+
+#![allow(dead_code, reason = "wave 1 of the OS seams moves the callers here")]
 
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+#[cfg_attr(unix, path = "unix.rs")]
+mod imp;
+
+/// A moment as the local clock and calendar read it. Out of range fields
+/// are allowed going in to `Local::secs`, which moves them on: day 32 of
+/// a month is a day of the next.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Local {
+    /// The year, in full: 2026.
+    pub year: i32,
+    /// The month, 1 to 12.
+    pub month: i32,
+    /// The day of the month, 1 to 31.
+    pub day: i32,
+    pub hour: i32,
+    pub minute: i32,
+    pub second: i32,
+    /// The day of the week, 0 for Sunday.
+    pub weekday: i32,
+    /// The day of the year, 0 for January 1st.
+    pub yearday: i32,
+}
+
+impl Local {
+    /// Unix second `secs` as the local clock reads it; none when the system
+    /// can't tell.
+    pub fn at(secs: u64) -> Option<Self> {
+        imp::local(secs)
+    }
+
+    /// Now, as the local clock reads it.
+    pub fn now() -> Option<Self> {
+        Self::at(now_secs())
+    }
+
+    /// The Unix second this local time is, with the fields out of range
+    /// moved on and daylight saving time worked out; none when the system
+    /// can't tell. `weekday` and `yearday` are not read.
+    pub fn secs(&self) -> Option<i64> {
+        imp::secs(self)
+    }
+}
 
 /// Seconds since the Unix epoch; 0 for a clock set before it.
 pub fn now_secs() -> u64 {
@@ -50,6 +98,20 @@ pub fn ago(now: u64, then: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_local_time_goes_there_and_back() {
+        let now = now_secs();
+        let local = Local::now().expect("a local time");
+        assert!((1..=12).contains(&local.month) && local.year >= 2024);
+        assert_eq!(local.secs(), Some(now as i64));
+        // Day 32 is a day of the next month.
+        let later = Local {
+            day: local.day + 31,
+            ..local
+        };
+        assert!(later.secs().is_some_and(|at| at > now as i64));
+    }
 
     #[test]
     fn took_has_hours() {

@@ -41,6 +41,7 @@ use crate::{
     panes::desktop::shell_quote,
     panes::herdr::Herdr,
     panes::prepare,
+    sys::remote::guarded_script as guarded,
 };
 
 /// How often files there are looked at.
@@ -156,40 +157,6 @@ impl CheckFiles {
             tracing::warn!("signalling a check on {}: {}", self.name, trouble.text());
         }
     }
-}
-
-/// `kill`, run only when `pid` passes the rule of `verify`'s `still_check`
-/// there: pid file `file` names it and was written since that machine
-/// booted, and a process of its group alive has `marker` (`verify::marker_of`)
-/// in its environment, or is the leader running `script` (a name in its
-/// command line). Zombies are passed over.
-fn guarded(file: &str, pid: i32, script: &str, marker: &str, kill: &str) -> String {
-    format!(
-        r#"f={file}
-b=$(sed -n 's/^btime //p' /proc/stat)
-[ -n "$b" ] && [ -e "$f" ] || exit 0
-[ "$(head -n 1 "$f" | tr -d ' ')" = {pid} ] || exit 0
-[ "$(stat -c %Y "$f")" -ge "$b" ] || exit 0
-n=0
-for s in /proc/[0-9]*/stat; do
-  r=$(sed 's/.*) //' "$s" 2>/dev/null) || continue
-  set -- $r
-  [ "${{3:-}}" = {pid} ] || continue
-  [ "$1" = Z ] && continue
-  p=${{s#/proc/}}
-  p=${{p%/stat}}
-  if tr '\0' '\n' 2>/dev/null <"/proc/$p/environ" | grep -qxF -- {marker}; then
-    n=$((n + 1))
-  elif [ "$p" = {pid} ] && tr '\0' ' ' 2>/dev/null <"/proc/$p/cmdline" | grep -qF -- {script}; then
-    n=$((n + 1))
-  fi
-done
-[ "$n" -gt 0 ] || exit 0
-{kill}"#,
-        file = shell_quote(file),
-        script = shell_quote(script),
-        marker = shell_quote(marker),
-    )
 }
 
 fn signal_name(signal: i32) -> &'static str {

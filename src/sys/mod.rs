@@ -1,15 +1,37 @@
-//! The system under gerdr: the clock, paths, processes, the keyring, the
-//! clipboard, notifications and sounds, the host compositor's focus.
+//! The system under gerdr: processes, files, folders, sockets, terminals,
+//! the clock, the network, the keyring, the clipboard, notifications and
+//! sounds, the host compositor's focus.
+//!
+//! Each OS seam is a module named by what it does, never by the tool that
+//! does it on Linux (ADR 0017). Its `mod.rs` is what it offers; `unix.rs`
+//! holds what Linux and macOS share, `linux.rs` what only Linux has. Code
+//! outside `sys` makes no OS call of its own.
+//!
+//! `activate`, `clipboard` and `host_idle` are the desktop's (Wayland),
+//! not the OS's; `paths` is plain text.
 
 pub(crate) mod activate;
 pub(crate) mod clipboard;
 pub(crate) mod clock;
+pub(crate) mod dirs;
+pub(crate) mod elevate;
+pub(crate) mod fs;
+pub(crate) mod host;
 pub(crate) mod host_idle;
-pub(crate) mod inotify_limit;
+pub(crate) mod ipc;
+pub(crate) mod isolate;
 pub(crate) mod keyring;
+pub(crate) mod lock;
+pub(crate) mod net;
 pub(crate) mod notify;
+pub(crate) mod open;
 pub(crate) mod paths;
-pub(crate) mod port_holder;
 pub(crate) mod process;
+pub(crate) mod remote;
+pub(crate) mod service;
+pub(crate) mod shell;
 pub(crate) mod sound;
 pub(crate) mod system_theme;
+pub(crate) mod tty;
+pub(crate) mod watch;
+

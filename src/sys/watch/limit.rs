@@ -11,14 +11,14 @@
 //! password. `[terminal] live_config_reload = false` is the other way out:
 //! terminals started from then on take none.
 
-use std::{path::Path, time::Duration};
+use std::time::Duration;
+
+use super::{LIMIT_SOURCE, RAISED_FILE, Usage, raise_line, usage};
 
 use smithay::reexports::calloop::channel;
 
 use crate::{Gerdr, ui::confirm::Then, ui::menu::MenuAction, ui::toast::Level};
 
-/// The limit, as the kernel has it now.
-const LIMIT_FILE: &str = "/proc/sys/fs/inotify/max_user_instances";
 /// How often the thread looks: raising the limit or closing apps shows
 /// within this.
 const INTERVAL: Duration = Duration::from_secs(30);
@@ -32,23 +32,8 @@ const FINE_PERCENT: usize = 75;
 pub const PROBLEM: &str = "inotify";
 /// The options that stop an Alacritty watching its config file.
 const NO_RELOAD: [&str; 2] = ["-o", "general.live_config_reload=false"];
-/// The file the raised limit is kept in, across reboots: named to be read
-/// after the usual `60-` ones, as the last one read wins.
-const SYSCTL_FILE: &str = "/etc/sysctl.d/90-gerdr-inotify.conf";
 /// The least worth raising the limit to.
 const RAISED_TO: usize = 1024;
-
-/// How many instances there are, at one look.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Usage {
-    /// The ones found in the user's processes.
-    pub used: usize,
-    pub limit: usize,
-    /// The kernel refused another. `used` can fall short of what it counts
-    /// (an open file shared by processes shows in each, one in a process
-    /// that can't be read in none), so this is what says it's over.
-    pub full: bool,
-}
 
 /// How close to the limit it is, in rising order.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
@@ -109,14 +94,6 @@ impl Usage {
     }
 }
 
-/// The shell line setting the limit to `limit` now and at every boot.
-fn raise_command(limit: usize) -> String {
-    format!(
-        "echo fs.inotify.max_user_instances={limit} | sudo tee {SYSCTL_FILE} \
-         && sudo sysctl -p {SYSCTL_FILE}"
-    )
-}
-
 /// The title and the body of the dialog raising the limit.
 fn raise_question(usage: &Usage) -> (String, String) {
     let Usage { used, limit, .. } = usage;
@@ -131,57 +108,11 @@ fn raise_question(usage: &Usage) -> (String, String) {
             "{in_use} inotify instances are in use. With none left, Zed\n\
              won't start and terminals show an error.\n\
              A new tab runs sudo, which asks for your password, to write\n\
-             {SYSCTL_FILE}.\n\
+             {RAISED_FILE}.\n\
              To free some instead, turn off terminal config reload in the\n\
              launcher: open terminals let go of theirs when gerdr restarts."
         ),
     )
-}
-
-/// How many inotify instances the processes under `proc` hold, as far as
-/// it can tell: another user's aren't readable, and don't count anyway.
-fn count_held(proc: &Path) -> usize {
-    let Ok(processes) = std::fs::read_dir(proc) else {
-        return 0;
-    };
-    processes
-        .flatten()
-        .filter(|entry| entry.file_name().to_string_lossy().parse::<u32>().is_ok())
-        .filter_map(|entry| std::fs::read_dir(entry.path().join("fd")).ok())
-        .flat_map(|fds| fds.flatten())
-        .filter(|fd| {
-            std::fs::read_link(fd.path()).is_ok_and(|to| to.as_os_str() == "anon_inode:inotify")
-        })
-        .count()
-}
-
-/// Whether the kernel refuses this user another instance.
-fn refused() -> bool {
-    // SAFETY: no pointers go in, and the descriptor it gives is closed
-    // straight away.
-    unsafe {
-        let fd = libc::inotify_init1(libc::IN_CLOEXEC);
-        if fd >= 0 {
-            libc::close(fd);
-            return false;
-        }
-    }
-    std::io::Error::last_os_error().raw_os_error() == Some(libc::EMFILE)
-}
-
-/// How many instances there are now. `None` if the kernel doesn't say what
-/// the limit is.
-fn read_usage() -> Option<Usage> {
-    let limit = std::fs::read_to_string(LIMIT_FILE)
-        .ok()?
-        .trim()
-        .parse()
-        .ok()?;
-    Some(Usage {
-        used: count_held(Path::new("/proc")),
-        limit,
-        full: refused(),
-    })
 }
 
 /// Alacritty's options for a terminal: `colours`, and no watch on its config
@@ -219,10 +150,10 @@ impl Gerdr {
             .name("inotify-limit".into())
             .spawn(move || {
                 loop {
-                    let Some(usage) = read_usage() else {
+                    let Some(usage) = usage() else {
                         // Nothing to warn of: without the file there's no
                         // telling how close the limit is.
-                        return tracing::warn!("inotify limit: can't read {LIMIT_FILE}");
+                        return tracing::warn!("inotify limit: can't read {LIMIT_SOURCE}");
                     };
                     if tx.send(usage).is_err() {
                         return;
@@ -281,7 +212,7 @@ impl Gerdr {
         let Some(usage) = self.inotify.usage else {
             return;
         };
-        let command = raise_command(usage.raised());
+        let command = raise_line(usage.raised());
         if self.workspace().is_none() {
             self.copy_text(command);
             let text = "No workspace to raise the limit in: its command is on the clipboard";
@@ -352,16 +283,6 @@ mod tests {
     }
 
     #[test]
-    fn the_command_sets_it_now_and_for_every_boot() {
-        assert_eq!(
-            raise_command(1024),
-            "echo fs.inotify.max_user_instances=1024 \
-             | sudo tee /etc/sysctl.d/90-gerdr-inotify.conf \
-             && sudo sysctl -p /etc/sysctl.d/90-gerdr-inotify.conf"
-        );
-    }
-
-    #[test]
     fn what_it_says_names_the_numbers() {
         let low = usage(120, 128, false);
         assert_eq!(
@@ -384,23 +305,5 @@ mod tests {
         let off = terminal_options(colours.clone(), false);
         assert_eq!(off[..2], colours[..]);
         assert_eq!(off[2..], ["-o", "general.live_config_reload=false"]);
-    }
-
-    #[test]
-    fn it_counts_the_inotify_files_of_processes_only() {
-        let root = std::env::temp_dir().join(format!("gerdr-inotify-{}", std::process::id()));
-        let add = |process: &str, fd: &str, to: &str| {
-            let dir = root.join(process).join("fd");
-            std::fs::create_dir_all(&dir).unwrap();
-            std::os::unix::fs::symlink(to, dir.join(fd)).unwrap();
-        };
-        add("100", "3", "anon_inode:inotify");
-        add("100", "4", "anon_inode:inotify");
-        add("100", "5", "/some/file");
-        add("200", "9", "anon_inode:inotify");
-        add("self", "3", "anon_inode:inotify");
-        assert_eq!(count_held(&root), 3);
-        assert_eq!(count_held(&root.join("none")), 0);
-        std::fs::remove_dir_all(&root).unwrap();
     }
 }

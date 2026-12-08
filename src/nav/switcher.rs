@@ -118,7 +118,7 @@ pub enum Target {
     /// Everything drawn a step bigger or smaller, or at the monitor's size.
     Zoom(ZoomStep),
     TextSize(ZoomStep),
-    /// The dialog raising the inotify limit (see `inotify_limit`).
+    /// The dialog raising the inotify limit (see `sys::watch::limit`).
     RaiseInotifyLimit,
     /// Start the flow daemon again (see `Gerdr::restart_flow`).
     RestartFlow,

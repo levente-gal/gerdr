@@ -11,16 +11,16 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use crate::{home_dir, panes::app_icons::IconIndex, panes::launch::App};
+use crate::{panes::app_icons::IconIndex, panes::launch::App};
 
 /// How deep the `applications` folders are searched.
 const MAX_DEPTH: usize = 4;
 
 /// The installed apps, by name.
 pub fn installed_apps() -> Vec<App> {
-    let desktops = current_desktops();
+    let desktops = crate::sys::dirs::desktop_names();
     let locales = locales();
-    let data_dirs = data_dirs();
+    let data_dirs = crate::sys::dirs::data_dirs();
     let icons = IconIndex::new(&data_dirs);
     let mut seen = HashSet::new();
     let mut apps = Vec::new();
@@ -290,16 +290,16 @@ pub fn as_url(text: &str) -> Option<String> {
 /// The desktop entry of the default app for `mime`: the first installed
 /// one the `mimeapps.list` files name, the one to look in first first.
 fn default_app(mime: &str) -> Option<PathBuf> {
-    let apps: Vec<PathBuf> = data_dirs()
+    let apps: Vec<PathBuf> = crate::sys::dirs::data_dirs()
         .into_iter()
         .map(|dir| dir.join("applications"))
         .collect();
-    let mut names: Vec<String> = current_desktops()
+    let mut names: Vec<String> = crate::sys::dirs::desktop_names()
         .into_iter()
         .map(|desktop| format!("{desktop}-mimeapps.list"))
         .collect();
     names.push("mimeapps.list".to_owned());
-    let lists = config_dirs()
+    let lists = crate::sys::dirs::config_dirs()
         .into_iter()
         .chain(apps.iter().cloned())
         .flat_map(|dir| names.iter().map(move |name| dir.join(name)));
@@ -333,54 +333,8 @@ fn default_app(mime: &str) -> Option<PathBuf> {
     None
 }
 
-/// The XDG config folders, the one to look in first first.
-fn config_dirs() -> Vec<PathBuf> {
-    xdg_dirs("XDG_CONFIG_HOME", ".config", "XDG_CONFIG_DIRS", "/etc/xdg")
-}
-
-/// The XDG data folders, the one to look in first first.
-fn data_dirs() -> Vec<PathBuf> {
-    xdg_dirs(
-        "XDG_DATA_HOME",
-        ".local/share",
-        "XDG_DATA_DIRS",
-        "/usr/local/share:/usr/share",
-    )
-}
-
-/// The folders of an XDG base directory kind, the one to look in first
-/// first: the user's (`home_var`, else `home_suffix` under the home folder),
-/// then the system's (`dirs_var`, colon-separated, else `default_dirs`);
-/// absolute ones only, each once.
-fn xdg_dirs(home_var: &str, home_suffix: &str, dirs_var: &str, default_dirs: &str) -> Vec<PathBuf> {
-    let absolute = |dir: &PathBuf| dir.is_absolute();
-    let home = std::env::var_os(home_var)
-        .map(PathBuf::from)
-        .filter(absolute);
-    let home = home.or_else(|| Some(home_dir()?.join(home_suffix)));
-    let dirs = std::env::var(dirs_var).ok().filter(|dirs| !dirs.is_empty());
-    let dirs = dirs.unwrap_or_else(|| default_dirs.to_owned());
-    let mut all: Vec<PathBuf> = home
-        .into_iter()
-        .chain(dirs.split(':').map(PathBuf::from).filter(absolute))
-        .collect();
-    let mut seen = HashSet::new();
-    all.retain(|dir| seen.insert(dir.clone()));
-    all
-}
-
-/// `arg` as one word for `sh`.
-pub fn shell_quote(arg: &str) -> String {
-    let plain = !arg.is_empty()
-        && arg
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || "_-./=:,+@%".contains(c));
-    if plain {
-        arg.to_owned()
-    } else {
-        format!("'{}'", arg.replace('\'', r"'\''"))
-    }
-}
+/// `arg` as one word for `sh` (see `sys::shell::quote`).
+pub use crate::sys::shell::quote as shell_quote;
 
 /// Whether `program` is an executable file: at that path, or in `$PATH`.
 pub fn installed(program: &str) -> bool {
@@ -393,16 +347,6 @@ pub fn installed(program: &str) -> bool {
     }
     let path = std::env::var_os("PATH").unwrap_or_default();
     std::env::split_paths(&path).any(|dir| executable(&dir.join(program)))
-}
-
-/// The host's desktops, lower case, for `OnlyShowIn` and `NotShowIn`.
-fn current_desktops() -> Vec<String> {
-    let desktops = std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default();
-    desktops
-        .split(':')
-        .filter(|d| !d.is_empty())
-        .map(str::to_lowercase)
-        .collect()
 }
 
 /// The locales to look for translated names in, the closest first: for

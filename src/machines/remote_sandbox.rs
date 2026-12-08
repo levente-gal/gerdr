@@ -58,7 +58,7 @@ use crate::{
     panes::desktop::shell_quote,
     panes::herdr::Herdr,
     panes::prepare,
-    sys::port_holder::{self, Holder},
+    sys::net::{self as port_holder, Holder},
 };
 
 /// How long a look at the listening sockets waits before seeing whether to stop.
@@ -744,7 +744,8 @@ impl SandboxView {
                 Err(err) => {
                     if !self.taken.contains_key(&port) {
                         tracing::warn!("port {port} for the sandbox here: {err}");
-                        let text = taken_text(&self.title, port, port_holder::of(port).as_ref());
+                        let text =
+                            taken_text(&self.title, port, port_holder::holder_of(port).as_ref());
                         self.taken.insert(port, text.clone());
                         newly.push((port, text));
                     }

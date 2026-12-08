@@ -804,15 +804,7 @@ fn copy_tree(
     let (from_text, to_text) = (from.to_string_lossy(), to.to_string_lossy());
     // The last keeps links and modes, and no times or owners: a Python
     // compiles its files again once, and that's all it costs.
-    let ways: &[&str] = if environment {
-        &[
-            "-a --reflink=always",
-            "-a --reflink=auto",
-            "-dR --reflink=auto",
-        ]
-    } else {
-        &["-a --reflink=auto", "-dR --reflink=auto"]
-    };
+    let ways = crate::sys::fs::copy_ways(environment);
     let mut exit = Exit::Code(-1);
     for (i, how) in ways.iter().enumerate() {
         if i > 0 {

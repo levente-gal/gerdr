@@ -1414,8 +1414,8 @@ pub struct Gerdr {
     pub workspaces: Vec<Workspace>,
     pub active_workspace: usize,
     pub chrome: Chrome,
-    /// How close the user is to the inotify limit (see `inotify_limit`).
-    pub inotify: sys::inotify_limit::Watch,
+    /// How close the user is to the inotify limit (see `sys::watch::limit`).
+    pub inotify: sys::watch::limit::Watch,
     /// The flow as the flow daemon sends it: the records, the mirror and
     /// the flow settings. Changed only by commands (ADR 0016).
     pub view: flow::view::View,
@@ -7541,7 +7541,7 @@ fn new_gerdr(
         workspaces: Vec::new(),
         active_workspace: 0,
         chrome: Chrome::new(),
-        inotify: sys::inotify_limit::Watch::default(),
+        inotify: sys::watch::limit::Watch::default(),
         sidebar_width: at_text(store.sidebar_width.unwrap_or(SIDEBAR_WIDTH))
             .clamp(at_text(SIDEBAR_MIN_WIDTH), at_text(SIDEBAR_MAX_WIDTH)),
         view: flow::view::View {
