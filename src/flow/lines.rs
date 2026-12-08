@@ -44,6 +44,8 @@ pub(super) enum Went {
 pub(super) struct Lines {
     pub tx: mpsc::Sender<Job>,
     pub watched: Arc<Mutex<BTreeSet<String>>>,
+    /// The project of each pane typed to, for what is said of it.
+    pub projects: HashMap<String, String>,
 }
 
 impl Lines {
@@ -89,5 +91,9 @@ pub(super) fn start(went: impl Fn(Went) + Send + 'static) -> std::io::Result<Lin
                 *kept.lock().unwrap_or_else(PoisonError::into_inner) = now;
             }
         })?;
-    Ok(Lines { tx, watched })
+    Ok(Lines {
+        tx,
+        watched,
+        projects: HashMap::new(),
+    })
 }

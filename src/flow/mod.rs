@@ -1538,9 +1538,11 @@ impl Daemon {
             act,
             then,
         };
-        if let Some(lines) = &self.lines
-            && lines.tx.send(job).is_err()
-        {
+        let Some(lines) = &mut self.lines else {
+            return;
+        };
+        (lines.projects).insert(pane.to_owned(), project.to_owned());
+        if lines.tx.send(job).is_err() {
             tracing::warn!("flow: the lines thread stopped: nothing more is typed to agents");
         }
     }
@@ -1556,6 +1558,14 @@ impl Daemon {
         else {
             if let lines::Went::Ignored(pane) = went {
                 tracing::warn!("flow: pane {pane} never took the line typed to it");
+                // Said to the next desktop, as a desktop says it.
+                let project = self.lines.as_ref().and_then(|l| l.projects.get(&pane));
+                if let Some(project) = project.cloned() {
+                    self.engine.show_warning(
+                        "An agent didn't take the line typed to it: press Enter in its tab".into(),
+                    );
+                    self.said(&project);
+                }
             }
             return;
         };
@@ -2180,6 +2190,19 @@ mod tests {
         let held = daemon.state.feature("p", "a").unwrap();
         let last = held.history.last().map(|e| e.what.as_str());
         assert_eq!(last, Some("Comments not sent: no agent there"));
+        // One its agent never took is said to the next desktop.
+        let (tx, _rx) = std::sync::mpsc::channel();
+        daemon.lines = Some(lines::Lines {
+            tx,
+            watched: Default::default(),
+            projects: [("p1".to_owned(), "p".to_owned())].into(),
+        });
+        daemon.line_went(lines::Went::Ignored("p1".into()));
+        assert!(
+            (daemon.state.waiting["p"].iter()).any(|e| matches!(e, engine::Effect::Say { .. })),
+            "{:?}",
+            daemon.state.waiting
+        );
     }
 
     #[test]
