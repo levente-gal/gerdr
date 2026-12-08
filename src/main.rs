@@ -3303,7 +3303,19 @@ impl Gerdr {
             tabs.push((tab_id, named, in_tab, cells));
         }
 
-        let record = self.herdr_record(workspace_id).cloned();
+        let mut record = self.herdr_record(workspace_id).cloned();
+        // One made elsewhere on the folder of a saved workspace not shown
+        // yet (as at start, before `restore_saved`): that record is its.
+        if record.is_none()
+            && let Some(dir) = info.as_ref().and_then(|i| i.dir())
+            && let Some(found) = (self.project.as_deref())
+                .and_then(|p| self.projects.project(p))
+                .and_then(|p| (p.workspaces.iter()).find(|r| r.herdr_id.is_none() && r.dir == dir))
+                .cloned()
+        {
+            self.mirror_herdr(&found.id, workspace_id);
+            record = Some(found);
+        }
         let saved = record.as_ref().map_or(Vec::new(), |r| r.tabs.clone());
         let w = match existing {
             Some(w) => w,
