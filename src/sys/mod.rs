@@ -5,7 +5,7 @@
 //! Each OS seam is a module named by what it does, never by the tool that
 //! does it on Linux (ADR 0017). Its `mod.rs` is what it offers; `unix.rs`
 //! holds what Linux and macOS share, `linux.rs` what only Linux has. Code
-//! outside `sys` makes no OS call of its own.
+//! outside `sys` makes no OS call of its own: `guard` holds that.
 //!
 //! `activate`, `clipboard` and `host_idle` are the desktop's (Wayland),
 //! not the OS's; `paths` is plain text.
@@ -35,3 +35,5 @@ pub(crate) mod system_theme;
 pub(crate) mod tty;
 pub(crate) mod watch;
 
+#[cfg(test)]
+mod guard;
