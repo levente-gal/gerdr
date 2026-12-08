@@ -343,8 +343,11 @@ impl Gerdr {
         let Some(text) = finished else {
             return;
         };
-        self.after_ship(project, slug);
-        self.show_shipped(project, slug, text);
-        self.probe_feature(project, slug);
+        let run = crate::features::shipping::run::ShipRun::Finished { text };
+        self.flow_act::<()>(
+            project,
+            slug,
+            crate::flow::Act::ShipRun { run: Box::new(run) },
+        );
     }
 }

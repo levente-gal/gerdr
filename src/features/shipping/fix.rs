@@ -56,15 +56,6 @@ impl Gerdr {
         self.toast_with(text, crate::ui::toast::Level::Error, fix);
     }
 
-    /// Keep `why` as why shipping feature `slug` stopped, or clear it.
-    pub(crate) fn set_ship_problem(&mut self, project: &str, slug: &str, why: Option<String>) {
-        let unchanged = (self.feature(project, slug))
-            .is_none_or(|f| f.shipping.problem.as_ref().map(|p| &p.why) == why.as_ref());
-        if !unchanged {
-            self.ship_change::<()>(project, slug, ShipChange::Problem { why });
-        }
-    }
-
     /// Have an agent fix why shipping feature `slug` stopped: plan first
     /// when `planning`, else fix at once. A hook's refusal goes to the Build
     /// agent; the rest to an agent of the feature's own.

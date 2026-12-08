@@ -1136,68 +1136,6 @@ impl Gerdr {
         .find(|f| crate::feature::view::panes_of(f).contains(&pane))
     }
 
-    /// Close every agent and check `feature` has on other machines: it is
-    /// over.
-    pub(crate) fn close_machine_panes_of(&mut self, feature: &Feature) {
-        let agents = feature.runs.values().filter_map(|r| r.pane.clone());
-        let checks = (feature.verify.iter())
-            .flat_map(|v| &v.checks)
-            .filter_map(|c| c.pane.clone());
-        // A kept sandbox's tabs are its old writer's to close.
-        let sandbox = (feature.sandbox.iter())
-            .filter(|run| !run.kept)
-            .flat_map(|run| run.panes.clone());
-        let mut panes: Vec<String> = (agents.chain(checks).chain(sandbox))
-            .filter(|p| split_pane(p).is_some())
-            .collect();
-        panes.sort();
-        panes.dedup();
-        for pane in panes {
-            self.engine.close_machine_pane(&pane);
-        }
-    }
-
-    /// `feature` is removed here: take what it left on other machines off
-    /// them, its worktrees and files. A machine out of reach keeps it, and it
-    /// is said.
-    pub(crate) fn forget_on_machines(&mut self, feature: &Feature) {
-        let agents = feature.runs.values().filter_map(|r| r.machine.clone());
-        let checks = feature.verify.iter().filter_map(|v| v.machine.clone());
-        let setups = (feature.setup.iter().chain(&feature.setups_elsewhere))
-            .filter_map(|s| s.machine.clone());
-        let mut ids: Vec<String> = agents.chain(checks).chain(setups).collect();
-        ids.sort();
-        ids.dedup();
-        for id in ids {
-            let job = self
-                .forget_script(&id, feature)
-                .map(|script| Job::Forget { script });
-            let sent = (job.zip(self.engine.machines.work_of(&id)))
-                .is_some_and(|(job, w)| w.jobs.send(job).is_ok());
-            // What's kept for a sandbox there takes this along once that's back.
-            let waits =
-                crate::machines::remote_sandbox::left_file(&id, &feature.project, &feature.slug);
-            if !sent && !waits.exists() {
-                let name = self.engine.machines.machine_name(&id);
-                tracing::warn!("{name} is out of reach: {} stays there", feature.slug);
-                self.show_warning(format!(
-                    "{name} can't be reached: this feature's copy stays there"
-                ));
-            }
-        }
-    }
-
-    /// The script taking what `feature` left off machine `id`.
-    pub(crate) fn forget_script(&self, id: &str, feature: &Feature) -> Option<String> {
-        let paths = self.machine_paths(id, Some(feature))?;
-        let data = store::dir(None, &feature.project, &feature.slug);
-        Some(remote::forget_script(
-            &remote::places(feature, &paths),
-            &remote::doc_dirs(feature, &paths),
-            &paths.there(&data),
-        ))
-    }
-
     /// Show `pane` on another machine: its view's tab, or a new one attached
     /// to it, taking it from any other view. Whether it is shown; if not, the
     /// user was told why.
@@ -1538,6 +1476,68 @@ fn next_place(mut machines: Vec<(String, String)>, now: &str) -> Option<String> 
 }
 
 impl crate::flow::engine::Engine {
+    /// Close every agent and check `feature` has on other machines: it is
+    /// over.
+    pub(crate) fn close_machine_panes_of(&mut self, feature: &Feature) {
+        let agents = feature.runs.values().filter_map(|r| r.pane.clone());
+        let checks = (feature.verify.iter())
+            .flat_map(|v| &v.checks)
+            .filter_map(|c| c.pane.clone());
+        // A kept sandbox's tabs are its old writer's to close.
+        let sandbox = (feature.sandbox.iter())
+            .filter(|run| !run.kept)
+            .flat_map(|run| run.panes.clone());
+        let mut panes: Vec<String> = (agents.chain(checks).chain(sandbox))
+            .filter(|p| split_pane(p).is_some())
+            .collect();
+        panes.sort();
+        panes.dedup();
+        for pane in panes {
+            self.close_machine_pane(&pane);
+        }
+    }
+
+    /// `feature` is removed here: take what it left on other machines off
+    /// them, its worktrees and files. A machine out of reach keeps it, and it
+    /// is said.
+    pub(crate) fn forget_on_machines(&mut self, feature: &Feature) {
+        let agents = feature.runs.values().filter_map(|r| r.machine.clone());
+        let checks = feature.verify.iter().filter_map(|v| v.machine.clone());
+        let setups = (feature.setup.iter().chain(&feature.setups_elsewhere))
+            .filter_map(|s| s.machine.clone());
+        let mut ids: Vec<String> = agents.chain(checks).chain(setups).collect();
+        ids.sort();
+        ids.dedup();
+        for id in ids {
+            let job = self
+                .forget_script(&id, feature)
+                .map(|script| Job::Forget { script });
+            let sent = (job.zip(self.machines.work_of(&id)))
+                .is_some_and(|(job, w)| w.jobs.send(job).is_ok());
+            // What's kept for a sandbox there takes this along once that's back.
+            let waits =
+                crate::machines::remote_sandbox::left_file(&id, &feature.project, &feature.slug);
+            if !sent && !waits.exists() {
+                let name = self.machines.machine_name(&id);
+                tracing::warn!("{name} is out of reach: {} stays there", feature.slug);
+                self.show_warning(format!(
+                    "{name} can't be reached: this feature's copy stays there"
+                ));
+            }
+        }
+    }
+
+    /// The script taking what `feature` left off machine `id`.
+    pub(crate) fn forget_script(&self, id: &str, feature: &Feature) -> Option<String> {
+        let paths = self.machine_paths(id, Some(feature), Some(&feature.project))?;
+        let data = store::dir(None, &feature.project, &feature.slug);
+        Some(remote::forget_script(
+            &remote::places(feature, &paths),
+            &remote::doc_dirs(feature, &paths),
+            &paths.there(&data),
+        ))
+    }
+
     /// This machine's folders and the ones of machine `id`, for `feature`
     /// and project `also`.
     pub(crate) fn machine_paths(

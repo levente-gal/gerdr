@@ -442,18 +442,6 @@ impl Gerdr {
                 self.unbusy(&project, &slug, Job::RemoveRepos);
                 self.feature_repos_removed(&project, &slug, to_context, results);
             }
-            Done::Removed {
-                project,
-                slug,
-                abandon,
-                result,
-                heads,
-                tabs,
-                cleanup,
-            } => {
-                self.unbusy(&project, &slug, Job::Remove);
-                self.feature_removed(&project, &slug, abandon, result, (heads, tabs), cleanup);
-            }
             Done::WorktreesRestored {
                 project,
                 slug,
@@ -472,31 +460,6 @@ impl Gerdr {
                 if let Some(tail) = self.desktop.check_tails.get_mut(&pane) {
                     tail.read(&pane, lines);
                 }
-            }
-            Done::Shipped {
-                project,
-                slug,
-                patch,
-                squash,
-                message,
-                pushed,
-                result,
-                ran,
-            } => {
-                self.unbusy(&project, &slug, Job::Ship);
-                let patch = patch.as_deref();
-                let squash = (squash.as_slice(), message.as_str());
-                self.feature_shipped(&project, &slug, patch, squash, pushed, ran, result);
-            }
-            Done::Squashed {
-                project,
-                slug,
-                squash,
-                message,
-                done,
-            } => {
-                self.unbusy(&project, &slug, Job::Ship);
-                self.feature_squashed(&project, &slug, (&squash, message), done);
             }
             Done::ConflictsBegun {
                 project,
@@ -541,28 +504,6 @@ impl Gerdr {
             } => {
                 self.unbusy(&project, &slug, Job::Ship);
                 self.ship_undone(&project, &slug, undone, failed);
-            }
-            Done::MemoryKept {
-                project,
-                slug,
-                result,
-            } => self.memory_kept(&project, &slug, result),
-            Done::ShippedLosses {
-                project,
-                slug,
-                losses,
-            } => {
-                self.unbusy(&project, &slug, Job::Losses);
-                match losses.is_empty() {
-                    true => {
-                        let how = FeatureRemoval {
-                            abandon: false,
-                            force: false,
-                        };
-                        self.remove_feature(&project, &slug, how)
-                    }
-                    false => self.ask_remove_feature(project, slug, losses),
-                }
             }
             Done::Waiting {
                 project,
@@ -615,35 +556,14 @@ impl Gerdr {
             | Done::Created { .. }
             | Done::IssueTaken { .. }
             | Done::GivenBack { .. }
-            | Done::Undone => tracing::warn!("a flow result came to a desktop"),
+            | Done::Undone
+            | Done::Shipped { .. }
+            | Done::Squashed { .. }
+            | Done::MemoryKept { .. }
+            | Done::ShippedLosses { .. }
+            | Done::Removed { .. } => tracing::warn!("a flow result came to a desktop"),
             Done::AiStats { scope, result } => self.ai_stats_read(scope, result),
             Done::AiWork(report) => self.ai_work_done(report),
-        }
-    }
-
-    /// Feature `slug`'s memory went into the home folder, or couldn't:
-    /// said, and logged on the feature.
-    fn memory_kept(&mut self, project: &str, slug: &str, result: Result<Option<String>, String>) {
-        let Some(feature) = self.feature(project, slug) else {
-            return;
-        };
-        let title = feature.title.clone();
-        let line = match &result {
-            Ok(None) => return,
-            Ok(Some(did)) => format!("Shipped: {did}"),
-            Err(why) => format!("Couldn't add to the project's memory: {why}"),
-        };
-        let change = crate::features::record_change::RecordChange::Log { line };
-        self.record_change::<()>(project, slug, change);
-        match result {
-            Ok(Some(did)) => self.show_success(format!("\u{201c}{title}\u{201d} {did}")),
-            Err(why) => {
-                tracing::warn!("feature {project}/{slug}: project memory: {why}");
-                self.show_error(format!(
-                    "Couldn't add \u{201c}{title}\u{201d}'s terms and decisions to the project's memory: {why}"
-                ));
-            }
-            Ok(None) => {}
         }
     }
 
@@ -998,6 +918,64 @@ impl crate::flow::engine::Engine {
             } => {
                 self.unbusy(&project, &slug, Job::Create);
                 self.issue_taken(&project, &slug, from, *issue, result);
+                Ok(project)
+            }
+            Done::Shipped {
+                project,
+                slug,
+                patch,
+                squash,
+                message,
+                pushed,
+                result,
+                ran,
+            } => {
+                self.unbusy(&project, &slug, Job::Ship);
+                self.out.push(crate::flow::engine::Effect::RefreshGit);
+                let squash = (squash, message);
+                self.feature_shipped(&project, &slug, patch, squash, pushed, ran, result);
+                Ok(project)
+            }
+            Done::Squashed {
+                project,
+                slug,
+                squash,
+                message,
+                done,
+            } => {
+                self.unbusy(&project, &slug, Job::Ship);
+                self.out.push(crate::flow::engine::Effect::RefreshGit);
+                self.feature_squashed(&project, &slug, (squash, message), done);
+                Ok(project)
+            }
+            Done::MemoryKept {
+                project,
+                slug,
+                result,
+            } => {
+                self.memory_kept(&project, &slug, result);
+                Ok(project)
+            }
+            Done::ShippedLosses {
+                project,
+                slug,
+                losses,
+            } => {
+                self.unbusy(&project, &slug, Job::Losses);
+                self.shipped_losses(&project, &slug, losses);
+                Ok(project)
+            }
+            Done::Removed {
+                project,
+                slug,
+                abandon,
+                result,
+                heads,
+                tabs,
+                cleanup,
+            } => {
+                self.unbusy(&project, &slug, Job::Remove);
+                self.feature_removed(&project, &slug, abandon, result, (heads, tabs), cleanup);
                 Ok(project)
             }
             Done::GivenBack { key, result } => {

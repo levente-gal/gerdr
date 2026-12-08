@@ -196,12 +196,41 @@ pub enum Effect {
         project: String,
         slug: String,
     },
-    /// Feature `slug` is shipped or finished: what it runs stops, and its
-    /// worktrees, workspace or tabs go as its ticks say.
-    AfterShip {
+    /// Feature `slug` shipped: its sandbox goes (`StopFor::Remove`).
+    SandboxEnds {
         project: String,
         slug: String,
     },
+    /// Feature `slug` shipped: the tabs of its workspace but its own close,
+    /// kept to reopen.
+    CloseFeatureTabs {
+        project: String,
+        slug: String,
+    },
+    /// Feature `slug` shipped with its worktrees ticked to go: removed
+    /// with its workspace closed first, or asked, `losses` named.
+    RemoveAfterShip {
+        project: String,
+        slug: String,
+        losses: Vec<String>,
+    },
+    /// Feature `slug`'s worktrees went: `text` says so, with Restore when
+    /// they can come back; its problems go.
+    FeatureRemoved {
+        project: String,
+        slug: String,
+        title: String,
+        text: String,
+        abandoned: bool,
+    },
+    /// Keep `message` of feature `slug`'s failed squash as its draft.
+    SquashDraft {
+        project: String,
+        slug: String,
+        message: String,
+    },
+    /// Ship's git work ended: the repositories' marks are read again.
+    RefreshGit,
     /// Say `text`, a success of shipping feature `slug`, with a Reopen
     /// button when it closed its workspace or tabs just now.
     Shipped {
@@ -333,6 +362,7 @@ impl Effect {
                 | Self::StartingRekeyed { .. }
                 | Self::StartingRenamed { .. }
                 | Self::StartingMade { .. }
+                | Self::RefreshGit
         )
     }
 }
@@ -1008,11 +1038,6 @@ impl Engine {
         self.out.push(Effect::DiffChanged { project, slug });
     }
 
-    pub(crate) fn after_ship(&mut self, project: &str, slug: &str) {
-        let (project, slug) = (project.to_owned(), slug.to_owned());
-        self.out.push(Effect::AfterShip { project, slug });
-    }
-
     pub(crate) fn show_shipped(&mut self, project: &str, slug: &str, text: String) {
         let (project, slug) = (project.to_owned(), slug.to_owned());
         self.out.push(Effect::Shipped {
@@ -1341,6 +1366,7 @@ impl Engine {
             Act::SentBackComments { stage, sent } => self.sent_back_comments(p, s, stage, sent),
             Act::Manual { change } => return self.change_manual(p, s, change),
             Act::Ship { change } => return self.change_ship(p, s, *change),
+            Act::ShipRun { run } => self.ship_run(p, s, *run),
             Act::Sandbox { change } => return self.change_sandbox(p, s, *change),
             Act::Research { change } => return self.change_research(p, s, change),
             Act::Record { change } => return self.change_record(p, s, change),

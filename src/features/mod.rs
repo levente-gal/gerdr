@@ -124,7 +124,7 @@ use self::{
     panel_model::{Guarded, KeyEffect, Synced, TickStep},
     probed::{CodeIs, Merged, ProbeEffect},
     removal_model::{RemovalQuestion, Removed},
-    ship_model::{Shipped, SquashEnd, ship_steps, split_ship},
+    ship_model::ship_steps,
     ship_page::*,
     status_lines::*,
     tab_model::{ClickFacts, TabEffect, note_owns},
@@ -505,11 +505,11 @@ const FETCH_EVERY: Duration = Duration::from_secs(300);
 const PRS_EVERY: Duration = Duration::from_secs(60);
 
 /// What the Ship sheet asked to do.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct Asked {
-    actions: Vec<Action>,
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Asked {
+    pub(crate) actions: Vec<Action>,
     /// The patch-id the check was on, for Ship's mark.
-    patch: Option<String>,
+    pub(crate) patch: Option<String>,
 }
 
 /// What a feature's work off the thread is.
@@ -1838,7 +1838,7 @@ pub enum RepoEntry {
 }
 
 /// How `Gerdr::remove_feature` takes a feature's worktrees away.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct FeatureRemoval {
     /// Mark the feature abandoned after.
     pub abandon: bool,

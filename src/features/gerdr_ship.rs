@@ -1,9 +1,8 @@
 //! `Gerdr`'s side of taking repositories out, shipping and removing a feature.
 
 use super::*;
-use crate::feature::sandbox_run::SandboxRun;
 use crate::features::shipping::change::ShipChange;
-use crate::features::stages::sandbox_change::SandboxChange;
+use crate::features::shipping::run::ShipRun;
 
 impl Gerdr {
     /// Whether repositories `keys` can leave feature `slug` now, whatever
@@ -301,126 +300,24 @@ impl Gerdr {
                 "\u{201c}{title}\u{201d} is busy; try again once it is done"
             ));
         }
-        let (squash, prs, pushed) = split_ship(actions);
-        self.ship_change::<()>(project, slug, ShipChange::Settle);
-        // Shipping again: what stopped it last time is past.
-        self.set_ship_problem(project, slug, None);
-        let busy = Busy {
-            project: project.to_owned(),
-            slug: slug.to_owned(),
-            job: Job::Ship,
-            repo: None,
-            what: format!("Shipping \u{201c}{title}\u{201d}"),
-        };
-        let (project, slug) = (project.to_owned(), slug.to_owned());
-        // The code is read again first: a commit since the Ship check
-        // would ship what no gate saw.
-        self.engine.feature_work(Some(busy), move |_| {
-            let (mut ran, failed) = match still_checked(&feature, patch.as_deref()) {
-                Err(why) => (ship::Ran::default(), Some(why)),
-                Ok(()) if prs.is_empty() => (ship::Ran::default(), None),
-                Ok(()) => ship::run_steps(&feature, &prs, "gh", feature::now()),
-            };
-            let result = match failed {
-                None => Ok(std::mem::take(&mut ran.prs)),
-                Some(why) => Err((why, std::mem::take(&mut ran.prs))),
-            };
-            Done::Shipped {
-                result,
-                ran,
-                project,
-                slug,
-                patch,
-                squash,
-                message,
-                pushed,
-            }
-        });
+        let asked = Asked { actions, patch };
+        let run = ShipRun::Ship { asked, message };
+        self.flow_act::<()>(
+            project,
+            slug,
+            crate::flow::Act::ShipRun { run: Box::new(run) },
+        );
     }
 
     /// Finish feature `slug` at Ship (`unshipped`: with nothing shipped,
     /// its branch and worktrees stay), every step ticked having run.
     fn finish_ship(&mut self, project: &str, slug: &str, unshipped: bool) {
-        let change = ShipChange::Finish { unshipped };
-        let Some(text) = self.ship_change::<Option<String>>(project, slug, change) else {
-            return;
-        };
-        self.feature_cursor_to_current_of(project, slug);
-        self.after_ship(project, slug);
-        self.show_shipped(project, slug, text);
-        self.probe_feature(project, slug);
-    }
-
-    /// Squash feature `slug` (`squash`, its Squash steps) off the event
-    /// loop, committed with `message`: done once its branches read as
-    /// merged.
-    fn start_squash(&mut self, project: &str, slug: &str, (squash, message): (&[Action], &str)) {
-        let Some(feature) = self.feature(project, slug).cloned() else {
-            return;
-        };
-        let title = feature.title.clone();
-        let check = self.last_probe(project, slug).and_then(|p| p.ship.as_ref());
-        let trees = ship::squash_trees(&feature, squash, check);
-        if trees.is_empty() {
-            tracing::warn!("shipping feature {project}/{slug}: nothing to squash into");
-            let why = "none of its repositories is there to squash into".to_owned();
-            self.set_ship_problem(project, slug, Some(why.clone()));
-            return self.show_error(format!("Couldn't ship \u{201c}{title}\u{201d}: {why}"));
-        }
-        if let Some((_, dir)) = trees.iter().find(|(_, dir)| !dir.exists()) {
-            let why = format!("{} is gone", short_folder(dir));
-            self.set_ship_problem(project, slug, Some(why.clone()));
-            return self.show_error(format!("Couldn't ship \u{201c}{title}\u{201d}: {why}"));
-        }
-        let busy = Busy {
-            project: project.to_owned(),
-            slug: slug.to_owned(),
-            job: Job::Ship,
-            repo: None,
-            what: format!("Squashing \u{201c}{title}\u{201d}"),
-        };
-        let (project, slug) = (project.to_owned(), slug.to_owned());
-        let (squash, message) = (squash.to_vec(), message.to_owned());
-        self.engine
-            .feature_work(Some(busy), move |_| Done::Squashed {
-                done: ship::squash(&feature, &trees, &message),
-                project,
-                slug,
-                squash,
-                message,
-            });
-    }
-
-    /// The squash of feature `slug` (`squash`, its Squash steps) ran: all
-    /// of it, and it is done once its branches read as merged, which the
-    /// next read finds; or it stopped at a repository, those squashed
-    /// before kept as done, and `message` kept as the next try's draft.
-    pub(super) fn feature_squashed(
-        &mut self,
-        project: &str,
-        slug: &str,
-        (squash, message): (&[Action], String),
-        done: ship::Squashed,
-    ) {
-        let change = ShipChange::Squashed {
-            squash: squash.to_vec(),
-            done,
-        };
-        let Some(SquashEnd { hooked, failed }) = self.ship_change(project, slug, change) else {
-            return;
-        };
-        for (text, layout) in hooked {
-            match layout {
-                true => self.show_notice(text),
-                false => self.show_warning(text),
-            }
-        }
-        if let Some(text) = failed {
-            self.keep_squash_draft(project, slug, "", message);
-            tracing::warn!("shipping feature {project}/{slug}: {text}");
-            self.ship_failed(project, slug, text);
-        }
-        self.probe_feature(project, slug);
+        let run = ShipRun::Finish { unshipped };
+        self.flow_act::<()>(
+            project,
+            slug,
+            crate::flow::Act::ShipRun { run: Box::new(run) },
+        );
     }
 
     pub(crate) fn last_probe(&self, project: &str, slug: &str) -> Option<&Probe> {
@@ -518,158 +415,6 @@ impl Gerdr {
                 self.ask_squash_message(project, slug, "", heading, about, message, ship);
             }
         }
-    }
-
-    /// The pull requests of feature `slug` are open, or some are and the
-    /// rest failed: they are kept, and once all are open, Ship is done
-    /// (on the code whose patch-id is `patch`), unless a squash goes on.
-    #[allow(clippy::too_many_arguments)]
-    pub(super) fn feature_shipped(
-        &mut self,
-        project: &str,
-        slug: &str,
-        patch: Option<&str>,
-        squash: (&[Action], &str),
-        pushed: Vec<String>,
-        ran: ship::Ran,
-        result: Result<Vec<Pr>, (String, Vec<Pr>)>,
-    ) {
-        let ok = result.is_ok();
-        let Some(title) = self.feature(project, slug).map(|f| f.title.clone()) else {
-            return;
-        };
-        let squashing = !squash.0.is_empty();
-        let change = ShipChange::Shipped {
-            patch: patch.map(str::to_owned),
-            squashing,
-            pushed,
-            ran,
-            result,
-        };
-        let Some(shipped) = self.ship_change(project, slug, change) else {
-            return;
-        };
-        if ok && squashing {
-            self.start_squash(project, slug, squash);
-        }
-        match shipped {
-            Shipped::Failed { why } => {
-                tracing::warn!("shipping feature {project}/{slug}: {why}");
-                let text = format!("Couldn't ship \u{201c}{title}\u{201d}: {why}");
-                self.ship_failed(project, slug, text);
-            }
-            Shipped::BasePushed { text } => self.show_success(text),
-            Shipped::SquashOnly => {}
-            Shipped::Opened { text, done } => {
-                self.feature_cursor_to_current_of(project, slug);
-                if done {
-                    self.after_ship(project, slug);
-                }
-                self.show_shipped(project, slug, text);
-            }
-        }
-        self.probe_feature(project, slug);
-    }
-
-    /// Feature `slug` is shipped or finished, whichever way: what it runs
-    /// stops, its sandbox, checks and agents (here and on other machines).
-    /// Then its worktrees go, or its workspace closes, as its ticks say; kept
-    /// open, every tab but the feature tab closes.
-    pub(crate) fn after_ship(&mut self, project: &str, slug: &str) {
-        self.keep_memory(project, slug);
-        let Some(feature) = self.feature(project, slug) else {
-            return;
-        };
-        let plan = feature.ship_plan.clone();
-        if feature.sandbox.is_some() {
-            self.finish_stop(
-                project,
-                slug,
-                crate::features::stages::gerdr_sandbox::StopFor::Remove,
-            );
-        }
-        crate::panes::launch::remove_sandbox_profiles(project, slug);
-        self.flow_act::<bool>(project, slug, crate::flow::Act::HaltChecks { index: None });
-        if let Some(mut feature) = self.feature(project, slug).cloned() {
-            // Its sandbox went its own way just now.
-            feature.sandbox = None;
-            self.close_machine_panes_of(&feature);
-        }
-        // The retro's tab opens before the others close, its workspace kept:
-        // herdr ends a workspace with its last tab, and the retro's with it.
-        let open =
-            (self.feature_workspace(project, slug)).map_or(0, |w| self.workspaces[w].tabs.len());
-        let (retro, closes) = after_ship_closes(&plan, self.engine.retro_due(project, slug));
-        if retro {
-            self.flow_act::<()>(project, slug, crate::flow::Act::StartRetro { sent: None });
-        }
-        match closes {
-            Some(Closes::Worktrees) => self.check_removing_after_ship(project, slug),
-            Some(Closes::Tabs) => self.close_feature_tabs(project, slug, open),
-            None => {}
-        }
-    }
-
-    /// Shipped multi-repository feature `slug`'s memory that spans its
-    /// repositories goes into the project's home folder, off the UI thread
-    /// (`feature::memory`). Not for a feature finished without shipping.
-    fn keep_memory(&mut self, project: &str, slug: &str) {
-        let Some(feature) = self.feature(project, slug) else {
-            return;
-        };
-        let unshipped = (feature.marks.get(&Stage::Ship))
-            .is_some_and(|m| m.note == super::ship_page::FINISHED_UNSHIPPED);
-        let data = feature::store::dir(None, project, slug);
-        // A home repository took it in its own commits, shipped with it.
-        let home = feature.repos_of(None).any(|r| feature.is_home(r));
-        if !feature.multi || home || unshipped || !data.join(feature::memory::DIR).is_dir() {
-            return;
-        }
-        // Read now: the worktrees may go before the work runs.
-        let repos: Vec<String> = (feature.touched())
-            .filter(|r| r.project.is_none() && r.worktree.join("GLOSSARY.md").is_file())
-            .map(|r| r.name.clone())
-            .collect();
-        let root = feature.root.clone();
-        let title = self.engine.projects.names(feature).home;
-        let message = format!("Project memory from feature {}", feature.title);
-        let (project, slug) = (project.to_owned(), slug.to_owned());
-        self.engine.feature_work(None, move |_| Done::MemoryKept {
-            result: feature::memory::apply(&root, &data, &title, &repos, &message),
-            project,
-            slug,
-        });
-    }
-
-    /// Feature `slug`'s tick was to remove its worktrees: with nothing to
-    /// lose they go at once, as asked; else it asks, naming what would.
-    fn check_removing_after_ship(&mut self, project: &str, slug: &str) {
-        let Some(feature) = self.feature(project, slug).cloned() else {
-            return;
-        };
-        if let Some(user) = self.feature_folder_in_use(project, slug) {
-            return self.show_warning(format!(
-                "\u{201c}{}\u{201d} has {user} in it; close it, then remove its worktrees",
-                feature.title
-            ));
-        }
-        let busy = Busy {
-            project: project.to_owned(),
-            slug: slug.to_owned(),
-            job: Job::Losses,
-            repo: None,
-            what: format!(
-                "Checking \u{201c}{}\u{201d} for unsaved work",
-                feature.title
-            ),
-        };
-        let (project, slug) = (project.to_owned(), slug.to_owned());
-        self.engine
-            .feature_work(Some(busy), move |_| Done::ShippedLosses {
-                losses: layout::losses(&feature),
-                project,
-                slug,
-            });
     }
 
     /// Finish feature `slug` with nothing shipped, once asked: Ship is done,
@@ -776,192 +521,60 @@ impl Gerdr {
         self.ask_remove_worktrees(question, body, go, then);
     }
 
-    /// Remove feature `slug`'s worktrees off the thread as `how` says: with
-    /// what they lose or not, then marking it abandoned or not.
+    /// Remove feature `slug`'s worktrees as `how` says: its workspace
+    /// closes first, its terminals gone before its worktrees go, and the
+    /// flow daemon takes them away with what they lose or not, then marks
+    /// it abandoned or not.
     pub fn remove_feature(&mut self, project: &str, slug: &str, how: FeatureRemoval) {
-        let FeatureRemoval { abandon, force } = how;
-        let Some(feature) = self.feature(project, slug).cloned() else {
+        if self.feature(project, slug).is_none() {
             return;
-        };
-        let busy = Busy {
-            project: project.to_owned(),
-            slug: slug.to_owned(),
-            job: Job::Remove,
-            repo: None,
-            what: format!(
-                "Removing the worktrees of \u{201c}{}\u{201d}",
-                feature.title
-            ),
-        };
-        // Its sandbox goes with it: nothing else would ever stop it.
-        let sandbox: Option<SandboxRun> = match feature.sandbox {
-            Some(_) => self.sandbox_change(project, slug, SandboxChange::Take),
-            None => None,
-        };
-        let removal = sandbox
-            .as_ref()
-            .map(|run| self.sandbox_removal(&feature, run));
-        // What its worktrees left outside them goes with them (`workflow.cleanup`).
-        let cleanup = self
-            .engine
-            .projects
-            .workflows(&feature, |w| w.cleanup.clone());
-        let venv = self.engine.feature_venv(project, slug);
-        let cleanup_log =
-            crate::feature::setup::cleanup_log_path(&feature::store::dir(None, project, slug));
-        // Its agents on other machines go with its tabs.
-        self.close_machine_panes_of(&feature);
+        }
         // It can come back as it was, abandoned too: with these.
         let tabs =
             (self.feature_workspace(project, slug)).map_or_else(Vec::new, |w| self.kept_tabs(w));
-        let (project, slug) = (project.to_owned(), slug.to_owned());
-        // Its workspace closes first, its terminals gone before its
-        // worktrees go.
-        let (p, s) = (project.clone(), slug.clone());
-        self.close_feature_workspace_then(&p, &s, move |gerdr| {
-            let graphs = gerdr.running_feature_graphs(&project, &slug);
-            gerdr.engine.feature_work(Some(busy), move |_| {
-                stop_graphs(graphs);
-                if let Some(removal) = &removal {
-                    removal.go();
-                }
-                // Only where the worktrees go: a removal refused for what it
-                // would lose leaves them as they are.
-                let clean = || match force || layout::losses(&feature).is_empty() {
-                    true => crate::feature::setup::cleanup(&feature, &cleanup, &venv, &cleanup_log),
-                    false => Vec::new(),
-                };
-                let mut cleaned = Vec::new();
-                // Abandoned, all it has is kept first: commits, changes.
-                let (heads, result) = match abandon {
-                    true => match layout::keep(&feature) {
-                        Ok(heads) => {
-                            cleaned = clean();
-                            let result = layout::remove(&feature, force);
-                            // Stopped on the way: what stays has its changes back.
-                            if result.is_err() {
-                                layout::unkeep(&feature, &heads);
-                            }
-                            (heads, result)
-                        }
-                        Err(why) => (Vec::new(), Err(format!("nothing went: {why}"))),
-                    },
-                    false => {
-                        cleaned = clean();
-                        (layout::heads(&feature), layout::remove(&feature, force))
-                    }
-                };
-                Done::Removed {
-                    result,
-                    project,
-                    slug,
-                    abandon,
-                    heads,
-                    tabs,
-                    cleanup: cleaned,
-                }
-            });
+        let (p, s) = (project.to_owned(), slug.to_owned());
+        self.close_feature_workspace_then(project, slug, move |gerdr| {
+            let run = ShipRun::Remove { how, tabs };
+            let act = crate::flow::Act::ShipRun { run: Box::new(run) };
+            gerdr.flow_act::<()>(&p, &s, act);
         });
     }
 
-    /// `workflow.cleanup` failed for feature `slug` as `failed` says: what
-    /// its worktrees left outside them waits for the user, and the log
-    /// says what its commands printed.
-    fn cleanup_failed(&mut self, project: &str, slug: &str, failed: &str) {
-        tracing::warn!("cleaning up after feature {project}/{slug}: {failed}");
-        let Some(title) = self.feature(project, slug).map(|f| f.title.clone()) else {
+    /// Feature `slug` shipped with its worktrees ticked to go
+    /// (`Effect::RemoveAfterShip`): with nothing to lose they go at once,
+    /// as asked; else it asks, naming what would.
+    pub(crate) fn remove_after_ship(&mut self, project: String, slug: String, losses: Vec<String>) {
+        let Some(feature) = self.feature(&project, &slug) else {
             return;
         };
-        let change = ShipChange::CleanupFailed {
-            failed: failed.to_owned(),
-        };
-        self.ship_change::<()>(project, slug, change);
-        let log =
-            crate::feature::setup::cleanup_log_path(&feature::store::dir(None, project, slug));
-        self.show_warning(format!(
-            "Cleanup of \u{201c}{title}\u{201d} failed: {failed}; its output is in {}",
-            crate::sys::paths::display(&log, crate::home_dir().as_deref(), 60)
-        ));
+        if let Some(user) = self.feature_folder_in_use(&project, &slug) {
+            return self.show_warning(format!(
+                "\u{201c}{}\u{201d} has {user} in it; close it, then remove its worktrees",
+                feature.title
+            ));
+        }
+        match losses.is_empty() {
+            true => {
+                let how = FeatureRemoval {
+                    abandon: false,
+                    force: false,
+                };
+                self.remove_feature(&project, &slug, how)
+            }
+            false => self.ask_remove_feature(project, slug, losses),
+        }
     }
 
-    pub(super) fn feature_removed(
+    /// Feature `slug`'s worktrees went (`Effect::FeatureRemoved`).
+    pub(crate) fn feature_removed(
         &mut self,
         project: &str,
         slug: &str,
-        abandon: bool,
-        result: Result<(), String>,
-        (heads, tabs): (Vec<feature::KeptHead>, Vec<serde_json::Value>),
-        cleanup: Vec<String>,
+        title: &str,
+        text: String,
+        abandoned: bool,
     ) {
-        if !cleanup.is_empty() {
-            self.cleanup_failed(project, slug, &cleanup.join("; "));
-        }
-        let Some(title) = self.feature(project, slug).map(|f| f.title.clone()) else {
-            return;
-        };
-        if let Err(why) = result {
-            tracing::warn!("removing the worktrees of feature {project}/{slug}: {why}");
-            return self.show_error(format!(
-                "Couldn't remove the worktrees of \u{201c}{title}\u{201d}: {why}"
-            ));
-        }
-        forget_problems_of(&title);
-        if abandon {
-            crate::panes::launch::remove_sandbox_profiles(project, slug);
-        }
-        self.ship_change::<()>(project, slug, ShipChange::Removed { abandon });
-        if abandon || !heads.is_empty() {
-            self.note_after_ship(project, slug, feature::AfterStep::Remove, tabs, heads);
-        }
-        let text = match abandon {
-            true => format!("Abandoned \u{201c}{title}\u{201d}"),
-            false => format!("Removed the worktrees of \u{201c}{title}\u{201d}"),
-        };
-        self.show_removed(project, slug, text, abandon);
-        if let Some(feature) = self.feature(project, slug).cloned() {
-            self.forget_on_machines(&feature);
-        }
-    }
-}
-
-/// What the feature's log and a toast say of a commit hook changing the
-/// squash into repository `key`'s base, as `hooked` found.
-/// What goes once a feature ships: its worktrees, or the other tabs of its
-/// workspace.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Closes {
-    Worktrees,
-    Tabs,
-}
-
-/// What goes once a feature ships by `plan`, and whether its retro starts
-/// first (`retro_due`: its project runs one as it ships). The workspace
-/// stays open: its page closes it. The retro runs in its worktrees and
-/// workspace: removed, it doesn't start; it takes the other tabs' place.
-fn after_ship_closes(plan: &feature::ShipPlan, retro_due: bool) -> (bool, Option<Closes>) {
-    if plan.remove_worktrees {
-        (false, Some(Closes::Worktrees))
-    } else {
-        (retro_due, retro_due.then_some(Closes::Tabs))
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn shipping_keeps_the_workspace_unless_the_worktrees_go() {
-        let plan = |remove_worktrees| feature::ShipPlan {
-            remove_worktrees,
-            ..Default::default()
-        };
-        let closes = |p: &feature::ShipPlan, retro| after_ship_closes(p, retro);
-        assert_eq!(closes(&plan(false), false), (false, None));
-        // The retro's tab takes the others' place.
-        assert_eq!(closes(&plan(false), true), (true, Some(Closes::Tabs)));
-        // The worktrees gone, no retro runs.
-        assert_eq!(closes(&plan(true), true), (false, Some(Closes::Worktrees)));
-        assert_eq!(closes(&plan(true), false), (false, Some(Closes::Worktrees)));
+        forget_problems_of(title);
+        self.show_removed(project, slug, text, abandoned);
     }
 }

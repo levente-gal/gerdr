@@ -378,6 +378,10 @@ pub enum Act {
         filing: crate::feature::filing::Filing,
         filed: Vec<crate::inbox::tracker::Filed>,
     },
+    /// Ship's git work, run by the daemon.
+    ShipRun {
+        run: Box<crate::features::shipping::run::ShipRun>,
+    },
     /// A change Ship makes to the feature's record.
     Ship {
         change: Box<crate::features::shipping::change::ShipChange>,
@@ -1419,7 +1423,10 @@ impl Daemon {
                     None,
                     engine::Effect::Drive { .. }
                     | engine::Effect::ClosePane(_)
-                    | engine::Effect::Say { .. },
+                    | engine::Effect::Say { .. }
+                    | engine::Effect::SandboxEnds { .. }
+                    | engine::Effect::RemoveAfterShip { .. }
+                    | engine::Effect::FeatureRemoved { .. },
                 ) => {
                     tracing::info!("flow: no desktop runs {project}: {effect:?} waits");
                     let waiting = self.state.waiting.entry(project.to_owned()).or_default();

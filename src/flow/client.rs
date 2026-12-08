@@ -588,9 +588,33 @@ impl Gerdr {
                 super::engine::Effect::DiffChanged { project, slug } => {
                     self.feature_diff_changed(&project, &slug);
                 }
-                super::engine::Effect::AfterShip { project, slug } => {
-                    self.after_ship(&project, &slug);
+                super::engine::Effect::SandboxEnds { project, slug } => {
+                    use crate::features::stages::gerdr_sandbox::StopFor;
+                    self.finish_stop(&project, &slug, StopFor::Remove);
                 }
+                super::engine::Effect::CloseFeatureTabs { project, slug } => {
+                    let open = (self.feature_workspace(&project, &slug))
+                        .map_or(0, |w| self.workspaces[w].tabs.len());
+                    self.close_feature_tabs(&project, &slug, open);
+                }
+                super::engine::Effect::RemoveAfterShip {
+                    project,
+                    slug,
+                    losses,
+                } => self.remove_after_ship(project, slug, losses),
+                super::engine::Effect::FeatureRemoved {
+                    project,
+                    slug,
+                    title,
+                    text,
+                    abandoned,
+                } => self.feature_removed(&project, &slug, &title, text, abandoned),
+                super::engine::Effect::SquashDraft {
+                    project,
+                    slug,
+                    message,
+                } => self.keep_squash_draft(&project, &slug, "", message),
+                super::engine::Effect::RefreshGit => self.refresh_git(),
                 super::engine::Effect::Shipped {
                     project,
                     slug,

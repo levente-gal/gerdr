@@ -978,22 +978,7 @@ impl Gerdr {
 
     /// What it takes to take down the sandbox `run` of `feature`, which is removed.
     pub(crate) fn sandbox_removal(&self, feature: &Feature, run: &SandboxRun) -> SandboxRemoval {
-        let (project, slug) = (&feature.project, &feature.slug);
-        let id = run.machine.as_deref();
-        SandboxRemoval {
-            run: run.clone(),
-            host: self.engine.machines.sandbox_host(run),
-            dir: self.engine.machines.sandbox_dir_of(project, slug, run),
-            forget: id.and_then(|id| self.forget_script(id, feature)),
-            left: id.map(|id| {
-                let file = left_file(id, project, slug);
-                (
-                    self.engine.machines.machine_name(id),
-                    file,
-                    Box::new(feature.clone()),
-                )
-            }),
-        }
+        self.engine.sandbox_removal(feature, run)
     }
 
     /// Machine `id` is back: what removed features left on it goes.
@@ -1565,6 +1550,28 @@ impl crate::flow::engine::Engine {
             self.jobs.build.pending_sandbox.insert(key);
         }
         waits
+    }
+}
+
+impl crate::flow::engine::Engine {
+    /// What it takes to take down the sandbox `run` of `feature`, which is removed.
+    pub(crate) fn sandbox_removal(&self, feature: &Feature, run: &SandboxRun) -> SandboxRemoval {
+        let (project, slug) = (&feature.project, &feature.slug);
+        let id = run.machine.as_deref();
+        SandboxRemoval {
+            run: run.clone(),
+            host: self.machines.sandbox_host(run),
+            dir: self.machines.sandbox_dir_of(project, slug, run),
+            forget: id.and_then(|id| self.forget_script(id, feature)),
+            left: id.map(|id| {
+                let file = left_file(id, project, slug);
+                (
+                    self.machines.machine_name(id),
+                    file,
+                    Box::new(feature.clone()),
+                )
+            }),
+        }
     }
 }
 

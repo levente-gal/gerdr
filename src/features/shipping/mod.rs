@@ -7,6 +7,7 @@ pub(crate) mod ci;
 pub(crate) mod conflicts;
 pub(crate) mod fix;
 pub(crate) mod pr_post;
+pub(crate) mod run;
 pub(crate) mod summary;
 pub(crate) mod undo;
 pub(crate) mod update;
