@@ -198,3 +198,6 @@ _Avoid_: drag (a `Drag` is a divider), hold; not a client's grab of the pointer 
 **Golden case**: one picture of a chrome surface that the tests paint, by name, at each theme and scale. Its hash is recorded in `src/chrome/golden/hashes.txt`, and with `GERDR_DUMP_DIR` it is written out as an image.
 
 **Bless**: running the golden tests with `GERDR_BLESS=1` to record the hashes the cases paint now, for a change made on purpose.
+
+**OS seam**: a module of `src/sys` that does one kind of OS work for the rest of gerdr, named by what it does (`process`, `lock`, `isolate`, `watch`), never by the Linux tool behind it. Its `mod.rs` is what it offers, with no OS type in it; `unix.rs` and `linux.rs` do it on Linux today, and another system gets files of its own. Code outside `src/sys` makes no OS call (`sys::guard`). See ADR 0017.
+_Avoid_: platform layer, OS abstraction, wrapper.
