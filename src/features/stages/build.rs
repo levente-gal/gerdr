@@ -971,10 +971,7 @@ impl crate::flow::engine::Engine {
             self.run_verify(project, slug);
         }
         if sandbox {
-            self.out.push(crate::flow::engine::Effect::StartSandbox {
-                project: project.to_owned(),
-                slug: slug.to_owned(),
-            });
+            self.start_sandbox(project, slug);
         }
         if !pending {
             return;

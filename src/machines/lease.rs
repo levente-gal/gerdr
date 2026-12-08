@@ -1070,15 +1070,11 @@ impl Engine {
         match ask {
             LeaseAsk::LetGo(request) => self.answer_request(project, slug, &request),
             LeaseAsk::HandBack(request) => self.answer_hand_back(project, slug, &request),
-            // Started again by a desktop: one is there (`Daemon::lease`).
+            // Started again here, as if pressed.
             LeaseAsk::Sandbox(ask) if ask.what.starts_again() => {
                 let why = self.sandbox_refusal(project, slug, &ask);
                 if why.is_none() {
-                    self.out.push(Effect::SandboxAsked {
-                        project: project.to_owned(),
-                        slug: slug.to_owned(),
-                        ask,
-                    });
+                    self.answer_sandbox_ask(project, slug, &ask);
                 }
                 why
             }

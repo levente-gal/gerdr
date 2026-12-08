@@ -145,25 +145,6 @@ impl Gerdr {
         match done {
             Done::RunReady { result } => self.run_ready(result),
             Done::ProposalsFiled { origin, went } => self.proposals_filed(origin, went),
-            Done::Sandbox {
-                project,
-                slug,
-                run,
-                stopped,
-                opened,
-            } => {
-                self.unbusy(&project, &slug, Job::Sandbox);
-                self.sandbox_started(&project, &slug, run, stopped, opened);
-            }
-            Done::SandboxStopped {
-                project,
-                slug,
-                what,
-                result,
-            } => {
-                self.unbusy(&project, &slug, Job::Sandbox);
-                self.sandbox_stopped(&project, &slug, what, result);
-            }
             // The flow daemon's: none comes here.
             Done::HandBack { project, slug, .. } => {
                 tracing::debug!("{project}/{slug}: a hand back is the flow daemon's");
@@ -185,11 +166,6 @@ impl Gerdr {
             Done::SandboxAsked { project, slug, .. } => {
                 tracing::debug!("{project}/{slug}: a stop from afar is the flow daemon's");
             }
-            Done::SandboxShellThere {
-                project,
-                slug,
-                result,
-            } => self.sandbox_shell_there(&project, &slug, result),
             Done::SandboxLeftGone {
                 file,
                 title,
@@ -507,7 +483,10 @@ impl Gerdr {
             | Done::ConflictsBegun { .. }
             | Done::ResolvingStopped { .. }
             | Done::WorktreesRestored { .. }
-            | Done::ReposRemoved { .. } => tracing::warn!("a flow result came to a desktop"),
+            | Done::ReposRemoved { .. }
+            | Done::Sandbox { .. }
+            | Done::SandboxStopped { .. }
+            | Done::SandboxShellThere { .. } => tracing::warn!("a flow result came to a desktop"),
             Done::AiStats { scope, result } => self.ai_stats_read(scope, result),
             Done::AiWork(report) => self.ai_work_done(report),
         }
@@ -1168,13 +1147,40 @@ impl crate::flow::engine::Engine {
                 self.sandbox_asked(&project, &slug, result);
                 Ok(project)
             }
+            // A stop asked here, or by another machine.
             Done::SandboxStopped {
                 project,
                 slug,
                 what,
                 result,
             } => {
-                self.sandbox_stopped_afar(&project, &slug, what, result);
+                let key = (project.clone(), slug.clone());
+                match self.jobs.build.sandbox_stops.contains_key(&key) {
+                    true => {
+                        self.unbusy(&project, &slug, Job::Sandbox);
+                        self.sandbox_stopped(&project, &slug, what, result);
+                    }
+                    false => self.sandbox_stopped_afar(&project, &slug, what, result),
+                }
+                Ok(project)
+            }
+            Done::Sandbox {
+                project,
+                slug,
+                run,
+                stopped,
+                opened,
+            } => {
+                self.unbusy(&project, &slug, Job::Sandbox);
+                self.sandbox_started(&project, &slug, run, stopped, opened);
+                Ok(project)
+            }
+            Done::SandboxShellThere {
+                project,
+                slug,
+                result,
+            } => {
+                self.sandbox_shell_there(&project, &slug, result);
                 Ok(project)
             }
             // What came of bringing a feature's AI work from the machine it left.

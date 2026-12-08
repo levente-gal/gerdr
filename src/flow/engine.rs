@@ -163,11 +163,8 @@ pub enum Effect {
         file: crate::features::stages::doc_review::DocFile,
         done: bool,
     },
-    /// Start feature `slug`'s sandbox, which waited on its setup.
-    StartSandbox {
-        project: String,
-        slug: String,
-    },
+    /// Show pane `pane` of another machine (`<id>/<pane>`) here.
+    ShowMachinePane(String),
     /// Ask the user.
     Ask(Box<AskUser>),
     /// Bring feature `slug`'s Build agent up, if it waits for the user to
@@ -193,11 +190,6 @@ pub enum Effect {
     },
     /// The open code review of feature `slug` shows its diff as it is now.
     DiffChanged {
-        project: String,
-        slug: String,
-    },
-    /// Feature `slug` shipped: its sandbox goes (`StopFor::Remove`).
-    SandboxEnds {
         project: String,
         slug: String,
     },
@@ -356,13 +348,6 @@ pub enum Effect {
         running: String,
         closed: String,
     },
-    /// Another machine's flow daemon asks to start feature `slug`'s sandbox
-    /// again: a desktop does that.
-    SandboxAsked {
-        project: String,
-        slug: String,
-        ask: crate::feature::lease::SandboxAsk,
-    },
     /// Taking feature `slug` over ended: to every desktop, for the one whose
     /// press waits on it.
     TakeEnded {
@@ -416,6 +401,7 @@ mod button {
         ReopenStage(String, String, Stage),
         SetupLog(String, String),
         RunFailedChecks(String, String),
+        SandboxLog(String, String),
     }
 
     fn wire(action: &MenuAction) -> Option<Wire> {
@@ -427,6 +413,7 @@ mod button {
             MenuAction::WriteFinalPlan(p, f) => Wire::WriteFinalPlan(p.clone(), f.clone()),
             MenuAction::ReopenStage(p, f, st) => Wire::ReopenStage(p.clone(), f.clone(), *st),
             MenuAction::SetupLog(p, f) => Wire::SetupLog(p.clone(), f.clone()),
+            MenuAction::SandboxLog(p, f) => Wire::SandboxLog(p.clone(), f.clone()),
             MenuAction::RunFailedChecks { project, slug } => {
                 Wire::RunFailedChecks(project.clone(), slug.clone())
             }
@@ -443,6 +430,7 @@ mod button {
             Wire::WriteFinalPlan(p, f) => MenuAction::WriteFinalPlan(p, f),
             Wire::ReopenStage(p, f, st) => MenuAction::ReopenStage(p, f, st),
             Wire::SetupLog(p, f) => MenuAction::SetupLog(p, f),
+            Wire::SandboxLog(p, f) => MenuAction::SandboxLog(p, f),
             Wire::RunFailedChecks(project, slug) => MenuAction::RunFailedChecks { project, slug },
         }
     }
@@ -1389,6 +1377,14 @@ impl Engine {
             Act::Manual { change } => return self.change_manual(p, s, change),
             Act::Ship { change } => return self.change_ship(p, s, *change),
             Act::ShipRun { run } => self.ship_run(p, s, *run),
+            Act::SandboxRun { run } => {
+                use crate::features::stages::gerdr_sandbox::SandboxAct;
+                match run {
+                    SandboxAct::Start => self.start_sandbox(p, s),
+                    SandboxAct::Stop { what } => self.finish_stop(p, s, what),
+                    SandboxAct::Shell => self.open_sandbox_shell(p, s),
+                }
+            }
             Act::Sandbox { change } => return self.change_sandbox(p, s, *change),
             Act::Research { change } => return self.change_research(p, s, change),
             Act::Record { change } => return self.change_record(p, s, change),

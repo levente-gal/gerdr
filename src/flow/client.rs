@@ -42,7 +42,11 @@ const PROBLEM: &str = "flow daemon";
 /// The problems' source for what keeps the daemon from other machines'.
 const MACHINES: &str = "machine flow";
 /// The problems the flow daemon tells of, by source (`Mirror::problems`).
-const MIRRORED_PROBLEMS: [&str; 2] = ["lease", crate::machines::work::VIEW_PROBLEMS];
+const MIRRORED_PROBLEMS: [&str; 3] = [
+    "lease",
+    crate::machines::work::VIEW_PROBLEMS,
+    crate::features::stages::gerdr_sandbox::RUN_PROBLEMS,
+];
 
 /// A connection to the daemon, asked one thing at a time.
 pub(crate) struct Conn {
@@ -554,10 +558,6 @@ impl Gerdr {
                     running,
                     closed,
                 } => self.close_feature_workspace(&project, &slug, running, closed),
-                super::engine::Effect::SandboxAsked { project, slug, ask } => {
-                    // The flow daemon refused it already, if it was to be (`Engine::answer_lease`).
-                    self.answer_sandbox_ask(&project, &slug, &ask)
-                }
                 super::engine::Effect::TakeEnded { project, slug, end } => {
                     self.take_ended_here(&project, &slug, end)
                 }
@@ -587,10 +587,6 @@ impl Gerdr {
                 } => self.forget_doc_tabs(&project, &slug, stage),
                 super::engine::Effect::DiffChanged { project, slug } => {
                     self.feature_diff_changed(&project, &slug);
-                }
-                super::engine::Effect::SandboxEnds { project, slug } => {
-                    use crate::features::stages::gerdr_sandbox::StopFor;
-                    self.finish_stop(&project, &slug, StopFor::Remove);
                 }
                 super::engine::Effect::CloseFeatureTabs { project, slug } => {
                     let open = (self.feature_workspace(&project, &slug))
@@ -742,8 +738,8 @@ impl Gerdr {
                     file,
                     done: false,
                 } => self.doc_reread_shown(&project, &slug, file),
-                super::engine::Effect::StartSandbox { project, slug } => {
-                    self.start_sandbox(&project, &slug)
+                super::engine::Effect::ShowMachinePane(pane) => {
+                    self.show_machine_pane(&pane);
                 }
                 super::engine::Effect::Ask(ask) => {
                     let super::engine::AskUser {

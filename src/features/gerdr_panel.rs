@@ -456,10 +456,14 @@ impl Gerdr {
             PanelOutcome::NextSandboxPage => self.open_sandbox_app(&project, &slug, None),
             PanelOutcome::SandboxLan => self.ask_sandbox_lan(&project, &slug),
             PanelOutcome::ShowSandbox => self.show_sandbox_terminals(&project, &slug),
-            PanelOutcome::SandboxShell => self.open_sandbox_shell(&project, &slug),
+            PanelOutcome::SandboxShell => {
+                let act = crate::features::stages::gerdr_sandbox::SandboxAct::Shell;
+                self.sandbox_act(&project, &slug, act);
+            }
             PanelOutcome::RestartSandbox => {
                 let what = crate::features::stages::gerdr_sandbox::StopFor::Restart;
-                self.finish_stop(&project, &slug, what);
+                let act = crate::features::stages::gerdr_sandbox::SandboxAct::Stop { what };
+                self.sandbox_act(&project, &slug, act);
             }
             PanelOutcome::ResetSandbox => self.ask_reset_sandbox(&project, &slug),
             PanelOutcome::StopSandbox => self.ask_stop_sandbox(&project, &slug),

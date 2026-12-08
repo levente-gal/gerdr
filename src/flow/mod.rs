@@ -378,6 +378,11 @@ pub enum Act {
         filing: crate::feature::filing::Filing,
         filed: Vec<crate::inbox::tracker::Filed>,
     },
+    /// Start the feature's sandbox with the commands its record says, stop
+    /// it (`Stop`), or open a shell in it (`Shell`), run by the daemon.
+    SandboxRun {
+        run: crate::features::stages::gerdr_sandbox::SandboxAct,
+    },
     /// Ship's git work, run by the daemon.
     ShipRun {
         run: Box<crate::features::shipping::run::ShipRun>,
@@ -1269,7 +1274,6 @@ impl Daemon {
     /// What the flow daemon of another machine asks of feature `slug` of
     /// `project`: done, or why not.
     fn lease(&mut self, project: &str, slug: &str, ask: crate::feature::lease::LeaseAsk) -> Reply {
-        use crate::feature::lease::LeaseAsk;
         if !self.state.held.contains_key(project)
             && let Err(why) = self.state.load(project)
         {
@@ -1278,13 +1282,6 @@ impl Daemon {
         self.sync();
         let facts = self.facts(project).unwrap_or_default();
         self.engine.set_facts(project, facts);
-        let starts = matches!(&ask, LeaseAsk::Sandbox(a) if a.what.starts_again());
-        if starts && self.state.any_desktop().is_none() {
-            let here = crate::machines::lease::this_machines_name();
-            return Reply::Leased {
-                refused: Some(format!("open gerdr on {here} to start it again there")),
-            };
-        }
         let refused = self.engine.answer_lease(project, slug, ask);
         self.said_anywhere();
         self.mirror();
@@ -1424,7 +1421,6 @@ impl Daemon {
                     engine::Effect::Drive { .. }
                     | engine::Effect::ClosePane(_)
                     | engine::Effect::Say { .. }
-                    | engine::Effect::SandboxEnds { .. }
                     | engine::Effect::RemoveAfterShip { .. }
                     | engine::Effect::FeatureRemoved { .. },
                 ) => {

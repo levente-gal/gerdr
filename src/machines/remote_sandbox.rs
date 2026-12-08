@@ -886,19 +886,6 @@ impl crate::machines::Machines {
 }
 
 impl Gerdr {
-    pub(crate) fn sandbox_host(&self, run: &SandboxRun) -> Result<Host, String> {
-        self.engine.machines.sandbox_host(run)
-    }
-
-    pub(crate) fn sandbox_dir_of(
-        &self,
-        project: &str,
-        slug: &str,
-        run: &SandboxRun,
-    ) -> Option<std::path::PathBuf> {
-        self.engine.machines.sandbox_dir_of(project, slug, run)
-    }
-
     pub(crate) fn left_stack_place(
         &self,
         left: &gerdr_sandbox::LeftStack,
@@ -910,10 +897,6 @@ impl Gerdr {
         self.engine.machines.report_left_there();
     }
 
-    pub(crate) fn note_sandbox_there(&mut self, project: &str, slug: &str, run: &SandboxRun) {
-        self.engine.machines.note_sandbox_there(project, slug, run);
-    }
-
     pub(crate) fn sandbox_seen(&self, feature: &Feature) -> Option<SandboxSeen> {
         self.engine.machines.sandbox_seen(feature)
     }
@@ -922,58 +905,6 @@ impl Gerdr {
     fn seen_sandbox(feature: &Feature) -> Option<(&str, &SandboxRun)> {
         let run = feature.sandbox.as_ref().filter(|r| r.alive())?;
         Some((run.machine.as_deref()?, run))
-    }
-
-    /// What a thread needs to start `feature`'s sandbox on machine `id`, if that
-    /// is up.
-    pub(crate) fn sandbox_there_job(
-        &self,
-        feature: &Feature,
-        id: &str,
-        env: &BTreeMap<String, String>,
-        taken: Vec<u16>,
-        outside: Vec<u16>,
-    ) -> Option<ThereJob> {
-        let remote = self.engine.machine_remote(id, feature)?;
-        let on = |lines: Vec<SandboxLine>| -> Vec<SandboxLine> {
-            lines.into_iter().filter(|line| line.on).collect()
-        };
-        let prepares = self
-            .engine
-            .projects
-            .workflows(feature, |w| w.prepare.clone());
-        let runs = self.engine.projects.workflows(feature, |w| w.run.clone());
-        Some(ThereJob {
-            remote,
-            prepares: on(gerdr_sandbox::lines_of(feature, &prepares, true)),
-            runs: on(gerdr_sandbox::lines_of(feature, &runs, false)),
-            feature: feature.clone(),
-            env: env.iter().map(|(k, v)| (k.clone(), v.clone())).collect(),
-            taken,
-            outside,
-        })
-    }
-
-    /// Whether `feature`'s sandbox has to wait for a setup on machine `id`, as
-    /// each machine has its own worktrees: it starts by itself after that.
-    pub(crate) fn set_up_there_first(&mut self, feature: &Feature, id: &str) -> bool {
-        let (project, slug) = (feature.project.as_str(), feature.slug.as_str());
-        let machine = id.to_owned();
-        let waits = self.flow_act(project, slug, crate::flow::Act::SandboxSetUpOn { machine });
-        if waits {
-            self.show_warning(format!(
-                "Setting up \u{201c}{}\u{201d} on {}; its sandbox starts once that is done",
-                feature.title,
-                self.engine.machines.machine_name(id)
-            ));
-        }
-        waits
-    }
-
-    /// Feature `slug`, written on another machine: have the flow daemon do
-    /// `what` to its sandbox from here.
-    pub(crate) fn stop_from_afar(&mut self, project: &str, slug: &str, what: StopFor) {
-        self.flow_act::<()>(project, slug, crate::flow::Act::SandboxAfar { what });
     }
 
     /// What it takes to take down the sandbox `run` of `feature`, which is removed.
@@ -1038,29 +969,6 @@ impl Gerdr {
         self.show_success(format!(
             "The sandbox of \u{201c}{title}\u{201d} is gone from {name}"
         ));
-    }
-
-    /// Do what another machine asked of feature `slug`'s sandbox, as if pressed.
-    /// While it starts, it stops when that's the point.
-    pub(crate) fn answer_sandbox_ask(
-        &mut self,
-        project: &str,
-        slug: &str,
-        ask: &lease::SandboxAsk,
-    ) {
-        let key = (project.to_owned(), slug.to_owned());
-        if let Some(stop) = self.engine.jobs.build.sandbox_stops.get(&key) {
-            if matches!(ask.what, StopFor::Stop | StopFor::Remove) {
-                stop.store(true, Ordering::Relaxed);
-            }
-            return;
-        }
-        let change = SandboxChange::AskedFrom {
-            what: ask.what,
-            name: ask.name.clone(),
-        };
-        self.sandbox_change::<()>(project, slug, change);
-        self.finish_stop(project, slug, ask.what);
     }
 
     /// Ask each machine how the sandboxes on it stand, those not asked of through
@@ -1229,59 +1137,6 @@ impl Gerdr {
         self.open_feature_page(project, slug, url);
     }
 
-    /// Open a shell inside `feature`'s sandbox, which runs on machine `id`,
-    /// in a tab of that machine's own, then show it here: `RUN_SCRIPT` there
-    /// with nothing to run.
-    pub(crate) fn open_sandbox_shell_there(&mut self, feature: &Feature, id: &str) {
-        let Some(remote) = self.engine.machine_remote(id, feature) else {
-            let name = self.machine_name(id);
-            return self.show_warning(format!(
-                "{name} can't be reached: connect it to open a shell in its sandbox"
-            ));
-        };
-        let (project, slug) = (feature.project.clone(), feature.slug.clone());
-        let cwd = remote.paths.there(&feature.dir);
-        self.engine.feature_work(None, move |_| {
-            let stop = AtomicBool::new(false);
-            let script = format!("{}/{}", remote.data, sandbox_run::RUN_SCRIPT);
-            let mut herdr = Herdr::on_socket(remote.socket.clone());
-            let result = open_there(&mut herdr, &project, &cwd, &stop)
-                .map_err(|t| format!("{}: {}", remote.name, t.text()))
-                .and_then(|(pane, _, info)| {
-                    let line = format!("{}exec {}", remote::ACTIVATE, shell_quote(&script));
-                    let line = prepare::line_there(&info, &cwd, &line);
-                    (herdr.send_shell_line(&pane, &line))
-                        .map_err(|err| format!("{}: {err}", remote.name))
-                        .map(|()| qualified(&remote.id, &pane))
-                });
-            Done::SandboxShellThere {
-                project,
-                slug,
-                result,
-            }
-        });
-    }
-
-    /// A shell inside the sandbox of feature `slug` opened on another machine
-    /// as `result`'s pane: it closes with the sandbox, and shows here.
-    pub(crate) fn sandbox_shell_there(
-        &mut self,
-        project: &str,
-        slug: &str,
-        result: Result<String, String>,
-    ) {
-        let pane = match result {
-            Ok(pane) => pane,
-            Err(why) => {
-                tracing::warn!("a shell in the sandbox there: {why}");
-                return self.show_error(format!("Couldn't open a shell in the sandbox: {why}"));
-            }
-        };
-        let change = SandboxChange::Shell { pane: pane.clone() };
-        self.sandbox_change::<()>(project, slug, change);
-        self.show_machine_pane(&pane);
-    }
-
     /// Show the terminals of feature `slug`'s sandbox, which runs on another
     /// machine, each in a tab here. Closing those only ends the view.
     pub(crate) fn show_sandbox_terminals(&mut self, project: &str, slug: &str) {
@@ -1419,8 +1274,7 @@ impl crate::flow::engine::Engine {
     }
 
     /// Another machine's flow daemon asks to do `ask` to feature `slug`'s
-    /// sandbox: stopped or removed here and now; started again only by a
-    /// desktop (`Effect::SandboxAsked`), which the caller sees to.
+    /// sandbox: stopped or removed here and now.
     pub(crate) fn answer_sandbox(
         &mut self,
         project: &str,
@@ -1572,6 +1426,129 @@ impl crate::flow::engine::Engine {
                 )
             }),
         }
+    }
+}
+
+impl crate::flow::engine::Engine {
+    /// What a thread needs to start `feature`'s sandbox on machine `id`, if that
+    /// is up.
+    pub(crate) fn sandbox_there_job(
+        &self,
+        feature: &Feature,
+        id: &str,
+        env: &BTreeMap<String, String>,
+        taken: Vec<u16>,
+        outside: Vec<u16>,
+    ) -> Option<ThereJob> {
+        let remote = self.machine_remote(id, feature)?;
+        let on = |lines: Vec<SandboxLine>| -> Vec<SandboxLine> {
+            lines.into_iter().filter(|line| line.on).collect()
+        };
+        let prepares = self.projects.workflows(feature, |w| w.prepare.clone());
+        let runs = self.projects.workflows(feature, |w| w.run.clone());
+        Some(ThereJob {
+            remote,
+            prepares: on(gerdr_sandbox::lines_of(feature, &prepares, true)),
+            runs: on(gerdr_sandbox::lines_of(feature, &runs, false)),
+            feature: feature.clone(),
+            env: env.iter().map(|(k, v)| (k.clone(), v.clone())).collect(),
+            taken,
+            outside,
+        })
+    }
+
+    /// Whether `feature`'s sandbox has to wait for a setup on machine `id`, as
+    /// each machine has its own worktrees: it starts by itself after that.
+    pub(crate) fn set_up_there_first(&mut self, feature: &Feature, id: &str) -> bool {
+        let (project, slug) = (feature.project.as_str(), feature.slug.as_str());
+        let waits = self.sandbox_set_up_on(project, slug, id);
+        if waits {
+            self.show_warning(format!(
+                "Setting up \u{201c}{}\u{201d} on {}; its sandbox starts once that is done",
+                feature.title,
+                self.machines.machine_name(id)
+            ));
+        }
+        waits
+    }
+
+    /// Open a shell inside `feature`'s sandbox, which runs on machine `id`,
+    /// in a tab of that machine's own, then show it here: `RUN_SCRIPT` there
+    /// with nothing to run.
+    pub(crate) fn open_sandbox_shell_there(&mut self, feature: &Feature, id: &str) {
+        let Some(remote) = self.machine_remote(id, feature) else {
+            let name = self.machines.machine_name(id);
+            return self.show_warning(format!(
+                "{name} can't be reached: connect it to open a shell in its sandbox"
+            ));
+        };
+        let (project, slug) = (feature.project.clone(), feature.slug.clone());
+        let cwd = remote.paths.there(&feature.dir);
+        self.feature_work(None, move |_| {
+            let stop = AtomicBool::new(false);
+            let script = format!("{}/{}", remote.data, sandbox_run::RUN_SCRIPT);
+            let mut herdr = Herdr::on_socket(remote.socket.clone());
+            let result = open_there(&mut herdr, &project, &cwd, &stop)
+                .map_err(|t| format!("{}: {}", remote.name, t.text()))
+                .and_then(|(pane, _, info)| {
+                    let line = format!("{}exec {}", remote::ACTIVATE, shell_quote(&script));
+                    let line = prepare::line_there(&info, &cwd, &line);
+                    (herdr.send_shell_line(&pane, &line))
+                        .map_err(|err| format!("{}: {err}", remote.name))
+                        .map(|()| qualified(&remote.id, &pane))
+                });
+            Done::SandboxShellThere {
+                project,
+                slug,
+                result,
+            }
+        });
+    }
+
+    /// A shell inside the sandbox of feature `slug` opened on another machine
+    /// as `result`'s pane: it closes with the sandbox, and shows here.
+    pub(crate) fn sandbox_shell_there(
+        &mut self,
+        project: &str,
+        slug: &str,
+        result: Result<String, String>,
+    ) {
+        let pane = match result {
+            Ok(pane) => pane,
+            Err(why) => {
+                tracing::warn!("a shell in the sandbox there: {why}");
+                return self.show_error(format!("Couldn't open a shell in the sandbox: {why}"));
+            }
+        };
+        let change = SandboxChange::Shell { pane: pane.clone() };
+        self.change_sandbox(project, slug, change);
+        self.out
+            .push(crate::flow::engine::Effect::ShowMachinePane(pane));
+    }
+}
+
+impl crate::flow::engine::Engine {
+    /// Do what another machine asked of feature `slug`'s sandbox, as if pressed.
+    /// While it starts, it stops when that's the point.
+    pub(crate) fn answer_sandbox_ask(
+        &mut self,
+        project: &str,
+        slug: &str,
+        ask: &lease::SandboxAsk,
+    ) {
+        let key = (project.to_owned(), slug.to_owned());
+        if let Some(stop) = self.jobs.build.sandbox_stops.get(&key) {
+            if matches!(ask.what, StopFor::Stop | StopFor::Remove) {
+                stop.store(true, Ordering::Relaxed);
+            }
+            return;
+        }
+        let change = SandboxChange::AskedFrom {
+            what: ask.what,
+            name: ask.name.clone(),
+        };
+        self.change_sandbox(project, slug, change);
+        self.finish_stop(project, slug, ask.what);
     }
 }
 

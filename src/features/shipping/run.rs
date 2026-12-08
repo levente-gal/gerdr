@@ -322,10 +322,8 @@ impl crate::flow::engine::Engine {
             return;
         };
         if feature.sandbox.is_some() {
-            self.out.push(Effect::SandboxEnds {
-                project: project.to_owned(),
-                slug: slug.to_owned(),
-            });
+            let what = crate::features::stages::gerdr_sandbox::StopFor::Remove;
+            self.finish_stop(project, slug, what);
         }
         crate::panes::launch::remove_sandbox_profiles(project, slug);
         self.halt_checks(project, slug, None);
@@ -558,6 +556,12 @@ impl crate::flow::engine::Engine {
         }
         if abandon {
             crate::panes::launch::remove_sandbox_profiles(project, slug);
+        }
+        // What its sandbox said goes with it.
+        let said = format!("The sandbox of \u{201c}{title}\u{201d} ");
+        let source = crate::features::stages::gerdr_sandbox::RUN_PROBLEMS;
+        if let Some(texts) = self.view.features.problems.get_mut(source) {
+            texts.retain(|t| !t.starts_with(&said));
         }
         self.change_ship(project, slug, ShipChange::Removed { abandon });
         if abandon || !heads.is_empty() {
