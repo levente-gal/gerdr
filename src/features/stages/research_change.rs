@@ -26,18 +26,6 @@ pub enum ResearchChange {
     Rerun { id: u32 },
 }
 
-impl crate::Gerdr {
-    /// Have the flow daemon make `change` to feature `slug`: its answer.
-    pub(crate) fn research_change<T: serde::de::DeserializeOwned + Default>(
-        &mut self,
-        project: &str,
-        slug: &str,
-        change: ResearchChange,
-    ) -> T {
-        self.flow_act(project, slug, crate::flow::Act::Research { change })
-    }
-}
-
 impl crate::flow::engine::Engine {
     /// Make research's `change` to feature `slug`, and save it if it
     /// changed: its answer.

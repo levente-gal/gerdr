@@ -1377,6 +1377,7 @@ impl Engine {
             Act::Manual { change } => return self.change_manual(p, s, change),
             Act::Ship { change } => return self.change_ship(p, s, *change),
             Act::ShipRun { run } => self.ship_run(p, s, *run),
+            Act::TabClosed { pane } => self.held_tab_closed(&pane),
             Act::SandboxRun { run } => {
                 use crate::features::stages::gerdr_sandbox::SandboxAct;
                 match run {
@@ -1386,6 +1387,9 @@ impl Engine {
                 }
             }
             Act::Sandbox { change } => return self.change_sandbox(p, s, *change),
+            Act::Research {
+                change: crate::features::stages::research_change::ResearchChange::Rerun { id },
+            } => return json!(self.rerun_research(p, s, id)),
             Act::Research { change } => return self.change_research(p, s, change),
             Act::Record { change } => return self.change_record(p, s, change),
             Act::Pr { change } => return self.change_pr(p, s, *change),
@@ -2192,7 +2196,10 @@ mod tests {
             change(&mut engine, ResearchChange::Rerun { id: 1 }),
             Value::Null
         );
-        assert!(engine.feature("p", "a").unwrap().research[0].waits());
+        // Run again, the daemon starts it at once: here no agent can, and
+        // its card says why.
+        let run = &engine.feature("p", "a").unwrap().research[0];
+        assert!(run.done.is_none() && run.stopped.is_some(), "{run:?}");
         let _ = std::fs::remove_dir_all(&root);
     }
 

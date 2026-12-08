@@ -1905,12 +1905,11 @@ impl Gerdr {
     pub fn stage_agents_tick(&mut self) {
         self.engine.facts = self.pane_facts();
         self.select_tick();
-        let Some(project) = self.project.clone() else {
+        if self.project.is_none() {
             return;
-        };
+        }
         self.agent_lines_tick();
         self.machine_work_tick();
-        self.research_tick(&project);
         // The daemon runs the flow, with what this desktop knows of the panes.
         self.flow_facts();
     }
@@ -3817,6 +3816,7 @@ impl crate::flow::engine::Engine {
         self.conflicts_agents_tick(&project);
         self.own_agents_tick(&project);
         self.retro_agents_tick(&project);
+        self.research_tick(&project);
         self.idle_runs_tick(&project);
         let Some(all) = self.view.features.all.get(&project) else {
             return;

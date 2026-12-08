@@ -4031,8 +4031,14 @@ impl Gerdr {
                     .is_ok(),
                 _ => false,
             };
-            if closed && let Some(pane) = &pane {
-                self.engine.held_tab_closed(&pane.pane_id);
+            if closed
+                && let Some(pane) = &pane
+                && let Some(project) = self.project.clone()
+            {
+                let act = flow::Act::TabClosed {
+                    pane: pane.pane_id.clone(),
+                };
+                self.flow_act::<()>(&project, "", act);
             }
             if let Some(window) = window {
                 if !closed && let Some(toplevel) = window.toplevel() {

@@ -383,6 +383,11 @@ pub enum Act {
     SandboxRun {
         run: crate::features::stages::gerdr_sandbox::SandboxAct,
     },
+    /// A desktop closed the tab of `pane`, and herdr said so: a run held
+    /// for its prompt there forgets it at once. Sent with no slug.
+    TabClosed {
+        pane: String,
+    },
     /// Ship's git work, run by the daemon.
     ShipRun {
         run: Box<crate::features::shipping::run::ShipRun>,
@@ -1302,7 +1307,7 @@ impl Daemon {
         // One written on another machine isn't held here: it is viewed.
         let viewed = matches!(
             act,
-            Act::Take { .. } | Act::StopTake | Act::SandboxAfar { .. }
+            Act::Take { .. } | Act::StopTake | Act::SandboxAfar { .. } | Act::TabClosed { .. }
         );
         if !viewed
             && let Err(reply) = engine::Engine::commanded(&mut self.state, project, slug, new)

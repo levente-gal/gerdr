@@ -97,12 +97,22 @@ pub(crate) fn unanswered(feature: &Feature) -> Option<String> {
 
 use super::research_change::ResearchChange;
 
-impl Gerdr {
+impl crate::flow::engine::Engine {
+    /// Research's `change` to feature `slug`: its answer, as `T`.
+    fn research_changed<T: serde::de::DeserializeOwned + Default>(
+        &mut self,
+        project: &str,
+        slug: &str,
+        change: ResearchChange,
+    ) -> T {
+        serde_json::from_value(self.change_research(project, slug, change)).unwrap_or_default()
+    }
+
     /// Look at the research of every open feature of `project` at Discover,
     /// written here: start what was newly asked, as room allows, and take
     /// in what was answered or stopped.
     pub(crate) fn research_tick(&mut self, project: &str) {
-        let Some(all) = self.engine.view.features.all.get(project) else {
+        let Some(all) = self.view.features.all.get(project) else {
             return;
         };
         let slugs: Vec<String> = (all.iter())
@@ -134,7 +144,7 @@ impl Gerdr {
             return;
         };
         // Read once per change, so one that can't be read is said once.
-        if self.engine.jobs.research_read.insert(key, now) == Some(now) {
+        if self.jobs.research_read.insert(key, now) == Some(now) {
             return;
         }
         let text = match std::fs::read_to_string(&path) {
@@ -145,7 +155,7 @@ impl Gerdr {
             }
         };
         let asks = artifacts::research_asks(&text);
-        self.research_change::<bool>(project, slug, ResearchChange::Asked { asks });
+        self.research_changed::<bool>(project, slug, ResearchChange::Asked { asks });
     }
 
     /// Take in what feature `slug`'s running research agents came to.
@@ -172,24 +182,18 @@ impl Gerdr {
             if self.pane_out_of_reach(&pane) || self.pane_paused(&pane) {
                 continue;
             }
-            let (status, alive) = self
-                .engine
-                .agent_key_state(project, &agents::AgentKey::Herdr(pane.clone()));
+            let (status, alive) =
+                self.agent_key_state(project, &agents::AgentKey::Herdr(pane.clone()));
             let path = artifacts::research_path(&data, id);
             let answered = stamp(&path).is_some_and(|(at, _)| at >= started)
                 && std::fs::read_to_string(&path)
                     .is_ok_and(|text| artifacts::check_research(&text).is_ok());
             let came = seen(answered, alive, status);
             if came == Seen::Going {
-                self.engine.jobs.research_seen.remove(&pane);
+                self.jobs.research_seen.remove(&pane);
                 continue;
             }
-            let since = *self
-                .engine
-                .jobs
-                .research_seen
-                .entry(pane.clone())
-                .or_insert(now);
+            let since = *self.jobs.research_seen.entry(pane.clone()).or_insert(now);
             let settle = match came {
                 Seen::Gone => crate::feature::watch::STABLE,
                 _ => SETTLE,
@@ -197,7 +201,7 @@ impl Gerdr {
             if now.duration_since(since) < settle {
                 continue;
             }
-            self.engine.jobs.research_seen.remove(&pane);
+            self.jobs.research_seen.remove(&pane);
             match came {
                 Seen::Answered => self.research_answered(project, slug, id, alive.then_some(pane)),
                 _ => self.research_stopped(project, slug, id, "its tab closed".into()),
@@ -212,7 +216,7 @@ impl Gerdr {
             self.close_herdr_pane(pane);
         }
         // Taken in already, by another desktop.
-        if !self.research_change::<bool>(project, slug, ResearchChange::Answered { id }) {
+        if !self.research_changed::<bool>(project, slug, ResearchChange::Answered { id }) {
             return;
         }
         let path = artifacts::research_path(&store::dir(None, project, slug), id);
@@ -222,8 +226,7 @@ impl Gerdr {
         );
         // Not there, it is told by its prompt when it starts again (`vars`).
         if let Err(why) =
-            self.engine
-                .tell_stage_agent(project, slug, Stage::Discover, SendKind::Research, &line)
+            self.tell_stage_agent(project, slug, Stage::Discover, SendKind::Research, &line)
         {
             tracing::info!("not telling Discover's agent of R{id}: {why}");
         }
@@ -231,7 +234,7 @@ impl Gerdr {
 
     /// Research `id` of feature `slug` stopped without an answer: `why`.
     fn research_stopped(&mut self, project: &str, slug: &str, id: u32, why: String) {
-        self.research_change::<()>(project, slug, ResearchChange::Stopped { id, why });
+        self.research_changed::<()>(project, slug, ResearchChange::Stopped { id, why });
     }
 
     /// Start the agent of research `id` of feature `slug`, in a new tab of
@@ -244,7 +247,7 @@ impl Gerdr {
         let Some(run) = feature.research.iter().find(|r| r.id == id) else {
             return;
         };
-        let (agent, base) = match self.engine.discover_agent(&feature) {
+        let (agent, base) = match self.discover_agent(&feature) {
             Ok(pick) => pick,
             Err(why) => return self.research_stopped(project, slug, id, why),
         };
@@ -261,23 +264,23 @@ impl Gerdr {
                 return self.research_stopped(project, slug, id, why);
             }
         };
-        let opened = self.open_feature_tab_behind(project, slug, &feature.dir, command);
-        let Some(pane) = opened else {
-            let why = format!("Couldn't open a tab for {agent}");
-            self.show_error(why.clone());
-            return self.research_stopped(project, slug, id, why);
-        };
-        if let Some((w, t)) = self.herdr_pane_place(&pane) {
-            self.rename_tab(w, t, tab_label(&agent, id));
-        }
         let label = tab_label(&agent, id);
+        let pane = match self.open_feature_tab(&feature, &label, &feature.dir, &command) {
+            Ok(pane) => pane,
+            Err(err) => {
+                tracing::warn!("opening {label} of {project}/{slug}: {err}");
+                let why = format!("Couldn't open a tab for {agent}");
+                self.show_error(why.clone());
+                return self.research_stopped(project, slug, id, why);
+            }
+        };
         let started = ResearchChange::Started {
             id,
             agent,
             pane: pane.clone(),
         };
         // Started meanwhile from another desktop: this tab is one too many.
-        if !self.research_change::<bool>(project, slug, started) {
+        if !self.research_changed::<bool>(project, slug, started) {
             tracing::info!("closing {label} of {project}/{slug}: it runs already");
             self.close_herdr_pane(&pane);
         }
@@ -294,9 +297,9 @@ impl Gerdr {
         base: &str,
     ) -> Result<String, String> {
         let data = store::dir(None, project, slug);
-        let names = self.engine.projects.names(feature);
+        let names = self.projects.names(feature);
         let mut values = vars(feature, &names, &data, Stage::Discover);
-        self.engine.sandbox_var(feature, &mut values);
+        self.sandbox_var(feature, &mut values);
         values.insert("research.id".into(), ask.id.to_string());
         values.insert("research.question".into(), ask.question.clone());
         values.insert("research.why".into(), ask.why.clone().unwrap_or_default());
@@ -306,7 +309,6 @@ impl Gerdr {
             .map_err(|err| format!("Couldn't write the research prompt: {err}"))?;
         let prompt = write_prompt(&data, &format!("research-R{}.md", ask.id), &text)?;
         let start = self
-            .engine
             .start_line(feature, project, slug, Stage::Discover, &prompt)
             .map_err(|err| format!("Couldn't write the research prompt: {err}"))?;
         let line = allowed_into(base, &feature.agent_dirs_for(base, &data));
@@ -314,17 +316,31 @@ impl Gerdr {
     }
 
     /// Run research `id` of feature `slug` again, from its card: a fresh
-    /// agent once there is room.
-    pub(crate) fn rerun_research(&mut self, project: &str, slug: &str, id: u32) {
+    /// agent once there is room. Why not, if refused.
+    pub(crate) fn rerun_research(&mut self, project: &str, slug: &str, id: u32) -> Option<String> {
         let refused: Option<String> =
-            self.research_change(project, slug, ResearchChange::Rerun { id });
-        if let Some(why) = refused {
-            return self.show_warning(why);
+            self.research_changed(project, slug, ResearchChange::Rerun { id });
+        if refused.is_some() {
+            return refused;
         }
         if let Some(f) = self.feature(project, slug)
             && may_start(f).contains(&id)
         {
             self.start_research(project, slug, id);
+        }
+        None
+    }
+}
+
+impl Gerdr {
+    /// Run research `id` of feature `slug` again, from its card: a fresh
+    /// agent once there is room, started by the flow daemon.
+    pub(crate) fn rerun_research(&mut self, project: &str, slug: &str, id: u32) {
+        let change = ResearchChange::Rerun { id };
+        let act = crate::flow::Act::Research { change };
+        let refused: Option<String> = self.flow_act(project, slug, act);
+        if let Some(why) = refused {
+            self.show_warning(why);
         }
     }
 }
