@@ -69,16 +69,6 @@ impl Gerdr {
             },
         );
     }
-
-    /// The code graph build of feature `slug` running now, to stop.
-    pub(crate) fn running_feature_graphs(
-        &self,
-        project: &str,
-        slug: &str,
-    ) -> Option<Arc<graph::Run>> {
-        let key = (project.to_owned(), slug.to_owned());
-        self.engine.jobs.graphs.get(&key).cloned()
-    }
 }
 
 impl crate::flow::engine::Engine {

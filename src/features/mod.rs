@@ -1847,7 +1847,7 @@ pub struct FeatureRemoval {
 }
 
 /// How `Gerdr::remove_repos` takes repositories out of a feature.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct RepoRemoval {
     /// Remove their worktrees and branches with what they lose.
     pub force: bool,

@@ -61,7 +61,9 @@ impl Gerdr {
         };
         self.ask(question(repo, step), body, "Undo", then);
     }
+}
 
+impl crate::flow::engine::Engine {
     /// Undo `step` of repository `repo` of feature `slug` off the thread,
     /// once asked.
     pub(crate) fn undo_ship(&mut self, project: &str, slug: &str, repo: &str, step: ShipStep) {
@@ -80,7 +82,7 @@ impl Gerdr {
             what: format!("Undoing what shipped \u{201c}{}\u{201d}", feature.title),
         };
         let (project, slug) = (project.to_owned(), slug.to_owned());
-        self.engine.feature_work(Some(busy), move |_| {
+        self.feature_work(Some(busy), move |_| {
             let (undone, failed) = ship::run_undo(&feature, &undos, "gh");
             Done::ShipUndone {
                 project,
@@ -107,7 +109,7 @@ impl Gerdr {
             undone,
             failed: failed.clone(),
         };
-        let said: Vec<String> = self.ship_change(project, slug, change);
+        let said: Vec<String> = self.shipped_change(project, slug, change);
         self.probe_feature(project, slug);
         match failed {
             Some(why) => {

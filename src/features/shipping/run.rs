@@ -24,12 +24,50 @@ pub enum ShipRun {
     /// It was finished another way (a pull request's review, its pull
     /// request ended): what follows shipping runs, and `text` says so.
     Finished { text: String },
+    /// Take the bases of `repos` into its branch, `way`, once asked.
+    UpdateBase {
+        repos: Vec<String>,
+        way: feature::UpdateWay,
+    },
+    /// Move `repo`'s base on to origin's, only fast-forward.
+    PullBase { repo: String },
+    /// Undo `step` of `repo`, once asked.
+    Undo {
+        repo: String,
+        step: feature::ShipStep,
+    },
+    /// Take on the conflicts with the base, of `only` or every repository:
+    /// `planning`, an agent plans their resolution first.
+    ResolveConflicts {
+        planning: bool,
+        only: Option<String>,
+    },
+    /// Stop taking the conflicts on, once asked: the merge is aborted.
+    StopResolving,
+    /// Bring its worktrees back as they were when they went.
+    Restore,
+    /// Take repositories `keys` out of it, as `how` says.
+    RemoveRepos {
+        keys: Vec<String>,
+        how: crate::features::RepoRemoval,
+    },
     /// Take its worktrees away as `how` says, its workspace closed already
     /// with `tabs` (kept to bring it back).
     Remove {
         how: FeatureRemoval,
         tabs: Vec<Value>,
     },
+}
+
+impl crate::Gerdr {
+    /// Have the flow daemon run `run` for feature `slug`.
+    pub(crate) fn ship_run(&mut self, project: &str, slug: &str, run: ShipRun) {
+        self.flow_act::<()>(
+            project,
+            slug,
+            crate::flow::Act::ShipRun { run: Box::new(run) },
+        );
+    }
 }
 
 impl crate::flow::engine::Engine {
@@ -39,6 +77,15 @@ impl crate::flow::engine::Engine {
             ShipRun::Ship { asked, message } => self.ship_now(project, slug, asked, message),
             ShipRun::Finish { unshipped } => self.finish_ship(project, slug, unshipped),
             ShipRun::Remove { how, tabs } => self.remove_feature_now(project, slug, how, tabs),
+            ShipRun::UpdateBase { repos, way } => self.update_base(project, slug, repos, way),
+            ShipRun::PullBase { repo } => self.pull_base(project, slug, &repo),
+            ShipRun::Undo { repo, step } => self.undo_ship(project, slug, &repo, step),
+            ShipRun::ResolveConflicts { planning, only } => {
+                self.resolve_conflicts(project, slug, planning, only.as_deref())
+            }
+            ShipRun::StopResolving => self.stop_resolving(project, slug),
+            ShipRun::Restore => self.restore_worktrees(project, slug),
+            ShipRun::RemoveRepos { keys, how } => self.remove_repos_now(project, slug, keys, how),
             ShipRun::Finished { text } => {
                 self.after_ship(project, slug);
                 self.show_shipped(project, slug, text);
@@ -48,7 +95,7 @@ impl crate::flow::engine::Engine {
     }
 
     /// The answer of Ship's record `change`, as `T`.
-    fn shipped_change<T: serde::de::DeserializeOwned + Default>(
+    pub(crate) fn shipped_change<T: serde::de::DeserializeOwned + Default>(
         &mut self,
         project: &str,
         slug: &str,
@@ -168,7 +215,7 @@ impl crate::flow::engine::Engine {
         self.probe_feature(project, slug);
     }
 
-    fn cursor_to_current(&mut self, project: &str, slug: &str) {
+    pub(crate) fn cursor_to_current(&mut self, project: &str, slug: &str) {
         self.out.push(Effect::CursorToCurrent {
             project: project.to_owned(),
             slug: slug.to_owned(),

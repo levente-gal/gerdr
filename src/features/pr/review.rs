@@ -195,7 +195,7 @@ impl Gerdr {
 
     /// Review `slug` was titled `title` from `old`: its workspace follows,
     /// unless the user named it.
-    fn review_retitled(&mut self, slug: &str, old: &str, title: &str) {
+    pub(crate) fn review_retitled(&mut self, slug: &str, old: &str, title: &str) {
         if old.is_empty() || old == title {
             return;
         }
@@ -205,20 +205,6 @@ impl Gerdr {
             .collect();
         for w in named {
             self.rename_workspace(w, title.to_owned());
-        }
-    }
-
-    /// Retitle review `slug` after its pull requests changed, when its
-    /// title was the one they gave it (`auto`, from before): it went stale.
-    pub(crate) fn follow_auto_title(&mut self, project: &str, slug: &str, auto: Option<String>) {
-        let Some(f) = self.feature(project, slug) else {
-            return;
-        };
-        let new = f.auto_title();
-        if auto.is_some_and(|a| a == f.title)
-            && let Some(new) = new.filter(|n| *n != f.title)
-        {
-            self.set_review_title(project, slug, &new);
         }
     }
 

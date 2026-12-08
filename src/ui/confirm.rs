@@ -14,6 +14,7 @@
 //! cancels. A dialog may have a plain button between the two, doing the
 //! other way of it (`ask_or`).
 
+use crate::features::shipping::run::ShipRun;
 use smithay::{
     input::keyboard::Keysym,
     utils::{Logical, Point},
@@ -1008,20 +1009,22 @@ impl Gerdr {
                 slug,
                 repo,
                 step,
-            } => self.undo_ship(&project, &slug, &repo, step),
+            } => self.ship_run(&project, &slug, ShipRun::Undo { repo, step }),
             Then::UpdateBase {
                 project,
                 slug,
                 repos,
                 way,
-            } => self.update_base(&project, &slug, repos, way),
+            } => self.ship_run(&project, &slug, ShipRun::UpdateBase { repos, way }),
             Then::PullBase {
                 project,
                 slug,
                 repo,
-            } => self.pull_base(&project, &slug, &repo),
+            } => self.ship_run(&project, &slug, ShipRun::PullBase { repo }),
             Then::CloseShipped { project, slug } => self.close_shipped_said(&project, &slug),
-            Then::StopResolving { project, slug } => self.stop_resolving(&project, &slug),
+            Then::StopResolving { project, slug } => {
+                self.ship_run(&project, &slug, ShipRun::StopResolving)
+            }
             Then::MakeFixes { project, slug } => self.make_fixes_now(&project, &slug),
             Then::DropFixPlan { project, slug } => {
                 self.flow_act::<()>(&project, &slug, crate::flow::Act::DropFixPlan)

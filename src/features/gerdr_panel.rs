@@ -659,13 +659,22 @@ impl Gerdr {
                 self.ask_update_base(&project, &slug, vec![repo], way)
             }
             PanelOutcome::UpdateAllBases => self.ask_update_all_bases(&project, &slug),
-            PanelOutcome::PullBase(repo) => self.pull_base(&project, &slug, &repo),
+            PanelOutcome::PullBase(repo) => {
+                let run = crate::features::shipping::run::ShipRun::PullBase { repo };
+                self.ship_run(&project, &slug, run)
+            }
             PanelOutcome::CloseShipped => self.ask_close_shipped(&project, &slug),
             PanelOutcome::ResolveConflicts(repo, planning) => {
-                self.resolve_conflicts(&project, &slug, planning, Some(&repo));
+                let only = Some(repo);
+                let run =
+                    crate::features::shipping::run::ShipRun::ResolveConflicts { planning, only };
+                self.ship_run(&project, &slug, run);
             }
             PanelOutcome::ResolveAllConflicts(planning) => {
-                self.resolve_conflicts(&project, &slug, planning, None);
+                let only = None;
+                let run =
+                    crate::features::shipping::run::ShipRun::ResolveConflicts { planning, only };
+                self.ship_run(&project, &slug, run);
             }
             PanelOutcome::ReviewConflictPlan(_) => self.review_conflict_plan(&project, &slug),
             PanelOutcome::StopResolving(_) => self.ask_stop_resolving(&project, &slug),

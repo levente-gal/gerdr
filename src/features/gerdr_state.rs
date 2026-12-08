@@ -433,23 +433,6 @@ impl Gerdr {
                 self.unbusy(&project, &slug, Job::RemoveRepos);
                 self.ask_remove_repos(project, slug, keys, to_context, result);
             }
-            Done::ReposRemoved {
-                project,
-                slug,
-                to_context,
-                results,
-            } => {
-                self.unbusy(&project, &slug, Job::RemoveRepos);
-                self.feature_repos_removed(&project, &slug, to_context, results);
-            }
-            Done::WorktreesRestored {
-                project,
-                slug,
-                result,
-            } => {
-                self.unbusy(&project, &slug, Job::Remove);
-                self.worktrees_restored(&project, &slug, result);
-            }
             Done::Probed {
                 project,
                 slug,
@@ -460,50 +443,6 @@ impl Gerdr {
                 if let Some(tail) = self.desktop.check_tails.get_mut(&pane) {
                     tail.read(&pane, lines);
                 }
-            }
-            Done::ConflictsBegun {
-                project,
-                slug,
-                planning,
-                begun,
-                failed,
-            } => {
-                self.unbusy(&project, &slug, Job::Ship);
-                self.conflicts_begun(&project, &slug, planning, begun, failed);
-            }
-            Done::ResolvingStopped {
-                project,
-                slug,
-                result,
-            } => {
-                self.unbusy(&project, &slug, Job::Ship);
-                self.resolving_stopped(&project, &slug, result);
-            }
-            Done::BaseUpdated {
-                project,
-                slug,
-                results,
-            } => {
-                self.unbusy(&project, &slug, Job::Ship);
-                self.base_updated(&project, &slug, results);
-            }
-            Done::BasePulled {
-                project,
-                slug,
-                repo,
-                result,
-            } => {
-                self.unbusy(&project, &slug, Job::Ship);
-                self.base_pulled(&project, &slug, &repo, result);
-            }
-            Done::ShipUndone {
-                project,
-                slug,
-                undone,
-                failed,
-            } => {
-                self.unbusy(&project, &slug, Job::Ship);
-                self.ship_undone(&project, &slug, undone, failed);
             }
             Done::Waiting {
                 project,
@@ -561,7 +500,14 @@ impl Gerdr {
             | Done::Squashed { .. }
             | Done::MemoryKept { .. }
             | Done::ShippedLosses { .. }
-            | Done::Removed { .. } => tracing::warn!("a flow result came to a desktop"),
+            | Done::Removed { .. }
+            | Done::BaseUpdated { .. }
+            | Done::BasePulled { .. }
+            | Done::ShipUndone { .. }
+            | Done::ConflictsBegun { .. }
+            | Done::ResolvingStopped { .. }
+            | Done::WorktreesRestored { .. }
+            | Done::ReposRemoved { .. } => tracing::warn!("a flow result came to a desktop"),
             Done::AiStats { scope, result } => self.ai_stats_read(scope, result),
             Done::AiWork(report) => self.ai_work_done(report),
         }
@@ -946,6 +892,79 @@ impl crate::flow::engine::Engine {
                 self.unbusy(&project, &slug, Job::Ship);
                 self.out.push(crate::flow::engine::Effect::RefreshGit);
                 self.feature_squashed(&project, &slug, (squash, message), done);
+                Ok(project)
+            }
+            Done::ConflictsBegun {
+                project,
+                slug,
+                planning,
+                begun,
+                failed,
+            } => {
+                self.unbusy(&project, &slug, Job::Ship);
+                self.out.push(crate::flow::engine::Effect::RefreshGit);
+                self.conflicts_begun(&project, &slug, planning, begun, failed);
+                Ok(project)
+            }
+            Done::ResolvingStopped {
+                project,
+                slug,
+                result,
+            } => {
+                self.unbusy(&project, &slug, Job::Ship);
+                self.out.push(crate::flow::engine::Effect::RefreshGit);
+                self.resolving_stopped(&project, &slug, result);
+                Ok(project)
+            }
+            Done::WorktreesRestored {
+                project,
+                slug,
+                result,
+            } => {
+                self.unbusy(&project, &slug, Job::Remove);
+                self.worktrees_restored(&project, &slug, result);
+                Ok(project)
+            }
+            Done::ReposRemoved {
+                project,
+                slug,
+                to_context,
+                results,
+            } => {
+                self.unbusy(&project, &slug, Job::RemoveRepos);
+                self.feature_repos_removed(&project, &slug, to_context, results);
+                Ok(project)
+            }
+            Done::BaseUpdated {
+                project,
+                slug,
+                results,
+            } => {
+                self.unbusy(&project, &slug, Job::Ship);
+                self.out.push(crate::flow::engine::Effect::RefreshGit);
+                self.base_updated(&project, &slug, results);
+                Ok(project)
+            }
+            Done::BasePulled {
+                project,
+                slug,
+                repo,
+                result,
+            } => {
+                self.unbusy(&project, &slug, Job::Ship);
+                self.out.push(crate::flow::engine::Effect::RefreshGit);
+                self.base_pulled(&project, &slug, &repo, result);
+                Ok(project)
+            }
+            Done::ShipUndone {
+                project,
+                slug,
+                undone,
+                failed,
+            } => {
+                self.unbusy(&project, &slug, Job::Ship);
+                self.out.push(crate::flow::engine::Effect::RefreshGit);
+                self.ship_undone(&project, &slug, undone, failed);
                 Ok(project)
             }
             Done::MemoryKept {

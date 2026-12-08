@@ -615,6 +615,19 @@ impl Gerdr {
                     message,
                 } => self.keep_squash_draft(&project, &slug, "", message),
                 super::engine::Effect::RefreshGit => self.refresh_git(),
+                super::engine::Effect::SelectRepo { project, slug, key } => {
+                    let features = &self.engine.view.features;
+                    (self.ui.overlays.feature_tab).select_repo(features, &project, &slug, &key);
+                }
+                super::engine::Effect::ReviewRetitled { slug, old, title } => {
+                    self.review_retitled(&slug, &old, &title)
+                }
+                super::engine::Effect::WorktreesBack {
+                    project,
+                    slug,
+                    dirs,
+                    text,
+                } => self.worktrees_back(&project, &slug, dirs, text),
                 super::engine::Effect::Shipped {
                     project,
                     slug,

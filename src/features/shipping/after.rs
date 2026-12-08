@@ -151,7 +151,7 @@ impl Gerdr {
             AfterStep::Close | AfterStep::CloseTabs => {
                 self.reopen_shipped_workspace(project, slug, step);
             }
-            AfterStep::Remove => self.restore_worktrees(project, slug),
+            AfterStep::Remove => self.ship_run(project, slug, super::run::ShipRun::Restore),
         }
     }
 
@@ -203,9 +203,32 @@ impl Gerdr {
         true
     }
 
+    /// Feature `slug`'s worktrees are back and set up again
+    /// (`Effect::WorktreesBack`): its folders link to its stage files again,
+    /// and its workspace opens with the tabs it had.
+    pub(crate) fn worktrees_back(
+        &mut self,
+        project: &str,
+        slug: &str,
+        dirs: Vec<std::path::PathBuf>,
+        text: String,
+    ) {
+        for dir in &dirs {
+            self.engine.view.features.docs_linked.remove(dir);
+        }
+        let done =
+            (self.feature(project, slug)).and_then(|f| f.after_done(AfterStep::Remove).cloned());
+        if let Some(done) = done {
+            self.reopen_with_tabs(project, slug, &done);
+        }
+        self.show_success(text);
+    }
+}
+
+impl crate::flow::engine::Engine {
     /// Bring feature `slug`'s worktrees back off the thread, as they were
     /// when they went.
-    fn restore_worktrees(&mut self, project: &str, slug: &str) {
+    pub(crate) fn restore_worktrees(&mut self, project: &str, slug: &str) {
         let Some(feature) = self.feature(project, slug).cloned() else {
             return;
         };
@@ -220,12 +243,11 @@ impl Gerdr {
             what: format!("Restoring \u{201c}{}\u{201d}", feature.title),
         };
         let (project, slug) = (project.to_owned(), slug.to_owned());
-        self.engine
-            .feature_work(Some(busy), move |_| Done::WorktreesRestored {
-                result: layout::restore(&feature, &heads),
-                project,
-                slug,
-            });
+        self.feature_work(Some(busy), move |_| Done::WorktreesRestored {
+            result: layout::restore(&feature, &heads),
+            project,
+            slug,
+        });
     }
 
     /// Restoring feature `slug`'s worktrees came to `result`: back, they are
@@ -247,31 +269,29 @@ impl Gerdr {
                 "Couldn't restore the worktrees of \u{201c}{title}\u{201d}: {why}"
             ));
         }
-        let Some(done) = feature.after_done(AfterStep::Remove).cloned() else {
-            return;
-        };
-        let Some((abandoned, dirs)) = self.ship_change::<Option<(bool, Vec<std::path::PathBuf>)>>(
+        let restored = self.shipped_change::<Option<(bool, Vec<std::path::PathBuf>)>>(
             project,
             slug,
             ShipChange::Restored,
-        ) else {
+        );
+        let Some((abandoned, dirs)) = restored else {
             return;
         };
-        // Its folders link to its stage files again once its workspace opens.
-        for dir in &dirs {
-            self.engine.view.features.docs_linked.remove(dir);
-        }
-        let setting_up =
-            self.flow_act::<bool>(project, slug, crate::flow::Act::StartSetup { only: None });
-        self.reopen_with_tabs(project, slug, &done);
+        let setting_up = self.start_setup_of(project, slug, None);
         self.probe_feature(project, slug);
         let what = match abandoned {
             true => format!("\u{201c}{title}\u{201d}"),
             false => format!("the worktrees of \u{201c}{title}\u{201d}"),
         };
-        self.show_success(match setting_up {
+        let text = match setting_up {
             true => format!("Restored {what}; setting it up"),
             false => format!("Restored {what}"),
+        };
+        self.out.push(crate::flow::engine::Effect::WorktreesBack {
+            project: project.to_owned(),
+            slug: slug.to_owned(),
+            dirs,
+            text,
         });
     }
 }

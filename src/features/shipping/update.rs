@@ -86,7 +86,9 @@ impl Gerdr {
             .collect();
         self.ask_update_base(project, slug, repos, UpdateWay::Merge);
     }
+}
 
+impl crate::flow::engine::Engine {
     /// Take the bases of repositories `repos` into feature `slug`'s branch
     /// off the thread, one after another, once asked.
     pub(crate) fn update_base(
@@ -113,14 +115,13 @@ impl Gerdr {
             what: format!("Updating \u{201c}{}\u{201d} from its base", feature.title),
         };
         let (project, slug) = (project.to_owned(), slug.to_owned());
-        self.engine
-            .feature_work(Some(busy), move |_| Done::BaseUpdated {
-                results: (repos.iter())
-                    .map(|repo| ship::update_from_base(&feature, repo, way, feature::now()))
-                    .collect(),
-                project,
-                slug,
-            });
+        self.feature_work(Some(busy), move |_| Done::BaseUpdated {
+            results: (repos.iter())
+                .map(|repo| ship::update_from_base(&feature, repo, way, feature::now()))
+                .collect(),
+            project,
+            slug,
+        });
     }
 
     /// Move repository `repo`'s base on to origin's off the thread, only
@@ -147,13 +148,12 @@ impl Gerdr {
             what: format!("Pulling {} of {repo}", found.base),
         };
         let (project, slug, repo) = (project.to_owned(), slug.to_owned(), repo.to_owned());
-        self.engine
-            .feature_work(Some(busy), move |_| Done::BasePulled {
-                result: ship::pull_base(&found),
-                project,
-                slug,
-                repo,
-            });
+        self.feature_work(Some(busy), move |_| Done::BasePulled {
+            result: ship::pull_base(&found),
+            project,
+            slug,
+            repo,
+        });
     }
 
     /// Repository `repo`'s base of feature `slug` moved on to origin's, or
@@ -211,12 +211,12 @@ impl Gerdr {
                 }
             }
         }
-        self.ship_change::<()>(project, slug, ShipChange::BaseUpdated { results });
+        self.change_ship(project, slug, ShipChange::BaseUpdated { results });
         let (said, failed) = (said.join(", "), failed.join("; "));
         if said.is_empty() {
             return self.show_error(format!("Couldn't update \u{201c}{title}\u{201d}: {failed}"));
         }
-        self.feature_cursor_to_current_of(project, slug);
+        self.cursor_to_current(project, slug);
         self.show_stage_page(project, slug);
         match failed.is_empty() {
             true => self.show_success(format!("\u{201c}{title}\u{201d}: {said}; back to Verify")),
@@ -225,10 +225,8 @@ impl Gerdr {
             )),
         }
         let key = (project.to_owned(), slug.to_owned());
-        if !self.engine.jobs.build.verifying.contains(&key)
-            && !self.engine.view.mirror.verifying.contains(&key)
-        {
-            self.flow_act::<()>(project, slug, crate::flow::Act::Recheck);
+        if !self.jobs.build.verifying.contains(&key) && !self.view.mirror.verifying.contains(&key) {
+            self.recheck(project, slug);
         }
         self.probe_feature(project, slug);
     }

@@ -231,6 +231,27 @@ pub enum Effect {
     },
     /// Ship's git work ended: the repositories' marks are read again.
     RefreshGit,
+    /// The feature tab of feature `slug` picks repository `key`.
+    SelectRepo {
+        project: String,
+        slug: String,
+        key: String,
+    },
+    /// Review `slug` was titled `title` from `old`: its workspace follows,
+    /// unless the user named it.
+    ReviewRetitled {
+        slug: String,
+        old: String,
+        title: String,
+    },
+    /// Feature `slug`'s worktrees are back (`dirs` its folders): its
+    /// workspace opens with the tabs it had, and `text` says so.
+    WorktreesBack {
+        project: String,
+        slug: String,
+        dirs: Vec<std::path::PathBuf>,
+        text: String,
+    },
     /// Say `text`, a success of shipping feature `slug`, with a Reopen
     /// button when it closed its workspace or tabs just now.
     Shipped {
@@ -363,6 +384,7 @@ impl Effect {
                 | Self::StartingRenamed { .. }
                 | Self::StartingMade { .. }
                 | Self::RefreshGit
+                | Self::ReviewRetitled { .. }
         )
     }
 }

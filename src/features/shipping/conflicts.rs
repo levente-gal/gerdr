@@ -100,6 +100,140 @@ fn begin_all(
 }
 
 impl Gerdr {
+    /// Ask before stopping the conflicts feature `slug`'s agent takes on.
+    pub(crate) fn ask_stop_resolving(&mut self, project: &str, slug: &str) {
+        let Some(resolving) = self
+            .feature(project, slug)
+            .and_then(|f| f.shipping.resolving.clone())
+        else {
+            return;
+        };
+        // The question stays one line: past two, a count; the body names them.
+        let names = match resolving.repos.len() {
+            0..=2 => resolving.names(),
+            n => format!("{n} repositories"),
+        };
+        let (question, body) = match (resolving.planning, resolving.repos.len()) {
+            (true, 0..=2) => (
+                format!("Stop planning the conflicts of {names}?"),
+                "The plan, if written, stays. Its agent's tab stays open.".to_owned(),
+            ),
+            (true, _) => (
+                format!("Stop planning the conflicts of {names}?"),
+                format!(
+                    "Of {}. The plan, if written, stays. Its agent's tab stays open.",
+                    resolving.names()
+                ),
+            ),
+            (false, 1) => (
+                format!("Stop the merge in {names}?"),
+                format!(
+                    "The merge of {} is aborted: what was resolved goes, and the branch \
+                     stays as it was. Its agent's tab stays open: close it too.",
+                    resolving.onto()
+                ),
+            ),
+            (false, _) => (
+                format!("Stop the merges in {names}?"),
+                "Merges not committed yet are aborted; committed ones stay. Its agent's tab \
+                 stays open."
+                    .to_owned(),
+            ),
+        };
+        let then = Then::StopResolving {
+            project: project.to_owned(),
+            slug: slug.to_owned(),
+        };
+        self.ask(question, body, "Stop", then);
+    }
+
+    /// Open feature `slug`'s plan of its conflicts' resolution, to review.
+    pub(crate) fn review_conflict_plan(&mut self, project: &str, slug: &str) {
+        let Some(resolving) = self
+            .feature(project, slug)
+            .and_then(|f| f.shipping.resolving.clone())
+        else {
+            return;
+        };
+        let data = store::dir(None, project, slug);
+        if !resolving.plan(&data).exists() {
+            return self.show_warning("The plan isn't written yet".to_owned());
+        }
+        // Reviewed as a stage's file is: Approve resolves as planned.
+        self.open_doc_tab(project, slug, DocFile::ConflictPlan(resolving.n));
+    }
+
+    /// The plan of conflicts `file` shows is approved: they are resolved as
+    /// planned, its review done.
+    pub(crate) fn approve_conflict_plan(&mut self, project: &str, slug: &str, file: DocFile) {
+        let open = (self.feature(project, slug))
+            .and_then(|f| f.shipping.resolving.as_ref())
+            .is_some_and(|r| r.planning && DocFile::ConflictPlan(r.n) == file);
+        if !open {
+            return self.show_warning(CONFLICT_PLAN_PAST.into());
+        }
+        self.doc_done(project, slug, file);
+        let run = super::run::ShipRun::ResolveConflicts {
+            planning: false,
+            only: None,
+        };
+        self.ship_run(project, slug, run);
+    }
+
+    /// Send the plan of conflicts `file` shows back to its agent with
+    /// `comments` (Markdown), kept beside it: it writes the plan again.
+    pub(crate) fn send_back_conflict_plan(
+        &mut self,
+        project: &str,
+        slug: &str,
+        file: DocFile,
+        comments: String,
+    ) {
+        let Some(r) = (self.feature(project, slug))
+            .and_then(|f| f.shipping.resolving.clone())
+            .filter(|r| r.planning && DocFile::ConflictPlan(r.n) == file)
+        else {
+            return self.show_warning(CONFLICT_PLAN_PAST.into());
+        };
+        let data = store::dir(None, project, slug);
+        let sent = data.join(format!("conflicts-{}-comments.md", r.n));
+        if let Err(err) = crate::projects::write_atomic(&sent, comments.as_bytes()) {
+            tracing::warn!("writing {}: {err}", sent.display());
+            return self.show_error(format!("Couldn't keep the comments: {err}"));
+        }
+        let line = format!(
+            "The user sent your plan back: read their comments in {} and write the plan at {} again.",
+            sent.display(),
+            r.plan(&data).display()
+        );
+        // A pane back at its shell would run the line as a command.
+        let step = match (r.pane.as_deref(), self.session.herdr.as_mut()) {
+            (Some(pane), Some(herdr)) => Ok(crate::panes::prepare::step(&herdr.process_info(pane))),
+            (None, _) => Err("its agent's tab is gone".to_owned()),
+            (_, None) => Err("herdr isn't connected".to_owned()),
+        };
+        // Said once typed: typing can still fail.
+        let then = crate::chat::LineFor::Said {
+            log: Some((project.to_owned(), slug.to_owned())),
+            done: format!("Conflicts plan of {} sent back", r.names()),
+            failed: format!("Conflicts plan of {} couldn't be sent back", r.names()),
+            success: Some(format!("Sent the plan back to {}", r.agent)),
+            doc: Some(file),
+        };
+        let told = step.and_then(|step| match (step, r.pane.as_deref()) {
+            (crate::panes::prepare::Step::Busy, Some(pane)) => {
+                self.type_to_agent(pane, &line, then)
+            }
+            _ => Err(crate::features::stages::build::AGENT_QUIT.to_owned()),
+        });
+        if let Err(why) = told {
+            tracing::warn!("sending the conflicts plan of {project}/{slug} back: {why}");
+            self.show_error(format!("Couldn't send the plan back: {why}"));
+        }
+    }
+}
+
+impl crate::flow::engine::Engine {
     /// Take on the conflicts of every repository of feature `slug` with
     /// its base, at once, or of repository `only`: `planning`, an agent
     /// plans their resolution and changes nothing; else gerdr starts the
@@ -129,10 +263,10 @@ impl Gerdr {
                 r.names()
             ));
         }
-        if let Err(why) = self.engine.summary_agent(&feature) {
+        if let Err(why) = self.summary_agent(&feature) {
             return self.show_warning(format!("Couldn't take the conflicts on: {why}"));
         }
-        let bases = self.last_probe(project, slug).map(|p| p.bases.clone());
+        let bases = (self.view.features.last_probe(project, slug)).map(|p| p.bases.clone());
         let known = |key: &str| {
             (bases.as_ref().and_then(|b| b.get(key)))
                 .map(|b| b.conflicts.clone())
@@ -165,7 +299,7 @@ impl Gerdr {
             what: format!("Taking on the conflicts of \u{201c}{title}\u{201d}"),
         };
         let (project, slug) = (project.to_owned(), slug.to_owned());
-        self.engine.feature_work(Some(busy), move |_| {
+        self.feature_work(Some(busy), move |_| {
             let (begun, failed) = begin_all(&feature, repos, planning);
             Done::ConflictsBegun {
                 project,
@@ -236,7 +370,7 @@ impl Gerdr {
             let what = format!("Merges into {names} started for their conflicts");
             self.set_resolving(project, slug, resolving.clone(), &what);
         }
-        let (agent, base) = match self.engine.summary_agent(&feature) {
+        let (agent, base) = match self.summary_agent(&feature) {
             Ok(pick) => pick,
             Err(why) => return self.show_warning(format!("Couldn't take the conflicts on: {why}")),
         };
@@ -258,9 +392,9 @@ impl Gerdr {
             },
             _ => feature.dir.clone(),
         };
-        let names_vars = self.engine.projects.names(&feature);
+        let names_vars = self.projects.names(&feature);
         let mut values = vars(&feature, &names_vars, &data, Stage::Ship);
-        self.engine.sandbox_var(&feature, &mut values);
+        self.sandbox_var(&feature, &mut values);
         values.insert(
             "conflicts.repos".into(),
             listed(&resolving.repos, &dirs, planning),
@@ -301,13 +435,14 @@ impl Gerdr {
         };
         let line = command_line(&base, &prompt, &feature.agent_dirs_for(&base, &data));
         let command = with_prompt(&line, &format!("Read {} and follow it.", prompt.display()));
-        let Some(pane) = self.open_feature_tab_behind(project, slug, &dir, command) else {
-            return;
+        let tab = crate::features::stages::agents::conflicts_tab_label(&agent);
+        let pane = match self.open_feature_tab(&feature, &tab, &dir, &command) {
+            Ok(pane) => pane,
+            Err(why) => {
+                tracing::warn!("opening the conflicts agent of {project}/{slug}: {why}");
+                return self.show_error(format!("Couldn't open the conflicts agent: {why}"));
+            }
         };
-        self.name_pane_tab(
-            &pane,
-            crate::features::stages::agents::conflicts_tab_label(&agent),
-        );
         resolving.agent = agent.clone();
         resolving.pane = Some(pane);
         // Its agent too, now.
@@ -322,55 +457,8 @@ impl Gerdr {
     /// Keep `resolving` on feature `slug`, logging `what`.
     fn set_resolving(&mut self, project: &str, slug: &str, resolving: Resolving, what: &str) {
         let what = what.to_owned();
-        self.ship_change::<()>(project, slug, ShipChange::Resolving { resolving, what });
+        self.change_ship(project, slug, ShipChange::Resolving { resolving, what });
         self.probe_feature(project, slug);
-    }
-
-    /// Ask before stopping the conflicts feature `slug`'s agent takes on.
-    pub(crate) fn ask_stop_resolving(&mut self, project: &str, slug: &str) {
-        let Some(resolving) = self
-            .feature(project, slug)
-            .and_then(|f| f.shipping.resolving.clone())
-        else {
-            return;
-        };
-        // The question stays one line: past two, a count; the body names them.
-        let names = match resolving.repos.len() {
-            0..=2 => resolving.names(),
-            n => format!("{n} repositories"),
-        };
-        let (question, body) = match (resolving.planning, resolving.repos.len()) {
-            (true, 0..=2) => (
-                format!("Stop planning the conflicts of {names}?"),
-                "The plan, if written, stays. Its agent's tab stays open.".to_owned(),
-            ),
-            (true, _) => (
-                format!("Stop planning the conflicts of {names}?"),
-                format!(
-                    "Of {}. The plan, if written, stays. Its agent's tab stays open.",
-                    resolving.names()
-                ),
-            ),
-            (false, 1) => (
-                format!("Stop the merge in {names}?"),
-                format!(
-                    "The merge of {} is aborted: what was resolved goes, and the branch \
-                     stays as it was. Its agent's tab stays open: close it too.",
-                    resolving.onto()
-                ),
-            ),
-            (false, _) => (
-                format!("Stop the merges in {names}?"),
-                "Merges not committed yet are aborted; committed ones stay. Its agent's tab \
-                 stays open."
-                    .to_owned(),
-            ),
-        };
-        let then = Then::StopResolving {
-            project: project.to_owned(),
-            slug: slug.to_owned(),
-        };
-        self.ask(question, body, "Stop", then);
     }
 
     /// Stop the conflicts feature `slug`'s agent takes on, once asked: the
@@ -387,12 +475,11 @@ impl Gerdr {
             what: format!("Stopping the merge of \u{201c}{}\u{201d}", feature.title),
         };
         let (project, slug) = (project.to_owned(), slug.to_owned());
-        self.engine
-            .feature_work(Some(busy), move |_| Done::ResolvingStopped {
-                result: ship::abort_conflict_merge(&feature),
-                project,
-                slug,
-            });
+        self.feature_work(Some(busy), move |_| Done::ResolvingStopped {
+            result: ship::abort_conflict_merge(&feature),
+            project,
+            slug,
+        });
     }
 
     /// The merges feature `slug`'s agent resolved were aborted, or weren't;
@@ -415,7 +502,7 @@ impl Gerdr {
             }
         };
         let change = ShipChange::ResolvingStopped { committed };
-        let stopped = self.ship_change::<bool>(project, slug, change);
+        let stopped = self.shipped_change::<bool>(project, slug, change);
         self.probe_feature(project, slug);
         // Some committed already: the read that follows takes them back to
         // Verify, and says so.
@@ -425,87 +512,6 @@ impl Gerdr {
         self.show_success(format!(
             "Stopped taking on the conflicts of \u{201c}{title}\u{201d}"
         ));
-    }
-
-    /// Open feature `slug`'s plan of its conflicts' resolution, to review.
-    pub(crate) fn review_conflict_plan(&mut self, project: &str, slug: &str) {
-        let Some(resolving) = self
-            .feature(project, slug)
-            .and_then(|f| f.shipping.resolving.clone())
-        else {
-            return;
-        };
-        let data = store::dir(None, project, slug);
-        if !resolving.plan(&data).exists() {
-            return self.show_warning("The plan isn't written yet".to_owned());
-        }
-        // Reviewed as a stage's file is: Approve resolves as planned.
-        self.open_doc_tab(project, slug, DocFile::ConflictPlan(resolving.n));
-    }
-
-    /// The plan of conflicts `file` shows is approved: they are resolved as
-    /// planned, its review done.
-    pub(crate) fn approve_conflict_plan(&mut self, project: &str, slug: &str, file: DocFile) {
-        let open = (self.feature(project, slug))
-            .and_then(|f| f.shipping.resolving.as_ref())
-            .is_some_and(|r| r.planning && DocFile::ConflictPlan(r.n) == file);
-        if !open {
-            return self.show_warning(CONFLICT_PLAN_PAST.into());
-        }
-        self.doc_done(project, slug, file);
-        self.resolve_conflicts(project, slug, false, None);
-    }
-
-    /// Send the plan of conflicts `file` shows back to its agent with
-    /// `comments` (Markdown), kept beside it: it writes the plan again.
-    pub(crate) fn send_back_conflict_plan(
-        &mut self,
-        project: &str,
-        slug: &str,
-        file: DocFile,
-        comments: String,
-    ) {
-        let Some(r) = (self.feature(project, slug))
-            .and_then(|f| f.shipping.resolving.clone())
-            .filter(|r| r.planning && DocFile::ConflictPlan(r.n) == file)
-        else {
-            return self.show_warning(CONFLICT_PLAN_PAST.into());
-        };
-        let data = store::dir(None, project, slug);
-        let sent = data.join(format!("conflicts-{}-comments.md", r.n));
-        if let Err(err) = crate::projects::write_atomic(&sent, comments.as_bytes()) {
-            tracing::warn!("writing {}: {err}", sent.display());
-            return self.show_error(format!("Couldn't keep the comments: {err}"));
-        }
-        let line = format!(
-            "The user sent your plan back: read their comments in {} and write the plan at {} again.",
-            sent.display(),
-            r.plan(&data).display()
-        );
-        // A pane back at its shell would run the line as a command.
-        let step = match (r.pane.as_deref(), self.session.herdr.as_mut()) {
-            (Some(pane), Some(herdr)) => Ok(crate::panes::prepare::step(&herdr.process_info(pane))),
-            (None, _) => Err("its agent's tab is gone".to_owned()),
-            (_, None) => Err("herdr isn't connected".to_owned()),
-        };
-        // Said once typed: typing can still fail.
-        let then = crate::chat::LineFor::Said {
-            log: Some((project.to_owned(), slug.to_owned())),
-            done: format!("Conflicts plan of {} sent back", r.names()),
-            failed: format!("Conflicts plan of {} couldn't be sent back", r.names()),
-            success: Some(format!("Sent the plan back to {}", r.agent)),
-            doc: Some(file),
-        };
-        let told = step.and_then(|step| match (step, r.pane.as_deref()) {
-            (crate::panes::prepare::Step::Busy, Some(pane)) => {
-                self.type_to_agent(pane, &line, then)
-            }
-            _ => Err(crate::features::stages::build::AGENT_QUIT.to_owned()),
-        });
-        if let Err(why) = told {
-            tracing::warn!("sending the conflicts plan of {project}/{slug} back: {why}");
-            self.show_error(format!("Couldn't send the plan back: {why}"));
-        }
     }
 }
 
