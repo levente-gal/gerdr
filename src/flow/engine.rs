@@ -658,6 +658,9 @@ pub struct Engine {
     pub(crate) seen: BTreeMap<String, Seen>,
     /// The sessions whose last poll failed, told in the log once.
     poll_failing: BTreeSet<String>,
+    /// The panes it opened lately, by project, with when: there before
+    /// the facts a desktop sends list them (`OPENED_FOR`).
+    opened: Vec<(String, String, Instant)>,
     /// What the desktops are to do, in order.
     pub out: Vec<Effect>,
     /// What the desktop running the flow knows of the panes.
@@ -787,6 +790,7 @@ impl Engine {
             projects_read: None,
             seen: BTreeMap::new(),
             poll_failing: BTreeSet::new(),
+            opened: Vec::new(),
             out: Vec::new(),
             facts: PaneFacts::default(),
         }
@@ -794,7 +798,15 @@ impl Engine {
 
     /// Run `project`'s flow with `facts` of its panes, and publish how
     /// they stand: the pane queries read the view.
-    pub(crate) fn set_facts(&mut self, project: &str, facts: PaneFacts) {
+    pub(crate) fn set_facts(&mut self, project: &str, mut facts: PaneFacts) {
+        // One it just opened is there, though a desktop hasn't seen it yet:
+        // a second Start then finds the first's agent, not none.
+        let now = Instant::now();
+        (self.opened).retain(|(p, pane, at)| {
+            now.duration_since(*at) < OPENED_FOR && !(p == project && facts.here.contains(pane))
+        });
+        let mine = (self.opened.iter()).filter(|(p, ..)| p == project);
+        facts.here.extend(mine.map(|(_, pane, _)| pane.clone()));
         let m = &mut self.view.mirror;
         let panes = crate::features::Panes {
             agents: facts.agents.iter().map(|(p, s)| (p.clone(), *s)).collect(),
@@ -1440,7 +1452,11 @@ impl Engine {
             title: &feature.title,
             tab,
         };
-        self.herdr.open(&at, cwd, command, &display)
+        let pane = self.herdr.open(&at, cwd, command, &display)?;
+        let opened = (feature.project.clone(), pane.clone(), Instant::now());
+        self.opened.push(opened);
+        self.facts.here.insert(pane.clone());
+        Ok(pane)
     }
 
     /// Where `feature`'s panes go: its project's session, the herdr
@@ -1465,6 +1481,10 @@ impl Engine {
 fn refused(why: String, level: Level) -> Reply {
     Reply::Refused { why, level }
 }
+
+/// How long a pane the engine opened counts as there with no desktop's
+/// facts listing it.
+const OPENED_FOR: Duration = Duration::from_secs(15);
 
 /// The project sessions' herdr servers, connected as needed.
 #[derive(Default)]
@@ -2098,6 +2118,25 @@ mod tests {
         let opened = fake.opened.lock().unwrap().clone();
         assert_eq!(opened, [("gerdr-p".into(), dir, "claude".into())]);
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_pane_it_just_opened_is_there_before_a_desktop_has_seen_it() {
+        let root = root("opened");
+        let (mut engine, _) = engine(&root);
+        let f = Feature {
+            project: "p".into(),
+            slug: "a".into(),
+            dir: root.join("a"),
+            ..Default::default()
+        };
+        let pane = (engine.open_feature_tab(&f, "claude · Plan", &f.dir, "claude")).unwrap();
+        // A desktop's facts from before it opened don't list it.
+        engine.set_facts("p", PaneFacts::default());
+        assert!(engine.pane_there("p", &pane));
+        // Another project's session has a pane of that name of its own.
+        engine.set_facts("q", PaneFacts::default());
+        assert!(!engine.pane_there("q", &pane));
     }
 
     #[test]
