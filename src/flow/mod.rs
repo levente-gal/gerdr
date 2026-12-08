@@ -1144,10 +1144,19 @@ impl Daemon {
         // Other machines' panes are as the daemon's own links list them.
         let machines = self.engine.machine_facts();
         if let Some((_, facts)) = self.state.runner(project) {
-            return Some(engine::PaneFacts {
+            let mut facts = engine::PaneFacts {
                 machines,
                 ..facts.clone()
-            });
+            };
+            // A pane herdr holds is there, though another desktop shows it
+            // (an attach takes a pane over): its agent wasn't closed.
+            if let Some(own) = self.engine.own_facts(project) {
+                facts.here.extend(own.here);
+                for (pane, status) in own.agents {
+                    facts.agents.entry(pane).or_insert(status);
+                }
+            }
+            return Some(facts);
         }
         let mut facts = self.engine.own_facts(project)?;
         facts.machines = machines;
@@ -2171,6 +2180,59 @@ mod tests {
         let held = daemon.state.feature("p", "a").unwrap();
         let last = held.history.last().map(|e| e.what.as_str());
         assert_eq!(last, Some("Comments not sent: no agent there"));
+    }
+
+    #[test]
+    fn a_pane_another_desktop_shows_is_there_for_the_one_running_the_flow() {
+        let herdr = engine::Fake::default();
+        let sessions = herdr.sessions.clone();
+        let mut daemon = Daemon {
+            state: State::new(Some(root()), 1),
+            engine: engine::Engine::new(Box::new(herdr)),
+            synced: None,
+            settings_at: settings_changed(),
+            listed: None,
+            notifier: None,
+            pusher: None,
+            kept_read: BTreeSet::new(),
+            idle_since: None,
+            lines: None,
+        };
+        daemon
+            .engine
+            .projects
+            .projects
+            .push(crate::projects::Project {
+                id: "p".into(),
+                name: "P".into(),
+                session: "gerdr-p".into(),
+                created: 0,
+                last_used: 0,
+                state: crate::projects::RunState::Kept,
+                workspaces: Vec::new(),
+                before_start: String::new(),
+                after_stop: String::new(),
+                tickets: Vec::new(),
+                workflow: Default::default(),
+                shared_base: None,
+            });
+        let Reply::Accepted { .. } = daemon.state.put(feature("p", "a"), None) else {
+            panic!("new feature refused");
+        };
+        let mut seen = engine::Seen::default();
+        seen.panes.insert("p5".into());
+        sessions.lock().unwrap().insert("gerdr-p".into(), seen);
+        let held = daemon.state.feature("p", "a").unwrap().clone();
+        daemon.engine.poll([&held]);
+        // The desktop running the flow shows none of it: desktop 2 took it over.
+        let (a, _a_read) = UnixStream::pair().unwrap();
+        daemon.state.subscribe(1, &a, vec!["p".into()]);
+        daemon.state.subscribers[0].facts = Some(engine::PaneFacts {
+            shown: Some("p".into()),
+            ..Default::default()
+        });
+        let facts = daemon.facts("p").unwrap();
+        assert!(facts.here.contains("p5"), "{:?}", facts.here);
     }
 
     #[test]
