@@ -351,8 +351,7 @@ fi
 
 /// Run `script` for `sh` here, off the UI thread.
 pub fn local_script(script: &str, cancel: &AtomicBool) -> Result<String, Trouble> {
-    let mut sh = Command::new("sh");
-    sh.arg("-s");
+    let mut sh = crate::sys::shell::script();
     for var in ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"] {
         sh.env_remove(var);
     }
