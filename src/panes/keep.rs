@@ -13,7 +13,6 @@
 
 use std::{
     ffi::OsString,
-    os::{fd::AsRawFd, unix::process::CommandExt},
     path::{Path, PathBuf},
     process::{Command, Stdio},
     time::{Duration, Instant},
@@ -132,13 +131,7 @@ fn server_runs(display: &str) -> bool {
     let Some(lock) = runtime_dir().map(|dir| dir.join(format!("{display}.lock"))) else {
         return false;
     };
-    let Ok(file) = std::fs::File::open(lock) else {
-        return false;
-    };
-    let fd = file.as_raw_fd();
-    // Safety: a flock on a file we hold open; dropped with it.
-    let free = unsafe { libc::flock(fd, libc::LOCK_EX | libc::LOCK_NB) } == 0;
-    !free
+    crate::sys::lock::is_held(&lock)
 }
 
 /// What project `id` keeps running: the apps that still do.
@@ -185,7 +178,7 @@ pub fn stop(id: &str) {
     for pid in groups {
         // A process group gerdr started on `wayland`: `read` keeps only
         // those whose pid and start time still match.
-        process::kill_group(pid as i32, libc::SIGTERM);
+        let _ = process::signal_group(process::Pid(pid), process::Signal::End);
     }
     for path in [record_file(id), socket(id), control_socket(id)]
         .into_iter()
@@ -262,7 +255,7 @@ impl Gerdr {
         if let Some(client) = keeper.client {
             // The process group of a client gerdr started and hasn't reaped
             // yet (`client` is cleared when it ends), so its pid is still its.
-            process::kill_group(client as i32, libc::SIGTERM);
+            let _ = process::signal_group(process::Pid(client), process::Signal::End);
         }
         if let Some((path, token)) = keeper.hooks {
             self.loop_handle.remove(token);
@@ -338,14 +331,10 @@ impl Gerdr {
         else {
             return;
         };
-        let mut cmd = Command::new("sh");
-        cmd.arg("-c")
-            .arg(format!(
-                r#"{WAIT_FOR_SOCKET}; exec {CLIENT} --socket="$1" --control-socket="$2""#
-            ))
-            .arg(CLIENT)
-            .arg(&socket)
-            .arg(&control);
+        let mut cmd = crate::sys::shell::line(&format!(
+            r#"{WAIT_FOR_SOCKET}; exec {CLIENT} --socket="$1" --control-socket="$2""#
+        ));
+        cmd.arg(CLIENT).arg(&socket).arg(&control);
         let dir = home_dir().unwrap_or_else(|| "/".into());
         let pid = self.spawn(cmd, &dir, CLIENT);
         if let Some(keeper) = self.keep.keeper.as_mut() {
@@ -394,14 +383,14 @@ impl Gerdr {
         let [flag, line] = args.as_slice() else {
             return self.spawn(cmd, dir, log);
         };
-        let mut waiting = Command::new("sh");
+        let mut waiting = crate::sys::shell::command();
         waiting
             .arg(flag)
             .arg(format!(
                 "{WAIT_FOR_SOCKET}; shift; {}",
                 line.to_string_lossy()
             ))
-            .arg("sh")
+            .arg(crate::sys::shell::NAME)
             .arg(&socket);
         for (key, value) in cmd.get_envs() {
             match value {
@@ -529,8 +518,8 @@ impl crate::state::Procs {
             .env_remove("DISPLAY")
             .current_dir(home_dir().unwrap_or_else(|| "/".into()))
             .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .process_group(0);
+            .stdout(Stdio::null());
+        process::new_group(&mut cmd);
         if let Some(log) = launch::log_file(SERVER) {
             cmd.stderr(Stdio::from(log));
         }
@@ -575,9 +564,7 @@ mod tests {
 
     #[test]
     fn a_process_is_known_right_after_it_starts_until_it_ends() {
-        let mut child = Command::new("sh")
-            .args(["-c", "sleep 5; true"])
-            .process_group(0)
+        let mut child = process::new_group(Command::new("sh").args(["-c", "sleep 5; true"]))
             .spawn()
             .unwrap();
         let process = Process::new(child.id());
