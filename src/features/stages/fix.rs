@@ -81,10 +81,12 @@ impl Gerdr {
         fresh: bool,
         again: FixStart,
     ) {
-        self.flow_act::<()>(project, slug, crate::flow::Act::FreshFixes { fresh });
-        self.engine.jobs.build.fix_agent_picked = true;
+        let picked = crate::flow::Act::FreshFixes {
+            fresh,
+            picked: true,
+        };
+        self.flow_act::<()>(project, slug, picked);
         self.start_fixes(project, slug, again);
-        self.engine.jobs.build.fix_agent_picked = false;
     }
 
     /// Send the fixes of feature `slug`'s last round, over, once more: its
@@ -1367,7 +1369,8 @@ impl crate::flow::engine::Engine {
     /// the open Build agent's context says the other pick may be better
     /// (`fix_round::agent_hint`), ask which one takes it. Whether it asked.
     pub(crate) fn ask_fix_agent(&mut self, feature: &Feature, again: FixStart) -> bool {
-        if self.jobs.build.fix_agent_picked {
+        let key = (feature.project.clone(), feature.slug.clone());
+        if self.jobs.build.fix_agent_picked.remove(&key) {
             return false;
         }
         let context = (self.last_probe(&feature.project, &feature.slug))

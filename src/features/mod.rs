@@ -269,6 +269,23 @@ pub struct Desktop {
     /// The workspace record each start shown here began from, by slug:
     /// Stop goes back there.
     pub(crate) starting_back: BTreeMap<String, String>,
+    /// This desktop's own reads off the thread (before it asks, tails,
+    /// probes): they show beside the flow's in the mirror.
+    pub(crate) running: Running,
+    /// Where they send what they came to.
+    pub(crate) done: Option<channel::Sender<Done>>,
+    /// The mirror as the flow daemon last sent it, under this desktop's own
+    /// work (`Gerdr::mirror_own_work`).
+    pub(crate) pushed: Mirror,
+    /// The features whose Ship asks once the read of their code is back.
+    pub(crate) ship_waits: BTreeSet<(String, String)>,
+    /// The page of each feature's sandbox last opened, by its index in
+    /// `SandboxRun::pages`: where Alt+Y goes on from.
+    pub(crate) sandbox_pages: BTreeMap<(String, String), usize>,
+    /// Sandboxes open to the network, for a phone (see `sandbox_lan`).
+    pub(crate) sandbox_lan: BTreeMap<(String, String), crate::phone::sandbox_lan::LanOpen>,
+    /// Whether the patch watch's timer runs.
+    pub(crate) watching: bool,
 }
 
 impl Desktop {
@@ -283,13 +300,11 @@ impl Desktop {
     }
 }
 
-/// The features' work off the thread: its sender, what runs and since
-/// when, the tails being read and the timers that run, and what is under
-/// way on them: the stage agents watched, the leases, Build's state and
-/// the features being made (see ADR 0009, "Panel jobs").
+/// What runs off the thread on features, for the tasks panel and the feature
+/// tab's strip: the daemon's work, or a desktop's own reads.
 #[derive(Default)]
-pub struct FeatureJobs {
-    /// What runs off the thread now, for the tasks panel.
+pub struct Running {
+    /// What runs now.
     pub(crate) busy: Vec<Busy>,
     /// When each of `busy`'s kinds of work on a feature started, for the
     /// feature tab's strip of what runs.
@@ -297,6 +312,16 @@ pub struct FeatureJobs {
     /// What each of `busy`'s kinds of work waits for, while it waits: a
     /// repository's turn ("waiting for a fetch").
     pub(crate) waiting: HashMap<(String, String, Job), String>,
+}
+
+/// The features' work off the thread: its sender, what runs and since
+/// when, the tails being read and the timers that run, and what is under
+/// way on them: the stage agents watched, the leases, Build's state and
+/// the features being made (see ADR 0009, "Panel jobs").
+#[derive(Default)]
+pub struct FeatureJobs {
+    /// What runs off the thread now.
+    pub(crate) running: Running,
     /// The features whose summary was started on its own this run: once,
     /// whatever came of it.
     pub(crate) summary_tried: BTreeSet<(String, String)>,
@@ -310,8 +335,6 @@ pub struct FeatureJobs {
     pub(crate) graphs_again: BTreeSet<(String, String)>,
     /// Whether the user was told graphify is missing, this run.
     pub(crate) graphify_told: bool,
-    /// Whether the patch watch's timer runs.
-    pub(crate) watching: bool,
     /// Where the features' work off the thread sends what came of it.
     pub(crate) done: Option<channel::Sender<Done>>,
     /// The stage agents being watched (see `feature_agents`).
@@ -331,10 +354,6 @@ pub struct FeatureJobs {
     pub(crate) claims: HashMap<(String, String, String), Instant>,
     /// What Build and Verify keep while gerdr runs (see `feature_build`).
     pub(crate) build: crate::features::stages::build::BuildState,
-    /// The run state the flow daemon last sent, under this engine's own in
-    /// `Engine::publish`: a desktop's, empty in the daemon.
-    // shortcut: only while a desktop still runs feature work of its own; goes with step 6 of ADR 0016.
-    pub(crate) pushed: Mirror,
     /// When the tab of each of the features' own agents was first seen gone,
     /// by its pane: it forgets the tab only once it stays gone.
     pub(crate) own_gone: HashMap<String, Instant>,
@@ -377,6 +396,9 @@ pub struct Mirror {
     pub(crate) pending_verify: Vec<(String, String)>,
     #[serde(default)]
     pub(crate) setting_up: Vec<(String, String)>,
+    /// The features whose sandbox is being started or stopped.
+    #[serde(default)]
+    pub(crate) sandbox_stops: Vec<(String, String)>,
     /// What keeps the flow daemon from the flow daemons of other machines,
     /// for the problems list.
     #[serde(default)]

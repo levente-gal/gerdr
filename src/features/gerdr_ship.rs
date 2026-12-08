@@ -74,14 +74,13 @@ impl Gerdr {
                 feature.title
             ),
         };
-        self.engine
-            .feature_work(Some(busy), move |_| Done::RemovalLosses {
-                result: layout::removal_losses(&feature, &keys),
-                project,
-                slug,
-                keys,
-                to_context,
-            });
+        self.feature_work(Some(busy), move |_| Done::RemovalLosses {
+            result: layout::removal_losses(&feature, &keys),
+            project,
+            slug,
+            keys,
+            to_context,
+        });
     }
 
     /// Take repositories `keys` out of feature `slug`. One on the feature's
@@ -180,7 +179,7 @@ impl Gerdr {
             ),
         };
         let (project, slug) = (project.to_owned(), slug.to_owned());
-        self.engine.feature_work(Some(busy), move |_| Done::Losses {
+        self.feature_work(Some(busy), move |_| Done::Losses {
             losses: layout::losses(&feature),
             project,
             slug,
@@ -268,7 +267,7 @@ impl Gerdr {
                 "Couldn't check \u{201c}{title}\u{201d}; try again in a moment"
             )),
             ShipAsk::Checking => {
-                self.engine.jobs.ship_waits.insert(key);
+                self.desktop.ship_waits.insert(key);
                 self.show_notice(format!(
                     "Checking \u{201c}{title}\u{201d}: Ship asks once that is done"
                 ));

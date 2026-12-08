@@ -164,7 +164,7 @@ fn relay_into(ip: Ipv4Addr, holder: i32, port: u16, missing: Missing) -> io::Res
     start_relay_on(vec![listener], port, command, missing)
 }
 
-impl crate::features::stages::build::BuildState {
+impl crate::features::Desktop {
     /// The sandbox of feature `slug` is open on the network: how it stands.
     pub(crate) fn lan_seen(&self, project: &str, slug: &str) -> Option<LanSeen> {
         let key = (project.to_owned(), slug.to_owned());
@@ -175,14 +175,14 @@ impl crate::features::stages::build::BuildState {
 impl Gerdr {
     /// The sandbox of feature `slug` is open on the network: how it stands.
     pub(crate) fn sandbox_lan(&self, project: &str, slug: &str) -> Option<LanSeen> {
-        self.engine.jobs.build.lan_seen(project, slug)
+        self.desktop.lan_seen(project, slug)
     }
 
     /// Open feature `slug`'s sandbox to the network, asking first, as anything
     /// there can then reach it; close it again at once if it is open.
     pub(crate) fn ask_sandbox_lan(&mut self, project: &str, slug: &str) {
         let key = (project.to_owned(), slug.to_owned());
-        if self.engine.jobs.build.sandbox_lan.remove(&key).is_some() {
+        if self.desktop.sandbox_lan.remove(&key).is_some() {
             return self.show_success("The sandbox is closed to the network".into());
         }
         let Some(feature) = self.feature(project, slug) else {
@@ -243,9 +243,9 @@ impl Gerdr {
             missing: Missing::default(),
             said_missing: false,
         };
-        self.engine.jobs.build.sandbox_lan.insert(key, open);
+        self.desktop.sandbox_lan.insert(key, open);
         self.follow_sandbox_lan(project, slug);
-        if let Some(seen) = self.engine.jobs.build.lan_seen(project, slug)
+        if let Some(seen) = self.desktop.lan_seen(project, slug)
             && !seen.open.is_empty()
         {
             let ports: Vec<String> = seen.open.iter().map(u16::to_string).collect();
@@ -265,11 +265,10 @@ impl Gerdr {
     /// Keep what is open on the network in line with what each sandbox
     /// listens on, and close it for a sandbox gone or started again.
     pub(crate) fn sandbox_lan_tick(&mut self) {
-        if self.engine.jobs.build.sandbox_lan.is_empty() {
+        if self.desktop.sandbox_lan.is_empty() {
             return;
         }
-        let keys: Vec<(String, String)> =
-            self.engine.jobs.build.sandbox_lan.keys().cloned().collect();
+        let keys: Vec<(String, String)> = self.desktop.sandbox_lan.keys().cloned().collect();
         for (project, slug) in keys {
             self.follow_sandbox_lan(&project, &slug);
         }
@@ -284,17 +283,17 @@ impl Gerdr {
         let holder = run
             .as_ref()
             .and_then(|run| run.holder.as_ref().map(|h| h.pid));
-        let same = (self.engine.jobs.build.sandbox_lan.get(&key))
-            .is_some_and(|open| Some(open.holder) == holder);
+        let same =
+            (self.desktop.sandbox_lan.get(&key)).is_some_and(|open| Some(open.holder) == holder);
         let (Some(run), true) = (run, same) else {
             // Its namespace went: what reached it goes, said once.
-            if self.engine.jobs.build.sandbox_lan.remove(&key).is_some() {
+            if self.desktop.sandbox_lan.remove(&key).is_some() {
                 self.show_notice("The sandbox closed to the network as it stopped".into());
             }
             return;
         };
         let ports = run.listening_wide();
-        let Some(open) = self.engine.jobs.build.sandbox_lan.get_mut(&key) else {
+        let Some(open) = self.desktop.sandbox_lan.get_mut(&key) else {
             return;
         };
         let newly = open.follow(&ports);
@@ -416,8 +415,8 @@ mod tests {
     }
 
     #[test]
-    fn build_state_says_how_an_open_sandbox_stands() {
-        let mut build = crate::features::stages::build::BuildState::default();
+    fn a_desktop_says_how_an_open_sandbox_stands() {
+        let mut build = crate::features::Desktop::default();
         assert_eq!(build.lan_seen("p", "s"), None);
         let open = LanOpen {
             title: "T".into(),

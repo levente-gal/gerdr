@@ -465,9 +465,8 @@ impl Gerdr {
             Push::Lost(round) if round == self.flow.sub_gen => {
                 tracing::warn!("flow: the daemon went away");
                 // What it had under way isn't known until it is back.
-                self.engine.jobs.pushed = Default::default();
-                self.engine.view.mirror = Default::default();
-                self.engine.publish();
+                self.desktop.pushed = Default::default();
+                self.mirror_own_work();
                 self.flow.drop_links();
                 self.flow_down();
             }
@@ -492,9 +491,8 @@ impl Gerdr {
                     crate::problems::set(source, texts);
                 }
                 self.viewed_came(&mirror);
-                self.engine.jobs.pushed = (*mirror).clone();
-                self.engine.view.mirror = *mirror;
-                self.engine.publish();
+                self.desktop.pushed = *mirror;
+                self.mirror_own_work();
                 self.starts_came();
             }
             Push::Probed {
@@ -889,7 +887,7 @@ impl Gerdr {
             all.retain(|f| f.slug != slug);
         }
         // Only the writer opens its sandbox to the network.
-        self.engine.jobs.build.sandbox_lan.remove(&key);
+        self.desktop.sandbox_lan.remove(&key);
         self.seen_folders_changed();
         self.prune();
         self.sync_feature_panel();

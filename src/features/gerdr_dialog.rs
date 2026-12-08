@@ -114,7 +114,7 @@ impl Gerdr {
         };
         let (workspace_dirs, ignore, bases) = root_search(project);
         let others = self.engine.projects.other_projects_dirs(id);
-        self.engine.feature_work(None, move |_| Done::Found {
+        self.feature_work(None, move |_| Done::Found {
             serial,
             from: layout::main_top(&from),
             result: layout::find_project_root(&from, &workspace_dirs, &others, &ignore, &bases),
@@ -173,7 +173,7 @@ impl Gerdr {
         }
         for (source, from, (dirs, ignore, bases), others) in finds {
             let (project, slug) = (project.clone(), slug.clone());
-            self.engine.feature_work(None, move |_| Done::FoundRepos {
+            self.feature_work(None, move |_| Done::FoundRepos {
                 project,
                 slug,
                 source,
@@ -352,7 +352,7 @@ impl Gerdr {
             dialog.link_first.clear();
         }
         for (project, from, dirs, theirs, ignore, bases) in finds {
-            self.engine.feature_work(None, move |_| Done::FoundOther {
+            self.feature_work(None, move |_| Done::FoundOther {
                 serial,
                 project,
                 result: layout::find_project_root(&from, &dirs, &theirs, &ignore, &bases),
@@ -378,7 +378,7 @@ impl Gerdr {
             let of = repo.0.as_deref().unwrap_or(&home);
             let set = (self.engine.projects.project(of))
                 .is_some_and(|p| p.workflow.base.contains_key(&repo.1));
-            self.engine.feature_work(None, move |tx| {
+            self.feature_work(None, move |tx| {
                 let result = layout::branches_of(&found.main);
                 let branches = Done::BaseBranches {
                     serial,
@@ -409,7 +409,7 @@ impl Gerdr {
         let wanted = dialog.review.as_ref().and_then(|r| r.wanted.clone());
         for (repo, main) in dialog.unlisted() {
             let wanted = wanted.clone();
-            self.engine.feature_work(None, move |_| Done::OpenPulls {
+            self.feature_work(None, move |_| Done::OpenPulls {
                 serial,
                 result: feature::pr::open_pulls(&main, wanted.as_ref()),
                 repo,

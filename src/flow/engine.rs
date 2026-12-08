@@ -711,32 +711,19 @@ impl Engine {
         }
     }
 
-    /// Keep the view's mirror current with the work this engine runs, over
-    /// the run state the daemon last sent (`FeatureJobs::pushed`): call it
-    /// where that work starts, ends or changes.
+    /// Keep the view's mirror current with the work this engine runs: call
+    /// it where that work starts, ends or changes.
     pub(crate) fn publish(&mut self) {
         let run = self.run_state(&self.view.mirror);
-        let base = &self.jobs.pushed;
         let m = &mut self.view.mirror;
-        m.busy = base.busy.iter().cloned().chain(run.busy).collect();
-        m.agents = base.agents.iter().cloned().chain(run.agents).collect();
-        m.retros = base.retros.iter().cloned().chain(run.retros).collect();
-        m.verifying = base
-            .verifying
-            .iter()
-            .cloned()
-            .chain(run.verifying)
-            .collect();
-        m.pending_verify = (base.pending_verify.iter().cloned())
-            .chain(run.pending_verify)
-            .collect();
-        m.setting_up = base
-            .setting_up
-            .iter()
-            .cloned()
-            .chain(run.setting_up)
-            .collect();
-        m.starting = base.starting.iter().cloned().chain(run.starting).collect();
+        m.busy = run.busy;
+        m.agents = run.agents;
+        m.retros = run.retros;
+        m.verifying = run.verifying;
+        m.pending_verify = run.pending_verify;
+        m.setting_up = run.setting_up;
+        m.sandbox_stops = run.sandbox_stops;
+        m.starting = run.starting;
     }
 
     /// The run state part of the mirror: the work running off the thread,
@@ -748,13 +735,16 @@ impl Engine {
             let same = |(w, _): &&(crate::features::Busy, u64)| {
                 w.project == b.project && w.slug == b.slug && w.job == b.job
             };
-            let since = jobs.since.get(&(b.project.clone(), b.slug.clone(), b.job));
+            let since = jobs
+                .running
+                .since
+                .get(&(b.project.clone(), b.slug.clone(), b.job));
             (was.busy.iter().find(same).map(|(_, at)| *at))
                 .unwrap_or_else(|| now.saturating_sub(since.map_or(0, |at| at.elapsed().as_secs())))
         };
         crate::features::Mirror {
-            busy: (jobs.busy.iter())
-                .map(|b| (jobs.shown(b), started(b)))
+            busy: (jobs.running.busy.iter())
+                .map(|b| (jobs.running.shown(b), started(b)))
                 .collect(),
             agents: (jobs.agents.iter())
                 .map(|(k, w)| (k.clone(), w.view()))
@@ -765,6 +755,7 @@ impl Engine {
             verifying: jobs.build.verifying.iter().cloned().collect(),
             pending_verify: jobs.build.pending_verify.iter().cloned().collect(),
             setting_up: jobs.build.setting_up.iter().cloned().collect(),
+            sandbox_stops: jobs.build.sandbox_stops.keys().cloned().collect(),
             starting: (jobs.starting.iter())
                 .map(|(k, s)| (k.clone(), s.clone()))
                 .collect(),
@@ -1240,7 +1231,12 @@ impl Engine {
             Act::Continue { stage } => self.continue_stage_agent(p, s, stage),
             Act::Approve { stage } => return json!(self.approve_stage(p, s, stage)),
             Act::SendBack { stage, comments } => self.send_back_stage(p, s, stage, comments),
-            Act::FreshFixes { fresh } => self.set_fresh_fixes(p, s, fresh),
+            Act::FreshFixes { fresh, picked } => {
+                if picked {
+                    (self.jobs.build.fix_agent_picked).insert((p.to_owned(), s.to_owned()));
+                }
+                self.set_fresh_fixes(p, s, fresh)
+            }
             Act::FreshMilestones { fresh } => self.set_fresh_milestones(p, s, fresh),
             Act::StartUnplannedFixRound {
                 asked,
@@ -2378,7 +2374,7 @@ mod tests {
         engine.jobs.build.verifying.insert(key);
         engine.adopt_checks_of("p");
         assert_eq!(engine.jobs.build.verifying.len(), 1);
-        assert!(engine.jobs.busy.is_empty());
+        assert!(engine.jobs.running.busy.is_empty());
         let _ = std::fs::remove_dir_all(&root);
     }
 }

@@ -921,13 +921,12 @@ impl Gerdr {
             let removal = self.sandbox_removal(&feature, &run);
             let title = feature.title.clone();
             let name = self.engine.machines.machine_name(id);
-            self.engine
-                .feature_work(None, move |_| Done::SandboxLeftGone {
-                    result: removal.remove(),
-                    file,
-                    title,
-                    name,
-                });
+            self.feature_work(None, move |_| Done::SandboxLeftGone {
+                result: removal.remove(),
+                file,
+                title,
+                name,
+            });
         }
     }
 

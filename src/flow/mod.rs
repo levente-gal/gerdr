@@ -146,8 +146,12 @@ pub enum Act {
         stage: Stage,
         comments: String,
     },
+    /// `picked`: the user just picked it for the round starting next,
+    /// which isn't asked once more.
     FreshFixes {
         fresh: bool,
+        #[serde(default)]
+        picked: bool,
     },
     FreshMilestones {
         fresh: bool,
@@ -1761,7 +1765,7 @@ mod tests {
             repo: None,
             what: "Building code graphs".into(),
         };
-        daemon.engine.jobs.busy.push(busy.clone());
+        daemon.engine.jobs.running.busy.push(busy.clone());
         daemon.mirror();
         let started = daemon.state.mirror.busy[0].1;
         daemon.mirror();
@@ -1769,7 +1773,7 @@ mod tests {
         let (b, b_read) = UnixStream::pair().unwrap();
         daemon.state.subscribe(2, &b, vec!["q".into()]);
         daemon.mirror();
-        daemon.engine.jobs.busy.clear();
+        daemon.engine.jobs.running.busy.clear();
         daemon.mirror();
         drop((daemon, a, b));
         let read = |r: UnixStream| -> Vec<crate::features::Mirror> {
@@ -1809,7 +1813,10 @@ mod tests {
             panic!("new feature refused");
         };
         // A change is saved, and told back with the record as saved.
-        let act = Act::FreshFixes { fresh: true };
+        let act = Act::FreshFixes {
+            fresh: true,
+            picked: false,
+        };
         let Reply::Done { changed, said, .. } = daemon.command("p", "a", act) else {
             panic!();
         };
@@ -1863,7 +1870,10 @@ mod tests {
             matches!(&said[..], [engine::Effect::Ask(a), engine::Effect::DropToasts(_), engine::Effect::Focus(_)] if a.go == "Fresh agent")
         );
         // No such feature: refused.
-        let act = Act::FreshFixes { fresh: true };
+        let act = Act::FreshFixes {
+            fresh: true,
+            picked: false,
+        };
         assert!(matches!(
             daemon.command("p", "nope", act),
             Reply::Refused { .. }

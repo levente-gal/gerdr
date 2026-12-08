@@ -80,14 +80,9 @@ pub(crate) struct BuildState {
     /// What stops a feature's sandbox being started; there too while it is
     /// being stopped, so one thing happens to it at a time.
     pub(crate) sandbox_stops: BTreeMap<Key, Arc<AtomicBool>>,
-    /// The page of each feature's sandbox last opened, by its index in
-    /// `SandboxRun::pages`: where Alt+Y goes on from.
-    pub(crate) sandbox_pages: BTreeMap<Key, usize>,
-    /// Sandboxes open to the network, for a phone (see `sandbox_lan`).
-    pub(crate) sandbox_lan: BTreeMap<Key, crate::phone::sandbox_lan::LanOpen>,
-    /// The user just picked the agent of the fix round starting again: it
-    /// isn't asked once more (see `Gerdr::fix_agent_picked`).
-    pub(crate) fix_agent_picked: bool,
+    /// The features whose user just picked the agent of the fix round
+    /// starting again: it isn't asked once more (see `Gerdr::fix_agent_picked`).
+    pub(crate) fix_agent_picked: BTreeSet<Key>,
 }
 
 /// Whether the Build agent's start waits for the feature's setup.
@@ -1442,18 +1437,17 @@ mod tests {
     }
 
     #[test]
-    fn a_setup_shows_once_published_over_the_daemons() {
+    fn a_setup_shows_once_published() {
         let mut engine =
             crate::flow::engine::Engine::new(Box::new(crate::flow::engine::Fake::default()));
         let key = |slug: &str| ("p".to_owned(), slug.to_owned());
-        engine.jobs.pushed.setting_up = vec![key("d")];
         engine.jobs.build.setting_up.insert(key("s"));
         assert!(
             !engine.setting_up("p", "s"),
             "the view only, until published"
         );
         engine.publish();
-        assert!(engine.setting_up("p", "s") && engine.setting_up("p", "d"));
+        assert!(engine.setting_up("p", "s"));
         assert!(!engine.setting_up("p", "t"));
     }
 }

@@ -69,7 +69,7 @@ impl Gerdr {
             what: format!("Running the failed checks of {number} again on GitHub"),
         };
         let (project, slug) = (project.to_owned(), slug.to_owned());
-        self.engine.feature_work(Some(busy), move |_| {
+        self.feature_work(Some(busy), move |_| {
             let mut ran = 0;
             let mut failed = Vec::new();
             for (n, arg, dir, ids) in runs {

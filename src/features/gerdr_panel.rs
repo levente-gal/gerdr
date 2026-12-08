@@ -704,9 +704,14 @@ impl Gerdr {
             PanelOutcome::FreshMilestones(fresh) => {
                 self.flow_act::<()>(&project, &slug, crate::flow::Act::FreshMilestones { fresh });
             }
-            PanelOutcome::FreshFixes(fresh) => {
-                self.flow_act::<()>(&project, &slug, crate::flow::Act::FreshFixes { fresh })
-            }
+            PanelOutcome::FreshFixes(fresh) => self.flow_act::<()>(
+                &project,
+                &slug,
+                crate::flow::Act::FreshFixes {
+                    fresh,
+                    picked: false,
+                },
+            ),
             PanelOutcome::Untick(stage) => self.reopen_stage(&project, &slug, stage),
             PanelOutcome::GoToCurrent => self.feature_cursor_to_current_of(&project, &slug),
             PanelOutcome::StartOver(stage) => self.ask_start_over(&project, &slug, stage),
@@ -846,6 +851,7 @@ impl crate::flow::engine::Engine {
         };
         let doing = self
             .jobs
+            .running
             .busy
             .iter()
             .any(|b| b.project == project && b.slug == slug && b.repo.as_ref() == Some(&repo));

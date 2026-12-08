@@ -327,7 +327,7 @@ impl Gerdr {
             };
             self.engine.machines.repos_looked.insert(key, asked.clone());
             let project = project.clone();
-            self.engine.feature_work(None, move |_| Done::SameRepos {
+            self.feature_work(None, move |_| Done::SameRepos {
                 id,
                 project,
                 result: look.go(),

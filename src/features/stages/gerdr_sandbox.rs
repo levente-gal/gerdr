@@ -359,7 +359,7 @@ impl Gerdr {
     /// With no run commands the dialog for them opens: nothing would run.
     fn can_start_sandbox(&mut self, feature: &Feature) -> bool {
         let key = (feature.project.clone(), feature.slug.clone());
-        let stopping = self.engine.jobs.build.sandbox_stops.contains_key(&key);
+        let stopping = self.engine.view.mirror.sandbox_stops.contains(&key);
         let runs = self.engine.projects.workflows(feature, |w| w.run.clone());
         match sandbox_start_refusal(feature, stopping, has_commands(&runs)) {
             None => return true,
@@ -412,7 +412,7 @@ impl Gerdr {
             ),
         };
         let (project, slug) = (project.to_owned(), slug.to_owned());
-        self.engine.feature_work(Some(busy), move |_| {
+        self.feature_work(Some(busy), move |_| {
             let missing = sandbox_run::tools_missing(&Host::Here)
                 .or_else(|| sandbox_run::engines(&Host::Here).err());
             Done::SandboxTools {
@@ -489,11 +489,11 @@ impl Gerdr {
         let key = (project.to_owned(), slug.to_owned());
         let count = (feature.sandbox.as_ref()).map_or(0, |run| run.pages.len());
         let page = page.unwrap_or_else(|| {
-            let last = self.engine.jobs.build.sandbox_pages.get(&key).copied();
+            let last = self.desktop.sandbox_pages.get(&key).copied();
             last.map_or(1, |last| last + 1) % count.max(1)
         });
         let run = feature.sandbox.clone();
-        self.engine.jobs.build.sandbox_pages.insert(key, page);
+        self.desktop.sandbox_pages.insert(key, page);
         if let Some(id) = (run.as_ref()).and_then(|run| run.machine.clone()) {
             return self.open_seen_sandbox_app(project, slug, &id, page);
         }
@@ -576,9 +576,11 @@ impl Gerdr {
     /// it ends what runs.
     pub(crate) fn ask_stop_sandbox(&mut self, project: &str, slug: &str) {
         let key = (project.to_owned(), slug.to_owned());
-        if let Some(stop) = self.engine.jobs.build.sandbox_stops.get(&key) {
-            stop.store(true, Ordering::Relaxed);
-            return;
+        if self.engine.view.mirror.sandbox_stops.contains(&key) {
+            let act = SandboxAct::Stop {
+                what: StopFor::Stop,
+            };
+            return self.sandbox_act(project, slug, act);
         }
         let Some(title) = self.feature(project, slug).map(|f| f.title.clone()) else {
             return;
@@ -709,7 +711,7 @@ impl Gerdr {
         let gerdr_there = (machine.as_deref())
             .and_then(|id| self.work_of(id))
             .map(|work| format!("{}/gerdr", work.info.site.data));
-        self.engine.feature_work(None, move |_| {
+        self.feature_work(None, move |_| {
             let still_paused: Vec<String> = (paused_in.iter())
                 .filter_map(|dir| sandbox_run::unpause_left(&host, dir).err())
                 .collect();
@@ -876,7 +878,7 @@ impl Gerdr {
                 (left, host, dir)
             })
             .collect();
-        self.engine.feature_work(None, move |_| {
+        self.feature_work(None, move |_| {
             let mut problems = Vec::new();
             let mut removed = Vec::new();
             for (left, host, dir) in jobs {
@@ -1539,15 +1541,20 @@ impl crate::flow::engine::Engine {
         };
         let title = feature.title.clone();
         let writer = feature.writer.clone();
-        let Some(run) = feature.sandbox.clone() else {
-            return self.sandbox_stopped(project, slug, what, Ok(()));
-        };
         let key = (project.to_owned(), slug.to_owned());
-        if self.jobs.build.sandbox_stops.contains_key(&key) {
+        if let Some(stop) = self.jobs.build.sandbox_stops.get(&key) {
+            // Stop ends at once what is still starting.
+            if matches!(what, StopFor::Stop) {
+                stop.store(true, Ordering::Relaxed);
+                return;
+            }
             return self.show_warning(format!(
                 "The sandbox of \u{201c}{title}\u{201d} is being started or stopped"
             ));
         }
+        let Some(run) = feature.sandbox.clone() else {
+            return self.sandbox_stopped(project, slug, what, Ok(()));
+        };
         if writer.is_some() {
             return self.stop_from_afar(project, slug, what);
         }

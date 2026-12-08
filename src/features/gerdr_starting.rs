@@ -525,7 +525,7 @@ impl crate::flow::engine::Engine {
     /// Stop or discard feature `slug`'s start, as asked: what runs ends
     /// first, at the end of its step.
     pub(crate) fn stop_starting(&mut self, project: &str, slug: &str) {
-        let busy = (self.jobs.busy.iter())
+        let busy = (self.jobs.running.busy.iter())
             .any(|b| b.project == project && b.slug == slug && b.job == Job::Create);
         let Some(s) = self.starting_mut(project, slug) else {
             return;

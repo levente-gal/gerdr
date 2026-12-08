@@ -9,7 +9,7 @@ impl Gerdr {
     /// feature shown, and the watched ones not probed for as long as
     /// `watch_every` says.
     pub(super) fn watch_features(&mut self) {
-        if self.engine.jobs.watching {
+        if self.desktop.watching {
             return;
         }
         let timer = Timer::from_duration(PANEL_EVERY);
@@ -18,7 +18,7 @@ impl Gerdr {
             TimeoutAction::ToDuration(PANEL_EVERY)
         });
         match inserted {
-            Ok(_) => self.engine.jobs.watching = true,
+            Ok(_) => self.desktop.watching = true,
             Err(err) => tracing::warn!("watching the features' code: {err}"),
         }
     }
@@ -91,7 +91,7 @@ impl Gerdr {
         if let Some(tail) = self.desktop.tail.as_mut() {
             tail.reading = true;
         }
-        self.engine.feature_work(None, move |_| Done::Tail {
+        self.feature_work(None, move |_| Done::Tail {
             lines: feature::page::read_tail(socket, &bare),
             pane,
         });
@@ -128,7 +128,7 @@ impl Gerdr {
             }
             tail.pane = pane.clone();
             tail.reading = true;
-            self.engine.feature_work(None, move |_| Done::CheckTail {
+            self.feature_work(None, move |_| Done::CheckTail {
                 lines: feature::page::read_check_tail(socket, &there, began),
                 pane,
             });
@@ -255,7 +255,7 @@ impl Gerdr {
         self.reselect_review_card(selected);
         let asks = (self.feature(&project, &slug))
             .is_some_and(|f| f.status == Status::Open || f.ships_more());
-        if self.engine.jobs.ship_waits.remove(&key) && asks {
+        if self.desktop.ship_waits.remove(&key) && asks {
             self.ask_ship_checked(&project, &slug, true);
         }
     }

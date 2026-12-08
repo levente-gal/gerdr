@@ -227,20 +227,19 @@ impl Gerdr {
             what: format!("Asking GitHub who can push to #{}", pull.number),
         };
         let (project, slug) = (project.to_owned(), slug.to_owned());
-        self.engine
-            .feature_work(Some(busy), move |_| Done::PushAccess {
-                results: (asks.iter())
-                    .map(|(dir, pull)| {
-                        (
-                            pull.repo.clone(),
-                            pull.number,
-                            feature::pr::push_access(dir, pull),
-                        )
-                    })
-                    .collect(),
-                project,
-                slug,
-            });
+        self.feature_work(Some(busy), move |_| Done::PushAccess {
+            results: (asks.iter())
+                .map(|(dir, pull)| {
+                    (
+                        pull.repo.clone(),
+                        pull.number,
+                        feature::pr::push_access(dir, pull),
+                    )
+                })
+                .collect(),
+            project,
+            slug,
+        });
     }
 
     /// Whether the user can push to each of review `slug`'s pull requests
