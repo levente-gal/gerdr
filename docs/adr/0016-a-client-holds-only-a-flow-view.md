@@ -9,7 +9,7 @@ After ADR 0015 no gerdr wrote a record, but each still held a whole flow engine,
 A client (a gerdr, later a web client) holds only a **flow view** (`flow::View`): the records, the mirror and the flow settings, as the daemon sends them. It reads it, and changes the flow only by commands. The compiler enforces it: the view has no `save_feature`, no `feature_mut`, no jobs.
 
 - The daemon's engine holds a flow view too. The mirror is the published part of its run state, kept current where that changes, not rebuilt from jobs; the engine keeps only its private details (threads, watch internals) in `jobs`. Each query is written once, over the view.
-- The daemon works out what needs herdr's panes (an agent's key state, a stage's standing, its turn) and sends it in the mirror; clients only read it.
+- The daemon sends how herdr's panes stand in the mirror: each project's session as it saw it, and other machines' panes as its links list them. An agent's state, a stage's standing and whose turn it is are worked out over the view, the same for every client.
 - Machine links are the daemon's alone. Placing a stage, and the sandbox and hand-back refusals, are decided in commands (`Refused` with why); what a page shows of another machine comes in the mirror.
 - The daemon runs the whole flow from start to Ship: starting a feature, Ship's git work, and starting sandboxes, here and on other machines. The features being started come in the mirror.
 - What only a gerdr's window uses (tails, the machine dialog, sandbox pages, what was asked to take, what is shown) is that gerdr's own state, not the view's.

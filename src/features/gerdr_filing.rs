@@ -222,7 +222,13 @@ impl Gerdr {
             ];
             let values = values.into_iter().map(|(k, v)| (k.to_owned(), v)).collect();
             let line = crate::features::prompts::render_builtin("send-back", &values).ok()?;
-            self.engine.tell_own_agent(&pane, line.trim(), then).ok()
+            let project = match &origin {
+                Origin::Retro { project, .. } => project.clone(),
+                Origin::Run { .. } => self.project.clone().unwrap_or_default(),
+            };
+            self.engine
+                .tell_own_agent(&project, &pane, line.trim(), then)
+                .ok()
         });
         if told.is_some() {
             return;

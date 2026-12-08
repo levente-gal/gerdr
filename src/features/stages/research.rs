@@ -174,7 +174,7 @@ impl Gerdr {
             }
             let (status, alive) = self
                 .engine
-                .agent_key_state(&agents::AgentKey::Herdr(pane.clone()));
+                .agent_key_state(project, &agents::AgentKey::Herdr(pane.clone()));
             let path = artifacts::research_path(&data, id);
             let answered = stamp(&path).is_some_and(|(at, _)| at >= started)
                 && std::fs::read_to_string(&path)

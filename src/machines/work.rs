@@ -1295,7 +1295,7 @@ impl Gerdr {
         let Some(id) = run.machine.clone().filter(|_| run.pane.is_some()) else {
             return self.show_warning(format!("{} has no agent on another machine", stage.label()));
         };
-        if !self.engine.run_at_work(run) {
+        if !self.engine.run_at_work(project, run) {
             return self.stop_on_machine(project, slug, stage);
         }
         let name = self.engine.machines.machine_name(&id);
@@ -1325,7 +1325,7 @@ impl Gerdr {
         // Only one at work is lost by it: an idle chat's tab just goes. At
         // work as its card says, herdr not seeing it yet just after its start.
         let card = (self.feature(project, slug)).and_then(|f| self.engine.stage_standing(f, stage));
-        let asks = self.engine.stage_run_state(run).0 == Some(AgentStatus::Blocked);
+        let asks = self.engine.stage_run_state(project, run).0 == Some(AgentStatus::Blocked);
         if !live || !(asks || card == Some(crate::chrome::Standing::Working)) {
             return false;
         }
@@ -2038,7 +2038,7 @@ impl crate::flow::engine::Engine {
             (self.view.features.all.values().flatten()).filter(|f| f.status == Status::Open)
         {
             let mut machines: Vec<&str> = (feature.runs.values())
-                .filter(|run| run.ready().is_none() || self.run_at_work(run))
+                .filter(|run| run.ready().is_none() || self.run_at_work(&feature.project, run))
                 .filter(|run| run.pane.is_some())
                 .filter_map(|run| run.machine.as_deref())
                 .collect();
@@ -2078,9 +2078,9 @@ impl crate::flow::engine::Engine {
         }
     }
 
-    pub(crate) fn run_at_work(&self, run: &feature::agents::StageRun) -> bool {
+    pub(crate) fn run_at_work(&self, project: &str, run: &feature::agents::StageRun) -> bool {
         matches!(
-            self.stage_run_state(run).0,
+            self.stage_run_state(project, run).0,
             Some(AgentStatus::Working | AgentStatus::Blocked)
         )
     }

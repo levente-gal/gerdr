@@ -590,6 +590,8 @@ impl Engine {
             problems: (self.view.features.problems.iter())
                 .map(|(source, texts)| (source.clone(), texts.iter().cloned().collect()))
                 .collect(),
+            panes: was.panes.clone(),
+            machine_panes: was.machine_panes.clone(),
             ..self.run_state(was)
         }
     }
@@ -687,17 +689,42 @@ impl Engine {
         }
     }
 
-    /// Whether herdr pane `pane` is in one of the desktop's tabs.
-    pub(crate) fn herdr_pane_there(&self, pane: &str) -> bool {
-        self.facts.here.contains(pane)
+    /// Run `project`'s flow with `facts` of its panes, and publish how
+    /// they stand: the pane queries read the view.
+    pub(crate) fn set_facts(&mut self, project: &str, facts: PaneFacts) {
+        let m = &mut self.view.mirror;
+        let panes = crate::features::Panes {
+            agents: facts.agents.iter().map(|(p, s)| (p.clone(), *s)).collect(),
+            here: facts.here.clone(),
+        };
+        m.panes.insert(project.to_owned(), panes);
+        m.machine_panes = (facts.machines.iter())
+            .map(|(id, panes)| {
+                let listed = panes
+                    .as_ref()
+                    .map(|p| p.iter().map(|(b, s)| (b.clone(), *s)).collect());
+                (id.clone(), listed)
+            })
+            .collect();
+        self.facts = facts;
+    }
+
+    /// The panes machine `id` listed last, if it is reached and listed any.
+    fn listed(&self, id: &str) -> Option<&BTreeMap<String, Option<AgentStatus>>> {
+        self.view.mirror.machine_panes.get(id)?.as_ref()
+    }
+
+    /// Whether herdr pane `pane` is in `project`'s session.
+    pub(crate) fn herdr_pane_there(&self, project: &str, pane: &str) -> bool {
+        (self.view.mirror.panes.get(project)).is_some_and(|p| p.here.contains(pane))
     }
 
     /// What the writer of the feature pane `pane` is in says of it: its
     /// agent's status and whether it is there.
     pub(crate) fn seen_pane_state(&self, pane: &str) -> Option<(Option<AgentStatus>, bool)> {
         let seen = self.view.features.seen.get(pane)?;
-        let known =
-            seen.stands(crate::feature::now()) && self.facts.machines.contains_key(&seen.writer);
+        let known = seen.stands(crate::feature::now())
+            && self.view.mirror.machine_panes.contains_key(&seen.writer);
         Some(match known {
             true => (seen.status, seen.alive),
             false => (Some(AgentStatus::Unknown), true),
@@ -707,19 +734,22 @@ impl Engine {
     /// Whether what pane `pane`'s writer says can't be told now.
     pub(crate) fn seen_out_of_reach(&self, pane: &str) -> Option<bool> {
         let seen = self.view.features.seen.get(pane)?;
-        Some(!seen.stands(crate::feature::now()) || !self.facts.machines.contains_key(&seen.writer))
+        Some(
+            !seen.stands(crate::feature::now())
+                || !self.view.mirror.machine_panes.contains_key(&seen.writer),
+        )
     }
 
     /// Whether pane `pane` is still there: here, or on its machine as it
     /// last listed them (there while unknown).
-    pub(crate) fn pane_there(&self, pane: &str) -> bool {
+    pub(crate) fn pane_there(&self, project: &str, pane: &str) -> bool {
         if let Some((_, alive)) = self.seen_pane_state(pane) {
             return alive;
         }
         let Some((id, bare)) = crate::machines::work::split_pane(pane) else {
-            return self.herdr_pane_there(pane);
+            return self.herdr_pane_there(project, pane);
         };
-        (self.facts.machines.get(id).and_then(Option::as_ref)).is_none_or(|p| p.contains_key(bare))
+        self.listed(id).is_none_or(|p| p.contains_key(bare))
     }
 
     /// What's known of pane `pane` on another machine, unless it is here.
@@ -728,7 +758,7 @@ impl Engine {
             return Some(state);
         }
         let (id, bare) = crate::machines::work::split_pane(pane)?;
-        let Some(panes) = self.facts.machines.get(id).and_then(Option::as_ref) else {
+        let Some(panes) = self.listed(id) else {
             return Some((Some(AgentStatus::Unknown), true));
         };
         Some(match panes.get(bare) {
@@ -742,8 +772,7 @@ impl Engine {
         if let Some(out) = self.seen_out_of_reach(pane) {
             return out;
         }
-        crate::machines::work::split_pane(pane)
-            .is_some_and(|(id, _)| (self.facts.machines.get(id).and_then(Option::as_ref)).is_none())
+        crate::machines::work::split_pane(pane).is_some_and(|(id, _)| self.listed(id).is_none())
     }
 
     /// Whether the agent in herdr pane `pane` of the shown project is paused.
@@ -757,6 +786,7 @@ impl Engine {
     /// there.
     pub(crate) fn agent_key_state(
         &self,
+        project: &str,
         key: &crate::agents::AgentKey,
     ) -> (Option<AgentStatus>, bool) {
         match key {
@@ -764,8 +794,12 @@ impl Engine {
                 if let Some(state) = self.machine_pane_state(pane) {
                     return state;
                 }
-                let status = self.facts.agents.get(pane).copied();
-                (status, status.is_some() || self.herdr_pane_there(pane))
+                let panes = self.view.mirror.panes.get(project);
+                let status = panes.and_then(|p| p.agents.get(pane)).copied();
+                (
+                    status,
+                    status.is_some() || panes.is_some_and(|p| p.here.contains(pane)),
+                )
             }
             _ => (None, false),
         }
@@ -1778,6 +1812,60 @@ mod tests {
         engine.poll([&f]);
         assert!(engine.own_facts("p").is_none());
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn pane_states_are_read_from_the_view_by_project() {
+        let mut engine = Engine::new(Box::new(Fake::default()));
+        let key = crate::agents::AgentKey::Herdr("w1:p1".into());
+        assert_eq!(engine.agent_key_state("p", &key), (None, false));
+        let facts = PaneFacts {
+            agents: [("w1:p1".into(), AgentStatus::Working)].into(),
+            here: ["w1:p1".into(), "w1:p2".into()].into(),
+            machines: [
+                (
+                    "m".into(),
+                    Some([("w2:p1".into(), Some(AgentStatus::Idle))].into()),
+                ),
+                ("n".into(), None),
+            ]
+            .into(),
+            ..Default::default()
+        };
+        engine.set_facts("p", facts);
+        assert_eq!(
+            engine.agent_key_state("p", &key),
+            (Some(AgentStatus::Working), true)
+        );
+        let shell = crate::agents::AgentKey::Herdr("w1:p2".into());
+        assert_eq!(engine.agent_key_state("p", &shell), (None, true));
+        // Another project's session has panes of the same names.
+        assert_eq!(engine.agent_key_state("q", &key), (None, false));
+        let there = crate::agents::AgentKey::Herdr("m/w2:p1".into());
+        assert_eq!(
+            engine.agent_key_state("q", &there),
+            (Some(AgentStatus::Idle), true)
+        );
+        let gone = crate::agents::AgentKey::Herdr("m/w2:p9".into());
+        assert_eq!(engine.agent_key_state("p", &gone), (None, false));
+        // A machine reached with nothing listed, or not reached: not gone.
+        let unlisted = crate::agents::AgentKey::Herdr("n/w1:p1".into());
+        assert_eq!(
+            engine.agent_key_state("p", &unlisted),
+            (Some(AgentStatus::Unknown), true)
+        );
+        assert!(engine.pane_out_of_reach("n/w1:p1") && !engine.pane_out_of_reach("m/w2:p1"));
+        // What the daemon sends carries them, and a desktop reads the same.
+        let mut desktop = Engine::new(Box::new(Fake::default()));
+        desktop.view.mirror = engine.mirror(&engine.view.mirror);
+        assert_eq!(
+            desktop.agent_key_state("p", &key),
+            (Some(AgentStatus::Working), true)
+        );
+        assert_eq!(
+            desktop.agent_key_state("q", &there),
+            (Some(AgentStatus::Idle), true)
+        );
     }
 
     #[test]

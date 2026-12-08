@@ -641,7 +641,8 @@ impl Gerdr {
         let now = feature::now();
         let current = feature.current().filter(|s| needs(*s).is_some());
         let run = current.and_then(|stage| Some((stage, feature.runs.get(&stage)?)));
-        let agent_status = run.and_then(|(_, run)| self.engine.stage_run_state(run).0);
+        let agent_status =
+            run.and_then(|(_, run)| self.engine.stage_run_state(&feature.project, run).0);
         let mut agent_read = false;
         let agent = run.map(|(stage, run)| {
             let watch_key = (panel.project.clone(), panel.slug.clone(), stage);
@@ -673,20 +674,20 @@ impl Gerdr {
             own_status: (feature.own_agents.iter())
                 .filter_map(|a| {
                     let key = crate::agents::AgentKey::Herdr(a.pane.clone()?);
-                    Some((a.n, self.engine.agent_key_state(&key).0))
+                    Some((a.n, self.engine.agent_key_state(&feature.project, &key).0))
                 })
                 .collect(),
             research_status: (feature.research.iter())
                 .filter_map(|r| {
                     let key = crate::agents::AgentKey::Herdr(r.pane.clone()?);
-                    Some((r.id, self.engine.agent_key_state(&key).0))
+                    Some((r.id, self.engine.agent_key_state(&feature.project, &key).0))
                 })
                 .collect(),
             resolving_status: (feature.shipping.resolving.as_ref())
                 .and_then(|r| r.pane.clone())
                 .map_or((None, false), |pane| {
                     self.engine
-                        .agent_key_state(&crate::agents::AgentKey::Herdr(pane))
+                        .agent_key_state(&feature.project, &crate::agents::AgentKey::Herdr(pane))
                 }),
             agent_read,
             tail,

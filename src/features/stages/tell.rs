@@ -214,13 +214,18 @@ impl crate::flow::engine::Engine {
             kind,
             text: line.to_owned(),
         };
-        let sent = self.send_told(run, &told);
+        let sent = self.send_told(&feature.project, run, &told);
         self.ai_work.keep_told(&told, via(run), &sent);
         sent
     }
 
     /// Type `told` into the agent of `run`.
-    fn send_told(&mut self, run: Option<&StageRun>, told: &Told) -> Result<(), String> {
+    fn send_told(
+        &mut self,
+        project: &str,
+        run: Option<&StageRun>,
+        told: &Told,
+    ) -> Result<(), String> {
         let kind = told.kind;
         if kind == SendKind::Nudge {
             return match run.and_then(StageRun::agent_key) {
@@ -238,7 +243,7 @@ impl crate::flow::engine::Engine {
         }
         let pane = run
             .and_then(|r| r.pane.clone())
-            .filter(|p| self.pane_there(p))
+            .filter(|p| self.pane_there(project, p))
             .ok_or_else(|| String::from(TAB_GONE))?;
         self.tell_agent_pane(&pane, told)
     }

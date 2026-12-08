@@ -406,6 +406,23 @@ pub struct Mirror {
     /// the problems list (`Features::problems`).
     #[serde(default)]
     pub(crate) problems: BTreeMap<String, Vec<String>>,
+    /// What herdr says of the panes of each project's session, by project,
+    /// as the flow last saw it (`Engine::set_facts`).
+    #[serde(default)]
+    pub(crate) panes: BTreeMap<String, Panes>,
+    /// The machines reached, by id: the panes each listed last (bare, with
+    /// its agent's status), if it listed any.
+    #[serde(default)]
+    pub(crate) machine_panes: BTreeMap<String, Option<BTreeMap<String, Option<AgentStatus>>>>,
+}
+
+/// What herdr says of the panes of a project's session (see `Mirror::panes`).
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Panes {
+    /// What each agent does.
+    pub(crate) agents: BTreeMap<String, AgentStatus>,
+    /// The panes there.
+    pub(crate) here: BTreeSet<String>,
 }
 
 /// The last lines of a stage agent's pane (see `page::tail`).

@@ -1195,7 +1195,7 @@ impl Engine {
             .any(|pane| {
                 let key = crate::agents::AgentKey::Herdr(pane.to_owned());
                 matches!(
-                    self.agent_key_state(&key).0,
+                    self.agent_key_state(&feature.project, &key).0,
                     Some(AgentStatus::Working | AgentStatus::Blocked)
                 )
             });
@@ -1555,7 +1555,7 @@ impl Engine {
             split_pane(pane).is_none() && {
                 let key = crate::agents::AgentKey::Herdr(pane.to_owned());
                 matches!(
-                    self.agent_key_state(&key).0,
+                    self.agent_key_state(project, &key).0,
                     Some(AgentStatus::Working | AgentStatus::Blocked)
                 )
             }

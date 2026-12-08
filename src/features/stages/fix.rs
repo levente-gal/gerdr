@@ -428,7 +428,9 @@ impl crate::flow::engine::Engine {
         (feature.runs.get(&Stage::Build))
             .filter(|run| !run.unsent())
             .and_then(|run| run.agent_key())
-            .is_some_and(|key| feature::watch::working(self.agent_key_state(&key).0))
+            .is_some_and(|key| {
+                feature::watch::working(self.agent_key_state(&feature.project, &key).0)
+            })
     }
 }
 
@@ -557,8 +559,12 @@ impl crate::flow::engine::Engine {
 
     /// What herdr says of the fix round's agent, Build's `run`: none while
     /// it is paused or on a machine out of reach.
-    fn fix_agent_seen(&self, run: Option<&feature::agents::StageRun>) -> Option<Seen> {
-        run.map_or(Some(Seen::default()), |run| self.run_seen(run))
+    fn fix_agent_seen(
+        &self,
+        project: &str,
+        run: Option<&feature::agents::StageRun>,
+    ) -> Option<Seen> {
+        run.map_or(Some(Seen::default()), |run| self.run_seen(project, run))
     }
 
     /// Put Code review's comments kept at `copy` back with the ones there:
@@ -1447,7 +1453,7 @@ impl crate::flow::engine::Engine {
         }
         let run = feature.runs.get(&Stage::Build);
         // Paused, or on a machine out of reach: nothing it shows says anything.
-        let Some(seen) = self.fix_agent_seen(run) else {
+        let Some(seen) = self.fix_agent_seen(project, run) else {
             return;
         };
         let now = Instant::now();

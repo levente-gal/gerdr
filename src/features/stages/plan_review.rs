@@ -870,7 +870,7 @@ impl crate::flow::engine::Engine {
             .and_then(|r| r.reviewer.as_ref());
         (feature.runs.get(&STAGE).into_iter().chain(parked))
             .filter_map(|run| run.pane.clone())
-            .filter(|pane| self.pane_there(pane))
+            .filter(|pane| self.pane_there(project, pane))
             .collect()
     }
 }
@@ -881,7 +881,7 @@ impl crate::flow::engine::Engine {
         let parked = self
             .feature(project, slug)
             .and_then(|f| f.plan_review.as_ref()?.reviewer.as_ref()?.pane.clone());
-        if let Some(pane) = parked.filter(|p| self.pane_there(p)) {
+        if let Some(pane) = parked.filter(|p| self.pane_there(project, p)) {
             self.close_herdr_pane(&pane);
         }
     }
@@ -1025,7 +1025,7 @@ impl crate::flow::engine::Engine {
             }
             return;
         };
-        let alive = (run.pane.as_deref()).is_some_and(|p| self.pane_there(p));
+        let alive = (run.pane.as_deref()).is_some_and(|p| self.pane_there(project, p));
         if !alive || run.unsent() {
             if self.launch_stage_agent(project, slug, STAGE, &fresh) {
                 self.reviewer_asked(project, slug);
@@ -1148,7 +1148,7 @@ impl crate::flow::engine::Engine {
         }
         let writer = (self.feature(project, slug))
             .and_then(|f| f.runs.get(&STAGE)?.pane.clone())
-            .filter(|pane| self.pane_there(pane));
+            .filter(|pane| self.pane_there(project, pane));
         if let Some(pane) = writer {
             self.close_herdr_pane(&pane);
         }

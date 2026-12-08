@@ -2416,7 +2416,7 @@ impl crate::flow::engine::Engine {
 
 impl crate::flow::engine::Engine {
     /// Whether `run`'s agent is there, as the live pane lists say.
-    pub(crate) fn stage_agent(&self, run: &StageRun) -> Agent {
+    pub(crate) fn stage_agent(&self, project: &str, run: &StageRun) -> Agent {
         if run
             .pane
             .as_deref()
@@ -2424,7 +2424,11 @@ impl crate::flow::engine::Engine {
         {
             return Agent::Unreachable;
         }
-        match run.pane.as_deref().is_some_and(|p| self.pane_there(p)) {
+        match run
+            .pane
+            .as_deref()
+            .is_some_and(|p| self.pane_there(project, p))
+        {
             true => Agent::Here,
             false if run.starting.is_some() => Agent::Starting,
             false => Agent::Gone,
@@ -2448,7 +2452,7 @@ impl crate::flow::engine::Engine {
         if gerdr_reads(self.watch_view(&key).as_ref(), &run) {
             return Some(Standing::Working);
         }
-        let status = self.stage_run_state(&run).0;
+        let status = self.stage_run_state(&f.project, &run).0;
         Some(agent_standing(&run, stage, status, feature::now()))
     }
 
@@ -2468,17 +2472,21 @@ impl crate::flow::engine::Engine {
     /// What herdr says of `run`'s agent now, unless it is paused or on a
     /// machine out of reach: nothing it shows says anything then, and every
     /// watch waits.
-    pub(crate) fn run_seen(&self, run: &StageRun) -> Option<Seen> {
+    pub(crate) fn run_seen(&self, project: &str, run: &StageRun) -> Option<Seen> {
         let held =
             (run.pane.as_deref()).is_some_and(|p| self.pane_out_of_reach(p) || self.pane_paused(p));
-        let (status, alive) = self.stage_run_state(run);
+        let (status, alive) = self.stage_run_state(project, run);
         (!held).then_some(Seen { status, alive })
     }
 
     /// What `run`'s agent does, if known, and whether it is still there.
-    pub(crate) fn stage_run_state(&self, run: &StageRun) -> (Option<AgentStatus>, bool) {
+    pub(crate) fn stage_run_state(
+        &self,
+        project: &str,
+        run: &StageRun,
+    ) -> (Option<AgentStatus>, bool) {
         match run.agent_key() {
-            Some(key) => self.agent_key_state(&key),
+            Some(key) => self.agent_key_state(project, &key),
             None => (None, false),
         }
     }
@@ -2566,7 +2574,7 @@ impl crate::flow::engine::Engine {
                 continue;
             }
             let alive = self
-                .agent_key_state(&agents::AgentKey::Herdr(pane.clone()))
+                .agent_key_state(project, &agents::AgentKey::Herdr(pane.clone()))
                 .1;
             if alive {
                 self.jobs.own_gone.remove(&pane);
@@ -2604,7 +2612,10 @@ impl crate::flow::engine::Engine {
         let now = Instant::now();
         let mut seen = BTreeMap::new();
         for (slug, stage, pane) in idle {
-            if self.pane_out_of_reach(&pane) || self.pane_paused(&pane) || self.pane_there(&pane) {
+            if self.pane_out_of_reach(&pane)
+                || self.pane_paused(&pane)
+                || self.pane_there(project, &pane)
+            {
                 continue;
             }
             let since = self.jobs.idle_gone.get(&pane).copied().unwrap_or(now);
@@ -2713,7 +2724,8 @@ impl crate::flow::engine::Engine {
             if self.pane_paused(&pane) {
                 continue;
             }
-            let (status, alive) = self.agent_key_state(&agents::AgentKey::Herdr(pane.clone()));
+            let (status, alive) =
+                self.agent_key_state(project, &agents::AgentKey::Herdr(pane.clone()));
             let data = store::dir(None, project, &slug);
             let found = (self.last_probe(project, &slug))
                 .and_then(|p| p.resolution.clone())
@@ -3038,7 +3050,7 @@ impl crate::flow::engine::Engine {
         let model = picked(&feature, stage, &agent, &base, PickKind::Model);
         let effort = picked(&feature, stage, &agent, &base, PickKind::Effort);
         let moved = run.base != base || run.asked_model != model || run.asked_effort != effort;
-        if !moved && let Some(pane) = (run.pane.clone()).filter(|p| self.pane_there(p)) {
+        if !moved && let Some(pane) = (run.pane.clone()).filter(|p| self.pane_there(project, p)) {
             return self.focus_agent(&agents::AgentKey::Herdr(pane));
         }
         if let Some(why) = self.prompt_refusal(project, slug, stage) {
@@ -3138,7 +3150,7 @@ impl crate::flow::engine::Engine {
         if let Some(why) = self.prompt_refusal(project, slug, stage) {
             return self.show_warning(why);
         }
-        let pane = (run.pane.clone()).filter(|p| self.pane_there(p));
+        let pane = (run.pane.clone()).filter(|p| self.pane_there(project, p));
         if let Some(pane) = &pane {
             self.stage_effort_switch(pane, &run);
         }
@@ -3287,7 +3299,7 @@ impl crate::flow::engine::Engine {
         let pane = feature.runs.get(&stage).and_then(|r| r.pane.clone());
         // The first agent gets a failed setup run again, like a fresh one.
         let first = !feature.runs.contains_key(&stage);
-        let way = last.and_then(|r| r.to_agent(self.stage_agent(r), false));
+        let way = last.and_then(|r| r.to_agent(self.stage_agent(project, r), false));
         if way == Some(Next::Show)
             && let Some(pane) = pane.clone()
         {
@@ -3313,7 +3325,7 @@ impl crate::flow::engine::Engine {
             // first if it was at work (`asks_before_fresh`).
             let now = (self.feature(project, slug)).and_then(|f| f.runs.get(&stage)?.pane.clone());
             if let Some(old) =
-                pane.filter(|p| fresh && Some(p) != now.as_ref() && self.pane_there(p))
+                pane.filter(|p| fresh && Some(p) != now.as_ref() && self.pane_there(project, p))
             {
                 self.close_herdr_pane(&old);
             }
@@ -3337,7 +3349,7 @@ impl crate::flow::engine::Engine {
         // As the page asks: its tab back since the page was drawn only shows
         // it, and a lock keeps its chat from going on.
         let locked = self.chat_locked_now(&feature, stage);
-        match run.to_agent(self.stage_agent(run), locked) {
+        match run.to_agent(self.stage_agent(project, run), locked) {
             Some(Next::Resume) => {}
             Some(Next::Show) => {
                 if let Some(pane) = run.pane.clone() {
@@ -3522,7 +3534,7 @@ impl crate::flow::engine::Engine {
         let asked = (asked_model.as_deref(), asked_effort.as_deref());
         let waiting = takes_new_work(last, &base, asked, extra)
             .filter(|r| r.machine == machine)
-            .filter(|r| (r.pane.as_deref()).is_some_and(|p| self.pane_there(p)));
+            .filter(|r| (r.pane.as_deref()).is_some_and(|p| self.pane_there(project, p)));
         let text = match prompts::render_builtin(need.template, &values) {
             Ok(text) => {
                 waiting.map_or_else(|| text.clone(), |r| with_earlier_prompt(&text, &r.prompt))
@@ -3714,7 +3726,10 @@ impl crate::flow::engine::Engine {
         let comments = with_edits_told(comments, &data, stage);
         let back = run.sent_back + 1;
         let name = format!("{}-{}-back-{back}.md", stage.key(), run.n);
-        let alive = run.pane.as_deref().is_some_and(|p| self.pane_there(p));
+        let alive = run
+            .pane
+            .as_deref()
+            .is_some_and(|p| self.pane_there(project, p));
         let mut sent = Err(String::from(crate::features::stages::build::TAB_GONE));
         if alive {
             sent = write_prompt(&data, &name, &comments)
@@ -3838,7 +3853,7 @@ impl crate::flow::engine::Engine {
             if run.unsent() {
                 // No work to judge yet, only a tab to lose, unless the user
                 // told it what to do themselves and its file shows it.
-                let alive = self.stage_run_state(&run).1;
+                let alive = self.stage_run_state(&project, &run).1;
                 let watch = self.jobs.agents.entry(key.clone()).or_default();
                 if held_tab_gone(watch, alive, now) && run.live() {
                     self.forget_pane(&project, &slug, stage);
@@ -3859,7 +3874,7 @@ impl crate::flow::engine::Engine {
                 }
                 continue;
             }
-            let (status, alive) = self.stage_run_state(&run);
+            let (status, alive) = self.stage_run_state(&project, &run);
             // Its agent left its tab, herdr not just missing it for a moment.
             let left = status.is_none() && alive && exited(&run, feature::now());
             let watch = self.jobs.agents.entry(key.clone()).or_default();

@@ -437,7 +437,7 @@ impl crate::flow::engine::Engine {
         }
         let key = (feature.project.clone(), feature.slug.clone(), Stage::Build);
         let sent = self.watch_view(&key).is_some_and(|w| w.fixing);
-        match self.stage_run_state(run).0 {
+        match self.stage_run_state(&feature.project, run).0 {
             Some(status @ (AgentStatus::Working | AgentStatus::Blocked)) => {
                 Some(Dot::of_status(status))
             }
@@ -1043,7 +1043,7 @@ impl crate::flow::engine::Engine {
             self.continue_fixes(project, slug);
             return;
         }
-        let alive = run.agent_key().is_some() && self.stage_run_state(&run).1;
+        let alive = run.agent_key().is_some() && self.stage_run_state(project, &run).1;
         let fresh = feature.fresh_milestones;
         let mut sent = Err(String::from(TAB_GONE));
         if fresh {
@@ -1073,7 +1073,7 @@ impl crate::flow::engine::Engine {
             // The one before has done its milestone: its idle chat goes,
             // or a tab would pile up per milestone. One at work stays.
             let working = matches!(
-                self.stage_run_state(&run).0,
+                self.stage_run_state(project, &run).0,
                 Some(AgentStatus::Working | AgentStatus::Blocked)
             );
             if fresh

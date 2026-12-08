@@ -363,7 +363,7 @@ impl crate::flow::engine::Engine {
     fn live_stage_pane(&self, project: &str, slug: &str, stage: Stage) -> Option<String> {
         let run = self.feature(project, slug)?.runs.get(&stage)?;
         let pane = run.pane.clone()?;
-        self.pane_there(&pane).then_some(pane)
+        self.pane_there(project, &pane).then_some(pane)
     }
 
     /// Why current `stage` of feature `slug` can't start over now.

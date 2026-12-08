@@ -321,11 +321,12 @@ impl crate::flow::engine::Engine {
     /// there: one back at its shell's prompt would run it as a command.
     pub(super) fn tell_own_agent(
         &mut self,
+        project: &str,
         pane: &str,
         line: &str,
         then: crate::chat::LineFor,
     ) -> Result<(), String> {
-        if !self.pane_there(pane) || crate::machines::work::split_pane(pane).is_some() {
+        if !self.pane_there(project, pane) || crate::machines::work::split_pane(pane).is_some() {
             return Err(crate::features::stages::build::TAB_GONE.into());
         }
         if !self.pane_runs(pane)? {
@@ -367,7 +368,7 @@ impl crate::flow::engine::Engine {
                 continue;
             }
             let (status, alive) =
-                self.agent_key_state(&crate::agents::AgentKey::Herdr(pane.clone()));
+                self.agent_key_state(project, &crate::agents::AgentKey::Herdr(pane.clone()));
             let written = written_at(&store::dir(None, project, &slug)).filter(|at| *at >= started);
             let watch = (self.jobs.retros)
                 .entry((project.to_owned(), slug.clone(), n))

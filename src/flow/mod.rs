@@ -1104,7 +1104,7 @@ impl Daemon {
             let Some(facts) = self.facts(&project) else {
                 continue;
             };
-            self.engine.facts = facts;
+            self.engine.set_facts(&project, facts);
             // Checks under way when the daemon last stopped went on in their terminals.
             self.engine.adopt_checks_of(&project);
             self.engine.flow_tick(&project);
@@ -1219,7 +1219,8 @@ impl Daemon {
             return Reply::Error { why };
         }
         self.sync();
-        self.engine.facts = self.facts(project).unwrap_or_default();
+        let facts = self.facts(project).unwrap_or_default();
+        self.engine.set_facts(project, facts);
         let live = self.engine.live_of(project);
         let mut hasher = std::hash::DefaultHasher::new();
         serde_json::to_string(&live)
@@ -1248,7 +1249,8 @@ impl Daemon {
             return Reply::Error { why };
         }
         self.sync();
-        self.engine.facts = self.facts(project).unwrap_or_default();
+        let facts = self.facts(project).unwrap_or_default();
+        self.engine.set_facts(project, facts);
         let starts = matches!(&ask, LeaseAsk::Sandbox(a) if a.what.starts_again());
         if starts && self.state.any_desktop().is_none() {
             let here = crate::machines::lease::this_machines_name();
@@ -1277,7 +1279,8 @@ impl Daemon {
             return reply;
         }
         self.sync();
-        self.engine.facts = self.facts(project).unwrap_or_default();
+        let facts = self.facts(project).unwrap_or_default();
+        self.engine.set_facts(project, facts);
         let value = self.engine.act(project, slug, act);
         let (said, changed) = self.saved();
         let (every, said): (Vec<_>, Vec<_>) = said.into_iter().partition(|e| e.to_every_desktop());
