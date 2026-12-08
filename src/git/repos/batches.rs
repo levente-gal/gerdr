@@ -842,11 +842,11 @@ impl Gerdr {
         };
         self.repos.panel = Some(panel);
         if let Some(panel) = self.repos.panel.as_mut() {
-            panel.grouping = self.engine.projects.repo_grouping;
+            panel.grouping = self.projects.repo_grouping;
             let open = self
                 .project
                 .as_ref()
-                .and_then(|p| self.engine.projects.open_feature_groups.get(p));
+                .and_then(|p| self.projects.open_feature_groups.get(p));
             panel.open_groups = open.into_iter().flatten().cloned().collect();
         }
         self.repos_refresh();
@@ -965,7 +965,7 @@ impl Gerdr {
             return;
         };
         let open: BTreeSet<String> = panel.open_groups.iter().cloned().collect();
-        let saved = &mut self.engine.projects.open_feature_groups;
+        let saved = &mut self.projects.open_feature_groups;
         if saved.get(project).map_or(open.is_empty(), |s| *s == open) {
             return;
         }
@@ -974,7 +974,7 @@ impl Gerdr {
         } else {
             saved.insert(project.clone(), open);
         }
-        self.engine.projects.save();
+        self.projects.save();
     }
 
     fn repos_save_review(&mut self) {
@@ -1745,7 +1745,7 @@ impl Gerdr {
         let title = self
             .project
             .as_deref()
-            .and_then(|id| self.engine.projects.project(id))
+            .and_then(|id| self.projects.project(id))
             .map_or("this project", |p| p.name.as_str());
         self.repos.view(&self.repos_env(), title)
     }
@@ -1755,8 +1755,8 @@ impl Gerdr {
         match outcome {
             Outcome::Close => self.close_repos(),
             Outcome::Grouping(grouping) => {
-                self.engine.projects.repo_grouping = grouping;
-                self.engine.projects.save();
+                self.projects.repo_grouping = grouping;
+                self.projects.save();
             }
             // Why a key did nothing.
             Outcome::Notice(text) => self.show_warning(text.into()),
@@ -2572,7 +2572,7 @@ impl Gerdr {
     /// (`Feature::folders`, the home one first) as `launch::zed_roots` has
     /// them, then its stage files (`DOCS_LINK`). Else `zed_roots` of `root`.
     pub(crate) fn zed_folders(&self, root: &Path) -> Vec<PathBuf> {
-        let mut features = self.engine.view.features.all.values().flatten();
+        let mut features = self.view.features.all.values().flatten();
         let Some(feature) =
             features.find(|f| f.folders().iter().any(|(_, dir)| root.starts_with(dir)))
         else {

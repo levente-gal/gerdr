@@ -63,7 +63,7 @@ impl Gerdr {
     /// whole project: its start and stop commands, tickets and workflow
     /// keys. Its workspaces open once it is shown (`open_pending_shared`).
     pub(crate) fn take_shared(&mut self, id: &str, home: PathBuf, shared: &Shared) {
-        let Some(project) = self.engine.projects.project_mut(id) else {
+        let Some(project) = self.projects.project_mut(id) else {
             return tracing::warn!("no project {id} to start from its shared file");
         };
         project.before_start = shared.before_start.clone();
@@ -71,7 +71,7 @@ impl Gerdr {
         project.tickets = shared.tickets.clone();
         shared.workflow.apply(&mut project.workflow);
         project.shared_base = Some(Box::new(shared.clone()));
-        self.engine.projects.save();
+        self.projects.save();
         self.life.open_shared = Some((id.to_owned(), home));
     }
 
@@ -144,7 +144,7 @@ impl Gerdr {
         }
         let record = open.record.clone();
         if let Some(r) = (self.project.clone())
-            .and_then(|id| self.engine.projects.project_mut(&id))
+            .and_then(|id| self.projects.project_mut(&id))
             .and_then(|p| p.workspaces.iter_mut().find(|r| r.id == record))
         {
             r.label = open.name.clone();
@@ -160,7 +160,7 @@ impl Gerdr {
             self.launch_next_zed();
         }
         self.prune();
-        self.engine.projects.save();
+        self.projects.save();
     }
 
     /// Add `tab` of a shared file to workspace `w` on `dir`: its leaves laid
@@ -237,8 +237,7 @@ impl Gerdr {
     /// were started from (see `PaneRecord::shared`).
     fn pin_panes(&mut self, w: usize, pins: Vec<(String, String)>) {
         let id = self.workspaces[w].record.clone();
-        let Some(record) =
-            (self.project.clone()).and_then(|p| self.engine.projects.record_mut(&p, &id))
+        let Some(record) = (self.project.clone()).and_then(|p| self.projects.record_mut(&p, &id))
         else {
             return;
         };

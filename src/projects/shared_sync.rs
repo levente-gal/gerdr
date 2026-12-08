@@ -718,12 +718,12 @@ impl crate::Gerdr {
         let id = self.project.clone()?;
         let home = self.sides_home()?;
         if self.record_tabs() {
-            self.engine.projects.save();
+            self.projects.save();
         }
         let agents = self.settings.agent_config.clone();
-        let read = Now::read(self.engine.projects.project_mut(&id)?, home, &agents)?;
+        let read = Now::read(self.projects.project_mut(&id)?, home, &agents)?;
         if read.as_ref().is_ok_and(|(_, pinned)| *pinned) {
-            self.engine.projects.save();
+            self.projects.save();
         }
         Some(read.map(|(now, _)| now))
     }
@@ -759,11 +759,11 @@ impl crate::Gerdr {
             }
             Some(Ok(now)) => now,
         };
-        let Some(project) = self.engine.projects.project_mut(&now.id) else {
+        let Some(project) = self.projects.project_mut(&now.id) else {
             return;
         };
         let effects = self.life.shared.sync(project, &now);
-        self.engine.projects.save();
+        self.projects.save();
         self.run_shared(&now.home, effects);
         self.refresh_shared_marks();
         let new = self.life.shared.news();
@@ -803,7 +803,7 @@ impl crate::Gerdr {
         let Some(Ok(now)) = self.shared_now() else {
             return self.life.shared.clear();
         };
-        if let Some(project) = self.engine.projects.project(&now.id) {
+        if let Some(project) = self.projects.project(&now.id) {
             self.life.shared.mark(project, &now);
         }
     }
@@ -843,9 +843,7 @@ impl crate::Gerdr {
         let Some(record) = self.record(&id).cloned() else {
             return;
         };
-        if let Some(r) =
-            (self.project.clone()).and_then(|p| self.engine.projects.record_mut(&p, &id))
-        {
+        if let Some(r) = (self.project.clone()).and_then(|p| self.projects.record_mut(&p, &id)) {
             r.label = shared.label.clone();
             r.venv = shared.venv.clone();
         }
@@ -884,7 +882,7 @@ impl crate::Gerdr {
             self.launch_next_zed();
         }
         self.prune();
-        self.engine.projects.save();
+        self.projects.save();
     }
 
     /// Take item `key` of the shown project's shared file, or each one
@@ -898,11 +896,11 @@ impl crate::Gerdr {
             }
             None => return self.show_warning("This project has no shared file now".into()),
         };
-        let Some(project) = self.engine.projects.project_mut(&now.id) else {
+        let Some(project) = self.projects.project_mut(&now.id) else {
             return;
         };
         let effects = self.life.shared.take(project, &now, key);
-        self.engine.projects.save();
+        self.projects.save();
         self.run_shared(&now.home, effects);
         self.refresh_shared_marks();
     }
@@ -948,7 +946,7 @@ impl crate::Gerdr {
             }
             _ => return self.show_warning("That project isn't shown now: nothing ported".into()),
         };
-        let Some(project) = self.engine.projects.project_mut(&now.id) else {
+        let Some(project) = self.projects.project_mut(&now.id) else {
             return;
         };
         let (path, name) = match port(project, &now, key) {
@@ -958,7 +956,7 @@ impl crate::Gerdr {
                 return self.show_error(err);
             }
         };
-        self.engine.projects.save();
+        self.projects.save();
         self.refresh_shared_marks();
         let file = crate::sys::paths::tilde(&path, crate::home_dir().as_deref());
         let text = format!("Ported {name} to {file}: commit it for the team");

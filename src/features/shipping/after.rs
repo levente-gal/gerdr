@@ -214,7 +214,7 @@ impl Gerdr {
         text: String,
     ) {
         for dir in &dirs {
-            self.engine.view.features.docs_linked.remove(dir);
+            self.view.features.docs_linked.remove(dir);
         }
         let done =
             (self.feature(project, slug)).and_then(|f| f.after_done(AfterStep::Remove).cloned());

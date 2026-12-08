@@ -479,7 +479,7 @@ impl Gerdr {
     pub(crate) fn phone_new_offer(&self, projects: &[String]) -> Value {
         let agents: serde_json::Map<String, Value> = (projects.iter())
             .map(|id| {
-                let workflow = self.engine.projects.project(id).map(|p| &p.workflow);
+                let workflow = self.projects.project(id).map(|p| &p.workflow);
                 let (names, default) = crate::features::stages::agents::new_discover_agents(
                     workflow,
                     &self.launcher.cli_agents,
@@ -511,7 +511,7 @@ impl Gerdr {
         if title.is_empty() {
             return refuse("Give it a title".into());
         }
-        let Some(p) = self.engine.projects.project(&project) else {
+        let Some(p) = self.projects.project(&project) else {
             return refuse("gerdr has no such project".into());
         };
         let Some(from) = p.workspaces.first().map(|w| w.dir.clone()) else {
@@ -529,7 +529,7 @@ impl Gerdr {
                 return refuse(format!("{name} can't run Discover here"));
             }
         }
-        let others = self.engine.projects.other_projects_dirs(&project);
+        let others = self.projects.other_projects_dirs(&project);
         let work = starting::Work::Named {
             from,
             search,
@@ -598,7 +598,7 @@ impl Gerdr {
                 _ => None,
             })
             .collect();
-        let criteria = self.engine.view.features.criteria(project, slug);
+        let criteria = self.view.features.criteria(project, slug);
         let buttons: Vec<Option<PhoneButton>> = (actions.into_iter().enumerate())
             .map(|(i, (b, outcome))| {
                 let mut button = PhoneButton::new(
@@ -723,7 +723,7 @@ impl Gerdr {
     /// one the desktop shows when none is asked.
     pub(crate) fn phone_offer(&self, project: &str, slug: &str, stage: Option<usize>) -> Value {
         if self.feature(project, slug).is_none()
-            && let Some(s) = self.engine.starting(project, slug)
+            && let Some(s) = self.view.starting(project, slug)
         {
             return starting_offer(s, std::time::Instant::now());
         }
@@ -836,7 +836,7 @@ impl Gerdr {
         match act {
             PhoneAct::Press { stage, id, text } => {
                 if self.feature(&project, &slug).is_none()
-                    && let Some(s) = self.engine.starting(&project, &slug)
+                    && let Some(s) = self.view.starting(&project, &slug)
                 {
                     let Some(act) = starting_press(s, &id) else {
                         return json!({ "error": "That button isn't on its page any more" });

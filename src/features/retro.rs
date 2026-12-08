@@ -185,7 +185,7 @@ impl Gerdr {
         if live_retro(feature).is_none() {
             return self.retro_with_skills(project, slug);
         }
-        if self.engine.retro_agent(feature).busy() {
+        if self.view.retro_agent(feature).busy() {
             return self.show_warning(WRITING.into());
         }
         self.ask_retro_again(project, slug);

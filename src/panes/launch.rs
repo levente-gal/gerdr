@@ -306,7 +306,7 @@ impl Gerdr {
         let kept = self
             .project
             .as_deref()
-            .and_then(|id| self.engine.projects.project(id))
+            .and_then(|id| self.projects.project(id))
             .and_then(|p| p.workspaces.iter().find(|r| r.keeps_place()))
             .cloned();
         if let Some(record) = kept {
@@ -323,7 +323,7 @@ impl Gerdr {
         let dir = self
             .project
             .as_deref()
-            .and_then(|id| self.engine.projects.project(id))
+            .and_then(|id| self.projects.project(id))
             .map(crate::projects::home::dir)
             .or_else(home_dir)
             .unwrap_or_default();
@@ -384,7 +384,7 @@ impl Gerdr {
             return;
         };
         let own = (self.project.clone()).and_then(|project| {
-            let all = self.engine.view.features.all.get(&project)?;
+            let all = self.view.features.all.get(&project)?;
             let slug = crate::features::workspace::feature_on(all, &dir)?
                 .slug
                 .clone();
@@ -416,7 +416,7 @@ impl Gerdr {
     /// Look for the installed agent CLIs again (see `cli_agents`).
     pub fn refresh_cli_agents(&mut self) {
         self.launcher.cli_agents = cli::installed(&self.settings.agent_config);
-        self.engine.view.cli_agents = self.launcher.cli_agents.clone();
+        self.view.cli_agents = self.launcher.cli_agents.clone();
     }
 
     /// Show Cursor chat `id`: the project's Cursor, started if it isn't

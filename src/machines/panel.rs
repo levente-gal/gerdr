@@ -1320,9 +1320,9 @@ impl Gerdr {
         self.ui.hover.tooltip.hide();
         self.chrome.drop_tooltip();
         let selected = on
-            .and_then(|name| self.engine.machines.saved.keys().position(|n| n == name))
+            .and_then(|name| self.machines.saved.keys().position(|n| n == name))
             .unwrap_or(0);
-        let count = self.engine.machines.saved.len() + 1;
+        let count = self.machines.saved.len() + 1;
         let page = chrome::machines_shown(count, self.output_size());
         self.ui.overlays.machines_panel = Some(MachinesPanel {
             selected,
@@ -1345,9 +1345,8 @@ impl Gerdr {
     /// gone features left there: rows, and what their buttons press.
     fn machine_runs(&self, ids: &[String]) -> Vec<(MachineRunView, Vec<Press>)> {
         let on = |machine: Option<&String>| machine.is_some_and(|m| ids.contains(m));
-        let viewed = self.engine.view.features.viewed.values().flatten();
+        let viewed = self.view.features.viewed.values().flatten();
         let features: Vec<&Feature> = self
-            .engine
             .view
             .features
             .all
@@ -1361,7 +1360,7 @@ impl Gerdr {
                 let Some(pane) = run.pane.as_deref().filter(|_| on(run.machine.as_ref())) else {
                     continue;
                 };
-                let (status, alive) = self.engine.stage_run_state(&f.project, run);
+                let (status, alive) = self.view.stage_run_state(&f.project, run);
                 if !alive {
                     continue;
                 }
@@ -1437,7 +1436,7 @@ impl Gerdr {
             ));
         }
         for id in ids {
-            let left = self.engine.machines.left.get(&Some(id.clone()));
+            let left = self.machines.left.get(&Some(id.clone()));
             let Some(left) = left.filter(|l| !l.is_empty()) else {
                 continue;
             };
@@ -1457,9 +1456,9 @@ impl Gerdr {
 
     /// The panel's rows, and the detail of list row `selected`.
     fn machines_content(&self, selected: usize) -> Content {
-        let rows: Vec<MachineRowView> = (self.engine.machines.saved.iter())
+        let rows: Vec<MachineRowView> = (self.machines.saved.iter())
             .map(|(name, saved)| {
-                let link = self.engine.machines.links.get(name);
+                let link = self.machines.links.get(name);
                 let (state, dot) = link_chip(link.map(|l| &l.state));
                 MachineRowView {
                     name: name.clone(),
@@ -1480,16 +1479,10 @@ impl Gerdr {
         let row_name = name.clone();
         let target = row.address.clone();
         let dot = row.dot;
-        let link = self.engine.machines.links.get(&name);
+        let link = self.machines.links.get(&name);
         let state = link.map(|l| &l.state);
-        let ids = self
-            .engine
-            .machines
-            .machine_ids(&self.engine.projects, &name);
-        let same = self
-            .engine
-            .machines
-            .same_machines_as(&self.engine.projects, &name);
+        let ids = self.machines.machine_ids(&self.projects, &name);
+        let same = self.machines.same_machines_as(&self.projects, &name);
         let mut facts = machine_facts(
             &target,
             state,
@@ -1499,7 +1492,7 @@ impl Gerdr {
             ids.first().map(String::as_str),
         );
         // The addresses it isn't using, in the order they are tried.
-        let others: Vec<&str> = (self.engine.machines.saved.get(&name).into_iter())
+        let others: Vec<&str> = (self.machines.saved.get(&name).into_iter())
             .flat_map(|a| a.0.iter().map(String::as_str))
             .filter(|a| *a != target)
             .collect();
@@ -1564,15 +1557,11 @@ impl Gerdr {
             };
             return Some((content, view));
         }
-        let selected = panel.selected.min(self.engine.machines.saved.len());
+        let selected = panel.selected.min(self.machines.saved.len());
         let mut content = self.machines_content(selected);
         let form = (panel.edit.as_ref()).filter(|f| content.name(selected) == Some(&f.machine));
         if let (Some(form), Some(detail)) = (form, content.detail.as_mut()) {
-            let trying = self
-                .engine
-                .machines
-                .edit_try()
-                .filter(|t| t.name == form.machine);
+            let trying = self.machines.edit_try().filter(|t| t.name == form.machine);
             let (view, edit) = edit_parts(form, trying.map(|t| t.progress.as_str()));
             detail.edit = Some(view);
             content.edit = Some(edit);
@@ -1638,7 +1627,7 @@ impl Gerdr {
         let project = self
             .project
             .as_deref()
-            .and_then(|id| self.engine.projects.project(id));
+            .and_then(|id| self.projects.project(id));
         let Some(project) = project else {
             return Content {
                 detail: Some(placement_detail(
@@ -1649,11 +1638,9 @@ impl Gerdr {
                 ..Content::default()
             };
         };
-        let features =
-            (self.engine.view.features.all.get(&project.id)).map_or(&[][..], Vec::as_slice);
+        let features = (self.view.features.all.get(&project.id)).map_or(&[][..], Vec::as_slice);
         let up = |name: &str| {
-            (self.engine.machines.links.get(name))
-                .is_some_and(|l| matches!(l.state, LinkState::Up(_)))
+            (self.machines.links.get(name)).is_some_and(|l| matches!(l.state, LinkState::Up(_)))
         };
         let (mut runs, mut presses) = (Vec::new(), Vec::new());
         for stage in Stage::ALL.into_iter().filter(|s| s.facts().placed) {
@@ -1693,14 +1680,8 @@ impl Gerdr {
         let Some(id) = self.project.clone() else {
             return;
         };
-        let names: Vec<String> = self.engine.machines.saved.keys().cloned().collect();
-        let Some(project) = self
-            .engine
-            .projects
-            .projects
-            .iter_mut()
-            .find(|p| p.id == id)
-        else {
+        let names: Vec<String> = self.machines.saved.keys().cloned().collect();
+        let Some(project) = self.projects.projects.iter_mut().find(|p| p.id == id) else {
             return;
         };
         let machines = &mut project.workflow.machines;
@@ -1708,7 +1689,7 @@ impl Gerdr {
             None => machines.remove(&stage),
             Some(to) => machines.insert(stage, to),
         };
-        if !self.engine.projects.save_projects(&[id]) {
+        if !self.projects.save_projects(&[id]) {
             self.show_error("gerdr couldn't write the project's file".to_owned());
         }
     }
@@ -1716,7 +1697,7 @@ impl Gerdr {
     /// Open the edit form on machine `name`, the keyboard on its name with
     /// `on_name`.
     fn open_edit(&mut self, name: &str, on_name: bool) {
-        let Some(address) = self.engine.machines.saved.get(name).cloned() else {
+        let Some(address) = self.machines.saved.get(name).cloned() else {
             return;
         };
         if let Some(panel) = self.ui.overlays.machines_panel.as_mut() {
@@ -1727,8 +1708,8 @@ impl Gerdr {
     /// The edit form is done: closed with nothing kept of it, the selection
     /// on machine `name` when given, as it may have a new name.
     pub(crate) fn edit_closed(&mut self, name: Option<&str>) {
-        let row = name.and_then(|name| self.engine.machines.saved.keys().position(|n| n == name));
-        let count = self.engine.machines.saved.len() + 1;
+        let row = name.and_then(|name| self.machines.saved.keys().position(|n| n == name));
+        let count = self.machines.saved.len() + 1;
         let page = chrome::machines_shown(count, self.output_size());
         if let Some(panel) = self.ui.overlays.machines_panel.as_mut() {
             panel.edit_done(name, row, (page, count));
@@ -1749,7 +1730,7 @@ impl Gerdr {
             // Asks when it holds sandboxes; else gone at once, with Undo.
             Press::Remove(name) => self.ask_remove_machine(&name),
             Press::Fix(name) => {
-                let link = self.engine.machines.links.get(&name);
+                let link = self.machines.links.get(&name);
                 let fix = link.and_then(|l| link_failure(Some(&l.state))?.fix(l.target()));
                 let Some(fix) = fix else {
                     return self.show_warning(format!("Nothing to fix on {name} now"));
@@ -1784,7 +1765,7 @@ impl Gerdr {
             // A sandbox stops from any gerdr showing it, as from its page.
             Press::Stop(RunRef::Sandbox(project, slug)) => self.ask_stop_sandbox(&project, &slug),
             Press::Stop(RunRef::Left(id)) => {
-                let left = self.engine.machines.left.get(&Some(id)).cloned();
+                let left = self.machines.left.get(&Some(id)).cloned();
                 if let Some(left) = left.filter(|l| !l.is_empty()) {
                     self.ask_remove_sandbox_leftovers(left);
                 }
@@ -1827,8 +1808,7 @@ impl Gerdr {
                 self.run_fix(fix);
             }
             // The list waits while it is tried, as the fields do.
-            Press::AddAddress | Press::RemoveAddress(_)
-                if self.engine.machines.edit_try().is_some() => {}
+            Press::AddAddress | Press::RemoveAddress(_) if self.machines.edit_try().is_some() => {}
             Press::AddAddress => {
                 if let Some(panel) = self.ui.overlays.machines_panel.as_mut() {
                     panel.add_address();
@@ -1996,7 +1976,7 @@ impl Gerdr {
     pub(crate) fn machines_panel_field_mut(
         &mut self,
     ) -> Option<&mut crate::ui::text_field::TextField> {
-        if self.engine.machines.edit_try().is_some() {
+        if self.machines.edit_try().is_some() {
             return None;
         }
         let panel = self.ui.overlays.machines_panel.as_mut()?;

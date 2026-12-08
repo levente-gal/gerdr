@@ -341,8 +341,8 @@ impl Gerdr {
         }
         let same = |a: &Path, b: &Path| a == b || a.canonicalize().ok() == b.canonicalize().ok();
         // Seen from a machine that runs it for another's feature, it is here too.
-        let feature = (self.engine.view.features.all.values().flatten())
-            .chain(self.engine.view.features.viewed.values().flatten())
+        let feature = (self.view.features.all.values().flatten())
+            .chain(self.view.features.viewed.values().flatten())
             .find(|f| {
                 same(&f.dir, dir)
                     && (f.sandbox.as_ref())
@@ -359,8 +359,8 @@ impl Gerdr {
     /// With no run commands the dialog for them opens: nothing would run.
     fn can_start_sandbox(&mut self, feature: &Feature) -> bool {
         let key = (feature.project.clone(), feature.slug.clone());
-        let stopping = self.engine.view.mirror.sandbox_stops.contains(&key);
-        let runs = self.engine.projects.workflows(feature, |w| w.run.clone());
+        let stopping = self.view.mirror.sandbox_stops.contains(&key);
+        let runs = self.projects.workflows(feature, |w| w.run.clone());
         match sandbox_start_refusal(feature, stopping, has_commands(&runs)) {
             None => return true,
             Some(StartRefusal::Busy) => self.show_warning(format!(
@@ -393,7 +393,7 @@ impl Gerdr {
         let here = match &feature.sandbox {
             Some(run) => run.machine.is_none(),
             None => matches!(
-                (self.engine).place_shown(project, slug, Stage::ManualTest),
+                (self.view).place_shown(project, slug, Stage::ManualTest),
                 Placed::Here
             ),
         };
@@ -451,11 +451,8 @@ impl Gerdr {
         if !self.can_start_sandbox(&feature) {
             return;
         }
-        let prepares = self
-            .engine
-            .projects
-            .workflows(&feature, |w| w.prepare.clone());
-        let runs = self.engine.projects.workflows(&feature, |w| w.run.clone());
+        let prepares = self.projects.workflows(&feature, |w| w.prepare.clone());
+        let runs = self.projects.workflows(&feature, |w| w.run.clone());
         let mut lines = lines_of(&feature, &prepares, true);
         lines.extend(lines_of(&feature, &runs, false));
         if lines.is_empty() {
@@ -533,7 +530,7 @@ impl Gerdr {
 
     /// The page the settings of `project` name for its sandbox's app.
     pub(crate) fn set_sandbox_url(&self, project: &str) -> Option<String> {
-        (self.engine.projects.project(project)).and_then(|p| p.workflow.sandbox_url.clone())
+        (self.projects.project(project)).and_then(|p| p.workflow.sandbox_url.clone())
     }
 
     fn ask_sandbox(
@@ -576,7 +573,7 @@ impl Gerdr {
     /// it ends what runs.
     pub(crate) fn ask_stop_sandbox(&mut self, project: &str, slug: &str) {
         let key = (project.to_owned(), slug.to_owned());
-        if self.engine.view.mirror.sandbox_stops.contains(&key) {
+        if self.view.mirror.sandbox_stops.contains(&key) {
             let act = SandboxAct::Stop {
                 what: StopFor::Stop,
             };
@@ -635,14 +632,14 @@ impl Gerdr {
                 "The sandbox failed before its Prepare steps: no agent can fix that".into(),
             );
         };
-        let (_, command) = match self.engine.view.picked_cli(
-            &self.engine.projects,
-            &feature,
-            feature::Stage::Build,
-        ) {
-            Ok(picked) => picked,
-            Err(why) => return self.show_warning(why),
-        };
+        let (_, command) =
+            match self
+                .view
+                .picked_cli(&self.projects, &feature, feature::Stage::Build)
+            {
+                Ok(picked) => picked,
+                Err(why) => return self.show_warning(why),
+            };
         let log = match run.machine.as_deref() {
             Some(id) => format!("{} on {}", step.log.display(), self.machine_name(id)),
             None => step.log.display().to_string(),
@@ -688,7 +685,7 @@ impl Gerdr {
     pub(crate) fn look_for_sandbox_leftovers(&mut self) {
         self.report_left_there();
         // A gerdr that died copying left main's containers paused.
-        let paused_in = (self.engine.view.features.all.values().flatten())
+        let paused_in = (self.view.features.all.values().flatten())
             .filter(|f| (f.sandbox.as_ref()).is_none_or(|run| run.machine.is_none()))
             .map(|f| sandbox_dir(&f.project, &f.slug))
             .collect();
@@ -705,7 +702,7 @@ impl Gerdr {
 
     fn look_for_left(&mut self, machine: Option<String>, host: Host, paused_in: Vec<PathBuf>) {
         // A gerdr connected here answers for its own sandboxes.
-        let up: Vec<String> = (self.engine.machines.links.values())
+        let up: Vec<String> = (self.machines.links.values())
             .filter_map(|link| link.work.as_ref().map(|work| work.id.clone()))
             .collect();
         let gerdr_there = (machine.as_deref())
@@ -782,7 +779,7 @@ impl Gerdr {
     /// What sandboxes of gone features left, as tasks: a row each, while its
     /// machine is connected, with Remove.
     pub(crate) fn sandbox_left_tasks(&self) -> Vec<crate::ui::tasks::Task> {
-        let shown = (self.engine.machines.left.iter()).filter(|(machine, _)| match machine {
+        let shown = (self.machines.left.iter()).filter(|(machine, _)| match machine {
             Some(id) => self.work_of(id).is_some(),
             None => true,
         });
@@ -801,10 +798,7 @@ impl Gerdr {
                 };
                 detail.push(match &left.from {
                     Some(from) => {
-                        format!(
-                            "{started} by {}",
-                            self.engine.machines.left_from_text(from, now)
-                        )
+                        format!("{started} by {}", self.machines.left_from_text(from, now))
                     }
                     None => started,
                 });
@@ -838,15 +832,15 @@ impl Gerdr {
     /// once while it runs, however often a machine comes back.
     pub(crate) fn sandbox_leftovers(&mut self, machine: Option<String>, stacks: Vec<LeftStack>) {
         if stacks.is_empty() {
-            self.engine.machines.left.remove(&machine);
+            self.machines.left.remove(&machine);
         } else {
-            self.engine.machines.left.insert(machine, stacks.clone());
+            self.machines.left.insert(machine, stacks.clone());
         }
         let mut stacks: Vec<LeftStack> = stacks
             .into_iter()
             .filter(|left| left.from.is_none())
             .collect();
-        stacks.retain(|left| self.engine.machines.left_told.insert(left.clone()));
+        stacks.retain(|left| self.machines.left_told.insert(left.clone()));
         if stacks.is_empty() {
             return;
         }
@@ -871,7 +865,7 @@ impl Gerdr {
         let jobs: Vec<_> = (stacks.into_iter())
             .map(|left| {
                 // If it can't be removed, it is said again when next found.
-                self.engine.machines.left_told.remove(&left);
+                self.machines.left_told.remove(&left);
                 let (host, dir) = self.left_stack_place(&left);
                 // Another gerdr's folder there is its own: only its containers go.
                 let dir = dir.filter(|_| left.from.is_none());
@@ -902,13 +896,10 @@ impl Gerdr {
         removed: Vec<LeftStack>,
         problems: Vec<String>,
     ) {
-        for stacks in self.engine.machines.left.values_mut() {
+        for stacks in self.machines.left.values_mut() {
             stacks.retain(|left| !removed.contains(left));
         }
-        self.engine
-            .machines
-            .left
-            .retain(|_, stacks| !stacks.is_empty());
+        self.machines.left.retain(|_, stacks| !stacks.is_empty());
         if problems.is_empty() {
             self.show_success("Removed what sandboxes left".into());
         } else {

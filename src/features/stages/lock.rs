@@ -109,7 +109,7 @@ impl Gerdr {
         if !feature.is_done(stage) {
             return self.show_warning(format!("{} isn't done", stage.label()));
         }
-        if let Some(why) = self.engine.stage_lock_warning(project, slug, stage) {
+        if let Some(why) = self.view.stage_lock_warning(project, slug, stage) {
             return self.show_warning(why);
         }
         // A review reopened for new commits: its CI is its Verify, so one
@@ -124,14 +124,12 @@ impl Gerdr {
                 what: format!("Reading the checks of #{}", pull.number),
             };
             let (project, slug) = (project.to_owned(), slug.to_owned());
-            return self
-                .engine
-                .feature_work(Some(busy), move |_| Done::ReopenChecked {
-                    refusal: crate::feature::pr::ci_refusals(&reads),
-                    project,
-                    slug,
-                    stage,
-                });
+            return self.feature_work(Some(busy), move |_| Done::ReopenChecked {
+                refusal: crate::feature::pr::ci_refusals(&reads),
+                project,
+                slug,
+                stage,
+            });
         }
         self.reopen_checked(project, slug, stage);
     }

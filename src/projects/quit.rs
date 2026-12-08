@@ -253,7 +253,7 @@ impl Gerdr {
         // The flow daemon outlives gerdr: whether it should is asked.
         let flow = self.flow_running();
         let Some(id) = self.project.as_deref() else {
-            match self.engine.projects.quit_choice {
+            match self.projects.quit_choice {
                 _ if !flow => self.quit_app(Stops::default()),
                 Some(choice) => self.quit_app(Stops {
                     session: false,
@@ -269,7 +269,6 @@ impl Gerdr {
         if !flow
             && self.session.herdr.is_none()
             && !self
-                .engine
                 .projects
                 .project(id)
                 .is_some_and(|p| herdr::is_running(&p.session))
@@ -278,7 +277,7 @@ impl Gerdr {
             self.quit_app(Stops::default());
             return;
         }
-        match self.engine.projects.quit_choice {
+        match self.projects.quit_choice {
             Some(choice) => self.quit_app(choice.stops()),
             None => self.open_quit(),
         }
@@ -290,7 +289,7 @@ impl Gerdr {
         self.ui.overlays.quit = Some(QuitDialog::quitting(
             self.stop_picks(),
             self.shown_apps(),
-            self.engine.projects.quit_choice.is_some(),
+            self.projects.quit_choice.is_some(),
             self.flow_running(),
         ));
         if let Some(dialog) = self.ui.overlays.quit.as_mut() {
@@ -303,10 +302,9 @@ impl Gerdr {
 
     /// What to check to stop: as picked last.
     fn stop_picks(&self) -> Stops {
-        self.engine
-            .projects
+        self.projects
             .stop_picks
-            .or(self.engine.projects.quit_choice.map(QuitChoice::stops))
+            .or(self.projects.quit_choice.map(QuitChoice::stops))
             .unwrap_or_default()
     }
 
@@ -321,14 +319,14 @@ impl Gerdr {
     /// Do what the quit dialog asked.
     pub fn apply_quit(&mut self, outcome: Outcome) {
         if let Outcome::Go { stops, .. } = outcome {
-            self.engine.projects.stop_picks = Some(stops);
+            self.projects.stop_picks = Some(stops);
         }
         if let Some(switch) = self.ui.overlays.quit.as_mut().and_then(|d| d.switch.take()) {
             self.ui.overlays.quit = None;
             self.refresh_pointer_focus();
             return match outcome {
                 Outcome::Go { stops, .. } => {
-                    self.engine.projects.save();
+                    self.projects.save();
                     self.switch_now(switch, stops)
                 }
                 Outcome::NewGerdr => self.open_in_new_gerdr(switch),
@@ -342,8 +340,8 @@ impl Gerdr {
             self.refresh_pointer_focus();
             return;
         };
-        self.engine.projects.quit_choice = remember.then_some(QuitChoice::Stops(stops));
-        self.engine.projects.save();
+        self.projects.quit_choice = remember.then_some(QuitChoice::Stops(stops));
+        self.projects.save();
         self.ui.overlays.quit = None;
         self.quit_app(stops);
     }
@@ -414,7 +412,6 @@ impl Gerdr {
             Ok(child) => {
                 self.procs.children.push(child);
                 let name = self
-                    .engine
                     .projects
                     .project(&switch.id)
                     .map_or(switch.id.clone(), |p| p.name.clone());
@@ -470,8 +467,7 @@ impl Gerdr {
     pub fn quit_view(&self) -> Option<QuitView> {
         let dialog = self.ui.overlays.quit.as_ref()?;
         let name = |id: &str| {
-            self.engine
-                .projects
+            self.projects
                 .project(id)
                 .map_or_else(|| id.to_owned(), |p| p.name.clone())
         };

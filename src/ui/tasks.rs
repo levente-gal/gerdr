@@ -397,7 +397,7 @@ impl Gerdr {
 
     /// Look again at what reads files: the apps kept.
     pub fn look_at_kept(&mut self) {
-        self.keep.look_at_kept(&self.engine.projects.projects);
+        self.keep.look_at_kept(&self.projects.projects);
         self.keep.phone = crate::phone::devices::look();
     }
 
@@ -406,11 +406,11 @@ impl Gerdr {
         let mut tasks = git_tasks(&runner::turns());
         tasks.extend(import_task(crate::panes::profile_import::importing()));
         tasks.extend(kept_tasks(&self.keep.kept));
-        tasks.extend(self.engine.view.feature_tasks(&self.engine.projects));
+        tasks.extend(self.view.feature_tasks(&self.projects));
         tasks.extend(self.machine_tasks());
         tasks.extend(self.sandbox_left_tasks());
         tasks.extend(self.take_tasks());
-        tasks.extend(self.engine.ai_work.tasks());
+        tasks.extend(self.ai_work.tasks());
         tasks.extend(self.paused_task());
         tasks.extend(self.keep.phone.task(crate::sys::clock::now_secs()));
         tasks

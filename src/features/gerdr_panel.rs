@@ -142,7 +142,7 @@ impl Gerdr {
             .ui
             .overlays
             .feature_tab
-            .sync(&self.engine.view.features, shown)
+            .sync(&self.view.features, shown)
         {
             Synced::Same => return,
             Synced::Left => {}
@@ -195,7 +195,7 @@ impl Gerdr {
             .ui
             .overlays
             .feature_tab
-            .panel_feature(&self.engine.view.features)
+            .panel_feature(&self.view.features)
             .cloned()
         else {
             return;
@@ -216,7 +216,7 @@ impl Gerdr {
         self.ui
             .overlays
             .feature_tab
-            .sync_feature_page(&self.engine.view.features)
+            .sync_feature_page(&self.view.features)
     }
 
     /// A key while the feature panel has the keyboard.
@@ -240,7 +240,7 @@ impl Gerdr {
                 .ui
                 .overlays
                 .feature_tab
-                .panel_feature(&self.engine.view.features)
+                .panel_feature(&self.view.features)
                 .is_some(),
             inline: self.inline_wd().is_some(),
             keys: (self.ui.overlays.feature_tab.panel.as_ref()).is_some_and(|p| p.keys),
@@ -252,7 +252,7 @@ impl Gerdr {
                     .ui
                     .overlays
                     .feature_tab
-                    .panel_feature(&self.engine.view.features)
+                    .panel_feature(&self.view.features)
                     .cloned()?;
                 let ctx = self.row_ctx(&feature);
                 self.open_feature_menu(&feature, ctx);
@@ -283,7 +283,7 @@ impl Gerdr {
         let ctx = self.row_ctx(&feature);
         let plan = self.planned_checks(&feature);
         let key = (feature.project.clone(), feature.slug.clone());
-        let probe = (self.engine.view.features.probes.get(&key)).and_then(|p| p.last.as_ref());
+        let probe = (self.view.features.probes.get(&key)).and_then(|p| p.last.as_ref());
         let ships = ship_rows(&feature, probe);
         // Ship's buttons, by their keys, while the keys list and notes are
         // away and the page has the keyboard.
@@ -623,7 +623,7 @@ impl Gerdr {
                 self.ui
                     .overlays
                     .feature_tab
-                    .fold_card(&self.engine.view.features, i, open)
+                    .fold_card(&self.view.features, i, open)
             }
             PanelOutcome::FoldCriteria(scope, open) => self.fold_criteria(scope, open),
             PanelOutcome::NoteSave => {
@@ -817,7 +817,7 @@ impl Gerdr {
     /// What repository `key` of `feature` is called on screen.
     pub(super) fn repo_label(&self, feature: &Feature, key: &str) -> String {
         match feature.repo(key) {
-            Some(repo) => self.engine.projects.names(feature).label(repo),
+            Some(repo) => self.projects.names(feature).label(repo),
             None => key.to_owned(),
         }
     }
@@ -828,7 +828,7 @@ impl Gerdr {
         let Some(feature) = self.feature(project, slug) else {
             return key.to_owned();
         };
-        let names = self.engine.projects.names(feature);
+        let names = self.projects.names(feature);
         if let Some(repo) = feature.repo(key) {
             return names.label(repo);
         }

@@ -429,7 +429,6 @@ impl Gerdr {
     /// Hear the changes of the projects shown here.
     pub(crate) fn flow_subscribe(&mut self) {
         let projects: Vec<String> = self
-            .engine
             .projects
             .projects
             .iter()
@@ -607,7 +606,7 @@ impl Gerdr {
                 } => self.keep_squash_draft(&project, &slug, "", message),
                 super::engine::Effect::RefreshGit => self.refresh_git(),
                 super::engine::Effect::SelectRepo { project, slug, key } => {
-                    let features = &self.engine.view.features;
+                    let features = &self.view.features;
                     (self.ui.overlays.feature_tab).select_repo(features, &project, &slug, &key);
                 }
                 super::engine::Effect::ReviewPosted {
@@ -843,7 +842,7 @@ impl Gerdr {
         if self.flow.versions.get(&key) == Some(&held.version) {
             return;
         }
-        let Some(all) = self.engine.view.features.all.get_mut(&key.0) else {
+        let Some(all) = self.view.features.all.get_mut(&key.0) else {
             return;
         };
         self.flow.versions.insert(key.clone(), held.version);
@@ -879,7 +878,7 @@ impl Gerdr {
     fn flow_gone(&mut self, project: &str, slug: &str) {
         let key = (project.to_owned(), slug.to_owned());
         self.flow.versions.remove(&key);
-        if let Some(all) = self.engine.view.features.all.get_mut(project) {
+        if let Some(all) = self.view.features.all.get_mut(project) {
             all.retain(|f| f.slug != slug);
         }
         // Only the writer opens its sandbox to the network.
@@ -1010,7 +1009,7 @@ impl Gerdr {
 
     /// Restarted, the daemon takes what this desktop holds.
     fn flow_restarted(&mut self) {
-        let projects: Vec<String> = self.engine.view.features.all.keys().cloned().collect();
+        let projects: Vec<String> = self.view.features.all.keys().cloned().collect();
         for project in projects {
             // Only the versions: what is here was never taken, and goes on.
             if let Ok(Reply::Loaded {

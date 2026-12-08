@@ -554,7 +554,7 @@ impl Gerdr {
 
     /// This project's features other machines write.
     pub(crate) fn viewed_of(&self, project: &str) -> &[Feature] {
-        self.engine.viewed_of(project)
+        self.view.viewed_of(project)
     }
 
     /// Whether this machine is `id`.
@@ -568,9 +568,8 @@ impl Gerdr {
         &self,
         pane: &str,
     ) -> Option<(Option<crate::panes::herdr::AgentStatus>, bool)> {
-        let seen = self.engine.view.features.seen.get(pane)?;
-        let known =
-            seen.stands(feature::now()) && self.engine.machines.work_of(&seen.writer).is_some();
+        let seen = self.view.features.seen.get(pane)?;
+        let known = seen.stands(feature::now()) && self.machines.work_of(&seen.writer).is_some();
         Some(match known {
             true => (seen.status, seen.alive),
             false => (Some(crate::panes::herdr::AgentStatus::Unknown), true),
@@ -579,8 +578,8 @@ impl Gerdr {
 
     /// Whether what pane `pane`'s writer says can't be told now.
     pub(crate) fn seen_out_of_reach(&self, pane: &str) -> Option<bool> {
-        let seen = self.engine.view.features.seen.get(pane)?;
-        Some(!seen.stands(feature::now()) || self.engine.machines.work_of(&seen.writer).is_none())
+        let seen = self.view.features.seen.get(pane)?;
+        Some(!seen.stands(feature::now()) || self.machines.work_of(&seen.writer).is_none())
     }
 
     /// The line showing pane `pane` of a feature another machine writes, in a
@@ -588,9 +587,9 @@ impl Gerdr {
     /// in that machine's gerdr: it is only looked at. One on a worker goes to
     /// whoever asks last, as there nothing is taken from anyone's screen.
     pub(crate) fn seen_pane_line(&self, pane: &str) -> Option<Result<String, String>> {
-        let seen = self.engine.view.features.seen.get(pane)?;
+        let seen = self.view.features.seen.get(pane)?;
         let (id, _) = split_pane(pane)?;
-        let writer = self.engine.machines.machine_name(&seen.writer);
+        let writer = self.machines.machine_name(&seen.writer);
         let Some(terminal) = seen.terminal.as_deref().filter(|_| seen.alive) else {
             return Some(Err(format!("That terminal is gone from {writer}")));
         };
@@ -602,8 +601,8 @@ impl Gerdr {
         if Self::is_this_machine(id) {
             return Some(Ok(crate::machines::work::attach_here(terminal)));
         }
-        let name = self.engine.machines.machine_name(id);
-        let Some(work) = self.engine.machines.work_of(id) else {
+        let name = self.machines.machine_name(id);
+        let Some(work) = self.machines.work_of(id) else {
             return Some(Err(format!("Connect {name} to show what runs there")));
         };
         Some(Ok(match &seen.session {
@@ -616,22 +615,22 @@ impl Gerdr {
     /// the workspaces of those gone with no word close.
     pub(crate) fn viewed_came(&mut self, mirror: &crate::features::Mirror) {
         for (id, name) in &mirror.names {
-            (self.engine.machines.names)
+            (self.machines.names)
                 .entry(id.clone())
                 .or_insert_with(|| name.clone());
         }
-        self.engine.view.features.seen = mirror.seen.clone();
-        self.engine.view.features.code_here = mirror.code_here.iter().cloned().collect();
+        self.view.features.seen = mirror.seen.clone();
+        self.view.features.code_here = mirror.code_here.iter().cloned().collect();
         let mut viewed = mirror.viewed.clone();
         for f in viewed.values_mut().flatten() {
             f.writer = (mirror.writers.iter())
                 .find(|((p, s), _)| *p == f.project && *s == f.slug)
                 .map(|(_, writer)| writer.clone());
         }
-        if self.engine.view.features.viewed == viewed {
+        if self.view.features.viewed == viewed {
             return;
         }
-        self.engine.view.features.viewed = viewed;
+        self.view.features.viewed = viewed;
         self.seen_folders_changed();
         self.prune();
         self.sync_feature_panel();
@@ -641,7 +640,7 @@ impl Gerdr {
     /// The viewed features whose code this desktop wants here: those shown or
     /// with a workspace.
     pub(crate) fn code_wanted(&self) -> BTreeSet<(String, String)> {
-        (self.engine.view.features.viewed.values().flatten())
+        (self.view.features.viewed.values().flatten())
             .filter(|f| {
                 let shown = (self.ui.overlays.feature_tab.panel.as_ref())
                     .is_some_and(|p| p.project == f.project && p.slug == f.slug);
@@ -668,7 +667,7 @@ impl Gerdr {
             .flat_map(|tab| &tab.panes)
             .filter(|p| {
                 let herdr = p.herdr.as_ref().map(|h| h.pane_id.as_str());
-                !herdr.is_some_and(|pane| self.engine.machines.is_machine_view(pane))
+                !herdr.is_some_and(|pane| self.machines.is_machine_view(pane))
             })
             .filter_map(|p| self.running_in(p))
             .collect();
@@ -681,7 +680,7 @@ impl Gerdr {
 
     /// Everything reading a feature's files finds those of the ones shown here.
     pub(crate) fn seen_folders_changed(&self) {
-        self.engine.seen_folders_changed();
+        self.view.seen_folders_changed();
     }
 
     /// What the page of feature `f`, written on another machine, says of that.
@@ -690,8 +689,8 @@ impl Gerdr {
             return Some(note);
         }
         let id = f.writer.as_deref()?;
-        let name = self.engine.machines.machine_name(id);
-        if self.engine.machines.work_of(id).is_none() {
+        let name = self.machines.machine_name(id);
+        if self.machines.work_of(id).is_none() {
             return Some((
                 format!(
                     "Written on {name}, which can't be reached: this is how it last was. Changing it here asks first"
@@ -700,7 +699,7 @@ impl Gerdr {
             ));
         }
         let key = (f.project.clone(), f.slug.clone());
-        match self.engine.view.features.code_here.get(&key) {
+        match self.view.features.code_here.get(&key) {
             Some(CodeHere::Failed(why)) => {
                 return Some((
                     format!("Written on {name}. Its code didn't come: {why}"),
@@ -714,7 +713,7 @@ impl Gerdr {
         }
         let stands = view::panes_of(f)
             .into_iter()
-            .filter_map(|pane| self.engine.view.features.seen.get(pane))
+            .filter_map(|pane| self.view.features.seen.get(pane))
             .all(|seen| seen.stands(feature::now()));
         if !stands {
             return Some((

@@ -60,7 +60,7 @@ impl Gerdr {
     fn click_facts(&self, feature: &Feature, hit: FeatureTabHit, ctx: RowCtx) -> ClickFacts {
         let mut facts = ClickFacts::default();
         let key = (feature.project.clone(), feature.slug.clone());
-        let probe = (self.engine.view.features.probes.get(&key)).and_then(|p| p.last.as_ref());
+        let probe = (self.view.features.probes.get(&key)).and_then(|p| p.last.as_ref());
         let drawn_cards = || {
             (self.feature_tab_drawn()).map_or_else(Vec::new, |(view, _)| {
                 (view.page.sections.into_iter())
@@ -90,7 +90,7 @@ impl Gerdr {
             }
             FeatureTabHit::Running(_) | FeatureTabHit::RunningButton(..) => {
                 let (rows, _) =
-                    self.engine
+                    self.view
                         .running_of(&feature.project, &feature.slug, &feature.title);
                 facts.running = rows.into_iter().map(|(row, job)| (row.node, job)).collect();
             }
@@ -117,7 +117,7 @@ impl Gerdr {
             .ui
             .overlays
             .feature_tab
-            .panel_feature(&self.engine.view.features)
+            .panel_feature(&self.view.features)
             .cloned()
         else {
             return;
@@ -245,7 +245,7 @@ impl Gerdr {
             .ui
             .overlays
             .feature_tab
-            .with_review_cards(&self.engine.view.features, |cards, _| {
+            .with_review_cards(&self.view.features, |cards, _| {
                 (cards.iter()).position(|c| c.item().is_some_and(|i| i.of() == of && i.id() == id))
             })
             .flatten();
@@ -255,7 +255,7 @@ impl Gerdr {
     }
 
     pub(crate) fn sent_notes(&self, project: &str, slug: &str) -> Vec<Comment> {
-        self.engine.view.features.sent_notes(project, slug)
+        self.view.features.sent_notes(project, slug)
     }
 
     /// The comments feature `slug`'s diff holds are `notes` now, without
@@ -265,7 +265,7 @@ impl Gerdr {
         if let Some(counts) = self.code_reviews.get_mut(&key) {
             counts.comments = notes.len();
         }
-        let last = (self.engine.view.features.probes.get_mut(&key)).and_then(|p| p.last.as_mut());
+        let last = (self.view.features.probes.get_mut(&key)).and_then(|p| p.last.as_mut());
         if let Some(probe) = last {
             probe.docs.comments = notes.len();
             // Those that went to Build stay, after them.
@@ -285,14 +285,14 @@ impl Gerdr {
         self.ui
             .overlays
             .feature_tab
-            .selected_review_card(&self.engine.view.features)
+            .selected_review_card(&self.view.features)
     }
 
     pub(crate) fn reselect_review_card(&mut self, id: Option<CardId>) {
         self.ui
             .overlays
             .feature_tab
-            .reselect_review_card(&self.engine.view.features, id)
+            .reselect_review_card(&self.view.features, id)
     }
 
     /// The card the keyboard goes to once item `id` of kind `of`, left to
@@ -303,7 +303,7 @@ impl Gerdr {
         self.ui
             .overlays
             .feature_tab
-            .with_review_cards(&self.engine.view.features, |cards, _| {
+            .with_review_cards(&self.view.features, |cards, _| {
                 let at = (cards.iter())
                     .position(|c| c.item().is_some_and(|i| i.of() == of && i.id() == id))?;
                 Some(cards[next_open_card(cards, at)].id())
@@ -351,7 +351,7 @@ impl Gerdr {
         let slugs = self.listed_slugs(&panel.project);
         let plan = self.planned_checks(feature);
         let key = (feature.project.clone(), feature.slug.clone());
-        let probe = (self.engine.view.features.probes.get(&key)).and_then(|p| p.last.as_ref());
+        let probe = (self.view.features.probes.get(&key)).and_then(|p| p.last.as_ref());
         let ships = ship_rows(feature, probe);
         let stage = panel.page_stage(feature);
         let notes = notes_of(probe);
@@ -435,7 +435,7 @@ impl Gerdr {
         let plan = self.planned_checks(feature);
         let rows = self.criterion_rows(feature);
         let key = (feature.project.clone(), feature.slug.clone());
-        let probe = (self.engine.view.features.probes.get(&key)).and_then(|p| p.last.as_ref());
+        let probe = (self.view.features.probes.get(&key)).and_then(|p| p.last.as_ref());
         let notes = notes_of(probe);
         let mut actions = stage_actions(feature, stage, ctx, &plan, &rows, notes);
         actions.retain(|(_, o)| !undoes_merged(o, probe));
@@ -471,7 +471,7 @@ impl Gerdr {
             .1
             .clone();
         let key = (feature.project.clone(), feature.slug.clone());
-        let probe = (self.engine.view.features.probes.get(&key)).and_then(|p| p.last.as_ref());
+        let probe = (self.view.features.probes.get(&key)).and_then(|p| p.last.as_ref());
         let repo = ship_row_repo(panel, &ship_rows(feature, probe));
         let keys = ship_keys(feature, ctx, probe, repo.as_deref());
         let key = keys.into_iter().find(|k| k.outcome == outcome)?;
@@ -496,7 +496,7 @@ impl Gerdr {
             .ui
             .overlays
             .feature_tab
-            .panel_feature(&self.engine.view.features)?;
+            .panel_feature(&self.view.features)?;
         let rows = match hit {
             FeatureTabHit::Shot(..) | FeatureTabHit::Fold(_) => self.criterion_rows(feature),
             _ => Vec::new(),
@@ -566,7 +566,7 @@ impl Gerdr {
             .ui
             .overlays
             .feature_tab
-            .panel_feature(&self.engine.view.features)
+            .panel_feature(&self.view.features)
             .map(|f| repo_entries(f, sources, false).len())
         else {
             return;
@@ -625,14 +625,13 @@ impl Gerdr {
         };
         let slugs = self.listed_slugs(&panel.project);
         let mine = || {
-            (self.engine.all_busy()).filter(|b| b.project == panel.project && b.slug == panel.slug)
+            (self.view.all_busy()).filter(|b| b.project == panel.project && b.slug == panel.slug)
         };
         let busy: Vec<&str> = mine().filter_map(|b| b.repo.as_deref()).collect();
         let shipping = mine().any(|b| b.job == Job::Ship);
         let doing = |job: Job| mine().find(|b| b.job == job).map(|b| b.what.as_str());
         let key = (panel.project.clone(), panel.slug.clone());
         let probe = self
-            .engine
             .view
             .features
             .probes
@@ -642,11 +641,11 @@ impl Gerdr {
         let current = feature.current().filter(|s| needs(*s).is_some());
         let run = current.and_then(|stage| Some((stage, feature.runs.get(&stage)?)));
         let agent_status =
-            run.and_then(|(_, run)| self.engine.stage_run_state(&feature.project, run).0);
+            run.and_then(|(_, run)| self.view.stage_run_state(&feature.project, run).0);
         let mut agent_read = false;
         let agent = run.map(|(stage, run)| {
             let watch_key = (panel.project.clone(), panel.slug.clone(), stage);
-            let watch = self.engine.watch_view(&watch_key);
+            let watch = self.view.watch_view(&watch_key);
             let run = crate::features::stages::agents::as_read(feature, stage, run);
             agent_read = crate::features::stages::agents::gerdr_reads(watch.as_ref(), &run);
             crate::features::stages::agents::agent_line(
@@ -664,29 +663,29 @@ impl Gerdr {
             .map_or(&[][..], |t| t.lines.as_slice());
         let state = PanelState {
             busy: &busy,
-            names: self.engine.projects.names(feature),
+            names: self.projects.names(feature),
             probe,
             fixes: self.settings.fixes,
             shipping,
             agent,
             agent_status,
-            agent_standing: self.engine.agent_standing_of(feature),
+            agent_standing: self.view.agent_standing_of(feature),
             own_status: (feature.own_agents.iter())
                 .filter_map(|a| {
                     let key = crate::agents::AgentKey::Herdr(a.pane.clone()?);
-                    Some((a.n, self.engine.agent_key_state(&feature.project, &key).0))
+                    Some((a.n, self.view.agent_key_state(&feature.project, &key).0))
                 })
                 .collect(),
             research_status: (feature.research.iter())
                 .filter_map(|r| {
                     let key = crate::agents::AgentKey::Herdr(r.pane.clone()?);
-                    Some((r.id, self.engine.agent_key_state(&feature.project, &key).0))
+                    Some((r.id, self.view.agent_key_state(&feature.project, &key).0))
                 })
                 .collect(),
             resolving_status: (feature.shipping.resolving.as_ref())
                 .and_then(|r| r.pane.clone())
                 .map_or((None, false), |pane| {
-                    self.engine
+                    self.view
                         .agent_key_state(&feature.project, &crate::agents::AgentKey::Herdr(pane))
                 }),
             agent_read,
@@ -747,7 +746,7 @@ impl Gerdr {
         };
         let mut view = tab_view(panel, feature, &slugs, &state, now);
         let (running, more) = self
-            .engine
+            .view
             .running_of(&panel.project, &panel.slug, &feature.title);
         view.running = running.into_iter().map(|(row, _)| row).collect();
         view.running_more = more;
@@ -785,7 +784,7 @@ impl Gerdr {
     /// What `f`'s card says, on its row or its workspace's header.
     pub(crate) fn feature_card(&self, f: &Feature) -> chrome::FeatureCard {
         let mine = || {
-            let busy = self.engine.all_busy();
+            let busy = self.view.all_busy();
             busy.filter(|b| b.project == f.project && b.slug == f.slug)
         };
         let doing = |job: Job| mine().find(|b| b.job == job).map(|b| b.what.as_str());
@@ -795,14 +794,14 @@ impl Gerdr {
         let machine = f.current().and_then(|stage| self.machine_line(f, stage));
         let line = LineState {
             machine,
-            probe: (self.engine.view.features.probes.get(&key)).and_then(|p| p.last.as_ref()),
+            probe: (self.view.features.probes.get(&key)).and_then(|p| p.last.as_ref()),
             shipping: mine().any(|b| b.job == Job::Ship),
             checks: ctx.checks,
             setup: doing(Job::Setup),
             verify: doing(Job::Verify),
             manual_gate: manual,
             code_counts: self.code_reviews.get(&key).copied(),
-            agent: self.engine.agent_standing_of(f),
+            agent: self.view.agent_standing_of(f),
         };
         let gate = crate::features::stages::agents::gate_of(f, |_| manual).is_some();
         let busy = mine().next().is_some();
@@ -842,7 +841,7 @@ impl Gerdr {
 
     /// The name of `f`'s home project.
     pub(crate) fn home_name<'a>(&'a self, f: &'a Feature) -> &'a str {
-        (self.engine.projects.project(&f.project)).map_or(f.project.as_str(), |p| &p.name)
+        (self.projects.project(&f.project)).map_or(f.project.as_str(), |p| &p.name)
     }
 
     /// Feature `i` of the sidebar's rows.
@@ -860,7 +859,6 @@ impl Gerdr {
         };
         let dirs: Vec<&Path> = self.workspaces.iter().map(|ws| ws.dir.as_path()).collect();
         let own = self
-            .engine
             .view
             .features
             .all
@@ -870,7 +868,7 @@ impl Gerdr {
         features.extend(sidebar_features(self.viewed_of(project)));
         let mut listed = crate::features::workspace::without_workspace(features, &dirs);
         listed.extend(
-            linked_in(&self.engine.view.features.all, project)
+            linked_in(&self.view.features.all, project)
                 .into_iter()
                 .map(|(_, f)| f),
         );

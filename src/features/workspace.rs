@@ -184,7 +184,6 @@ impl Gerdr {
     pub(crate) fn feature_of_workspace(&self, ws: &Workspace) -> Option<&Feature> {
         let project = self.project.as_ref()?;
         let own = self
-            .engine
             .view
             .features
             .all
@@ -234,7 +233,6 @@ impl Gerdr {
         let (title, dir) = (feature.title.clone(), feature.dir.clone());
         if self.project.as_deref() != Some(project) {
             let name = self
-                .engine
                 .projects
                 .project(project)
                 .map_or_else(|| project.to_owned(), |p| p.name.clone());
@@ -353,7 +351,7 @@ impl Gerdr {
                     });
                 }
             }
-            if !self.engine.view.features.docs_linked.insert(dir.clone()) {
+            if !self.view.features.docs_linked.insert(dir.clone()) {
                 continue;
             }
             let data = store::dir(None, &project, &slug);
@@ -380,7 +378,7 @@ impl Gerdr {
         (0..self.workspaces.len())
             .map(|w| {
                 let record = (project.as_deref())
-                    .and_then(|p| self.engine.projects.record(p, &self.workspaces[w].record));
+                    .and_then(|p| self.projects.record(p, &self.workspaces[w].record));
                 let group = if self.workspace_feature(w).is_some() {
                     2
                 } else if record
@@ -408,7 +406,7 @@ impl Gerdr {
     /// again only once its workspaces' folders change, the file comes or
     /// goes (`watch_shared_file`), or `forget_sides_home` was called.
     pub(crate) fn shown_home(&mut self) -> Option<(PathBuf, bool)> {
-        let project = self.engine.projects.project(self.project.as_deref()?)?;
+        let project = self.projects.project(self.project.as_deref()?)?;
         self.life.shared.home.get(project)
     }
 
@@ -700,11 +698,8 @@ impl Gerdr {
     /// there stops. None when it stays as it is: its page closes it.
     pub(crate) fn ending_said(&self, project: &str, slug: &str) -> Option<String> {
         let running = self.ending_running(project, slug);
-        (self
-            .engine
-            .view
-            .retro_due(&self.engine.projects, project, slug))
-        .then(|| capitalized(&ending_text(true, &running)))
+        (self.view.retro_due(&self.projects, project, slug))
+            .then(|| capitalized(&ending_text(true, &running)))
     }
 
     /// What ending feature `slug` stops in its workspace, if open: what its

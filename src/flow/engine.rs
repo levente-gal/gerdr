@@ -826,9 +826,12 @@ impl Engine {
             .any(|p| p.live() && Some(p.project.as_str()) == project && p.pane == pane)
     }
 
-    /// Feature `slug` of `project`, to change: only this machine's own.
+    /// Feature `slug` of `project`, to change: only this machine's own. The
+    /// engine's alone: a client's view has none (ADR 0016).
     pub fn feature_mut(&mut self, project: &str, slug: &str) -> Option<&mut Feature> {
-        self.view.features.feature_mut(project, slug)
+        (self.view.features.all.get_mut(project)?)
+            .iter_mut()
+            .find(|f| f.slug == slug)
     }
 
     /// Save feature `slug` of `project` as it is now.
@@ -858,7 +861,7 @@ impl Engine {
         crate::Gerdr::is_this_machine(id)
     }
 
-    /// Where the threads send what they came to (set up by the desktop).
+    /// Where the threads send what they came to (set up by the daemon).
     pub(crate) fn feature_sender(
         &self,
     ) -> Option<smithay::reexports::calloop::channel::Sender<crate::features::Done>> {
@@ -1409,6 +1412,7 @@ impl Engine {
 
     /// What herdr says of `pane` of project `project`'s session: its
     /// agent's status, if known, and whether the pane is there.
+    #[cfg(test)]
     pub fn pane_state(&self, project: &str, pane: &str) -> (Option<AgentStatus>, bool) {
         let session = self.projects.project(project).map(|p| &p.session);
         let Some(seen) = session.and_then(|s| self.seen.get(s)) else {

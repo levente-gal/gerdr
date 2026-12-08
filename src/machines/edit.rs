@@ -413,7 +413,7 @@ impl Gerdr {
     /// another order, or added while the link is up on one still there,
     /// are kept at once, the link left as it is.
     pub(crate) fn save_edit(&mut self, untried: bool) {
-        if self.engine.machines.edit_try().is_some() {
+        if self.machines.edit_try().is_some() {
             return;
         }
         let Some(form) = self
@@ -426,13 +426,13 @@ impl Gerdr {
             return;
         };
         let machine = form.machine.clone();
-        let Some(old_target) = self.engine.machines.saved.get(&machine).cloned() else {
+        let Some(old_target) = self.machines.saved.get(&machine).cloned() else {
             self.edit_closed(None);
             return self.show_warning(format!("{machine} isn't in the settings any more"));
         };
         let typed = form.typed();
         let typed: Vec<&str> = typed.iter().map(String::as_str).collect();
-        let checked = check_edit(&self.engine.machines.saved, &machine, &form.name, &typed);
+        let checked = check_edit(&self.machines.saved, &machine, &form.name, &typed);
         let (name, target) = match checked {
             Ok(checked) => checked,
             Err((why, field)) => return self.edit_error(why, field),
@@ -457,7 +457,7 @@ impl Gerdr {
             }
             return self.edit_closed(Some(&name));
         }
-        let link = self.engine.machines.links.get(&machine);
+        let link = self.machines.links.get(&machine);
         let was_live = matches!(
             link.map(|l| &l.state),
             Some(LinkState::Up(_) | LinkState::Connecting(_) | LinkState::Retrying(_))
@@ -471,19 +471,16 @@ impl Gerdr {
         if untried {
             return self.save_untried(&machine, &name, &target);
         }
-        let known = self
-            .engine
-            .machines
-            .machine_ids(&self.engine.projects, &machine);
+        let known = self.machines.machine_ids(&self.projects, &machine);
         let before = link.map(|l| l.serial);
         self.start_link(machine.clone(), target.clone(), false);
-        let serial = (self.engine.machines.links.get(&machine)).map(|l| l.serial);
+        let serial = (self.machines.links.get(&machine)).map(|l| l.serial);
         let Some(serial) = serial.filter(|s| Some(*s) != before) else {
             // It couldn't start, and said so.
             return;
         };
         tracing::info!("machine {machine}: trying {target}, known as {known:?}");
-        self.engine.machines.editing = Some(EditTry {
+        self.machines.editing = Some(EditTry {
             name: machine.clone(),
             serial,
             old_target,
@@ -496,7 +493,7 @@ impl Gerdr {
         if let Some(panel) = self.ui.overlays.machines_panel.as_mut() {
             panel.edit_trying();
         }
-        self.engine.machines.report_machines();
+        self.machines.report_machines();
     }
 
     /// Machine `machine` called `name` and kept at `target` without a try,
@@ -514,12 +511,12 @@ impl Gerdr {
             return self.edit_error(why, MachinesFocus::EditAddress(0));
         }
         self.settings.settings_modified = crate::config::modified();
-        (self.engine.machines.saved).insert(name.to_owned(), target.clone());
-        if let Some(link) = self.engine.machines.links.get_mut(name) {
+        (self.machines.saved).insert(name.to_owned(), target.clone());
+        if let Some(link) = self.machines.links.get_mut(name) {
             link.addresses = target.clone();
         }
         tracing::info!("machine {name}: addresses now {target}, its link kept");
-        self.engine.machines.report_machines();
+        self.machines.report_machines();
         self.show_success(format!("Saved {name}"));
         self.edit_closed(Some(name));
     }
@@ -538,9 +535,9 @@ impl Gerdr {
             return self.edit_error(why, MachinesFocus::EditAddress(0));
         }
         self.settings.settings_modified = crate::config::modified();
-        (self.engine.machines.saved).insert(name.to_owned(), target.clone());
+        (self.machines.saved).insert(name.to_owned(), target.clone());
         self.start_link(name.to_owned(), target.clone(), true);
-        self.engine.machines.report_machines();
+        self.machines.report_machines();
         self.show_success(format!("Saved {name}, not connected yet"));
         self.edit_closed(Some(name));
     }
@@ -548,8 +545,8 @@ impl Gerdr {
     /// Stop trying the new address: the machine's link goes back to how it
     /// was.
     pub(crate) fn stop_edit_try(&mut self) {
-        let live = self.engine.machines.edit_try().is_some();
-        let Some(tried) = self.engine.machines.editing.take() else {
+        let live = self.machines.edit_try().is_some();
+        let Some(tried) = self.machines.editing.take() else {
             return;
         };
         if live {
@@ -558,7 +555,7 @@ impl Gerdr {
         if let Some(panel) = self.ui.overlays.machines_panel.as_mut() {
             panel.edit_stopped();
         }
-        self.engine.machines.report_machines();
+        self.machines.report_machines();
     }
 
     /// Machine `tried.name`'s link as it was before the try: running at its
@@ -566,7 +563,7 @@ impl Gerdr {
     fn restore_link(&mut self, tried: &EditTry) {
         match tried.was_live {
             true => self.start_link(tried.name.clone(), tried.old_target.clone(), true),
-            false => self.engine.machines.link_off(&tried.name),
+            false => self.machines.link_off(&tried.name),
         }
     }
 
@@ -574,7 +571,7 @@ impl Gerdr {
     /// if that is the same machine, for its link to be up and the address
     /// kept. Another machine is refused, and the old link put back.
     pub(crate) fn edit_answered(&mut self, name: &str, info: &LinkInfo) -> Option<EditTry> {
-        let tried = self.engine.machines.editing.take()?;
+        let tried = self.machines.editing.take()?;
         if same_machine(&tried.known, &info.site.id) {
             return Some(tried);
         }
@@ -594,15 +591,14 @@ impl Gerdr {
     pub(crate) fn edit_failed(&mut self, name: &str, failure: Failure) {
         // The address it ran into trouble at: the last it tried.
         let at = self
-            .engine
             .machines
             .edit_try()
             .map(|t| t.serial)
             .and_then(|serial| {
-                let link = self.engine.machines.links.get(name)?;
+                let link = self.machines.links.get(name)?;
                 (link.serial == serial).then(|| link.target().to_owned())
             });
-        let Some(tried) = self.engine.machines.editing.take() else {
+        let Some(tried) = self.machines.editing.take() else {
             return;
         };
         tracing::warn!("machine {name}: trying {}: {failure:?}", tried.new_target);
@@ -625,7 +621,7 @@ impl Gerdr {
                 why.trim_end_matches('.')
             ));
         }
-        self.engine.machines.report_machines();
+        self.machines.report_machines();
     }
 
     /// The new address reached the same machine, its link up there: kept in
@@ -645,7 +641,7 @@ impl Gerdr {
             ));
         }
         self.settings.settings_modified = crate::config::modified();
-        (self.engine.machines.saved).insert(name.clone(), new_target);
+        (self.machines.saved).insert(name.clone(), new_target);
         let mut called = name.clone();
         if new_name != name {
             match self.rename_machine(&name, &new_name) {
@@ -664,7 +660,7 @@ impl Gerdr {
     pub(crate) fn rename_machine_back(&mut self, from: &str, to: &str) {
         match self.rename_machine(from, to) {
             Ok(()) => {
-                let row = self.engine.machines.saved.keys().position(|n| n == to);
+                let row = self.machines.saved.keys().position(|n| n == to);
                 if let Some(panel) = self.ui.overlays.machines_panel.as_mut()
                     && let Some(row) = row
                 {
@@ -685,15 +681,13 @@ impl Gerdr {
         if old == new {
             return Ok(());
         }
-        if !self.engine.machines.saved.contains_key(old) {
+        if !self.machines.saved.contains_key(old) {
             return Err(format!("{old} isn't in the settings any more."));
         }
-        if self.engine.machines.saved.contains_key(new)
-            || self.engine.machines.links.contains_key(new)
-        {
+        if self.machines.saved.contains_key(new) || self.machines.links.contains_key(new) {
             return Err(format!("Another machine is called {new}."));
         }
-        if self.engine.machines.machine_busy(old) {
+        if self.machines.machine_busy(old) {
             return Err(format!("Wait for {old} to connect first."));
         }
         crate::config::rename_machine(old, new).map_err(|why| {
@@ -702,7 +696,7 @@ impl Gerdr {
         })?;
         // Written here: the settings read back don't take the old name out.
         self.settings.settings_modified = crate::config::modified();
-        let ids = self.engine.machines.rename(old, new);
+        let ids = self.machines.rename(old, new);
         self.rename_last(old, new);
         let mut trouble = false;
         let data = crate::projects::data_dir();
@@ -712,7 +706,7 @@ impl Gerdr {
                 trouble = true;
             }
         }
-        let changed: Vec<String> = (self.engine.projects.projects.iter_mut())
+        let changed: Vec<String> = (self.projects.projects.iter_mut())
             .filter_map(|p| p.workflow.rename_machine(old, new).then(|| p.id.clone()))
             .collect();
         if !changed.is_empty() {
@@ -720,7 +714,7 @@ impl Gerdr {
                 "machines: {old} renamed to {new} in the files of {}",
                 changed.join(", ")
             );
-            if !self.engine.projects.save_projects(&changed) {
+            if !self.projects.save_projects(&changed) {
                 tracing::warn!("machines: couldn't save the rename of {old} in {changed:?}");
                 trouble = true;
             }
@@ -735,14 +729,14 @@ impl Gerdr {
                 Some(("Open log".to_owned(), MenuAction::OpenLog)),
             );
         }
-        self.engine.machines.report_machines();
+        self.machines.report_machines();
         Ok(())
     }
 
     /// The Merge button of machine `keep`'s detail: asks first, as it has no
     /// undo.
     pub(crate) fn ask_merge_machines(&mut self, keep: &str, drop: &str) {
-        if let Some(why) = self.engine.machines.merge_refused(keep, drop) {
+        if let Some(why) = self.machines.merge_refused(keep, drop) {
             return self.show_warning(why);
         }
         self.ask(
@@ -762,12 +756,12 @@ impl Gerdr {
     /// moves to `keep`: the ids it was seen by and their `place.json`, and
     /// the projects' `machines` and `machine_folders`.
     pub(crate) fn merge_machines(&mut self, keep: &str, drop: &str) {
-        if let Some(why) = self.engine.machines.merge_refused(keep, drop) {
+        if let Some(why) = self.machines.merge_refused(keep, drop) {
             return self.show_warning(why);
         }
         let (Some(kept), Some(dropped)) = (
-            self.engine.machines.saved.get(keep).cloned(),
-            self.engine.machines.saved.get(drop).cloned(),
+            self.machines.saved.get(keep).cloned(),
+            self.machines.saved.get(drop).cloned(),
         ) else {
             return;
         };
@@ -784,11 +778,8 @@ impl Gerdr {
         if let Err(why) = dropped_too {
             // `keep` has its addresses already: both stay, as the file says.
             tracing::warn!("machines: taking {drop} out of the settings: {why}");
-            self.engine
-                .machines
-                .saved
-                .insert(keep.to_owned(), joined.clone());
-            if let Some(link) = self.engine.machines.links.get_mut(keep) {
+            self.machines.saved.insert(keep.to_owned(), joined.clone());
+            if let Some(link) = self.machines.links.get_mut(keep) {
                 link.addresses = joined;
             }
             return self.show_error(format!(
@@ -796,17 +787,14 @@ impl Gerdr {
             ));
         }
         tracing::info!("machines: {drop} merged into {keep}, at {joined}");
-        self.engine
-            .machines
-            .saved
-            .insert(keep.to_owned(), joined.clone());
-        self.engine.machines.saved.remove(drop);
-        self.engine.machines.link_off(drop);
-        self.engine.machines.links.remove(drop);
-        if let Some(link) = self.engine.machines.links.get_mut(keep) {
+        self.machines.saved.insert(keep.to_owned(), joined.clone());
+        self.machines.saved.remove(drop);
+        self.machines.link_off(drop);
+        self.machines.links.remove(drop);
+        if let Some(link) = self.machines.links.get_mut(keep) {
             link.addresses = joined.clone();
         }
-        let ids = move_names(&mut self.engine.machines.names, keep, drop);
+        let ids = move_names(&mut self.machines.names, keep, drop);
         self.merge_remembered(keep, drop);
         let mut trouble = false;
         let data = crate::projects::data_dir();
@@ -817,7 +805,7 @@ impl Gerdr {
             }
         }
         let mut changed = Vec::new();
-        for project in &mut self.engine.projects.projects {
+        for project in &mut self.projects.projects {
             let (moved, clashes) = merge_workflow(&mut project.workflow, keep, drop);
             for folder in clashes {
                 tracing::warn!(
@@ -834,25 +822,25 @@ impl Gerdr {
                 "machines: {drop} merged into {keep} in the files of {}",
                 changed.join(", ")
             );
-            if !self.engine.projects.save_projects(&changed) {
+            if !self.projects.save_projects(&changed) {
                 tracing::warn!("machines: couldn't save the merge of {drop} in {changed:?}");
                 trouble = true;
             }
         }
         let up = matches!(
-            self.engine.machines.links.get(keep).map(|l| &l.state),
+            self.machines.links.get(keep).map(|l| &l.state),
             Some(LinkState::Up(_))
         );
         if !up {
             self.start_link(keep.to_owned(), joined, true);
         }
-        let row = self.engine.machines.saved.keys().position(|n| n == keep);
-        let count = self.engine.machines.saved.len() + 1;
+        let row = self.machines.saved.keys().position(|n| n == keep);
+        let count = self.machines.saved.len() + 1;
         let page = crate::chrome::machines_shown(count, self.output_size());
         if let (Some(panel), Some(row)) = (self.ui.overlays.machines_panel.as_mut(), row) {
             panel.merged(drop, row, (page, count));
         }
-        self.engine.machines.report_machines();
+        self.machines.report_machines();
         match trouble {
             true => self.toast_with(
                 format!("Merged {drop} into {keep}, but gerdr couldn't write all it keeps of it"),

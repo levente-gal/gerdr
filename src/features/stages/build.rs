@@ -433,12 +433,6 @@ impl crate::flow::engine::Engine {
         true
     }
 
-    /// Set up feature `slug`'s worktrees off the thread, unless it is being
-    /// set up.
-    pub fn start_setup(&mut self, project: &str, slug: &str) -> bool {
-        self.start_setup_of(project, slug, None)
-    }
-
     /// The user asks to set feature `slug` up again: it copies what is
     /// missing and runs the commands. It says so when it can't start.
     pub(crate) fn set_up_again(&mut self, project: &str, slug: &str) {

@@ -1749,7 +1749,7 @@ impl Gerdr {
                         .map_or_else(|| slug.to_owned(), |f| f.title.clone());
                     let name = (self.feature(project, slug))
                         .and_then(|f| f.came_from.clone())
-                        .map_or_else(String::new, |id| self.engine.machines.machine_name(&id));
+                        .map_or_else(String::new, |id| self.machines.machine_name(&id));
                     return self.show_warning(format!(
                         "\u{201c}{title}\u{201d} changed on {name} just before: look, then press again"
                     ));
@@ -1771,14 +1771,14 @@ impl Gerdr {
     /// The features the flow daemon takes over: by project and slug, where
     /// from and what it does now.
     fn takes(&self) -> &[((String, String), String, String)] {
-        &self.engine.view.mirror.taking
+        &self.view.mirror.taking
     }
 
     /// Features being taken over, for the tasks panel.
     pub fn take_tasks(&self) -> Vec<Task> {
         (self.takes().iter())
             .map(|((project, slug), from, step)| {
-                let name = self.engine.machines.machine_name(from);
+                let name = self.machines.machine_name(from);
                 let title = (self.feature(project, slug)).map_or(slug.as_str(), |f| &f.title);
                 Task {
                     title: format!("Taking over \u{201c}{title}\u{201d} from {name}"),
@@ -1798,7 +1798,7 @@ impl Gerdr {
     pub(crate) fn take_note(&self, f: &Feature) -> Option<(String, bool)> {
         let (_, from, step) =
             (self.takes().iter()).find(|((p, s), _, _)| *p == f.project && *s == f.slug)?;
-        let name = self.engine.machines.machine_name(from);
+        let name = self.machines.machine_name(from);
         Some((format!("Taking it over from {name}: {step}"), false))
     }
 }

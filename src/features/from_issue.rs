@@ -116,7 +116,7 @@ impl Gerdr {
         let (set, own) = (self.feature(&project, &slug))
             .map(|f| {
                 (
-                    self.engine.projects.workflows(f, |w| w.skills.clone()).home,
+                    self.projects.workflows(f, |w| w.skills.clone()).home,
                     f.skills.clone(),
                 )
             })

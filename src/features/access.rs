@@ -45,6 +45,25 @@ impl Running {
 
 /// The work under way, the daemon's own and as its mirror says.
 impl crate::flow::engine::Engine {
+    /// The plan of repository `repo` of feature `slug`, kept from now on, with
+    /// the route it has now if it had no plan yet.
+    pub(crate) fn ship_repo_plan(
+        &mut self,
+        project: &str,
+        slug: &str,
+        repo: &str,
+    ) -> Option<&mut feature::RepoPlan> {
+        let key = (project.to_owned(), slug.to_owned());
+        let default = (self.view.features.probes.get(&key))
+            .and_then(|p| p.last.as_ref())
+            .and_then(|p| p.ship.as_ref())
+            .and_then(|c| c.repos.iter().find(|r| r.key == repo))?
+            .plan();
+        let feature = self.feature_mut(project, slug)?;
+        let plans = &mut feature.ship_plan.repos;
+        Some(plans.entry(repo.to_owned()).or_insert(default))
+    }
+
     /// `job` on feature `slug` of `project` is over.
     pub(crate) fn unbusy(&mut self, project: &str, slug: &str, job: Job) {
         self.jobs.running.unbusy(project, slug, job);
@@ -58,15 +77,6 @@ impl Features {
         let own = self.all.get(project).into_iter().flatten();
         let viewed = self.viewed.get(project).into_iter().flatten();
         own.chain(viewed).find(|f| f.slug == slug)
-    }
-
-    /// Feature `slug` of project `project`, to change: only this machine's own
-    /// can be.
-    pub(crate) fn feature_mut(&mut self, project: &str, slug: &str) -> Option<&mut Feature> {
-        self.all
-            .get_mut(project)?
-            .iter_mut()
-            .find(|f| f.slug == slug)
     }
 
     /// What the read of feature `slug` found of repositories built on another
@@ -213,25 +223,6 @@ impl Features {
             "\u{201c}{title}\u{201d} is busy; try again once it is done"
         ));
         false
-    }
-
-    /// The plan of repository `repo` of feature `slug`, kept from now on, with
-    /// the route it has now if it had no plan yet.
-    pub(crate) fn ship_repo_plan(
-        &mut self,
-        project: &str,
-        slug: &str,
-        repo: &str,
-    ) -> Option<&mut feature::RepoPlan> {
-        let key = (project.to_owned(), slug.to_owned());
-        let default = (self.probes.get(&key))
-            .and_then(|p| p.last.as_ref())
-            .and_then(|p| p.ship.as_ref())
-            .and_then(|c| c.repos.iter().find(|r| r.key == repo))?
-            .plan();
-        let feature = self.feature_mut(project, slug)?;
-        let plans = &mut feature.ship_plan.repos;
-        Some(plans.entry(repo.to_owned()).or_insert(default))
     }
 
     /// The comments feature `slug`'s latest Code review round took, as its page
@@ -394,6 +385,69 @@ impl FeatureTab {
     }
 }
 
+impl crate::flow::view::View {
+    /// The work running off the thread, as the view's mirror says.
+    pub(crate) fn all_busy(&self) -> impl Iterator<Item = &Busy> {
+        self.mirror.busy.iter().map(|(b, _)| b)
+    }
+
+    /// Stage agent `key`'s watch, as the view's mirror says.
+    pub(crate) fn watch_view(
+        &self,
+        key: &crate::features::stages::agents::WatchKey,
+    ) -> Option<crate::features::stages::agents::WatchView> {
+        (self.mirror.agents.iter())
+            .find(|(k, _)| k == key)
+            .map(|(_, view)| view.clone())
+    }
+
+    /// Whether feature `slug` of `project` has work running off the thread
+    /// that other work on it must wait for.
+    pub(crate) fn feature_busy(&self, project: &str, slug: &str) -> bool {
+        self.all_busy()
+            .any(|b| b.project == project && b.slug == slug && b.job != Job::Graph)
+    }
+
+    /// Feature `slug`'s work of kind `job` running off the thread.
+    pub(crate) fn busy_with(&self, project: &str, slug: &str, job: Job) -> Option<&Busy> {
+        self.all_busy()
+            .find(|b| b.project == project && b.slug == slug && b.job == job)
+    }
+
+    /// The feature tab's strip of what runs on feature `slug` of
+    /// `project`, called `title`, each row with its job (see
+    /// `running_rows`).
+    pub(crate) fn running_of(
+        &self,
+        project: &str,
+        slug: &str,
+        title: &str,
+    ) -> (Vec<(chrome::RunningRow, Job)>, usize) {
+        let now = crate::sys::clock::now_secs();
+        let shown: Vec<_> = (self.mirror.busy.iter())
+            .filter(|(b, _)| b.project == project && b.slug == slug)
+            .filter_map(|(b, at)| {
+                let ago = std::time::Duration::from_secs(now.saturating_sub(*at));
+                Some((b, Instant::now().checked_sub(ago)?))
+            })
+            .collect();
+        running_rows(&shown, title, Instant::now())
+    }
+
+    /// The tasks running on features, for the tasks panel.
+    pub(crate) fn feature_tasks(&self, projects: &crate::projects::Store) -> Vec<Task> {
+        self.all_busy()
+            .map(|b| {
+                let project = projects
+                    .project(&b.project)
+                    .map_or(b.project.as_str(), |p| p.name.as_str());
+                let title = (self.features.feature(&b.project, &b.slug)).map(|f| f.title.as_str());
+                task_of(b, title, project)
+            })
+            .collect()
+    }
+}
+
 #[cfg(test)]
 mod access_tests {
     use super::{
@@ -438,19 +492,17 @@ mod access_tests {
     }
 
     #[test]
-    fn a_feature_is_found_written_here_or_elsewhere_but_changes_only_here() {
+    fn a_feature_is_found_written_here_or_elsewhere() {
         let mut theirs = feature("theirs", vec![repo("api", true)], 1);
         theirs.writer = Some("m1".into());
         let mine = feature("mine", vec![repo("api", true)], 1);
-        let mut features = with(vec![mine], vec![theirs]);
+        let features = with(vec![mine], vec![theirs]);
         assert_eq!(
             features.feature("acme", "mine").map(|f| f.slug.as_str()),
             Some("mine")
         );
         assert!(features.feature("acme", "theirs").is_some());
         assert!(features.feature("other", "mine").is_none());
-        assert!(features.feature_mut("acme", "mine").is_some());
-        assert!(features.feature_mut("acme", "theirs").is_none());
     }
 
     #[test]
@@ -545,71 +597,5 @@ mod access_tests {
         let (rows, more) = engine.running_of("acme", "f", "Feature f");
         assert_eq!((rows.len(), more), (1, 0));
         assert_eq!(rows[0].1, Job::Verify);
-    }
-}
-
-impl crate::flow::view::View {
-    /// The work running off the thread, as the view's mirror says.
-    pub(crate) fn all_busy(&self) -> impl Iterator<Item = &Busy> {
-        self.mirror.busy.iter().map(|(b, _)| b)
-    }
-
-    /// Stage agent `key`'s watch, as the view's mirror says.
-    pub(crate) fn watch_view(
-        &self,
-        key: &crate::features::stages::agents::WatchKey,
-    ) -> Option<crate::features::stages::agents::WatchView> {
-        (self.mirror.agents.iter())
-            .find(|(k, _)| k == key)
-            .map(|(_, view)| view.clone())
-    }
-
-    /// Whether feature `slug` of `project` has work running off the thread
-    /// that other work on it must wait for.
-    pub(crate) fn feature_busy(&self, project: &str, slug: &str) -> bool {
-        self.all_busy()
-            .any(|b| b.project == project && b.slug == slug && b.job != Job::Graph)
-    }
-
-    /// Feature `slug`'s work of kind `job` running off the thread.
-    pub(crate) fn busy_with(&self, project: &str, slug: &str, job: Job) -> Option<&Busy> {
-        self.all_busy()
-            .find(|b| b.project == project && b.slug == slug && b.job == job)
-    }
-
-    /// The feature tab's strip of what runs on feature `slug` of
-    /// `project`, called `title`, each row with its job (see
-    /// `running_rows`).
-    pub(crate) fn running_of(
-        &self,
-        project: &str,
-        slug: &str,
-        title: &str,
-    ) -> (Vec<(chrome::RunningRow, Job)>, usize) {
-        let now = crate::sys::clock::now_secs();
-        let shown: Vec<_> = (self.mirror.busy.iter())
-            .filter(|(b, _)| b.project == project && b.slug == slug)
-            .filter_map(|(b, at)| {
-                let ago = std::time::Duration::from_secs(now.saturating_sub(*at));
-                Some((b, Instant::now().checked_sub(ago)?))
-            })
-            .collect();
-        running_rows(&shown, title, Instant::now())
-    }
-}
-
-impl crate::flow::view::View {
-    /// The tasks running on features, for the tasks panel.
-    pub(crate) fn feature_tasks(&self, projects: &crate::projects::Store) -> Vec<Task> {
-        let projects = projects;
-        self.all_busy()
-            .map(|b| {
-                let project = projects
-                    .project(&b.project)
-                    .map_or(b.project.as_str(), |p| p.name.as_str());
-                let title = (self.features.feature(&b.project, &b.slug)).map(|f| f.title.as_str());
-                task_of(b, title, project)
-            })
-            .collect()
     }
 }

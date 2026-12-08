@@ -910,15 +910,15 @@ impl Gerdr {
         &self,
         left: &gerdr_sandbox::LeftStack,
     ) -> (Result<Host, String>, Option<std::path::PathBuf>) {
-        self.engine.machines.left_stack_place(left)
+        self.machines.left_stack_place(left)
     }
 
     pub(crate) fn report_left_there(&self) {
-        self.engine.machines.report_left_there();
+        self.machines.report_left_there();
     }
 
     pub(crate) fn sandbox_seen(&self, feature: &Feature) -> Option<SandboxSeen> {
-        self.engine.machines.sandbox_seen(feature)
+        self.machines.sandbox_seen(feature)
     }
 
     /// The machine `feature`'s sandbox runs on, if that's another and it runs.
@@ -929,7 +929,7 @@ impl Gerdr {
 
     /// What it takes to take down the sandbox `run` of `feature`, which is removed.
     pub(crate) fn sandbox_removal(&self, feature: &Feature, run: &SandboxRun) -> SandboxRemoval {
-        (self.engine.machines).sandbox_removal(&self.engine.projects, feature, run)
+        (self.machines).sandbox_removal(&self.projects, feature, run)
     }
 
     /// Machine `id` is back: what removed features left on it goes.
@@ -940,7 +940,7 @@ impl Gerdr {
             };
             let removal = self.sandbox_removal(&feature, &run);
             let title = feature.title.clone();
-            let name = self.engine.machines.machine_name(id);
+            let name = self.machines.machine_name(id);
             self.feature_work(None, move |_| Done::SandboxLeftGone {
                 result: removal.remove(),
                 file,
@@ -954,8 +954,8 @@ impl Gerdr {
     /// `name`: those running there, and those of removed features waiting for it.
     pub(crate) fn sandboxes_on(&self, name: &str) -> Vec<String> {
         let mut titles = Vec::new();
-        for (id, _) in (self.engine.machines.names.iter()).filter(|(_, called)| *called == name) {
-            let runs = (self.engine.view.features.all.values().flatten()).filter(|f| {
+        for (id, _) in (self.machines.names.iter()).filter(|(_, called)| *called == name) {
+            let runs = (self.view.features.all.values().flatten()).filter(|f| {
                 (f.sandbox.as_ref()).is_some_and(|run| run.machine.as_deref() == Some(id))
             });
             titles.extend(runs.map(|f| f.title.clone()));
@@ -993,8 +993,8 @@ impl Gerdr {
     /// Ask each machine how the sandboxes on it stand, those not asked of through
     /// the machine writing them, and put what's known in their records.
     pub(crate) fn sandbox_places_tick(&mut self) {
-        let features = (self.engine.view.features.all.values().flatten())
-            .chain(self.engine.view.features.viewed.values().flatten());
+        let features = (self.view.features.all.values().flatten())
+            .chain(self.view.features.viewed.values().flatten());
         let mut asked: BTreeMap<String, Vec<(String, String, SandboxRun)>> = BTreeMap::new();
         let mut wanted: BTreeSet<(String, String)> = BTreeSet::new();
         for feature in features.filter(|f| f.status == Status::Open) {
@@ -1017,16 +1017,16 @@ impl Gerdr {
                     .push((project, slug, run.clone()));
             }
         }
-        let links = (self.engine.machines.links.values()).filter_map(|link| link.work.as_ref());
+        let links = (self.machines.links.values()).filter_map(|link| link.work.as_ref());
         let up: BTreeSet<String> = links.clone().map(|work| work.id.clone()).collect();
         for work in links {
             work.ask_sandboxes(asked.remove(&work.id).unwrap_or_default());
         }
-        (self.engine.machines.sandboxes_there)
+        (self.machines.sandboxes_there)
             .retain(|key, (id, _)| wanted.contains(key) && up.contains(id));
-        let known = &self.engine.machines.sandboxes_there;
-        let features = (self.engine.view.features.all.values_mut().flatten())
-            .chain(self.engine.view.features.viewed.values_mut().flatten());
+        let known = &self.machines.sandboxes_there;
+        let features = (self.view.features.all.values_mut().flatten())
+            .chain(self.view.features.viewed.values_mut().flatten());
         for feature in features {
             let key = (feature.project.clone(), feature.slug.clone());
             let Some(run) = feature.sandbox.as_mut().filter(|run| run.machine.is_some()) else {
@@ -1047,20 +1047,18 @@ impl Gerdr {
     /// no longer is. It follows what is so: it opens again after a lost link or a
     /// restart, with the page still there.
     pub(crate) fn sandbox_views_tick(&mut self) {
-        let wanted: Vec<(String, String)> = (self.engine.view.features.viewed.values().flatten())
-            .chain(self.engine.view.features.all.values().flatten())
+        let wanted: Vec<(String, String)> = (self.view.features.viewed.values().flatten())
+            .chain(self.view.features.all.values().flatten())
             .filter(|f| f.status == Status::Open)
             .filter(|f| {
-                Self::seen_sandbox(f)
-                    .is_some_and(|(id, _)| self.engine.machines.work_of(id).is_some())
+                Self::seen_sandbox(f).is_some_and(|(id, _)| self.machines.work_of(id).is_some())
                     && (self.feature_workspace(&f.project, &f.slug))
                         .and_then(|w| self.workspaces.get(w))
                         .is_some_and(has_local_page)
             })
             .map(|f| (f.project.clone(), f.slug.clone()))
             .collect();
-        self.engine
-            .machines
+        self.machines
             .sandboxes
             .retain(|key, _| wanted.contains(key));
         for (project, slug) in wanted {
@@ -1078,7 +1076,6 @@ impl Gerdr {
             return Vec::new();
         };
         let Some(reach) = self
-            .engine
             .machines
             .work_of(id)
             .map(crate::machines::work::Work::reach)
@@ -1088,10 +1085,10 @@ impl Gerdr {
         let Some(holder) = run.holder.as_ref().map(|h| h.pid) else {
             return Vec::new();
         };
-        let name = self.engine.machines.machine_name(id);
+        let name = self.machines.machine_name(id);
         let (title, ports) = (feature.title.clone(), run.listening());
         let key = (project.to_owned(), slug.to_owned());
-        let view = (self.engine.machines.sandboxes.entry(key))
+        let view = (self.machines.sandboxes.entry(key))
             .or_insert_with(|| SandboxView::new(&title, holder));
         if view.holder != holder {
             *view = SandboxView::new(&title, holder);
@@ -1122,14 +1119,14 @@ impl Gerdr {
         id: &str,
         page: usize,
     ) {
-        let name = self.engine.machines.machine_name(id);
+        let name = self.machines.machine_name(id);
         let Some(feature) = self.feature(project, slug) else {
             return;
         };
         let Some(run) = Self::seen_sandbox(feature).map(|(_, run)| run.clone()) else {
             return self.show_warning(format!("The sandbox isn't running on {name}"));
         };
-        if self.engine.machines.work_of(id).is_none() {
+        if self.machines.work_of(id).is_none() {
             return self.show_warning(format!("Connect {name} to open its sandbox's app"));
         }
         let ports = run.listening();
@@ -1142,7 +1139,7 @@ impl Gerdr {
         let said = self.follow_sandbox(project, slug);
         let key = (project.to_owned(), slug.to_owned());
         let taken = local_port(&url).and_then(|port| {
-            let view = self.engine.machines.sandboxes.get(&key)?;
+            let view = self.machines.sandboxes.get(&key)?;
             Some((port, view.taken.get(&port)?.clone()))
         });
         // It would show what holds that port here, as if it were the sandbox.
@@ -1168,7 +1165,7 @@ impl Gerdr {
         };
         let panes = (feature.sandbox.as_ref()).map_or_else(Vec::new, |run| run.panes.clone());
         let kept = feature.sandbox.as_ref().is_some_and(|run| run.kept);
-        let name = self.engine.machines.machine_name(&id);
+        let name = self.machines.machine_name(&id);
         if panes.is_empty() {
             return self.show_warning(format!("The sandbox has no terminals on {name}"));
         }
@@ -1176,8 +1173,7 @@ impl Gerdr {
         // worker session there that happens to have that name.
         let now = crate::feature::now();
         let told = |pane: &String| {
-            self.engine
-                .view
+            self.view
                 .features
                 .seen
                 .get(pane)

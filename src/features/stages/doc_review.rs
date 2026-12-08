@@ -867,7 +867,7 @@ impl Gerdr {
         let running = self.busy_with(project, slug, Job::Verify).is_some();
         // Its agent working on it again: nothing to approve or send back yet.
         let writing =
-            file == DocFile::Retro && feature.is_some_and(|f| self.engine.retro_agent(f).busy());
+            file == DocFile::Retro && feature.is_some_and(|f| self.view.retro_agent(f).busy());
         let filing = file.filing(feature, text);
         DocStands {
             // A retro's text says whether any of it is left to file.
@@ -1201,7 +1201,7 @@ impl Gerdr {
             Err(why) => return self.show_warning(why.into()),
         };
         // Not ready: said before its comments are asked about.
-        if let Some(why) = self.engine.approve_refusal(project, slug, stage) {
+        if let Some(why) = self.view.approve_refusal(project, slug, stage) {
             return self.show_warning(why);
         }
         if count > 0 {
@@ -1267,13 +1267,13 @@ impl Gerdr {
                 r.stage == Stage::Verify && r.trail.run == f.verify.as_ref().map(|v| v.n)
             })
         });
-        if planned_early && self.engine.checks_under_way(project, slug) {
+        if planned_early && self.view.checks_under_way(project, slug) {
             let title = (self.feature(project, slug)).map_or("", |f| f.title.as_str());
             return Some(format!(
                 "The checks of \u{201c}{title}\u{201d} still run: make the fixes once they end, as what fails later joins the plan"
             ));
         }
-        self.engine.checks_refusal(project, slug)
+        self.view.checks_refusal(project, slug)
     }
 
     /// Send the file under review back to its agent with `comments`

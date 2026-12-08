@@ -522,7 +522,7 @@ impl Gerdr {
     /// Change project `id`'s id to `new`, asking first while it runs: it is
     /// stopped first. Says why when it can't.
     pub fn change_project_id(&mut self, id: &str, new: &str) {
-        let Some(name) = self.engine.projects.project(id).map(|p| p.name.clone()) else {
+        let Some(name) = self.projects.project(id).map(|p| p.name.clone()) else {
             return tracing::warn!("no project {id} to change the id of");
         };
         if id == new {
@@ -531,7 +531,7 @@ impl Gerdr {
         if let Err(why) = self.can_change_id(id, new) {
             return self.show_warning(why);
         }
-        if !self.life.session_runs(&self.engine.projects, id) && keep::app_names(id).is_empty() {
+        if !self.life.session_runs(&self.projects, id) && keep::app_names(id).is_empty() {
             return self.change_project_id_now(id, new);
         }
         self.ask(
@@ -544,13 +544,13 @@ impl Gerdr {
 
     /// Why project `id` can't have its id changed to `new` now, if it can't.
     fn can_change_id(&self, id: &str, new: &str) -> Result<(), String> {
-        let name = (self.engine.projects.project(id).map(|p| p.name.as_str())).unwrap_or(id);
+        let name = (self.projects.project(id).map(|p| p.name.as_str())).unwrap_or(id);
         if !crate::projects::valid_id(new) {
             return Err(format!(
                 "{new:?} can't be an id: only lowercase letters, digits and dashes, not first a dash"
             ));
         }
-        if self.engine.projects.project(new).is_some() {
+        if self.projects.project(new).is_some() {
             return Err(format!("Another project has the id {new}"));
         }
         if self.project.as_deref() == Some(id) {
@@ -566,12 +566,12 @@ impl Gerdr {
         {
             return Err(format!("{name} is open in another gerdr"));
         }
-        if self.engine.projects.file_changed(id) {
+        if self.projects.file_changed(id) {
             return Err(format!(
                 "{name}\u{2019}s project file changed outside gerdr: reload it first"
             ));
         }
-        let features = self.engine.view.features.all.get(id).into_iter().flatten();
+        let features = self.view.features.all.get(id).into_iter().flatten();
         if let Some(why) = features.filter_map(feature_holds).next() {
             return Err(why);
         }
@@ -587,13 +587,13 @@ impl Gerdr {
     /// Change project `id`'s id to `new` without asking (see the module's
     /// doc): not while it runs.
     pub fn change_project_id_now(&mut self, id: &str, new: &str) {
-        let Some(name) = self.engine.projects.project(id).map(|p| p.name.clone()) else {
+        let Some(name) = self.projects.project(id).map(|p| p.name.clone()) else {
             return tracing::warn!("no project {id} to change the id of");
         };
         if let Err(why) = self.can_change_id(id, new) {
             return self.show_warning(why);
         }
-        if self.life.session_runs(&self.engine.projects, id) || !keep::app_names(id).is_empty() {
+        if self.life.session_runs(&self.projects, id) || !keep::app_names(id).is_empty() {
             return self.show_warning(format!("Stop {name} first: it still runs"));
         }
         let data = crate::projects::data_dir();
@@ -604,8 +604,7 @@ impl Gerdr {
                 users.join(", ")
             ));
         }
-        let elsewhere =
-            (self.engine.view.features.all.get(id).into_iter().flatten()).any(ran_elsewhere);
+        let elsewhere = (self.view.features.all.get(id).into_iter().flatten()).any(ran_elsewhere);
         let rewrite = Rewrite::new(id, new, &data);
         let moved = match move_data(&data, &rewrite) {
             Ok(moved) => moved,
@@ -614,15 +613,15 @@ impl Gerdr {
                 return self.show_error(format!("Couldn't change {name}\u{2019}s id: {why}"));
             }
         };
-        if let Err(why) = self.engine.projects.change_id(&rewrite) {
+        if let Err(why) = self.projects.change_id(&rewrite) {
             let failed = moved.undo();
             tracing::error!("changing project {id}'s id to {new}: {why}; {failed:?}");
             return self.show_error(format!("Couldn't change {name}\u{2019}s id: {why}"));
         }
-        if !self.engine.projects.save_projects(&[new.to_owned()]) {
-            let back = self.engine.projects.change_id(&rewrite.back());
+        if !self.projects.save_projects(&[new.to_owned()]) {
+            let back = self.projects.change_id(&rewrite.back());
             let failed = moved.undo();
-            self.engine.projects.save();
+            self.projects.save();
             tracing::error!("saving project {new} after its id changed: {back:?}; {failed:?}");
             return self.show_error(format!(
                 "Couldn't change {name}\u{2019}s id: its project file couldn't be saved"

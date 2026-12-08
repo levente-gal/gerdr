@@ -1416,9 +1416,15 @@ pub struct Gerdr {
     pub chrome: Chrome,
     /// How close the user is to the inotify limit (see `inotify_limit`).
     pub inotify: sys::inotify_limit::Watch,
-    /// The flow: the features of every project and the work under way on
-    /// them (ADR 0014).
-    pub engine: flow::engine::Engine,
+    /// The flow as the flow daemon sends it: the records, the mirror and
+    /// the flow settings. Changed only by commands (ADR 0016).
+    pub view: flow::view::View,
+    /// The projects gerdr knows, and what it remembers of them.
+    pub projects: projects::Store,
+    /// Other machines, and the dialog connecting one.
+    pub machines: machines::Machines,
+    /// The features' AI work: what their agents were told and did.
+    pub ai_work: ai_work::Live,
     /// What this desktop keeps of the features for itself.
     pub desktop: features::Desktop,
     /// The link to the flow daemon, which saves the features.
@@ -1960,13 +1966,13 @@ impl Gerdr {
 
     /// The shown project's record of herdr workspace `herdr_id`.
     fn herdr_record(&self, herdr_id: &str) -> Option<&WorkspaceRecord> {
-        let project = self.engine.projects.project(self.project.as_deref()?)?;
+        let project = self.projects.project(self.project.as_deref()?)?;
         project.herdr_record(herdr_id)
     }
 
     /// The shown project's record `id`.
     fn record(&self, id: &str) -> Option<&WorkspaceRecord> {
-        let project = self.engine.projects.project(self.project.as_deref()?)?;
+        let project = self.projects.project(self.project.as_deref()?)?;
         project.workspaces.iter().find(|r| r.id == id)
     }
 
@@ -1997,7 +2003,7 @@ impl Gerdr {
         let Some(project) = self
             .project
             .clone()
-            .and_then(|id| self.engine.projects.project_mut(&id))
+            .and_then(|id| self.projects.project_mut(&id))
         else {
             return String::new();
         };
@@ -2018,7 +2024,7 @@ impl Gerdr {
             side: None,
             restart_choices: Vec::new(),
         });
-        self.engine.projects.save();
+        self.projects.save();
         id
     }
 
@@ -2027,12 +2033,12 @@ impl Gerdr {
         if let Some(project) = self
             .project
             .clone()
-            .and_then(|p| self.engine.projects.project_mut(&p))
+            .and_then(|p| self.projects.project_mut(&p))
         {
             let before = project.workspaces.len();
             project.workspaces.retain(|r| r.id != id);
             if project.workspaces.len() != before {
-                self.engine.projects.save();
+                self.projects.save();
             }
         }
     }
@@ -2043,11 +2049,11 @@ impl Gerdr {
         let Some(project) = self.project.clone() else {
             return;
         };
-        if let Some(record) = self.engine.projects.record_mut(&project, id)
+        if let Some(record) = self.projects.record_mut(&project, id)
             && !record.mirrors(herdr_id)
         {
             record.herdr_id = Some(herdr_id.to_owned());
-            self.engine.projects.save();
+            self.projects.save();
         }
     }
 
@@ -2119,18 +2125,16 @@ impl Gerdr {
         if let Some(project) = self
             .project
             .clone()
-            .and_then(|id| self.engine.projects.project_mut(&id))
+            .and_then(|id| self.projects.project_mut(&id))
             && projects::records::started(project, &herdr_ids, complete)
         {
-            self.engine.projects.save();
+            self.projects.save();
         }
         if complete
             && let Some(id) = self.project.clone()
             && self.order_pending.remove(&id)
-            && let (Some(herdr), Some(project)) = (
-                self.session.herdr.as_mut(),
-                self.engine.projects.project(&id),
-            )
+            && let (Some(herdr), Some(project)) =
+                (self.session.herdr.as_mut(), self.projects.project(&id))
         {
             for problem in projects::reload::apply_order(herdr, project) {
                 tracing::warn!("project file order: {problem}");
@@ -2148,7 +2152,7 @@ impl Gerdr {
             let project = self
                 .project
                 .as_deref()
-                .and_then(|id| self.engine.projects.project(id));
+                .and_then(|id| self.projects.project(id));
             self.session.records.restored(project, &workspaces);
             self.replay(&workspaces);
         }
@@ -2220,7 +2224,7 @@ impl Gerdr {
         let project = self
             .project
             .as_deref()
-            .and_then(|id| self.engine.projects.project(id));
+            .and_then(|id| self.projects.project(id));
         let mut preps = Vec::new();
         for ws in workspaces {
             let order = herdr.tab_list(&ws.workspace_id).unwrap_or_default();
@@ -2332,14 +2336,11 @@ impl Gerdr {
                 label,
             } => {
                 if let Some(project) = self.project.clone()
-                    && let Some(record) = self
-                        .engine
-                        .projects
-                        .herdr_record_mut(&project, &workspace_id)
+                    && let Some(record) = self.projects.herdr_record_mut(&project, &workspace_id)
                     && record.label != label
                 {
                     record.label = label.clone();
-                    self.engine.projects.save();
+                    self.projects.save();
                 }
                 if let Some(ws) = self
                     .workspaces
@@ -2387,9 +2388,8 @@ impl Gerdr {
                 state.capture_commands();
                 state.feed_services();
                 state.track_tests();
-                for id in state.engine.projects.take_conflicts() {
+                for id in state.projects.take_conflicts() {
                     let name = state
-                        .engine
                         .projects
                         .project(&id)
                         .map_or(id.clone(), |p| p.name.clone());
@@ -2475,7 +2475,7 @@ impl Gerdr {
             .map(|ws| ws.record.as_str())
             .collect();
         let kept = self.session.records.capture(
-            self.engine.projects.project_mut(&project),
+            self.projects.project_mut(&project),
             &self.session.tabs,
             foregrounds,
             &open,
@@ -2483,7 +2483,7 @@ impl Gerdr {
             now,
         );
         if kept.changed {
-            self.engine.projects.save();
+            self.projects.save();
         }
         if !kept.replay.is_empty() {
             self.replay_late(kept.replay);
@@ -2533,14 +2533,12 @@ impl Gerdr {
             .iter()
             .map(|ws| ws.record.as_str())
             .collect();
-        changed |= self.session.records.keep(
-            self.engine.projects.project_mut(&project),
-            &open,
-            restoring,
-            now,
-        );
+        changed |=
+            self.session
+                .records
+                .keep(self.projects.project_mut(&project), &open, restoring, now);
         if changed {
-            self.engine.projects.save();
+            self.projects.save();
             // Its tabs or workspaces changed, and so may its marks.
             if self.sides_home().is_some() {
                 self.refresh_shared_marks();
@@ -2577,7 +2575,7 @@ impl Gerdr {
         };
         let any = !changed.is_empty();
         for (id, tabs) in changed {
-            if let Some(record) = self.engine.projects.record_mut(&project, &id) {
+            if let Some(record) = self.projects.record_mut(&project, &id) {
                 record.tabs = tabs;
             }
         }
@@ -2595,7 +2593,7 @@ impl Gerdr {
             .iter()
             .map(|ws| ws.record.as_str())
             .collect();
-        self.engine.projects.order_workspaces(project, &order)
+        self.projects.order_workspaces(project, &order)
     }
 
     /// Read the Git status of the workspace folders now, then every
@@ -3078,12 +3076,12 @@ impl Gerdr {
     /// that was all it held.
     pub(crate) fn close_herdr_pane(&mut self, pane_id: &str) {
         if machines::work::split_pane(pane_id).is_some() {
-            if let Err(name) = self.engine.machines.close_pane(pane_id) {
+            if let Err(name) = self.machines.close_pane(pane_id) {
                 self.show_warning(format!(
                     "{name} can't be reached: what ran there keeps running"
                 ));
             }
-            if let Some(view) = self.engine.machines.views.remove(pane_id) {
+            if let Some(view) = self.machines.views.remove(pane_id) {
                 self.close_herdr_pane(&view);
             }
             return;
@@ -3131,7 +3129,7 @@ impl Gerdr {
                     if let agents::AgentKey::Herdr(pane) = &view.key
                         && !paused
                         && view.status != panes::herdr::AgentStatus::Blocked
-                        && self.engine.stage_turn_at(pane)
+                        && self.view.stage_turn_at(pane)
                     {
                         view.status = panes::herdr::AgentStatus::Blocked;
                         view.turn = true;
@@ -3249,7 +3247,7 @@ impl Gerdr {
         let mirroring = self
             .project
             .as_deref()
-            .and_then(|p| self.engine.projects.project(p)?.herdr_record(workspace_id))
+            .and_then(|p| self.projects.project(p)?.herdr_record(workspace_id))
             .map(|r| r.id.as_str());
         let mut existing = self.workspaces.iter().position(|ws| {
             ws.herdr_id() == Some(workspace_id) || Some(ws.record.as_str()) == mirroring
@@ -3530,7 +3528,7 @@ impl Gerdr {
         let Some(records) = self
             .project
             .as_deref()
-            .and_then(|id| self.engine.projects.project(id))
+            .and_then(|id| self.projects.project(id))
         else {
             return;
         };
@@ -3546,7 +3544,6 @@ impl Gerdr {
             // A feature's workspace comes back with only its panel tab.
             let feature = (self.project.as_ref()).is_some_and(|id| {
                 let own = self
-                    .engine
                     .view
                     .features
                     .all
@@ -3583,7 +3580,7 @@ impl Gerdr {
         let order: Vec<&str> = self
             .project
             .as_deref()
-            .and_then(|id| self.engine.projects.project(id))
+            .and_then(|id| self.projects.project(id))
             .map_or(Vec::new(), |p| {
                 p.workspaces.iter().map(|r| r.id.as_str()).collect()
             });
@@ -4521,8 +4518,7 @@ impl Gerdr {
             .as_ref()
             .zip(project)
             .and_then(|(pane, project)| {
-                self.engine
-                    .projects
+                self.projects
                     .herdr_record_mut(&project, &pane.workspace_id)?
                     .panes
                     .iter_mut()
@@ -4542,7 +4538,7 @@ impl Gerdr {
                 }
             }
         };
-        self.engine.projects.save();
+        self.projects.save();
         self.toast(summary, Level::Info);
     }
 
@@ -4633,7 +4629,7 @@ impl Gerdr {
     fn toggle_venv(&mut self) {
         let record = self
             .venv_target()
-            .and_then(|(project, workspace)| self.engine.projects.record_mut(&project, &workspace));
+            .and_then(|(project, workspace)| self.projects.record_mut(&project, &workspace));
         let Some(record) = record else {
             return self.show_notice("No shells here to set a venv for".into());
         };
@@ -4642,7 +4638,7 @@ impl Gerdr {
             _ => VenvSetting::Off,
         };
         let text = venv_notice(&record.venv);
-        self.engine.projects.save();
+        self.projects.save();
         self.show_notice(text);
     }
 
@@ -4653,7 +4649,6 @@ impl Gerdr {
             return self.show_notice("No shells here to set a venv for".into());
         };
         let start = self
-            .engine
             .projects
             .project(&project)
             .and_then(|p| p.workspaces.iter().find(|r| r.id == workspace))
@@ -4677,7 +4672,7 @@ impl Gerdr {
             let dir = tilde(&dir, home_dir().as_deref());
             return self.show_warning(format!("Not a Python venv: {dir}"));
         };
-        let Some(record) = self.engine.projects.record_mut(project, workspace) else {
+        let Some(record) = self.projects.record_mut(project, workspace) else {
             return;
         };
         // Relative to the workspace's folder when in it, so it moves along.
@@ -4686,7 +4681,7 @@ impl Gerdr {
             .map_or_else(|_| venv.clone(), Path::to_path_buf);
         record.venv = VenvSetting::Path(path);
         let text = venv_notice(&record.venv);
-        self.engine.projects.save();
+        self.projects.save();
         self.show_notice(text);
     }
 
@@ -4755,7 +4750,7 @@ impl Gerdr {
         let project = self
             .project
             .as_deref()
-            .and_then(|id| self.engine.projects.project(id))
+            .and_then(|id| self.projects.project(id))
             .map(|p| p.name.as_str());
         let title = self
             .workspace()
@@ -5390,7 +5385,7 @@ impl Gerdr {
             .take_while(|pid| **pid != me)
             .find_map(|pid| {
                 let environ = std::fs::read(format!("/proc/{pid}/environ")).ok()?;
-                self.engine.projects.project_of_environ(&environ)
+                self.projects.project_of_environ(&environ)
             })
             .flatten();
         match (owner, self.project.as_deref()) {
@@ -5763,7 +5758,7 @@ impl Gerdr {
                 // As its agent's row in the sidebar (see `agent_views`).
                 if view.status != Some(panes::herdr::AgentStatus::Blocked)
                     && tab.herdr_panes().any(|h| {
-                        !self.pane_paused(&h.pane_id) && self.engine.stage_turn_at(&h.pane_id)
+                        !self.pane_paused(&h.pane_id) && self.view.stage_turn_at(&h.pane_id)
                     })
                 {
                     view.status = Some(panes::herdr::AgentStatus::Blocked);
@@ -5863,7 +5858,7 @@ impl Gerdr {
                 // One being made: its steps' card, blinking.
                 if let Some(s) = (self.project.as_deref())
                     .zip(ws.starting.as_deref())
-                    .and_then(|(p, slug)| self.engine.starting(p, slug))
+                    .and_then(|(p, slug)| self.view.starting(p, slug))
                 {
                     view.name = s.title.clone();
                     view.feature = Some(s.card());
@@ -5900,7 +5895,7 @@ impl Gerdr {
         }
         if self.project.as_deref() != Some(id)
             && !self.life.stopping.contains(id)
-            && let Some(project) = self.engine.projects.project(id)
+            && let Some(project) = self.projects.project(id)
         {
             let name = project.name.clone();
             let cold = || {
@@ -5956,7 +5951,6 @@ impl Gerdr {
             return true;
         }
         let Some((session, name)) = self
-            .engine
             .projects
             .project(id)
             .map(|p| (p.session.clone(), p.name.clone()))
@@ -6024,12 +6018,12 @@ impl Gerdr {
         // Before what it restores asks for its apps kept running.
         self.attach_keeper();
         self.load_inbox();
-        self.engine.projects.last_active = Some(id.to_owned());
-        if let Some(project) = self.engine.projects.project_mut(id) {
+        self.projects.last_active = Some(id.to_owned());
+        if let Some(project) = self.projects.project_mut(id) {
             project.last_used = crate::sys::clock::now_secs();
             project.state = RunState::Kept;
         }
-        self.engine.projects.save();
+        self.projects.save();
         self.launcher.frecency.touch(&format!("project:{id}"));
         self.connect_herdr(&session);
         // Without herdr, what comes back without it still does.
@@ -6050,7 +6044,7 @@ impl Gerdr {
                 .filter(|(stop, _)| *stop == left)
                 .map(|(_, stops)| stops)
                 .unwrap_or_default();
-            let name = |id: &str| self.engine.projects.project(id).map(|p| p.name.clone());
+            let name = |id: &str| self.projects.project(id).map(|p| p.name.clone());
             if let (Some(new), Some(old)) = (name(id), name(&left)) {
                 let created = self.life.just_created.as_deref() == Some(id);
                 let notice = if stops.session {
@@ -6096,11 +6090,7 @@ impl Gerdr {
     /// Say that project `id` isn't shown because another gerdr has it
     /// open: on the welcome screen when nothing is shown, else in a toast.
     fn refuse_open(&mut self, id: &str) {
-        let name = self
-            .engine
-            .projects
-            .project(id)
-            .map_or(id, |p| p.name.as_str());
+        let name = self.projects.project(id).map_or(id, |p| p.name.as_str());
         let why = format!("{name} is open in another gerdr: pick another, or join it here");
         if self.project.is_some() {
             let join = (
@@ -6122,11 +6112,7 @@ impl Gerdr {
     /// taken, so other gerdrs couldn't tell it is open here: on the welcome
     /// screen when nothing is shown, else in an error toast.
     fn refuse_unlocked(&mut self, id: &str) {
-        let name = self
-            .engine
-            .projects
-            .project(id)
-            .map_or(id, |p| p.name.as_str());
+        let name = self.projects.project(id).map_or(id, |p| p.name.as_str());
         let text = format!("Couldn't open {name}: gerdr couldn't mark it as open here");
         if self.project.is_some() {
             let open_log = ("Open log".to_owned(), MenuAction::OpenLog);
@@ -6151,7 +6137,7 @@ impl Gerdr {
         // Its tabs go: the history keeps them under ids that outlive them.
         let kept = self.park_visits();
         if self.record_tabs() | kept {
-            self.engine.projects.save();
+            self.projects.save();
         }
         for token in std::mem::take(&mut self.session.sources) {
             self.loop_handle.remove(token);
@@ -6300,7 +6286,6 @@ impl Gerdr {
     fn add_project(&mut self, name: &str) -> String {
         let name = name.trim();
         let mut taken: Vec<String> = self
-            .engine
             .projects
             .projects
             .iter()
@@ -6317,7 +6302,7 @@ impl Gerdr {
             taken.push(id);
         };
         let now = crate::sys::clock::now_secs();
-        self.engine.projects.projects.push(projects::Project {
+        self.projects.projects.push(projects::Project {
             id: id.clone(),
             name: name.to_owned(),
             session: projects::session_name(&id),
@@ -6331,7 +6316,7 @@ impl Gerdr {
             workflow: projects::Workflow::default(),
             shared_base: None,
         });
-        self.engine.projects.save();
+        self.projects.save();
         id
     }
 
@@ -6385,7 +6370,7 @@ impl Gerdr {
         }
         let canon = |dir: PathBuf| dir.canonicalize().unwrap_or(dir);
         let folder = canon(folder.to_path_buf());
-        let project = (self.engine.projects.projects.iter())
+        let project = (self.projects.projects.iter())
             .find(|p| projects::home::of(p).is_some_and(|home| canon(home) == folder))?;
         Some((project.id.clone(), project.name.clone()))
     }
@@ -6404,7 +6389,7 @@ impl Gerdr {
         }
         // No switch said so: nothing was shown before.
         if self.life.just_created.take().is_some()
-            && let Some(name) = self.engine.projects.project(id).map(|p| p.name.clone())
+            && let Some(name) = self.projects.project(id).map(|p| p.name.clone())
         {
             self.show_success(format!("Created {name}"));
         }
@@ -6417,17 +6402,17 @@ impl Gerdr {
         if name.is_empty() {
             return;
         }
-        let Some(project) = self.engine.projects.project_mut(id) else {
+        let Some(project) = self.projects.project_mut(id) else {
             return tracing::warn!("no project {id} to rename");
         };
         project.name = name.to_owned();
-        self.engine.projects.save();
+        self.projects.save();
         self.refresh_project_menu();
     }
 
     /// Keep project `id`'s start and stop commands, `before` and `after`.
     pub fn set_project_commands(&mut self, id: &str, before: String, after: String) {
-        let Some(project) = self.engine.projects.project_mut(id) else {
+        let Some(project) = self.projects.project_mut(id) else {
             return tracing::warn!("no project {id} to keep commands for");
         };
         if project.before_start == before && project.after_stop == after {
@@ -6436,7 +6421,7 @@ impl Gerdr {
         project.before_start = before;
         project.after_stop = after;
         let name = project.name.clone();
-        self.engine.projects.save();
+        self.projects.save();
         self.show_success(format!("Saved {name}'s start and stop commands"));
     }
 
@@ -6448,7 +6433,7 @@ impl Gerdr {
         if self.project.as_deref() == Some(id) {
             return tracing::warn!("not stopping project {id}: it is the one shown");
         }
-        let Some(session) = self.engine.projects.project(id).map(|p| p.session.clone()) else {
+        let Some(session) = self.projects.project(id).map(|p| p.session.clone()) else {
             return tracing::warn!("no project {id} to stop");
         };
         if stops.apps {
@@ -6503,7 +6488,7 @@ impl Gerdr {
         self.life.stopping.remove(id);
         let forget = self.life.forget_after_stop.remove(id);
         let new_id = self.life.id_after_stop.remove(id);
-        let Some(name) = self.engine.projects.project(id).map(|p| p.name.clone()) else {
+        let Some(name) = self.projects.project(id).map(|p| p.name.clone()) else {
             return;
         };
         if !stopped {
@@ -6517,10 +6502,10 @@ impl Gerdr {
             return self.show_error(format!("Couldn't stop {name}{kept}"));
         }
         self.life.running.insert(id.to_owned(), false);
-        if let Some(project) = self.engine.projects.project_mut(id) {
+        if let Some(project) = self.projects.project_mut(id) {
             project.state = RunState::Stopped;
         }
-        self.engine.projects.save();
+        self.projects.save();
         self.run_hook(id, Hook::AfterStop);
         // They go from `held` once closed (see `remove_window`).
         let held = self.held.get(id).into_iter().flatten();
@@ -6544,7 +6529,7 @@ impl Gerdr {
         let Some(id) = self.life.previous_project.clone() else {
             return;
         };
-        if self.engine.projects.project(&id).is_some() {
+        if self.projects.project(&id).is_some() {
             self.switch_project(&id);
         }
     }
@@ -6556,14 +6541,14 @@ impl Gerdr {
         if self.project.as_deref() == Some(id) {
             return tracing::warn!("not forgetting project {id}: it is the one shown");
         }
-        self.engine.projects.projects.retain(|p| p.id != id);
-        if self.engine.projects.last_active.as_deref() == Some(id) {
-            self.engine.projects.last_active = None;
+        self.projects.projects.retain(|p| p.id != id);
+        if self.projects.last_active.as_deref() == Some(id) {
+            self.projects.last_active = None;
         }
         if self.life.previous_project.as_deref() == Some(id) {
             self.life.previous_project = None;
         }
-        self.engine.projects.save();
+        self.projects.save();
         self.refresh_project_menu();
         let rows = self.project_rows();
         if let Some(welcome) = self.ui.overlays.welcome.as_mut() {
@@ -6576,7 +6561,7 @@ impl Gerdr {
     pub fn project_rows(&self) -> Vec<(String, chrome::ProjectRow)> {
         let now = crate::sys::clock::now_secs();
         let home = home_dir();
-        let mut projects: Vec<_> = self.engine.projects.projects.iter().collect();
+        let mut projects: Vec<_> = self.projects.projects.iter().collect();
         projects.sort_by_key(|p| std::cmp::Reverse(p.last_used));
         projects
             .into_iter()
@@ -6598,7 +6583,7 @@ impl Gerdr {
     /// stopped only once its session is.
     pub fn quit_app(&mut self, stops: projects::Stops) {
         // Best effort: their rsync stops rather than going on alone.
-        self.engine.ai_work.stop_pulls();
+        self.ai_work.stop_pulls();
         self.take_web_urls(panes::web_pages::read_now(
             self.web_panes(),
             &self.instance_dir,
@@ -6620,7 +6605,7 @@ impl Gerdr {
             && let Some(project) = self
                 .project
                 .as_deref()
-                .and_then(|id| self.engine.projects.project(id))
+                .and_then(|id| self.projects.project(id))
         {
             let line = Hook::AfterStop.line(project);
             if !line.is_empty() {
@@ -6631,7 +6616,7 @@ impl Gerdr {
         if let Some(project) = self
             .project
             .clone()
-            .and_then(|id| self.engine.projects.project_mut(&id))
+            .and_then(|id| self.projects.project_mut(&id))
         {
             project.state = if stopped {
                 RunState::Stopped
@@ -6641,12 +6626,12 @@ impl Gerdr {
         }
         // Opened again as big, with the sidebar as wide.
         let size = self.output_size();
-        self.engine.projects.window_size = Some((size.w, size.h));
+        self.projects.window_size = Some((size.w, size.h));
         // Kept at the default text size, so it opens as many characters wide.
-        self.engine.projects.sidebar_width = Some(from_text(self.sidebar_width));
-        self.engine.projects.dock_share = Some(self.doc_share);
+        self.projects.sidebar_width = Some(from_text(self.sidebar_width));
+        self.projects.dock_share = Some(self.doc_share);
         self.keep_nav(true);
-        self.engine.projects.save();
+        self.projects.save();
         self.close_cursor_socket();
         self.loop_signal.stop();
     }
@@ -6657,7 +6642,7 @@ impl Gerdr {
         let Some(session) = self
             .project
             .as_deref()
-            .and_then(|id| self.engine.projects.project(id))
+            .and_then(|id| self.projects.project(id))
             .map(|p| p.session.clone())
         else {
             return false;
@@ -6703,15 +6688,13 @@ impl Gerdr {
             return self.open_welcome(false);
         }
         let last = self
-            .engine
             .projects
             .last_active
             .clone()
-            .filter(|id| self.engine.projects.project(id).is_some());
+            .filter(|id| self.projects.project(id).is_some());
         let id = match name {
             Some(name) => {
                 let found = self
-                    .engine
                     .projects
                     .projects
                     .iter()
@@ -6734,7 +6717,6 @@ impl Gerdr {
             None => match last {
                 Some(id)
                     if self
-                        .engine
                         .projects
                         .project(&id)
                         .is_some_and(|p| p.state == RunState::Kept) =>
@@ -6751,7 +6733,7 @@ impl Gerdr {
     /// any (start commands not twice at once); `hook_done` takes it from
     /// there. Whether they started.
     fn run_hook(&mut self, id: &str, hook: Hook) -> bool {
-        let Some(project) = self.engine.projects.project(id) else {
+        let Some(project) = self.projects.project(id) else {
             return false;
         };
         let line = hook.line(project).to_owned();
@@ -6790,7 +6772,7 @@ impl Gerdr {
     /// Run project `id`'s start commands again, whether its session runs or
     /// not.
     pub fn run_start_commands(&mut self, id: &str) {
-        let Some(project) = self.engine.projects.project(id) else {
+        let Some(project) = self.projects.project(id) else {
             return;
         };
         let name = project.name.clone();
@@ -6816,7 +6798,7 @@ impl Gerdr {
                 entered = true;
             }
         }
-        let Some(name) = self.engine.projects.project(id).map(|p| p.name.clone()) else {
+        let Some(name) = self.projects.project(id).map(|p| p.name.clone()) else {
             return;
         };
         // After the switch's notice, so it wins.
@@ -6883,7 +6865,7 @@ impl Gerdr {
         let project = self
             .project
             .as_deref()
-            .and_then(|id| self.engine.projects.project(id))
+            .and_then(|id| self.projects.project(id))
             .map(|p| p.name.clone());
         let tasks = self.tasks();
         ChromeView {
@@ -7550,13 +7532,15 @@ fn new_gerdr(
         inotify: sys::inotify_limit::Watch::default(),
         sidebar_width: at_text(store.sidebar_width.unwrap_or(SIDEBAR_WIDTH))
             .clamp(at_text(SIDEBAR_MIN_WIDTH), at_text(SIDEBAR_MAX_WIDTH)),
-        engine: {
-            let mut engine = flow::engine::Engine::new(Box::new(flow::engine::Sessions::default()));
-            engine.view.cli_agents = agents::cli::installed(&agent_config);
-            engine.view.skills = skills.clone();
-            engine.view.fixes = fixes;
-            engine
+        view: flow::view::View {
+            cli_agents: agents::cli::installed(&agent_config),
+            skills: skills.clone(),
+            fixes,
+            ..Default::default()
         },
+        projects: Default::default(),
+        machines: Default::default(),
+        ai_work: ai_work::Live::off(),
         desktop: Default::default(),
         flow: Default::default(),
         code_reviews: Default::default(),
@@ -7925,17 +7909,17 @@ fn start(
     if let Some(share) = store.dock_share {
         state.doc_share = share.clamp(chrome::DOCK_SHARE_MIN, chrome::DOCK_SHARE_MAX);
     }
-    state.engine.projects = store;
-    state.nav.restore_nav(&state.engine.projects.nav);
+    state.projects = store;
+    state.nav.restore_nav(&state.projects.nav);
     // Before the features, so each is seen as it is at start.
     if let Some(done) = state.feature_sender() {
-        state.engine.ai_work = ai_work::Live::start(&projects::data_dir(), done);
+        state.ai_work = ai_work::Live::start(&projects::data_dir(), done);
     }
     state.load_features();
     state.ai_work_backfill();
     state.look_for_sandbox_leftovers();
     if loaded == projects::Loaded::Migrated {
-        state.engine.projects.save();
+        state.projects.save();
     }
     state.settings_problems(&settings_problems, false);
     if let Some(problem) = problems::list().into_iter().find(|p| p.source == "store") {

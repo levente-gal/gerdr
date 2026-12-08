@@ -46,7 +46,7 @@ impl Gerdr {
     /// The folder the dialog opens from: workspace `at`'s, else the active
     /// one's, else the project's first workspace's.
     pub(crate) fn dialog_from(&self, at: Option<usize>) -> Option<PathBuf> {
-        let project = self.engine.projects.project(self.project.as_deref()?)?;
+        let project = self.projects.project(self.project.as_deref()?)?;
         at.and_then(|i| self.workspaces.get(i))
             .or_else(|| self.workspace())
             .map(|ws| ws.dir.clone())
@@ -76,7 +76,7 @@ impl Gerdr {
         self.ui.overlays.context_menu = None;
         self.stop_key_repeat();
         let mut dialog = NewFeatureDialog::new(id.clone(), serial, from.clone());
-        let workflow = self.engine.projects.project(&id).map(|p| &p.workflow);
+        let workflow = self.projects.project(&id).map(|p| &p.workflow);
         dialog.review = wanted.map(|w| {
             let (reviewers, default_reviewer) = crate::features::stages::agents::new_review_chips(
                 workflow,
@@ -109,11 +109,11 @@ impl Gerdr {
     /// Find project `id`'s root from folder `from` off the thread, for the
     /// dialog of `serial`.
     fn find_home_root(&mut self, id: &str, from: PathBuf, serial: u64) {
-        let Some(project) = self.engine.projects.project(id) else {
+        let Some(project) = self.projects.project(id) else {
             return;
         };
         let (workspace_dirs, ignore, bases) = root_search(project);
-        let others = self.engine.projects.other_projects_dirs(id);
+        let others = self.projects.other_projects_dirs(id);
         self.feature_work(None, move |_| Done::Found {
             serial,
             from: layout::main_top(&from),
@@ -144,7 +144,7 @@ impl Gerdr {
         let mut sources = Vec::new();
         let mut finds = Vec::new();
         // The home project first, whatever its place in the store.
-        let (home, others): (Vec<_>, Vec<_>) = (self.engine.projects.projects.iter())
+        let (home, others): (Vec<_>, Vec<_>) = (self.projects.projects.iter())
             .filter(|p| p.id == project || feature.link(&p.id).is_some())
             .partition(|p| p.id == project);
         for p in home.into_iter().chain(others) {
@@ -165,7 +165,7 @@ impl Gerdr {
                 source,
                 from,
                 search,
-                self.engine.projects.other_projects_dirs(&p.id),
+                self.projects.other_projects_dirs(&p.id),
             ));
         }
         if let Some(panel) = self.ui.overlays.feature_tab.panel.as_mut() {
@@ -186,9 +186,8 @@ impl Gerdr {
     /// worktree from its base. Taken
     /// out before, it gets a new branch.
     pub(super) fn add_repo_to_feature(&mut self, project: &str, slug: &str, key: &str) {
-        let busy = self.engine.feature_busy(project, slug);
+        let busy = self.view.feature_busy(project, slug);
         if self
-            .engine
             .view
             .features
             .repos_locked(&mut ui!(self), busy, project, slug)
@@ -217,9 +216,8 @@ impl Gerdr {
     /// no git, no worktree. An agent running keeps what it started with,
     /// which the toast says.
     pub(super) fn add_context_repo(&mut self, project: &str, slug: &str, key: &str) {
-        let busy = self.engine.feature_busy(project, slug);
+        let busy = self.view.feature_busy(project, slug);
         if self
-            .engine
             .view
             .features
             .repos_locked(&mut ui!(self), busy, project, slug)
@@ -243,16 +241,15 @@ impl Gerdr {
         self.ui
             .overlays
             .feature_tab
-            .select_repo(&self.engine.view.features, project, slug, key);
+            .select_repo(&self.view.features, project, slug, key);
         self.show_success(context_text(&self.repo_name(project, slug, key)));
     }
 
     /// Stop offering repository `key` to agents of feature `slug`: nothing
     /// is lost, and the toast can undo it (checklist C4).
     pub(super) fn drop_context_repo(&mut self, project: &str, slug: &str, key: &str) {
-        let busy = self.engine.feature_busy(project, slug);
+        let busy = self.view.feature_busy(project, slug);
         if self
-            .engine
             .view
             .features
             .repos_locked(&mut ui!(self), busy, project, slug)
@@ -273,7 +270,7 @@ impl Gerdr {
         self.ui
             .overlays
             .feature_tab
-            .select_repo(&self.engine.view.features, project, slug, key);
+            .select_repo(&self.view.features, project, slug, key);
         let undo = MenuAction::RestoreContextRepo {
             project: project.to_owned(),
             slug: slug.to_owned(),
@@ -300,7 +297,7 @@ impl Gerdr {
         self.ui
             .overlays
             .feature_tab
-            .select_repo(&self.engine.view.features, project, slug, &key);
+            .select_repo(&self.view.features, project, slug, &key);
     }
 
     /// List the store's other projects in the dialog's picker, once, and
@@ -316,17 +313,11 @@ impl Gerdr {
         let (home, serial) = (dialog.project.clone(), dialog.serial);
         let mut others = Vec::new();
         let mut finds = Vec::new();
-        for p in self
-            .engine
-            .projects
-            .projects
-            .iter()
-            .filter(|p| p.id != home)
-        {
+        for p in self.projects.projects.iter().filter(|p| p.id != home) {
             let (dirs, ignore, bases) = root_search(p);
             let root = match dirs.first() {
                 Some(from) => {
-                    let theirs = self.engine.projects.other_projects_dirs(&p.id);
+                    let theirs = self.projects.other_projects_dirs(&p.id);
                     finds.push((
                         p.id.clone(),
                         from.clone(),
@@ -376,8 +367,8 @@ impl Gerdr {
         let (home, serial) = (dialog.project.clone(), dialog.serial);
         for (repo, found) in dialog.unlooked() {
             let of = repo.0.as_deref().unwrap_or(&home);
-            let set = (self.engine.projects.project(of))
-                .is_some_and(|p| p.workflow.base.contains_key(&repo.1));
+            let set =
+                (self.projects.project(of)).is_some_and(|p| p.workflow.base.contains_key(&repo.1));
             self.feature_work(None, move |tx| {
                 let result = layout::branches_of(&found.main);
                 let branches = Done::BaseBranches {
@@ -576,7 +567,7 @@ impl Gerdr {
     }
 
     pub fn new_feature_view(&self) -> Option<NewFeatureView> {
-        self.ui.overlays.new_feature_view(&self.engine.projects)
+        self.ui.overlays.new_feature_view(&self.projects)
     }
 }
 

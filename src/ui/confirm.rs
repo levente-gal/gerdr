@@ -646,11 +646,11 @@ impl Gerdr {
     /// Stop what `stops` says of project `id` (see `stop_project_now`):
     /// asked first when any of it runs; nothing to stop says so.
     pub fn stop_project(&mut self, id: &str, stops: Stops) {
-        let Some(project) = self.engine.projects.project(id) else {
+        let Some(project) = self.projects.project(id) else {
             return tracing::warn!("no project {id} to stop");
         };
         let name = project.name.clone();
-        let session = stops.session && self.life.session_runs(&self.engine.projects, id);
+        let session = stops.session && self.life.session_runs(&self.projects, id);
         let apps = if stops.apps {
             keep::app_names(id)
         } else {
@@ -675,10 +675,10 @@ impl Gerdr {
         if self.project.as_deref() == Some(id) {
             return tracing::warn!("not forgetting project {id}: it is the one shown");
         }
-        let Some(name) = self.engine.projects.project(id).map(|p| p.name.clone()) else {
+        let Some(name) = self.projects.project(id).map(|p| p.name.clone()) else {
             return;
         };
-        if !self.life.session_runs(&self.engine.projects, id) && keep::app_names(id).is_empty() {
+        if !self.life.session_runs(&self.projects, id) && keep::app_names(id).is_empty() {
             return self.forget_project_now(id);
         }
         let (title, body) = forget_question(&name);
@@ -700,7 +700,7 @@ impl Gerdr {
     /// windows close.
     pub fn ask_stop_kept(&mut self, id: &str) {
         let apps = keep::app_names(id);
-        let Some(name) = self.engine.projects.project(id).map(|p| p.name.clone()) else {
+        let Some(name) = self.projects.project(id).map(|p| p.name.clone()) else {
             return tracing::warn!("no project {id} to stop the apps of");
         };
         if apps.is_empty() {
@@ -918,7 +918,7 @@ impl Gerdr {
             Then::PortShared { project, key } => self.port_shared(&project, &key),
             Then::StopKept(id) => {
                 let apps = keep::app_names(&id).join(", ");
-                let name = self.engine.projects.project(&id).map(|p| p.name.clone());
+                let name = self.projects.project(&id).map(|p| p.name.clone());
                 self.stop_kept(&id);
                 if let Some(name) = name.filter(|_| !apps.is_empty()) {
                     self.show_success(format!("Stopped {apps} for {name}"));

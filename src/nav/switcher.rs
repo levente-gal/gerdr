@@ -1543,7 +1543,7 @@ impl Gerdr {
     /// The rows opening the machines panel, saying how many are connected,
     /// and connecting another machine.
     fn machines_entries(&self) -> [Item; 2] {
-        let detail = match (self.machines_up(), self.engine.machines.saved.len()) {
+        let detail = match (self.machines_up(), self.machines.saved.len()) {
             (_, 0) => "none saved yet".to_owned(),
             (up, saved) => format!("{up} of {saved} connected"),
         };
@@ -1596,7 +1596,6 @@ impl Gerdr {
             return Vec::new();
         };
         let open = self
-            .engine
             .view
             .features
             .all
@@ -1626,7 +1625,6 @@ impl Gerdr {
         let mut history = Vec::new();
         let now = crate::feature::now();
         let all = self
-            .engine
             .view
             .features
             .all
@@ -1982,14 +1980,14 @@ impl Gerdr {
     /// on screen when the project is shown, and again once the tab is in
     /// it. Edits in it apply once reloaded.
     pub fn open_project_file(&mut self, id: &str) {
-        if self.engine.projects.project(id).is_none() {
+        if self.projects.project(id).is_none() {
             return;
         }
         let path = crate::projects::project_file(id);
         if self.project.as_deref() == Some(id) {
             self.record_tabs();
         }
-        self.engine.projects.save();
+        self.projects.save();
         if !path.exists() {
             let path = tilde(&path, home_dir().as_deref());
             return self.toast(format!("Can't make {path}"), Level::Error);
@@ -1997,7 +1995,7 @@ impl Gerdr {
         let zed = format!("zed -n {}", desktop::shell_quote(&path.to_string_lossy()));
         self.launch(&zed, Place::Tab);
         if self.record_tabs() {
-            self.engine.projects.save();
+            self.projects.save();
         }
     }
 
@@ -2131,7 +2129,7 @@ impl Gerdr {
             }
         }
         items.extend(project_items(
-            &self.engine.projects.projects,
+            &self.projects.projects,
             self.project.as_deref(),
         ));
         items.extend(self.app_items());

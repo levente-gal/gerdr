@@ -153,7 +153,7 @@ impl crate::flow::engine::Engine {
         }
         // A repository's plan starts as the Ship check reads it.
         if let ShipChange::Route { repo, .. } | ShipChange::Step { repo, .. } = &change {
-            let Some(plan) = self.view.features.ship_repo_plan(project, slug, repo) else {
+            let Some(plan) = self.ship_repo_plan(project, slug, repo) else {
                 return Value::Null;
             };
             match change {

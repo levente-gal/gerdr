@@ -1610,7 +1610,6 @@ impl Gerdr {
         self.chrome.drop_tooltip();
         let project = self.project.clone().map(|id| {
             let name = self
-                .engine
                 .projects
                 .project(&id)
                 .map_or_else(|| id.clone(), |p| p.name.clone());
@@ -1660,7 +1659,7 @@ impl Gerdr {
         };
         panel.reading = true;
         let scope = panel.scope.clone();
-        let root = self.engine.ai_work.root().map(Path::to_path_buf);
+        let root = self.ai_work.root().map(Path::to_path_buf);
         self.feature_work(None, move |_| {
             let result = read(root.as_deref(), &scope);
             Done::AiStats { scope, result }
@@ -1688,7 +1687,7 @@ impl Gerdr {
         let page = self.ai_stats_page();
         // The index is made but still being filled: what it lacks is on the
         // way, not missing.
-        let filling = self.engine.ai_work.busy.is_some();
+        let filling = self.ai_work.busy.is_some();
         // Closed since, or moved on to another scope: what was read is of
         // no use, and a newer read is under way for the scope shown.
         let Some(panel) = self.ui.overlays.ai_stats.as_mut() else {
@@ -1760,15 +1759,15 @@ impl Gerdr {
                 self.show_success("Copied the row".into());
             }
             Outcome::Rebuild => {
-                if !self.engine.ai_work.is_on() {
+                if !self.ai_work.is_on() {
                     return self.show_warning("AI work isn't kept on this gerdr".into());
                 }
-                if matches!(self.engine.ai_work.busy, Some(ai_work::Busy::Rescan { .. })) {
+                if matches!(self.ai_work.busy, Some(ai_work::Busy::Rescan { .. })) {
                     return self
                         .show_warning("The AI work's stats are being drawn again already".into());
                 }
                 // Read again once it is drawn (`Report::Rescanned`).
-                self.engine.ai_work.send(Job::Rescan);
+                self.ai_work.send(Job::Rescan);
                 self.show_notice("Drawing the AI work's stats again from its files".into());
             }
             Outcome::Open { path, what, title } => self.ai_stats_open(path, what, title),
@@ -1779,7 +1778,7 @@ impl Gerdr {
     /// Ask before deleting the AI work kept of a feature: it can't be
     /// undone.
     fn ask_delete_ai_work(&mut self, kept: Kept) {
-        let feature = (self.engine.view.features.all.get(&kept.project))
+        let feature = (self.view.features.all.get(&kept.project))
             .and_then(|fs| fs.iter().find(|f| f.slug == kept.slug));
         // Its record isn't this: say where the feature itself stays.
         let then = match feature.map(|f| f.status) {
@@ -1809,8 +1808,8 @@ impl Gerdr {
     /// (`Report::Deleted`). A feature still written here keeps what it
     /// does from now on.
     pub(crate) fn delete_ai_work(&mut self, project: &str, slug: &str, title: String) {
-        let Some(jobs) = self.engine.ai_work.sender() else {
-            let why = match self.engine.ai_work.is_on() {
+        let Some(jobs) = self.ai_work.sender() else {
+            let why = match self.ai_work.is_on() {
                 true => "the AI work's thread isn't running",
                 false => "AI work isn't kept on this gerdr",
             };
@@ -1818,11 +1817,11 @@ impl Gerdr {
                 "Couldn't delete the AI work of \u{201c}{title}\u{201d}: {why}"
             ));
         };
-        let going_on = (self.engine.view.features.all.get(project))
+        let going_on = (self.view.features.all.get(project))
             .and_then(|fs| fs.iter().find(|f| f.slug == slug))
             .map(|f| f.history.len());
         // What is on its way from another machine would land in it again.
-        self.engine.ai_work.stop_pull(project, slug);
+        self.ai_work.stop_pull(project, slug);
         let job = Job::Delete {
             project: project.to_owned(),
             slug: slug.to_owned(),

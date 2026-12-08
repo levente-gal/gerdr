@@ -398,7 +398,7 @@ impl Gerdr {
         line: &str,
         then: crate::chat::LineFor,
     ) -> Result<(), String> {
-        let there = self.engine.view.pane_there(project, pane);
+        let there = self.view.pane_there(project, pane);
         if !there || crate::machines::work::split_pane(pane).is_some() {
             return Err(crate::features::stages::build::TAB_GONE.into());
         }

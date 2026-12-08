@@ -1090,7 +1090,7 @@ impl Gerdr {
     /// The projects a dialog for `scope` holds, the home project first:
     /// id, name, workflow. None when it is gone.
     fn commands_seen_running(&self, project: &str) -> Vec<(std::path::PathBuf, String)> {
-        let Some(p) = self.engine.projects.project(project) else {
+        let Some(p) = self.projects.project(project) else {
             return Vec::new();
         };
         let mut seen = Vec::new();
@@ -1110,8 +1110,7 @@ impl Gerdr {
 
     fn commands_projects(&self, scope: &CommandsScope) -> Option<Vec<(String, String, Workflow)>> {
         let entry = |id: &str| {
-            (self.engine.projects.project(id))
-                .map(|p| (p.id.clone(), p.name.clone(), p.workflow.clone()))
+            (self.projects.project(id)).map(|p| (p.id.clone(), p.name.clone(), p.workflow.clone()))
         };
         let mut projects = vec![entry(&scope.project)?];
         if let Some(slug) = &scope.slug {
@@ -1160,14 +1159,14 @@ impl Gerdr {
             dialog.restore(draft, &projects);
         }
         dialog.focus_first();
-        if (projects.iter()).any(|(id, ..)| self.engine.projects.file_changed(id)) {
+        if (projects.iter()).any(|(id, ..)| self.projects.file_changed(id)) {
             dialog.stale = true;
             dialog.error = Some(STALE.into());
         }
         // Look for each project's repositories, off the thread (D3).
         let mut looks = Vec::new();
         for (id, ..) in &projects {
-            let Some(p) = self.engine.projects.project(id) else {
+            let Some(p) = self.projects.project(id) else {
                 continue;
             };
             let search = crate::features::root_search(p);
@@ -1180,7 +1179,7 @@ impl Gerdr {
                     id.clone(),
                     from,
                     search,
-                    self.engine.projects.other_projects_dirs(id),
+                    self.projects.other_projects_dirs(id),
                     self.commands_seen_running(id),
                 )),
                 None => dialog.nowhere = true,
@@ -1193,12 +1192,7 @@ impl Gerdr {
         for (id, from, (dirs, ignore, bases), others, seen) in looks {
             // Only the home project's pages are its sandbox's.
             let run = (id == project)
-                .then(|| {
-                    self.engine
-                        .projects
-                        .project(&id)
-                        .map(|p| p.workflow.run.clone())
-                })
+                .then(|| self.projects.project(&id).map(|p| p.workflow.run.clone()))
                 .flatten();
             self.feature_work(None, move |_| {
                 let root = crate::feature::layout::find_project_root(
@@ -1240,11 +1234,7 @@ impl Gerdr {
         if let Err(why) = &result {
             tracing::warn!("finding the repositories of {project}: {why}");
         }
-        let workflow = self
-            .engine
-            .projects
-            .project(project)
-            .map(|p| p.workflow.clone());
+        let workflow = self.projects.project(project).map(|p| p.workflow.clone());
         let size = self.output_size();
         let Some(dialog) = self
             .ui
@@ -1354,7 +1344,7 @@ impl Gerdr {
         if ids.is_empty() && !own {
             return self.close_commands();
         }
-        if ids.iter().any(|id| self.engine.projects.file_changed(id)) {
+        if ids.iter().any(|id| self.projects.file_changed(id)) {
             if let Some(dialog) = self.ui.overlays.commands.as_mut() {
                 dialog.stale = true;
                 dialog.error = Some(STALE.into());
@@ -1377,15 +1367,15 @@ impl Gerdr {
         };
         let mut before = Vec::new();
         for id in &ids {
-            if let Some(p) = self.engine.projects.project_mut(id) {
+            if let Some(p) = self.projects.project_mut(id) {
                 before.push(CommandsBefore::of(id, &p.workflow));
                 dialog.apply(id, &mut p.workflow, limit);
             }
         }
-        if !ids.is_empty() && !self.engine.projects.save_projects(&ids) {
+        if !ids.is_empty() && !self.projects.save_projects(&ids) {
             tracing::warn!("couldn't write the project commands of {ids:?}");
             self.put_commands_back(&before);
-            self.engine.projects.save();
+            self.projects.save();
             // The form says the save failed; a record that can't be put
             // back says so too.
             if let Some(Err(why)) = feature_before.as_ref().map(|w| self.put_own_checks_back(w)) {
@@ -1514,7 +1504,7 @@ impl Gerdr {
 
     fn put_commands_back(&mut self, before: &[CommandsBefore]) {
         for was in before {
-            if let Some(p) = self.engine.projects.project_mut(&was.project) {
+            if let Some(p) = self.projects.project_mut(&was.project) {
                 was.put_back(&mut p.workflow);
             }
         }
@@ -1524,24 +1514,11 @@ impl Gerdr {
     /// open them from now, with no restart. Emptied, they open what their
     /// commands told of as they started.
     fn sandbox_pages_set(&mut self, project: &str) {
-        let Some(w) = self
-            .engine
-            .projects
-            .project(project)
-            .map(|p| p.workflow.clone())
-        else {
+        let Some(w) = self.projects.project(project).map(|p| p.workflow.clone()) else {
             return;
         };
         let mut changed = Vec::new();
-        for feature in self
-            .engine
-            .view
-            .features
-            .all
-            .get(project)
-            .into_iter()
-            .flatten()
-        {
+        for feature in self.view.features.all.get(project).into_iter().flatten() {
             let Some(run) = feature.sandbox.as_ref() else {
                 continue;
             };
@@ -1564,7 +1541,7 @@ impl Gerdr {
             feature,
         } = undo;
         let ids: Vec<String> = before.iter().map(|b| b.project.clone()).collect();
-        if ids.iter().any(|id| self.engine.projects.file_changed(id)) {
+        if ids.iter().any(|id| self.projects.file_changed(id)) {
             return self.toast_with(
                 "The project file was edited outside gerdr; reload it first".to_owned(),
                 Level::Warning,
@@ -1581,7 +1558,7 @@ impl Gerdr {
             return;
         }
         self.put_commands_back(&before);
-        if self.engine.projects.save_projects(&ids) {
+        if self.projects.save_projects(&ids) {
             for id in &ids {
                 self.sandbox_pages_set(id);
             }
@@ -1700,7 +1677,6 @@ impl Gerdr {
     /// feature of its project: the ports a page can be at.
     fn listening_said(&self, scope: &CommandsScope) -> Option<String> {
         let features = self
-            .engine
             .view
             .features
             .all

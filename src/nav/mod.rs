@@ -80,7 +80,7 @@ impl Gerdr {
     pub fn can_visit(&self, visit: &Visit) -> bool {
         match visit {
             Visit::Parked { project, .. } if self.project.as_deref() != Some(project) => {
-                self.engine.projects.project(project).is_some()
+                self.projects.project(project).is_some()
             }
             _ => self.visit_place(visit).is_some(),
         }
@@ -91,7 +91,7 @@ impl Gerdr {
     /// tabs may still be coming back).
     fn keeps_visit(&self, visit: &Visit) -> bool {
         match visit {
-            Visit::Parked { project, .. } => self.engine.projects.project(project).is_some(),
+            Visit::Parked { project, .. } => self.projects.project(project).is_some(),
             Visit::Tab(id) => self.tab_place(*id).is_some(),
         }
     }
@@ -119,7 +119,7 @@ impl Gerdr {
         let Visit::Parked { project, label, .. } = visit else {
             return None;
         };
-        let name = self.engine.projects.project(project)?.name.as_str();
+        let name = self.projects.project(project)?.name.as_str();
         Some(format!("{name} › {label}"))
     }
 
@@ -243,7 +243,7 @@ impl Gerdr {
         if let Visit::Parked { project, .. } = &to
             && self.project.as_deref() != Some(project)
         {
-            if self.engine.projects.project(project).is_none() {
+            if self.projects.project(project).is_none() {
                 return;
             }
             let project = project.clone();
@@ -337,10 +337,10 @@ impl Gerdr {
         }
         self.nav.kept = Some(self.nav.history.clone());
         let parked = self.parked_nav();
-        if self.engine.projects.nav == parked {
+        if self.projects.nav == parked {
             return false;
         }
-        self.engine.projects.nav = parked;
+        self.projects.nav = parked;
         true
     }
 

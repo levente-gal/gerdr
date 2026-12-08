@@ -41,7 +41,7 @@ impl Gerdr {
         }
         // Its folder isn't there yet: where it is made, in the first
         // workspace's folder, till it is.
-        let home = (self.engine.projects.project(project))
+        let home = (self.projects.project(project))
             .and_then(|p| p.workspaces.first())
             .map(|w| w.dir.clone());
         let Some(home) = home else {
@@ -73,7 +73,7 @@ impl Gerdr {
         let Some(project) = self.project.clone() else {
             return;
         };
-        let new: Vec<(String, String)> = (self.engine.view.mirror.starting.iter())
+        let new: Vec<(String, String)> = (self.view.mirror.starting.iter())
             .filter(|((p, s), _)| *p == project && self.starting_workspace(s).is_none())
             .filter(|((p, s), _)| self.feature(p, s).is_none())
             .map(|((_, s), start)| (s.clone(), start.title.clone()))
@@ -107,7 +107,7 @@ impl Gerdr {
         }
         let Some(w) = self
             .starting_workspace(slug)
-            .filter(|_| self.engine.starting(project, slug).is_some())
+            .filter(|_| self.view.starting(project, slug).is_some())
         else {
             return self.show_warning("That feature is gone".into());
         };
@@ -185,7 +185,7 @@ impl Gerdr {
         if self.starting_shown(slug) {
             return;
         }
-        let title = self.engine.starting(project, slug).map(|s| s.title.clone());
+        let title = self.view.starting(project, slug).map(|s| s.title.clone());
         let text = format!(
             "Couldn't create \u{201c}{}\u{201d}",
             title.unwrap_or_default()
@@ -196,7 +196,7 @@ impl Gerdr {
 
     /// Do `act` on feature `slug`'s start: Stop and Discard ask first.
     pub(crate) fn starting_act(&mut self, project: &str, slug: &str, act: Act) {
-        let Some(s) = self.engine.starting(project, slug) else {
+        let Some(s) = self.view.starting(project, slug) else {
             return;
         };
         let title = s.title.clone();
@@ -231,14 +231,14 @@ impl Gerdr {
         project: &str,
         slug: &str,
     ) -> Option<chrome::FeatureTabView> {
-        Some(self.engine.starting(project, slug)?.view(Instant::now()))
+        Some(self.view.starting(project, slug)?.view(Instant::now()))
     }
 
     /// The Starting page shown, if the feature tab shows one: its project
     /// and slug.
     fn starting_on_tab(&self) -> Option<(String, String)> {
         let panel = self.ui.overlays.feature_tab.panel.as_ref()?;
-        self.engine.starting(&panel.project, &panel.slug)?;
+        self.view.starting(&panel.project, &panel.slug)?;
         Some((panel.project.clone(), panel.slug.clone()))
     }
 
@@ -251,7 +251,7 @@ impl Gerdr {
     ) -> Option<Option<(String, String, Act)>> {
         use smithay::input::keyboard::Keysym;
         let (project, slug) = self.starting_on_tab()?;
-        let s = self.engine.starting(&project, &slug)?;
+        let s = self.view.starting(&project, &slug)?;
         let plain = !mods.ctrl && !mods.alt && !mods.shift && !mods.logo;
         let stop = mods.ctrl && mods.shift && !mods.alt && matches!(sym, Keysym::q | Keysym::Q);
         let act = match sym {
@@ -273,7 +273,7 @@ impl Gerdr {
         });
         if let Some(chrome::FeatureTabHit::PageButton(i)) = hit
             && let Some(act) = self
-                .engine
+                .view
                 .starting(&project, &slug)
                 .and_then(|s| s.acts().get(i).copied())
         {

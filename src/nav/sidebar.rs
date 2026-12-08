@@ -236,11 +236,11 @@ impl Gerdr {
             return;
         };
         let project = self.project.clone().unwrap_or_default();
-        let Some(r) = self.engine.projects.record_mut(&project, &record) else {
+        let Some(r) = self.projects.record_mut(&project, &record) else {
             return self.show_warning("Only a project's workspace moves to its sides".into());
         };
         r.side = Some(side);
-        self.engine.projects.save();
+        self.projects.save();
         self.prune();
         // Not left to the reorder: moving the last one changes no order.
         self.refresh_shared_marks();
@@ -252,7 +252,7 @@ impl Gerdr {
         let ws = self.workspaces.get(w)?;
         ws.folded.or_else(|| {
             let project = self.project.as_deref()?;
-            self.engine.projects.record(project, &ws.record)?.folded
+            self.projects.record(project, &ws.record)?.folded
         })
     }
 
@@ -264,7 +264,7 @@ impl Gerdr {
             return None;
         }
         let project = self.project.as_deref()?;
-        Some(&self.engine.projects.record(project, &ws.record)?.venv)
+        Some(&self.projects.record(project, &ws.record)?.venv)
     }
 
     /// Fold workspace `w` in the sidebar if it shows what is under its
@@ -280,7 +280,7 @@ impl Gerdr {
     /// quiet (`None`); here and in its record.
     fn set_fold(&mut self, w: usize, folded: Option<bool>) {
         if self.keep_fold(w, folded) {
-            self.engine.projects.save();
+            self.projects.save();
         }
     }
 
@@ -293,7 +293,7 @@ impl Gerdr {
             changed |= self.keep_fold(w, folded);
         }
         if changed {
-            self.engine.projects.save();
+            self.projects.save();
         }
     }
 
@@ -306,7 +306,7 @@ impl Gerdr {
         ws.folded = folded;
         let id = ws.record.clone();
         if let Some(project) = self.project.clone()
-            && let Some(record) = self.engine.projects.record_mut(&project, &id)
+            && let Some(record) = self.projects.record_mut(&project, &id)
             && record.folded != folded
         {
             record.folded = folded;
@@ -1367,8 +1367,7 @@ impl Gerdr {
                 // A side is the user's own, apart from what the project
                 // shares; a feature's workspace stays with its feature.
                 let recorded = (self.project.as_deref()).is_some_and(|p| {
-                    self.engine
-                        .projects
+                    self.projects
                         .record(p, &self.workspaces[i].record)
                         .is_some()
                 });

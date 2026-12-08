@@ -55,7 +55,7 @@ impl Gerdr {
             .ui
             .overlays
             .feature_tab
-            .panel_feature(&self.engine.view.features)?;
+            .panel_feature(&self.view.features)?;
         let stage = feature.current().filter(|s| needs(*s).is_some())?;
         let pane = feature.runs.get(&stage)?.pane.clone()?;
         self.pane_there(&pane).then_some(pane)
@@ -106,7 +106,7 @@ impl Gerdr {
             .ui
             .overlays
             .feature_tab
-            .panel_feature(&self.engine.view.features)
+            .panel_feature(&self.view.features)
             .zip(self.ui.overlays.feature_tab.panel.as_ref()))
         .filter(|(feature, panel)| panel.page_stage(feature) == Stage::Verify && !panel.keys)
         .map(|(feature, _)| {
@@ -153,7 +153,7 @@ impl Gerdr {
     fn feature_watch_tick(&mut self) {
         self.plan_doc_follows();
         for (project, slug) in self.features_shown() {
-            self.engine.view.load_criteria(&project, &slug);
+            self.view.load_criteria(&project, &slug);
         }
     }
 
@@ -163,7 +163,7 @@ impl Gerdr {
     /// clipboard. The next probe sees them installed.
     pub(crate) fn install_skills(&mut self, project: &str, slug: &str) {
         let key = (project.to_owned(), slug.to_owned());
-        let probed = (self.engine.view.features.probes.get(&key)).and_then(|p| p.last.as_ref());
+        let probed = (self.view.features.probes.get(&key)).and_then(|p| p.last.as_ref());
         let missing = probed.map(|p| p.skills.missing.clone()).unwrap_or_default();
         if missing.is_empty() {
             return self.show_notice("Its stages' skills are installed".to_owned());
@@ -182,7 +182,7 @@ impl Gerdr {
         what: &str,
         without: crate::ui::confirm::Then,
     ) -> bool {
-        let found = feature::skills::found(&self.engine.skills_home(), wanted);
+        let found = feature::skills::found(&self.view.skills_home(), wanted);
         let names: Vec<String> = (wanted.iter())
             .filter(|n| feature::skills::plain(n) && !found.iter().any(|f| &f.name == *n))
             .cloned()
@@ -236,9 +236,9 @@ impl Gerdr {
         if self.feature(project, slug).is_none() {
             return;
         }
-        self.engine.view.load_criteria(project, slug);
+        self.view.load_criteria(project, slug);
         let key = (project.to_owned(), slug.to_owned());
-        self.engine.view.features.probes.entry(key).or_default().at = Some(Instant::now());
+        self.view.features.probes.entry(key).or_default().at = Some(Instant::now());
         let () = self.flow_act(project, slug, crate::flow::Act::Probe { prs, fetch });
     }
 
@@ -249,9 +249,9 @@ impl Gerdr {
         let key = (project.clone(), slug.clone());
         let on_tab = (self.ui.overlays.feature_tab.panel.as_ref())
             .is_some_and(|p| p.project == project && p.slug == slug);
-        let notes_changed = on_tab && self.engine.view.features.notes_changed(&key, &probe);
+        let notes_changed = on_tab && self.view.features.notes_changed(&key, &probe);
         let selected = notes_changed.then(|| self.selected_review_card()).flatten();
-        self.engine.view.features.took_probe(&key, probe);
+        self.view.features.took_probe(&key, probe);
         self.reselect_review_card(selected);
         let asks = (self.feature(&project, &slug))
             .is_some_and(|f| f.status == Status::Open || f.ships_more());

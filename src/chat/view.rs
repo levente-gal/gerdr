@@ -2941,7 +2941,7 @@ impl Gerdr {
                 }
             }
             LineFor::Told(told) => {
-                (self.engine.ai_work).told_failed(&told, crate::ai_work::Via::Pane, &why)
+                (self.ai_work).told_failed(&told, crate::ai_work::Via::Pane, &why)
             }
             LineFor::Said {
                 log: Some((project, slug)),

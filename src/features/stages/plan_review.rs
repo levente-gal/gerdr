@@ -754,7 +754,7 @@ impl Gerdr {
             .plan_review
             .as_ref()
             .is_some_and(|r| (r.suggestions.iter()).any(|s| s.state != plan_review::State::Open));
-        let live = !self.engine.plan_review_panes(project, slug).is_empty();
+        let live = !self.view.plan_review_panes(project, slug).is_empty();
         if !decided && !live {
             return self.flow_act::<()>(project, slug, crate::flow::Act::SkipPlanReview);
         }

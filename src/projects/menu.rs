@@ -1801,7 +1801,7 @@ impl Gerdr {
             Outcome::ChangeId(id, new) => self.change_project_id(&id, &new),
             Outcome::Stop(id) => self.stop_project(&id, crate::projects::Stops::ALL),
             Outcome::Settings(id) => {
-                let found = self.engine.projects.project(&id).map(|p| {
+                let found = self.projects.project(&id).map(|p| {
                     let dir = super::home::dir(p);
                     (p.before_start.clone(), p.after_stop.clone(), dir)
                 });
@@ -1824,7 +1824,7 @@ impl Gerdr {
                 if self.project.as_deref() == Some(id.as_str()) {
                     self.open_shared_review();
                 } else {
-                    let name = self.engine.projects.project(&id).map(|p| p.name.clone());
+                    let name = self.projects.project(&id).map(|p| p.name.clone());
                     let name = name.unwrap_or(id);
                     self.show_warning(format!(
                         "Switch to {name} first: its review is of the project shown"
@@ -1998,7 +1998,6 @@ impl Gerdr {
             })
             .collect();
         let taken = self
-            .engine
             .projects
             .projects
             .iter()

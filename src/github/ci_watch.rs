@@ -65,13 +65,9 @@ impl Gerdr {
         let Some(tx) = self.ci.start(roots.clone()) else {
             return;
         };
-        ci::read_all(
-            roots,
-            self.engine.projects.ci_watched.clone(),
-            move |read| {
-                let _ = tx.send(read);
-            },
-        );
+        ci::read_all(roots, self.projects.ci_watched.clone(), move |read| {
+            let _ = tx.send(read);
+        });
     }
 
     /// The Git status was read again: a repository the CI wasn't read for
@@ -92,7 +88,7 @@ impl Gerdr {
             unwatched |= self.unwatch_pr(&key, n);
         }
         if unwatched {
-            self.engine.projects.save();
+            self.projects.save();
         }
         for news in news {
             let key = AgentKey::Ci(news.link.clone()).to_string();
@@ -174,7 +170,6 @@ impl Gerdr {
             .any(|row| row.subject == Subject::Pr(n) && !row.watched);
         let key = ci::key(&repo.host, &repo.slug);
         let watched = self
-            .engine
             .projects
             .ci_watched
             .get(&key)
@@ -191,13 +186,8 @@ impl Gerdr {
         if watched {
             self.unwatch(&key, n);
         } else {
-            self.engine
-                .projects
-                .ci_watched
-                .entry(key)
-                .or_default()
-                .insert(n);
-            self.engine.projects.save();
+            self.projects.ci_watched.entry(key).or_default().insert(n);
+            self.projects.save();
             self.show_notice(format!("Watching the CI of #{n}"));
             self.refresh_ci();
         }
@@ -207,7 +197,7 @@ impl Gerdr {
     /// right away.
     pub fn unwatch(&mut self, key: &str, n: u64) {
         if self.unwatch_pr(key, n) {
-            self.engine.projects.save();
+            self.projects.save();
         }
         self.ci.drop_watched(key, n);
     }
@@ -215,7 +205,7 @@ impl Gerdr {
     /// Forget pull request `n` of repository `key` as watched, saying
     /// whether it was.
     fn unwatch_pr(&mut self, key: &str, n: u64) -> bool {
-        let watched = &mut self.engine.projects.ci_watched;
+        let watched = &mut self.projects.ci_watched;
         let Some(prs) = watched.get_mut(key) else {
             return false;
         };

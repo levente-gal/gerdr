@@ -627,7 +627,7 @@ impl Gerdr {
             Source::Pane { .. } => (format!("Scrollback snapshot · {}", viewer.label), note),
             Source::File { what } => (format!("{what} · {}", viewer.label), note),
             Source::SetupLog { project, slug, .. } => {
-                let state = match self.engine.setting_up(project, slug) {
+                let state = match self.view.setting_up(project, slug) {
                     true => "running",
                     false => "last run",
                 };

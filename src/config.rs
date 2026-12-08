@@ -1625,17 +1625,17 @@ impl Gerdr {
         self.repos.same_branches = settings.git.same_branches;
         self.repos.top_branches = settings.git.top_branches;
         self.inbox.linear = settings.linear;
-        self.engine.view.linear = self.inbox.linear.clone();
+        self.view.linear = self.inbox.linear.clone();
         self.keep.apps = settings.keep;
         self.launcher.cli_agents = crate::agents::cli::installed(&settings.agents);
-        self.engine.view.cli_agents = self.launcher.cli_agents.clone();
+        self.view.cli_agents = self.launcher.cli_agents.clone();
         self.settings.agent_config = settings.agents;
         self.set_saved_machines(settings.machines);
         if let Some(notifier) = &mut self.notices.notifier {
             notifier.set_settings(settings.notifications);
         }
         self.settings.sounds = settings.sounds;
-        self.engine.view.skills = settings.skills.clone();
+        self.view.skills = settings.skills.clone();
         self.settings.skills = settings.skills;
         crate::feature::agents::set_effort_defaults(settings.effort);
         if settings.notifications.enabled != self.settings.notify {
@@ -1650,7 +1650,7 @@ impl Gerdr {
         // Terminals read it when they start: only new ones change.
         self.settings.live_config_reload = settings.terminal.live_config_reload;
         self.settings.fixes = settings.fixes;
-        self.engine.view.fixes = settings.fixes;
+        self.view.fixes = settings.fixes;
         self.settings.chat = settings.chat;
         self.arrange();
         settings.problems

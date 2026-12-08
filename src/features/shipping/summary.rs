@@ -60,19 +60,15 @@ impl Gerdr {
                 ));
             }
         };
-        let (agent, base) = match self
-            .engine
-            .view
-            .summary_agent(&self.engine.projects, &feature)
-        {
+        let (agent, base) = match self.view.summary_agent(&self.projects, &feature) {
             Ok(pick) => pick,
             Err(why) => return say(self, why),
         };
         let data = store::dir(None, project, slug);
         let n = feature.shipping.summary.as_ref().map_or(1, |run| run.n + 1);
-        let names = self.engine.projects.names(&feature);
+        let names = self.projects.names(&feature);
         let mut values = vars(&feature, &names, &data, Stage::Ship);
-        self.engine.projects.sandbox_var(&feature, &mut values);
+        self.projects.sandbox_var(&feature, &mut values);
         values.insert(
             "summary.path".into(),
             data.join(SUMMARY_FILE).display().to_string(),

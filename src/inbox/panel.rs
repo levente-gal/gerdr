@@ -283,7 +283,6 @@ impl Gerdr {
             let place = match workspace {
                 Some(w) => self.workspaces[w].name.clone(),
                 None => self
-                    .engine
                     .projects
                     .project(&group.project)
                     .map_or_else(|| group.project.clone(), |p| p.name.clone()),
@@ -301,14 +300,12 @@ impl Gerdr {
             }
         };
         let service_errors: Vec<_> = self
-            .engine
             .projects
             .service_errors
             .iter()
             .map(service_item)
             .collect();
         let ignored_errors: Vec<_> = self
-            .engine
             .projects
             .ignored_errors
             .iter()
@@ -319,7 +316,6 @@ impl Gerdr {
             .into_iter()
             .map(|gate| sources::GateItem {
                 project: self
-                    .engine
                     .projects
                     .project(&gate.project)
                     .map_or_else(|| gate.project.clone(), |p| p.name.clone()),
@@ -391,7 +387,7 @@ impl Gerdr {
         let project = self
             .project
             .as_deref()
-            .and_then(|id| self.engine.projects.project(id));
+            .and_then(|id| self.projects.project(id));
         Parts {
             items: self.inbox_items(workspaces, agents),
             triage: self
@@ -893,7 +889,7 @@ impl Gerdr {
         let Some(project) = self
             .project
             .as_deref()
-            .and_then(|id| self.engine.projects.project_mut(id))
+            .and_then(|id| self.projects.project_mut(id))
         else {
             return self
                 .show_notice("Ticket repositories are kept per project: open one first".into());
@@ -903,7 +899,7 @@ impl Gerdr {
         }
         let name = repo.repo.clone();
         project.tickets.push(repo);
-        self.engine.projects.save();
+        self.projects.save();
         self.show_notice(format!("Reading the tickets of {name}"));
         self.refresh_issues();
     }
@@ -975,14 +971,14 @@ impl Gerdr {
     /// `home::team_dir`), else its Home.
     pub(crate) fn project_home(&self) -> Option<std::path::PathBuf> {
         let id = self.project.as_deref()?;
-        let home = crate::projects::home::of(self.engine.projects.project(id)?)?;
+        let home = crate::projects::home::of(self.projects.project(id)?)?;
         Some(crate::projects::home::team_dir(&home))
     }
 
     fn ticket_repos(&self) -> &[TicketRepo] {
         self.project
             .as_deref()
-            .and_then(|id| self.engine.projects.project(id))
+            .and_then(|id| self.projects.project(id))
             .map_or(&[], |project| &project.tickets)
     }
 

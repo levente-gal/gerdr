@@ -1709,7 +1709,7 @@ pub struct OwnTask {
 impl Gerdr {
     /// The chips on `stage`'s page of feature `slug` (see `stage_chips`).
     pub(crate) fn chips_of(&self, project: &str, slug: &str, stage: Stage) -> Vec<AgentChip> {
-        let workflow = self.engine.projects.project(project).map(|p| &p.workflow);
+        let workflow = self.projects.project(project).map(|p| &p.workflow);
         self.feature(project, slug).map_or_else(Vec::new, |f| {
             stage_chips(f, stage, workflow, &self.launcher.cli_agents)
         })
@@ -1723,7 +1723,7 @@ impl Gerdr {
         if !chips.iter().any(|c| c.name == name && !c.off && !c.lit) {
             return;
         }
-        let workflow = self.engine.projects.project(project).map(|p| &p.workflow);
+        let workflow = self.projects.project(project).map(|p| &p.workflow);
         let Some(feature) = self.feature(project, slug) else {
             return;
         };
@@ -1744,11 +1744,7 @@ impl Gerdr {
         let Some(feature) = self.feature(project, slug) else {
             return;
         };
-        if !self
-            .engine
-            .view
-            .stage_agent_moved(&self.engine.projects, feature, stage)
-        {
+        if !self.view.stage_agent_moved(&self.projects, feature, stage) {
             return;
         }
         match stage {
@@ -1777,7 +1773,7 @@ impl Gerdr {
         stage: Stage,
         kind: PickKind,
     ) -> Option<ModelSlot> {
-        let workflow = self.engine.projects.project(project).map(|p| &p.workflow);
+        let workflow = self.projects.project(project).map(|p| &p.workflow);
         let feature = self.feature(project, slug)?;
         stage_slot(feature, stage, workflow, &self.launcher.cli_agents, kind)
     }
@@ -1891,7 +1887,7 @@ impl Gerdr {
     /// its prompt in herdr pane `pane`. Panes are named per project's
     /// session, so only the active project's can be it.
     pub(crate) fn waiting_stage(&self, pane: &str) -> Option<(String, Stage)> {
-        let all = self.engine.view.features.all.get(self.project.as_ref()?)?;
+        let all = self.view.features.all.get(self.project.as_ref()?)?;
         all.iter()
             .filter(|f| f.status == Status::Open)
             .find_map(|f| {
@@ -1933,7 +1929,6 @@ impl Gerdr {
                 .and_then(|p| self.herdr_pane_place(p))
                 .is_some_and(|(w, t)| self.is_visible(w, t));
         let body = self
-            .engine
             .projects
             .project(project)
             .map_or_else(String::new, |p| p.name.clone());
@@ -1968,7 +1963,7 @@ impl Gerdr {
             let passed = n.passed - n.comments_done;
             Some((count(passed), count(n.total() - n.comments())))
         };
-        gates(&self.engine.view.features.all, manual)
+        gates(&self.view.features.all, manual)
     }
 }
 
@@ -3919,6 +3914,26 @@ impl crate::flow::engine::Engine {
     }
 }
 
+impl crate::projects::Store {
+    /// Set `sandbox.run` in `values` for an agent of `feature`: the path of
+    /// its `sandbox_run::RUN_SCRIPT`, when its projects run commands in a
+    /// sandbox (`workflow.run`).
+    pub(crate) fn sandbox_var(&self, feature: &Feature, values: &mut Vars) {
+        let runs = self.workflows(feature, |w| w.run.clone());
+        let none = |run: &BTreeMap<String, Vec<String>>| run.values().all(Vec::is_empty);
+        if none(&runs.home) && runs.links.values().all(none) {
+            return;
+        }
+        let data = feature::store::dir(None, &feature.project, &feature.slug);
+        if let Err(why) = feature::sandbox_run::write_script(&data, &feature.slug) {
+            // The agent is only not told of it.
+            return tracing::warn!("writing {}: {why}", feature::sandbox_run::RUN_SCRIPT);
+        }
+        let script = data.join(feature::sandbox_run::RUN_SCRIPT);
+        values.insert("sandbox.run".to_owned(), script.display().to_string());
+    }
+}
+
 impl crate::flow::view::View {
     /// The folder gerdr keeps the `[skills]` source's skills in, here.
     pub(crate) fn skills_home(&self) -> PathBuf {
@@ -3970,25 +3985,88 @@ impl crate::flow::view::View {
             None => (None, false),
         }
     }
-}
 
-impl crate::projects::Store {
-    /// Set `sandbox.run` in `values` for an agent of `feature`: the path of
-    /// its `sandbox_run::RUN_SCRIPT`, when its projects run commands in a
-    /// sandbox (`workflow.run`).
-    pub(crate) fn sandbox_var(&self, feature: &Feature, values: &mut Vars) {
-        let runs = self.workflows(feature, |w| w.run.clone());
-        let none = |run: &BTreeMap<String, Vec<String>>| run.values().all(Vec::is_empty);
-        if none(&runs.home) && runs.links.values().all(none) {
-            return;
+    /// Whether `stage`'s agent of `feature` is open, but isn't the one its
+    /// pick starts now: another agent, or another model.
+    pub(crate) fn stage_agent_moved(
+        &self,
+        projects: &crate::projects::Store,
+        feature: &Feature,
+        stage: Stage,
+    ) -> bool {
+        let Some(run) = feature.runs.get(&stage).filter(|r| r.live()) else {
+            return false;
+        };
+        let workflow = projects.project(&feature.project).map(|p| &p.workflow);
+        match stage_pick(feature, stage, workflow, &self.cli_agents) {
+            Pick::Agent(agent, base) => {
+                run.base != base
+                    || run.asked_model != picked(feature, stage, &agent, &base, PickKind::Model)
+                    || run.asked_effort != picked(feature, stage, &agent, &base, PickKind::Effort)
+            }
+            _ => false,
         }
-        let data = feature::store::dir(None, &feature.project, &feature.slug);
-        if let Err(why) = feature::sandbox_run::write_script(&data, &feature.slug) {
-            // The agent is only not told of it.
-            return tracing::warn!("writing {}: {why}", feature::sandbox_run::RUN_SCRIPT);
+    }
+
+    /// The name of the agent `stage`'s next start runs, if one can.
+    pub(crate) fn next_stage_agent(
+        &self,
+        projects: &crate::projects::Store,
+        feature: &Feature,
+        stage: Stage,
+    ) -> Option<String> {
+        let workflow = projects.project(&feature.project).map(|p| &p.workflow);
+        match stage_pick(feature, stage, workflow, &self.cli_agents) {
+            Pick::Agent(name, _) => Some(name),
+            _ => None,
         }
-        let script = data.join(feature::sandbox_run::RUN_SCRIPT);
-        values.insert("sandbox.run".to_owned(), script.display().to_string());
+    }
+
+    /// The agent that writes `feature`'s summary and resolves its conflicts:
+    /// the one picked on Ship (else the one fixes go to), its name and
+    /// command with its model; why none can, if so.
+    pub(crate) fn summary_agent(
+        &self,
+        projects: &crate::projects::Store,
+        feature: &Feature,
+    ) -> Result<(String, String), String> {
+        self.picked_cli(projects, feature, Stage::Ship)
+    }
+
+    /// The CLI agent picked on `stage` of `feature` (Build's: the one fixes go
+    /// to), its name and command with its model; why none can, if so.
+    pub(crate) fn picked_cli(
+        &self,
+        projects: &crate::projects::Store,
+        feature: &Feature,
+        stage: Stage,
+    ) -> Result<(String, String), String> {
+        let workflow = projects.project(&feature.project).map(|p| &p.workflow);
+        match stage_pick(feature, stage, workflow, &self.cli_agents) {
+            Pick::Agent(agent, base) => {
+                let base = with_picks(feature, stage, &agent, &base);
+                Ok((agent, base))
+            }
+            Pick::NoCli => Err("No coding agent CLI is installed".into()),
+            Pick::Refused(why) => Err(why),
+        }
+    }
+
+    /// Why `stage` of feature `slug` can't be approved now, as
+    /// `approve_stage` says it: asked first, so nothing is asked in vain.
+    pub(crate) fn approve_refusal(
+        &self,
+        project: &str,
+        slug: &str,
+        stage: Stage,
+    ) -> Option<String> {
+        let feature = self.feature(project, slug)?;
+        let data = store::dir(None, project, slug);
+        let path = artifacts::path(&data, stage);
+        let text = path
+            .as_deref()
+            .and_then(|p| std::fs::read_to_string(p).ok());
+        approval(feature, stage, text.as_deref(), &data).err()
     }
 }
 
@@ -5885,90 +5963,5 @@ mod tests {
             (watch.n, watch.went_on, watch.agent.worked()),
             (3, Some(2), false)
         );
-    }
-}
-
-impl crate::flow::view::View {
-    /// Whether `stage`'s agent of `feature` is open, but isn't the one its
-    /// pick starts now: another agent, or another model.
-    pub(crate) fn stage_agent_moved(
-        &self,
-        projects: &crate::projects::Store,
-        feature: &Feature,
-        stage: Stage,
-    ) -> bool {
-        let Some(run) = feature.runs.get(&stage).filter(|r| r.live()) else {
-            return false;
-        };
-        let workflow = projects.project(&feature.project).map(|p| &p.workflow);
-        match stage_pick(feature, stage, workflow, &self.cli_agents) {
-            Pick::Agent(agent, base) => {
-                run.base != base
-                    || run.asked_model != picked(feature, stage, &agent, &base, PickKind::Model)
-                    || run.asked_effort != picked(feature, stage, &agent, &base, PickKind::Effort)
-            }
-            _ => false,
-        }
-    }
-
-    /// The name of the agent `stage`'s next start runs, if one can.
-    pub(crate) fn next_stage_agent(
-        &self,
-        projects: &crate::projects::Store,
-        feature: &Feature,
-        stage: Stage,
-    ) -> Option<String> {
-        let workflow = projects.project(&feature.project).map(|p| &p.workflow);
-        match stage_pick(feature, stage, workflow, &self.cli_agents) {
-            Pick::Agent(name, _) => Some(name),
-            _ => None,
-        }
-    }
-
-    /// The agent that writes `feature`'s summary and resolves its conflicts:
-    /// the one picked on Ship (else the one fixes go to), its name and
-    /// command with its model; why none can, if so.
-    pub(crate) fn summary_agent(
-        &self,
-        projects: &crate::projects::Store,
-        feature: &Feature,
-    ) -> Result<(String, String), String> {
-        self.picked_cli(projects, feature, Stage::Ship)
-    }
-
-    /// The CLI agent picked on `stage` of `feature` (Build's: the one fixes go
-    /// to), its name and command with its model; why none can, if so.
-    pub(crate) fn picked_cli(
-        &self,
-        projects: &crate::projects::Store,
-        feature: &Feature,
-        stage: Stage,
-    ) -> Result<(String, String), String> {
-        let workflow = projects.project(&feature.project).map(|p| &p.workflow);
-        match stage_pick(feature, stage, workflow, &self.cli_agents) {
-            Pick::Agent(agent, base) => {
-                let base = with_picks(feature, stage, &agent, &base);
-                Ok((agent, base))
-            }
-            Pick::NoCli => Err("No coding agent CLI is installed".into()),
-            Pick::Refused(why) => Err(why),
-        }
-    }
-
-    /// Why `stage` of feature `slug` can't be approved now, as
-    /// `approve_stage` says it: asked first, so nothing is asked in vain.
-    pub(crate) fn approve_refusal(
-        &self,
-        project: &str,
-        slug: &str,
-        stage: Stage,
-    ) -> Option<String> {
-        let feature = self.feature(project, slug)?;
-        let data = store::dir(None, project, slug);
-        let path = artifacts::path(&data, stage);
-        let text = path
-            .as_deref()
-            .and_then(|p| std::fs::read_to_string(p).ok());
-        approval(feature, stage, text.as_deref(), &data).err()
     }
 }

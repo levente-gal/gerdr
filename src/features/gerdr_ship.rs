@@ -198,7 +198,7 @@ impl Gerdr {
         let message = message.map_or_else(|| ship::squash_message(&feature), str::to_owned);
         let key = (project.to_owned(), slug.to_owned());
         let asked = self.ui.overlays.feature_tab.take_asked(&key).or_else(|| {
-            let probe = self.engine.view.features.probes.get(&key)?.last.as_ref();
+            let probe = self.view.features.probes.get(&key)?.last.as_ref();
             match ship_ask(&feature, probe) {
                 ShipAsk::Ready(asked) => Some(asked),
                 _ => None,
@@ -233,7 +233,7 @@ impl Gerdr {
     }
 
     pub(crate) fn last_probe(&self, project: &str, slug: &str) -> Option<&Probe> {
-        self.engine.view.features.last_probe(project, slug)
+        self.view.features.last_probe(project, slug)
     }
 
     /// Ship was asked for on feature `slug`: say what stops it, or ask
@@ -256,7 +256,6 @@ impl Gerdr {
         }
         let key = (project.to_owned(), slug.to_owned());
         let probe = self
-            .engine
             .view
             .features
             .probes
@@ -305,13 +304,9 @@ impl Gerdr {
             ShipAsk::AllRan => self.finish_ship(project, slug, false),
             ShipAsk::Ready(asked) => {
                 let check = probe.and_then(|p| p.ship.as_ref());
-                let running = (self
-                    .engine
-                    .view
-                    .retro_due(&self.engine.projects, project, slug))
-                .then(|| self.ending_running(project, slug));
-                let retro_on =
-                    self.engine.projects.retro_setting(&feature) != crate::projects::Retro::Off;
+                let running = (self.view.retro_due(&self.projects, project, slug))
+                    .then(|| self.ending_running(project, slug));
+                let retro_on = self.projects.retro_setting(&feature) != crate::projects::Retro::Off;
                 let (steps, squashes) =
                     ship_steps(&feature, &asked, check, running.as_deref(), retro_on);
                 self.ui.overlays.feature_tab.keep_asked(key, asked);
@@ -336,9 +331,8 @@ impl Gerdr {
     /// Finish feature `slug` with nothing shipped, once asked: Ship is done,
     /// its branch and worktrees stay.
     pub fn finish_unshipped(&mut self, project: &str, slug: &str) {
-        let busy = self.engine.feature_busy(project, slug);
+        let busy = self.view.feature_busy(project, slug);
         if !self
-            .engine
             .view
             .features
             .ship_plan_open(&mut ui!(self), busy, project, slug)
@@ -350,9 +344,8 @@ impl Gerdr {
 
     /// Send repository `repo` of feature `slug` the way `route` says.
     pub(super) fn set_ship_route(&mut self, project: &str, slug: &str, repo: &str, route: Route) {
-        let busy = self.engine.feature_busy(project, slug);
+        let busy = self.view.feature_busy(project, slug);
         if !self
-            .engine
             .view
             .features
             .ship_plan_open(&mut ui!(self), busy, project, slug)
@@ -377,9 +370,8 @@ impl Gerdr {
 
     /// Flip tick `step` of repository `repo` of feature `slug`.
     pub(super) fn tick_ship_step(&mut self, project: &str, slug: &str, repo: &str, step: ShipStep) {
-        let busy = self.engine.feature_busy(project, slug);
+        let busy = self.view.feature_busy(project, slug);
         if !self
-            .engine
             .view
             .features
             .ship_plan_open(&mut ui!(self), busy, project, slug)
@@ -392,9 +384,8 @@ impl Gerdr {
 
     /// Flip a tick of what follows shipping feature `slug`.
     pub(super) fn tick_ship_after(&mut self, project: &str, slug: &str, after: ShipAfter) {
-        let busy = self.engine.feature_busy(project, slug);
+        let busy = self.view.feature_busy(project, slug);
         if !self
-            .engine
             .view
             .features
             .ship_plan_open(&mut ui!(self), busy, project, slug)

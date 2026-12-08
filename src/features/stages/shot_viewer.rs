@@ -91,7 +91,7 @@ impl Gerdr {
             .ui
             .overlays
             .feature_tab
-            .panel_feature(&self.engine.view.features))
+            .panel_feature(&self.view.features))
         .and_then(|f| {
             let row = self.criterion_rows(f).into_iter().nth(i)?;
             Some(((f.project.clone(), f.slug.clone()), row))
@@ -185,7 +185,7 @@ impl Gerdr {
             .ui
             .overlays
             .feature_tab
-            .panel_feature(&self.engine.view.features))
+            .panel_feature(&self.view.features))
         .and_then(|f| {
             let row = self.criterion_rows(f).into_iter().nth(i)?;
             let path = row.shots.get(n)?.clone();

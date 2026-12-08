@@ -10,7 +10,6 @@ impl Gerdr {
     /// can't be read keeps those it had, and says so.
     pub fn load_features(&mut self) {
         let ids: Vec<(String, String)> = self
-            .engine
             .projects
             .projects
             .iter()
@@ -30,13 +29,13 @@ impl Gerdr {
                 Err(why) => {
                     tracing::warn!("reading the features of {id}: {why}");
                     self.show_error(format!("Couldn't read the features of {name}: {why}"));
-                    if let Some(kept) = self.engine.view.features.all.remove(&id) {
+                    if let Some(kept) = self.view.features.all.remove(&id) {
                         all.insert(id, kept);
                     }
                 }
             }
         }
-        self.engine.view.features.all = all;
+        self.view.features.all = all;
         self.flow_subscribe();
         match store::take_moved() {
             0 => {}
@@ -46,15 +45,15 @@ impl Gerdr {
             )),
         }
         self.seen_folders_changed();
-        let all = &self.engine.view.features.all;
-        let viewed = &self.engine.view.features.viewed;
+        let all = &self.view.features.all;
+        let viewed = &self.view.features.viewed;
         let kept = |(project, slug): &(String, String)| {
             [all, viewed].into_iter().any(|map| {
                 map.get(project)
                     .is_some_and(|fs| fs.iter().any(|f| f.slug == *slug))
             })
         };
-        self.engine.view.features.probes.retain(|key, _| kept(key));
+        self.view.features.probes.retain(|key, _| kept(key));
         self.ui.overlays.feature_tab.keep_asked_of(kept);
         self.watch_features();
         // The workspaces on features get their tab, those on features gone
@@ -64,7 +63,7 @@ impl Gerdr {
     }
 
     pub fn feature(&self, project: &str, slug: &str) -> Option<&Feature> {
-        self.engine.view.features.feature(project, slug)
+        self.view.features.feature(project, slug)
     }
 
     /// Make branch `to.0`, at commit `to.1`, the base of repository `key` of
@@ -104,13 +103,7 @@ impl Gerdr {
 
     /// The slugs of the features the panel lists for `project`.
     pub(super) fn listed_slugs(&self, project: &str) -> Vec<String> {
-        let own = self
-            .engine
-            .view
-            .features
-            .all
-            .get(project)
-            .map(|all| listed(all));
+        let own = self.view.features.all.get(project).map(|all| listed(all));
         let viewed = listed(self.viewed_of(project));
         (own.unwrap_or_default().into_iter().chain(viewed))
             .map(|f| f.slug.clone())
@@ -173,7 +166,7 @@ impl Gerdr {
             let at = now.saturating_sub(since.map_or(0, |at| at.elapsed().as_secs()));
             (running.shown(b), at)
         }));
-        self.engine.view.mirror = mirror;
+        self.view.mirror = mirror;
     }
 
     /// The end of work on a feature, the panel open or not: what it came
@@ -260,7 +253,7 @@ impl Gerdr {
                     Ok(root) => Finding::Found(root),
                     Err(why) => Finding::Failed(why),
                 };
-                let feature = (self.engine.view.features.all.get(&project))
+                let feature = (self.view.features.all.get(&project))
                     .and_then(|list| list.iter().find(|f| f.slug == slug));
                 if let Some(panel) = self.ui.overlays.feature_tab.panel_of_mut(&project, &slug)
                     && let Some(feature) = feature
@@ -476,42 +469,36 @@ impl Gerdr {
     }
 
     pub(crate) fn feature_busy(&self, project: &str, slug: &str) -> bool {
-        self.engine.feature_busy(project, slug)
+        self.view.feature_busy(project, slug)
     }
 
     pub(crate) fn busy_with(&self, project: &str, slug: &str, job: Job) -> Option<&Busy> {
-        self.engine.busy_with(project, slug, job)
+        self.view.busy_with(project, slug, job)
     }
 
     pub(crate) fn feature_reading(&self, project: &str, slug: &str) -> Option<&Reading> {
-        self.engine.view.features.feature_reading(project, slug)
+        self.view.features.feature_reading(project, slug)
     }
 
     pub(crate) fn feature_docs(&self, project: &str, slug: &str) -> Option<&feature::page::Docs> {
-        self.engine.view.features.feature_docs(project, slug)
+        self.view.features.feature_docs(project, slug)
     }
 
     /// The checks `feature`'s Verify page lists (see `verify::plan_cards`).
     pub(super) fn planned_checks(&self, feature: &Feature) -> Vec<PlannedCheck> {
-        let config = self
-            .engine
-            .projects
-            .workflows(feature, |w| w.verify.clone());
+        let config = self.projects.workflows(feature, |w| w.verify.clone());
         feature::verify::plan_cards(feature, &config)
     }
 
     /// What the panel's rows need of `feature` besides it.
     pub(crate) fn row_ctx(&self, feature: &Feature) -> RowCtx {
-        let config = self
-            .engine
-            .projects
-            .workflows(feature, |w| w.verify.clone());
+        let config = self.projects.workflows(feature, |w| w.verify.clone());
         let checks = !feature::verify::checks(feature, &config).is_empty();
         let all_skipped = !checks && !feature::verify::skipped(feature, &config).is_empty();
         let criteria = self.criteria(&feature.project, &feature.slug).len();
         let manual = self.manual_counts(feature).unwrap_or_default();
         let key = (feature.project.clone(), feature.slug.clone());
-        let last = (self.engine.view.features.probes.get(&key)).and_then(|p| p.last.as_ref());
+        let last = (self.view.features.probes.get(&key)).and_then(|p| p.last.as_ref());
         let docs = last.map(|p| &p.docs);
         let written = Stage::ALL.map(|stage| docs.is_some_and(|d| d.written.contains(&stage)));
         let away = Stage::ALL.map(|stage| {
@@ -530,8 +517,8 @@ impl Gerdr {
             manual,
             written,
             away,
-            fixing: self.engine.build_agent_fixing(feature),
-            sandbox_busy: (self.engine.view.mirror.sandbox_stops)
+            fixing: self.view.build_agent_fixing(feature),
+            sandbox_busy: (self.view.mirror.sandbox_stops)
                 .contains(&(feature.project.clone(), feature.slug.clone()))
                 || (feature.writer.is_some()
                     && (feature.sandbox.as_ref()).is_some_and(|run| {
@@ -548,8 +535,8 @@ impl Gerdr {
             ship_blocked: ship_planned(feature, last).is_some_and(|p| !p.blockers.is_empty())
                 || feature.shipping.resolving.is_some()
                 || last.is_some_and(|p| p.bases.values().any(|b| !b.conflicts.is_empty())),
-            checks_busy: self.engine.checks_busy(&feature.project, &feature.slug),
-            setting_up: self.engine.setting_up(&feature.project, &feature.slug),
+            checks_busy: self.view.checks_busy(&feature.project, &feature.slug),
+            setting_up: self.view.setting_up(&feature.project, &feature.slug),
             feature_busy: self.feature_busy(&feature.project, &feature.slug),
             comments,
             lan_open: (self.desktop.sandbox_lan)
@@ -559,10 +546,9 @@ impl Gerdr {
             dirty: (self.feature_reading(&feature.project, &feature.slug))
                 .is_some_and(|r| !r.dirty.is_empty()),
             skills_missing: last.is_some_and(|p| !p.skills.missing.is_empty()),
-            retro_offered: self.engine.projects.retro_setting(feature)
-                != crate::projects::Retro::Off,
+            retro_offered: self.projects.retro_setting(feature) != crate::projects::Retro::Off,
             retro_written: docs.is_some_and(|d| d.retro.is_some()),
-            retro_agent: self.engine.retro_agent(feature),
+            retro_agent: self.view.retro_agent(feature),
         }
     }
 }

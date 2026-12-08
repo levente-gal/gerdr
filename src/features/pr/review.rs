@@ -45,10 +45,7 @@ impl Gerdr {
         slug: &str,
         number: u64,
     ) -> Option<String> {
-        self.engine
-            .view
-            .features
-            .pr_review_of(project, host, slug, number)
+        self.view.features.pr_review_of(project, host, slug, number)
     }
 
     /// Review the pull request whose page is `url` in the open project:
@@ -61,11 +58,7 @@ impl Gerdr {
             return self.show_warning(format!("{url} isn't a pull request"));
         };
         if let Some(id) = self.project.clone()
-            && let Some(open) = self
-                .engine
-                .view
-                .features
-                .pr_review_of(&id, &host, &slug, number)
+            && let Some(open) = self.view.features.pr_review_of(&id, &host, &slug, number)
         {
             return self.open_feature(&id, &open);
         }
