@@ -63,7 +63,7 @@ use serde::{Deserialize, Serialize};
 use super::{Feature, PerProject, now, patch, setup::minutes};
 use crate::git::runner::{self, Reach};
 use crate::panes::desktop::shell_quote;
-use crate::sys::process::kill_group;
+use crate::sys::process::{self, Pid, kill_group};
 
 /// The checks' key for the feature folder as a whole.
 pub const FEATURE_KEY: &str = "_feature";
@@ -714,9 +714,13 @@ impl Files for LocalFiles<'_> {
     }
 
     fn kill_group_of(&mut self, _i: usize, pid: i32, signal: i32) {
-        // SAFETY: getpgid takes no pointers; a pid gone gives -1, which
-        // `kill_group` leaves alone.
-        kill_group(unsafe { libc::getpgid(pid) }, signal);
+        // A pid gone has no group, and is left alone.
+        let group = u32::try_from(pid)
+            .ok()
+            .and_then(|p| process::group_of_pid(Pid(p)));
+        if let Some(group) = group.and_then(|g| i32::try_from(g.0).ok()) {
+            kill_group(group, signal);
+        }
     }
 
     fn still_check(&self, i: usize, pid: i32) -> bool {
@@ -760,46 +764,33 @@ fn group_ours(group: i32, members: &[Member], marker: &str) -> bool {
     })
 }
 
-/// A process's state and process group, from its `/proc/<pid>/stat`.
-fn state_and_group(stat: &str) -> Option<(char, i32)> {
-    // Its name, in parentheses, may hold anything: the state, parent and
-    // group come right after the last.
-    let mut fields = stat.rsplit_once(')')?.1.split_whitespace();
-    let state = fields.next()?.chars().next()?;
-    Some((state, fields.nth(1)?.parse().ok()?))
-}
-
 /// The processes of process group `group` now; one gone while it is read
 /// is left out.
 fn members(group: i32) -> Vec<Member> {
-    let entries = std::fs::read_dir("/proc").into_iter().flatten().flatten();
-    let pids = entries.filter_map(|e| e.file_name().to_str()?.parse::<i32>().ok());
-    pids.filter_map(|pid| {
-        let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
-        let (state, of) = state_and_group(&stat)?;
-        if of != group {
-            return None;
-        }
-        let read = |what: &str| std::fs::read(format!("/proc/{pid}/{what}")).ok();
-        let (environ, cmdline) = (read("environ"), read("cmdline"));
-        if environ.is_none() && !Path::new(&format!("/proc/{pid}")).exists() {
-            return None;
-        }
-        Some(Member {
-            pid,
-            zombie: state == 'Z',
-            environ,
-            cmdline,
+    let group = u32::try_from(group).ok().map(Pid);
+    (process::list().into_iter())
+        .filter_map(|pid| {
+            let stat = process::stat(pid)?;
+            if Some(stat.group) != group {
+                return None;
+            }
+            let (environ, cmdline) = (process::environ(pid), process::cmdline(pid));
+            if environ.is_none() && !process::exists(pid) {
+                return None;
+            }
+            Some(Member {
+                pid: i32::try_from(pid.0).ok()?,
+                zombie: stat.zombie(),
+                environ,
+                cmdline,
+            })
         })
-    })
-    .collect()
+        .collect()
 }
 
 /// When this machine booted, to the second.
 fn booted() -> Option<SystemTime> {
-    let stat = std::fs::read_to_string("/proc/stat").ok()?;
-    let secs = stat.lines().find_map(|l| l.strip_prefix("btime "))?;
-    Some(UNIX_EPOCH + Duration::from_secs(secs.trim().parse().ok()?))
+    Some(UNIX_EPOCH + Duration::from_secs(crate::sys::host::boot_time()?))
 }
 
 /// Why a terminal's text wasn't read, and what the error said.
@@ -1927,14 +1918,6 @@ mod tests {
         };
         assert!(!group_ours(40, &[zombie], marker));
         assert!(!group_ours(40, &[], marker));
-    }
-
-    #[test]
-    fn a_process_state_and_group_are_read_after_its_name() {
-        let stat = "123 (a ) b) (c) S 1 456 456 0 -1 4194560 9";
-        assert_eq!(state_and_group(stat), Some(('S', 456)));
-        assert_eq!(state_and_group("7 (z) Z 1 7 7"), Some(('Z', 7)));
-        assert_eq!(state_and_group("garbage"), None);
     }
 
     #[test]
