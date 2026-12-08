@@ -314,7 +314,7 @@ impl crate::flow::engine::Engine {
             .map(|d| d.pull.repo.clone())
             .collect();
         if !ours.is_empty() {
-            self.start_setup_of(&project, &slug, Some(ours));
+            self.start_setup_of(project, slug, Some(ours));
         }
         if !drops.is_empty() {
             self.ask_drop_repos(project, slug, drops);
