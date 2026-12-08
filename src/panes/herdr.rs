@@ -11,10 +11,7 @@ use std::{
     collections::{BTreeMap, HashMap},
     ffi::OsStr,
     io::{BufRead, BufReader, ErrorKind, Read, Write},
-    os::{
-        fd::{AsFd, BorrowedFd},
-        unix::{net::UnixStream, process::CommandExt},
-    },
+    os::fd::{AsFd, BorrowedFd},
     path::{Path, PathBuf},
     process::{Command, Stdio},
     sync::mpsc,
@@ -26,6 +23,7 @@ use serde_json::{Value, json};
 
 use crate::{
     Theme, agents::integrations::cursor::launch as cursor_launch, panes::layout::Dir, state_dir,
+    sys::ipc::Stream,
 };
 
 /// Who gerdr's workspace metadata is reported as.
@@ -111,8 +109,9 @@ fn pick_config_home(session: &str, config: &Path, runtime: Option<&Path>) -> (Pa
         }
         None => {
             tracing::warn!(
-                "the herdr socket path is too long under {} and XDG_RUNTIME_DIR is not set",
-                config.display()
+                "the herdr socket path is too long under {} and {} is not set",
+                config.display(),
+                crate::sys::dirs::RUNTIME_VAR
             );
             (config.to_path_buf(), false)
         }
@@ -148,7 +147,7 @@ fn link_config(link: &Path, config: &Path) -> std::io::Result<()> {
         Err(err) if err.kind() == ErrorKind::NotFound => {}
         Err(err) => return Err(err),
     }
-    std::os::unix::fs::symlink(config, link)
+    crate::sys::fs::link(config, link)
 }
 
 /// Where herdr keeps named session `session`: its socket, log and saved
@@ -207,13 +206,11 @@ pub fn has_saved_layout(session: &str) -> bool {
 /// Where the `herdr` executable is, looking through the folders of `path`
 /// (as in `PATH`).
 pub fn find_on_path(path: &OsStr) -> Option<PathBuf> {
-    use std::os::unix::fs::PermissionsExt;
     std::env::split_paths(path)
         .filter(|dir| !dir.as_os_str().is_empty())
         .map(|dir| dir.join("herdr"))
         .find(|file| {
-            std::fs::metadata(file)
-                .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+            std::fs::metadata(file).is_ok_and(|m| m.is_file() && crate::sys::fs::is_executable(&m))
         })
 }
 
@@ -726,13 +723,7 @@ impl Herdr {
                 server.stderr(Stdio::null());
             }
         }
-        // Safety: setsid is async-signal-safe.
-        unsafe {
-            server.pre_exec(|| {
-                libc::setsid();
-                Ok(())
-            });
-        }
+        crate::sys::process::detach(&mut server);
         if let Err(err) = server.spawn() {
             return Err(format!("herdr server failed to start: {err}"));
         }
@@ -781,7 +772,7 @@ impl Herdr {
         self.next_id += 1;
         let id = self.next_id.to_string();
         let fail = |e: &dyn std::fmt::Display| format!("{method}: {e}");
-        let mut stream = UnixStream::connect(&self.socket).map_err(|e| fail(&e))?;
+        let mut stream = Stream::connect(&self.socket).map_err(|e| fail(&e))?;
         stream
             .set_read_timeout(Some(self.timeout))
             .map_err(|e| fail(&e))?;
@@ -1024,7 +1015,7 @@ impl Herdr {
     /// ended with it. Any other says nothing of it: a server that didn't answer
     /// in time still has its terminals.
     pub fn pane_lost(&self, err: &str) -> bool {
-        err.ends_with(NO_PANE) || UnixStream::connect(&self.socket).is_err()
+        err.ends_with(NO_PANE) || Stream::connect(&self.socket).is_err()
     }
 
     /// Whether `err`, the error of a call about a pane, is the server saying
@@ -1268,7 +1259,7 @@ impl Herdr {
 
     /// Open the event connection.
     pub fn subscribe(&self) -> std::io::Result<Subscription> {
-        let mut stream = UnixStream::connect(&self.socket)?;
+        let mut stream = Stream::connect(&self.socket)?;
         let subscriptions: Vec<Value> = [
             "workspace.created",
             "workspace.renamed",
@@ -1308,7 +1299,7 @@ impl Herdr {
         lines: usize,
         pattern: &str,
     ) -> std::io::Result<OutputWatch> {
-        let mut stream = UnixStream::connect(&self.socket)?;
+        let mut stream = Stream::connect(&self.socket)?;
         let subscription = json!({
             "type": "pane.output_matched",
             "pane_id": pane_id,
@@ -1332,7 +1323,7 @@ impl Herdr {
 /// A connection ringing on matching output in one pane (see
 /// `Herdr::watch_output`).
 pub struct OutputWatch {
-    stream: UnixStream,
+    stream: Stream,
     buf: Vec<u8>,
 }
 
@@ -1385,10 +1376,10 @@ fn insert_index(order: &[String], before: Option<&str>) -> usize {
 /// says; `None` when none is a process here (a server on another machine).
 fn runs_grok(processes: &[Process]) -> Option<bool> {
     processes.iter().find_map(|p| {
-        let proc = PathBuf::from(format!("/proc/{}", p.pid));
+        let pid = crate::sys::process::Pid(p.pid as u32);
         // The same pid on this machine is this process only where it runs.
-        (std::fs::read_link(proc.join("cwd")).ok() == p.cwd).then_some(())?;
-        let exe = std::fs::read_link(proc.join("exe")).ok()?;
+        (crate::sys::process::cwd(pid) == p.cwd).then_some(())?;
+        let exe = crate::sys::process::exe(pid)?;
         Some(cursor_launch::leads_to_grok(&exe))
     })
 }
@@ -1458,7 +1449,7 @@ pub fn attach_command(terminal_id: &str, dir: &Path, options: &[String]) -> Comm
 /// The event connection; herdr replays recent events when it opens, so
 /// handlers must check what still exists.
 pub struct Subscription {
-    stream: UnixStream,
+    stream: Stream,
     buf: Vec<u8>,
 }
 

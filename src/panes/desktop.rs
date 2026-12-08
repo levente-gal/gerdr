@@ -7,7 +7,6 @@
 
 use std::{
     collections::{HashMap, HashSet},
-    os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
 };
 
@@ -226,7 +225,7 @@ pub fn url_command(text: &str) -> Option<String> {
                 .join(" ")
         })
     });
-    let app = app.unwrap_or_else(|| "xdg-open".to_owned());
+    let app = app.unwrap_or_else(|| crate::sys::open::PROGRAM.to_owned());
     Some(format!("{app} {}", shell_quote(url)))
 }
 
@@ -340,7 +339,7 @@ pub use crate::sys::shell::quote as shell_quote;
 pub fn installed(program: &str) -> bool {
     let executable = |path: &Path| {
         path.metadata()
-            .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+            .is_ok_and(|m| m.is_file() && crate::sys::fs::is_executable(&m))
     };
     if program.contains('/') {
         return executable(Path::new(program));
