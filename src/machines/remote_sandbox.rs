@@ -976,20 +976,6 @@ impl Gerdr {
         self.flow_act::<()>(project, slug, crate::flow::Act::SandboxAfar { what });
     }
 
-    /// Another machine's flow daemon asked this desktop to do `ask` to
-    /// feature `slug`'s sandbox: start it again (`Effect::SandboxAsked`).
-    pub(crate) fn sandbox_asked_here(
-        &mut self,
-        project: &str,
-        slug: &str,
-        ask: &lease::SandboxAsk,
-    ) {
-        match self.engine.sandbox_refusal(project, slug, ask) {
-            Some(why) => self.show_warning(format!("{} asked of the sandbox: {why}", ask.name)),
-            None => self.answer_sandbox_ask(project, slug, ask),
-        }
-    }
-
     /// What it takes to take down the sandbox `run` of `feature`, which is removed.
     pub(crate) fn sandbox_removal(&self, feature: &Feature, run: &SandboxRun) -> SandboxRemoval {
         let (project, slug) = (&feature.project, &feature.slug);

@@ -592,6 +592,7 @@ impl Engine {
                 .collect(),
             panes: was.panes.clone(),
             machine_panes: was.machine_panes.clone(),
+            places: self.places(),
             ..self.run_state(was)
         }
     }
@@ -1273,7 +1274,7 @@ impl Engine {
             Act::StartRetro { sent } => self.start_retro(p, s, sent),
             Act::CloseRetroAgent => self.close_retro_agent(p, s),
             Act::ReadAndTick { stage } => self.read_and_tick(p, s, stage),
-            Act::PlaceStage { stage, place } => return json!(self.place_stage(p, s, stage, place)),
+            Act::NextPlace { stage } => return json!(self.next_place(p, s, stage)),
             Act::StopOnMachine { stage } => self.stop_on_machine(p, s, stage),
             Act::Take { forced } => return json!(self.take(p, s, forced)),
             Act::StopTake => self.stop_take(p, s),
@@ -1866,6 +1867,32 @@ mod tests {
             desktop.agent_key_state("q", &there),
             (Some(AgentStatus::Idle), true)
         );
+    }
+
+    #[test]
+    fn where_a_stage_runs_is_sent_and_a_desktop_reads_it() {
+        use crate::machines::work::Placed;
+        let (mut engine, _) = engine(&root("places"));
+        let mut f = Feature {
+            project: "p".into(),
+            slug: "a".into(),
+            ..Default::default()
+        };
+        f.stage_machines.insert(Stage::Build, "m1".into());
+        engine.view.features.all.insert("p".into(), vec![f]);
+        let mut desktop = Engine::new(Box::new(Fake::default()));
+        desktop.view.mirror = engine.mirror(&engine.view.mirror);
+        // A machine not reached is away, by what it is called.
+        let away = Placed::Away(engine.machines.machine_name("m1"));
+        assert_eq!(desktop.place_shown("p", "a", Stage::Build), away);
+        assert_eq!(desktop.place_shown("p", "a", Stage::Plan), Placed::Here);
+        assert_eq!(desktop.place_shown("p", "b", Stage::Build), Placed::Here);
+        // Away, with none connected: back here, the project's own place.
+        let here = crate::machines::work::HERE.to_owned();
+        assert_eq!(engine.next_place("p", "a", Stage::Build), Some(here));
+        assert!(engine.feature("p", "a").unwrap().stage_machines.is_empty());
+        // Here, with none connected: nowhere to go.
+        assert_eq!(engine.next_place("p", "a", Stage::Build), None);
     }
 
     #[test]

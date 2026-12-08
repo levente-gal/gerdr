@@ -376,7 +376,7 @@ impl Gerdr {
         let here = match &feature.sandbox {
             Some(run) => run.machine.is_none(),
             None => matches!(
-                self.engine.placed(&feature, Stage::ManualTest),
+                (self.engine).place_shown(project, slug, Stage::ManualTest),
                 Placed::Here
             ),
         };
@@ -670,7 +670,7 @@ impl Gerdr {
             ));
             return None;
         }
-        match self.engine.placed(feature, Stage::ManualTest) {
+        match (self.engine).place_shown(&feature.project, &feature.slug, Stage::ManualTest) {
             Placed::Here => Some(None),
             Placed::There(id) => Some(Some(id)),
             Placed::Away(name) => {

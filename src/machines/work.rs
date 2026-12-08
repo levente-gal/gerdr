@@ -875,7 +875,7 @@ pub(crate) fn open_there(
 }
 
 /// Where a stage's next agent runs.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Placed {
     Here,
     /// On the machine with this id, which is up.
@@ -1044,7 +1044,6 @@ impl Gerdr {
     /// What this desktop knows of the panes, for the flow it runs
     /// (`flow::engine::PaneFacts`).
     pub(crate) fn pane_facts(&self) -> crate::flow::engine::PaneFacts {
-        let machines = self.engine.machine_facts();
         crate::flow::engine::PaneFacts {
             shown: self.project.clone(),
             agents: (self.session.agents.iter())
@@ -1055,7 +1054,8 @@ impl Gerdr {
                 .flat_map(|t| t.herdr_panes())
                 .map(|p| p.pane_id.clone())
                 .collect(),
-            machines,
+            // Other machines' panes are the flow daemon's to list (`Mirror::machine_panes`).
+            machines: HashMap::new(),
             lines_watched: self.chat_jobs.lines_watched.iter().cloned().collect(),
             watching: self.features_shown(),
             code_wanted: self.code_wanted(),
@@ -1397,11 +1397,13 @@ impl Gerdr {
         if self.engine.goes_to_least_busy(feature, stage) {
             return Some("Runs on the least busy".to_owned());
         }
-        Some(match self.engine.placed(feature, stage) {
-            Placed::Here => "Runs here".to_owned(),
-            Placed::There(id) => format!("Runs on {}", self.engine.machines.machine_name(&id)),
-            Placed::Away(name) => format!("Runs on {name}: away"),
-        })
+        Some(
+            match (self.engine).place_shown(&feature.project, &feature.slug, stage) {
+                Placed::Here => "Runs here".to_owned(),
+                Placed::There(id) => format!("Runs on {}", self.engine.machines.machine_name(&id)),
+                Placed::Away(name) => format!("Runs on {name}: away"),
+            },
+        )
     }
 
     /// Run `stage`'s next agent on the next machine that is up, then on whichever
@@ -1431,31 +1433,15 @@ impl Gerdr {
                 "Connect a machine first, from the launcher: Connect a machine\u{2026}".to_owned(),
             );
         }
-        let ids: Vec<(String, String)> = (self.engine.machines.links.values())
-            .filter_map(|link| link.work.as_ref())
-            .map(|work| (self.engine.machines.machine_name(&work.id), work.id.clone()))
-            .collect();
-        let now = match self.engine.placed(feature, stage) {
-            _ if self.engine.goes_to_least_busy(feature, stage) => LEAST_BUSY.to_owned(),
-            Placed::Here => HERE.to_owned(),
-            Placed::There(id) => id,
-            Placed::Away(_) => String::new(),
-        };
-        let Some(next) = next_place(ids, &now) else {
-            return self.show_warning("No machine is connected right now".to_owned());
+        let running = (feature.runs.get(&stage))
+            .filter(|r| r.live())
+            .map(|r| r.machine.clone().unwrap_or_else(|| HERE.to_owned()));
+        let next = crate::flow::Act::NextPlace { stage };
+        let Some(next) = self.flow_act::<Option<String>>(project, slug, next) else {
+            return;
         };
         let name = self.engine.machines.machine_name(&next);
-        let stays = (feature.runs.get(&stage))
-            .filter(|r| r.live())
-            .is_some_and(|r| r.machine.as_deref().unwrap_or(HERE) != next);
-        let place = crate::flow::Act::PlaceStage {
-            stage,
-            place: next.clone(),
-        };
-        if !self.flow_act::<bool>(project, slug, place) {
-            return;
-        }
-        if stays {
+        if running.is_some_and(|on| on != next) {
             let place = match next.as_str() {
                 HERE => "here".to_owned(),
                 LEAST_BUSY => "on the least busy".to_owned(),
@@ -1617,6 +1603,52 @@ impl crate::flow::engine::Engine {
             Some(id) if self.machines.work_of(&id).is_some() => Placed::There(id),
             _ => Placed::Away(name.clone()),
         }
+    }
+
+    /// Where the open features' placed stages run their next agent, where
+    /// that is not here: for the mirror (`Mirror::places`).
+    pub(crate) fn places(&self) -> Vec<((String, String, Stage), Placed)> {
+        let open = (self.view.features.all.values().flatten()).filter(|f| f.status == Status::Open);
+        open.flat_map(|f| {
+            (Stage::ALL.iter().copied())
+                .filter(|stage| stage.facts().placed)
+                .filter_map(move |stage| match self.placed(f, stage) {
+                    Placed::Here => None,
+                    placed => Some(((f.project.clone(), f.slug.clone(), stage), placed)),
+                })
+        })
+        .collect()
+    }
+
+    /// Where `stage`'s next agent of feature `slug` runs, as the flow daemon
+    /// last said (`Mirror::places`).
+    pub(crate) fn place_shown(&self, project: &str, slug: &str, stage: Stage) -> Placed {
+        (self.view.mirror.places.iter())
+            .find(|((p, s, st), _)| p == project && s == slug && *st == stage)
+            .map_or(Placed::Here, |(_, placed)| placed.clone())
+    }
+
+    /// Run `stage`'s next agent of feature `slug` on the next machine that
+    /// is up, then on whichever is least busy, then here again
+    /// (`next_place`): the place it now runs at, if it was taken.
+    pub(crate) fn next_place(&mut self, project: &str, slug: &str, stage: Stage) -> Option<String> {
+        let feature = self.feature(project, slug)?;
+        let ids: Vec<(String, String)> = (self.machines.links.values())
+            .filter_map(|link| link.work.as_ref())
+            .map(|work| (self.machines.machine_name(&work.id), work.id.clone()))
+            .collect();
+        let now = match self.placed(feature, stage) {
+            _ if self.goes_to_least_busy(feature, stage) => LEAST_BUSY.to_owned(),
+            Placed::Here => HERE.to_owned(),
+            Placed::There(id) => id,
+            Placed::Away(_) => String::new(),
+        };
+        let Some(next) = next_place(ids, &now) else {
+            self.show_warning("No machine is connected right now".to_owned());
+            return None;
+        };
+        self.place_stage(project, slug, stage, next.clone())
+            .then_some(next)
     }
 }
 

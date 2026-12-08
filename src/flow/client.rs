@@ -554,7 +554,8 @@ impl Gerdr {
                     closed,
                 } => self.close_feature_workspace(&project, &slug, running, closed),
                 super::engine::Effect::SandboxAsked { project, slug, ask } => {
-                    self.sandbox_asked_here(&project, &slug, &ask)
+                    // The flow daemon refused it already, if it was to be (`Engine::answer_lease`).
+                    self.answer_sandbox_ask(&project, &slug, &ask)
                 }
                 super::engine::Effect::TakeEnded { project, slug, end } => {
                     self.take_ended_here(&project, &slug, end)

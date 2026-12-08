@@ -248,11 +248,10 @@ pub enum Act {
         command: String,
         task: Option<Box<crate::features::stages::agents::OwnTask>>,
     },
-    /// Run `stage`'s next agent at `place` (`Engine::place_stage`):
-    /// answers whether it was taken.
-    PlaceStage {
+    /// Run `stage`'s next agent at the next place (`Engine::next_place`):
+    /// answers the place it now runs at, if it was taken.
+    NextPlace {
         stage: Stage,
-        place: String,
     },
     /// Stop `stage`'s agent on the machine it runs on.
     StopOnMachine {

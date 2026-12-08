@@ -414,6 +414,10 @@ pub struct Mirror {
     /// its agent's status), if it listed any.
     #[serde(default)]
     pub(crate) machine_panes: BTreeMap<String, Option<BTreeMap<String, Option<AgentStatus>>>>,
+    /// Where the open features' stages run their next agent, by project,
+    /// slug and stage, where that is not here (`Engine::placed`).
+    #[serde(default)]
+    pub(crate) places: Vec<((String, String, Stage), crate::machines::work::Placed)>,
 }
 
 /// What herdr says of the panes of a project's session (see `Mirror::panes`).
