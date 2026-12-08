@@ -45,11 +45,6 @@ src/panes/prepare.rs                        # wave 1: B
 src/panes/profile_import.rs                 # wave 1: B
 src/panes/web_control.rs                    # wave 1: B
 src/panes/x11.rs                            # frontend: the X11 bridge
-src/phone/control.rs                        # wave 1: C
-src/phone/devices.rs                        # wave 1: C
-src/phone/mod.rs                            # wave 1: C
-src/phone/sandbox_lan.rs                    # wave 1: C
-src/phone/web_push.rs                       # wave 1: C
 src/projects/hooks.rs                       # wave 1: E
 src/projects/mod.rs                         # wave 1: E; then by design: "sudo" is a word of the rerun deny list, not a call
 src/projects/quit.rs                        # wave 1: E
